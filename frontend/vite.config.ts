@@ -1,0 +1,78 @@
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+
+/**
+ * 手动 chunk 拆分：把"重而稳定"的第三方依赖单独打包，避免：
+ * 1. 用户每次小改动都让浏览器重下整个 1.5MB
+ * 2. 首屏加载阻塞在不需要的库上（recharts/tiptap 仅在内页用到）
+ *
+ * 命中策略：第三方依赖按"是否首屏必须"分层。
+ * - react-vendor: react/react-dom/react-router 等所有路由都需要
+ * - tiptap: 富文本编辑（仅 WritePage）
+ * - recharts: 图表（仅 HomePage 仪表盘）
+ * - editor-misc: novel/prosemirror 相关
+ */
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  server: {
+    host: '0.0.0.0',
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        timeout: 0,
+        // 强制绕过系统代理（clash/EasyClaw 等代理软件会缓冲 SSE 流）
+        agent: false,
+        // SSE / 流式响应：禁止缓冲，数据到了立刻转发给浏览器
+        configure: (proxy) => {
+          proxy.on('proxyRes', (proxyRes) => {
+            const ct = proxyRes.headers['content-type'] || '';
+            if (ct.includes('text/event-stream')) {
+              proxyRes.headers['x-accel-buffering'] = 'no';
+              proxyRes.headers['cache-control'] = 'no-cache';
+            }
+          });
+        },
+      },
+      '/static': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        agent: false,
+      },
+    },
+  },
+  build: {
+    chunkSizeWarningLimit: 700,
+    rolldownOptions: {
+      output: {
+        // 注：rolldown 8 提示 advancedChunks 改名为 codeSplitting，但当前版本（@vitejs/plugin-react 为 vite 8）
+        // 的 codeSplitting 字段类型尚未对外暴露 groups 形式，advancedChunks 仍可正常工作
+        advancedChunks: {
+          groups: [
+            {
+              name: 'react-vendor',
+              test: /[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/,
+            },
+            {
+              name: 'tiptap',
+              test: /[\\/]node_modules[\\/](@tiptap|prosemirror-[\w-]+)[\\/]/,
+            },
+            {
+              name: 'novel-editor',
+              test: /[\\/]node_modules[\\/](novel|tippy\.js|@floating-ui)[\\/]/,
+            },
+            {
+              name: 'recharts',
+              test: /[\\/]node_modules[\\/](recharts|d3-[\w-]+|victory-vendor|internmap)[\\/]/,
+            },
+            {
+              name: 'ui-kit',
+              test: /[\\/]node_modules[\\/](lucide-react|sonner|react-resizable-panels)[\\/]/,
+            },
+          ],
+        },
+      },
+    },
+  },
+});

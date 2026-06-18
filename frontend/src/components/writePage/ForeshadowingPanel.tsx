@@ -1,0 +1,212 @@
+/**
+ * 伏笔追踪面板：展示伏笔状态 + 状态转移历史 + 手动改状态。
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { Loader2, BookOpen, ChevronDown, ChevronUp, Pencil } from 'lucide-react';
+import { toast } from 'sonner';
+import type { ForeshadowingTransition } from '../../lib/api/stories';
+import { listForeshadowing, listForeshadowingTransitions, updateForeshadowingStatus } from '../../lib/api/stories';
+
+interface ForeshadowingItem {
+  uuid: string;
+  name: string;
+  summary: string;
+  labels: string[];
+  attributes: Record<string, string>;
+  transitions: ForeshadowingTransition[];
+  latest_status: string;
+}
+
+interface Props {
+  storyId: number;
+}
+
+const STATUS_META: Record<string, { label: string; color: string; bg: string }> = {
+  pending:  { label: '已埋', color: 'text-amber-700', bg: 'bg-amber-50' },
+  paid_off: { label: '已收', color: 'text-emerald-700', bg: 'bg-emerald-50' },
+  dropped:  { label: '已弃', color: 'text-stone-500',  bg: 'bg-stone-100' },
+};
+
+const STATUS_OPTIONS = ['pending', 'paid_off', 'dropped'] as const;
+
+export default function ForeshadowingPanel({ storyId }: Props) {
+  const [items, setItems] = useState<ForeshadowingItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [editingUuid, setEditingUuid] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await listForeshadowing(storyId);
+      setItems(data.foreshadowing as ForeshadowingItem[]);
+    } catch (err) {
+      toast.error('伏笔加载失败', { description: err instanceof Error ? err.message : '请稍后重试' });
+    } finally {
+      setLoading(false);
+    }
+  }, [storyId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handleStatusChange = async (uuid: string, newStatus: string) => {
+    try {
+      await updateForeshadowingStatus(storyId, uuid, newStatus);
+      toast.success('状态已更新');
+      setEditingUuid(null);
+      // 刷新以获取最新转移日志
+      setTimeout(load, 300);
+    } catch (err) {
+      toast.error('状态更新失败', { description: err instanceof Error ? err.message : '请稍后重试' });
+    }
+  };
+
+  const toggleExpand = (uuid: string) => {
+    setExpanded(prev => {
+      const next = new Set(prev);
+      if (next.has(uuid)) next.delete(uuid);
+      else next.add(uuid);
+      return next;
+    });
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-12 text-stone-400">
+        <Loader2 size={20} className="animate-spin" />
+      </div>
+    );
+  }
+
+  if (items.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center text-stone-400 py-12">
+        <BookOpen size={32} strokeWidth={1.2} />
+        <p className="mt-2 text-sm">暂无伏笔数据</p>
+        <p className="text-xs mt-1">构建知识图谱后自动识别</p>
+        <button type="button" onClick={load} className="mt-3 text-xs text-violet-600 hover:text-violet-800">
+          重新加载
+        </button>
+      </div>
+    );
+  }
+
+  const pendingCount = items.filter(i => i.latest_status === 'pending').length;
+  const paidOffCount = items.filter(i => i.latest_status === 'paid_off').length;
+  const droppedCount = items.filter(i => i.latest_status === 'dropped').length;
+
+  return (
+    <div className="space-y-2">
+      {/* 统计摘要 */}
+      <div className="flex items-center gap-3 text-[11px] text-stone-500 mb-1">
+        <span>共 {items.length} 个伏笔</span>
+        {pendingCount > 0 && <span className="text-amber-600">● {pendingCount} 待回收</span>}
+        {paidOffCount > 0 && <span className="text-emerald-600">● {paidOffCount} 已回收</span>}
+        {droppedCount > 0 && <span className="text-stone-400">● {droppedCount} 已废弃</span>}
+        <button type="button" onClick={load} className="ml-auto text-xs text-violet-600 hover:text-violet-800">
+          刷新
+        </button>
+      </div>
+
+      {items.map((item) => {
+        const meta = STATUS_META[item.latest_status] || STATUS_META.pending;
+        const isExpanded = expanded.has(item.uuid);
+        const isEditing = editingUuid === item.uuid;
+
+        return (
+          <div key={item.uuid} className="rounded-lg border border-stone-200 p-3 space-y-1.5">
+            {/* 主行 */}
+            <div className="flex items-start gap-2">
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-stone-800 truncate">{item.name}</p>
+                {item.summary && (
+                  <p className="text-xs text-stone-500 mt-0.5 line-clamp-2">{item.summary}</p>
+                )}
+              </div>
+
+              {isEditing ? (
+                <div className="flex items-center gap-1 shrink-0">
+                  {STATUS_OPTIONS.map(s => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => handleStatusChange(item.uuid, s)}
+                      className={`text-[10px] px-1.5 py-0.5 rounded ${
+                        s === item.latest_status
+                          ? 'ring-1 ring-violet-400 bg-violet-50 text-violet-700'
+                          : 'bg-stone-100 text-stone-500 hover:bg-stone-200'
+                      }`}
+                    >
+                      {STATUS_META[s].label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setEditingUuid(null)}
+                    className="text-[10px] text-stone-400 hover:text-stone-600 ml-1"
+                  >
+                    取消
+                  </button>
+                </div>
+              ) : (
+                <span className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${meta.color} ${meta.bg}`}>
+                  {meta.label}
+                </span>
+              )}
+            </div>
+
+            {/* 关联角色 */}
+            {item.attributes?.related_characters && (
+              <p className="text-[11px] text-stone-400">关联：{item.attributes.related_characters}</p>
+            )}
+
+            {/* 转移历史（折叠） */}
+            {item.transitions && item.transitions.length > 0 && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => toggleExpand(item.uuid)}
+                  className="flex items-center gap-1 text-[10px] text-stone-400 hover:text-stone-600"
+                >
+                  {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                  状态转移记录 ({item.transitions.length})
+                </button>
+                {isExpanded && (
+                  <div className="mt-1.5 space-y-1 max-h-32 overflow-y-auto">
+                    {item.transitions.map(t => (
+                      <div key={t.id} className="text-[10px] text-stone-500 flex items-start gap-1.5">
+                        <span className={`shrink-0 ${STATUS_META[t.old_status]?.color || 'text-stone-400'}`}>
+                          {STATUS_META[t.old_status]?.label || t.old_status}
+                        </span>
+                        <span className="text-stone-300">→</span>
+                        <span className={`shrink-0 ${STATUS_META[t.new_status]?.color || 'text-stone-400'}`}>
+                          {STATUS_META[t.new_status]?.label || t.new_status}
+                        </span>
+                        {t.chapter_number && (
+                          <span className="text-stone-400 ml-1">第{t.chapter_number}章</span>
+                        )}
+                        <span className="text-stone-400 truncate ml-1">— {t.transition_reason}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 手动改状态按钮 */}
+            {!isEditing && (
+              <button
+                type="button"
+                onClick={() => setEditingUuid(item.uuid)}
+                className="text-[10px] text-stone-400 hover:text-violet-600 flex items-center gap-0.5"
+              >
+                <Pencil size={10} />
+                手动修改状态
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

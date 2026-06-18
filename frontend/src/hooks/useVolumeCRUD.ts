@@ -1,0 +1,74 @@
+/**
+ * 卷 CRUD hook。
+ */
+import { useCallback } from 'react';
+import { toast } from 'sonner';
+import {
+  createVolume, updateVolume, deleteVolume,
+  listChapters, listVolumes,
+  type Volume,
+} from '../api';
+import type { Story } from '../api';
+
+interface ConfirmState {
+  title?: string;
+  message: React.ReactNode;
+  confirmText?: string;
+  danger?: boolean;
+  onConfirm: () => void;
+}
+
+interface UseVolumeCRUDProps {
+  story: Story | null;
+  volumes: Volume[];
+  setVolumes: (vols: Volume[] | ((prev: Volume[]) => Volume[])) => void;
+  setChapters: (chs: any[] | ((prev: any[]) => any[])) => void;
+  setConfirm: (state: ConfirmState | null) => void;
+}
+
+export function useVolumeCRUD({ story, volumes, setVolumes, setChapters, setConfirm }: UseVolumeCRUDProps) {
+  const handleCreateVolume = useCallback(async () => {
+    if (!story) return;
+    try {
+      const v = await createVolume(story.id);
+      setVolumes((prev) => [...prev, v]);
+    } catch (err: any) {
+      toast.error('新建卷失败', { description: err.message });
+    }
+  }, [story, setVolumes]);
+
+  const handleRenameVolume = useCallback(async (vol: Volume, title: string) => {
+    try {
+      const updated = await updateVolume(vol.id, title);
+      setVolumes((prev) => prev.map((v) => (v.id === vol.id ? updated : v)));
+    } catch (err: any) {
+      toast.error('重命名失败', { description: err.message });
+    }
+  }, [setVolumes]);
+
+  const handleDeleteVolume = useCallback(async (vol: Volume) => {
+    if (!story || volumes.length <= 1) {
+      toast.warning('至少要保留一个卷');
+      return;
+    }
+    setConfirm({
+      title: '删除卷',
+      message: `确定删除「${vol.title}」？该卷下的章节会被移到其它卷。`,
+      confirmText: '删除',
+      danger: true,
+      onConfirm: async () => {
+        setConfirm(null);
+        try {
+          await deleteVolume(vol.id);
+          const [chs, vols] = await Promise.all([listChapters(story.id), listVolumes(story.id)]);
+          setChapters(chs);
+          setVolumes(vols);
+        } catch (err: any) {
+          toast.error('删除卷失败', { description: err.message });
+        }
+      },
+    });
+  }, [story, volumes.length, setVolumes, setChapters, setConfirm]);
+
+  return { handleCreateVolume, handleRenameVolume, handleDeleteVolume };
+}

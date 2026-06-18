@@ -1,0 +1,85 @@
+import { Home, PenLine, FileText, Wand2, Sparkles, KeyRound } from 'lucide-react';
+
+// 全局侧边栏导航：所有页面共用同一份配置，新增页面只需在此添加一项。
+export type SidebarKey = 'home' | 'novel' | 'general' | 'ai' | 'manga';
+
+interface SidebarItem {
+  key: SidebarKey;
+  label: string;
+  icon: React.ComponentType<{ size?: number; className?: string }>;
+  badge?: string;
+  disabled?: boolean;
+}
+
+const SIDEBAR_ITEMS: SidebarItem[] = [
+  { key: 'home', label: '首页', icon: Home },
+  { key: 'novel', label: '小说写作', icon: PenLine },
+  { key: 'general', label: '通用写作', icon: FileText },
+  { key: 'ai', label: 'AI 工具', icon: Wand2 },
+  { key: 'manga', label: '└ 漫画工坊', icon: Sparkles },
+];
+
+interface SidebarProps {
+  active: SidebarKey;
+  onChange: (key: SidebarKey) => void;
+  onOpenApiKey: () => void;
+}
+
+export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps) {
+  return (
+    <aside className="hidden md:flex w-56 shrink-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden">
+      <div className="h-16 px-4 border-b border-stone-100 flex items-center shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-emerald-500 flex items-center justify-center text-white font-black shrink-0">
+            L
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-stone-900 truncate">LazilyNovel</div>
+            <div className="text-[11px] text-stone-500 truncate">写作工作台</div>
+          </div>
+        </div>
+      </div>
+
+      <nav className="flex-1 px-2.5 py-4 space-y-0.5">
+        {SIDEBAR_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const isActive = item.key === active;
+          return (
+            <button
+              key={item.key}
+              onClick={() => !item.disabled && onChange(item.key)}
+              disabled={item.disabled}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm transition-all ${
+                isActive
+                  ? 'bg-emerald-50 text-emerald-700 font-semibold'
+                  : item.disabled
+                    ? 'text-stone-400 cursor-not-allowed'
+                    : 'text-stone-600 hover:bg-stone-50 hover:text-stone-900'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon size={16} className="shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </span>
+              {item.badge && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-stone-100 text-stone-500 font-medium shrink-0">
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="px-3 py-3 border-t border-stone-100">
+        <button
+          onClick={onOpenApiKey}
+          className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-stone-500 hover:bg-stone-50 hover:text-stone-900 transition"
+        >
+          <KeyRound size={14} />
+          API Key 设置
+        </button>
+      </div>
+    </aside>
+  );
+}

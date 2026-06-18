@@ -1,0 +1,79 @@
+"""故事 / 卷 schema。"""
+from __future__ import annotations
+
+import datetime
+
+from pydantic import BaseModel, Field
+
+
+class StoryCreate(BaseModel):
+    title: str = "未命名故事"
+    description: str = ""
+    length_type: str | None = "long"
+    perspective: str | None = "third"
+    audience: str | None = "all"
+    genre: str | None = ""
+    plots: list[str] = Field(default_factory=list)
+    moods: list[str] = Field(default_factory=list)
+    era: str | None = ""
+
+
+class StoryUpdate(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    length_type: str | None = None
+    perspective: str | None = None
+    audience: str | None = None
+    genre: str | None = None
+    plots: list[str] | None = None
+    moods: list[str] | None = None
+    era: str | None = None
+
+
+class StoryOut(BaseModel):
+    """
+    Story 输出 schema。
+    has_character_profiles / has_ref_image / plots / moods 由 service 层注入，
+    不再在这里做磁盘 IO。
+    """
+
+    id: int
+    title: str
+    description: str | None = ""
+    cover_image: str | None = None
+    ref_image: str | None = None
+    has_character_profiles: bool = False
+    has_ref_image: bool = False
+    length_type: str | None = "long"
+    perspective: str | None = "third"
+    audience: str | None = "all"
+    genre: str | None = ""
+    plots: list[str] = Field(default_factory=list)
+    moods: list[str] = Field(default_factory=list)
+    era: str | None = ""
+    created_at: datetime.datetime
+
+    model_config = {"from_attributes": True}
+
+
+class VolumeCreate(BaseModel):
+    title: str | None = None  # 留空 → 后端自动「第N卷」
+
+
+class VolumeUpdate(BaseModel):
+    title: str | None = None
+
+
+class VolumeOut(BaseModel):
+    id: int
+    story_id: int
+    volume_number: int
+    title: str
+    created_at: datetime.datetime
+
+    model_config = {"from_attributes": True}
+
+
+class VolumeReorderItem(BaseModel):
+    id: int
+    volume_number: int

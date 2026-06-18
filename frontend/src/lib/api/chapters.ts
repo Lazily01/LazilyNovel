@@ -1,0 +1,151 @@
+/** 章节 API。*/
+import type { ChatMessage, MangaImage } from './manga';
+import { request, streamSse } from './client';
+
+export interface Chapter {
+  id: number;
+  story_id: number;
+  volume_id: number | null;
+  chapter_number: number;
+  title: string | null;
+  novel_content: string | null;
+  content_source?: 'chat' | 'import' | 'manual' | null;
+  asset_group_id?: number | null;
+  created_at: string;
+  messages: ChatMessage[];
+  images: MangaImage[];
+}
+
+export function listChapters(storyId: number): Promise<Chapter[]> {
+  return request(`/api/stories/${storyId}/chapters`);
+}
+
+export function getChapter(chapterId: number): Promise<Chapter> {
+  return request(`/api/chapters/${chapterId}`);
+}
+
+export function createNextChapter(storyId: number, volumeId?: number): Promise<Chapter> {
+  return request(`/api/stories/${storyId}/chapters`, {
+    method: 'POST',
+    query: volumeId ? { volume_id: volumeId } : undefined,
+  });
+}
+
+export function deleteChapter(chapterId: number): Promise<{ ok: true }> {
+  return request(`/api/chapters/${chapterId}`, { method: 'DELETE' });
+}
+
+export interface UpdateChapterMetaPayload {
+  title?: string;
+  volume_id?: number;
+}
+
+export function updateChapterMeta(chapterId: number, payload: UpdateChapterMetaPayload): Promise<Chapter> {
+  return request(`/api/chapters/${chapterId}`, { method: 'PATCH', body: payload });
+}
+
+export function saveChapterContent(
+  chapterId: number,
+  novelContent: string,
+  title?: string,
+): Promise<{ ok: true; saved_at: string }> {
+  return request(`/api/chapters/${chapterId}/content`, {
+    method: 'PUT',
+    body: { novel_content: novelContent, title },
+  });
+}
+
+export function reorderChapters(
+  storyId: number,
+  items: { id: number; volume_id: number; chapter_number: number }[],
+): Promise<Chapter[]> {
+  return request(`/api/stories/${storyId}/chapters/reorder`, { method: 'POST', body: items });
+}
+
+// 章节级角色
+export interface ChapterCharacters {
+  characters: string;
+  source: 'chapter' | 'asset_group' | 'story' | 'none';
+  group_id?: number;
+  group_name?: string;
+}
+
+export function getChapterCharacters(chapterId: number): Promise<ChapterCharacters> {
+  return request(`/api/chapters/${chapterId}/characters`);
+}
+
+export function saveChapterCharacters(chapterId: number, text: string): Promise<{ ok: true }> {
+  return request(`/api/chapters/${chapterId}/characters`, { method: 'PUT', body: { characters: text } });
+}
+
+export function resetChapterCharacters(chapterId: number): Promise<{ ok: true }> {
+  return request(`/api/chapters/${chapterId}/characters`, { method: 'DELETE' });
+}
+
+// 颜色 / 图数
+export type ColorMode = 'bw' | 'color';
+
+export function getColorMode(chapterId: number): Promise<{ color_mode: ColorMode }> {
+  return request(`/api/chapters/${chapterId}/color-mode`);
+}
+
+export function setColorMode(chapterId: number, mode: ColorMode): Promise<{ ok: true }> {
+  return request(`/api/chapters/${chapterId}/color-mode`, { method: 'PUT', body: { color_mode: mode } });
+}
+
+export function getImageCount(chapterId: number): Promise<{ image_count: number }> {
+  return request(`/api/chapters/${chapterId}/image-count`);
+}
+
+export function setImageCount(chapterId: number, count: number): Promise<{ ok: true }> {
+  return request(`/api/chapters/${chapterId}/image-count`, { method: 'PUT', body: { image_count: count } });
+}
+
+// AI 流式接口
+export type AiAssistAction = 'continue' | 'polish' | 'rewrite' | 'shorter' | 'longer';
+
+export async function* aiAssistStream(payload: {
+  action: AiAssistAction;
+  text: string;
+  context?: string;
+  signal?: AbortSignal;
+}) {
+  const { signal, ...body } = payload;
+  for await (const ev of streamSse('/api/ai/assist', {
+    body,
+    signal,
+  })) {
+    yield ev;
+  }
+}
+
+export async function* aiInlineCompleteStream(payload: {
+  before: string;
+  after?: string;
+  signal?: AbortSignal;
+}) {
+  const { signal, ...body } = payload;
+  for await (const ev of streamSse('/api/ai/inline-complete', {
+    body,
+    signal,
+  })) {
+    yield ev;
+  }
+}
+
+export async function* chatStream(chapterId: number, content: string, signal?: AbortSignal) {
+  for await (const ev of streamSse(`/api/chapters/${chapterId}/chat`, {
+    body: { content },
+    signal,
+  })) {
+    yield ev;
+  }
+}
+
+export function generateNovel(chapterId: number): Promise<Chapter> {
+  return request(`/api/chapters/${chapterId}/generate-novel`, { method: 'POST', timeoutMs: 600_000 });
+}
+
+export function importNovel(chapterId: number, content: string): Promise<Chapter> {
+  return request(`/api/chapters/${chapterId}/import-novel`, { method: 'POST', body: { content } });
+}

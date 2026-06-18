@@ -1,0 +1,31 @@
+version: "3.8"
+
+# 注意：Neo4j 凭据通过环境变量注入（在 .env 或 shell 导出 NEO4J_PASSWORD）
+# 默认值仅用于本机首次启动，部署前必须替换。详见 .env.example。
+
+services:
+  neo4j:
+    image: neo4j:5.26-community
+    hostname: neo4j
+    ports:
+      - "7474:7474"   # 浏览器 UI
+      - "7687:7687"   # Bolt 协议
+    environment:
+      - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD:-lazilynovel2024}
+      - NEO4J_PLUGINS=["apoc"]
+      - NEO4J_server_memory_heap_initial__size=512m
+      - NEO4J_server_memory_heap_max__size=1G
+      - NEO4J_server_memory_pagecache_size=256m
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_PASSWORD:-lazilynovel2024}\" 'RETURN 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  neo4j_data:
+  neo4j_logs:
