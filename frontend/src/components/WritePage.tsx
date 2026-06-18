@@ -57,6 +57,17 @@ interface Props {
   onReorderChapters?: (next: Chapter[]) => void;
   /** 打开 API Key 设置弹窗（由 App 维护） */
   onOpenApiKeySettings?: () => void;
+  /**
+   * 右侧栏渲染覆写：传入则**替换**默认的 RightAssistant（分析/设定/对话三 Tab）。
+   *
+   * 漫画工坊用这个把右侧换成 MangaPanel：编辑器 + 章节列表完全复用写作页，
+   * 用户在中间正常写作，写完调右边的"漫画化"工具，不再有割裂的"漫画专属页面"。
+   *
+   * 接受 (currentChapter) 函数式签名而不是 ReactNode：
+   * - currentChapter 在 WritePage 内部是 state，外部直接传 ReactNode 拿不到
+   * - 用函数让外部能根据切章实时拿到对应 chapter
+   */
+  rightPanelOverride?: (ctx: { chapter: Chapter | null }) => React.ReactNode;
 }
 
 const editorExtensions = [
@@ -135,6 +146,7 @@ export default function WritePage({
   onTitleChange,
   onReorderChapters,
   onOpenApiKeySettings,
+  rightPanelOverride,
 }: Props) {
   const [chaptersFallback, setChaptersFallback] = useState<Chapter[]>([]);
   const chapters = chaptersProp ?? chaptersFallback;
@@ -986,41 +998,47 @@ export default function WritePage({
           <>
             <ResizeBar />
             <Panel defaultSize={20} minSize={14} maxSize={36}>
-              <RightAssistant
-                collapsed={false}
-                onToggle={() => setAiAssistantOpen(false)}
-                onOpenCharacterList={handleOpenCharacterList}
-                onCharactersDiscovered={handleCharactersDiscovered}
-                storyId={story.id}
-                storyTitle={story.title}
-                storyDescription={story.description ?? undefined}
-                storyGenre={story.genre ?? undefined}
-                storyEra={story.era ?? undefined}
-                getChapterContent={() => {
-                  const ed = editorRef.current;
-                  return ed ? ed.getText() : '';
-                }}
-                pendingAskQuote={pendingAskQuote}
-                onAskQuoteConsumed={() => setPendingAskQuote(null)}
-              />
+              {rightPanelOverride ? (
+                rightPanelOverride({ chapter: currentChapter })
+              ) : (
+                <RightAssistant
+                  collapsed={false}
+                  onToggle={() => setAiAssistantOpen(false)}
+                  onOpenCharacterList={handleOpenCharacterList}
+                  onCharactersDiscovered={handleCharactersDiscovered}
+                  storyId={story.id}
+                  storyTitle={story.title}
+                  storyDescription={story.description ?? undefined}
+                  storyGenre={story.genre ?? undefined}
+                  storyEra={story.era ?? undefined}
+                  getChapterContent={() => {
+                    const ed = editorRef.current;
+                    return ed ? ed.getText() : '';
+                  }}
+                  pendingAskQuote={pendingAskQuote}
+                  onAskQuoteConsumed={() => setPendingAskQuote(null)}
+                />
+              )}
             </Panel>
           </>
         ) : (
-          <RightAssistant
-            collapsed
-            onToggle={() => setAiAssistantOpen(true)}
-            onOpenCharacterList={handleOpenCharacterList}
-            onCharactersDiscovered={handleCharactersDiscovered}
-            storyId={story.id}
-            storyTitle={story.title}
-            storyDescription={story.description ?? undefined}
-            storyGenre={story.genre ?? undefined}
-            storyEra={story.era ?? undefined}
-            getChapterContent={() => {
-              const ed = editorRef.current;
-              return ed ? ed.getText() : '';
-            }}
-          />
+          rightPanelOverride ? null : (
+            <RightAssistant
+              collapsed
+              onToggle={() => setAiAssistantOpen(true)}
+              onOpenCharacterList={handleOpenCharacterList}
+              onCharactersDiscovered={handleCharactersDiscovered}
+              storyId={story.id}
+              storyTitle={story.title}
+              storyDescription={story.description ?? undefined}
+              storyGenre={story.genre ?? undefined}
+              storyEra={story.era ?? undefined}
+              getChapterContent={() => {
+                const ed = editorRef.current;
+                return ed ? ed.getText() : '';
+              }}
+            />
+          )
         )}
       </PanelGroup>
 
@@ -1047,23 +1065,27 @@ export default function WritePage({
               </button>
             </div>
             <div className="flex-1 overflow-y-auto">
-              <RightAssistant
-                collapsed={false}
-                onToggle={() => setMobileAIOpen(false)}
-                onOpenCharacterList={handleOpenCharacterList}
-                onCharactersDiscovered={handleCharactersDiscovered}
-                storyId={story.id}
-                storyTitle={story.title}
-                storyDescription={story.description ?? undefined}
-                storyGenre={story.genre ?? undefined}
-                storyEra={story.era ?? undefined}
-                getChapterContent={() => {
-                  const ed = editorRef.current;
-                  return ed ? ed.getText() : '';
-                }}
-                pendingAskQuote={pendingAskQuote}
-                onAskQuoteConsumed={() => setPendingAskQuote(null)}
-              />
+              {rightPanelOverride ? (
+                rightPanelOverride({ chapter: currentChapter })
+              ) : (
+                <RightAssistant
+                  collapsed={false}
+                  onToggle={() => setMobileAIOpen(false)}
+                  onOpenCharacterList={handleOpenCharacterList}
+                  onCharactersDiscovered={handleCharactersDiscovered}
+                  storyId={story.id}
+                  storyTitle={story.title}
+                  storyDescription={story.description ?? undefined}
+                  storyGenre={story.genre ?? undefined}
+                  storyEra={story.era ?? undefined}
+                  getChapterContent={() => {
+                    const ed = editorRef.current;
+                    return ed ? ed.getText() : '';
+                  }}
+                  pendingAskQuote={pendingAskQuote}
+                  onAskQuoteConsumed={() => setPendingAskQuote(null)}
+                />
+              )}
             </div>
           </div>
         )}

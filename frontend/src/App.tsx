@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronLeft, ChevronRight, Plus, BookOpenText, Trash2, MessageSquare, Image } from 'lucide-react';
-import ChatPanel from './components/ChatPanel';
+import { BookOpenText } from 'lucide-react';
 import MangaPanel from './components/MangaPanel';
 import HomePage from './components/HomePage';
 import WritePage from './components/WritePage';
@@ -9,12 +8,10 @@ import NovelWritePage from './components/NovelWritePage';
 import AIToolsPage from './components/AIToolsPage';
 import GeneralWritePage from './components/GeneralWritePage';
 import VolumeChapterTree from './components/VolumeChapterTree';
-import ResizeBar from './components/ResizeBar';
 import ConfirmDialog from './components/ConfirmDialog';
 import UserMenu from './components/UserMenu';
 import ApiKeySettingsModal from './components/ApiKeySettingsModal';
 import WorkspaceHeader from './components/WorkspaceHeader';
-import { PanelGroup, Panel } from 'react-resizable-panels';
 import { createNextChapter } from './api';
 import { useSkin } from './useSkin';
 import { useIsMobile } from './hooks/useIsMobile';
@@ -25,8 +22,6 @@ import { useChapterCRUD } from './hooks/useChapterCRUD';
 import { useVolumeCRUD } from './hooks/useVolumeCRUD';
 import { useConfirmDialog } from './hooks/useConfirmDialog';
 
-type MobileTab = 'chat' | 'manga';
-
 function App() {
   const isMobile = useIsMobile();
   const [skin, setSkin] = useSkin();
@@ -34,7 +29,6 @@ function App() {
 
   const nav = useStoryNavigation();
   const { confirm, setConfirm, clearConfirm } = useConfirmDialog();
-  const [mobileTab, setMobileTab] = useState<MobileTab>('chat');
   const [chapterNavOpen, setChapterNavOpen] = useState(true);
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
 
@@ -62,12 +56,6 @@ function App() {
     nav.setView('home');
     nav.finishLoading();
   }, []);
-
-
-  const refreshCurrentChapter = async () => {
-    if (!nav.currentChapter) return;
-    ch.refreshChapter(nav.currentChapter.id);
-  };
 
   // ─── 章节导航 UI 组件 ───────────────────────────
   const chapterNav = (
@@ -258,6 +246,17 @@ function App() {
             }}
             onReorderChapters={ch.handleReorderChapters}
             onOpenApiKeySettings={() => setApiKeyModalOpen(true)}
+            // 漫画模式：右侧栏从「分析/设定/AI对话」三 Tab 换成 MangaPanel；
+            // 编辑器、章节列表、皮肤、选区气泡、AI 工具完全复用，与小说写作页一脉相承。
+            rightPanelOverride={
+              nav.mangaMode
+                ? ({ chapter }) => (
+                    <div className="h-full min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
+                      <MangaPanel chapter={chapter} onChapterRefresh={ch.refreshChapter} />
+                    </div>
+                  )
+                : undefined
+            }
           />
         </main>
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
@@ -267,133 +266,19 @@ function App() {
     );
   }
 
-  // ─── Editor view ──────────────────────────────────
+  // ─── Editor view（已废弃） ─────────────────────────
+  // 旧版漫画工坊用 'editor' view，中间挂 ChatPanel + 右边 MangaPanel，
+  // 用户反馈那个中间编辑器"非常割裂"。F1 改造把漫画工坊改为复用 view='write' +
+  // mangaMode=true（rightPanelOverride 注入 MangaPanel），整段拼接被删除。
+  // 保留以下 fallback 仅用于：万一某处旧调用还在用 setView('editor')，回到首页。
   return (
-    <div className="h-screen flex flex-col text-stone-800 bg-[#f6f4ff] relative">
-      <WorkspaceHeader
-        isMobile={isMobile}
-        story={nav.story}
-        currentChapter={nav.currentChapter}
-        chaptersCount={nav.chapters.length}
-        view={nav.view}
-        onGoHome={nav.goHome}
-        skin={skin}
-        onSkinChange={setSkin}
-        skinMenuOpen={skinMenuOpen}
-        onToggleSkinMenu={setSkinMenuOpen}
-      />
-      <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
-      {confirmDialogNode}
-      <UserMenu />
-
-      {isMobile && (
-        <div className="relative z-10 flex border-b border-stone-200 shrink-0 bg-white">
-          <button
-            onClick={() => setMobileTab('chat')}
-            className={`flex-1 flex items-center justify-center gap-1.5 py-3 text-xs font-semibold transition-all ${
-              mobileTab === 'chat' ? 'text-emerald-700 border-b-2 border-emerald-500 bg-emerald-50' : 'text-stone-500 hover:text-stone-900'
-            }`}
-          >
-            <MessageSquare size={14} />对话
-          </button>
-          <button
-            onClick={() => setMobileTab('manga')}
-            className={`flex-1 flex items-center justify-center gap-1.5 py-3 text-xs font-semibold transition-all ${
-              mobileTab === 'manga' ? 'text-emerald-700 border-b-2 border-emerald-500 bg-emerald-50' : 'text-stone-500 hover:text-stone-900'
-            }`}
-          >
-            <Image size={14} />漫画
-          </button>
-        </div>
-      )}
-
-      {isMobile && nav.chapters.length > 0 && (
-        <div className="relative z-10 flex gap-1.5 overflow-x-auto border-b border-stone-200 bg-white px-3 py-2.5 shrink-0">
-          {nav.chapters.map((chapter, idx) => (
-            <button
-              key={chapter.id}
-              onClick={() => nav.setCurrentIdx(idx)}
-              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all ${
-                chapter.id === nav.currentChapter?.id ? 'bg-emerald-500 text-white shadow-sm scale-105' : 'bg-stone-100 text-stone-500 hover:text-stone-900 hover:bg-stone-200'
-              }`}
-            >
-              第 {chapter.chapter_number} 话
-            </button>
-          ))}
-        </div>
-      )}
-
-      {isMobile ? (
-        <main className="relative z-10 flex-1 min-h-0">
-          <div className={`h-full ${mobileTab === 'chat' ? '' : 'hidden'}`}>
-            <ChatPanel chapter={nav.currentChapter} onMessageSent={refreshCurrentChapter} onChapterRefresh={ch.refreshChapter} onGoToManga={() => setMobileTab('manga')} />
-          </div>
-          <div className={`h-full ${mobileTab === 'manga' ? '' : 'hidden'}`}>
-            <MangaPanel chapter={nav.currentChapter} onChapterRefresh={ch.refreshChapter} />
-          </div>
-        </main>
-      ) : (
-        <main className="relative z-10 flex-1 min-h-0 pt-3 pb-3 pl-3 pr-3">
-          <PanelGroup direction="horizontal" autoSaveId="lazilynovel.manga.layout.v1" className="h-full">
-            {chapterNavOpen ? (
-              <>
-                <Panel defaultSize={16} minSize={12} maxSize={28} className="hidden md:block">{chapterNav}</Panel>
-                <ResizeBar />
-              </>
-            ) : chapterNav}
-            <Panel defaultSize={42} minSize={25} className="px-3">
-              <div className="h-full min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
-                <ChatPanel chapter={nav.currentChapter} onMessageSent={refreshCurrentChapter} onChapterRefresh={ch.refreshChapter} />
-              </div>
-            </Panel>
-            <ResizeBar />
-            <Panel defaultSize={42} minSize={25}>
-              <div className="h-full min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
-                <MangaPanel chapter={nav.currentChapter} onChapterRefresh={ch.refreshChapter} />
-              </div>
-            </Panel>
-          </PanelGroup>
-        </main>
-      )}
-
-      {isMobile && (
-        <footer className="relative z-10 h-16 border-t border-stone-200 flex items-center justify-center gap-2 md:gap-4 shrink-0 bg-white px-2">
-          <button
-            onClick={() => nav.currentIdx > 0 && nav.setCurrentIdx(nav.currentIdx - 1)}
-            disabled={nav.currentIdx === 0}
-            className="flex items-center gap-1 px-3 md:px-5 py-2 text-sm font-medium rounded-lg border border-stone-200 bg-white text-stone-600 hover:bg-stone-50 disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-sm"
-          >
-            <ChevronLeft size={16} />{!isMobile && '上一话'}
-          </button>
-          <button
-            onClick={ch.handleDelete}
-            disabled={!nav.currentChapter}
-            className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-500 disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-sm"
-          >
-            <Trash2 size={14} />
-          </button>
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-50 border border-stone-200">
-            {nav.chapters.map((chapter, i) => (
-              <button
-                key={chapter.id}
-                onClick={() => nav.setCurrentIdx(i)}
-                className={`rounded-full transition-all ${i === nav.currentIdx ? 'w-5 h-2 bg-emerald-500 shadow-sm' : 'w-2 h-2 bg-stone-300 hover:bg-stone-400'}`}
-              />
-            ))}
-          </div>
-          <button
-            onClick={ch.handleNext}
-            disabled={ch.creatingChapter}
-            className="flex items-center gap-1 px-4 md:px-6 py-2 text-sm font-semibold rounded-lg bg-emerald-500 text-white disabled:opacity-40 disabled:cursor-not-allowed transition-all hover:bg-emerald-600"
-          >
-            {nav.currentIdx === nav.chapters.length - 1 ? (
-              <><Plus size={16} />{ch.creatingChapter ? '新建…' : (isMobile ? '新建' : '下一话（新建）')}</>
-            ) : (
-              <>{!isMobile && '下一话'}<ChevronRight size={16} /></>
-            )}
-          </button>
-        </footer>
-      )}
+    <div className="h-screen flex items-center justify-center text-stone-500">
+      <button
+        onClick={nav.goHome}
+        className="px-4 py-2 rounded-lg bg-emerald-500 text-white text-sm hover:bg-emerald-600 transition"
+      >
+        返回首页
+      </button>
     </div>
   );
 }

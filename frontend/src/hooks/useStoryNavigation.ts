@@ -48,6 +48,13 @@ export interface StoryNavigation {
   enterStory: (s: Story) => Promise<void>;
   openMangaWorkshop: (s?: Story) => Promise<void>;
   goHome: () => void;
+  /**
+   * 漫画模式开关：openMangaWorkshop 进入时为 true，enterStory 进入时为 false。
+   * App.tsx 据此决定 WritePage 的 rightPanelOverride 是否传入 MangaPanel。
+   * 漫画工坊和写作页底层完全是同一个 view='write'，仅右侧栏不同。
+   */
+  mangaMode: boolean;
+  setMangaMode: (v: boolean) => void;
 }
 
 export function useStoryNavigation(): StoryNavigation {
@@ -57,6 +64,7 @@ export function useStoryNavigation(): StoryNavigation {
   const [volumes, setVolumes] = useState<Volume[]>([]);
   const [currentIdx, _setCurrentIdx] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [mangaMode, setMangaMode] = useState(false);
 
   // 用 ref 存储最新 chapters，避免 setCurrentIdx 闭包陈旧导致竞态
   const chaptersRef = useRef(chapters);
@@ -101,6 +109,7 @@ export function useStoryNavigation(): StoryNavigation {
       setVolumes(vols);
       _setCurrentIdx(Math.max(0, chs.length - 1));
       persistSelectedChapter(chs[chs.length - 1]);
+      setMangaMode(false);
       setView('write');
     } finally {
       setLoading(false);
@@ -116,6 +125,8 @@ export function useStoryNavigation(): StoryNavigation {
         targetStory = stories[0];
       }
       if (!targetStory) {
+        // 没有故事时回到小说写作页提示用户先建一个
+        setMangaMode(false);
         setView('novel-write');
         return;
       }
@@ -126,7 +137,10 @@ export function useStoryNavigation(): StoryNavigation {
       setVolumes(vols);
       _setCurrentIdx(Math.max(0, chs.length - 1));
       persistSelectedChapter(chs[chs.length - 1]);
-      setView('editor');
+      // 漫画工坊和写作页用同一个 view='write'，仅 mangaMode 区分右侧栏。
+      // 老的 'editor' view 已废弃；改造前那个用 ChatPanel + MangaPanel 拼起来的中间栏被删除。
+      setMangaMode(true);
+      setView('write');
     } finally {
       setLoading(false);
     }
@@ -139,6 +153,7 @@ export function useStoryNavigation(): StoryNavigation {
     setStory(null);
     setChapters([]);
     _setCurrentIdx(0);
+    setMangaMode(false);
     replaceHash('');
     localStorage.removeItem(LS_STORY_ID);
     localStorage.removeItem(LS_CHAPTER_ID);
@@ -153,6 +168,7 @@ export function useStoryNavigation(): StoryNavigation {
     loading,
     finishLoading,
     enterStory, openMangaWorkshop, goHome,
+    mangaMode, setMangaMode,
   };
 }
 
