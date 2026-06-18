@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 111,
+                "title": "⏰ datetime.utcnow() 全部消除（F2 已完成）",
+                "summary": "Python 3.12 起 datetime.utcnow() 已 deprecated（PEP 594/datetime）。本次替换 7 处使用：manga_jobs.py 6 处 + chapters.py 1 处，统一改用 app.utils.helpers.utc_now()（返回 aware UTC datetime）。chapters.py 的 isoformat 同步去掉手拼的 'Z' 后缀（aware datetime 自带 +00:00）。SQLAlchemy 列虽是 naive DateTime，但 ORM 会在写入时自动剥离 tzinfo，与项目里 foreshadowing.py 的现有写法一致。pytest 42 项全过。",
+                "date": "2026-06-19",
+                "tag": "兼容",
+            },
+            {
                 "id": 110,
                 "title": "🎨 漫画工坊重构：编辑器化（F1 已完成）",
                 "summary": "用户反馈：旧版漫画工坊中间塞 ChatPanel 非常割裂。重构方案：删除整个独立的 'editor' view，让漫画工坊与「小说写作」共用同一个 view='write' + WritePage。WritePage 新增 rightPanelOverride prop，漫画模式下右侧栏从「分析/设定/AI对话」三 Tab 替换为 MangaPanel；中间是同一份 Tiptap 超能编辑器（选区气泡、续写、章节列表、皮肤切换全部复用）。useStoryNavigation 新增 mangaMode 旗标。App.tsx 删除了约 130 行旧 editor view 代码（ChatPanel + MangaPanel 拼接 + 移动端 chat/manga tab 切换）。TS 编译 0 新错误。",
