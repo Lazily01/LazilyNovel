@@ -1,0 +1,734 @@
+/**
+ * API Key / LLM 端点设置弹窗（多端点版）。
+ *
+ * 左侧：用户已添加的端点列表（按 kind 分组：文本 / 图像）
+ * 右侧：编辑表单
+ *   - 顶部：模板按钮（DeepSeek / 通义千问 / 火山豆包 / Kimi / Ollama 本机 / 自定义）
+ *           点击后预填 base_url + 模型名占位，用户只需贴 key
+ *   - 表单：名称、Base URL、Model、API Key（只能输入新值或留空）
+ *   - 底部：测试连接、保存、删除
+ *
+ * 数据流：操作直接打到 /api/users/me/llm-endpoints/*；保存/激活后刷新本地列表 +
+ * 同步 authStore.user 的 has_active_*_endpoint 字段（让 WritePage 即时拿到）。
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
+import {
+  CheckCircle2,
+  ChevronRight,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {
+  activateLLMEndpoint,
+  createLLMEndpoint,
+  deleteLLMEndpoint,
+  fetchMe,
+  listLLMEndpoints,
+  patchLLMEndpoint,
+  testLLMEndpoint,
+  runDiagnostics,
+  type LLMEndpoint,
+  type LLMEndpointKind,
+  type LLMTestResult,
+  type DiagnosticsCheck,
+} from '../api';
+import { authStore } from '../lib/auth/authStore';
+
+interface Props {
+  open: boolean;
+  onClose: () => void;
+}
+
+// ─── 模板：常见 OpenAI 兼容服务的预设 ─────────────
+interface ServiceTemplate {
+  id: string;
+  label: string;
+  kind: LLMEndpointKind;
+  base_url: string;
+  model: string;
+  hint?: string;
+}
+
+const TEMPLATES: ServiceTemplate[] = [
+  // ── 文本模型 ──
+  { id: 'deepseek', label: 'DeepSeek', kind: 'text', base_url: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { id: 'qwen', label: '通义千问', kind: 'text', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+  { id: 'doubao', label: '火山豆包', kind: 'text', base_url: 'https://ark.cn-beijing.volces.com/api/v3', model: 'doubao-seed-1-6-250615', hint: '在火山方舟控制台获取 Endpoint ID 作为 model 名' },
+  { id: 'zhipu', label: '智谱清言', kind: 'text', base_url: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-plus' },
+  { id: 'kimi', label: 'Kimi (月之暗面)', kind: 'text', base_url: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
+  { id: 'siliconflow', label: '硅基流动', kind: 'text', base_url: 'https://api.siliconflow.cn/v1', model: 'deepseek-ai/DeepSeek-V3' },
+  { id: 'baidu', label: '百度千帆', kind: 'text', base_url: 'https://qianfan.baidubce.com/v2', model: 'ernie-4.0-turbo-128k' },
+  { id: 'hunyuan', label: '腾讯混元', kind: 'text', base_url: 'https://api.hunyuan.cloud.tencent.com/v1', model: 'hunyuan-turbos-latest' },
+  { id: 'ollama', label: 'Ollama 本机', kind: 'text', base_url: 'http://localhost:11434/v1', model: 'qwen2.5:7b', hint: '本机模型不需要真 API Key，填 "ollama" 即可' },
+  { id: 'custom', label: '自定义文本', kind: 'text', base_url: '', model: '' },
+  // ── 图像模型 ──
+  { id: 'image-duojie', label: 'Duojie 图像', kind: 'image', base_url: 'https://api.duojie.games/v1', model: 'gpt-image-2' },
+  { id: 'image-siliconflow', label: '硅基流动 FLUX', kind: 'image', base_url: 'https://api.siliconflow.cn/v1', model: 'black-forest-labs/FLUX.1-dev' },
+  { id: 'image-qwen', label: '通义万相', kind: 'image', base_url: 'https://dashscope.aliyuncs.com/api/v1', model: 'wan2.1-t2i-turbo' },
+  { id: 'image-custom', label: '自定义图像', kind: 'image', base_url: '', model: '' },
+  // ── Embedding 模型 ──
+  { id: 'emb-ollama', label: 'Ollama BGE-M3', kind: 'embedding', base_url: 'http://localhost:11434', model: 'bge-m3', hint: '先 ollama pull bge-m3，API Key 填 "ollama"' },
+  { id: 'emb-siliconflow', label: '硅基流动 BGE-M3', kind: 'embedding', base_url: 'https://api.siliconflow.cn/v1', model: 'BAAI/bge-m3' },
+  { id: 'emb-zhipu', label: '智谱 Embedding', kind: 'embedding', base_url: 'https://open.bigmodel.cn/api/paas/v4', model: 'embedding-3' },
+  { id: 'emb-doubao', label: '火山方舟 Embedding', kind: 'embedding', base_url: 'https://ark.cn-beijing.volces.com/api/v3', model: 'doubao-embedding', hint: '在火山方舟控制台获取 Endpoint ID 作为 model 名' },
+  { id: 'emb-openai', label: 'OpenAI Embedding', kind: 'embedding', base_url: 'https://api.openai.com/v1', model: 'text-embedding-3-small' },
+  { id: 'emb-custom', label: '自定义 Embedding', kind: 'embedding', base_url: '', model: '' },
+];
+
+// ─── 测试结果指示器 ────────────────────────────────
+function TestResultRow({ loading, result }: { loading: boolean; result: LLMTestResult | null }) {
+  if (loading) {
+    return (
+      <div className="flex items-center gap-1.5 text-xs text-stone-500">
+        <Loader2 size={12} className="animate-spin" />
+        <span>测试中…</span>
+      </div>
+    );
+  }
+  if (!result) return null;
+  return (
+    <div className={`flex items-center gap-1.5 text-xs ${result.ok ? 'text-emerald-600' : 'text-red-500'}`}>
+      {result.ok ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+      <span>{result.message}</span>
+    </div>
+  );
+}
+
+// ─── 主组件（外壳）─────────────────────────────
+// 用条件渲染保证每次 open=true 时重新 mount 内层，避免 useEffect 重置 state
+export default function ApiKeySettingsModal({ open, onClose }: Props) {
+  if (!open) return null;
+  return <ApiKeySettingsContent onClose={onClose} />;
+}
+
+function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
+  const [endpoints, setEndpoints] = useState<LLMEndpoint[]>([]);
+  const [loadingList, setLoadingList] = useState(false);
+
+  // 当前选中的端点 id；null = 新建模式
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [creatingKind, setCreatingKind] = useState<LLMEndpointKind | null>(null);
+
+  // 表单字段
+  const [name, setName] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [model, setModel] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [hint, setHint] = useState('');
+  const [extractionMode, setExtractionMode] = useState('json_schema');
+
+  // 操作状态
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [testLoading, setTestLoading] = useState(false);
+  const [testResult, setTestResult] = useState<LLMTestResult | null>(null);
+
+  // 诊断
+  const [diagRunning, setDiagRunning] = useState(false);
+  const [diagChecks, setDiagChecks] = useState<DiagnosticsCheck[] | null>(null);
+
+  // 当前选中的端点对象
+  const selected = useMemo(
+    () => (selectedId !== null ? endpoints.find((e) => e.id === selectedId) ?? null : null),
+    [endpoints, selectedId],
+  );
+
+  const isCreating = selectedId === null && creatingKind !== null;
+  const currentKind: LLMEndpointKind | null = selected?.kind ?? creatingKind;
+
+  // 加载列表
+  const reload = useCallback(async () => {
+    setLoadingList(true);
+    try {
+      const list = await listLLMEndpoints();
+      setEndpoints(list);
+      // 第一次加载：自动选第一个，没有则进入"新建文本"模式
+      setSelectedId((prev) => {
+        if (prev !== null) return prev;
+        return list.length > 0 ? list[0].id : null;
+      });
+      setCreatingKind((prev) => {
+        if (prev !== null) return prev;
+        return list.length === 0 ? 'text' : null;
+      });
+    } catch (err: unknown) {
+      toast.error('加载端点失败', {
+        description: err instanceof Error ? err.message : '未知错误',
+      });
+    } finally {
+      setLoadingList(false);
+    }
+  }, []);
+
+  /* eslint-disable react-hooks/set-state-in-effect */
+  // 首次 mount 触发一次加载（reload 内部 setLoadingList / setEndpoints / setSelectedId）
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  // 切换选中 → 把字段填进表单（受控表单标准模式：外部数据变化驱动表单 reset）
+  useEffect(() => {
+    setTestResult(null);
+    setApiKey('');
+    setHint('');
+    if (selected) {
+      setName(selected.name);
+      setBaseUrl(selected.base_url);
+      setModel(selected.model);
+      setExtractionMode(selected.extraction_mode || 'json_schema');
+    } else if (creatingKind) {
+      setName('');
+      setBaseUrl('');
+      setModel('');
+      setExtractionMode('json_schema');
+    }
+  }, [selected, creatingKind]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  // ─── 模板填充 ───────────────────────────────────
+  const applyTemplate = (tpl: ServiceTemplate) => {
+    setSelectedId(null);
+    setCreatingKind(tpl.kind);
+    setName(tpl.label === '自定义' || tpl.label === '自定义图像' ? '' : tpl.label);
+    setBaseUrl(tpl.base_url);
+    setModel(tpl.model);
+    setApiKey('');
+    setHint(tpl.hint ?? '');
+    setTestResult(null);
+  };
+
+  // ─── 保存 ──────────────────────────────────────
+  const handleSave = async () => {
+    if (!name.trim() || !baseUrl.trim() || !model.trim()) {
+      toast.info('名称 / Base URL / Model 都必填');
+      return;
+    }
+    if (!selected && !apiKey.trim()) {
+      toast.info('新建端点时必须填写 API Key');
+      return;
+    }
+    setSaving(true);
+    try {
+      let result: LLMEndpoint;
+      if (selected) {
+        result = await patchLLMEndpoint(selected.id, {
+          name: name.trim(),
+          base_url: baseUrl.trim(),
+          model: model.trim(),
+          api_key: apiKey.trim() || undefined,
+          extraction_mode: extractionMode,
+        });
+      } else if (creatingKind) {
+        result = await createLLMEndpoint({
+          kind: creatingKind,
+          name: name.trim(),
+          base_url: baseUrl.trim(),
+          model: model.trim(),
+          api_key: apiKey.trim(),
+          extraction_mode: extractionMode,
+          // 第一次新建当 kind 还没有任何端点时，自动激活
+          is_active: endpoints.filter((e) => e.kind === creatingKind).length === 0,
+        });
+      } else {
+        return;
+      }
+      toast.success('已保存');
+      // 同步 authStore.user 的 has_active_*_endpoint
+      const me = await fetchMe();
+      authStore.getState().setUser(me);
+      await reload();
+      setCreatingKind(null);
+      setSelectedId(result.id);
+      setApiKey('');
+    } catch (err: unknown) {
+      toast.error('保存失败', { description: err instanceof Error ? err.message : '未知错误' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ─── 删除 ──────────────────────────────────────
+  const handleDelete = async () => {
+    if (!selected) return;
+    if (!window.confirm(`确认删除端点「${selected.name}」？`)) return;
+    setDeleting(true);
+    try {
+      await deleteLLMEndpoint(selected.id);
+      toast.success('已删除');
+      const me = await fetchMe();
+      authStore.getState().setUser(me);
+      setSelectedId(null);
+      await reload();
+    } catch (err: unknown) {
+      toast.error('删除失败', { description: err instanceof Error ? err.message : '未知错误' });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  // ─── 激活 ──────────────────────────────────────
+  const handleActivate = async (id: number) => {
+    try {
+      await activateLLMEndpoint(id);
+      const me = await fetchMe();
+      authStore.getState().setUser(me);
+      await reload();
+      toast.success('已切换为当前激活端点');
+    } catch (err: unknown) {
+      toast.error('切换失败', { description: err instanceof Error ? err.message : '未知错误' });
+    }
+  };
+
+  // ─── 测试连接 ──────────────────────────────────
+  const handleTest = async () => {
+    if (!selected) {
+      toast.info('请先保存端点再测试');
+      return;
+    }
+    setTestLoading(true);
+    setTestResult(null);
+    try {
+      const r = await testLLMEndpoint(selected.id);
+      setTestResult(r);
+    } catch (err: unknown) {
+      setTestResult({ ok: false, message: err instanceof Error ? err.message : '请求失败' });
+    } finally {
+      setTestLoading(false);
+    }
+  };
+
+  // 按 kind 分组
+  const textEndpoints = endpoints.filter((e) => e.kind === 'text');
+  const imageEndpoints = endpoints.filter((e) => e.kind === 'image');
+  const embEndpoints = endpoints.filter((e) => e.kind === 'embedding');
+  const textTemplates = TEMPLATES.filter((t) => t.kind === 'text');
+
+  // ─── 诊断 ───
+  const handleDiagnostics = useCallback(async () => {
+    setDiagRunning(true);
+    setDiagChecks(null);
+    try {
+      const result = await runDiagnostics();
+      setDiagChecks(result.checks);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : '诊断请求失败');
+    } finally {
+      setDiagRunning(false);
+    }
+  }, []);
+  const imageTemplates = TEMPLATES.filter((t) => t.kind === 'image');
+  const embTemplates = TEMPLATES.filter((t) => t.kind === 'embedding');
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
+      onMouseDown={onClose}
+    >
+      <div
+        className="bg-white rounded-2xl shadow-2xl w-[920px] max-w-[95vw] max-h-[88vh] flex flex-col overflow-hidden"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        {/* 头 */}
+        <div className="px-5 py-3.5 border-b border-stone-100 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Sparkles size={16} className="text-violet-500" />
+            <h2 className="text-base font-semibold text-stone-800">AI 模型设置</h2>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={handleDiagnostics}
+              disabled={diagRunning}
+              title="运行系统诊断"
+              className="p-1.5 rounded-lg text-stone-400 hover:bg-stone-100 hover:text-violet-600 transition disabled:opacity-50"
+            >
+              {diagRunning ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-600"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+
+        {/* 诊断结果 */}
+        {diagChecks && (
+          <div className="px-5 py-3 border-b border-stone-100 space-y-2 bg-stone-50/30">
+            {diagChecks.map((c) => (
+              <div
+                key={c.name}
+                className={`flex items-start gap-2 rounded-lg border px-3 py-1.5 text-[13px] ${
+                  c.ok ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50'
+                }`}
+              >
+                {c.ok ? (
+                  <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600" />
+                ) : (
+                  <XCircle size={14} className="mt-0.5 shrink-0 text-red-500" />
+                )}
+                <div className="min-w-0">
+                  <span className={`font-medium ${c.ok ? 'text-emerald-800' : 'text-red-800'}`}>
+                    {c.name}
+                  </span>
+                  <span className="ml-2 text-stone-400">{c.latency_ms}ms</span>
+                  <span className="mx-1 text-stone-300">·</span>
+                  <span className={c.ok ? 'text-emerald-700' : 'text-red-600'}>{c.detail}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* body：左 list / 右 form */}
+        <div className="flex-1 flex overflow-hidden">
+          {/* 左侧端点列表 */}
+          <aside className="w-[260px] border-r border-stone-100 bg-stone-50/40 overflow-y-auto p-3 flex flex-col gap-3">
+            <EndpointGroup
+              title="文本模型"
+              kind="text"
+              items={textEndpoints}
+              selectedId={selectedId}
+              creatingKind={creatingKind}
+              onSelect={(id) => {
+                setSelectedId(id);
+                setCreatingKind(null);
+              }}
+              onAdd={() => {
+                setSelectedId(null);
+                setCreatingKind('text');
+                setName('');
+                setBaseUrl('');
+                setModel('');
+                setApiKey('');
+                setHint('');
+              }}
+              onActivate={handleActivate}
+            />
+            <EndpointGroup
+              title="图像模型"
+              kind="image"
+              items={imageEndpoints}
+              selectedId={selectedId}
+              creatingKind={creatingKind}
+              onSelect={(id) => {
+                setSelectedId(id);
+                setCreatingKind(null);
+              }}
+              onAdd={() => {
+                setSelectedId(null);
+                setCreatingKind('image');
+                setName('');
+                setBaseUrl('');
+                setModel('');
+                setApiKey('');
+                setHint('');
+              }}
+              onActivate={handleActivate}
+            />
+            <EndpointGroup
+              title="Embedding 模型"
+              kind="embedding"
+              items={embEndpoints}
+              selectedId={selectedId}
+              creatingKind={creatingKind}
+              onSelect={(id) => {
+                setSelectedId(id);
+                setCreatingKind(null);
+              }}
+              onAdd={() => {
+                setSelectedId(null);
+                setCreatingKind('embedding');
+                setName('');
+                setBaseUrl('');
+                setModel('');
+                setApiKey('');
+                setHint('');
+              }}
+              onActivate={handleActivate}
+            />
+            {loadingList && (
+              <div className="flex items-center gap-2 text-xs text-stone-400 px-2">
+                <Loader2 size={12} className="animate-spin" />
+                加载中…
+              </div>
+            )}
+          </aside>
+
+          {/* 右侧编辑区 */}
+          <main className="flex-1 overflow-y-auto p-5">
+            {!selected && !isCreating ? (
+              <div className="h-full flex flex-col items-center justify-center text-stone-400 text-sm gap-2">
+                <Sparkles size={28} />
+                <p>左侧选择一个端点编辑，或点 + 新建</p>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {/* 模板按钮（仅新建时显示） */}
+                {isCreating && currentKind && (
+                  <div>
+                    <p className="text-xs text-stone-500 mb-2">从模板快速填充：</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(currentKind === 'text' ? textTemplates : currentKind === 'image' ? imageTemplates : embTemplates).map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => applyTemplate(tpl)}
+                          className="px-3 py-1.5 rounded-lg text-xs border border-stone-200 bg-white hover:border-violet-300 hover:bg-violet-50/50 hover:text-violet-700 transition"
+                        >
+                          {tpl.label}
+                        </button>
+                      ))}
+                    </div>
+                    {hint && (
+                      <p className="mt-2 text-xs text-amber-600 bg-amber-50 px-3 py-1.5 rounded-lg">
+                        {hint}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* 标题状态 */}
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-stone-700">
+                    {selected ? `编辑 · ${selected.name}` : `新建${currentKind === 'image' ? '图像' : currentKind === 'embedding' ? 'Embedding' : '文本'}端点`}
+                  </h3>
+                  {selected?.is_active && (
+                    <span className="text-xs text-emerald-600 font-medium px-2 py-0.5 bg-emerald-50 rounded">
+                      当前激活
+                    </span>
+                  )}
+                </div>
+
+                {/* 表单 */}
+                <FormField label="名称（自定义）" required>
+                  <input
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="例如：火山豆包"
+                    maxLength={60}
+                    className="form-input"
+                  />
+                </FormField>
+
+                <FormField label="Base URL" required>
+                  <input
+                    value={baseUrl}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                    placeholder="例如：https://api.deepseek.com/v1"
+                    className="form-input font-mono text-xs"
+                  />
+                </FormField>
+
+                <FormField label="Model（模型名 / Endpoint ID）" required>
+                  <input
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                    placeholder="例如：deepseek-chat / doubao-seed-1-6-250615"
+                    className="form-input font-mono text-xs"
+                  />
+                </FormField>
+
+                {(selected?.kind === 'text' || creatingKind === 'text') && (
+                  <FormField label="结构化提取模式">
+                    <select
+                      value={extractionMode}
+                      onChange={(e) => setExtractionMode(e.target.value)}
+                      className="form-input text-xs"
+                    >
+                      <option value="json_schema">json_schema（高质量，需模型支持）</option>
+                      <option value="json_object">json_object（兼容模式，所有模型可用）</option>
+                    </select>
+                  </FormField>
+                )}
+
+                <FormField
+                  label={`API Key${selected ? '（留空则保持不变）' : ''}`}
+                  required={!selected}
+                >
+                  <input
+                    type="password"
+                    value={apiKey}
+                    onChange={(e) => setApiKey(e.target.value)}
+                    placeholder={selected ? `当前：${selected.api_key_masked}` : 'sk-...'}
+                    className="form-input font-mono text-xs"
+                    autoComplete="off"
+                  />
+                </FormField>
+
+                {/* 操作 */}
+                <div className="flex items-center gap-2 pt-2 border-t border-stone-100 mt-2">
+                  <button
+                    type="button"
+                    onClick={handleSave}
+                    disabled={saving}
+                    className="px-4 py-2 rounded-lg bg-violet-500 text-white text-xs font-medium hover:bg-violet-600 disabled:bg-stone-200 disabled:text-stone-400 transition flex items-center gap-1.5"
+                  >
+                    {saving && <Loader2 size={12} className="animate-spin" />}
+                    保存
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTest}
+                    disabled={testLoading || !selected}
+                    title={selected ? '' : '请先保存再测试'}
+                    className="px-4 py-2 rounded-lg bg-white border border-stone-200 text-stone-700 text-xs font-medium hover:bg-stone-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                  >
+                    测试连接
+                  </button>
+                  {selected && (
+                    <button
+                      type="button"
+                      onClick={handleDelete}
+                      disabled={deleting}
+                      className="ml-auto px-3 py-2 rounded-lg text-xs text-red-500 hover:bg-red-50 disabled:opacity-40 transition flex items-center gap-1.5"
+                    >
+                      <Trash2 size={12} />
+                      删除
+                    </button>
+                  )}
+                </div>
+
+                <TestResultRow loading={testLoading} result={testResult} />
+              </div>
+            )}
+          </main>
+        </div>
+      </div>
+
+      <style>{`
+        .form-input {
+          width: 100%;
+          padding: 8px 10px;
+          border: 1px solid #e7e5e4;
+          border-radius: 8px;
+          font-size: 13px;
+          background: white;
+          transition: border-color 120ms;
+        }
+        .form-input:focus {
+          outline: none;
+          border-color: #a78bfa;
+          box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.12);
+        }
+      `}</style>
+    </div>
+  );
+}
+
+// ─── 子组件：FormField ─────────────────────────
+function FormField({
+  label,
+  required,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className="text-xs text-stone-600 font-medium">
+        {label}
+        {required && <span className="text-red-400 ml-0.5">*</span>}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+// ─── 子组件：端点列表组 ────────────────────────
+interface EndpointGroupProps {
+  title: string;
+  kind: LLMEndpointKind;
+  items: LLMEndpoint[];
+  selectedId: number | null;
+  creatingKind: LLMEndpointKind | null;
+  onSelect: (id: number) => void;
+  onAdd: () => void;
+  onActivate: (id: number) => void;
+}
+
+function EndpointGroup({
+  title,
+  kind,
+  items,
+  selectedId,
+  creatingKind,
+  onSelect,
+  onAdd,
+  onActivate,
+}: EndpointGroupProps) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between px-2">
+        <span className="text-[11px] uppercase tracking-wide text-stone-400 font-semibold">{title}</span>
+        <button
+          type="button"
+          onClick={onAdd}
+          title="新建"
+          className="p-1 rounded text-stone-400 hover:bg-stone-100 hover:text-violet-500"
+        >
+          <Plus size={12} />
+        </button>
+      </div>
+      {items.length === 0 ? (
+        <div
+          className={`text-xs text-stone-400 italic px-3 py-2 rounded-lg border border-dashed ${
+            creatingKind === kind ? 'border-violet-300 bg-violet-50/40' : 'border-stone-200'
+          }`}
+        >
+          {creatingKind === kind ? '↑ 在右侧填表后保存' : '尚未添加，点 + 新建'}
+        </div>
+      ) : (
+        items.map((e) => {
+          const isSelected = selectedId === e.id;
+          return (
+            <button
+              key={e.id}
+              type="button"
+              onClick={() => onSelect(e.id)}
+              className={`group text-left px-3 py-2 rounded-lg flex items-center gap-2 transition ${
+                isSelected ? 'bg-violet-100 text-violet-900' : 'hover:bg-stone-100'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  e.is_active ? 'bg-emerald-500' : 'bg-stone-300'
+                }`}
+                title={e.is_active ? '当前激活' : '未激活'}
+              />
+              <div className="flex-1 min-w-0">
+                <div className="text-sm truncate">{e.name}</div>
+                <div className="text-[11px] text-stone-400 truncate font-mono">{e.model}</div>
+              </div>
+              {e.is_active ? (
+                <span className="text-[10px] text-emerald-500 font-medium">当前</span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    onActivate(e.id);
+                  }}
+                  title="设为激活"
+                  className="text-[11px] text-violet-500 hover:text-violet-700 font-medium transition"
+                >
+                  激活
+                </button>
+              )}
+            </button>
+          );
+        })
+      )}
+    </div>
+  );
+}

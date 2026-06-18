@@ -1,0 +1,139 @@
+"""
+故事 / 卷 / 资产组（设定组）。
+"""
+from __future__ import annotations
+
+import datetime
+from typing import TYPE_CHECKING
+
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.database import Base
+
+if TYPE_CHECKING:
+    from app.models.chapter import Chapter
+    from app.models.user import User
+
+
+class Story(Base):
+    __tablename__ = "stories"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # PR1 nullable，PR2 改 NOT NULL + 数据回填
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+
+    title: Mapped[str] = mapped_column(String(255), nullable=False, default="未命名故事")
+    description: Mapped[str | None] = mapped_column(Text, nullable=True, default="")
+    cover_image: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    ref_image: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    character_profiles: Mapped[str | None] = mapped_column(Text, nullable=True, default="")
+
+    # 元数据
+    length_type: Mapped[str | None] = mapped_column(String(20), nullable=True, default="long")
+    perspective: Mapped[str | None] = mapped_column(String(20), nullable=True, default="third")
+    audience: Mapped[str | None] = mapped_column(String(20), nullable=True, default="all")
+    genre: Mapped[str | None] = mapped_column(String(40), nullable=True, default="")
+    plots: Mapped[str | None] = mapped_column(Text, nullable=True, default="")  # JSON 字符串
+    moods: Mapped[str | None] = mapped_column(Text, nullable=True, default="")
+    era: Mapped[str | None] = mapped_column(String(40), nullable=True, default="")
+
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, server_default=func.now(), nullable=False, index=True
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    chapters: Mapped[list["Chapter"]] = relationship(
+        "Chapter",
+        back_populates="story",
+        order_by="Chapter.chapter_number",
+        cascade="all, delete-orphan",
+    )
+    asset_groups: Mapped[list["StoryAssetGroup"]] = relationship(
+        "StoryAssetGroup",
+        back_populates="story",
+        order_by="StoryAssetGroup.id",
+        cascade="all, delete-orphan",
+    )
+    volumes: Mapped[list["Volume"]] = relationship(
+        "Volume",
+        back_populates="story",
+        order_by="Volume.volume_number",
+        cascade="all, delete-orphan",
+    )
+
+    @property
+    def has_character_profiles(self) -> bool:
+        return bool((self.character_profiles or "").strip())
+
+
+class Volume(Base):
+    """卷：故事下的章节分组容器。"""
+
+    __tablename__ = "volumes"
+    __table_args__ = (
+        UniqueConstraint("story_id", "volume_number", name="uq_volumes_story_number"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    story_id: Mapped[int] = mapped_column(
+        ForeignKey("stories.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    volume_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    title: Mapped[str] = mapped_column(String(255), nullable=False, default="未命名卷")
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, server_default=func.now(), nullable=False
+    )
+
+    story: Mapped[Story] = relationship("Story", back_populates="volumes")
+    chapters: Mapped[list["Chapter"]] = relationship(
+        "Chapter",
+        back_populates="volume",
+        order_by="Chapter.chapter_number",
+    )
+
+
+class StoryAssetGroup(Base):
+    __tablename__ = "story_asset_groups"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    story_id: Mapped[int] = mapped_column(
+        ForeignKey("stories.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False, default="设定组")
+    character_profiles: Mapped[str | None] = mapped_column(Text, nullable=True, default="")
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, server_default=func.now(), nullable=False
+    )
+
+    story: Mapped[Story] = relationship("Story", back_populates="asset_groups")
+    chapters: Mapped[list["Chapter"]] = relationship(
+        "Chapter", back_populates="asset_group"
+    )
+
+    @property
+    def has_character_profiles(self) -> bool:
+        return bool((self.character_profiles or "").strip())
+
+
+# 用户 + 创建时间（首页书架查询）
+Index("ix_stories_user_created", Story.user_id, Story.created_at.desc())

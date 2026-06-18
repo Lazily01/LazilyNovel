@@ -1,0 +1,107 @@
+"""
+章节 / 聊天消息。
+"""
+from __future__ import annotations
+
+import datetime
+from typing import TYPE_CHECKING
+
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.database import Base
+
+if TYPE_CHECKING:
+    from app.models.manga import MangaImage
+    from app.models.story import Story, StoryAssetGroup, Volume
+
+
+class Chapter(Base):
+    __tablename__ = "chapters"
+    __table_args__ = (
+        UniqueConstraint("story_id", "chapter_number", name="uq_chapters_story_number"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    story_id: Mapped[int] = mapped_column(
+        ForeignKey("stories.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    volume_id: Mapped[int | None] = mapped_column(
+        ForeignKey("volumes.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    chapter_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    title: Mapped[str | None] = mapped_column(String(255), nullable=True, default="")
+
+    novel_content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    content_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    scenes_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    character_profiles: Mapped[str | None] = mapped_column(Text, nullable=True)
+    asset_group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("story_asset_groups.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    ref_image: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    color_mode: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    image_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    story: Mapped["Story"] = relationship("Story", back_populates="chapters")
+    volume: Mapped["Volume | None"] = relationship("Volume", back_populates="chapters")
+    asset_group: Mapped["StoryAssetGroup | None"] = relationship(
+        "StoryAssetGroup", back_populates="chapters"
+    )
+    messages: Mapped[list["ChatMessage"]] = relationship(
+        "ChatMessage",
+        back_populates="chapter",
+        order_by="ChatMessage.created_at",
+        cascade="all, delete-orphan",
+    )
+    images: Mapped[list["MangaImage"]] = relationship(
+        "MangaImage",
+        back_populates="chapter",
+        order_by="MangaImage.image_number",
+        cascade="all, delete-orphan",
+    )
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    chapter_id: Mapped[int] = mapped_column(
+        ForeignKey("chapters.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, server_default=func.now(), nullable=False
+    )
+
+    chapter: Mapped[Chapter] = relationship("Chapter", back_populates="messages")
+
+
+# 复合索引：查章节所有消息按时间排序
+Index("ix_chat_messages_chapter_created", ChatMessage.chapter_id, ChatMessage.created_at)
+# 复合索引：故事下所有章节按号排序（list_chapters）
+Index("ix_chapters_story_number", Chapter.story_id, Chapter.chapter_number)

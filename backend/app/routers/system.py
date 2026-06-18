@@ -1,0 +1,362 @@
+"""系统级路由：首页统计 / 公告 / 图谱诊断。
+
+旧的 /api/test-connection/* 已废弃（被 /api/users/me/llm-endpoints/{id}/test 取代）。
+"""
+from __future__ import annotations
+
+import datetime
+import logging
+import time
+from dataclasses import dataclass, field, asdict
+
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
+
+from app.deps import get_current_user, get_db
+from app.models.chapter import Chapter
+from app.models.story import Story
+from app.models.user import User
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api", tags=["system"])
+
+
+# ─── 首页统计 ────────────────────────────────────
+@router.get("/stats/dashboard")
+def get_dashboard_stats(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    chapters_q = db.query(Chapter)
+    stories_q = db.query(Story)
+    if not user.is_admin:
+        chapters_q = chapters_q.filter(Chapter.user_id == user.id)
+        stories_q = stories_q.filter(Story.user_id == user.id)
+    chapters = chapters_q.all()
+    total_chars = sum(len((c.novel_content or "").strip()) for c in chapters)
+
+    today = datetime.date.today()
+    weekly_trend = [
+        {"date": (today - datetime.timedelta(days=offset)).isoformat(), "chars": 0}
+        for offset in range(6, -1, -1)
+    ]
+    heatmap = [
+        {"date": (today - datetime.timedelta(days=offset)).isoformat(), "chars": 0}
+        for offset in range(89, -1, -1)
+    ]
+
+    return {
+        "total_chars": total_chars,
+        "today_chars": 0,
+        "streak_days": 0,
+        "story_count": stories_q.count(),
+        "chapter_count": len(chapters),
+        "weekly_trend": weekly_trend,
+        "heatmap": heatmap,
+    }
+
+
+@router.get("/announcements")
+def list_announcements():
+    return {
+        "notices": [
+            {
+                "id": 109,
+                "title": "✅ pytest 基线 42 项全绿（E2 已完成）",
+                "summary": "新增 backend/tests/：5 个文件、42 个用例全绿。覆盖：Fernet 加解密 9 项（含损坏密文降级）、限流滑动窗口 + Quota 解析 14 项（虚拟时钟，确定性）、AppError 体系 11 项（5 类 4xx 子类）、单用户鉴权 deps 3 项、拆书核心算法 _normalize_novel_text 6 项。requirements.txt 加 pytest+pytest-asyncio；新增 pytest.ini + conftest（默认 SQLite in-memory + GRAPHITI_ENABLED=false，无外部依赖即可跑）。",
+                "date": "2026-06-19",
+                "tag": "工程",
+            },
+            {
+                "id": 108,
+                "title": "🔒 TypeScript 渐进 strict（E1 已完成）",
+                "summary": "tsconfig.app.json 开启 4 项较安全的 strict 检查：strictBindCallApply / strictFunctionTypes / alwaysStrict / useUnknownInCatchVariables。开启后未引入任何新错误（pre-existing 错误集中在 MangaPanel.tsx + useMangaGeneration.ts，那两个文件后续重构再开 noImplicitAny / strictNullChecks 完整 strict）。",
+                "date": "2026-06-19",
+                "tag": "工程",
+            },
+            {
+                "id": 107,
+                "title": "💬 选区→AI 对话承接闭环（C1+C2 已完成）",
+                "summary": "选区气泡新增「询问」按钮，视觉降级（细分割线 + 灰色），区分一次性变换 vs 多轮对话；右侧栏新增「AI 对话」Tab；点击询问 → 自动展开 AI 助手 → 自动切到 AI 对话 Tab → 选中文字以引用气泡形式插入输入框上方。引用 capturedAt 去重，避免 props 引用变化时重复触发。流式接入 backend LLM 留给 V2，先打通交互骨架。",
+                "date": "2026-06-19",
+                "tag": "新功能",
+            },
+            {
+                "id": 106,
+                "title": "📄 通用写作页 MVP（D1 已完成）",
+                "summary": "新增 GeneralWritePage：6 个模板卡片（散文/短篇小说/短剧脚本/剧本/公众号/小红书），点击选中后下方进入对应模板的编辑器（V2 接入 Tiptap）。侧边栏 “通用写作” 项现可点击。短剧赛道作为「短剧脚本」模板先存在，待数据验证再决定是否独立 Tab。",
+                "date": "2026-06-19",
+                "tag": "新功能",
+            },
+            {
+                "id": 105,
+                "title": "🪄 AI 工具页雏形（B2 已完成）",
+                "summary": "新增 AIToolsPage：6 个工具卡片网格（走向预测/角色推演/角色访谈/小说拆书/灵感种子/名字工坊），独立运行不绑定具体章节。侧边栏 “AI 工具” 项现可点击。当前 V1 是入口 + 占位，V2 复用 PredictionPanel/SimulationPanel/InterviewPanel 组件接入实际工具。",
+                "date": "2026-06-19",
+                "tag": "新功能",
+            },
+            {
+                "id": 104,
+                "title": "🔀 走向预测/角色推演/角色访谈 移出分析 Tab（B1 已完成）",
+                "summary": "右侧栏「分析」Tab 现在只保留与当前正文强相关的 4 项：伏笔追踪 / 大纲偏离度 / 时间线 / 情节脑图。三项 Agent 工具不再绑定具体章节，迁移到顶层「AI 工具」Tab，作为独立工具卡片入口（B2 在做）。原 Panel 组件全部保留，不删代码，AI 工具页直接复用。",
+                "date": "2026-06-19",
+                "tag": "重组",
+            },
+            {
+                "id": 103,
+                "title": "📚 文档补齐：README + ARCHITECTURE（A3 已完成）",
+                "summary": "根目录新增 README.md（产品介绍、目录结构、快速开始、环境变量速查、prod 启动校验、迁移、Tab 导航说明）和 ARCHITECTURE.md（高层架构图、21 路由 / 19 服务速查、数据模型、鉴权现状、异常体系、限流、Graphiti 集成、SSE 流式、前端架构、皮肤系统、已知架构问题、给新人的读代码顺序）。陌生人 30 分钟能看懂。",
+                "date": "2026-06-19",
+                "tag": "文档",
+            },
+            {
+                "id": 102,
+                "title": "🎨 视觉破窗修复（A4 已完成）",
+                "summary": "在 index.css 中补齐 3 个被引用但从未定义的 utility class：manuscript-card（羊皮纸卡片，漫画工坊 + 角色卡片用）、bookmark-button（书签风格按钮）、animate-float-y（上下浮动动画，空状态/loading 用）。三者均与皮肤系统打通：light/sepia/dark 切换下都自洽，不再依赖 !important 硬覆盖。羊皮纸主题不再是空壳。",
+                "date": "2026-06-19",
+                "tag": "视觉",
+            },
+            {
+                "id": 101,
+                "title": "🔐 密钥与配置加固（A2 已完成）",
+                "summary": "新增 .env.example 列出全部字段；docker-compose.yml 的 Neo4j 密码改用 ${NEO4J_PASSWORD}；prod 启动校验扩展为拒绝默认 SECRET_KEY / SQLite / CORS * / Neo4j 默认密码 4 类弱配置；新增 SECURITY.md 记录历史泄露与清理流程。",
+                "date": "2026-06-19",
+                "tag": "安全",
+            },
+            {
+                "id": 100,
+                "title": "🧹 工程纪律整顿（A1 已完成）",
+                "summary": "清理散落文件：3 个 .db 备份移入 backend/var/backups/，根目录的 backend.log/frontend.log 移入各自 logs/，删除全部 .DS_Store。.gitignore 全面重写：新增 *.bak / *.db.backup / *.log / .tasks/ 等规则；移除导致 ARCHITECTURE.md 等文档无法入库的 *.md 全局忽略；start.command 去除硬编码 pyenv 路径，Neo4j 密码改用 ${NEO4J_PASSWORD} 环境变量。",
+                "date": "2026-06-19",
+                "tag": "重构",
+            },
+            {
+                "id": 1,
+                "title": "欢迎来到 LazilyNovel 测试版",
+                "summary": "首页数据看板已上线，码字编辑器即将开放。",
+                "date": "2026-05-19",
+                "tag": "公告",
+            },
+            {
+                "id": 2,
+                "title": "AI 工具集持续打磨中",
+                "summary": "续写 / 灵感 / 审稿 / 漫画工坊 正在串成一条龙。",
+                "date": "2026-05-15",
+                "tag": "更新",
+            },
+        ],
+        "tips": [
+            {"id": 1, "title": "用对话开篇，AI 会接得更顺", "date": "2026-05-12"},
+            {"id": 2, "title": "每章先列分镜，再补正文，效率翻倍", "date": "2026-05-08"},
+        ],
+        "changelog": [
+            {"id": 1, "title": "v0.3 · 首页改版,加入数据看板", "date": "2026-05-19"},
+            {"id": 2, "title": "v0.2 · 漫画工坊接入 Image2 高清模式", "date": "2026-05-10"},
+        ],
+    }
+
+
+# ─── 图谱诊断 ────────────────────────────────────
+
+@dataclass
+class CheckResult:
+    name: str
+    ok: bool
+    detail: str = ""
+    latency_ms: float = 0.0
+
+
+@dataclass
+class DiagnosticsResult:
+    text_llm: CheckResult = field(default_factory=lambda: CheckResult(name="文本LLM", ok=False))
+    embedding: CheckResult = field(default_factory=lambda: CheckResult(name="Embedding", ok=False))
+    neo4j: CheckResult = field(default_factory=lambda: CheckResult(name="Neo4j图数据库", ok=False))
+    mini_extraction: CheckResult = field(default_factory=lambda: CheckResult(name="实体提取测试", ok=False))
+    overall_ok: bool = False
+
+    def to_dict(self):
+        return {
+            "checks": [asdict(self.text_llm), asdict(self.embedding), asdict(self.neo4j), asdict(self.mini_extraction)],
+            "overall_ok": self.overall_ok,
+        }
+
+
+SAMPLE_TEXT = """秦朝从面试公司里出来，一脸沮丧。他母亲难产去世，父亲在他五岁时离奇失踪。
+他靠着爷爷捡垃圾的微薄收入长大。回到家，房东张大爷骂道："再不交房租，把你的铺盖卷丢出去！" """
+
+
+@router.post("/diagnostics", response_model=dict)
+async def run_diagnostics(user: User = Depends(get_current_user)):
+    """运行知识图谱全链路诊断：文本LLM → Embedding → Neo4j → 实体提取。"""
+    result = DiagnosticsResult()
+
+    # 1. 文本 LLM 连通性
+    t0 = time.monotonic()
+    result.text_llm = await _check_text_llm()
+    result.text_llm.latency_ms = round((time.monotonic() - t0) * 1000)
+
+    # 2. Embedding 连通性
+    t0 = time.monotonic()
+    result.embedding = await _check_embedding()
+    result.embedding.latency_ms = round((time.monotonic() - t0) * 1000)
+
+    # 3. Neo4j 连通性
+    t0 = time.monotonic()
+    result.neo4j = await _check_neo4j()
+    result.neo4j.latency_ms = round((time.monotonic() - t0) * 1000)
+
+    # 4. 迷你提取测试（仅当前三步都通过时执行）
+    if result.text_llm.ok and result.embedding.ok and result.neo4j.ok:
+        t0 = time.monotonic()
+        result.mini_extraction = await _check_extraction()
+        result.mini_extraction.latency_ms = round((time.monotonic() - t0) * 1000)
+    else:
+        result.mini_extraction = CheckResult(
+            name="实体提取测试", ok=False,
+            detail="前置检查未通过，跳过提取测试",
+        )
+
+    result.overall_ok = all([
+        result.text_llm.ok, result.embedding.ok,
+        result.neo4j.ok, result.mini_extraction.ok,
+    ])
+    return result.to_dict()
+
+
+async def _check_text_llm() -> CheckResult:
+    """用闲聊请求测试文本 LLM 连通性。"""
+    from app.core.database import SessionLocal
+    from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+    from app.services import llm_endpoint_service
+
+    db = SessionLocal()
+    try:
+        ep = db.query(LLMEndpoint).filter(
+            LLMEndpoint.is_active == True,
+            LLMEndpoint.kind == LLMEndpointKind.text,
+        ).first()
+        if not ep:
+            return CheckResult(name="文本LLM", ok=False, detail="未找到激活的文本端点")
+        api_key = llm_endpoint_service.decode_api_key(ep)
+    finally:
+        db.close()
+
+    from openai import AsyncOpenAI
+    from app.utils.retry import call_with_retry
+
+    client = AsyncOpenAI(api_key=api_key, base_url=ep.base_url)
+    try:
+        resp = await call_with_retry(
+            lambda: client.chat.completions.create(
+                model=ep.model, messages=[{"role": "user", "content": "请回复一个词：测试成功"}], max_tokens=20,
+            ),
+            max_retries=1,
+        )
+        content = (resp.choices[0].message.content or "").strip()
+        if content:
+            return CheckResult(name="文本LLM", ok=True, detail=f"模型 {ep.model} 响应正常")
+        return CheckResult(name="文本LLM", ok=False, detail=f"模型 {ep.model} 返回空内容")
+    except Exception as e:
+        return CheckResult(name="文本LLM", ok=False, detail=f"{type(e).__name__}: {e}")
+
+
+async def _check_embedding() -> CheckResult:
+    """测试 embedding 连通性：优先 UI 端点，其次 build_embedder_auto。"""
+    from app.core.database import SessionLocal
+    from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+    from app.services import llm_endpoint_service, embedding_service
+
+    db = SessionLocal()
+    try:
+        emb_ep = db.query(LLMEndpoint).filter(
+            LLMEndpoint.is_active == True,
+            LLMEndpoint.kind == LLMEndpointKind.embedding,
+        ).first()
+        if emb_ep:
+            api_key = llm_endpoint_service.decode_api_key(emb_ep)
+            embedder = embedding_service.build_embedder_from_endpoint(
+                base_url=emb_ep.base_url, api_key=api_key, model=emb_ep.model,
+            )
+        else:
+            embedder = embedding_service.build_embedder_auto()
+    finally:
+        db.close()
+
+    if embedder is None:
+        return CheckResult(name="Embedding", ok=False, detail="无法创建 embedding 实例")
+
+    try:
+        vec = await embedder.create(["ping"])
+        # OllamaEmbedder 返回 list[float]；其他返回 list[list[float]]
+        dim = len(vec[0]) if vec and isinstance(vec[0], list) else (len(vec) if vec else 0)
+        return CheckResult(name="Embedding", ok=dim > 0, detail=f"向量维度 {dim}")
+    except Exception as e:
+        return CheckResult(name="Embedding", ok=False, detail=f"{type(e).__name__}: {e}")
+
+
+async def _check_neo4j() -> CheckResult:
+    """测试 Neo4j 连通性。"""
+    from neo4j import GraphDatabase
+    from app.core.config import settings
+
+    try:
+        driver = GraphDatabase.driver(settings.neo4j_uri, auth=(settings.neo4j_user, settings.neo4j_password))
+        with driver.session() as session:
+            result = session.run("RETURN 1 AS n")
+            record = result.single()
+            if record and record["n"] == 1:
+                return CheckResult(name="Neo4j图数据库", ok=True, detail="连接正常")
+            return CheckResult(name="Neo4j图数据库", ok=False, detail="查询返回异常")
+    except Exception as e:
+        return CheckResult(name="Neo4j图数据库", ok=False, detail=f"{type(e).__name__}: {e}")
+
+
+async def _check_extraction() -> CheckResult:
+    """用示例文本做一次完整的实体提取，验证 Graphiti 全链路。"""
+    import uuid
+    from datetime import datetime, timezone
+
+    from graphiti_core.nodes import EpisodeType
+
+    from app.services.novel_graph_service import (
+        NOVEL_EDGE_TYPE_MAP,
+        NOVEL_EDGE_TYPES,
+        NOVEL_ENTITY_TYPES,
+        NOVEL_EXTRACTION_INSTRUCTIONS,
+        get_graphiti,
+    )
+
+    graphiti = await get_graphiti()
+    if graphiti is None:
+        return CheckResult(name="实体提取测试", ok=False, detail="Graphiti 未初始化")
+
+    try:
+        result = await graphiti.add_episode(
+            name=f"诊断测试-{uuid.uuid4().hex[:6]}",
+            episode_body=SAMPLE_TEXT,
+            source_description="系统诊断自动测试",
+            reference_time=datetime.now(timezone.utc),
+            source=EpisodeType.text,
+            group_id="diagnostics-test",
+            entity_types=NOVEL_ENTITY_TYPES,
+            edge_types=NOVEL_EDGE_TYPES,
+            edge_type_map=NOVEL_EDGE_TYPE_MAP,
+            custom_extraction_instructions=NOVEL_EXTRACTION_INSTRUCTIONS,
+            previous_episode_uuids=None,
+        )
+        n_nodes = len(result.nodes) if result.nodes else 0
+        n_edges = len(result.edges) if result.edges else 0
+        if n_nodes == 0 and n_edges == 0:
+            # 可能是文本 LLM 不支持结构化输出
+            return CheckResult(
+                name="实体提取测试", ok=False,
+                detail="提取到 0 个实体 & 0 条关系，文本 LLM 可能不支持 json_schema 结构化输出",
+            )
+        nodes_preview = ", ".join(n.name for n in (result.nodes or [])[:5])
+        return CheckResult(
+            name="实体提取测试", ok=True,
+            detail=f"提取 {n_nodes} 实体, {n_edges} 关系: {nodes_preview}",
+        )
+    except Exception as e:
+        return CheckResult(name="实体提取测试", ok=False, detail=f"{type(e).__name__}: {e}")

@@ -1,0 +1,386 @@
+"""故事整体导入 / 导出（zip 包）。"""
+from __future__ import annotations
+
+import datetime
+import io
+import json
+import uuid
+import zipfile
+from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.logging import get_logger
+from app.core.storage import ALLOWED_IMAGE_SUFFIXES, storage
+from app.deps import get_current_user, get_db, get_owned_story
+from app.exceptions import BadRequest, PayloadTooLarge
+from app.models.chapter import Chapter, ChatMessage
+from app.models.manga import MangaImage
+from app.models.story import Story, StoryAssetGroup
+from app.models.user import User
+from app.services import story_service
+from app.services.paths import (
+    asset_group_ref_dir,
+    chapter_dir,
+    chapter_ref_dir,
+    cover_relpath,
+    from_db_image_path,
+    story_ref_dir,
+)
+from app.utils.helpers import iso
+from app.utils.scenes import parse_scenes_text, serialize_scenes
+
+logger = get_logger("routers.import_export")
+
+router = APIRouter(prefix="/api/stories", tags=["import-export"], dependencies=[Depends(get_current_user)])
+
+
+EXPORT_FORMAT = "lazilynovel.story.export"
+LEGACY_EXPORT_FORMATS = {"lorevista.story.export"}
+EXPORT_VERSION = 2
+
+
+def _safe_zip_name(name: str) -> str:
+    clean = name.replace("\\", "/").lstrip("/")
+    if not clean or clean.startswith("../") or "/../" in clean or clean == "..":
+        raise BadRequest("Invalid export asset path")
+    return clean
+
+
+def _zip_add_storage(zf: zipfile.ZipFile, added: set[str], zip_name: str, rel_path: str | None) -> str | None:
+    if not rel_path:
+        return None
+    if not storage.exists(rel_path):
+        return None
+    abs_path = storage.resolve(rel_path)
+    if not abs_path.is_file():
+        return None
+    safe = _safe_zip_name(zip_name)
+    if safe not in added:
+        zf.write(abs_path, safe)
+        added.add(safe)
+    return safe
+
+
+def _list_dir_files(rel_dir: str) -> list[str]:
+    return storage.list_files(rel_dir, ALLOWED_IMAGE_SUFFIXES)
+
+
+@router.get("/{story_id}/export")
+def export_story(story: Story = Depends(get_owned_story)):
+    buf = io.BytesIO()
+    manifest: dict = {
+        "format": EXPORT_FORMAT,
+        "version": EXPORT_VERSION,
+        "exported_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "story": {
+            "title": story.title,
+            "description": story.description or "",
+            "character_profiles": story.character_profiles or "",
+            "created_at": iso(story.created_at),
+            "cover_image": None,
+            "ref_images": [],
+            "asset_groups": [],
+            "chapters": [],
+        },
+    }
+
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        added: set[str] = set()
+        asset_group_keys: dict[int, str] = {}
+
+        # cover
+        if story.cover_image:
+            cover_rel = from_db_image_path(story.cover_image)
+            if cover_rel:
+                ext = Path(cover_rel).suffix or ".png"
+                manifest["story"]["cover_image"] = _zip_add_storage(zf, added, f"assets/cover{ext}", cover_rel)
+
+        # story refs
+        for idx, rel in enumerate(_list_dir_files(story_ref_dir(story.id)), start=1):
+            ext = Path(rel).suffix or ".png"
+            asset = _zip_add_storage(zf, added, f"assets/story_ref_images/{idx:03d}{ext}", rel)
+            if asset:
+                manifest["story"]["ref_images"].append(asset)
+
+        # 兼容老 DB 字段
+        if story.ref_image:
+            old_rel = from_db_image_path(story.ref_image)
+            if old_rel and storage.exists(old_rel):
+                idx = len(manifest["story"]["ref_images"]) + 1
+                ext = Path(old_rel).suffix or ".png"
+                asset = _zip_add_storage(zf, added, f"assets/story_ref_images/{idx:03d}{ext}", old_rel)
+                if asset:
+                    manifest["story"]["ref_images"].append(asset)
+
+        # asset groups
+        for group_idx, group in enumerate(story.asset_groups, start=1):
+            key = f"group_{group_idx:03d}"
+            asset_group_keys[group.id] = key
+            gm = {
+                "key": key,
+                "name": group.name,
+                "character_profiles": group.character_profiles or "",
+                "ref_images": [],
+            }
+            for ref_idx, rel in enumerate(_list_dir_files(asset_group_ref_dir(group.id)), start=1):
+                ext = Path(rel).suffix or ".png"
+                asset = _zip_add_storage(
+                    zf, added, f"assets/asset_groups/{key}/ref_images/{ref_idx:03d}{ext}", rel
+                )
+                if asset:
+                    gm["ref_images"].append(asset)
+            manifest["story"]["asset_groups"].append(gm)
+
+        # chapters
+        for chapter in story.chapters:
+            scenes = parse_scenes_text(chapter.scenes_text)
+            cm = {
+                "chapter_number": chapter.chapter_number,
+                "novel_content": chapter.novel_content or "",
+                "content_source": chapter.content_source,
+                "scenes_text": serialize_scenes(scenes) if scenes else "",
+                "character_profiles": chapter.character_profiles or "",
+                "asset_group_key": asset_group_keys.get(chapter.asset_group_id) if chapter.asset_group_id else None,
+                "color_mode": chapter.color_mode if chapter.color_mode in ("bw", "color") else None,
+                "image_count": chapter.image_count,
+                "created_at": iso(chapter.created_at),
+                "messages": [
+                    {"role": m.role, "content": m.content, "created_at": iso(m.created_at)}
+                    for m in chapter.messages
+                ],
+                "ref_images": [],
+                "images": [],
+            }
+            chapter_prefix = f"assets/chapters/{chapter.chapter_number:03d}"
+
+            for idx, rel in enumerate(_list_dir_files(chapter_ref_dir(chapter.id)), start=1):
+                ext = Path(rel).suffix or ".png"
+                asset = _zip_add_storage(zf, added, f"{chapter_prefix}/ref_images/{idx:03d}{ext}", rel)
+                if asset:
+                    cm["ref_images"].append(asset)
+
+            for img in chapter.images:
+                rel = from_db_image_path(img.image_path)
+                ext = Path(rel).suffix.lower() if rel else ".png"
+                asset = _zip_add_storage(zf, added, f"{chapter_prefix}/images/{img.image_number:03d}{ext}", rel)
+                cm["images"].append(
+                    {
+                        "image_number": img.image_number,
+                        "image_path": asset,
+                        "prompt": img.prompt or "",
+                        "created_at": iso(img.created_at),
+                    }
+                )
+            manifest["story"]["chapters"].append(cm)
+
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+
+    buf.seek(0)
+    safe_title = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in story.title).strip("_")
+    safe_title = safe_title or f"story_{story.id}"
+    download_name = f"{safe_title}_lazilynovel.zip"
+    headers = {
+        "Content-Disposition": (
+            f'attachment; filename="story_{story.id}_lazilynovel.zip"; '
+            f"filename*=UTF-8''{quote(download_name)}"
+        )
+    }
+    return StreamingResponse(buf, media_type="application/zip", headers=headers)
+
+
+def _require_zip_member(zf: zipfile.ZipFile, name: str | None) -> str | None:
+    if not name:
+        return None
+    clean = _safe_zip_name(name)
+    if clean not in zf.namelist():
+        raise BadRequest(f"Missing asset in import package: {clean}")
+    info = zf.getinfo(clean)
+    if info.is_dir():
+        raise BadRequest(f"Asset is a directory: {clean}")
+    if Path(clean).suffix.lower() not in ALLOWED_IMAGE_SUFFIXES:
+        raise BadRequest(f"Unsupported image type: {clean}")
+    return clean
+
+
+def _copy_zip_asset(zf: zipfile.ZipFile, member: str | None, target_rel: str) -> bool:
+    member = _require_zip_member(zf, member)
+    if not member:
+        return False
+    storage.write_bytes(target_rel, zf.read(member))
+    return True
+
+
+@router.post("/import")
+async def import_story(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    body = await request.body()
+    if not body:
+        raise BadRequest("Import package is empty")
+    if len(body) > settings.max_import_zip_bytes:
+        raise PayloadTooLarge(
+            f"Import package too large. Max {settings.max_import_zip_bytes // (1024 * 1024)}MB"
+        )
+    logger.info("Import package received: %.1f MB", len(body) / (1024 * 1024))
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(body)) as zf:
+            if "manifest.json" not in zf.namelist():
+                raise BadRequest("Import package is missing manifest.json")
+            total = sum(info.file_size for info in zf.infolist())
+            if total > settings.max_import_zip_bytes:
+                raise PayloadTooLarge(
+                    f"Import package expands beyond {settings.max_import_zip_bytes // (1024 * 1024)}MB"
+                )
+
+            try:
+                manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise BadRequest("Invalid manifest.json") from exc
+
+            fmt = manifest.get("format")
+            if fmt != EXPORT_FORMAT and fmt not in LEGACY_EXPORT_FORMATS:
+                raise BadRequest("Unsupported import package format")
+            if int(manifest.get("version", 0)) > EXPORT_VERSION:
+                raise BadRequest("Import package was created by a newer app version")
+
+            story_data = manifest.get("story")
+            if not isinstance(story_data, dict):
+                raise BadRequest("Invalid story data")
+            chapters_data = story_data.get("chapters", [])
+            if not isinstance(chapters_data, list):
+                raise BadRequest("Invalid chapters data")
+            chapter_numbers = [int(c.get("chapter_number", 0)) for c in chapters_data if isinstance(c, dict)]
+            if len(chapter_numbers) != len(set(chapter_numbers)):
+                raise BadRequest("Duplicate chapter numbers")
+
+            story = Story(
+                user_id=user.id,
+                title=str(story_data.get("title") or "Imported Story"),
+                description=str(story_data.get("description") or ""),
+                character_profiles=str(story_data.get("character_profiles") or ""),
+            )
+            db.add(story)
+            db.flush()
+
+            cover_member = _require_zip_member(zf, story_data.get("cover_image"))
+            if cover_member:
+                ext = Path(cover_member).suffix.lower() or ".png"
+                filename = f"cover_{story.id}_{uuid.uuid4().hex[:8]}{ext}"
+                _copy_zip_asset(zf, cover_member, cover_relpath(filename))
+                story.cover_image = f"manga_outputs/{cover_relpath(filename)}"
+
+            for ref_member in story_data.get("ref_images", []) or []:
+                member = _require_zip_member(zf, ref_member)
+                if not member:
+                    continue
+                ext = Path(member).suffix.lower() or ".png"
+                filename = f"ref_{uuid.uuid4().hex[:8]}{ext}"
+                _copy_zip_asset(zf, member, f"{story_ref_dir(story.id)}/{filename}")
+
+            group_key_to_id: dict[str, int] = {}
+            for group_idx, gd in enumerate(story_data.get("asset_groups", []) or [], start=1):
+                if not isinstance(gd, dict):
+                    continue
+                key = str(gd.get("key") or f"group_{group_idx:03d}")
+                group = StoryAssetGroup(
+                    user_id=user.id,
+                    story_id=story.id,
+                    name=str(gd.get("name") or f"设定组 {group_idx}")[:120],
+                    character_profiles=str(gd.get("character_profiles") or ""),
+                )
+                db.add(group)
+                db.flush()
+                group_key_to_id[key] = group.id
+                for ref_member in gd.get("ref_images", []) or []:
+                    member = _require_zip_member(zf, ref_member)
+                    if not member:
+                        continue
+                    ext = Path(member).suffix.lower() or ".png"
+                    filename = f"ref_{uuid.uuid4().hex[:8]}{ext}"
+                    _copy_zip_asset(zf, member, f"{asset_group_ref_dir(group.id)}/{filename}")
+
+            for cd in sorted(chapters_data, key=lambda c: int(c.get("chapter_number", 0))):
+                if not isinstance(cd, dict):
+                    raise BadRequest("Invalid chapter entry")
+                chapter_number = int(cd.get("chapter_number") or 0)
+                if chapter_number <= 0:
+                    raise BadRequest("Chapter numbers must be positive")
+                chapter = Chapter(
+                    user_id=user.id,
+                    story_id=story.id,
+                    chapter_number=chapter_number,
+                    novel_content=str(cd.get("novel_content") or ""),
+                    content_source=cd.get("content_source"),
+                    scenes_text=str(cd.get("scenes_text") or ""),
+                    character_profiles=str(cd.get("character_profiles") or "") or None,
+                    asset_group_id=group_key_to_id.get(str(cd.get("asset_group_key") or "")) or None,
+                    color_mode=cd.get("color_mode") if cd.get("color_mode") in ("bw", "color") else None,
+                    image_count=cd.get("image_count")
+                    if cd.get("image_count") in [4, 6, 8, 10, 12, 15, 20]
+                    else None,
+                )
+                db.add(chapter)
+                db.flush()
+
+                for md in cd.get("messages", []) or []:
+                    if not isinstance(md, dict):
+                        continue
+                    role = str(md.get("role") or "")
+                    content = str(md.get("content") or "")
+                    if role in ("user", "assistant", "system") and content:
+                        db.add(ChatMessage(user_id=user.id, chapter_id=chapter.id, role=role, content=content))
+
+                for ref_member in cd.get("ref_images", []) or []:
+                    member = _require_zip_member(zf, ref_member)
+                    if not member:
+                        continue
+                    ext = Path(member).suffix.lower() or ".png"
+                    filename = f"ref_{uuid.uuid4().hex[:8]}{ext}"
+                    _copy_zip_asset(zf, member, f"{chapter_ref_dir(chapter.id)}/{filename}")
+
+                for img_data in sorted(cd.get("images", []) or [], key=lambda i: int(i.get("image_number", 0))):
+                    if not isinstance(img_data, dict):
+                        continue
+                    n = int(img_data.get("image_number") or 0)
+                    if n <= 0:
+                        continue
+                    member = _require_zip_member(zf, img_data.get("image_path"))
+                    if not member:
+                        continue
+                    ext = Path(member).suffix.lower() or ".png"
+                    filename = f"panel_{n:02d}_{uuid.uuid4().hex[:8]}{ext}"
+                    _copy_zip_asset(zf, member, f"{chapter_dir(chapter.id)}/{filename}")
+                    db.add(
+                        MangaImage(
+                            user_id=user.id,
+                            chapter_id=chapter.id,
+                            image_number=n,
+                            image_path=f"manga_outputs/{chapter_dir(chapter.id)}/{filename}",
+                            prompt=str(img_data.get("prompt") or ""),
+                        )
+                    )
+
+            if not chapters_data:
+                db.add(Chapter(user_id=user.id, story_id=story.id, chapter_number=1))
+
+            db.commit()
+            db.refresh(story)
+            return story_service.serialize_story(story)
+    except zipfile.BadZipFile as exc:
+        db.rollback()
+        raise BadRequest("Import package is not a valid zip file") from exc
+    except BadRequest:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        logger.exception("Failed to import story package")
+        raise

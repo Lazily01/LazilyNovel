@@ -1,0 +1,88 @@
+/**
+ * WritePage 共享类型与常量。
+ * 所有内部子组件 import 自这里，主体 WritePage 也共用。
+ */
+import {
+  Box,
+  BookOpen,
+  Clock,
+  Feather,
+  GitBranch,
+  IdCard,
+  ListTree,
+  MapPin,
+  PenLine,
+  Replace,
+  UserRound,
+  UsersRound,
+} from 'lucide-react';
+import type { AIAction } from '../../api';
+
+export type AssistantTab = 'analysis' | 'settings' | 'chat';
+export type WriteMode = 'chapter' | 'characters' | 'characterEdit';
+export type CharacterRoleType = 'main' | 'secondary';
+
+export interface AssistantStudioItem {
+  title: string;
+  description: string;
+  icon: React.ComponentType<{ size?: number; className?: string }>;
+  cardClassName: string;
+  iconClassName: string;
+  badge?: string;
+}
+
+export interface AssistantSettingItem {
+  title: string;
+  icon: React.ComponentType<{ size?: number; className?: string }>;
+}
+
+export interface CharacterOption {
+  id: string;
+  name: string;
+  roleType: CharacterRoleType;
+  gender: '男' | '女' | '未知';
+  tag: string;
+  personality: string;
+}
+
+export interface AIButton {
+  action: AIAction;
+  label: string;
+  icon: React.ComponentType<{ size?: number; className?: string }>;
+  hint: string;
+  needSelection: boolean;
+  primary?: boolean;
+}
+
+export const LS_INLINE_COMPLETE = 'lazilynovel.inlineComplete';
+
+export const AI_BUTTONS: AIButton[] = [
+  { action: 'continue', label: '续写正文', icon: Feather, hint: '基于当前正文继续写下一段', needSelection: false, primary: true },
+  { action: 'longer', label: '续写情节', icon: PenLine, hint: '选中一段剧情后扩写情节细节', needSelection: true, primary: true },
+  { action: 'rewrite', label: '替换', icon: Replace, hint: '用新的表达替换选中文字', needSelection: true },
+];
+
+export const ASSISTANT_TABS: { key: AssistantTab; label: string }[] = [
+  { key: 'analysis', label: '分析' },
+  { key: 'settings', label: '设定' },
+  { key: 'chat', label: 'AI 对话' },
+];
+
+export const ASSISTANT_STUDIO_ITEMS: AssistantStudioItem[] = [
+  // ─── 走向预测 / 角色推演 / 角色访谈 已迁移至顶层「AI 工具」Tab ───
+  // 那三个工具不绑定具体章节，独立运行更合理；分析 Tab 保留与"当前正文"强相关的 4 项。
+  { title: '伏笔追踪', description: '追踪未收束的伏笔和悬念。', icon: BookOpen, cardClassName: 'bg-teal-50 text-teal-900', iconClassName: 'text-teal-600' },
+  { title: '大纲偏离度', description: '对照预设大纲，提示偏离剧情线。', icon: ListTree, cardClassName: 'bg-amber-50 text-amber-900', iconClassName: 'text-amber-700', badge: 'BETA' },
+  { title: '时间线', description: '抽取章节时间节点并顺序排列。', icon: Clock, cardClassName: 'bg-emerald-50 text-emerald-900', iconClassName: 'text-emerald-700' },
+  { title: '情节脑图', description: '整理伏笔、冲突与转折结构。', icon: GitBranch, cardClassName: 'bg-fuchsia-50 text-fuchsia-900', iconClassName: 'text-fuchsia-700' },
+];
+
+export const ASSISTANT_SETTING_ITEMS: AssistantSettingItem[] = [
+  { title: '角色', icon: UserRound },
+  { title: '背景', icon: IdCard },
+  { title: '势力', icon: UsersRound },
+  { title: '地点', icon: MapPin },
+  { title: '物品', icon: Box },
+];
+
+export const CHARACTER_OPTIONS: CharacterOption[] = [];

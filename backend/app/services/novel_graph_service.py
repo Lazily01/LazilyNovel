@@ -1,0 +1,1029 @@
+"""
+小说知识图谱服务。
+
+基于 Graphiti + Neo4j，将小说分章灌入知识图谱，自动提取：
+- 人物（Character）：姓名、性格、动机、当前状态
+- 地点（Location）：场景描述
+- 势力/组织（Faction）：阵营、目标
+- 事件（Event）：关键情节
+- 伏笔（Foreshadowing）：已埋/已收/悬而未决
+
+支持 10 万字级别：分章灌入，图谱自动关联跨章同一实体。
+推演时用图谱检索替代全文截断，精准召回。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+from pydantic import BaseModel, Field
+
+from app.core.config import settings
+from app.core.logging import get_logger
+from app.exceptions import BadRequest, UpstreamError
+
+logger = get_logger("services.novel_graph")
+
+
+# ─── 小说本体定义（Graphiti 用 Pydantic 模型定义实体/关系类型） ──────
+
+class CharacterEntity(BaseModel):
+    """小说角色"""
+    full_name: str = Field(description="角色全名")
+    role_type: str = Field(description="主角/配角/反派/导师/路人等")
+    personality: str = Field(description="性格核心词，2-3个")
+    motivation: str = Field(description="该角色目前最核心的动机/目标")
+    behavior_tendency: str = Field(description="主动/被动、合作/对抗、理性/感性")
+    current_state: str = Field(description="该角色当前处境，一句话概括")
+
+
+class LocationEntity(BaseModel):
+    """地点/场景"""
+    location_name: str = Field(description="地点名称")
+    description: str = Field(description="场景描述")
+    era: str = Field(default="", description="时代背景")
+
+
+class FactionEntity(BaseModel):
+    """势力/组织"""
+    faction_name: str = Field(description="势力名称")
+    goal: str = Field(description="势力核心目标")
+    stance: str = Field(default="", description="立场倾向")
+
+
+class ForeshadowingEntity(BaseModel):
+    """伏笔/悬念"""
+    content: str = Field(description="伏笔内容")
+    status: str = Field(description="已埋/已收/悬而未决")
+    related_characters: str = Field(default="", description="关联角色，逗号分隔")
+
+
+class EventEntity(BaseModel):
+    """关键事件"""
+    event_name: str = Field(description="事件概述")
+    chapter: str = Field(default="", description="发生在哪一章")
+    impact: str = Field(default="", description="事件影响")
+
+
+# 关系类型
+class RelationshipEdge(BaseModel):
+    """角色关系"""
+    relation_type: str = Field(description="关系类型：敌对/盟友/暗恋/师徒/亲子/从属等")
+    description: str = Field(default="", description="关系补充说明")
+
+
+class ParticipatesEdge(BaseModel):
+    """参与关系（角色↔事件）"""
+    role: str = Field(description="在该事件中的角色：发起者/受害者/旁观者等")
+
+
+class BelongsToEdge(BaseModel):
+    """从属关系（角色↔势力）"""
+    position: str = Field(default="", description="在势力中的地位")
+
+
+class OccursAtEdge(BaseModel):
+    """发生地点（事件↔地点）"""
+    time_hint: str = Field(default="", description="时间线索")
+
+
+class ForeshadowedByEdge(BaseModel):
+    """伏笔关联（伏笔↔角色/事件）"""
+    hint: str = Field(default="", description="伏笔线索描述")
+
+
+# 注册本体
+NOVEL_ENTITY_TYPES: dict[str, type[BaseModel]] = {
+    "Character": CharacterEntity,
+    "Location": LocationEntity,
+    "Faction": FactionEntity,
+    "Foreshadowing": ForeshadowingEntity,
+    "Event": EventEntity,
+}
+
+NOVEL_EDGE_TYPES: dict[str, type[BaseModel]] = {
+    "RELATES_TO": RelationshipEdge,
+    "PARTICIPATES": ParticipatesEdge,
+    "BELONGS_TO": BelongsToEdge,
+    "OCCURS_AT": OccursAtEdge,
+    "FORESHADOWED_BY": ForeshadowedByEdge,
+}
+
+# 关系方向映射：(source_type, target_type) -> [edge_type_names]
+NOVEL_EDGE_TYPE_MAP: dict[tuple[str, str], list[str]] = {
+    ("Character", "Character"): ["RELATES_TO"],
+    ("Character", "Event"): ["PARTICIPATES"],
+    ("Character", "Faction"): ["BELONGS_TO"],
+    ("Character", "Foreshadowing"): ["FORESHADOWED_BY"],
+    ("Event", "Location"): ["OCCURS_AT"],
+    ("Event", "Foreshadowing"): ["FORESHADOWED_BY"],
+}
+
+# 自定义提取指令（告诉 LLM 怎么从小说中提取）
+NOVEL_EXTRACTION_INSTRUCTIONS = """
+你正在分析一部小说。请从文本中提取以下类型的实体和关系：
+
+实体类型：
+- Character（角色）：小说中出现的人物，提取其姓名、性格、动机、当前处境
+- Location（地点）：故事发生的场景地点
+- Faction（势力）：组织、阵营、帮派
+- Foreshadowing（伏笔）：已埋下但尚未收束的悬念、预言、暗示
+- Event（事件）：关键情节转折点
+
+关系类型：
+- RELATES_TO：角色之间的关系（敌对/盟友/暗恋/师徒/亲子等）
+- PARTICIPATES：角色参与某事件
+- BELONGS_TO：角色从属于某势力
+- OCCURS_AT：事件发生在某地点
+- FORESHADOWED_BY：伏笔与角色/事件的关联
+
+注意：
+1. 角色名必须使用全名/常用名，不要带"同学""小姐""老板"等称谓后缀
+   正确：秦朝 ｜ 错误：秦朝同学、秦老板
+2. 同一个角色在不同章节出现时，必须使用一致的名字
+3. 伏笔状态必须准确标注：
+   - pending（已埋）：刚在本章首次埋下，尚未有任何回应
+   - paid_off（已收）：之前埋下的伏笔在本章被明确回应/揭晓
+   - dropped（已废弃）：该伏笔线索已明确被作者抛弃或不再成立
+   重要：如果一条伏笔在前几章是 pending，但本章给出了回应，必须将其 status 改为 paid_off 并说明回应的内容
+   重要：如果一条伏笔在前几章是 pending，本章继续铺垫但未揭晓，保持 pending 并更新 content 补充新的铺垫细节
+4. 性格和动机要基于文本描述，不要臆造
+"""
+
+
+# ─── Graphiti 客户端管理 ─────────────────────────────
+
+_graphiti_instance = None
+
+
+async def get_graphiti():
+    """获取或创建 Graphiti 单例。Neo4j 不可用时返回 None。"""
+    global _graphiti_instance
+    if not settings.graphiti_enabled:
+        return None
+    if _graphiti_instance is not None:
+        return _graphiti_instance
+
+    try:
+        from graphiti_core import Graphiti
+        from graphiti_core.cross_encoder.openai_reranker_client import OpenAIRerankerClient
+        from graphiti_core.llm_client.config import LLMConfig
+
+        # 用后端已配置的 LLM 端点作为 Graphiti 的 LLM
+        from app.services import llm_endpoint_service
+        from app.services.graphiti_compat import ChatCompletionsClient
+        from app.core.database import SessionLocal
+
+        db = SessionLocal()
+        try:
+            from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+            ep = db.query(LLMEndpoint).filter(
+                LLMEndpoint.is_active == True,
+                LLMEndpoint.kind == LLMEndpointKind.text
+            ).first()
+            if not ep:
+                logger.warning("未找到活跃的文本端点，Graphiti 无法初始化")
+                return None
+
+            api_key = llm_endpoint_service.decode_api_key(ep)
+
+            llm_config = LLMConfig(
+                api_key=api_key,
+                model=ep.model,
+                base_url=ep.base_url,
+                small_model=ep.model,  # 避免回退到 Graphiti 默认的 gpt-4.1-nano
+            )
+            extraction_mode = getattr(ep, "extraction_mode", "json_schema")
+            llm_client = ChatCompletionsClient(config=llm_config, extraction_mode=extraction_mode)
+            logger.info("Graphiti 提取模式: %s", extraction_mode)
+
+            # Embedding：优先 UI 端点 > Ollama > 本地 BGE-M3
+            from app.services.embedding_service import build_embedder_auto, build_embedder_from_endpoint
+            emb_ep = db.query(LLMEndpoint).filter(
+                LLMEndpoint.is_active == True,
+                LLMEndpoint.kind == LLMEndpointKind.embedding
+            ).first()
+            if emb_ep:
+                emb_api_key = llm_endpoint_service.decode_api_key(emb_ep)
+                embedder = build_embedder_from_endpoint(
+                    base_url=emb_ep.base_url,
+                    api_key=emb_api_key,
+                    model=emb_ep.model,
+                )
+            else:
+                embedder = build_embedder_auto()
+
+            # reranker 仅在检索时使用，复用聊天模型；灌入阶段不触发
+            cross_encoder = OpenAIRerankerClient(config=llm_config)
+        finally:
+            db.close()
+
+        graphiti = Graphiti(
+            uri=settings.neo4j_uri,
+            user=settings.neo4j_user,
+            password=settings.neo4j_password,
+            llm_client=llm_client,
+            embedder=embedder,
+            cross_encoder=cross_encoder,
+        )
+
+        # 首次初始化：创建索引和约束
+        await graphiti.build_indices_and_constraints()
+
+        _graphiti_instance = graphiti
+        logger.info("Graphiti 初始化成功，连接 %s", settings.neo4j_uri)
+        return graphiti
+    except Exception as e:
+        logger.warning("Graphiti 初始化失败（Neo4j 可能未启动）: %s", e)
+        return None
+
+
+async def close_graphiti():
+    """关闭 Graphiti 连接。"""
+    global _graphiti_instance
+    if _graphiti_instance is not None:
+        await _graphiti_instance.close()
+        _graphiti_instance = None
+
+
+# ─── 构建中断机制 ────────────────────────────────────
+
+# 进程内取消标志：{story_id: True}
+_cancel_flags: dict[int, bool] = {}
+
+def cancel_graph_build(story_id: int) -> None:
+    """标记某故事的图谱构建任务为已取消。"""
+    _cancel_flags[story_id] = True
+
+def is_graph_build_cancelled(story_id: int) -> bool:
+    """检查图谱构建是否已被取消。"""
+    return _cancel_flags.get(story_id, False)
+
+def clear_cancel_flag(story_id: int) -> None:
+    """清除取消标志（构建开始时调用）。"""
+    _cancel_flags.pop(story_id, None)
+
+
+# ─── 分章灌入图谱 ────────────────────────────────────
+
+async def ingest_chapters(
+    story_id: int,
+    chapters: list[dict],
+    *,
+    genre: str = "",
+    era: str = "",
+    description: str = "",
+    progress_callback: Callable[[int, str], None] | None = None,
+) -> dict:
+    """将小说章节分批灌入知识图谱。
+
+    chapters: [{"index": 0, "title": "...", "content": "..."}]
+    genre/era/description: 用于自动生成本体，为空则使用默认通用本体
+    progress_callback: (progress_0_100, message) → 进度回调
+    返回灌入统计。
+    """
+    graphiti = await get_graphiti()
+    if graphiti is None:
+        raise BadRequest("知识图谱服务不可用，请确认 Neo4j 已启动")
+
+    # ── 根据小说类型自动生成本体，失败则降级到通用本体 ──
+    entity_types = NOVEL_ENTITY_TYPES
+    edge_types = NOVEL_EDGE_TYPES
+    edge_type_map = NOVEL_EDGE_TYPE_MAP
+    extraction_instructions = NOVEL_EXTRACTION_INSTRUCTIONS
+
+    if genre or era or description:
+        try:
+            dynamic_ontology = await _generate_dynamic_ontology(
+                genre=genre, era=era, description=description,
+                content_summary=chapters[:3],  # 用前3章作为内容参考
+            )
+            if dynamic_ontology:
+                entity_types = dynamic_ontology["entity_types"]
+                edge_types = dynamic_ontology["edge_types"]
+                edge_type_map = dynamic_ontology["edge_type_map"]
+                extraction_instructions = dynamic_ontology["extraction_instructions"]
+                logger.info("使用动态本体（%s/%s）: %s", genre, era, list(entity_types.keys()))
+        except Exception as e:
+            logger.warning("动态本体生成失败，降级到通用本体: %s", e)
+
+    group_id = f"story_{story_id}"
+    total_entities = 0
+    total_edges = 0
+    failed_chunks = 0
+    all_episode_uuids: list[str] = []
+    completed_chapters = 0
+    cancelled = False  # 是否被用户中断
+    clear_cancel_flag(story_id)  # 启动新任务时清除旧的取消标志
+
+    from app.utils.text_chunking import split_text_into_chunks
+    from graphiti_core.nodes import EpisodeType
+
+    # 过滤有效章节并预分段（IO 操作前置，避免并行时重复计算）
+    valid_chapters = []
+    for ch in chapters:
+        content = ch.get("content", "")
+        if not content.strip():
+            continue
+        content_chunks = split_text_into_chunks(content, chunk_size=8000, overlap=200)
+        if not content_chunks:
+            continue
+        valid_chapters.append({
+            "index": ch.get("index", 0),
+            "title": ch.get("title", f"第{ch.get('index', 0) + 1}章"),
+            "chunks": content_chunks,
+        })
+
+    total_chapters = len(valid_chapters)
+    if total_chapters == 0:
+        return {
+            "story_id": story_id,
+            "chapters_ingested": 0,
+            "total_entities": 0,
+            "total_edges": 0,
+            "failed_chunks": 0,
+            "episode_uuids": [],
+        }
+
+    if progress_callback:
+        progress_callback(10, f"已获取 {total_chapters} 个有效章节，并行灌入（每批{settings.graph_parallel_batch}章）…")
+
+    # 线程安全计数器锁
+    import threading
+    _counter_lock = threading.Lock()
+
+    async def _ingest_single_chapter(
+        ch: dict,
+        prev_episode_uuids: list[str] | None,
+    ) -> tuple[list[str], int, int, int]:
+        """灌入单个章节（内部串行处理分段），返回 (episode_uuids, entities, edges, failed)。"""
+        idx = ch["index"]
+        title = ch["title"]
+        chapter_uuids: list[str] = []
+        ch_entities = 0
+        ch_edges = 0
+        ch_failed = 0
+
+        for chunk_idx, chunk in enumerate(ch["chunks"]):
+            if is_graph_build_cancelled(story_id):
+                return chapter_uuids, ch_entities, ch_edges, ch_failed  # 中断：返回已灌入的部分
+            chunk_suffix = f"（第{chunk_idx + 1}/{len(ch['chunks'])}段）" if len(ch["chunks"]) > 1 else ""
+            name = f"第{idx + 1}章 {title}{chunk_suffix}"
+
+            try:
+                # 上下文窗口：10段（原3段对大长篇严重不足，导致同名实体无法跨章合并）
+                context_uuids = (chapter_uuids + (prev_episode_uuids or []))[-10:] or None
+                result = await graphiti.add_episode(
+                    name=name,
+                    episode_body=chunk,
+                    source_description=f"小说章节：{name}",
+                    reference_time=datetime.now(timezone.utc),
+                    source=EpisodeType.text,
+                    group_id=group_id,
+                    entity_types=entity_types,
+                    edge_types=edge_types,
+                    edge_type_map=edge_type_map,
+                    custom_extraction_instructions=extraction_instructions,
+                    previous_episode_uuids=context_uuids,
+                )
+
+                if result.episode:
+                    chapter_uuids.append(result.episode.uuid)
+                n_nodes = len(result.nodes) if result.nodes else 0
+                n_edges = len(result.edges) if result.edges else 0
+                ch_entities += n_nodes
+                ch_edges += n_edges
+                logger.info("章节 '%s' 灌入完成: %d 实体, %d 关系", name, n_nodes, n_edges)
+            except Exception as e:
+                ch_failed += 1
+                logger.error("章节 '%s' 灌入失败: %s", name, e)
+
+        return chapter_uuids, ch_entities, ch_edges, ch_failed
+
+    # ── 分批并行灌入 ──
+    BATCH_SIZE = settings.graph_parallel_batch
+    batch_index = 0
+    while batch_index < total_chapters:
+        if is_graph_build_cancelled(story_id):
+            cancelled = True
+            if progress_callback:
+                progress_callback(100, f"已中断，保留已灌入的 {completed_chapters} 章")
+            break
+
+        batch = valid_chapters[batch_index:batch_index + BATCH_SIZE]
+        # 批量前的 episode_uuids 快照（用于跨章节实体链接）
+        batch_prev_uuids = list(all_episode_uuids[-3:]) if all_episode_uuids else None
+
+        tasks = [_ingest_single_chapter(ch, batch_prev_uuids) for ch in batch]
+        results = await asyncio.gather(*tasks)
+
+        for (uuids, ce, cg, cf) in results:
+            all_episode_uuids.extend(uuids)
+            with _counter_lock:
+                total_entities += ce
+                total_edges += cg
+                failed_chunks += cf
+                completed_chapters += 1
+
+            if progress_callback:
+                with _counter_lock:
+                    pct = 15 + int(80 * completed_chapters / total_chapters)
+                    progress_callback(pct, f"第{completed_chapters}/{total_chapters}章完成，累计{total_entities}实体/{total_edges}关系")
+
+        batch_index += BATCH_SIZE
+
+    return {
+        "story_id": story_id,
+        "chapters_ingested": len(all_episode_uuids),
+        "total_entities": total_entities,
+        "total_edges": total_edges,
+        "failed_chunks": failed_chunks,
+        "cancelled": cancelled,
+        "episode_uuids": all_episode_uuids,
+    }
+
+
+# ─── 图谱检索 ────────────────────────────────────────
+
+async def search_graph(
+    story_id: int,
+    query: str,
+    num_results: int = 20,
+) -> dict:
+    """在小说知识图谱中检索。
+
+    返回匹配的实体和关系，供预测服务使用。
+    """
+    graphiti = await get_graphiti()
+    if graphiti is None:
+        return {"nodes": [], "edges": [], "episodes": []}
+
+    group_id = f"story_{story_id}"
+
+    try:
+        results = await graphiti.search_(
+            query=query,
+            group_ids=[group_id],
+            num_results=num_results,
+        )
+
+        nodes = []
+        for node in (results.nodes or []):
+            node_data = {
+                "uuid": node.uuid if hasattr(node, "uuid") else "",
+                "name": node.name if hasattr(node, "name") else "",
+                "labels": list(node.labels) if hasattr(node, "labels") and node.labels else [],
+                "summary": node.summary if hasattr(node, "summary") else "",
+            }
+            # 如果是 Character 类型，提取属性
+            if hasattr(node, "attributes") and node.attributes:
+                node_data["attributes"] = node.attributes
+            nodes.append(node_data)
+
+        edges = []
+        for edge in (results.edges or []):
+            edge_data = {
+                "uuid": edge.uuid if hasattr(edge, "uuid") else "",
+                "name": edge.name if hasattr(edge, "name") else "",
+                "source_node_uuid": edge.source_node_uuid if hasattr(edge, "source_node_uuid") else "",
+                "target_node_uuid": edge.target_node_uuid if hasattr(edge, "target_node_uuid") else "",
+                "fact": edge.fact if hasattr(edge, "fact") else "",
+            }
+            if hasattr(edge, "attributes") and edge.attributes:
+                edge_data["attributes"] = edge.attributes
+            edges.append(edge_data)
+
+        episodes = []
+        for ep in (results.episodes or []):
+            episodes.append({
+                "uuid": ep.uuid if hasattr(ep, "uuid") else "",
+                "name": ep.name if hasattr(ep, "name") else "",
+                "content": ep.content if hasattr(ep, "content") else "",
+            })
+
+        return {"nodes": nodes, "edges": edges, "episodes": episodes}
+
+    except Exception as e:
+        logger.error("图谱检索失败: %s", e)
+        return {"nodes": [], "edges": [], "episodes": []}
+
+
+async def get_all_characters(story_id: int) -> list[dict]:
+    """获取小说中所有角色实体。"""
+    results = await search_graph(story_id, "所有角色 人物", num_results=50)
+    characters = []
+    for node in results["nodes"]:
+        labels = node.get("labels", [])
+        if "Character" in labels or any("角色" in str(l) for l in labels):
+            characters.append(node)
+    return characters
+
+
+async def get_character_relationships(story_id: int, character_name: str) -> list[dict]:
+    """获取指定角色的所有关系。"""
+    results = await search_graph(
+        story_id,
+        f"{character_name} 的关系和互动",
+        num_results=20,
+    )
+    return results["edges"]
+
+
+async def get_foreshadowing(story_id: int) -> list[dict]:
+    """获取所有伏笔/悬念。"""
+    results = await search_graph(story_id, "伏笔 悬念 预言 暗示", num_results=30)
+    foreshadowing = []
+    for node in results["nodes"]:
+        labels = node.get("labels", [])
+        if "Foreshadowing" in labels or any("伏笔" in str(l) for l in labels):
+            foreshadowing.append(node)
+    return foreshadowing
+
+
+async def detect_foreshadowing_transitions(
+    story_id: int,
+    chapter_number: int | None = None,
+) -> list[dict]:
+    """Post-ingestion 对账：检测伏笔状态变化并持久化到 DB。
+
+    对比 Neo4j 中 Foreshadowing 实体当前 status 与 DB 中最后一次记录的 status，
+    若有变化则写入 foreshadowing_transitions 表。
+    返回本次新增的转移记录列表。
+    """
+    from app.core.database import SessionLocal
+    from app.models.foreshadowing import ForeshadowingTransition
+
+    current = await get_foreshadowing(story_id)
+    if not current:
+        return []
+
+    transitions: list[dict] = []
+    db = SessionLocal()
+    try:
+        for item in current:
+            uuid_val = item.get("uuid", "")
+            if not uuid_val:
+                continue
+            attrs = item.get("attributes", {}) or {}
+            current_status = attrs.get("status", "pending")
+            summary = item.get("summary", "")
+
+            # 查 DB 中该伏笔最后一次记录的状态
+            last_log = (
+                db.query(ForeshadowingTransition)
+                .filter(
+                    ForeshadowingTransition.story_id == story_id,
+                    ForeshadowingTransition.foreshadowing_uuid == uuid_val,
+                )
+                .order_by(ForeshadowingTransition.created_at.desc())
+                .first()
+            )
+            last_status = last_log.new_status if last_log else "none"
+
+            if current_status != last_status:
+                reason = _describe_transition(last_status, current_status, summary)
+                record = ForeshadowingTransition(
+                    story_id=story_id,
+                    foreshadowing_uuid=uuid_val,
+                    summary=summary,
+                    old_status=last_status,
+                    new_status=current_status,
+                    triggered_by="llm_extraction",
+                    chapter_number=chapter_number,
+                    transition_reason=reason,
+                )
+                db.add(record)
+                transitions.append({
+                    "foreshadowing_uuid": uuid_val,
+                    "summary": summary[:80],
+                    "old_status": last_status,
+                    "new_status": current_status,
+                    "reason": reason,
+                })
+
+        if transitions:
+            db.commit()
+            logger.info("伏笔状态转移检测 story_id=%s: %d 条变化", story_id, len(transitions))
+    except Exception as e:
+        db.rollback()
+        logger.error("伏笔状态对账失败: %s", e)
+    finally:
+        db.close()
+
+    return transitions
+
+
+def _describe_transition(old_status: str, new_status: str, summary: str) -> str:
+    """生成状态转移的自然语言描述。"""
+    if old_status == "none":
+        return f"首次发现伏笔：{summary[:60]}"
+    if old_status == "pending" and new_status == "paid_off":
+        return f"伏笔已回收：{summary[:60]}"
+    if old_status == "pending" and new_status == "dropped":
+        return f"伏笔已废弃：{summary[:60]}"
+    if old_status == "paid_off" and new_status == "pending":
+        return f"伏笔重新激活：{summary[:60]}"
+    return f"状态从 {old_status} 变为 {new_status}"
+
+
+async def get_foreshadowing_transitions(story_id: int) -> list[dict]:
+    """获取伏笔状态转移日志（从 DB）。"""
+    from app.core.database import SessionLocal
+    from app.models.foreshadowing import ForeshadowingTransition
+
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(ForeshadowingTransition)
+            .filter(ForeshadowingTransition.story_id == story_id)
+            .order_by(ForeshadowingTransition.created_at.asc())
+            .all()
+        )
+        return [
+            {
+                "id": r.id,
+                "foreshadowing_uuid": r.foreshadowing_uuid,
+                "summary": r.summary,
+                "old_status": r.old_status,
+                "new_status": r.new_status,
+                "triggered_by": r.triggered_by,
+                "chapter_number": r.chapter_number,
+                "transition_reason": r.transition_reason,
+                "created_at": r.created_at.isoformat() if r.created_at else "",
+            }
+            for r in rows
+        ]
+    finally:
+        db.close()
+
+
+async def set_foreshadowing_status_manual(
+    story_id: int, foreshadowing_uuid: str, new_status: str,
+) -> dict:
+    """手动修改伏笔状态（作者自行判定）。"""
+    from app.core.database import SessionLocal
+    from app.models.foreshadowing import ForeshadowingTransition
+
+    valid_statuses = {"pending", "paid_off", "dropped"}
+    if new_status not in valid_statuses:
+        raise BadRequest(f"无效状态：{new_status}，可选 {valid_statuses}")
+
+    db = SessionLocal()
+    try:
+        last_log = (
+            db.query(ForeshadowingTransition)
+            .filter(
+                ForeshadowingTransition.story_id == story_id,
+                ForeshadowingTransition.foreshadowing_uuid == foreshadowing_uuid,
+            )
+            .order_by(ForeshadowingTransition.created_at.desc())
+            .first()
+        )
+        old_status = last_log.new_status if last_log else "none"
+
+        if old_status == new_status:
+            return {"ok": True, "message": "状态未变化"}
+
+        record = ForeshadowingTransition(
+            story_id=story_id,
+            foreshadowing_uuid=foreshadowing_uuid,
+            summary="（手动修改）",
+            old_status=old_status,
+            new_status=new_status,
+            triggered_by="manual",
+            transition_reason="作者手动修改状态",
+        )
+        db.add(record)
+        db.commit()
+        logger.info("手动修改伏笔状态 story_id=%s uuid=%s: %s→%s", story_id, foreshadowing_uuid, old_status, new_status)
+        return {"ok": True, "old_status": old_status, "new_status": new_status}
+    except Exception as e:
+        db.rollback()
+        raise e
+    finally:
+        db.close()
+
+
+async def get_story_world_state(story_id: int) -> dict:
+    """获取小说完整世界状态（用于走向预测）。"""
+    # 多维度检索，拼出完整世界图景
+    characters = await get_all_characters(story_id)
+    foreshadowing = await get_foreshadowing(story_id)
+    conflicts = await search_graph(story_id, "冲突 对抗 矛盾 危机", num_results=15)
+    events = await search_graph(story_id, "关键事件 转折点 高潮", num_results=15)
+
+    return {
+        "characters": characters,
+        "foreshadowing": foreshadowing,
+        "conflicts": conflicts["edges"],
+        "recent_events": events["edges"],
+    }
+
+
+# ─── 动态本体生成 ────────────────────────────────────
+
+_ONTOLOGY_PROMPT = """你是一个专业的知识图谱本体设计专家。你的任务是分析小说内容，设计适合**小说知识图谱**的实体类型和关系类型。
+
+**重要：你必须输出有效的JSON格式数据，不要输出任何其他内容。**
+
+## 核心任务背景
+
+我们正在构建一个**小说创作辅助系统**的知识图谱。在这个系统中：
+- 每个实体都是小说中出现的角色、势力、地点、物品或概念
+- 实体之间有复杂的关系（师徒、敌对、联盟、伏笔等）
+- 图谱会用于：走向预测、角色推演、角色访谈、伏笔追踪
+- 需要支持10万字以上长篇小说的增量更新
+
+小说类型：{genre}
+小说时代：{era}
+小说简介：{description}
+前几章内容摘要：
+{content_summary}
+
+## 输出格式
+
+请输出JSON格式，包含以下结构：
+
+{{{{
+  "entity_types": [
+    {{{{
+      "name": "实体类型名称（英文，PascalCase）",
+      "description": "简短描述（中文，不超过100字符）",
+      "attributes": [
+        {{{{"name": "属性名（英文，snake_case）", "description": "属性描述（中文）"}}}}
+      ]
+    }}}}
+  ],
+  "edge_types": [
+    {{{{
+      "name": "关系类型名称（英文，UPPER_SNAKE_CASE）",
+      "description": "简短描述（中文，不超过100字符）",
+      "source_targets": [{{{{"source": "源实体类型", "target": "目标实体类型"}}}}],
+      "attributes": [
+        {{{{"name": "属性名（英文，snake_case）", "description": "属性描述（中文）"}}}}
+      ]
+    }}}}
+  ],
+  "extraction_instructions": "针对该类型小说的提取指南，中文，告诉LLM应重点关注什么"
+}}}}
+
+## 设计指南（极其重要！）
+
+### 1. 实体类型设计
+
+**数量要求：6-10个实体类型**
+
+**层次结构要求（必须同时包含具体类型和兜底类型）**：
+
+A. **必须包含的通用类型**：
+   - `Character`: 任何角色人物（必须包含，这是小说核心实体）
+   - `Location`: 地点/场景
+   - `Faction`: 势力/组织/门派
+
+B. **根据小说类型设计的具体类型（3-7个）**：
+   - 玄幻/仙侠：CultivationTechnique(功法)、Realm(境界)、SpiritBeast(灵兽)、Treasure(宝物)
+   - 都市：Company(公司)、Position(职位)、Project(项目)
+   - 科幻：Technology(科技)、Planet(星球)、AISystem(AI系统)
+   - 历史：Dynasty(朝代)、OfficialRank(官职)、Army(军队)
+   - 悬疑：Clue(线索)、Case(案件)、Secret(秘密)
+   - 武侠：MartialArt(武功)、Sect(门派)、Jianghu(江湖势力)
+
+C. **兜底类型（放在最后，确保未分类实体有归属）**：
+   - `Item`: 任何物品/道具（不属于其他具体类型时使用）
+
+### 2. 关系类型设计
+
+- 数量：6-10个
+- 关系应反映小说中角色的真实联系
+- 确保关系的 source_targets 涵盖你定义的实体类型
+- 必须包含：MENTORS(师徒)、OPPOSES(敌对)、ALLIES_WITH(联盟)、HAS_ROMANCE(情感)
+
+### 3. 属性设计
+
+- 每个实体类型2-4个关键属性
+- **注意**：属性名不能使用 name、uuid、group_id、created_at、summary（系统保留字）
+- 推荐使用：full_name、role_type、personality、motivation、ability、rank 等
+- Character 必须包含属性：role_type(角色定位)、personality(性格)、motivation(动机)
+
+### 4. 提取指南
+
+extraction_instructions 应该针对小说类型给出具体的提取指导：
+- 玄幻：重点关注修炼体系、实力对比、机缘奇遇
+- 都市：重点关注社会关系、商业利益、情感纠葛
+- 科幻：重点关注技术设定、文明冲突、伦理抉择
+- 悬疑：重点关注线索链、人物秘密、时间线
+- 通用：重点关注角色性格矛盾、关系变化、伏笔埋设"""
+
+
+def _pydantic_model_from_schema(name: str, schema: dict) -> type[BaseModel]:
+    """从 JSON schema 动态创建 Pydantic 模型。"""
+    fields: dict[str, Any] = {}
+    for attr in schema.get("attributes", []):
+        attr_name = attr["name"]
+        desc = attr.get("description", "")
+        fields[attr_name] = (str, Field(default="", description=desc))
+    return type(name, (BaseModel,), {"__annotations__": fields, **{k: v[1] for k, v in fields.items()}})
+
+
+def _validate_ontology(ontology: dict) -> dict:
+    """验证和修正本体定义（借鉴 MiroFish OntologyGenerator._validate_and_process）。"""
+    RESERVED_ATTR_NAMES = {"name", "uuid", "group_id", "created_at", "summary"}
+
+    # 确保必要字段存在
+    if "entity_types" not in ontology:
+        ontology["entity_types"] = []
+    if "edge_types" not in ontology:
+        ontology["edge_types"] = []
+    if "extraction_instructions" not in ontology:
+        ontology["extraction_instructions"] = NOVEL_EXTRACTION_INSTRUCTIONS
+
+    # 实体类型名称转 PascalCase，属性名保留字修正，去重
+    entity_name_map: dict[str, str] = {}
+    seen_names: set[str] = set()
+    deduped: list[dict] = []
+    for et in ontology["entity_types"]:
+        name = et.get("name", "")
+        if not name:
+            continue
+        # 转 PascalCase
+        pascal = _to_pascal_case(name)
+        if name != pascal:
+            entity_name_map[name] = pascal
+        name = pascal
+        if name in seen_names:
+            continue
+        seen_names.add(name)
+        et["name"] = name
+        # 属性名保留字修正
+        for attr in et.get("attributes", []):
+            attr_name = attr.get("name", "")
+            if attr_name.lower() in RESERVED_ATTR_NAMES:
+                attr["name"] = f"entity_{attr_name}"
+        deduped.append(et)
+    ontology["entity_types"] = deduped
+
+    # 关系类型名称转 UPPER_SNAKE_CASE，source_targets 名称对齐
+    for edge in ontology["edge_types"]:
+        name = edge.get("name", "")
+        if name:
+            edge["name"] = name.upper()
+        for st in edge.get("source_targets", []):
+            src = st.get("source", "")
+            tgt = st.get("target", "")
+            if src in entity_name_map:
+                st["source"] = entity_name_map[src]
+            if tgt in entity_name_map:
+                st["target"] = entity_name_map[tgt]
+        for attr in edge.get("attributes", []):
+            attr_name = attr.get("name", "")
+            if attr_name.lower() in RESERVED_ATTR_NAMES:
+                attr["name"] = f"entity_{attr_name}"
+
+    # 确保包含 Character 类型（兜底）
+    entity_names = {et["name"] for et in ontology["entity_types"]}
+    if "Character" not in entity_names:
+        ontology["entity_types"].insert(0, {
+            "name": "Character",
+            "description": "小说中的角色人物",
+            "attributes": [
+                {"name": "full_name", "description": "角色全名"},
+                {"name": "role_type", "description": "角色定位（主角/配角/反派等）"},
+                {"name": "personality", "description": "性格特点"},
+                {"name": "motivation", "description": "核心动机"},
+            ],
+        })
+
+    # 确保包含 Item 兜底类型
+    if "Item" not in {et["name"] for et in ontology["entity_types"]}:
+        ontology["entity_types"].append({
+            "name": "Item",
+            "description": "小说中出现的物品/道具，不属于其他具体类型时使用",
+            "attributes": [
+                {"name": "item_name", "description": "物品名称"},
+                {"name": "description", "description": "物品描述"},
+            ],
+        })
+
+    # 限制数量（Graphiti 上限10+10）
+    MAX_ENTITY_TYPES = 10
+    MAX_EDGE_TYPES = 10
+    if len(ontology["entity_types"]) > MAX_ENTITY_TYPES:
+        ontology["entity_types"] = ontology["entity_types"][:MAX_ENTITY_TYPES]
+    if len(ontology["edge_types"]) > MAX_EDGE_TYPES:
+        ontology["edge_types"] = ontology["edge_types"][:MAX_EDGE_TYPES]
+
+    return ontology
+
+
+def _to_pascal_case(name: str) -> str:
+    """将任意格式名称转为 PascalCase。"""
+    parts = re.split(r'[^a-zA-Z0-9]+', name)
+    words = []
+    for part in parts:
+        words.extend(re.sub(r'([a-z])([A-Z])', r'\1_\2', part).split('_'))
+    return ''.join(w.capitalize() for w in words if w) or 'Unknown'
+
+
+async def _generate_dynamic_ontology(
+    genre: str,
+    era: str,
+    description: str,
+    content_summary: list[dict],
+) -> dict | None:
+    """调用 LLM 生成动态本体，转为 Graphiti 所需格式。失败返回 None。"""
+    from app.services.text_model import TextModelConfig, complete_chat
+    from app.services import llm_endpoint_service
+    from app.core.database import SessionLocal
+    from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+
+    # 获取活跃的文本端点
+    db = SessionLocal()
+    try:
+        ep = db.query(LLMEndpoint).filter(
+            LLMEndpoint.is_active == True,
+            LLMEndpoint.kind == LLMEndpointKind.text,
+        ).first()
+        if not ep:
+            return None
+        api_key = llm_endpoint_service.decode_api_key(ep)
+        cfg = TextModelConfig(
+            api_key=api_key,
+            base_url=ep.base_url,
+            model=ep.model,
+        )
+    finally:
+        db.close()
+
+    # 拼内容摘要
+    summary_parts = []
+    for ch in content_summary[:3]:
+        content = ch.get("content", "")[:1000]
+        if content:
+            summary_parts.append(f"【{ch.get('title', '章节')}】{content}")
+    content_text = "\n\n".join(summary_parts) or "暂无"
+
+    messages = [
+        {"role": "system", "content": _ONTOLOGY_PROMPT.format(
+            genre=genre or "未指定", era=era or "未指定",
+            description=description[:500] or "暂无", content_summary=content_text[:3000],
+        )},
+        {"role": "user", "content": "请生成本体定义。"},
+    ]
+
+    raw = await complete_chat(messages, cfg, timeout=60, max_tokens=4096)
+    if not raw:
+        return None
+
+    # 解析 JSON
+    import re as _re
+    raw = raw.strip()
+    if raw.startswith("```"):
+        lines = raw.split("\n")
+        if lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        raw = "\n".join(lines).strip()
+
+    try:
+        import json as _json
+        ontology = _json.loads(raw)
+    except _json.JSONDecodeError:
+        match = _re.search(r"\{[\s\S]*\}", raw)
+        if not match:
+            return None
+        try:
+            ontology = _json.loads(match.group(0))
+        except _json.JSONDecodeError:
+            return None
+
+    # ── 验证和后处理（借鉴 MiroFish OntologyGenerator._validate_and_process） ──
+    ontology = _validate_ontology(ontology)
+
+    # 转为 Graphiti 所需的 Pydantic 模型
+    entity_types: dict[str, type[BaseModel]] = {}
+    for et in ontology.get("entity_types", []):
+        type_name = et["name"]
+        entity_types[type_name] = _pydantic_model_from_schema(type_name, et)
+
+    edge_types: dict[str, type[BaseModel]] = {}
+    edge_type_map: dict[tuple[str, str], list[str]] = {}
+    for edge in ontology.get("edge_types", []):
+        edge_name = edge["name"]
+        edge_types[edge_name] = _pydantic_model_from_schema(edge_name, edge)
+        for st in edge.get("source_targets", []):
+            key = (st["source"], st["target"])
+            edge_type_map.setdefault(key, [])
+            if edge_name not in edge_type_map[key]:
+                edge_type_map[key].append(edge_name)
+
+    extraction_instructions = ontology.get("extraction_instructions", NOVEL_EXTRACTION_INSTRUCTIONS)
+
+    return {
+        "entity_types": entity_types,
+        "edge_types": edge_types,
+        "edge_type_map": edge_type_map,
+        "extraction_instructions": extraction_instructions,
+    }

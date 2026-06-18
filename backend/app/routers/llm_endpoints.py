@@ -1,0 +1,283 @@
+"""LLM 端点 CRUD 路由：用户管理多个 OpenAI 兼容端点。
+
+GET    /api/users/me/llm-endpoints                 列出全部
+POST   /api/users/me/llm-endpoints                 新建
+PATCH  /api/users/me/llm-endpoints/{id}            修改
+DELETE /api/users/me/llm-endpoints/{id}            删除
+POST   /api/users/me/llm-endpoints/{id}/activate   切换激活
+POST   /api/users/me/llm-endpoints/{id}/test       测试连接（已保存端点）
+POST   /api/users/me/llm-endpoints/test-connection  测试连接（未保存，直接传参数）
+"""
+from __future__ import annotations
+
+import datetime
+from typing import Literal
+
+import httpx
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.deps import get_current_user, get_db
+from app.exceptions import BadRequest
+from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+from app.models.user import User
+from app.services import llm_endpoint_service
+
+router = APIRouter(
+    prefix="/api/users/me/llm-endpoints",
+    tags=["llm_endpoints"],
+    dependencies=[Depends(get_current_user)],
+)
+
+
+# ─── DTO ───────────────────────────────────────────
+class TestConnectionRequest(BaseModel):
+    """无需保存端点即可测试连接。"""
+    kind: LLMEndpointKind
+    base_url: str = Field(min_length=1, max_length=500)
+    model: str = Field(min_length=1, max_length=200)
+    api_key: str = Field(min_length=1)
+
+class LLMEndpointOut(BaseModel):
+    id: int
+    kind: Literal["text", "image", "embedding"]
+    name: str
+    base_url: str
+    model: str
+    is_active: bool
+    sort_order: int
+    api_key_masked: str  # 末 4 位脱敏，绝不返回明文
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    extraction_mode: str = "json_schema"
+
+    model_config = {"from_attributes": True}
+
+    @classmethod
+    def from_orm_safe(cls, e: LLMEndpoint) -> "LLMEndpointOut":
+        key = llm_endpoint_service.decode_api_key(e)
+        return cls(
+            id=e.id,
+            kind=e.kind.value,
+            name=e.name,
+            base_url=e.base_url,
+            model=e.model,
+            is_active=e.is_active,
+            sort_order=e.sort_order,
+            api_key_masked=("*" * max(0, len(key) - 4) + key[-4:]) if key else "",
+            created_at=e.created_at,
+            updated_at=e.updated_at,
+            extraction_mode=getattr(e, "extraction_mode", "json_schema"),
+        )
+
+
+class LLMEndpointCreate(BaseModel):
+    kind: LLMEndpointKind
+    name: str = Field(min_length=1, max_length=60)
+    base_url: str = Field(min_length=1, max_length=255)
+    model: str = Field(min_length=1, max_length=120)
+    api_key: str = Field(min_length=1)
+    is_active: bool = False
+    extraction_mode: str = "json_schema"
+
+
+class LLMEndpointPatch(BaseModel):
+    name: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None  # 空 / None = 不改
+    extraction_mode: str | None = None
+
+
+# ─── Routes ───────────────────────────────────────
+@router.get("", response_model=list[LLMEndpointOut])
+def list_(
+    kind: Literal["text", "image", "embedding"] | None = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    kind_enum = LLMEndpointKind(kind) if kind else None
+    items = llm_endpoint_service.list_endpoints(db, user.id, kind_enum)
+    return [LLMEndpointOut.from_orm_safe(e) for e in items]
+
+
+@router.post("", response_model=LLMEndpointOut)
+def create_(
+    body: LLMEndpointCreate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    e = llm_endpoint_service.create(
+        db,
+        user.id,
+        kind=LLMEndpointKind(body.kind),
+        name=body.name,
+        base_url=body.base_url,
+        model=body.model,
+        api_key=body.api_key,
+        is_active=body.is_active,
+        extraction_mode=body.extraction_mode,
+    )
+    return LLMEndpointOut.from_orm_safe(e)
+
+
+@router.patch("/{endpoint_id}", response_model=LLMEndpointOut)
+def patch_(
+    endpoint_id: int,
+    body: LLMEndpointPatch,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    e = llm_endpoint_service.update(
+        db,
+        user.id,
+        endpoint_id,
+        name=body.name,
+        base_url=body.base_url,
+        model=body.model,
+        api_key=body.api_key,
+        extraction_mode=body.extraction_mode,
+    )
+    return LLMEndpointOut.from_orm_safe(e)
+
+
+@router.delete("/{endpoint_id}")
+def delete_(
+    endpoint_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    llm_endpoint_service.delete(db, user.id, endpoint_id)
+    return {"ok": True}
+
+
+@router.post("/{endpoint_id}/activate", response_model=LLMEndpointOut)
+def activate_(
+    endpoint_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    e = llm_endpoint_service.activate(db, user.id, endpoint_id)
+    return LLMEndpointOut.from_orm_safe(e)
+
+
+@router.post("/test-connection")
+async def test_connection(body: TestConnectionRequest):
+    """直接用参数测试端点连通性，无需先保存。
+
+    支持 text / image / embedding 三种类型。
+    """
+    if body.kind == LLMEndpointKind.text:
+        return await _test_text(body.base_url, body.model, body.api_key)
+    if body.kind == LLMEndpointKind.embedding:
+        return await _test_embedding(body.base_url, body.model, body.api_key)
+    return await _test_image(body.base_url, body.api_key)
+
+
+@router.post("/{endpoint_id}/test")
+async def test_(
+    endpoint_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """对端点做一次最小请求验证连通性 + key 有效性。
+    text 端点：POST /chat/completions max_tokens=1
+    image 端点：GET /models（兼容大多数实现，404 也视为"key 已发但无法验证"）
+    """
+    e = llm_endpoint_service.get_owned(db, user.id, endpoint_id)
+    key = llm_endpoint_service.decode_api_key(e)
+    if not key:
+        return JSONResponse(status_code=400, content={"ok": False, "message": "API Key 解密失败，请重新填写"})
+
+    if e.kind == LLMEndpointKind.text:
+        return await _test_text(e.base_url, e.model, key)
+    if e.kind == LLMEndpointKind.embedding:
+        return await _test_embedding(e.base_url, e.model, key)
+    return await _test_image(e.base_url, key)
+
+
+async def _test_text(base_url: str, model: str, api_key: str) -> dict:
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": "ping"}],
+        "max_tokens": 1,
+        "stream": False,
+    }
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.post(f"{base_url}/chat/completions", json=payload, headers=headers)
+        if resp.status_code == 200:
+            return {"ok": True, "message": "连接成功"}
+        if resp.status_code in (401, 403):
+            return {"ok": False, "message": f"API Key 无效（HTTP {resp.status_code}）"}
+        if resp.status_code == 404:
+            return {"ok": False, "message": f"模型 {model} 不存在或接口路径错误"}
+        return {"ok": False, "message": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+    except httpx.TimeoutException:
+        return {"ok": False, "message": "请求超时（15s）"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"连接异常（{type(exc).__name__}）: {exc!r}"}
+
+
+async def _test_embedding(base_url: str, model: str, api_key: str) -> dict:
+    """测试 embedding 端点。
+
+    OpenAI 兼容：POST {base_url}/embeddings，payload = {"model", "input"}
+    Ollama 原生：POST {base_url}/api/embeddings，payload = {"model", "prompt"}
+    自动检测 base_url 含 11434 + localhost 时切到 Ollama 原生接口。
+    """
+    is_ollama = "11434" in base_url and ("localhost" in base_url or "127.0.0.1" in base_url)
+
+    if is_ollama:
+        path = f"{base_url.rstrip('/')}/api/embeddings"
+        payload = {"model": model, "prompt": "ping"}
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+    else:
+        path = f"{base_url.rstrip('/')}/embeddings"
+        payload = {"model": model, "input": "ping"}
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.post(path, json=payload, headers=headers)
+        if resp.status_code == 200:
+            data = resp.json()
+            if is_ollama:
+                emb = data.get("embedding", [])
+                if emb:
+                    return {"ok": True, "message": f"连接成功，向量维度 {len(emb)}"}
+                return {"ok": False, "message": "返回格式异常：缺少 embedding"}
+            if data.get("data") and len(data["data"]) > 0:
+                dim = len(data["data"][0].get("embedding", []))
+                return {"ok": True, "message": f"连接成功，向量维度 {dim}"}
+            return {"ok": False, "message": "返回格式异常：缺少 embedding data"}
+        if resp.status_code in (401, 403):
+            return {"ok": False, "message": f"API Key 无效（HTTP {resp.status_code}）"}
+        if resp.status_code == 404:
+            return {"ok": False, "message": f"模型 {model} 不存在或接口路径错误"}
+        return {"ok": False, "message": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+    except httpx.TimeoutException:
+        return {"ok": False, "message": "请求超时（15s）"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"连接异常（{type(exc).__name__}）: {exc!r}"}
+
+
+async def _test_image(base_url: str, api_key: str) -> dict:
+    headers = {"Authorization": f"Bearer {api_key}"}
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.get(f"{base_url}/models", headers=headers)
+        if resp.status_code == 200:
+            return {"ok": True, "message": "连接成功"}
+        if resp.status_code in (401, 403):
+            return {"ok": False, "message": f"API Key 无效（HTTP {resp.status_code}）"}
+        if resp.status_code == 404:
+            return {"ok": True, "message": "Key 已发送，但接口不支持 /models 探测，无法 100% 确认有效性"}
+        return {"ok": False, "message": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+    except httpx.TimeoutException:
+        return {"ok": False, "message": "请求超时（15s）"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"连接异常（{type(exc).__name__}）: {exc!r}"}

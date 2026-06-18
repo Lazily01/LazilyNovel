@@ -1,0 +1,64 @@
+"""LLM 端点配置表：用户的多个 OpenAI 兼容服务（文本/图像）。
+
+设计：
+- 一行 = 一个端点（kind=text/image）
+- 每个用户每个 kind 同时只能有一个 is_active=true（业务层保证，DB 不加部分唯一索引以兼容 SQLite）
+- 端点之间互不干扰，用户随时切换激活
+"""
+from __future__ import annotations
+
+import datetime
+import enum
+
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, LargeBinary, String, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.database import Base
+
+
+class LLMEndpointKind(str, enum.Enum):
+    text = "text"
+    image = "image"
+    embedding = "embedding"
+
+
+class LLMEndpoint(Base):
+    """用户配置的一个 OpenAI 兼容端点。"""
+
+    __tablename__ = "llm_endpoints"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+
+    kind: Mapped[LLMEndpointKind] = mapped_column(
+        Enum(LLMEndpointKind, name="llm_endpoint_kind"), nullable=False, index=True
+    )
+
+    name: Mapped[str] = mapped_column(String(60), nullable=False)
+    base_url: Mapped[str] = mapped_column(String(255), nullable=False)
+    model: Mapped[str] = mapped_column(String(120), nullable=False)
+    api_key_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    # 文本端点专属：结构化提取模式
+    # json_schema → 用 response_format json_schema（质量最高，需模型支持）
+    # json_object → 用 response_format json_object（兼容性好，所有模型支持）
+    extraction_mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="json_schema", server_default="'json_schema'"
+    )
+
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+# 复合索引：按 user + kind 查激活端点是热路径
+Index("ix_llm_endpoints_user_kind", LLMEndpoint.user_id, LLMEndpoint.kind)
+Index("ix_llm_endpoints_user_kind_sort", LLMEndpoint.user_id, LLMEndpoint.kind, LLMEndpoint.sort_order)

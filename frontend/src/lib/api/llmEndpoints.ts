@@ -1,0 +1,106 @@
+/** LLM 端点（OpenAI 兼容服务）CRUD API。 */
+import { request } from './client';
+
+export type LLMEndpointKind = 'text' | 'image' | 'embedding';
+
+export interface LLMEndpoint {
+  id: number;
+  kind: LLMEndpointKind;
+  name: string;
+  base_url: string;
+  model: string;
+  is_active: boolean;
+  sort_order: number;
+  api_key_masked: string;
+  created_at: string;
+  updated_at: string;
+  extraction_mode: string;
+}
+
+export interface LLMEndpointCreatePayload {
+  kind: LLMEndpointKind;
+  name: string;
+  base_url: string;
+  model: string;
+  api_key: string;
+  is_active?: boolean;
+  extraction_mode?: string;
+}
+
+export interface LLMEndpointPatchPayload {
+  name?: string;
+  base_url?: string;
+  model?: string;
+  /** 空字符串 / 缺失 = 不修改 key（保护：清 key 请走 delete） */
+  api_key?: string;
+  extraction_mode?: string;
+}
+
+export interface LLMTestResult {
+  ok: boolean;
+  message: string;
+}
+
+export function listLLMEndpoints(kind?: LLMEndpointKind): Promise<LLMEndpoint[]> {
+  return request<LLMEndpoint[]>('/api/users/me/llm-endpoints', {
+    query: kind ? { kind } : undefined,
+  });
+}
+
+export function createLLMEndpoint(payload: LLMEndpointCreatePayload): Promise<LLMEndpoint> {
+  return request<LLMEndpoint>('/api/users/me/llm-endpoints', { method: 'POST', body: payload });
+}
+
+export function patchLLMEndpoint(id: number, payload: LLMEndpointPatchPayload): Promise<LLMEndpoint> {
+  return request<LLMEndpoint>(`/api/users/me/llm-endpoints/${id}`, { method: 'PATCH', body: payload });
+}
+
+export function deleteLLMEndpoint(id: number): Promise<{ ok: true }> {
+  return request(`/api/users/me/llm-endpoints/${id}`, { method: 'DELETE' });
+}
+
+export function activateLLMEndpoint(id: number): Promise<LLMEndpoint> {
+  return request<LLMEndpoint>(`/api/users/me/llm-endpoints/${id}/activate`, { method: 'POST' });
+}
+
+export function testLLMEndpoint(id: number): Promise<LLMTestResult> {
+  return request<LLMTestResult>(`/api/users/me/llm-endpoints/${id}/test`, {
+    method: 'POST',
+    timeoutMs: 25_000,
+  });
+}
+
+/** 无需保存端点即可测试连接——传入表单数据直接测 */
+export function testLLMEndpointInline(params: {
+  kind: LLMEndpointKind;
+  base_url: string;
+  model: string;
+  api_key: string;
+}): Promise<LLMTestResult> {
+  return request<LLMTestResult>(`/api/users/me/llm-endpoints/test-connection`, {
+    method: 'POST',
+    body: params,
+    timeoutMs: 25_000,
+  });
+}
+
+// ─── 系统诊断 ────────────────────────────────────
+
+export interface DiagnosticsCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+  latency_ms: number;
+}
+
+export interface DiagnosticsResult {
+  checks: DiagnosticsCheck[];
+  overall_ok: boolean;
+}
+
+export function runDiagnostics(): Promise<DiagnosticsResult> {
+  return request<DiagnosticsResult>('/api/diagnostics', {
+    method: 'POST',
+    timeoutMs: 60_000,
+  });
+}

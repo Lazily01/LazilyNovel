@@ -1,0 +1,520 @@
+/** 故事 / 卷 API + 类型。*/
+import { request, requestRaw } from './client';
+
+export type StoryPerspective = 'first' | 'third';
+export type StoryAudience = 'female' | 'male' | 'all';
+export type StoryLength = 'long' | 'short';
+
+export interface StoryMeta {
+  length_type?: StoryLength;
+  perspective?: StoryPerspective;
+  audience?: StoryAudience;
+  genre?: string;
+  plots?: string[];
+  moods?: string[];
+  era?: string;
+}
+
+export interface Story extends StoryMeta {
+  id: number;
+  title: string;
+  description?: string;
+  cover_image?: string | null;
+  ref_image?: string | null;
+  has_character_profiles?: boolean;
+  has_ref_image?: boolean;
+  created_at: string;
+}
+
+export interface CreateStoryPayload extends StoryMeta {
+  title?: string;
+  description?: string;
+}
+
+export interface Volume {
+  id: number;
+  story_id: number;
+  volume_number: number;
+  title: string;
+  created_at: string;
+}
+
+export function createStory(
+  titleOrPayload: string | CreateStoryPayload = '未命名故事',
+  description = '',
+): Promise<Story> {
+  const payload: CreateStoryPayload =
+    typeof titleOrPayload === 'string'
+      ? { title: titleOrPayload, description }
+      : { title: '未命名故事', description: '', ...titleOrPayload };
+  return request('/api/stories', { method: 'POST', body: payload });
+}
+
+export function listStories(): Promise<Story[]> {
+  return request('/api/stories');
+}
+
+export function getStory(id: number): Promise<Story> {
+  return request(`/api/stories/${id}`);
+}
+
+export function updateStory(id: number, payload: Partial<StoryMeta & { title: string; description: string }>): Promise<Story> {
+  return request(`/api/stories/${id}`, { method: 'PUT', body: payload });
+}
+
+export function deleteStory(
+  id: number,
+): Promise<{ ok: boolean; deleted_story_id: number; cleaned_chapter_files: number }> {
+  // 长篇小说章节多、文件多，删除耗时较长，放宽超时
+  return request(`/api/stories/${id}`, { method: 'DELETE', timeoutMs: 120_000 });
+}
+
+export function uploadStoryCover(id: number, base64Image: string): Promise<{ cover_image: string }> {
+  return request(`/api/stories/${id}/upload-cover`, {
+    method: 'POST',
+    body: { image: base64Image },
+  });
+}
+
+// 故事级角色
+export function getStoryCharacters(id: number): Promise<{ characters: string }> {
+  return request(`/api/stories/${id}/characters`);
+}
+
+export function saveStoryCharacters(id: number, text: string): Promise<{ ok: true }> {
+  return request(`/api/stories/${id}/characters`, { method: 'PUT', body: { characters: text } });
+}
+
+// 卷
+export function listVolumes(storyId: number): Promise<Volume[]> {
+  return request(`/api/stories/${storyId}/volumes`);
+}
+
+export function createVolume(storyId: number, title?: string): Promise<Volume> {
+  return request(`/api/stories/${storyId}/volumes`, { method: 'POST', body: { title: title ?? null } });
+}
+
+export function updateVolume(volumeId: number, title: string): Promise<Volume> {
+  return request(`/api/volumes/${volumeId}`, { method: 'PUT', body: { title } });
+}
+
+export function deleteVolume(volumeId: number): Promise<{ ok: true; moved_to_volume_id: number }> {
+  return request(`/api/volumes/${volumeId}`, { method: 'DELETE' });
+}
+
+export function reorderVolumes(storyId: number, items: { id: number; volume_number: number }[]): Promise<Volume[]> {
+  return request(`/api/stories/${storyId}/volumes/reorder`, { method: 'POST', body: items });
+}
+
+// 仪表盘
+export interface TrendPoint {
+  date: string;
+  chars: number;
+}
+
+export interface DashboardStats {
+  total_chars: number;
+  today_chars: number;
+  streak_days: number;
+  story_count: number;
+  chapter_count: number;
+  weekly_trend: TrendPoint[];
+  heatmap: TrendPoint[];
+}
+
+export function fetchDashboardStats(): Promise<DashboardStats> {
+  return request('/api/stats/dashboard');
+}
+
+// 公告（保留无鉴权版本）
+export interface AnnouncementsResponse {
+  notices: { id: number; title: string; summary: string; date: string; tag: string }[];
+  tips: { id: number; title: string; date: string }[];
+  changelog: { id: number; title: string; date: string }[];
+}
+
+export function fetchAnnouncements(): Promise<AnnouncementsResponse> {
+  return request('/api/announcements');
+}
+
+// 导入导出
+export async function exportStory(id: number): Promise<Blob> {
+  const res = await requestRaw(`/api/stories/${id}/export`, { method: 'GET' });
+  return res.blob();
+}
+
+export interface ImportProgress {
+  loaded: number;
+  total: number;
+  percent: number;
+  message: string;
+}
+
+export async function importStoryPackage(
+  blob: Blob,
+  onProgress?: (progress: ImportProgress) => void,
+): Promise<Story> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/stories/import');
+    xhr.setRequestHeader('Content-Type', 'application/zip');
+    if (onProgress) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+          const percent = Math.round((e.loaded / e.total) * 100);
+          onProgress({
+            loaded: e.loaded,
+            total: e.total,
+            percent,
+            message: percent < 100 ? `正在上传... ${percent}%` : '处理中...',
+          });
+        }
+      };
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText));
+        } catch (e) {
+          reject(e);
+        }
+      } else {
+        try {
+          const err = JSON.parse(xhr.responseText);
+          reject(new Error(err?.error?.message || err?.detail || `HTTP ${xhr.status}`));
+        } catch {
+          reject(new Error(`HTTP ${xhr.status}`));
+        }
+      }
+    };
+    xhr.onerror = () => reject(new Error('网络错误'));
+    xhr.ontimeout = () => reject(new Error('上传超时'));
+    xhr.send(blob);
+  });
+}
+
+// ─── 走向预测 ──────────────────────────────────────
+
+export interface CharacterProfile {
+  name: string;
+  role_type: string;
+  personality: string;
+  motivation: string;
+  behavior_tendency: string;
+  current_state: string;
+  relationships: { target: string; type: string }[];
+  unsolved_foreshadowing: string[];
+}
+
+export interface WorldSnapshot {
+  characters: CharacterProfile[];
+  recent_events: string[];
+  unsolved_foreshadowing: string[];
+  conflicts: string[];
+  tone_and_pacing: string;
+}
+
+export interface PredictionBranch {
+  title: string;
+  probability: string;
+  storyline: string;
+  character_decisions: { character: string; decision: string; reason: string }[];
+  climax_point: string;
+  foreshadowing_resolution: string[];
+}
+
+export interface PredictionResult {
+  world_snapshot: WorldSnapshot;
+  branches: PredictionBranch[];
+  analysis_summary: string;
+  writing_suggestions: string[];
+}
+
+export function predictStoryDirection(storyId: number): Promise<PredictionResult> {
+  return request(`/api/stories/${storyId}/predict`, { method: 'POST' });
+}
+
+// ─── 知识图谱 ────────────────────────────────────────
+
+export interface GraphBuildResult {
+  story_id: number;
+  chapters_ingested: number;
+  total_entities: number;
+  total_edges: number;
+}
+
+export interface GraphCharacter {
+  uuid: string;
+  name: string;
+  labels: string[];
+  summary: string;
+  attributes?: Record<string, string>;
+}
+
+export function buildStoryGraph(storyId: number): Promise<GraphBuildResult> {
+  return request(`/api/stories/${storyId}/build-graph`, { method: 'POST' });
+}
+
+/** 增量构建：只灌入指定章节到图谱 */
+export function buildChapterGraph(storyId: number, chapterId: number): Promise<GraphBuildResult> {
+  return request(`/api/stories/${storyId}/chapters/${chapterId}/build-graph`, { method: 'POST' });
+}
+
+/** 中断正在进行的图谱构建 */
+export function cancelGraphBuild(storyId: number): Promise<{ ok: boolean }> {
+  return request(`/api/stories/${storyId}/cancel-graph-build`, { method: 'POST' });
+}
+
+export function listGraphCharacters(storyId: number): Promise<{ characters: GraphCharacter[] }> {
+  return request(`/api/stories/${storyId}/graph-characters`);
+}
+
+export function listGraphEntities(storyId: number): Promise<Record<string, GraphCharacter[]>> {
+  return request(`/api/stories/${storyId}/entities`);
+}
+
+export function searchStoryGraph(storyId: number, query: string): Promise<unknown> {
+  return request(`/api/stories/${storyId}/graph-search`, {
+    method: 'POST',
+    body: JSON.stringify({ query }),
+  });
+}
+
+// ─── 角色推演 ────────────────────────────────────────
+
+export interface SimulationRound {
+  round_number: number;
+  situation: string;
+  character_simulations: {
+    character_name: string;
+    decision: string;
+    reasoning: string;
+    emotional_state: string;
+    next_action: string;
+    dialogue_preview: string;
+  }[];
+  outcome: string;
+}
+
+export interface SimulationResult {
+  scenario: string;
+  rounds: SimulationRound[];
+  climax: string;
+  unresolved_tensions: string[];
+}
+
+export function simulateCharacters(storyId: number, scenario: string): Promise<SimulationResult> {
+  return request(`/api/stories/${storyId}/simulate`, {
+    method: 'POST',
+    body: JSON.stringify({ scenario }),
+  });
+}
+
+// ─── 角色访谈 ────────────────────────────────────────
+
+export interface InterviewResult {
+  character_name: string;
+  question: string;
+  answer: string;
+}
+
+export function interviewCharacter(
+  storyId: number,
+  characterName: string,
+  question: string,
+  chatHistory?: { role: string; content: string }[],
+): Promise<InterviewResult> {
+  return request(`/api/stories/${storyId}/interview`, {
+    method: 'POST',
+    body: { character_name: characterName, question, chat_history: chatHistory || [] },
+  });
+}
+
+// ─── 伏笔追踪 ────────────────────────────────────────
+
+export function listForeshadowing(storyId: number): Promise<{ foreshadowing: GraphCharacter[] }> {
+  return request(`/api/stories/${storyId}/foreshadowing`);
+}
+
+export interface ForeshadowingTransition {
+  id: number;
+  foreshadowing_uuid: string;
+  summary: string;
+  old_status: string;
+  new_status: string;
+  triggered_by: string;
+  chapter_number: number | null;
+  transition_reason: string;
+  created_at: string;
+}
+
+export function listForeshadowingTransitions(storyId: number): Promise<{ transitions: ForeshadowingTransition[] }> {
+  return request(`/api/stories/${storyId}/foreshadowing/transitions`);
+}
+
+export function updateForeshadowingStatus(
+  storyId: number,
+  foreshadowingUuid: string,
+  status: string,
+): Promise<{ ok: boolean; old_status?: string; new_status?: string }> {
+  return request(`/api/stories/${storyId}/foreshadowing/${foreshadowingUuid}/status`, {
+    method: 'PUT',
+    body: { status },
+  });
+}
+
+// ─── 小说拆书（导入txt） ────────────────────────────────
+
+export interface ImportNovelResult {
+  id: number;
+  title: string;
+  description?: string;
+  chapter_count: number;
+  graph_building: boolean;
+}
+
+export function importNovelText(payload: {
+  text: string;
+  title?: string;
+  genre?: string;
+  era?: string;
+  description?: string;
+  build_graph?: boolean;
+}): Promise<ImportNovelResult> {
+  return request('/api/stories/import-novel', {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 120_000,
+  });
+}
+
+/** 对已导入的小说重新排版（修复旧数据无分段问题，不消耗 token）。 */
+export function reformatStoryChapters(
+  storyId: number,
+): Promise<{ ok: boolean; total: number; reformatted: number }> {
+  return request(`/api/stories/${storyId}/reformat`, {
+    method: 'POST',
+    timeoutMs: 120_000,
+  });
+}
+
+// ─── InsightForge 深度洞察检索 ────────────────────────
+
+export interface InsightForgeResult {
+  query: string;
+  sub_queries: string[];
+  all_facts: string[];
+  all_entities: GraphCharacter[];
+  total_facts: number;
+  total_entities: number;
+  total_relationships: number;
+  text: string;
+}
+
+export function insightForge(storyId: number, query: string, context?: string): Promise<InsightForgeResult> {
+  return request(`/api/stories/${storyId}/insight-forge`, {
+    method: 'POST',
+    body: { query, context: context || '' },
+    timeoutMs: 60_000,
+  });
+}
+
+// ─── Panorama 广度搜索 ────────────────────────────────
+
+export function panoramaSearch(storyId: number, query: string): Promise<{
+  nodes: GraphCharacter[];
+  edges: { uuid: string; name: string; fact: string }[];
+  total_nodes: number;
+  total_edges: number;
+  active_facts: string[];
+}> {
+  return request(`/api/stories/${storyId}/panorama-search`, {
+    method: 'POST',
+    body: { query },
+    timeoutMs: 30_000,
+  });
+}
+
+// ─── 角色档案二次丰富 ────────────────────────────────
+
+export interface EnrichedProfile {
+  name: string;
+  role_type: string;
+  personality: string;
+  motivation: string;
+  behavior_tendency: string;
+  current_state: string;
+  mbti: string;
+  arc: string;
+  relationships: { target_name: string; fact: string }[];
+  unsolved_foreshadowing: string[];
+  dialogue_style: string;
+  key_quotes: string[];
+}
+
+export function enrichCharacter(storyId: number, characterName: string, roleType?: string): Promise<EnrichedProfile> {
+  return request(`/api/stories/${storyId}/enrich-character`, {
+    method: 'POST',
+    body: { character_name: characterName, role_type: roleType || '' },
+    timeoutMs: 60_000,
+  });
+}
+
+export function batchEnrichCharacters(storyId: number, characters: { name: string; role_type?: string }[]): Promise<{ profiles: EnrichedProfile[] }> {
+  return request(`/api/stories/${storyId}/batch-enrich-characters`, {
+    method: 'POST',
+    body: { characters },
+    timeoutMs: 120_000,
+  });
+}
+
+// ─── 异步任务查询 ──────────────────────────────────────
+
+export interface AsyncTask {
+  task_id: string;
+  task_type: string;
+  status: 'pending' | 'processing' | 'completed' | 'failed';
+  progress: number;
+  message: string;
+  result?: Record<string, unknown>;
+  error?: string;
+  progress_detail?: Record<string, unknown>;
+}
+
+export function getTaskStatus(taskId: string): Promise<AsyncTask> {
+  return request(`/api/tasks/${taskId}`);
+}
+
+// ─── 图谱重置 ──────────────────────────────────────
+
+export function resetGraph(storyId: number): Promise<{ ok: boolean; message: string }> {
+  return request(`/api/stories/${storyId}/reset-graph`, { method: 'POST' });
+}
+
+// ─── ReACT Agent 对话 ──────────────────────────────
+
+export function agentChat(
+  storyId: number,
+  message: string,
+  chatHistory?: { role: string; content: string }[],
+): Promise<{ response: string; sources: string }> {
+  return request(`/api/stories/${storyId}/agent-chat`, {
+    method: 'POST',
+    body: { message, chat_history: chatHistory || [] },
+    timeoutMs: 60_000,
+  });
+}
+
+// ─── 实体详情 ──────────────────────────────────────
+
+export interface EntityDetail {
+  entity: GraphCharacter | null;
+  relationships: { target_name: string; fact: string }[];
+  events: string[];
+  total_relationships: number;
+  total_events: number;
+}
+
+export function getEntityDetail(storyId: number, entityName: string): Promise<EntityDetail> {
+  return request(`/api/stories/${storyId}/entity/${encodeURIComponent(entityName)}`);
+}
