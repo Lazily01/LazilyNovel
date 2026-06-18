@@ -1,0 +1,15 @@
+# LazilyNovel 前端镜像构建忽略
+node_modules/
+dist/
+.vite/
+.cache/
+logs/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+.vscode/
+.idea/
+*.md
+!README.md
