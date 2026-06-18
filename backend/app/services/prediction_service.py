@@ -430,7 +430,7 @@ async def predict_story_direction(
 
     world_state = await get_story_world_state(story_id)
     if not world_state.get("characters"):
-        raise BadRequest("知识图谱暂无数据，请先点击"构建图谱"按钮")
+        raise BadRequest("知识图谱暂无数据，请先点击「构建图谱」按钮")
 
     snapshot = _world_state_to_snapshot(world_state)
     logger.info("使用知识图谱构建世界状态: %d 角色", len(world_state["characters"]))
