@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 112,
+                "title": "🔒 Graphiti 单例加 asyncio.Lock（F3 已完成）",
+                "summary": "novel_graph_service.py 的 get_graphiti() 加了 _graphiti_init_lock + double-check 模式：快路径无锁读已初始化实例；慢路径加锁后再次检查，防止并发首次调用导致的双初始化（重复创建 Neo4j 索引/约束 + 双倍 LLM 资源）。绝大多数调用走快路径不增加开销。",
+                "date": "2026-06-19",
+                "tag": "并发",
+            },
+            {
                 "id": 111,
                 "title": "⏰ datetime.utcnow() 全部消除（F2 已完成）",
                 "summary": "Python 3.12 起 datetime.utcnow() 已 deprecated（PEP 594/datetime）。本次替换 7 处使用：manga_jobs.py 6 处 + chapters.py 1 处，统一改用 app.utils.helpers.utc_now()（返回 aware UTC datetime）。chapters.py 的 isoformat 同步去掉手拼的 'Z' 后缀（aware datetime 自带 +00:00）。SQLAlchemy 列虽是 naive DateTime，但 ORM 会在写入时自动剥离 tzinfo，与项目里 foreshadowing.py 的现有写法一致。pytest 42 项全过。",
