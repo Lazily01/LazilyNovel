@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 113,
+                "title": "🐳 应用容器化（F4 已完成）",
+                "summary": "新增 backend/Dockerfile（多阶段：python:3.12-slim + 编译 builder + runtime）、frontend/Dockerfile（多阶段：node:20 build + nginx:alpine 托管 + SPA fallback + /api 反代 + SSE 关 buffering）、配套 .dockerignore + nginx.conf。docker-compose.yml 升级：从只有 neo4j 扩展为 4 服务（neo4j + postgres + backend + frontend），用 profiles=[\"prod\"] 让本地开发只起 neo4j。docker compose config 通过。生产部署一行命令：docker compose --profile prod up -d。",
+                "date": "2026-06-19",
+                "tag": "运维",
+            },
+            {
                 "id": 112,
                 "title": "🔒 Graphiti 单例加 asyncio.Lock（F3 已完成）",
                 "summary": "novel_graph_service.py 的 get_graphiti() 加了 _graphiti_init_lock + double-check 模式：快路径无锁读已初始化实例；慢路径加锁后再次检查，防止并发首次调用导致的双初始化（重复创建 Neo4j 索引/约束 + 双倍 LLM 资源）。绝大多数调用走快路径不增加开销。",

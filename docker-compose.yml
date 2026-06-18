@@ -1,15 +1,26 @@
-version: "3.8"
-
-# 注意：Neo4j 凭据通过环境变量注入（在 .env 或 shell 导出 NEO4J_PASSWORD）
-# 默认值仅用于本机首次启动，部署前必须替换。详见 .env.example。
+# LazilyNovel 完整应用容器栈
+#
+# 起服务：
+#   docker compose up -d                    # 全栈（neo4j + postgres + backend + frontend）
+#   docker compose up -d neo4j              # 仅 neo4j（本地开发，应用走源码）
+#   docker compose --profile prod up -d     # 含 frontend（生产）
+#
+# 端口：
+#   :5173    frontend (nginx)
+#   :8000    backend  (uvicorn)
+#   :7474    neo4j browser
+#   :7687    neo4j bolt
+#   :5432    postgres
+#
+# 凭据通过 .env 注入；`.env.example` 列出全部字段。
 
 services:
   neo4j:
     image: neo4j:5.26-community
     hostname: neo4j
     ports:
-      - "7474:7474"   # 浏览器 UI
-      - "7687:7687"   # Bolt 协议
+      - "7474:7474"
+      - "7687:7687"
     environment:
       - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD:-lazilynovel2024}
       - NEO4J_PLUGINS=["apoc"]
@@ -26,6 +37,65 @@ services:
       timeout: 5s
       retries: 5
 
+  # ─── 应用 DB（生产推荐用） ──────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["prod"]   # 默认不起；本地开发可以走 SQLite
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-lazilynovel}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─── 后端 ──────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    profiles: ["prod"]
+    env_file:
+      - .env
+    environment:
+      # 容器内服务名解析，覆盖 .env 里写给本机用的 localhost
+      NEO4J_URI: bolt://neo4j:7687
+      DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/lazilynovel}
+    ports:
+      - "8000:8000"
+    depends_on:
+      neo4j:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    volumes:
+      # 漫画图片/缩略图持久化
+      - manga_outputs:/app/manga_outputs
+    restart: unless-stopped
+
+  # ─── 前端 ──────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE: /api
+    profiles: ["prod"]
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
 volumes:
   neo4j_data:
   neo4j_logs:
+  postgres_data:
+  manga_outputs:

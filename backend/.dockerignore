@@ -1,0 +1,36 @@
+# LazilyNovel 后端镜像构建忽略
+# 减小构建上下文，加快 docker build
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 数据库与日志（应通过 volume 挂载，绝不进镜像）
+*.db
+*.sqlite3
+*.db.bak*
+*.db.backup
+var/
+logs/
+
+# 生成产物
+manga_outputs/
+
+# 测试与开发杂物
+tests/
+scripts/test_*.py
+.env
+.env.*
+!.env.example
+.DS_Store
+.vscode/
+.idea/
+
+# 文档（部署时不需要）
+*.md
+!README.md
