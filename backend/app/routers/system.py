@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 115,
+                "title": "📜 鉴权决策文档化（G7 已完成）",
+                "summary": "新增 docs/AUTH_DECISION.md：把「代码自我介绍多用户、实际单用户硬编码」的现状摆清楚，给出 A/B/C 三个产品方向 + 各方向具体 checklist + 我的建议（C → B 路径，绝不选 A）。同时在 deps.py 的 _SINGLE_USER_ID 上方加注释指向该文档，未来谁碰这一行前都会看到。不动业务代码。",
+                "date": "2026-06-19",
+                "tag": "决策",
+            },
+            {
                 "id": 114,
                 "title": "🤖 GitHub Actions CI（F5 已完成）",
                 "summary": ".github/workflows/ci.yml：PR / push main 时跑 backend + frontend + docker 三 job 并行。dorny/paths-filter 实现「前端没改就跳过 frontend job」省 Actions 配额。Backend 跑 python -m compileall（防止昨天那种中文双引号截断字符串的 SyntaxError 进 main）+ pytest。Frontend 跑 vite build + eslint，tsc 暂用 continue-on-error（等 pre-existing 16 错重构完再阻断）。Docker 跑 compose config + 双镜像 build sanity（不 push）。同步加 dependabot.yml：每周一自动升级 pip / npm / docker / actions 依赖（patch+minor 合并 PR）。",
