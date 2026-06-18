@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 114,
+                "title": "🤖 GitHub Actions CI（F5 已完成）",
+                "summary": ".github/workflows/ci.yml：PR / push main 时跑 backend + frontend + docker 三 job 并行。dorny/paths-filter 实现「前端没改就跳过 frontend job」省 Actions 配额。Backend 跑 python -m compileall（防止昨天那种中文双引号截断字符串的 SyntaxError 进 main）+ pytest。Frontend 跑 vite build + eslint，tsc 暂用 continue-on-error（等 pre-existing 16 错重构完再阻断）。Docker 跑 compose config + 双镜像 build sanity（不 push）。同步加 dependabot.yml：每周一自动升级 pip / npm / docker / actions 依赖（patch+minor 合并 PR）。",
+                "date": "2026-06-19",
+                "tag": "工程",
+            },
+            {
                 "id": 113,
                 "title": "🐳 应用容器化（F4 已完成）",
                 "summary": "新增 backend/Dockerfile（多阶段：python:3.12-slim + 编译 builder + runtime）、frontend/Dockerfile（多阶段：node:20 build + nginx:alpine 托管 + SPA fallback + /api 反代 + SSE 关 buffering）、配套 .dockerignore + nginx.conf。docker-compose.yml 升级：从只有 neo4j 扩展为 4 服务（neo4j + postgres + backend + frontend），用 profiles=[\"prod\"] 让本地开发只起 neo4j。docker compose config 通过。生产部署一行命令：docker compose --profile prod up -d。",
