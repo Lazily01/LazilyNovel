@@ -1,7 +1,6 @@
 """章节 CRUD + 内容保存 + 排序。"""
 from __future__ import annotations
 
-import datetime
 import re
 
 from fastapi import APIRouter, Depends, Request
@@ -10,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.utils.helpers import utc_now
 from app.core.storage import storage
 from app.deps import (
     get_current_user,
@@ -139,7 +139,8 @@ async def update_chapter_content(
         logger.debug("事件循环不可用，跳过图谱后台更新")
         pass
 
-    return {"ok": True, "saved_at": datetime.datetime.utcnow().isoformat() + "Z"}
+    # utc_now() 返回 aware datetime，isoformat 自带 +00:00 后缀，无需手动拼 'Z'
+    return {"ok": True, "saved_at": utc_now().isoformat()}
 
 
 @router.patch("/chapters/{chapter_id}", response_model=ChapterOut)

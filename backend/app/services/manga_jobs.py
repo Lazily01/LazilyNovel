@@ -103,7 +103,7 @@ async def start_or_attach_job(payload: MangaJobInput, db: Session) -> MangaJob:
         if existing:
             existing.status = MangaJobStatus.failed
             existing.error = "任务已中断（进程重启）"
-            existing.finished_at = datetime.datetime.utcnow()
+            existing.finished_at = utc_now()
             db.commit()
 
         job = MangaJob(
@@ -217,7 +217,7 @@ async def cancel_job(chapter_id: int, db: Session) -> bool:
         return False
     job.status = MangaJobStatus.cancelled
     job.error = "用户取消"
-    job.finished_at = datetime.datetime.utcnow()
+    job.finished_at = utc_now()
     db.commit()
 
     broker = _BROKERS.get(chapter_id)
@@ -236,7 +236,7 @@ def cleanup_stale_jobs() -> int:
             .values(
                 status=MangaJobStatus.failed,
                 error="进程重启时中止",
-                finished_at=datetime.datetime.utcnow(),
+                finished_at=utc_now(),
             )
         )
         db.commit()
@@ -320,7 +320,7 @@ async def _run_job(
                 logger.exception("generate image failed chapter=%s n=%s", payload.chapter_id, i)
                 job.status = MangaJobStatus.failed
                 job.error = f"第 {i} 张生成失败: {exc}"
-                job.finished_at = datetime.datetime.utcnow()
+                job.finished_at = utc_now()
                 db.commit()
                 broker.publish(
                     {"event": "error", "data": json.dumps({"error": job.error}, ensure_ascii=False)}
@@ -355,7 +355,7 @@ async def _run_job(
             )
 
         job.status = MangaJobStatus.succeeded
-        job.finished_at = datetime.datetime.utcnow()
+        job.finished_at = utc_now()
         db.commit()
         broker.publish(
             {"event": "done", "data": json.dumps({"message": "漫画生成完成！"}, ensure_ascii=False)}
@@ -368,7 +368,7 @@ async def _run_job(
             if job and job.status not in (MangaJobStatus.succeeded, MangaJobStatus.cancelled):
                 job.status = MangaJobStatus.failed
                 job.error = str(exc)
-                job.finished_at = datetime.datetime.utcnow()
+                job.finished_at = utc_now()
                 db.commit()
         except Exception:
             db.rollback()
