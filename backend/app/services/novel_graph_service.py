@@ -156,88 +156,103 @@ NOVEL_EXTRACTION_INSTRUCTIONS = """
 # ─── Graphiti 客户端管理 ─────────────────────────────
 
 _graphiti_instance = None
+# 保护 _graphiti_instance 的首次初始化路径。
+# 没有锁时的问题：两个并发请求同时读到 _graphiti_instance is None，会各自跑一次
+# Graphiti() + build_indices_and_constraints()，导致 Neo4j 端被双初始化（索引/约束
+# 重复创建），并占双倍 LLM 资源。加锁后第二个调用者会等第一个初始化完，直接复用同一实例。
+_graphiti_init_lock = asyncio.Lock()
 
 
 async def get_graphiti():
-    """获取或创建 Graphiti 单例。Neo4j 不可用时返回 None。"""
+    """获取或创建 Graphiti 单例。Neo4j 不可用时返回 None。
+
+    使用 double-check 模式：
+    1. 快路径：无锁读 _graphiti_instance，已初始化直接返回（绝大多数调用走这里）
+    2. 慢路径：加锁后再次检查（防止两个并发都进入初始化分支）
+    """
     global _graphiti_instance
     if not settings.graphiti_enabled:
         return None
     if _graphiti_instance is not None:
         return _graphiti_instance
 
-    try:
-        from graphiti_core import Graphiti
-        from graphiti_core.cross_encoder.openai_reranker_client import OpenAIRerankerClient
-        from graphiti_core.llm_client.config import LLMConfig
+    async with _graphiti_init_lock:
+        # 锁内 double-check：可能上一个等锁的请求已经初始化好了
+        if _graphiti_instance is not None:
+            return _graphiti_instance
 
-        # 用后端已配置的 LLM 端点作为 Graphiti 的 LLM
-        from app.services import llm_endpoint_service
-        from app.services.graphiti_compat import ChatCompletionsClient
-        from app.core.database import SessionLocal
-
-        db = SessionLocal()
         try:
-            from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
-            ep = db.query(LLMEndpoint).filter(
-                LLMEndpoint.is_active == True,
-                LLMEndpoint.kind == LLMEndpointKind.text
-            ).first()
-            if not ep:
-                logger.warning("未找到活跃的文本端点，Graphiti 无法初始化")
-                return None
+            from graphiti_core import Graphiti
+            from graphiti_core.cross_encoder.openai_reranker_client import OpenAIRerankerClient
+            from graphiti_core.llm_client.config import LLMConfig
 
-            api_key = llm_endpoint_service.decode_api_key(ep)
+            # 用后端已配置的 LLM 端点作为 Graphiti 的 LLM
+            from app.services import llm_endpoint_service
+            from app.services.graphiti_compat import ChatCompletionsClient
+            from app.core.database import SessionLocal
 
-            llm_config = LLMConfig(
-                api_key=api_key,
-                model=ep.model,
-                base_url=ep.base_url,
-                small_model=ep.model,  # 避免回退到 Graphiti 默认的 gpt-4.1-nano
-            )
-            extraction_mode = getattr(ep, "extraction_mode", "json_schema")
-            llm_client = ChatCompletionsClient(config=llm_config, extraction_mode=extraction_mode)
-            logger.info("Graphiti 提取模式: %s", extraction_mode)
+            db = SessionLocal()
+            try:
+                from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+                ep = db.query(LLMEndpoint).filter(
+                    LLMEndpoint.is_active == True,
+                    LLMEndpoint.kind == LLMEndpointKind.text
+                ).first()
+                if not ep:
+                    logger.warning("未找到活跃的文本端点，Graphiti 无法初始化")
+                    return None
 
-            # Embedding：优先 UI 端点 > Ollama > 本地 BGE-M3
-            from app.services.embedding_service import build_embedder_auto, build_embedder_from_endpoint
-            emb_ep = db.query(LLMEndpoint).filter(
-                LLMEndpoint.is_active == True,
-                LLMEndpoint.kind == LLMEndpointKind.embedding
-            ).first()
-            if emb_ep:
-                emb_api_key = llm_endpoint_service.decode_api_key(emb_ep)
-                embedder = build_embedder_from_endpoint(
-                    base_url=emb_ep.base_url,
-                    api_key=emb_api_key,
-                    model=emb_ep.model,
+                api_key = llm_endpoint_service.decode_api_key(ep)
+
+                llm_config = LLMConfig(
+                    api_key=api_key,
+                    model=ep.model,
+                    base_url=ep.base_url,
+                    small_model=ep.model,  # 避免回退到 Graphiti 默认的 gpt-4.1-nano
                 )
-            else:
-                embedder = build_embedder_auto()
+                extraction_mode = getattr(ep, "extraction_mode", "json_schema")
+                llm_client = ChatCompletionsClient(config=llm_config, extraction_mode=extraction_mode)
+                logger.info("Graphiti 提取模式: %s", extraction_mode)
 
-            # reranker 仅在检索时使用，复用聊天模型；灌入阶段不触发
-            cross_encoder = OpenAIRerankerClient(config=llm_config)
-        finally:
-            db.close()
+                # Embedding：优先 UI 端点 > Ollama > 本地 BGE-M3
+                from app.services.embedding_service import build_embedder_auto, build_embedder_from_endpoint
+                emb_ep = db.query(LLMEndpoint).filter(
+                    LLMEndpoint.is_active == True,
+                    LLMEndpoint.kind == LLMEndpointKind.embedding
+                ).first()
+                if emb_ep:
+                    emb_api_key = llm_endpoint_service.decode_api_key(emb_ep)
+                    embedder = build_embedder_from_endpoint(
+                        base_url=emb_ep.base_url,
+                        api_key=emb_api_key,
+                        model=emb_ep.model,
+                    )
+                else:
+                    embedder = build_embedder_auto()
 
-        graphiti = Graphiti(
-            uri=settings.neo4j_uri,
-            user=settings.neo4j_user,
-            password=settings.neo4j_password,
-            llm_client=llm_client,
-            embedder=embedder,
-            cross_encoder=cross_encoder,
-        )
+                # reranker 仅在检索时使用，复用聊天模型；灌入阶段不触发
+                cross_encoder = OpenAIRerankerClient(config=llm_config)
+            finally:
+                db.close()
 
-        # 首次初始化：创建索引和约束
-        await graphiti.build_indices_and_constraints()
+            graphiti = Graphiti(
+                uri=settings.neo4j_uri,
+                user=settings.neo4j_user,
+                password=settings.neo4j_password,
+                llm_client=llm_client,
+                embedder=embedder,
+                cross_encoder=cross_encoder,
+            )
 
-        _graphiti_instance = graphiti
-        logger.info("Graphiti 初始化成功，连接 %s", settings.neo4j_uri)
-        return graphiti
-    except Exception as e:
-        logger.warning("Graphiti 初始化失败（Neo4j 可能未启动）: %s", e)
-        return None
+            # 首次初始化：创建索引和约束
+            await graphiti.build_indices_and_constraints()
+
+            _graphiti_instance = graphiti
+            logger.info("Graphiti 初始化成功，连接 %s", settings.neo4j_uri)
+            return graphiti
+        except Exception as e:
+            logger.warning("Graphiti 初始化失败（Neo4j 可能未启动）: %s", e)
+            return None
 
 
 async def close_graphiti():
