@@ -1,65 +1,27 @@
 """
-拆书核心测试 —— 验证 _normalize_novel_text（routers/stories.py 的关键算法）。
+拆书核心算法测试 —— 验证 normalize_novel_text。
 
-这是 22 个 router 里最厚的一个的"拆书"算法核心。代码注释列出 4 条规则，
-这里 1:1 转成可执行测试，让重构时不会偷偷改坏行为。
-
-注：直接 `from app.routers.stories import` 会触发 app.routers.__init__ 加载所有 router，
-进而拉起 PIL/httpx 等"运行时才需要"的依赖。本测试用 importlib 直接加载源文件，
-绕过 routers package。后续把 _normalize_novel_text 拆到 services/ 后这段 hack 可以去掉。
+G1 重构后这些函数已经从 routers/stories.py 移到 app/services/novel_split_service.py。
+现在测试直接 import service 模块，无需绕过 routers package。
 """
 from __future__ import annotations
 
-import importlib.util
-import sys
-from pathlib import Path
-
-import pytest
-
-_BACKEND_DIR = Path(__file__).resolve().parent.parent
-
-
-def _load_normalize() -> "callable":
-    """直接 load app/routers/stories.py，但要先把它的依赖（app.* 模块）打通。"""
-    # 让 app.* 能 import（test 跑在 backend/ 目录下，已经满足）
-    if str(_BACKEND_DIR) not in sys.path:
-        sys.path.insert(0, str(_BACKEND_DIR))
-
-    # 仅当真实包不可用时打 stub。先尝试 import；失败才注入空 stub。
-    for stub_name in ("PIL", "PIL.Image", "sentence_transformers", "graphiti_core"):
-        if stub_name in sys.modules:
-            continue
-        try:
-            __import__(stub_name)
-        except Exception:
-            sys.modules[stub_name] = type(sys)("stub")  # type: ignore[arg-type]
-
-    spec = importlib.util.spec_from_file_location(
-        "stories_under_test", _BACKEND_DIR / "app" / "routers" / "stories.py"
-    )
-    if spec is None or spec.loader is None:
-        pytest.skip("Cannot load stories.py")
-    module = importlib.util.module_from_spec(spec)
-    try:
-        spec.loader.exec_module(module)
-    except (ImportError, AttributeError) as exc:
-        pytest.skip(f"stories.py import chain still missing dep: {exc}")
-    return getattr(module, "_normalize_novel_text")
-
-
-_normalize_novel_text = None  # type: ignore[assignment]
-
-
-def setup_module(_module):
-    global _normalize_novel_text
-    _normalize_novel_text = _load_normalize()
+from app.services.novel_split_service import (
+    _cn_to_int,
+    _is_chapter_title,
+    _parse_chapter_number,
+    extract_chapters_and_meta,
+    normalize_novel_text,
+    split_novel_chapters,
+    text_to_html,
+)
 
 
 class TestNormalizeNovelText:
     def test_consecutive_lines_merged_into_paragraph(self):
         """格式 A：一行一句 → 连续非空行合并为段落。"""
         text = "一行一句\n继续这一段\n还在这一段\n\n下一段开始\n"
-        out = _normalize_novel_text(text)
+        out = normalize_novel_text(text)
         # 至少应该有"上下两段"的明确分隔
         assert "下一段开始" in out
         # 同一段内不应保留每行的换行符
@@ -67,14 +29,14 @@ class TestNormalizeNovelText:
 
     def test_multiple_blank_lines_collapsed(self):
         text = "段一\n\n\n\n段二\n"
-        out = _normalize_novel_text(text)
+        out = normalize_novel_text(text)
         # 不应连续出现 3 个以上的换行
         assert "\n\n\n\n" not in out
 
     def test_strips_inline_whitespace(self):
         """每行首尾多余空白应被去掉。"""
         text = "   hello   \n   world   \n"
-        out = _normalize_novel_text(text)
+        out = normalize_novel_text(text)
         # hello 和 world 因为是连续行被合并；不应残留行首/行尾空白
         assert "  hello" not in out
         assert "world  " not in out
@@ -83,13 +45,117 @@ class TestNormalizeNovelText:
         """所有非空行的关键词都应在输出里出现。"""
         keywords = ["开篇引子", "第一章", "他说", "她答", "终章"]
         text = "\n\n".join(keywords)
-        out = _normalize_novel_text(text)
+        out = normalize_novel_text(text)
         for kw in keywords:
             assert kw in out, f"keyword {kw!r} lost during normalization"
 
     def test_empty_input_returns_empty(self):
-        assert _normalize_novel_text("") == ""
+        assert normalize_novel_text("") == ""
 
     def test_only_blank_lines_returns_empty(self):
-        out = _normalize_novel_text("\n\n\n\n")
+        out = normalize_novel_text("\n\n\n\n")
         assert out.strip() == ""
+
+
+class TestChineseNumberParsing:
+    def test_simple_digits(self):
+        assert _cn_to_int("3") == 3
+        assert _cn_to_int("1402") == 1402
+
+    def test_chinese_numbers(self):
+        assert _cn_to_int("一") == 1
+        assert _cn_to_int("十") == 10
+        assert _cn_to_int("二十") == 20
+        assert _cn_to_int("一百") == 100
+        assert _cn_to_int("一百零三") == 103
+        assert _cn_to_int("一千四百零二") == 1402
+
+    def test_invalid_returns_none(self):
+        assert _cn_to_int("") is None
+        assert _cn_to_int("abc") is None
+
+
+class TestParseChapterNumber:
+    def test_arabic_numerals(self):
+        assert _parse_chapter_number("第3章 测试") == 3
+        assert _parse_chapter_number("第1402章 殷延鹏") == 1402
+
+    def test_chinese_numerals(self):
+        assert _parse_chapter_number("第一章 都是盒饭") == 1
+
+    def test_special_titles_zero(self):
+        for t in ("序章", "楔子", "引子", "前言"):
+            assert _parse_chapter_number(t) == 0, f"{t!r} should be 0"
+
+    def test_english(self):
+        assert _parse_chapter_number("Chapter 7") == 7
+        assert _parse_chapter_number("CHAPTER 42") == 42
+
+    def test_garbage_returns_none(self):
+        assert _parse_chapter_number("这不是章节标题") is None
+
+
+class TestIsChapterTitle:
+    def test_too_short_rejected(self):
+        assert not _is_chapter_title("啊")
+
+    def test_special_short_titles_pass(self):
+        for t in ("序章", "楔子", "引子"):
+            assert _is_chapter_title(t)
+
+    def test_section_marker_rejected(self):
+        assert not _is_chapter_title("【第一卷】")
+
+    def test_dialog_start_rejected(self):
+        # 以引号开头的不作为章节
+        assert not _is_chapter_title('"你说什么？"')
+
+    def test_normal_title_pass(self):
+        assert _is_chapter_title("第一章 开端")
+
+
+class TestSplitNovelChapters:
+    def test_basic_two_chapters(self):
+        text = "第一章 开端\n\n这是第一章正文。\n\n第二章 发展\n\n这是第二章正文。\n"
+        chapters, meta = split_novel_chapters(text)
+        assert len(chapters) == 2
+        assert chapters[0]["title"] == "第一章 开端"
+        assert chapters[1]["title"] == "第二章 发展"
+
+    def test_extracts_metadata(self):
+        text = "《我的小说》\n作者：lazily\n内容简介：测试用书。\n\n第一章 开始\n\n正文一。\n\n第二章 继续\n\n正文二。\n"
+        chapters, meta = split_novel_chapters(text)
+        assert meta.get("title") == "我的小说"
+        assert meta.get("author") == "lazily"
+        assert "测试用书" in (meta.get("description") or "")
+        # 元信息段被丢弃，只剩两章
+        assert len(chapters) == 2
+
+    def test_no_chapters_falls_back_to_chunks(self):
+        # 无章节标识 → 按 8000 字切段，每段 title="第N段"
+        text = "完全没有章节边界的一段长文本。" * 100
+        chapters, _ = split_novel_chapters(text)
+        assert len(chapters) >= 1
+        assert chapters[0]["title"].startswith("第") and chapters[0]["title"].endswith("段")
+
+
+class TestTextToHtml:
+    def test_paragraphs_wrapped(self):
+        html = text_to_html("第一段\n\n第二段")
+        assert html == "<p>第一段</p><p>第二段</p>"
+
+    def test_html_escaping(self):
+        html = text_to_html("<script>alert(1)</script>")
+        assert "<script>" not in html
+        assert "&lt;script&gt;" in html
+
+    def test_empty_input(self):
+        assert text_to_html("") == "<p></p>"
+
+
+class TestExtractChaptersAndMeta:
+    def test_alias_returns_same(self):
+        text = "第一章\n\n正文。\n\n第二章\n\n正文。\n"
+        a = split_novel_chapters(text)
+        b = extract_chapters_and_meta(text)
+        assert a == b
