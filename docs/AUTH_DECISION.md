@@ -1,7 +1,13 @@
-# 鉴权决策待定 — Authentication Decision
+# 鉴权决策 — Authentication Decision
 
 > 这份文档不代表"答案"，而是把现状摆清楚，让产品决策有依据。
 > 写在代码而不是聊天里，是因为这个决定**会影响 22 个 router 的所有端点**。
+>
+> **Status: ✅ Decided — 选 C（暂不决定）·  2026-06-19**
+> **决策人：lazily**
+>
+> **决策摘要**：先把产品打磨到能见人，再回头看是单用户工具还是多用户 SaaS。
+> 在此之前 README 加单用户提示、保持依赖（不删 jose/passlib），代码不动。
 >
 > Status: **🟠 Open** — 等产品方向（单用户工具 vs SaaS）确定。
 
