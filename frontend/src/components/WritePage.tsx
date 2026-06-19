@@ -953,6 +953,8 @@ export default function WritePage({
                     const ed = editorRef.current;
                     return ed ? ed.getText() : '';
                   }}
+                  currentChapterId={currentChapter?.id ?? null}
+                  currentChapterTitle={currentChapter?.title ?? undefined}
                   pendingAskQuote={pendingAskQuote}
                   onAskQuoteConsumed={() => setPendingAskQuote(null)}
                 />
@@ -1020,6 +1022,8 @@ export default function WritePage({
                     const ed = editorRef.current;
                     return ed ? ed.getText() : '';
                   }}
+                  currentChapterId={currentChapter?.id ?? null}
+                  currentChapterTitle={currentChapter?.title ?? undefined}
                   pendingAskQuote={pendingAskQuote}
                   onAskQuoteConsumed={() => setPendingAskQuote(null)}
                 />

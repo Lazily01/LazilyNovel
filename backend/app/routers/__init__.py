@@ -1,6 +1,6 @@
 """所有路由入口。"""
 from app.routers.ai import router as ai_router
-from app.routers.analysis import router as analysis_router
+from app.routers.analysis import router as analysis_router, chapter_router as analysis_chapter_router
 from app.routers.auth import router as auth_router
 from app.routers.chapters import router as chapters_router
 from app.routers.character import router as character_router
@@ -32,10 +32,11 @@ ALL_ROUTERS = [
     manga_router,
     outlines_router,       # /api/stories/{id}/outline/* 先于 /api/stories/{id}
     analysis_router,       # /api/stories/{id}/analysis/* 先于 /api/stories/{id}
-    graph_router,          # /api/stories/{id}/build-graph, /entities, /graph-search, /foreshadowing, /insight-forge, /panorama-search, /reset-graph, /entity/{name}
-    prediction_router,     # /api/stories/{id}/predict, /simulate, /interview, /agent-chat, /generate-ontology
-    character_router,      # /api/stories/{id}/enrich-character, /batch-enrich-characters
-    reports_router,        # /api/stories/{id}/analysis-report
+    analysis_chapter_router,  # /api/chapters/{id}/consistency-check（一致性检查）
+    graph_router,
+    prediction_router,
+    character_router,
+    reports_router,
     ai_router,
     volumes_router,
     chapters_router,
