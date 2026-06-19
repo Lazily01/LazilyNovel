@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
@@ -21,7 +21,7 @@ from app.models.chapter import Chapter
 from app.models.manga import MangaImage
 from app.models.user import User
 from app.routers._sse import sse_response
-from app.schemas.ai import RegenerateImageIn
+from app.schemas.ai import MangaScenesIn, RegenerateImageIn
 from app.services import story_service
 from app.services.image_model import ImageModelConfig, generate_manga_image
 from app.services.manga_jobs import MangaJobInput, start_or_attach_job, stream_job
@@ -53,7 +53,6 @@ def _save_scenes(chapter: Chapter, scenes: list[str]) -> None:
 # ─── 生成分镜 ─────────────────────────────────────
 @router.post("/{chapter_id}/generate-scenes")
 async def generate_scenes(
-    request: Request,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
     cfg: TextModelConfig = Depends(get_text_config),
@@ -101,19 +100,14 @@ def get_scenes(chapter: Chapter = Depends(get_owned_chapter)):
 
 @router.put("/{chapter_id}/scenes")
 async def update_scenes(
-    request: Request,
+    payload: MangaScenesIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
 ):
-    body = await request.json()
-    scenes = body.get("scenes", [])
+    scenes = payload.scenes
     image_count = _effective_image_count(chapter)
-    if (
-        not isinstance(scenes, list)
-        or len(scenes) != image_count
-        or not all(isinstance(s, str) and s.strip() for s in scenes)
-    ):
-        raise BadRequest(f"Must provide exactly {image_count} scenes")
+    if len(scenes) != image_count or not all(s.strip() for s in scenes):
+        raise BadRequest(f"Must provide exactly {image_count} non-empty scenes")
     _save_scenes(chapter, scenes)
     db.commit()
     return {"ok": True}

@@ -1,7 +1,7 @@
 """故事 CRUD + 封面上传 + 角色设定（故事级）。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -10,6 +10,8 @@ from app.deps import get_current_user, get_db, get_owned_story
 from app.models.chapter import Chapter
 from app.models.story import Story, Volume
 from app.models.user import User
+from app.schemas.ai import CharacterProfilesFreeFormIn
+from app.schemas.refs import Base64ImageIn
 from app.schemas.story import StoryCreate, StoryUpdate
 from app.services import story_service
 from app.services.paths import (
@@ -169,12 +171,11 @@ def delete_story(
 
 @router.post("/{story_id}/upload-cover")
 async def upload_cover(
-    request: Request,
+    payload: Base64ImageIn,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
 ):
-    body = await request.json()
-    img_bytes = decode_base64_png(body.get("image", ""))
+    img_bytes = decode_base64_png(payload.image)
 
     if story.cover_image:
         old = from_db_image_path(story.cover_image)
@@ -198,11 +199,11 @@ def get_story_characters(story: Story = Depends(get_owned_story)):
 
 @router.put("/{story_id}/characters")
 async def save_story_characters(
-    request: Request,
+    payload: CharacterProfilesFreeFormIn,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
 ):
-    body = await request.json()
+    body = payload.model_dump(exclude_none=True)
     text = story_service.parse_character_profile(
         body, max_chars=settings.max_character_profile_chars
     )

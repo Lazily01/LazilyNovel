@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.schemas.ai import ChapterContentIn, ColorModeIn, ImageCountIn
+from app.schemas.ai import ChapterContentIn, CharacterProfilesFreeFormIn, ColorModeIn, ImageCountIn
 from app.utils.helpers import utc_now
 from app.core.storage import storage
 from app.deps import (
@@ -214,11 +214,12 @@ def get_chapter_characters(chapter: Chapter = Depends(get_owned_chapter)):
 
 @router.put("/chapters/{chapter_id}/characters")
 async def save_chapter_characters(
-    request: Request,
+    payload: CharacterProfilesFreeFormIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
 ):
-    body = await request.json()
+    # parse_character_profile 接受多形态（string / list / dict），用 model_dump 还原 dict
+    body = payload.model_dump(exclude_none=True)
     chapter.character_profiles = story_service.parse_character_profile(
         body, max_chars=settings.max_character_profile_chars
     )

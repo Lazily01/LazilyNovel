@@ -7,13 +7,18 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.deps import get_db, get_owned_story
 from app.models.chapter import Chapter
 from app.models.story import Story
+from app.schemas.graph import (
+    ForeshadowingStatusIn,
+    GraphSearchIn,
+    InsightForgeIn,
+)
 from app.services.novel_graph_service import (
     detect_foreshadowing_transitions,
     get_all_characters,
@@ -248,13 +253,8 @@ async def get_entity_detail(story: Story = Depends(get_owned_story), entity_name
 
 
 @router.post("/stories/{story_id}/graph-search")
-async def graph_search(request: Request, story: Story = Depends(get_owned_story)):
-    body = await request.json()
-    query = body.get("query", "")
-    if not query:
-        from app.exceptions import BadRequest
-        raise BadRequest("query 不能为空")
-    return await search_graph(story.id, query)
+async def graph_search(payload: GraphSearchIn, story: Story = Depends(get_owned_story)):
+    return await search_graph(story.id, payload.query)
 
 
 @router.get("/stories/{story_id}/foreshadowing")
@@ -281,35 +281,23 @@ async def list_foreshadowing_transitions(story: Story = Depends(get_owned_story)
 
 @router.put("/stories/{story_id}/foreshadowing/{foreshadowing_uuid}/status")
 async def update_foreshadowing_status(
-    request: Request,
+    payload: ForeshadowingStatusIn,
     story: Story = Depends(get_owned_story),
     foreshadowing_uuid: str = "",
 ):
     """手动修改伏笔状态（作者判定）。"""
-    body = await request.json()
-    new_status = body.get("status", "")
-    if not new_status:
-        from app.exceptions import BadRequest
-        raise BadRequest("status 不能为空")
-    return await set_foreshadowing_status_manual(story.id, foreshadowing_uuid, new_status)
+    return await set_foreshadowing_status_manual(story.id, foreshadowing_uuid, payload.status)
 
 
 @router.post("/stories/{story_id}/insight-forge")
 async def insight_forge_endpoint(
-    request: Request,
+    payload: InsightForgeIn,
     story: Story = Depends(get_owned_story),
 ):
     """深度洞察检索：自动分解子问题 + 多维度检索 + 合并。"""
-    body = await request.json()
-    query = body.get("query", "")
-    context = body.get("context", "")
-    if not query:
-        from app.exceptions import BadRequest
-        raise BadRequest("query 不能为空")
-
     from app.services.insight_forge import insight_forge
 
-    result = await insight_forge(story.id, query, context=context)
+    result = await insight_forge(story.id, payload.query, context=payload.context)
     return {
         "query": result.query,
         "sub_queries": result.sub_queries,
@@ -324,19 +312,13 @@ async def insight_forge_endpoint(
 
 @router.post("/stories/{story_id}/panorama-search")
 async def panorama_search_endpoint(
-    request: Request,
+    payload: GraphSearchIn,
     story: Story = Depends(get_owned_story),
 ):
     """广度搜索：获取全貌视图。"""
-    body = await request.json()
-    query = body.get("query", "")
-    if not query:
-        from app.exceptions import BadRequest
-        raise BadRequest("query 不能为空")
-
     from app.services.insight_forge import panorama_search
 
-    return await panorama_search(story.id, query)
+    return await panorama_search(story.id, payload.query)
 
 
 # ─── 图谱管理 ──────────────────────────────────────────

@@ -1,7 +1,7 @@
 """参考图（垫图）路由 —— 三层：故事 / 章节 / 资产组（设定组）。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -17,6 +17,7 @@ from app.exceptions import BadRequest, Conflict
 from app.models.chapter import Chapter
 from app.models.story import Story, StoryAssetGroup
 from app.models.user import User
+from app.schemas.refs import AssetGroupChapterBindIn, AssetGroupCreateIn, AssetGroupUpdateIn, Base64ImageIn
 from app.services import story_service
 from app.services.paths import (
     asset_group_ref_dir,
@@ -86,11 +87,10 @@ def list_story_refs(story: Story = Depends(get_owned_story)):
 
 @router.post("/stories/{story_id}/ref-images")
 async def add_story_ref(
-    request: Request,
+    payload: Base64ImageIn,
     story: Story = Depends(get_owned_story),
 ):
-    body = await request.json()
-    img_bytes = decode_base64_png(body.get("image", ""))
+    img_bytes = decode_base64_png(payload.image)
     _save_uploaded_ref(story_ref_dir(story.id), img_bytes, settings.max_ref_images_per_level)
     return {
         "images": _serialize_story_refs(story),
@@ -171,11 +171,10 @@ def list_chapter_refs(chapter: Chapter = Depends(get_owned_chapter)):
 
 @router.post("/chapters/{chapter_id}/ref-images")
 async def add_chapter_ref(
-    request: Request,
+    payload: Base64ImageIn,
     chapter: Chapter = Depends(get_owned_chapter),
 ):
-    body = await request.json()
-    img_bytes = decode_base64_png(body.get("image", ""))
+    img_bytes = decode_base64_png(payload.image)
     _save_uploaded_ref(chapter_ref_dir(chapter.id), img_bytes, settings.max_ref_images_per_level)
     return list_chapter_refs(chapter)
 
@@ -242,12 +241,12 @@ def list_asset_groups(story: Story = Depends(get_owned_story)):
 
 @router.post("/stories/{story_id}/asset-groups")
 async def create_asset_group(
-    request: Request,
+    payload: AssetGroupCreateIn,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    body = await request.json()
+    body = payload.model_dump(exclude_none=True)
     group = StoryAssetGroup(
         user_id=user.id,
         story_id=story.id,
@@ -267,12 +266,12 @@ async def create_asset_group(
 
 @router.put("/stories/{story_id}/asset-groups/{group_id}")
 async def update_asset_group(
-    request: Request,
+    payload: AssetGroupUpdateIn,
     group: StoryAssetGroup = Depends(get_owned_asset_group),
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
 ):
-    body = await request.json()
+    body = payload.model_dump(exclude_none=True)
     if "name" in body:
         group.name = story_service.parse_asset_group_name(body, group.name)
     if "characters" in body:
@@ -312,11 +311,10 @@ def list_group_refs(group: StoryAssetGroup = Depends(get_owned_asset_group)):
 
 @router.post("/stories/{story_id}/asset-groups/{group_id}/ref-images")
 async def add_group_ref(
-    request: Request,
+    payload: Base64ImageIn,
     group: StoryAssetGroup = Depends(get_owned_asset_group),
 ):
-    body = await request.json()
-    img_bytes = decode_base64_png(body.get("image", ""))
+    img_bytes = decode_base64_png(payload.image)
     _save_uploaded_ref(asset_group_ref_dir(group.id), img_bytes, settings.max_ref_images_per_level)
     return {
         "images": _serialize(asset_group_ref_dir(group.id)),
@@ -350,19 +348,14 @@ def get_chapter_asset_group(chapter: Chapter = Depends(get_owned_chapter)):
 
 @router.put("/chapters/{chapter_id}/asset-group")
 async def set_chapter_asset_group(
-    request: Request,
+    payload: AssetGroupChapterBindIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
 ):
-    body = await request.json()
-    raw = body.get("group_id")
-    if raw in (None, "", 0, "0"):
+    gid = payload.group_id
+    if gid in (None, 0):
         chapter.asset_group_id = None
     else:
-        try:
-            gid = int(raw)
-        except (TypeError, ValueError) as exc:
-            raise BadRequest("group_id must be a number") from exc
         # 校验 group 属于同一 story 和当前用户
         story_service.require_asset_group(db, chapter.story_id, gid)
         group = db.get(StoryAssetGroup, gid)
