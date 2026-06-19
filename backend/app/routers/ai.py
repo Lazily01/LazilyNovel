@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -18,7 +18,7 @@ from app.exceptions import BadRequest, Conflict, PayloadTooLarge
 from app.models.chapter import Chapter, ChatMessage
 from app.models.user import User
 from app.routers._sse import sse_event, sse_response
-from app.schemas.ai import AIAssistIn, AIInlineCompleteIn
+from app.schemas.ai import AIAssistIn, AIInlineCompleteIn, ImportNovelToChapterIn
 from app.schemas.chapter import ChatMessageIn
 from app.services.text_model import (
     TextModelConfig,
@@ -180,16 +180,12 @@ async def generate_novel_endpoint(
 
 @router.post("/chapters/{chapter_id}/import-novel")
 async def import_novel(
-    request: Request,
+    payload: ImportNovelToChapterIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    body = await request.json()
-    raw = body.get("content", "")
-    if not isinstance(raw, str):
-        raise BadRequest("content must be a string")
-    text = raw.strip()
+    text = payload.content.strip()
     if not text:
         raise BadRequest("content is empty")
     if len(text) > settings.max_imported_novel_chars:

@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 122,
+                "title": "🛡️ 全部端点 schema 化（D4 已完成，27/27）",
+                "summary": "继 G3 改的 6 个，再扫掉剩余 21 处 await request.json()。新增 schemas/graph.py（GraphSearchIn / InsightForgeIn / SimulationIn / InterviewIn / ReactChatIn / CharacterEnrichIn / CharacterBatchEnrichIn / ForeshadowingStatusIn）+ schemas/refs.py（Base64ImageIn / AssetGroupChapterBindIn / AssetGroupCreateIn / AssetGroupUpdateIn）+ schemas/ai.py 扩展（ImportNovelToChapterIn / MangaScenesIn / CharacterProfilesFreeFormIn）。改造 8 个 router 共 21 处端点。同时清掉 7 个 router 不再需要的 Request import。所有路由模块独立 import 测试通过，pytest 62/62。",
+                "date": "2026-06-19",
+                "tag": "工程",
+            },
+            {
                 "id": 121,
                 "title": "✂️ WritePage.tsx 编辑器配置抽离（G2 已完成，保守版）",
                 "summary": "WritePage.tsx 1124 → 1062 行（减 62 行）。新建 frontend/src/components/writePage/editorConfig.ts，把 4 类「编辑器引擎层」常量与工具抽出：editorExtensions（StarterKit / Placeholder / CharacterCount / InlineSuggestion）、editorProps（handleDOMEvents + attributes）、computeSelectionRect 纯函数、EditorInstanceBridge 桥接组件。WritePage 主体专注业务状态与 UI 编排，编辑器层独立可被未来 LightweightEditor 等组件复用。零行为变更：常量与无状态函数搬家，39 个 hook 调用一个不动（避免破坏复杂状态机）。完整状态层重构留给后续单独 PR。✅ TS 0 新错误。",

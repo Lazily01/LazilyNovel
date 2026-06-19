@@ -52,3 +52,38 @@ class ChapterContentIn(BaseModel):
 
     novel_content: str = Field(..., max_length=10_000_000, description="HTML 正文，支持 ProseMirror 富文本")
     title: str | None = Field(None, max_length=200, description="章节标题；可选")
+
+
+class ImportNovelToChapterIn(BaseModel):
+    """POST /api/chapters/{id}/import-novel：把一段文本作为章节正文导入。
+
+    注意：上限来自 settings.max_imported_novel_chars（默认 500 万），运行时由路由层
+    再校验 PayloadTooLarge；schema 这里给一个静态硬上限避免恶意超大请求把进程内存打爆。
+    """
+
+    content: str = Field(..., min_length=1, max_length=20_000_000)
+
+
+class MangaScenesIn(BaseModel):
+    """POST /api/chapters/{id}/scenes：直接保存分镜列表（手动改稿用）。
+
+    不在 schema 强制 list 长度，因为 image_count 是动态的（4-20）；运行时由路由层
+    校验 len(scenes) == _effective_image_count(chapter)。
+    """
+
+    scenes: list[str] = Field(..., min_length=1, max_length=64)
+
+
+class CharacterProfilesFreeFormIn(BaseModel):
+    """PUT /api/chapters/{id}/characters 与 PUT /api/stories/{id}/characters。
+
+    历史上接受多种形态（string / list / dict / { "characters": [...] }），由
+    story_service.parse_character_profile 解析。这里给一个 typed 入口但允许任意结构，
+    用 model_extra=allow 兜住未声明字段。
+    """
+
+    # 显式列两个最常见字段；其它任意字段由 model_config 的 extra=allow 容纳
+    characters: object | None = None
+    text: str | None = Field(None, max_length=200_000)
+
+    model_config = {"extra": "allow"}
