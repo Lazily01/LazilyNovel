@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 117,
+                "title": "✂️ stories.py 拆分（G1 已完成）",
+                "summary": "stories.py 从 863 行 → 388 行（减少 475 行）。所有拆书核心算法（11 个 _ 私有函数 + 章节正则常量 + 中文数字表）抽到新文件 backend/app/services/novel_split_service.py 共 ~430 行：normalize_novel_text / split_novel_chapters / extract_chapters_and_meta / decode_text / text_to_html 5 个公开 API + 一组 _ 内部辅助。router 改为 import 别名调用，行为完全一致。pytest 从 42 项扩到 62 项（split 测试从 6 扩到 26，新增 _cn_to_int / _parse_chapter_number / _is_chapter_title / split_novel_chapters / text_to_html 等覆盖），全绿。",
+                "date": "2026-06-19",
+                "tag": "重构",
+            },
+            {
                 "id": 116,
                 "title": "🛡️ 关键端点改用 Pydantic schemas（G3 已完成）",
                 "summary": "新增 schemas/ai.py：AIAssistIn / AIInlineCompleteIn / RegenerateImageIn / ImageCountIn / ColorModeIn / ChapterContentIn。改造 6 个最常用端点的入参从 await request.json() + body.get() 改为 Pydantic 强类型校验：/api/ai/assist、/api/ai/inline-complete、PUT /api/chapters/{id}/content、color-mode、image-count、POST /api/chapters/{id}/regenerate-image。OpenAPI 自动暴露字段、上限、枚举；缺字段或类型错由 FastAPI 直接返回 422，不再走业务代码。剩余 21 处 await request.json() 先不动（多为复杂/批量 payload，后续单独 PR）。pytest 42 项全过。",
