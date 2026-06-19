@@ -96,7 +96,7 @@ def _get_chapters(story_id: int, chapter_ids: list[int], db: Session) -> list[di
         {
             "chapter_index": ch.chapter_number - 1,
             "title": ch.title or f"第{ch.chapter_number}章",
-            "content": ch.content or "",
+            "content": ch.novel_content or "",
         }
         for ch in chapters
     ]
