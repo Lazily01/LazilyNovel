@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 123,
+                "title": "🪄 AI 工具页 3 件套全部上线（D2 已完成）",
+                "summary": "AI 工具页 6 个卡片全部可点。新建 frontend/src/components/aiTools/ 三个独立工具：（1）NameForge 名字工坊 5 类（中式/奇幻/书名/招式/地名）+ 风格 + 数量 + 备注 + 点击单个名字复制；（2）InspirationSeed 灵感种子三阶段（关键词→3 个雏形→展开为完整四幕大纲）+ ===SEED=== 解析；（3）NovelSplitter 拆书工具快速版/深度版双档 + 5 万字截断保护 + markdown 报告。三者全部复用 streamAIAssist 端点（0 行 backend 代码新增），用户已配置的 LLM 端点自动生效。AI 工具页运行态新增「无故事依赖」分支，对应 split/inspiration/name-forge 三个工具。TS 0 新错误。",
+                "date": "2026-06-19",
+                "tag": "新功能",
+            },
+            {
                 "id": 122,
                 "title": "🛡️ 全部端点 schema 化（D4 已完成，27/27）",
                 "summary": "继 G3 改的 6 个，再扫掉剩余 21 处 await request.json()。新增 schemas/graph.py（GraphSearchIn / InsightForgeIn / SimulationIn / InterviewIn / ReactChatIn / CharacterEnrichIn / CharacterBatchEnrichIn / ForeshadowingStatusIn）+ schemas/refs.py（Base64ImageIn / AssetGroupChapterBindIn / AssetGroupCreateIn / AssetGroupUpdateIn）+ schemas/ai.py 扩展（ImportNovelToChapterIn / MangaScenesIn / CharacterProfilesFreeFormIn）。改造 8 个 router 共 21 处端点。同时清掉 7 个 router 不再需要的 Request import。所有路由模块独立 import 测试通过，pytest 62/62。",
