@@ -21,6 +21,7 @@ from app.models.chapter import Chapter
 from app.models.manga import MangaImage
 from app.models.user import User
 from app.routers._sse import sse_response
+from app.schemas.ai import RegenerateImageIn
 from app.services import story_service
 from app.services.image_model import ImageModelConfig, generate_manga_image
 from app.services.manga_jobs import MangaJobInput, start_or_attach_job, stream_job
@@ -157,7 +158,7 @@ async def generate_manga_stream(
 @router.post("/{chapter_id}/regenerate-image/{image_number}")
 async def regenerate_image(
     image_number: int,
-    request: Request,
+    payload: RegenerateImageIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -167,8 +168,7 @@ async def regenerate_image(
     if image_number < 1 or image_number > image_count:
         raise BadRequest(f"image_number must be 1-{image_count}")
 
-    body = await request.json()
-    prompt = (body.get("prompt") or "").strip()
+    prompt = payload.prompt.strip()
     if not prompt:
         raise BadRequest("prompt is required")
 

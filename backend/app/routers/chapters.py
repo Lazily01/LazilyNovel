@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.schemas.ai import ChapterContentIn, ColorModeIn, ImageCountIn
 from app.utils.helpers import utc_now
 from app.core.storage import storage
 from app.deps import (
@@ -95,17 +96,14 @@ def create_next_chapter(
 
 @router.put("/chapters/{chapter_id}/content")
 async def update_chapter_content(
-    request: Request,
+    payload: ChapterContentIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
 ):
-    body = await request.json()
-    novel_content = body.get("novel_content")
-    if novel_content is None:
-        raise BadRequest("novel_content is required")
-    chapter.novel_content = str(novel_content)
-    if "title" in body and body["title"] is not None:
-        chapter.title = str(body["title"])
+    novel_content = payload.novel_content
+    chapter.novel_content = novel_content
+    if payload.title is not None:
+        chapter.title = payload.title
     if not chapter.content_source:
         chapter.content_source = "manual"
     db.commit()
@@ -247,15 +245,11 @@ def get_color_mode(chapter: Chapter = Depends(get_owned_chapter)):
 
 @router.put("/chapters/{chapter_id}/color-mode")
 async def set_color_mode(
-    request: Request,
+    payload: ColorModeIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
 ):
-    body = await request.json()
-    mode = body.get("color_mode", "bw")
-    if mode not in ("bw", "color"):
-        raise BadRequest("color_mode must be 'bw' or 'color'")
-    chapter.color_mode = mode
+    chapter.color_mode = payload.color_mode
     db.commit()
     return {"ok": True}
 
@@ -276,16 +270,14 @@ def get_image_count(chapter: Chapter = Depends(get_owned_chapter)):
 
 @router.put("/chapters/{chapter_id}/image-count")
 async def set_image_count(
-    request: Request,
+    payload: ImageCountIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
 ):
     if chapter.images:
         raise Conflict("Cannot change image count after images have been created")
-    body = await request.json()
-    count = body.get("image_count", DEFAULT_IMAGE_COUNT)
-    if count not in ALLOWED_IMAGE_COUNTS:
+    if payload.image_count not in ALLOWED_IMAGE_COUNTS:
         raise BadRequest(f"image_count must be one of {ALLOWED_IMAGE_COUNTS}")
-    chapter.image_count = count
+    chapter.image_count = payload.image_count
     db.commit()
     return {"ok": True}

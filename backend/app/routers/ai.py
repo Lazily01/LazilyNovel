@@ -18,6 +18,7 @@ from app.exceptions import BadRequest, Conflict, PayloadTooLarge
 from app.models.chapter import Chapter, ChatMessage
 from app.models.user import User
 from app.routers._sse import sse_event, sse_response
+from app.schemas.ai import AIAssistIn, AIInlineCompleteIn
 from app.schemas.chapter import ChatMessageIn
 from app.services.text_model import (
     TextModelConfig,
@@ -34,11 +35,10 @@ router = APIRouter(prefix="/api", tags=["ai"], dependencies=[Depends(get_current
 
 # ─── /api/ai/assist ───────────────────────────────
 @router.post("/ai/assist")
-async def ai_assist(request: Request, cfg: TextModelConfig = Depends(get_text_config)):
-    body = await request.json()
-    action = body.get("action")
-    text = (body.get("text") or "").strip()
-    context = (body.get("context") or "").strip()
+async def ai_assist(payload: AIAssistIn, cfg: TextModelConfig = Depends(get_text_config)):
+    action = payload.action
+    text = payload.text.strip()
+    context = payload.context.strip()
 
     async def gen():
         async for delta in stream_ai_assist(action, text, context, cfg):
@@ -50,10 +50,9 @@ async def ai_assist(request: Request, cfg: TextModelConfig = Depends(get_text_co
 
 # ─── /api/ai/inline-complete ──────────────────────
 @router.post("/ai/inline-complete")
-async def ai_inline_complete(request: Request, cfg: TextModelConfig = Depends(get_text_config)):
-    body = await request.json()
-    before = (body.get("before") or "").strip()
-    after = (body.get("after") or "").strip()
+async def ai_inline_complete(payload: AIInlineCompleteIn, cfg: TextModelConfig = Depends(get_text_config)):
+    before = payload.before.strip()
+    after = payload.after.strip()
 
     async def gen():
         async for delta in stream_inline_complete(before, after, cfg):

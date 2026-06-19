@@ -1,4 +1,12 @@
 """Pydantic schemas - 入口聚合。"""
+from app.schemas.ai import (  # noqa: F401
+    AIAssistIn,
+    AIInlineCompleteIn,
+    ChapterContentIn,
+    ColorModeIn,
+    ImageCountIn,
+    RegenerateImageIn,
+)
 from app.schemas.chapter import (  # noqa: F401
     ChapterOut,
     ChapterUpdate,
