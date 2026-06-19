@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 116,
+                "title": "🛡️ 关键端点改用 Pydantic schemas（G3 已完成）",
+                "summary": "新增 schemas/ai.py：AIAssistIn / AIInlineCompleteIn / RegenerateImageIn / ImageCountIn / ColorModeIn / ChapterContentIn。改造 6 个最常用端点的入参从 await request.json() + body.get() 改为 Pydantic 强类型校验：/api/ai/assist、/api/ai/inline-complete、PUT /api/chapters/{id}/content、color-mode、image-count、POST /api/chapters/{id}/regenerate-image。OpenAPI 自动暴露字段、上限、枚举；缺字段或类型错由 FastAPI 直接返回 422，不再走业务代码。剩余 21 处 await request.json() 先不动（多为复杂/批量 payload，后续单独 PR）。pytest 42 项全过。",
+                "date": "2026-06-19",
+                "tag": "工程",
+            },
+            {
                 "id": 115,
                 "title": "📜 鉴权决策文档化（G7 已完成）",
                 "summary": "新增 docs/AUTH_DECISION.md：把「代码自我介绍多用户、实际单用户硬编码」的现状摆清楚，给出 A/B/C 三个产品方向 + 各方向具体 checklist + 我的建议（C → B 路径，绝不选 A）。同时在 deps.py 的 _SINGLE_USER_ID 上方加注释指向该文档，未来谁碰这一行前都会看到。不动业务代码。",
