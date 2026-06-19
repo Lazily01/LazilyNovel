@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 121,
+                "title": "✂️ WritePage.tsx 编辑器配置抽离（G2 已完成，保守版）",
+                "summary": "WritePage.tsx 1124 → 1062 行（减 62 行）。新建 frontend/src/components/writePage/editorConfig.ts，把 4 类「编辑器引擎层」常量与工具抽出：editorExtensions（StarterKit / Placeholder / CharacterCount / InlineSuggestion）、editorProps（handleDOMEvents + attributes）、computeSelectionRect 纯函数、EditorInstanceBridge 桥接组件。WritePage 主体专注业务状态与 UI 编排，编辑器层独立可被未来 LightweightEditor 等组件复用。零行为变更：常量与无状态函数搬家，39 个 hook 调用一个不动（避免破坏复杂状态机）。完整状态层重构留给后续单独 PR。✅ TS 0 新错误。",
+                "date": "2026-06-19",
+                "tag": "重构",
+            },
+            {
                 "id": 120,
                 "title": "💬 AI 对话 Tab 接 backend SSE（G4 已完成）",
                 "summary": "AssistantChatPanel.send() 从 setTimeout 占位回复改为真实 streamAIAssist 流式调用。把对话历史（最多近 8 条）+ 引用片段 + 当前章节正文（最多 6000 字）打成 prompt context，用户输入作为 text，复用 /api/ai/assist 端点不动 backend。流式 delta 实时填充消息冒泡（用户能看到 AI 边写边出字）；新增「停止」按钮（StopCircle 红色），sending 时点击 .abort() 中断流并标记消息「（已停止）」。组件卸载时也自动 abort 防止内存泄漏。RightAssistant 透传 getChapterContent 给 chat panel。",
