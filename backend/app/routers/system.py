@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 119,
+                "title": "🪄 AI 工具页 V2 接入实际 Panel（G5 已完成）",
+                "summary": "AIToolsPage 重写：走向预测/角色推演/角色访谈三个 needsStory 卡片点开后弹「选择故事」步骤 → 选定故事 → 全屏 overlay 渲染对应 PredictionPanel / SimulationPanel / InterviewPanel（从 writePage/ 直接复用，零新代码）。顶栏「返回工具列表」+「换故事」按钮。空故事列表时给「先去新建故事」提示。剩余 3 个工具（拆书 / 灵感种子 / 名字工坊）保留为「敬请期待」占位，等设计确定后补。TS 编译 0 新错误。",
+                "date": "2026-06-19",
+                "tag": "新功能",
+            },
+            {
                 "id": 118,
                 "title": "📝 通用写作页接入 Tiptap（G6 已完成）",
                 "summary": "新建 frontend/src/components/LightweightEditor.tsx：基于 novel + Tiptap 的轻量编辑器，复用选区气泡（扩写/缩写/润色/重写）+ prose-write 衬线排版 + 三皮肤；不绑定故事/章节，专为「一份独立稿件」场景。GeneralWritePage 改造：选中模板 → 进入全屏编辑器（带返回按钮 + 清空草稿按钮）。每个模板的草稿独立存 sessionStorage，刷新不丢；防抖 800ms 自动保存。模板卡片在有草稿时显示绿色「有草稿」徽标。模板特定 placeholder（短剧 → 场景 + 对白格式提示，小红书 → 钩子标题 + emoji 提示）。TS 编译 0 新错误。",
