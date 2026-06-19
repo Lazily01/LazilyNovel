@@ -1,16 +1,32 @@
 /**
  * 通用写作页：短篇、剧本、短剧、公众号、小红书等场景。
  *
- * MVP 版本（D1）：
- * - 模板选择：散文 / 短篇小说 / 短剧脚本 / 剧本 / 公众号 / 小红书
- * - 极简编辑器（共享小说写作页的超能编辑器组件，待 V2 真正接入 Tiptap）
- * - 右侧轻量 ChatPanel（不要图谱、不要设定面板）
+ * V2（G6）：
+ * - 模板选择 → 进入 LightweightEditor（共享 Tiptap + 选区气泡）
+ * - 编辑器内容存在 sessionStorage（每个模板一份草稿，刷新不丢；不持久化到后端）
+ * - 顶部「返回模板」按钮回到卡片选择
  *
- * 当前版本：先把 Tab 入口和模板卡片搭起来；编辑器与 AI 联动等 V2 接入。
+ * 设计取舍：
+ * - 不绑定 storyId/chapterId（这是与小说写作页最大的区别）
+ * - 不接图谱、不接知识库（独立写作场，不污染主图谱）
+ * - 内容只在浏览器 sessionStorage 暂存，关闭浏览器丢；要正式存稿须导出/复制
+ *   （后续 V3 可接一个独立的 GeneralDraft 表，那时再说）
  */
-import { useState } from 'react';
-import { FileText, Drama, Megaphone, Heart, ScrollText, Feather, Sparkles } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  Drama,
+  Feather,
+  FileText,
+  Heart,
+  Megaphone,
+  ScrollText,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { useDebouncedCallback } from 'use-debounce';
 import Sidebar, { type SidebarKey } from './Sidebar';
+import LightweightEditor from './LightweightEditor';
 
 interface Props {
   active: SidebarKey;
@@ -78,9 +94,100 @@ const TEMPLATES: Template[] = [
   },
 ];
 
+const SS_DRAFT_PREFIX = 'lazilynovel.general.draft.';
+
+function getDraft(templateKey: string): string {
+  try {
+    return sessionStorage.getItem(SS_DRAFT_PREFIX + templateKey) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function saveDraft(templateKey: string, html: string) {
+  try {
+    sessionStorage.setItem(SS_DRAFT_PREFIX + templateKey, html);
+  } catch {
+    /* sessionStorage 写满时静默 */
+  }
+}
+
+function clearDraft(templateKey: string) {
+  try {
+    sessionStorage.removeItem(SS_DRAFT_PREFIX + templateKey);
+  } catch {
+    /* ignore */
+  }
+}
+
 export default function GeneralWritePage({ active, onNavigate, onOpenApiKey }: Props) {
   const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null);
+  const [draftHTML, setDraftHTML] = useState<string>('');
 
+  // 切换模板时从 sessionStorage 读对应草稿
+  useEffect(() => {
+    if (selectedTemplate) {
+      setDraftHTML(getDraft(selectedTemplate));
+    }
+  }, [selectedTemplate]);
+
+  // 编辑器内容变化 → 防抖 800ms 写 sessionStorage
+  const persistDebounced = useDebouncedCallback((html: string) => {
+    if (selectedTemplate) saveDraft(selectedTemplate, html);
+  }, 800);
+
+  // 进入编辑模式
+  if (selectedTemplate) {
+    const tpl = TEMPLATES.find((t) => t.key === selectedTemplate);
+    return (
+      <div className="h-screen flex bg-[#f6f4ff] p-3 gap-3 text-stone-800">
+        <Sidebar active={active} onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
+
+        <main className="flex-1 min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden flex flex-col">
+          {/* 顶栏 */}
+          <div className="h-14 px-5 border-b border-stone-200/70 flex items-center justify-between shrink-0">
+            <button
+              onClick={() => setSelectedTemplate(null)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900 transition"
+            >
+              <ArrowLeft size={14} />
+              返回模板
+            </button>
+            <div className="text-xs text-stone-400">
+              草稿暂存于浏览器，关闭页面丢失；正式稿请导出 / 复制
+            </div>
+            <button
+              onClick={() => {
+                clearDraft(selectedTemplate);
+                setDraftHTML('');
+                // 强制重新挂载编辑器：先回模板页再回来
+                setSelectedTemplate(null);
+                queueMicrotask(() => setSelectedTemplate(selectedTemplate));
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50 transition"
+              title="清空当前模板的草稿"
+            >
+              <Trash2 size={14} />
+              清空
+            </button>
+          </div>
+
+          {/* 编辑器 */}
+          <div className="flex-1 min-h-0">
+            <LightweightEditor
+              key={selectedTemplate}
+              templateKey={selectedTemplate}
+              templateLabel={tpl?.title ?? '通用写作'}
+              initialHTML={draftHTML}
+              onContentChange={persistDebounced}
+            />
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // 模板选择页
   return (
     <div className="h-screen flex bg-[#f6f4ff] p-3 gap-3 text-stone-800">
       <Sidebar active={active} onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
@@ -95,7 +202,7 @@ export default function GeneralWritePage({ active, onNavigate, onOpenApiKey }: P
           <h1 className="mt-1 text-2xl font-bold text-stone-900">通用写作</h1>
           <p className="mt-1.5 text-sm text-stone-500 max-w-2xl">
             短篇、剧本、短剧、公众号、小红书……不需要长篇连续性的写作场景，从这里开始。
-            选模板 → 编辑器进入对应排版 → 选区气泡 / AI 工具一应俱全。
+            选模板进入编辑器，选区扩写 / 缩写 / 润色 / 重写一键就有。
           </p>
         </div>
 
@@ -105,42 +212,28 @@ export default function GeneralWritePage({ active, onNavigate, onOpenApiKey }: P
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {TEMPLATES.map((tpl) => {
               const Icon = tpl.icon;
-              const selected = selectedTemplate === tpl.key;
+              const hasDraft = Boolean(getDraft(tpl.key));
               return (
                 <button
                   key={tpl.key}
                   onClick={() => setSelectedTemplate(tpl.key)}
-                  className={`group relative text-left rounded-2xl border px-5 py-5 transition-all ${tpl.cardClass} ${
-                    selected ? 'border-emerald-300 ring-2 ring-emerald-200/70 shadow-md' : 'border-stone-200/60 hover:shadow-md hover:-translate-y-0.5'
-                  }`}
+                  className={`group relative text-left rounded-2xl border border-stone-200/60 px-5 py-5 transition-all ${tpl.cardClass} hover:shadow-md hover:-translate-y-0.5`}
                 >
                   <div className={`w-10 h-10 rounded-xl bg-white flex items-center justify-center shadow-sm ${tpl.iconClass}`}>
                     <Icon size={20} />
                   </div>
                   <div className="mt-4 text-sm font-bold text-stone-900">{tpl.title}</div>
                   <p className="mt-1 text-xs text-stone-600 leading-relaxed">{tpl.description}</p>
-                  {selected && (
-                    <div className="mt-3 text-[11px] font-semibold text-emerald-700">已选中</div>
+                  {hasDraft && (
+                    <div className="mt-3 inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      有草稿
+                    </div>
                   )}
                 </button>
               );
             })}
           </div>
-
-          {selectedTemplate && (
-            <div className="mt-8 rounded-2xl border border-stone-200/70 bg-stone-50/60 p-6">
-              <div className="text-sm font-semibold text-stone-800">
-                模板 “{TEMPLATES.find((t) => t.key === selectedTemplate)?.title}” 编辑器
-              </div>
-              <p className="mt-1 text-xs text-stone-500">
-                编辑器接入正在开发中（D1 V2）。下一步会复用小说写作页的 Tiptap + 选区气泡，
-                右侧仅保留轻量 AI 工具栏。
-              </p>
-              <div className="mt-4 min-h-[200px] rounded-xl border border-dashed border-stone-300 bg-white/60 flex items-center justify-center text-xs text-stone-400">
-                Editor placeholder
-              </div>
-            </div>
-          )}
         </div>
       </main>
     </div>

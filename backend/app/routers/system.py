@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 118,
+                "title": "📝 通用写作页接入 Tiptap（G6 已完成）",
+                "summary": "新建 frontend/src/components/LightweightEditor.tsx：基于 novel + Tiptap 的轻量编辑器，复用选区气泡（扩写/缩写/润色/重写）+ prose-write 衬线排版 + 三皮肤；不绑定故事/章节，专为「一份独立稿件」场景。GeneralWritePage 改造：选中模板 → 进入全屏编辑器（带返回按钮 + 清空草稿按钮）。每个模板的草稿独立存 sessionStorage，刷新不丢；防抖 800ms 自动保存。模板卡片在有草稿时显示绿色「有草稿」徽标。模板特定 placeholder（短剧 → 场景 + 对白格式提示，小红书 → 钩子标题 + emoji 提示）。TS 编译 0 新错误。",
+                "date": "2026-06-19",
+                "tag": "新功能",
+            },
+            {
                 "id": 117,
                 "title": "✂️ stories.py 拆分（G1 已完成）",
                 "summary": "stories.py 从 863 行 → 388 行（减少 475 行）。所有拆书核心算法（11 个 _ 私有函数 + 章节正则常量 + 中文数字表）抽到新文件 backend/app/services/novel_split_service.py 共 ~430 行：normalize_novel_text / split_novel_chapters / extract_chapters_and_meta / decode_text / text_to_html 5 个公开 API + 一组 _ 内部辅助。router 改为 import 别名调用，行为完全一致。pytest 从 42 项扩到 62 项（split 测试从 6 扩到 26，新增 _cn_to_int / _parse_chapter_number / _is_chapter_title / split_novel_chapters / text_to_html 等覆盖），全绿。",
