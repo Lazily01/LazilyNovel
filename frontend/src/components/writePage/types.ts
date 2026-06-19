@@ -13,6 +13,7 @@ import {
   MapPin,
   PenLine,
   Replace,
+  ShieldCheck,
   UserRound,
   UsersRound,
 } from 'lucide-react';
@@ -69,8 +70,9 @@ export const ASSISTANT_TABS: { key: AssistantTab; label: string }[] = [
 ];
 
 export const ASSISTANT_STUDIO_ITEMS: AssistantStudioItem[] = [
-  // ─── 走向预测 / 角色推演 / 角色访谈 已迁移至顶层「AI 工具」Tab ───
-  // 那三个工具不绑定具体章节，独立运行更合理；分析 Tab 保留与"当前正文"强相关的 4 项。
+  // 走向预测 / 角色推演 / 角色访谈 已迁移至顶层「AI 工具」Tab。
+  // 一致性检查（D1 杀手 demo）保留在写作页：写完一章立刻能查，是核心写作流程。
+  { title: '一致性检查', description: '与已有设定冲突的句子。', icon: ShieldCheck, cardClassName: 'bg-emerald-50 text-emerald-900', iconClassName: 'text-emerald-600', badge: 'NEW' },
   { title: '伏笔追踪', description: '追踪未收束的伏笔和悬念。', icon: BookOpen, cardClassName: 'bg-teal-50 text-teal-900', iconClassName: 'text-teal-600' },
   { title: '大纲偏离度', description: '对照预设大纲，提示偏离剧情线。', icon: ListTree, cardClassName: 'bg-amber-50 text-amber-900', iconClassName: 'text-amber-700', badge: 'BETA' },
   { title: '时间线', description: '抽取章节时间节点并顺序排列。', icon: Clock, cardClassName: 'bg-emerald-50 text-emerald-900', iconClassName: 'text-emerald-700' },

@@ -518,3 +518,22 @@ export interface EntityDetail {
 export function getEntityDetail(storyId: number, entityName: string): Promise<EntityDetail> {
   return request(`/api/stories/${storyId}/entity/${encodeURIComponent(entityName)}`);
 }
+
+// ─── 一致性检查（D1 杀手 demo） ────────────────────────
+export interface ConsistencyFinding {
+  sentence: string;
+  issue: string;
+  severity: 'high' | 'medium' | 'low';
+}
+
+export interface ConsistencyResponse {
+  findings: ConsistencyFinding[];
+  chapter_id: number;
+  chapter_title: string;
+  has_world_state: boolean;
+}
+
+export function consistencyCheck(chapterId: number): Promise<ConsistencyResponse> {
+  return request(`/api/chapters/${chapterId}/consistency-check`, { method: 'POST' });
+}
+

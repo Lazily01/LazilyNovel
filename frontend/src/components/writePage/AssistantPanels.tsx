@@ -45,6 +45,7 @@ import SimulationPanel from './SimulationPanel';
 import GraphOverlay from '../GraphOverlay';
 import InterviewPanel from './InterviewPanel';
 import ForeshadowingPanel from './ForeshadowingPanel';
+import ConsistencyPanel from './ConsistencyPanel';
 import AssistantChatPanel, { type ChatQuote } from './AssistantChatPanel';
 
 interface TopBarProps {
@@ -152,6 +153,9 @@ interface RightAssistantProps {
   storyGenre?: string;
   storyEra?: string;
   getChapterContent: () => string;
+  /** 一致性检查需要的当前章节 id 与标题（D1） */
+  currentChapterId?: number | null;
+  currentChapterTitle?: string;
   /**
    * 选区气泡按下「询问」时父级传入的引用：变化即触发右侧栏切到 chat tab，
    * 并把引用插入输入框上方的引用槽。capturedAt 用作去重键。
@@ -172,6 +176,8 @@ export function RightAssistant({
   storyGenre,
   storyEra,
   getChapterContent,
+  currentChapterId,
+  currentChapterTitle,
   pendingAskQuote,
   onAskQuoteConsumed,
 }: RightAssistantProps) {
@@ -292,6 +298,20 @@ export function RightAssistant({
             <SubPanelHeader title="伏笔追踪" onBack={() => setActivePanel(null)} />
             <ForeshadowingPanel storyId={storyId} />
           </div>
+        ) : activePanel === 'consistency' ? (
+          currentChapterId ? (
+            <ConsistencyPanel
+              chapterId={currentChapterId}
+              chapterTitle={currentChapterTitle}
+            />
+          ) : (
+            <div className="-mx-4 -mt-4 px-4 py-3">
+              <SubPanelHeader title="一致性检查" onBack={() => setActivePanel(null)} />
+              <div className="text-xs text-stone-400 px-2 py-4 text-center">
+                先打开任一章节再使用
+              </div>
+            </div>
+          )
         ) : activeTab === 'chat' ? (
           <AssistantChatPanel
             storyId={storyId}
@@ -350,6 +370,7 @@ function AssistantAnalysisPanel({ onCardClick }: { onCardClick: (key: string) =>
             item={item}
             onClick={() => {
               const keyMap: Record<string, string> = {
+                '一致性检查': 'consistency',
                 '走向预测': 'prediction',
                 '角色推演': 'simulation',
                 '角色访谈': 'interview',
