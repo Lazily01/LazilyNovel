@@ -36,7 +36,9 @@ import {
   editorProps,
   EditorInstanceBridge,
 } from './writePage/editorConfig';
-import { CHARACTER_OPTIONS, type CharacterOption, type CharacterRoleType, type WriteMode } from './writePage/types';
+import { type CharacterOption, type CharacterRoleType, type WriteMode } from './writePage/types';
+import { useAssistantUIState } from './writePage/useAssistantUIState';
+import { useCharacterPanelState } from './writePage/useCharacterPanelState';
 import type { GraphCharacter } from '../lib/api/stories';
 import { buildChapterGraph } from '../lib/api/stories';
 import { useInlineCompleteToggle } from '../hooks/useInlineCompleteToggle';
@@ -102,24 +104,21 @@ export default function WritePage({
     anchorRect: { top: number; left: number; width: number };
   } | null>(null);
   const [hasSelection, setHasSelection] = useState(false);
-  const [aiAssistantOpen, setAiAssistantOpen] = useState(true);
-  const [mobileAIOpen, setMobileAIOpen] = useState(false);
+  // AI 助手 UI 开关（D3：抽到 useAssistantUIState）
+  const assistantUI = useAssistantUIState();
+  const { aiAssistantOpen, setAiAssistantOpen, mobileAIOpen, setMobileAIOpen } = assistantUI;
   const [writeMode, setWriteMode] = useState<WriteMode>('chapter');
-  const [characters, setCharacters] = useState<CharacterOption[]>(() => {
-    try {
-      const saved = localStorage.getItem(`characters:${initialChapter.story_id}`);
-      return saved ? JSON.parse(saved) : CHARACTER_OPTIONS;
-    } catch { return CHARACTER_OPTIONS; }
-  });
 
-  // 角色变更时持久化到 localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(`characters:${initialChapter.story_id}`, JSON.stringify(characters));
-    } catch { /* quota exceeded */ }
-  }, [characters, initialChapter.story_id]);
-  const [editingCharacter, setEditingCharacter] = useState<CharacterOption | null>(null);
-  const [pendingDeleteCharacter, setPendingDeleteCharacter] = useState<CharacterOption | null>(null);
+  // 角色面板状态（D3：抽到 useCharacterPanelState；保持 localStorage 兼容）
+  const characterPanel = useCharacterPanelState(initialChapter.story_id);
+  const {
+    characters,
+    setCharacters,
+    editingCharacter,
+    setEditingCharacter,
+    pendingDeleteCharacter,
+    setPendingDeleteCharacter,
+  } = characterPanel;
 
   // 正文字数（不含标题），随编辑器更新实时变化
   const [wordCount, setWordCount] = useState(0);
