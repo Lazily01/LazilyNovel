@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 120,
+                "title": "💬 AI 对话 Tab 接 backend SSE（G4 已完成）",
+                "summary": "AssistantChatPanel.send() 从 setTimeout 占位回复改为真实 streamAIAssist 流式调用。把对话历史（最多近 8 条）+ 引用片段 + 当前章节正文（最多 6000 字）打成 prompt context，用户输入作为 text，复用 /api/ai/assist 端点不动 backend。流式 delta 实时填充消息冒泡（用户能看到 AI 边写边出字）；新增「停止」按钮（StopCircle 红色），sending 时点击 .abort() 中断流并标记消息「（已停止）」。组件卸载时也自动 abort 防止内存泄漏。RightAssistant 透传 getChapterContent 给 chat panel。",
+                "date": "2026-06-19",
+                "tag": "新功能",
+            },
+            {
                 "id": 119,
                 "title": "🪄 AI 工具页 V2 接入实际 Panel（G5 已完成）",
                 "summary": "AIToolsPage 重写：走向预测/角色推演/角色访谈三个 needsStory 卡片点开后弹「选择故事」步骤 → 选定故事 → 全屏 overlay 渲染对应 PredictionPanel / SimulationPanel / InterviewPanel（从 writePage/ 直接复用，零新代码）。顶栏「返回工具列表」+「换故事」按钮。空故事列表时给「先去新建故事」提示。剩余 3 个工具（拆书 / 灵感种子 / 名字工坊）保留为「敬请期待」占位，等设计确定后补。TS 编译 0 新错误。",
