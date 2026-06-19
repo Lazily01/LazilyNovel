@@ -297,6 +297,7 @@ export function RightAssistant({
             storyId={storyId}
             pendingQuote={pendingAskQuote ?? null}
             onQuoteConsumed={onAskQuoteConsumed}
+            getChapterContent={getChapterContent}
           />
         ) : activeTab === 'settings' ? (
           <AssistantSettingsPanel onOpenCharacterList={onOpenCharacterList} storyId={storyId} entities={entities} onRefresh={fetchEntities} />

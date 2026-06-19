@@ -12,7 +12,8 @@
  * 2) 引用气泡是这个 panel 独有的承接机制，混进 ChatPanel 反而让那边更乱。
  */
 import { useEffect, useRef, useState } from 'react';
-import { Send, MessageCircle, Quote, X, Sparkles, Loader2 } from 'lucide-react';
+import { Send, MessageCircle, Quote, X, Sparkles, Loader2, StopCircle } from 'lucide-react';
+import { streamAIAssist } from '../../api';
 
 export interface ChatQuote {
   /** 选中的原文（用作引用气泡显示）。 */
@@ -33,23 +34,30 @@ interface ChatMessage {
 }
 
 interface Props {
-  /** 当前故事 id —— 后续接 backend 时会带上 */
+  /** 当前故事 id —— 后续接 backend chat 端点时会带上 */
   storyId: number;
   /** 从父级（WritePage）传入的待处理"询问"引用：变化时插入新的引用气泡到输入框上方 */
   pendingQuote?: ChatQuote | null;
   /** 引用消费完毕通知父级清空 pending */
   onQuoteConsumed?: () => void;
+  /**
+   * 取当前正文（章节内容）。AI 调用时把它作为 context 传给后端。
+   * 用函数而非 string，让 panel 拿到的是「点击发送时」的最新值，避免 prop 频繁变更触发重渲。
+   */
+  getChapterContent?: () => string;
 }
 
 const QUOTE_PREVIEW_MAX = 80;
 
-export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsumed }: Props) {
+export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsumed, getChapterContent }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [activeQuote, setActiveQuote] = useState<ChatQuote | null>(null);
   const [sending, setSending] = useState(false);
   const lastQuoteRef = useRef<number | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  // 当前流的 AbortController，按下「停止」时调用 .abort()
+  const streamCtrlRef = useRef<AbortController | null>(null);
 
   // 接收来自 SelectionAIBubble 的"询问"事件。
   // 用 capturedAt 去重，避免同一引用因 props 引用变化重复触发。
@@ -82,36 +90,97 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
       content: trimmed,
       quote: activeQuote ?? undefined,
     };
+
+    // 把对话上下文打成 prompt：历史 + 引用 + 正文片段。
+    // 用 streamAIAssist 复用 /api/ai/assist 端点（暂不新建 chat 端点）。
+    // 后续要换成专门的 /api/ai/chat 时只改 send() 内的 stream 调用即可。
+    const historyLines = messages
+      .filter((m) => !m.pending)
+      .slice(-8) // 最多带最近 8 条历史
+      .map((m) => `${m.role === 'user' ? '用户' : 'AI'}：${m.content}`)
+      .join('\n');
+    const quoteLine = activeQuote ? `【引用片段】${activeQuote.text}\n` : '';
+    const chapter = (getChapterContent?.() ?? '').slice(0, 6000);
+    const promptContext = [
+      `故事 ID：${storyId}`,
+      chapter ? `【当前章节正文】\n${chapter}` : '',
+      historyLines ? `【对话历史】\n${historyLines}` : '',
+      quoteLine,
+      '请基于以上信息，自然地用中文回答用户的最新问题。',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
     setMessages((m) => [...m, userMsg]);
     setInput('');
     setActiveQuote(null);
     setSending(true);
 
-    // TODO(C2-V2): 接 backend /api/ai/chat（SSE）。这里先打一条占位 assistant 消息，
-    // 让交互闭环可见，避免空界面让人误以为坏了。
     const placeholderId = `${msgId}-r`;
     setMessages((m) => [
       ...m,
       { id: placeholderId, role: 'assistant', content: '', pending: true },
     ]);
-    setTimeout(() => {
-      setMessages((m) =>
-        m.map((x) =>
-          x.id === placeholderId
-            ? {
-                ...x,
-                pending: false,
-                content:
-                  '（AI 对话接入开发中）已收到你的问题' +
-                  (userMsg.quote ? `，引用片段共 ${userMsg.quote.text.length} 字。` : '。') +
-                  ' 下一步会用流式接到后端 LLM 端点，复用你在 API Key 设置中配置的端点。',
-              }
-            : x,
-        ),
-      );
-      setSending(false);
-    }, 600);
+
+    let collected = '';
+    const ctrl = streamAIAssist({
+      action: 'polish', // 语义上最接近"在已有内容上加工"；assist 的 prompt 不挑剔 action
+      text: trimmed,
+      context: promptContext,
+      onDelta: (delta) => {
+        collected += delta;
+        setMessages((m) =>
+          m.map((x) => (x.id === placeholderId ? { ...x, content: collected, pending: true } : x)),
+        );
+      },
+      onDone: () => {
+        setMessages((m) =>
+          m.map((x) =>
+            x.id === placeholderId
+              ? { ...x, pending: false, content: collected.trim() || '（AI 没有返回内容）' }
+              : x,
+          ),
+        );
+        setSending(false);
+        streamCtrlRef.current = null;
+      },
+      onError: (err) => {
+        setMessages((m) =>
+          m.map((x) =>
+            x.id === placeholderId
+              ? { ...x, pending: false, content: `❌ ${err}` }
+              : x,
+          ),
+        );
+        setSending(false);
+        streamCtrlRef.current = null;
+      },
+    });
+    streamCtrlRef.current = ctrl;
   };
+
+  const stop = () => {
+    streamCtrlRef.current?.abort();
+    streamCtrlRef.current = null;
+    setSending(false);
+    // 如果最后一条是 pending，标记成已停止
+    setMessages((m) => {
+      if (m.length === 0) return m;
+      const last = m[m.length - 1];
+      if (last.role === 'assistant' && last.pending) {
+        return [
+          ...m.slice(0, -1),
+          { ...last, pending: false, content: (last.content || '') + '\n\n（已停止）' },
+        ];
+      }
+      return m;
+    });
+  };
+
+  // 组件卸载时中断未完成的流
+  useEffect(() => {
+    return () => streamCtrlRef.current?.abort();
+  }, []);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -184,12 +253,16 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
             disabled={sending}
           />
           <button
-            onClick={send}
-            disabled={!input.trim() || sending}
-            className="h-8 w-8 rounded-lg bg-emerald-500 text-white disabled:opacity-30 disabled:cursor-not-allowed hover:bg-emerald-600 flex items-center justify-center transition"
-            title="发送（Enter）"
+            onClick={sending ? stop : send}
+            disabled={!sending && !input.trim()}
+            className={`h-8 w-8 rounded-lg disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition ${
+              sending
+                ? 'bg-rose-500 hover:bg-rose-600 text-white'
+                : 'bg-emerald-500 hover:bg-emerald-600 text-white'
+            }`}
+            title={sending ? '停止生成' : '发送（Enter）'}
           >
-            {sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+            {sending ? <StopCircle size={14} /> : <Send size={14} />}
           </button>
         </div>
         <div className="mt-1 text-[10px] text-stone-400 px-1">
