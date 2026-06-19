@@ -31,6 +31,9 @@ import Sidebar, { type SidebarKey } from './Sidebar';
 import PredictionPanel from './writePage/PredictionPanel';
 import SimulationPanel from './writePage/SimulationPanel';
 import InterviewPanel from './writePage/InterviewPanel';
+import NameForge from './aiTools/NameForge';
+import InspirationSeed from './aiTools/InspirationSeed';
+import NovelSplitter from './aiTools/NovelSplitter';
 
 interface Props {
   active: SidebarKey;
@@ -96,7 +99,7 @@ const AI_TOOLS: ToolCard[] = [
     cardClass: 'bg-amber-50/70 hover:bg-amber-50',
     iconClass: 'text-amber-700',
     needsStory: false,
-    available: false,
+    available: true,
   },
   {
     key: 'inspiration',
@@ -105,9 +108,9 @@ const AI_TOOLS: ToolCard[] = [
     icon: Lightbulb,
     cardClass: 'bg-emerald-50/70 hover:bg-emerald-50',
     iconClass: 'text-emerald-600',
-    badge: '即将开放',
+    badge: 'NEW',
     needsStory: false,
-    available: false,
+    available: true,
   },
   {
     key: 'name-forge',
@@ -116,9 +119,9 @@ const AI_TOOLS: ToolCard[] = [
     icon: Wand2,
     cardClass: 'bg-fuchsia-50/70 hover:bg-fuchsia-50',
     iconClass: 'text-fuchsia-600',
-    badge: '即将开放',
+    badge: 'NEW',
     needsStory: false,
-    available: false,
+    available: true,
   },
 ];
 
@@ -156,7 +159,41 @@ export default function AIToolsPage({ active, onNavigate, onOpenApiKey }: Props)
     setPickStoryFor(null);
   };
 
-  // ─── 渲染：工具运行态 ─────────────────
+  // ─── 渲染：无故事依赖的工具运行态（split / inspiration / name-forge） ─────────────────
+  if (activeTool && !activeStory) {
+    const tool = AI_TOOLS.find((t) => t.key === activeTool);
+    // 这分支只在 needsStory=false 的工具被选时进入；needsStory=true 的工具会先进 pickStoryFor 流程
+    if (tool && !tool.needsStory) {
+      return (
+        <div className="h-screen flex bg-[#f6f4ff] p-3 gap-3 text-stone-800">
+          <Sidebar active={active} onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
+          <main className="flex-1 min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden flex flex-col">
+            <div className="h-14 px-5 border-b border-stone-200/70 flex items-center justify-between shrink-0">
+              <button
+                onClick={goBackToList}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900 transition"
+              >
+                <ArrowLeft size={14} />
+                返回工具列表
+              </button>
+              <div className="flex items-center gap-2 text-sm">
+                <span className="text-stone-400">工具</span>
+                <span className="font-semibold text-stone-700">{tool.title}</span>
+              </div>
+              <span />
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
+              {activeTool === 'name-forge' && <NameForge />}
+              {activeTool === 'inspiration' && <InspirationSeed />}
+              {activeTool === 'split' && <NovelSplitter />}
+            </div>
+          </main>
+        </div>
+      );
+    }
+  }
+
+  // ─── 渲染：绑定故事的工具运行态 ─────────────────
   if (activeTool && activeStory) {
     const tool = AI_TOOLS.find((t) => t.key === activeTool);
     return (
