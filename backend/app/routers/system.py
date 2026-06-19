@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 125,
+                "title": "🧩 WritePage 状态层重构（D3 已完成）",
+                "summary": "新建 frontend/src/components/writePage/useAssistantUIState.ts（aiAssistantOpen + mobileAIOpen + 各自 toggle 函数）和 useCharacterPanelState.ts（characters + editingCharacter + pendingDeleteCharacter，保持 localStorage characters:${storyId} 兼容旧用户数据）。WritePage 主体替换原来散在的 5 个 useState + 1 个 useEffect。保守版重构：不动核心编辑器/章节切换/AI 调用状态机（那部分 39 个 hook 互相耦合，无人值守环境硬拆风险大于收益）。✅ TS 0 新错误，pytest 78/78。",
+                "date": "2026-06-19",
+                "tag": "重构",
+            },
+            {
                 "id": 124,
                 "title": "🛡️ 一致性检查上线（D1 杀手 demo 已完成）",
                 "summary": "新增 backend/app/services/consistency_service.py + 新端点 POST /api/chapters/{id}/consistency-check：读章节正文 + 故事 world_state（角色/伏笔/关键事件） → LLM 输出严格 JSON 数组（sentence/issue/severity） → 返回结构化结果。新增 16 项 pytest 覆盖 _strip_html / _parse_findings（含 markdown 围栏 / 空数组 / 垃圾输入 / 启发式抠 JSON）/ _format_world_state（含截断保护）。前端新建 ConsistencyPanel：写作页右侧分析 Tab 第一项「一致性检查」NEW 徽标 → 点开后大按钮触发 → 流式 loading → 按严重度分组（high/rose / medium/amber / low/sky）展示 + 复制原句 + 定位按钮（可由父级实现编辑器高亮）。pytest 78/78 通过。",
