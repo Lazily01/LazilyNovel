@@ -243,6 +243,13 @@ export interface GraphBuildResult {
   total_edges: number;
 }
 
+/** 构建图谱接口的即时响应（后台任务已启动，真正结果通过 task 轮询拿） */
+export interface GraphBuildTaskStarted {
+  task_id: string;
+  status: string;
+  message: string;
+}
+
 export interface GraphCharacter {
   uuid: string;
   name: string;
@@ -251,17 +258,17 @@ export interface GraphCharacter {
   attributes?: Record<string, string>;
 }
 
-export function buildStoryGraph(storyId: number): Promise<GraphBuildResult> {
+export function buildStoryGraph(storyId: number): Promise<GraphBuildTaskStarted> {
   return request(`/api/stories/${storyId}/build-graph`, { method: 'POST' });
 }
 
 /** 增量构建：只灌入指定章节到图谱 */
-export function buildChapterGraph(storyId: number, chapterId: number): Promise<GraphBuildResult> {
+export function buildChapterGraph(storyId: number, chapterId: number): Promise<GraphBuildTaskStarted> {
   return request(`/api/stories/${storyId}/chapters/${chapterId}/build-graph`, { method: 'POST' });
 }
 
 /** 按卷构建：灌入指定卷下的所有章节 */
-export function buildVolumeGraph(storyId: number, volumeId: number): Promise<GraphBuildResult> {
+export function buildVolumeGraph(storyId: number, volumeId: number): Promise<GraphBuildTaskStarted> {
   return request(`/api/stories/${storyId}/volumes/${volumeId}/build-graph`, { method: 'POST' });
 }
 

@@ -954,6 +954,8 @@ export default function WritePage({
                   }}
                   currentChapterId={currentChapter?.id ?? null}
                   currentChapterTitle={currentChapter?.title ?? undefined}
+                  currentVolumeId={currentChapter?.volume_id ?? null}
+                  chaptersCount={chapters.length}
                   pendingAskQuote={pendingAskQuote}
                   onAskQuoteConsumed={() => setPendingAskQuote(null)}
                 />
@@ -1023,6 +1025,8 @@ export default function WritePage({
                   }}
                   currentChapterId={currentChapter?.id ?? null}
                   currentChapterTitle={currentChapter?.title ?? undefined}
+                  currentVolumeId={currentChapter?.volume_id ?? null}
+                  chaptersCount={chapters.length}
                   pendingAskQuote={pendingAskQuote}
                   onAskQuoteConsumed={() => setPendingAskQuote(null)}
                 />
