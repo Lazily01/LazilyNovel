@@ -478,10 +478,14 @@ async def search_graph(
     group_id = f"story_{story_id}"
 
     try:
+        # Graphiti 较新版本 search_ 不再接受 num_results 参数，改用 SearchConfig.limit。
+        # 兼容写法：构造一个带 limit 的 SearchConfig 传入。
+        from graphiti_core.search.search_config import SearchConfig
+        config = SearchConfig(limit=num_results)
         results = await graphiti.search_(
             query=query,
             group_ids=[group_id],
-            num_results=num_results,
+            config=config,
         )
 
         nodes = []
