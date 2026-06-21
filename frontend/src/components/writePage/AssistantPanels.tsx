@@ -288,7 +288,12 @@ export function RightAssistant({
         ) : activePanel === 'prediction' ? (
           <div className="-mx-4 -mt-4 px-4 py-3">
             <SubPanelHeader title="走向预测" onBack={() => setActivePanel(null)} />
-            <PredictionPanel storyId={storyId} onCharactersDiscovered={onCharactersDiscovered} onGraphBuilt={handleGraphBuilt} />
+            <PredictionPanel
+              storyId={storyId}
+              onCharactersDiscovered={onCharactersDiscovered}
+              onGraphBuilt={handleGraphBuilt}
+              onGoToSettings={() => setActiveTab('settings')}
+            />
           </div>
         ) : activePanel === 'simulation' ? (
           <div className="-mx-4 -mt-4 px-4 py-3">

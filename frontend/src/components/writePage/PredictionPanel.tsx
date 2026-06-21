@@ -1,22 +1,29 @@
 /**
  * 走向预测面板：分析当前故事状态，推演 2-3 条可能走向。
  *
+ * E3 重构后：本面板**只管预测**，不再包含"构建图谱"逻辑。
+ * - 图谱构建入口已统一挪到「设定」Tab 顶部的 GraphStatusBar（因果关系更清晰）
+ * - 本面板进入时先查图谱状态；未构建则显示引导 + 跳转设定 Tab 按钮
+ * - 已构建则直接显示预测 UI
+ *
  * 核心体验：
  * - 一键生成 → 展示世界状态快照 + 走向分支 + 写作建议
  * - 每条走向可展开查看角色决策链和伏笔收束
  * - 预测结果持久化到 localStorage，避免重复调用
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Loader2, Compass, ChevronDown, ChevronRight, Users, Zap, BookOpen, Lightbulb, Database } from 'lucide-react';
+import { Loader2, Compass, ChevronDown, ChevronRight, Users, Zap, BookOpen, Lightbulb, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PredictionResult, PredictionBranch, GraphCharacter } from '../../lib/api/stories';
-import { predictStoryDirection, buildStoryGraph, listGraphCharacters, getTaskStatus, cancelGraphBuild } from '../../lib/api/stories';
+import { predictStoryDirection, getGraphStatus, type GraphStatus } from '../../lib/api/stories';
 
 interface Props {
   storyId: number;
   onCharactersDiscovered?: (characters: GraphCharacter[]) => void;
-  /** 图谱构建完成时回调，通知父组件拉取所有实体填充设定面板 */
+  /** 图谱构建完成时回调（保留兼容，但本面板不再触发构建） */
   onGraphBuilt?: () => void;
+  /** 跳转到设定 Tab（用于未构建时的引导） */
+  onGoToSettings?: () => void;
 }
 
 const PROBABILITY_COLORS: Record<string, string> = {
@@ -93,79 +100,38 @@ function BranchCard({ branch, index }: { branch: PredictionBranch; index: number
   );
 }
 
-export default function PredictionPanel({ storyId, onCharactersDiscovered, onGraphBuilt }: Props) {
+export default function PredictionPanel({ storyId, onCharactersDiscovered, onGoToSettings }: Props) {
   const [result, setResult] = useState<PredictionResult | null>(null);
   const [loading, setLoading] = useState(false);
-  const [buildingGraph, setBuildingGraph] = useState(false);
-  const [graphBuildProgress, setGraphBuildProgress] = useState(0);
-  const [graphBuildMessage, setGraphBuildMessage] = useState('');
-  const [graphBuilt, setGraphBuilt] = useState(false);
+  const [graphStatus, setGraphStatus] = useState<GraphStatus | null>(null);
+  const [checkingGraph, setCheckingGraph] = useState(true);
 
   // 从 localStorage 恢复缓存
   useEffect(() => {
     try {
       const cached = localStorage.getItem(`prediction:${storyId}`);
       if (cached) setResult(JSON.parse(cached));
-      const graphFlag = localStorage.getItem(`graphBuilt:${storyId}`);
-      if (graphFlag === 'true') setGraphBuilt(true);
     } catch { /* 忽略损坏数据 */ }
   }, [storyId]);
 
-  const handleBuildGraph = useCallback(async () => {
-    setBuildingGraph(true);
-    setGraphBuildProgress(0);
-    setGraphBuildMessage('正在启动构建任务…');
+  // 进入时查图谱状态（轻量）
+  const refreshGraphStatus = useCallback(async () => {
+    setCheckingGraph(true);
     try {
-      const data = await buildStoryGraph(storyId) as any;
-      const taskId = data.task_id;
-
-      // 轮询任务进度
-      const pollInterval = setInterval(async () => {
-        try {
-          const task = await getTaskStatus(taskId);
-          setGraphBuildProgress(task.progress);
-          setGraphBuildMessage(task.message || '处理中…');
-
-          if (task.status === 'completed') {
-            clearInterval(pollInterval);
-            const result = task.result as any;
-            const wasCancelled = result?.cancelled;
-            setGraphBuilt(!wasCancelled);
-            if (!wasCancelled) {
-              localStorage.setItem(`graphBuilt:${storyId}`, 'true');
-            }
-
-            if (!wasCancelled) {
-              try {
-                const { characters: discovered } = await listGraphCharacters(storyId);
-                if (discovered.length > 0 && onCharactersDiscovered) {
-                  onCharactersDiscovered(discovered);
-                }
-              } catch { /* 角色拉取失败不影响主流程 */ }
-              onGraphBuilt?.();
-            }
-
-            toast.success(wasCancelled ? '构建已中断' : '知识图谱构建完成', {
-              description: wasCancelled
-                ? `已保留 ${result?.total_entities || '?'} 个实体、${result?.total_edges || '?'} 个关系`
-                : `已提取 ${result?.total_entities || '?'} 个实体、${result?.total_edges || '?'} 个关系`,
-            });
-            setBuildingGraph(false);
-          } else if (task.status === 'failed') {
-            clearInterval(pollInterval);
-            toast.error('图谱构建失败', { description: task.error || '未知错误' });
-            setBuildingGraph(false);
-          }
-        } catch {
-          clearInterval(pollInterval);
-          setBuildingGraph(false);
-        }
-      }, 2000);
-    } catch (err) {
-      toast.error('图谱构建失败', { description: err instanceof Error ? err.message : '请确认 Neo4j 已启动' });
-      setBuildingGraph(false);
+      const s = await getGraphStatus(storyId);
+      setGraphStatus(s);
+    } catch {
+      setGraphStatus(null);
+    } finally {
+      setCheckingGraph(false);
     }
-  }, [storyId, onCharactersDiscovered, onGraphBuilt]);
+  }, [storyId]);
+
+  useEffect(() => {
+    refreshGraphStatus();
+  }, [refreshGraphStatus]);
+
+  const graphBuilt = Boolean(graphStatus?.built && (graphStatus?.total_entities ?? 0) > 0);
 
   const handlePredict = useCallback(async () => {
     setLoading(true);
@@ -173,47 +139,49 @@ export default function PredictionPanel({ storyId, onCharactersDiscovered, onGra
       const data = await predictStoryDirection(storyId);
       setResult(data);
       localStorage.setItem(`prediction:${storyId}`, JSON.stringify(data));
+      // 预测成功后顺便刷新一下角色（兼容旧 onCharactersDiscovered）
+      try {
+        const { listGraphCharacters } = await import('../../lib/api/stories');
+        const { characters: discovered } = await listGraphCharacters(storyId);
+        if (discovered.length > 0 && onCharactersDiscovered) {
+          onCharactersDiscovered(discovered);
+        }
+      } catch { /* 角色拉取失败不影响主流程 */ }
     } catch (err) {
       toast.error('预测失败', { description: err instanceof Error ? err.message : '请稍后重试' });
     } finally {
       setLoading(false);
     }
-  }, [storyId]);
+  }, [storyId, onCharactersDiscovered]);
+
+  // ─── 图谱未构建：引导跳设定 Tab ─────────────────
+  if (!checkingGraph && !graphBuilt) {
+    return (
+      <div className="flex flex-col h-full">
+        <div className="flex-1 flex flex-col items-center justify-center text-stone-400 py-8 px-4 text-center">
+          <ShieldCheck size={32} strokeWidth={1.2} className="text-amber-400 mb-3" />
+          <p className="text-sm font-semibold text-stone-700">需要先构建知识图谱</p>
+          <p className="text-xs mt-1.5 leading-relaxed max-w-[240px]">
+            走向预测依赖图谱里的角色、伏笔、关系。
+            请到「设定」Tab 顶部点「构建图谱」。
+          </p>
+          {onGoToSettings && (
+            <button
+              onClick={onGoToSettings}
+              className="mt-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500 text-white hover:bg-emerald-600 transition"
+            >
+              去设定 Tab 构建图谱
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col h-full">
-      {/* 图谱 + 预测 按钮 */}
+      {/* 预测按钮 */}
       <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={handleBuildGraph}
-          disabled={buildingGraph}
-          className={`flex items-center justify-center gap-1.5 flex-1 px-3 py-2.5 rounded-lg text-sm font-medium transition ${
-            graphBuilt
-              ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-              : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
-          } disabled:opacity-50 disabled:cursor-not-allowed`}
-          title={graphBuilt ? '图谱已构建，点击可更新' : '构建知识图谱（需 Neo4j）'}
-        >
-          {buildingGraph ? <Loader2 size={14} className="animate-spin" /> : <Database size={14} />}
-          {buildingGraph
-            ? <span className="truncate text-xs">{graphBuildMessage}</span>
-            : graphBuilt ? '更新图谱' : '构建图谱'}
-        </button>
-        {buildingGraph && (
-          <button
-            type="button"
-            onClick={async () => {
-              await cancelGraphBuild(storyId);
-              setBuildingGraph(false);
-              toast.info('已发送中断信号');
-            }}
-            className="px-2 py-2.5 rounded-lg text-sm font-medium bg-red-50 text-red-600 hover:bg-red-100 transition"
-            title="中断构建"
-          >
-            停止
-          </button>
-        )}
         <button
           type="button"
           onClick={handlePredict}
@@ -225,15 +193,10 @@ export default function PredictionPanel({ storyId, onCharactersDiscovered, onGra
         </button>
       </div>
 
-      {/* 构建进度条 */}
-      {buildingGraph && (
-        <div className="mt-2 px-1">
-          <div className="w-full bg-stone-100 rounded-full h-1.5 overflow-hidden">
-            <div
-              className="bg-violet-400 h-full rounded-full transition-all duration-500"
-              style={{ width: `${graphBuildProgress}%` }}
-            />
-          </div>
+      {/* 图谱状态小提示 */}
+      {graphBuilt && (
+        <div className="mt-2 text-[10px] text-stone-400 text-center">
+          图谱已构建（{graphStatus?.character_count ?? 0} 角色 / {graphStatus?.foreshadowing_count ?? 0} 伏笔）
         </div>
       )}
 
@@ -285,13 +248,6 @@ export default function PredictionPanel({ storyId, onCharactersDiscovered, onGra
             </div>
           )}
         </div>
-      )}
-
-      {/* 按钮区提示 */}
-      {!graphBuilt && !buildingGraph && (
-        <p className="text-[11px] text-amber-600 text-center mt-1.5">
-          提示：预测走向需要先构建知识图谱，请点击"构建图谱"
-        </p>
       )}
 
       {/* 空状态 */}
