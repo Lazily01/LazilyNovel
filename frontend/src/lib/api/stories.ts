@@ -260,6 +260,23 @@ export function buildChapterGraph(storyId: number, chapterId: number): Promise<G
   return request(`/api/stories/${storyId}/chapters/${chapterId}/build-graph`, { method: 'POST' });
 }
 
+/** 按卷构建：灌入指定卷下的所有章节 */
+export function buildVolumeGraph(storyId: number, volumeId: number): Promise<GraphBuildResult> {
+  return request(`/api/stories/${storyId}/volumes/${volumeId}/build-graph`, { method: 'POST' });
+}
+
+/** 图谱状态（轻量）：是否已构建 + 实体计数，给 UI 状态条用 */
+export interface GraphStatus {
+  built: boolean;
+  character_count: number;
+  foreshadowing_count: number;
+  total_entities: number;
+}
+
+export function getGraphStatus(storyId: number): Promise<GraphStatus> {
+  return request(`/api/stories/${storyId}/graph-status`);
+}
+
 /** 中断正在进行的图谱构建 */
 export function cancelGraphBuild(storyId: number): Promise<{ ok: boolean }> {
   return request(`/api/stories/${storyId}/cancel-graph-build`, { method: 'POST' });

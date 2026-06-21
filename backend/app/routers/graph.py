@@ -72,6 +72,37 @@ async def build_graph_chapter(
     return await _build_graph_for_chapters(story, [chapter])
 
 
+@router.post("/stories/{story_id}/volumes/{volume_id}/build-graph")
+async def build_graph_volume(
+    story: Story = Depends(get_owned_story),
+    volume_id: int = 0,
+    db: Session = Depends(get_db),
+):
+    """按卷构建：只灌入指定卷下的所有章节。
+
+    适合"写完一卷想复盘"的场景，比全量快、比单章全。
+    """
+    from app.exceptions import BadRequest
+    from app.models.story import Volume
+
+    volume = (
+        db.query(Volume)
+        .filter(Volume.id == volume_id, Volume.story_id == story.id)
+        .first()
+    )
+    if not volume:
+        raise BadRequest("卷不存在")
+    chapters = (
+        db.query(Chapter)
+        .filter(Chapter.story_id == story.id, Chapter.volume_id == volume_id)
+        .order_by(Chapter.chapter_number)
+        .all()
+    )
+    if not chapters:
+        raise BadRequest("该卷下没有章节")
+    return await _build_graph_for_chapters(story, chapters)
+
+
 async def _build_graph_for_chapters(story: Story, chapters: list[Chapter]) -> dict:
     chapters_data = [
         {
@@ -165,6 +196,34 @@ async def list_characters(story: Story = Depends(get_owned_story)):
     """获取图谱中的角色列表（来自 Neo4j）。与故事级角色设定不同。"""
     characters = await get_all_characters(story.id)
     return {"characters": characters}
+
+
+@router.get("/stories/{story_id}/graph-status")
+async def graph_status(story: Story = Depends(get_owned_story)):
+    """图谱构建状态（轻量）：是否已构建 + 实体计数。
+
+    用于 UI 状态条显示「✅ 图谱已构建（X 角色 / Y 伏笔）」或「⚠️ 未构建」。
+    不做深度检索，只数节点数，所以快。
+    """
+    try:
+        characters = await get_all_characters(story.id)
+        foreshadowing = await get_foreshadowing(story.id)
+    except Exception:
+        # Neo4j 没起 / 图谱未初始化 → 视为未构建
+        return {
+            "built": False,
+            "character_count": 0,
+            "foreshadowing_count": 0,
+            "total_entities": 0,
+        }
+    char_count = len(characters or [])
+    fore_count = len(foreshadowing or [])
+    return {
+        "built": char_count > 0 or fore_count > 0,
+        "character_count": char_count,
+        "foreshadowing_count": fore_count,
+        "total_entities": char_count + fore_count,
+    }
 
 
 @router.get("/stories/{story_id}/entities")
