@@ -62,6 +62,13 @@ def list_announcements():
     return {
         "notices": [
             {
+                "id": 126,
+                "title": "🗺️ 图谱构建 UX 重构（E1-E4 已完成）",
+                "summary": "产品决策：构建图谱入口从「走向预测」挪到「设定」Tab 顶部状态条（因果关系最清晰）。后端新增按卷构建端点 + 图谱状态查询端点（E1）。新建 GraphStatusBar 组件：3 态显示（未建/构建中带进度/已建带实体数）+ 构建下拉（当前章/当前卷/全量带确认弹窗估算耗时和 token）+ task 轮询（E2）。走向预测面板清理：删掉构建图谱按钮和进度，未构建时显示引导跳转设定 Tab（E3）。写完一章自动增量构建现在带顶部进度条提示，完成后显示「图谱已更新」3 秒消失；不再依赖旧的 localStorage graphBuilt 标志，改用真实 getGraphStatus 判断（E4）。pytest 78/78，TS 0 新错误。",
+                "date": "2026-06-19",
+                "tag": "重构",
+            },
+            {
                 "id": 125,
                 "title": "🧩 WritePage 状态层重构（D3 已完成）",
                 "summary": "新建 frontend/src/components/writePage/useAssistantUIState.ts（aiAssistantOpen + mobileAIOpen + 各自 toggle 函数）和 useCharacterPanelState.ts（characters + editingCharacter + pendingDeleteCharacter，保持 localStorage characters:${storyId} 兼容旧用户数据）。WritePage 主体替换原来散在的 5 个 useState + 1 个 useEffect。保守版重构：不动核心编辑器/章节切换/AI 调用状态机（那部分 39 个 hook 互相耦合，无人值守环境硬拆风险大于收益）。✅ TS 0 新错误，pytest 78/78。",

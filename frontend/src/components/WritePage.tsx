@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+import { CheckCircle2, ChevronLeft, ChevronRight, Loader2, Sparkles } from 'lucide-react';
 import {
   EditorCommand,
   EditorCommandEmpty,
@@ -38,9 +38,9 @@ import {
 } from './writePage/editorConfig';
 import { type CharacterOption, type CharacterRoleType, type WriteMode } from './writePage/types';
 import { useAssistantUIState } from './writePage/useAssistantUIState';
+import { useAutoGraphBuild } from './writePage/useAutoGraphBuild';
 import { useCharacterPanelState } from './writePage/useCharacterPanelState';
 import type { GraphCharacter } from '../lib/api/stories';
-import { buildChapterGraph } from '../lib/api/stories';
 import { useInlineCompleteToggle } from '../hooks/useInlineCompleteToggle';
 import { useAIWriter } from '../hooks/useAIWriter';
 
@@ -108,6 +108,9 @@ export default function WritePage({
   const assistantUI = useAssistantUIState();
   const { aiAssistantOpen, setAiAssistantOpen, mobileAIOpen, setMobileAIOpen } = assistantUI;
   const [writeMode, setWriteMode] = useState<WriteMode>('chapter');
+
+  // 自动增量构建图谱 + 进度提示（E4）
+  const autoGraphBuild = useAutoGraphBuild(story.id);
 
   // 角色面板状态（D3：抽到 useCharacterPanelState；保持 localStorage 兼容）
   const characterPanel = useCharacterPanelState(initialChapter.story_id);
@@ -271,11 +274,10 @@ export default function WritePage({
           console.error('switch chapter autosave failed', err);
           toast.error('切章保存失败', { description: '上一章内容可能未保存' });
         });
-        // 增量灌入图谱：写完后自动同步，不再需要手动点"构建图谱"
-        const graphBuilt = localStorage.getItem(`graphBuilt:${story.id}`);
-        if (graphBuilt) {
-          buildChapterGraph(story.id, prevId).catch(() => {});
-        }
+        // 增量灌入图谱：写完后自动同步（E4：带进度提示）
+        // graphEverBuilt 由 hook 内部判断，这里只触发
+        const prevChapter = chaptersRef.current.find((c) => c.id === prevId);
+        autoGraphBuild.triggerChapterBuild(prevId, prevChapter?.title || `第${prevChapter?.chapter_number ?? '?'}章`);
       }
     }
 
@@ -821,6 +823,8 @@ export default function WritePage({
                 </div>
               )}
               <main ref={editorScrollRef} className="flex-1 overflow-y-auto flex flex-col">
+                {/* 自动图谱构建进度提示（E4） */}
+                <AutoGraphBuildBanner state={autoGraphBuild} />
                 <div className="w-full max-w-[760px] mx-auto px-6 md:px-12 pt-10 pb-6 flex-1">
                   <ChapterTitleBar
                     chapterNumber={currentChapter.chapter_number}
@@ -1064,6 +1068,47 @@ export default function WritePage({
         }}
         onCancel={() => setMissingKeyDialog(false)}
       />
+    </div>
+  );
+}
+
+/**
+ * 自动图谱构建进度条（E4）。
+ * 写完一章切走时自动增量灌入图谱，顶部显示进度。
+ * 不阻塞、不打断；完成后显示"已更新"3 秒消失。
+ */
+function AutoGraphBuildBanner({
+  state,
+}: {
+  state: ReturnType<typeof useAutoGraphBuild>;
+}) {
+  if (!state.building && !state.justDone) return null;
+  if (state.building) {
+    return (
+      <div className="w-full max-w-[760px] mx-auto px-6 md:px-12 pt-3">
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 flex items-center gap-2">
+          <Loader2 size={12} className="animate-spin text-emerald-600 shrink-0" />
+          <span className="text-[11px] text-emerald-900 flex-1 min-w-0 truncate">
+            {state.message || '正在更新图谱…'}
+          </span>
+          <span className="text-[10px] text-emerald-700/70 tabular-nums shrink-0">{state.progress}%</span>
+        </div>
+        <div className="mt-1 h-0.5 bg-emerald-100 rounded-full overflow-hidden">
+          <div
+            className="h-full bg-emerald-500 transition-all"
+            style={{ width: `${Math.max(2, state.progress)}%` }}
+          />
+        </div>
+      </div>
+    );
+  }
+  // justDone
+  return (
+    <div className="w-full max-w-[760px] mx-auto px-6 md:px-12 pt-3">
+      <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 flex items-center gap-1.5 justify-center">
+        <CheckCircle2 size={11} className="text-emerald-600" />
+        <span className="text-[11px] text-emerald-800">图谱已更新</span>
+      </div>
     </div>
   );
 }
