@@ -1,6 +1,8 @@
 """Pydantic schemas - 入口聚合。"""
 from app.schemas.ai import (  # noqa: F401
     AIAssistIn,
+    AIChatIn,
+    AIChatMessage,
     AIInlineCompleteIn,
     ChapterContentIn,
     CharacterProfilesFreeFormIn,

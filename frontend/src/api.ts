@@ -6,6 +6,7 @@ export type { AuthUser } from './lib/auth/authStore';
 
 import {
   aiAssistStream as aiAssistStreamNew,
+  aiChatStream as aiChatStreamNew,
   aiInlineCompleteStream as aiInlineCompleteStreamNew,
   chatStream as chatStreamNew,
   fetchAnnouncements,
@@ -354,6 +355,62 @@ export function streamAIAssist(
     } catch (err) {
       if (ctrl.signal.aborted) return;
       // 超时错误给友好提示
+      const errName = err instanceof DOMException ? err.name : '';
+      if (errName === 'TimeoutError' || (err instanceof Error && err.message?.includes('timeout'))) {
+        onError('AI 响应超时，请稍后重试');
+      } else {
+        onError(err instanceof Error ? err.message : String(err));
+      }
+    }
+  })();
+  return ctrl;
+}
+
+/** 通用多轮对话流式（写作页 AI 对话 Tab 用）。
+ *
+ * 与 streamAIAssist 的区别：assist 是文本变换（润色/扩写/重写），
+ * chat 是自然多轮对话——不会把用户输入原样吐回来。
+ */
+export interface AIChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export function streamAIChat(
+  payload: {
+    messages: AIChatMessage[];
+    chapter_context?: string;
+    quote?: string;
+    onDelta: (delta: string) => void;
+    onDone: () => void;
+    onError: (err: string) => void;
+  },
+): AbortController {
+  const ctrl = new AbortController();
+  const { messages, chapter_context, quote, onDelta, onDone, onError } = payload;
+  const parseError = (raw: string): string => {
+    try {
+      const obj = JSON.parse(raw);
+      return obj.error || obj.message || raw;
+    } catch {
+      return raw;
+    }
+  };
+  (async () => {
+    try {
+      for await (const ev of aiChatStreamNew({ messages, chapter_context, quote, signal: ctrl.signal })) {
+        if (ev.event === 'delta') onDelta(ev.data);
+        else if (ev.event === 'done') {
+          onDone();
+          return;
+        } else if (ev.event === 'error') {
+          onError(parseError(ev.data));
+          return;
+        }
+      }
+      onDone();
+    } catch (err) {
+      if (ctrl.signal.aborted) return;
       const errName = err instanceof DOMException ? err.name : '';
       if (errName === 'TimeoutError' || (err instanceof Error && err.message?.includes('timeout'))) {
         onError('AI 响应超时，请稍后重试');

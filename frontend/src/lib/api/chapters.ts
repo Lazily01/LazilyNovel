@@ -133,6 +133,27 @@ export async function* aiInlineCompleteStream(payload: {
   }
 }
 
+/** 通用多轮对话流式（写作页 AI 对话 Tab 用，不绑定章节） */
+export interface AIChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export async function* aiChatStream(payload: {
+  messages: AIChatMessage[];
+  chapter_context?: string;
+  quote?: string;
+  signal?: AbortSignal;
+}) {
+  const { signal, ...body } = payload;
+  for await (const ev of streamSse('/api/ai/chat', {
+    body,
+    signal,
+  })) {
+    yield ev;
+  }
+}
+
 export async function* chatStream(chapterId: number, content: string, signal?: AbortSignal) {
   for await (const ev of streamSse(`/api/chapters/${chapterId}/chat`, {
     body: { content },
