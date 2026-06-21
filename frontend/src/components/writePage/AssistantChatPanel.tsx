@@ -6,14 +6,18 @@
  * - 接收选区气泡的「询问」事件：选中文字 → 浮气泡点询问 → 这里以引用气泡形式承接。
  * - 引用气泡可显示原文片段；后续 V2 再加回跳定位 / 把回复内容插回正文 等闭环动作。
  *
- * 当前实现：纯前端骨架，对话发送与流式接入下个 PR 接 backend `/api/ai/...`。
+ * 当前实现：接 backend /api/ai/chat（专用多轮对话端点）。
+ * 之前用 /api/ai/assist 的 polish action 是错的——polish 语义是「润色文本」，
+ * AI 会把用户输入当待润色段落原样吐回来。chat 端点用标准 messages 历史，
+ * AI 自然回答，不会复述输入。
+ *
  * 之所以不直接用现有 ChatPanel：
  * 1) ChatPanel 与 chapter 强耦合（导入小说全文 / 章节 refresh 等），右侧栏要的是更轻量的"和 AI 聊聊这段"。
  * 2) 引用气泡是这个 panel 独有的承接机制，混进 ChatPanel 反而让那边更乱。
  */
 import { useEffect, useRef, useState } from 'react';
 import { Send, MessageCircle, Quote, X, Sparkles, Loader2, StopCircle } from 'lucide-react';
-import { streamAIAssist } from '../../api';
+import { streamAIChat, type AIChatMessage } from '../../api';
 
 export interface ChatQuote {
   /** 选中的原文（用作引用气泡显示）。 */
@@ -91,25 +95,16 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
       quote: activeQuote ?? undefined,
     };
 
-    // 把对话上下文打成 prompt：历史 + 引用 + 正文片段。
-    // 用 streamAIAssist 复用 /api/ai/assist 端点（暂不新建 chat 端点）。
-    // 后续要换成专门的 /api/ai/chat 时只改 send() 内的 stream 调用即可。
-    const historyLines = messages
-      .filter((m) => !m.pending)
-      .slice(-8) // 最多带最近 8 条历史
-      .map((m) => `${m.role === 'user' ? '用户' : 'AI'}：${m.content}`)
-      .join('\n');
-    const quoteLine = activeQuote ? `【引用片段】${activeQuote.text}\n` : '';
-    const chapter = (getChapterContent?.() ?? '').slice(0, 6000);
-    const promptContext = [
-      `故事 ID：${storyId}`,
-      chapter ? `【当前章节正文】\n${chapter}` : '',
-      historyLines ? `【对话历史】\n${historyLines}` : '',
-      quoteLine,
-      '请基于以上信息，自然地用中文回答用户的最新问题。',
-    ]
-      .filter(Boolean)
-      .join('\n\n');
+    // 构造给后端的 messages 历史：最近 8 条（不含 pending 的）+ 本次用户消息
+    // 后端 /api/ai/chat 会自动加 system prompt + 把 chapter_context/quote 作为背景
+    const historyMessages: AIChatMessage[] = messages
+      .filter((m) => !m.pending && m.content)
+      .slice(-8)
+      .map((m) => ({ role: m.role, content: m.content }));
+    historyMessages.push({ role: 'user', content: trimmed });
+
+    const chapterContext = (getChapterContent?.() ?? '').slice(0, 6000);
+    const quoteText = activeQuote?.text ?? '';
 
     setMessages((m) => [...m, userMsg]);
     setInput('');
@@ -123,10 +118,10 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
     ]);
 
     let collected = '';
-    const ctrl = streamAIAssist({
-      action: 'polish', // 语义上最接近"在已有内容上加工"；assist 的 prompt 不挑剔 action
-      text: trimmed,
-      context: promptContext,
+    const ctrl = streamAIChat({
+      messages: historyMessages,
+      chapter_context: chapterContext,
+      quote: quoteText,
       onDelta: (delta) => {
         collected += delta;
         setMessages((m) =>

@@ -87,3 +87,28 @@ class CharacterProfilesFreeFormIn(BaseModel):
     text: str | None = Field(None, max_length=200_000)
 
     model_config = {"extra": "allow"}
+
+
+class AIChatMessage(BaseModel):
+    """对话历史里的一条消息。"""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(..., max_length=20_000)
+
+
+class AIChatIn(BaseModel):
+    """POST /api/ai/chat：通用多轮对话（写作页右侧 AI 对话 Tab 用）。
+
+    与 /api/ai/assist（一次性文本变换）的区别：
+    - assist 是"把这段文字润色/扩写/重写"，输入输出都是文本片段
+    - chat 是"和 AI 多轮对话"，输入是 messages 历史，输出是 AI 的自然语言回复
+
+    所以 chat 不会出现"AI 把用户输入原样吐回来"的问题（那是 assist 的 polish
+    action 把用户输入当"待润色文本"导致的）。
+    """
+
+    messages: list[AIChatMessage] = Field(..., min_length=1, max_length=50)
+    """可选：当前章节正文，作为对话的背景上下文（让 AI 回答更贴合作者正在写的内容）"""
+    chapter_context: str = Field("", max_length=8000)
+    """可选：选区引用片段（用户从正文选中文字点"询问"送来的）"""
+    quote: str = Field("", max_length=4000)

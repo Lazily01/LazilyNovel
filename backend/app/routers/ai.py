@@ -18,7 +18,7 @@ from app.exceptions import BadRequest, Conflict, PayloadTooLarge
 from app.models.chapter import Chapter, ChatMessage
 from app.models.user import User
 from app.routers._sse import sse_event, sse_response
-from app.schemas.ai import AIAssistIn, AIInlineCompleteIn, ImportNovelToChapterIn
+from app.schemas.ai import AIAssistIn, AIChatIn, AIInlineCompleteIn, ImportNovelToChapterIn
 from app.schemas.chapter import ChatMessageIn
 from app.services.text_model import (
     TextModelConfig,
@@ -56,6 +56,56 @@ async def ai_inline_complete(payload: AIInlineCompleteIn, cfg: TextModelConfig =
 
     async def gen():
         async for delta in stream_inline_complete(before, after, cfg):
+            yield sse_event("delta", delta)
+        yield sse_event("done", "")
+
+    return sse_response(gen())
+
+
+# ─── /api/ai/chat（通用多轮对话，写作页 AI 对话 Tab 用） ──────
+_CHAT_SYSTEM_PROMPT = """你是 LazilyNovel 写作工作台的 AI 助手，帮助作者讨论和解决写作中的问题。
+
+你的职责：
+- 回答作者关于剧情、角色、设定、文笔的问题
+- 基于作者提供的章节正文 / 引用片段给出针对性建议
+- 像一位资深编辑 + 写作伙伴那样自然对话，不要长篇大论
+
+注意：
+- 这是「对话」不是「创作」。不要自顾自写大段小说正文，除非作者明确要求「帮我写一段」
+- 回答简洁、具体、有用。能用 3 句话说清就不用 10 句
+- 如果作者引用了正文片段，回答时要明确回应那段内容
+"""
+
+
+@router.post("/ai/chat")
+async def ai_chat(payload: AIChatIn, cfg: TextModelConfig = Depends(get_text_config)):
+    """通用多轮对话。不绑定章节，纯对话。
+
+    与 /api/ai/assist 的区别：assist 是文本变换（润色/扩写/重写），
+    chat 是自然对话——AI 根据历史 + 可选的章节上下文 + 引用，自然回答。
+    """
+    # 章节正文 / 引用拼进 system prompt（stream_with_system 会在最前加 system）
+    context_parts: list[str] = []
+    if payload.chapter_context.strip():
+        context_parts.append(f"【作者正在写的章节正文（仅供参考）】\n{payload.chapter_context.strip()}")
+    if payload.quote.strip():
+        context_parts.append(f"【作者选中的引用片段】\n{payload.quote.strip()}")
+    system_prompt = _CHAT_SYSTEM_PROMPT
+    if context_parts:
+        system_prompt = system_prompt + "\n\n" + "\n\n".join(context_parts)
+
+    # 对话历史（user/assistant）
+    history = [{"role": m.role, "content": m.content} for m in payload.messages]
+
+    async def gen():
+        # 用 stream_with_system 而非 chat_stream：后者会强加 NOVEL_SYSTEM_PROMPT
+        # （那是「写小说」导向的，要求 4000-6000 字，不适合问答对话）
+        async for delta in stream_with_system(
+            history,
+            cfg,
+            system_prompt=system_prompt,
+            max_tokens=2048,
+        ):
             yield sse_event("delta", delta)
         yield sse_event("done", "")
 
