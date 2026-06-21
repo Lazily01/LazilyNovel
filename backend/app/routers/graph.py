@@ -238,7 +238,7 @@ async def list_entities_by_type(story: Story = Depends(get_owned_story)):
     if graphiti is None:
         return {}
 
-    group_id = f"story_{story_id}"
+    group_id = f"story_{story.id}"
     entity_types = ["Character", "Faction", "Location", "Item", "Foreshadowing"]
 
     result: dict[str, list[dict]] = {}
