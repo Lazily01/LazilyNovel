@@ -46,6 +46,7 @@ import GraphOverlay from '../GraphOverlay';
 import InterviewPanel from './InterviewPanel';
 import ForeshadowingPanel from './ForeshadowingPanel';
 import ConsistencyPanel from './ConsistencyPanel';
+import GraphStatusBar from './GraphStatusBar';
 import AssistantChatPanel, { type ChatQuote } from './AssistantChatPanel';
 
 interface TopBarProps {
@@ -156,6 +157,10 @@ interface RightAssistantProps {
   /** 一致性检查需要的当前章节 id 与标题（D1） */
   currentChapterId?: number | null;
   currentChapterTitle?: string;
+  /** 当前章节所属卷 id（GraphStatusBar 的"构建当前卷"用） */
+  currentVolumeId?: number | null;
+  /** 章节总数（GraphStatusBar 全量构建风险提示用） */
+  chaptersCount?: number;
   /**
    * 选区气泡按下「询问」时父级传入的引用：变化即触发右侧栏切到 chat tab，
    * 并把引用插入输入框上方的引用槽。capturedAt 用作去重键。
@@ -178,6 +183,8 @@ export function RightAssistant({
   getChapterContent,
   currentChapterId,
   currentChapterTitle,
+  currentVolumeId,
+  chaptersCount,
   pendingAskQuote,
   onAskQuoteConsumed,
 }: RightAssistantProps) {
@@ -320,7 +327,16 @@ export function RightAssistant({
             getChapterContent={getChapterContent}
           />
         ) : activeTab === 'settings' ? (
-          <AssistantSettingsPanel onOpenCharacterList={onOpenCharacterList} storyId={storyId} entities={entities} onRefresh={fetchEntities} />
+          <AssistantSettingsPanel
+            onOpenCharacterList={onOpenCharacterList}
+            storyId={storyId}
+            entities={entities}
+            onRefresh={fetchEntities}
+            currentChapterId={currentChapterId}
+            currentVolumeId={currentVolumeId}
+            chaptersCount={chaptersCount}
+            onGraphBuilt={fetchEntities}
+          />
         ) : (
           <AssistantAnalysisPanel onCardClick={(key) => setActivePanel(key)} />
         )}
@@ -400,11 +416,19 @@ function AssistantSettingsPanel({
   storyId,
   entities,
   onRefresh,
+  currentChapterId,
+  currentVolumeId,
+  chaptersCount,
+  onGraphBuilt,
 }: {
   onOpenCharacterList: () => void;
   storyId: number;
   entities: Record<string, GraphCharacter[]>;
   onRefresh: () => void;
+  currentChapterId?: number | null;
+  currentVolumeId?: number | null;
+  chaptersCount?: number;
+  onGraphBuilt?: () => void;
 }) {
   const [expandedType, setExpandedType] = useState<string | null>(null);
 
@@ -427,6 +451,14 @@ function AssistantSettingsPanel({
 
   return (
     <div className="space-y-2">
+      {/* 图谱状态条：设定是图谱的产物，构建入口放这里因果关系最清晰（E2） */}
+      <GraphStatusBar
+        storyId={storyId}
+        currentChapterId={currentChapterId}
+        currentVolumeId={currentVolumeId}
+        chaptersCount={chaptersCount}
+        onGraphBuilt={onGraphBuilt}
+      />
       <div className="flex items-center justify-between px-1 pb-3">
         <div className="text-xl font-bold text-stone-900">设定</div>
         <button
