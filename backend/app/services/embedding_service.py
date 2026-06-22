@@ -150,5 +150,52 @@ def build_embedder_from_endpoint(
         embedding_model=model,
         embedding_dim=dim,
     )
-    logger.info("使用 UI 配置的 embedding 端点: %s / %s (dim=%s)", base_url, model, dim)
-    return OpenAIEmbedder(config=config)
+
+    # 火山豆包 / 部分国内 embedding 服务限制单次最多 10 个 input。
+    # OpenAI 官方上限是 2048，但 graphiti 一次会塞 20-50 个，超火山限制会 400。
+    # 这里包装一个 ChunkedEmbedder：create_batch 内部按 batch_size 分块串行。
+    is_volcengine = "volces.com" in base_url or "ark.cn-beijing" in base_url
+    batch_size = 10 if is_volcengine else 64  # 其他厂商也限制下，64 是安全值
+    logger.info(
+        "使用 UI 配置的 embedding 端点: %s / %s (dim=%s, batch_size=%d)",
+        base_url, model, dim, batch_size,
+    )
+    return ChunkedOpenAIEmbedder(config=config, batch_size=batch_size)
+
+
+class ChunkedOpenAIEmbedder(EmbedderClient):
+    """包装 OpenAIEmbedder：create_batch 按 batch_size 分块。
+
+    火山豆包的 embedding API 一次最多接受 10 个 input；OpenAI 官方接受 2048。
+    Graphiti 内部会一次提交 20-50 个，超火山限制会 400 BadRequest。
+    这个包装在 create_batch 入口拦截，分块串行调用底层 OpenAIEmbedder。
+
+    继承 EmbedderClient 而不只是 duck-type：graphiti 内部可能有 isinstance 检查。
+    """
+
+    def __init__(self, *, config, batch_size: int):
+        from graphiti_core.embedder.openai import OpenAIEmbedder
+        self._inner = OpenAIEmbedder(config=config)
+        self.config = config  # 部分 graphiti 代码会读 .config
+        self.batch_size = batch_size
+
+    async def create(self, input_data):
+        """单次调用，input 可能是 str 或 list[str]。
+
+        list 时也按 batch_size 分块（虽然 graphiti 通常用 create 传单个 str）。
+        """
+        if isinstance(input_data, list) and len(input_data) > self.batch_size:
+            # 当作 batch 处理
+            return await self.create_batch(input_data)
+        return await self._inner.create(input_data)
+
+    async def create_batch(self, input_data_list: list[str]) -> list[list[float]]:
+        """批量调用：按 batch_size 切片，串行 + 拼接结果。"""
+        if not input_data_list:
+            return []
+        out: list[list[float]] = []
+        for i in range(0, len(input_data_list), self.batch_size):
+            chunk = input_data_list[i:i + self.batch_size]
+            sub = await self._inner.create_batch(chunk)
+            out.extend(sub)
+        return out
