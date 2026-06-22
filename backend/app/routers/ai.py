@@ -26,6 +26,7 @@ from app.services.text_model import (
     generate_novel,
     stream_ai_assist,
     stream_inline_complete,
+    stream_with_system,
 )
 
 logger = get_logger("routers.ai")

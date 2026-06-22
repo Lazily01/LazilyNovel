@@ -78,18 +78,49 @@ async def extract_timeline(
     if not isinstance(events, list):
         events = []
 
-    # 补全缺失字段
+    # 补全缺失字段 + 规范化类型
+    # LLM 偶尔会把 chapter_index 输出为 [1, 2]（跨章事件）或 "第1章" 等非 int 形态。
+    # 这里统一收口：数组取第一个、字符串提取数字、其它兜底为 0。
     for i, ev in enumerate(events):
         ev.setdefault("id", f"e{i + 1}")
         ev.setdefault("time_label", "")
         ev.setdefault("description", "")
         ev.setdefault("characters", [])
-        ev.setdefault("chapter_index", 0)
+        ev["chapter_index"] = _coerce_chapter_index(ev.get("chapter_index", 0))
+        # characters 偶尔也可能是 string 而不是 list
+        if isinstance(ev["characters"], str):
+            ev["characters"] = [ev["characters"]] if ev["characters"] else []
+        elif not isinstance(ev["characters"], list):
+            ev["characters"] = []
 
     return {
         "events": events,
         "time_span": str(result.get("time_span", "未知")),
     }
+
+
+def _coerce_chapter_index(val) -> int:
+    """把 LLM 输出的各种形态规范化为 int。
+
+    接受：int / float / str(数字) / list（取第一个） / None / 其它 → 0
+    """
+    if val is None:
+        return 0
+    if isinstance(val, bool):  # bool 是 int 子类，要先排除
+        return 0
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float):
+        return int(val)
+    if isinstance(val, list):
+        # 跨章事件 [1, 2] → 取第一个
+        return _coerce_chapter_index(val[0]) if val else 0
+    if isinstance(val, str):
+        # "第3章" / "3" / "chapter-1" → 抠数字
+        import re as _re
+        m = _re.search(r"\d+", val)
+        return int(m.group()) if m else 0
+    return 0
 
 
 # ─── 情节脑图 ──────────────────────────────────────
@@ -126,7 +157,7 @@ async def extract_mindmap(
     if not isinstance(nodes, list):
         nodes = []
 
-    # 校验节点
+    # 校验节点 + 规范化类型（同 timeline，防 LLM 输出 chapter_index 为数组/字符串）
     valid_types = {"foreshadow", "conflict", "turning_point", "motivation"}
     for i, node in enumerate(nodes):
         node.setdefault("id", f"m{i + 1}")
@@ -135,8 +166,14 @@ async def extract_mindmap(
         node.setdefault("label", "")
         node.setdefault("description", "")
         node.setdefault("characters", [])
-        node.setdefault("chapter_index", 0)
+        node["chapter_index"] = _coerce_chapter_index(node.get("chapter_index", 0))
+        if isinstance(node["characters"], str):
+            node["characters"] = [node["characters"]] if node["characters"] else []
+        elif not isinstance(node["characters"], list):
+            node["characters"] = []
         node.setdefault("connections", [])
+        if not isinstance(node["connections"], list):
+            node["connections"] = []
 
     return {
         "nodes": nodes,
