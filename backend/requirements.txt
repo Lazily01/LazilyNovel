@@ -48,7 +48,7 @@ pydantic-ai>=2.0,<3.0
 
 # ─── 本地 Embedding（图谱向量化，中文 BGE-M3）────────
 # embedding_provider=local 时使用；provider=api 时此依赖不参与运行但仍需安装
-sentence-transformers==3.3.1
+sentence-transformers==5.6.1
 
 # ─── 测试（dev 环境 / CI） ─────────────────────────
 pytest==8.3.3
