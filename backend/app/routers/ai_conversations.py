@@ -294,6 +294,13 @@ async def send_message(
                         "tool",
                         {"status": "done", "name": ev.get("name", "")},
                     )
+                elif ev["type"] == "thinking_delta":
+                    # 推理模型的思考过程：作为 reasoning 事件流式转发
+                    # （前端展示为灰色思考文字；不进入正式回复/落库）
+                    yield sse_event(
+                        "reasoning",
+                        {"delta": ev.get("text", "")},
+                    )
                 elif ev["type"] == "delta":
                     collected.append(ev.get("text", ""))
                     yield sse_event("delta", ev.get("text", ""))
