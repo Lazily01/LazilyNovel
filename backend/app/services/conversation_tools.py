@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from pydantic_ai import RunContext
 
 from app.core.logging import get_logger
@@ -12,6 +14,7 @@ from app.core.logging import get_logger
 logger = get_logger("services.conversation_tools")
 
 
+@dataclass
 class _ConvDeps:
     """对话工具依赖：故事 ID。"""
 
