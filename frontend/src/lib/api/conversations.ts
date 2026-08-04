@@ -60,7 +60,7 @@ export async function* streamConversationMessage(
   content: string,
   options: { quote?: string; chapterContext?: string } = {},
   signal?: AbortSignal,
-): AsyncGenerator<{ event: 'delta' | 'done' | 'error'; data: string }> {
+): AsyncGenerator<{ event: 'thinking' | 'delta' | 'done' | 'error'; data: string }> {
   for await (const ev of streamSse(`/api/conversations/${conversationId}/messages`, {
     method: 'POST',
     body: {
@@ -72,6 +72,9 @@ export async function* streamConversationMessage(
   })) {
     if (ev.event === 'delta') {
       yield { event: 'delta', data: ev.data };
+    } else if (ev.event === 'thinking') {
+      // 首包提示（如"正在翻阅作品记忆…"），前端可显示在占位气泡里
+      yield { event: 'thinking', data: ev.data };
     } else if (ev.event === 'done') {
       let message = ev.data;
       try {

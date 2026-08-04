@@ -66,21 +66,29 @@ async def build_memory_injection(
     story_id: int,
     *,
     max_chars: int = 2000,
+    timeout: float = 1.5,
 ) -> str:
     """从作品记忆中检索与当前消息相关的角色/伏笔/事件，返回注入文本（空串=无匹配）。
 
     匹配策略：
     1. 用户消息中出现的角色名 → 注入该角色档案
     2. 关键词命中伏笔/事件描述 → 注入相关内容
+
+    性能保障：world_state 有 60s TTL 缓存（novel_graph_service）；
+    timeout 超时直接降级为不注入——对话首包不能被图谱检索拖慢。
     """
     if not user_message.strip():
         return ""
     try:
+        import asyncio
         from app.services import novel_graph_service
 
-        world = await novel_graph_service.get_story_world_state(story_id)
+        world = await asyncio.wait_for(
+            novel_graph_service.get_story_world_state(story_id),
+            timeout=timeout,
+        )
     except Exception as exc:
-        logger.debug("作品记忆注入失败（图谱不可用）: %s", exc)
+        logger.debug("作品记忆注入降级（图谱慢/不可用）: %s", exc)
         return ""
 
     keywords = _extract_keywords(user_message)

@@ -733,20 +733,37 @@ async def set_foreshadowing_status_manual(
         db.close()
 
 
-async def get_story_world_state(story_id: int) -> dict:
-    """获取小说完整世界状态（用于走向预测）。"""
+# world_state 短时缓存：避免每条对话消息都触发 4 次 LLM 图谱检索
+_world_state_cache: dict[int, tuple[float, dict]] = {}
+_WORLD_STATE_TTL = 60.0  # 60 秒
+
+
+async def get_story_world_state(story_id: int, *, use_cache: bool = True) -> dict:
+    """获取小说完整世界状态（用于走向预测 / 对话记忆注入）。
+
+    use_cache=True（默认）：60 秒内同故事复用缓存，避免重复 LLM 检索。
+    """
+    import time
+
+    if use_cache:
+        cached = _world_state_cache.get(story_id)
+        if cached and time.monotonic() - cached[0] < _WORLD_STATE_TTL:
+            return cached[1]
+
     # 多维度检索，拼出完整世界图景
     characters = await get_all_characters(story_id)
     foreshadowing = await get_foreshadowing(story_id)
     conflicts = await search_graph(story_id, "冲突 对抗 矛盾 危机", num_results=15)
     events = await search_graph(story_id, "关键事件 转折点 高潮", num_results=15)
 
-    return {
+    state = {
         "characters": characters,
         "foreshadowing": foreshadowing,
         "conflicts": conflicts["edges"],
         "recent_events": events["edges"],
     }
+    _world_state_cache[story_id] = (time.monotonic(), state)
+    return state
 
 
 # ─── 动态本体生成 ────────────────────────────────────
