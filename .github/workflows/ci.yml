@@ -1,17 +1,16 @@
-# LazilyNovel CI — 推 PR / push main 时跑
+# LazilyNovel CI — 已禁用自动触发（2026-08-04）
 #
-# 设计：
-# - 后端 / 前端 / docker 三条 job 并行，单条失败不阻断其他
-# - 用 paths-filter 实现"前端没改就跳过 frontend job"，节省 Actions 配额
-# - pytest 不依赖 Neo4j（GRAPHITI_ENABLED=false）和 Postgres（DATABASE_URL=sqlite::memory:）
-# - 后端用 ruff 做静态检查（F 规则：未定义名 / 未使用 import 等）
+# 用户不需要在 GitHub Actions 上跑 CI（本地开发已验证测试/构建）。
+# 触发条件置空 = GitHub 不再自动运行，邮箱也不会再收到失败通知。
+# 想恢复时，把下面的 on: 改回：
+#   on:
+#     pull_request:
+#       branches: [main]
+#     push:
+#       branches: [main]
 name: CI
 
-on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
+on: {}
 
 permissions:
   contents: read
