@@ -105,7 +105,7 @@ export function useInlineSuggestion({ editorRef, enabled, onMissingKey, onDisabl
           inlineCtrlRef.current = null;
           const ed = editorRef.current;
           if (ed && !ed.isDestroyed) ed.commands.clearInlineSuggestion();
-          if (msg.includes('API Key') || msg.includes('api key')) { onDisable(); onMissingKey(); }
+          if (msg.includes('MISSING_API_KEY')) { onDisable(); onMissingKey(); }
           else if (msg.includes('超时')) { console.debug('[inline-complete] timeout'); }
           else { console.warn('[inline-complete]', msg); }
         },

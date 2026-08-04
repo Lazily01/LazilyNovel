@@ -35,13 +35,13 @@ def _nearest_thumbnail_width(w: int) -> int:
 def _safe_source(rel_path: str) -> Path:
     rel = Path(rel_path)
     if rel.is_absolute() or any(p in ("", ".", "..") for p in rel.parts):
-        raise BadRequest("Invalid image path")
+        raise BadRequest("非法的图片路径")
     if rel.parts and rel.parts[0] == THUMBS_DIR:
-        raise BadRequest("Invalid image path")
+        raise BadRequest("非法的图片路径")
     if rel.suffix.lower() not in ALLOWED_IMAGE_SUFFIXES:
         raise UnsupportedMediaType("Unsupported image type")
     if not storage.exists(rel_path):
-        raise NotFound("Image not found")
+        raise NotFound("图片不存在")
     return storage.resolve(rel_path)
 
 

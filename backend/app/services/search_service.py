@@ -1,12 +1,10 @@
-"""全文搜索服务。使用 PostgreSQL tsvector + tsquery 对章节内容做全文索引。"""
+"""全文搜索服务。在作品章节内做关键词搜索（中文友好）。"""
 from __future__ import annotations
 
 import re
 
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.core.logging import get_logger
 
 logger = get_logger("services.search")
@@ -32,69 +30,17 @@ def search_chapters(
     """在指定故事的所有章节中搜索关键词。
 
     返回匹配的章节列表，每个结果包含章节信息和匹配片段。
-    PostgreSQL 使用 tsvector GIN 索引；SQLite 回退到 LIKE 搜索。
+    中文字符串匹配（ILIKE）对中文可靠；PostgreSQL 的 tsvector 中文分词
+    依赖 zhparser 等扩展，暂不引入，统一走 ILIKE。
     """
     if not query.strip():
         return []
 
-
-    if settings.is_sqlite:
-        return _sqlite_search(db, story_id, query, limit)
-
-    return _pg_search(db, story_id, query, limit)
+    return _like_search(db, story_id, query, limit)
 
 
-def _pg_search(db: Session, story_id: int, query: str, limit: int) -> list[dict]:
-    """PostgreSQL 全文搜索。"""
-    # 将中文查询拆成词，用 & 连接（AND 语义）
-    terms = _tokenize_query(query)
-    if not terms:
-        return []
-
-    tsquery = " & ".join(terms)
-    sql = text("""
-        SELECT
-            c.id,
-            c.chapter_number,
-            c.title,
-            c.novel_content,
-            ts_rank(
-                to_tsvector('simple', coalesce(c.novel_content, '')),
-                to_tsquery('simple', :query)
-            ) AS rank,
-            ts_headline(
-                'simple',
-                coalesce(c.novel_content, ''),
-                to_tsquery('simple', :query),
-                'MaxWords=40, MinWords=15, ShortWord=2, MaxFragments=3, FragmentDelimiter=…'
-            ) AS snippet
-        FROM chapters c
-        WHERE c.story_id = :story_id
-          AND to_tsvector('simple', coalesce(c.novel_content, '')) @@ to_tsquery('simple', :query)
-        ORDER BY rank DESC
-        LIMIT :limit
-    """)
-
-    result = db.execute(sql, {
-        "query": tsquery,
-        "story_id": story_id,
-        "limit": limit,
-    }).mappings().all()
-
-    return [
-        {
-            "id": r["id"],
-            "chapter_number": r["chapter_number"],
-            "title": r["title"] or f"第{r['chapter_number']}章",
-            "snippet": _html_to_text(r["snippet"] or "")[:300],
-            "rank": float(r["rank"]),
-        }
-        for r in result
-    ]
-
-
-def _sqlite_search(db: Session, story_id: int, query: str, limit: int) -> list[dict]:
-    """SQLite 回退：LIKE 搜索。"""
+def _like_search(db: Session, story_id: int, query: str, limit: int) -> list[dict]:
+    """ILIKE 搜索（SQLite / PostgreSQL 通用，对中文可靠）。"""
     from app.models.chapter import Chapter
 
     like_pattern = f"%{query}%"
@@ -133,13 +79,3 @@ def _sqlite_search(db: Session, story_id: int, query: str, limit: int) -> list[d
             "rank": 0.0,
         })
     return results
-
-
-def _tokenize_query(query: str) -> list[str]:
-    """将中文查询字符串拆成 token（按字符拆分，用于 PostgreSQL tsquery）。"""
-    # 保留中文、英文、数字
-    q = query.strip()
-    # 按空格和标点拆分
-    tokens = re.findall(r"[\w一-鿿]+", q)
-    # 过滤太短的 token
-    return [t for t in tokens if len(t) >= 1]

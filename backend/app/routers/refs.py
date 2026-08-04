@@ -54,7 +54,7 @@ def _serialize(rel_dir: str) -> list[dict]:
 def _save_uploaded_ref(rel_dir: str, img_bytes: bytes, max_count: int) -> None:
     existing = storage.list_files(rel_dir, ALLOWED_IMAGE_SUFFIXES)
     if len(existing) >= max_count:
-        raise Conflict(f"Maximum {max_count} reference images allowed")
+        raise Conflict(f"最多允许 {max_count} 张参考图")
     filename = random_image_filename("ref")
     storage.write_bytes(f"{rel_dir}/{filename}", img_bytes)
 
@@ -105,7 +105,7 @@ def delete_story_ref(
     db: Session = Depends(get_db),
 ):
     if not is_safe_image_filename(filename):
-        raise BadRequest("invalid filename")
+        raise BadRequest("非法的文件名")
     if story.ref_image and story.ref_image.endswith(filename):
         rel = from_db_image_path(story.ref_image)
         if rel:
@@ -186,7 +186,7 @@ def delete_chapter_ref(
     db: Session = Depends(get_db),
 ):
     if not is_safe_image_filename(filename):
-        raise BadRequest("invalid filename")
+        raise BadRequest("非法的文件名")
     if chapter.ref_image and chapter.ref_image.endswith(filename):
         rel = from_db_image_path(chapter.ref_image)
         if rel:
@@ -328,7 +328,7 @@ def delete_group_ref(
     group: StoryAssetGroup = Depends(get_owned_asset_group),
 ):
     if not is_safe_image_filename(filename):
-        raise BadRequest("invalid filename")
+        raise BadRequest("非法的文件名")
     storage.delete(asset_group_ref_relpath(group.id, filename))
     return {
         "images": _serialize(asset_group_ref_dir(group.id)),
@@ -360,7 +360,7 @@ async def set_chapter_asset_group(
         story_service.require_asset_group(db, chapter.story_id, gid)
         group = db.get(StoryAssetGroup, gid)
         if group and group.user_id and chapter.user_id and group.user_id != chapter.user_id:
-            raise BadRequest("Asset group does not belong to current user")
+            raise BadRequest("设定组不属于当前用户")
         chapter.asset_group_id = gid
     db.commit()
     db.refresh(chapter)

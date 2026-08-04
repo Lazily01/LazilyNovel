@@ -61,6 +61,7 @@ function App() {
   // ─── 章节导航 UI 组件 ───────────────────────────
   const chapterNav = (
     <VolumeChapterTree
+      storyId={nav.story?.id ?? 0}
       volumes={nav.volumes}
       chapters={nav.chapters}
       currentChapterId={nav.currentChapter?.id ?? null}

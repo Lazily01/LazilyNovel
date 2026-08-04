@@ -398,7 +398,7 @@ function AssistantAnalysisPanel({ onCardClick }: { onCardClick: (key: string) =>
       <div className="min-h-[280px] flex flex-col items-center justify-center px-4 text-center text-stone-500">
         <Sparkles size={24} className="mb-3 text-stone-400" />
         <div className="text-sm font-semibold text-stone-800">AI 分析结果会保存在这里</div>
-        <p className="mt-2 text-xs leading-relaxed">点击卡片可生成关系图、大纲偏离度、时间线和情节脑图。</p>
+        <p className="mt-2 text-xs leading-relaxed">点击卡片可生成关系网络、大纲偏离度、时间线和情节脑图。</p>
       </div>
     </>
   );

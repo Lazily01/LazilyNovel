@@ -48,7 +48,7 @@ EXPORT_VERSION = 2
 def _safe_zip_name(name: str) -> str:
     clean = name.replace("\\", "/").lstrip("/")
     if not clean or clean.startswith("../") or "/../" in clean or clean == "..":
-        raise BadRequest("Invalid export asset path")
+        raise BadRequest("非法的导出资源路径")
     return clean
 
 
@@ -199,12 +199,12 @@ def _require_zip_member(zf: zipfile.ZipFile, name: str | None) -> str | None:
         return None
     clean = _safe_zip_name(name)
     if clean not in zf.namelist():
-        raise BadRequest(f"Missing asset in import package: {clean}")
+        raise BadRequest(f"导入包缺少资源：{clean}")
     info = zf.getinfo(clean)
     if info.is_dir():
-        raise BadRequest(f"Asset is a directory: {clean}")
+        raise BadRequest(f"资源是目录：{clean}")
     if Path(clean).suffix.lower() not in ALLOWED_IMAGE_SUFFIXES:
-        raise BadRequest(f"Unsupported image type: {clean}")
+        raise BadRequest(f"不支持的图片类型：{clean}")
     return clean
 
 
@@ -224,7 +224,7 @@ async def import_story(
 ):
     body = await request.body()
     if not body:
-        raise BadRequest("Import package is empty")
+        raise BadRequest("导入包为空")
     if len(body) > settings.max_import_zip_bytes:
         raise PayloadTooLarge(
             f"Import package too large. Max {settings.max_import_zip_bytes // (1024 * 1024)}MB"
@@ -234,7 +234,7 @@ async def import_story(
     try:
         with zipfile.ZipFile(io.BytesIO(body)) as zf:
             if "manifest.json" not in zf.namelist():
-                raise BadRequest("Import package is missing manifest.json")
+                raise BadRequest("导入包缺少 manifest.json")
             total = sum(info.file_size for info in zf.infolist())
             if total > settings.max_import_zip_bytes:
                 raise PayloadTooLarge(
@@ -244,11 +244,11 @@ async def import_story(
             try:
                 manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise BadRequest("Invalid manifest.json") from exc
+                raise BadRequest("manifest.json 格式无效") from exc
 
             fmt = manifest.get("format")
             if fmt != EXPORT_FORMAT and fmt not in LEGACY_EXPORT_FORMATS:
-                raise BadRequest("Unsupported import package format")
+                raise BadRequest("不支持的导入包格式")
             if int(manifest.get("version", 0)) > EXPORT_VERSION:
                 raise BadRequest("Import package was created by a newer app version")
 
