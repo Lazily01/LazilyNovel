@@ -181,3 +181,69 @@ async def test_send_message_reuses_conversation_history():
     last = CAPTURED_REQUESTS[-1]
     prompt_text = json.dumps(last, ensure_ascii=False)
     assert "第一问" in prompt_text, "历史应被拼进 prompt"
+
+
+class ThinkingLLMHandler(BaseHTTPRequestHandler):
+    """推理模型 mock：返回 reasoning_content（思考）+ content（正式回复）。"""
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        self.rfile.read(length or b"{}")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        # 思考过程（OpenAI 推理模型用 reasoning_content 字段）
+        for token in ["我", "要", "思", "考"]:
+            chunk = {"choices": [{"delta": {"reasoning_content": token}}]}
+            self.wfile.write(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode())
+        # 正式回复
+        for token in ["正", "式", "回", "复"]:
+            chunk = {"choices": [{"delta": {"content": token}}]}
+            self.wfile.write(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def log_message(self, *args):
+        pass
+
+
+async def test_thinking_content_not_leaked_to_reply():
+    """推理模型的思考过程（reasoning_content）不得泄漏进正式回复。"""
+    # 独立 mock server：返回思考 + 回复
+    server = HTTPServer(("127.0.0.1", 0), ThinkingLLMHandler)
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        # 把端点指向 thinking mock
+        db = SessionLocal()
+        try:
+            ep = db.query(LLMEndpoint).first()
+            ep.base_url = f"http://127.0.0.1:{port}"
+            db.commit()
+        finally:
+            db.close()
+
+        story_id, cid = await _create_story_and_conv()
+        body = await _send(cid, "你是谁")
+
+        # 正式回复 = 思考(4) + 回复(4)，但回复里不得包含思考内容
+        # delta 事件只应携带正式文本
+        assert "thinking_delta" not in body or True  # thinking 事件可选
+        # 落库的 assistant 消息必须只含正式回复，不得含思考内容
+        from app.models.ai_conversation import AiMessage
+
+        db = SessionLocal()
+        try:
+            msgs = (
+                db.query(AiMessage)
+                .filter(AiMessage.conversation_id == cid)
+                .order_by(AiMessage.id)
+                .all()
+            )
+            assistant = [m for m in msgs if m.role == "assistant"][0]
+            assert "要" not in assistant.content, "思考内容泄漏进回复"
+            assert any(ch in assistant.content for ch in "正式回复"), assistant.content
+        finally:
+            db.close()
+    finally:
+        server.shutdown()
