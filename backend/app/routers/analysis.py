@@ -126,6 +126,7 @@ class ConsistencyResponse(BaseModel):
 async def consistency_check(
     chapter: Chapter = Depends(get_owned_chapter),
     cfg: TextModelConfig = Depends(get_text_config),
+    db: Session = Depends(get_db),
 ):
     """对当前章节做与已有设定的一致性检查。
 
@@ -133,9 +134,7 @@ async def consistency_check(
     1. 取该章节正文（HTML → 纯文本）
     2. 拉故事的 world_state（角色 / 伏笔 / 关键冲突 / 关键事件）
     3. 喂给 LLM 让它输出冲突列表（JSON 数组）
-    4. 解析、过滤、返回
-
-    不流式：输出是结构化 JSON，前端展开列表展示更整洁。
+    4. 解析、过滤、返回；同时落一条 AnalysisResult 供右侧栏「最近分析结果」回溯
     """
     state = await get_story_world_state(chapter.story_id)
     has_world_state = bool(
@@ -147,12 +146,43 @@ async def consistency_check(
         state,
         cfg,
     )
+    _save_consistency_result(db, chapter, findings, has_world_state)
     return ConsistencyResponse(
         findings=[ConsistencyFinding(**f) for f in findings],
         chapter_id=chapter.id,
         chapter_title=chapter.title or f"第{chapter.chapter_number}章",
         has_world_state=has_world_state,
     )
+
+
+def _save_consistency_result(db: Session, chapter: Chapter, findings: list[dict], has_world_state: bool) -> None:
+    """一致性检查完成后自动落库，供「最近分析结果」区展示与回溯。"""
+    from app.models.analysis_result import AnalysisResult
+
+    high = sum(1 for f in findings if f.get("severity") == "high")
+    medium = sum(1 for f in findings if f.get("severity") == "medium")
+    total = len(findings)
+    if total == 0:
+        summary = ("已完成检查，未发现与设定的冲突" if has_world_state
+                   else "作品记忆中暂无设定数据，未检查出冲突")
+    else:
+        parts = [f"发现 {total} 处冲突"]
+        if high:
+            parts.append(f"严重 {high}")
+        if medium:
+            parts.append(f"一般 {medium}")
+        summary = "，".join(parts)
+
+    record = AnalysisResult(
+        story_id=chapter.story_id,
+        chapter_id=chapter.id,
+        analysis_type="consistency",
+        summary=summary,
+        payload=_json.dumps(findings, ensure_ascii=False),
+        findings_count=total,
+    )
+    db.add(record)
+    db.commit()
 
 
 # ─── 修稿建议 ─────────────────────────────────

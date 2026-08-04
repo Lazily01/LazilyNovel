@@ -691,3 +691,39 @@ export function generateStoryboardScript(
   });
 }
 
+// ─── 分析结果持久化（右侧栏「最近分析结果」区） ──────────────────────
+export type AnalysisType = 'consistency' | 'foreshadowing' | 'outline' | 'timeline' | 'mindmap' | 'graph';
+
+export interface AnalysisResult {
+  id: number;
+  analysis_type: AnalysisType;
+  chapter_id: number | null;
+  chapter_title: string;
+  summary: string;
+  findings_count: number;
+  created_at: string;
+}
+
+export function listAnalysisResults(
+  storyId: number,
+  limit = 20,
+): Promise<{ results: AnalysisResult[] }> {
+  return request(`/api/stories/${storyId}/analysis-results?limit=${limit}`);
+}
+
+export function saveAnalysisResult(
+  storyId: number,
+  payload: {
+    analysis_type: AnalysisType;
+    chapter_id?: number | null;
+    summary?: string;
+    payload?: unknown;
+    findings_count?: number;
+  },
+): Promise<AnalysisResult> {
+  return request(`/api/stories/${storyId}/analysis-results`, {
+    method: 'POST',
+    body: payload,
+  });
+}
+
