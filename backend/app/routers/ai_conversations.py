@@ -290,9 +290,16 @@ async def send_message(
                          "message": f"正在查阅{_tool_label(name)}…"},
                     )
                 elif ev["type"] == "tool_result":
+                    failed = ev.get("failed", False)
                     yield sse_event(
                         "tool",
-                        {"status": "done", "name": ev.get("name", "")},
+                        {
+                            "status": "failed" if failed else "done",
+                            "name": ev.get("name", ""),
+                            "message": "检索失败，AI 将基于现有信息回答"
+                            if failed
+                            else "",
+                        },
                     )
                 elif ev["type"] == "thinking_delta":
                     # 推理模型的思考过程：作为 reasoning 事件流式转发

@@ -229,6 +229,10 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
             setToolMsg(payload.message);
           } else if (payload.status === 'done') {
             setToolMsg(null);
+          } else if (payload.status === 'failed') {
+            // 工具检索失败：提示用户，AI 会基于现有信息回答
+            setToolMsg('⚠ 检索失败，AI 将基于现有信息回答');
+            window.setTimeout(() => setToolMsg(null), 4000);
           }
           updatePlaceholder('');
         } else if (ev.event === 'delta') {
