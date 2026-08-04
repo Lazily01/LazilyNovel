@@ -417,9 +417,6 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
             {sending ? <Square size={13} /> : <Send size={14} />}
           </button>
         </div>
-        <div className="mt-1 text-[10px] text-stone-400 px-1">
-          Enter 发送 / Shift+Enter 换行 · 对话按作品保存
-        </div>
       </div>
     </div>
   );
