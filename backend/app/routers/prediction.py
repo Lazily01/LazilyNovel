@@ -217,9 +217,16 @@ async def agent_chat(
     except Exception:
         logger.debug("图谱上下文补充失败，继续执行", exc_info=True)
 
-    # 组装多轮历史（最近 10 条），注入当前问题
+    # 组装多轮历史：取更多（50条）再压缩，长对话不丢关键信息
+    from app.services.context_compressor import compress_context
+
+    compressed_history = compress_context(
+        [{"role": h.get("role", "user"), "content": str(h.get("content", ""))}
+         for h in chat_history if h.get("content")],
+        {"max_turns": 20, "max_tokens": 40_000},
+    )
     history_text = ""
-    for h in chat_history[-10:]:
+    for h in compressed_history[-20:]:
         role = h.get("role", "user")
         content = h.get("content", "")
         history_text += f"{'用户' if role == 'user' else '助手'}：{content}\n"

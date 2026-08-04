@@ -105,6 +105,8 @@ async def run_agent(
 ) -> AgentRunResult:
     """运行 agent，统一异常包装 + trace 收集。
 
+    防失控由 pydantic-ai 内置保证：max_steps（总轮次上限，见 create_agent）
+    + retries（工具失败重试）。WxClaw 的 FailureTracker 对应能力由框架覆盖。
     返回 AgentRunResult(output, react_trace)。
     """
     try:
