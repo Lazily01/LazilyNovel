@@ -16,7 +16,7 @@ LazilyNovel 帮助长篇作者持续记住角色、关系、时间线、设定�
 - **章节级分析**：大纲偏离度 / 伏笔追踪 / 时间线 / 情节脑图。
 - **实验室**：通用写作、独立创作工具和漫画工坊继续可用，但不与核心长篇工作流竞争。
 
-完整产品边界、指标和 12 周方向见 [PRODUCT_STRATEGY.md](PRODUCT_STRATEGY.md)。
+完整产品边界、指标和 12 周方向见 [docs/PRODUCT_STRATEGY.md](docs/PRODUCT_STRATEGY.md)。
 
 ---
 
@@ -57,7 +57,8 @@ LazilyNovel/
 ├── .env.example                环境变量样例
 ├── README.md                   本文档
 ├── ARCHITECTURE.md             架构详解
-└── SECURITY.md                 安全清单
+├── SECURITY.md                 安全清单
+└── docs/                       产品策略 / 决策记录 / 施工报告
 ```
 
 ---
