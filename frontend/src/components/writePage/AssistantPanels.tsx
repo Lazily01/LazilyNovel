@@ -55,8 +55,6 @@ interface TopBarProps {
   onAbortAI: () => void;
   inlineCompleteEnabled: boolean;
   onToggleInlineComplete: () => void;
-  /** 当前章节正文字数（不含标题），实时更新 */
-  wordCount: number;
 }
 
 export function TopBar({
@@ -66,7 +64,6 @@ export function TopBar({
   onAbortAI,
   inlineCompleteEnabled,
   onToggleInlineComplete,
-  wordCount,
 }: TopBarProps) {
   return (
     <header className="h-12 border-b border-stone-200/70 px-3 flex items-center justify-between gap-2 shrink-0">
@@ -110,12 +107,8 @@ export function TopBar({
         )}
       </div>
 
-      {/* 字数 + 智能补全 */}
+      {/* 智能补全 */}
       <div className="flex items-center gap-2.5 shrink-0">
-        <span className="text-xs text-stone-400 tabular-nums" title="正文字数（不含标题）">
-          {wordCount} 字
-        </span>
-        <div className="w-px h-4 bg-stone-200" />
         <button
           onClick={onToggleInlineComplete}
           title={inlineCompleteEnabled ? '关闭智能补全（Tab 接受 / Esc 拒绝）' : '开启智能补全'}
