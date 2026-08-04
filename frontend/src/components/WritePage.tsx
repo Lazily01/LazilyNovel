@@ -48,6 +48,8 @@ interface Props {
   onTitleChange?: (chapterId: number, title: string) => void;
   onReorderChapters?: (next: Chapter[]) => void;
   onOpenApiKeySettings?: () => void;
+  /** 跳转到独立「设定」页（走向预测的同步记忆引导用） */
+  onGoToSettingsPage?: () => void;
   rightPanelOverride?: (ctx: { chapter: Chapter | null }) => React.ReactNode;
 }
 
@@ -62,6 +64,7 @@ export default function WritePage({
   onTitleChange,
   onReorderChapters,
   onOpenApiKeySettings,
+  onGoToSettingsPage,
   rightPanelOverride,
 }: Props) {
   // ── Chapter state ──
@@ -208,8 +211,6 @@ export default function WritePage({
   const rightPanelProps = {
     collapsed: false,
     onToggle: (() => {}) as () => void,
-    onOpenCharacterList: characterCRUD.handleOpenCharacterList,
-    onCharactersDiscovered: characterCRUD.handleCharactersDiscovered,
     storyId: story.id,
     storyTitle: story.title,
     storyDescription: story.description ?? undefined,
@@ -220,10 +221,9 @@ export default function WritePage({
 
   const fullRightPanelProps = {
     ...rightPanelProps,
+    onGoToSettings: onGoToSettingsPage,
     currentChapterId: currentChapter?.id ?? null,
     currentChapterTitle: currentChapter?.title ?? undefined,
-    currentVolumeId: currentChapter?.volume_id ?? null,
-    chaptersCount: chapters.length,
     pendingAskQuote,
     onAskQuoteConsumed: () => setPendingAskQuote(null),
     onReplaceSentence: (original: string, suggestion: string) => {

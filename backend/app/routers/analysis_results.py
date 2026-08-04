@@ -35,6 +35,10 @@ class AnalysisResultOut(BaseModel):
     created_at: str
 
 
+class AnalysisResultDetailOut(AnalysisResultOut):
+    payload: dict | list | None = None
+
+
 class AnalysisResultListResponse(BaseModel):
     results: list[AnalysisResultOut]
 
@@ -78,6 +82,37 @@ async def list_analysis_results(
         .all()
     )
     return AnalysisResultListResponse(results=[_to_out(r, db) for r in records])
+
+
+@router.get("/{story_id}/analysis-results/{result_id}", response_model=AnalysisResultDetailOut)
+async def get_analysis_result_detail(
+    result_id: int,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """获取单条分析结果的完整 payload（前端「查看详情」用）。"""
+    from app.exceptions import NotFound
+
+    record = (
+        db.query(AnalysisResult)
+        .filter(AnalysisResult.id == result_id, AnalysisResult.story_id == story.id)
+        .first()
+    )
+    if not record:
+        raise NotFound("Analysis result not found")
+    out = _to_out(record, db)
+    out.payload = _parse_payload(record.payload)
+    return out
+
+
+def _parse_payload(raw: str | None) -> dict | list | None:
+    if not raw:
+        return None
+    try:
+        import json
+        return json.loads(raw)
+    except Exception:
+        return None
 
 
 # ─── 序列化辅助 ─────────────────────────────────────

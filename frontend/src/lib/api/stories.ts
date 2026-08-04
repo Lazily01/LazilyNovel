@@ -711,6 +711,17 @@ export function listAnalysisResults(
   return request(`/api/stories/${storyId}/analysis-results?limit=${limit}`);
 }
 
+export interface AnalysisResultDetail extends AnalysisResult {
+  payload: unknown;
+}
+
+export function getAnalysisResult(
+  storyId: number,
+  resultId: number,
+): Promise<AnalysisResultDetail> {
+  return request(`/api/stories/${storyId}/analysis-results/${resultId}`);
+}
+
 export function saveAnalysisResult(
   storyId: number,
   payload: {

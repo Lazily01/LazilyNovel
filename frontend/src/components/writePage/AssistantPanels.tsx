@@ -3,14 +3,8 @@
  * - TopBar：编辑器顶部 AI 操作工具条
  * - RightAssistant：右侧侧边栏（折叠/展开 + 分析/设定 tab 切换）
  * - AssistantAnalysisPanel / AssistantSettingsPanel：tab 内容
- * - AssistantStudioCard / AssistantSettingRow：单元格组件
- * - 大纲偏离度：点击卡片后展开独立面板
- *
- * 这些组件之间的依赖关系：
- *   TopBar (独立)
- *   RightAssistant → AssistantAnalysisPanel / AssistantSettingsPanel
- *   AssistantAnalysisPanel → ConsistencyPanel / OutlineDeviationPanel / TimelinePanel / MindMapPanel / GraphOverlay
- *   AssistantSettingsPanel → AssistantSettingRow
+ * - AssistantSettingRow：单元格组件
+ * - 一致性检查：置顶大卡片；其余分析能力卡片网格 + 最近分析结果列表
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -19,7 +13,6 @@ import {
   Loader2,
   PanelRightClose,
   PanelRightOpen,
-  Plus,
   ScanSearch,
   ShieldCheck,
   Sparkles,
@@ -28,14 +21,11 @@ import {
 import type { AIAction } from '../../api';
 import {
   AI_BUTTONS,
-  ASSISTANT_SETTING_ITEMS,
   ASSISTANT_STUDIO_ITEMS,
   ASSISTANT_TABS,
-  type AssistantSettingItem,
   type AssistantTab,
 } from './types';
-import type { GraphCharacter } from '../../lib/api/stories';
-import { consistencyCheck, listAnalysisResults, listGraphEntities, type AnalysisResult } from '../../lib/api/stories';
+import { consistencyCheck, getAnalysisResult, listAnalysisResults, type AnalysisResult } from '../../lib/api/stories';
 import OutlineDeviationPanel from './OutlineDeviationPanel';
 import TimelinePanel from './TimelinePanel';
 import MindMapPanel from './MindMapPanel';
@@ -45,7 +35,6 @@ import GraphOverlay from '../GraphOverlay';
 import InterviewPanel from './InterviewPanel';
 import ForeshadowingPanel from './ForeshadowingPanel';
 import ConsistencyPanel from './ConsistencyPanel';
-import GraphStatusBar from './GraphStatusBar';
 import AssistantChatPanel, { type ChatQuote } from './AssistantChatPanel';
 
 /** 实时分析开关的 localStorage key（默认关，避免自动烧 token） */
@@ -146,9 +135,8 @@ export function TopBar({
 interface RightAssistantProps {
   collapsed: boolean;
   onToggle: () => void;
-  onOpenCharacterList: () => void;
-  /** 图谱识别出角色后的回调，同步到设定面板 */
-  onCharactersDiscovered?: (characters: GraphCharacter[]) => void;
+  /** 走向预测等面板「去设定同步记忆」的跳转（独立设定页） */
+  onGoToSettings?: () => void;
   /** 大纲偏离检测所需的 props */
   storyId: number;
   storyTitle: string;
@@ -159,10 +147,6 @@ interface RightAssistantProps {
   /** 一致性检查需要的当前章节 id 与标题（D1） */
   currentChapterId?: number | null;
   currentChapterTitle?: string;
-  /** 当前章节所属卷 id（GraphStatusBar 的"构建当前卷"用） */
-  currentVolumeId?: number | null;
-  /** 章节总数（GraphStatusBar 全量构建风险提示用） */
-  chaptersCount?: number;
   /**
    * 选区气泡按下「询问」时父级传入的引用：变化即触发右侧栏切到 chat tab，
    * 并把引用插入输入框上方的引用槽。capturedAt 用作去重键。
@@ -177,8 +161,7 @@ interface RightAssistantProps {
 export function RightAssistant({
   collapsed,
   onToggle,
-  onOpenCharacterList,
-  onCharactersDiscovered,
+  onGoToSettings,
   storyId,
   storyTitle,
   storyDescription,
@@ -187,8 +170,6 @@ export function RightAssistant({
   getChapterContent,
   currentChapterId,
   currentChapterTitle,
-  currentVolumeId,
-  chaptersCount,
   pendingAskQuote,
   onAskQuoteConsumed,
   onReplaceSentence,
@@ -196,8 +177,6 @@ export function RightAssistant({
   const [activeTab, setActiveTab] = useState<AssistantTab>('chat');
   /** 当前激活的分析子面板：null=分析卡片网格，其他=具体面板 */
   const [activePanel, setActivePanel] = useState<string | null>(null);
-  /** 设定面板的实体数据，由图谱构建完成时推送填充 */
-  const [entities, setEntities] = useState<Record<string, GraphCharacter[]>>({});
   const [showGraph, setShowGraph] = useState(false);
 
   // ── 实时分析开关（localStorage 持久化，默认关） ──
@@ -211,6 +190,8 @@ export function RightAssistant({
   // ── 最近分析结果（右侧栏「分析结果」区） ──
   const [latestResults, setLatestResults] = useState<AnalysisResult[]>([]);
   const [autoChecking, setAutoChecking] = useState(false);
+  /** 正在查看详情的分析结果（null=未查看） */
+  const [viewingResult, setViewingResult] = useState<AnalysisResult | null>(null);
 
   const toggleAutoAnalyze = useCallback(() => {
     setAutoAnalyze((v) => {
@@ -237,12 +218,14 @@ export function RightAssistant({
   useEffect(() => {
     if (!autoAnalyzeRef.current) return;
     if (!currentChapterId) return;
-    if (lastAutoAnalyzedChapterRef.current === currentChapterId) return;
-    lastAutoAnalyzedChapterRef.current = currentChapterId;
+    const chapterId = currentChapterId;
     const timer = window.setTimeout(async () => {
+      // 检查真正开始时才标记，避免防抖窗口内切章导致章节被跳过
+      if (lastAutoAnalyzedChapterRef.current === chapterId) return;
+      lastAutoAnalyzedChapterRef.current = chapterId;
       setAutoChecking(true);
       try {
-        await consistencyCheck(currentChapterId);
+        await consistencyCheck(chapterId);
         await refreshResults();
       } catch { /* 未配置模型 / 后端不可用：静默，不打断写作 */ }
       finally {
@@ -257,18 +240,6 @@ export function RightAssistant({
   useEffect(() => {
     if (pendingAskQuote) setActiveTab('chat');
   }, [pendingAskQuote?.capturedAt]);
-
-  const fetchEntities = useCallback(async () => {
-    try {
-      const data = await listGraphEntities(storyId);
-      setEntities(data);
-    } catch { /* 图谱不可用 */ }
-  }, [storyId]);
-
-  /** 图谱构建完成时自动拉取所有实体（角色/伏笔/势力/地点/物品） */
-  const handleGraphBuilt = useCallback(() => {
-    fetchEntities();
-  }, [fetchEntities]);
 
   if (collapsed) {
     return (
@@ -367,9 +338,7 @@ export function RightAssistant({
             <SubPanelHeader title="走向预测" onBack={() => setActivePanel(null)} />
             <PredictionPanel
               storyId={storyId}
-              onCharactersDiscovered={onCharactersDiscovered}
-              onGraphBuilt={handleGraphBuilt}
-              onGoToSettings={() => setActiveTab('settings')}
+              onGoToSettings={onGoToSettings}
             />
           </div>
         ) : activePanel === 'simulation' ? (
@@ -402,24 +371,24 @@ export function RightAssistant({
               </div>
             </div>
           )
-        ) : activeTab === 'settings' ? (
-          <AssistantSettingsPanel
-            onOpenCharacterList={onOpenCharacterList}
-            storyId={storyId}
-            entities={entities}
-            onRefresh={fetchEntities}
-            currentChapterId={currentChapterId}
-            currentVolumeId={currentVolumeId}
-            chaptersCount={chaptersCount}
-            onGraphBuilt={fetchEntities}
-            onOpenGraph={() => setShowGraph(true)}
-          />
+        ) : activePanel === 'result_detail' && viewingResult ? (
+          <div className="-mx-4 -mt-4 px-4 py-3">
+            <SubPanelHeader
+              title={`${viewingResult.analysis_type === 'consistency' ? '一致性检查' : viewingResult.analysis_type} · ${viewingResult.chapter_title || '全作品'}`}
+              onBack={() => setActivePanel(null)}
+            />
+            <AnalysisResultDetailPanel storyId={storyId} resultId={viewingResult.id} />
+          </div>
         ) : (
           <AssistantAnalysisPanel
             onCardClick={(key) => setActivePanel(key)}
             onOpenGraph={() => setShowGraph(true)}
             latestResults={latestResults}
             onRefreshResults={refreshResults}
+            onOpenResult={(r) => {
+              setViewingResult(r);
+              setActivePanel('result_detail');
+            }}
           />
         )}
         {/* AI 对话始终挂载（隐藏而非卸载）：切 tab / 切换章节时不中断进行中的流式回复 */}
@@ -457,11 +426,13 @@ function AssistantAnalysisPanel({
   onOpenGraph,
   latestResults,
   onRefreshResults,
+  onOpenResult,
 }: {
   onCardClick: (key: string) => void;
   onOpenGraph: () => void;
   latestResults: AnalysisResult[];
   onRefreshResults: () => void;
+  onOpenResult: (r: AnalysisResult) => void;
 }) {
   // 一致性检查是核心写作流程（写完一章立刻查），置顶展示；
   // 其余能力（含关系网络）以卡片网格平铺。
@@ -568,13 +539,9 @@ function AssistantAnalysisPanel({
             <button
               key={r.id}
               type="button"
-              onClick={() => r.analysis_type === 'consistency' && r.chapter_id ? onCardClick('consistency') : undefined}
-              disabled={r.analysis_type !== 'consistency' || !r.chapter_id}
-              className={`w-full rounded-xl border px-3 py-2 text-left transition ${
-                r.analysis_type === 'consistency' && r.chapter_id
-                  ? 'border-stone-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/40'
-                  : 'border-stone-100 bg-stone-50/60 opacity-80'
-              }`}
+              onClick={() => onOpenResult(r)}
+              title="查看这次分析结果的完整内容"
+              className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-left transition hover:border-emerald-300 hover:bg-emerald-50/40"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate text-xs font-semibold text-stone-800">
@@ -594,138 +561,84 @@ function AssistantAnalysisPanel({
   );
 }
 
-function AssistantSettingsPanel({
-  onOpenCharacterList,
-  storyId,
-  entities,
-  onRefresh,
-  currentChapterId,
-  currentVolumeId,
-  chaptersCount,
-  onGraphBuilt,
-  onOpenGraph,
-}: {
-  onOpenCharacterList: () => void;
-  storyId: number;
-  entities: Record<string, GraphCharacter[]>;
-  onRefresh: () => void;
-  currentChapterId?: number | null;
-  currentVolumeId?: number | null;
-  chaptersCount?: number;
-  onGraphBuilt?: () => void;
-  onOpenGraph: () => void;
-}) {
-  const [expandedType, setExpandedType] = useState<string | null>(null);
+/**
+ * 分析结果详情面板：读取单条记录的完整 payload 并展示。
+ * 一致性检查的 payload 是 findings 数组 [{sentence, issue, severity}]。
+ */
+function AnalysisResultDetailPanel({ storyId, resultId }: { storyId: number; resultId: number }) {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [detail, setDetail] = useState<{ summary: string; payload: unknown; created_at: string } | null>(null);
 
-  // 展开/折叠实体类型
-  const handleExpand = (type: string) => {
-    if (type === '角色') {
-      onOpenCharacterList();
-      return;
-    }
-    setExpandedType((prev) => (prev === type ? null : type));
-  };
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    getAnalysisResult(storyId, resultId)
+      .then((d) => { if (!cancelled) setDetail(d); })
+      .catch((e: unknown) => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [storyId, resultId]);
 
-  const typeToKey: Record<string, string> = {
-    '角色': 'Character',
-    '背景': 'Foreshadowing',
-    '势力': 'Faction',
-    '地点': 'Location',
-    '物品': 'Item',
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center py-10 text-stone-400">
+        <Loader2 size={18} className="mb-2 animate-spin" />
+        <div className="text-xs">加载中…</div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-800">
+        加载失败：{error}
+      </div>
+    );
+  }
+
+  if (!detail) return null;
+
+  // 一致性检查的 payload 是 findings 数组 [{sentence, issue, severity}]
+  const findings: Array<{ sentence?: string; issue?: string; severity?: string }> = Array.isArray(detail.payload)
+    ? (detail.payload as Array<{ sentence?: string; issue?: string; severity?: string }>)
+    : [];
+  const severityMeta: Record<string, { label: string; cls: string }> = {
+    high: { label: '严重', cls: 'border-rose-200 bg-rose-50/60 text-rose-900' },
+    medium: { label: '一般', cls: 'border-amber-200 bg-amber-50/60 text-amber-900' },
+    low: { label: '提示', cls: 'border-sky-200 bg-sky-50/60 text-sky-900' },
   };
 
   return (
-    <div className="space-y-2">
-      {/* 图谱状态条：设定是图谱的产物，构建入口放这里因果关系最清晰（E2） */}
-      <GraphStatusBar
-        storyId={storyId}
-        currentChapterId={currentChapterId}
-        currentVolumeId={currentVolumeId}
-        chaptersCount={chaptersCount}
-        onGraphBuilt={onGraphBuilt}
-        onOpenGraph={onOpenGraph}
-      />
-      <div className="flex items-center justify-between px-1 pb-3">
-        <div className="text-xl font-bold text-stone-900">设定</div>
-        <button
-          onClick={onRefresh}
-          className="flex h-8 w-8 items-center justify-center rounded-full text-stone-600 hover:bg-stone-100 transition"
-          title="从作品记忆刷新设定"
-        >
-          <Plus size={19} />
-        </button>
-      </div>
-      <div className="space-y-2">
-        {ASSISTANT_SETTING_ITEMS.map((item) => {
-          const key = typeToKey[item.title] || '';
-          const count = entities[key]?.length || 0;
-          const isExpanded = expandedType === item.title;
-          return (
-            <div key={item.title}>
-              <AssistantSettingRow
-                item={item}
-                count={count}
-                onClick={() => handleExpand(item.title)}
-              />
-              {isExpanded && entities[key] && (
-                <div className="ml-4 mt-1 mb-2 space-y-1">
-                  {entities[key].length === 0 ? (
-                    <p className="text-[10px] text-stone-400 py-2">暂无数据，同步作品记忆后自动整理</p>
-                  ) : (
-                    entities[key].map((entity) => (
-                      <div
-                        key={entity.uuid || entity.name}
-                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-stone-50 text-xs"
-                      >
-                        <span className="font-medium text-stone-800">{entity.name}</span>
-                        {entity.summary && (
-                          <span className="text-stone-400 truncate flex-1 text-right text-[10px]">
-                            {entity.summary.length > 20 ? entity.summary.slice(0, 20) + '…' : entity.summary}
-                          </span>
-                        )}
-                      </div>
-                    ))
-                  )}
+    <div className="px-1 py-3 space-y-3">
+      <div className="text-xs text-stone-500 leading-relaxed">{detail.summary}</div>
+      {detail.created_at && (
+        <div className="text-[10px] text-stone-400">
+          生成于 {detail.created_at.slice(0, 16).replace('T', ' ')}
+        </div>
+      )}
+      {findings.length === 0 ? (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-4 text-emerald-900 text-center text-xs">
+          未发现明显冲突
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {findings.map((f, i) => {
+            const meta = severityMeta[f.severity ?? ''] ?? severityMeta.low;
+            return (
+              <div key={i} className={`rounded-lg border p-2.5 ${meta.cls}`}>
+                <div className="text-[10px] font-bold uppercase tracking-wider mb-1">{meta.label}</div>
+                <div className="text-xs leading-relaxed font-medium mb-1">
+                  “{f.sentence ?? ''}”
                 </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+                <div className="text-[11px] leading-relaxed opacity-80">{f.issue ?? ''}</div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
 
-function AssistantSettingRow({
-  item,
-  count,
-  onClick,
-}: {
-  item: AssistantSettingItem;
-  count: number;
-  onClick: () => void;
-}) {
-  const Icon = item.icon;
-
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="flex h-16 w-full items-center rounded-xl bg-white px-3 text-left transition hover:bg-stone-50"
-    >
-      <Icon size={21} className="shrink-0 text-stone-700" />
-      <span className="ml-3 text-base font-bold text-stone-900">{item.title}</span>
-      {count > 0 && (
-        <span className="ml-2 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-emerald-100 px-1.5 text-[10px] font-bold text-emerald-700">
-          {count}
-        </span>
-      )}
-      <span className="ml-auto flex h-8 w-8 items-center justify-center rounded-full text-stone-600">
-        <Plus size={18} />
-      </span>
-      <span className="ml-1 flex h-8 w-8 items-center justify-center rounded-full text-stone-600">
-        <ChevronRight size={18} />
-      </span>
-    </button>
-  );
-}

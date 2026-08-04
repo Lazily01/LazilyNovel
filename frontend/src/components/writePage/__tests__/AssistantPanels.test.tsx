@@ -24,51 +24,32 @@ vi.mock('../../../lib/api/stories', async (importOriginal) => {
   };
 });
 
+const baseProps = {
+  collapsed: false,
+  onToggle: vi.fn(),
+  storyId: 1,
+  storyTitle: '测试作品',
+  getChapterContent: () => '',
+};
+
 describe('RightAssistant actions', () => {
   it('keeps story-memory actions out of the AI chat footer', () => {
-    render(
-      <RightAssistant
-        collapsed={false}
-        onToggle={vi.fn()}
-        onOpenCharacterList={vi.fn()}
-        storyId={1}
-        storyTitle="测试作品"
-        getChapterContent={() => ''}
-      />,
-    );
+    render(<RightAssistant {...baseProps} />);
 
     expect(screen.queryByText('添加写作笔记')).not.toBeInTheDocument();
   });
 
-  it('opens the relationship network from settings', () => {
-    render(
-      <RightAssistant
-        collapsed={false}
-        onToggle={vi.fn()}
-        onOpenCharacterList={vi.fn()}
-        storyId={1}
-        storyTitle="测试作品"
-        getChapterContent={() => ''}
-      />,
-    );
+  it('opens the relationship network from the analysis tab', () => {
+    render(<RightAssistant {...baseProps} />);
 
-    fireEvent.click(screen.getByRole('button', { name: '设定' }));
+    fireEvent.click(screen.getByRole('button', { name: '分析' }));
     fireEvent.click(screen.getByRole('button', { name: '关系网络' }));
 
     expect(screen.getByRole('dialog', { name: '关系网络视图' })).toBeInTheDocument();
   });
 
   it('shows the real-time analysis toggle', () => {
-    render(
-      <RightAssistant
-        collapsed={false}
-        onToggle={vi.fn()}
-        onOpenCharacterList={vi.fn()}
-        storyId={1}
-        storyTitle="测试作品"
-        getChapterContent={() => ''}
-      />,
-    );
+    render(<RightAssistant {...baseProps} />);
 
     expect(screen.getByRole('button', { name: /实时/ })).toBeInTheDocument();
   });

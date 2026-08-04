@@ -8,6 +8,7 @@ import NovelWritePage from './components/NovelWritePage';
 import AIToolsPage from './components/AIToolsPage';
 import GeneralWritePage from './components/GeneralWritePage';
 import LabPage from './components/LabPage';
+import SettingsPage from './components/SettingsPage';
 import VolumeChapterTree from './components/VolumeChapterTree';
 import ConfirmDialog from './components/ConfirmDialog';
 import UserMenu from './components/UserMenu';
@@ -141,6 +142,7 @@ function App() {
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={(key) => {
             if (key === 'novel') nav.setView('novel-write');
+            if (key === 'settings') nav.setView('settings');
             if (key === 'lab') nav.setView('lab');
             if (key === 'general') nav.setView('general-write');
             if (key === 'ai') nav.setView('ai-tools');
@@ -165,6 +167,7 @@ function App() {
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={(key) => {
             if (key === 'home') nav.setView('home');
+            if (key === 'settings') nav.setView('settings');
             if (key === 'lab') nav.setView('lab');
             if (key === 'general') nav.setView('general-write');
             if (key === 'ai') nav.setView('ai-tools');
@@ -188,6 +191,7 @@ function App() {
           onNavigate={(key) => {
             if (key === 'home') nav.setView('home');
             if (key === 'novel') nav.setView('novel-write');
+            if (key === 'settings') nav.setView('settings');
             if (key === 'general') nav.setView('general-write');
             if (key === 'ai') nav.setView('ai-tools');
             if (key === 'manga') nav.openMangaWorkshop();
@@ -210,6 +214,7 @@ function App() {
           onNavigate={(key) => {
             if (key === 'home') nav.setView('home');
             if (key === 'novel') nav.setView('novel-write');
+            if (key === 'settings') nav.setView('settings');
             if (key === 'lab') nav.setView('lab');
             if (key === 'general') nav.setView('general-write');
             if (key === 'manga') nav.openMangaWorkshop();
@@ -232,10 +237,38 @@ function App() {
           onNavigate={(key) => {
             if (key === 'home') nav.setView('home');
             if (key === 'novel') nav.setView('novel-write');
+            if (key === 'settings') nav.setView('settings');
             if (key === 'lab') nav.setView('lab');
             if (key === 'ai') nav.setView('ai-tools');
             if (key === 'manga') nav.openMangaWorkshop();
           }}
+        />
+        <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
+        {confirmDialogNode}
+        <UserMenu />
+      </>
+    );
+  }
+
+  // ─── Settings page（设定独立页）────────────────────
+  if (nav.view === 'settings') {
+    return (
+      <>
+        <SettingsPage
+          story={nav.story}
+          currentChapterId={nav.currentChapter?.id ?? null}
+          chaptersCount={nav.chapters.length}
+          onGoWrite={() => nav.story && nav.setView('write')}
+          onNavigate={(key) => {
+            if (key === 'home') nav.setView('home');
+            if (key === 'novel') nav.setView('novel-write');
+            if (key === 'settings') nav.setView('settings');
+            if (key === 'lab') nav.setView('lab');
+            if (key === 'general') nav.setView('general-write');
+            if (key === 'ai') nav.setView('ai-tools');
+            if (key === 'manga') nav.openMangaWorkshop();
+          }}
+          onOpenApiKey={() => setApiKeyModalOpen(true)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -298,6 +331,7 @@ function App() {
             }}
             onReorderChapters={ch.handleReorderChapters}
             onOpenApiKeySettings={() => setApiKeyModalOpen(true)}
+            onGoToSettingsPage={() => nav.setView('settings')}
             // 漫画模式：右侧栏从「分析/设定/AI对话」三 Tab 换成 MangaPanel；
             // 编辑器、章节列表、皮肤、选区气泡、AI 工具完全复用，与小说写作页一脉相承。
             rightPanelOverride={
