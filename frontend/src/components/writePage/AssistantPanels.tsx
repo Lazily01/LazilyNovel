@@ -367,11 +367,14 @@ export function RightAssistant({
             </div>
           ) : activePanel === 'consistency' ? (
             currentChapterId ? (
-              <ConsistencyPanel
-                chapterId={currentChapterId}
-                chapterTitle={currentChapterTitle}
-                onReplaceSentence={onReplaceSentence}
-              />
+              <div className="-mx-4 -mt-4">
+                <SubPanelHeader title="一致性检查" onBack={() => setActivePanel(null)} />
+                <ConsistencyPanel
+                  chapterId={currentChapterId}
+                  chapterTitle={currentChapterTitle}
+                  onReplaceSentence={onReplaceSentence}
+                />
+              </div>
             ) : (
               <div className="-mx-4 -mt-4 px-4 py-3">
                 <SubPanelHeader title="一致性检查" onBack={() => setActivePanel(null)} />
