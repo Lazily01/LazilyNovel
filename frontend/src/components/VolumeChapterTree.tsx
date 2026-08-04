@@ -24,6 +24,9 @@ interface Props {
   collapsed?: boolean;
   onToggleCollapse?: () => void;
 
+  /** 已同步到知识图谱的章节号（Set<第N章>），已同步的章节显示标识 */
+  syncedChapters?: Set<number>;
+
   onPickChapter: (chapter: Chapter) => void;
 
   onCreateVolume: () => void;
@@ -51,6 +54,7 @@ export default function VolumeChapterTree(props: Props) {
     currentChapterId,
     collapsed = false,
     onToggleCollapse,
+    syncedChapters,
     onPickChapter,
     onCreateVolume,
     onRenameVolume,
@@ -204,6 +208,7 @@ export default function VolumeChapterTree(props: Props) {
             volumes={volumes}
             chapters={chapters}
             currentChapterId={currentChapterId}
+            syncedChapters={syncedChapters}
             onPickChapter={onPickChapter}
             onRenameVolume={onRenameVolume}
             onDeleteVolume={onDeleteVolume}
@@ -231,6 +236,7 @@ function VolumeList({
   volumes,
   chapters,
   currentChapterId,
+  syncedChapters,
   onPickChapter,
   onRenameVolume,
   onDeleteVolume,
@@ -246,6 +252,7 @@ function VolumeList({
           volume={volume}
           chapters={chapters.filter((chapter) => chapter.volume_id === volume.id)}
           currentChapterId={currentChapterId}
+          syncedChapters={syncedChapters}
           onPickChapter={onPickChapter}
           onRenameVolume={onRenameVolume}
           onDeleteVolume={onDeleteVolume}
@@ -262,6 +269,7 @@ function VolumeNode({
   volume,
   chapters,
   currentChapterId,
+  syncedChapters,
   onPickChapter,
   onRenameVolume,
   onDeleteVolume,
@@ -272,6 +280,7 @@ function VolumeNode({
   volume: Volume;
   chapters: Chapter[];
   currentChapterId: number | null;
+  syncedChapters?: Set<number>;
   onPickChapter: (chapter: Chapter) => void;
   onRenameVolume: (volume: Volume, title: string) => void;
   onDeleteVolume: (volume: Volume) => void;
@@ -380,6 +389,7 @@ function VolumeNode({
                   key={chapter.id}
                   chapter={chapter}
                   active={chapter.id === currentChapterId}
+                  synced={syncedChapters?.has(chapter.chapter_number) ?? false}
                   onPick={onPickChapter}
                   onRename={onRenameChapter}
                   onDelete={onDeleteChapter}
@@ -396,12 +406,14 @@ function VolumeNode({
 function ChapterRow({
   chapter,
   active,
+  synced,
   onPick,
   onRename,
   onDelete,
 }: {
   chapter: Chapter;
   active: boolean;
+  synced: boolean;
   onPick: (chapter: Chapter) => void;
   onRename: (chapter: Chapter, title: string) => void;
   onDelete: (chapter: Chapter) => void;
@@ -456,6 +468,15 @@ function ChapterRow({
         <button onClick={() => onPick(chapter)} className="flex-1 text-left text-sm truncate">
           {display}
         </button>
+      )}
+
+      {synced && !renaming && (
+        <span
+          className="shrink-0 text-[9px] leading-none px-1 py-0.5 rounded-full bg-emerald-50 text-emerald-600 font-medium"
+          title="已同步到作品记忆（AI 可检索此章节）"
+        >
+          已记忆
+        </span>
       )}
 
       {!renaming && (

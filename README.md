@@ -82,7 +82,7 @@ cp .env.example backend/.env
 # 至少要改：
 #   SECRET_KEY  ← Fernet 密钥，生成方式见下文
 #   NEO4J_PASSWORD  ← 不再用默认值
-#   DATABASE_URL  ← 默认 Postgres，本机离线开发可改 sqlite:///./lorevista.db
+#   DATABASE_URL  ← 默认 Postgres，本机离线开发可改 sqlite:///./lazilynovel.db
 ```
 
 生成 `SECRET_KEY`：

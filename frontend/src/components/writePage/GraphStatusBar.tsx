@@ -62,8 +62,8 @@ export default function GraphStatusBar({
   const [building, setBuilding] = useState(false);
   const [buildProgress, setBuildProgress] = useState<number>(0);
   const [buildMessage, setBuildMessage] = useState<string>('');
-  const [menuOpen, setMenuOpen] = useState(false);
   const [confirmFull, setConfirmFull] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // 拉图谱状态
@@ -119,7 +119,6 @@ export default function GraphStatusBar({
 
   const startBuild = async (kind: BuildKind) => {
     if (building) return;
-    setMenuOpen(false);
     if (kind === 'chapter' && !currentChapterId) {
       toast.info('请先打开一个章节');
       return;
@@ -221,17 +220,24 @@ export default function GraphStatusBar({
           )}
           <div className="relative">
             <button
-              onClick={() => setMenuOpen((v) => !v)}
+              onClick={() => setInfoOpen(true)}
               className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-md text-stone-600 hover:bg-stone-100 transition"
             >
               <RefreshCw size={11} /> 更新 <ChevronDown size={10} />
             </button>
-            {menuOpen && (
-              <BuildMenu
+            {infoOpen && (
+              <SyncExplainDialog
                 currentChapterId={currentChapterId}
                 currentVolumeId={currentVolumeId}
-                onClose={() => setMenuOpen(false)}
-                onPick={startBuild}
+                onClose={() => setInfoOpen(false)}
+                onPick={(kind) => {
+                  setInfoOpen(false);
+                  if (kind === 'full') {
+                    setConfirmFull(true);
+                  } else {
+                    startBuild(kind);
+                  }
+                }}
               />
             )}
           </div>
@@ -250,19 +256,19 @@ export default function GraphStatusBar({
         </span>
         <div className="ml-auto relative">
           <button
-            onClick={() => setMenuOpen((v) => !v)}
+            onClick={() => setInfoOpen(true)}
             className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-md bg-amber-500 text-white hover:bg-amber-600 transition"
           >
             同步记忆 <ChevronDown size={10} />
           </button>
-          {menuOpen && (
-            <BuildMenu
+          {infoOpen && (
+            <SyncExplainDialog
               currentChapterId={currentChapterId}
               currentVolumeId={currentVolumeId}
-              onClose={() => setMenuOpen(false)}
+              onClose={() => setInfoOpen(false)}
               onPick={(kind) => {
+                setInfoOpen(false);
                 if (kind === 'full') {
-                  setMenuOpen(false);
                   setConfirmFull(true);
                 } else {
                   startBuild(kind);
@@ -291,7 +297,7 @@ export default function GraphStatusBar({
   );
 }
 
-function BuildMenu({
+function SyncExplainDialog({
   currentChapterId,
   currentVolumeId,
   onClose,
@@ -303,38 +309,60 @@ function BuildMenu({
   onPick: (kind: BuildKind) => void;
 }) {
   return (
-    <>
-      {/* 点外部关闭 */}
-      <div className="fixed inset-0 z-30" onClick={onClose} />
-      <div className="absolute right-0 top-full mt-1 z-40 w-44 rounded-lg border border-stone-200 bg-white shadow-lg py-1">
-        <MenuItem
-          icon={FileText}
-          label="同步当前章节"
-          hint="推荐 · 约 10-30 秒"
-          disabled={!currentChapterId}
-          onClick={() => onPick('chapter')}
-        />
-        <MenuItem
-          icon={Layers}
-          label="同步当前卷"
-          hint="复盘一卷时用"
-          disabled={!currentVolumeId}
-          onClick={() => onPick('volume')}
-        />
-        <div className="my-1 h-px bg-stone-100" />
-        <MenuItem
-          icon={BookOpen}
-          label="同步整部作品"
-          hint="⚠️ 章节多会很慢"
-          danger
-          onClick={() => onPick('full')}
-        />
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={onClose}>
+      <div
+        className="bg-white rounded-2xl shadow-xl max-w-sm w-full mx-4 p-5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start gap-2 mb-2">
+          <ShieldCheck size={18} className="text-amber-500 shrink-0 mt-0.5" />
+          <div>
+            <div className="text-sm font-bold text-stone-900">同步作品记忆</div>
+            <p className="mt-1 text-xs text-stone-600 leading-relaxed">
+              同步后，AI 会<b>记住你的角色、伏笔、事件与关系</b>——
+              之后在 AI 对话里问"某某角色现在是什么处境"、预测剧情走向时，
+              AI 都能基于你的作品作答，而不是泛泛而谈。
+            </p>
+          </div>
+        </div>
+        <div className="mt-3 space-y-1.5">
+          <ExplainOption
+            icon={FileText}
+            label="同步当前章节"
+            hint="推荐 · 约 10-30 秒，只同步正在写的这一章"
+            disabled={!currentChapterId}
+            onClick={() => onPick('chapter')}
+          />
+          <ExplainOption
+            icon={Layers}
+            label="同步当前卷"
+            hint="复盘一卷时用 · 约 1-3 分钟"
+            disabled={!currentVolumeId}
+            onClick={() => onPick('volume')}
+          />
+          <div className="my-1 h-px bg-stone-100" />
+          <ExplainOption
+            icon={BookOpen}
+            label="同步整部作品"
+            hint="首次使用选这个 · 章节多会比较慢"
+            danger
+            onClick={() => onPick('full')}
+          />
+        </div>
+        <div className="mt-4 flex justify-end">
+          <button
+            onClick={onClose}
+            className="px-3 py-1.5 rounded-lg text-xs font-medium text-stone-500 hover:bg-stone-100 transition"
+          >
+            取消
+          </button>
+        </div>
       </div>
-    </>
+    </div>
   );
 }
 
-function MenuItem({
+function ExplainOption({
   icon: Icon,
   label,
   hint,
@@ -353,20 +381,20 @@ function MenuItem({
     <button
       onClick={onClick}
       disabled={disabled}
-      className={`w-full text-left px-3 py-1.5 flex items-start gap-2 transition ${
+      className={`w-full text-left px-3 py-2 flex items-start gap-2 rounded-xl border transition ${
         disabled
-          ? 'opacity-40 cursor-not-allowed'
+          ? 'opacity-40 cursor-not-allowed border-stone-100'
           : danger
-            ? 'hover:bg-rose-50'
-            : 'hover:bg-stone-50'
+            ? 'border-amber-100 hover:border-amber-300 hover:bg-amber-50/60'
+            : 'border-stone-100 hover:border-emerald-300 hover:bg-emerald-50/60'
       }`}
     >
-      <Icon size={13} className={`mt-0.5 ${danger ? 'text-rose-500' : 'text-stone-500'}`} />
+      <Icon size={14} className={`mt-0.5 ${danger ? 'text-amber-500' : 'text-emerald-500'}`} />
       <div className="flex-1 min-w-0">
-        <div className={`text-xs font-medium ${danger ? 'text-rose-700' : 'text-stone-700'}`}>
+        <div className={`text-xs font-semibold ${danger ? 'text-amber-700' : 'text-stone-700'}`}>
           {label}
         </div>
-        {hint && <div className="text-[10px] text-stone-400 mt-0.5">{hint}</div>}
+        {hint && <div className="text-[10px] text-stone-400 mt-0.5 leading-relaxed">{hint}</div>}
       </div>
     </button>
   );

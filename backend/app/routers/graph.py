@@ -200,7 +200,7 @@ async def list_characters(story: Story = Depends(get_owned_story)):
 
 @router.get("/stories/{story_id}/graph-status")
 async def graph_status(story: Story = Depends(get_owned_story)):
-    """图谱构建状态（轻量）：是否已构建 + 实体计数。
+    """图谱构建状态（轻量）：是否已构建 + 实体计数 + 已同步章节号。
 
     用于 UI 状态条显示「✅ 图谱已构建（X 角色 / Y 伏笔）」或「⚠️ 未构建」。
 
@@ -216,6 +216,7 @@ async def graph_status(story: Story = Depends(get_owned_story)):
                 "character_count": 0,
                 "foreshadowing_count": 0,
                 "total_entities": 0,
+                "synced_chapter_numbers": [],
             }
 
         group_id = f"story_{story.id}"
@@ -238,11 +239,32 @@ async def graph_status(story: Story = Depends(get_owned_story)):
                 char_count += cnt
             if "Foreshadowing" in labels:
                 fore_count += cnt
+
+        # 已同步章节号：Episodic 节点名形如「第N章 <标题>」，解析出 N
+        synced_chapter_numbers: list[int] = []
+        try:
+            ep_records = await graphiti.driver.execute_query(
+                """
+                MATCH (e:Episodic) WHERE e.group_id = $gid
+                RETURN e.name AS name
+                """,
+                params={"gid": group_id},
+            )
+            for r in ep_records.records:
+                name = r.get("name") or ""
+                m = re.match(r"^第(\d+)章", name)
+                if m:
+                    synced_chapter_numbers.append(int(m.group(1)))
+        except Exception as e:
+            logger.warning("章节同步号解析失败(非致命): %s", e)
+        synced_chapter_numbers = sorted(set(synced_chapter_numbers))
+
         return {
             "built": total > 0,
             "character_count": char_count,
             "foreshadowing_count": fore_count,
             "total_entities": total,
+            "synced_chapter_numbers": synced_chapter_numbers,
         }
     except Exception:
         # Neo4j 没起 / 图谱未初始化 → 视为未构建
@@ -251,6 +273,7 @@ async def graph_status(story: Story = Depends(get_owned_story)):
             "character_count": 0,
             "foreshadowing_count": 0,
             "total_entities": 0,
+            "synced_chapter_numbers": [],
         }
 
 
