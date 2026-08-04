@@ -215,15 +215,19 @@ async def send_message(
                     max_tokens=30,
                 )
                 title = (raw or "").strip().strip('"').strip("「」").strip()
-                if title and len(title) <= 30:
-                    from app.core.database import SessionLocal
-                    with SessionLocal() as bg_db:
-                        c = bg_db.get(AiConversation, conv.id)
-                        if c:
-                            c.title = title[:100]
-                            bg_db.commit()
+                if not title or len(title) > 30:
+                    raise ValueError("标题生成无效")
             except Exception as exc:
-                logger.debug("标题总结失败: %s", exc)
+                logger.debug("标题总结失败，用首条消息兜底: %s", exc)
+                # 兜底：取首条消息前几个字作标题，保证可辨识
+                title = body.content.strip().replace("\n", " ")[:8]
+            if title:
+                from app.core.database import SessionLocal
+                with SessionLocal() as bg_db:
+                    c = bg_db.get(AiConversation, conv.id)
+                    if c:
+                        c.title = title[:100]
+                        bg_db.commit()
 
         asyncio.create_task(_summarize_title())
 

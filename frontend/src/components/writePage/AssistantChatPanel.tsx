@@ -45,6 +45,13 @@ interface Props {
 
 const QUOTE_PREVIEW_MAX = 80;
 
+/** 会话标题展示：最多 6 个字，超出省略号（「新对话」无辨识度，列表里靠内容标题区分）。 */
+function shortTitle(title: string, max = 6): string {
+  const t = (title || '').trim();
+  if (!t) return '新对话';
+  return t.length > max ? `${t.slice(0, max)}…` : t;
+}
+
 export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsumed, getChapterContent }: Props) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
@@ -315,7 +322,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
             className="flex items-center gap-1 max-w-full text-xs font-semibold text-stone-700 hover:text-emerald-700 transition truncate"
             title="切换对话"
           >
-            <span className="truncate">{activeTitle}</span>
+            <span className="truncate">{shortTitle(activeTitle)}</span>
             <ChevronDown size={12} className="shrink-0 opacity-60" />
           </button>
           {convListOpen && (
@@ -331,7 +338,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
                   }`}
                   onClick={() => openConversation(c.id)}
                 >
-                  <span className="flex-1 min-w-0 truncate text-xs text-stone-700">{c.title}</span>
+                  <span className="flex-1 min-w-0 truncate text-xs text-stone-700">{shortTitle(c.title)}</span>
                   <span className="text-[10px] text-stone-400 tabular-nums shrink-0">{c.message_count}</span>
                   <button
                     onClick={(e) => {
