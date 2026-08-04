@@ -9,6 +9,7 @@ import re
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+from pydantic_ai import RunContext
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
@@ -154,18 +155,41 @@ async def generate_ontology_endpoint(
 # ─── ReACT Agent 对话 ──────────────────────────────────
 
 
-_AGENT_CHAT_PROMPT = """你是一位小说分析助手，可以自主调用知识图谱检索工具来回答用户的问题。
+class _AgentChatDeps(BaseModel):
+    """agent-chat 工具依赖：故事 ID + 世界状态文本。"""
 
-当前小说的世界状态：
-{world_state}
+    story_id: int
+    world_text: str
 
-你可以使用以下工具：
-1. insight_forge — 深度洞察检索，把问题分解为多维度子问题后检索
-2. panorama_search — 广度搜索，获取全貌视图
-3. search — 简单关键词检索
 
-用户可能会问你关于角色、关系、伏笔、情节走向等问题。
-请基于图谱中的事实回答，不要编造。如果信息不足，说明"图谱中暂无相关信息"。"""
+async def _chat_insight_forge(ctx: RunContext[_AgentChatDeps], query: str) -> str:
+    """深度洞察检索：把问题分解为多个子问题，从角色/情节/结构多维度检索。"""
+    try:
+        from app.services.insight_forge import insight_forge
+        result = await insight_forge(ctx.deps.story_id, query, context=ctx.deps.world_text[:500])
+        return result.to_text()[:1500]
+    except Exception as exc:
+        logger.warning("agent-chat insight_forge 失败: %s", exc)
+        return "（深度检索失败）"
+
+
+async def _chat_graph_search(ctx: RunContext[_AgentChatDeps], query: str) -> str:
+    """关键词检索：在作品记忆（角色/关系/伏笔/事件）中查找与 query 相关的事实。"""
+    try:
+        from app.services.novel_graph_service import search_graph
+        raw = await search_graph(ctx.deps.story_id, query, num_results=10)
+        facts = [e.get("fact", "") for e in raw.get("edges", []) if e.get("fact")]
+        nodes = [n.get("name", "") for n in raw.get("nodes", [])[:5]]
+        parts = []
+        if nodes:
+            parts.append("涉及实体：" + "、".join(nodes))
+        if facts:
+            parts.append("事实：")
+            parts.extend(f"- {f}" for f in facts[:10])
+        return "\n".join(parts)[:1500] or "未找到相关事实"
+    except Exception as exc:
+        logger.warning("agent-chat search_graph 失败: %s", exc)
+        return "（图谱检索失败）"
 
 
 @router.post("/stories/{story_id}/agent-chat")
@@ -174,11 +198,11 @@ async def agent_chat(
     story: Story = Depends(get_owned_story),
     cfg: TextModelConfig = Depends(get_text_config),
 ):
-    """与 ReACT Agent 对话——Agent 自动检索图谱回答问题。"""
+    """与 Agent 对话——pydantic-ai 原生工具循环，Agent 自主检索图谱回答。"""
     message = payload.message
     chat_history = payload.chat_history
 
-    # 获取世界状态
+    # 获取世界状态（失败时降级为空）
     world_text = ""
     try:
         from app.services.novel_graph_service import get_graphiti, get_story_world_state
@@ -192,39 +216,39 @@ async def agent_chat(
                 world_text = _format_world_state(snapshot)
     except Exception:
         logger.debug("图谱上下文补充失败，继续执行", exc_info=True)
-        pass
 
-    # 用 InsightForge 检索相关信息
-    from app.services.insight_forge import insight_forge
-    from app.services.novel_graph_service import search_graph
-    from app.services.text_model import complete_chat
-
-    research = ""
-    try:
-        result = await insight_forge(story.id, message, context=world_text[:500])
-        research = result.to_text()
-    except Exception:
-        try:
-            raw = await search_graph(story.id, message, num_results=10)
-            facts = [e.get("fact", "") for e in raw.get("edges", []) if e.get("fact")]
-            research = "检索到的事实：\n" + "\n".join(f"- {f}" for f in facts[:10])
-        except Exception:
-            research = "图谱检索失败，基于已有信息回答"
-
-    messages = [
-        {
-            "role": "system",
-            "content": _AGENT_CHAT_PROMPT.format(
-                world_state=world_text[:3000] or "暂无图谱数据"
-            ),
-        },
-    ]
+    # 组装多轮历史（最近 10 条），注入当前问题
+    history_text = ""
     for h in chat_history[-10:]:
-        messages.append(h)
-    messages.append({
-        "role": "user",
-        "content": f"我的问题：{message}\n\n图谱检索结果：\n{research[:3000]}",
-    })
+        role = h.get("role", "user")
+        content = h.get("content", "")
+        history_text += f"{'用户' if role == 'user' else '助手'}：{content}\n"
 
-    reply = await complete_chat(messages, cfg, timeout=60, max_tokens=2048)
-    return {"response": reply or "无法生成回复", "sources": research[:500] if research else ""}
+    from app.services.agent_base import create_agent, run_agent
+
+    agent = create_agent(
+        cfg,
+        instructions=(
+            "你是一位小说分析助手，可以调用检索工具来回答用户的问题。\n"
+            "工具会返回作品记忆中的事实（角色/关系/伏笔/事件）。\n"
+            "回答要求：基于工具返回的事实，不要编造；信息不足时明确说明。"
+        ),
+        tools=[_chat_insight_forge, _chat_graph_search],
+        deps_type=_AgentChatDeps,
+    )
+
+    deps = _AgentChatDeps(story_id=story.id, world_text=world_text[:3000])
+    prompt = (
+        f"## 当前小说的世界状态\n{world_text[:3000] or '暂无作品记忆数据'}\n\n"
+        f"## 对话历史\n{history_text or '（无）'}\n\n"
+        f"用户的问题：{message}"
+    )
+
+    result = await run_agent(agent, prompt, deps=deps)
+    reply = result.output if isinstance(result.output, str) and result.output else "无法生成回复"
+
+    # 把工具观察汇总为 sources（前端展示引用）
+    sources = "\n".join(
+        f"- {s.observation[:150]}" for s in result.react_trace if s.observation
+    )[:500]
+    return {"response": reply, "sources": sources}

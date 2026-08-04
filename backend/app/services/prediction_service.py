@@ -11,8 +11,10 @@
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass, field
+
+from pydantic import BaseModel, Field
+from pydantic_ai import RunContext
 
 from app.core.logging import get_logger
 from app.exceptions import BadRequest, UpstreamError
@@ -131,120 +133,99 @@ def _format_world_state(snapshot: WorldSnapshot) -> str:
 
 
 # ─── P0: ReACT 模式预测 ─────────────────────────────
-
-_REACT_SYSTEM_PROMPT = """你是一位资深小说编辑，正在用 ReACT（Reasoning + Acting）模式推演小说走向。
-
-你有以下检索工具可用（优先使用前两个深度工具）：
-1. **insight_forge** — 深度洞察检索：自动将问题分解为多个子问题，从角色/情节/结构多维度检索，返回最全面的分析素材。使用场景：需要深入分析某个话题、角色动机、情节走向时。Action格式：Action: insight_forge(深度分析 张三的动机和困境)
-2. **panorama_search** — 广度搜索：获取全貌视图，了解实体间关系网络。使用场景：需要了解事件全貌、关系网络时。Action格式：Action: panorama_search(张三的关系网络全貌)
-3. **search_characters** — 快速查询角色信息。Action格式：Action: search_characters(张三)
-4. **search_foreshadowing** — 查询未收束的伏笔和悬念。Action格式：Action: search_foreshadowing(未解伏笔)
-5. **search_conflicts** — 查询当前活跃的冲突和对立。Action格式：Action: search_conflicts(冲突)
-6. **search_events** — 查询近期关键事件。Action格式：Action: search_events(关键事件)
-4. **search_events** — 查询近期关键事件
-
-每轮你必须：
-1. Thought：思考当前需要什么信息来做出更好的推演
-2. Action：选择一个工具并给出查询
-3. Observation：工具返回的信息
-
-你必须至少进行 2 轮 Thought-Action-Observation 循环，才能开始生成最终预测。
-这确保你的推演基于具体事实，而非泛泛而谈。
-
-完成检索后，生成最终预测，严格输出 JSON：
-{{
-  "branches": [
-    {{
-      "title": "走向标题",
-      "probability": "高/中/低",
-      "storyline": "200-400字情节发展，有画面感和因果链",
-      "character_decisions": [{{"character": "角色名", "decision": "关键决策", "reason": "决策动机"}}],
-      "climax_point": "高潮/转折点",
-      "foreshadowing_resolution": ["可能收束的伏笔及收束方式"]
-    }}
-  ],
-  "analysis_summary": "100-200字综合分析",
-  "writing_suggestions": ["给作者的写作建议"]
-}}
-
-要求：
-- 走向之间要差异化（顺境/逆境/意外转折）
-- 角色决策必须严格符合性格和动机，不要OOC
-- 伏笔收束要有铺垫
-- 输出纯JSON"""
-
-_REACT_TOOL_RESPONSES = {
-    "search_characters": "基于世界状态中的角色信息进行补充分析",
-    "search_foreshadowing": "基于未解伏笔列表进行补充分析",
-    "search_conflicts": "基于活跃冲突进行补充分析",
-    "search_events": "基于近期事件进行补充分析",
-}
+# 基于 pydantic-ai V2 的原生 function calling（替代旧文本协议 ReACT）。
 
 
-async def _react_search(
-    action: str,
-    query: str,
-    snapshot: WorldSnapshot,
-    story_id: int | None,
-) -> str:
-    """执行 ReACT 工具检索。优先用 InsightForge 深度检索，降级用快照数据。"""
-    if story_id is not None:
-        try:
-            from app.services.insight_forge import insight_forge, panorama_search
+class PredictionOutput(BaseModel):
+    """ReACT 预测的结构化输出（pydantic-ai result_type）。"""
 
-            # 根据动作类型选择检索策略
-            if "深度" in action or "insight" in action.lower() or "分析" in action:
-                # InsightForge: 多子问题分解 + 多维度检索
-                context = _format_world_state(snapshot)[:500]
-                result = await insight_forge(story_id, query, context=context)
-                return result.to_text()
-            elif "广度" in action or "panorama" in action.lower() or "全貌" in action or "概览" in action:
-                # Panorama: 广度搜索
-                result = await panorama_search(story_id, query)
-                facts = result.get("active_facts", [])
-                nodes = result.get("nodes", [])
-                parts = [f"全貌视图：{result.get('total_nodes', 0)}个实体, {result.get('total_edges', 0)}条关系"]
-                if facts:
-                    parts.append("\n关键事实：")
-                    for f in facts[:15]:
-                        parts.append(f"  - {f}")
-                if nodes:
-                    parts.append("\n涉及实体：")
-                    for n in nodes[:10]:
-                        name = n.get("name", "?")
-                        labels = [l for l in n.get("labels", []) if l not in ("Entity", "Node")]
-                        parts.append(f"  - {name}({','.join(labels)})")
-                return "\n".join(parts) if len(parts) > 1 else "未找到相关信息"
-            else:
-                # 默认：简单检索
-                from app.services.novel_graph_service import search_graph
-                results = await search_graph(story_id, query, num_results=10)
-                parts = []
-                for node in results.get("nodes", [])[:5]:
-                    parts.append(f"- {node.get('name', '')}：{node.get('summary', '')}")
-                for edge in results.get("edges", [])[:5]:
-                    parts.append(f"- {edge.get('fact', '')}")
-                if parts:
-                    return "\n".join(parts)
-        except Exception as e:
-            logger.warning("图谱检索降级: %s", e)
+    branches: list[dict] = Field(default_factory=list)
+    analysis_summary: str = ""
+    writing_suggestions: list[str] = Field(default_factory=list)
 
-    # 降级：从快照中提取
-    if "角色" in action or "character" in action.lower():
-        lines = []
-        for c in snapshot.characters:
-            if query and query in c.name:
-                lines.append(f"- {c.name}（{c.role_type}）：{c.personality}，动机：{c.motivation}，当前：{c.current_state}")
-                for r in c.relationships:
-                    lines.append(f"  关系：{r.get('target', '')}({r.get('type', '')})")
-        return "\n".join(lines) if lines else "未找到匹配角色"
-    elif "伏笔" in action or "foreshadow" in action.lower():
-        return "\n".join(f"- {fs}" for fs in snapshot.unsolved_foreshadowing) or "无未解伏笔"
-    elif "冲突" in action or "conflict" in action.lower():
-        return "\n".join(f"- {cf}" for cf in snapshot.conflicts) or "无活跃冲突"
-    elif "事件" in action or "event" in action.lower():
-        return "\n".join(f"- {ev}" for ev in snapshot.recent_events) or "无近期事件"
-    return "无额外信息"
+
+@dataclass
+class _AgentDeps:
+    """工具运行时的依赖：世界快照 + 图谱 story_id。"""
+
+    snapshot: WorldSnapshot
+    story_id: int | None
+
+
+async def _tool_insight_forge(ctx: RunContext[_AgentDeps], query: str) -> str:
+    """深度洞察检索：把问题分解为多个子问题，从角色/情节/结构多维度检索。
+
+    使用场景：需要深入分析某个话题、角色动机、情节走向时。
+    """
+    if ctx.deps.story_id is None:
+        return "（未关联故事，跳过深度检索）"
+    try:
+        from app.services.insight_forge import insight_forge
+        context = _format_world_state(ctx.deps.snapshot)[:500]
+        result = await insight_forge(ctx.deps.story_id, query, context=context)
+        return result.to_text()[:1500]
+    except Exception as exc:
+        logger.warning("insight_forge 检索失败: %s", exc)
+        return "（深度检索失败）"
+
+
+async def _tool_panorama_search(ctx: RunContext[_AgentDeps], query: str) -> str:
+    """广度搜索：获取实体间关系网络的全貌视图。
+
+    使用场景：需要了解事件全貌、关系网络时。
+    """
+    if ctx.deps.story_id is None:
+        return "（未关联故事，跳过广度搜索）"
+    try:
+        from app.services.insight_forge import panorama_search
+        result = await panorama_search(ctx.deps.story_id, query)
+        facts = result.get("active_facts", [])
+        nodes = result.get("nodes", [])
+        parts = [f"全貌视图：{result.get('total_nodes', 0)}个实体, {result.get('total_edges', 0)}条关系"]
+        if facts:
+            parts.append("\n关键事实：")
+            for f in facts[:15]:
+                parts.append(f"  - {f}")
+        if nodes:
+            parts.append("\n涉及实体：")
+            for n in nodes[:10]:
+                name = n.get("name", "?")
+                labels = [l for l in n.get("labels", []) if l not in ("Entity", "Node")]
+                parts.append(f"  - {name}({','.join(labels)})")
+        return "\n".join(parts)[:1500] if len(parts) > 1 else "未找到相关信息"
+    except Exception as exc:
+        logger.warning("panorama_search 检索失败: %s", exc)
+        return "（广度搜索失败）"
+
+
+async def _tool_search_characters(ctx: RunContext[_AgentDeps], name: str = "") -> str:
+    """快速查询角色信息（性格/动机/当前状态/关系）。"""
+    snapshot = ctx.deps.snapshot
+    lines = []
+    for c in snapshot.characters:
+        if not name or name in c.name:
+            lines.append(f"- {c.name}（{c.role_type}）：{c.personality}，动机：{c.motivation}，当前：{c.current_state}")
+            for r in c.relationships:
+                lines.append(f"  关系：{r.get('target', '')}({r.get('type', '')})")
+    return "\n".join(lines)[:1500] if lines else "未找到匹配角色"
+
+
+async def _tool_search_foreshadowing(ctx: RunContext[_AgentDeps]) -> str:
+    """查询未收束的伏笔和悬念。"""
+    snapshot = ctx.deps.snapshot
+    return "\n".join(f"- {fs}" for fs in snapshot.unsolved_foreshadowing) or "无未解伏笔"
+
+
+async def _tool_search_conflicts(ctx: RunContext[_AgentDeps]) -> str:
+    """查询当前活跃的冲突和对立。"""
+    snapshot = ctx.deps.snapshot
+    return "\n".join(f"- {cf}" for cf in snapshot.conflicts) or "无活跃冲突"
+
+
+async def _tool_search_events(ctx: RunContext[_AgentDeps]) -> str:
+    """查询近期关键事件。"""
+    snapshot = ctx.deps.snapshot
+    return "\n".join(f"- {ev}" for ev in snapshot.recent_events) or "无近期事件"
 
 
 async def forecast_with_react(
@@ -252,100 +233,62 @@ async def forecast_with_react(
     cfg: TextModelConfig,
     story_id: int | None = None,
 ) -> PredictionResult:
-    """ReACT 模式推演：多轮 Thought-Action-Observation，确保数据驱动。"""
+    """ReACT 模式推演：pydantic-ai 原生工具循环（Thought-Action-Observation 由框架驱动）。"""
+    from app.services.agent_base import create_agent, run_agent
+
     world_text = _format_world_state(snapshot)
-    trace: list[ReactStep] = []
+    deps = _AgentDeps(snapshot=snapshot, story_id=story_id)
 
-    # 第一轮：LLM 规划需要什么信息
-    messages = [
-        {"role": "system", "content": _REACT_SYSTEM_PROMPT},
-        {"role": "user", "content": f"## 当前世界状态\n{world_text}\n\n请开始 ReACT 推演。先思考你需要什么额外信息。"},
-    ]
+    agent = create_agent(
+        cfg,
+        instructions=(
+            "你是一位资深小说编辑，正在用 ReACT 模式推演小说走向。\n"
+            "先用检索工具获取事实（角色/伏笔/冲突/事件/深度洞察），"
+            "至少调用 2 次工具后再生成最终预测。\n"
+            "预测要求：走向之间差异化（顺境/逆境/意外转折）；"
+            "角色决策严格符合性格和动机，不要 OOC；伏笔收束要有铺垫。"
+        ),
+        output_type=PredictionOutput,
+        tools=[
+            _tool_insight_forge,
+            _tool_panorama_search,
+            _tool_search_characters,
+            _tool_search_foreshadowing,
+            _tool_search_conflicts,
+            _tool_search_events,
+        ],
+        deps_type=_AgentDeps,
+    )
 
-    for round_idx in range(3):  # 最多 3 轮检索
-        raw = await complete_chat(messages, cfg, timeout=120, max_tokens=2048)
-        if not raw:
-            break
+    result = await run_agent(
+        agent,
+        f"## 当前世界状态\n{world_text}\n\n请开始推演：先检索你需要的额外信息，再生成最终预测。",
+        deps=deps,
+    )
 
-        # 解析 Thought 和 Action
-        thought_match = re.search(r"Thought[：:]\s*(.+?)(?=Action[：:]|$)", raw, re.DOTALL)
-        action_match = re.search(r"Action[：:]\s*(.+?)(?=Observation[：:]|Thought[：:]|最终|$)", raw, re.DOTALL)
-
-        thought = thought_match.group(1).strip() if thought_match else raw[:200]
-        action = action_match.group(1).strip() if action_match else ""
-
-        # 如果已经输出 JSON 预测结果，直接提取
-        if "{" in raw and "branches" in raw:
-            try:
-                data = _extract_json(raw)
-                branches = []
-                for b in data.get("branches", []):
-                    branches.append(PredictionBranch(
-                        title=b.get("title", ""),
-                        probability=b.get("probability", ""),
-                        storyline=b.get("storyline", ""),
-                        character_decisions=b.get("character_decisions", []),
-                        climax_point=b.get("climax_point", ""),
-                        foreshadowing_resolution=b.get("foreshadowing_resolution", []),
-                    ))
-                trace.append(ReactStep(thought=thought, action=action, observation="直接生成预测"))
-                return PredictionResult(
-                    world_snapshot=snapshot,
-                    branches=branches,
-                    analysis_summary=data.get("analysis_summary", ""),
-                    writing_suggestions=data.get("writing_suggestions", []),
-                    react_trace=trace,
-                )
-            except (UpstreamError, json.JSONDecodeError):
-                logger.debug("LLM响应JSON解析失败，跳过本轮", exc_info=True)
-                pass
-
-        # 执行工具检索
-        observation = await _react_search(action, thought, snapshot, story_id)
-
-        trace.append(ReactStep(thought=thought, action=action, observation=observation[:500]))
-
-        # 将检索结果注入对话，继续下一轮
-        messages.append({"role": "assistant", "content": raw})
-        messages.append({
-            "role": "user",
-            "content": f"Observation：{observation[:1000]}\n\n"
-                       + ("请继续 ReACT 推演，基于以上信息做出更深入的分析。" if round_idx < 2
-                          else "已完成检索轮次。请基于以上所有信息，生成最终预测结果（JSON格式）。"),
-        })
-
-    # 如果 ReACT 循环没产出最终结果，降级一次性生成
-    final_messages = [
-        {"role": "system", "content": _REACT_SYSTEM_PROMPT},
-        {"role": "user", "content": f"## 当前世界状态\n{world_text}\n\n"
-         + "## 检索到的额外信息\n"
-         + "\n".join(f"- {s.observation[:200]}" for s in trace)
-         + "\n\n请基于以上所有信息生成最终预测结果。"},
-    ]
-
-    raw = await complete_chat(final_messages, cfg, timeout=180, max_tokens=4096)
-    if not raw:
-        raise UpstreamError("ReACT 推演返回空内容")
-
-    data = _extract_json(raw)
-    branches = []
-    for b in data.get("branches", []):
-        branches.append(PredictionBranch(
+    data: PredictionOutput = result.output or PredictionOutput()
+    branches = [
+        PredictionBranch(
             title=b.get("title", ""),
             probability=b.get("probability", ""),
             storyline=b.get("storyline", ""),
             character_decisions=b.get("character_decisions", []),
             climax_point=b.get("climax_point", ""),
             foreshadowing_resolution=b.get("foreshadowing_resolution", []),
-        ))
+        )
+        for b in (data.branches or [])
+    ]
+    if not branches:
+        raise UpstreamError("ReACT 推演返回空内容")
 
     return PredictionResult(
         world_snapshot=snapshot,
         branches=branches,
-        analysis_summary=data.get("analysis_summary", ""),
-        writing_suggestions=data.get("writing_suggestions", []),
-        react_trace=trace,
+        analysis_summary=data.analysis_summary or "",
+        writing_suggestions=data.writing_suggestions or [],
+        react_trace=result.react_trace,
     )
+
 
 
 # ─── P3: 本体自动生成 ────────────────────────────────

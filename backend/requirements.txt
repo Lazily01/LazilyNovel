@@ -1,5 +1,6 @@
 # ─── Web 框架 ────────────────────────────────────────
-fastapi==0.115.0
+# fastapi 需 >=0.120 以兼容 pydantic-ai 2.x 引入的 starlette 1.x
+fastapi>=0.120,<1.0
 uvicorn[standard]==0.30.6
 sse-starlette==2.1.3
 
@@ -40,6 +41,10 @@ python-multipart==0.0.12
 # ─── 知识图谱 ──────────────────────────────────────────
 # 锁定 minor 版本：Graphiti 在 minor 版本间频繁改 API（add_episode 签名、返回字段、Client 构造）
 graphiti-core>=0.29.0,<0.30.0
+
+# ─── Agent 框架（ReACT 工具循环 / 结构化输出，替代手写文本协议） ─
+# pydantic-ai V2（2026-06 GA）：capabilities/harness 原语，支持 OpenAI 兼容端点 + Anthropic
+pydantic-ai>=2.0,<3.0
 
 # ─── 本地 Embedding（图谱向量化，中文 BGE-M3）────────
 # embedding_provider=local 时使用；provider=api 时此依赖不参与运行但仍需安装

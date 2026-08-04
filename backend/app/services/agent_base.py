@@ -1,0 +1,155 @@
+"""Agent 统一基座（基于 pydantic-ai V2）。
+
+设计目标：
+- 从项目的 TextModelConfig（llm_endpoints 表）构造 pydantic-ai 模型，
+  支持 OpenAI 兼容端点（DeepSeek/Ollama/任意中转）与 Anthropic 原生协议。
+- 用 pydantic-ai 的原生 function calling 替代手写文本协议 ReACT。
+- 统一错误包装：LLM/工具异常 → UpstreamError，与现有异常体系一致。
+- 保留 ReactStep trace 结构（前端 PredictionPanel 依赖），从消息历史还原。
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any, TypeVar
+
+from pydantic import BaseModel
+from pydantic_ai import Agent
+from pydantic_ai.capabilities import Capability
+from pydantic_ai.models.anthropic import AnthropicModel
+from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.providers.anthropic import AnthropicProvider
+from pydantic_ai.providers.openai import OpenAIProvider
+
+from app.core.logging import get_logger
+from app.exceptions import UpstreamError
+from app.services.text_model import TextModelConfig
+
+logger = get_logger("services.agent_base")
+
+DepsT = TypeVar("DepsT")
+
+
+# ─── ReACT trace（与前端 PredictionPanel 契约，保持兼容） ────
+@dataclass
+class ReactStep:
+    """ReACT 单步推理记录。"""
+
+    thought: str = ""
+    action: str = ""
+    observation: str = ""
+
+
+@dataclass
+class AgentRunResult:
+    """一次 Agent 运行的统一结果。"""
+
+    output: Any = None
+    react_trace: list[ReactStep] = field(default_factory=list)
+
+
+# ─── 模型构造 ─────────────────────────────────────────
+def build_agent_model(cfg: TextModelConfig):
+    """从项目 TextModelConfig 构造 pydantic-ai 模型。"""
+    if cfg.is_anthropic:
+        return AnthropicModel(
+            cfg.model,
+            provider=AnthropicProvider(api_key=cfg.api_key, base_url=cfg.base_url),
+        )
+    return OpenAIChatModel(
+        cfg.model,
+        provider=OpenAIProvider(base_url=cfg.base_url, api_key=cfg.api_key),
+    )
+
+
+# ─── 统一 Agent 工厂 ───────────────────────────────────
+def create_agent(
+    cfg: TextModelConfig,
+    *,
+    instructions: str | list[str] | None = None,
+    output_type: type[BaseModel] | None = None,
+    tools: list[Any] | None = None,
+    capabilities: list[Capability] | None = None,
+    deps_type: type | None = None,
+    retries: int = 1,
+    max_steps: int = 15,
+) -> Agent:
+    """构造 agent。
+
+    tools：已用 @agent.tool 装饰器注册过的工具函数列表（V2 原生方式），
+    通过 capabilities 打包传入。
+    """
+    model = build_agent_model(cfg)
+    caps: list[Capability] = list(capabilities or [])
+    if tools:
+        caps.append(Capability(tools=tools))
+    return Agent(
+        model,
+        output_type=output_type or str,
+        instructions=instructions,
+        deps_type=deps_type or object,
+        retries=retries,
+        model_settings={
+            "max_tokens": 4096,
+            "max_steps": max_steps,
+        },
+        capabilities=caps or None,
+    )
+
+
+async def run_agent(
+    agent: Agent,
+    prompt: str,
+    *,
+    deps: Any = None,
+) -> AgentRunResult:
+    """运行 agent，统一异常包装 + trace 收集。
+
+    返回 AgentRunResult(output, react_trace)。
+    """
+    try:
+        result = await agent.run(prompt, deps=deps)
+    except Exception as exc:
+        logger.warning("agent run failed: %s", exc)
+        raise UpstreamError(f"AI 推理失败: {exc}") from exc
+    return AgentRunResult(output=result.output, react_trace=_collect_trace(result))
+
+
+def _collect_trace(result) -> list[ReactStep]:
+    """从 agent 的消息历史中还原 ReACT trace（thought/action/observation）。"""
+    steps: list[ReactStep] = []
+    try:
+        history = result.all_messages()
+    except Exception:
+        return steps
+    for msg in history:
+        parts = getattr(msg, "parts", None)
+        if parts is None:
+            continue
+        for part in parts:
+            ptype = getattr(part, "part_kind", "") or getattr(part, "type", "")
+            content = getattr(part, "content", None)
+            if ptype == "tool-call":
+                steps.append(ReactStep(
+                    thought="",
+                    action=f"{getattr(part, 'tool_name', '')}({str(getattr(part, 'args', ''))[:100]})",
+                    observation="",
+                ))
+            elif ptype == "tool-return":
+                if steps:
+                    steps[-1].observation = str(content)[:300]
+            elif ptype == "text" and content:
+                steps.append(ReactStep(thought="", action="", observation=str(content)[:200]))
+    return steps
+
+
+# ─── 通用工具：把 dict 结果转成 markdown 文本（工具返回给 LLM 的格式） ──
+def to_tool_text(data: Any, *, max_chars: int = 1500) -> str:
+    """工具返回内容转文本，供 LLM 观察。"""
+    if isinstance(data, str):
+        return data[:max_chars]
+    if isinstance(data, BaseModel):
+        return json.dumps(data.model_dump(), ensure_ascii=False)[:max_chars]
+    if isinstance(data, dict):
+        return json.dumps(data, ensure_ascii=False)[:max_chars]
+    return str(data)[:max_chars]
