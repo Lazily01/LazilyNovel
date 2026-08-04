@@ -161,6 +161,20 @@ body {
 }
 @utility animate-float-y { animation: float-y 3.2s ease-in-out infinite; }
 
+/* ─── 豆包风格"思考中"三点跳动动画（AI 对话占位气泡） ───
+   三个小圆点依次上下跳动，视觉上表示"正在思考"。 */
+@keyframes chat-dot-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+  30%          { transform: translateY(-3px); opacity: 1; }
+}
+.chat-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: chat-dot-bounce 1.2s ease-in-out infinite;
+}
+
 /* ─────────────────────────────────────────────
    羊皮纸/原稿主题 utility（漫画工坊 / 角色卡 用）
    ─ 用 CSS 变量保证在 sepia / dark 皮肤下也自洽
