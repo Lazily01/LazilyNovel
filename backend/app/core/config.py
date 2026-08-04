@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     # ─── 数据库 ────────────────────────────────────────────
-    database_url: str = "postgresql://postgres:postgres@localhost:5432/manga_novel"
+    database_url: str = "postgresql://postgres:postgres@localhost:5432/lazilynovel"
     db_pool_size: int = 20
     db_max_overflow: int = 10
     db_pool_recycle: int = 3600

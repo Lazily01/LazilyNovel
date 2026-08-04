@@ -16,6 +16,7 @@ import WorkspaceHeader from './components/WorkspaceHeader';
 import { createNextChapter } from './api';
 import { useSkin } from './useSkin';
 import { useIsMobile } from './hooks/useIsMobile';
+import { getGraphStatus } from './lib/api/stories';
 import {
   useStoryNavigation,
 } from './hooks/useStoryNavigation';
@@ -32,6 +33,28 @@ function App() {
   const { confirm, setConfirm, clearConfirm } = useConfirmDialog();
   const [chapterNavOpen, setChapterNavOpen] = useState(true);
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
+  // 已同步到图谱的章节号（用于章节目录标识）
+  const [syncedChapters, setSyncedChapters] = useState<Set<number> | undefined>(undefined);
+
+  // 拉取图谱同步状态（章节「已记忆」标识）
+  const storyId = nav.story?.id;
+  useEffect(() => {
+    if (!storyId) {
+      setSyncedChapters(undefined);
+      return;
+    }
+    let cancelled = false;
+    getGraphStatus(storyId)
+      .then((s) => {
+        if (!cancelled) setSyncedChapters(new Set(s.synced_chapter_numbers ?? []));
+      })
+      .catch(() => {
+        if (!cancelled) setSyncedChapters(undefined);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [storyId]);
 
   const ch = useChapterCRUD({
     story: nav.story,
@@ -67,6 +90,7 @@ function App() {
       currentChapterId={nav.currentChapter?.id ?? null}
       collapsed={!chapterNavOpen}
       onToggleCollapse={() => setChapterNavOpen((v) => !v)}
+      syncedChapters={syncedChapters}
       onPickChapter={(chapter) => {
         const idx = nav.chapters.findIndex((c) => c.id === chapter.id);
         if (idx >= 0) nav.setCurrentIdx(idx);

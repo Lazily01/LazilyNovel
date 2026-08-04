@@ -2,6 +2,11 @@
 
 Status: Approved
 Date: 2026-07-31
+Last amended: 2026-08-05 (Lab freeze policy; product name finalized as LazilyNovel)
+
+## Product Name
+
+The product name is **LazilyNovel**, everywhere: code, scripts, docs, and user-facing copy. No aliases, no internal codenames surfaced to users. Historical identifiers that are wire-format contracts (e.g. the legacy export format `lorevista.story.export`) stay as-is for backward compatibility only.
 
 ## Product Focus
 
@@ -46,6 +51,17 @@ The primary navigation contains only:
 3. Lab: general writing, standalone AI tools, manga, audio, and other experiments.
 
 Experimental features remain available but must not compete with the core workflow in primary navigation or positioning.
+
+### Lab Freeze Policy (effective 2026-08-05)
+
+All Lab features — manga workshop, audiobook/TTS, short-drama script conversion, structured storyboard export, general-writing templates, and standalone AI tools — are frozen under a **fix-only, no-new-capabilities** rule:
+
+- Bug fixes, crash recovery, and regressions in existing Lab features are allowed.
+- New features, new output formats, new templates, and new integrations inside the Lab are not allowed.
+- No new experimental surface may be added to any navigation.
+- A Lab feature may receive new investment only after the core beta metrics (below) meet their targets.
+
+Every engineering hour goes to the golden workflow until the closed-beta evidence exists.
 
 ## Product Language
 
@@ -102,3 +118,11 @@ The initial closed beta will track four metrics:
 ## Current Delivery Boundary
 
 The current release remains local-first and single-user. It must not be exposed directly to the public internet. Multi-user authentication, billing, and hosted model credits are later decisions gated by real retention evidence.
+
+## Priority Order During the Freeze
+
+1. Evaluation set for story-memory extraction and consistency checks (precision / false-positive / citation quality) — the gate before inviting the 10 beta writers.
+2. First-insight-within-10-minutes activation loop.
+3. One-click desktop installation (Tauri) — the only channel through which non-technical writers can reach the product.
+4. Manuscript safety: automatic chapter-level version snapshots and one-click full export.
+5. Everything else waits.

@@ -27,6 +27,7 @@ describe('GraphStatusBar relationship network entry', () => {
       character_count: 3,
       foreshadowing_count: 2,
       total_entities: 5,
+      synced_chapter_numbers: [1, 2],
     });
 
     render(<GraphStatusBar storyId={1} onOpenGraph={onOpenGraph} />);
@@ -42,6 +43,7 @@ describe('GraphStatusBar relationship network entry', () => {
       character_count: 0,
       foreshadowing_count: 0,
       total_entities: 0,
+      synced_chapter_numbers: [],
     });
 
     render(<GraphStatusBar storyId={1} onOpenGraph={vi.fn()} />);

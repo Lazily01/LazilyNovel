@@ -293,6 +293,8 @@ export interface GraphStatus {
   character_count: number;
   foreshadowing_count: number;
   total_entities: number;
+  /** 已同步到图谱的章节号列表（第N章） */
+  synced_chapter_numbers: number[];
 }
 
 export function getGraphStatus(storyId: number): Promise<GraphStatus> {

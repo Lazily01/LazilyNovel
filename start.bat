@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 >nul
-title LoreVista Launcher
+title LazilyNovel Launcher
 cd /d "%~dp0"
 
 echo ==========================================
-echo    LoreVista - Starting Backend + Frontend
+echo    LazilyNovel - Starting Backend + Frontend
 echo ==========================================
 echo.
 
@@ -18,10 +18,10 @@ if errorlevel 1 (
 )
 
 echo [2/3] Starting backend (FastAPI) ...
-start "LoreVista Backend" /MIN cmd /c "cd /d %~dp0backend && python main.py"
+start "LazilyNovel Backend" /MIN cmd /c "cd /d %~dp0backend && python main.py"
 
 echo [3/3] Starting frontend (Vite) ...
-start "LoreVista Frontend" /MIN cmd /c "cd /d %~dp0frontend && npm run dev"
+start "LazilyNovel Frontend" /MIN cmd /c "cd /d %~dp0frontend && npm run dev"
 
 echo Waiting for frontend (4s) ...
 timeout /t 4 /nobreak >nul
