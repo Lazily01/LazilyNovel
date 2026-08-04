@@ -47,8 +47,9 @@ graphiti-core>=0.29.0,<0.30.0
 pydantic-ai>=2.0,<3.0
 
 # ─── 本地 Embedding（图谱向量化，中文 BGE-M3）────────
-# embedding_provider=local 时使用；provider=api 时此依赖不参与运行但仍需安装
-sentence-transformers==3.3.1
+# 仅在 embedding_provider=local 时需要（~2GB，含 torch），已移出主依赖以加速 CI/部署：
+#   需要本地向量化时手动安装：pip install sentence-transformers==3.3.1
+# 代码侧为函数内延迟 import，不安装也能跑（默认走 Ollama/API provider）
 
 # ─── 测试（dev 环境 / CI） ─────────────────────────
 pytest==8.3.3
