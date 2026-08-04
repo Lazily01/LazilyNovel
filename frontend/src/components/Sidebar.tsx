@@ -1,7 +1,7 @@
-import { FlaskConical, KeyRound, Library, PenLine } from 'lucide-react';
+import { FlaskConical, KeyRound, Library, PenLine, Settings } from 'lucide-react';
 
 // 全局侧边栏导航：所有页面共用同一份配置，新增页面只需在此添加一项。
-export type SidebarKey = 'home' | 'novel' | 'lab' | 'general' | 'ai' | 'manga';
+export type SidebarKey = 'home' | 'novel' | 'lab' | 'general' | 'ai' | 'manga' | 'settings';
 
 interface SidebarItem {
   key: SidebarKey;
@@ -14,6 +14,7 @@ interface SidebarItem {
 const SIDEBAR_ITEMS: SidebarItem[] = [
   { key: 'home', label: '作品', icon: Library },
   { key: 'novel', label: '长篇写作', icon: PenLine },
+  { key: 'settings', label: '设定', icon: Settings },
   { key: 'lab', label: '实验室', icon: FlaskConical, badge: '实验' },
 ];
 
@@ -83,7 +84,7 @@ export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps
         </div>
       </aside>
 
-      <nav className="md:hidden h-14 shrink-0 rounded-xl bg-white border border-stone-200/80 shadow-sm grid grid-cols-4 overflow-hidden">
+      <nav className="md:hidden h-14 shrink-0 rounded-xl bg-white border border-stone-200/80 shadow-sm grid grid-cols-5 overflow-hidden">
         {SIDEBAR_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = item.key === visibleActive;
