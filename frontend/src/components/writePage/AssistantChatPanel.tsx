@@ -156,9 +156,18 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
   const send = async () => {
     const trimmed = input.trim();
     if (!trimmed || sending) return;
-    if (activeConvId === null) {
-      toast.error('请先新建或选择一个对话');
-      return;
+    // 没有会话时自动新建（豆包式体验：打开即可直接聊，无需手动点新对话）
+    let convId = activeConvId;
+    if (convId === null) {
+      try {
+        const conv = await createConversation(storyId);
+        setConversations((prev) => [conv, ...prev]);
+        setActiveConvId(conv.id);
+        convId = conv.id;
+      } catch (err: any) {
+        toast.error(err?.message || '新建对话失败');
+        return;
+      }
     }
     const userMsg: ConversationMessage = {
       id: -Date.now(),
@@ -194,7 +203,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
     let failed = false;
     try {
       for await (const ev of streamConversationMessage(
-        activeConvId,
+        convId,
         trimmed,
         {
           quote: activeQuote?.text ?? undefined,
@@ -410,7 +419,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
           />
           <button
             onClick={sending ? stop : send}
-            disabled={!sending && (!input.trim() || activeConvId === null)}
+            disabled={!sending && !input.trim()}
             className={`h-8 w-8 rounded-lg disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition ${
               sending
                 ? 'bg-rose-500 hover:bg-rose-600 text-white'
