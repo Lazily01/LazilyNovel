@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -117,6 +118,53 @@ async def run_agent(
     return AgentRunResult(output=result.output, react_trace=_collect_trace(result))
 
 
+# ─── 流式 Agent 运行（SSE 场景：对话/长任务展示思考过程） ──
+async def stream_agent(
+    agent: Agent,
+    prompt: str,
+    *,
+    deps: Any = None,
+    message_history: list[Any] | None = None,
+) -> AsyncGenerator[dict, None]:
+    """流式运行 agent，yield 统一事件（供 SSE 转发）。
+
+    事件类型：
+      {"type": "thinking"}           思考/规划中
+      {"type": "tool_start", "name"} 工具调用开始
+      {"type": "tool_result", "name", "content"} 工具结果（截断）
+      {"type": "delta", "text"}      最终回复文本增量
+      {"type": "done", "answer"}     完成（含完整回复）
+    """
+    collected: list[str] = []
+    try:
+        async with agent.run_stream_events(prompt, deps=deps, message_history=message_history) as stream:
+            async for ev in stream:
+                name = type(ev).__name__
+                if name == "FunctionToolCallEvent":
+                    part = getattr(ev, "part", None)
+                    tool_name = getattr(part, "tool_name", "") if part else ""
+                    args = getattr(part, "args", "") if part else ""
+                    yield {"type": "tool_start", "name": tool_name, "args": str(args)[:200]}
+                elif name == "FunctionToolResultEvent":
+                    content = getattr(ev, "content", "") or ""
+                    tool_name = getattr(getattr(ev, "part", None), "tool_name", "")
+                    yield {"type": "tool_result", "name": tool_name, "content": str(content)[:400]}
+                elif name == "PartDeltaEvent":
+                    delta = getattr(ev, "delta", "")
+                    if isinstance(delta, str) and delta:
+                        collected.append(delta)
+                        yield {"type": "delta", "text": delta}
+                elif name == "FinalResultEvent":
+                    # 文本已通过 delta 流出；这里只做标记
+                    pass
+    except Exception as exc:
+        logger.warning("stream agent failed: %s", exc)
+        yield {"type": "error", "message": f"AI 推理失败: {exc}"}
+        return
+
+    yield {"type": "done", "answer": "".join(collected)}
+
+
 def _collect_trace(result) -> list[ReactStep]:
     """从 agent 的消息历史中还原 ReACT trace（thought/action/observation）。"""
     steps: list[ReactStep] = []
@@ -155,3 +203,23 @@ def to_tool_text(data: Any, *, max_chars: int = 1500) -> str:
     if isinstance(data, dict):
         return json.dumps(data, ensure_ascii=False)[:max_chars]
     return str(data)[:max_chars]
+
+
+def build_message_history(messages: list[dict]) -> list[Any]:
+    """把 OpenAI 格式历史 [{role, content}] 转成 pydantic-ai ModelMessage（多轮续接）。
+
+    用于 agent.run(..., message_history=...) 延续对话。
+    """
+    from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart
+
+    history: list[Any] = []
+    for m in messages:
+        role = m.get("role")
+        content = str(m.get("content") or "")
+        if not content:
+            continue
+        if role == "user":
+            history.append(ModelRequest(parts=[TextPart(content)]))
+        elif role == "assistant":
+            history.append(ModelResponse(parts=[TextPart(content)]))
+    return history
