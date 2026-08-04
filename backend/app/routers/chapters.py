@@ -1,6 +1,7 @@
 """章节 CRUD + 内容保存 + 排序。"""
 from __future__ import annotations
 
+import datetime
 import re
 
 from fastapi import APIRouter, Depends
@@ -22,6 +23,8 @@ from app.exceptions import BadRequest, Conflict
 from app.models.chapter import Chapter
 from app.models.story import Story, Volume
 from app.models.user import User
+from app.models.writing_log import WritingLog
+from app.models.chapter_revision import ChapterRevision
 from app.schemas.chapter import (
     ChapterOut,
     ChapterReorderItem,
@@ -99,36 +102,73 @@ async def update_chapter_content(
     payload: ChapterContentIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     novel_content = payload.novel_content
+
+    # 计算新增字符数（用于写作统计）
+    old_text = re.sub(r"<[^>]+>", "", chapter.novel_content or "")
+    new_text = re.sub(r"<[^>]+>", "", novel_content or "")
+    delta_chars = max(0, len(new_text) - len(old_text))
+
     chapter.novel_content = novel_content
     if payload.title is not None:
         chapter.title = payload.title
     if not chapter.content_source:
         chapter.content_source = "manual"
+
+    # 版本历史：每次保存前自动创建一个快照（保存旧版本）
+    if old_text.strip() and old_text != new_text:
+        db.add(ChapterRevision(
+            chapter_id=chapter.id,
+            novel_content=chapter.novel_content,  # 保存旧内容
+            word_count=len(old_text.replace(" ", "").replace("\n", "")),
+        ))
     db.commit()
+
+    # 写作日志：记录当日新增字符数
+    if delta_chars > 0 and user.id:
+        today = datetime.date.today()
+        log = (
+            db.query(WritingLog)
+            .filter(WritingLog.user_id == user.id, WritingLog.date == today)
+            .first()
+        )
+        if log:
+            log.chars_written += delta_chars
+        else:
+            db.add(WritingLog(user_id=user.id, date=today, chars_written=delta_chars))
+        db.commit()
 
     # 增量图谱更新：后台将章节新内容灌入 Graphiti
     import asyncio
+    # 请求内先提取纯值：session 关闭后 chapter 会 detach，后台任务不能再访问 ORM 属性
+    bg_story_id = chapter.story_id
+    bg_chapter_title = chapter.title or f"第{chapter.chapter_number}章"
+    bg_chapter_id = chapter.id
+
     async def _update_graph():
         try:
+            from app.core.database import SessionLocal
             from app.services.novel_graph_service import ingest_chapters
             content = re.sub(r"<[^>]+>", "", str(novel_content)).strip()
             if len(content) < 50:
                 return
-            story = db.query(Story).filter(Story.id == chapter.story_id).first()
-            await ingest_chapters(
-                chapter.story_id,
-                [{"index": 0, "title": chapter.title or f"第{chapter.chapter_number}章", "content": content[:8000]}],
-                genre=story.genre if story else "",
-                era=story.era if story else "",
-                description=story.description if story else "",
-            )
+            # 后台任务必须用自己的 session：请求结束后 get_db 的 session 已被关闭
+            with SessionLocal() as bg_db:
+                story = bg_db.query(Story).filter(Story.id == bg_story_id).first()
+                await ingest_chapters(
+                    bg_story_id,
+                    [{"index": 0, "title": bg_chapter_title, "content": content[:8000]}],
+                    genre=story.genre if story else "",
+                    era=story.era if story else "",
+                    description=story.description if story else "",
+                )
             from app.core.logging import get_logger
-            get_logger("chapters").info("增量图谱更新完成 chapter_id=%s", chapter.id)
+            get_logger("chapters").info("增量图谱更新完成 chapter_id=%s", bg_chapter_id)
         except Exception:
             from app.core.logging import get_logger
-            get_logger("chapters").warning("增量图谱更新失败 chapter_id=%s", chapter.id, exc_info=True)
+            get_logger("chapters").warning("增量图谱更新失败 chapter_id=%s", bg_chapter_id, exc_info=True)
 
     try:
         loop = asyncio.get_running_loop()
@@ -282,3 +322,85 @@ async def set_image_count(
     chapter.image_count = payload.image_count
     db.commit()
     return {"ok": True}
+
+
+# ─── 版本历史 ────────────────────────────────────────
+from pydantic import BaseModel as PydanticBaseModel
+
+
+class RevisionOut(PydanticBaseModel):
+    id: int
+    word_count: int
+    created_at: datetime.datetime
+
+    class Config:
+        from_attributes = True
+
+
+class RevisionDetailOut(PydanticBaseModel):
+    id: int
+    novel_content: str | None
+    word_count: int
+    created_at: datetime.datetime
+
+    class Config:
+        from_attributes = True
+
+
+@router.get("/chapters/{chapter_id}/revisions", response_model=list[RevisionOut])
+def list_revisions(
+    chapter: Chapter = Depends(get_owned_chapter),
+    db: Session = Depends(get_db),
+):
+    """列出某章的所有历史版本（倒序，最新在前）。"""
+    revs = (
+        db.query(ChapterRevision)
+        .filter(ChapterRevision.chapter_id == chapter.id)
+        .order_by(ChapterRevision.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    return revs
+
+
+@router.get("/chapters/{chapter_id}/revisions/{revision_id}", response_model=RevisionDetailOut)
+def get_revision(
+    revision_id: int,
+    chapter: Chapter = Depends(get_owned_chapter),
+    db: Session = Depends(get_db),
+):
+    """获取某个版本的内容。"""
+    rev = db.get(ChapterRevision, revision_id)
+    if not rev or rev.chapter_id != chapter.id:
+        from app.exceptions import NotFound
+        raise NotFound("Revision not found")
+    return rev
+
+
+@router.post("/chapters/{chapter_id}/revisions/{revision_id}/restore")
+def restore_revision(
+    revision_id: int,
+    chapter: Chapter = Depends(get_owned_chapter),
+    db: Session = Depends(get_db),
+):
+    """恢复到某个历史版本。会把当前内容先保存为一个新版本，再恢复。"""
+    rev = db.get(ChapterRevision, revision_id)
+    if not rev or rev.chapter_id != chapter.id:
+        from app.exceptions import NotFound
+        raise NotFound("Revision not found")
+
+    # 保存当前内容为快照
+    old_content = chapter.novel_content
+    if old_content and old_content.strip():
+        import re as _re
+        old_text = _re.sub(r"<[^>]+>", "", old_content)
+        db.add(ChapterRevision(
+            chapter_id=chapter.id,
+            novel_content=old_content,
+            word_count=len(old_text.replace(" ", "").replace("\n", "")),
+        ))
+
+    # 恢复
+    chapter.novel_content = rev.novel_content
+    db.commit()
+    return {"ok": True, "restored_from": revision_id}

@@ -1,9 +1,11 @@
 """所有路由入口。"""
 from app.routers.ai import router as ai_router
 from app.routers.analysis import router as analysis_router, chapter_router as analysis_chapter_router
+from app.routers.audio import router as audio_router
 from app.routers.auth import router as auth_router
 from app.routers.chapters import router as chapters_router
 from app.routers.character import router as character_router
+from app.routers.general_drafts import router as general_drafts_router
 from app.routers.graph import router as graph_router
 from app.routers.import_export import router as import_export_router
 from app.routers.llm_endpoints import router as llm_endpoints_router
@@ -26,6 +28,7 @@ ALL_ROUTERS = [
     users_router,
     system_router,
     tasks_router,          # /api/tasks 独立路由
+    general_drafts_router, # /api/general-drafts 通用写作草稿
     thumbnails_router,
     import_export_router,  # /api/stories/import 必须先于 /api/stories/{id}
     refs_router,
@@ -33,6 +36,7 @@ ALL_ROUTERS = [
     outlines_router,       # /api/stories/{id}/outline/* 先于 /api/stories/{id}
     analysis_router,       # /api/stories/{id}/analysis/* 先于 /api/stories/{id}
     analysis_chapter_router,  # /api/chapters/{id}/consistency-check（一致性检查）
+    audio_router,          # /api/tts + /api/audio + /api/stories/{id}/audiobook
     graph_router,
     prediction_router,
     character_router,

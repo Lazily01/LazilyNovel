@@ -15,18 +15,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import datetime
 import json
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy import select, update
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.core.logging import get_logger
-from app.models.chapter import Chapter
 from app.models.manga import MangaImage, MangaJob, MangaJobStatus
 from app.services.image_model import ImageModelConfig, generate_manga_image
 from app.utils.helpers import utc_now
@@ -43,6 +41,7 @@ class _JobBroker:
     history: list[dict] = field(default_factory=list)
     subscribers: set[asyncio.Queue] = field(default_factory=set)
     done: bool = False
+    cancelled: bool = False
 
     def publish(self, event: dict) -> None:
         self.history.append(event)
@@ -222,6 +221,8 @@ async def cancel_job(chapter_id: int, db: Session) -> bool:
 
     broker = _BROKERS.get(chapter_id)
     if broker:
+        # 置位取消标志，让 _run_job 在下一张图前停止（不覆盖 cancelled 状态）
+        broker.cancelled = True
         broker.publish({"event": "error", "data": json.dumps({"error": "用户取消"}, ensure_ascii=False)})
     return True
 
@@ -273,6 +274,10 @@ async def _run_job(
         }
 
         for i, scene_prompt in enumerate(payload.scenes, start=1):
+            # 用户取消：立即停止，保持 DB 的 cancelled 状态
+            if broker.cancelled:
+                return
+
             if i in existing:
                 img = existing[i]
                 broker.publish(
@@ -353,6 +358,10 @@ async def _run_job(
                     ),
                 }
             )
+
+        # 生成期间可能被取消（await 图生成时置位），此时保持 cancelled 状态
+        if broker.cancelled:
+            return
 
         job.status = MangaJobStatus.succeeded
         job.finished_at = utc_now()

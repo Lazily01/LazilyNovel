@@ -83,7 +83,7 @@ export function useAutoGraphBuild(storyId: number): AutoGraphBuildState & AutoGr
       buildingRef.current = true;
       setBuilding(true);
       setProgress(0);
-      setMessage(chapterLabel ? `正在更新图谱（${chapterLabel}）…` : '正在更新图谱…');
+      setMessage(chapterLabel ? `正在更新作品记忆（${chapterLabel}）…` : '正在更新作品记忆…');
       setJustDone(false);
 
       buildChapterGraph(storyId, chapterId)

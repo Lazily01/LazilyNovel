@@ -21,18 +21,21 @@ import {
   Loader2,
   RefreshCw,
   ShieldCheck,
+  Wand2,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { consistencyCheck, type ConsistencyFinding, type ConsistencyResponse } from '../../lib/api/stories';
+import { consistencyCheck, reviseSentence, type ConsistencyFinding, type ConsistencyResponse, type ReviseResult } from '../../lib/api/stories';
 
 interface Props {
   chapterId: number;
   chapterTitle?: string;
   /**
    * 高亮某个原文片段（编辑器层）。父级（WritePage）负责实现：在编辑器里搜出这段文字
-   * 并加临时高亮 / 滚动定位。这里只发"高亮 X"信号。
+   * 并加临时高亮 / 滚动定位。这里只发“高亮 X”信号。
    */
   onHighlightSentence?: (sentence: string) => void;
+  /** 替换编辑器中的句子（修稿用） */
+  onReplaceSentence?: (original: string, suggestion: string) => void;
 }
 
 const SEVERITY_META: Record<
@@ -44,7 +47,7 @@ const SEVERITY_META: Record<
   low: { label: '提示', color: 'sky', icon: Info },
 };
 
-export default function ConsistencyPanel({ chapterId, chapterTitle, onHighlightSentence }: Props) {
+export default function ConsistencyPanel({ chapterId, chapterTitle, onHighlightSentence, onReplaceSentence }: Props) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ConsistencyResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -115,7 +118,7 @@ export default function ConsistencyPanel({ chapterId, chapterTitle, onHighlightS
           )}
         </button>
         <div className="mt-1.5 text-[10px] text-stone-400 leading-relaxed">
-          AI 会读这一章正文 + 图谱里的角色 / 伏笔 / 关键事件，列出冲突的句子。
+          AI 会对照本章正文与作品记忆，找出可能冲突的句子。
         </div>
       </div>
 
@@ -136,7 +139,7 @@ export default function ConsistencyPanel({ chapterId, chapterTitle, onHighlightS
             <div className="text-xs leading-relaxed px-4">
               点上方按钮，AI 会找出本章与已有设定（角色 / 伏笔 / 时间线）冲突的句子。
               <br />
-              <span className="text-stone-300 mt-1 inline-block">第一次需要先在分析 Tab 里构建图谱</span>
+              <span className="text-stone-300 mt-1 inline-block">第一次检查前，请先在「设定」中同步作品记忆</span>
             </div>
           </div>
         )}
@@ -146,7 +149,7 @@ export default function ConsistencyPanel({ chapterId, chapterTitle, onHighlightS
           <div className="h-full min-h-[180px] flex flex-col items-center justify-center text-center text-stone-400">
             <Loader2 size={20} className="mb-2 animate-spin text-emerald-500" />
             <div className="text-xs leading-relaxed">
-              正在对照{result?.has_world_state === false ? '基础设定' : '图谱设定'}逐句检查…
+              正在对照{result?.has_world_state === false ? '基础设定' : '作品记忆'}逐句检查…
               <br />
               <span className="text-stone-300">这通常需要 5–15 秒</span>
             </div>
@@ -157,10 +160,10 @@ export default function ConsistencyPanel({ chapterId, chapterTitle, onHighlightS
         {result && !result.has_world_state && (
           <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
             <div className="font-semibold mb-1 flex items-center gap-1">
-              <Info size={12} /> 图谱中暂无设定数据
+              <Info size={12} /> 作品记忆中暂无设定数据
             </div>
             <div className="leading-relaxed">
-              请先在分析 Tab 里点「重新构建图谱」让 AI 提取角色 / 伏笔等设定，再回来检查会更准。
+              请先在「设定」中同步作品记忆，整理角色与伏笔后再检查。
             </div>
           </div>
         )}
@@ -196,7 +199,9 @@ export default function ConsistencyPanel({ chapterId, chapterTitle, onHighlightS
               <FindingCard
                 key={`${i}-${f.sentence.slice(0, 24)}`}
                 finding={f}
+                chapterId={chapterId}
                 onHighlight={onHighlightSentence}
+                onReplace={onReplaceSentence}
               />
             ))}
           </>
@@ -212,13 +217,19 @@ function severityOrder(s: ConsistencyFinding['severity']): number {
 
 function FindingCard({
   finding,
+  chapterId,
   onHighlight,
+  onReplace,
 }: {
   finding: ConsistencyFinding;
+  chapterId: number;
   onHighlight?: (sentence: string) => void;
+  onReplace?: (original: string, suggestion: string) => void;
 }) {
   const meta = SEVERITY_META[finding.severity];
   const Icon = meta.icon;
+  const [reviseBusy, setReviseBusy] = useState(false);
+  const [reviseResult, setReviseResult] = useState<ReviseResult | null>(null);
   const colorClasses = {
     rose: 'border-rose-200 bg-rose-50/60 text-rose-900',
     amber: 'border-amber-200 bg-amber-50/60 text-amber-900',
@@ -239,6 +250,20 @@ function FindingCard({
     }
   };
 
+  const handleRevise = async () => {
+    if (reviseBusy) return;
+    setReviseBusy(true);
+    setReviseResult(null);
+    try {
+      const res = await reviseSentence(chapterId, { sentence: finding.sentence, issue: finding.issue });
+      setReviseResult(res);
+    } catch (err: unknown) {
+      toast.error('修稿失败', { description: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setReviseBusy(false);
+    }
+  };
+
   return (
     <div className={`rounded-lg border p-2.5 ${colorClasses}`}>
       <div className="flex items-start gap-2 mb-1.5">
@@ -249,6 +274,26 @@ function FindingCard({
         “{finding.sentence}”
       </div>
       <div className="text-[11px] leading-relaxed opacity-80 mb-2">{finding.issue}</div>
+
+      {/* 修稿结果 */}
+      {reviseResult && reviseResult.suggestion && (
+        <div className="mb-2 rounded-md bg-white/80 border border-emerald-200 p-2">
+          <div className="text-[10px] font-semibold text-emerald-700 mb-1">建议修改为：</div>
+          <div className="text-xs leading-relaxed text-stone-800">“{reviseResult.suggestion}”</div>
+          {reviseResult.explanation && (
+            <div className="text-[10px] text-stone-500 mt-1">{reviseResult.explanation}</div>
+          )}
+          {onReplace && (
+            <button
+              onClick={() => onReplace(finding.sentence, reviseResult.suggestion)}
+              className="mt-1.5 text-[10px] font-medium px-2 py-1 rounded bg-emerald-500 text-white hover:bg-emerald-600 transition"
+            >
+              应用到编辑器
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="flex items-center gap-2">
         {onHighlight && (
           <button
@@ -259,6 +304,13 @@ function FindingCard({
             定位
           </button>
         )}
+        <button
+          onClick={handleRevise}
+          disabled={reviseBusy}
+          className="text-[10px] font-medium px-2 py-1 rounded bg-white/70 hover:bg-white border border-current/10 transition inline-flex items-center gap-1 disabled:opacity-50"
+        >
+          {reviseBusy ? <Loader2 size={9} className="animate-spin" /> : <Wand2 size={9} />} AI 修稿
+        </button>
         <button
           onClick={handleCopy}
           className="text-[10px] font-medium px-2 py-1 rounded bg-white/70 hover:bg-white border border-current/10 transition inline-flex items-center gap-1"

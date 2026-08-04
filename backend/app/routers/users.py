@@ -6,13 +6,18 @@ from sqlalchemy.orm import Session
 
 from app.deps import get_current_user, get_db
 from app.exceptions import BadRequest
+from app.models.llm_endpoint import LLMEndpointKind
 from app.models.user import User
 from app.schemas.user import UserOut, UserUpdateMe
+from app.services import llm_endpoint_service
 
 router = APIRouter(prefix="/api/users", tags=["users"], dependencies=[Depends(get_current_user)])
 
 
-def _serialize_user(user: User) -> dict:
+def _serialize_user(user: User, db: Session) -> dict:
+    has_text = llm_endpoint_service.get_active(db, user.id, LLMEndpointKind.text) is not None
+    has_image = llm_endpoint_service.get_active(db, user.id, LLMEndpointKind.image) is not None
+    has_embedding = llm_endpoint_service.get_active(db, user.id, LLMEndpointKind.embedding) is not None
     return {
         "id": user.id,
         "username": user.username,
@@ -22,8 +27,9 @@ def _serialize_user(user: User) -> dict:
         "role": user.role,
         "status": user.status,
         "created_at": user.created_at.isoformat() if user.created_at else None,
-        "has_active_text_endpoint": False,
-        "has_active_image_endpoint": False,
+        "has_active_text_endpoint": has_text,
+        "has_active_image_endpoint": has_image,
+        "has_active_embedding_endpoint": has_embedding,
     }
 
 
@@ -41,4 +47,4 @@ def update_me(
         user.email = body.email
     db.commit()
     db.refresh(user)
-    return _serialize_user(user)
+    return _serialize_user(user, db)

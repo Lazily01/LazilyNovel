@@ -104,7 +104,7 @@ export default function GraphOverlay({ storyId, open, onClose }: Props) {
       nodesRef.current = nodes;
       edgesRef.current = edges;
     } catch {
-      setError("加载图谱数据失败");
+      setError("加载关系网络失败");
     } finally {
       setLoading(false);
     }
@@ -121,11 +121,10 @@ export default function GraphOverlay({ storyId, open, onClose }: Props) {
     if (!canvas) return;
 
     const ctx = canvas.getContext("2d")!;
-    let running = true;
+    const running = true;
 
     const tick = () => {
       if (!running) return;
-      const { w, h } = sizeRef.current;
       const nodes = nodesRef.current;
       const edges = edgesRef.current;
 
@@ -271,7 +270,7 @@ export default function GraphOverlay({ storyId, open, onClose }: Props) {
       <div className="bg-white rounded-2xl shadow-2xl w-[95vw] h-[90vh] flex flex-col overflow-hidden">
         {/* 头 */}
         <div className="px-5 py-3 border-b border-stone-100 flex items-center justify-between shrink-0">
-          <h2 className="text-base font-semibold text-stone-800">知识图谱</h2>
+          <h2 className="text-base font-semibold text-stone-800">关系网络</h2>
           <div className="flex items-center gap-3 text-xs text-stone-400">
             {Object.entries(COLORS).map(([type, color]) => (
               <span key={type} className="flex items-center gap-1">

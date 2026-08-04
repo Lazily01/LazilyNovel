@@ -2,14 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Plus,
   BookOpen,
-  Scissors,
-  FileText,
   Loader2,
   ArrowRight,
+  Upload,
 } from 'lucide-react';
 import {
   listStories,
   createStory,
+  mangaImageUrl,
   type Story,
   type CreateStoryPayload,
 } from '../api';
@@ -25,7 +25,7 @@ interface Props {
   active: SidebarKey;
 }
 
-type CreationKind = 'long' | 'short' | 'split';
+type CreationKind = 'long' | 'import';
 
 interface CreationOption {
   kind: CreationKind;
@@ -39,8 +39,8 @@ interface CreationOption {
 const CREATION_OPTIONS: CreationOption[] = [
   {
     kind: 'long',
-    title: '长篇小说',
-    desc: '多章节小说，情节连贯连载更新',
+    title: '新建长篇',
+    desc: '从第一章开始一部新作品',
     icon: BookOpen,
     tone: {
       iconBg: 'bg-emerald-50',
@@ -50,22 +50,10 @@ const CREATION_OPTIONS: CreationOption[] = [
     available: true,
   },
   {
-    kind: 'short',
-    title: '短篇小说',
-    desc: '两万字以内的短篇故事，节奏快',
-    icon: FileText,
-    tone: {
-      iconBg: 'bg-sky-50',
-      iconColor: 'text-sky-600',
-      ring: 'group-hover:ring-sky-200',
-    },
-    available: false,
-  },
-  {
-    kind: 'split',
-    title: '小说拆书',
-    desc: '提取大纲，拆解剧情，助力创作',
-    icon: Scissors,
+    kind: 'import',
+    title: '导入长篇',
+    desc: '从 TXT 正文恢复章节与作品记忆',
+    icon: Upload,
     tone: {
       iconBg: 'bg-rose-50',
       iconColor: 'text-rose-600',
@@ -144,7 +132,7 @@ function RecentWorkRow({ story, onWrite }: { story: Story; onWrite: () => void }
       <div className="w-20 h-28 shrink-0 rounded-md bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 overflow-hidden">
         {story.cover_image ? (
           <img
-            src={`/manga_outputs/${story.cover_image}`}
+            src={mangaImageUrl(story.cover_image)}
             alt=""
             className="w-full h-full object-cover"
             loading="lazy"
@@ -212,17 +200,16 @@ export default function NovelWritePage({ onSelectStory, onOpenMangaWorkshop, onO
       setShowNew(true);
       return;
     }
-    if (kind === 'split') {
+    if (kind === 'import') {
       setShowImportNovel(true);
       return;
     }
-    setToast('短篇功能即将开放');
   };
 
   const recentStories = stories.slice(0, 5);
 
   return (
-    <div className="h-screen flex bg-[#f6f4ff] text-stone-800 gap-3 p-3">
+    <div className="h-screen flex flex-col md:flex-row bg-[#f6f4ff] text-stone-800 gap-3 p-3">
       {toast && <Toast message={toast} onDone={() => setToast(null)} />}
 
       <Sidebar
@@ -236,8 +223,8 @@ export default function NovelWritePage({ onSelectStory, onOpenMangaWorkshop, onO
 
       <div className="flex-1 flex flex-col min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
         <header className="h-16 px-6 flex items-center shrink-0 border-b border-stone-200">
-          <h1 className="text-xl font-black text-stone-900">小说写作</h1>
-          <span className="ml-3 text-xs text-stone-400">挑一种创作方式开始</span>
+          <h1 className="text-xl font-black text-stone-900">长篇写作</h1>
+          <span className="ml-3 text-xs text-stone-400">新建、导入或继续作品</span>
         </header>
 
         <main className="flex-1 overflow-y-auto px-6 py-6 space-y-6">
@@ -246,7 +233,7 @@ export default function NovelWritePage({ onSelectStory, onOpenMangaWorkshop, onO
             <div className="flex items-center justify-between mb-3 px-1">
               <h2 className="text-sm font-bold text-stone-700">新的创作</h2>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-3xl">
               {CREATION_OPTIONS.map((opt) => (
                 <CreationCard key={opt.kind} option={opt} onClick={() => handleOption(opt.kind)} />
               ))}
@@ -268,13 +255,13 @@ export default function NovelWritePage({ onSelectStory, onOpenMangaWorkshop, onO
             ) : recentStories.length === 0 ? (
               <div className="surface px-4 py-12 flex flex-col items-center justify-center text-stone-400">
                 <BookOpen size={36} strokeWidth={1.5} className="mb-2 text-stone-300" />
-                <p className="text-sm">还没有作品，从上方挑一种开始吧</p>
+                <p className="text-sm">还没有长篇作品</p>
                 <button
                   onClick={() => setShowNew(true)}
                   className="brand-button inline-flex items-center gap-1.5 px-4 py-2 text-xs mt-4"
                 >
                   <Plus size={13} />
-                  新建长篇小说
+                  新建长篇
                 </button>
               </div>
             ) : (
@@ -287,7 +274,7 @@ export default function NovelWritePage({ onSelectStory, onOpenMangaWorkshop, onO
           </section>
 
           <div className="text-center text-xs text-stone-400 py-6">
-            AI 工具集即将上线 · 敬请期待 ✏️
+            作品记忆会在写作过程中持续更新
           </div>
         </main>
       </div>

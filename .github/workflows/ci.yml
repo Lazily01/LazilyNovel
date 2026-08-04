@@ -4,8 +4,7 @@
 # - 后端 / 前端 / docker 三条 job 并行，单条失败不阻断其他
 # - 用 paths-filter 实现"前端没改就跳过 frontend job"，节省 Actions 配额
 # - pytest 不依赖 Neo4j（GRAPHITI_ENABLED=false）和 Postgres（DATABASE_URL=sqlite::memory:）
-# - frontend tsc 错误目前还有 16 个 pre-existing，先用 continue-on-error 让 CI 不挂掉，
-#   等 MangaPanel / useMangaGeneration 重构完毕后再去掉这一行（变成强制阻断）
+# - 后端用 ruff 做静态检查（F 规则：未定义名 / 未使用 import 等）
 name: CI
 
 on:
@@ -72,6 +71,13 @@ jobs:
           source .venv/bin/activate
           python -m compileall -q app/
 
+      # ruff 静态检查：F 类规则能拦截未定义名（NameError）/ 未使用 import 等低级错误
+      - name: Ruff lint
+        working-directory: backend
+        run: |
+          source .venv/bin/activate
+          ruff check app/ --select F
+
       - name: Pytest
         working-directory: backend
         env:
@@ -102,16 +108,14 @@ jobs:
 
       - run: npm ci --no-audit --no-fund
 
-      # tsc 还有 16 个 pre-existing 错误（MangaPanel + useMangaGeneration），
-      # 这里 continue-on-error，PR 评审仍能看到红字提醒；
-      # 等那两个文件重构完成（路线图里已列），改回阻断式。
       - name: TypeScript build
         run: npm run build
-        continue-on-error: true
 
       - name: Lint
         run: npm run lint
-        continue-on-error: true
+
+      - name: Vitest
+        run: npx vitest run
 
   # docker build 不 push，仅做 sanity（确保 Dockerfile 没语法/依赖错）
   docker:

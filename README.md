@@ -1,21 +1,22 @@
 # LazilyNovel
 
-> 一个为中文创作者设计的 AI 写作工作台 —— 长篇小说、短篇、剧本与漫画分镜共用一个底座。
+> 中文长篇小说的 AI 记忆与一致性助手。
 
-**当前状态**：单用户离线版（鉴权暂未启用，仅本机使用），漫画工坊作为锦上添花的工具，主线是写作。
+**当前状态**：单用户本地版（鉴权暂未启用，仅限本机使用）。核心是长篇写作与作品记忆，其他创作能力收纳在实验室。
 
 ---
 
 ## 这是什么
 
-LazilyNovel 把一个**有质感的写作环境**和一组**轻量 AI 工具**组合在一起：
+LazilyNovel 帮助长篇作者持续记住角色、关系、时间线、设定和未回收伏笔，把回读旧章节的时间还给下一章：
 
 - **超能编辑器**：基于 Tiptap 深度集成，选中文字浮气泡可一键扩写 / 缩写 / 润色 / 重写，AI 流式生成结果直接内联在选区位置（Notion AI / Cursor 同款交互）。
 - **三皮肤写作环境**：默认（白底翠绿点缀）/ 羊皮纸 / 夜读黑，正文走衬线（Source Han Serif）+ 首行缩进 2em + 1.85 行高。中文长文阅读舒适。
-- **自动设定卡**：基于 Graphiti + Neo4j 在背后默默抽取角色 / 地点 / 势力 / 物品 / 伏笔，不让用户看到"图谱"两个字。
+- **作品记忆**：在后台整理角色 / 地点 / 势力 / 物品 / 伏笔，默认界面只呈现作者需要的结果。
 - **章节级分析**：大纲偏离度 / 伏笔追踪 / 时间线 / 情节脑图。
-- **AI 工具页**（独立 Tab）：走向预测、角色推演、角色访谈、拆书、漫画分镜——这些是"独立运行不绑定章节"的工具。
-- **漫画工坊**：把一段文字切成 4–20 张分镜并生成图像（SSE 流式进度）。
+- **实验室**：通用写作、独立创作工具和漫画工坊继续可用，但不与核心长篇工作流竞争。
+
+完整产品边界、指标和 12 周方向见 [PRODUCT_STRATEGY.md](PRODUCT_STRATEGY.md)。
 
 ---
 
@@ -29,8 +30,8 @@ LazilyNovel/
 │   │   ├── core/               config / logging / ratelimit / storage
 │   │   ├── models/             SQLAlchemy 模型
 │   │   ├── schemas/            Pydantic 请求/响应 schema
-│   │   ├── routers/            21 个路由（按业务划分）
-│   │   ├── services/           19 个业务服务（Graphiti / 拆书 / 推演 / 漫画 ...）
+│   │   ├── routers/            22+ 个路由（按业务划分）
+│   │   ├── services/           27 个业务服务（Graphiti / 拆书 / 推演 / 漫画 ...）
 │   │   ├── deps.py             依赖注入（鉴权 / ownership 校验）
 │   │   ├── exceptions.py       AppError 统一异常体系
 │   │   └── utils/              工具函数（base64 / utc_now / ...）
@@ -45,13 +46,12 @@ LazilyNovel/
 │   │   ├── App.tsx             路由 + 顶层 Tab 切换
 │   │   ├── api.ts / lib/api/   后端 API 封装
 │   │   ├── genStore.ts         AI 生成全局 store（zustand）
-│   │   ├── components/         组件
-│   │   ├── pages/              页面（建设中）
+│   │   ├── components/         组件（页面都在 components/ 下）
 │   │   ├── hooks/              自定义 hooks
 │   │   ├── useSkin.ts          皮肤切换
 │   │   └── index.css           Tailwind 入口 + 皮肤变量 + utility
 │   └── logs/
-├── docker-compose.yml          Neo4j 容器（应用本身暂未容器化）
+├── docker-compose.yml          全栈容器化编排（postgres / neo4j / backend / frontend）
 ├── start.command               一键启动（macOS / Linux）
 ├── install.bat / start.bat     Windows 一键启动
 ├── .env.example                环境变量样例
@@ -180,14 +180,12 @@ alembic downgrade -1
 
 ---
 
-## 顶部 Tab 导航（产品视角）
+## 主导航（产品视角）
 
 ```
-🏠 首页              数据看板 / 书架 / 公告 / 写作技巧
-✍️ 小说写作          主战场，长篇深度工具
-📄 通用写作          短篇 + 剧本 + 短剧 + 公众号（建设中）
-🪄 AI 工具           独立工具市场（走向预测/角色推演/...）
-🎨 漫画工坊          锦上添花
+📚 作品              书架 / 作品记忆状态 / 写作进度 / 导入
+✍️ 长篇写作          新建 / 导入 / 继续长篇作品
+🧪 实验室            通用写作 / 创作工具 / 漫画工坊
 ```
 
 ---
@@ -196,11 +194,18 @@ alembic downgrade -1
 
 ```bash
 cd backend
-pytest               # 单元 + 集成
+pytest               # 单元测试（纯函数/服务层）
 pytest -k auth       # 只跑鉴权相关
+
+cd frontend
+npm run build        # tsc 类型检查 + vite 构建
+npm run lint         # eslint
+npx vitest run       # 组件/单元测试
 ```
 
-测试覆盖：鉴权依赖 / Fernet 加解密 / 限流滑动窗口 / 拆书核心正则 / AppError 体系。
+测试覆盖：鉴权依赖 / Fernet 加解密 / 限流滑动窗口 / 拆书核心正则 / AppError 体系（后端），组件渲染 / hooks 行为（前端）。
+
+> 注意：目前后端测试为单元测试，尚未覆盖 HTTP 端点 / SSE / LLM 调用 / 图谱灌入等集成路径。
 
 ---
 
@@ -212,15 +217,13 @@ pytest -k auth       # 只跑鉴权相关
 
 ---
 
-## 路线图（节选）
+## 当前产品阶段
 
-- ✅ 工程纪律 + 密钥加固 + 视觉破窗修复
-- ✅ AI 工具页（走向预测 / 角色推演 / 角色访谈 从分析 Tab 迁出）
-- ✅ 选区气泡新增"询问"按钮 → 右侧 AI 对话 Tab 承接
-- ✅ 通用写作 Tab MVP
-- 🚧 一致性检查（写完一章自动列出与设定冲突的句子）
-- 🚧 应用容器化（backend + frontend Dockerfile）
-- 🚧 CI（ruff + tsc + pytest + vite build）
+- ✅ 三层主导航：作品 / 长篇写作 / 实验室
+- ✅ 长篇 TXT 导入与备份恢复分离
+- ✅ 作品记忆、一致性、伏笔、时间线和角色设定主链路
+- 🚧 导入后十分钟内呈现第一条可验证的作品洞察
+- 🚧 10 位活跃长篇作者封闭测试与质量评测
 
 ---
 

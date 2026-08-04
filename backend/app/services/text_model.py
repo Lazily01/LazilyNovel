@@ -1,9 +1,13 @@
 """
-文本模型客户端：调用任意 OpenAI 兼容的 /chat/completions 端点。
+文本模型客户端：支持两种接口协议。
+
+1. OpenAI 兼容协议（默认）：任意 /chat/completions 端点
+2. Anthropic 原生协议：/v1/messages 端点（Claude 系列）
 
 设计：
-- TextModelConfig 只记录 (base_url, model, api_key, display_name)
-  —— 不关心是 deepseek 还是 qwen，只要兼容 OpenAI 协议即可
+- TextModelConfig 记录 (base_url, model, api_key, protocol, display_name)
+  —— protocol="openai" 时不关心是 deepseek 还是 qwen；
+     protocol="anthropic" 时走原生 Messages API
 - 端点配置由 deps 层从 llm_endpoints 表读出激活的那条
 - 每次请求一个独立 httpx.AsyncClient（多人并发不共享连接池）
 """
@@ -32,18 +36,33 @@ from app.services.prompts import (
 logger = get_logger("services.text_model")
 
 
+def normalize_text_protocol(protocol: str | None) -> str:
+    """Normalize supported text protocols, including the legacy quoted default."""
+    value = str(protocol or "openai").strip().lower()
+    for _ in range(2):
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1].strip()
+        else:
+            break
+    if value not in {"openai", "anthropic"}:
+        raise BadRequest(f"不支持的协议类型: {protocol}")
+    return value
+
+
 # ─── 配置数据类 ────────────────────────────────────────
 @dataclass(frozen=True, slots=True)
 class TextModelConfig:
     """一次调用所需的全部参数。
 
     base_url 会在构造时被规整：去重 trailing slash。
+    protocol: "openai"（/chat/completions 兼容）或 "anthropic"（/v1/messages 原生）。
     """
 
     base_url: str
     model: str
     api_key: str
     display_name: str = ""
+    protocol: str = "openai"
 
     def __post_init__(self) -> None:
         if not self.api_key:
@@ -52,6 +71,12 @@ class TextModelConfig:
             raise BadRequest("文本模型 Base URL 不能为空")
         if not self.model:
             raise BadRequest("文本模型 model 不能为空")
+        if self.protocol not in ("openai", "anthropic"):
+            raise BadRequest(f"不支持的协议类型: {self.protocol}")
+
+    @property
+    def is_anthropic(self) -> bool:
+        return self.protocol == "anthropic"
 
 
 def _is_allowed_base_url(base_url: str) -> bool:
@@ -71,11 +96,13 @@ def build_text_config(
     base_url: str,
     model: str,
     display_name: str = "",
+    protocol: str = "openai",
 ) -> TextModelConfig:
     """构造文本模型配置，做一次性的清洗 + URL 安全校验。"""
     url = (base_url or "").strip().rstrip("/")
     m = (model or "").strip()
     key = (api_key or "").strip()
+    proto = normalize_text_protocol(protocol)
 
     if not url:
         raise BadRequest("Base URL 不能为空")
@@ -86,7 +113,10 @@ def build_text_config(
     if not key:
         raise MissingApiKey(display_name or "文本模型")
 
-    return TextModelConfig(base_url=url, model=m, api_key=key, display_name=display_name or "文本模型")
+    return TextModelConfig(
+        base_url=url, model=m, api_key=key,
+        display_name=display_name or "文本模型", protocol=proto,
+    )
 
 
 def _auth_headers(cfg: TextModelConfig) -> dict[str, str]:
@@ -94,6 +124,176 @@ def _auth_headers(cfg: TextModelConfig) -> dict[str, str]:
         "Authorization": f"Bearer {cfg.api_key}",
         "Content-Type": "application/json",
     }
+
+
+# ─── Anthropic 原生协议支持 ───────────────────────
+_ANTHROPIC_VERSION = "2023-06-01"
+_ANTHROPIC_DEFAULT_MAX_TOKENS = 16384
+
+
+def _anthropic_headers(cfg: TextModelConfig) -> dict[str, str]:
+    return {
+        "x-api-key": cfg.api_key,
+        "anthropic-version": _ANTHROPIC_VERSION,
+        "Content-Type": "application/json",
+    }
+
+
+def _anthropic_messages_url(cfg: TextModelConfig) -> str:
+    """Anthropic Messages API 端点。
+
+    用户可能填 https://api.anthropic.com 或 https://api.anthropic.com/v1，
+    统一规整为 {base}/v1/messages。
+    """
+    base = cfg.base_url.rstrip("/")
+    if base.endswith("/v1"):
+        base = base[:-3]
+    return f"{base}/v1/messages"
+
+
+def _openai_payload_to_anthropic(payload: dict) -> dict:
+    """把 OpenAI 风格的 payload 转换为 Anthropic Messages API 格式。
+
+    - system 角色的消息提取到顶层 system 参数（Anthropic 不允许 messages 里出现 system）
+    - max_tokens 是 Anthropic 必填参数，缺失时给默认值
+    - 去掉 OpenAI 专属参数（stream 单独设置、thinking 禁用参数对 Anthropic 无意义——
+      Anthropic 的 extended thinking 默认关闭，不传即禁用）
+    """
+    messages = payload.get("messages", [])
+    system_parts: list[str] = []
+    chat_messages: list[dict] = []
+    for msg in messages:
+        if msg.get("role") == "system":
+            system_parts.append(str(msg.get("content", "")))
+        else:
+            chat_messages.append({"role": msg["role"], "content": msg.get("content", "")})
+
+    result: dict = {
+        "model": payload["model"],
+        "messages": chat_messages,
+        "max_tokens": payload.get("max_tokens") or _ANTHROPIC_DEFAULT_MAX_TOKENS,
+    }
+    if system_parts:
+        result["system"] = "\n\n".join(system_parts)
+    return result
+
+
+async def _stream_anthropic_messages(
+    payload: dict,
+    cfg: TextModelConfig,
+    *,
+    timeout: float = 600,
+) -> AsyncGenerator[str, None]:
+    """带重试和空闲超时的流式 Anthropic /v1/messages 调用。
+
+    SSE 事件格式：
+    - content_block_delta + delta.type=text_delta → 正文增量
+    - content_block_delta + delta.type=thinking_delta → 思考增量（不下发）
+    - message_stop → 结束
+    """
+    import time
+
+    body = _openai_payload_to_anthropic(payload)
+    body["stream"] = True
+    url = _anthropic_messages_url(cfg)
+
+    last_exc: Exception | None = None
+    for attempt in range(1, _STREAM_RETRIES + 2):
+        try:
+            last_activity_time = time.monotonic()
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                async with client.stream(
+                    "POST", url, json=body, headers=_anthropic_headers(cfg),
+                ) as resp:
+                    if resp.status_code >= 400:
+                        err_body = await resp.aread()
+                        raise UpstreamError(
+                            f"Anthropic API 错误 HTTP {resp.status_code}: "
+                            f"{err_body.decode('utf-8', errors='replace')[:300]}"
+                        )
+                    async for line in resp.aiter_lines():
+                        now = time.monotonic()
+                        if now - last_activity_time > _STREAM_IDLE_TIMEOUT:
+                            raise UpstreamError(
+                                f"上游 {cfg.display_name} 连续 {_STREAM_IDLE_TIMEOUT:.0f} 秒未返回有效内容"
+                            )
+                        if not line.startswith("data: "):
+                            continue
+                        data_str = line[6:]
+                        try:
+                            data = json.loads(data_str)
+                        except json.JSONDecodeError:
+                            continue
+                        event_type = data.get("type", "")
+                        if event_type == "content_block_delta":
+                            delta = data.get("delta", {})
+                            if delta.get("type") == "text_delta":
+                                text = delta.get("text", "")
+                                if text:
+                                    yield text
+                                    last_activity_time = now
+                            elif delta.get("type") == "thinking_delta":
+                                # 思考过程算存活信号，但绝不下发
+                                last_activity_time = now
+                        elif event_type == "message_stop":
+                            return
+                        elif event_type == "ping":
+                            last_activity_time = now
+            return
+        except httpx.RemoteProtocolError as exc:
+            last_exc = exc
+            logger.warning(
+                "anthropic stream attempt %d/%d failed: %s",
+                attempt, _STREAM_RETRIES + 1, exc,
+            )
+            if attempt <= _STREAM_RETRIES:
+                await asyncio.sleep(_STREAM_RETRY_DELAY)
+            continue
+        except UpstreamError:
+            raise
+    raise UpstreamError(f"上游连接中断（已重试 {_STREAM_RETRIES} 次）: {last_exc}")
+
+
+async def _complete_anthropic_messages(
+    payload: dict,
+    cfg: TextModelConfig,
+    *,
+    timeout: float = 180,
+) -> str:
+    """非流式 Anthropic /v1/messages 调用，返回完整响应文本。"""
+    body = _openai_payload_to_anthropic(payload)
+    body["stream"] = False
+    url = _anthropic_messages_url(cfg)
+
+    last_exc: Exception | None = None
+    for attempt in range(1, _STREAM_RETRIES + 2):
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.post(url, json=body, headers=_anthropic_headers(cfg))
+                if resp.status_code >= 400:
+                    raise UpstreamError(
+                        f"Anthropic API 错误 HTTP {resp.status_code}: {resp.text[:300]}"
+                    )
+                data = resp.json()
+                # content 是 block 数组，拼接所有 text block
+                parts = [
+                    block.get("text", "")
+                    for block in data.get("content", [])
+                    if block.get("type") == "text"
+                ]
+                return "".join(parts)
+        except httpx.RemoteProtocolError as exc:
+            last_exc = exc
+            logger.warning(
+                "anthropic complete attempt %d/%d failed: %s",
+                attempt, _STREAM_RETRIES + 1, exc,
+            )
+            if attempt <= _STREAM_RETRIES:
+                await asyncio.sleep(_STREAM_RETRY_DELAY)
+            continue
+        except UpstreamError:
+            raise
+    raise UpstreamError(f"上游连接中断（已重试 {_STREAM_RETRIES} 次）: {last_exc}")
 
 
 # ─── JSON 容错解析 ────────────────────────────────────
@@ -146,7 +346,10 @@ async def _stream_chat_completions(
     timeout: float = 600,
     _strip_reasoning_params: bool = False,
 ) -> AsyncGenerator[str, None]:
-    """带重试和空闲超时的流式 /chat/completions 调用。
+    """带重试和空闲超时的流式调用（协议调度器）。
+
+    - OpenAI 兼容：POST {base_url}/chat/completions
+    - Anthropic 原生：POST {base_url}/v1/messages
 
     心跳口径：只要上游还在持续吐 SSE 行（content 或 reasoning_content），
     就视为存活；推理模型（mimo / deepseek-r1 等）思考阶段没有 content 但
@@ -159,6 +362,13 @@ async def _stream_chat_completions(
     _strip_reasoning_params: 内部使用，当上游 API 不识别禁用推理的参数
     返回 400 时，自动去掉这些参数重试一次。
     """
+    # Anthropic 原生协议：走专用实现
+    if cfg.is_anthropic:
+        async for token in _stream_anthropic_messages(payload, cfg, timeout=timeout):
+            yield token
+        return
+
+    # OpenAI 兼容协议
     last_exc: Exception | None = None
     for attempt in range(1, _STREAM_RETRIES + 2):
         try:
@@ -243,25 +453,17 @@ async def _stream_chat_completions(
 
 
 # ─── 非流式调用（大纲分析等短任务） ──────────────────
-async def complete_chat(
-    messages: list[dict],
+async def _complete_with_payload(
+    payload: dict,
     cfg: TextModelConfig,
     *,
     timeout: float = 180,
-    max_tokens: int = 4096,
 ) -> str:
-    """非流式 /chat/completions 调用，直接返回完整响应文本。
+    """非流式调用调度器：根据协议分发到对应实现。"""
+    if cfg.is_anthropic:
+        return await _complete_anthropic_messages(payload, cfg, timeout=timeout)
 
-    用于大纲生成、偏离检测等不需要流式输出的短任务。
-    非流式调用不受推理模型思考阶段问题的影响——
-    API 会在思考完成后返回 content。
-    """
-    payload = {
-        "model": cfg.model,
-        "messages": messages,
-        "stream": False,
-        "max_tokens": max_tokens,
-    }
+    # OpenAI 兼容协议
     last_exc: Exception | None = None
     for attempt in range(1, _STREAM_RETRIES + 2):
         try:
@@ -274,11 +476,11 @@ async def complete_chat(
                 resp.raise_for_status()
                 data = resp.json()
                 msg = data["choices"][0]["message"]
-                return msg.get("content") or msg.get("reasoning_content") or ""
+                return msg.get("content") or ""
         except httpx.RemoteProtocolError as exc:
             last_exc = exc
             logger.warning(
-                "complete_chat attempt %d/%d failed: %s",
+                "complete attempt %d/%d failed: %s",
                 attempt,
                 _STREAM_RETRIES + 1,
                 exc,
@@ -287,6 +489,27 @@ async def complete_chat(
                 await asyncio.sleep(_STREAM_RETRY_DELAY)
             continue
     raise UpstreamError(f"上游连接中断（已重试 {_STREAM_RETRIES} 次）: {last_exc}")
+
+
+async def complete_chat(
+    messages: list[dict],
+    cfg: TextModelConfig,
+    *,
+    timeout: float = 180,
+    max_tokens: int = 4096,
+) -> str:
+    """非流式调用，直接返回完整响应文本。
+
+    用于大纲生成、偏离检测等不需要流式输出的短任务。
+    支持 OpenAI 兼容和 Anthropic 原生两种协议。
+    """
+    payload = {
+        "model": cfg.model,
+        "messages": messages,
+        "stream": False,
+        "max_tokens": max_tokens,
+    }
+    return await _complete_with_payload(payload, cfg, timeout=timeout)
 
 
 # ─── 流式聊天 ────────────────────────────────────────
@@ -359,26 +582,7 @@ async def generate_novel(
         "stream": False,
         "max_tokens": 16384,
     }
-    last_exc: Exception | None = None
-    for attempt in range(1, _STREAM_RETRIES + 2):
-        try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                resp = await client.post(
-                    f"{cfg.base_url}/chat/completions",
-                    json=payload,
-                    headers=_auth_headers(cfg),
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                msg = data["choices"][0]["message"]
-                return msg.get("content") or msg.get("reasoning_content") or ""
-        except httpx.RemoteProtocolError as exc:
-            last_exc = exc
-            logger.warning("generate_novel attempt %d/%d failed: %s", attempt, _STREAM_RETRIES + 1, exc)
-            if attempt <= _STREAM_RETRIES:
-                await asyncio.sleep(_STREAM_RETRY_DELAY)
-            continue
-    raise UpstreamError(f"上游连接中断（已重试 {_STREAM_RETRIES} 次）: {last_exc}")
+    return await _complete_with_payload(payload, cfg, timeout=timeout)
 
 
 async def split_scenes(
@@ -408,32 +612,14 @@ async def split_scenes(
         + user_messages,
         "stream": False,
     }
-    last_exc: Exception | None = None
-    for attempt in range(1, _STREAM_RETRIES + 2):
-        try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                resp = await client.post(
-                    f"{cfg.base_url}/chat/completions",
-                    json=payload,
-                    headers=_auth_headers(cfg),
-                )
-                resp.raise_for_status()
-                msg = resp.json()["choices"][0]["message"]
-                raw = msg.get("content") or msg.get("reasoning_content") or ""
+    raw = await _complete_with_payload(payload, cfg, timeout=timeout)
 
-            scenes = _extract_json_array(raw)
-            if not isinstance(scenes, list) or not all(isinstance(s, str) for s in scenes):
-                raise UpstreamError("Scene split response must be a JSON array of strings")
-            if len(scenes) != page_count:
-                raise UpstreamError(f"Expected {page_count} scenes, got {len(scenes)}")
-            return scenes
-        except httpx.RemoteProtocolError as exc:
-            last_exc = exc
-            logger.warning("split_scenes attempt %d/%d failed: %s", attempt, _STREAM_RETRIES + 1, exc)
-            if attempt <= _STREAM_RETRIES:
-                await asyncio.sleep(_STREAM_RETRY_DELAY)
-            continue
-    raise UpstreamError(f"上游连接中断（已重试 {_STREAM_RETRIES} 次）: {last_exc}")
+    scenes = _extract_json_array(raw)
+    if not isinstance(scenes, list) or not all(isinstance(s, str) for s in scenes):
+        raise UpstreamError("Scene split response must be a JSON array of strings")
+    if len(scenes) != page_count:
+        raise UpstreamError(f"Expected {page_count} scenes, got {len(scenes)}")
+    return scenes
 
 
 # ─── 便捷封装：选区 AI 助手 ──────────────────────────
@@ -456,6 +642,8 @@ async def stream_ai_assist(
     text: str,
     context: str,
     cfg: TextModelConfig,
+    *,
+    style_constraint: str = "",
 ) -> AsyncGenerator[str, None]:
     if action not in AI_ASSIST_PROMPTS:
         raise BadRequest(f"Unknown action: {action}")
@@ -465,6 +653,8 @@ async def stream_ai_assist(
         raise BadRequest("text or context is required for continue")
 
     system_prompt = AI_ASSIST_PROMPTS[action]
+    if style_constraint:
+        system_prompt = system_prompt + "\n\n" + style_constraint
     if action == "continue":
         user_content = f"已写好的正文：\n\n{text or context}\n\n请直接续写下一段："
     elif context:

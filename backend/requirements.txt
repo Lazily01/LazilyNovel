@@ -48,4 +48,9 @@ sentence-transformers==3.3.1
 # ─── 测试（dev 环境 / CI） ─────────────────────────
 pytest==8.3.3
 pytest-asyncio==0.24.0
+ruff==0.8.4
 # httpx 已在 HTTP 客户端组里安装，pytest 用同一份做 TestClient
+
+# ─── TTS / 有声书 ────────────────────────────────────
+edge-tts>=7.0.0
+pydub>=0.25.1

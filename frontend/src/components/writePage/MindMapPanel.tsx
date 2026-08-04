@@ -20,7 +20,7 @@ import {
   type MindmapNode,
   type MindmapResponse,
 } from '../../api';
-import { listGraphCharacters, type GraphCharacter } from '../../lib/api/stories';
+import { listGraphCharacters, searchStoryGraph, type GraphCharacter } from '../../lib/api/stories';
 
 interface Props {
   storyId: number;
@@ -70,7 +70,7 @@ export default function MindMapPanel({ storyId }: Props) {
             <GitBranch size={11} /> 情节脑图
           </TabBtn>
           <TabBtn active={tab === 'graph'} onClick={() => setTab('graph')}>
-            <Network size={11} /> 知识图谱
+            <Network size={11} /> 关系网络
           </TabBtn>
         </div>
       </div>
@@ -348,7 +348,6 @@ function GraphTab({ storyId }: { storyId: number }) {
       setNodes(graphNodes);
 
       // 拉取关系
-      const { searchStoryGraph } = await import('../../lib/api/stories');
       const graphData = await searchStoryGraph(storyId, '关系 人物 势力') as { edges?: any[] };
       const graphEdges: GraphEdge[] = (graphData?.edges || []).map((e: any) => ({
         source: e.source_node_name || e.source_node_uuid || '',
@@ -358,10 +357,10 @@ function GraphTab({ storyId }: { storyId: number }) {
       setEdges(graphEdges);
 
       if (graphNodes.length === 0) {
-        toast.info('图谱暂无数据，请先构建知识图谱');
+        toast.info('关系网络暂无数据，请先同步作品记忆');
       }
     } catch (err: any) {
-      toast.error('图谱加载失败', { description: err?.message || '未知错误' });
+      toast.error('关系网络加载失败', { description: err?.message || '未知错误' });
     } finally {
       setLoading(false);
     }
@@ -375,7 +374,7 @@ function GraphTab({ storyId }: { storyId: number }) {
     return (
       <div className="flex flex-col items-center justify-center py-12 text-stone-400">
         <Loader2 size={24} className="animate-spin mb-3" />
-        <span className="text-xs">正在加载知识图谱...</span>
+        <span className="text-xs">正在加载关系网络...</span>
       </div>
     );
   }
@@ -385,15 +384,14 @@ function GraphTab({ storyId }: { storyId: number }) {
       <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
         <Network size={32} className="text-emerald-300 mb-4" />
         <p className="text-xs text-stone-500 leading-relaxed mb-4">
-          从知识图谱中提取角色、势力、地点等实体<br />
-          构建实体关系网络图
+          作品记忆中暂时没有可展示的关系
         </p>
         <button
           onClick={fetchGraph}
           className="h-9 px-5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 transition flex items-center gap-1.5"
         >
           <RefreshCw size={12} />
-          加载图谱
+          加载关系网络
         </button>
       </div>
     );

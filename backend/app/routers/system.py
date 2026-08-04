@@ -16,10 +16,12 @@ from app.deps import get_current_user, get_db
 from app.models.chapter import Chapter
 from app.models.story import Story
 from app.models.user import User
+from app.models.writing_log import WritingLog
+from app.models.writing_goal import WritingGoal
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api", tags=["system"])
+router = APIRouter(prefix="/api", tags=["system"], dependencies=[Depends(get_current_user)])
 
 
 # ─── 首页统计 ────────────────────────────────────
@@ -37,24 +39,96 @@ def get_dashboard_stats(
     total_chars = sum(len((c.novel_content or "").strip()) for c in chapters)
 
     today = datetime.date.today()
-    weekly_trend = [
-        {"date": (today - datetime.timedelta(days=offset)).isoformat(), "chars": 0}
-        for offset in range(6, -1, -1)
-    ]
-    heatmap = [
-        {"date": (today - datetime.timedelta(days=offset)).isoformat(), "chars": 0}
-        for offset in range(89, -1, -1)
-    ]
+
+    # 从 writing_logs 查询真实数据
+    logs_q = db.query(WritingLog).filter(WritingLog.user_id == user.id)
+
+    # 今日字数
+    today_log = logs_q.filter(WritingLog.date == today).first()
+    today_chars = today_log.chars_written if today_log else 0
+
+    # 连续写作天数（从今天往前连续有记录的天数）
+    streak_days = 0
+    check_date = today
+    # 一次性拿出最近 90 天的日志做内存计算
+    recent_logs = {
+        log.date: log.chars_written
+        for log in logs_q.filter(WritingLog.date >= today - datetime.timedelta(days=90)).all()
+    }
+    while check_date in recent_logs and recent_logs[check_date] > 0:
+        streak_days += 1
+        check_date -= datetime.timedelta(days=1)
+
+    # 最近 7 天趋势
+    weekly_trend = []
+    for offset in range(6, -1, -1):
+        d = today - datetime.timedelta(days=offset)
+        weekly_trend.append({"date": d.isoformat(), "chars": recent_logs.get(d, 0)})
+
+    # 最近 90 天热力图
+    heatmap = []
+    for offset in range(89, -1, -1):
+        d = today - datetime.timedelta(days=offset)
+        heatmap.append({"date": d.isoformat(), "chars": recent_logs.get(d, 0)})
+
+    # 写作目标进度
+    goal = db.query(WritingGoal).filter(WritingGoal.user_id == user.id).first()
+    daily_goal = goal.daily_chars_target if goal and goal.enabled else 0
+    goal_progress = round(today_chars / daily_goal, 4) if daily_goal > 0 else 0.0
 
     return {
         "total_chars": total_chars,
-        "today_chars": 0,
-        "streak_days": 0,
+        "today_chars": today_chars,
+        "streak_days": streak_days,
         "story_count": stories_q.count(),
         "chapter_count": len(chapters),
         "weekly_trend": weekly_trend,
         "heatmap": heatmap,
+        "daily_goal": daily_goal,
+        "goal_progress": goal_progress,
     }
+
+
+# ─── 写作目标 ────────────────────────────────────
+from pydantic import BaseModel as _BaseModel
+
+
+class GoalOut(_BaseModel):
+    daily_chars_target: int = 1000
+    enabled: bool = True
+
+
+class GoalIn(_BaseModel):
+    daily_chars_target: int = 1000
+    enabled: bool = True
+
+
+@router.get("/goals", response_model=GoalOut)
+def get_goals(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    goal = db.query(WritingGoal).filter(WritingGoal.user_id == user.id).first()
+    if not goal:
+        return GoalOut()
+    return GoalOut(daily_chars_target=goal.daily_chars_target, enabled=goal.enabled)
+
+
+@router.put("/goals", response_model=GoalOut)
+def set_goals(
+    body: GoalIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    goal = db.query(WritingGoal).filter(WritingGoal.user_id == user.id).first()
+    if not goal:
+        goal = WritingGoal(user_id=user.id)
+        db.add(goal)
+    goal.daily_chars_target = max(100, body.daily_chars_target)
+    goal.enabled = body.enabled
+    db.commit()
+    db.refresh(goal)
+    return GoalOut(daily_chars_target=goal.daily_chars_target, enabled=goal.enabled)
 
 
 @router.get("/announcements")

@@ -46,9 +46,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 700,
     rolldownOptions: {
       output: {
-        // 注：rolldown 8 提示 advancedChunks 改名为 codeSplitting，但当前版本（@vitejs/plugin-react 为 vite 8）
-        // 的 codeSplitting 字段类型尚未对外暴露 groups 形式，advancedChunks 仍可正常工作
-        advancedChunks: {
+        codeSplitting: {
           groups: [
             {
               name: 'react-vendor',

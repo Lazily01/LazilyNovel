@@ -17,7 +17,6 @@ import {
   ArrowLeft,
   ChevronRight,
   Loader2,
-  Network,
   PanelRightClose,
   PanelRightOpen,
   Plus,
@@ -168,6 +167,8 @@ interface RightAssistantProps {
   pendingAskQuote?: ChatQuote | null;
   /** 父级清空 pending 的回调（消费完毕） */
   onAskQuoteConsumed?: () => void;
+  /** 修稿替换编辑器文本 */
+  onReplaceSentence?: (original: string, suggestion: string) => void;
 }
 
 export function RightAssistant({
@@ -187,8 +188,9 @@ export function RightAssistant({
   chaptersCount,
   pendingAskQuote,
   onAskQuoteConsumed,
+  onReplaceSentence,
 }: RightAssistantProps) {
-  const [activeTab, setActiveTab] = useState<AssistantTab>('analysis');
+  const [activeTab, setActiveTab] = useState<AssistantTab>('chat');
   /** 当前激活的分析子面板：null=分析卡片网格，其他=具体面板 */
   const [activePanel, setActivePanel] = useState<string | null>(null);
   /** 设定面板的实体数据，由图谱构建完成时推送填充 */
@@ -197,7 +199,6 @@ export function RightAssistant({
 
   // pendingAskQuote 出现时自动切到 chat tab。
   // 用 useEffect + capturedAt 作 key，避免 quote 引用变化时反复切换、也避免在 render 阶段 setState。
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (pendingAskQuote) setActiveTab('chat');
   }, [pendingAskQuote?.capturedAt]);
@@ -315,6 +316,7 @@ export function RightAssistant({
             <ConsistencyPanel
               chapterId={currentChapterId}
               chapterTitle={currentChapterTitle}
+              onReplaceSentence={onReplaceSentence}
             />
           ) : (
             <div className="-mx-4 -mt-4 px-4 py-3">
@@ -341,25 +343,11 @@ export function RightAssistant({
             currentVolumeId={currentVolumeId}
             chaptersCount={chaptersCount}
             onGraphBuilt={fetchEntities}
+            onOpenGraph={() => setShowGraph(true)}
           />
         ) : (
           <AssistantAnalysisPanel onCardClick={(key) => setActivePanel(key)} />
         )}
-      </div>
-      <div className="px-4 py-3 border-t border-stone-100 shrink-0 flex gap-2">
-        <button
-          onClick={() => setShowGraph(true)}
-          className="flex-1 h-9 rounded-full border border-stone-200 text-xs font-medium text-stone-600 hover:bg-stone-50 transition flex items-center justify-center gap-1.5"
-        >
-          <Network size={14} /> 知识图谱
-        </button>
-        <button
-          disabled
-          className="flex-1 h-9 rounded-full bg-stone-900 text-xs font-medium text-white opacity-40 cursor-not-allowed"
-          title="即将开放"
-        >
-          添加写作笔记
-        </button>
       </div>
       <GraphOverlay storyId={storyId} open={showGraph} onClose={() => setShowGraph(false)} />
     </aside>
@@ -425,6 +413,7 @@ function AssistantSettingsPanel({
   currentVolumeId,
   chaptersCount,
   onGraphBuilt,
+  onOpenGraph,
 }: {
   onOpenCharacterList: () => void;
   storyId: number;
@@ -434,6 +423,7 @@ function AssistantSettingsPanel({
   currentVolumeId?: number | null;
   chaptersCount?: number;
   onGraphBuilt?: () => void;
+  onOpenGraph: () => void;
 }) {
   const [expandedType, setExpandedType] = useState<string | null>(null);
 
@@ -463,13 +453,14 @@ function AssistantSettingsPanel({
         currentVolumeId={currentVolumeId}
         chaptersCount={chaptersCount}
         onGraphBuilt={onGraphBuilt}
+        onOpenGraph={onOpenGraph}
       />
       <div className="flex items-center justify-between px-1 pb-3">
         <div className="text-xl font-bold text-stone-900">设定</div>
         <button
           onClick={onRefresh}
           className="flex h-8 w-8 items-center justify-center rounded-full text-stone-600 hover:bg-stone-100 transition"
-          title="从图谱刷新设定数据"
+          title="从作品记忆刷新设定"
         >
           <Plus size={19} />
         </button>
@@ -489,7 +480,7 @@ function AssistantSettingsPanel({
               {isExpanded && entities[key] && (
                 <div className="ml-4 mt-1 mb-2 space-y-1">
                   {entities[key].length === 0 ? (
-                    <p className="text-[10px] text-stone-400 py-2">暂无数据，构建图谱后自动识别</p>
+                    <p className="text-[10px] text-stone-400 py-2">暂无数据，同步作品记忆后自动整理</p>
                   ) : (
                     entities[key].map((entity) => (
                       <div

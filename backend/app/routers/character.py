@@ -7,11 +7,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from app.deps import get_owned_story
+from app.deps import get_current_user, get_owned_story
 from app.models.story import Story
 from app.schemas.graph import CharacterBatchEnrichIn, CharacterEnrichIn
 
-router = APIRouter(prefix="/api", tags=["characters"])
+router = APIRouter(prefix="/api", tags=["characters"], dependencies=[Depends(get_current_user)])
 
 
 @router.post("/stories/{story_id}/enrich-character")

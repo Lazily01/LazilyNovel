@@ -18,6 +18,7 @@ import {
   FileText,
   Layers,
   Loader2,
+  Network,
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
@@ -42,6 +43,8 @@ interface Props {
   chaptersCount?: number;
   /** 图谱构建完成后回调（让设定面板刷新实体） */
   onGraphBuilt?: () => void;
+  /** 打开已同步作品记忆的关系网络 */
+  onOpenGraph?: () => void;
 }
 
 type BuildKind = 'chapter' | 'volume' | 'full';
@@ -52,6 +55,7 @@ export default function GraphStatusBar({
   currentVolumeId,
   chaptersCount,
   onGraphBuilt,
+  onOpenGraph,
 }: Props) {
   const [status, setStatus] = useState<GraphStatus | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
@@ -77,7 +81,7 @@ export default function GraphStatusBar({
 
   useEffect(() => {
     refreshStatus();
-  }, [storyId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [storyId]);
 
   // 轮询 task 进度
   const pollTask = (taskId: string) => {
@@ -90,13 +94,13 @@ export default function GraphStatusBar({
         if (task.status === 'completed') {
           stopPoll();
           setBuilding(false);
-          toast.success('图谱构建完成');
+          toast.success('作品记忆同步完成');
           refreshStatus();
           onGraphBuilt?.();
         } else if (task.status === 'failed') {
           stopPoll();
           setBuilding(false);
-          toast.error('图谱构建失败', { description: task.error || '未知错误' });
+          toast.error('作品记忆同步失败', { description: task.error || '未知错误' });
         }
       } catch {
         // 单次轮询失败不致命，继续
@@ -141,14 +145,14 @@ export default function GraphStatusBar({
       } else {
         // 没有 task_id（理论上不会发生，但兜底）
         setBuilding(false);
-        toast.success('图谱构建已提交');
+        toast.success('作品记忆同步已提交');
         setTimeout(refreshStatus, 2000);
         onGraphBuilt?.();
       }
     } catch (err: unknown) {
       setBuilding(false);
       const msg = err instanceof Error ? err.message : String(err);
-      toast.error('提交构建失败', { description: msg });
+      toast.error('提交同步失败', { description: msg });
     }
   };
 
@@ -167,14 +171,14 @@ export default function GraphStatusBar({
       <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2.5 mb-3">
         <div className="flex items-center gap-2 mb-1.5">
           <Loader2 size={13} className="animate-spin text-emerald-600" />
-          <span className="text-xs font-semibold text-emerald-900">正在构建图谱</span>
+          <span className="text-xs font-semibold text-emerald-900">正在同步作品记忆</span>
           <span className="text-[10px] text-emerald-700/70 tabular-nums ml-auto">
             {buildProgress}%
           </span>
           <button
             onClick={handleCancel}
             className="text-[10px] text-emerald-700/70 hover:text-rose-600 transition"
-            title="中断构建（已灌入的章节会保留）"
+            title="中断同步（已完成的章节会保留）"
           >
             中断
           </button>
@@ -197,15 +201,25 @@ export default function GraphStatusBar({
   if (built) {
     return (
       <div className="rounded-xl border border-stone-200 bg-stone-50/60 px-3 py-2.5 mb-3">
-        <div className="flex items-center gap-2">
+        <div className="flex items-start gap-2">
           <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
-          <span className="text-xs font-medium text-stone-700">
-            图谱已构建
-          </span>
-          <span className="text-[10px] text-stone-500">
-            · {status!.character_count} 角色 / {status!.foreshadowing_count} 伏笔
-          </span>
-          <div className="ml-auto relative">
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-stone-700">作品记忆已同步</div>
+            <div className="mt-0.5 text-[10px] text-stone-500">
+              {status!.character_count} 角色 / {status!.foreshadowing_count} 伏笔
+            </div>
+          </div>
+        </div>
+        <div className="mt-2 flex items-center justify-end gap-1 border-t border-stone-200/70 pt-2">
+          {onOpenGraph && (
+            <button
+              onClick={onOpenGraph}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-stone-600 transition hover:bg-stone-100"
+            >
+              <Network size={11} /> 关系网络
+            </button>
+          )}
+          <div className="relative">
             <button
               onClick={() => setMenuOpen((v) => !v)}
               className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-md text-stone-600 hover:bg-stone-100 transition"
@@ -232,14 +246,14 @@ export default function GraphStatusBar({
       <div className="flex items-center gap-2">
         <ShieldCheck size={13} className="text-amber-600 shrink-0" />
         <span className="text-xs font-medium text-amber-900">
-          {loadingStatus ? '检查图谱状态…' : '图谱未构建'}
+          {loadingStatus ? '检查作品记忆…' : '作品记忆待同步'}
         </span>
         <div className="ml-auto relative">
           <button
             onClick={() => setMenuOpen((v) => !v)}
             className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-md bg-amber-500 text-white hover:bg-amber-600 transition"
           >
-            构建图谱 <ChevronDown size={10} />
+            同步记忆 <ChevronDown size={10} />
           </button>
           {menuOpen && (
             <BuildMenu
@@ -260,7 +274,7 @@ export default function GraphStatusBar({
       </div>
       {!loadingStatus && (
         <div className="mt-1 text-[10px] text-amber-800/70 leading-relaxed">
-          AI 会从你的正文里识别角色、伏笔、关系，让一致性检查 / 走向预测能工作。
+          同步后将整理角色、伏笔、关系与关键事件。
         </div>
       )}
       {confirmFull && (
@@ -295,14 +309,14 @@ function BuildMenu({
       <div className="absolute right-0 top-full mt-1 z-40 w-44 rounded-lg border border-stone-200 bg-white shadow-lg py-1">
         <MenuItem
           icon={FileText}
-          label="构建当前章节"
+          label="同步当前章节"
           hint="推荐 · 约 10-30 秒"
           disabled={!currentChapterId}
           onClick={() => onPick('chapter')}
         />
         <MenuItem
           icon={Layers}
-          label="构建当前卷"
+          label="同步当前卷"
           hint="复盘一卷时用"
           disabled={!currentVolumeId}
           onClick={() => onPick('volume')}
@@ -310,7 +324,7 @@ function BuildMenu({
         <div className="my-1 h-px bg-stone-100" />
         <MenuItem
           icon={BookOpen}
-          label="全量构建"
+          label="同步整部作品"
           hint="⚠️ 章节多会很慢"
           danger
           onClick={() => onPick('full')}
@@ -376,13 +390,13 @@ function ConfirmFullDialog({
         <div className="flex items-start gap-2 mb-3">
           <AlertTriangle size={18} className="text-amber-500 shrink-0 mt-0.5" />
           <div>
-            <div className="text-sm font-bold text-stone-900">确认全量构建？</div>
+            <div className="text-sm font-bold text-stone-900">确认同步整部作品？</div>
             <p className="mt-1 text-xs text-stone-600 leading-relaxed">
-              你这个故事有 <b>{chaptersCount}</b> 章。全量构建预计需要约{' '}
+              这部作品有 <b>{chaptersCount}</b> 章。完整同步预计需要约{' '}
               <b>{estMinutes} 分钟</b>，消耗约 <b>{(estTokens / 1000).toFixed(0)}k token</b>。
             </p>
             <p className="mt-1.5 text-xs text-stone-500 leading-relaxed">
-              建议先用「构建当前章节」试一小段，确认效果再决定要不要全量。
+              建议先用「同步当前章节」确认效果，再决定是否同步整部作品。
               <br />
               超过 200k 字的章节会被自动截断（前面的优先）。
             </p>
@@ -399,7 +413,7 @@ function ConfirmFullDialog({
             onClick={onConfirm}
             className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-500 text-white hover:bg-amber-600 transition"
           >
-            确认全量构建
+            确认同步
           </button>
         </div>
       </div>

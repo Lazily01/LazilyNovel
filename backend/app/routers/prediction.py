@@ -8,14 +8,15 @@ from __future__ import annotations
 import re
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.deps import get_db, get_owned_story, get_text_config
+from app.deps import get_current_user, get_db, get_owned_story, get_text_config
 from app.models.chapter import Chapter
 from app.models.story import Story
 from app.schemas.graph import InterviewIn, ReactChatIn, SimulationIn
-from app.services.prediction_service import generate_ontology, predict_story_direction
+from app.services.prediction_service import generate_ontology, predict_fast, predict_story_direction
 from app.services.simulation_service import simulate_characters
 from app.services.interview_service import interview_character
 from app.services.text_model import TextModelConfig
@@ -24,28 +25,62 @@ from ._prediction_helpers import resolve_world_snapshot
 
 logger = get_logger("routers.prediction")
 
-router = APIRouter(prefix="/api", tags=["prediction"])
+router = APIRouter(prefix="/api", tags=["prediction"], dependencies=[Depends(get_current_user)])
 
 
-# ─── 走向预测（ReACT 模式） ───────────────────────────
+# ─── 走向预测（快速 / 深度两档） ───────────────────────
+
+
+class PredictModeIn(BaseModel):
+    mode: str = "fast"  # "fast" | "deep"
 
 
 @router.post("/stories/{story_id}/predict")
 async def predict(
+    payload: PredictModeIn = PredictModeIn(),
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
     cfg: TextModelConfig = Depends(get_text_config),
 ):
+    if payload.mode == "deep":
+        # 深度模式：图谱 + ReACT 多轮
+        chapters = (
+            db.query(Chapter)
+            .filter(Chapter.story_id == story.id)
+            .limit(1)
+            .all()
+        )
+        if not chapters:
+            from app.exceptions import BadRequest
+            raise BadRequest("没有章节内容可供预测")
+        return await predict_story_direction(cfg, story_id=story.id)
+
+    # 快速模式：读最近 5 章文本，一次 LLM 调用
     chapters = (
         db.query(Chapter)
         .filter(Chapter.story_id == story.id)
-        .limit(1)
+        .order_by(Chapter.chapter_number.desc())
+        .limit(5)
         .all()
     )
     if not chapters:
         from app.exceptions import BadRequest
         raise BadRequest("没有章节内容可供预测")
-    return await predict_story_direction(cfg, story_id=story.id)
+
+    # 拼接章节文本（每章截取前 2000 字）
+    parts = []
+    for ch in reversed(chapters):  # 按章节顺序
+        text = re.sub(r"<[^>]+>", "", ch.novel_content or "")[:2000]
+        if text.strip():
+            title = ch.title or f"第{ch.chapter_number}章"
+            parts.append(f"【{title}】\n{text}")
+
+    if not parts:
+        from app.exceptions import BadRequest
+        raise BadRequest("章节内容为空，无法预测")
+
+    chapters_text = "\n\n".join(parts)
+    return await predict_fast(cfg, chapters_text)
 
 
 # ─── 角色推演模拟 ──────────────────────────────────────

@@ -104,7 +104,7 @@ export default function NameForge() {
   // 把结果按行拆开渲染成可单独点击复制的卡片
   const lines = output
     .split('\n')
-    .map((l) => l.replace(/^[\d\.、）)\s]+/, '').trim())
+    .map((l) => l.replace(/^[\d.、）)\s]+/, '').trim())
     .filter(Boolean);
 
   return (

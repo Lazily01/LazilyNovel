@@ -90,6 +90,7 @@ def serialize_story(story: Story) -> dict[str, Any]:
         "ref_image": story.ref_image,
         "has_character_profiles": story_has_character_profiles(story),
         "has_ref_image": story_has_ref_image(story),
+        "has_style_constraint": bool(story.style_constraint),
         "length_type": story.length_type or "long",
         "perspective": story.perspective or "third",
         "audience": story.audience or "all",

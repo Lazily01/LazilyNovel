@@ -18,8 +18,11 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Clapperboard,
   Compass,
   Drama,
+  Film,
+  Headphones,
   Lightbulb,
   MessageCircle,
   Scissors,
@@ -34,6 +37,9 @@ import InterviewPanel from './writePage/InterviewPanel';
 import NameForge from './aiTools/NameForge';
 import InspirationSeed from './aiTools/InspirationSeed';
 import NovelSplitter from './aiTools/NovelSplitter';
+import ScriptConverter from './aiTools/ScriptConverter';
+import StoryboardExporter from './aiTools/StoryboardExporter';
+import AudiobookStudio from './aiTools/AudiobookStudio';
 
 interface Props {
   active: SidebarKey;
@@ -41,7 +47,7 @@ interface Props {
   onOpenApiKey: () => void;
 }
 
-type ToolKey = 'prediction' | 'simulation' | 'interview' | 'split' | 'inspiration' | 'name-forge';
+type ToolKey = 'prediction' | 'simulation' | 'interview' | 'split' | 'inspiration' | 'name-forge' | 'script' | 'storyboard' | 'audiobook';
 
 interface ToolCard {
   key: ToolKey;
@@ -61,7 +67,7 @@ const AI_TOOLS: ToolCard[] = [
   {
     key: 'prediction',
     title: '走向预测',
-    description: '基于故事知识图谱，AI 推演剧情可能的下一步走向。',
+    description: '结合整部作品记忆，推演剧情可能的下一步走向。',
     icon: Compass,
     cardClass: 'bg-violet-50/70 hover:bg-violet-50',
     iconClass: 'text-violet-600',
@@ -123,6 +129,39 @@ const AI_TOOLS: ToolCard[] = [
     needsStory: false,
     available: true,
   },
+  {
+    key: 'script',
+    title: '短剧改编',
+    description: '章节一键改编为标准短剧剧本：场景头、角色动作、对白、镜头指示。',
+    icon: Clapperboard,
+    cardClass: 'bg-orange-50/70 hover:bg-orange-50',
+    iconClass: 'text-orange-600',
+    badge: 'NEW',
+    needsStory: true,
+    available: true,
+  },
+  {
+    key: 'storyboard',
+    title: '分镜脚本',
+    description: '章节 → 结构化分镜脚本，含 AI 绘图/视频 prompt，可直接导入视频工具。',
+    icon: Film,
+    cardClass: 'bg-indigo-50/70 hover:bg-indigo-50',
+    iconClass: 'text-indigo-600',
+    badge: 'NEW',
+    needsStory: true,
+    available: true,
+  },
+  {
+    key: 'audiobook',
+    title: '有声书',
+    description: '多角色配音有声书：自动拆分对白、分配音色、合成完整音频。',
+    icon: Headphones,
+    cardClass: 'bg-teal-50/70 hover:bg-teal-50',
+    iconClass: 'text-teal-600',
+    badge: 'NEW',
+    needsStory: true,
+    available: true,
+  },
 ];
 
 export default function AIToolsPage({ active, onNavigate, onOpenApiKey }: Props) {
@@ -165,7 +204,7 @@ export default function AIToolsPage({ active, onNavigate, onOpenApiKey }: Props)
     // 这分支只在 needsStory=false 的工具被选时进入；needsStory=true 的工具会先进 pickStoryFor 流程
     if (tool && !tool.needsStory) {
       return (
-        <div className="h-screen flex bg-[#f6f4ff] p-3 gap-3 text-stone-800">
+        <div className="h-screen flex flex-col md:flex-row bg-[#f6f4ff] p-3 gap-3 text-stone-800">
           <Sidebar active={active} onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
           <main className="flex-1 min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden flex flex-col">
             <div className="h-14 px-5 border-b border-stone-200/70 flex items-center justify-between shrink-0">
@@ -197,7 +236,7 @@ export default function AIToolsPage({ active, onNavigate, onOpenApiKey }: Props)
   if (activeTool && activeStory) {
     const tool = AI_TOOLS.find((t) => t.key === activeTool);
     return (
-      <div className="h-screen flex bg-[#f6f4ff] p-3 gap-3 text-stone-800">
+      <div className="h-screen flex flex-col md:flex-row bg-[#f6f4ff] p-3 gap-3 text-stone-800">
         <Sidebar active={active} onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
         <main className="flex-1 min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden flex flex-col">
           <div className="h-14 px-5 border-b border-stone-200/70 flex items-center justify-between shrink-0">
@@ -232,6 +271,15 @@ export default function AIToolsPage({ active, onNavigate, onOpenApiKey }: Props)
             {activeTool === 'interview' && (
               <InterviewPanel storyId={activeStory.id} />
             )}
+            {activeTool === 'script' && (
+              <ScriptConverter storyId={activeStory.id} />
+            )}
+            {activeTool === 'storyboard' && (
+              <StoryboardExporter storyId={activeStory.id} />
+            )}
+            {activeTool === 'audiobook' && (
+              <AudiobookStudio storyId={activeStory.id} />
+            )}
           </div>
         </main>
       </div>
@@ -242,7 +290,7 @@ export default function AIToolsPage({ active, onNavigate, onOpenApiKey }: Props)
   if (pickStoryFor) {
     const tool = AI_TOOLS.find((t) => t.key === pickStoryFor);
     return (
-      <div className="h-screen flex bg-[#f6f4ff] p-3 gap-3 text-stone-800">
+      <div className="h-screen flex flex-col md:flex-row bg-[#f6f4ff] p-3 gap-3 text-stone-800">
         <Sidebar active={active} onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
         <main className="flex-1 min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden flex flex-col">
           <div className="h-14 px-5 border-b border-stone-200/70 flex items-center justify-between shrink-0">
@@ -267,7 +315,7 @@ export default function AIToolsPage({ active, onNavigate, onOpenApiKey }: Props)
             )}
             {!loadingStories && stories && stories.length > 0 && (
               <>
-                <div className="text-xs text-stone-500 mb-3">这个工具基于故事的知识图谱运行，请挑一个故事</div>
+                <div className="text-xs text-stone-500 mb-3">选择一部作品</div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {stories.map((s) => (
                     <button
@@ -301,7 +349,7 @@ export default function AIToolsPage({ active, onNavigate, onOpenApiKey }: Props)
 
   // ─── 渲染：工具列表（默认） ─────────────────
   return (
-    <div className="h-screen flex bg-[#f6f4ff] p-3 gap-3 text-stone-800">
+    <div className="h-screen flex flex-col md:flex-row bg-[#f6f4ff] p-3 gap-3 text-stone-800">
       <Sidebar active={active} onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
 
       <main className="flex-1 min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden flex flex-col">

@@ -12,12 +12,10 @@
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass, field
-from typing import Any
 
 from app.core.logging import get_logger
-from app.services.novel_graph_service import get_graphiti, search_graph
+from app.services.novel_graph_service import search_graph
 
 logger = get_logger("services.insight_forge")
 
@@ -67,7 +65,7 @@ class InsightForgeResult:
 
     def to_text(self) -> str:
         parts = [
-            f"## 深度洞察分析",
+            "## 深度洞察分析",
             f"分析问题: {self.query}",
             f"数据统计: {self.total_facts}条事实, {self.total_entities}个实体, {self.total_relationships}条关系",
         ]
@@ -195,7 +193,10 @@ async def _decompose_query(
         if not ep:
             return []
         api_key = llm_endpoint_service.decode_api_key(ep)
-        cfg = TextModelConfig(api_key=api_key, base_url=ep.base_url, model=ep.model)
+        cfg = TextModelConfig(
+            api_key=api_key, base_url=ep.base_url, model=ep.model,
+            protocol=getattr(ep, "protocol", "openai"),
+        )
     finally:
         db.close()
 

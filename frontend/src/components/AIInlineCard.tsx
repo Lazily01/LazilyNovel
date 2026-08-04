@@ -76,7 +76,7 @@ export function AIInlineCard({
     if (startedRef.current) return;
     startedRef.current = true;
     ai.start({ action, text: selectedText, context });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, []);
 
   // 流式过程中自动滚到底

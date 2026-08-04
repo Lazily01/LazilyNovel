@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
@@ -53,6 +53,7 @@ def _save_scenes(chapter: Chapter, scenes: list[str]) -> None:
 # ─── 生成分镜 ─────────────────────────────────────
 @router.post("/{chapter_id}/generate-scenes")
 async def generate_scenes(
+    request: Request,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
     cfg: TextModelConfig = Depends(get_text_config),

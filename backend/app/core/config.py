@@ -121,6 +121,12 @@ class Settings(BaseSettings):
     # ─── deprecated（PR2 之前用的全局共享 token） ─────────
     api_token: str = ""
 
+    # ─── TTS / 有声书 ────────────────────────────────
+    tts_default_engine: str = "edge"  # "edge" | "minimax"
+    minimax_api_key: str = ""
+    minimax_base_url: str = "https://api.minimax.chat"
+    audio_output_dir: str = "data/audio"
+
     # ─── 派生属性 / 校验 ──────────────────────────────────
     @field_validator("cors_origins", mode="before")
     @classmethod

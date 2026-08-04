@@ -141,7 +141,7 @@ def build_embedder_from_endpoint(
         logger.info("检测到 Ollama embedding 端点: %s / %s", base_url, model)
         return OllamaEmbedder(model=model, base_url=base_url.rstrip("/"))
 
-    from graphiti_core.embedder.openai import OpenAIEmbedder, OpenAIEmbedderConfig
+    from graphiti_core.embedder.openai import OpenAIEmbedderConfig
 
     dim = embedding_dim or 1024
     config = OpenAIEmbedderConfig(

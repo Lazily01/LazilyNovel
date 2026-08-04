@@ -1,5 +1,5 @@
 /** 故事 / 卷 API + 类型。*/
-import { request, requestRaw } from './client';
+import { request, requestRaw, streamSse } from './client';
 
 export type StoryPerspective = 'first' | 'third';
 export type StoryAudience = 'female' | 'male' | 'all';
@@ -23,6 +23,7 @@ export interface Story extends StoryMeta {
   ref_image?: string | null;
   has_character_profiles?: boolean;
   has_ref_image?: boolean;
+  has_style_constraint?: boolean;
   created_at: string;
 }
 
@@ -120,6 +121,8 @@ export interface DashboardStats {
   chapter_count: number;
   weekly_trend: TrendPoint[];
   heatmap: TrendPoint[];
+  daily_goal: number;
+  goal_progress: number;
 }
 
 export function fetchDashboardStats(): Promise<DashboardStats> {
@@ -140,6 +143,16 @@ export function fetchAnnouncements(): Promise<AnnouncementsResponse> {
 // 导入导出
 export async function exportStory(id: number): Promise<Blob> {
   const res = await requestRaw(`/api/stories/${id}/export`, { method: 'GET' });
+  return res.blob();
+}
+
+export async function exportStoryMarkdown(id: number): Promise<Blob> {
+  const res = await requestRaw(`/api/stories/${id}/export/markdown`, { method: 'GET' });
+  return res.blob();
+}
+
+export async function exportStoryTxt(id: number): Promise<Blob> {
+  const res = await requestRaw(`/api/stories/${id}/export/txt`, { method: 'GET' });
   return res.blob();
 }
 
@@ -224,14 +237,16 @@ export interface PredictionBranch {
 }
 
 export interface PredictionResult {
-  world_snapshot: WorldSnapshot;
+  world_snapshot: WorldSnapshot | null;
   branches: PredictionBranch[];
   analysis_summary: string;
   writing_suggestions: string[];
+  react_trace?: unknown[];
+  mode?: 'fast' | 'deep';
 }
 
-export function predictStoryDirection(storyId: number): Promise<PredictionResult> {
-  return request(`/api/stories/${storyId}/predict`, { method: 'POST' });
+export function predictStoryDirection(storyId: number, mode: 'fast' | 'deep' = 'fast'): Promise<PredictionResult> {
+  return request(`/api/stories/${storyId}/predict`, { method: 'POST', body: { mode } });
 }
 
 // ─── 知识图谱 ────────────────────────────────────────
@@ -559,5 +574,118 @@ export interface ConsistencyResponse {
 
 export function consistencyCheck(chapterId: number): Promise<ConsistencyResponse> {
   return request(`/api/chapters/${chapterId}/consistency-check`, { method: 'POST' });
+}
+
+// ─── 修稿建议 ──────────────────────────────────────
+export interface RevisePayload {
+  sentence: string;
+  issue: string;
+  context_before?: string;
+  context_after?: string;
+}
+
+export interface ReviseResult {
+  original: string;
+  suggestion: string;
+  explanation: string;
+}
+
+export function reviseSentence(chapterId: number, payload: RevisePayload): Promise<ReviseResult> {
+  return request(`/api/chapters/${chapterId}/revise`, { method: 'POST', body: payload });
+}
+
+// ─── 文风约束 ──────────────────────────────────────
+export interface StyleConstraint {
+  tone?: string;
+  pacing?: string;
+  pov?: string;
+  dialogue_style?: string;
+  description_density?: string;
+  sentence_rhythm?: string;
+  taboos?: string[];
+  [key: string]: unknown;
+}
+
+export function getStyleConstraint(storyId: number): Promise<{ constraint: StyleConstraint | null }> {
+  return request(`/api/stories/${storyId}/style-constraint`);
+}
+
+export function setStyleConstraint(
+  storyId: number,
+  payload: { text?: string; constraint?: StyleConstraint },
+): Promise<{ ok: boolean; constraint?: StyleConstraint; error?: string }> {
+  return request(`/api/stories/${storyId}/style-constraint`, { method: 'PUT', body: payload, timeoutMs: 60_000 });
+}
+
+export function deleteStyleConstraint(storyId: number): Promise<{ ok: boolean }> {
+  return request(`/api/stories/${storyId}/style-constraint`, { method: 'DELETE' });
+}
+
+// ─── 短剧剧本转换 ──────────────────────────────
+export function convertScript(
+  storyId: number,
+  payload: { chapter_ids: number[]; style?: string; max_episodes?: number },
+  onDelta: (delta: string) => void,
+  onDone: () => void,
+  onError: (err: string) => void,
+): AbortController {
+  const ctrl = new AbortController();
+  (async () => {
+    try {
+      for await (const ev of streamSse(`/api/stories/${storyId}/convert-script`, {
+        body: payload,
+        signal: ctrl.signal,
+      })) {
+        if (ev.event === 'delta') {
+          onDelta(ev.data);
+        } else if (ev.event === 'done') {
+          onDone();
+          return;
+        } else if (ev.event === 'error') {
+          let msg = ev.data;
+          try { msg = JSON.parse(ev.data)?.error || ev.data; } catch { /* keep raw */ }
+          onError(msg);
+          return;
+        }
+      }
+      onDone();
+    } catch (e) {
+      if (!ctrl.signal.aborted) onError(e instanceof Error ? e.message : String(e));
+    }
+  })();
+  return ctrl;
+}
+
+// ─── 分镜脚本导出 ──────────────────────────────
+export interface StoryboardShot {
+  scene: number;
+  shot: number;
+  scene_description: string;
+  camera: string;
+  action: string;
+  dialogue: string;
+  speaker: string;
+  emotion: string;
+  duration_sec: number;
+  image_prompt: string;
+  video_prompt: string;
+  sfx: string;
+}
+
+export interface StoryboardResult {
+  shots: StoryboardShot[];
+  markdown: string;
+  total_duration_sec: number;
+}
+
+export function generateStoryboardScript(
+  chapterId: number,
+  payload: { style?: string; shots_per_scene?: number },
+): Promise<StoryboardResult> {
+  return request(`/api/chapters/${chapterId}/storyboard-script`, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 120_000,
+  });
 }
 

@@ -5,9 +5,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-router = APIRouter(prefix="/api", tags=["tasks"])
+from app.deps import get_current_user
+
+router = APIRouter(prefix="/api", tags=["tasks"], dependencies=[Depends(get_current_user)])
 
 
 @router.get("/tasks/{task_id}")

@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import asyncio
-import json
+import re
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.exceptions import BadRequest, UpstreamError
+from app.exceptions import BadRequest
 
 logger = get_logger("services.novel_graph")
 
@@ -203,6 +203,14 @@ async def get_graphiti():
                     return None
 
                 api_key = llm_endpoint_service.decode_api_key(ep)
+
+                # Graphiti 的提取客户端只支持 OpenAI 兼容协议
+                if getattr(ep, "protocol", "openai") == "anthropic":
+                    logger.warning(
+                        "当前激活的文本端点「%s」使用 Anthropic 原生协议，"
+                        "Graphiti 图谱构建需要 OpenAI 兼容端点，可能无法正常工作",
+                        ep.name,
+                    )
 
                 llm_config = LLMConfig(
                     api_key=api_key,
@@ -971,6 +979,7 @@ async def _generate_dynamic_ontology(
             api_key=api_key,
             base_url=ep.base_url,
             model=ep.model,
+            protocol=getattr(ep, "protocol", "openai"),
         )
     finally:
         db.close()
@@ -996,7 +1005,6 @@ async def _generate_dynamic_ontology(
         return None
 
     # 解析 JSON
-    import re as _re
     raw = raw.strip()
     if raw.startswith("```"):
         lines = raw.split("\n")
@@ -1010,7 +1018,7 @@ async def _generate_dynamic_ontology(
         import json as _json
         ontology = _json.loads(raw)
     except _json.JSONDecodeError:
-        match = _re.search(r"\{[\s\S]*\}", raw)
+        match = re.search(r"\{[\s\S]*\}", raw)
         if not match:
             return None
         try:

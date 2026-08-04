@@ -1,4 +1,4 @@
-"""LLM 端点 CRUD 路由：用户管理多个 OpenAI 兼容端点。
+"""LLM 端点 CRUD 路由：用户管理多个 LLM 服务端点（OpenAI 兼容 / Anthropic 原生）。
 
 GET    /api/users/me/llm-endpoints                 列出全部
 POST   /api/users/me/llm-endpoints                 新建
@@ -24,6 +24,7 @@ from app.exceptions import BadRequest
 from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
 from app.models.user import User
 from app.services import llm_endpoint_service
+from app.services.text_model import normalize_text_protocol
 
 router = APIRouter(
     prefix="/api/users/me/llm-endpoints",
@@ -39,6 +40,7 @@ class TestConnectionRequest(BaseModel):
     base_url: str = Field(min_length=1, max_length=500)
     model: str = Field(min_length=1, max_length=200)
     api_key: str = Field(min_length=1)
+    protocol: str = "openai"  # openai | anthropic
 
 class LLMEndpointOut(BaseModel):
     id: int
@@ -52,6 +54,7 @@ class LLMEndpointOut(BaseModel):
     created_at: datetime.datetime
     updated_at: datetime.datetime
     extraction_mode: str = "json_schema"
+    protocol: str = "openai"
 
     model_config = {"from_attributes": True}
 
@@ -70,6 +73,7 @@ class LLMEndpointOut(BaseModel):
             created_at=e.created_at,
             updated_at=e.updated_at,
             extraction_mode=getattr(e, "extraction_mode", "json_schema"),
+            protocol=normalize_text_protocol(getattr(e, "protocol", "openai")),
         )
 
 
@@ -81,6 +85,7 @@ class LLMEndpointCreate(BaseModel):
     api_key: str = Field(min_length=1)
     is_active: bool = False
     extraction_mode: str = "json_schema"
+    protocol: str = "openai"  # openai | anthropic
 
 
 class LLMEndpointPatch(BaseModel):
@@ -89,6 +94,7 @@ class LLMEndpointPatch(BaseModel):
     model: str | None = None
     api_key: str | None = None  # 空 / None = 不改
     extraction_mode: str | None = None
+    protocol: str | None = None  # openai | anthropic
 
 
 # ─── Routes ───────────────────────────────────────
@@ -119,6 +125,7 @@ def create_(
         api_key=body.api_key,
         is_active=body.is_active,
         extraction_mode=body.extraction_mode,
+        protocol=body.protocol,
     )
     return LLMEndpointOut.from_orm_safe(e)
 
@@ -139,6 +146,7 @@ def patch_(
         model=body.model,
         api_key=body.api_key,
         extraction_mode=body.extraction_mode,
+        protocol=body.protocol,
     )
     return LLMEndpointOut.from_orm_safe(e)
 
@@ -170,7 +178,7 @@ async def test_connection(body: TestConnectionRequest):
     支持 text / image / embedding 三种类型。
     """
     if body.kind == LLMEndpointKind.text:
-        return await _test_text(body.base_url, body.model, body.api_key)
+        return await _test_text(body.base_url, body.model, body.api_key, body.protocol)
     if body.kind == LLMEndpointKind.embedding:
         return await _test_embedding(body.base_url, body.model, body.api_key)
     return await _test_image(body.base_url, body.api_key)
@@ -192,23 +200,47 @@ async def test_(
         return JSONResponse(status_code=400, content={"ok": False, "message": "API Key 解密失败，请重新填写"})
 
     if e.kind == LLMEndpointKind.text:
-        return await _test_text(e.base_url, e.model, key)
+        return await _test_text(e.base_url, e.model, key, getattr(e, "protocol", "openai"))
     if e.kind == LLMEndpointKind.embedding:
         return await _test_embedding(e.base_url, e.model, key)
     return await _test_image(e.base_url, key)
 
 
-async def _test_text(base_url: str, model: str, api_key: str) -> dict:
-    payload = {
-        "model": model,
-        "messages": [{"role": "user", "content": "ping"}],
-        "max_tokens": 1,
-        "stream": False,
-    }
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+async def _test_text(base_url: str, model: str, api_key: str, protocol: str = "openai") -> dict:
+    """测试文本端点连通性。支持 OpenAI 兼容和 Anthropic 原生协议。"""
+    base_url = base_url.rstrip("/")
+    try:
+        protocol = normalize_text_protocol(protocol)
+    except BadRequest as exc:
+        return {"ok": False, "message": str(exc)}
+
+    if protocol == "anthropic":
+        # Anthropic 原生：POST /v1/messages
+        url = f"{base_url[:-3]}/v1/messages" if base_url.endswith("/v1") else f"{base_url}/v1/messages"
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": "ping"}],
+            "max_tokens": 1,
+        }
+        headers = {
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+            "Content-Type": "application/json",
+        }
+    else:
+        # OpenAI 兼容：POST /chat/completions
+        url = f"{base_url}/chat/completions"
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": "ping"}],
+            "max_tokens": 1,
+            "stream": False,
+        }
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.post(f"{base_url}/chat/completions", json=payload, headers=headers)
+            resp = await client.post(url, json=payload, headers=headers)
         if resp.status_code == 200:
             return {"ok": True, "message": "连接成功"}
         if resp.status_code in (401, 403):

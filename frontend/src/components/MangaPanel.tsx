@@ -7,7 +7,6 @@
  * - genStore — 跨章节生成状态共享
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { toast } from 'sonner';
 import {
   ChevronDown, Download, ImageIcon, Loader2, Sparkles, Pencil, RefreshCw,
   Check, X, ImagePlus, Square,
@@ -138,7 +137,7 @@ export default function MangaPanel({ chapter, onChapterRefresh }: Props) {
     };
     const wheelHandler = (e: WheelEvent) => {
       e.preventDefault();
-      e.deltaY < 0 ? handleLightboxNav('prev') : handleLightboxNav('next');
+      handleLightboxNav(e.deltaY < 0 ? 'prev' : 'next');
     };
     window.addEventListener('keydown', handler);
     const lb = lightboxRef.current;
@@ -484,8 +483,7 @@ export default function MangaPanel({ chapter, onChapterRefresh }: Props) {
 
         {/* 图片画廊 */}
         <div className="space-y-6">
-          {gen.gallerySlots.map(({ image_number, scene, img }) => {
-            const sceneIdx = image_number - 1;
+          {gen.gallerySlots.map(({ image_number, img }) => {
             const isRegenerating = gen.regenIdx === image_number;
             return (
               <div key={image_number} className="group">
@@ -506,9 +504,9 @@ export default function MangaPanel({ chapter, onChapterRefresh }: Props) {
                     <div className="absolute top-3 left-3 px-2.5 py-1 bg-[#fff8ea]/90 backdrop-blur rounded-full text-[10px] text-[#7a4f2f] font-bold shadow-sm">
                       {image_number}/{imageCount}
                     </div>
-                    {scenes[image_number - 1] && !isRegenerating && !generating && (
+                    {gen.scenes[image_number - 1] && !isRegenerating && !generating && (
                       <button
-                        onClick={(e) => { e.stopPropagation(); gen.handleRegenImage(image_number, imageCount); }}
+                        onClick={(e) => { e.stopPropagation(); void gen.handleRegenImage(image_number); }}
                         className="absolute top-3 right-3 p-2 rounded-full bg-[#fff8ea]/90 backdrop-blur hover:bg-[#8b5e3c] text-[#8b5e3c] hover:text-white transition shadow-md hover:scale-110"
                         title="重新生成此图"
                       >
@@ -548,14 +546,13 @@ export default function MangaPanel({ chapter, onChapterRefresh }: Props) {
       {gen.lightboxImg && gen.lightboxIdx >= 0 && (
         <MangaLightbox
           ref={lightboxRef}
-          imagePath={gen.lightboxImg.image_path}
-          prompt={gen.lightboxImg.prompt}
-          imageNumber={gen.lightboxImg.image_number}
+          image={{ image_number: gen.lightboxImg.image_number, image_path: gen.lightboxImg.image_path }}
+          imageUrl={mangaThumbUrl(gen.lightboxImg.image_path, 1280) ?? ''}
+          index={gen.lightboxIdx}
+          total={gen.displayImages.length}
+          imageCount={gen.displayImages.length}
           onClose={() => gen.setLightboxIdx(-1)}
-          onPrev={() => handleLightboxNav('prev')}
-          onNext={() => handleLightboxNav('next')}
-          hasPrev={gen.lightboxIdx > 0}
-          hasNext={gen.lightboxIdx < gen.displayImages.length - 1}
+          onNavigate={(dir) => handleLightboxNav(dir)}
         />
       )}
 

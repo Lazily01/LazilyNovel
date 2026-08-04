@@ -1,18 +1,16 @@
 /**
  * 通用写作页：短篇、剧本、短剧、公众号、小红书等场景。
  *
- * V2（G6）：
+ * V3：
  * - 模板选择 → 进入 LightweightEditor（共享 Tiptap + 选区气泡）
- * - 编辑器内容存在 sessionStorage（每个模板一份草稿，刷新不丢；不持久化到后端）
+ * - 编辑器内容持久化到后端（GeneralDraft 表），sessionStorage 做离线兜底
  * - 顶部「返回模板」按钮回到卡片选择
  *
  * 设计取舍：
  * - 不绑定 storyId/chapterId（这是与小说写作页最大的区别）
  * - 不接图谱、不接知识库（独立写作场，不污染主图谱）
- * - 内容只在浏览器 sessionStorage 暂存，关闭浏览器丢；要正式存稿须导出/复制
- *   （后续 V3 可接一个独立的 GeneralDraft 表，那时再说）
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Drama,
@@ -27,6 +25,12 @@ import {
 import { useDebouncedCallback } from 'use-debounce';
 import Sidebar, { type SidebarKey } from './Sidebar';
 import LightweightEditor from './LightweightEditor';
+import {
+  listGeneralDrafts,
+  upsertGeneralDraft,
+  deleteGeneralDraft,
+  type GeneralDraft,
+} from '../lib/api/generalDrafts';
 
 interface Props {
   active: SidebarKey;
@@ -96,7 +100,7 @@ const TEMPLATES: Template[] = [
 
 const SS_DRAFT_PREFIX = 'lazilynovel.general.draft.';
 
-function getDraft(templateKey: string): string {
+function getLocalDraft(templateKey: string): string {
   try {
     return sessionStorage.getItem(SS_DRAFT_PREFIX + templateKey) ?? '';
   } catch {
@@ -104,7 +108,7 @@ function getDraft(templateKey: string): string {
   }
 }
 
-function saveDraft(templateKey: string, html: string) {
+function saveLocalDraft(templateKey: string, html: string) {
   try {
     sessionStorage.setItem(SS_DRAFT_PREFIX + templateKey, html);
   } catch {
@@ -112,7 +116,7 @@ function saveDraft(templateKey: string, html: string) {
   }
 }
 
-function clearDraft(templateKey: string) {
+function clearLocalDraft(templateKey: string) {
   try {
     sessionStorage.removeItem(SS_DRAFT_PREFIX + templateKey);
   } catch {
@@ -123,24 +127,71 @@ function clearDraft(templateKey: string) {
 export default function GeneralWritePage({ active, onNavigate, onOpenApiKey }: Props) {
   const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null);
   const [draftHTML, setDraftHTML] = useState<string>('');
+  const [drafts, setDrafts] = useState<GeneralDraft[]>([]);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
-  // 切换模板时从 sessionStorage 读对应草稿
+  // 加载草稿列表
   useEffect(() => {
-    if (selectedTemplate) {
-      setDraftHTML(getDraft(selectedTemplate));
-    }
-  }, [selectedTemplate]);
+    listGeneralDrafts()
+      .then(setDrafts)
+      .catch(() => {/* 后端不可用时静默 */});
+  }, []);
 
-  // 编辑器内容变化 → 防抖 800ms 写 sessionStorage
-  const persistDebounced = useDebouncedCallback((html: string) => {
-    if (selectedTemplate) saveDraft(selectedTemplate, html);
-  }, 800);
+  // 切换模板时从后端读对应草稿（fallback 到 sessionStorage）
+  useEffect(() => {
+    if (!selectedTemplate) return;
+    const remote = drafts.find((d) => d.template_key === selectedTemplate);
+    if (remote && remote.content_html) {
+      setDraftHTML(remote.content_html);
+    } else {
+      setDraftHTML(getLocalDraft(selectedTemplate));
+    }
+  }, [selectedTemplate, drafts]);
+
+  // 编辑器内容变化 → 防抖 1200ms 写后端 + sessionStorage 兜底
+  const persistDebounced = useDebouncedCallback(async (html: string) => {
+    if (!selectedTemplate) return;
+    saveLocalDraft(selectedTemplate, html);
+    setSaveStatus('saving');
+    try {
+      const updated = await upsertGeneralDraft(selectedTemplate, { content_html: html });
+      setDrafts((prev) => {
+        const idx = prev.findIndex((d) => d.template_key === selectedTemplate);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = updated;
+          return next;
+        }
+        return [updated, ...prev];
+      });
+      setSaveStatus('saved');
+      setTimeout(() => setSaveStatus('idle'), 2000);
+    } catch {
+      setSaveStatus('idle');
+    }
+  }, 1200);
+
+  // 清空草稿
+  const handleClear = useCallback(async () => {
+    if (!selectedTemplate) return;
+    const remote = drafts.find((d) => d.template_key === selectedTemplate);
+    if (remote) {
+      try {
+        await deleteGeneralDraft(remote.id);
+      } catch { /* ignore */ }
+    }
+    clearLocalDraft(selectedTemplate);
+    setDrafts((prev) => prev.filter((d) => d.template_key !== selectedTemplate));
+    setDraftHTML('');
+    setSelectedTemplate(null);
+    queueMicrotask(() => setSelectedTemplate(selectedTemplate));
+  }, [selectedTemplate, drafts]);
 
   // 进入编辑模式
   if (selectedTemplate) {
     const tpl = TEMPLATES.find((t) => t.key === selectedTemplate);
     return (
-      <div className="h-screen flex bg-[#f6f4ff] p-3 gap-3 text-stone-800">
+      <div className="h-screen flex flex-col md:flex-row bg-[#f6f4ff] p-3 gap-3 text-stone-800">
         <Sidebar active={active} onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
 
         <main className="flex-1 min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden flex flex-col">
@@ -154,16 +205,12 @@ export default function GeneralWritePage({ active, onNavigate, onOpenApiKey }: P
               返回模板
             </button>
             <div className="text-xs text-stone-400">
-              草稿暂存于浏览器，关闭页面丢失；正式稿请导出 / 复制
+              {saveStatus === 'saving' && '保存中…'}
+              {saveStatus === 'saved' && '已自动保存'}
+              {saveStatus === 'idle' && '内容自动保存到云端'}
             </div>
             <button
-              onClick={() => {
-                clearDraft(selectedTemplate);
-                setDraftHTML('');
-                // 强制重新挂载编辑器：先回模板页再回来
-                setSelectedTemplate(null);
-                queueMicrotask(() => setSelectedTemplate(selectedTemplate));
-              }}
+              onClick={handleClear}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50 transition"
               title="清空当前模板的草稿"
             >
@@ -189,7 +236,7 @@ export default function GeneralWritePage({ active, onNavigate, onOpenApiKey }: P
 
   // 模板选择页
   return (
-    <div className="h-screen flex bg-[#f6f4ff] p-3 gap-3 text-stone-800">
+    <div className="h-screen flex flex-col md:flex-row bg-[#f6f4ff] p-3 gap-3 text-stone-800">
       <Sidebar active={active} onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
 
       <main className="flex-1 min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden flex flex-col">
@@ -212,7 +259,8 @@ export default function GeneralWritePage({ active, onNavigate, onOpenApiKey }: P
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {TEMPLATES.map((tpl) => {
               const Icon = tpl.icon;
-              const hasDraft = Boolean(getDraft(tpl.key));
+              const remoteDraft = drafts.find((d) => d.template_key === tpl.key);
+              const hasDraft = Boolean(remoteDraft?.content_html || getLocalDraft(tpl.key));
               return (
                 <button
                   key={tpl.key}

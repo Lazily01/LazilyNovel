@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any
 
 from app.core.logging import get_logger
 from app.services.novel_graph_service import search_graph, get_character_relationships
@@ -153,7 +152,10 @@ async def enrich_character_profile(
         if not ep:
             return EnrichedProfile(name=character_name, role_type=character_role_type)
         api_key = llm_endpoint_service.decode_api_key(ep)
-        cfg = TextModelConfig(api_key=api_key, base_url=ep.base_url, model=ep.model)
+        cfg = TextModelConfig(
+            api_key=api_key, base_url=ep.base_url, model=ep.model,
+            protocol=getattr(ep, "protocol", "openai"),
+        )
     finally:
         db.close()
 

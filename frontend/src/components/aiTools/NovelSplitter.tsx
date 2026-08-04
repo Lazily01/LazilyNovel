@@ -8,9 +8,10 @@
  * 但当前实现的核心路径已通：贴 → AI → markdown 拆解 + 复制。
  */
 import { useRef, useState } from 'react';
-import { Scissors, Loader2, StopCircle, Copy, FileText, RotateCcw } from 'lucide-react';
+import { Scissors, Loader2, StopCircle, Copy, FileText, RotateCcw, Palette, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import { streamAIAssist } from '../../api';
+import { listStories, setStyleConstraint, type Story, type StyleConstraint } from '../../lib/api';
 
 const MAX_INPUT_CHARS = 50_000;
 
@@ -81,6 +82,12 @@ export default function NovelSplitter() {
   const [busy, setBusy] = useState(false);
   const ctrlRef = useRef<AbortController | null>(null);
 
+  // 文风提取状态
+  const [styleBusy, setStyleBusy] = useState(false);
+  const [styleResult, setStyleResult] = useState<StyleConstraint | null>(null);
+  const [stories, setStories] = useState<Story[]>([]);
+  const [targetStoryId, setTargetStoryId] = useState<number | ''>('');
+
   const inputCount = input.length;
   const truncated = inputCount > MAX_INPUT_CHARS;
 
@@ -131,6 +138,58 @@ export default function NovelSplitter() {
       toast.success('已复制');
     } catch {
       toast.error('复制失败');
+    }
+  };
+
+  // 提取文风配方
+  const extractStyle = async () => {
+    if (!input.trim()) {
+      toast.info('先粘贴小说片段');
+      return;
+    }
+    setStyleBusy(true);
+    setStyleResult(null);
+    try {
+      // 用任意一个 story 做提取载体（后端 PUT 支持 text 提取）
+      // 但这里我们只做提取，不保存，所以用临时 storyId=0 不行
+      // 改为直接调一个 story 的 PUT 接口，传 text 提取，然后展示结果
+      // 实际上我们需要一个独立的提取接口——但后端 PUT 已支持 text 提取
+      // 先加载 stories 列表供用户选择保存目标
+      const storyList = await listStories();
+      setStories(storyList);
+      if (storyList.length === 0) {
+        toast.error('没有可保存的作品，请先创建一部作品');
+        setStyleBusy(false);
+        return;
+      }
+      // 用第一个 story 做提取（只是提取，后面用户选择保存目标）
+      const res = await setStyleConstraint(storyList[0].id, { text: input });
+      if (res.ok && res.constraint) {
+        setStyleResult(res.constraint);
+        setTargetStoryId(storyList[0].id);
+        toast.success('文风配方提取成功');
+      } else {
+        toast.error('提取失败', { description: res.error || '未知错误' });
+      }
+    } catch (e) {
+      toast.error('提取失败', { description: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setStyleBusy(false);
+    }
+  };
+
+  // 保存文风到指定作品
+  const saveStyleToStory = async () => {
+    if (!styleResult || !targetStoryId) return;
+    try {
+      const res = await setStyleConstraint(Number(targetStoryId), { constraint: styleResult });
+      if (res.ok) {
+        toast.success('文风配方已保存到作品');
+      } else {
+        toast.error('保存失败');
+      }
+    } catch (e) {
+      toast.error('保存失败', { description: e instanceof Error ? e.message : String(e) });
     }
   };
 
@@ -225,6 +284,16 @@ export default function NovelSplitter() {
               <Copy size={14} /> 复制结果
             </button>
           )}
+          {!busy && input.trim() && (
+            <button
+              onClick={extractStyle}
+              disabled={styleBusy}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border border-violet-200 text-violet-700 hover:bg-violet-50 transition disabled:opacity-40"
+            >
+              {styleBusy ? <Loader2 size={14} className="animate-spin" /> : <Palette size={14} />}
+              提取文风配方
+            </button>
+          )}
         </div>
       </div>
 
@@ -235,7 +304,7 @@ export default function NovelSplitter() {
           <h3 className="text-sm font-semibold text-stone-700">拆解结果</h3>
         </div>
         <div className="flex-1 overflow-y-auto rounded-2xl border border-stone-200 bg-white p-5">
-          {!output && !busy && (
+          {!output && !busy && !styleResult && (
             <div className="text-center text-stone-400 py-10 text-xs">
               贴入小说片段，选择「快速版」或「深度版」，点开始
             </div>
@@ -249,6 +318,80 @@ export default function NovelSplitter() {
             <pre className="whitespace-pre-wrap text-sm text-stone-800 leading-relaxed font-sans">
               {output}
             </pre>
+          )}
+
+          {/* 文风配方卡片 */}
+          {styleResult && (
+            <div className="mt-4 rounded-xl border border-violet-200 bg-violet-50/50 p-4">
+              <div className="flex items-center gap-2 mb-3">
+                <Palette size={14} className="text-violet-600" />
+                <span className="text-sm font-bold text-violet-800">文风配方</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                {styleResult.tone && (
+                  <div className="rounded-lg bg-white/80 border border-violet-100 px-3 py-2">
+                    <span className="font-medium text-violet-600">语调</span>
+                    <p className="text-stone-700 mt-0.5">{styleResult.tone}</p>
+                  </div>
+                )}
+                {styleResult.pacing && (
+                  <div className="rounded-lg bg-white/80 border border-violet-100 px-3 py-2">
+                    <span className="font-medium text-violet-600">节奏</span>
+                    <p className="text-stone-700 mt-0.5">{styleResult.pacing}</p>
+                  </div>
+                )}
+                {styleResult.pov && (
+                  <div className="rounded-lg bg-white/80 border border-violet-100 px-3 py-2">
+                    <span className="font-medium text-violet-600">视角</span>
+                    <p className="text-stone-700 mt-0.5">{styleResult.pov}</p>
+                  </div>
+                )}
+                {styleResult.dialogue_style && (
+                  <div className="rounded-lg bg-white/80 border border-violet-100 px-3 py-2">
+                    <span className="font-medium text-violet-600">对话风格</span>
+                    <p className="text-stone-700 mt-0.5">{styleResult.dialogue_style}</p>
+                  </div>
+                )}
+                {styleResult.description_density && (
+                  <div className="rounded-lg bg-white/80 border border-violet-100 px-3 py-2">
+                    <span className="font-medium text-violet-600">描写密度</span>
+                    <p className="text-stone-700 mt-0.5">{styleResult.description_density}</p>
+                  </div>
+                )}
+                {styleResult.sentence_rhythm && (
+                  <div className="rounded-lg bg-white/80 border border-violet-100 px-3 py-2">
+                    <span className="font-medium text-violet-600">句式节奏</span>
+                    <p className="text-stone-700 mt-0.5">{styleResult.sentence_rhythm}</p>
+                  </div>
+                )}
+                {styleResult.taboos && styleResult.taboos.length > 0 && (
+                  <div className="rounded-lg bg-white/80 border border-violet-100 px-3 py-2 sm:col-span-2">
+                    <span className="font-medium text-violet-600">禁忌</span>
+                    <p className="text-stone-700 mt-0.5">{styleResult.taboos.join('；')}</p>
+                  </div>
+                )}
+              </div>
+              {/* 保存到作品 */}
+              <div className="mt-3 flex items-center gap-2">
+                <select
+                  value={targetStoryId}
+                  onChange={(e) => setTargetStoryId(e.target.value ? Number(e.target.value) : '')}
+                  className="text-xs rounded-lg border border-violet-200 bg-white px-2 py-1.5 outline-none focus:border-violet-400"
+                >
+                  <option value="">选择作品…</option>
+                  {stories.map((s) => (
+                    <option key={s.id} value={s.id}>{s.title || `作品 #${s.id}`}</option>
+                  ))}
+                </select>
+                <button
+                  onClick={saveStyleToStory}
+                  disabled={!targetStoryId}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-violet-600 text-white hover:bg-violet-700 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <Save size={12} /> 保存到作品
+                </button>
+              </div>
+            </div>
           )}
         </div>
       </div>

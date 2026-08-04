@@ -1,6 +1,5 @@
 import { lazy, StrictMode, Suspense, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import './index.css';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -59,23 +58,13 @@ function AuthInit({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-function RootRouter() {
-  return (
-    <BrowserRouter>
-      <Suspense fallback={<RouteFallback />}>
-        <Routes>
-          <Route path="/*" element={<App />} />
-        </Routes>
-      </Suspense>
-    </BrowserRouter>
-  );
-}
-
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
       <AuthInit>
-        <RootRouter />
+        <Suspense fallback={<RouteFallback />}>
+          <App />
+        </Suspense>
       </AuthInit>
     </ErrorBoundary>
     <Toaster

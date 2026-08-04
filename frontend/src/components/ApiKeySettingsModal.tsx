@@ -15,7 +15,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
   CheckCircle2,
-  ChevronRight,
   Loader2,
   Plus,
   RefreshCw,
@@ -35,6 +34,7 @@ import {
   runDiagnostics,
   type LLMEndpoint,
   type LLMEndpointKind,
+  type LLMProtocol,
   type LLMTestResult,
   type DiagnosticsCheck,
 } from '../api';
@@ -45,7 +45,7 @@ interface Props {
   onClose: () => void;
 }
 
-// ─── 模板：常见 OpenAI 兼容服务的预设 ─────────────
+// ─── 模板：常见 LLM 服务的预设 ─────────────
 interface ServiceTemplate {
   id: string;
   label: string;
@@ -53,6 +53,7 @@ interface ServiceTemplate {
   base_url: string;
   model: string;
   hint?: string;
+  protocol?: LLMProtocol;
 }
 
 const TEMPLATES: ServiceTemplate[] = [
@@ -66,6 +67,7 @@ const TEMPLATES: ServiceTemplate[] = [
   { id: 'baidu', label: '百度千帆', kind: 'text', base_url: 'https://qianfan.baidubce.com/v2', model: 'ernie-4.0-turbo-128k' },
   { id: 'hunyuan', label: '腾讯混元', kind: 'text', base_url: 'https://api.hunyuan.cloud.tencent.com/v1', model: 'hunyuan-turbos-latest' },
   { id: 'ollama', label: 'Ollama 本机', kind: 'text', base_url: 'http://localhost:11434/v1', model: 'qwen2.5:7b', hint: '本机模型不需要真 API Key，填 "ollama" 即可' },
+  { id: 'anthropic', label: 'Anthropic Claude', kind: 'text', base_url: 'https://api.anthropic.com', model: 'claude-sonnet-4-20250514', protocol: 'anthropic', hint: '原生 Anthropic 协议，无需中转代理。API Key 以 sk-ant- 开头' },
   { id: 'custom', label: '自定义文本', kind: 'text', base_url: '', model: '' },
   // ── 图像模型 ──
   { id: 'image-duojie', label: 'Duojie 图像', kind: 'image', base_url: 'https://api.duojie.games/v1', model: 'gpt-image-2' },
@@ -122,6 +124,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
   const [apiKey, setApiKey] = useState('');
   const [hint, setHint] = useState('');
   const [extractionMode, setExtractionMode] = useState('json_schema');
+  const [protocol, setProtocol] = useState<LLMProtocol>('openai');
 
   // 操作状态
   const [saving, setSaving] = useState(false);
@@ -166,7 +169,6 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
     }
   }, []);
 
-  /* eslint-disable react-hooks/set-state-in-effect */
   // 首次 mount 触发一次加载（reload 内部 setLoadingList / setEndpoints / setSelectedId）
   useEffect(() => {
     void reload();
@@ -182,14 +184,16 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
       setBaseUrl(selected.base_url);
       setModel(selected.model);
       setExtractionMode(selected.extraction_mode || 'json_schema');
+      setProtocol(selected.protocol || 'openai');
     } else if (creatingKind) {
       setName('');
       setBaseUrl('');
       setModel('');
       setExtractionMode('json_schema');
+      setProtocol('openai');
     }
   }, [selected, creatingKind]);
-  /* eslint-enable react-hooks/set-state-in-effect */
+
 
   // ─── 模板填充 ───────────────────────────────────
   const applyTemplate = (tpl: ServiceTemplate) => {
@@ -200,6 +204,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
     setModel(tpl.model);
     setApiKey('');
     setHint(tpl.hint ?? '');
+    setProtocol(tpl.protocol ?? 'openai');
     setTestResult(null);
   };
 
@@ -223,6 +228,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
           model: model.trim(),
           api_key: apiKey.trim() || undefined,
           extraction_mode: extractionMode,
+          protocol,
         });
       } else if (creatingKind) {
         result = await createLLMEndpoint({
@@ -232,6 +238,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
           model: model.trim(),
           api_key: apiKey.trim(),
           extraction_mode: extractionMode,
+          protocol,
           // 第一次新建当 kind 还没有任何端点时，自动激活
           is_active: endpoints.filter((e) => e.kind === creatingKind).length === 0,
         });
@@ -523,7 +530,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
                   <input
                     value={baseUrl}
                     onChange={(e) => setBaseUrl(e.target.value)}
-                    placeholder="例如：https://api.deepseek.com/v1"
+                    placeholder={protocol === 'anthropic' ? 'https://api.anthropic.com' : '例如：https://api.deepseek.com/v1'}
                     className="form-input font-mono text-xs"
                   />
                 </FormField>
@@ -532,22 +539,35 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
                   <input
                     value={model}
                     onChange={(e) => setModel(e.target.value)}
-                    placeholder="例如：deepseek-chat / doubao-seed-1-6-250615"
+                    placeholder={protocol === 'anthropic' ? 'claude-sonnet-4-20250514' : '例如：deepseek-chat / doubao-seed-1-6-250615'}
                     className="form-input font-mono text-xs"
                   />
                 </FormField>
 
                 {(selected?.kind === 'text' || creatingKind === 'text') && (
-                  <FormField label="结构化提取模式">
-                    <select
-                      value={extractionMode}
-                      onChange={(e) => setExtractionMode(e.target.value)}
-                      className="form-input text-xs"
-                    >
-                      <option value="json_schema">json_schema（高质量，需模型支持）</option>
-                      <option value="json_object">json_object（兼容模式，所有模型可用）</option>
-                    </select>
-                  </FormField>
+                  <>
+                    <FormField label="接口协议">
+                      <select
+                        value={protocol}
+                        onChange={(e) => setProtocol(e.target.value as LLMProtocol)}
+                        className="form-input text-xs"
+                      >
+                        <option value="openai">OpenAI 兼容（/chat/completions）</option>
+                        <option value="anthropic">Anthropic 原生（/v1/messages）</option>
+                      </select>
+                    </FormField>
+
+                    <FormField label="结构化提取模式">
+                      <select
+                        value={extractionMode}
+                        onChange={(e) => setExtractionMode(e.target.value)}
+                        className="form-input text-xs"
+                      >
+                        <option value="json_schema">json_schema（高质量，需模型支持）</option>
+                        <option value="json_object">json_object（兼容模式，所有模型可用）</option>
+                      </select>
+                    </FormField>
+                  </>
                 )}
 
                 <FormField

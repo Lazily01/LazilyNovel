@@ -7,7 +7,7 @@
  *
  * 状态全部由父组件传入（本组件只渲染、不持久化任何 state）。
  */
-import { Check, Download, LogOut, Palette } from 'lucide-react';
+import { Check, Download, LogOut, Palette, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { exportStory, type Chapter, type Story } from '../api';
 import { metaLabel } from '../storyMeta';
@@ -105,6 +105,16 @@ export default function WorkspaceHeader({
               </span>
             ))}
           </div>
+        )}
+
+        {story?.has_style_constraint && (
+          <span
+            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap bg-violet-50 text-violet-700 ring-1 ring-violet-200/60 cursor-default"
+            title="该作品已设定文风约束，AI 生成时将自动遵循"
+          >
+            <Lock size={10} />
+            文风已锁定
+          </span>
         )}
       </div>
 

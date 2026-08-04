@@ -1,4 +1,4 @@
-"""LLM 端点 service：管理 user 的多个 OpenAI 兼容端点。
+"""LLM 端点 service：管理 user 的多个 LLM 服务端点。
 
 封装：
 - 读用户激活端点
@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.security import decode_secret_safe, encrypt_secret
 from app.exceptions import BadRequest, NotFound
 from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+from app.services.text_model import normalize_text_protocol
 
 
 # ─── 查询 ──────────────────────────────────────────
@@ -70,11 +71,13 @@ def create(
     api_key: str,
     is_active: bool = False,
     extraction_mode: str = "json_schema",
+    protocol: str = "openai",
 ) -> LLMEndpoint:
     name = (name or "").strip() or "未命名端点"
     base_url = (base_url or "").strip().rstrip("/")
     model = (model or "").strip()
     api_key = (api_key or "").strip()
+    protocol = normalize_text_protocol(protocol)
     if not base_url:
         raise BadRequest("Base URL 不能为空")
     if not model:
@@ -83,7 +86,6 @@ def create(
         raise BadRequest("API Key 不能为空")
     if len(name) > 60:
         raise BadRequest("名称最长 60 字")
-
     if is_active:
         # 取消同 kind 其它激活
         _deactivate_others(db, user_id, kind, except_id=None)
@@ -98,6 +100,7 @@ def create(
         is_active=is_active,
         sort_order=_next_sort_order(db, user_id, kind),
         extraction_mode=extraction_mode,
+        protocol=protocol,
     )
     db.add(e)
     db.flush()
@@ -121,6 +124,7 @@ def update(
     model: str | None = None,
     api_key: str | None = None,
     extraction_mode: str | None = None,
+    protocol: str | None = None,
 ) -> LLMEndpoint:
     e = get_owned(db, user_id, endpoint_id)
     if name is not None:
@@ -148,6 +152,8 @@ def update(
         if extraction_mode not in ("json_schema", "json_object"):
             raise BadRequest("提取模式只支持 json_schema 或 json_object")
         e.extraction_mode = extraction_mode
+    if protocol is not None:
+        e.protocol = normalize_text_protocol(protocol)
     db.commit()
     db.refresh(e)
     return e

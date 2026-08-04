@@ -8,7 +8,6 @@ from app.deps import get_current_user, get_db, get_owned_story, get_owned_volume
 from app.exceptions import BadRequest
 from app.models.chapter import Chapter
 from app.models.story import Story, Volume
-from app.models.user import User
 from app.schemas.story import VolumeCreate, VolumeOut, VolumeReorderItem, VolumeUpdate
 from app.services import story_service
 

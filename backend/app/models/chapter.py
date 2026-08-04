@@ -80,6 +80,12 @@ class Chapter(Base):
         order_by="MangaImage.image_number",
         cascade="all, delete-orphan",
     )
+    revisions: Mapped[list["ChapterRevision"]] = relationship(  # noqa: F821 — SQLAlchemy 字符串 forward reference
+        "ChapterRevision",
+        back_populates="chapter",
+        order_by="ChapterRevision.created_at.desc()",
+        cascade="all, delete-orphan",
+    )
 
 
 class ChatMessage(Base):
