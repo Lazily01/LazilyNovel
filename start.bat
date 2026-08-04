@@ -8,11 +8,17 @@ echo    LoreVista - Starting Backend + Frontend
 echo ==========================================
 echo.
 
-echo [1/3] Starting backend (FastAPI) ...
-start "LoreVista Backend" /MIN cmd /c "cd /d %~dp0backend && python main.py"
+echo [1/3] Running database migrations (alembic upgrade head) ...
+cd /d "%~dp0backend"
+python -m alembic upgrade head
+if errorlevel 1 (
+    echo Migration failed! Check DATABASE_URL in .env
+    pause
+    exit /b 1
+)
 
-echo [2/3] Waiting for backend (2s) ...
-timeout /t 2 /nobreak >nul
+echo [2/3] Starting backend (FastAPI) ...
+start "LoreVista Backend" /MIN cmd /c "cd /d %~dp0backend && python main.py"
 
 echo [3/3] Starting frontend (Vite) ...
 start "LoreVista Frontend" /MIN cmd /c "cd /d %~dp0frontend && npm run dev"

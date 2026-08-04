@@ -82,6 +82,14 @@ if [[ ! -x "$BACKEND_DIR/.venv/bin/python" ]]; then
 fi
 
 cd "$BACKEND_DIR"
+# 启动前先跑数据库迁移（与 Docker 入口行为一致，见 backend/Dockerfile）
+# 新增表/字段随代码一起生效，避免"新表不存在"的运行时错误
+echo "执行数据库迁移 (alembic upgrade head)..."
+if ! "$BACKEND_DIR/.venv/bin/python" -m alembic upgrade head; then
+  echo "错误：数据库迁移失败，请检查 DATABASE_URL 配置（.env）"
+  exit 1
+fi
+
 # 直接用 venv 里的 python 绝对路径，不依赖 PATH，避免被 pyenv shim 劫持
 "$BACKEND_DIR/.venv/bin/python" main.py > "$BACKEND_LOG" 2>&1 &
 BACKEND_PID=$!
