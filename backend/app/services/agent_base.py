@@ -155,12 +155,21 @@ async def stream_agent(
                     tool_name = getattr(getattr(ev, "part", None), "tool_name", "")
                     yield {"type": "tool_result", "name": tool_name, "content": str(content)[:400]}
                 elif name == "PartDeltaEvent":
-                    # delta 是 TextPartDelta 对象（content_delta 字段），不是裸字符串
+                    # delta 是 PartDelta 子类：TextPartDelta 才是最终文本；
+                    # ThinkingPartDelta（推理模型思考过程）绝不能输出给用户
                     delta = getattr(ev, "delta", None)
+                    if delta is None:
+                        continue
+                    if type(delta).__name__ == "ThinkingPartDelta":
+                        # 思考过程：可选作为 thinking 事件展示（不进入正式回复）
+                        thinking_text = getattr(delta, "content_delta", "") or ""
+                        if thinking_text:
+                            yield {"type": "thinking_delta", "text": thinking_text}
+                        continue
                     text = ""
                     if isinstance(delta, str):
                         text = delta
-                    elif delta is not None:
+                    else:
                         text = getattr(delta, "content_delta", "") or ""
                     if text:
                         collected.append(text)
