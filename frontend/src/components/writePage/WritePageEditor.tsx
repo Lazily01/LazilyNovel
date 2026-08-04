@@ -97,7 +97,6 @@ export default function WritePageEditor({
         onAbortAI={onAbortAI}
         inlineCompleteEnabled={inlineCompleteEnabled}
         onToggleInlineComplete={onToggleInlineComplete}
-        wordCount={wordCount}
       />
       {/* 图谱引导横幅 */}
       {!localStorage.getItem(`graphBuilt:${storyId}`) && !localStorage.getItem(`graphDismissed:${storyId}`) && (
@@ -122,14 +121,6 @@ export default function WritePageEditor({
             onTitleCommit={onTitleCommit}
             onChapterNumberCommit={onChapterNumberCommit}
           />
-          <div className="flex items-center justify-end mb-4">
-            <button
-              onClick={() => setShowHistory(true)}
-              className="inline-flex items-center gap-1.5 text-[11px] text-stone-400 hover:text-stone-600 transition"
-            >
-              <Clock size={13} /> 历史版本
-            </button>
-          </div>
           <EditorRoot key={currentChapter.id}>
             <EditorContent
               extensions={editorExtensions}
@@ -165,20 +156,31 @@ export default function WritePageEditor({
         </div>
 
         {/* 翻页栏 */}
-        <div className="w-full max-w-[760px] mx-auto px-6 md:px-12 pb-8 pt-4 mt-auto flex items-center justify-between text-xs text-stone-400 border-t border-stone-100">
-          <button
-            onClick={() => prevChapter && onSwitchChapter(prevChapter.id)}
-            disabled={!prevChapter}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg hover:bg-stone-50 hover:text-stone-700 disabled:opacity-30 disabled:cursor-not-allowed transition"
-          >
-            <ChevronLeft size={13} /> {prevChapter ? `第 ${prevChapter.chapter_number} 话` : '已是第一话'}
-          </button>
-          <button
-            onClick={() => (nextChapter ? onSwitchChapter(nextChapter.id) : onCreateChapter())}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg hover:bg-stone-50 hover:text-emerald-600 transition"
-          >
-            {nextChapter ? `第 ${nextChapter.chapter_number} 话` : '新建下一话'} <ChevronRight size={13} />
-          </button>
+        <div className="w-full max-w-[760px] mx-auto px-6 md:px-12 pb-8 pt-4 mt-auto flex items-center justify-between gap-2 text-xs text-stone-400 border-t border-stone-100">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setShowHistory(true)}
+              className="inline-flex items-center gap-1.5 text-stone-400 hover:text-stone-600 transition"
+            >
+              <Clock size={13} /> 历史版本
+            </button>
+            <span className="tabular-nums text-stone-300">{wordCount} 字</span>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => prevChapter && onSwitchChapter(prevChapter.id)}
+              disabled={!prevChapter}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg hover:bg-stone-50 hover:text-stone-700 disabled:opacity-30 disabled:cursor-not-allowed transition"
+            >
+              <ChevronLeft size={13} /> {prevChapter ? `第 ${prevChapter.chapter_number} 话` : '已是第一话'}
+            </button>
+            <button
+              onClick={() => (nextChapter ? onSwitchChapter(nextChapter.id) : onCreateChapter())}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg hover:bg-stone-50 hover:text-emerald-600 transition"
+            >
+              {nextChapter ? `第 ${nextChapter.chapter_number} 话` : '新建下一话'} <ChevronRight size={13} />
+            </button>
+          </div>
         </div>
       </main>
       {showHistory && (
