@@ -245,24 +245,27 @@ async def send_message(
         "max_result_chars": 4_000,
     })
 
-    system_prompt = (
-        "你是 LazilyNovel 写作工作台的 AI 助手，帮助作者讨论剧情、角色、设定和文笔。\n"
-        "回答简洁、具体、有用。作者引用了正文片段时要明确回应那段内容。\n"
-        "这是「对话」不是「创作」——不要自顾自写大段小说正文，除非作者明确要求。"
-    )
-    # 作品记忆注入：按当前消息关键词检索角色/伏笔/事件（核心产品能力）
-    from app.services.memory_inject import build_memory_injection
-    memory_text = await build_memory_injection(body.content, conv.story_id)
-    if memory_text:
-        system_prompt += memory_text
-    if body.chapter_context:
-        system_prompt += f"\n\n【作者正在写的章节正文（仅供参考）】\n{body.chapter_context}"
-    if body.quote:
-        system_prompt += f"\n\n【作者选中的引用片段】\n{body.quote}"
-
     conv_id = conv.id
 
     async def gen():
+        # 首包立即返回 thinking 事件（SSE 连接秒开，前端有即时反馈）
+        yield sse_event("thinking", {"message": "正在翻阅作品记忆…"})
+
+        # 作品记忆注入 + system prompt（在流内构建，不阻塞首包）
+        system_prompt = (
+            "你是 LazilyNovel 写作工作台的 AI 助手，帮助作者讨论剧情、角色、设定和文笔。\n"
+            "回答简洁、具体、有用。作者引用了正文片段时要明确回应那段内容。\n"
+            "这是「对话」不是「创作」——不要自顾自写大段小说正文，除非作者明确要求。"
+        )
+        from app.services.memory_inject import build_memory_injection
+        memory_text = await build_memory_injection(body.content, conv.story_id)
+        if memory_text:
+            system_prompt += memory_text
+        if body.chapter_context:
+            system_prompt += f"\n\n【作者正在写的章节正文（仅供参考）】\n{body.chapter_context}"
+        if body.quote:
+            system_prompt += f"\n\n【作者选中的引用片段】\n{body.quote}"
+
         collected: list[str] = []
         try:
             async for delta in stream_with_system(

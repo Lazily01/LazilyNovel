@@ -183,6 +183,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
 
     let collected = '';
     let failed = false;
+    let thinkingMsg: string | null = null;
     try {
       for await (const ev of streamConversationMessage(
         activeConvId,
@@ -193,7 +194,19 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
         },
         ctrl.signal,
       )) {
-        if (ev.event === 'delta') {
+        if (ev.event === 'thinking') {
+          // 首包提示：显示在占位气泡（如"正在翻阅作品记忆…"），不当作正式内容
+          try {
+            thinkingMsg = JSON.parse(ev.data).message ?? ev.data;
+          } catch {
+            thinkingMsg = ev.data;
+          }
+          setMessages((m) =>
+            m.map((x) =>
+              x.id === placeholder.id ? { ...x, content: `⏳ ${thinkingMsg}` } : x,
+            ),
+          );
+        } else if (ev.event === 'delta') {
           collected += ev.data;
           setMessages((m) =>
             m.map((x) =>
