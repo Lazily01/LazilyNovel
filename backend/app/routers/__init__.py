@@ -2,6 +2,7 @@
 from app.routers.ai import router as ai_router
 from app.routers.ai_conversations import router as ai_conversations_router
 from app.routers.analysis import router as analysis_router, chapter_router as analysis_chapter_router
+from app.routers.analysis_results import router as analysis_results_router
 from app.routers.audio import router as audio_router
 from app.routers.auth import router as auth_router
 from app.routers.chapters import router as chapters_router
@@ -36,6 +37,7 @@ ALL_ROUTERS = [
     manga_router,
     outlines_router,       # /api/stories/{id}/outline/* 先于 /api/stories/{id}
     analysis_router,       # /api/stories/{id}/analysis/* 先于 /api/stories/{id}
+    analysis_results_router,  # /api/stories/{id}/analysis-results
     analysis_chapter_router,  # /api/chapters/{id}/consistency-check（一致性检查）
     audio_router,          # /api/tts + /api/audio + /api/stories/{id}/audiobook
     graph_router,

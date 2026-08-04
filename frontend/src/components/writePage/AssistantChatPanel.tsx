@@ -293,7 +293,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
 
   return (
     <div className="-mx-4 -mt-4 flex flex-col h-full min-h-0">
-      {/* Header：会话切换 + 新对话 */}
+      {/* Header：会话切换（左）+ 新对话（右，互斥常驻） */}
       <div className="px-4 py-2 border-b border-stone-100 flex items-center gap-2 shrink-0">
         <MessageCircle size={13} className="text-emerald-600 shrink-0" />
         <div className="relative flex-1 min-w-0">
@@ -307,13 +307,6 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
           </button>
           {convListOpen && (
             <div className="absolute left-0 top-full mt-1 z-20 w-56 max-h-64 overflow-y-auto rounded-xl bg-white border border-stone-200/80 shadow-lg py-1">
-              <button
-                onClick={handleNewConversation}
-                className="w-full flex items-center gap-2 px-3 py-2 text-xs text-emerald-700 hover:bg-emerald-50/70 transition"
-              >
-                <Plus size={12} /> 新对话
-              </button>
-              <div className="my-1 h-px bg-stone-100" />
               {conversations.length === 0 && (
                 <div className="px-3 py-2 text-[11px] text-stone-400">还没有对话</div>
               )}

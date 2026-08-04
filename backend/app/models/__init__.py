@@ -13,6 +13,7 @@ from app.models.writing_log import WritingLog  # noqa: F401
 from app.models.writing_goal import WritingGoal  # noqa: F401
 from app.models.chapter_revision import ChapterRevision  # noqa: F401
 from app.models.ai_conversation import AiConversation, AiMessage  # noqa: F401
+from app.models.analysis_result import AnalysisResult  # noqa: F401
 
 __all__ = [
     "Base",
@@ -36,5 +37,6 @@ __all__ = [
     "ChapterRevision",
     "AiConversation",
     "AiMessage",
+    "AnalysisResult",
 ]
 

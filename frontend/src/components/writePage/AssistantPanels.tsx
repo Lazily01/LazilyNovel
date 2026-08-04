@@ -9,10 +9,10 @@
  * 这些组件之间的依赖关系：
  *   TopBar (独立)
  *   RightAssistant → AssistantAnalysisPanel / AssistantSettingsPanel
- *   AssistantAnalysisPanel → AssistantStudioCard → OutlineDeviationPanel
+ *   AssistantAnalysisPanel → ConsistencyPanel / OutlineDeviationPanel / TimelinePanel / MindMapPanel / GraphOverlay
  *   AssistantSettingsPanel → AssistantSettingRow
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ChevronRight,
@@ -21,6 +21,7 @@ import {
   PanelRightOpen,
   Plus,
   ScanSearch,
+  ShieldCheck,
   Sparkles,
   StopCircle,
 } from 'lucide-react';
@@ -31,11 +32,10 @@ import {
   ASSISTANT_STUDIO_ITEMS,
   ASSISTANT_TABS,
   type AssistantSettingItem,
-  type AssistantStudioItem,
   type AssistantTab,
 } from './types';
 import type { GraphCharacter } from '../../lib/api/stories';
-import { listGraphEntities } from '../../lib/api/stories';
+import { consistencyCheck, listAnalysisResults, listGraphEntities, type AnalysisResult } from '../../lib/api/stories';
 import OutlineDeviationPanel from './OutlineDeviationPanel';
 import TimelinePanel from './TimelinePanel';
 import MindMapPanel from './MindMapPanel';
@@ -47,6 +47,9 @@ import ForeshadowingPanel from './ForeshadowingPanel';
 import ConsistencyPanel from './ConsistencyPanel';
 import GraphStatusBar from './GraphStatusBar';
 import AssistantChatPanel, { type ChatQuote } from './AssistantChatPanel';
+
+/** 实时分析开关的 localStorage key（默认关，避免自动烧 token） */
+const LS_AUTO_ANALYZE = 'lazilynovel.autoAnalyze';
 
 interface TopBarProps {
   onAI: (action: AIAction) => void;
@@ -197,6 +200,58 @@ export function RightAssistant({
   const [entities, setEntities] = useState<Record<string, GraphCharacter[]>>({});
   const [showGraph, setShowGraph] = useState(false);
 
+  // ── 实时分析开关（localStorage 持久化，默认关） ──
+  const [autoAnalyze, setAutoAnalyze] = useState<boolean>(() => {
+    try { return localStorage.getItem(LS_AUTO_ANALYZE) === '1'; } catch { return false; }
+  });
+  const autoAnalyzeRef = useRef(autoAnalyze);
+  autoAnalyzeRef.current = autoAnalyze;
+  const lastAutoAnalyzedChapterRef = useRef<number | null>(null);
+
+  // ── 最近分析结果（右侧栏「分析结果」区） ──
+  const [latestResults, setLatestResults] = useState<AnalysisResult[]>([]);
+  const [autoChecking, setAutoChecking] = useState(false);
+
+  const toggleAutoAnalyze = useCallback(() => {
+    setAutoAnalyze((v) => {
+      const next = !v;
+      try { localStorage.setItem(LS_AUTO_ANALYZE, next ? '1' : '0'); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
+
+  /** 拉取最近分析结果列表 */
+  const refreshResults = useCallback(async () => {
+    try {
+      const data = await listAnalysisResults(storyId, 8);
+      setLatestResults(data.results ?? []);
+    } catch { /* 图谱/后端不可用时静默 */ }
+  }, [storyId]);
+
+  // 首次挂载 + 图谱构建后刷新结果
+  useEffect(() => {
+    void refreshResults();
+  }, [refreshResults]);
+
+  /** 切换章节时：若实时分析开启且本章节尚未自动分析过，自动跑一次一致性检查 */
+  useEffect(() => {
+    if (!autoAnalyzeRef.current) return;
+    if (!currentChapterId) return;
+    if (lastAutoAnalyzedChapterRef.current === currentChapterId) return;
+    lastAutoAnalyzedChapterRef.current = currentChapterId;
+    const timer = window.setTimeout(async () => {
+      setAutoChecking(true);
+      try {
+        await consistencyCheck(currentChapterId);
+        await refreshResults();
+      } catch { /* 未配置模型 / 后端不可用：静默，不打断写作 */ }
+      finally {
+        setAutoChecking(false);
+      }
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [currentChapterId, refreshResults]);
+
   // pendingAskQuote 出现时自动切到 chat tab。
   // 用 useEffect + capturedAt 作 key，避免 quote 引用变化时反复切换、也避免在 render 阶段 setState。
   useEffect(() => {
@@ -237,13 +292,34 @@ export function RightAssistant({
             <div className="text-sm font-semibold text-stone-900">AI 助手</div>
             <div className="text-[10px] text-stone-400 -mt-0.5">实时分析当前章节</div>
           </div>
-          <button
-            onClick={onToggle}
-            title="收起 AI 助手"
-            className="p-1 rounded text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition shrink-0"
-          >
-            <PanelRightClose size={14} />
-          </button>
+          <div className="flex items-center gap-1">
+            {/* 实时分析开关：开启后切换章节自动跑一致性检查 */}
+            <button
+              type="button"
+              onClick={toggleAutoAnalyze}
+              title={autoAnalyze ? '实时分析已开启：切换章节后自动检查一致性' : '实时分析已关闭：需要时手动点卡片检查'}
+              className={`flex h-6 items-center gap-1 rounded-full px-2 text-[10px] font-medium transition ${
+                autoAnalyze ? 'bg-violet-100 text-violet-700' : 'bg-stone-100 text-stone-400 hover:text-stone-600'
+              }`}
+            >
+              <span
+                className={`inline-flex h-3 w-5 items-center rounded-full transition ${
+                  autoAnalyze ? 'bg-violet-500 justify-end' : 'bg-stone-300 justify-start'
+                }`}
+              >
+                <span className="h-2 w-2 rounded-full bg-white shadow mx-0.5" />
+              </span>
+              实时
+              {autoChecking && <Loader2 size={10} className="animate-spin" />}
+            </button>
+            <button
+              onClick={onToggle}
+              title="收起 AI 助手"
+              className="p-1 rounded text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition shrink-0"
+            >
+              <PanelRightClose size={14} />
+            </button>
+          </div>
         </div>
         <div className="mt-3 mb-3 flex gap-1 rounded-full bg-stone-100 p-1">
           {ASSISTANT_TABS.map((tab) => {
@@ -326,13 +402,6 @@ export function RightAssistant({
               </div>
             </div>
           )
-        ) : activeTab === 'chat' ? (
-          <AssistantChatPanel
-            storyId={storyId}
-            pendingQuote={pendingAskQuote ?? null}
-            onQuoteConsumed={onAskQuoteConsumed}
-            getChapterContent={getChapterContent}
-          />
         ) : activeTab === 'settings' ? (
           <AssistantSettingsPanel
             onOpenCharacterList={onOpenCharacterList}
@@ -346,8 +415,22 @@ export function RightAssistant({
             onOpenGraph={() => setShowGraph(true)}
           />
         ) : (
-          <AssistantAnalysisPanel onCardClick={(key) => setActivePanel(key)} />
+          <AssistantAnalysisPanel
+            onCardClick={(key) => setActivePanel(key)}
+            onOpenGraph={() => setShowGraph(true)}
+            latestResults={latestResults}
+            onRefreshResults={refreshResults}
+          />
         )}
+        {/* AI 对话始终挂载（隐藏而非卸载）：切 tab / 切换章节时不中断进行中的流式回复 */}
+        <div className={activeTab === 'chat' ? '' : 'hidden'}>
+          <AssistantChatPanel
+            storyId={storyId}
+            pendingQuote={pendingAskQuote ?? null}
+            onQuoteConsumed={onAskQuoteConsumed}
+            getChapterContent={getChapterContent}
+          />
+        </div>
       </div>
       <GraphOverlay storyId={storyId} open={showGraph} onClose={() => setShowGraph(false)} />
     </aside>
@@ -369,37 +452,144 @@ function SubPanelHeader({ title, onBack }: { title: string; onBack: () => void }
   );
 }
 
-function AssistantAnalysisPanel({ onCardClick }: { onCardClick: (key: string) => void }) {
+function AssistantAnalysisPanel({
+  onCardClick,
+  onOpenGraph,
+  latestResults,
+  onRefreshResults,
+}: {
+  onCardClick: (key: string) => void;
+  onOpenGraph: () => void;
+  latestResults: AnalysisResult[];
+  onRefreshResults: () => void;
+}) {
+  // 一致性检查是核心写作流程（写完一章立刻查），置顶展示；
+  // 其余能力（含关系网络）以卡片网格平铺。
+  const consistencyItem = ASSISTANT_STUDIO_ITEMS.find((i) => i.title === '一致性检查');
+  const otherItems = ASSISTANT_STUDIO_ITEMS.filter((i) => i.title !== '一致性检查');
+
   return (
     <>
+      {/* 核心：一致性检查，独立大卡片置顶 */}
+      {consistencyItem && (
+        <button
+          type="button"
+          onClick={() => onCardClick('consistency')}
+          title={consistencyItem.description}
+          className="group mb-3 w-full rounded-2xl border border-emerald-200/80 bg-emerald-50/80 px-4 py-3 text-left transition hover:shadow-md hover:border-emerald-300"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <ShieldCheck size={22} className="shrink-0 text-emerald-600" />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-bold text-emerald-900">{consistencyItem.title}</span>
+                  <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[9px] font-bold text-white">
+                    {consistencyItem.badge}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-emerald-700/70 leading-snug">
+                  写完一章立刻查：对照作品记忆找出冲突句
+                </div>
+              </div>
+            </div>
+            <ChevronRight size={18} className="shrink-0 text-emerald-400 transition group-hover:translate-x-0.5" />
+          </div>
+        </button>
+      )}
+
+      {/* 其余分析能力卡片网格 */}
       <div className="grid grid-cols-3 gap-2">
-        {ASSISTANT_STUDIO_ITEMS.map((item) => (
-          <AssistantStudioCard
-            key={item.title}
-            item={item}
-            onClick={() => {
-              const keyMap: Record<string, string> = {
-                '一致性检查': 'consistency',
-                '走向预测': 'prediction',
-                '角色推演': 'simulation',
-                '角色访谈': 'interview',
-                '伏笔追踪': 'foreshadowing',
-                '大纲偏离度': 'outline_deviation',
-                '时间线': 'timeline',
-                '情节脑图': 'mindmap',
-              };
-              const key = keyMap[item.title];
-              if (key) onCardClick(key);
-            }}
-          />
-        ))}
+        {otherItems.map((item) => {
+          const Icon = item.icon;
+          const keyMap: Record<string, string> = {
+            '伏笔追踪': 'foreshadowing',
+            '大纲偏离度': 'outline_deviation',
+            '时间线': 'timeline',
+            '情节脑图': 'mindmap',
+          };
+          const isGraph = item.title === '关系网络';
+          const key = keyMap[item.title];
+          const onClick = isGraph ? onOpenGraph : (key ? () => onCardClick(key) : undefined);
+          return (
+            <button
+              key={item.title}
+              type="button"
+              onClick={onClick}
+              disabled={!onClick}
+              title={item.description}
+              className={`group relative min-h-[74px] rounded-2xl px-3 py-3 text-left transition hover:shadow-md hover:scale-[1.02] ${item.cardClassName}`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <Icon size={15} className={`mb-2 ${item.iconClassName}`} />
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-xs font-semibold">{item.title}</span>
+                    {item.badge && (
+                      <span className="rounded bg-stone-900/70 px-1.5 py-0.5 text-[8px] font-bold text-white">
+                        {item.badge}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <span className="mt-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/45 text-current">
+                  <ChevronRight size={16} />
+                </span>
+              </div>
+            </button>
+          );
+        })}
       </div>
+
+      {/* 最近分析结果（真实数据，不再是空占位） */}
       <div className="mt-5 h-px bg-stone-100" />
-      <div className="min-h-[280px] flex flex-col items-center justify-center px-4 text-center text-stone-500">
-        <Sparkles size={24} className="mb-3 text-stone-400" />
-        <div className="text-sm font-semibold text-stone-800">AI 分析结果会保存在这里</div>
-        <p className="mt-2 text-xs leading-relaxed">点击卡片可生成关系网络、大纲偏离度、时间线和情节脑图。</p>
+      <div className="mt-3 flex items-center justify-between">
+        <div className="text-xs font-semibold text-stone-700">最近分析结果</div>
+        <button
+          type="button"
+          onClick={onRefreshResults}
+          className="text-[10px] text-stone-400 hover:text-stone-600 transition"
+        >
+          刷新
+        </button>
       </div>
+      {latestResults.length === 0 ? (
+        <div className="mt-2 flex flex-col items-center justify-center px-4 py-6 text-center text-stone-400">
+          <Sparkles size={20} className="mb-2 opacity-60" />
+          <div className="text-xs leading-relaxed">
+            还没有分析记录。
+            <br />
+            点上方卡片生成结果，会保存在这里，随时可回溯。
+          </div>
+        </div>
+      ) : (
+        <div className="mt-2 space-y-1.5">
+          {latestResults.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              onClick={() => r.analysis_type === 'consistency' && r.chapter_id ? onCardClick('consistency') : undefined}
+              disabled={r.analysis_type !== 'consistency' || !r.chapter_id}
+              className={`w-full rounded-xl border px-3 py-2 text-left transition ${
+                r.analysis_type === 'consistency' && r.chapter_id
+                  ? 'border-stone-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/40'
+                  : 'border-stone-100 bg-stone-50/60 opacity-80'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-xs font-semibold text-stone-800">
+                  {r.analysis_type === 'consistency' ? '一致性检查' : r.analysis_type}
+                  {r.chapter_title ? ` · ${r.chapter_title}` : ''}
+                </span>
+                <span className="shrink-0 text-[10px] text-stone-400">
+                  {r.created_at ? r.created_at.slice(5, 16).replace('T', ' ') : ''}
+                </span>
+              </div>
+              <div className="mt-0.5 truncate text-[11px] text-stone-500">{r.summary}</div>
+            </button>
+          ))}
+        </div>
+      )}
     </>
   );
 }
@@ -536,46 +726,6 @@ function AssistantSettingRow({
       <span className="ml-1 flex h-8 w-8 items-center justify-center rounded-full text-stone-600">
         <ChevronRight size={18} />
       </span>
-    </button>
-  );
-}
-
-function AssistantStudioCard({
-  item,
-  onClick,
-}: {
-  item: AssistantStudioItem;
-  onClick?: () => void;
-}) {
-  const Icon = item.icon;
-  // 大纲偏离度、时间线、情节脑图已激活，人物关系图仍 disabled
-  const activeTitles = ['走向预测', '角色推演', '角色访谈', '伏笔追踪', '大纲偏离度', '时间线', '情节脑图'];
-  const isActive = activeTitles.includes(item.title);
-  return (
-    <button
-      disabled={!isActive}
-      onClick={isActive ? onClick : undefined}
-      title={item.description}
-      className={`group relative min-h-[74px] rounded-2xl px-3 py-3 text-left transition ${
-        isActive
-          ? 'hover:shadow-md hover:scale-[1.02] cursor-pointer opacity-100'
-          : 'opacity-80 cursor-not-allowed'
-      } ${item.cardClassName}`}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <Icon size={15} className={`mb-2 ${item.iconClassName}`} />
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-xs font-semibold">{item.title}</span>
-            {item.badge && (
-              <span className="rounded bg-stone-900 px-1.5 py-0.5 text-[8px] font-bold text-white">{item.badge}</span>
-            )}
-          </div>
-        </div>
-        <span className="mt-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/45 text-current">
-          <ChevronRight size={16} />
-        </span>
-      </div>
     </button>
   );
 }
