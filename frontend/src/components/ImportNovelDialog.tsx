@@ -65,7 +65,8 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
   const [era, setEra] = useState('');
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [buildGraph, setBuildGraph] = useState(false);
+  // 默认开启记忆同步：这是产品核心承诺（导入 → 10 分钟内得到角色/伏笔洞察）
+  const [buildGraph, setBuildGraph] = useState(true);
   const [titleTouched, setTitleTouched] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -140,7 +141,9 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
         build_graph: buildGraph,
       });
       toast.success(`导入成功，已整理为 ${result.chapter_count} 章`, {
-        description: result.graph_building ? '作品记忆正在后台同步…' : undefined,
+        description: result.graph_building
+          ? '作品记忆正在后台同步，完成后可在写作页「设定」查看角色与伏笔'
+          : undefined,
       });
       // 把返回结果包装成 Story 对象回调
       onImported({

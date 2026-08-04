@@ -10,10 +10,14 @@ import {
   Check,
   X,
   BookOpen,
+  Search,
+  Loader2,
 } from 'lucide-react';
 import type { Chapter, Volume } from '../api';
+import { searchChapters, type ChapterSearchResult } from '../lib/api/chapters';
 
 interface Props {
+  storyId: number;
   volumes: Volume[];
   chapters: Chapter[];
   currentChapterId: number | null;
@@ -41,6 +45,7 @@ function chapterDisplayTitle(chapter: Chapter): string {
 
 export default function VolumeChapterTree(props: Props) {
   const {
+    storyId,
     volumes,
     chapters,
     currentChapterId,
@@ -55,6 +60,12 @@ export default function VolumeChapterTree(props: Props) {
     onDeleteChapter,
     creating,
   } = props;
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<ChapterSearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchDone, setSearchDone] = useState(false);
 
   if (collapsed) {
     return (
@@ -97,16 +108,93 @@ export default function VolumeChapterTree(props: Props) {
           <span className="text-sm font-semibold text-stone-900">章节目录</span>
           <span className="text-[11px] text-stone-400 tabular-nums">{chapters.length}</span>
         </div>
-        {onToggleCollapse && (
+        <div className="flex items-center gap-1">
           <button
-            onClick={onToggleCollapse}
-            title="收起章节目录"
-            className="p-1 rounded text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition shrink-0"
+            onClick={() => {
+              setSearchOpen((v) => !v);
+              if (searchOpen) {
+                setSearchQuery('');
+                setSearchResults([]);
+                setSearchDone(false);
+              }
+            }}
+            title="搜索章节（角色 / 事件 / 设定出处）"
+            className={`p-1.5 rounded-lg transition shrink-0 ${
+              searchOpen ? 'bg-emerald-50 text-emerald-600' : 'text-stone-400 hover:bg-stone-100 hover:text-stone-700'
+            }`}
           >
-            <PanelLeftClose size={14} />
+            <Search size={14} />
           </button>
-        )}
+          {onToggleCollapse && (
+            <button
+              onClick={onToggleCollapse}
+              title="收起章节目录"
+              className="p-1 rounded text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition shrink-0"
+            >
+              <PanelLeftClose size={14} />
+            </button>
+          )}
+        </div>
       </div>
+
+      {searchOpen && (
+        <div className="px-3 pt-2 pb-1 border-b border-stone-100 shrink-0">
+          <div className="relative">
+            <input
+              autoFocus
+              value={searchQuery}
+              onChange={(e) => {
+                const v = e.target.value;
+                setSearchQuery(v);
+                setSearchDone(false);
+                if (!v.trim()) {
+                  setSearchResults([]);
+                  return;
+                }
+                setSearching(true);
+                searchChapters(storyId, v.trim())
+                  .then((res) => setSearchResults(res.results))
+                  .catch(() => setSearchResults([]))
+                  .finally(() => {
+                    setSearching(false);
+                    setSearchDone(true);
+                  });
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setSearchOpen(false);
+                  setSearchQuery('');
+                  setSearchResults([]);
+                  setSearchDone(false);
+                }
+              }}
+              placeholder="搜角色、事件、设定出处…"
+              className="w-full px-3 py-2 pr-8 rounded-xl text-xs bg-stone-50 border border-stone-200/80 text-stone-800 placeholder:text-stone-400 outline-none focus:border-emerald-400 focus:bg-white transition"
+            />
+            {searching && <Loader2 size={13} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-emerald-500 animate-spin" />}
+          </div>
+          <div className="mt-1 max-h-56 overflow-y-auto">
+            {searchQuery.trim() && !searching && searchDone && searchResults.length === 0 && (
+              <div className="px-2 py-3 text-xs text-stone-400 text-center">没有找到「{searchQuery.trim()}」相关章节</div>
+            )}
+            {searchResults.map((r) => (
+              <button
+                key={r.id}
+                onClick={() => {
+                  const chapter = chapters.find((c) => c.id === r.id);
+                  if (chapter) onPickChapter(chapter);
+                }}
+                className="w-full text-left px-2 py-2 rounded-lg hover:bg-emerald-50/60 transition group"
+              >
+                <div className="text-xs font-medium text-stone-700 group-hover:text-emerald-700">
+                  {r.title}
+                </div>
+                <div className="text-[11px] leading-relaxed text-stone-400 mt-0.5 line-clamp-2">{r.snippet}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto px-2 py-2">
         {volumes.length === 0 ? (
@@ -149,7 +237,7 @@ function VolumeList({
   onCreateChapter,
   onRenameChapter,
   onDeleteChapter,
-}: Omit<Props, 'collapsed' | 'onToggleCollapse' | 'onCreateVolume' | 'creating'>) {
+}: Omit<Props, 'collapsed' | 'onToggleCollapse' | 'onCreateVolume' | 'creating' | 'storyId'>) {
   return (
     <div className="space-y-1">
       {volumes.map((volume) => (

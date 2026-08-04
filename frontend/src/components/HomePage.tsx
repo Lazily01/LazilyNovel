@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Activity, ArrowRight, BookMarked, BookOpen, FileText, Flame, Loader2, PenLine, Plus, Upload } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowRight, BookMarked, BookOpen, FileText, Flame, Loader2, PenLine, Plus, Upload } from 'lucide-react';
 import {
   listStories,
   createStory,
@@ -18,6 +18,7 @@ import {
 } from '../api';
 import { getGoals, setGoals } from '../lib/api/goals';
 import { getGraphStatus, type GraphStatus } from '../lib/api/stories';
+import { authStore } from '../lib/auth/authStore';
 import Sidebar, { type SidebarKey } from './Sidebar';
 import NewStoryDialog from './NewStoryDialog';
 import ImportNovelDialog from './ImportNovelDialog';
@@ -263,6 +264,27 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
     } catch { toast.error('保存失败'); }
   };
 
+  // 未配置文本模型时的引导横幅（AI 写作 / 作品记忆都依赖模型）
+  const modelBanner = (() => {
+    const user = authStore.getState().user;
+    if (user?.has_active_text_endpoint) return null;
+    if (user === null) return null; // /me 尚未返回，避免误报
+    return (
+      <div className="flex items-center gap-3 px-6 py-3 bg-amber-50/80 border-b border-amber-200/60 text-amber-800">
+        <AlertTriangle size={15} className="shrink-0" />
+        <div className="flex-1 min-w-0 text-xs leading-relaxed">
+          还没有配置文本模型——AI 续写、一致性检查和作品记忆整理都需要它。
+        </div>
+        <button
+          onClick={onOpenApiKey}
+          className="shrink-0 px-3 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-medium hover:bg-amber-600 transition"
+        >
+          去配置
+        </button>
+      </div>
+    );
+  })();
+
   return (
     <div className="h-screen flex flex-col md:flex-row bg-[#f6f4ff] text-stone-800 gap-3 p-3">
       <input
@@ -315,6 +337,7 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
       />
 
       <div className="flex-1 flex flex-col min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
+        {modelBanner}
         <HomeTopBar
           totalChars={totalChars}
           todayChars={todayChars}

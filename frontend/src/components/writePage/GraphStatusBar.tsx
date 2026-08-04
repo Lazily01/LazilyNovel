@@ -381,9 +381,8 @@ function ConfirmFullDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  // 粗略估算：每章约 20-40 秒，每章约 2-4k token
+  // 粗略估算：每章约 20-40 秒
   const estMinutes = Math.max(1, Math.round((chaptersCount * 30) / 60));
-  const estTokens = chaptersCount * 3000;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
       <div className="bg-white rounded-2xl shadow-xl max-w-sm w-full mx-4 p-5">
@@ -393,7 +392,7 @@ function ConfirmFullDialog({
             <div className="text-sm font-bold text-stone-900">确认同步整部作品？</div>
             <p className="mt-1 text-xs text-stone-600 leading-relaxed">
               这部作品有 <b>{chaptersCount}</b> 章。完整同步预计需要约{' '}
-              <b>{estMinutes} 分钟</b>，消耗约 <b>{(estTokens / 1000).toFixed(0)}k token</b>。
+              <b>{estMinutes} 分钟</b>，期间会占用模型额度。
             </p>
             <p className="mt-1.5 text-xs text-stone-500 leading-relaxed">
               建议先用「同步当前章节」确认效果，再决定是否同步整部作品。

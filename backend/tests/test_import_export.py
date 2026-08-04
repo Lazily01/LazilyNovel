@@ -65,15 +65,15 @@ class TestSafeZipName:
         assert _safe_zip_name("/assets/cover.png") == "assets/cover.png"
 
     def test_rejects_parent_traversal(self):
-        with pytest.raises(BadRequest, match="Invalid export asset path"):
+        with pytest.raises(BadRequest, match="非法的导出资源路径"):
             _safe_zip_name("../etc/passwd")
 
     def test_rejects_mid_path_traversal(self):
-        with pytest.raises(BadRequest, match="Invalid export asset path"):
+        with pytest.raises(BadRequest, match="非法的导出资源路径"):
             _safe_zip_name("assets/../../../etc/passwd")
 
     def test_rejects_dotdot_as_path(self):
-        with pytest.raises(BadRequest, match="Invalid export asset path"):
+        with pytest.raises(BadRequest, match="非法的导出资源路径"):
             _safe_zip_name("..")
 
     def test_backslash_normalized(self):

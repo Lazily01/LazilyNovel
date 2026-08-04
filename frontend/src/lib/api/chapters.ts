@@ -20,6 +20,19 @@ export function listChapters(storyId: number): Promise<Chapter[]> {
   return request(`/api/stories/${storyId}/chapters`);
 }
 
+export interface ChapterSearchResult {
+  id: number;
+  chapter_number: number;
+  title: string;
+  snippet: string;
+  rank: number;
+}
+
+/** 作品内章节搜索（写新章前搜旧章：角色/事件/设定的出处） */
+export function searchChapters(storyId: number, q: string): Promise<{ results: ChapterSearchResult[] }> {
+  return request(`/api/stories/${storyId}/search`, { query: { q } });
+}
+
 export function getChapter(chapterId: number): Promise<Chapter> {
   return request(`/api/chapters/${chapterId}`);
 }

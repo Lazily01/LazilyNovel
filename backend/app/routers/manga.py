@@ -59,7 +59,7 @@ async def generate_scenes(
     cfg: TextModelConfig = Depends(get_text_config),
 ):
     if not chapter.messages:
-        raise BadRequest("No chat messages yet")
+        raise BadRequest("还没有对话记录，先聊聊再生成分镜")
 
     image_count = _effective_image_count(chapter)
     chat_history = [{"role": m.role, "content": m.content} for m in chapter.messages]
@@ -87,7 +87,7 @@ async def generate_scenes(
         raise
     except Exception as exc:
         logger.warning("scene split failed chapter=%s: %s", chapter.id, exc)
-        raise UpstreamError("AI returned invalid scene JSON. Please retry.") from exc
+        raise UpstreamError("AI 返回的分镜格式无效，请重试") from exc
 
     _save_scenes(chapter, scenes)
     db.commit()
@@ -108,7 +108,7 @@ async def update_scenes(
     scenes = payload.scenes
     image_count = _effective_image_count(chapter)
     if len(scenes) != image_count or not all(s.strip() for s in scenes):
-        raise BadRequest(f"Must provide exactly {image_count} non-empty scenes")
+        raise BadRequest(f"需要恰好 {image_count} 个非空分镜")
     _save_scenes(chapter, scenes)
     db.commit()
     return {"ok": True}
@@ -124,9 +124,9 @@ async def generate_manga_stream(
     image_count = _effective_image_count(chapter)
     scenes = _load_scenes(chapter)
     if not scenes:
-        raise BadRequest("No scene prompts found. Generate scenes first.")
+        raise BadRequest("还没有分镜，先生成分镜再画图")
     if len(scenes) != image_count:
-        raise BadRequest(f"Expected {image_count} scenes, found {len(scenes)}")
+        raise BadRequest(f"需要 {image_count} 个分镜，当前 {len(scenes)} 个")
 
     payload = MangaJobInput(
         chapter_id=chapter.id,
@@ -161,11 +161,11 @@ async def regenerate_image(
 ):
     image_count = _effective_image_count(chapter)
     if image_number < 1 or image_number > image_count:
-        raise BadRequest(f"image_number must be 1-{image_count}")
+        raise BadRequest(f"image_number 必须在 1-{image_count} 之间")
 
     prompt = payload.prompt.strip()
     if not prompt:
-        raise BadRequest("prompt is required")
+        raise BadRequest("请填写画面描述")
 
     all_scenes = _load_scenes(chapter)
     if len(all_scenes) == image_count:

@@ -195,7 +195,7 @@ async def check_chapter_consistency(
         return [
             {
                 "sentence": "（无法检查）",
-                "issue": "知识图谱暂无设定数据。请先生成几章正文让图谱学习角色 / 伏笔，或在右侧栏点「重新构建图谱」。",
+                "issue": "故事记忆还没有足够信息。先写几章正文让系统认识你的角色和伏笔，或在右侧栏点「同步作品记忆」。",
                 "severity": "low",
             }
         ]

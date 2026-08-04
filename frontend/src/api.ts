@@ -477,7 +477,9 @@ export function streamInlineComplete(
   const parseError = (raw: string): string => {
     try {
       const obj = JSON.parse(raw);
-      return obj.error || obj.message || raw;
+      // 后端 SSE error 事件携带 code（如 MISSING_API_KEY），拼进消息供调用方识别
+      const msg = obj.error || obj.message || raw;
+      return obj.code ? `[${obj.code}] ${msg}` : msg;
     } catch {
       return raw;
     }

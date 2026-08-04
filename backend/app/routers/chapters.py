@@ -55,6 +55,21 @@ def get_chapter(chapter: Chapter = Depends(get_owned_chapter)):
     return chapter
 
 
+@router.get("/stories/{story_id}/search")
+def search_story_chapters(
+    q: str,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """在作品全部章节中搜索关键词，返回命中章节与上下文片段。
+
+    产品核心场景：写新章前搜旧章——找角色/事件/设定的出处。
+    """
+    from app.services.search_service import search_chapters
+
+    return {"results": search_chapters(db, story.id, q, limit=20)}
+
+
 @router.post("/stories/{story_id}/chapters", response_model=ChapterOut)
 def create_next_chapter(
     volume_id: int | None = None,

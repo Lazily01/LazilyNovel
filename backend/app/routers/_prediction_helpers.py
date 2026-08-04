@@ -39,10 +39,10 @@ async def resolve_world_snapshot(story_id: int) -> WorldSnapshot:
 
     graphiti = await get_graphiti()
     if graphiti is None:
-        raise BadRequest("知识图谱服务不可用，请先确认 Neo4j 已启动并构建知识图谱")
+        raise BadRequest("作品记忆服务不可用，请先确认已同步作品记忆")
 
     world_state = await get_story_world_state(story_id)
     if not world_state.get("characters"):
-        raise BadRequest("知识图谱暂无数据，请先点击「构建图谱」按钮")
+        raise BadRequest("作品记忆暂无数据，请先点击「同步作品记忆」")
 
     return _world_state_to_snapshot(world_state)
