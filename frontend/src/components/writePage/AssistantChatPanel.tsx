@@ -8,6 +8,7 @@
  * - 引用气泡：选中文字 → 浮气泡点「询问」→ 以引用形式承接
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
 import { MessageCircle, Quote, X, Sparkles, Send, Plus, Loader2, Trash2, ChevronDown, Square } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -468,7 +469,9 @@ function MessageBubble({ msg, sending, toolMsg, reasoningText }: {
           </div>
         )}
         <div
-          className={`rounded-2xl px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap ${
+          className={`rounded-2xl px-3 py-2 text-xs leading-relaxed ${
+            isUser ? 'whitespace-pre-wrap' : ''
+          } ${
             isUser
               ? 'bg-emerald-500 text-white rounded-br-sm'
               : 'bg-stone-100 text-stone-800 rounded-bl-sm'
@@ -500,12 +503,18 @@ function MessageBubble({ msg, sending, toolMsg, reasoningText }: {
   );
 }
 
-/** 把 AI 回复中的「【第N章】」出处标记渲染成高亮标签（引用溯源）。 */
+/** 把 AI 回复渲染为 Markdown，其中「【第N章】」出处标记渲染成高亮标签（引用溯源）。 */
 function RichContent({ text }: { text: string }) {
   const parts = text.split(/(【第\d+章[^】]*】)/g);
-  if (parts.length === 1) return <>{text}</>;
+  if (parts.length === 1) {
+    return (
+      <div className="chat-markdown">
+        <ReactMarkdown>{text}</ReactMarkdown>
+      </div>
+    );
+  }
   return (
-    <>
+    <div className="chat-markdown">
       {parts.map((p, i) =>
         /^【第\d+章[^】]*】$/.test(p) ? (
           <span
@@ -516,9 +525,9 @@ function RichContent({ text }: { text: string }) {
             {p.slice(1, -1)}
           </span>
         ) : (
-          <span key={i}>{p}</span>
+          <ReactMarkdown key={i}>{p}</ReactMarkdown>
         ),
       )}
-    </>
+    </div>
   );
 }
