@@ -181,9 +181,15 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
     const ctrl = new AbortController();
     streamCtrlRef.current = ctrl;
 
+    // 更新占位气泡内容（思考提示/工具过程/流式文本共用）
+    const updatePlaceholder = (content: string) => {
+      setMessages((m) =>
+        m.map((x) => (x.id === placeholder.id ? { ...x, content } : x)),
+      );
+    };
+
     let collected = '';
     let failed = false;
-    let thinkingMsg: string | null = null;
     try {
       for await (const ev of streamConversationMessage(
         activeConvId,
@@ -195,24 +201,26 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
         ctrl.signal,
       )) {
         if (ev.event === 'thinking') {
-          // 首包提示：显示在占位气泡（如"正在翻阅作品记忆…"），不当作正式内容
+          // 首包提示：显示在占位气泡，不当作正式内容
           try {
-            thinkingMsg = JSON.parse(ev.data).message ?? ev.data;
+            updatePlaceholder(`⏳ ${JSON.parse(ev.data).message ?? ev.data}`);
           } catch {
-            thinkingMsg = ev.data;
+            updatePlaceholder(`⏳ ${ev.data}`);
           }
-          setMessages((m) =>
-            m.map((x) =>
-              x.id === placeholder.id ? { ...x, content: `⏳ ${thinkingMsg}` } : x,
-            ),
-          );
+        } else if (ev.event === 'tool') {
+          // 工具调用过程：显示"正在查阅角色…"等（首个 delta 到来后自动被覆盖）
+          let payload: { status?: string; message?: string } = {};
+          try {
+            payload = JSON.parse(ev.data);
+          } catch {
+            /* 忽略解析失败 */
+          }
+          if (payload.status === 'start' && payload.message) {
+            updatePlaceholder(`⏳ ${payload.message}`);
+          }
         } else if (ev.event === 'delta') {
           collected += ev.data;
-          setMessages((m) =>
-            m.map((x) =>
-              x.id === placeholder.id ? { ...x, content: collected } : x,
-            ),
-          );
+          updatePlaceholder(collected);
         } else if (ev.event === 'done') {
           collected = ev.data || collected;
         } else if (ev.event === 'error') {

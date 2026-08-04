@@ -177,7 +177,6 @@ async def send_message(
 ):
     """发一条用户消息，保存到会话，AI 回复以 SSE 流式返回（打字机效果）。"""
     from app.routers._sse import sse_event, sse_response
-    from app.services.text_model import stream_with_system
 
     conv = (
         db.query(AiConversation)
@@ -247,37 +246,65 @@ async def send_message(
 
     conv_id = conv.id
 
-    async def gen():
-        # 首包立即返回 thinking 事件（SSE 连接秒开，前端有即时反馈）
-        yield sse_event("thinking", {"message": "正在翻阅作品记忆…"})
+    # 对话 agent：LLM 按需调用检索工具（角色/伏笔/事件/冲突），
+    # 闲聊/写作类问题零图谱开销；过程通过事件流透明展示。
+    from app.services.agent_base import build_message_history, create_agent, stream_agent
+    from app.services.conversation_tools import CONVERSATION_TOOLS, _ConvDeps
 
-        # 作品记忆注入 + system prompt（在流内构建，不阻塞首包）
-        system_prompt = (
-            "你是 LazilyNovel 写作工作台的 AI 助手，帮助作者讨论剧情、角色、设定和文笔。\n"
-            "回答简洁、具体、有用。作者引用了正文片段时要明确回应那段内容。\n"
-            "这是「对话」不是「创作」——不要自顾自写大段小说正文，除非作者明确要求。"
-        )
-        from app.services.memory_inject import build_memory_injection
-        memory_text = await build_memory_injection(body.content, conv.story_id)
-        if memory_text:
-            system_prompt += memory_text
-        if body.chapter_context:
-            system_prompt += f"\n\n【作者正在写的章节正文（仅供参考）】\n{body.chapter_context}"
-        if body.quote:
-            system_prompt += f"\n\n【作者选中的引用片段】\n{body.quote}"
+    system_prompt = (
+        "你是 LazilyNovel 写作工作台的 AI 助手，帮助作者讨论剧情、角色、设定和文笔。\n"
+        "回答简洁、具体、有用。作者引用了正文片段时要明确回应那段内容。\n"
+        "这是「对话」不是「创作」——不要自顾自写大段小说正文，除非作者明确要求。\n"
+        "你可以调用检索工具查询作品记忆（角色/伏笔/事件/冲突）——"
+        "当用户问到具体角色、伏笔、情节细节时，先调用工具获取事实再回答，不要凭空编造。"
+    )
+    if body.chapter_context:
+        system_prompt += f"\n\n【作者正在写的章节正文（仅供参考）】\n{body.chapter_context}"
+    if body.quote:
+        system_prompt += f"\n\n【作者选中的引用片段】\n{body.quote}"
+
+    # 历史消息转 pydantic-ai ModelMessage（多轮续接）
+    message_history = build_message_history(history)
+
+    agent = create_agent(
+        cfg,
+        instructions=system_prompt,
+        tools=CONVERSATION_TOOLS,
+        deps_type=_ConvDeps,
+        max_steps=8,
+    )
+
+    async def gen():
+        yield sse_event("thinking", {"message": "正在思考…"})
 
         collected: list[str] = []
         try:
-            async for delta in stream_with_system(
-                history,
-                cfg,
-                system_prompt=system_prompt,
-                max_tokens=2048,
+            async for ev in stream_agent(
+                agent,
+                body.content,
+                deps=_ConvDeps(story_id=conv.story_id),
+                message_history=message_history,
             ):
-                collected.append(delta)
-                yield sse_event("delta", delta)
+                if ev["type"] == "tool_start":
+                    name = ev.get("name", "")
+                    yield sse_event(
+                        "tool",
+                        {"status": "start", "name": name,
+                         "message": f"正在查阅{_tool_label(name)}…"},
+                    )
+                elif ev["type"] == "tool_result":
+                    yield sse_event(
+                        "tool",
+                        {"status": "done", "name": ev.get("name", "")},
+                    )
+                elif ev["type"] == "delta":
+                    collected.append(ev.get("text", ""))
+                    yield sse_event("delta", ev.get("text", ""))
+                elif ev["type"] == "error":
+                    yield sse_event("error", {"message": ev.get("message", "AI 回复失败")})
+                    return
         except Exception as exc:
-            logger.warning("对话流式生成失败 conv=%s: %s", conv_id, exc)
+            logger.warning("对话生成失败 conv=%s: %s", conv_id, exc)
             yield sse_event("error", {"message": f"AI 回复失败: {exc}"})
             return
 
@@ -301,3 +328,12 @@ async def send_message(
         yield sse_event("done", {"message": reply})
 
     return sse_response(gen())
+
+
+def _tool_label(name: str) -> str:
+    return {
+        "search_character": "角色",
+        "search_foreshadowing": "伏笔",
+        "search_events": "事件",
+        "search_conflicts": "冲突",
+    }.get(name, "作品记忆")
