@@ -74,16 +74,23 @@ def create_agent(
     deps_type: type | None = None,
     retries: int = 1,
     max_steps: int = 15,
+    enable_tool_guard: bool = True,
 ) -> Agent:
     """构造 agent。
 
     tools：已用 @agent.tool 装饰器注册过的工具函数列表（V2 原生方式），
     通过 capabilities 打包传入。
+    enable_tool_guard：启用 FailureTracker（连续失败跳过）+ 失败文案，
+    防烧 token 且失败对用户可见。
     """
+    from app.services.tool_guard import make_tool_guard_capability
+
     model = build_agent_model(cfg)
     caps: list[Capability] = list(capabilities or [])
     if tools:
         caps.append(Capability(tools=tools))
+    if enable_tool_guard:
+        caps.append(make_tool_guard_capability())
     return Agent(
         model,
         output_type=output_type or str,
@@ -103,15 +110,26 @@ async def run_agent(
     prompt: str,
     *,
     deps: Any = None,
+    tool_calls_limit: int = 12,
+    request_limit: int = 30,
 ) -> AgentRunResult:
     """运行 agent，统一异常包装 + trace 收集。
 
-    防失控由 pydantic-ai 内置保证：max_steps（总轮次上限，见 create_agent）
-    + retries（工具失败重试）。WxClaw 的 FailureTracker 对应能力由框架覆盖。
+    防失控：FailureTracker（连续失败跳过，见 create_agent）
+    + UsageLimits（工具调用数 / 请求数硬性封顶）。
     返回 AgentRunResult(output, react_trace)。
     """
+    from app.services.tool_guard import build_usage_limits
+
     try:
-        result = await agent.run(prompt, deps=deps)
+        result = await agent.run(
+            prompt,
+            deps=deps,
+            usage_limits=build_usage_limits(
+                tool_calls_limit=tool_calls_limit,
+                request_limit=request_limit,
+            ),
+        )
     except Exception as exc:
         logger.warning("agent run failed: %s", exc)
         raise UpstreamError(f"AI 推理失败: {exc}") from exc
@@ -125,6 +143,8 @@ async def stream_agent(
     *,
     deps: Any = None,
     history_text: str = "",
+    tool_calls_limit: int = 12,
+    request_limit: int = 30,
 ) -> AsyncGenerator[dict, None]:
     """流式运行 agent，yield 统一事件（供 SSE 转发）。
 
@@ -139,10 +159,19 @@ async def stream_agent(
       {"type": "delta", "text"}      最终回复文本增量
       {"type": "done", "answer"}     完成（含完整回复）
     """
+    from app.services.tool_guard import build_usage_limits
+
     full_prompt = f"{history_text}\n\n{prompt}".strip() if history_text else prompt
     collected: list[str] = []
     try:
-        async with agent.run_stream_events(full_prompt, deps=deps) as stream:
+        async with agent.run_stream_events(
+            full_prompt,
+            deps=deps,
+            usage_limits=build_usage_limits(
+                tool_calls_limit=tool_calls_limit,
+                request_limit=request_limit,
+            ),
+        ) as stream:
             async for ev in stream:
                 name = type(ev).__name__
                 if name == "FunctionToolCallEvent":
@@ -153,7 +182,14 @@ async def stream_agent(
                 elif name == "FunctionToolResultEvent":
                     content = getattr(ev, "content", "") or ""
                     tool_name = getattr(getattr(ev, "part", None), "tool_name", "")
-                    yield {"type": "tool_result", "name": tool_name, "content": str(content)[:400]}
+                    # 工具防护失败/降级文案 → 标记 failed，前端可明确提示
+                    failed = "⚠" in content and ("失败" in content or "不可用" in content)
+                    yield {
+                        "type": "tool_result",
+                        "name": tool_name,
+                        "content": str(content)[:400],
+                        "failed": failed,
+                    }
                 elif name == "PartDeltaEvent":
                     # delta 是 PartDelta 子类：TextPartDelta 才是最终文本；
                     # ThinkingPartDelta（推理模型思考过程）绝不能输出给用户
