@@ -60,7 +60,7 @@ export async function* streamConversationMessage(
   content: string,
   options: { quote?: string; chapterContext?: string } = {},
   signal?: AbortSignal,
-): AsyncGenerator<{ event: 'thinking' | 'tool' | 'delta' | 'done' | 'error'; data: string }> {
+): AsyncGenerator<{ event: 'thinking' | 'reasoning' | 'tool' | 'delta' | 'done' | 'error'; data: string }> {
   for await (const ev of streamSse(`/api/conversations/${conversationId}/messages`, {
     method: 'POST',
     body: {
@@ -72,6 +72,9 @@ export async function* streamConversationMessage(
   })) {
     if (ev.event === 'delta') {
       yield { event: 'delta', data: ev.data };
+    } else if (ev.event === 'reasoning') {
+      // 推理模型的思考过程（灰色展示，不进入正式回复）
+      yield { event: 'reasoning', data: ev.data };
     } else if (ev.event === 'thinking') {
       // 首包提示（如"正在思考…"），前端可显示在占位气泡里
       yield { event: 'thinking', data: ev.data };

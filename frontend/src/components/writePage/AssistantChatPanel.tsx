@@ -189,6 +189,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
     };
 
     let collected = '';
+    let reasoningBuf = '';
     let failed = false;
     try {
       for await (const ev of streamConversationMessage(
@@ -207,6 +208,16 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
           } catch {
             updatePlaceholder(`⏳ ${ev.data}`);
           }
+        } else if (ev.event === 'reasoning') {
+          // 推理模型的思考过程：灰色小字展示（可折叠），正式回复到来后被覆盖
+          let deltaText = ev.data;
+          try {
+            deltaText = JSON.parse(ev.data).delta ?? ev.data;
+          } catch {
+            /* 兼容纯文本 */
+          }
+          reasoningBuf += deltaText;
+          updatePlaceholder(reasoningBuf ? `🤔 ${reasoningBuf.trim()}` : '');
         } else if (ev.event === 'tool') {
           // 工具调用过程：显示"正在查阅角色…"等（首个 delta 到来后自动被覆盖）
           let payload: { status?: string; message?: string } = {};
@@ -418,6 +429,8 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
 
 function MessageBubble({ msg, sending }: { msg: ConversationMessage; sending?: boolean }) {
   const isUser = msg.role === 'user';
+  // 思考过程（以 🤔 开头）用灰色斜体小字展示，与正式回复区分
+  const isReasoning = !isUser && msg.content.startsWith('🤔');
   return (
     <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
       <div className="max-w-[85%]">
@@ -440,7 +453,9 @@ function MessageBubble({ msg, sending }: { msg: ConversationMessage; sending?: b
           className={`rounded-2xl px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap ${
             isUser
               ? 'bg-emerald-500 text-white rounded-br-sm'
-              : 'bg-stone-100 text-stone-800 rounded-bl-sm'
+              : isReasoning
+                ? 'bg-stone-50 text-stone-400 italic'
+                : 'bg-stone-100 text-stone-800 rounded-bl-sm'
           }`}
         >
           {/* 只有 AI 占位气泡（内容为空且流式进行中）才显示"发送中…"；
