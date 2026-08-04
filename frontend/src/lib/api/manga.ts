@@ -24,10 +24,11 @@ export interface MangaProgress {
 }
 
 // 分镜
-export function generateScenes(chapterId: number): Promise<{ scenes?: string[]; cancelled?: boolean }> {
+export function generateScenes(chapterId: number, signal?: AbortSignal): Promise<{ scenes?: string[]; cancelled?: boolean }> {
   return request(`/api/chapters/${chapterId}/generate-scenes`, {
     method: 'POST',
     timeoutMs: 300_000,
+    signal,
   });
 }
 

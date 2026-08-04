@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any
 
 from app.core.logging import get_logger
 from app.exceptions import BadRequest, UpstreamError
@@ -411,7 +410,80 @@ async def generate_ontology(
     return _extract_json(raw)
 
 
-# ─── 完整预测流程 ────────────────────────────────────
+# ─── 完整预测流程 ────────────────────────────────
+
+_FAST_PREDICT_PROMPT = """你是一位资深小说编辑，根据以下章节内容快速推演剧情可能的下一步走向。
+
+## 最近章节内容
+{chapters_text}
+
+请输出 2-3 条差异化的走向预测，严格输出 JSON：
+{{
+  "branches": [
+    {{
+      "title": "走向标题",
+      "probability": "高/中/低",
+      "storyline": "150-300字情节发展，有画面感和因果链",
+      "character_decisions": [{{"character": "角色名", "decision": "关键决策", "reason": "决策动机"}}],
+      "climax_point": "高潮/转折点",
+      "foreshadowing_resolution": ["可能收束的伏笔及收束方式"]
+    }}
+  ],
+  "analysis_summary": "50-100字综合分析",
+  "writing_suggestions": ["给作者的写作建议"]
+}}
+
+要求：
+- 走向之间要差异化（顺境/逆境/意外转折）
+- 角色决策必须符合已展现的性格
+- 输出纯JSON"""
+
+
+async def predict_fast(
+    cfg: TextModelConfig,
+    chapters_text: str,
+) -> dict:
+    """快速预测：跳过图谱，直接用章节文本一次性生成。"""
+    messages = [
+        {"role": "system", "content": _FAST_PREDICT_PROMPT.format(chapters_text=chapters_text[:10000])},
+        {"role": "user", "content": "请基于以上内容快速推演走向。"},
+    ]
+
+    raw = await complete_chat(messages, cfg, timeout=30, max_tokens=2048)
+    if not raw:
+        raise UpstreamError("快速预测返回空内容")
+
+    data = _extract_json(raw)
+    branches = []
+    for b in data.get("branches", []):
+        branches.append(PredictionBranch(
+            title=b.get("title", ""),
+            probability=b.get("probability", ""),
+            storyline=b.get("storyline", ""),
+            character_decisions=b.get("character_decisions", []),
+            climax_point=b.get("climax_point", ""),
+            foreshadowing_resolution=b.get("foreshadowing_resolution", []),
+        ))
+
+    return {
+        "world_snapshot": None,
+        "branches": [
+            {
+                "title": b.title,
+                "probability": b.probability,
+                "storyline": b.storyline,
+                "character_decisions": b.character_decisions,
+                "climax_point": b.climax_point,
+                "foreshadowing_resolution": b.foreshadowing_resolution,
+            }
+            for b in branches
+        ],
+        "analysis_summary": data.get("analysis_summary", ""),
+        "writing_suggestions": data.get("writing_suggestions", []),
+        "react_trace": [],
+        "mode": "fast",
+    }
+
 
 async def predict_story_direction(
     cfg: TextModelConfig,

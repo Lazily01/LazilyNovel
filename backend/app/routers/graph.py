@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.deps import get_db, get_owned_story
+from app.deps import get_current_user, get_db, get_owned_story
 from app.models.chapter import Chapter
 from app.models.story import Story
 from app.schemas.graph import (
@@ -33,7 +33,7 @@ from ._prediction_helpers import require_content
 
 logger = get_logger("routers.graph")
 
-router = APIRouter(prefix="/api", tags=["graph"])
+router = APIRouter(prefix="/api", tags=["graph"], dependencies=[Depends(get_current_user)])
 
 
 # ─── 图谱构建 ──────────────────────────────────────────

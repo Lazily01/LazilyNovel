@@ -1,27 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Activity, BookOpen, FileText, Flame, Loader2, PenLine, TrendingUp } from 'lucide-react';
+import { Activity, ArrowRight, BookMarked, BookOpen, FileText, Flame, Loader2, PenLine, Plus, Upload } from 'lucide-react';
 import {
   listStories,
   createStory,
   updateStory,
   deleteStory,
   exportStory,
+  exportStoryAsMarkdown,
+  exportStoryAsTxt,
   importStoryPackage,
   uploadStoryCover,
   getDashboardStats,
-  getAnnouncements,
   type Story,
   type DashboardStats,
-  type AnnouncementsPayload,
   type CreateStoryPayload,
 } from '../api';
+import { getGoals, setGoals } from '../lib/api/goals';
+import { getGraphStatus, type GraphStatus } from '../lib/api/stories';
 import Sidebar, { type SidebarKey } from './Sidebar';
 import NewStoryDialog from './NewStoryDialog';
+import ImportNovelDialog from './ImportNovelDialog';
 import ConfirmDialog from './ConfirmDialog';
-import { StatCard, TrendChart, Heatmap } from './homePage/StatsCharts';
+import { StatCard, TrendChart, Heatmap, GoalRing } from './homePage/StatsCharts';
 import { Bookshelf, EditTitleModal } from './homePage/Bookshelf';
-import { RightRail } from './homePage/RightRail';
 import { HomeTopBar } from './homePage/HomeTopBar';
 
 interface Props {
@@ -36,10 +38,8 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
   const [loading, setLoading] = useState(true);
 
   const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [announcements, setAnnouncements] = useState<AnnouncementsPayload | null>(null);
-  const [annLoading, setAnnLoading] = useState(true);
-
   const [showNew, setShowNew] = useState(false);
+  const [showImportNovel, setShowImportNovel] = useState(false);
   const [editing, setEditing] = useState<Story | null>(null);
   const [exportingId, setExportingId] = useState<number | null>(null);
   const [importingStory, setImportingStory] = useState(false);
@@ -47,29 +47,64 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
   const [uploadingCover, setUploadingCover] = useState<number | null>(null);
   const [pendingDeleteStoryId, setPendingDeleteStoryId] = useState<number | null>(null);
 
-  const [activeNav, setActiveNav] = useState<SidebarKey>('home');
+  const [memoryStatus, setMemoryStatus] = useState<GraphStatus | null>(null);
+  const [dailyGoal, setDailyGoal] = useState(1000);
+  const [showGoalModal, setShowGoalModal] = useState(false);
+  const [goalInput, setGoalInput] = useState('1000');
+  const goalCelebrated = useRef(false);
 
   const importFileRef = useRef<HTMLInputElement>(null);
   const coverFileRef = useRef<HTMLInputElement>(null);
+  const todayChars = stats?.today_chars ?? 0;
+
+  useEffect(() => {
+    const achieved = dailyGoal > 0 && todayChars >= dailyGoal;
+    if (achieved && !goalCelebrated.current) {
+      goalCelebrated.current = true;
+      toast.success('🎉 今日目标已达成！', {
+        description: `你已写了 ${todayChars.toLocaleString()} 字，超过目标 ${dailyGoal.toLocaleString()} 字`,
+      });
+    } else if (!achieved) {
+      goalCelebrated.current = false;
+    }
+  }, [dailyGoal, todayChars]);
 
   // ── Load data ────────────────────────────────────────
   useEffect(() => {
     (async () => {
       try {
-        const [list, statsData, ann] = await Promise.all([
+        const [list, statsData, goalData] = await Promise.all([
           listStories(),
           getDashboardStats().catch(() => null),
-          getAnnouncements().catch(() => null),
+          getGoals().catch(() => null),
         ]);
         setStories(list);
         setStats(statsData);
-        setAnnouncements(ann);
+        if (goalData) setDailyGoal(goalData.daily_chars_target);
       } finally {
         setLoading(false);
-        setAnnLoading(false);
       }
     })();
   }, []);
+
+  useEffect(() => {
+    const storyId = stories[0]?.id;
+    if (!storyId) {
+      setMemoryStatus(null);
+      return;
+    }
+    let active = true;
+    getGraphStatus(storyId)
+      .then((status) => {
+        if (active) setMemoryStatus(status);
+      })
+      .catch(() => {
+        if (active) setMemoryStatus(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [stories]);
 
   // ── Story actions ────────────────────────────────────
   const handleCreate = async (payload: CreateStoryPayload) => {
@@ -117,6 +152,28 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
       await exportStory(s);
     } catch (err: any) {
       toast.error('导出失败', { description: err.message });
+    } finally {
+      setExportingId(null);
+    }
+  };
+
+  const handleExportMd = async (s: Story) => {
+    setExportingId(s.id);
+    try {
+      await exportStoryAsMarkdown(s);
+    } catch (err: any) {
+      toast.error('导出 Markdown 失败', { description: err.message });
+    } finally {
+      setExportingId(null);
+    }
+  };
+
+  const handleExportTxt = async (s: Story) => {
+    setExportingId(s.id);
+    try {
+      await exportStoryAsTxt(s);
+    } catch (err: any) {
+      toast.error('导出纯文本失败', { description: err.message });
     } finally {
       setExportingId(null);
     }
@@ -190,14 +247,24 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
 
   // ── Render ────────────────────────────────────────────
   const totalChars = stats?.total_chars ?? 0;
-  const todayChars = stats?.today_chars ?? 0;
   const streak = stats?.streak_days ?? 0;
   const storyCount = stats?.story_count ?? stories.length;
   const weeklyTrend = stats?.weekly_trend ?? [];
   const heatmap = stats?.heatmap ?? [];
 
+  const handleSaveGoal = async () => {
+    const val = parseInt(goalInput, 10);
+    if (!val || val < 100) { toast.error('目标至少 100 字'); return; }
+    try {
+      await setGoals({ daily_chars_target: val, enabled: true });
+      setDailyGoal(val);
+      setShowGoalModal(false);
+      toast.success('目标已更新');
+    } catch { toast.error('保存失败'); }
+  };
+
   return (
-    <div className="h-screen flex bg-[#f6f4ff] text-stone-800 gap-3 p-3">
+    <div className="h-screen flex flex-col md:flex-row bg-[#f6f4ff] text-stone-800 gap-3 p-3">
       <input
         ref={importFileRef}
         type="file"
@@ -229,7 +296,7 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
       )}
 
       <Sidebar
-        active={activeNav}
+        active="home"
         onChange={(key) => {
           if (key === 'novel') {
             onNavigate('novel');
@@ -239,7 +306,10 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
             onOpenMangaWorkshop();
             return;
           }
-          setActiveNav(key);
+          if (key === 'lab' || key === 'general' || key === 'ai') {
+            onNavigate(key);
+            return;
+          }
         }}
         onOpenApiKey={onOpenApiKey}
       />
@@ -248,11 +318,59 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
         <HomeTopBar
           totalChars={totalChars}
           todayChars={todayChars}
-          onImport={() => importFileRef.current?.click()}
-          importing={importingStory}
+          onImportNovel={() => setShowImportNovel(true)}
+          onRestoreBackup={() => importFileRef.current?.click()}
+          restoringBackup={importingStory}
         />
 
         <main className="flex-1 overflow-y-auto px-6 py-6 space-y-5">
+          {stories[0] ? (
+            <section className="-mx-6 -mt-6 px-6 py-4 border-b border-stone-100 bg-stone-50/70 flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                <BookMarked size={17} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[11px] font-medium text-stone-500">作品记忆</div>
+                <div className="text-sm font-bold text-stone-900 truncate">{stories[0].title}</div>
+                <div className="mt-0.5 text-[11px] text-stone-500">
+                  {memoryStatus?.built
+                    ? `${memoryStatus.character_count} 位角色 · ${memoryStatus.foreshadowing_count} 条伏笔 · ${memoryStatus.total_entities} 项记忆`
+                    : '待同步'}
+                </div>
+              </div>
+              <button
+                onClick={() => onSelectStory(stories[0])}
+                className="brand-button inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs shrink-0"
+              >
+                继续写作
+                <ArrowRight size={13} />
+              </button>
+            </section>
+          ) : (
+            <section className="-mx-6 -mt-6 px-6 py-5 border-b border-stone-100 bg-stone-50/70 flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="text-[11px] font-medium text-emerald-700">开始第一部作品</div>
+                <h2 className="mt-0.5 text-base font-bold text-stone-900">导入已有长篇，或从第一章开始</h2>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={() => setShowImportNovel(true)}
+                  className="brand-button inline-flex items-center gap-1.5 px-4 py-2 text-xs"
+                >
+                  <Upload size={13} />
+                  导入长篇
+                </button>
+                <button
+                  onClick={() => setShowNew(true)}
+                  className="ghost-button inline-flex items-center gap-1.5 px-4 py-2 text-xs"
+                >
+                  <Plus size={13} />
+                  新建作品
+                </button>
+              </div>
+            </section>
+          )}
+
           {/* 数据概况 + 走势图 */}
           <div className="grid grid-cols-12 gap-4">
             <div className="col-span-12 lg:col-span-5 grid grid-cols-2 gap-3 content-start">
@@ -262,12 +380,10 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
                 unit="字"
                 icon={PenLine}
               />
-              <StatCard
-                label="今日字数"
-                value={todayChars.toLocaleString()}
-                unit="字"
-                hint="数据接口已留好"
-                icon={TrendingUp}
+              <GoalRing
+                todayChars={todayChars}
+                target={dailyGoal}
+                onClick={() => { setGoalInput(String(dailyGoal)); setShowGoalModal(true); }}
               />
               <StatCard
                 label="连续创作"
@@ -308,6 +424,8 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
               onEdit={setEditing}
               onDelete={handleDelete}
               onExport={handleExport}
+              onExportMd={handleExportMd}
+              onExportTxt={handleExportTxt}
               onCover={handleCoverClick}
               exportingId={exportingId}
             />
@@ -320,9 +438,15 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
         </main>
       </div>
 
-      <RightRail data={announcements} loading={annLoading} />
-
       <NewStoryDialog open={showNew} onClose={() => setShowNew(false)} onCreate={handleCreate} />
+      <ImportNovelDialog
+        open={showImportNovel}
+        onClose={() => setShowImportNovel(false)}
+        onImported={(story) => {
+          setStories((prev) => [story, ...prev.filter((item) => item.id !== story.id)]);
+          onSelectStory(story);
+        }}
+      />
       <EditTitleModal story={editing} onClose={() => setEditing(null)} onSave={handleEdit} />
       <ConfirmDialog
         open={Boolean(pendingDeleteStoryId)}
@@ -333,6 +457,30 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
         onConfirm={confirmDeleteStory}
         onCancel={() => setPendingDeleteStoryId(null)}
       />
+
+      {/* 目标设置弹窗 */}
+      {showGoalModal && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30" onClick={() => setShowGoalModal(false)}>
+          <div className="bg-white rounded-2xl p-6 w-80 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-sm font-bold text-stone-800 mb-3">设置每日写作目标</h3>
+            <input
+              type="number"
+              min={100}
+              step={100}
+              value={goalInput}
+              onChange={(e) => setGoalInput(e.target.value)}
+              className="w-full rounded-lg border border-stone-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400"
+              placeholder="每日目标字数"
+              autoFocus
+              onKeyDown={(e) => e.key === 'Enter' && handleSaveGoal()}
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button onClick={() => setShowGoalModal(false)} className="px-3 py-1.5 text-xs text-stone-500 hover:text-stone-700">取消</button>
+              <button onClick={handleSaveGoal} className="brand-button px-4 py-1.5 text-xs">保存</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

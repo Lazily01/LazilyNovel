@@ -5,7 +5,7 @@ import contextlib
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from fastapi.responses import FileResponse
 from PIL import UnidentifiedImageError
 

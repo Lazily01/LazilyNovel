@@ -39,7 +39,7 @@ def upgrade() -> None:
         sa.Column('base_url', sa.String(length=255), nullable=False),
         sa.Column('model', sa.String(length=120), nullable=False),
         sa.Column('api_key_enc', sa.LargeBinary(), nullable=False),
-        sa.Column('is_active', sa.Boolean(), nullable=False, server_default=sa.text('0')),
+        sa.Column('is_active', sa.Boolean(), nullable=False, server_default=sa.text('FALSE')),
         sa.Column('sort_order', sa.Integer(), nullable=False, server_default='0'),
         sa.Column('created_at', sa.DateTime(), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
         sa.Column('updated_at', sa.DateTime(), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),

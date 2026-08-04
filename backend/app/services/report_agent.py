@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from app.core.logging import get_logger
 from app.exceptions import UpstreamError
 from app.services.prediction_service import (
-    ReactStep, WorldSnapshot, _extract_json, _format_world_state,
+    ReactStep, _extract_json, _format_world_state,
     _world_state_to_snapshot,
 )
 from app.services.text_model import TextModelConfig, complete_chat
@@ -206,7 +206,6 @@ async def _research_section(
 
         # 条件追加第2轮
         if result.total_facts < 3:
-            from app.services.novel_graph_service import search_graph
             follow_up_query = f"{sec_title} {sec_desc} 详细背景 角色动机"
             try:
                 pan_result = await panorama_search(story_id, follow_up_query, num_results=20)

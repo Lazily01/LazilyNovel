@@ -211,3 +211,72 @@ async def check_chapter_consistency(
         max_tokens=2048,
     )
     return _parse_findings(raw)
+
+
+# ─── 修稿建议 ────────────────────────────────────────
+
+_REVISE_PROMPT = """你是一位小说编辑，需要修改一句与设定冲突的正文。
+
+【冲突句子】
+{sentence}
+
+【冲突说明】
+{issue}
+
+【前文】
+{context_before}
+
+【后文】
+{context_after}
+
+【任务】
+请改写这句冲突句子，使其符合设定，同时保持原文的文风和语气。
+
+严格按 JSON 格式输出，不要任何额外说明：
+{{"suggestion": "修改后的句子", "explanation": "修改理由（一句话）"}}
+"""
+
+
+async def revise_sentence(
+    sentence: str,
+    issue: str,
+    context_before: str,
+    context_after: str,
+    cfg: TextModelConfig,
+) -> dict[str, str]:
+    """根据冲突点生成修稿建议。
+
+    Returns:
+        {"original": str, "suggestion": str, "explanation": str}
+    """
+    prompt = _REVISE_PROMPT.format(
+        sentence=sentence,
+        issue=issue,
+        context_before=context_before[-500:] if context_before else "（无前文）",
+        context_after=context_after[:500] if context_after else "（无后文）",
+    )
+
+    raw = await complete_chat(
+        messages=[{"role": "user", "content": prompt}],
+        cfg=cfg,
+        max_tokens=512,
+    )
+
+    # 解析 JSON
+    text = raw.strip()
+    text = re.sub(r"^```(?:json)?\s*", "", text)
+    text = re.sub(r"\s*```$", "", text)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end == -1:
+        return {"original": sentence, "suggestion": "", "explanation": "解析失败，请重试"}
+    try:
+        data = json.loads(text[start:end + 1])
+    except Exception:
+        return {"original": sentence, "suggestion": "", "explanation": "解析失败，请重试"}
+
+    return {
+        "original": sentence,
+        "suggestion": str(data.get("suggestion", "")).strip(),
+        "explanation": str(data.get("explanation", "")).strip(),
+    }

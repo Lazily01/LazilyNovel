@@ -14,7 +14,7 @@ interface Props {
   chapterContent?: string;
 }
 
-export default function InterviewPanel({ storyId, characterName, chapterContent: _chapterContent }: Props) {
+export default function InterviewPanel({ storyId, characterName }: Props) {
   const [selectedCharacter, setSelectedCharacter] = useState(characterName || '');
   const [question, setQuestion] = useState('');
   const [history, setHistory] = useState<{ question: string; answer: string }[]>([]);

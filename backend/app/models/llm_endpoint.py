@@ -1,7 +1,8 @@
-"""LLM 端点配置表：用户的多个 OpenAI 兼容服务（文本/图像）。
+"""LLM 端点配置表：用户的多个 LLM 服务端点（文本/图像/Embedding）。
 
 设计：
-- 一行 = 一个端点（kind=text/image）
+- 一行 = 一个端点（kind=text/image/embedding）
+- protocol 区分接口协议：openai（/chat/completions 兼容）或 anthropic（/v1/messages 原生）
 - 每个用户每个 kind 同时只能有一个 is_active=true（业务层保证，DB 不加部分唯一索引以兼容 SQLite）
 - 端点之间互不干扰，用户随时切换激活
 """
@@ -23,7 +24,7 @@ class LLMEndpointKind(str, enum.Enum):
 
 
 class LLMEndpoint(Base):
-    """用户配置的一个 OpenAI 兼容端点。"""
+    """用户配置的一个 LLM 服务端点。"""
 
     __tablename__ = "llm_endpoints"
 
@@ -44,11 +45,16 @@ class LLMEndpoint(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
+    # 接口协议：openai = /chat/completions 兼容；anthropic = /v1/messages 原生
+    protocol: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="openai", server_default="openai"
+    )
+
     # 文本端点专属：结构化提取模式
     # json_schema → 用 response_format json_schema（质量最高，需模型支持）
     # json_object → 用 response_format json_object（兼容性好，所有模型支持）
     extraction_mode: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="json_schema", server_default="'json_schema'"
+        String(20), nullable=False, default="json_schema", server_default="json_schema"
     )
 
     created_at: Mapped[datetime.datetime] = mapped_column(

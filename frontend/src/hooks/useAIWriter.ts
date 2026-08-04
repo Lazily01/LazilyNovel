@@ -79,8 +79,13 @@ export function useAIWriter(getEditor: () => EditorInstance | null) {
           if (!chunk) return;
           const ed = getEditor();
           if (!ed) return;
+          // cursor 按「实际插入的文档长度」步进，而非 chunk.length：
+          // insertContentAt 按 HTML 解析 chunk，含 <>&、换行时实际增长 ≠ 字符串长度，
+          // 用 doc 前后总长差值累计可保证续写位置不漂移。
+          const before = ed.state.doc.content.size;
           ed.chain().insertContentAt(cursor, chunk).run();
-          cursor += chunk.length;
+          const after = ed.state.doc.content.size;
+          cursor += after - before;
           args.onChunk?.(chunk);
         },
         onDone: () => finish(),

@@ -9,3 +9,6 @@ export * from './manga';
 export * from './refs';
 export * from './outlines';
 export * from './analysis';
+export * from './generalDrafts';
+export * from './goals';
+export * from './audio';

@@ -1,13 +1,12 @@
 /**
  * 走向预测面板：分析当前故事状态，推演 2-3 条可能走向。
  *
- * E3 重构后：本面板**只管预测**，不再包含"构建图谱"逻辑。
- * - 图谱构建入口已统一挪到「设定」Tab 顶部的 GraphStatusBar（因果关系更清晰）
- * - 本面板进入时先查图谱状态；未构建则显示引导 + 跳转设定 Tab 按钮
- * - 已构建则直接显示预测 UI
+ * V4：快速/深度两档模式
+ * - 快速模式（默认）：不需要图谱，直接读最近章节文本，一次 LLM 调用
+ * - 深度模式：需要图谱，走 ReACT 多轮推理
  *
  * 核心体验：
- * - 一键生成 → 展示世界状态快照 + 走向分支 + 写作建议
+ * - 一键生成 → 展示走向分支 + 写作建议
  * - 每条走向可展开查看角色决策链和伏笔收束
  * - 预测结果持久化到 localStorage，避免重复调用
  */
@@ -15,7 +14,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Loader2, Compass, ChevronDown, ChevronRight, Users, Zap, BookOpen, Lightbulb, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PredictionResult, PredictionBranch, GraphCharacter } from '../../lib/api/stories';
-import { predictStoryDirection, getGraphStatus, type GraphStatus } from '../../lib/api/stories';
+import { predictStoryDirection, getGraphStatus, listGraphCharacters, type GraphStatus } from '../../lib/api/stories';
 
 interface Props {
   storyId: number;
@@ -25,6 +24,8 @@ interface Props {
   /** 跳转到设定 Tab（用于未构建时的引导） */
   onGoToSettings?: () => void;
 }
+
+type PredictMode = 'fast' | 'deep';
 
 const PROBABILITY_COLORS: Record<string, string> = {
   '高': 'bg-emerald-100 text-emerald-700',
@@ -105,6 +106,7 @@ export default function PredictionPanel({ storyId, onCharactersDiscovered, onGoT
   const [loading, setLoading] = useState(false);
   const [graphStatus, setGraphStatus] = useState<GraphStatus | null>(null);
   const [checkingGraph, setCheckingGraph] = useState(true);
+  const [mode, setMode] = useState<PredictMode>('fast');
 
   // 从 localStorage 恢复缓存
   useEffect(() => {
@@ -136,67 +138,95 @@ export default function PredictionPanel({ storyId, onCharactersDiscovered, onGoT
   const handlePredict = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await predictStoryDirection(storyId);
+      const data = await predictStoryDirection(storyId, mode);
       setResult(data);
       localStorage.setItem(`prediction:${storyId}`, JSON.stringify(data));
       // 预测成功后顺便刷新一下角色（兼容旧 onCharactersDiscovered）
-      try {
-        const { listGraphCharacters } = await import('../../lib/api/stories');
-        const { characters: discovered } = await listGraphCharacters(storyId);
-        if (discovered.length > 0 && onCharactersDiscovered) {
-          onCharactersDiscovered(discovered);
-        }
-      } catch { /* 角色拉取失败不影响主流程 */ }
+      if (mode === 'deep') {
+        try {
+          const { characters: discovered } = await listGraphCharacters(storyId);
+          if (discovered.length > 0 && onCharactersDiscovered) {
+            onCharactersDiscovered(discovered);
+          }
+        } catch { /* 角色拉取失败不影响主流程 */ }
+      }
     } catch (err) {
       toast.error('预测失败', { description: err instanceof Error ? err.message : '请稍后重试' });
     } finally {
       setLoading(false);
     }
-  }, [storyId, onCharactersDiscovered]);
-
-  // ─── 图谱未构建：引导跳设定 Tab ─────────────────
-  if (!checkingGraph && !graphBuilt) {
-    return (
-      <div className="flex flex-col h-full">
-        <div className="flex-1 flex flex-col items-center justify-center text-stone-400 py-8 px-4 text-center">
-          <ShieldCheck size={32} strokeWidth={1.2} className="text-amber-400 mb-3" />
-          <p className="text-sm font-semibold text-stone-700">需要先构建知识图谱</p>
-          <p className="text-xs mt-1.5 leading-relaxed max-w-[240px]">
-            走向预测依赖图谱里的角色、伏笔、关系。
-            请到「设定」Tab 顶部点「构建图谱」。
-          </p>
-          {onGoToSettings && (
-            <button
-              onClick={onGoToSettings}
-              className="mt-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500 text-white hover:bg-emerald-600 transition"
-            >
-              去设定 Tab 构建图谱
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
+  }, [storyId, mode, onCharactersDiscovered]);
 
   return (
     <div className="flex flex-col h-full">
+      {/* 模式切换 */}
+      <div className="flex items-center gap-1 mb-3 p-0.5 bg-stone-100 rounded-lg w-fit">
+        <button
+          type="button"
+          onClick={() => setMode('fast')}
+          className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
+            mode === 'fast'
+              ? 'bg-white text-violet-700 shadow-sm'
+              : 'text-stone-500 hover:text-stone-700'
+          }`}
+        >
+          快速
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode('deep')}
+          className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
+            mode === 'deep'
+              ? 'bg-white text-violet-700 shadow-sm'
+              : 'text-stone-500 hover:text-stone-700'
+          }`}
+        >
+          深度
+        </button>
+      </div>
+
+      {/* 模式说明 */}
+      <div className="text-[10px] text-stone-400 mb-3">
+        {mode === 'fast'
+          ? '快速模式：直接分析最近章节内容，几秒出结果'
+          : '深度模式：结合整部作品记忆进行多轮推理'}
+      </div>
+
+      {/* 深度模式未构建图谱时的提示 */}
+      {mode === 'deep' && !checkingGraph && !graphBuilt && (
+        <div className="mb-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2.5">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-amber-800">
+            <ShieldCheck size={12} />
+            深度模式需要先同步作品记忆
+          </div>
+          {onGoToSettings && (
+            <button
+              onClick={onGoToSettings}
+              className="mt-2 text-xs text-emerald-600 hover:text-emerald-700 font-medium"
+            >
+              去设定同步作品记忆 →
+            </button>
+          )}
+        </div>
+      )}
+
       {/* 预测按钮 */}
       <div className="flex gap-2">
         <button
           type="button"
           onClick={handlePredict}
-          disabled={loading}
+          disabled={loading || (mode === 'deep' && !graphBuilt)}
           className="flex items-center justify-center gap-1.5 flex-1 px-3 py-2.5 rounded-lg bg-violet-500 text-white text-sm font-medium hover:bg-violet-600 disabled:bg-stone-300 disabled:cursor-not-allowed transition"
         >
           {loading ? <Loader2 size={14} className="animate-spin" /> : <Compass size={14} />}
-          {loading ? '推演中...' : '预测走向'}
+          {loading ? '推演中...' : mode === 'fast' ? '快速预测' : '深度预测'}
         </button>
       </div>
 
       {/* 图谱状态小提示 */}
       {graphBuilt && (
         <div className="mt-2 text-[10px] text-stone-400 text-center">
-          图谱已构建（{graphStatus?.character_count ?? 0} 角色 / {graphStatus?.foreshadowing_count ?? 0} 伏笔）
+          作品记忆已同步（{graphStatus?.character_count ?? 0} 角色 / {graphStatus?.foreshadowing_count ?? 0} 伏笔）
         </div>
       )}
 
@@ -210,22 +240,24 @@ export default function PredictionPanel({ storyId, onCharactersDiscovered, onGoT
             </div>
           )}
 
-          {/* 世界状态摘要 */}
-          <div className="space-y-2">
-            {result.world_snapshot.tone_and_pacing && (
-              <div className="text-xs text-stone-500">
-                叙事节奏：<span className="text-stone-700 font-medium">{result.world_snapshot.tone_and_pacing}</span>
-              </div>
-            )}
-            {result.world_snapshot.conflicts.length > 0 && (
-              <div>
-                <div className="text-xs font-medium text-stone-500 mb-1">活跃冲突</div>
-                {result.world_snapshot.conflicts.map((c, i) => (
-                  <div key={i} className="text-xs text-stone-600 pl-2 border-l-2 border-amber-300">• {c}</div>
-                ))}
-              </div>
-            )}
-          </div>
+          {/* 世界状态摘要（仅深度模式有） */}
+          {result.world_snapshot && (
+            <div className="space-y-2">
+              {result.world_snapshot.tone_and_pacing && (
+                <div className="text-xs text-stone-500">
+                  叙事节奏：<span className="text-stone-700 font-medium">{result.world_snapshot.tone_and_pacing}</span>
+                </div>
+              )}
+              {result.world_snapshot.conflicts.length > 0 && (
+                <div>
+                  <div className="text-xs font-medium text-stone-500 mb-1">活跃冲突</div>
+                  {result.world_snapshot.conflicts.map((c, i) => (
+                    <div key={i} className="text-xs text-stone-600 pl-2 border-l-2 border-amber-300">• {c}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 走向分支 */}
           <div className="space-y-2">
@@ -254,17 +286,8 @@ export default function PredictionPanel({ storyId, onCharactersDiscovered, onGoT
       {!result && !loading && (
         <div className="flex-1 flex flex-col items-center justify-center text-stone-400 py-8">
           <Compass size={32} strokeWidth={1.2} />
-          {graphBuilt ? (
-            <>
-              <p className="mt-2 text-sm">点击上方按钮，AI 将分析当前故事</p>
-              <p className="text-xs mt-1">推演 2-3 条可能的走向</p>
-            </>
-          ) : (
-            <>
-              <p className="mt-2 text-sm">请先构建知识图谱</p>
-              <p className="text-xs mt-1">构建完成后即可预测走向</p>
-            </>
-          )}
+          <p className="mt-2 text-sm">点击上方按钮，AI 将分析当前故事</p>
+          <p className="text-xs mt-1">推演 2-3 条可能的走向</p>
         </div>
       )}
     </div>

@@ -1,10 +1,13 @@
 """故事 CRUD + 封面上传 + 角色设定（故事级）。"""
 from __future__ import annotations
 
+import re as _re
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.logging import get_logger
 from app.core.storage import storage
 from app.deps import get_current_user, get_db, get_owned_story
 from app.models.chapter import Chapter
@@ -21,6 +24,8 @@ from app.services.paths import (
 )
 from app.utils.helpers import dump_str_list
 from app.utils.images import decode_base64_png, random_image_filename
+
+logger = get_logger("routers.stories")
 
 router = APIRouter(prefix="/api/stories", tags=["stories"], dependencies=[Depends(get_current_user)])
 
@@ -137,8 +142,7 @@ def delete_story(
         db.commit()
     except Exception:
         db.rollback()
-        from app.core.logging import get_logger
-        get_logger("stories").warning("删除作品失败 story_id=%s", sid, exc_info=True)
+        logger.warning("删除作品失败 story_id=%s", sid, exc_info=True)
         from app.exceptions import StorageError
         raise StorageError("删除作品失败，请重试")
 
@@ -220,8 +224,6 @@ import asyncio as _asyncio  # noqa: F401  (_do_import_novel 用 asyncio.create_t
 
 from app.services.novel_split_service import (
     _parse_chapter_number,
-    decode_text as _decode_text,
-    extract_chapters_and_meta as _extract_chapters_and_meta,
     normalize_novel_text as _normalize_novel_text,
     split_novel_chapters as _split_novel_chapters,
     text_to_html as _text_to_html,
@@ -324,7 +326,6 @@ async def _do_import_novel(
         try:
             from app.services.novel_graph_service import ingest_chapters
             from app.utils.chapter_truncate import smart_truncate_graph
-            from app.core.logging import get_logger
 
             # 规范化每章内容
             chapters_raw_norm = [
@@ -332,7 +333,7 @@ async def _do_import_novel(
                 for i, c in enumerate(chapters_raw)
             ]
             graph_chapters = smart_truncate_graph(chapters_raw_norm)
-            get_logger("import-novel").info(
+            logger.info(
                 "图谱后台构建 story_id=%s total=%d→%d",
                 bg_story_id, len(chapters_raw), len(graph_chapters),
             )
@@ -340,10 +341,9 @@ async def _do_import_novel(
                 bg_story_id, graph_chapters,
                 genre=bg_genre, era=bg_era, description=bg_description,
             )
-            get_logger("import-novel").info("图谱后台构建完成 story_id=%s", bg_story_id)
+            logger.info("图谱后台构建完成 story_id=%s", bg_story_id)
         except Exception:
-            from app.core.logging import get_logger
-            get_logger("import-novel").warning("图谱后台构建失败 story_id=%s", bg_story_id, exc_info=True)
+            logger.warning("图谱后台构建失败 story_id=%s", bg_story_id, exc_info=True)
 
     _asyncio.create_task(_build_graph_background())
 
@@ -386,4 +386,55 @@ def reformat_story_chapters(
 
     db.commit()
     return {"ok": True, "total": len(chapters), "reformatted": reformatted}
+
+
+# ─── 文风约束 CRUD ─────────────────────────────────
+import json as _json
+from pydantic import BaseModel as _BM
+from app.deps import get_text_config
+from app.services.text_model import TextModelConfig
+from app.services.style_service import extract_style_constraint
+
+
+class StyleConstraintIn(_BM):
+    text: str = ""  # 可选：传入文本则提取，否则直接存 constraint
+    constraint: dict | None = None
+
+
+@router.get("/{story_id}/style-constraint")
+def get_style_constraint(story: Story = Depends(get_owned_story)):
+    if not story.style_constraint:
+        return {"constraint": None}
+    try:
+        return {"constraint": _json.loads(story.style_constraint)}
+    except Exception:
+        return {"constraint": None}
+
+
+@router.put("/{story_id}/style-constraint")
+async def set_style_constraint(
+    body: StyleConstraintIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+    cfg: TextModelConfig = Depends(get_text_config),
+):
+    if body.constraint:
+        constraint = body.constraint
+    elif body.text:
+        constraint = await extract_style_constraint(body.text, cfg)
+    else:
+        return {"ok": False, "error": "请提供 text 或 constraint"}
+    story.style_constraint = _json.dumps(constraint, ensure_ascii=False)
+    db.commit()
+    return {"ok": True, "constraint": constraint}
+
+
+@router.delete("/{story_id}/style-constraint")
+def delete_style_constraint(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    story.style_constraint = None
+    db.commit()
+    return {"ok": True}
 

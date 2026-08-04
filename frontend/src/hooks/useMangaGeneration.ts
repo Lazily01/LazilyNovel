@@ -7,20 +7,19 @@
  * - 管理单张重新生成
  * - 不与章节资产（角色/垫图/设定组）耦合
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {
   generateMangaStream,
   generateScenes,
   updateScenes,
   regenerateImage,
   getScenes,
-  mangaImageUrl,
   getImageQuality,
   type Chapter,
   type MangaProgress,
   type ImageQuality,
 } from '../api';
-import { genStore, type GenImage } from '../genStore';
+import { genStore } from '../genStore';
 
 interface ImageItem {
   image_number: number;
@@ -40,7 +39,7 @@ interface UseMangaGenerationReturn {
   setErrorMsg: (msg: string) => void;
   images: ImageItem[];
   lightboxIdx: number;
-  setLightboxIdx: (idx: number) => void;
+  setLightboxIdx: Dispatch<SetStateAction<number>>;
   scenes: string[];
   setScenes: (s: string[]) => void;
   expandedScenes: Set<number>;
@@ -57,7 +56,7 @@ interface UseMangaGenerationReturn {
   liveErrorMsg: string;
   displayImages: ImageItem[];
   imageByNumber: Map<number, ImageItem>;
-  imageIndexByNumber: Map<number, ImageItem>;
+  imageIndexByNumber: Map<number, number>;
   gallerySlots: { image_number: number; scene: string; img?: ImageItem }[];
   lightboxImg: ImageItem | null;
   hasImages: boolean;
@@ -69,7 +68,7 @@ interface UseMangaGenerationReturn {
   handleSaveAllScenes: () => Promise<void>;
   handleGenerateImages: (imageCount: number) => Promise<void>;
   handleAbortManga: () => void;
-  handleRegenImage: (imageNumber: number, imageCount: number) => Promise<void>;
+  handleRegenImage: (imageNumber: number) => Promise<void>;
   abortAll: () => void;
 }
 
@@ -297,7 +296,7 @@ export function useMangaGeneration(
   }, [chapter, onChapterRefresh]);
 
   // ── 单张重新生成 ──
-  const handleRegenImage = useCallback(async (imageNumber: number, imageCount: number) => {
+  const handleRegenImage = useCallback(async (imageNumber: number) => {
     if (!chapter) return;
     const prompt = scenes[imageNumber - 1];
     if (!prompt) return;

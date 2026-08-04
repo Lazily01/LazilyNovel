@@ -59,7 +59,7 @@ function RoundCard({ round }: { round: SimulationRound }) {
   );
 }
 
-export default function SimulationPanel({ storyId, chapterContent: _chapterContent }: Props) {
+export default function SimulationPanel({ storyId }: Props) {
   const [scenario, setScenario] = useState('');
   const [result, setResult] = useState<SimulationResult | null>(null);
   const [loading, setLoading] = useState(false);

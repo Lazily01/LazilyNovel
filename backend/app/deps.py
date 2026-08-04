@@ -127,6 +127,7 @@ def get_text_config(
         base_url=endpoint.base_url,
         model=endpoint.model,
         display_name=endpoint.name,
+        protocol=getattr(endpoint, "protocol", "openai"),
     )
 
 

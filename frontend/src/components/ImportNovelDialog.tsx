@@ -139,8 +139,8 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
         description: description || undefined,
         build_graph: buildGraph,
       });
-      toast.success(`导入成功！自动拆为 ${result.chapter_count} 章`, {
-        description: result.graph_building ? '知识图谱正在后台构建…' : undefined,
+      toast.success(`导入成功，已整理为 ${result.chapter_count} 章`, {
+        description: result.graph_building ? '作品记忆正在后台同步…' : undefined,
       });
       // 把返回结果包装成 Story 对象回调
       onImported({
@@ -170,7 +170,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
         <div className="flex items-center justify-between px-6 py-4 border-b border-stone-100">
           <div className="flex items-center gap-2">
             <BookOpen size={20} className="text-rose-600" />
-            <h2 className="text-lg font-semibold text-stone-800">小说拆书</h2>
+            <h2 className="text-lg font-semibold text-stone-800">导入长篇</h2>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-stone-100 text-stone-400">
             <X size={18} />
@@ -297,8 +297,8 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
                 className="mt-0.5 accent-emerald-600"
               />
               <span>
-                <span className="text-stone-600 font-medium">自动构建知识图谱</span>
-                <span className="block text-stone-400">识别角色、关系、势力、伏笔（消耗 LLM token，约 500K~1M tokens）</span>
+                <span className="text-stone-600 font-medium">导入后同步作品记忆</span>
+                <span className="block text-stone-400">整理角色、关系、地点与伏笔（会调用已配置的文本模型）</span>
               </span>
             </label>
           </div>
@@ -318,7 +318,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
             className="inline-flex items-center gap-1.5 px-5 py-2 text-sm font-medium text-white bg-rose-600 rounded-lg hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed transition"
           >
             {submitting ? <Loader2 size={14} className="animate-spin" /> : <BookOpen size={14} />}
-            {submitting ? '导入中…' : '开始拆书'}
+            {submitting ? '导入中…' : '开始导入'}
           </button>
         </div>
       </div>

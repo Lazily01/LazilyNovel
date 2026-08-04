@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import os
-import secrets
 import shutil
 import sqlite3
 import sys
@@ -28,7 +27,7 @@ from alembic.config import Config
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.database import SessionLocal, engine
+from app.core.database import SessionLocal
 from app.core.logging import get_logger, setup_logging
 from app.models.chapter import Chapter, ChatMessage
 from app.models.manga import MangaImage
@@ -85,23 +84,17 @@ def _read_legacy_db(legacy_path: Path) -> dict[str, list[dict]]:
 
 def _ensure_admin(db: Session) -> User:
     username = (os.getenv("INIT_ADMIN_USERNAME") or "").strip() or "admin"
-    password = os.getenv("INIT_ADMIN_PASSWORD")
-    if not password:
-        password = secrets.token_urlsafe(12)
-        logger.warning(
-            "INIT_ADMIN_PASSWORD not set, generated: username=%s password=%s (请立即记录！)",
-            username,
-            password,
-        )
-
     existing = db.query(User).filter(User.username == username).first()
     if existing:
         logger.info("admin already exists: id=%s", existing.id)
         return existing
 
+    # 单用户模式：deps.get_current_user 只查 User(id=1)，不校验密码，
+    # 因此 password_hash 只是占位（不能被 passlib 验证，也无需验证）。
+    # 等恢复多用户 JWT 鉴权时，这个函数才需要真正生成密码哈希。
     admin = User(
         username=username,
-        password_hash="$2b$12$" + "x" * 53,  # 单用户模式无需实际密码，占位即可
+        password_hash="$2b$12$" + "x" * 53,
         role=UserRole.admin,
         status=UserStatus.active,
         nickname=username,

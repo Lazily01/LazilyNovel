@@ -1,8 +1,7 @@
 /**
  * 角色管理相关面板。
  *
- * 当前是产品 mock 阶段（CHARACTER_OPTIONS 是写死的示例数据），后端字段尚未实现。
- * 等接入 Story.characters API 后，这些组件会接 props 拿真实数据。
+ * 数据由 Story.characters API 持久化，组件只负责编辑交互。
  *
  * 组件树：
  *   CharacterListEditorPanel
@@ -11,8 +10,9 @@
  *   CharacterEditPanel (编辑单个角色)
  *     └── CharacterInput / CharacterTextarea
  */
-import { GripVertical, Plus, RotateCcw, Trash2 } from 'lucide-react';
-import { CHARACTER_OPTIONS, type CharacterOption, type CharacterRoleType } from './types';
+import { useEffect, useState } from 'react';
+import { GripVertical, Loader2, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import type { CharacterOption, CharacterRoleType } from './types';
 
 interface CharacterListProps {
   characters: CharacterOption[];
@@ -21,6 +21,10 @@ interface CharacterListProps {
   onEditCharacter: (character: CharacterOption) => void;
   onDeleteCharacter: (characterId: string) => void;
   onBack: () => void;
+  onReload: () => void;
+  loading: boolean;
+  saving: boolean;
+  generatingRole: CharacterRoleType | null;
 }
 
 export function CharacterListEditorPanel({
@@ -30,6 +34,10 @@ export function CharacterListEditorPanel({
   onEditCharacter,
   onDeleteCharacter,
   onBack,
+  onReload,
+  loading,
+  saving,
+  generatingRole,
 }: CharacterListProps) {
   const mainCharacters = characters.filter((character) => character.roleType === 'main');
   const secondaryCharacters = characters.filter((character) => character.roleType === 'secondary');
@@ -41,17 +49,17 @@ export function CharacterListEditorPanel({
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={onReload}
+            disabled={loading}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-500 hover:bg-stone-50"
-            title="重置"
+            title="从后端重新加载"
           >
-            <RotateCcw size={16} />
+            {loading ? <Loader2 size={16} className="animate-spin" /> : <RotateCcw size={16} />}
           </button>
           <button type="button" className="rounded-lg bg-white px-4 py-2 text-sm font-bold text-stone-900 shadow-sm">
             角色列表
           </button>
-          <button type="button" className="rounded-lg px-4 py-2 text-sm font-medium text-stone-400">
-            人物关系
-          </button>
+          {saving && <span className="text-xs text-stone-400">保存中…</span>}
           <button
             type="button"
             onClick={onBack}
@@ -71,6 +79,7 @@ export function CharacterListEditorPanel({
             onGenerateCharacter={onGenerateCharacter}
             onEditCharacter={onEditCharacter}
             onDeleteCharacter={onDeleteCharacter}
+            generating={generatingRole === 'main'}
           />
           <CharacterRoleSection
             title="次要角色"
@@ -80,6 +89,7 @@ export function CharacterListEditorPanel({
             onGenerateCharacter={onGenerateCharacter}
             onEditCharacter={onEditCharacter}
             onDeleteCharacter={onDeleteCharacter}
+            generating={generatingRole === 'secondary'}
           />
         </div>
       </main>
@@ -95,6 +105,7 @@ function CharacterRoleSection({
   onGenerateCharacter,
   onEditCharacter,
   onDeleteCharacter,
+  generating,
 }: {
   title: string;
   roleType: CharacterRoleType;
@@ -103,6 +114,7 @@ function CharacterRoleSection({
   onGenerateCharacter: (roleType: CharacterRoleType) => void;
   onEditCharacter: (character: CharacterOption) => void;
   onDeleteCharacter: (characterId: string) => void;
+  generating: boolean;
 }) {
   return (
     <section className="space-y-4">
@@ -119,13 +131,18 @@ function CharacterRoleSection({
           <button
             type="button"
             onClick={() => onGenerateCharacter(roleType)}
+            disabled={generating}
             className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-600"
           >
-            生成角色
+            {generating ? '生成中…' : '生成角色'}
           </button>
         </div>
       </div>
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      {characters.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-stone-200 px-4 py-8 text-center text-sm text-stone-400">
+          还没有角色，可以手动添加或让 AI 生成。
+        </div>
+      ) : <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {characters.map((character) => (
           <CharacterSummaryCard
             key={character.id}
@@ -134,7 +151,7 @@ function CharacterRoleSection({
             onDeleteCharacter={onDeleteCharacter}
           />
         ))}
-      </div>
+      </div>}
     </section>
   );
 }
@@ -183,9 +200,17 @@ function CharacterSummaryCard({
 interface CharacterEditProps {
   character: CharacterOption;
   onBack: () => void;
+  onSave: (character: CharacterOption) => void;
+  saving: boolean;
 }
 
-export function CharacterEditPanel({ character, onBack }: CharacterEditProps) {
+export function CharacterEditPanel({ character, onBack, onSave, saving }: CharacterEditProps) {
+  const [draft, setDraft] = useState(character);
+
+  useEffect(() => setDraft(character), [character]);
+
+  const update = (patch: Partial<CharacterOption>) => setDraft((current) => ({ ...current, ...patch }));
+
   return (
     <div className="h-full flex flex-col min-w-0 rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden skin-surface">
       <header className="h-14 border-b border-stone-200/70 px-6 flex items-center justify-between shrink-0">
@@ -196,6 +221,7 @@ export function CharacterEditPanel({ character, onBack }: CharacterEditProps) {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={() => setDraft(character)}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-500 hover:bg-stone-50"
             title="重置"
           >
@@ -210,16 +236,18 @@ export function CharacterEditPanel({ character, onBack }: CharacterEditProps) {
           </button>
           <button
             type="button"
+            onClick={() => onSave(draft)}
+            disabled={saving || !draft.name.trim()}
             className="inline-flex h-9 items-center rounded-lg bg-emerald-500 px-4 text-sm font-medium text-white hover:bg-emerald-600"
           >
-            保存
+            {saving ? '保存中…' : '保存'}
           </button>
         </div>
       </header>
 
       <main className="flex-1 overflow-y-auto px-8 py-7">
         <div className="max-w-[860px] space-y-7">
-          <CharacterInput label="角色名称" defaultValue={character.name} />
+          <CharacterInput label="角色名称" value={draft.name} onChange={(name) => update({ name })} />
           <section>
             <div className="mb-3 text-sm font-bold text-stone-900">性别</div>
             <div className="flex items-center gap-4 text-sm font-medium text-stone-700">
@@ -228,7 +256,8 @@ export function CharacterEditPanel({ character, onBack }: CharacterEditProps) {
                   <input
                     type="radio"
                     name="characterGender"
-                    defaultChecked={character.gender === gender}
+                    checked={draft.gender === gender}
+                    onChange={() => update({ gender: gender as CharacterOption['gender'] })}
                     className="h-4 w-4 accent-emerald-500"
                   />
                   {gender}
@@ -236,23 +265,14 @@ export function CharacterEditPanel({ character, onBack }: CharacterEditProps) {
               ))}
             </div>
           </section>
-          <CharacterTextarea label="性格" defaultValue={character.personality} rows={3} />
-          <CharacterInput label="标签" defaultValue={character.tag} />
-          <CharacterTextarea label="背景" defaultValue="" placeholder="填写角色过往经历、家庭、秘密、动机等" rows={4} />
+          <CharacterTextarea label="性格" value={draft.personality} onChange={(personality) => update({ personality })} rows={3} />
+          <CharacterInput label="标签" value={draft.tag} onChange={(tag) => update({ tag })} />
+          <CharacterTextarea label="背景" value={draft.background ?? ''} onChange={(background) => update({ background })} placeholder="填写角色过往经历、家庭、秘密、动机等" rows={4} />
           <section className="space-y-3 rounded-2xl border border-stone-200 bg-white p-4">
             <div className="text-sm font-bold text-stone-900">人物关系</div>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <select className="h-10 rounded-lg border border-stone-200 bg-white px-3 text-sm text-stone-700 outline-none focus:border-emerald-400">
-                <option>主要角色</option>
-                <option>次要角色</option>
-              </select>
-              <select className="h-10 rounded-lg border border-stone-200 bg-white px-3 text-sm text-stone-700 outline-none focus:border-emerald-400">
-                {CHARACTER_OPTIONS.map((option) => (
-                  <option key={option.name}>{option.name}</option>
-                ))}
-              </select>
-            </div>
             <textarea
+              value={draft.relationships ?? ''}
+              onChange={(event) => update({ relationships: event.target.value })}
               className="min-h-24 w-full resize-none rounded-lg border border-stone-200 px-3 py-2 text-sm outline-none focus:border-emerald-400"
               placeholder="描述两人关系，例如：竞争对手、暗恋对象、救命恩人"
             />
@@ -263,12 +283,13 @@ export function CharacterEditPanel({ character, onBack }: CharacterEditProps) {
   );
 }
 
-function CharacterInput({ label, defaultValue }: { label: string; defaultValue: string }) {
+function CharacterInput({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   return (
     <label className="block">
       <span className="mb-3 block text-sm font-bold text-stone-900">{label}</span>
       <input
-        defaultValue={defaultValue}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
         className="h-11 w-full rounded-lg border border-stone-200 px-4 text-sm outline-none focus:border-emerald-400"
       />
     </label>
@@ -277,12 +298,14 @@ function CharacterInput({ label, defaultValue }: { label: string; defaultValue: 
 
 function CharacterTextarea({
   label,
-  defaultValue,
+  value,
+  onChange,
   placeholder,
   rows,
 }: {
   label: string;
-  defaultValue?: string;
+  value: string;
+  onChange: (value: string) => void;
   placeholder?: string;
   rows: number;
 }) {
@@ -291,7 +314,8 @@ function CharacterTextarea({
       <span className="mb-3 block text-sm font-bold text-stone-900">{label}</span>
       <textarea
         rows={rows}
-        defaultValue={defaultValue}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         className="w-full resize-none rounded-lg border border-stone-200 px-4 py-3 text-sm outline-none focus:border-emerald-400"
       />

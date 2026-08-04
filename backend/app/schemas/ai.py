@@ -20,6 +20,7 @@ class AIAssistIn(BaseModel):
     )
     text: str = Field("", max_length=20000, description="选中文字（continue 时可空）")
     context: str = Field("", max_length=50000, description="正文上下文，给 AI 看的背景")
+    story_id: int | None = Field(None, description="关联作品 ID，用于注入文风约束")
 
 
 class AIInlineCompleteIn(BaseModel):
@@ -112,3 +113,4 @@ class AIChatIn(BaseModel):
     chapter_context: str = Field("", max_length=8000)
     """可选：选区引用片段（用户从正文选中文字点"询问"送来的）"""
     quote: str = Field("", max_length=4000)
+    story_id: int | None = Field(None, description="关联作品 ID，用于注入文风约束")

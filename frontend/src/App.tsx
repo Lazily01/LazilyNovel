@@ -7,6 +7,7 @@ import WritePage from './components/WritePage';
 import NovelWritePage from './components/NovelWritePage';
 import AIToolsPage from './components/AIToolsPage';
 import GeneralWritePage from './components/GeneralWritePage';
+import LabPage from './components/LabPage';
 import VolumeChapterTree from './components/VolumeChapterTree';
 import ConfirmDialog from './components/ConfirmDialog';
 import UserMenu from './components/UserMenu';
@@ -115,6 +116,7 @@ function App() {
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={(key) => {
             if (key === 'novel') nav.setView('novel-write');
+            if (key === 'lab') nav.setView('lab');
             if (key === 'general') nav.setView('general-write');
             if (key === 'ai') nav.setView('ai-tools');
             if (key === 'manga') nav.openMangaWorkshop();
@@ -138,6 +140,29 @@ function App() {
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={(key) => {
             if (key === 'home') nav.setView('home');
+            if (key === 'lab') nav.setView('lab');
+            if (key === 'general') nav.setView('general-write');
+            if (key === 'ai') nav.setView('ai-tools');
+            if (key === 'manga') nav.openMangaWorkshop();
+          }}
+        />
+        <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
+        {confirmDialogNode}
+        <UserMenu />
+      </>
+    );
+  }
+
+  // ─── Experimental features ─────────────────────────
+  if (nav.view === 'lab') {
+    return (
+      <>
+        <LabPage
+          onOpenMangaWorkshop={() => nav.openMangaWorkshop()}
+          onOpenApiKey={() => setApiKeyModalOpen(true)}
+          onNavigate={(key) => {
+            if (key === 'home') nav.setView('home');
+            if (key === 'novel') nav.setView('novel-write');
             if (key === 'general') nav.setView('general-write');
             if (key === 'ai') nav.setView('ai-tools');
             if (key === 'manga') nav.openMangaWorkshop();
@@ -160,6 +185,7 @@ function App() {
           onNavigate={(key) => {
             if (key === 'home') nav.setView('home');
             if (key === 'novel') nav.setView('novel-write');
+            if (key === 'lab') nav.setView('lab');
             if (key === 'general') nav.setView('general-write');
             if (key === 'manga') nav.openMangaWorkshop();
           }}
@@ -181,6 +207,7 @@ function App() {
           onNavigate={(key) => {
             if (key === 'home') nav.setView('home');
             if (key === 'novel') nav.setView('novel-write');
+            if (key === 'lab') nav.setView('lab');
             if (key === 'ai') nav.setView('ai-tools');
             if (key === 'manga') nav.openMangaWorkshop();
           }}

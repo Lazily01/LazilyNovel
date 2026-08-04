@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Loader2, BookOpen, ChevronDown, ChevronUp, Pencil } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ForeshadowingTransition } from '../../lib/api/stories';
-import { listForeshadowing, listForeshadowingTransitions, updateForeshadowingStatus } from '../../lib/api/stories';
+import { listForeshadowing, updateForeshadowingStatus } from '../../lib/api/stories';
 
 interface ForeshadowingItem {
   uuid: string;
@@ -83,7 +83,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
       <div className="flex flex-col items-center justify-center text-stone-400 py-12">
         <BookOpen size={32} strokeWidth={1.2} />
         <p className="mt-2 text-sm">暂无伏笔数据</p>
-        <p className="text-xs mt-1">构建知识图谱后自动识别</p>
+        <p className="text-xs mt-1">同步作品记忆后自动整理</p>
         <button type="button" onClick={load} className="mt-3 text-xs text-violet-600 hover:text-violet-800">
           重新加载
         </button>

@@ -16,10 +16,12 @@ from app.deps import (
 )
 from app.exceptions import BadRequest, Conflict, PayloadTooLarge
 from app.models.chapter import Chapter, ChatMessage
+from app.models.story import Story
 from app.models.user import User
 from app.routers._sse import sse_event, sse_response
 from app.schemas.ai import AIAssistIn, AIChatIn, AIInlineCompleteIn, ImportNovelToChapterIn
 from app.schemas.chapter import ChatMessageIn
+from app.services.style_service import format_style_for_prompt
 from app.services.text_model import (
     TextModelConfig,
     chat_stream,
@@ -36,13 +38,30 @@ router = APIRouter(prefix="/api", tags=["ai"], dependencies=[Depends(get_current
 
 # ─── /api/ai/assist ───────────────────────────────
 @router.post("/ai/assist")
-async def ai_assist(payload: AIAssistIn, cfg: TextModelConfig = Depends(get_text_config)):
+async def ai_assist(
+    payload: AIAssistIn,
+    cfg: TextModelConfig = Depends(get_text_config),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     action = payload.action
     text = payload.text.strip()
     context = payload.context.strip()
 
+    # 注入文风约束
+    style_text = ""
+    if payload.story_id:
+        story = db.query(Story).filter(Story.id == payload.story_id, Story.user_id == user.id).first()
+        if story and story.style_constraint:
+            import json as _json
+            try:
+                constraint = _json.loads(story.style_constraint)
+                style_text = format_style_for_prompt(constraint)
+            except Exception:
+                pass
+
     async def gen():
-        async for delta in stream_ai_assist(action, text, context, cfg):
+        async for delta in stream_ai_assist(action, text, context, cfg, style_constraint=style_text):
             yield sse_event("delta", delta)
         yield sse_event("done", "")
 
@@ -79,7 +98,12 @@ _CHAT_SYSTEM_PROMPT = """你是 LazilyNovel 写作工作台的 AI 助手，帮�
 
 
 @router.post("/ai/chat")
-async def ai_chat(payload: AIChatIn, cfg: TextModelConfig = Depends(get_text_config)):
+async def ai_chat(
+    payload: AIChatIn,
+    cfg: TextModelConfig = Depends(get_text_config),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     """通用多轮对话。不绑定章节，纯对话。
 
     与 /api/ai/assist 的区别：assist 是文本变换（润色/扩写/重写），
@@ -91,6 +115,20 @@ async def ai_chat(payload: AIChatIn, cfg: TextModelConfig = Depends(get_text_con
         context_parts.append(f"【作者正在写的章节正文（仅供参考）】\n{payload.chapter_context.strip()}")
     if payload.quote.strip():
         context_parts.append(f"【作者选中的引用片段】\n{payload.quote.strip()}")
+
+    # 注入文风约束
+    if payload.story_id:
+        story = db.query(Story).filter(Story.id == payload.story_id, Story.user_id == user.id).first()
+        if story and story.style_constraint:
+            import json as _json
+            try:
+                constraint = _json.loads(story.style_constraint)
+                style_text = format_style_for_prompt(constraint)
+                if style_text:
+                    context_parts.append(style_text)
+            except Exception:
+                pass
+
     system_prompt = _CHAT_SYSTEM_PROMPT
     if context_parts:
         system_prompt = system_prompt + "\n\n" + "\n\n".join(context_parts)

@@ -25,6 +25,8 @@ import {
   generateScenes as generateScenesNew,
   updateScenes as updateScenesNew,
   exportStory as exportStoryNew,
+  exportStoryMarkdown as exportStoryMarkdownNew,
+  exportStoryTxt as exportStoryTxtNew,
   uploadStoryCover as uploadStoryCoverNew,
   saveChapterContent,
   type AiAssistAction,
@@ -60,6 +62,7 @@ export type {
   SseEvent,
   LLMEndpoint,
   LLMEndpointKind,
+  LLMProtocol,
   LLMEndpointCreatePayload,
   LLMEndpointPatchPayload,
   LLMTestResult,
@@ -214,8 +217,8 @@ export async function getScenes(chapterId: number): Promise<string[]> {
   return r.scenes || [];
 }
 
-export async function generateScenes(chapterId: number, _signal?: AbortSignal): Promise<string[]> {
-  const r = await generateScenesNew(chapterId);
+export async function generateScenes(chapterId: number, signal?: AbortSignal): Promise<string[]> {
+  const r = await generateScenesNew(chapterId, signal);
   return r.scenes || [];
 }
 
@@ -244,18 +247,56 @@ export async function exportStory(storyOrId: number | { id: number; title?: stri
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function updateChapterContent(chapterId: number, novelContent: string): Promise<void> {
-  await saveChapterContent(chapterId, novelContent);
+export async function exportStoryAsMarkdown(storyOrId: number | { id: number; title?: string }): Promise<void> {
+  const id = typeof storyOrId === 'number' ? storyOrId : storyOrId.id;
+  const blob = await exportStoryMarkdownNew(id);
+  const safeTitle =
+    typeof storyOrId === 'object' && storyOrId.title
+      ? storyOrId.title.replace(/[\\/:*?"<>|]/g, '_')
+      : `story_${id}`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safeTitle}.md`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function exportStoryAsTxt(storyOrId: number | { id: number; title?: string }): Promise<void> {
+  const id = typeof storyOrId === 'number' ? storyOrId : storyOrId.id;
+  const blob = await exportStoryTxtNew(id);
+  const safeTitle =
+    typeof storyOrId === 'object' && storyOrId.title
+      ? storyOrId.title.replace(/[\\/:*?"<>|]/g, '_')
+      : `story_${id}`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safeTitle}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function updateChapterContent(
+  chapterId: number,
+  novelContent: string,
+  options: { keepalive?: boolean } = {},
+): Promise<void> {
+  await saveChapterContent(chapterId, novelContent, undefined, options);
 }
 
 // ─── 静态资源 URL 辅助 ────────────────────────
 export function mangaImageUrl(imagePath: string | null | undefined): string {
   if (!imagePath) return '';
   if (imagePath.startsWith('http')) return imagePath;
-  if (imagePath.startsWith('manga_outputs/')) {
-    return `/static/${imagePath}`;
-  }
-  return `/static/manga_outputs/${imagePath.replace(/^\/+/, '')}`;
+  if (imagePath.startsWith('/static/')) return imagePath;
+  let rel = imagePath.replace(/^\/+/, '');
+  if (rel.startsWith('manga_outputs/')) rel = rel.slice('manga_outputs/'.length);
+  return `/static/manga/${rel}`;
 }
 
 export function mangaThumbUrl(
@@ -474,8 +515,11 @@ export function generateMangaStream(
   const ctrl = new AbortController();
   const quality = getImageQuality();
   (async () => {
+    // 仅在「网络层异常」时有限重试（连接被中断/超时），
+    // 流正常结束但未收 done/error 时不重连：后端 job 可能已完成，
+    // 此时重连会触发 start_or_attach_job 启动新任务 = 重复扣费。
     let attempts = 0;
-    const MAX = 120;
+    const MAX = 3;
     while (!ctrl.signal.aborted && attempts < MAX) {
       attempts++;
       try {
@@ -490,8 +534,8 @@ export function generateMangaStream(
           onEvent({ type: ev.event, event: ev.event, data: data as MangaProgress['data'] });
           if (ev.event === 'done' || ev.event === 'error') return;
         }
-        if (ctrl.signal.aborted) return;
-        await new Promise((r) => setTimeout(r, 2000));
+        // 流正常结束：任务已在服务端收敛（完成/失败/取消），不再重发生成请求
+        return;
       } catch (err) {
         void err;
         if (ctrl.signal.aborted) return;

@@ -47,6 +47,7 @@ function emitGlobalError(err: ApiError): void {
 
 interface RequestOptions extends Omit<RequestInit, 'body' | 'signal'> {
   body?: unknown;
+  signal?: AbortSignal;
   query?: Record<string, string | number | boolean | undefined | null>;
   timeoutMs?: number;
   skipAuth?: boolean;
@@ -105,7 +106,8 @@ async function rawRequest(path: string, opts: RequestOptions): Promise<Response>
           ? opts.body
           : JSON.stringify(opts.body);
 
-  const signal = AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const timeoutSignal = AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
 
   return fetch(buildUrl(path, opts.query), {
     ...opts,
@@ -164,60 +166,73 @@ export async function* streamSse(
           ? opts.body
           : JSON.stringify(opts.body);
 
-  // SSE 连接建立超时：5 分钟。流式响应建立后不会超时（靠 reader.read() 驱动）。
-  // 用 AbortSignal.any 合并用户 signal 和超时 signal，任一触发都中止。
+  // SSE 连接建立超时：5 分钟。连接建立后不再受绝对超时限制
+  // （漫画生成/长续写可远超 5 分钟），用户 signal 全程可中止流。
   const connectTimeoutMs = opts.timeoutMs ?? 300_000;
-  const timeoutSignal = AbortSignal.timeout(connectTimeoutMs);
-  const combinedSignal = opts.signal
-    ? AbortSignal.any([opts.signal, timeoutSignal])
-    : timeoutSignal;
+  const controller = new AbortController();
+  const onUserAbort = () => controller.abort();
+  const timer = setTimeout(() => controller.abort(), connectTimeoutMs);
+  if (opts.signal?.aborted) controller.abort();
+  else opts.signal?.addEventListener('abort', onUserAbort, { once: true });
 
-  const res = await fetch(buildUrl(path, opts.query), {
-    method: opts.method ?? 'POST',
-    headers,
-    body,
-    signal: combinedSignal,
-  });
-
-  if (!res.ok || !res.body) {
-    throw await parseError(res);
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
-
-  // SSE 事件边界：规范允许 \n\n / \r\n\r\n / \r\r 三种。
-  const findBoundary = (buf: string): { idx: number; len: number } | null => {
-    let best: { idx: number; len: number } | null = null;
-    for (const sep of ['\r\n\r\n', '\n\n', '\r\r']) {
-      const idx = buf.indexOf(sep);
-      if (idx === -1) continue;
-      if (!best || idx < best.idx) best = { idx, len: sep.length };
-    }
-    return best;
-  };
-
+  // 外层 try/finally：无论 fetch 失败 / 流中断 / 正常结束，都清理
+  // 定时器和用户 signal 监听（避免 fetch 抛错路径下监听器泄漏）。
   try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+    let res: Response;
+    try {
+      res = await fetch(buildUrl(path, opts.query), {
+        method: opts.method ?? 'POST',
+        headers,
+        body,
+        signal: controller.signal,
+      });
+    } finally {
+      // 连接已建立：清除绝对超时定时器（用户 signal 的 abort 监听保留到流结束）
+      clearTimeout(timer);
+    }
 
-      let bnd;
-      while ((bnd = findBoundary(buffer)) !== null) {
-        const chunk = buffer.slice(0, bnd.idx);
-        buffer = buffer.slice(bnd.idx + bnd.len);
-        const ev = parseSseChunk(chunk);
+    if (!res.ok || !res.body) {
+      throw await parseError(res);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    // SSE 事件边界：规范允许 \n\n / \r\n\r\n / \r\r 三种。
+    const findBoundary = (buf: string): { idx: number; len: number } | null => {
+      let best: { idx: number; len: number } | null = null;
+      for (const sep of ['\r\n\r\n', '\n\n', '\r\r']) {
+        const idx = buf.indexOf(sep);
+        if (idx === -1) continue;
+        if (!best || idx < best.idx) best = { idx, len: sep.length };
+      }
+      return best;
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let bnd;
+        while ((bnd = findBoundary(buffer)) !== null) {
+          const chunk = buffer.slice(0, bnd.idx);
+          buffer = buffer.slice(bnd.idx + bnd.len);
+          const ev = parseSseChunk(chunk);
+          if (ev) yield ev;
+        }
+      }
+      if (buffer.trim()) {
+        const ev = parseSseChunk(buffer);
         if (ev) yield ev;
       }
-    }
-    if (buffer.trim()) {
-      const ev = parseSseChunk(buffer);
-      if (ev) yield ev;
+    } finally {
+      reader.releaseLock();
     }
   } finally {
-    reader.releaseLock();
+    opts.signal?.removeEventListener('abort', onUserAbort);
   }
 }
 

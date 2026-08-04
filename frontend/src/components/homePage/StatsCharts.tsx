@@ -3,7 +3,7 @@
  * 这三个组件都接收纯数据 props，无任何业务副作用，可独立测试。
  */
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { TrendingUp } from 'lucide-react';
+import { Target, TrendingUp } from 'lucide-react';
 
 interface StatCardProps {
   label: string;
@@ -52,7 +52,7 @@ export function TrendChart({ data, className = '' }: TrendChartProps) {
         </span>
       </div>
       <div className="flex-1 min-h-[140px]">
-        <ResponsiveContainer width="100%" height="100%">
+        <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 640, height: 140 }}>
           <AreaChart data={formatted} margin={{ top: 8, right: 4, bottom: 0, left: -24 }}>
             <defs>
               <linearGradient id="chartGreen" x1="0" y1="0" x2="0" y2="1">
@@ -129,5 +129,53 @@ export function Heatmap({ data }: HeatmapProps) {
         </div>
       </div>
     </div>
+  );
+}
+
+// ─── 目标进度环 ─────────────────────────────────────
+interface GoalRingProps {
+  todayChars: number;
+  target: number;
+  onClick?: () => void;
+}
+
+export function GoalRing({ todayChars, target, onClick }: GoalRingProps) {
+  const progress = target > 0 ? Math.min(todayChars / target, 1) : 0;
+  const reached = target > 0 && todayChars >= target;
+  const R = 34;
+  const CIRC = 2 * Math.PI * R;
+  const offset = CIRC * (1 - progress);
+
+  return (
+    <button
+      onClick={onClick}
+      className="surface px-4 py-3.5 flex flex-col items-center justify-center gap-1 cursor-pointer hover:shadow-md transition-shadow"
+      title="点击修改目标"
+    >
+      <div className="relative w-[80px] h-[80px]">
+        <svg viewBox="0 0 80 80" className="w-full h-full -rotate-90">
+          <circle cx="40" cy="40" r={R} fill="none" stroke="#e7e5e4" strokeWidth="7" />
+          <circle
+            cx="40" cy="40" r={R} fill="none"
+            stroke={reached ? '#10b981' : '#f59e0b'}
+            strokeWidth="7"
+            strokeLinecap="round"
+            strokeDasharray={CIRC}
+            strokeDashoffset={offset}
+            className="transition-all duration-500"
+          />
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <Target size={12} className={reached ? 'text-emerald-500' : 'text-amber-500'} />
+          <span className="text-[11px] font-bold text-stone-700 mt-0.5">
+            {Math.round(progress * 100)}%
+          </span>
+        </div>
+      </div>
+      <span className="text-[10px] text-stone-500">
+        {todayChars.toLocaleString()} / {target.toLocaleString()} 字
+      </span>
+      {reached && <span className="text-[10px] text-emerald-600 font-medium">✓ 已达标</span>}
+    </button>
   );
 }

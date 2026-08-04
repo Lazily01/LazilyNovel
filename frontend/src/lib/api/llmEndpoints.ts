@@ -1,7 +1,8 @@
-/** LLM 端点（OpenAI 兼容服务）CRUD API。 */
+/** LLM 端点（OpenAI 兼容 / Anthropic 原生）CRUD API。 */
 import { request } from './client';
 
 export type LLMEndpointKind = 'text' | 'image' | 'embedding';
+export type LLMProtocol = 'openai' | 'anthropic';
 
 export interface LLMEndpoint {
   id: number;
@@ -15,6 +16,7 @@ export interface LLMEndpoint {
   created_at: string;
   updated_at: string;
   extraction_mode: string;
+  protocol: LLMProtocol;
 }
 
 export interface LLMEndpointCreatePayload {
@@ -25,6 +27,7 @@ export interface LLMEndpointCreatePayload {
   api_key: string;
   is_active?: boolean;
   extraction_mode?: string;
+  protocol?: LLMProtocol;
 }
 
 export interface LLMEndpointPatchPayload {
@@ -34,6 +37,7 @@ export interface LLMEndpointPatchPayload {
   /** 空字符串 / 缺失 = 不修改 key（保护：清 key 请走 delete） */
   api_key?: string;
   extraction_mode?: string;
+  protocol?: LLMProtocol;
 }
 
 export interface LLMTestResult {

@@ -2,8 +2,8 @@
  * 首页书架区：Bookshelf 容器 + BookshelfBook 单本书 + NewBookCard + EditTitleModal。
  * 全部状态由父组件管理（stories/exportingId/editing），本文件只渲染并向上抛事件。
  */
-import { useEffect, useState } from 'react';
-import { Download, ImagePlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Download, FileText, FileType, ImagePlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { mangaThumbUrl, type Story } from '../../api';
 
 const BOOK_PALETTES = [
@@ -19,7 +19,7 @@ function pickPalette(seed: number) {
   return BOOK_PALETTES[Math.abs(seed) % BOOK_PALETTES.length];
 }
 
-type BookAction = 'edit' | 'export' | 'delete' | 'cover';
+type BookAction = 'edit' | 'export' | 'export-md' | 'export-txt' | 'delete' | 'cover';
 
 interface BookshelfProps {
   stories: Story[];
@@ -28,6 +28,8 @@ interface BookshelfProps {
   onEdit: (s: Story) => void;
   onDelete: (id: number) => void;
   onExport: (s: Story) => void;
+  onExportMd: (s: Story) => void;
+  onExportTxt: (s: Story) => void;
   onCover: (id: number) => void;
   exportingId: number | null;
 }
@@ -39,6 +41,8 @@ export function Bookshelf({
   onEdit,
   onDelete,
   onExport,
+  onExportMd,
+  onExportTxt,
   onCover,
   exportingId,
 }: BookshelfProps) {
@@ -67,6 +71,8 @@ export function Bookshelf({
                 if (kind === 'edit') onEdit(s);
                 if (kind === 'delete') onDelete(s.id);
                 if (kind === 'export') onExport(s);
+                if (kind === 'export-md') onExportMd(s);
+                if (kind === 'export-txt') onExportTxt(s);
                 if (kind === 'cover') onCover(s.id);
               }}
             />
@@ -88,6 +94,21 @@ interface BookshelfBookProps {
 
 function BookshelfBook({ story, onClick, onAction, exporting }: BookshelfBookProps) {
   const palette = pickPalette(story.id);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // 点击外部关闭菜单
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const handler = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [exportMenuOpen]);
+
   return (
     <article className="group relative w-[150px] h-[210px] shrink-0">
       <button
@@ -138,17 +159,57 @@ function BookshelfBook({ story, onClick, onAction, exporting }: BookshelfBookPro
           >
             <Pencil size={12} />
           </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onAction('export');
-            }}
-            disabled={exporting}
-            title="导出"
-            className="p-1.5 rounded-full text-stone-500 hover:bg-stone-100 hover:text-stone-900 disabled:opacity-40"
-          >
-            {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
-          </button>
+          {/* 导出下拉菜单 */}
+          <div className="relative" ref={menuRef}>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setExportMenuOpen(!exportMenuOpen);
+              }}
+              disabled={exporting}
+              title="导出"
+              className="p-1.5 rounded-full text-stone-500 hover:bg-stone-100 hover:text-stone-900 disabled:opacity-40"
+            >
+              {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+            </button>
+            {exportMenuOpen && (
+              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-36 py-1 rounded-lg bg-white border border-stone-200 shadow-lg z-50">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setExportMenuOpen(false);
+                    onAction('export-md');
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-stone-700 hover:bg-stone-50"
+                >
+                  <FileText size={12} className="text-stone-400" />
+                  Markdown (.md)
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setExportMenuOpen(false);
+                    onAction('export-txt');
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-stone-700 hover:bg-stone-50"
+                >
+                  <FileType size={12} className="text-stone-400" />
+                  纯文本 (.txt)
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setExportMenuOpen(false);
+                    onAction('export');
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-stone-700 hover:bg-stone-50"
+                >
+                  <Download size={12} className="text-stone-400" />
+                  备份包 (.zip)
+                </button>
+              </div>
+            )}
+          </div>
           <button
             onClick={(e) => {
               e.stopPropagation();

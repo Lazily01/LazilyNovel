@@ -22,7 +22,6 @@ from app.core.database import Base
 
 if TYPE_CHECKING:
     from app.models.chapter import Chapter
-    from app.models.user import User
 
 
 class Story(Base):
@@ -48,6 +47,9 @@ class Story(Base):
     plots: Mapped[str | None] = mapped_column(Text, nullable=True, default="")  # JSON 字符串
     moods: Mapped[str | None] = mapped_column(Text, nullable=True, default="")
     era: Mapped[str | None] = mapped_column(String(40), nullable=True, default="")
+
+    # 文风约束（JSON 字符串，拆书提取后存入）
+    style_constraint: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, server_default=func.now(), nullable=False, index=True

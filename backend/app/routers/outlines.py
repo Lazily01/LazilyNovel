@@ -10,10 +10,8 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core.database import SessionLocal
 from app.deps import get_current_user, get_db, get_owned_story, get_text_config
 from app.models.story import Story
-from app.models.user import User
 from app.services.outline_service import (
     detect_deviation,
     generate_outline,
@@ -22,7 +20,7 @@ from app.services.outline_service import (
 )
 from app.services.text_model import TextModelConfig
 
-router = APIRouter(prefix="/api/stories", tags=["outlines"])
+router = APIRouter(prefix="/api/stories", tags=["outlines"], dependencies=[Depends(get_current_user)])
 
 
 # ─── Schema ─────────────────────────────────────────

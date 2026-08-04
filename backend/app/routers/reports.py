@@ -9,13 +9,13 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
-from app.deps import get_db, get_owned_story, get_text_config
+from app.deps import get_current_user, get_db, get_owned_story, get_text_config
 from app.models.chapter import Chapter
 from app.models.story import Story
 from app.services.report_agent import generate_analysis_report
 from app.services.text_model import TextModelConfig
 
-router = APIRouter(prefix="/api", tags=["reports"])
+router = APIRouter(prefix="/api", tags=["reports"], dependencies=[Depends(get_current_user)])
 
 
 @router.post("/stories/{story_id}/analysis-report")

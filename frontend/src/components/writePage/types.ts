@@ -44,6 +44,8 @@ export interface CharacterOption {
   gender: '男' | '女' | '未知';
   tag: string;
   personality: string;
+  background?: string;
+  relationships?: string;
 }
 
 export interface AIButton {
@@ -64,9 +66,9 @@ export const AI_BUTTONS: AIButton[] = [
 ];
 
 export const ASSISTANT_TABS: { key: AssistantTab; label: string }[] = [
+  { key: 'chat', label: 'AI 对话' },
   { key: 'analysis', label: '分析' },
   { key: 'settings', label: '设定' },
-  { key: 'chat', label: 'AI 对话' },
 ];
 
 export const ASSISTANT_STUDIO_ITEMS: AssistantStudioItem[] = [

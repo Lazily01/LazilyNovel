@@ -7,7 +7,7 @@
 
 ## 一句话
 
-**FastAPI（21 router / 19 service）+ React 19（25 组件）+ SQLAlchemy + Postgres + Neo4j + Graphiti + Tiptap + zustand + Tailwind 4。**
+**FastAPI（22+ router / 27 service）+ React 19（70+ 组件）+ SQLAlchemy + Postgres + Neo4j + Graphiti + Tiptap + zustand + Tailwind 4。**
 
 ---
 
@@ -157,11 +157,11 @@ AppError                          ← 业务异常基类
 
 ### 启动
 
-应用 lifespan 里调 `docker compose up -d neo4j`（如果检测不到容器在跑）。这种**应用层调度容器**的写法是为了让作者本机一键启动，**生产部署应该用 docker-compose / k8s 显式拉起 Neo4j**。
+应用 lifespan 里调 `docker compose up -d neo4j`（如果检测不到容器在跑）。这种**应用层调度容器**的写法是为了让作者本机一键启动，**生产部署由 docker-compose 显式拉起 Neo4j**（见"部署"节）。
 
 ### 单例
 
-`get_graphiti()` 是 async，但内部用了同步 `SessionLocal()`。**已知风险**：首次并发调用没有锁保护，理论上会双初始化；后续 PR 会加 `asyncio.Lock`。
+`get_graphiti()` 是 async，内部用 `asyncio.Lock` + double-check 保护初始化（单例只建一次）。
 
 ### 章节灌入
 
@@ -266,38 +266,33 @@ NovelWritePage
 
 会做：清理旧端口 → 起 Neo4j → 起后端 → 起前端 → 打开浏览器。
 
-### 生产（待容器化）
+### 生产（已容器化）
 
-当前 `docker-compose.yml` **只起 Neo4j**，应用本身没 Dockerfile。后续 PR 会补：
+`docker-compose.yml` 已包含 postgres / neo4j / backend / frontend（backend 与 frontend 带 `profiles: ["prod"]`），完整启动：
 
-```yaml
-services:
-  postgres: ...
-  neo4j: ...
-  backend:
-    build: ./backend       # 待写 Dockerfile
-    env_file: .env
-  frontend:
-    build: ./frontend      # 待写 Dockerfile（多阶段，build → nginx）
+```bash
+docker compose --profile prod up -d --build
 ```
+
+后端/前端各有自己的 Dockerfile（前端多阶段：build → nginx）。
 
 ### CI
 
-后续 `.github/workflows/pr.yml` 会跑 ruff + tsc + pytest + vite build。
+`.github/workflows/ci.yml` 跑 ruff + compileall + pytest（后端），tsc + eslint + vitest（前端），docker 构建 sanity。
 
 ---
 
 ## 已知架构问题（写在前面比埋着好）
 
-| 问题 | 位置 | 计划 |
+| 问题 | 位置 | 现状 |
 |---|---|---|
-| `_SINGLE_USER_ID = 1` 硬编码鉴权 | `deps.py` | 产品决定单/多用户后再改 |
-| `stories.py` 路由 863 行 | `routers/stories.py` | 拆出 `services/novel_split_service.py` |
-| `WritePage.tsx` 1075 行 | `components/WritePage.tsx` | 拆 4 个文件（壳 / 编辑器 hook / 角色 hook / Banner） |
-| `await request.json()` 27 处绕过 Pydantic | 多处 | 改成 `schemas/` |
-| `datetime.utcnow()` 7 处 | `manga_jobs.py` 等 | 全替成 `app.utils.helpers.utc_now` |
-| Graphiti 单例无 lock | `novel_graph_service.py` | 加 `asyncio.Lock` |
-| `IntegrityError` 全转 409 | `main.py` | 拆开 unique / fk / not-null 区分 |
+| `_SINGLE_USER_ID = 1` 硬编码鉴权 | `deps.py` | 单用户模式，多用户时需恢复 JWT（auth 路由只剩 /me） |
+| `audio.py` / `tasks.py` 等 router 鉴权一致性 | `routers/*` | 已统一加 router 级依赖，但 `thumbnails.py` 是静态资源例外 |
+| 后台任务复用请求级 session | `chapters.py` `_update_graph` | 已改为任务内新建 `SessionLocal()` |
+| `api.ts` 兼容层（约 470 行） | `frontend/src/api.ts` | 双形态 API 并存，PR2 遗留，待收敛到 `lib/api/*` |
+| `genStore.ts` Map 生命周期 | `frontend/src/genStore.ts` | `clear()` 由调用方在完成后触发，长期会话需留意 |
+| PG 全文搜索无 GIN 索引 | `search_service.py` | 中文场景需 pg_trgm / zhparser 方案 |
+| `IntegrityError` 全转 409 | `main.py` | 拆开 unique / fk / not-null 区分（低优先） |
 
 ---
 

@@ -48,10 +48,12 @@ export function saveChapterContent(
   chapterId: number,
   novelContent: string,
   title?: string,
+  options: { keepalive?: boolean } = {},
 ): Promise<{ ok: true; saved_at: string }> {
   return request(`/api/chapters/${chapterId}/content`, {
     method: 'PUT',
     body: { novel_content: novelContent, title },
+    keepalive: options.keepalive,
   });
 }
 
@@ -169,4 +171,28 @@ export function generateNovel(chapterId: number): Promise<Chapter> {
 
 export function importNovel(chapterId: number, content: string): Promise<Chapter> {
   return request(`/api/chapters/${chapterId}/import-novel`, { method: 'POST', body: { content } });
+}
+
+// ─── 版本历史 ────────────────────────────────────────
+
+export interface Revision {
+  id: number;
+  word_count: number;
+  created_at: string;
+}
+
+export interface RevisionDetail extends Revision {
+  novel_content: string | null;
+}
+
+export function listChapterRevisions(chapterId: number): Promise<Revision[]> {
+  return request(`/api/chapters/${chapterId}/revisions`);
+}
+
+export function getChapterRevision(chapterId: number, revisionId: number): Promise<RevisionDetail> {
+  return request(`/api/chapters/${chapterId}/revisions/${revisionId}`);
+}
+
+export function restoreChapterRevision(chapterId: number, revisionId: number): Promise<{ ok: boolean; restored_from: number }> {
+  return request(`/api/chapters/${chapterId}/revisions/${revisionId}/restore`, { method: 'POST' });
 }

@@ -1,16 +1,17 @@
-"""故事整体导入 / 导出（zip 包）。"""
+"""故事整体导入 / 导出（zip 包）+ 纯文本导出（md/txt）。"""
 from __future__ import annotations
 
 import datetime
 import io
 import json
+import re
 import uuid
 import zipfile
 from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -384,3 +385,108 @@ async def import_story(
         db.rollback()
         logger.exception("Failed to import story package")
         raise
+
+
+# ─── 纯文本导出 ────────────────────────────────────────
+
+
+def _html_to_text(html: str) -> str:
+    """HTML 转纯文本：去标签、保留段落换行。"""
+    # 块级元素换行
+    text = re.sub(r"</(?:p|div|h[1-6]|li|blockquote)>", "\n", html)
+    text = re.sub(r"<br\s*/?>", "\n", text)
+    # 去除所有标签
+    text = re.sub(r"<[^>]+>", "", text)
+    # 解码常见 HTML 实体
+    text = text.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    # 压缩多余空行
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+@router.get("/{story_id}/export/markdown")
+def export_markdown(story: Story = Depends(get_owned_story)):
+    """导出为 Markdown 文件。"""
+    lines = [f"# {story.title}\n"]
+    if story.description:
+        lines.append(f"> {story.description}\n")
+
+    # 按卷分组
+    volumes = sorted(story.volumes, key=lambda v: v.volume_number)
+    for vol in volumes:
+        vol_chapters = sorted(vol.chapters, key=lambda c: c.chapter_number)
+        if not vol_chapters:
+            continue
+        lines.append(f"\n## {vol.title}\n")
+        for ch in vol_chapters:
+            title = ch.title or f"第{ch.chapter_number}章"
+            lines.append(f"\n### {title}\n")
+            content = _html_to_text(ch.novel_content or "")
+            if content:
+                lines.append(content + "\n")
+
+    # 无卷的章节
+    orphan_chapters = [c for c in story.chapters if c.volume_id is None]
+    for ch in sorted(orphan_chapters, key=lambda c: c.chapter_number):
+        title = ch.title or f"第{ch.chapter_number}章"
+        lines.append(f"\n### {title}\n")
+        content = _html_to_text(ch.novel_content or "")
+        if content:
+            lines.append(content + "\n")
+
+    md_text = "\n".join(lines)
+    safe_title = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in story.title).strip("_")
+    safe_title = safe_title or f"story_{story.id}"
+    download_name = f"{safe_title}.md"
+    return PlainTextResponse(
+        content=md_text,
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="story_{story.id}.md"; '
+                f"filename*=UTF-8''{quote(download_name)}"
+            )
+        },
+    )
+
+
+@router.get("/{story_id}/export/txt")
+def export_txt(story: Story = Depends(get_owned_story)):
+    """导出为纯文本文件。"""
+    lines = [story.title, "=" * len(story.title), ""]
+
+    volumes = sorted(story.volumes, key=lambda v: v.volume_number)
+    for vol in volumes:
+        vol_chapters = sorted(vol.chapters, key=lambda c: c.chapter_number)
+        if not vol_chapters:
+            continue
+        lines.append(f"\n{vol.title}\n{'-' * len(vol.title)}\n")
+        for ch in vol_chapters:
+            title = ch.title or f"第{ch.chapter_number}章"
+            lines.append(f"\n{title}\n")
+            content = _html_to_text(ch.novel_content or "")
+            if content:
+                lines.append(content + "\n")
+
+    orphan_chapters = [c for c in story.chapters if c.volume_id is None]
+    for ch in sorted(orphan_chapters, key=lambda c: c.chapter_number):
+        title = ch.title or f"第{ch.chapter_number}章"
+        lines.append(f"\n{title}\n")
+        content = _html_to_text(ch.novel_content or "")
+        if content:
+            lines.append(content + "\n")
+
+    txt_text = "\n".join(lines)
+    safe_title = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in story.title).strip("_")
+    safe_title = safe_title or f"story_{story.id}"
+    download_name = f"{safe_title}.txt"
+    return PlainTextResponse(
+        content=txt_text,
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="story_{story.id}.txt"; '
+                f"filename*=UTF-8''{quote(download_name)}"
+            )
+        },
+    )

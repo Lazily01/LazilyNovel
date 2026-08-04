@@ -29,7 +29,7 @@ export function replaceHash(hash: string) {
   if (next !== current) window.history.replaceState(null, '', next);
 }
 
-export type View = 'home' | 'novel-write' | 'general-write' | 'ai-tools' | 'write' | 'editor';
+export type View = 'home' | 'novel-write' | 'lab' | 'general-write' | 'ai-tools' | 'write' | 'editor';
 
 export interface StoryNavigation {
   view: View;
