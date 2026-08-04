@@ -53,4 +53,21 @@ describe('RightAssistant actions', () => {
 
     expect(screen.getByRole('button', { name: /实时/ })).toBeInTheDocument();
   });
+
+  it('shows only the content for the selected assistant tab', () => {
+    render(<RightAssistant {...baseProps} />);
+
+    expect(screen.queryByRole('button', { name: /一致性检查/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '分析' }));
+
+    expect(screen.getByRole('button', { name: /一致性检查/ })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'AI 对话' }));
+
+    expect(screen.queryByRole('button', { name: /一致性检查/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox')).toBeInTheDocument();
+  });
 });

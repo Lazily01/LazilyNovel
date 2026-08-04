@@ -476,10 +476,33 @@ function MessageBubble({ msg, sending, toolMsg, reasoningText }: {
               )}
             </span>
           ) : (
-            msg.content
+            <RichContent text={msg.content} />
           )}
         </div>
       </div>
     </div>
+  );
+}
+
+/** 把 AI 回复中的「【第N章】」出处标记渲染成高亮标签（引用溯源）。 */
+function RichContent({ text }: { text: string }) {
+  const parts = text.split(/(【第\d+章[^】]*】)/g);
+  if (parts.length === 1) return <>{text}</>;
+  return (
+    <>
+      {parts.map((p, i) =>
+        /^【第\d+章[^】]*】$/.test(p) ? (
+          <span
+            key={i}
+            className="mx-0.5 inline-flex items-center rounded bg-emerald-100 px-1 py-px text-[10px] font-semibold text-emerald-700 align-middle cursor-help"
+            title="AI 回答引用的作品出处（引用溯源）"
+          >
+            {p.slice(1, -1)}
+          </span>
+        ) : (
+          <span key={i}>{p}</span>
+        ),
+      )}
+    </>
   );
 }

@@ -238,8 +238,16 @@ export function RightAssistant({
   // pendingAskQuote 出现时自动切到 chat tab。
   // 用 useEffect + capturedAt 作 key，避免 quote 引用变化时反复切换、也避免在 render 阶段 setState。
   useEffect(() => {
-    if (pendingAskQuote) setActiveTab('chat');
+    if (pendingAskQuote) {
+      setActiveTab('chat');
+      setActivePanel(null);
+    }
   }, [pendingAskQuote?.capturedAt]);
+
+  const handleTabChange = (tab: AssistantTab) => {
+    setActiveTab(tab);
+    if (tab === 'chat') setActivePanel(null);
+  };
 
   if (collapsed) {
     return (
@@ -298,7 +306,7 @@ export function RightAssistant({
             return (
               <button
                 key={tab.key}
-                onClick={() => setActiveTab(tab.key)}
+                onClick={() => handleTabChange(tab.key)}
                 className={`h-7 flex-1 rounded-full text-xs font-medium transition ${
                   selected ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-800'
                 }`}
@@ -309,90 +317,92 @@ export function RightAssistant({
           })}
         </div>
       </div>
-      <div className="flex-1 overflow-y-auto px-4 py-4">
-        {/* 子面板 */}
-        {activePanel === 'outline_deviation' ? (
-          <div className="-mx-4 -mt-4">
-            <SubPanelHeader title="大纲偏离度" onBack={() => setActivePanel(null)} />
-            <OutlineDeviationPanel
-              storyId={storyId}
-              storyTitle={storyTitle}
-              storyDescription={storyDescription}
-              storyGenre={storyGenre}
-              storyEra={storyEra}
-              getChapterContent={getChapterContent}
-            />
-          </div>
-        ) : activePanel === 'timeline' ? (
-          <div className="-mx-4 -mt-4">
-            <SubPanelHeader title="时间线" onBack={() => setActivePanel(null)} />
-            <TimelinePanel storyId={storyId} />
-          </div>
-        ) : activePanel === 'mindmap' ? (
-          <div className="-mx-4 -mt-4">
-            <SubPanelHeader title="情节脑图" onBack={() => setActivePanel(null)} />
-            <MindMapPanel storyId={storyId} />
-          </div>
-        ) : activePanel === 'prediction' ? (
-          <div className="-mx-4 -mt-4 px-4 py-3">
-            <SubPanelHeader title="走向预测" onBack={() => setActivePanel(null)} />
-            <PredictionPanel
-              storyId={storyId}
-              onGoToSettings={onGoToSettings}
-            />
-          </div>
-        ) : activePanel === 'simulation' ? (
-          <div className="-mx-4 -mt-4 px-4 py-3">
-            <SubPanelHeader title="角色推演" onBack={() => setActivePanel(null)} />
-            <SimulationPanel storyId={storyId} chapterContent={getChapterContent()} />
-          </div>
-        ) : activePanel === 'interview' ? (
-          <div className="-mx-4 -mt-4 px-4 py-3">
-            <SubPanelHeader title="角色访谈" onBack={() => setActivePanel(null)} />
-            <InterviewPanel storyId={storyId} chapterContent={getChapterContent()} />
-          </div>
-        ) : activePanel === 'foreshadowing' ? (
-          <div className="-mx-4 -mt-4 px-4 py-3">
-            <SubPanelHeader title="伏笔追踪" onBack={() => setActivePanel(null)} />
-            <ForeshadowingPanel storyId={storyId} />
-          </div>
-        ) : activePanel === 'consistency' ? (
-          currentChapterId ? (
-            <ConsistencyPanel
-              chapterId={currentChapterId}
-              chapterTitle={currentChapterTitle}
-              onReplaceSentence={onReplaceSentence}
-            />
-          ) : (
-            <div className="-mx-4 -mt-4 px-4 py-3">
-              <SubPanelHeader title="一致性检查" onBack={() => setActivePanel(null)} />
-              <div className="text-xs text-stone-400 px-2 py-4 text-center">
-                先打开任一章节再使用
-              </div>
+      <div className="flex-1 min-h-0 px-4 py-4">
+        <div hidden={activeTab !== 'analysis'} className="h-full overflow-y-auto">
+          {/* 子面板 */}
+          {activePanel === 'outline_deviation' ? (
+            <div className="-mx-4 -mt-4">
+              <SubPanelHeader title="大纲偏离度" onBack={() => setActivePanel(null)} />
+              <OutlineDeviationPanel
+                storyId={storyId}
+                storyTitle={storyTitle}
+                storyDescription={storyDescription}
+                storyGenre={storyGenre}
+                storyEra={storyEra}
+                getChapterContent={getChapterContent}
+              />
             </div>
-          )
-        ) : activePanel === 'result_detail' && viewingResult ? (
-          <div className="-mx-4 -mt-4 px-4 py-3">
-            <SubPanelHeader
-              title={`${viewingResult.analysis_type === 'consistency' ? '一致性检查' : viewingResult.analysis_type} · ${viewingResult.chapter_title || '全作品'}`}
-              onBack={() => setActivePanel(null)}
+          ) : activePanel === 'timeline' ? (
+            <div className="-mx-4 -mt-4">
+              <SubPanelHeader title="时间线" onBack={() => setActivePanel(null)} />
+              <TimelinePanel storyId={storyId} />
+            </div>
+          ) : activePanel === 'mindmap' ? (
+            <div className="-mx-4 -mt-4">
+              <SubPanelHeader title="情节脑图" onBack={() => setActivePanel(null)} />
+              <MindMapPanel storyId={storyId} />
+            </div>
+          ) : activePanel === 'prediction' ? (
+            <div className="-mx-4 -mt-4 px-4 py-3">
+              <SubPanelHeader title="走向预测" onBack={() => setActivePanel(null)} />
+              <PredictionPanel
+                storyId={storyId}
+                onGoToSettings={onGoToSettings}
+              />
+            </div>
+          ) : activePanel === 'simulation' ? (
+            <div className="-mx-4 -mt-4 px-4 py-3">
+              <SubPanelHeader title="角色推演" onBack={() => setActivePanel(null)} />
+              <SimulationPanel storyId={storyId} chapterContent={getChapterContent()} />
+            </div>
+          ) : activePanel === 'interview' ? (
+            <div className="-mx-4 -mt-4 px-4 py-3">
+              <SubPanelHeader title="角色访谈" onBack={() => setActivePanel(null)} />
+              <InterviewPanel storyId={storyId} chapterContent={getChapterContent()} />
+            </div>
+          ) : activePanel === 'foreshadowing' ? (
+            <div className="-mx-4 -mt-4 px-4 py-3">
+              <SubPanelHeader title="伏笔追踪" onBack={() => setActivePanel(null)} />
+              <ForeshadowingPanel storyId={storyId} />
+            </div>
+          ) : activePanel === 'consistency' ? (
+            currentChapterId ? (
+              <ConsistencyPanel
+                chapterId={currentChapterId}
+                chapterTitle={currentChapterTitle}
+                onReplaceSentence={onReplaceSentence}
+              />
+            ) : (
+              <div className="-mx-4 -mt-4 px-4 py-3">
+                <SubPanelHeader title="一致性检查" onBack={() => setActivePanel(null)} />
+                <div className="text-xs text-stone-400 px-2 py-4 text-center">
+                  先打开任一章节再使用
+                </div>
+              </div>
+            )
+          ) : activePanel === 'result_detail' && viewingResult ? (
+            <div className="-mx-4 -mt-4 px-4 py-3">
+              <SubPanelHeader
+                title={`${viewingResult.analysis_type === 'consistency' ? '一致性检查' : viewingResult.analysis_type} · ${viewingResult.chapter_title || '全作品'}`}
+                onBack={() => setActivePanel(null)}
+              />
+              <AnalysisResultDetailPanel storyId={storyId} resultId={viewingResult.id} />
+            </div>
+          ) : (
+            <AssistantAnalysisPanel
+              onCardClick={(key) => setActivePanel(key)}
+              onOpenGraph={() => setShowGraph(true)}
+              latestResults={latestResults}
+              onRefreshResults={refreshResults}
+              onOpenResult={(r) => {
+                setViewingResult(r);
+                setActivePanel('result_detail');
+              }}
             />
-            <AnalysisResultDetailPanel storyId={storyId} resultId={viewingResult.id} />
-          </div>
-        ) : (
-          <AssistantAnalysisPanel
-            onCardClick={(key) => setActivePanel(key)}
-            onOpenGraph={() => setShowGraph(true)}
-            latestResults={latestResults}
-            onRefreshResults={refreshResults}
-            onOpenResult={(r) => {
-              setViewingResult(r);
-              setActivePanel('result_detail');
-            }}
-          />
-        )}
+          )}
+        </div>
         {/* AI 对话始终挂载（隐藏而非卸载）：切 tab / 切换章节时不中断进行中的流式回复 */}
-        <div className={activeTab === 'chat' ? '' : 'hidden'}>
+        <div hidden={activeTab !== 'chat'} className="h-full">
           <AssistantChatPanel
             storyId={storyId}
             pendingQuote={pendingAskQuote ?? null}
@@ -641,4 +651,3 @@ function AnalysisResultDetailPanel({ storyId, resultId }: { storyId: number; res
     </div>
   );
 }
-

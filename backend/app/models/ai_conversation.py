@@ -26,6 +26,9 @@ class AiConversation(Base):
         ForeignKey("stories.id", ondelete="CASCADE"), nullable=False, index=True
     )
     title: Mapped[str] = mapped_column(String(100), nullable=False, default="新对话")
+    # 对话结论沉淀：每轮回复后后台把「新确认的设定/共识」追加到这里，
+    # 下次对话注入 prompt——AI 记得对话里敲定的东西，无需用户手动记录。
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, server_default=func.now(), nullable=False
     )

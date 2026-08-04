@@ -77,3 +77,14 @@ def test_send_message_requires_conv(client, story_id):
     """给不存在的会话发消息 → 404（LLM 不会触发）。"""
     r = client.post("/api/conversations/99999/messages", json={"content": "hi"})
     assert r.status_code == 404
+
+
+def test_conversation_summary_format():
+    """format_summary_for_prompt：有摘要注入 prompt，无摘要返回空。"""
+    from app.services.conversation_summary import format_summary_for_prompt
+
+    assert format_summary_for_prompt(None) == ""
+    assert format_summary_for_prompt("") == ""
+    out = format_summary_for_prompt("主角性格：隐忍型")
+    assert "主角性格：隐忍型" in out
+    assert "已敲定的设定" in out
