@@ -23,7 +23,7 @@ ENV VITE_API_BASE=${VITE_API_BASE}
 RUN npm run build
 
 # ─── Runtime ────────────────────────────────────────────
-FROM nginx:1.27-alpine AS runtime
+FROM nginx:1.31-alpine AS runtime
 
 # 自定义 nginx 配置：SPA fallback + /api 反代
 COPY nginx.conf /etc/nginx/conf.d/default.conf
