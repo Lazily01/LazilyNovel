@@ -8,14 +8,14 @@
  * - 引用气泡：选中文字 → 浮气泡点「询问」→ 以引用形式承接
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MessageCircle, Quote, X, Sparkles, Send, Plus, Loader2, Trash2, ChevronDown } from 'lucide-react';
+import { MessageCircle, Quote, X, Sparkles, Send, Plus, Loader2, Trash2, ChevronDown, Square } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   listConversations,
   createConversation,
   getConversation,
   deleteConversation,
-  sendConversationMessage,
+  streamConversationMessage,
   type ConversationSummary,
   type ConversationMessage,
 } from '../../lib/api/conversations';
@@ -144,6 +144,13 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, sending]);
 
+  const streamCtrlRef = useRef<AbortController | null>(null);
+
+  // 组件卸载时中断未完成的流
+  useEffect(() => {
+    return () => streamCtrlRef.current?.abort();
+  }, []);
+
   const send = async () => {
     const trimmed = input.trim();
     if (!trimmed || sending) return;
@@ -158,29 +165,86 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
       quote: activeQuote?.text ?? null,
       created_at: new Date().toISOString(),
     };
-    setMessages((m) => [...m, userMsg]);
+    // AI 回复占位气泡（流式填充）
+    const placeholder: ConversationMessage = {
+      id: -Date.now() - 1,
+      role: 'assistant',
+      content: '',
+      quote: null,
+      created_at: new Date().toISOString(),
+    };
+    setMessages((m) => [...m, userMsg, placeholder]);
     setInput('');
     setActiveQuote(null);
     setSending(true);
 
+    const ctrl = new AbortController();
+    streamCtrlRef.current = ctrl;
+
+    let collected = '';
+    let failed = false;
     try {
-      const reply = await sendConversationMessage(activeConvId, trimmed, {
-        quote: activeQuote?.text ?? undefined,
-        chapterContext: (getChapterContent?.() ?? '').slice(0, 6000),
-      });
-      setMessages((m) => [...m, reply]);
-      // 刷新会话列表（首条消息后后端异步生成标题，重拉以显示）
-      try {
-        const list = await listConversations(storyId);
-        setConversations(list);
-      } catch {
-        /* 列表刷新失败不影响主流程 */
+      for await (const ev of streamConversationMessage(
+        activeConvId,
+        trimmed,
+        {
+          quote: activeQuote?.text ?? undefined,
+          chapterContext: (getChapterContent?.() ?? '').slice(0, 6000),
+        },
+        ctrl.signal,
+      )) {
+        if (ev.event === 'delta') {
+          collected += ev.data;
+          setMessages((m) =>
+            m.map((x) =>
+              x.id === placeholder.id ? { ...x, content: collected } : x,
+            ),
+          );
+        } else if (ev.event === 'done') {
+          collected = ev.data || collected;
+        } else if (ev.event === 'error') {
+          failed = true;
+          toast.error(ev.data || 'AI 回复失败');
+        }
       }
     } catch (err: any) {
-      toast.error(err?.message || '发送失败，请重试');
+      if (ctrl.signal.aborted) {
+        // 用户主动停止：保留已生成部分
+      } else {
+        failed = true;
+        toast.error(err?.message || '发送失败，请重试');
+      }
     } finally {
-      setSending(false);
+      streamCtrlRef.current = null;
     }
+
+    // 用最终内容替换占位（停止/失败时保留已生成部分）
+    setMessages((m) =>
+      m.map((x) =>
+        x.id === placeholder.id
+          ? {
+              ...x,
+              content:
+                collected.trim() ||
+                (failed ? '（AI 回复失败）' : '（AI 没有返回内容）'),
+            }
+          : x,
+      ),
+    );
+    setSending(false);
+
+    // 刷新会话列表（首条消息后后端异步生成标题，重拉以显示）
+    try {
+      const list = await listConversations(storyId);
+      setConversations(list);
+    } catch {
+      /* 列表刷新失败不影响主流程 */
+    }
+  };
+
+  const stop = () => {
+    streamCtrlRef.current?.abort();
+    streamCtrlRef.current = null;
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -311,14 +375,16 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
             disabled={sending}
           />
           <button
-            onClick={send}
-            disabled={sending || !input.trim() || activeConvId === null}
+            onClick={sending ? stop : send}
+            disabled={!sending && (!input.trim() || activeConvId === null)}
             className={`h-8 w-8 rounded-lg disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition ${
-              sending ? 'bg-stone-300 text-white' : 'bg-emerald-500 hover:bg-emerald-600 text-white'
+              sending
+                ? 'bg-rose-500 hover:bg-rose-600 text-white'
+                : 'bg-emerald-500 hover:bg-emerald-600 text-white'
             }`}
-            title={sending ? 'AI 思考中…' : '发送（Enter）'}
+            title={sending ? '停止生成' : '发送（Enter）'}
           >
-            {sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+            {sending ? <Square size={13} /> : <Send size={14} />}
           </button>
         </div>
         <div className="mt-1 text-[10px] text-stone-400 px-1">

@@ -168,14 +168,17 @@ _TITLE_PROMPT = """请给下面这段对话起一个简短的标题（10 字以�
 标题："""
 
 
-@router.post("/conversations/{conversation_id}/messages", response_model=MessageOut)
+@router.post("/conversations/{conversation_id}/messages")
 async def send_message(
     conversation_id: int,
     body: ChatSendIn,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """发一条用户消息，保存到会话，并返回 AI 回复（同步等待）。"""
+    """发一条用户消息，保存到会话，AI 回复以 SSE 流式返回（打字机效果）。"""
+    from app.routers._sse import sse_event, sse_response
+    from app.services.text_model import stream_with_system
+
     conv = (
         db.query(AiConversation)
         .filter(AiConversation.id == conversation_id, AiConversation.user_id == user.id)
@@ -244,17 +247,41 @@ async def send_message(
     if body.quote:
         system_prompt += f"\n\n【作者选中的引用片段】\n{body.quote}"
 
-    reply = await complete_chat(history, cfg, timeout=120, max_tokens=2048)
+    conv_id = conv.id
 
-    assistant_msg = AiMessage(
-        conversation_id=conv.id,
-        role="assistant",
-        content=reply or "（AI 没有返回内容）",
-    )
-    db.add(assistant_msg)
-    # 刷新会话更新时间（onupdate 只在列被赋值时触发）
-    from app.utils.helpers import utc_now
-    conv.updated_at = utc_now()
-    db.commit()
-    db.refresh(assistant_msg)
-    return _msg_out(assistant_msg)
+    async def gen():
+        collected: list[str] = []
+        try:
+            async for delta in stream_with_system(
+                history,
+                cfg,
+                system_prompt=system_prompt,
+                max_tokens=2048,
+            ):
+                collected.append(delta)
+                yield sse_event("delta", delta)
+        except Exception as exc:
+            logger.warning("对话流式生成失败 conv=%s: %s", conv_id, exc)
+            yield sse_event("error", {"message": f"AI 回复失败: {exc}"})
+            return
+
+        # 流结束：保存完整回复到会话
+        reply = "".join(collected).strip()
+        if not reply:
+            reply = "（AI 没有返回内容）"
+        from app.core.database import SessionLocal
+        from app.utils.helpers import utc_now
+
+        with SessionLocal() as save_db:
+            conv_row = save_db.get(AiConversation, conv_id)
+            if conv_row:
+                save_db.add(AiMessage(
+                    conversation_id=conv_id,
+                    role="assistant",
+                    content=reply,
+                ))
+                conv_row.updated_at = utc_now()
+                save_db.commit()
+        yield sse_event("done", {"message": reply})
+
+    return sse_response(gen())

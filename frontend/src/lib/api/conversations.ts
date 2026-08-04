@@ -1,5 +1,5 @@
 /** AI 对话会话 API（按故事持久化）。*/
-import { request } from './client';
+import { request, streamSse } from './client';
 
 export interface ConversationSummary {
   id: number;
@@ -51,19 +51,44 @@ export function deleteConversation(conversationId: number): Promise<{ ok: true }
   return request(`/api/conversations/${conversationId}`, { method: 'DELETE' });
 }
 
-/** 发消息并返回 AI 回复 */
-export function sendConversationMessage(
+/**
+ * 发消息（SSE 流式返回 AI 回复）。
+ * 事件：delta（增量文本）/ done（含完整回复）/ error。
+ */
+export async function* streamConversationMessage(
   conversationId: number,
   content: string,
   options: { quote?: string; chapterContext?: string } = {},
-): Promise<ConversationMessage> {
-  return request(`/api/conversations/${conversationId}/messages`, {
+  signal?: AbortSignal,
+): AsyncGenerator<{ event: 'delta' | 'done' | 'error'; data: string }> {
+  for await (const ev of streamSse(`/api/conversations/${conversationId}/messages`, {
     method: 'POST',
     body: {
       content,
       quote: options.quote,
       chapter_context: options.chapterContext,
     },
-    timeoutMs: 180_000,
-  });
+    signal,
+  })) {
+    if (ev.event === 'delta') {
+      yield { event: 'delta', data: ev.data };
+    } else if (ev.event === 'done') {
+      let message = ev.data;
+      try {
+        message = JSON.parse(ev.data).message ?? ev.data;
+      } catch {
+        /* 兼容纯文本 */
+      }
+      yield { event: 'done', data: message };
+    } else if (ev.event === 'error') {
+      let msg = ev.data;
+      try {
+        msg = JSON.parse(ev.data).message ?? ev.data;
+      } catch {
+        /* 兼容纯文本 */
+      }
+      yield { event: 'error', data: msg };
+    }
+  }
 }
+
