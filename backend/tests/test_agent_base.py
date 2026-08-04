@@ -20,7 +20,7 @@ class _Out(BaseModel):
 
 async def _tool_lookup(ctx: RunContext, query: str = "") -> str:
     """查询角色信息。"""
-    return f"角色张三：性格谨慎，动机复仇"
+    return "角色张三：性格谨慎，动机复仇"
 
 
 async def _tool_foreshadowing(ctx: RunContext) -> str:

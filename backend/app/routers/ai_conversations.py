@@ -248,7 +248,7 @@ async def send_message(
 
     # 对话 agent：LLM 按需调用检索工具（角色/伏笔/事件/冲突），
     # 闲聊/写作类问题零图谱开销；过程通过事件流透明展示。
-    from app.services.agent_base import build_message_history, create_agent, stream_agent
+    from app.services.agent_base import create_agent, stream_agent
     from app.services.conversation_tools import CONVERSATION_TOOLS, _ConvDeps
 
     system_prompt = (
@@ -262,9 +262,6 @@ async def send_message(
         system_prompt += f"\n\n【作者正在写的章节正文（仅供参考）】\n{body.chapter_context}"
     if body.quote:
         system_prompt += f"\n\n【作者选中的引用片段】\n{body.quote}"
-
-    # 历史消息转 pydantic-ai ModelMessage（多轮续接）
-    message_history = build_message_history(history)
 
     agent = create_agent(
         cfg,
@@ -283,7 +280,7 @@ async def send_message(
                 agent,
                 body.content,
                 deps=_ConvDeps(story_id=conv.story_id),
-                message_history=message_history,
+                history_text=_format_history_text(history),
             ):
                 if ev["type"] == "tool_start":
                     name = ev.get("name", "")
@@ -337,3 +334,23 @@ def _tool_label(name: str) -> str:
         "search_events": "事件",
         "search_conflicts": "冲突",
     }.get(name, "作品记忆")
+
+
+def _format_history_text(history: list[dict]) -> str:
+    """把压缩后的历史消息转成文本，拼进 prompt 延续多轮对话。
+
+    history 已包含刚保存的当前用户消息（最后一条），prompt 又会传入当前消息，
+    因此这里排除最后一条，避免重复。
+    """
+    prior = history[:-1]  # 去掉最后一条（= 当前用户消息）
+    if not prior:
+        return ""
+    lines = ["## 之前的对话"]
+    for m in prior:
+        role = m.get("role", "user")
+        content = str(m.get("content") or "")
+        if not content:
+            continue
+        label = "用户" if role == "user" else "助手"
+        lines.append(f"{label}：{content[:500]}")
+    return "\n".join(lines)[:12000]
