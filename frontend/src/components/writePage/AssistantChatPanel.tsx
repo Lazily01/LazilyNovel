@@ -333,7 +333,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
           </div>
         ) : (
           messages.map((m) => (
-            <MessageBubble key={m.id} msg={m} sending={sending && m.id < 0} />
+            <MessageBubble key={m.id} msg={m} sending={sending} />
           ))
         )}
       </div>
@@ -422,10 +422,12 @@ function MessageBubble({ msg, sending }: { msg: ConversationMessage; sending?: b
               : 'bg-stone-100 text-stone-800 rounded-bl-sm'
           }`}
         >
-          {sending ? (
+          {/* 只有 AI 占位气泡（内容为空且流式进行中）才显示"发送中…"；
+              用户消息永远显示内容本身 */}
+          {!isUser && sending && !msg.content.trim() ? (
             <span className="inline-flex items-center gap-1 text-stone-500">
               <Loader2 size={11} className="animate-spin" />
-              发送中…
+              AI 思考中…
             </span>
           ) : (
             msg.content
