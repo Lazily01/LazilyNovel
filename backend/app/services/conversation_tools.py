@@ -85,6 +85,24 @@ async def search_foreshadowing(ctx: RunContext[_ConvDeps]) -> str:
         return "（图谱检索失败）"
 
 
+def _source_episodes(result: dict) -> list[str]:
+    """从检索结果提取来源章节（Episodic 节点名，如「第3章 <标题>」）。"""
+    sources: list[str] = []
+    for ep in result.get("episodes", []) or []:
+        name = str(ep.get("name", "") or "").strip()
+        if name and name not in sources:
+            sources.append(name)
+    return sources[:3]
+
+
+def _append_sources(text: str, result: dict, *, max_chars: int = 1500) -> str:
+    """在结果末尾附上来源章节（引用溯源：AI 回答可标注出处）。"""
+    sources = _source_episodes(result)
+    if not sources:
+        return text[:max_chars]
+    return f"{text[:max_chars]}\n\n（以上信息出自：{'、'.join(sources)}）"
+
+
 async def search_events(ctx: RunContext[_ConvDeps]) -> str:
     """查询作品中最近发生的关键事件。
 
@@ -97,7 +115,8 @@ async def search_events(ctx: RunContext[_ConvDeps]) -> str:
         facts = [e.get("fact", "") for e in result.get("edges", []) if e.get("fact")]
         if not facts:
             return "作品记忆中暂无近期事件记录。"
-        return "\n".join(f"- {f[:150]}" for f in facts[:10])[:1500]
+        text = "\n".join(f"- {f[:150]}" for f in facts[:10])
+        return _append_sources(text, result)
     except Exception as exc:
         logger.debug("search_events 失败: %s", exc)
         return "（图谱检索失败）"
@@ -115,7 +134,8 @@ async def search_conflicts(ctx: RunContext[_ConvDeps]) -> str:
         facts = [e.get("fact", "") for e in result.get("edges", []) if e.get("fact")]
         if not facts:
             return "作品记忆中暂无冲突记录。"
-        return "\n".join(f"- {f[:150]}" for f in facts[:10])[:1500]
+        text = "\n".join(f"- {f[:150]}" for f in facts[:10])
+        return _append_sources(text, result)
     except Exception as exc:
         logger.debug("search_conflicts 失败: %s", exc)
         return "（图谱检索失败）"

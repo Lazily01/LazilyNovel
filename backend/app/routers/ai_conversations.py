@@ -250,6 +250,7 @@ async def send_message(
     # 闲聊/写作类问题零图谱开销；过程通过事件流透明展示。
     from app.services.agent_base import create_agent, stream_agent
     from app.services.conversation_tools import CONVERSATION_TOOLS, _ConvDeps
+    from app.services.conversation_summary import format_summary_for_prompt
 
     system_prompt = (
         "你是 LazilyNovel 写作工作台的 AI 助手，帮助作者讨论剧情、角色、设定和文笔。\n"
@@ -257,8 +258,12 @@ async def send_message(
         "这是「对话」不是「创作」——不要自顾自写大段小说正文，除非作者明确要求。\n"
         "你可以调用工具：检索作品记忆（角色/伏笔/事件/冲突），或按章节号/关键词获取正文。"
         "当用户问到具体角色、伏笔、情节细节时，先调用工具获取事实再回答，不要凭空编造；"
-        "当用户问某章写了什么、某个情节在哪一章时，用正文工具查原文。"
+        "当用户问某章写了什么、某个情节在哪一章时，用正文工具查原文。\n"
+        "引用溯源：工具结果末尾会标注「（以上信息出自：第N章…）」。"
+        "你在回答中引用这些信息时，在对应句末标注【第N章】让作者能核对出处；"
+        "工具没查到的事实，明说不知道，不要编造。"
     )
+    system_prompt += format_summary_for_prompt(conv.summary)
     if body.chapter_context:
         system_prompt += f"\n\n【作者正在写的章节正文（仅供参考）】\n{body.chapter_context}"
     if body.quote:
@@ -338,6 +343,30 @@ async def send_message(
                 conv_row.updated_at = utc_now()
                 save_db.commit()
         yield sse_event("done", {"message": reply})
+
+        # 对话结论沉淀：后台把本轮「新确认的设定」追加到会话 summary（用户无感）
+        import asyncio
+
+        async def _settle():
+            from app.core.database import SessionLocal as _SL
+            from app.services.conversation_summary import append_conversation_summary
+
+            with _SL() as bg_db:
+                recent = [
+                    {"role": m.role, "content": m.content}
+                    for m in bg_db.query(AiMessage)
+                    .filter(AiMessage.conversation_id == conv_id)
+                    .order_by(AiMessage.created_at.desc())
+                    .limit(4)
+                    .all()
+                ][::-1]
+            await append_conversation_summary(
+                conversation_id=conv_id,
+                recent_messages=recent,
+                cfg=cfg,
+            )
+
+        asyncio.create_task(_settle())
 
     return sse_response(gen())
 
