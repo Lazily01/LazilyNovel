@@ -228,20 +228,33 @@ async def send_message(
 
         asyncio.create_task(_summarize_title())
 
-    # 构造 AI 对话历史（含引用）
-    history = [
+    # 构造 AI 对话历史：取更多（如 100 条）再压缩，保证长会话不丢关键信息
+    raw_history = [
         {"role": m.role, "content": m.content}
         for m in db.query(AiMessage)
         .filter(AiMessage.conversation_id == conv.id)
         .order_by(AiMessage.created_at)
-        .limit(20)
+        .limit(100)
         .all()
     ]
+    # 上下文压缩（三级降级：tool截断 → 轮次超限丢一半 → token超限压缩/丢一半）
+    from app.services.context_compressor import compress_context
+    history = compress_context(raw_history, {
+        "max_turns": 30,
+        "max_tokens": 60_000,
+        "max_result_chars": 4_000,
+    })
+
     system_prompt = (
         "你是 LazilyNovel 写作工作台的 AI 助手，帮助作者讨论剧情、角色、设定和文笔。\n"
         "回答简洁、具体、有用。作者引用了正文片段时要明确回应那段内容。\n"
         "这是「对话」不是「创作」——不要自顾自写大段小说正文，除非作者明确要求。"
     )
+    # 作品记忆注入：按当前消息关键词检索角色/伏笔/事件（核心产品能力）
+    from app.services.memory_inject import build_memory_injection
+    memory_text = await build_memory_injection(body.content, conv.story_id)
+    if memory_text:
+        system_prompt += memory_text
     if body.chapter_context:
         system_prompt += f"\n\n【作者正在写的章节正文（仅供参考）】\n{body.chapter_context}"
     if body.quote:
