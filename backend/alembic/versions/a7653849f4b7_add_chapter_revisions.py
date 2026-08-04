@@ -25,42 +25,35 @@ def upgrade() -> None:
     sa.Column('chapter_id', sa.Integer(), nullable=False),
     sa.Column('novel_content', sa.Text(), nullable=True),
     sa.Column('word_count', sa.Integer(), nullable=False),
-    sa.Column('created_at', sa.DateTime(), server_default=sa.text('now()'), nullable=False),
+    sa.Column('created_at', sa.DateTime(), server_default=sa.text('CURRENT_TIMESTAMP'), nullable=False),
     sa.ForeignKeyConstraint(['chapter_id'], ['chapters.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id')
     )
     op.create_index(op.f('ix_chapter_revisions_chapter_id'), 'chapter_revisions', ['chapter_id'], unique=False)
     op.alter_column('foreshadowing_transitions', 'foreshadowing_uuid',
                existing_type=sa.VARCHAR(length=64),
-               comment='Neo4j 中 Foreshadowing 实体的 UUID',
                existing_nullable=False)
     op.alter_column('foreshadowing_transitions', 'summary',
                existing_type=sa.TEXT(),
-               comment='伏笔内容摘要（状态转移时的快照）',
                existing_nullable=False,
-               existing_server_default=sa.text("''::text"))
+               existing_server_default=sa.text("''"))
     op.alter_column('foreshadowing_transitions', 'old_status',
                existing_type=sa.VARCHAR(length=20),
-               comment='pending/paid_off/dropped/none（none=首次记录）',
                existing_nullable=False)
     op.alter_column('foreshadowing_transitions', 'new_status',
                existing_type=sa.VARCHAR(length=20),
-               comment='pending/paid_off/dropped',
                existing_nullable=False)
     op.alter_column('foreshadowing_transitions', 'triggered_by',
                existing_type=sa.VARCHAR(length=20),
-               comment='llm_extraction|manual',
                existing_nullable=False,
-               existing_server_default=sa.text("'llm_extraction'::character varying"))
+               existing_server_default=sa.text("'llm_extraction'"))
     op.alter_column('foreshadowing_transitions', 'chapter_number',
                existing_type=sa.INTEGER(),
-               comment='触发本次状态转移的章节序号（nullable=全量构建时可能无法对应）',
                existing_nullable=True)
     op.alter_column('foreshadowing_transitions', 'transition_reason',
                existing_type=sa.TEXT(),
-               comment='转移理由/LLM 给出的判断依据',
                existing_nullable=False,
-               existing_server_default=sa.text("''::text"))
+               existing_server_default=sa.text("''"))
     op.drop_index('ix_foreshadowing_transitions_uuid', table_name='foreshadowing_transitions')
     op.create_index(op.f('ix_foreshadowing_transitions_foreshadowing_uuid'), 'foreshadowing_transitions', ['foreshadowing_uuid'], unique=False)
     # ### end Alembic commands ###
@@ -72,41 +65,27 @@ def downgrade() -> None:
     op.create_index('ix_foreshadowing_transitions_uuid', 'foreshadowing_transitions', ['foreshadowing_uuid'], unique=False)
     op.alter_column('foreshadowing_transitions', 'transition_reason',
                existing_type=sa.TEXT(),
-               comment=None,
-               existing_comment='转移理由/LLM 给出的判断依据',
                existing_nullable=False,
-               existing_server_default=sa.text("''::text"))
+               existing_server_default=sa.text("''"))
     op.alter_column('foreshadowing_transitions', 'chapter_number',
                existing_type=sa.INTEGER(),
-               comment=None,
-               existing_comment='触发本次状态转移的章节序号（nullable=全量构建时可能无法对应）',
                existing_nullable=True)
     op.alter_column('foreshadowing_transitions', 'triggered_by',
                existing_type=sa.VARCHAR(length=20),
-               comment=None,
-               existing_comment='llm_extraction|manual',
                existing_nullable=False,
-               existing_server_default=sa.text("'llm_extraction'::character varying"))
+               existing_server_default=sa.text("'llm_extraction'"))
     op.alter_column('foreshadowing_transitions', 'new_status',
                existing_type=sa.VARCHAR(length=20),
-               comment=None,
-               existing_comment='pending/paid_off/dropped',
                existing_nullable=False)
     op.alter_column('foreshadowing_transitions', 'old_status',
                existing_type=sa.VARCHAR(length=20),
-               comment=None,
-               existing_comment='pending/paid_off/dropped/none（none=首次记录）',
                existing_nullable=False)
     op.alter_column('foreshadowing_transitions', 'summary',
                existing_type=sa.TEXT(),
-               comment=None,
-               existing_comment='伏笔内容摘要（状态转移时的快照）',
                existing_nullable=False,
-               existing_server_default=sa.text("''::text"))
+               existing_server_default=sa.text("''"))
     op.alter_column('foreshadowing_transitions', 'foreshadowing_uuid',
                existing_type=sa.VARCHAR(length=64),
-               comment=None,
-               existing_comment='Neo4j 中 Foreshadowing 实体的 UUID',
                existing_nullable=False)
     op.drop_index(op.f('ix_chapter_revisions_chapter_id'), table_name='chapter_revisions')
     op.drop_table('chapter_revisions')

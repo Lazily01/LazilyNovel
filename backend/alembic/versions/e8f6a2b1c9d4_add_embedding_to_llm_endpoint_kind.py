@@ -18,7 +18,10 @@ depends_on = None
 
 def upgrade() -> None:
     # PostgreSQL: 给已有枚举追加新值（IF NOT EXISTS 防止重复执行报错）
-    op.execute("ALTER TYPE llm_endpoint_kind ADD VALUE IF NOT EXISTS 'embedding'")
+    # SQLite: 枚举以 VARCHAR 存储，无 ALTER TYPE，跳过
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        op.execute("ALTER TYPE llm_endpoint_kind ADD VALUE IF NOT EXISTS 'embedding'")
 
 
 def downgrade() -> None:
