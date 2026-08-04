@@ -1,5 +1,6 @@
 """所有路由入口。"""
 from app.routers.ai import router as ai_router
+from app.routers.ai_conversations import router as ai_conversations_router
 from app.routers.analysis import router as analysis_router, chapter_router as analysis_chapter_router
 from app.routers.audio import router as audio_router
 from app.routers.auth import router as auth_router
@@ -42,6 +43,7 @@ ALL_ROUTERS = [
     character_router,
     reports_router,
     ai_router,
+    ai_conversations_router,  # /api/stories/{id}/conversations + /api/conversations/{id}
     volumes_router,
     chapters_router,
     stories_router,

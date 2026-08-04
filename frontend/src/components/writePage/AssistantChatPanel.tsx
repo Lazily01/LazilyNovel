@@ -1,23 +1,24 @@
 /**
  * 写作页右侧栏的「AI 对话」Tab 内容。
  *
- * 设计原则：
- * - 多轮对话承接（区别于 SelectionAIBubble 的一次性变换）。
- * - 接收选区气泡的「询问」事件：选中文字 → 浮气泡点询问 → 这里以引用气泡形式承接。
- * - 引用气泡可显示原文片段；后续 V2 再加回跳定位 / 把回复内容插回正文 等闭环动作。
- *
- * 当前实现：接 backend /api/ai/chat（专用多轮对话端点）。
- * 之前用 /api/ai/assist 的 polish action 是错的——polish 语义是「润色文本」，
- * AI 会把用户输入当待润色段落原样吐回来。chat 端点用标准 messages 历史，
- * AI 自然回答，不会复述输入。
- *
- * 之所以不直接用现有 ChatPanel：
- * 1) ChatPanel 与 chapter 强耦合（导入小说全文 / 章节 refresh 等），右侧栏要的是更轻量的"和 AI 聊聊这段"。
- * 2) 引用气泡是这个 panel 独有的承接机制，混进 ChatPanel 反而让那边更乱。
+ * 设计（产品）：
+ * - 对话按故事持久化（ai_conversations 表）：断断续续写作时跨天保留
+ * - 「+新对话」= 新建会话（旧会话保留在列表，可切换回看）
+ * - 会话标题由后端 AI 根据首条消息自动总结
+ * - 引用气泡：选中文字 → 浮气泡点「询问」→ 以引用形式承接
  */
-import { useEffect, useRef, useState } from 'react';
-import { Send, MessageCircle, Quote, X, Sparkles, Loader2, StopCircle } from 'lucide-react';
-import { streamAIChat, type AIChatMessage } from '../../api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { MessageCircle, Quote, X, Sparkles, Send, Plus, Loader2, Trash2, ChevronDown } from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  listConversations,
+  createConversation,
+  getConversation,
+  deleteConversation,
+  sendConversationMessage,
+  type ConversationSummary,
+  type ConversationMessage,
+} from '../../lib/api/conversations';
 
 export interface ChatQuote {
   /** 选中的原文（用作引用气泡显示）。 */
@@ -29,16 +30,8 @@ export interface ChatQuote {
   capturedAt: number;
 }
 
-interface ChatMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-  quote?: ChatQuote;
-  pending?: boolean;
-}
-
 interface Props {
-  /** 当前故事 id —— 后续接 backend chat 端点时会带上 */
+  /** 当前故事 id（对话按故事持久化） */
   storyId: number;
   /** 从父级（WritePage）传入的待处理"询问"引用：变化时插入新的引用气泡到输入框上方 */
   pendingQuote?: ChatQuote | null;
@@ -46,7 +39,6 @@ interface Props {
   onQuoteConsumed?: () => void;
   /**
    * 取当前正文（章节内容）。AI 调用时把它作为 context 传给后端。
-   * 用函数而非 string，让 panel 拿到的是「点击发送时」的最新值，避免 prop 频繁变更触发重渲。
    */
   getChapterContent?: () => string;
 }
@@ -54,24 +46,92 @@ interface Props {
 const QUOTE_PREVIEW_MAX = 80;
 
 export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsumed, getChapterContent }: Props) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [activeConvId, setActiveConvId] = useState<number | null>(null);
+  const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [input, setInput] = useState('');
   const [activeQuote, setActiveQuote] = useState<ChatQuote | null>(null);
   const [sending, setSending] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [convListOpen, setConvListOpen] = useState(false);
   const lastQuoteRef = useRef<number | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  // 当前流的 AbortController，按下「停止」时调用 .abort()
-  const streamCtrlRef = useRef<AbortController | null>(null);
+  const storyIdRef = useRef(storyId);
+  storyIdRef.current = storyId;
 
-  // 接收来自 SelectionAIBubble 的"询问"事件。
-  // 用 capturedAt 去重，避免同一引用因 props 引用变化重复触发。
+  const activeTitle = conversations.find((c) => c.id === activeConvId)?.title ?? '新对话';
+
+  const openConversation = useCallback(async (convId: number) => {
+    try {
+      const detail = await getConversation(convId);
+      setActiveConvId(detail.id);
+      setMessages(detail.messages);
+      setConvListOpen(false);
+    } catch (err: any) {
+      toast.error(err?.message || '加载对话失败');
+    }
+  }, []);
+
+  // 加载会话列表 + 自动打开最近一个
+  const loadConversations = useCallback(async (openLatest: boolean) => {
+    try {
+      const list = await listConversations(storyId);
+      setConversations(list);
+      if (openLatest && list.length > 0) {
+        await openConversation(list[0].id);
+      }
+    } catch {
+      // 后端不可用时保持空状态
+    } finally {
+      setLoading(false);
+    }
+  }, [storyId, openConversation]);
+
+  useEffect(() => {
+    setLoading(true);
+    setMessages([]);
+    setActiveConvId(null);
+    loadConversations(true);
+  }, [storyId]);
+
+  const handleNewConversation = useCallback(async () => {
+    try {
+      const conv = await createConversation(storyId);
+      setConversations((prev) => [conv, ...prev]);
+      setActiveConvId(conv.id);
+      setMessages([]);
+      setConvListOpen(false);
+    } catch (err: any) {
+      toast.error(err?.message || '新建对话失败');
+    }
+  }, [storyId]);
+
+  const handleDeleteConversation = useCallback(
+    async (convId: number) => {
+      try {
+        await deleteConversation(convId);
+        setConversations((prev) => prev.filter((c) => c.id !== convId));
+        if (activeConvId === convId) {
+          setActiveConvId(null);
+          setMessages([]);
+          // 打开剩余最近一个
+          const rest = conversations.filter((c) => c.id !== convId);
+          if (rest.length > 0) openConversation(rest[0].id);
+        }
+      } catch (err: any) {
+        toast.error(err?.message || '删除对话失败');
+      }
+    },
+    [activeConvId, conversations, openConversation],
+  );
+
+  // 接收来自 SelectionAIBubble 的"询问"事件（capturedAt 去重）
   useEffect(() => {
     if (!pendingQuote) return;
     if (lastQuoteRef.current === pendingQuote.capturedAt) return;
     lastQuoteRef.current = pendingQuote.capturedAt;
     setActiveQuote(pendingQuote);
     onQuoteConsumed?.();
-    // 聚焦输入框（用 microtask，避免抢走键盘事件）
     queueMicrotask(() => {
       const ta = document.getElementById('assistant-chat-input') as HTMLTextAreaElement | null;
       ta?.focus();
@@ -82,100 +142,46 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
   useEffect(() => {
     const el = scrollerRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages]);
+  }, [messages, sending]);
 
-  const send = () => {
+  const send = async () => {
     const trimmed = input.trim();
     if (!trimmed || sending) return;
-    const msgId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const userMsg: ChatMessage = {
-      id: msgId,
+    if (activeConvId === null) {
+      toast.error('请先新建或选择一个对话');
+      return;
+    }
+    const userMsg: ConversationMessage = {
+      id: -Date.now(),
       role: 'user',
       content: trimmed,
-      quote: activeQuote ?? undefined,
+      quote: activeQuote?.text ?? null,
+      created_at: new Date().toISOString(),
     };
-
-    // 构造给后端的 messages 历史：最近 8 条（不含 pending 的）+ 本次用户消息
-    // 后端 /api/ai/chat 会自动加 system prompt + 把 chapter_context/quote 作为背景
-    const historyMessages: AIChatMessage[] = messages
-      .filter((m) => !m.pending && m.content)
-      .slice(-8)
-      .map((m) => ({ role: m.role, content: m.content }));
-    historyMessages.push({ role: 'user', content: trimmed });
-
-    const chapterContext = (getChapterContent?.() ?? '').slice(0, 6000);
-    const quoteText = activeQuote?.text ?? '';
-
     setMessages((m) => [...m, userMsg]);
     setInput('');
     setActiveQuote(null);
     setSending(true);
 
-    const placeholderId = `${msgId}-r`;
-    setMessages((m) => [
-      ...m,
-      { id: placeholderId, role: 'assistant', content: '', pending: true },
-    ]);
-
-    let collected = '';
-    const ctrl = streamAIChat({
-      messages: historyMessages,
-      chapter_context: chapterContext,
-      quote: quoteText,
-      onDelta: (delta) => {
-        collected += delta;
-        setMessages((m) =>
-          m.map((x) => (x.id === placeholderId ? { ...x, content: collected, pending: true } : x)),
-        );
-      },
-      onDone: () => {
-        setMessages((m) =>
-          m.map((x) =>
-            x.id === placeholderId
-              ? { ...x, pending: false, content: collected.trim() || '（AI 没有返回内容）' }
-              : x,
-          ),
-        );
-        setSending(false);
-        streamCtrlRef.current = null;
-      },
-      onError: (err) => {
-        setMessages((m) =>
-          m.map((x) =>
-            x.id === placeholderId
-              ? { ...x, pending: false, content: `❌ ${err}` }
-              : x,
-          ),
-        );
-        setSending(false);
-        streamCtrlRef.current = null;
-      },
-    });
-    streamCtrlRef.current = ctrl;
-  };
-
-  const stop = () => {
-    streamCtrlRef.current?.abort();
-    streamCtrlRef.current = null;
-    setSending(false);
-    // 如果最后一条是 pending，标记成已停止
-    setMessages((m) => {
-      if (m.length === 0) return m;
-      const last = m[m.length - 1];
-      if (last.role === 'assistant' && last.pending) {
-        return [
-          ...m.slice(0, -1),
-          { ...last, pending: false, content: (last.content || '') + '\n\n（已停止）' },
-        ];
+    try {
+      const reply = await sendConversationMessage(activeConvId, trimmed, {
+        quote: activeQuote?.text ?? undefined,
+        chapterContext: (getChapterContent?.() ?? '').slice(0, 6000),
+      });
+      setMessages((m) => [...m, reply]);
+      // 刷新会话列表（首条消息后后端异步生成标题，重拉以显示）
+      try {
+        const list = await listConversations(storyId);
+        setConversations(list);
+      } catch {
+        /* 列表刷新失败不影响主流程 */
       }
-      return m;
-    });
+    } catch (err: any) {
+      toast.error(err?.message || '发送失败，请重试');
+    } finally {
+      setSending(false);
+    }
   };
-
-  // 组件卸载时中断未完成的流
-  useEffect(() => {
-    return () => streamCtrlRef.current?.abort();
-  }, []);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -186,29 +192,86 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
 
   return (
     <div className="-mx-4 -mt-4 flex flex-col h-full min-h-0">
-      {/* Header */}
-      <div className="px-4 py-2 border-b border-stone-100 flex items-center gap-2 text-stone-500 shrink-0">
-        <MessageCircle size={13} className="text-emerald-600" />
-        <span className="text-xs font-semibold text-stone-700">AI 对话</span>
-        <span className="text-[10px] text-stone-400">·</span>
-        <span className="text-[10px] text-stone-400">选中正文，浮气泡点「询问」可送来引用</span>
+      {/* Header：会话切换 + 新对话 */}
+      <div className="px-4 py-2 border-b border-stone-100 flex items-center gap-2 shrink-0">
+        <MessageCircle size={13} className="text-emerald-600 shrink-0" />
+        <div className="relative flex-1 min-w-0">
+          <button
+            onClick={() => setConvListOpen((v) => !v)}
+            className="flex items-center gap-1 max-w-full text-xs font-semibold text-stone-700 hover:text-emerald-700 transition truncate"
+            title="切换对话"
+          >
+            <span className="truncate">{activeTitle}</span>
+            <ChevronDown size={12} className="shrink-0 opacity-60" />
+          </button>
+          {convListOpen && (
+            <div className="absolute left-0 top-full mt-1 z-20 w-56 max-h-64 overflow-y-auto rounded-xl bg-white border border-stone-200/80 shadow-lg py-1">
+              <button
+                onClick={handleNewConversation}
+                className="w-full flex items-center gap-2 px-3 py-2 text-xs text-emerald-700 hover:bg-emerald-50/70 transition"
+              >
+                <Plus size={12} /> 新对话
+              </button>
+              <div className="my-1 h-px bg-stone-100" />
+              {conversations.length === 0 && (
+                <div className="px-3 py-2 text-[11px] text-stone-400">还没有对话</div>
+              )}
+              {conversations.map((c) => (
+                <div
+                  key={c.id}
+                  className={`group flex items-center gap-1 px-3 py-1.5 cursor-pointer transition ${
+                    c.id === activeConvId ? 'bg-emerald-50/70' : 'hover:bg-stone-50'
+                  }`}
+                  onClick={() => openConversation(c.id)}
+                >
+                  <span className="flex-1 min-w-0 truncate text-xs text-stone-700">{c.title}</span>
+                  <span className="text-[10px] text-stone-400 tabular-nums shrink-0">{c.message_count}</span>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDeleteConversation(c.id);
+                    }}
+                    className="opacity-0 group-hover:opacity-100 text-stone-300 hover:text-rose-500 transition shrink-0"
+                    title="删除对话"
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <button
+          onClick={handleNewConversation}
+          title="新对话"
+          className="p-1.5 rounded-lg text-stone-400 hover:bg-emerald-50 hover:text-emerald-600 transition shrink-0"
+        >
+          <Plus size={14} />
+        </button>
       </div>
 
       {/* 消息列表 */}
       <div ref={scrollerRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
-        {messages.length === 0 && (
+        {loading ? (
+          <div className="h-full min-h-[200px] flex items-center justify-center text-stone-400">
+            <Loader2 size={16} className="animate-spin" />
+          </div>
+        ) : messages.length === 0 ? (
           <div className="h-full min-h-[200px] flex flex-col items-center justify-center text-center text-stone-400">
             <Sparkles size={20} className="mb-2 opacity-60" />
-            <div className="text-xs">
-              在编辑器里选中文字，点浮气泡的「询问」即可在这里聊聊那段话；
+            <div className="text-xs leading-relaxed">
+              {conversations.length === 0
+                ? '这是你和 AI 的对话空间——讨论剧情、角色、设定，跨天保留。'
+                : '在这个对话里，问任何关于这部作品的问题。'}
               <br />
-              也可以直接输入问题。
+              在编辑器里选中文字，点浮气泡的「询问」即可带着引用提问。
             </div>
           </div>
+        ) : (
+          messages.map((m) => (
+            <MessageBubble key={m.id} msg={m} sending={sending && m.id < 0} />
+          ))
         )}
-        {messages.map((m) => (
-          <MessageBubble key={m.id} msg={m} />
-        ))}
       </div>
 
       {/* 待处理的引用气泡 */}
@@ -242,50 +305,47 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder={activeQuote ? '关于这段文字，你想问什么？' : '问 AI 任何关于这一章的问题…'}
+            placeholder={activeQuote ? '关于这段文字，你想问什么？' : '问 AI 任何关于这部作品的问题…'}
             rows={2}
             className="flex-1 resize-none bg-transparent text-sm text-stone-800 placeholder-stone-400 outline-none disabled:opacity-50"
             disabled={sending}
           />
           <button
-            onClick={sending ? stop : send}
-            disabled={!sending && !input.trim()}
+            onClick={send}
+            disabled={sending || !input.trim() || activeConvId === null}
             className={`h-8 w-8 rounded-lg disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition ${
-              sending
-                ? 'bg-rose-500 hover:bg-rose-600 text-white'
-                : 'bg-emerald-500 hover:bg-emerald-600 text-white'
+              sending ? 'bg-stone-300 text-white' : 'bg-emerald-500 hover:bg-emerald-600 text-white'
             }`}
-            title={sending ? '停止生成' : '发送（Enter）'}
+            title={sending ? 'AI 思考中…' : '发送（Enter）'}
           >
-            {sending ? <StopCircle size={14} /> : <Send size={14} />}
+            {sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
           </button>
         </div>
         <div className="mt-1 text-[10px] text-stone-400 px-1">
-          Enter 发送 / Shift+Enter 换行 · storyId: {storyId}
+          Enter 发送 / Shift+Enter 换行 · 对话按作品保存
         </div>
       </div>
     </div>
   );
 }
 
-function MessageBubble({ msg }: { msg: ChatMessage }) {
+function MessageBubble({ msg, sending }: { msg: ConversationMessage; sending?: boolean }) {
   const isUser = msg.role === 'user';
   return (
     <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
       <div className="max-w-[85%]">
-        {/* 引用气泡（仅 user 消息可能有） */}
         {msg.quote && (
           <div className="mb-1 rounded-md border border-emerald-200 bg-emerald-50/60 px-2 py-1 text-[10px] text-emerald-800/85 leading-snug">
             <div className="flex items-center gap-1 mb-0.5 text-emerald-700">
               <Quote size={9} />
               <span className="font-semibold">引用</span>
               <span className="text-emerald-600/60">·</span>
-              <span>{msg.quote.text.length} 字</span>
+              <span>{msg.quote.length} 字</span>
             </div>
             <div className="line-clamp-2">
-              {msg.quote.text.length > QUOTE_PREVIEW_MAX
-                ? msg.quote.text.slice(0, QUOTE_PREVIEW_MAX) + '…'
-                : msg.quote.text}
+              {msg.quote.length > QUOTE_PREVIEW_MAX
+                ? msg.quote.slice(0, QUOTE_PREVIEW_MAX) + '…'
+                : msg.quote}
             </div>
           </div>
         )}
@@ -296,10 +356,10 @@ function MessageBubble({ msg }: { msg: ChatMessage }) {
               : 'bg-stone-100 text-stone-800 rounded-bl-sm'
           }`}
         >
-          {msg.pending ? (
+          {sending ? (
             <span className="inline-flex items-center gap-1 text-stone-500">
               <Loader2 size={11} className="animate-spin" />
-              思考中…
+              发送中…
             </span>
           ) : (
             msg.content

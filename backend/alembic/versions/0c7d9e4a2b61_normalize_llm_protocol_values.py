@@ -16,13 +16,15 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.alter_column(
-        "llm_endpoints",
-        "protocol",
-        existing_type=sa.String(length=20),
-        existing_nullable=False,
-        server_default=sa.text("'openai'"),
-    )
+    # SQLite 不支持 ALTER COLUMN SET DEFAULT，跳过（schema 默认值由模型层保证）
+    if op.get_bind().dialect.name != "sqlite":
+        op.alter_column(
+            "llm_endpoints",
+            "protocol",
+            existing_type=sa.String(length=20),
+            existing_nullable=False,
+            server_default=sa.text("'openai'"),
+        )
 
     endpoints = sa.table(
         "llm_endpoints",
@@ -51,10 +53,11 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Normalized data remains valid. Removing the default avoids reintroducing
     # the quoted literal that this migration repairs.
-    op.alter_column(
-        "llm_endpoints",
-        "protocol",
-        existing_type=sa.String(length=20),
-        existing_nullable=False,
-        server_default=None,
-    )
+    if op.get_bind().dialect.name != "sqlite":
+        op.alter_column(
+            "llm_endpoints",
+            "protocol",
+            existing_type=sa.String(length=20),
+            existing_nullable=False,
+            server_default=None,
+        )
