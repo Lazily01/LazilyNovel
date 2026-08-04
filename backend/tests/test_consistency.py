@@ -12,7 +12,6 @@ import sys
 import types
 from pathlib import Path
 
-import pytest
 
 # 跟 test_split_novel.py 同样的 stub 策略
 _BACKEND_DIR = Path(__file__).resolve().parent.parent

@@ -124,9 +124,13 @@ async def stream_agent(
     prompt: str,
     *,
     deps: Any = None,
-    message_history: list[Any] | None = None,
+    history_text: str = "",
 ) -> AsyncGenerator[dict, None]:
     """流式运行 agent，yield 统一事件（供 SSE 转发）。
+
+    history_text：此前对话的文本摘要（压缩后），拼进 prompt 延续多轮
+    （pydantic-ai 的 message_history 参数与流式工具循环组合有内部断言问题，
+    用文本内嵌历史更稳妥）。
 
     事件类型：
       {"type": "thinking"}           思考/规划中
@@ -135,9 +139,10 @@ async def stream_agent(
       {"type": "delta", "text"}      最终回复文本增量
       {"type": "done", "answer"}     完成（含完整回复）
     """
+    full_prompt = f"{history_text}\n\n{prompt}".strip() if history_text else prompt
     collected: list[str] = []
     try:
-        async with agent.run_stream_events(prompt, deps=deps, message_history=message_history) as stream:
+        async with agent.run_stream_events(full_prompt, deps=deps) as stream:
             async for ev in stream:
                 name = type(ev).__name__
                 if name == "FunctionToolCallEvent":
@@ -150,10 +155,16 @@ async def stream_agent(
                     tool_name = getattr(getattr(ev, "part", None), "tool_name", "")
                     yield {"type": "tool_result", "name": tool_name, "content": str(content)[:400]}
                 elif name == "PartDeltaEvent":
-                    delta = getattr(ev, "delta", "")
-                    if isinstance(delta, str) and delta:
-                        collected.append(delta)
-                        yield {"type": "delta", "text": delta}
+                    # delta 是 TextPartDelta 对象（content_delta 字段），不是裸字符串
+                    delta = getattr(ev, "delta", None)
+                    text = ""
+                    if isinstance(delta, str):
+                        text = delta
+                    elif delta is not None:
+                        text = getattr(delta, "content_delta", "") or ""
+                    if text:
+                        collected.append(text)
+                        yield {"type": "delta", "text": text}
                 elif name == "FinalResultEvent":
                     # 文本已通过 delta 流出；这里只做标记
                     pass
@@ -203,23 +214,3 @@ def to_tool_text(data: Any, *, max_chars: int = 1500) -> str:
     if isinstance(data, dict):
         return json.dumps(data, ensure_ascii=False)[:max_chars]
     return str(data)[:max_chars]
-
-
-def build_message_history(messages: list[dict]) -> list[Any]:
-    """把 OpenAI 格式历史 [{role, content}] 转成 pydantic-ai ModelMessage（多轮续接）。
-
-    用于 agent.run(..., message_history=...) 延续对话。
-    """
-    from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart
-
-    history: list[Any] = []
-    for m in messages:
-        role = m.get("role")
-        content = str(m.get("content") or "")
-        if not content:
-            continue
-        if role == "user":
-            history.append(ModelRequest(parts=[TextPart(content)]))
-        elif role == "assistant":
-            history.append(ModelResponse(parts=[TextPart(content)]))
-    return history

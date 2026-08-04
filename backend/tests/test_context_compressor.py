@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 from app.services.context_compressor import (
-    COMPRESS_THRESHOLD,
     compress_context,
     compress_turn_to_text_only,
     estimate_tokens,
