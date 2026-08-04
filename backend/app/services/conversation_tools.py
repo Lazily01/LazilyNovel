@@ -121,9 +121,72 @@ async def search_conflicts(ctx: RunContext[_ConvDeps]) -> str:
         return "（图谱检索失败）"
 
 
+# 章节正文检索单次返回的最大字符数（防止超出上下文窗口）
+_CHAPTER_TEXT_MAX = 6000
+
+
+async def search_chapter_content(
+    ctx: RunContext[_ConvDeps],
+    chapter_number: int | None = None,
+    keyword: str = "",
+) -> str:
+    """获取章节正文（纯文本）。可指定章节号，或用关键词定位包含该词的一章。
+
+    使用场景：用户问某章写了什么、某个情节/场景在哪一章、想回忆剧情细节时。
+    chapter_number：章节号（第N章），不填则用 keyword 搜索。
+    keyword：正文关键词，命中章节后返回该章开头部分。
+    """
+    try:
+        from app.core.database import SessionLocal
+        from app.models.chapter import Chapter
+
+        with SessionLocal() as db:
+            query = db.query(Chapter).filter(Chapter.story_id == ctx.deps.story_id)
+            if chapter_number is not None:
+                chapter = query.filter(Chapter.chapter_number == chapter_number).first()
+                if not chapter:
+                    return f"作品中没有第 {chapter_number} 章。"
+                matches = [chapter]
+            elif keyword.strip():
+                kw = keyword.strip()
+                chapters = query.order_by(Chapter.chapter_number).all()
+                matches = [
+                    c for c in chapters
+                    if c.novel_content and kw in _html_to_text(c.novel_content)
+                ]
+                if not matches:
+                    return f"正文中没有找到包含「{kw}」的章节。"
+            else:
+                return "请提供章节号或关键词。"
+
+            lines = []
+            for ch in matches[:3]:
+                text = _html_to_text(ch.novel_content or "")
+                title = ch.title or f"第{ch.chapter_number}章"
+                head = text[: _CHAPTER_TEXT_MAX]
+                lines.append(f"## 第{ch.chapter_number}章 {title}")
+                lines.append(head)
+                if len(text) > _CHAPTER_TEXT_MAX:
+                    lines.append("…（章节较长，以上为开头部分）")
+            return "\n\n".join(lines)[: _CHAPTER_TEXT_MAX * 3]
+    except Exception as exc:
+        logger.debug("search_chapter_content 失败: %s", exc)
+        return "（章节正文检索失败）"
+
+
+def _html_to_text(html: str) -> str:
+    """去掉 HTML 标签，转成纯文本。"""
+    import re
+
+    text = re.sub(r"<[^>]+>", "\n", html)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
 CONVERSATION_TOOLS = [
     search_character,
     search_foreshadowing,
     search_events,
     search_conflicts,
+    search_chapter_content,
 ]
