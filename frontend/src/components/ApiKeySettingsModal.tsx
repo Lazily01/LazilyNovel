@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
+  AlertTriangle,
   CheckCircle2,
   Loader2,
   Plus,
@@ -95,9 +96,17 @@ function TestResultRow({ loading, result }: { loading: boolean; result: LLMTestR
   }
   if (!result) return null;
   return (
-    <div className={`flex items-center gap-1.5 text-xs ${result.ok ? 'text-emerald-600' : 'text-red-500'}`}>
-      {result.ok ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
-      <span>{result.message}</span>
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 text-xs ${result.ok ? 'text-emerald-600' : 'text-red-500'}`}>
+        {result.ok ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+        <span>{result.message}</span>
+      </div>
+      {result.warning && (
+        <div className="flex items-start gap-1.5 text-[11px] text-amber-600 leading-snug">
+          <AlertTriangle size={12} className="shrink-0 mt-0.5" />
+          <span>{result.warning}</span>
+        </div>
+      )}
     </div>
   );
 }
