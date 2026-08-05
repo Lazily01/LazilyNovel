@@ -3,9 +3,9 @@
  * 用户粘贴/上传 txt 文本 → 填写基本信息 → 提交后自动拆章 + 后台构建图谱。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Loader2, Upload, X, AlertTriangle, Sparkles } from 'lucide-react';
+import { AlertTriangle, BookOpen, ImagePlus, Loader2, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { importNovelText } from '../lib/api/stories';
+import { importNovelFile, importNovelText, uploadStoryCover } from '../lib/api/stories';
 import type { Story } from '../api';
 
 interface Props {
@@ -58,6 +58,15 @@ function detectBookMeta(text: string): BookMeta {
   return meta;
 }
 
+function titleFromFilename(filename: string): string {
+  return filename
+    .replace(/\.[^.]+$/, '')
+    .replace(/[_.-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+}
+
 export default function ImportNovelDialog({ open, onClose, onImported }: Props) {
   const [text, setText] = useState('');
   const [title, setTitle] = useState('');
@@ -69,6 +78,11 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
   const [buildGraph, setBuildGraph] = useState(true);
   const [titleTouched, setTitleTouched] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const coverRef = useRef<HTMLInputElement>(null);
+  /** 已选择的电子书文件（非 txt 时走文件上传接口，不读入 textarea） */
+  const [ebookFile, setEbookFile] = useState<File | null>(null);
+  const [coverDataUrl, setCoverDataUrl] = useState<string | null>(null);
+  const [coverFilename, setCoverFilename] = useState('');
 
   // 实时识别书籍元信息
   const detectedMeta = useMemo(() => (text ? detectBookMeta(text) : {}), [text]);
@@ -82,11 +96,22 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
 
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (file.size > 50 * 1024 * 1024) {
-      toast.error('文件不能超过 50MB');
+    if (file.size > 500 * 1024 * 1024) {
+      toast.error('文件不能超过 500MB');
       return;
     }
+    // epub / mobi / azw3：直接上传原文件，由后端结构拆章（免去前端解析）
+    const suffix = file.name.split('.').pop()?.toLowerCase() ?? '';
+    if (suffix !== 'txt' && suffix !== 'text') {
+      setEbookFile(file);
+      setText('');
+      if (!titleTouched) setTitle(titleFromFilename(file.name));
+      return;
+    }
+    setEbookFile(null);
+    if (!titleTouched) setTitle(titleFromFilename(file.name));
     if (file.size > 5 * 1024 * 1024) {
       toast.info('大文件读取中，请稍候…');
     }
@@ -105,11 +130,6 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
           return;
         }
         setText(content);
-        // 标题优先用文本内识别的书名（useEffect 处理），此处仅在没识别到时用文件名兜底
-        if (!title && !detectBookMeta(content).title) {
-          setTitle(file.name.replace(/\.[^.]+$/, ''));
-        }
-
         // 检查字数限制
         if (content.length > MAX_IMPORT_CHARS) {
           toast.error(`文本过长：${content.length.toLocaleString()} 字，上限 ${MAX_IMPORT_CHARS.toLocaleString()} 字`);
@@ -119,11 +139,37 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
     };
 
     tryRead('utf-8', 'gbk');
-  }, [title]);
+  }, [titleTouched]);
+
+  const handleCoverSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toast.error('封面必须是图片文件');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('封面不能超过 10MB');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = reader.result;
+      if (typeof dataUrl !== 'string') {
+        toast.error('读取封面失败');
+        return;
+      }
+      setCoverDataUrl(dataUrl);
+      setCoverFilename(file.name);
+    };
+    reader.onerror = () => toast.error('读取封面失败');
+    reader.readAsDataURL(file);
+  }, []);
 
   const handleSubmit = useCallback(async () => {
-    if (!text.trim()) {
-      toast.error('请输入或上传小说文本');
+    if (!text.trim() && !ebookFile) {
+      toast.error('请输入或上传小说文本 / 电子书');
       return;
     }
     if (text.length > MAX_IMPORT_CHARS) {
@@ -132,18 +178,33 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
     }
     setSubmitting(true);
     try {
-      const result = await importNovelText({
-        text: text.trim(),
-        title: title.trim() || '导入的小说',
+      const common = {
+        // 自动填充的标题只用于预览；提交时交给后端优先读取电子书内置元数据。
+        title: titleTouched ? title.trim() || undefined : undefined,
         genre: genre || undefined,
         era: era || undefined,
         description: description || undefined,
         build_graph: buildGraph,
-      });
-      toast.success(`导入成功，已整理为 ${result.chapter_count} 章`, {
+      };
+      const result = ebookFile
+        ? await importNovelFile(ebookFile, common)
+        : await importNovelText({ text: text.trim(), ...common });
+      let coverImage: string | null = null;
+      if (coverDataUrl) {
+        try {
+          const cover = await uploadStoryCover(result.id, coverDataUrl);
+          coverImage = cover.cover_image;
+        } catch (err: any) {
+          toast.warning('小说已导入，但封面上传失败', { description: err?.message || '请稍后在书架重新上传' });
+        }
+      }
+      const volumeSummary = result.volume_count && result.volume_count > 1
+        ? `${result.volume_count} 卷、`
+        : '';
+      toast.success(`导入成功，已整理为 ${volumeSummary}${result.chapter_count} 章`, {
         description: result.graph_building
-          ? '作品记忆正在后台同步，完成后可在写作页「设定」查看角色与伏笔'
-          : undefined,
+          ? '作品记忆正在后台同步，完成后可在「设定」页查看角色与伏笔'
+          : '未同步作品记忆：随时可去左侧「设定」页 → 同步记忆 → 同步整部作品',
       });
       // 把返回结果包装成 Story 对象回调
       onImported({
@@ -152,14 +213,25 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
         description: result.description,
         genre: genre || '',
         era: era || '',
+        cover_image: coverImage ?? result.cover_image ?? null,
+        created_at: result.created_at ?? new Date().toISOString(),
       } as Story);
+      setText('');
+      setTitle('');
+      setGenre('');
+      setEra('');
+      setDescription('');
+      setTitleTouched(false);
+      setEbookFile(null);
+      setCoverDataUrl(null);
+      setCoverFilename('');
       onClose();
     } catch (err: any) {
       toast.error(err?.message || '导入失败');
     } finally {
       setSubmitting(false);
     }
-  }, [text, title, genre, era, description, onImported, onClose]);
+  }, [text, title, titleTouched, genre, era, description, ebookFile, buildGraph, coverDataUrl, onImported, onClose]);
 
   if (!open) return null;
 
@@ -184,22 +256,24 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
           {/* 文本输入区 */}
           <div>
-            <label className="block text-sm font-medium text-stone-600 mb-1.5">
+            <label htmlFor="import-novel-text" className="block text-sm font-medium text-stone-600 mb-1.5">
               小说文本
               <span className={`font-normal ml-2 ${exceedsLimit ? 'text-red-500 font-medium' : 'text-stone-400'}`}>
                 {charCount > 0 ? `${charCount.toLocaleString()} 字` : ''}
               </span>
             </label>
             <textarea
+              id="import-novel-text"
               value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder={'粘贴小说全文，或点击下方按钮上传 .txt 文件…\n\n系统会自动识别章节标题（如"第一章 xxx"、"Chapter 1"等）进行拆分'}
+              onChange={(e) => { setText(e.target.value); if (ebookFile) setEbookFile(null); }}
+              placeholder={'粘贴小说全文，或点击下方按钮上传 .txt / .epub / .mobi / .azw3 文件…\n\n系统会自动识别章节标题（如"第一章 xxx"）进行拆分；电子书则按原书目录结构拆章'}
               className="w-full h-48 px-3 py-2.5 text-sm border border-stone-200 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-rose-200 focus:border-rose-400 placeholder:text-stone-300"
             />
             <input
               ref={fileRef}
               type="file"
-              accept=".txt,.text"
+              accept=".txt,.text,.epub,.mobi,.azw3"
+              aria-label="上传小说文件"
               onChange={handleFileSelect}
               className="hidden"
             />
@@ -208,8 +282,19 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
               className="mt-2 inline-flex items-center gap-1.5 text-sm text-stone-500 hover:text-stone-700"
             >
               <Upload size={14} />
-              上传 .txt 文件
+              上传文件（txt / epub / mobi / azw3）
             </button>
+
+            {/* 电子书已选择：显示文件名，隐藏文本区内容 */}
+            {ebookFile && (
+              <div className="mt-3 flex items-start gap-2 px-3 py-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800">
+                <BookOpen size={14} className="shrink-0 mt-0.5 text-emerald-500" />
+                <div className="space-y-0.5 min-w-0">
+                  <p className="font-medium">已选择电子书：{ebookFile.name}</p>
+                  <p>将按原书目录结构拆章（无需手动粘贴文本）</p>
+                </div>
+              </div>
+            )}
 
             {/* 自动识别的书籍元信息 */}
             {(detectedMeta.title || detectedMeta.author || detectedMeta.description) && (
@@ -230,8 +315,9 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
           {/* 基本信息 */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-sm font-medium text-stone-600 mb-1">标题</label>
+              <label htmlFor="import-novel-title" className="block text-sm font-medium text-stone-600 mb-1">标题</label>
               <input
+                id="import-novel-title"
                 value={title}
                 onChange={(e) => { setTitle(e.target.value); setTitleTouched(true); }}
                 placeholder="小说名称"
@@ -278,6 +364,50 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
             />
           </div>
 
+          {/* 封面 */}
+          <div>
+            <label className="block text-sm font-medium text-stone-600 mb-1.5">封面（可选）</label>
+            <input
+              ref={coverRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              aria-label="上传封面图片"
+              onChange={handleCoverSelect}
+              className="hidden"
+            />
+            {coverDataUrl ? (
+              <div className="flex items-center gap-3 rounded-lg border border-stone-200 bg-stone-50 p-2.5">
+                <img
+                  src={coverDataUrl}
+                  alt="小说封面预览"
+                  className="h-20 w-14 rounded-md object-cover border border-stone-200 bg-white"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium text-stone-700">{coverFilename}</p>
+                  <p className="mt-1 text-[10px] text-stone-400">导入完成后会自动保存到这部小说</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setCoverDataUrl(null); setCoverFilename(''); }}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-stone-400 hover:bg-white hover:text-rose-600"
+                  title="移除封面"
+                  aria-label="移除封面"
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => coverRef.current?.click()}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-stone-300 px-3 py-3 text-xs text-stone-500 transition hover:border-rose-300 hover:bg-rose-50/40 hover:text-rose-700"
+              >
+                <ImagePlus size={15} />
+                上传小说封面（PNG / JPG / WEBP，最大 10MB）
+              </button>
+            )}
+          </div>
+
           {/* 字数超限警告 */}
           {exceedsLimit && (
             <div className="flex items-center gap-2 px-4 py-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
@@ -317,7 +447,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
           </button>
           <button
             onClick={handleSubmit}
-            disabled={submitting || !text.trim() || exceedsLimit}
+            disabled={submitting || (!text.trim() && !ebookFile) || exceedsLimit}
             className="inline-flex items-center gap-1.5 px-5 py-2 text-sm font-medium text-white bg-rose-600 rounded-lg hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed transition"
           >
             {submitting ? <Loader2 size={14} className="animate-spin" /> : <BookOpen size={14} />}
