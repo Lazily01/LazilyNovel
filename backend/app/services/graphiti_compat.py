@@ -148,6 +148,21 @@ def _normalize_extracted_json(parsed: dict, schema_hint: dict) -> dict:
         for item in items:
             if not isinstance(item, dict):
                 continue
+            # LLM（尤其 json_object 模式）可能把字段值再包一层同名 dict：
+            # {"event_name": {"event_name": "..."}} → 解包为 "..."。
+            # 否则 Pydantic 校验失败导致整章灌入作废。
+            def _unwrap(v: Any) -> Any:
+                if isinstance(v, dict):
+                    for k2, v2 in list(v.items()):
+                        if isinstance(v2, dict) and isinstance(v2.get(k2), (str, int, float, bool)):
+                            v[k2] = v2[k2]
+                        elif isinstance(v2, dict):
+                            _unwrap(v2)
+                return v
+
+            for k, v in list(item.items()):
+                if isinstance(v, dict):
+                    _unwrap(v)
             # LLM 可能误把顶层字段当实体属性塞进来，把值迁移到 name 再清除
             for top_key in _TOP_LEVEL_KEYS & item.keys():
                 if "name" not in item and isinstance(item[top_key], str):

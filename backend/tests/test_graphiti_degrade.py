@@ -73,3 +73,19 @@ async def test_json_schema_failure_degrades_to_json_object(monkeypatch):
     # 降级后客户端模式同步更新，后续请求直接走 json_object
     assert client.extraction_mode == "json_object"
     assert result is not None
+
+
+def test_normalize_unwraps_nested_field_values():
+    """json_object 模式：字段值被 LLM 包成同名 dict 时自动解包。"""
+    from app.services.graphiti_compat import _normalize_extracted_json
+
+    parsed = {
+        "extracted_entities": [
+            {"name": "张三", "attributes": {"event_name": {"event_name": "房舍前遇见继父"}}},
+        ],
+        "extracted_edges": [],
+    }
+    schema = _FakeModel.model_json_schema()
+    out = _normalize_extracted_json(parsed, schema)
+    attr = out["extracted_entities"][0]["attributes"]
+    assert attr["event_name"] == "房舍前遇见继父", f"应解包嵌套 dict，实际: {attr['event_name']!r}"
