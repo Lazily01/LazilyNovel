@@ -18,6 +18,11 @@ from app.core.config import BACKEND_DIR
 
 TASKS_DIR = BACKEND_DIR / ".tasks"
 
+# PROCESSING 任务超过该秒数无更新（如服务重启中断执行）→ 自动标记失败。
+# 大任务（整部作品灌入）可能单章耗时较长，但进度会持续更新；
+# 2 小时完全无进展基本可判定执行已死。
+STALE_TIMEOUT = 2 * 60 * 60  # 2 小时
+
 
 class TaskStatus(str, Enum):
     PENDING = "pending"
@@ -85,7 +90,7 @@ class TaskManager:
             return None
         try:
             data = json.loads(path.read_text("utf-8"))
-            return AsyncTask(
+            task = AsyncTask(
                 task_id=data["task_id"],
                 task_type=data.get("task_type", ""),
                 status=TaskStatus(data.get("status", "pending")),
@@ -98,6 +103,14 @@ class TaskManager:
                 updated_at=data.get("updated_at", time.time()),
                 metadata=data.get("metadata", {}),
             )
+            # 超时保护：PROCESSING 任务超过 STALE_TIMEOUT 无进展（如后端重启
+            # 中断了执行中的任务），标记为失败，避免前端永远显示"进行中"。
+            if task.status == TaskStatus.PROCESSING and time.time() - task.updated_at > STALE_TIMEOUT:
+                task.status = TaskStatus.FAILED
+                task.error = "任务超时（可能因服务重启中断），请重新提交"
+                task.updated_at = time.time()
+                self._save(task)
+            return task
         except Exception:
             return None
 

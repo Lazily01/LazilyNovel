@@ -43,6 +43,10 @@ export interface LLMEndpointPatchPayload {
 export interface LLMTestResult {
   ok: boolean;
   message: string;
+  /** 模型是否支持 response_format json_schema（图谱构建高质量模式） */
+  json_schema_supported?: boolean | null;
+  /** 测试通过但存在警告（如模型不支持 json_schema） */
+  warning?: string | null;
 }
 
 export function listLLMEndpoints(kind?: LLMEndpointKind): Promise<LLMEndpoint[]> {

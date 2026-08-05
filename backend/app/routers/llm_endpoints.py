@@ -242,7 +242,37 @@ async def _test_text(base_url: str, model: str, api_key: str, protocol: str = "o
         async with httpx.AsyncClient(timeout=15) as client:
             resp = await client.post(url, json=payload, headers=headers)
         if resp.status_code == 200:
-            return {"ok": True, "message": "连接成功"}
+            # 连通性 OK → 额外探测 json_schema 支持（图谱构建用）：
+            # 不支持 json_schema 的模型（豆包/GLM 等）会导致图谱灌入全部失败，
+            # 必须在测试阶段就暴露，而不是等同步作品记忆时才发现。
+            json_schema_supported: bool | None = None
+            if protocol != "anthropic":
+                probe_payload = {
+                    "model": model,
+                    "messages": [{"role": "user", "content": "ping"}],
+                    "max_tokens": 1,
+                    "stream": False,
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": {
+                            "name": "probe",
+                            "schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}},
+                        },
+                    },
+                }
+                try:
+                    probe = await client.post(url, json=probe_payload, headers=headers)
+                    json_schema_supported = probe.status_code == 200
+                except Exception:
+                    json_schema_supported = False
+            return {
+                "ok": True,
+                "message": "连接成功",
+                "json_schema_supported": json_schema_supported,
+                "warning": None
+                if json_schema_supported is not False
+                else "该模型不支持 json_schema 格式：图谱构建将使用兼容模式（json_object），提取质量略低但可用。",
+            }
         if resp.status_code in (401, 403):
             return {"ok": False, "message": f"API Key 无效（HTTP {resp.status_code}）"}
         if resp.status_code == 404:

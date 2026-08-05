@@ -218,7 +218,10 @@ async def get_graphiti():
                     base_url=ep.base_url,
                     small_model=ep.model,  # 避免回退到 Graphiti 默认的 gpt-4.1-nano
                 )
-                extraction_mode = getattr(ep, "extraction_mode", "json_schema")
+                # 提取模式默认 json_object（兼容所有模型）：json_schema 需要
+                # 模型显式支持 response_format json_schema（豆包/GLM 等不支持），
+                # 会导致灌入全部失败。UI 可选 json_schema 提升质量。
+                extraction_mode = getattr(ep, "extraction_mode", "json_object") or "json_object"
                 llm_client = ChatCompletionsClient(config=llm_config, extraction_mode=extraction_mode)
                 logger.info("Graphiti 提取模式: %s", extraction_mode)
 
