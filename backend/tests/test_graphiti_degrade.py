@@ -89,3 +89,25 @@ def test_normalize_unwraps_nested_field_values():
     out = _normalize_extracted_json(parsed, schema)
     attr = out["extracted_entities"][0]["attributes"]
     assert attr["event_name"] == "房舍前遇见继父", f"应解包嵌套 dict，实际: {attr['event_name']!r}"
+
+
+def test_normalize_removes_echo_field():
+    """豆包 json_object 幻觉字段（键=值=数组名）应被删除。"""
+    from app.services.graphiti_compat import _normalize_extracted_json
+
+    parsed = {
+        "edges": [
+            {
+                "edges": "edges",
+                "source_entity_name": "地主",
+                "target_entity_name": "莫斯科",
+                "relation_type": "NEVER_VISITED",
+                "fact": "地主从不去莫斯科",
+            }
+        ]
+    }
+    out = _normalize_extracted_json(parsed, {"type": "object", "properties": {}})
+    edges = out.get("extracted_edges") or []
+    assert len(edges) == 1
+    assert "edges" not in edges[0], "幻觉字段应被删除"
+    assert edges[0]["source_entity_name"] == "地主"

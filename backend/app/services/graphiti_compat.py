@@ -148,6 +148,12 @@ def _normalize_extracted_json(parsed: dict, schema_hint: dict) -> dict:
         for item in items:
             if not isinstance(item, dict):
                 continue
+            # 豆包等 json_object 模型可能输出幻觉字段：键名=键值且等于数组名
+            # （{"edges": "edges", "source_entity_name": ...}）——这种字段是模型
+            # 复读数组名填充的假字段，直接删除，否则影响后续字段映射/校验。
+            for k in list(item.keys()):
+                if item[k] == k:
+                    del item[k]
             # LLM（尤其 json_object 模式）可能把字段值再包一层同名 dict：
             # {"event_name": {"event_name": "..."}} → 解包为 "..."。
             # 否则 Pydantic 校验失败导致整章灌入作废。
