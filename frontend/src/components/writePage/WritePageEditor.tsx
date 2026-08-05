@@ -53,6 +53,8 @@ export interface WritePageEditorProps {
   onSwitchChapter: (chapterId: number) => void;
   onCreateChapter: () => Promise<void>;
   autoGraphBuild: AutoGraphBuildState & AutoGraphBuildActions;
+  /** 跳转独立「设定」页（作品记忆同步入口） */
+  onGoToSettings: () => void;
   onAskText: (selection: { text: string; from: number; to: number }) => void;
   editorInstance: EditorInstance | null;
   editorScrollRef: React.MutableRefObject<HTMLElement | null>;
@@ -82,6 +84,7 @@ export default function WritePageEditor({
   onSwitchChapter,
   onCreateChapter,
   autoGraphBuild,
+  onGoToSettings,
   onAskText,
   editorInstance,
   editorScrollRef,
@@ -103,10 +106,16 @@ export default function WritePageEditor({
       {!localStorage.getItem(`graphBuilt:${storyId}`) && !localStorage.getItem(`graphDismissed:${storyId}`) && (
         <div className="flex items-center gap-2 px-4 py-2 bg-violet-50 border-b border-violet-100 text-xs text-violet-700 shrink-0">
           <Sparkles size={14} />
-          <span>作品记忆待同步：打开右侧「设定」，整理角色、关系和伏笔</span>
+          <span>作品记忆待同步：去「设定」页整理角色、关系和伏笔</span>
+          <button
+            onClick={onGoToSettings}
+            className="ml-auto shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-100 text-violet-700 hover:bg-violet-200 transition"
+          >
+            去设定 →
+          </button>
           <button
             onClick={() => localStorage.setItem(`graphDismissed:${storyId}`, '1')}
-            className="ml-auto text-violet-400 hover:text-violet-600"
+            className="text-violet-400 hover:text-violet-600 shrink-0"
           >
             ✕
           </button>

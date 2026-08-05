@@ -308,6 +308,7 @@ export default function WritePage({
               onSwitchChapter={switchChapter}
               onCreateChapter={handleCreateChapter}
               autoGraphBuild={autoGraphBuild}
+              onGoToSettings={() => onGoToSettingsPage?.()}
               onAskText={(selection) => {
                 if (!aiAssistantOpen) setAiAssistantOpen(true);
                 setPendingAskQuote({ text: selection.text, from: selection.from, to: selection.to, capturedAt: Date.now() });
