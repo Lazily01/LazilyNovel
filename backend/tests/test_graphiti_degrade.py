@@ -1,0 +1,75 @@
+"""graphiti_compat 自动降级测试：json_schema 不被支持时降级 json_object。"""
+from __future__ import annotations
+
+import pytest
+
+from app.services.graphiti_compat import (
+    ChatCompletionsClient,
+    _looks_like_json_schema_unsupported,
+)
+
+
+class _FakeModel:
+    """最小 Pydantic 模型替代（response_model 用）。"""
+
+    @classmethod
+    def model_json_schema(cls):
+        return {
+            "type": "object",
+            "properties": {"entities": {"type": "array", "items": {"type": "object"}}},
+            "required": ["entities"],
+        }
+
+
+def test_looks_like_json_schema_unsupported():
+    """识别「模型不支持 json_schema」的错误信息。"""
+    assert _looks_like_json_schema_unsupported(
+        Exception("InvalidParameter: response_format.type json_schema is not supported by this model")
+    )
+    assert _looks_like_json_schema_unsupported(
+        Exception("The parameter `response_format.type` specified in the request are not valid: `json_schema`")
+    )
+    # 无关错误不误判
+    assert not _looks_like_json_schema_unsupported(Exception("timeout"))
+    assert not _looks_like_json_schema_unsupported(Exception("rate limit exceeded"))
+
+
+@pytest.mark.asyncio
+async def test_json_schema_failure_degrades_to_json_object(monkeypatch):
+    """json_schema 请求失败（模型不支持）→ 自动降级 json_object 并成功返回。"""
+    from graphiti_core.llm_client.config import LLMConfig
+
+    client = ChatCompletionsClient(
+        extraction_mode="json_schema",
+        config=LLMConfig(api_key="test-key", model="glm-5.2", base_url="https://example.com/v1"),
+    )
+    calls = {"n": 0}
+    last_payload = {}
+
+    class _FakeResp:
+        choices = []
+
+    async def _fake_chat(**kwargs):
+        calls["n"] += 1
+        last_payload.update(kwargs)
+        if calls["n"] == 1:
+            raise Exception(
+                "InvalidParameter: json_schema is not supported by this model"
+            )
+        # 第二次（json_object）成功：返回空 choices，不抛错即可
+        return _FakeResp()
+
+    monkeypatch.setattr(client, "_chat_completion_with_retry", _fake_chat)
+
+    result = await client._create_structured_completion(
+        model="glm-5.2",
+        messages=[{"role": "user", "content": "hi"}],
+        temperature=0.1,
+        max_tokens=500,
+        response_model=_FakeModel,
+    )
+    assert calls["n"] == 2, "第一次失败后应降级重试一次"
+    assert last_payload.get("response_format", {}).get("type") == "json_object"
+    # 降级后客户端模式同步更新，后续请求直接走 json_object
+    assert client.extraction_mode == "json_object"
+    assert result is not None

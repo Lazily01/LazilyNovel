@@ -54,6 +54,20 @@ def _pydantic_to_json_schema(model: type[BaseModel]) -> dict:
     }
 
 
+def _looks_like_json_schema_unsupported(exc: Exception) -> bool:
+    """判断异常是否由「模型不支持 response_format json_schema」引起。
+
+    豆包/DeepSeek/GLM 等国内模型对 json_schema 报 400 InvalidParameter，
+    错误信息通常包含 json_schema / response_format / not supported 等字样。
+    """
+    text = str(exc)
+    return (
+        "json_schema" in text
+        or "response_format" in text
+        and any(k in text for k in ("not supported", "not valid", "InvalidParameter", "unsupported", "不支持"))
+    )
+
+
 def _clean_json_content(content: str) -> str:
     """清洗 LLM 返回内容：去 think 标签、markdown 代码块、尾逗号等。"""
     content = re.sub(r"<think>[\s\S]*?</think>", "", content).strip()
@@ -240,10 +254,24 @@ class ChatCompletionsClient(OpenAIClient):
             # 退化到 json_object
             response_format = {"type": "json_object"}
 
-        response = await self._chat_completion_with_retry(
-            model=model, messages=messages, temperature=temperature,
-            max_tokens=effective_max_tokens, response_format=response_format,
-        )
+        try:
+            response = await self._chat_completion_with_retry(
+                model=model, messages=messages, temperature=temperature,
+                max_tokens=effective_max_tokens, response_format=response_format,
+            )
+        except Exception as exc:
+            # 自动降级：模型不支持 json_schema（豆包/DeepSeek/GLM 等国内模型
+            # 会报 400 InvalidParameter）时，改用 json_object 重试，避免整段灌入失败。
+            if _looks_like_json_schema_unsupported(exc):
+                logger.warning(
+                    "模型不支持 json_schema，自动降级 json_object: %s",
+                    str(exc)[:120],
+                )
+                self.extraction_mode = "json_object"
+                return await self._create_json_object(
+                    model, messages, temperature, effective_max_tokens, response_model
+                )
+            raise
 
         # 即便走 json_schema，部分兼容模型仍会输出 `entities`/`edges` 等别名，
         # 或夹带 markdown/think 标签，导致 Graphiti 的 Pydantic 校验直接失败。
