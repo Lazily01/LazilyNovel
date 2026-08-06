@@ -106,7 +106,6 @@ export default function GraphStatusBar({
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storyId]);
 
   // 轮询 task 进度
