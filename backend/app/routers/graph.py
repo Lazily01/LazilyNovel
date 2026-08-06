@@ -213,6 +213,23 @@ async def _build_graph_for_chapters(
                 except Exception as e:
                     logger.warning("全图实体合并异常(非致命): %s", e)
 
+            # ── 别名归并：第一人称小说「主角/继父/妈妈」与「涅朵奇卡/
+            #    叶菲莫夫」是同一人但名字不同，精确同名合并救不了——
+            #    用 LLM 识别别名分组后合并（MiroFish/Zep 都没做这个）。
+            #    向量粗筛（本地 bge-m3）作为参考线索注入 prompt，
+            #    让 LLM 参考「经历高度相似的对」做最终语义判断。 ──
+            if chapters_ingested > 0:
+                try:
+                    from app.services.novel_graph_service import merge_alias_entities
+                    alias_result = await merge_alias_entities(story_id_val)
+                    if alias_result.get("removed"):
+                        logger.info(
+                            "别名归并完成 story=%s: %d 组, 删除 %d 个节点",
+                            story_id_val, alias_result["groups"], alias_result["removed"],
+                        )
+                except Exception as e:
+                    logger.warning("别名归并异常(非致命): %s", e)
+
             tm.complete_task(task_id, {
                 "story_id": story_id_val,
                 "total_entities": total_entities,

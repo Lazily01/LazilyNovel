@@ -681,6 +681,221 @@ async def merge_duplicate_entities(story_id: int) -> dict:
         return {"merged": 0, "removed": 0}
 
 
+_ALIAS_GROUP_PROMPT = """你是小说人物识别专家。下面是一部小说的角色实体列表（名称+简短摘要）。
+
+请识别出「指代同一人」的实体分组。典型情况：
+- 真名 vs 称谓/视角词：如「涅朵奇卡」和「主角/叙述者/我」是同一人；「叶菲莫夫」和「继父」是同一人
+- 全名 vs 简称：如「叶戈尔·叶菲莫夫」和「叶菲莫夫」
+- 不同章节对同一角色的不同叫法
+
+【参考线索】系统用向量相似度检测到以下实体对的经历文本高度相似
+（注意：相似可能是同一人，也可能是关系密切的不同人，如父女/夫妻——
+请结合摘要语义判断，不要因为相似就合并）：
+{clues}
+
+规则：
+1. 只有**确定**是同一人的才分组，不确定的保持独立
+2. 称谓型实体（主角/叙述者/继父/妈妈/父亲等）如果能明确对应某个真名实体，归入该真名；无法对应的保持独立
+3. 不要过度合并：同名不同人（如两个「卡佳」是不同人）不要合并
+4. 输出 JSON：{{"groups": [["实体名1", "实体名2"], ...]}}，每个分组至少 2 个名字，未分组的名字不出现
+
+实体列表：
+{entities}"""
+
+
+async def merge_alias_entities(story_id: int) -> dict:
+    """LLM 别名归并：把「指代同一人」的实体合并（真名 vs 称谓/视角词）。
+
+    背景：第一人称小说中「主角/继父/妈妈」与「涅朵奇卡/叶菲莫夫/母亲」
+    是同一人，但跨章提取时上下文窗口看不到真名，被建成独立实体。
+    精确同名合并（merge_duplicate_entities）救不了——名字不同。
+    这里用一次 LLM 调用让模型识别别名分组，然后复用关系转移合并。
+
+    返回 {"groups": n, "removed": m}。
+    """
+    graphiti = await get_graphiti()
+    if graphiti is None:
+        return {"groups": 0, "removed": 0}
+
+    group_id = f"story_{story_id}"
+    try:
+        # 收集所有角色类实体（名字 + 摘要，给 LLM 判断用）
+        records = await graphiti.driver.execute_query(
+            """
+            MATCH (n:Entity)
+            WHERE n.group_id = $gid
+              AND ('Character' IN labels(n) OR 'Person' IN labels(n))
+            RETURN n.name AS name, n.summary AS summary, n.uuid AS uuid
+            ORDER BY n.name
+            """,
+            params={"gid": group_id},
+        )
+        entity_list = []
+        for r in records.records:
+            name = r.get("name") or ""
+            summary = (r.get("summary") or "").strip()
+            entity_list.append({
+                "name": name,
+                "summary": summary,
+                "uuid": r.get("uuid"),
+            })
+        if len(entity_list) < 2:
+            return {"groups": 0, "removed": 0}
+
+        # ── 向量粗筛：本地 bge-m3 对经历文本（summary）算相似度，
+        #    输出「参考线索」注入 prompt（相似可能是同人，也可能是
+        #    关系密切的不同人——交给 LLM 语义判断） ──
+        clues = []
+        try:
+            from app.services.embedding_service import build_embedder_auto
+            embedder = build_embedder_auto()
+            texts = [
+                f"{e['name']}：{e['summary'][:400]}" if e["summary"] else e["name"]
+                for e in entity_list
+            ]
+            vectors = await embedder.create_batch(texts)
+            import math
+            for i in range(len(entity_list)):
+                vi = vectors[i]
+                if not vi or not entity_list[i]["summary"]:
+                    continue
+                for j in range(i + 1, len(entity_list)):
+                    vj = vectors[j]
+                    if not vj or not entity_list[j]["summary"]:
+                        continue
+                    dot = sum(a * b for a, b in zip(vi, vj))
+                    norm_i = math.sqrt(sum(a * a for a in vi)) or 1.0
+                    norm_j = math.sqrt(sum(a * a for a in vj)) or 1.0
+                    sim = dot / (norm_i * norm_j)
+                    if sim >= 0.80:
+                        clues.append(f"- 「{entity_list[i]['name']}」↔「{entity_list[j]['name']}」（相似度 {sim:.2f}）")
+        except Exception as e:
+            logger.debug("别名归并向量粗筛失败(非致命): %s", e)
+
+        entities_text = "\n".join(
+            f"- {e['name']}：{e['summary'][:60]}" if e["summary"] else f"- {e['name']}"
+            for e in entity_list
+        )
+
+        # 一次 LLM 调用识别别名分组（空响应重试 2 次 + 超时 120s：
+        # 端点不稳时避免一次空响应就放弃）
+        from app.services.text_model import TextModelConfig, complete_chat
+        from app.services import llm_endpoint_service
+        from app.core.database import SessionLocal
+        from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+
+        db = SessionLocal()
+        try:
+            ep = db.query(LLMEndpoint).filter(
+                LLMEndpoint.is_active == True,
+                LLMEndpoint.kind == LLMEndpointKind.text,
+            ).first()
+            if not ep:
+                return {"groups": 0, "removed": 0}
+            api_key = llm_endpoint_service.decode_api_key(ep)
+            cfg = TextModelConfig(
+                api_key=api_key, base_url=ep.base_url, model=ep.model,
+                protocol=getattr(ep, "protocol", "openai"),
+            )
+        finally:
+            db.close()
+
+        raw = None
+        for attempt in range(3):
+            raw = await complete_chat(
+                [
+                    {"role": "system", "content": _ALIAS_GROUP_PROMPT.format(
+                        entities=entities_text,
+                        clues="\n".join(clues) if clues else "（无）",
+                    )},
+                    {"role": "user", "content": "请识别别名分组，输出 JSON。"},
+                ],
+                cfg, timeout=120, max_tokens=1024,
+            )
+            if raw:
+                break
+            logger.warning("别名归并 LLM 空响应，重试 %d/2", attempt + 1)
+        if not raw:
+            return {"groups": 0, "removed": 0}
+
+        import json as _json
+        text = raw.strip()
+        if text.startswith("```"):
+            lines = text.split("\n")
+            if lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+            text = "\n".join(lines).strip()
+        try:
+            data = _json.loads(text)
+        except _json.JSONDecodeError:
+            match = re.search(r"\{[\s\S]*\}", text)
+            if not match:
+                return {"groups": 0, "removed": 0}
+            data = _json.loads(match.group(0))
+
+        groups = data.get("groups") or []
+        name_to_uuid = {}
+        for e in entity_list:
+            name = e["name"]
+            if name:
+                name_to_uuid.setdefault(name, [])
+                # 同名多节点：取第一个作为合并目标
+                if not name_to_uuid[name]:
+                    name_to_uuid[name].append(e["uuid"])
+
+        # 称谓/视角词黑名单：这些名字优先被合并进真名，而不是保留
+        #（如「主角」应并入「涅朵奇卡」而非反过来）。
+        _ALIAS_WEAK_NAMES = (
+            "主角", "叙述者", "讲述者", "旁白", "我", "继父", "母亲", "妈妈",
+            "父亲", "爸爸", "养母", "养父", "爷爷", "奶奶", "外公", "外婆",
+            "哥哥", "姐姐", "弟弟", "妹妹", "叔叔", "阿姨", "舅舅", "姑姑",
+        )
+
+        def _name_priority(name: str) -> int:
+            """名字保留优先级：真名/全名 > 称谓/视角词。"""
+            if name in _ALIAS_WEAK_NAMES:
+                return 0
+            # 全名（含·或更长）优先
+            if "·" in name or len(name) >= 4:
+                return 2
+            return 1
+
+        removed = 0
+        merged_groups = 0
+        for group in groups:
+            if not isinstance(group, list) or len(group) < 2:
+                continue
+            # 组内选「最优名」作为保留目标（真名优先），其余合并进来
+            names_in_group = [n for n in group if n in name_to_uuid]
+            if len(names_in_group) < 2:
+                continue
+            keep_name = max(names_in_group, key=_name_priority)
+            keep_uuid = name_to_uuid[keep_name][0]
+            group_removed = 0
+            for name in names_in_group:
+                if name == keep_name:
+                    continue
+                for dup_uuid in name_to_uuid[name]:
+                    if dup_uuid != keep_uuid:
+                        await _merge_one_duplicate(graphiti, keep_uuid, dup_uuid, group_id)
+                        group_removed += 1
+            if group_removed > 0:
+                merged_groups += 1
+                removed += group_removed
+
+        if removed > 0:
+            logger.info(
+                "别名归并 story=%s: %d 组, 删除 %d 个节点",
+                story_id, merged_groups, removed,
+            )
+        return {"groups": merged_groups, "removed": removed}
+    except Exception as e:
+        logger.warning("别名归并失败 story=%s: %s", story_id, e, exc_info=True)
+        return {"groups": 0, "removed": 0}
+
+
 async def _merge_one_duplicate(graphiti, keep_uuid: str, dup_uuid: str, group_id: str) -> None:
     """把一个重复节点合并进保留节点（转移全部关系后删除）。"""
     # 1. 转移出边：读出 (类型, 目标uuid, 属性)，在保留节点上重建
