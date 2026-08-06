@@ -273,18 +273,21 @@ export interface GraphCharacter {
   attributes?: Record<string, string>;
 }
 
-export function buildStoryGraph(storyId: number): Promise<GraphBuildTaskStarted> {
-  return request(`/api/stories/${storyId}/build-graph`, { method: 'POST' });
+export function buildStoryGraph(storyId: number, parallelBatch?: number): Promise<GraphBuildTaskStarted> {
+  const query = parallelBatch ? `?parallel_batch=${parallelBatch}` : '';
+  return request(`/api/stories/${storyId}/build-graph${query}`, { method: 'POST' });
 }
 
 /** 增量构建：只灌入指定章节到图谱 */
-export function buildChapterGraph(storyId: number, chapterId: number): Promise<GraphBuildTaskStarted> {
-  return request(`/api/stories/${storyId}/chapters/${chapterId}/build-graph`, { method: 'POST' });
+export function buildChapterGraph(storyId: number, chapterId: number, parallelBatch?: number): Promise<GraphBuildTaskStarted> {
+  const query = parallelBatch ? `?parallel_batch=${parallelBatch}` : '';
+  return request(`/api/stories/${storyId}/chapters/${chapterId}/build-graph${query}`, { method: 'POST' });
 }
 
 /** 按卷构建：灌入指定卷下的所有章节 */
-export function buildVolumeGraph(storyId: number, volumeId: number): Promise<GraphBuildTaskStarted> {
-  return request(`/api/stories/${storyId}/volumes/${volumeId}/build-graph`, { method: 'POST' });
+export function buildVolumeGraph(storyId: number, volumeId: number, parallelBatch?: number): Promise<GraphBuildTaskStarted> {
+  const query = parallelBatch ? `?parallel_batch=${parallelBatch}` : '';
+  return request(`/api/stories/${storyId}/volumes/${volumeId}/build-graph${query}`, { method: 'POST' });
 }
 
 /** 图谱状态（轻量）：是否已构建 + 实体计数，给 UI 状态条用 */

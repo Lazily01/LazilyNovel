@@ -43,8 +43,13 @@ router = APIRouter(prefix="/api", tags=["graph"], dependencies=[Depends(get_curr
 async def build_graph(
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
+    parallel_batch: int | None = None,
 ):
-    """全量构建：所有章节灌入图谱。"""
+    """全量构建：所有章节灌入图谱。
+
+    parallel_batch：每批并行章节数（1-8）。默认取配置（3）。
+    用户可按 LLM 端点并发承受力调整——并发越高越快，但更容易触发 429 限流。
+    """
     chapters = (
         db.query(Chapter)
         .filter(Chapter.story_id == story.id)
@@ -59,6 +64,7 @@ async def build_graph_chapter(
     story: Story = Depends(get_owned_story),
     chapter_id: int = 0,
     db: Session = Depends(get_db),
+    parallel_batch: int | None = None,
 ):
     """增量构建：只灌入指定章节。新写一章后单独灌入，不用全量重跑。"""
     chapter = (
@@ -69,7 +75,7 @@ async def build_graph_chapter(
     if not chapter:
         from app.exceptions import BadRequest
         raise BadRequest("章节不存在")
-    return await _build_graph_for_chapters(story, [chapter])
+    return await _build_graph_for_chapters(story, [chapter], parallel_batch=parallel_batch)
 
 
 @router.post("/stories/{story_id}/volumes/{volume_id}/build-graph")
@@ -77,6 +83,7 @@ async def build_graph_volume(
     story: Story = Depends(get_owned_story),
     volume_id: int = 0,
     db: Session = Depends(get_db),
+    parallel_batch: int | None = None,
 ):
     """按卷构建：只灌入指定卷下的所有章节。
 
@@ -100,10 +107,14 @@ async def build_graph_volume(
     )
     if not chapters:
         raise BadRequest("该卷下没有章节")
-    return await _build_graph_for_chapters(story, chapters)
+    return await _build_graph_for_chapters(story, chapters, parallel_batch=parallel_batch)
 
 
-async def _build_graph_for_chapters(story: Story, chapters: list[Chapter]) -> dict:
+async def _build_graph_for_chapters(
+    story: Story,
+    chapters: list[Chapter],
+    parallel_batch: int | None = None,
+) -> dict:
     chapters_data = [
         {
             "index": ch.chapter_number - 1,
@@ -139,6 +150,7 @@ async def _build_graph_for_chapters(story: Story, chapters: list[Chapter]) -> di
                 story_id_val, chapters_data,
                 genre=genre, era=era, description=description,
                 progress_callback=on_progress,
+                parallel_batch=parallel_batch,
             )
             total_entities = result.get("total_entities", 0)
             failed_chunks = result.get("failed_chunks", 0)
