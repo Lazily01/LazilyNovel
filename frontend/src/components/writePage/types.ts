@@ -88,6 +88,7 @@ export const ASSISTANT_SETTING_ITEMS: AssistantSettingItem[] = [
   { title: '势力', icon: UsersRound },
   { title: '地点', icon: MapPin },
   { title: '物品', icon: Box },
+  { title: '事件', icon: Clock },
 ];
 
 export const CHARACTER_OPTIONS: CharacterOption[] = [];

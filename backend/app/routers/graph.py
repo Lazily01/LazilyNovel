@@ -216,6 +216,7 @@ async def graph_status(story: Story = Depends(get_owned_story)):
                 "character_count": 0,
                 "foreshadowing_count": 0,
                 "total_entities": 0,
+                "edge_count": 0,
                 "synced_chapter_numbers": [],
             }
 
@@ -239,6 +240,19 @@ async def graph_status(story: Story = Depends(get_owned_story)):
                 char_count += cnt
             if "Foreshadowing" in labels:
                 fore_count += cnt
+
+        # 关系计数（业务边，排除 MENTIONS 内部边）
+        edge_records = await graphiti.driver.execute_query(
+            """
+            MATCH (a)-[e]->(b)
+            WHERE a.group_id = $gid AND type(e) <> 'MENTIONS'
+            RETURN count(e) AS c
+            """,
+            params={"gid": group_id},
+        )
+        edge_count = 0
+        for r in edge_records.records:
+            edge_count = r.get("c") or 0
 
         # 已同步章节号：Episodic 节点名形如「第N章 <标题>」，解析出 N
         synced_chapter_numbers: list[int] = []
@@ -264,6 +278,7 @@ async def graph_status(story: Story = Depends(get_owned_story)):
             "character_count": char_count,
             "foreshadowing_count": fore_count,
             "total_entities": total,
+            "edge_count": edge_count,
             "synced_chapter_numbers": synced_chapter_numbers,
         }
     except Exception:
@@ -273,6 +288,7 @@ async def graph_status(story: Story = Depends(get_owned_story)):
             "character_count": 0,
             "foreshadowing_count": 0,
             "total_entities": 0,
+            "edge_count": 0,
             "synced_chapter_numbers": [],
         }
 
@@ -329,6 +345,50 @@ async def list_entities_by_type(story: Story = Depends(get_owned_story)):
         result[entity_type] = entities
 
     return result
+
+
+@router.get("/stories/{story_id}/graph-relationships")
+async def list_graph_relationships(story: Story = Depends(get_owned_story)):
+    """列出图谱中所有业务关系（排除 MENTIONS 内部边），用于设定面板。
+
+    返回 [{source, target, relation_type, fact}]，按关系类型分组计数。
+    """
+    from app.services.novel_graph_service import get_graphiti
+    graphiti = await get_graphiti()
+    if graphiti is None:
+        return {"relationships": [], "total": 0}
+
+    group_id = f"story_{story.id}"
+    try:
+        records = await graphiti.driver.execute_query(
+            """
+            MATCH (a)-[e]->(b)
+            WHERE a.group_id = $gid AND type(e) <> 'MENTIONS'
+            RETURN a.name AS source, b.name AS target,
+                   type(e) AS relation_type, e.fact AS fact,
+                   e.attributes AS attributes
+            ORDER BY relation_type, source
+            LIMIT 200
+            """,
+            params={"gid": group_id},
+        )
+    except Exception:
+        return {"relationships": [], "total": 0}
+
+    relationships = []
+    for r in records.records:
+        rel = {
+            "source": r.get("source") or "",
+            "target": r.get("target") or "",
+            "relation_type": r.get("relation_type") or "",
+            "fact": r.get("fact") or "",
+        }
+        attrs = r.get("attributes") or {}
+        if isinstance(attrs, dict) and attrs.get("description"):
+            rel["description"] = str(attrs["description"])[:200]
+        relationships.append(rel)
+
+    return {"relationships": relationships, "total": len(relationships)}
 
 
 @router.get("/stories/{story_id}/entity/{entity_name}")
