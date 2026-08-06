@@ -313,6 +313,23 @@ export function getGraphStatus(storyId: number): Promise<GraphStatus> {
   return request(`/api/stories/${storyId}/graph-status`);
 }
 
+/** 图洞察：节点度数（中心性），供 G6 关系网络节点大小使用 */
+export function getGraphInsight(
+  storyId: number,
+): Promise<{ degrees: Record<string, number>; top: { name: string; degree: number }[] }> {
+  return request(`/api/stories/${storyId}/graph-insight`);
+}
+
+/** 两人之间的最短关系链（Cypher shortestPath） */
+export function getGraphPath(
+  storyId: number,
+  source: string,
+  target: string,
+): Promise<{ found: boolean; path: string[]; edges: { type: string; fact: string }[] }> {
+  const query = new URLSearchParams({ source, target });
+  return request(`/api/stories/${storyId}/graph-path?${query.toString()}`);
+}
+
 /** 中断正在进行的图谱构建 */
 export function cancelGraphBuild(storyId: number): Promise<{ ok: boolean }> {
   return request(`/api/stories/${storyId}/cancel-graph-build`, { method: 'POST' });

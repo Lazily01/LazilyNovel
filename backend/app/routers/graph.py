@@ -942,3 +942,99 @@ async def reset_graph(story: Story = Depends(get_owned_story)):
         logger.warning("图谱清理失败: %s", e)
 
     return {"ok": True, "message": "图谱状态已重置，可以重新构建"}
+
+
+@router.get("/stories/{story_id}/graph-insight")
+async def graph_insight(story: Story = Depends(get_owned_story)):
+    """图洞察：节点度数（中心性）+ 关键实体。
+
+    供 G6 关系网络前端使用：节点大小 = 度数（关系数），
+    一眼看出谁是核心角色/枢纽实体。
+    """
+    from app.services.novel_graph_service import get_graphiti
+    graphiti = await get_graphiti()
+    if graphiti is None:
+        return {"degrees": {}, "top": []}
+
+    group_id = f"story_{story.id}"
+    try:
+        records = await graphiti.driver.execute_query(
+            """
+            MATCH (a:Entity)-[e]->(b:Entity)
+            WHERE a.group_id = $gid AND b.group_id = $gid AND type(e) <> 'MENTIONS'
+              AND e.invalid_at IS NULL
+            UNWIND [a.name, b.name] AS name
+            WITH name, count(*) AS degree
+            RETURN name AS name, degree AS degree
+            ORDER BY degree DESC
+            """,
+            params={"gid": group_id},
+        )
+        degrees = {}
+        for r in records.records:
+            name = r.get("name") or ""
+            degree = r.get("degree") or 0
+            if name:
+                degrees[name] = degree
+        top = [
+            {"name": name, "degree": deg}
+            for name, deg in sorted(degrees.items(), key=lambda x: -x[1])[:10]
+        ]
+        return {"degrees": degrees, "top": top}
+    except Exception as exc:
+        logger.warning("图洞察计算失败: %s", exc)
+        return {"degrees": {}, "top": []}
+
+
+@router.get("/stories/{story_id}/graph-path")
+async def graph_path(
+    story: Story = Depends(get_owned_story),
+    source: str = "",
+    target: str = "",
+):
+    """两人之间的最短关系链（Cypher shortestPath）。
+
+    例：彼得 → 阿列克桑德拉 → 涅朵奇卡 → 叶菲莫夫。
+    返回路径上的节点名 + 每条关系的事实。
+    """
+    from app.exceptions import BadRequest
+    from app.services.novel_graph_service import get_graphiti
+    if not source or not target:
+        raise BadRequest("source 和 target 必填")
+
+    graphiti = await get_graphiti()
+    if graphiti is None:
+        return {"found": False, "path": [], "edges": []}
+
+    group_id = f"story_{story.id}"
+    try:
+        records = await graphiti.driver.execute_query(
+            """
+            MATCH (a:Entity {group_id: $gid, name: $source}),
+                  (b:Entity {group_id: $gid, name: $target})
+            MATCH p = shortestPath((a)-[*..8]-(b))
+            WHERE ALL(r IN relationships(p) WHERE type(r) <> 'MENTIONS')
+            RETURN [n IN nodes(p) | n.name] AS names,
+                   [r IN relationships(p) | {type: type(r), fact: r.fact}] AS rels
+            LIMIT 3
+            """,
+            params={"gid": group_id, "source": source, "target": target},
+        )
+        for r in records.records:
+            names = r.get("names") or []
+            rels = r.get("rels") or []
+            return {
+                "found": bool(names),
+                "path": names,
+                "edges": [
+                    {
+                        "type": rel.get("type", ""),
+                        "fact": (rel.get("fact") or "")[:200],
+                    }
+                    for rel in rels
+                ],
+            }
+        return {"found": False, "path": [], "edges": []}
+    except Exception as exc:
+        logger.warning("关系链查询失败: %s", exc)
+        return {"found": False, "path": [], "edges": []}
