@@ -305,7 +305,7 @@ class ChatCompletionsClient(OpenAIClient):
         else:
             self.client = client
 
-    @retry_with_backoff(max_retries=2, initial_delay=1.0, exceptions=(Exception,))
+    @retry_with_backoff(max_retries=4, initial_delay=2.0, exceptions=(Exception,))
     async def _chat_completion_with_retry(self, **kwargs: Any):
         """带重试的 chat.completions.create 调用。"""
         return await self.client.chat.completions.create(**kwargs)
