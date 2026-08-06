@@ -187,8 +187,14 @@ export default function G6GraphCanvas({ nodes, edges, selectedName, pathNodes, l
     const selected = selectedRef.current;
     const path = pathRef.current;
 
-    // 恢复所有节点/边状态
-    graph.setElementState('all', []);
+    const edgeIds = edges.map((e) => `${e.source}->${e.target}`);
+    const nodeIds = nodes.map((n) => n.name);
+
+    // 批量重置所有状态（G6 v5 无 'all' 选择器，用 Record 批量形式）
+    const resetMap: Record<string, string[]> = {};
+    [...nodeIds, ...edgeIds].forEach((id) => { resetMap[id] = []; });
+    void graph.setElementState(resetMap);
+
     if (selected) {
       // 高亮选中节点及其邻接
       const neighborNames = new Set<string>([selected]);
@@ -196,36 +202,32 @@ export default function G6GraphCanvas({ nodes, edges, selectedName, pathNodes, l
         if (e.source === selected) neighborNames.add(e.target);
         if (e.target === selected) neighborNames.add(e.source);
       });
-      nodes.forEach((n) => {
-        if (n.name === selected) {
-          graph.setElementState(n.name, ['selected']);
-        } else if (neighborNames.has(n.name)) {
-          graph.setElementState(n.name, []);
-        } else {
-          graph.setElementState(n.name, ['dimmed']);
-        }
+      const nodeStates: Record<string, string[]> = {};
+      nodeIds.forEach((name) => {
+        if (name === selected) nodeStates[name] = ['selected'];
+        else if (!neighborNames.has(name)) nodeStates[name] = ['dimmed'];
+        else nodeStates[name] = [];
       });
+      const edgeStates: Record<string, string[]> = {};
       edges.forEach((e) => {
         const id = `${e.source}->${e.target}`;
-        if (e.source === selected || e.target === selected) {
-          graph.setElementState(id, ['active']);
-        } else if (neighborNames.has(e.source) && neighborNames.has(e.target)) {
-          graph.setElementState(id, []);
-        } else {
-          graph.setElementState(id, ['dimmed']);
-        }
+        if (e.source === selected || e.target === selected) edgeStates[id] = ['active'];
+        else if (!(neighborNames.has(e.source) && neighborNames.has(e.target))) edgeStates[id] = ['dimmed'];
+        else edgeStates[id] = [];
       });
+      void graph.setElementState({ ...nodeStates, ...edgeStates });
     } else if (path && path.size > 0) {
       // 路径高亮：路径上的节点/边高亮，其余变暗
-      nodes.forEach((n) => {
-        if (path.has(n.name)) graph.setElementState(n.name, ['selected']);
-        else graph.setElementState(n.name, ['dimmed']);
+      const nodeStates: Record<string, string[]> = {};
+      nodeIds.forEach((name) => {
+        nodeStates[name] = path.has(name) ? ['selected'] : ['dimmed'];
       });
+      const edgeStates: Record<string, string[]> = {};
       edges.forEach((e) => {
         const id = `${e.source}->${e.target}`;
-        if (path.has(e.source) && path.has(e.target)) graph.setElementState(id, ['active']);
-        else graph.setElementState(id, ['dimmed']);
+        edgeStates[id] = path.has(e.source) && path.has(e.target) ? ['active'] : ['dimmed'];
       });
+      void graph.setElementState({ ...nodeStates, ...edgeStates });
     }
   }, [selectedName, pathNodes, nodes, edges]);
 
