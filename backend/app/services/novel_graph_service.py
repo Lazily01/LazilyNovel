@@ -142,7 +142,11 @@ NOVEL_EXTRACTION_INSTRUCTIONS = """
 注意：
 1. 角色名必须使用全名/常用名，不要带"同学""小姐""老板"等称谓后缀
    正确：秦朝 ｜ 错误：秦朝同学、秦老板
-2. 同一个角色在不同章节出现时，必须使用一致的名字
+2. 【名字一致性——极其重要】同一个角色在全文出现时，必须始终使用完全相同的名字：
+   - 禁止用不同叫法指代同一人（"卡佳"和"公爵的女儿"和"卡佳小姐"必须统一为一个名字）
+   - 如果角色有全名+简称（如"叶戈尔·叶菲莫夫"简称"叶菲莫夫"），全篇统一用全名或统一用简称，禁止混用
+   - 不确定是否同一人时，优先合并为同一名字，不要创建近似实体
+   - 关系提取时引用的实体名，必须和实体列表里的名字逐字一致（否则关系会被丢弃）
 3. 伏笔状态必须准确标注：
    - pending（已埋）：刚在本章首次埋下，尚未有任何回应
    - paid_off（已收）：之前埋下的伏笔在本章被明确回应/揭晓
@@ -150,6 +154,8 @@ NOVEL_EXTRACTION_INSTRUCTIONS = """
    重要：如果一条伏笔在前几章是 pending，但本章给出了回应，必须将其 status 改为 paid_off 并说明回应的内容
    重要：如果一条伏笔在前几章是 pending，本章继续铺垫但未揭晓，保持 pending 并更新 content 补充新的铺垫细节
 4. 性格和动机要基于文本描述，不要臆造
+5. 关系提取要全面：找出所有角色之间的明确关系（亲属/敌对/师徒/主仆/爱慕/共事等），
+   以及角色与势力、地点、事件、伏笔的关联。宁可多提，不要遗漏明显关系。
 """
 
 
@@ -491,8 +497,28 @@ async def search_graph(
     try:
         # Graphiti 较新版本 search_ 不再接受 num_results 参数，改用 SearchConfig.limit。
         # 兼容写法：构造一个带 limit 的 SearchConfig 传入。
-        from graphiti_core.search.search_config import SearchConfig
-        config = SearchConfig(limit=num_results)
+        # reranker 用 cross_encoder（复用聊天模型，比默认 rrf 更准，MiroFish 同款）
+        # + mmr 去重（避免结果全是同一主题的相似事实）。
+        from graphiti_core.search.search_config import (
+            EdgeReranker,
+            EdgeSearchConfig,
+            EdgeSearchMethod,
+            NodeReranker,
+            NodeSearchConfig,
+            NodeSearchMethod,
+            SearchConfig,
+        )
+        edge_search = EdgeSearchConfig(
+            search_methods=[EdgeSearchMethod.cosine_similarity, EdgeSearchMethod.bm25],
+            reranker=EdgeReranker.cross_encoder,
+            mmr_lambda=0.6,
+        )
+        node_search = NodeSearchConfig(
+            search_methods=[NodeSearchMethod.cosine_similarity, NodeSearchMethod.bm25],
+            reranker=NodeReranker.cross_encoder,
+            mmr_lambda=0.6,
+        )
+        config = SearchConfig(limit=num_results, edge_config=edge_search, node_config=node_search)
         results = await graphiti.search_(
             query=query,
             group_ids=[group_id],
@@ -538,6 +564,122 @@ async def search_graph(
     except Exception as e:
         logger.error("图谱检索失败: %s", e)
         return {"nodes": [], "edges": [], "episodes": []}
+
+
+async def merge_duplicate_entities(story_id: int) -> dict:
+    """合并同名重复实体（全图跨章去重）。
+
+    背景：Graphiti 增量灌入时，跨章同名实体因上下文窗口限制可能未被
+    合并（如 3 个"卡佳"节点）。本函数直接按 name 归组合并：
+    - 保留最早创建的节点（合并 attributes/summary）
+    - 把其他节点的所有关系（含 MENTIONS）转移到保留节点（保留原关系类型）
+    - 删除重复节点
+
+    返回 {"merged": n, "removed": m}。
+    """
+    graphiti = await get_graphiti()
+    if graphiti is None:
+        return {"merged": 0, "removed": 0}
+
+    group_id = f"story_{story_id}"
+    merged = 0
+    removed = 0
+    try:
+        # 找出所有重名实体（按名字分组，>1 的组需要合并）
+        records = await graphiti.driver.execute_query(
+            """
+            MATCH (n:Entity)
+            WHERE n.group_id = $gid
+            WITH n.name AS name, collect(n) AS nodes
+            WHERE size(nodes) > 1
+            RETURN name, [x IN nodes | x.uuid] AS uuids
+            """,
+            params={"gid": group_id},
+        )
+        for r in records.records:
+            uuids = r.get("uuids") or []
+            if len(uuids) < 2:
+                continue
+            keep_uuid = uuids[0]
+            for dup_uuid in uuids[1:]:
+                await _merge_one_duplicate(graphiti, keep_uuid, dup_uuid, group_id)
+                removed += 1
+            merged += 1
+        if removed > 0:
+            logger.info(
+                "图谱实体合并 story=%s: %d 组重复, 删除 %d 个节点",
+                story_id, merged, removed,
+            )
+        return {"merged": merged, "removed": removed}
+    except Exception as e:
+        logger.warning("图谱实体合并失败 story=%s: %s", story_id, e)
+        return {"merged": 0, "removed": 0}
+
+
+async def _merge_one_duplicate(graphiti, keep_uuid: str, dup_uuid: str, group_id: str) -> None:
+    """把一个重复节点合并进保留节点（转移全部关系后删除）。"""
+    # 1. 转移出边：读出 (类型, 目标uuid, 属性)，在保留节点上重建
+    out_records = await graphiti.driver.execute_query(
+        """
+        MATCH (a:Entity {uuid: $dup})-[e]->(b:Entity)
+        RETURN type(e) AS t, b.uuid AS target, properties(e) AS props
+        """,
+        params={"dup": dup_uuid},
+    )
+    for rec in out_records.records:
+        t = rec.get("t") or "MENTIONS"
+        target = rec.get("target")
+        props = rec.get("props") or {}
+        if not target:
+            continue
+        await graphiti.driver.execute_query(
+            f"""
+            MATCH (a:Entity {{uuid: $keep}}), (b:Entity {{uuid: $target}})
+            MERGE (a)-[r:`{t}`]->(b)
+            SET r = $props
+            """,
+            params={"keep": keep_uuid, "target": target, "props": props},
+        )
+
+    # 2. 转移入边：读出 (源uuid, 类型, 属性)，重建到保留节点
+    in_records = await graphiti.driver.execute_query(
+        """
+        MATCH (a:Entity)-[e]->(b:Entity {uuid: $dup})
+        RETURN a.uuid AS source, type(e) AS t, properties(e) AS props
+        """,
+        params={"dup": dup_uuid},
+    )
+    for rec in in_records.records:
+        t = rec.get("t") or "MENTIONS"
+        source = rec.get("source")
+        props = rec.get("props") or {}
+        if not source:
+            continue
+        await graphiti.driver.execute_query(
+            f"""
+            MATCH (a:Entity {{uuid: $source}}), (b:Entity {{uuid: $keep}})
+            MERGE (a)-[r:`{t}`]->(b)
+            SET r = $props
+            """,
+            params={"source": source, "keep": keep_uuid, "props": props},
+        )
+
+    # 3. 合并 summary/attributes（保留节点缺什么补什么）
+    await graphiti.driver.execute_query(
+        """
+        MATCH (keep:Entity {uuid: $keep}), (dup:Entity {uuid: $dup})
+        SET keep.summary = CASE
+              WHEN keep.summary IS NULL OR keep.summary = '' THEN dup.summary
+              ELSE keep.summary END
+        """,
+        params={"keep": keep_uuid, "dup": dup_uuid},
+    )
+
+    # 4. 删除重复节点
+    await graphiti.driver.execute_query(
+        "MATCH (n:Entity {uuid: $dup}) DETACH DELETE n",
+        params={"dup": dup_uuid},
+    )
 
 
 async def get_all_characters(story_id: int) -> list[dict]:
