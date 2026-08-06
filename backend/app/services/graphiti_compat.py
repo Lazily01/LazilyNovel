@@ -16,6 +16,7 @@ import logging
 import re
 from typing import Any
 
+import httpx
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel
@@ -293,7 +294,14 @@ class ChatCompletionsClient(OpenAIClient):
             config = LLMConfig()
 
         if client is None:
-            self.client = AsyncOpenAI(api_key=config.api_key, base_url=config.base_url)
+            # timeout 必须显式设置：AsyncOpenAI 默认无超时，DeepSeek 等
+            # 端点请求挂起时线程会永久卡死（任务无响应、中断无效、CPU≈0）。
+            # 120s 连接 + 300s 读取：单章抽取（多次 LLM 调用）较长，但不能无限等。
+            self.client = AsyncOpenAI(
+                api_key=config.api_key,
+                base_url=config.base_url,
+                timeout=httpx.Timeout(connect=120.0, read=300.0, write=120.0, pool=120.0),
+            )
         else:
             self.client = client
 
