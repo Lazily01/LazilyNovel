@@ -28,8 +28,10 @@ import {
   buildStoryGraph,
   buildVolumeGraph,
   cancelGraphBuild,
+  getActiveBuildTask,
   getGraphStatus,
   getTaskStatus,
+  type GraphBuildTaskStarted,
   type GraphStatus,
 } from '../../lib/api/stories';
 
@@ -64,6 +66,7 @@ export default function GraphStatusBar({
   const [buildMessage, setBuildMessage] = useState<string>('');
   const [confirmFull, setConfirmFull] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [parallelBatch, setParallelBatch] = useState(3);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // 全量构建确认弹窗打开期间暂存的并行度（弹窗确认后传给 startBuild）
   const pendingParallel = useRef<number | undefined>(undefined);
@@ -85,6 +88,27 @@ export default function GraphStatusBar({
     refreshStatus();
   }, [storyId]);
 
+  // 挂载时恢复进行中任务：刷新/切页回来仍能看到同步进度
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const active = await getActiveBuildTask(storyId);
+        if (cancelled || !active?.task_id) return;
+        setBuilding(true);
+        setBuildProgress(active.progress ?? 0);
+        setBuildMessage(active.message ?? '');
+        pollTask(active.task_id);
+      } catch {
+        // 接口失败不致命
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storyId]);
+
   // 轮询 task 进度
   const pollTask = (taskId: string) => {
     if (pollRef.current) clearInterval(pollRef.current);
@@ -96,16 +120,22 @@ export default function GraphStatusBar({
         if (task.status === 'completed') {
           stopPoll();
           setBuilding(false);
-          const failed: Array<{ name?: string }> =
-            (task.result as { failed_details?: Array<{ name?: string }> } | undefined)?.failed_details ?? [];
-          if (failed.length > 0) {
-            const names = failed.map((f: { name?: string }) => f.name).filter(Boolean).join('、');
-            toast.warning(
-              `同步完成，但 ${failed.length} 段灌入失败`,
-              { description: names ? `失败章节：${names.slice(0, 100)}` : undefined },
-            );
+          const result = task.result as { cancelled?: boolean; failed_details?: Array<{ name?: string; error?: string }> } | undefined;
+          if (result?.cancelled) {
+            // 中断 ≠ 成功：告知已中断，保留已灌入的章节
+            toast.info('已中断，保留已灌入的章节');
           } else {
-            toast.success('作品记忆同步完成');
+            const failed = result?.failed_details ?? [];
+            if (failed.length > 0) {
+              const names = failed.map((f) => f.name).filter(Boolean).join('、');
+              const firstError = failed[0]?.error;
+              toast.warning(
+                `同步完成，但 ${failed.length} 段灌入失败`,
+                { description: firstError ? `原因：${firstError.slice(0, 120)}` : (names ? `失败章节：${names.slice(0, 100)}` : undefined) },
+              );
+            } else {
+              toast.success('作品记忆同步完成');
+            }
           }
           refreshStatus();
           onGraphBuilt?.();
@@ -143,7 +173,7 @@ export default function GraphStatusBar({
     setBuildProgress(0);
     setBuildMessage('正在提交…');
     try {
-      let result: { task_id?: string; status?: string; message?: string } | undefined;
+      let result: GraphBuildTaskStarted | undefined;
       if (kind === 'chapter' && currentChapterId) {
         result = await buildChapterGraph(storyId, currentChapterId, parallelBatch);
       } else if (kind === 'volume' && currentVolumeId) {
@@ -154,9 +184,15 @@ export default function GraphStatusBar({
       if (result?.task_id) {
         pollTask(result.task_id);
       } else if (result?.status === 'conflict') {
-        // 防双跑：同作品已有同步任务在进行中
-        setBuilding(false);
-        toast.info(result.message || '该作品已有同步任务在进行中');
+        // 防双跑：同作品已有同步任务——接管其进度（后端返回进行中任务 id）
+        toast.info(result.message || '该作品已有同步任务正在进行中');
+        if (result.task_id) {
+          setBuildProgress(0);
+          setBuildMessage('正在同步…');
+          pollTask(result.task_id);
+        } else {
+          setBuilding(false);
+        }
       } else {
         // 没有 task_id（理论上不会发生，但兜底）
         setBuilding(false);
@@ -249,14 +285,16 @@ export default function GraphStatusBar({
                 currentChapterId={currentChapterId}
                 currentVolumeId={currentVolumeId}
                 chaptersCount={chaptersCount}
+                parallelBatch={parallelBatch}
+                onParallelBatchChange={setParallelBatch}
                 onClose={() => setInfoOpen(false)}
-                onPick={(kind, parallelBatch) => {
+                onPick={(kind, pickedParallel) => {
                   setInfoOpen(false);
                   if (kind === 'full') {
                     setConfirmFull(true);
-                    pendingParallel.current = parallelBatch;
+                    pendingParallel.current = pickedParallel;
                   } else {
-                    startBuild(kind, parallelBatch);
+                    startBuild(kind, pickedParallel);
                   }
                 }}
               />
@@ -287,14 +325,16 @@ export default function GraphStatusBar({
               currentChapterId={currentChapterId}
               currentVolumeId={currentVolumeId}
               chaptersCount={chaptersCount}
+              parallelBatch={parallelBatch}
+              onParallelBatchChange={setParallelBatch}
               onClose={() => setInfoOpen(false)}
-              onPick={(kind, parallelBatch) => {
+              onPick={(kind, pickedParallel) => {
                 setInfoOpen(false);
                 if (kind === 'full') {
                   setConfirmFull(true);
-                  pendingParallel.current = parallelBatch;
+                  pendingParallel.current = pickedParallel;
                 } else {
-                  startBuild(kind, parallelBatch);
+                  startBuild(kind, pickedParallel);
                 }
               }}
             />
@@ -324,16 +364,19 @@ function SyncExplainDialog({
   currentChapterId,
   currentVolumeId,
   chaptersCount,
+  parallelBatch,
+  onParallelBatchChange,
   onClose,
   onPick,
 }: {
   currentChapterId?: number | null;
   currentVolumeId?: number | null;
   chaptersCount?: number;
+  parallelBatch: number;
+  onParallelBatchChange: (value: number) => void;
   onClose: () => void;
   onPick: (kind: BuildKind, parallelBatch?: number) => void;
 }) {
-  const [parallelBatch, setParallelBatch] = useState(3);
   // 费用预估：每章 ≈ 2.5 万 token（输入 2 万 + 输出 5 千），
   // 按 DeepSeek 单价估算（输入 1 元/M、输出 3 元/M）。
   const estimatedTokens = chaptersCount ? Math.round(chaptersCount * 2.5) : 0;
@@ -387,7 +430,7 @@ function SyncExplainDialog({
             </div>
             <select
               value={parallelBatch}
-              onChange={(e) => setParallelBatch(Number(e.target.value))}
+              onChange={(e) => onParallelBatchChange(Number(e.target.value))}
               className="h-8 shrink-0 rounded-lg border border-stone-200 bg-white px-2 text-xs text-stone-600 outline-none transition focus:border-emerald-500"
               aria-label="并行章节数"
             >
@@ -467,8 +510,8 @@ function ConfirmFullDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  // 粗略估算：每章约 20-40 秒
-  const estMinutes = Math.max(1, Math.round((chaptersCount * 30) / 60));
+  // 粗略估算：每章 1-4 分钟（含并行/限流波动），按 2 分钟算
+  const estMinutes = Math.max(1, Math.round(chaptersCount * 2));
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
       <div className="bg-white rounded-2xl shadow-xl max-w-sm w-full mx-4 p-5">

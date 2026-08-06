@@ -100,7 +100,7 @@ export function useAutoGraphBuild(storyId: number): AutoGraphBuildState & AutoGr
           stopPoll();
           pollRef.current = setInterval(async () => {
             try {
-              const task = await getTaskStatus(resp.task_id);
+              const task = await getTaskStatus(resp.task_id as string);
               setProgress(task.progress ?? 0);
               setMessage(task.message || '处理中…');
               if (task.status === 'completed') {

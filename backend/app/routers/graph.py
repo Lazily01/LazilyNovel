@@ -117,19 +117,21 @@ async def _build_graph_for_chapters(
 ) -> dict:
     from app.services.task_manager import TaskManager, TaskStatus
 
-    # 防双跑：同 story 已有 processing 的 build_graph 任务时拒绝新任务
-    # （连点两次同步会跑两个任务，重复灌入浪费 LLM 费用）。
+    # 防双跑（原子）：同 story 已有 processing 的 build_graph 任务时不创建，
+    # 返回进行中任务的 task_id 供前端接管进度轮询。
     tm = TaskManager()
-    for t in tm.list_tasks(task_type="build_graph", limit=20):
-        if (
-            t.status == TaskStatus.PROCESSING
-            and t.metadata.get("story_id") == story.id
-        ):
-            return {
-                "task_id": None,
-                "status": "conflict",
-                "message": "该作品已有同步任务正在进行中，请等待完成或先中断",
-            }
+    task_id = tm.create_task_if_not_running("build_graph", story.id)
+    if task_id is None:
+        existing = None
+        for t in tm.list_tasks(task_type="build_graph", limit=20):
+            if t.status == TaskStatus.PROCESSING and t.metadata.get("story_id") == story.id:
+                existing = t
+                break
+        return {
+            "task_id": existing.task_id if existing else None,
+            "status": "conflict",
+            "message": "该作品已有同步任务正在进行中，已接管其进度",
+        }
 
     chapters_data = [
         {
@@ -145,8 +147,6 @@ async def _build_graph_for_chapters(
     from app.utils.chapter_truncate import smart_truncate_graph
     chapters_data = smart_truncate_graph(chapters_data)
     logger.info("图谱构建 story_id=%s chapters=%d", story.id, len(chapters_data))
-
-    task_id = tm.create_task(task_type="build_graph", metadata={"story_id": story.id})
 
     story_id_val = story.id
     genre = story.genre or ""
@@ -189,15 +189,9 @@ async def _build_graph_for_chapters(
                 )
                 return
 
-            tm.complete_task(task_id, {
-                "story_id": story_id_val,
-                "total_entities": total_entities,
-                "total_edges": result.get("total_edges", 0),
-                "failed_chunks": failed_chunks,
-                "failed_details": failed_details,
-            })
-
-            # ── 伏笔状态对账：检测增量灌入引起的状态转移 ──
+            # ── 数据整理必须先于 complete_task：否则前端收到 completed 后
+            #    刷新，拿到的是「合并前/对账前」的中间态数据（多个重名实体、
+            #    伏笔状态未更新）。先整理完再报完成。 ──
             if chapters_ingested > 0:
                 try:
                     last_ch_number = chapters[-1].chapter_number if chapters else None
@@ -207,19 +201,25 @@ async def _build_graph_for_chapters(
                 except Exception as e:
                     logger.warning("伏笔对账异常(非致命): %s", e)
 
-            # ── 全图实体合并：跨章同名实体去重（增量灌入的上下文窗口限制
-            #    导致跨章同名实体可能未被合并，如多个"卡佳"节点） ──
             if chapters_ingested > 0:
                 try:
                     from app.services.novel_graph_service import merge_duplicate_entities
-                    result = await merge_duplicate_entities(story_id_val)
-                    if result.get("removed"):
+                    merge_result = await merge_duplicate_entities(story_id_val)
+                    if merge_result.get("removed"):
                         logger.info(
                             "全图实体合并完成 story=%s: 删除 %d 个重复节点",
-                            story_id_val, result["removed"],
+                            story_id_val, merge_result["removed"],
                         )
                 except Exception as e:
                     logger.warning("全图实体合并异常(非致命): %s", e)
+
+            tm.complete_task(task_id, {
+                "story_id": story_id_val,
+                "total_entities": total_entities,
+                "total_edges": result.get("total_edges", 0),
+                "failed_chunks": failed_chunks,
+                "failed_details": failed_details,
+            })
         except Exception as e:
             tm.fail_task(task_id, str(e))
 
@@ -228,6 +228,30 @@ async def _build_graph_for_chapters(
     asyncio.create_task(_build_graph_bg())
 
     return {"task_id": task_id, "status": "processing", "message": "图谱构建任务已启动"}
+
+
+@router.get("/stories/{story_id}/build-graph-active")
+async def active_build_task(story: Story = Depends(get_owned_story)):
+    """返回该作品进行中的图谱构建任务（若有）。
+
+    前端刷新/切页后恢复进度轮询用：挂载时查一次，有 processing 任务
+    则接管轮询，避免「同步跑着但用户看不到进度」。
+    """
+    from app.services.task_manager import TaskManager, TaskStatus
+
+    tm = TaskManager()
+    for t in tm.list_tasks(task_type="build_graph", limit=20):
+        if (
+            t.status == TaskStatus.PROCESSING
+            and t.metadata.get("story_id") == story.id
+        ):
+            return {
+                "task_id": t.task_id,
+                "progress": t.progress,
+                "message": t.message,
+                "status": "processing",
+            }
+    return {"task_id": None, "status": "none"}
 
 
 # ─── 实体查询 ──────────────────────────────────────────

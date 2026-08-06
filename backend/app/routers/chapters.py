@@ -177,10 +177,10 @@ async def update_chapter_content(
             content = re.sub(r"<[^>]+>", "", str(novel_content)).strip()
             if len(content) < 50:
                 return
-            # 幂等：内容未变（hash 相同）则跳过重灌，避免每次保存都重复灌入
+            # 幂等：内容未变（整章 hash 相同）则跳过重灌，避免每次保存都重复灌入
             graphiti = await get_graphiti()
             episode_name = f"第{bg_chapter_index + 1}章 {bg_chapter_title}"
-            if await should_skip_chapter_ingest(graphiti, bg_story_id, episode_name, content[:4000]):
+            if await should_skip_chapter_ingest(graphiti, bg_story_id, episode_name, content):
                 from app.core.logging import get_logger
                 get_logger("chapters").info(
                     "增量图谱更新跳过（内容未变）chapter_id=%s", bg_chapter_id
