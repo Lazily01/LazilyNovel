@@ -12,6 +12,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
 
 # 跟 test_split_novel.py 同样的 stub 策略
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -26,11 +28,15 @@ for stub_name in ("PIL", "PIL.Image", "sentence_transformers", "graphiti_core"):
         except Exception:
             sys.modules[stub_name] = types.ModuleType("stub")  # type: ignore[arg-type]
 
+from app.services import consistency_service  # noqa: E402
 from app.services.consistency_service import (  # noqa: E402
+    ConsistencyParseError,
     _format_world_state,
     _parse_findings,
     _strip_html,
+    check_chapter_consistency,
 )
+from app.services.text_model import TextModelConfig  # noqa: E402
 
 
 class TestStripHtml:
@@ -123,3 +129,72 @@ class TestFormatWorldState:
         assert "角色19" in out
         assert "角色20" not in out
         assert "角色25" not in out
+
+
+class TestCheckChapterConsistency:
+    @pytest.fixture()
+    def config(self):
+        return TextModelConfig(
+            base_url="https://example.com/v1",
+            model="test-model",
+            api_key="test-key",
+        )
+
+    @pytest.mark.asyncio
+    async def test_empty_world_state_returns_without_model_call(self, config, monkeypatch):
+        async def should_not_run(*args, **kwargs):
+            raise AssertionError("empty memory must not call the model")
+
+        monkeypatch.setattr(consistency_service, "complete_chat", should_not_run)
+        result = await check_chapter_consistency("<p>" + "正文" * 30 + "</p>", {}, config)
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_invalid_model_json_is_not_reported_as_no_conflicts(self, config, monkeypatch):
+        async def invalid_result(*args, **kwargs):
+            return "模型暂时无法判断"
+
+        monkeypatch.setattr(consistency_service, "complete_chat", invalid_result)
+        with pytest.raises(ConsistencyParseError):
+            await check_chapter_consistency(
+                "<p>" + "正文" * 30 + "</p>",
+                {"characters": [{"name": "林浪"}]},
+                config,
+            )
+
+    @pytest.mark.asyncio
+    async def test_model_sentence_must_exist_in_chapter(self, config, monkeypatch):
+        async def hallucinated_sentence(*args, **kwargs):
+            return '[{"sentence":"正文里不存在","issue":"冲突","severity":"high"}]'
+
+        monkeypatch.setattr(consistency_service, "complete_chat", hallucinated_sentence)
+        with pytest.raises(ConsistencyParseError):
+            await check_chapter_consistency(
+                "<p>" + "正文" * 30 + "</p>",
+                {"characters": [{"name": "林浪"}]},
+                config,
+            )
+
+
+def test_dynamic_ontology_model_from_schema():
+    """动态本体：JSON schema → Pydantic 模型，pydantic-core schema 可生成。
+
+    回归：__annotations__ 曾写成 (str, Field(...)) 元组，导致
+    "Unable to generate pydantic-core schema" 异常，动态本体一直
+    降级到通用本体（每次同步日志都有 WARNING）。
+    """
+    from app.services.novel_graph_service import _pydantic_model_from_schema
+
+    schema = {
+        "name": "JianghuFigure",
+        "attributes": [
+            {"name": "full_name", "description": "角色全名"},
+            {"name": "sect", "description": "所属门派"},
+        ],
+    }
+    Model = _pydantic_model_from_schema("JianghuFigure", schema)
+    # pydantic-core schema 必须可生成（旧实现在此抛异常）
+    props = Model.model_json_schema().get("properties", {})
+    assert "full_name" in props and "sect" in props
+    m = Model(full_name="张三", sect="华山派")
+    assert m.full_name == "张三" and m.sect == "华山派"
