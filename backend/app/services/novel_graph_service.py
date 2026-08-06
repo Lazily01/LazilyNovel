@@ -703,6 +703,25 @@ _ALIAS_GROUP_PROMPT = """你是小说人物识别专家。下面是一部小说�
 {entities}"""
 
 
+# 称谓/视角词黑名单：这些名字优先被合并进真名，而不是保留
+#（如「主角」应并入「涅朵奇卡」而非反过来）。
+_ALIAS_WEAK_NAMES = (
+    "主角", "叙述者", "讲述者", "旁白", "我", "继父", "母亲", "妈妈",
+    "父亲", "爸爸", "养母", "养父", "爷爷", "奶奶", "外公", "外婆",
+    "哥哥", "姐姐", "弟弟", "妹妹", "叔叔", "阿姨", "舅舅", "姑姑",
+)
+
+
+def _alias_name_priority(name: str) -> int:
+    """别名归并的名字保留优先级：真名/全名 > 称谓/视角词。"""
+    if name in _ALIAS_WEAK_NAMES:
+        return 0
+    # 全名（含·）或较长名优先；同等条件下更长的名字更可能是完整称呼
+    if "·" in name or len(name) >= 4:
+        return 2 + (1 if len(name) >= 6 else 0)
+    return 1
+
+
 async def merge_alias_entities(story_id: int) -> dict:
     """LLM 别名归并：把「指代同一人」的实体合并（真名 vs 称谓/视角词）。
 
@@ -845,22 +864,7 @@ async def merge_alias_entities(story_id: int) -> dict:
                 if not name_to_uuid[name]:
                     name_to_uuid[name].append(e["uuid"])
 
-        # 称谓/视角词黑名单：这些名字优先被合并进真名，而不是保留
-        #（如「主角」应并入「涅朵奇卡」而非反过来）。
-        _ALIAS_WEAK_NAMES = (
-            "主角", "叙述者", "讲述者", "旁白", "我", "继父", "母亲", "妈妈",
-            "父亲", "爸爸", "养母", "养父", "爷爷", "奶奶", "外公", "外婆",
-            "哥哥", "姐姐", "弟弟", "妹妹", "叔叔", "阿姨", "舅舅", "姑姑",
-        )
-
-        def _name_priority(name: str) -> int:
-            """名字保留优先级：真名/全名 > 称谓/视角词。"""
-            if name in _ALIAS_WEAK_NAMES:
-                return 0
-            # 全名（含·或更长）优先
-            if "·" in name or len(name) >= 4:
-                return 2
-            return 1
+        # 组内选「最优名」作为保留目标（真名优先），其余合并进来
 
         removed = 0
         merged_groups = 0
@@ -871,7 +875,7 @@ async def merge_alias_entities(story_id: int) -> dict:
             names_in_group = [n for n in group if n in name_to_uuid]
             if len(names_in_group) < 2:
                 continue
-            keep_name = max(names_in_group, key=_name_priority)
+            keep_name = max(names_in_group, key=_alias_name_priority)
             keep_uuid = name_to_uuid[keep_name][0]
             group_removed = 0
             for name in names_in_group:
