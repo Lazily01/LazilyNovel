@@ -1521,7 +1521,14 @@ async def _generate_dynamic_ontology(
         {"role": "user", "content": "请生成本体定义。"},
     ]
 
-    raw = await complete_chat(messages, cfg, timeout=60, max_tokens=4096)
+    # 超时 120s + 空响应重试：动态本体 prompt 长，慢端点 60s 内常
+    # ReadTimeout（曾导致动态本体反复降级到通用本体）
+    raw = None
+    for attempt in range(3):
+        raw = await complete_chat(messages, cfg, timeout=120, max_tokens=4096)
+        if raw:
+            break
+        logger.warning("动态本体 LLM 空响应，重试 %d/2", attempt + 1)
     if not raw:
         logger.warning("动态本体：LLM 返回空")
         return None
