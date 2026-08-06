@@ -370,6 +370,7 @@ async def ingest_chapters(
     total_entities = 0
     total_edges = 0
     failed_chunks = 0
+    failed_details: list[dict] = []
     all_episode_uuids: list[str] = []
     completed_chapters = 0
     cancelled = False  # 是否被用户中断
@@ -413,14 +414,14 @@ async def ingest_chapters(
     async def _ingest_single_chapter(
         ch: dict,
         prev_episode_uuids: list[str] | None,
-    ) -> tuple[list[str], int, int, int]:
-        """灌入单个章节（内部串行处理分段），返回 (episode_uuids, entities, edges, failed)。"""
+    ) -> tuple[list[str], int, int, list[dict]]:
+        """灌入单个章节（内部串行处理分段），返回 (episode_uuids, entities, edges, failed_details)。"""
         idx = ch["index"]
         title = ch["title"]
         chapter_uuids: list[str] = []
         ch_entities = 0
         ch_edges = 0
-        ch_failed = 0
+        ch_failed: list[dict] = []
 
         for chunk_idx, chunk in enumerate(ch["chunks"]):
             if is_graph_build_cancelled(story_id):
@@ -462,7 +463,7 @@ async def ingest_chapters(
                 ch_edges += n_edges
                 logger.info("章节 '%s' 灌入完成: %d 实体, %d 关系", name, n_nodes, n_edges)
             except Exception as e:
-                ch_failed += 1
+                ch_failed.append({"name": name, "error": str(e)[:200]})
                 logger.error("章节 '%s' 灌入失败: %s", name, e)
 
         return chapter_uuids, ch_entities, ch_edges, ch_failed
@@ -489,7 +490,8 @@ async def ingest_chapters(
             with _counter_lock:
                 total_entities += ce
                 total_edges += cg
-                failed_chunks += cf
+                failed_chunks += len(cf)
+                failed_details.extend(cf)
                 completed_chapters += 1
 
             if progress_callback:
@@ -505,6 +507,7 @@ async def ingest_chapters(
         "total_entities": total_entities,
         "total_edges": total_edges,
         "failed_chunks": failed_chunks,
+        "failed_details": failed_details[:20],
         "cancelled": cancelled,
         "episode_uuids": all_episode_uuids,
     }
