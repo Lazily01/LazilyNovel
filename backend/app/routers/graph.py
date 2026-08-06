@@ -431,6 +431,7 @@ async def list_graph_relationships(story: Story = Depends(get_owned_story)):
             RETURN a.name AS source, b.name AS target,
                    labels(a) AS source_labels, labels(b) AS target_labels,
                    type(e) AS relation_type, e.fact AS fact,
+                   e.episodes AS episodes,
                    e.attributes AS attributes
             ORDER BY relation_type, source, target
             LIMIT 200
@@ -441,8 +442,33 @@ async def list_graph_relationships(story: Story = Depends(get_owned_story)):
         logger.warning("读取图谱业务关系失败: %s", exc)
         return {"relationships": [], "total": 0, "source": "unavailable"}
 
+    # episode UUID → 章节号（Episodic 节点名形如「第N章 <标题>」）
+    episode_uuid_to_chapter: dict[str, int] = {}
+    try:
+        all_ep_uuids = {u for r in records.records for u in (r.get("episodes") or [])}
+        if all_ep_uuids:
+            ep_records = await graphiti.driver.execute_query(
+                """
+                MATCH (e:Episodic) WHERE e.uuid IN $uuids
+                RETURN e.uuid AS uuid, e.name AS name
+                """,
+                params={"uuids": list(all_ep_uuids)},
+            )
+            for r in ep_records.records:
+                m = re.match(r"^第(\d+)章", r.get("name") or "")
+                if m:
+                    episode_uuid_to_chapter[r.get("uuid")] = int(m.group(1))
+    except Exception as exc:
+        logger.warning("关系章节出处解析失败(非致命): %s", exc)
+
     relationships = []
     for r in records.records:
+        episodes = r.get("episodes") or []
+        chapters = sorted({
+            episode_uuid_to_chapter[u]
+            for u in episodes
+            if u in episode_uuid_to_chapter
+        })
         rel = {
             "source": r.get("source") or "",
             "target": r.get("target") or "",
@@ -451,6 +477,7 @@ async def list_graph_relationships(story: Story = Depends(get_owned_story)):
             "source_type": _first_entity_label(r.get("source_labels")),
             "target_type": _first_entity_label(r.get("target_labels")),
             "mode": "direct",
+            "chapters": chapters,
         }
         attrs = r.get("attributes") or {}
         if isinstance(attrs, dict) and attrs.get("description"):
@@ -490,9 +517,15 @@ async def list_graph_relationships(story: Story = Depends(get_owned_story)):
         target = r.get("target") or ""
         if not source or not target:
             continue
-        chapters = [str(ch) for ch in (r.get("chapters") or []) if ch]
+        # 共现分支的 chapters 是「第N章 <标题>」名，统一解析成数字数组
+        raw_chapters = r.get("chapters") or []
+        chapters = sorted({
+            int(m.group(1))
+            for name in raw_chapters
+            if (m := re.match(r"^第(\d+)章", str(name)))
+        })
         count = r.get("chapter_count") or len(chapters)
-        chapter_text = "、".join(chapters[:3])
+        chapter_text = "、".join(f"第{c}章" for c in chapters[:3])
         if len(chapters) > 3:
             chapter_text += "等"
         relationships.append({
@@ -519,6 +552,58 @@ def _first_entity_label(labels: object) -> str:
         if label != "Entity":
             return str(label)
     return "Entity"
+
+
+@router.delete("/stories/{story_id}/graph-relationship")
+async def delete_graph_relationship(
+    story: Story = Depends(get_owned_story),
+    source: str = "",
+    target: str = "",
+    relation_type: str = "",
+    fact: str = "",
+):
+    """删除一条业务关系（作者校对时修正错误的 AI 关系）。
+
+    按 source/target 定位两端实体，再按关系类型（+可选 fact 精确匹配）
+    删除。删错可重新同步恢复。
+    """
+    from app.exceptions import BadRequest
+    from app.services.novel_graph_service import get_graphiti
+
+    if not source or not target:
+        raise BadRequest("source 和 target 必填")
+    graphiti = await get_graphiti()
+    if graphiti is None:
+        raise BadRequest("知识图谱服务不可用")
+
+    group_id = f"story_{story.id}"
+    try:
+        params = {"gid": group_id, "source": source, "target": target}
+        match_clause = ""
+        if relation_type:
+            match_clause += " AND type(e) = $rtype"
+            params["rtype"] = relation_type
+        if fact:
+            match_clause += " AND e.fact = $fact"
+            params["fact"] = fact
+
+        result = await graphiti.driver.execute_query(
+            f"""
+            MATCH (a:Entity {{group_id: $gid, name: $source}})-[e]->(b:Entity {{group_id: $gid, name: $target}})
+            WHERE type(e) <> 'MENTIONS'{match_clause}
+            DETACH DELETE e
+            RETURN count(e) AS deleted
+            """,
+            params=params,
+        )
+        deleted = 0
+        for r in result.records:
+            deleted = r.get("deleted") or 0
+        return {"deleted": deleted, "ok": deleted > 0}
+    except Exception as exc:
+        logger.warning("删除图谱关系失败: %s", exc)
+        from app.exceptions import UpstreamError
+        raise UpstreamError(f"删除关系失败: {exc}") from exc
 
 
 @router.get("/stories/{story_id}/entity/{entity_name}")

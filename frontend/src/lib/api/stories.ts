@@ -323,12 +323,33 @@ export interface GraphRelationship {
   relation_type: string;
   fact: string;
   description?: string;
+  source_type?: string;
+  target_type?: string;
+  mode?: 'direct' | 'cooccurrence';
+  chapter_count?: number;
+  /** 关系出处章节号（第N章） */
+  chapters?: number[];
 }
 
 export function listGraphRelationships(
   storyId: number,
-): Promise<{ relationships: GraphRelationship[]; total: number }> {
+): Promise<{ relationships: GraphRelationship[]; total: number; source?: 'direct' | 'cooccurrence' | 'unavailable' }> {
   return request(`/api/stories/${storyId}/graph-relationships`);
+}
+
+/** 删除一条业务关系（作者校对修正错误关系） */
+export function deleteGraphRelationship(
+  storyId: number,
+  params: { source: string; target: string; relation_type?: string; fact?: string },
+): Promise<{ deleted: number; ok: boolean }> {
+  const query = new URLSearchParams();
+  query.set('source', params.source);
+  query.set('target', params.target);
+  if (params.relation_type) query.set('relation_type', params.relation_type);
+  if (params.fact) query.set('fact', params.fact);
+  return request(`/api/stories/${storyId}/graph-relationship?${query.toString()}`, {
+    method: 'DELETE',
+  });
 }
 
 export function searchStoryGraph(storyId: number, query: string): Promise<unknown> {
@@ -595,8 +616,15 @@ export function agentChat(
 
 export interface EntityDetail {
   entity: GraphCharacter | null;
-  relationships: { target_name: string; fact: string }[];
-  events: string[];
+  relationships: {
+    target_name: string;
+    target_type?: string;
+    relation_type?: string;
+    fact: string;
+    description?: string;
+    mode?: 'direct' | 'cooccurrence';
+  }[];
+  events: { name: string; summary: string; chapter: string }[];
   total_relationships: number;
   total_events: number;
 }
