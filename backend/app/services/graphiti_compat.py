@@ -107,6 +107,59 @@ def _replace_nulls(obj: Any) -> Any:
     return obj
 
 
+def _build_json_example(schema: dict, defs: dict | None = None) -> Any:
+    """从 JSON Schema 生成示例值，用于注入 prompt 指导模型输出格式。
+
+    背景：json_object 模式（DeepSeek/豆包/GLM 等国内模型）下模型没有
+    原生 schema 约束，只能靠 prompt 里的样例理解结构。只给字段名列表
+    会导致模型输出幻觉字段（{"edges":"edges"}）或字段嵌套——这正是
+    DeepSeek 文档要求的「给出希望模型输出的 JSON 格式的样例」。
+    """
+    defs = defs or schema.get("$defs", {})
+
+    def _resolve(ref: str) -> dict:
+        name = ref.split("/")[-1]
+        return defs.get(name, {"type": "object"})
+
+    def _example(node: dict) -> Any:
+        t = node.get("type")
+        if "$ref" in node:
+            return _example(_resolve(node["$ref"]))
+        if t == "object" or "properties" in node:
+            props = node.get("properties", {})
+            result = {}
+            for k, v in props.items():
+                if "$ref" in v:
+                    result[k] = _example(_resolve(v["$ref"]))
+                elif v.get("type") == "array" and "$ref" in v.get("items", {}):
+                    result[k] = [_example(_resolve(v["items"]["$ref"]))]
+                elif v.get("type") == "array":
+                    result[k] = []
+                elif v.get("type") == "string":
+                    result[k] = "示例文本"
+                elif v.get("type") == "integer" or v.get("type") == "number":
+                    result[k] = 0
+                elif v.get("type") == "boolean":
+                    result[k] = True
+                else:
+                    result[k] = None
+            return result
+        if t == "array":
+            items = node.get("items", {})
+            if "$ref" in items:
+                return [_example(_resolve(items["$ref"]))]
+            return []
+        if t == "string":
+            return "示例文本"
+        if t in ("integer", "number"):
+            return 0
+        if t == "boolean":
+            return True
+        return None
+
+    return _example(schema)
+
+
 def _patch_missing_fields(parsed: dict, schema_hint: dict) -> None:
     """兜底：补全 LLM 漏掉的必填字段（仅顶层，不递归）。"""
     required = schema_hint.get("required", [])
@@ -323,36 +376,20 @@ class ChatCompletionsClient(OpenAIClient):
         schema_hint = response_model.model_json_schema()
         required_fields = schema_hint.get("required", [])
 
-        # 递归收集所有必填字段（含嵌套对象）
-        def _collect_required(schema: dict, prefix: str = "") -> list[str]:
-            result = list(schema.get("required", []))
-            props = schema.get("properties", {})
-            for k, v in props.items():
-                if "$ref" in v:
-                    # 解析 $ref
-                    ref_name = v["$ref"].split("/")[-1]
-                    ref_schema = schema_hint.get("$defs", {}).get(ref_name, {})
-                    sub = _collect_required(ref_schema, f"{k}.")
-                    result.extend(sub)
-                elif v.get("type") == "array" and v.get("items", {}).get("$ref"):
-                    ref_name = v["items"]["$ref"].split("/")[-1]
-                    ref_schema = schema_hint.get("$defs", {}).get(ref_name, {})
-                    sub = _collect_required(ref_schema, f"{k}[].{prefix}")
-                    result.extend(sub)
-            return result
-
-        all_required = _collect_required(schema_hint)
-
-        # 注入精确格式指令
+        # 注入精确格式指令：除字段名外，必须给 JSON 样例。
+        # json_object 模式（DeepSeek 文档明确要求）下模型靠样例理解结构，
+        # 只有字段名列表会导致幻觉字段（{"edges":"edges"}）或字段嵌套。
+        example = _build_json_example(schema_hint)
         augmented_messages = list(messages)
         augmented_messages.insert(
             0,
             {
                 "role": "system",
                 "content": (
-                    f"你必须输出一个合法的 JSON 对象。顶层字段：{json.dumps(required_fields)}。"
-                    f"每个{required_fields[0] if required_fields else 'item'}对象必须包含字段：{json.dumps(all_required)}。"
-                    "不要包含任何解释、markdown 标记或代码块。只输出纯 JSON。"
+                    f"你必须输出一个合法的 JSON 对象，不要包含任何解释、markdown 标记或代码块。\n"
+                    f"顶层字段：{json.dumps(required_fields, ensure_ascii=False)}。\n"
+                    f"输出格式样例（严格按此结构，字段名不要改动、不要新增）：\n"
+                    f"{json.dumps(example, ensure_ascii=False, indent=2)}"
                 ),
             },
         )
