@@ -65,6 +65,8 @@ export default function GraphStatusBar({
   const [confirmFull, setConfirmFull] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // 全量构建确认弹窗打开期间暂存的并行度（弹窗确认后传给 startBuild）
+  const pendingParallel = useRef<number | undefined>(undefined);
 
   // 拉图谱状态
   const refreshStatus = async () => {
@@ -117,7 +119,7 @@ export default function GraphStatusBar({
 
   useEffect(() => () => stopPoll(), []);
 
-  const startBuild = async (kind: BuildKind) => {
+  const startBuild = async (kind: BuildKind, parallelBatch?: number) => {
     if (building) return;
     if (kind === 'chapter' && !currentChapterId) {
       toast.info('请先打开一个章节');
@@ -133,11 +135,11 @@ export default function GraphStatusBar({
     try {
       let result: { task_id?: string } | undefined;
       if (kind === 'chapter' && currentChapterId) {
-        result = await buildChapterGraph(storyId, currentChapterId);
+        result = await buildChapterGraph(storyId, currentChapterId, parallelBatch);
       } else if (kind === 'volume' && currentVolumeId) {
-        result = await buildVolumeGraph(storyId, currentVolumeId);
+        result = await buildVolumeGraph(storyId, currentVolumeId, parallelBatch);
       } else {
-        result = await buildStoryGraph(storyId);
+        result = await buildStoryGraph(storyId, parallelBatch);
       }
       if (result?.task_id) {
         pollTask(result.task_id);
@@ -233,12 +235,13 @@ export default function GraphStatusBar({
                 currentChapterId={currentChapterId}
                 currentVolumeId={currentVolumeId}
                 onClose={() => setInfoOpen(false)}
-                onPick={(kind) => {
+                onPick={(kind, parallelBatch) => {
                   setInfoOpen(false);
                   if (kind === 'full') {
                     setConfirmFull(true);
+                    pendingParallel.current = parallelBatch;
                   } else {
-                    startBuild(kind);
+                    startBuild(kind, parallelBatch);
                   }
                 }}
               />
@@ -269,12 +272,13 @@ export default function GraphStatusBar({
               currentChapterId={currentChapterId}
               currentVolumeId={currentVolumeId}
               onClose={() => setInfoOpen(false)}
-              onPick={(kind) => {
+              onPick={(kind, parallelBatch) => {
                 setInfoOpen(false);
                 if (kind === 'full') {
                   setConfirmFull(true);
+                  pendingParallel.current = parallelBatch;
                 } else {
-                  startBuild(kind);
+                  startBuild(kind, parallelBatch);
                 }
               }}
             />
@@ -292,7 +296,7 @@ export default function GraphStatusBar({
           onCancel={() => setConfirmFull(false)}
           onConfirm={() => {
             setConfirmFull(false);
-            startBuild('full');
+            startBuild('full', pendingParallel.current);
           }}
         />
       )}
@@ -309,8 +313,9 @@ function SyncExplainDialog({
   currentChapterId?: number | null;
   currentVolumeId?: number | null;
   onClose: () => void;
-  onPick: (kind: BuildKind) => void;
+  onPick: (kind: BuildKind, parallelBatch?: number) => void;
 }) {
+  const [parallelBatch, setParallelBatch] = useState(3);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={onClose}>
       <div
@@ -349,8 +354,28 @@ function SyncExplainDialog({
             label="同步整部作品"
             hint="首次使用选这个 · 章节多会比较慢"
             danger
-            onClick={() => onPick('full')}
+            onClick={() => onPick('full', parallelBatch)}
           />
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-stone-100 px-3 py-2">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-stone-700">并行章节数</div>
+              <div className="text-[10px] text-stone-400 leading-snug">
+                越高越快，但更易触发限流（429）。慢速端点建议 1-2。
+              </div>
+            </div>
+            <select
+              value={parallelBatch}
+              onChange={(e) => setParallelBatch(Number(e.target.value))}
+              className="h-8 shrink-0 rounded-lg border border-stone-200 bg-white px-2 text-xs text-stone-600 outline-none transition focus:border-emerald-500"
+              aria-label="并行章节数"
+            >
+              <option value={1}>1（最稳）</option>
+              <option value={2}>2</option>
+              <option value={3}>3（默认）</option>
+              <option value={5}>5（较快）</option>
+              <option value={8}>8（最快）</option>
+            </select>
+          </div>
         </div>
         <div className="mt-4 flex justify-end">
           <button

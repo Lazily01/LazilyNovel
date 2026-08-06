@@ -323,12 +323,14 @@ async def ingest_chapters(
     era: str = "",
     description: str = "",
     progress_callback: Callable[[int, str], None] | None = None,
+    parallel_batch: int | None = None,
 ) -> dict:
     """将小说章节分批灌入知识图谱。
 
     chapters: [{"index": 0, "title": "...", "content": "..."}]
     genre/era/description: 用于自动生成本体，为空则使用默认通用本体
     progress_callback: (progress_0_100, message) → 进度回调
+    parallel_batch: 每批并行章节数（1-8），默认 settings.graph_parallel_batch
     返回灌入统计。
     """
     graphiti = await get_graphiti()
@@ -466,7 +468,7 @@ async def ingest_chapters(
         return chapter_uuids, ch_entities, ch_edges, ch_failed
 
     # ── 分批并行灌入 ──
-    BATCH_SIZE = settings.graph_parallel_batch
+    BATCH_SIZE = max(1, min(8, parallel_batch or settings.graph_parallel_batch))
     batch_index = 0
     while batch_index < total_chapters:
         if is_graph_build_cancelled(story_id):
