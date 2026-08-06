@@ -381,7 +381,7 @@ async def ingest_chapters(
         content = ch.get("content", "")
         if not content.strip():
             continue
-        content_chunks = split_text_into_chunks(content, chunk_size=8000, overlap=200)
+        content_chunks = split_text_into_chunks(content, chunk_size=4000, overlap=300)
         if not content_chunks:
             continue
         valid_chapters.append({
@@ -445,6 +445,15 @@ async def ingest_chapters(
 
                 if result.episode:
                     chapter_uuids.append(result.episode.uuid)
+                    # 幂等基础：把内容 hash 写到 episode 节点，增量更新时
+                    # 内容未变则跳过重灌（避免每次保存章节都重复灌入）。
+                    try:
+                        await graphiti.driver.execute_query(
+                            "MATCH (e:Episodic {uuid: $uuid}) SET e.content_hash = $hash",
+                            params={"uuid": result.episode.uuid, "hash": _content_hash(chunk)},
+                        )
+                    except Exception:
+                        pass
                 n_nodes = len(result.nodes) if result.nodes else 0
                 n_edges = len(result.edges) if result.edges else 0
                 ch_entities += n_nodes
@@ -498,6 +507,44 @@ async def ingest_chapters(
         "episode_uuids": all_episode_uuids,
     }
 
+
+def _content_hash(content: str) -> str:
+    """章节内容的轻量指纹（用于幂等：内容未变不重灌）。"""
+    import hashlib
+    return hashlib.md5(content.strip().encode("utf-8")).hexdigest()
+
+
+async def should_skip_chapter_ingest(
+    graphiti,
+    story_id: int,
+    episode_name: str,
+    content: str,
+) -> bool:
+    """幂等检查：该章节的 episode 已存在且内容 hash 相同 → 跳过重灌。
+
+    增量保存章节时调用——作者保存章节但内容未变时，避免重复灌入
+    （重复灌入会产生重复 episode，靠 Graphiti 去重是弱的）。
+    """
+    if graphiti is None:
+        return False
+    group_id = f"story_{story_id}"
+    try:
+        recs = await graphiti.driver.execute_query(
+            """
+            MATCH (e:Episodic)
+            WHERE e.group_id = $gid AND e.name = $name
+            RETURN e.content_hash AS hash
+            ORDER BY e.created_at DESC LIMIT 1
+            """,
+            params={"gid": group_id, "name": episode_name},
+        )
+        for r in recs.records:
+            stored = r.get("hash")
+            if stored and stored == _content_hash(content):
+                return True
+    except Exception:
+        pass
+    return False
 
 # ─── 图谱检索 ────────────────────────────────────────
 

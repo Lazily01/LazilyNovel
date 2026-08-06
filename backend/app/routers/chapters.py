@@ -161,20 +161,37 @@ async def update_chapter_content(
     bg_story_id = chapter.story_id
     bg_chapter_title = chapter.title or f"第{chapter.chapter_number}章"
     bg_chapter_id = chapter.id
+    # index 必须用真实章节号（-1 因为 episode 名是「第{idx+1}章」）：
+    # 之前写死 0 导致增量更新的 episode 名全是「第1章」，与全量同步
+    # 的命名不一致，无法跨模式对齐。
+    bg_chapter_index = max(0, chapter.chapter_number - 1)
 
     async def _update_graph():
         try:
             from app.core.database import SessionLocal
-            from app.services.novel_graph_service import ingest_chapters
+            from app.services.novel_graph_service import (
+                get_graphiti,
+                ingest_chapters,
+                should_skip_chapter_ingest,
+            )
             content = re.sub(r"<[^>]+>", "", str(novel_content)).strip()
             if len(content) < 50:
+                return
+            # 幂等：内容未变（hash 相同）则跳过重灌，避免每次保存都重复灌入
+            graphiti = await get_graphiti()
+            episode_name = f"第{bg_chapter_index + 1}章 {bg_chapter_title}"
+            if await should_skip_chapter_ingest(graphiti, bg_story_id, episode_name, content[:4000]):
+                from app.core.logging import get_logger
+                get_logger("chapters").info(
+                    "增量图谱更新跳过（内容未变）chapter_id=%s", bg_chapter_id
+                )
                 return
             # 后台任务必须用自己的 session：请求结束后 get_db 的 session 已被关闭
             with SessionLocal() as bg_db:
                 story = bg_db.query(Story).filter(Story.id == bg_story_id).first()
                 await ingest_chapters(
                     bg_story_id,
-                    [{"index": 0, "title": bg_chapter_title, "content": content[:8000]}],
+                    [{"index": bg_chapter_index, "title": bg_chapter_title, "content": content[:8000]}],
                     genre=story.genre if story else "",
                     era=story.era if story else "",
                     description=story.description if story else "",

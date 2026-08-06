@@ -329,6 +329,8 @@ export interface GraphRelationship {
   chapter_count?: number;
   /** 关系出处章节号（第N章） */
   chapters?: number[];
+  /** 是否仍有效（Graphiti 检测到矛盾事实时会把旧边标失效） */
+  is_valid?: boolean;
 }
 
 export function listGraphRelationships(

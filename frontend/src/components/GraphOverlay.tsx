@@ -41,6 +41,8 @@ interface GraphEdge {
   chapterCount?: number;
   /** 关系出处章节号 */
   chapters?: number[];
+  /** 是否仍有效（false=已被更新信息矛盾的旧关系） */
+  isValid?: boolean;
 }
 
 interface Props {
@@ -117,7 +119,13 @@ export default function GraphOverlay({ storyId, open, onClose, initialFocus }: P
         }
       }
       setNodes(nextNodes);
-      setEdges(relationshipResult.relationships.map(normalizeEdge).filter((edge): edge is GraphEdge => Boolean(edge)));
+      setEdges(
+        relationshipResult.relationships
+          .map(normalizeEdge)
+          .filter((edge): edge is GraphEdge => Boolean(edge))
+          // 时间衰减：失效边（被更新信息矛盾的旧关系）默认不展示
+          .filter((edge) => edge.isValid !== false),
+      );
       setRelationshipSource(relationshipResult.source);
     } catch {
       setError('加载关系网络失败，请稍后重试。');
@@ -656,5 +664,6 @@ function normalizeEdge(relationship: GraphRelationship): GraphEdge | null {
     mode: relationship.mode || (relationship.relation_type === '同章共现' ? 'cooccurrence' : 'direct'),
     chapterCount: relationship.chapter_count,
     chapters: relationship.chapters,
+    isValid: relationship.is_valid,
   };
 }
