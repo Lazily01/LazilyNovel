@@ -404,12 +404,15 @@ async def ingest_chapters(
             "episode_uuids": [],
         }
 
-    if progress_callback:
-        progress_callback(10, f"已获取 {total_chapters} 个有效章节，并行灌入（每批{settings.graph_parallel_batch}章）…")
-
     # 线程安全计数器锁
     import threading
     _counter_lock = threading.Lock()
+
+    # ── 分批并行灌入 ──
+    BATCH_SIZE = max(1, min(8, parallel_batch or settings.graph_parallel_batch))
+
+    if progress_callback:
+        progress_callback(10, f"已获取 {total_chapters} 个有效章节，并行灌入（每批{BATCH_SIZE}章）…")
 
     async def _ingest_single_chapter(
         ch: dict,
@@ -448,12 +451,14 @@ async def ingest_chapters(
 
                 if result.episode:
                     chapter_uuids.append(result.episode.uuid)
-                    # 幂等基础：把内容 hash 写到 episode 节点，增量更新时
-                    # 内容未变则跳过重灌（避免每次保存章节都重复灌入）。
+                    # 幂等基础：把整章内容 hash 写到每块 episode 的 chapter_hash，
+                    # 增量更新时全文 hash 相同则跳过重灌（避免每次保存都重复灌入）。
+                    # 用整章 hash（而非块 hash）：多块章节的 episode 名带段落后缀
+                    # （第N章 xx（第1/2段）），增量侧按前缀匹配不到，必须比全文。
                     try:
                         await graphiti.driver.execute_query(
-                            "MATCH (e:Episodic {uuid: $uuid}) SET e.content_hash = $hash",
-                            params={"uuid": result.episode.uuid, "hash": _content_hash(chunk)},
+                            "MATCH (e:Episodic {uuid: $uuid}) SET e.chapter_hash = $hash",
+                            params={"uuid": result.episode.uuid, "hash": _content_hash(ch["content"])},
                         )
                     except Exception:
                         pass
@@ -468,8 +473,6 @@ async def ingest_chapters(
 
         return chapter_uuids, ch_entities, ch_edges, ch_failed
 
-    # ── 分批并行灌入 ──
-    BATCH_SIZE = max(1, min(8, parallel_batch or settings.graph_parallel_batch))
     batch_index = 0
     while batch_index < total_chapters:
         if is_graph_build_cancelled(story_id):
@@ -525,10 +528,14 @@ async def should_skip_chapter_ingest(
     episode_name: str,
     content: str,
 ) -> bool:
-    """幂等检查：该章节的 episode 已存在且内容 hash 相同 → 跳过重灌。
+    """幂等检查：该章节的 episode 已存在且整章内容 hash 相同 → 跳过重灌。
 
     增量保存章节时调用——作者保存章节但内容未变时，避免重复灌入
     （重复灌入会产生重复 episode，靠 Graphiti 去重是弱的）。
+
+    注意：多块章节（>4000字）的 episode 名带段落后缀
+    （第N章 xx（第1/2段）），因此用 STARTS WITH 前缀匹配；
+    hash 用整章内容（与灌入时写入的 chapter_hash 语义一致）。
     """
     if graphiti is None:
         return False
@@ -537,15 +544,16 @@ async def should_skip_chapter_ingest(
         recs = await graphiti.driver.execute_query(
             """
             MATCH (e:Episodic)
-            WHERE e.group_id = $gid AND e.name = $name
-            RETURN e.content_hash AS hash
-            ORDER BY e.created_at DESC LIMIT 1
+            WHERE e.group_id = $gid AND e.name STARTS WITH $prefix
+            RETURN e.chapter_hash AS hash
+            LIMIT 5
             """,
-            params={"gid": group_id, "name": episode_name},
+            params={"gid": group_id, "prefix": episode_name},
         )
+        expected = _content_hash(content)
         for r in recs.records:
             stored = r.get("hash")
-            if stored and stored == _content_hash(content):
+            if stored and stored == expected:
                 return True
     except Exception:
         pass

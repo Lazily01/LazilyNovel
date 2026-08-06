@@ -12,7 +12,7 @@ import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from threading import Lock
+from threading import RLock
 
 from app.core.config import BACKEND_DIR
 
@@ -65,7 +65,7 @@ class AsyncTask:
 class TaskManager:
     """文件持久化的任务管理器（线程安全）。"""
 
-    _lock = Lock()
+    _lock = RLock()
 
     def __init__(self) -> None:
         TASKS_DIR.mkdir(parents=True, exist_ok=True)
@@ -83,6 +83,32 @@ class TaskManager:
         )
         self._save(task)
         return task_id
+
+    def create_task_if_not_running(
+        self,
+        task_type: str,
+        story_id: int,
+        metadata: dict | None = None,
+    ) -> str | None:
+        """原子创建任务：若同 story 已有 processing 的同类型任务则不创建。
+
+        防双跑：检查与创建在同一个锁内完成，避免两个请求同时通过检查
+        （list_tasks 与 create_task 分离时有竞态窗口，多 worker 下会双跑）。
+        返回新任务 id；已有进行中任务时返回 None。
+        """
+        with self._lock:
+            for path in TASKS_DIR.glob("*.json"):
+                try:
+                    data = json.loads(path.read_text("utf-8"))
+                except Exception:
+                    continue
+                if (
+                    data.get("task_type") == task_type
+                    and (data.get("metadata") or {}).get("story_id") == story_id
+                    and data.get("status") == TaskStatus.PROCESSING.value
+                ):
+                    return None
+            return self.create_task(task_type=task_type, metadata=metadata or {"story_id": story_id})
 
     def get_task(self, task_id: str) -> AsyncTask | None:
         path = self._task_path(task_id)

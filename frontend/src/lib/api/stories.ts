@@ -260,9 +260,9 @@ export interface GraphBuildResult {
 
 /** 构建图谱接口的即时响应（后台任务已启动，真正结果通过 task 轮询拿） */
 export interface GraphBuildTaskStarted {
-  task_id: string;
-  status: string;
-  message: string;
+  task_id?: string | null;
+  status?: string;
+  message?: string;
 }
 
 export interface GraphCharacter {
@@ -288,6 +288,13 @@ export function buildChapterGraph(storyId: number, chapterId: number, parallelBa
 export function buildVolumeGraph(storyId: number, volumeId: number, parallelBatch?: number): Promise<GraphBuildTaskStarted> {
   const query = parallelBatch ? `?parallel_batch=${parallelBatch}` : '';
   return request(`/api/stories/${storyId}/volumes/${volumeId}/build-graph${query}`, { method: 'POST' });
+}
+
+/** 查询该作品进行中的图谱构建任务（刷新/切页后恢复进度用） */
+export function getActiveBuildTask(
+  storyId: number,
+): Promise<{ task_id?: string | null; progress?: number; message?: string; status?: string }> {
+  return request(`/api/stories/${storyId}/build-graph-active`);
 }
 
 /** 图谱状态（轻量）：是否已构建 + 实体计数，给 UI 状态条用 */
