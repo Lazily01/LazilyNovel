@@ -291,15 +291,14 @@ export default function SettingsPage({
             />
           ) : (
             <div className="mx-auto max-w-7xl">
-              <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <h2 className="text-xl font-bold text-stone-900">人物与世界设定</h2>
-                  <p className="mt-1 text-sm leading-6 text-stone-500">从角色刻画出发，沿着事件和关系核对故事是否一致。</p>
+                  <h2 className="text-2xl font-bold tracking-tight text-stone-900">人物与世界设定</h2>
+                  <p className="mt-1.5 text-sm leading-6 text-stone-500">从角色刻画出发，沿着事件和关系核对故事是否一致。</p>
                 </div>
-                <div className="flex items-center gap-3 text-[11px] tabular-nums text-stone-400">
-                  <span>{totalEntities} 个实体</span>
-                  <span className="h-3 w-px bg-stone-200" />
-                  <span>{relationships.length} 条关联证据</span>
+                <div className="flex items-center gap-2">
+                  <StatChip label="实体" value={totalEntities} />
+                  <StatChip label="关联" value={relationships.length} />
                 </div>
               </div>
 
@@ -350,23 +349,23 @@ export default function SettingsPage({
                           type="button"
                           onClick={() => setActiveType(key)}
                           title={isDynamic ? `动态本体类型：${key}` : (KEY_TO_DESCRIPTION[key] ?? '')}
-                          className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-left transition ${
+                          className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-left transition ${
                             activeType === key
-                              ? 'border-emerald-600 bg-emerald-700 text-white shadow-sm'
-                              : 'border-stone-200 bg-white text-stone-600 hover:border-emerald-300 hover:text-emerald-800'
+                              ? 'border-emerald-700 bg-emerald-700 text-white shadow-sm'
+                              : 'border-stone-200 bg-white text-stone-500 hover:border-emerald-300 hover:text-emerald-800'
                           }`}
                         >
                           <span style={{ color: activeType === key ? undefined : TYPE_COLORS[key] ?? '#57534e' }}>
-                            <CircleHelp size={14} />
+                            <CircleHelp size={13} />
                           </span>
                           <span className="text-xs font-semibold">{title}</span>
-                          <span className={`text-[11px] tabular-nums ${activeType === key ? 'text-emerald-100' : 'text-stone-400'}`}>{count}</span>
+                          <span className={`text-[10px] tabular-nums ${activeType === key ? 'text-emerald-100' : 'text-stone-400'}`}>{count}</span>
                         </button>
                       );
                     })}
                   </div>
 
-                  <label className="mt-4 flex h-10 items-center gap-2 rounded-lg border border-stone-200 bg-white px-3 text-xs text-stone-400 shadow-sm focus-within:border-emerald-400 focus-within:ring-2 focus-within:ring-emerald-100">
+                  <label className="mt-4 flex h-10 items-center gap-2 rounded-xl border border-stone-200 bg-white px-3 text-xs text-stone-400 shadow-sm transition focus-within:border-emerald-400 focus-within:ring-2 focus-within:ring-emerald-100">
                     <Search size={14} className="shrink-0" />
                     <input
                       value={query}
@@ -383,8 +382,16 @@ export default function SettingsPage({
 
                   <div className={`mt-5 grid gap-4 ${activeType === 'Character' ? 'lg:grid-cols-2' : 'sm:grid-cols-2 xl:grid-cols-3'}`}>
                     {visibleEntities.length === 0 ? (
-                      <div className="col-span-full rounded-xl border border-dashed border-stone-200 px-4 py-10 text-center text-xs text-stone-400">
-                        {query ? '没有匹配的设定' : '这一类还没有整理出的内容'}
+                      <div className="col-span-full flex flex-col items-center rounded-2xl border border-dashed border-stone-200 bg-stone-50/50 px-6 py-14 text-center">
+                        <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-stone-300 shadow-sm">
+                          <UsersRound size={20} />
+                        </span>
+                        <p className="mt-3 text-sm font-semibold text-stone-600">
+                          {query ? '没有匹配的设定' : `还没有${activeTitle}档案`}
+                        </p>
+                        <p className="mt-1 text-xs leading-5 text-stone-400">
+                          {query ? '换个关键词试试。' : '同步作品记忆后，这里会出现整理好的内容。'}
+                        </p>
                       </div>
                     ) : (
                       visibleEntities.map((entity) => (
@@ -515,6 +522,15 @@ function SettingsBookCard({ story, index, onClick }: { story: Story; index: numb
   );
 }
 
+function StatChip({ label, value }: { label: string; value: number }) {
+  return (
+    <span className="inline-flex items-baseline gap-1.5 rounded-xl border border-stone-200/80 bg-white px-3 py-1.5 shadow-sm">
+      <span className="text-base font-bold tabular-nums text-stone-900">{value}</span>
+      <span className="text-[11px] text-stone-400">{label}</span>
+    </span>
+  );
+}
+
 function EntityButton({
   entity,
   featured,
@@ -536,10 +552,13 @@ function EntityButton({
     <button
       type="button"
       onClick={onClick}
-      className={`group min-w-0 border border-stone-200 bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-400 hover:shadow-lg ${featured ? 'min-h-[218px] rounded-xl p-5' : 'rounded-lg p-4'}`}
+      className={`group min-w-0 border border-stone-200/80 bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-400 hover:shadow-lg ${featured ? 'min-h-[218px] rounded-2xl p-5' : 'rounded-xl p-4'}`}
     >
       <span className="flex min-w-0 items-start gap-3">
-        <span className={`flex shrink-0 items-center justify-center text-white shadow-sm ${featured ? 'h-12 w-12 rounded-xl text-lg' : 'h-9 w-9 rounded-lg text-sm'}`} style={{ background: color }}>
+        <span
+          className={`flex shrink-0 items-center justify-center text-white shadow-sm ${featured ? 'h-12 w-12 rounded-xl text-lg' : 'h-9 w-9 rounded-lg text-sm'}`}
+          style={{ background: `linear-gradient(135deg, ${color}, ${color}cc)` }}
+        >
           {entity.name.slice(0, 1)}
         </span>
         <span className="min-w-0 flex-1">
@@ -607,19 +626,30 @@ function RelationshipOverview({
           当前图谱还没有明确的 AI 关系判断，下面先用“同章共现”帮助你校对关联。
         </div>
       )}
-      <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
+      <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
         {relationships.length === 0 ? (
-          <div className="text-xs leading-5 text-stone-400">
-            还没有可展示的关系。同步更多章节后，这里会出现实体关联。
+          <div className="col-span-full flex flex-col items-center rounded-2xl border border-dashed border-stone-200 px-6 py-12 text-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-100 text-stone-400">
+              <Network size={20} />
+            </span>
+            <p className="mt-3 text-sm font-semibold text-stone-600">还没有可展示的关系</p>
+            <p className="mt-1 text-xs leading-5 text-stone-400">同步更多章节后，这里会出现实体关联。</p>
           </div>
         ) : (
-          relationships.slice(0, 5).map((relationship, index) => (
-            <span key={`${relationship.source}-${relationship.target}-${index}`} className="inline-flex max-w-full items-center gap-1.5 text-xs text-stone-600">
-              <span className="font-semibold text-stone-800">{relationship.source}</span>
-              <span className="text-stone-300">↔</span>
-              <span className="font-semibold text-stone-800">{relationship.target}</span>
-              <EvidencePill mode={relationship.mode || (relationship.relation_type === '同章共现' ? 'cooccurrence' : 'direct')} />
-            </span>
+          relationships.slice(0, 6).map((relationship, index) => (
+            <button
+              key={`${relationship.source}-${relationship.target}-${index}`}
+              type="button"
+              onClick={onOpenGraph}
+              className="group flex min-w-0 items-center gap-2 rounded-xl border border-stone-200/80 bg-white px-3 py-2.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md"
+            >
+              <span className="min-w-0 flex-1 truncate text-xs font-semibold text-stone-800">{relationship.source}</span>
+              <span className="flex shrink-0 items-center gap-1.5">
+                <EvidencePill mode={relationship.mode || (relationship.relation_type === '同章共现' ? 'cooccurrence' : 'direct')} />
+                <span className="text-stone-300">→</span>
+              </span>
+              <span className="min-w-0 flex-1 truncate text-right text-xs font-semibold text-stone-800">{relationship.target}</span>
+            </button>
           ))
         )}
       </div>
