@@ -466,17 +466,6 @@ async def ingest_chapters(
 
                 if result.episode:
                     chapter_uuids.append(result.episode.uuid)
-                    # 幂等基础：把整章内容 hash 写到每块 episode 的 chapter_hash，
-                    # 增量更新时全文 hash 相同则跳过重灌（避免每次保存都重复灌入）。
-                    # 用整章 hash（而非块 hash）：多块章节的 episode 名带段落后缀
-                    # （第N章 xx（第1/2段）），增量侧按前缀匹配不到，必须比全文。
-                    try:
-                        await graphiti.driver.execute_query(
-                            "MATCH (e:Episodic {uuid: $uuid}) SET e.chapter_hash = $hash",
-                            params={"uuid": result.episode.uuid, "hash": _content_hash(ch["content"])},
-                        )
-                    except Exception:
-                        pass
                 n_nodes = len(result.nodes) if result.nodes else 0
                 n_edges = len(result.edges) if result.edges else 0
                 ch_entities += n_nodes
@@ -529,50 +518,6 @@ async def ingest_chapters(
         "cancelled": cancelled,
         "episode_uuids": all_episode_uuids,
     }
-
-
-def _content_hash(content: str) -> str:
-    """章节内容的轻量指纹（用于幂等：内容未变不重灌）。"""
-    import hashlib
-    return hashlib.md5(content.strip().encode("utf-8")).hexdigest()
-
-
-async def should_skip_chapter_ingest(
-    graphiti,
-    story_id: int,
-    episode_name: str,
-    content: str,
-) -> bool:
-    """幂等检查：该章节的 episode 已存在且整章内容 hash 相同 → 跳过重灌。
-
-    增量保存章节时调用——作者保存章节但内容未变时，避免重复灌入
-    （重复灌入会产生重复 episode，靠 Graphiti 去重是弱的）。
-
-    注意：多块章节（>4000字）的 episode 名带段落后缀
-    （第N章 xx（第1/2段）），因此用 STARTS WITH 前缀匹配；
-    hash 用整章内容（与灌入时写入的 chapter_hash 语义一致）。
-    """
-    if graphiti is None:
-        return False
-    group_id = f"story_{story_id}"
-    try:
-        recs = await graphiti.driver.execute_query(
-            """
-            MATCH (e:Episodic)
-            WHERE e.group_id = $gid AND e.name STARTS WITH $prefix
-            RETURN e.chapter_hash AS hash
-            LIMIT 5
-            """,
-            params={"gid": group_id, "prefix": episode_name},
-        )
-        expected = _content_hash(content)
-        for r in recs.records:
-            stored = r.get("hash")
-            if stored and stored == expected:
-                return True
-    except Exception:
-        pass
-    return False
 
 # ─── 图谱检索 ────────────────────────────────────────
 
