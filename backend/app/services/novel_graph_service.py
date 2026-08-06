@@ -865,13 +865,25 @@ extraction_instructions 应该针对小说类型给出具体的提取指导：
 
 
 def _pydantic_model_from_schema(name: str, schema: dict) -> type[BaseModel]:
-    """从 JSON schema 动态创建 Pydantic 模型。"""
-    fields: dict[str, Any] = {}
+    """从 JSON schema 动态创建 Pydantic 模型。
+
+    注意：__annotations__ 必须是纯类型（str），字段默认值放类体。
+    之前写成 (str, Field(...)) 元组导致 pydantic-core 无法生成 schema
+    （"Unable to generate pydantic-core schema for (<class 'str'>, ...)"），
+    动态本体一直降级到通用本体。
+    """
+    annotations: dict[str, Any] = {}
+    defaults: dict[str, Any] = {}
     for attr in schema.get("attributes", []):
         attr_name = attr["name"]
         desc = attr.get("description", "")
-        fields[attr_name] = (str, Field(default="", description=desc))
-    return type(name, (BaseModel,), {"__annotations__": fields, **{k: v[1] for k, v in fields.items()}})
+        annotations[attr_name] = str
+        defaults[attr_name] = Field(default="", description=desc)
+    return type(
+        name,
+        (BaseModel,),
+        {"__annotations__": annotations, **defaults},
+    )
 
 
 def _validate_ontology(ontology: dict) -> dict:
@@ -952,6 +964,31 @@ def _validate_ontology(ontology: dict) -> dict:
                 {"name": "description", "description": "物品描述"},
             ],
         })
+
+    # 兜底类型（借鉴 MiroFish：具体类型 + 兜底类型，避免"路人/无名组织"漏提取）
+    fallbacks = [
+        {
+            "name": "Person",
+            "description": "小说中出现的次要人物/路人，不属于其他具体角色类型时使用",
+            "attributes": [
+                {"name": "full_name", "description": "人物姓名"},
+                {"name": "role", "description": "身份或作用"},
+            ],
+        },
+        {
+            "name": "Organization",
+            "description": "小说中的组织/团体/势力，不属于其他具体势力类型时使用",
+            "attributes": [
+                {"name": "org_name", "description": "组织名称"},
+                {"name": "org_type", "description": "组织类型"},
+            ],
+        },
+    ]
+    existing_names = {et["name"] for et in ontology["entity_types"]}
+    for fb in fallbacks:
+        if fb["name"] not in existing_names:
+            ontology["entity_types"].append(fb)
+            existing_names.add(fb["name"])
 
     # 限制数量（Graphiti 上限10+10）
     MAX_ENTITY_TYPES = 10
