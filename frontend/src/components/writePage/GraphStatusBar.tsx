@@ -96,7 +96,17 @@ export default function GraphStatusBar({
         if (task.status === 'completed') {
           stopPoll();
           setBuilding(false);
-          toast.success('作品记忆同步完成');
+          const failed: Array<{ name?: string }> =
+            (task.result as { failed_details?: Array<{ name?: string }> } | undefined)?.failed_details ?? [];
+          if (failed.length > 0) {
+            const names = failed.map((f: { name?: string }) => f.name).filter(Boolean).join('、');
+            toast.warning(
+              `同步完成，但 ${failed.length} 段灌入失败`,
+              { description: names ? `失败章节：${names.slice(0, 100)}` : undefined },
+            );
+          } else {
+            toast.success('作品记忆同步完成');
+          }
           refreshStatus();
           onGraphBuilt?.();
         } else if (task.status === 'failed') {
@@ -133,7 +143,7 @@ export default function GraphStatusBar({
     setBuildProgress(0);
     setBuildMessage('正在提交…');
     try {
-      let result: { task_id?: string } | undefined;
+      let result: { task_id?: string; status?: string; message?: string } | undefined;
       if (kind === 'chapter' && currentChapterId) {
         result = await buildChapterGraph(storyId, currentChapterId, parallelBatch);
       } else if (kind === 'volume' && currentVolumeId) {
@@ -143,6 +153,10 @@ export default function GraphStatusBar({
       }
       if (result?.task_id) {
         pollTask(result.task_id);
+      } else if (result?.status === 'conflict') {
+        // 防双跑：同作品已有同步任务在进行中
+        setBuilding(false);
+        toast.info(result.message || '该作品已有同步任务在进行中');
       } else {
         // 没有 task_id（理论上不会发生，但兜底）
         setBuilding(false);
@@ -234,6 +248,7 @@ export default function GraphStatusBar({
               <SyncExplainDialog
                 currentChapterId={currentChapterId}
                 currentVolumeId={currentVolumeId}
+                chaptersCount={chaptersCount}
                 onClose={() => setInfoOpen(false)}
                 onPick={(kind, parallelBatch) => {
                   setInfoOpen(false);
@@ -271,6 +286,7 @@ export default function GraphStatusBar({
             <SyncExplainDialog
               currentChapterId={currentChapterId}
               currentVolumeId={currentVolumeId}
+              chaptersCount={chaptersCount}
               onClose={() => setInfoOpen(false)}
               onPick={(kind, parallelBatch) => {
                 setInfoOpen(false);
@@ -307,15 +323,21 @@ export default function GraphStatusBar({
 function SyncExplainDialog({
   currentChapterId,
   currentVolumeId,
+  chaptersCount,
   onClose,
   onPick,
 }: {
   currentChapterId?: number | null;
   currentVolumeId?: number | null;
+  chaptersCount?: number;
   onClose: () => void;
   onPick: (kind: BuildKind, parallelBatch?: number) => void;
 }) {
   const [parallelBatch, setParallelBatch] = useState(3);
+  // 费用预估：每章 ≈ 2.5 万 token（输入 2 万 + 输出 5 千），
+  // 按 DeepSeek 单价估算（输入 1 元/M、输出 3 元/M）。
+  const estimatedTokens = chaptersCount ? Math.round(chaptersCount * 2.5) : 0;
+  const estimatedCost = chaptersCount ? (chaptersCount * 0.035).toFixed(2) : '0.00';
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={onClose}>
       <div
@@ -376,6 +398,14 @@ function SyncExplainDialog({
               <option value={8}>8（最快）</option>
             </select>
           </div>
+          {chaptersCount ? (
+            <div className="flex items-center gap-1.5 rounded-xl bg-stone-50 px-3 py-2 text-[10px] text-stone-500">
+              <span className="font-medium text-stone-600">
+                预计消耗约 {estimatedTokens} 万 token（约 ¥{estimatedCost}）
+              </span>
+              <span>· 按每章 2.5 万 token 估算</span>
+            </div>
+          ) : null}
         </div>
         <div className="mt-4 flex justify-end">
           <button

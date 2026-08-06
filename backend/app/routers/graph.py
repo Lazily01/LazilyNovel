@@ -115,6 +115,22 @@ async def _build_graph_for_chapters(
     chapters: list[Chapter],
     parallel_batch: int | None = None,
 ) -> dict:
+    from app.services.task_manager import TaskManager, TaskStatus
+
+    # 防双跑：同 story 已有 processing 的 build_graph 任务时拒绝新任务
+    # （连点两次同步会跑两个任务，重复灌入浪费 LLM 费用）。
+    tm = TaskManager()
+    for t in tm.list_tasks(task_type="build_graph", limit=20):
+        if (
+            t.status == TaskStatus.PROCESSING
+            and t.metadata.get("story_id") == story.id
+        ):
+            return {
+                "task_id": None,
+                "status": "conflict",
+                "message": "该作品已有同步任务正在进行中，请等待完成或先中断",
+            }
+
     chapters_data = [
         {
             "index": ch.chapter_number - 1,
@@ -130,9 +146,6 @@ async def _build_graph_for_chapters(
     chapters_data = smart_truncate_graph(chapters_data)
     logger.info("图谱构建 story_id=%s chapters=%d", story.id, len(chapters_data))
 
-    from app.services.task_manager import TaskManager, TaskStatus
-
-    tm = TaskManager()
     task_id = tm.create_task(task_type="build_graph", metadata={"story_id": story.id})
 
     story_id_val = story.id
@@ -154,6 +167,7 @@ async def _build_graph_for_chapters(
             )
             total_entities = result.get("total_entities", 0)
             failed_chunks = result.get("failed_chunks", 0)
+            failed_details = result.get("failed_details", [])
             chapters_ingested = result.get("chapters_ingested", 0)
             cancelled = result.get("cancelled", False)
 
@@ -163,6 +177,7 @@ async def _build_graph_for_chapters(
                     "total_entities": total_entities,
                     "total_edges": result.get("total_edges", 0),
                     "failed_chunks": failed_chunks,
+                    "failed_details": failed_details,
                     "cancelled": True,
                 })
                 return
@@ -179,6 +194,7 @@ async def _build_graph_for_chapters(
                 "total_entities": total_entities,
                 "total_edges": result.get("total_edges", 0),
                 "failed_chunks": failed_chunks,
+                "failed_details": failed_details,
             })
 
             # ── 伏笔状态对账：检测增量灌入引起的状态转移 ──
