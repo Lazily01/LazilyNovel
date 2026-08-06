@@ -425,10 +425,6 @@ async def ingest_chapters(
             "episode_uuids": [],
         }
 
-    # 线程安全计数器锁
-    import threading
-    _counter_lock = threading.Lock()
-
     # ── 分批并行灌入 ──
     BATCH_SIZE = max(1, min(8, parallel_batch or settings.graph_parallel_batch))
 
@@ -500,17 +496,15 @@ async def ingest_chapters(
 
         for (uuids, ce, cg, cf) in results:
             all_episode_uuids.extend(uuids)
-            with _counter_lock:
-                total_entities += ce
-                total_edges += cg
-                failed_chunks += len(cf)
-                failed_details.extend(cf)
-                completed_chapters += 1
+            total_entities += ce
+            total_edges += cg
+            failed_chunks += len(cf)
+            failed_details.extend(cf)
+            completed_chapters += 1
 
             if progress_callback:
-                with _counter_lock:
-                    pct = 15 + int(80 * completed_chapters / total_chapters)
-                    progress_callback(pct, f"第{completed_chapters}/{total_chapters}章完成，累计{total_entities}实体/{total_edges}关系")
+                pct = 15 + int(80 * completed_chapters / total_chapters)
+                progress_callback(pct, f"第{completed_chapters}/{total_chapters}章完成，累计{total_entities}实体/{total_edges}关系")
 
         batch_index += BATCH_SIZE
 

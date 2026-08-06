@@ -57,7 +57,7 @@ async def search_character(ctx: RunContext[_ConvDeps], name: str) -> str:
             pass
         return "\n".join(lines)[:1500]
     except Exception as exc:
-        logger.debug("search_character 失败: %s", exc)
+        logger.warning("search_character 失败: %s", exc)
         return "（图谱检索失败）"
 
 
@@ -81,7 +81,7 @@ async def search_foreshadowing(ctx: RunContext[_ConvDeps]) -> str:
             lines.append(f"- 「{name}」{('（'+status+'）') if status else ''} {desc}".rstrip())
         return "\n".join(lines)[:1500]
     except Exception as exc:
-        logger.debug("search_foreshadowing 失败: %s", exc)
+        logger.warning("search_foreshadowing 失败: %s", exc)
         return "（图谱检索失败）"
 
 
@@ -118,7 +118,7 @@ async def search_events(ctx: RunContext[_ConvDeps]) -> str:
         text = "\n".join(f"- {f[:150]}" for f in facts[:10])
         return _append_sources(text, result)
     except Exception as exc:
-        logger.debug("search_events 失败: %s", exc)
+        logger.warning("search_events 失败: %s", exc)
         return "（图谱检索失败）"
 
 
@@ -137,7 +137,7 @@ async def search_conflicts(ctx: RunContext[_ConvDeps]) -> str:
         text = "\n".join(f"- {f[:150]}" for f in facts[:10])
         return _append_sources(text, result)
     except Exception as exc:
-        logger.debug("search_conflicts 失败: %s", exc)
+        logger.warning("search_conflicts 失败: %s", exc)
         return "（图谱检索失败）"
 
 
@@ -195,7 +195,7 @@ async def search_chapter_content(
                     lines.append("…（章节较长，以上为相关片段）")
             return "\n\n".join(lines)[: _CHAPTER_TEXT_MAX * 3]
     except Exception as exc:
-        logger.debug("search_chapter_content 失败: %s", exc)
+        logger.warning("search_chapter_content 失败: %s", exc)
         return "（章节正文检索失败）"
 
 

@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { BookOpenText } from 'lucide-react';
+import type { SidebarKey } from './components/Sidebar';
 import MangaPanel from './components/MangaPanel';
 import HomePage from './components/HomePage';
 import WritePage from './components/WritePage';
@@ -14,11 +15,13 @@ import ConfirmDialog from './components/ConfirmDialog';
 import UserMenu from './components/UserMenu';
 import ApiKeySettingsModal from './components/ApiKeySettingsModal';
 import WorkspaceHeader from './components/WorkspaceHeader';
-import { createNextChapter } from './api';
+import { createNextChapter, listStories } from './api';
 import { useSkin } from './useSkin';
 import { useIsMobile } from './hooks/useIsMobile';
 import { getGraphStatus } from './lib/api/stories';
 import {
+  LS_STORY_ID,
+  parseChapterNumberHash,
   useStoryNavigation,
 } from './hooks/useStoryNavigation';
 import { useChapterCRUD } from './hooks/useChapterCRUD';
@@ -76,11 +79,40 @@ function App() {
     setConfirm,
   });
 
-  // 刷新直接进首页，不做 session 恢复
+  // 章节 hash 是可分享的入口：保留当前作品并恢复对应章节。
+  // 没有 hash 时仍然进入首页，避免改变原有的打开习惯。
   useEffect(() => {
-    nav.setView('home');
-    nav.finishLoading();
-  }, []);
+    const chapterNumber = parseChapterNumberHash();
+    if (chapterNumber == null) {
+      nav.setView('home');
+      nav.finishLoading();
+      return;
+    }
+
+    let cancelled = false;
+    const restoreDeepLink = async () => {
+      try {
+        const stories = await listStories();
+        const savedStoryId = Number(localStorage.getItem(LS_STORY_ID));
+        const targetStory = stories.find((story) => story.id === savedStoryId) ?? stories[0];
+        if (!targetStory || cancelled) {
+          nav.setView('home');
+          nav.finishLoading();
+          return;
+        }
+        await nav.enterStory(targetStory, chapterNumber);
+      } catch {
+        if (!cancelled) {
+          nav.setView('home');
+          nav.finishLoading();
+        }
+      }
+    };
+    void restoreDeepLink();
+    return () => {
+      cancelled = true;
+    };
+  }, [nav.enterStory, nav.finishLoading, nav.setView]);
 
   // ─── 章节导航 UI 组件 ───────────────────────────
   const chapterNav = (
@@ -99,6 +131,8 @@ function App() {
       onCreateVolume={vol.handleCreateVolume}
       onRenameVolume={vol.handleRenameVolume}
       onDeleteVolume={vol.handleDeleteVolume}
+      onReorderVolumes={vol.handleReorderVolumes}
+      onReorderChapters={ch.handleReorderChapters}
       onCreateChapter={ch.handleCreateChapterInVolume}
       onRenameChapter={ch.handleRenameChapter}
       onDeleteChapter={ch.handleDeleteChapterFromTree}
@@ -117,6 +151,17 @@ function App() {
       onCancel={clearConfirm}
     />
   ) : null;
+
+  // 侧边栏导航统一映射（原来每个页面重复 6 遍相同的 if 链）
+  const navigate = useCallback((key: SidebarKey) => {
+    if (key === 'home') nav.setView('home');
+    else if (key === 'novel') nav.setView('novel-write');
+    else if (key === 'settings') nav.setView('settings');
+    else if (key === 'lab') nav.setView('lab');
+    else if (key === 'general') nav.setView('general-write');
+    else if (key === 'ai') nav.setView('ai-tools');
+    else if (key === 'manga') nav.openMangaWorkshop();
+  }, [nav]);
 
   // ─── Loading ──────────────────────────────────────
   if (nav.loading) {
@@ -140,14 +185,7 @@ function App() {
           onSelectStory={nav.enterStory}
           onOpenMangaWorkshop={() => nav.openMangaWorkshop()}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
-          onNavigate={(key) => {
-            if (key === 'novel') nav.setView('novel-write');
-            if (key === 'settings') nav.setView('settings');
-            if (key === 'lab') nav.setView('lab');
-            if (key === 'general') nav.setView('general-write');
-            if (key === 'ai') nav.setView('ai-tools');
-            if (key === 'manga') nav.openMangaWorkshop();
-          }}
+          onNavigate={navigate}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -165,14 +203,7 @@ function App() {
           onSelectStory={nav.enterStory}
           onOpenMangaWorkshop={() => nav.openMangaWorkshop()}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
-          onNavigate={(key) => {
-            if (key === 'home') nav.setView('home');
-            if (key === 'settings') nav.setView('settings');
-            if (key === 'lab') nav.setView('lab');
-            if (key === 'general') nav.setView('general-write');
-            if (key === 'ai') nav.setView('ai-tools');
-            if (key === 'manga') nav.openMangaWorkshop();
-          }}
+          onNavigate={navigate}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -188,14 +219,7 @@ function App() {
         <LabPage
           onOpenMangaWorkshop={() => nav.openMangaWorkshop()}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
-          onNavigate={(key) => {
-            if (key === 'home') nav.setView('home');
-            if (key === 'novel') nav.setView('novel-write');
-            if (key === 'settings') nav.setView('settings');
-            if (key === 'general') nav.setView('general-write');
-            if (key === 'ai') nav.setView('ai-tools');
-            if (key === 'manga') nav.openMangaWorkshop();
-          }}
+          onNavigate={navigate}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -211,14 +235,7 @@ function App() {
         <AIToolsPage
           active="ai"
           onOpenApiKey={() => setApiKeyModalOpen(true)}
-          onNavigate={(key) => {
-            if (key === 'home') nav.setView('home');
-            if (key === 'novel') nav.setView('novel-write');
-            if (key === 'settings') nav.setView('settings');
-            if (key === 'lab') nav.setView('lab');
-            if (key === 'general') nav.setView('general-write');
-            if (key === 'manga') nav.openMangaWorkshop();
-          }}
+          onNavigate={navigate}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -234,14 +251,7 @@ function App() {
         <GeneralWritePage
           active="general"
           onOpenApiKey={() => setApiKeyModalOpen(true)}
-          onNavigate={(key) => {
-            if (key === 'home') nav.setView('home');
-            if (key === 'novel') nav.setView('novel-write');
-            if (key === 'settings') nav.setView('settings');
-            if (key === 'lab') nav.setView('lab');
-            if (key === 'ai') nav.setView('ai-tools');
-            if (key === 'manga') nav.openMangaWorkshop();
-          }}
+          onNavigate={navigate}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -257,17 +267,10 @@ function App() {
         <SettingsPage
           story={nav.story}
           currentChapterId={nav.currentChapter?.id ?? null}
+          currentVolumeId={nav.currentChapter?.volume_id ?? null}
           chaptersCount={nav.chapters.length}
           onGoWrite={() => nav.story && nav.setView('write')}
-          onNavigate={(key) => {
-            if (key === 'home') nav.setView('home');
-            if (key === 'novel') nav.setView('novel-write');
-            if (key === 'settings') nav.setView('settings');
-            if (key === 'lab') nav.setView('lab');
-            if (key === 'general') nav.setView('general-write');
-            if (key === 'ai') nav.setView('ai-tools');
-            if (key === 'manga') nav.openMangaWorkshop();
-          }}
+          onNavigate={navigate}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />

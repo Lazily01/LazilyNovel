@@ -168,6 +168,19 @@ def activate_(
     db: Session = Depends(get_db),
 ):
     e = llm_endpoint_service.activate(db, user.id, endpoint_id)
+    # 关键：Graphiti 单例在初始化时绑定端点（llm_client 的 api_key/base_url）。
+    # 切换激活端点后必须关闭旧实例，下次 get_graphiti() 用新端点重建——
+    # 否则图谱一直用旧端点（用户切了模型却没效果）。
+    try:
+        import asyncio
+        from app.services.novel_graph_service import close_graphiti
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(close_graphiti())
+        except RuntimeError:
+            pass
+    except Exception:
+        pass
     return LLMEndpointOut.from_orm_safe(e)
 
 
