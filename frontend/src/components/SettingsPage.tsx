@@ -8,6 +8,7 @@ import {
   ArrowUpRight,
   BookOpenText,
   ChevronRight,
+  CircleHelp,
   Clock3,
   Library,
   MapPin,
@@ -20,7 +21,6 @@ import {
 import Sidebar, { type SidebarKey } from './Sidebar';
 import GraphOverlay from './GraphOverlay';
 import GraphStatusBar from './writePage/GraphStatusBar';
-import { ASSISTANT_SETTING_ITEMS, type AssistantSettingItem } from './writePage/types';
 import {
   getEntityDetail,
   listGraphEntities,
@@ -41,25 +41,29 @@ interface Props {
   onGoWrite?: () => void;
 }
 
-const TYPE_TO_KEY: Record<string, string> = {
-  角色: 'Character',
-  背景: 'Foreshadowing',
-  势力: 'Faction',
-  地点: 'Location',
-  物品: 'Item',
-  事件: 'Event',
-  其他: 'Other',
+// key → 中文标题（动态本体生成的新类型没有映射时显示英文原名）
+const KEY_TO_TITLE: Record<string, string> = {
+  Character: '角色',
+  Foreshadowing: '背景',
+  Faction: '势力',
+  Location: '地点',
+  Item: '物品',
+  Event: '事件',
+  Other: '其他',
 };
 
-const TYPE_DESCRIPTIONS: Record<string, string> = {
-  角色: '人物动机、性格和当前处境',
-  背景: '伏笔、悬念与未收束线索',
-  势力: '组织、阵营和共同目标',
-  地点: '场景、空间和时代信息',
-  物品: '关键道具和特殊物件',
-  事件: '推动情节的关键节点',
-  其他: '暂未归类但仍与正文相关的实体',
+const KEY_TO_DESCRIPTION: Record<string, string> = {
+  Character: '人物动机、性格和当前处境',
+  Foreshadowing: '伏笔、悬念与未收束线索',
+  Faction: '组织、阵营和共同目标',
+  Location: '场景、空间和时代信息',
+  Item: '关键道具和特殊物件',
+  Event: '推动情节的关键节点',
+  Other: '暂未归类但仍与正文相关的实体',
 };
+
+// 固定分类顺序（角色优先），动态类型追加在后面
+const FIXED_TYPE_KEYS = ['Character', 'Faction', 'Location', 'Item', 'Foreshadowing', 'Event', 'Other'];
 
 const TYPE_COLORS: Record<string, string> = {
   Character: '#0f766e',
@@ -96,7 +100,7 @@ export default function SettingsPage({
   const [selectedStory, setSelectedStory] = useState<Story | null>(null);
   const [relationships, setRelationships] = useState<GraphRelationship[]>([]);
   const [relationshipSource, setRelationshipSource] = useState<'direct' | 'cooccurrence' | 'unavailable' | undefined>();
-  const [activeType, setActiveType] = useState('角色');
+  const [activeType, setActiveType] = useState('Character');
   const [query, setQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -152,7 +156,7 @@ export default function SettingsPage({
   }, [selectedStory]);
 
   useEffect(() => {
-    setActiveType('角色');
+    setActiveType('Character');
     setQuery('');
     setEntities({});
     setRelationships([]);
@@ -169,13 +173,24 @@ export default function SettingsPage({
   );
 
   const visibleEntities = useMemo(() => {
-    const list = entities[TYPE_TO_KEY[activeType]] ?? [];
+    const list = entities[activeType] ?? [];
     const normalized = query.trim().toLocaleLowerCase();
     if (!normalized) return list;
     return list.filter((entity) =>
       `${entity.name} ${entity.summary}`.toLocaleLowerCase().includes(normalized),
     );
   }, [activeType, entities, query]);
+
+  // 分类 tab：固定 7 类（始终显示）+ 图谱中实际存在的动态类型（有实体才显示）
+  const categoryKeys = useMemo(() => {
+    const dynamic = Object.keys(entities).filter(
+      (key) => !FIXED_TYPE_KEYS.includes(key) && (entities[key]?.length ?? 0) > 0,
+    );
+    return [...FIXED_TYPE_KEYS, ...dynamic];
+  }, [entities]);
+
+  const activeTitle = KEY_TO_TITLE[activeType] ?? activeType;
+  const activeDescription = KEY_TO_DESCRIPTION[activeType] ?? '动态本体生成的实体类型';
 
   const relationshipCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -318,24 +333,35 @@ export default function SettingsPage({
               <section aria-labelledby="settings-index-title" className="mt-8 min-w-0">
                   <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                     <div>
-                      <h2 id="settings-index-title" className="text-lg font-bold text-stone-900">{activeType === '角色' ? '人物档案' : `${activeType}资料`}</h2>
-                      <p className="mt-1 text-xs text-stone-400">{activeType === '角色' ? '每张档案保留人物动机、处境与叙事线索。' : '选择一项，核对正文中的完整信息。'}</p>
+                      <h2 id="settings-index-title" className="text-lg font-bold text-stone-900">{activeTitle === '角色' ? '人物档案' : `${activeTitle}资料`}</h2>
+                      <p className="mt-1 text-xs text-stone-400">{activeTitle === '角色' ? '每张档案保留人物动机、处境与叙事线索。' : activeDescription}</p>
                     </div>
                     <span className="text-[11px] tabular-nums text-stone-400">{visibleEntities.length} 项</span>
                   </div>
 
                   <div className="flex flex-wrap gap-1.5 border-y border-stone-200 py-3">
-                    {ASSISTANT_SETTING_ITEMS.map((item) => {
-                      const key = TYPE_TO_KEY[item.title];
+                    {categoryKeys.map((key) => {
                       const count = entities[key]?.length ?? 0;
+                      const title = KEY_TO_TITLE[key] ?? key;
+                      const isDynamic = !FIXED_TYPE_KEYS.includes(key);
                       return (
-                        <SettingCategory
-                          key={item.title}
-                          item={item}
-                          count={count}
-                          active={activeType === item.title}
-                          onClick={() => setActiveType(item.title)}
-                        />
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setActiveType(key)}
+                          title={isDynamic ? `动态本体类型：${key}` : (KEY_TO_DESCRIPTION[key] ?? '')}
+                          className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-left transition ${
+                            activeType === key
+                              ? 'border-emerald-600 bg-emerald-700 text-white shadow-sm'
+                              : 'border-stone-200 bg-white text-stone-600 hover:border-emerald-300 hover:text-emerald-800'
+                          }`}
+                        >
+                          <span style={{ color: activeType === key ? undefined : TYPE_COLORS[key] ?? '#57534e' }}>
+                            <CircleHelp size={14} />
+                          </span>
+                          <span className="text-xs font-semibold">{title}</span>
+                          <span className={`text-[11px] tabular-nums ${activeType === key ? 'text-emerald-100' : 'text-stone-400'}`}>{count}</span>
+                        </button>
                       );
                     })}
                   </div>
@@ -345,7 +371,7 @@ export default function SettingsPage({
                     <input
                       value={query}
                       onChange={(event) => setQuery(event.target.value)}
-                      placeholder={`搜索${activeType}名称或刻画`}
+                      placeholder={`搜索${activeTitle}名称或刻画`}
                       className="min-w-0 flex-1 bg-transparent text-sm text-stone-700 outline-none placeholder:text-stone-400"
                     />
                     {query && (
@@ -355,7 +381,7 @@ export default function SettingsPage({
                     )}
                   </label>
 
-                  <div className={`mt-5 grid gap-4 ${activeType === '角色' ? 'lg:grid-cols-2' : 'sm:grid-cols-2 xl:grid-cols-3'}`}>
+                  <div className={`mt-5 grid gap-4 ${activeType === 'Character' ? 'lg:grid-cols-2' : 'sm:grid-cols-2 xl:grid-cols-3'}`}>
                     {visibleEntities.length === 0 ? (
                       <div className="col-span-full rounded-xl border border-dashed border-stone-200 px-4 py-10 text-center text-xs text-stone-400">
                         {query ? '没有匹配的设定' : '这一类还没有整理出的内容'}
@@ -365,7 +391,7 @@ export default function SettingsPage({
                         <EntityButton
                           key={entity.uuid || entity.name}
                           entity={entity}
-                          featured={activeType === '角色'}
+                          featured={activeType === 'Character'}
                           relationshipCount={relationshipCounts.get(entity.name) ?? 0}
                           onClick={() => void openEntity(entity)}
                         />
@@ -486,37 +512,6 @@ function SettingsBookCard({ story, index, onClick }: { story: Story; index: numb
         </span>
       </span>
     </motion.button>
-  );
-}
-
-function SettingCategory({
-  item,
-  count,
-  active,
-  onClick,
-}: {
-  item: AssistantSettingItem;
-  count: number;
-  active: boolean;
-  onClick: () => void;
-}) {
-  const Icon = item.icon;
-  const typeKey = TYPE_TO_KEY[item.title];
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={TYPE_DESCRIPTIONS[item.title]}
-      className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-left transition ${
-        active
-          ? 'border-emerald-600 bg-emerald-700 text-white shadow-sm'
-          : 'border-stone-200 bg-white text-stone-600 hover:border-emerald-300 hover:text-emerald-800'
-      }`}
-    >
-      <span className={active ? 'text-emerald-100' : ''} style={{ color: active ? undefined : TYPE_COLORS[typeKey] ?? '#57534e' }}><Icon size={14} /></span>
-      <span className="text-xs font-semibold">{item.title}</span>
-      <span className={`text-[11px] tabular-nums ${active ? 'text-emerald-100' : 'text-stone-400'}`}>{count}</span>
-    </button>
   );
 }
 

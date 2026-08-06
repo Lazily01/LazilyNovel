@@ -389,13 +389,38 @@ async def list_entities_by_type(story: Story = Depends(get_owned_story)):
         return {}
 
     group_id = f"story_{story.id}"
+    # 固定类型始终返回（可能为空数组）；动态本体生成的其他实际类型
+    # （Artwork/PsychologicalTrait 等）动态追加为独立分类，不再全部
+    # 塞进 Other——前端分类 tab 由返回的 keys 驱动。
     entity_types = ["Character", "Faction", "Location", "Item", "Foreshadowing", "Event"]
     known_entity_types = set(entity_types)
+
+    # 动态发现图谱中实际存在的业务标签（排除通用 Entity）
+    try:
+        label_records = await graphiti.driver.execute_query(
+            """
+            MATCH (e:Entity)
+            WHERE e.group_id = $gid
+            UNWIND labels(e) AS lbl
+            WITH lbl WHERE lbl <> 'Entity'
+            RETURN lbl AS label, count(*) AS cnt
+            ORDER BY cnt DESC
+            """,
+            params={"gid": group_id},
+        )
+        dynamic_types = [
+            r.get("label")
+            for r in label_records.records
+            if r.get("label") and r.get("label") not in known_entity_types
+        ]
+    except Exception:
+        dynamic_types = []
+    all_types = entity_types + dynamic_types
 
     result: dict[str, list[dict]] = {}
     seen_names: set[str] = set()
 
-    for entity_type in entity_types:
+    for entity_type in all_types:
         entities: list[dict] = []
         try:
             # 直接按 Entity 标签 + group_id 检索
@@ -452,6 +477,9 @@ async def list_entities_by_type(story: Story = Depends(get_owned_story)):
             name = rec.get("name", "") or ""
             labels = rec.get("labels") or []
             if not name or name in seen_names or any(label in known_entity_types for label in labels):
+                continue
+            # 动态类型已有独立分类，Other 只收无业务标签的裸实体
+            if any(label in dynamic_types for label in labels):
                 continue
             seen_names.add(name)
             other_entities.append({
