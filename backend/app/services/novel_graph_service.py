@@ -335,6 +335,10 @@ async def ingest_chapters(
     if graphiti is None:
         raise BadRequest("知识图谱服务不可用，请确认 Neo4j 已启动")
 
+    # 启动新任务时清除旧的取消标志（必须在动态本体之前：否则上次中断的
+    # flag 残留会让新任务一启动就误判为「已中断」，跳过本体生成）。
+    clear_cancel_flag(story_id)
+
     # ── 根据小说类型自动生成本体，失败则降级到通用本体 ──
     entity_types = NOVEL_ENTITY_TYPES
     edge_types = NOVEL_EDGE_TYPES
@@ -367,7 +371,6 @@ async def ingest_chapters(
     all_episode_uuids: list[str] = []
     completed_chapters = 0
     cancelled = False  # 是否被用户中断
-    clear_cancel_flag(story_id)  # 启动新任务时清除旧的取消标志
 
     from app.utils.text_chunking import split_text_into_chunks
     from graphiti_core.nodes import EpisodeType
