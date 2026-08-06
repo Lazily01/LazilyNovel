@@ -198,3 +198,25 @@ def test_dynamic_ontology_model_from_schema():
     assert "full_name" in props and "sect" in props
     m = Model(full_name="张三", sect="华山派")
     assert m.full_name == "张三" and m.sect == "华山派"
+
+
+def test_enriched_profile_roundtrip():
+    """角色档案 to_dict/构造 往返一致（缓存写回用）。"""
+    from app.services.character_profile import EnrichedProfile
+
+    p = EnrichedProfile(
+        name="张三",
+        role_type="主角",
+        personality="隐忍内敛",
+        motivation="复仇",
+        mbti="INTJ",
+        arc="从懦弱到坚定",
+        dialogue_style="话少，冷峻",
+        key_quotes=["血债必须血偿"],
+    )
+    d = p.to_dict()
+    assert d["name"] == "张三" and d["mbti"] == "INTJ"
+    assert "key_quotes" in d and d["key_quotes"] == ["血债必须血偿"]
+    # 设定面板格式
+    panel = p.to_setting_panel()
+    assert panel["name"] == "张三" and panel["tag"] == "INTJ"
