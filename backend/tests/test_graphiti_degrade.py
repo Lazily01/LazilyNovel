@@ -75,6 +75,30 @@ async def test_json_schema_failure_degrades_to_json_object(monkeypatch):
     assert result is not None
 
 
+def test_normalize_keeps_edges_field_name():
+    """回归测试：Graphiti 的 ExtractedEdges 期望顶层字段名是 edges。
+
+    曾误将 edges 改名成 extracted_edges → Graphiti 解析时 edges 缺失
+    （必填）→ 关系全部丢失（实体正常、关系恒为 0）。
+    """
+    from app.services.graphiti_compat import _normalize_extracted_json
+
+    parsed = {
+        "edges": [
+            {
+                "source_entity_name": "张三",
+                "target_entity_name": "李四",
+                "relation_type": "RELATES_TO",
+                "fact": "张三与李四是师徒",
+            }
+        ]
+    }
+    out = _normalize_extracted_json(parsed, {"type": "object", "properties": {}})
+    assert "edges" in out, "edges 字段必须保留原名，Graphiti 才能解析"
+    assert "extracted_edges" not in out
+    assert out["edges"][0]["source_entity_name"] == "张三"
+
+
 def test_normalize_unwraps_nested_field_values():
     """json_object 模式：字段值被 LLM 包成同名 dict 时自动解包。"""
     from app.services.graphiti_compat import _normalize_extracted_json
@@ -83,7 +107,7 @@ def test_normalize_unwraps_nested_field_values():
         "extracted_entities": [
             {"name": "张三", "attributes": {"event_name": {"event_name": "房舍前遇见继父"}}},
         ],
-        "extracted_edges": [],
+        "edges": [],
     }
     schema = _FakeModel.model_json_schema()
     out = _normalize_extracted_json(parsed, schema)
@@ -107,7 +131,7 @@ def test_normalize_removes_echo_field():
         ]
     }
     out = _normalize_extracted_json(parsed, {"type": "object", "properties": {}})
-    edges = out.get("extracted_edges") or []
+    edges = out.get("edges") or []
     assert len(edges) == 1
     assert "edges" not in edges[0], "幻觉字段应被删除"
     assert edges[0]["source_entity_name"] == "地主"
