@@ -1,6 +1,7 @@
 """角色访谈服务。
 
 从 prediction_service.py 拆分出，负责 LLM 扮演角色回答问题，支持聊天历史累积记忆。
+若角色已有丰富档案（MBTI/弧线/对话风格/关键台词），访谈使用档案而非基础字段。
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ _INTERVIEW_PROMPT = """你现在需要扮演小说中的角色「{character_name
 - 行为倾向：{behavior_tendency}
 - 当前处境：{current_state}
 - 与他人的关系：{relationships}
-
+{enriched_section}
 ## 附加信息（来自知识图谱）
 {extra_context}
 
@@ -34,6 +35,23 @@ _INTERVIEW_PROMPT = """你现在需要扮演小说中的角色「{character_name
 _INTERVIEW_QUESTION_PROMPT = """记者问：{question}
 
 请以「{character_name}」的身份回答。用第一人称，保持角色性格和语气。回答100-300字。"""
+
+
+def _enriched_section(profile) -> str:
+    """把丰富档案（MBTI/弧线/对话风格/台词）转成 prompt 片段。"""
+    parts = []
+    if getattr(profile, "mbti", ""):
+        parts.append(f"- MBTI：{profile.mbti}")
+    if getattr(profile, "arc", ""):
+        parts.append(f"- 角色弧线：{profile.arc}")
+    if getattr(profile, "dialogue_style", ""):
+        parts.append(f"- 对话风格：{profile.dialogue_style}")
+    if getattr(profile, "key_quotes", []):
+        quotes = "；".join(profile.key_quotes[:3])
+        parts.append(f"- 关键台词：{quotes}")
+    if not parts:
+        return ""
+    return "\n".join(parts)
 
 
 async def interview_character(
@@ -54,6 +72,16 @@ async def interview_character(
 
     if not target:
         raise BadRequest(f"未找到角色「{character_name}」")
+
+    # 丰富档案（MBTI/弧线/对话风格/台词）——存在则用于访谈，提升人设厚度
+    enriched_section = ""
+    try:
+        from app.services.character_profile import enrich_character_profile
+
+        profile = await enrich_character_profile(story_id or 0, target.name, target.role_type)
+        enriched_section = _enriched_section(profile)
+    except Exception:
+        pass
 
     # 图谱补充上下文（借鉴 MiroFish：多路检索合并）
     extra_context = ""
@@ -98,6 +126,7 @@ async def interview_character(
         behavior_tendency=target.behavior_tendency,
         current_state=target.current_state,
         relationships=rels_text or "暂无",
+        enriched_section=("## 深入角色档案\n" + enriched_section) if enriched_section else "",
         extra_context=extra_context or "暂无",
     )
 

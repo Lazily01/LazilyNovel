@@ -101,11 +101,20 @@ async def enrich_character_profile(
     character_name: str,
     character_role_type: str = "",
 ) -> EnrichedProfile:
-    """从图谱检索上下文，用 LLM 生成详细角色档案。"""
+    """从图谱检索上下文，用 LLM 生成详细角色档案。
+
+    档案生成后写回 Neo4j 角色节点的 attributes（enriched_* 字段），
+    下次直接读缓存，避免每次访谈/推演都调 LLM。
+    """
     from app.services.text_model import TextModelConfig, complete_chat
     from app.services import llm_endpoint_service
     from app.core.database import SessionLocal
     from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+
+    # ── Step 0: 读缓存（Neo4j 角色节点 attributes.enriched_*） ──
+    cached = await _load_cached_profile(story_id, character_name)
+    if cached is not None:
+        return cached
 
     # ── Step 1: 从图谱收集上下文 ──
     context_parts: list[str] = []
@@ -192,7 +201,7 @@ async def enrich_character_profile(
                 return EnrichedProfile(name=character_name, role_type=character_role_type)
             data = json.loads(match.group(0))
 
-        return EnrichedProfile(
+        profile = EnrichedProfile(
             name=character_name,
             role_type=data.get("role_type", character_role_type),
             personality=data.get("personality", ""),
@@ -206,9 +215,73 @@ async def enrich_character_profile(
             relationships=rels,
             unsolved_foreshadowing=foreshadowing,
         )
+        # 写回图谱缓存（后台，不阻塞）
+        import asyncio
+        asyncio.create_task(_save_cached_profile(story_id, character_name, profile))
+        return profile
     except Exception as e:
         logger.warning("角色档案生成失败 (%s): %s", character_name, e)
         return EnrichedProfile(name=character_name, role_type=character_role_type)
+
+
+async def _load_cached_profile(story_id: int, character_name: str) -> EnrichedProfile | None:
+    """从 Neo4j 角色节点读取缓存的丰富档案。"""
+    try:
+        from app.services.novel_graph_service import get_graphiti
+        graphiti = await get_graphiti()
+        if graphiti is None:
+            return None
+        records = await graphiti.driver.execute_query(
+            """
+            MATCH (n:Entity)
+            WHERE n.group_id = $gid AND 'Character' IN labels(n)
+              AND n.name = $name AND n.enriched_profile IS NOT NULL
+            RETURN n.enriched_profile AS profile
+            """,
+            params={"gid": f"story_{story_id}", "name": character_name},
+        )
+        for r in records.records:
+            raw = r.get("profile")
+            if not raw:
+                continue
+            data = json.loads(raw) if isinstance(raw, str) else raw
+            return EnrichedProfile(
+                name=character_name,
+                role_type=data.get("role_type", ""),
+                personality=data.get("personality", ""),
+                motivation=data.get("motivation", ""),
+                behavior_tendency=data.get("behavior_tendency", ""),
+                current_state=data.get("current_state", ""),
+                mbti=data.get("mbti", ""),
+                arc=data.get("arc", ""),
+                dialogue_style=data.get("dialogue_style", ""),
+                key_quotes=data.get("key_quotes", []),
+            )
+    except Exception as e:
+        logger.debug("角色档案缓存读取失败 (%s): %s", character_name, e)
+    return None
+
+
+async def _save_cached_profile(story_id: int, character_name: str, profile: EnrichedProfile) -> None:
+    """把丰富档案写回 Neo4j 角色节点（enriched_profile JSON 属性）。"""
+    try:
+        from app.services.novel_graph_service import get_graphiti
+        graphiti = await get_graphiti()
+        if graphiti is None:
+            return
+        payload = json.dumps(profile.to_dict(), ensure_ascii=False)
+        await graphiti.driver.execute_query(
+            """
+            MATCH (n:Entity)
+            WHERE n.group_id = $gid AND 'Character' IN labels(n)
+              AND n.name = $name
+            SET n.enriched_profile = $payload
+            """,
+            params={"gid": f"story_{story_id}", "name": character_name, "payload": payload},
+        )
+        logger.info("角色档案已写回图谱: %s", character_name)
+    except Exception as e:
+        logger.debug("角色档案写回失败 (%s): %s", character_name, e)
 
 
 async def batch_enrich_character_profiles(
