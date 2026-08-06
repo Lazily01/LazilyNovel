@@ -269,3 +269,14 @@ def test_validate_ontology_preserves_fallbacks_after_truncation():
     assert "Person" in names, "Person 兜底被截断"
     assert "Character" in names, "Character 兜底缺失"
     assert len(result["entity_types"]) <= 10
+
+
+def test_alias_name_priority_prefers_real_names():
+    """别名归并保留真名而非称谓（回归：曾保留「主角」删掉「涅朵奇卡」）。"""
+    from app.services.novel_graph_service import _alias_name_priority
+
+    assert _alias_name_priority("涅朵奇卡") > _alias_name_priority("主角")
+    assert _alias_name_priority("叶菲莫夫") > _alias_name_priority("继父")
+    assert _alias_name_priority("叶戈尔·叶菲莫夫") > _alias_name_priority("叶菲莫夫")
+    assert _alias_name_priority("妈妈") == 0  # 称谓词最弱
+    assert _alias_name_priority("卡佳") >= 1  # 普通名字
