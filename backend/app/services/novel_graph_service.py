@@ -343,16 +343,20 @@ async def ingest_chapters(
 
     if genre or era or description:
         try:
-            dynamic_ontology = await _generate_dynamic_ontology(
-                genre=genre, era=era, description=description,
-                content_summary=chapters[:3],  # 用前3章作为内容参考
-            )
-            if dynamic_ontology:
-                entity_types = dynamic_ontology["entity_types"]
-                edge_types = dynamic_ontology["edge_types"]
-                edge_type_map = dynamic_ontology["edge_type_map"]
-                extraction_instructions = dynamic_ontology["extraction_instructions"]
-                logger.info("使用动态本体（%s/%s）: %s", genre, era, list(entity_types.keys()))
+            # 动态本体是 LLM 长调用（最长60秒），期间也要响应中断
+            if is_graph_build_cancelled(story_id):
+                logger.info("动态本体生成前检测到中断，跳过本体生成")
+            else:
+                dynamic_ontology = await _generate_dynamic_ontology(
+                    genre=genre, era=era, description=description,
+                    content_summary=chapters[:3],  # 用前3章作为内容参考
+                )
+                if dynamic_ontology:
+                    entity_types = dynamic_ontology["entity_types"]
+                    edge_types = dynamic_ontology["edge_types"]
+                    edge_type_map = dynamic_ontology["edge_type_map"]
+                    extraction_instructions = dynamic_ontology["extraction_instructions"]
+                    logger.info("使用动态本体（%s/%s）: %s", genre, era, list(entity_types.keys()))
         except Exception as e:
             logger.warning("动态本体生成失败，降级到通用本体: %s", e)
 
