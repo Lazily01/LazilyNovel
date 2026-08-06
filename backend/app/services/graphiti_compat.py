@@ -30,7 +30,10 @@ logger = logging.getLogger(__name__)
 # Graphiti 的 Pydantic 模型字段名到 LLM 可能输出的别名映射
 _FIELD_ALIASES: dict[str, list[str]] = {
     "extracted_entities": ["entities", "extracted_entities"],
-    "extracted_edges": ["edges", "extracted_edges", "relationships", "relations"],
+    # Graphiti 的 ExtractedEdges 模型期望顶层字段名为 edges（必填），
+    # 映射目标必须是 edges——之前误改成 extracted_edges 导致 Graphiti
+    # 解析时 edges 缺失 → 关系全部丢失（实体正常、关系恒为 0）。
+    "edges": ["edges", "extracted_edges", "relationships", "relations"],
 }
 
 # 嵌套对象内的字段别名（应用于 extracted_entities[] 和 extracted_edges[] 的每个元素）
@@ -194,7 +197,7 @@ def _normalize_extracted_json(parsed: dict, schema_hint: dict) -> dict:
                 break
 
     # 2. 嵌套数组元素内字段修正
-    _TOP_LEVEL_KEYS = {"extracted_entities", "extracted_edges"}
+    _TOP_LEVEL_KEYS = {"extracted_entities", "extracted_edges", "edges"}
     for _pydantic_field, items in parsed.items():
         if not isinstance(items, list):
             continue
