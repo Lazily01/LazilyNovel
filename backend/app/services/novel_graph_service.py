@@ -607,14 +607,16 @@ async def merge_duplicate_entities(story_id: int) -> dict:
     merged = 0
     removed = 0
     try:
-        # 找出所有重名实体（按名字分组，>1 的组需要合并）
+        # 找出所有重名实体（按 name+标签集 分组，>1 的组需要合并）。
+        # 同名但标签不同（如 Character vs Person）视为不同实体，不合并。
         records = await graphiti.driver.execute_query(
             """
             MATCH (n:Entity)
             WHERE n.group_id = $gid
-            WITH n.name AS name, collect(n) AS nodes
+            WITH n.name AS name, [l IN labels(n) WHERE l <> 'Entity'] AS type_labels,
+                 collect(n) AS nodes
             WHERE size(nodes) > 1
-            RETURN name, [x IN nodes | x.uuid] AS uuids
+            RETURN name, type_labels, [x IN nodes | x.uuid] AS uuids
             """,
             params={"gid": group_id},
         )
@@ -984,32 +986,38 @@ _ONTOLOGY_PROMPT = """你是一个专业的知识图谱本体设计专家。你�
 
 ### 1. 实体类型设计
 
-**数量要求：6-10个实体类型**
+**数量要求：3-6个实体类型（系统会自动补全基础类型，你只需设计贴合作品的增量类型）**
 
-**层次结构要求（必须同时包含具体类型和兜底类型）**：
+**【极其重要】实体必须是"正文中可指代的具体对象"，禁止抽象概念**：
+- ✅ 允许：角色（有名字或称谓）、地点、势力、物品、事件、伏笔/线索
+- ❌ 禁止：情绪（Sadness）、心理特质（PsychologicalTrait）、艺术品（Artwork）、
+  理论、概念、主题（"爱""命运"）、功法/境界等作为独立类型（它们应作为
+  Character 或 Item 的属性，不单独成类）
 
-A. **必须包含的通用类型**：
-   - `Character`: 任何角色人物（必须包含，这是小说核心实体）
-   - `Location`: 地点/场景
-   - `Faction`: 势力/组织/门派
+**必须包含的基础类型（系统已保证，你不需要重复设计）**：
+- `Character`: 任何角色人物（含称谓型角色：妈妈、父亲、地主、仆人等）
+- `Location`: 地点/场景
+- `Faction`: 势力/组织/门派
+- `Foreshadowing`: 伏笔/悬念
+- `Event`: 关键事件
+- `Person`: 次要人物/路人兜底
+- `Item`: 物品兜底
 
-B. **根据小说类型设计的具体类型（3-7个）**：
-   - 玄幻/仙侠：CultivationTechnique(功法)、Realm(境界)、SpiritBeast(灵兽)、Treasure(宝物)
-   - 都市：Company(公司)、Position(职位)、Project(项目)
-   - 科幻：Technology(科技)、Planet(星球)、AISystem(AI系统)
-   - 历史：Dynasty(朝代)、OfficialRank(官职)、Army(军队)
-   - 悬疑：Clue(线索)、Case(案件)、Secret(秘密)
-   - 武侠：MartialArt(武功)、Sect(门派)、Jianghu(江湖势力)
-
-C. **兜底类型（放在最后，确保未分类实体有归属）**：
-   - `Item`: 任何物品/道具（不属于其他具体类型时使用）
+**你只需设计（0-3个贴合作品的增量类型）**：
+- 只有当小说中反复出现、且上述基础类型无法覆盖的对象才新增
+- 例如：仙侠文的"功法秘籍"可作为 Item 属性，不必单独成类
 
 ### 2. 关系类型设计
 
-- 数量：6-10个
-- 关系应反映小说中角色的真实联系
-- 确保关系的 source_targets 涵盖你定义的实体类型
-- 必须包含：MENTORS(师徒)、OPPOSES(敌对)、ALLIES_WITH(联盟)、HAS_ROMANCE(情感)
+- 数量：0-3个增量关系（系统已保证基础关系）
+- **必须覆盖的语义（系统已保证，不要重复设计）**：
+  - 角色↔角色：RELATES_TO（敌对/盟友/师徒/亲缘/爱慕等，fact 里写具体关系）
+  - 角色↔地点：LIVES_IN（居住/出生/来自/到访）
+  - 角色↔事件：PARTICIPATES
+  - 角色↔势力：BELONGS_TO
+  - 事件↔地点：OCCURS_AT
+  - 伏笔↔角色/事件：FORESHADOWED_BY
+- **禁止**：把所有关系都归为一种（如全用 RELATES_TO）——必须按上述语义选择
 
 ### 3. 属性设计
 
@@ -1025,7 +1033,9 @@ extraction_instructions 应该针对小说类型给出具体的提取指导：
 - 都市：重点关注社会关系、商业利益、情感纠葛
 - 科幻：重点关注技术设定、文明冲突、伦理抉择
 - 悬疑：重点关注线索链、人物秘密、时间线
-- 通用：重点关注角色性格矛盾、关系变化、伏笔埋设"""
+- 通用：重点关注角色性格矛盾、关系变化、伏笔埋设
+- **必须包含**：称谓型角色（妈妈/父亲/地主/仆人等）也要提取为实体；
+  第一人称小说的"我/叙述者"用主角真名（找不到时叫"主角"）"""
 
 
 def _pydantic_model_from_schema(name: str, schema: dict) -> type[BaseModel]:
@@ -1104,7 +1114,7 @@ def _validate_ontology(ontology: dict) -> dict:
             if attr_name.lower() in RESERVED_ATTR_NAMES:
                 attr["name"] = f"entity_{attr_name}"
 
-    # 确保包含 Character 类型（兜底）
+    # 确保包含 Character 类型（兜底）——Character 必须补全核心属性
     entity_names = {et["name"] for et in ontology["entity_types"]}
     if "Character" not in entity_names:
         ontology["entity_types"].insert(0, {
@@ -1129,13 +1139,15 @@ def _validate_ontology(ontology: dict) -> dict:
             ],
         })
 
-    # 兜底类型（借鉴 MiroFish：具体类型 + 兜底类型，避免"路人/无名组织"漏提取）
+    # 兜底类型（借鉴 MiroFish：具体类型 + 兜底类型，避免"路人/无名组织"漏提取）。
+    # Person 收所有自然人——"妈妈/父亲/地主"等称谓型角色即使没被归入具体
+    # 类型也必然落入 Person，不会丢失。
     fallbacks = [
         {
             "name": "Person",
-            "description": "小说中出现的次要人物/路人，不属于其他具体角色类型时使用",
+            "description": "小说中的次要人物/路人/称谓型角色（如妈妈、父亲、地主、仆人等），不属于其他具体角色类型时使用",
             "attributes": [
-                {"name": "full_name", "description": "人物姓名"},
+                {"name": "full_name", "description": "人物姓名或称谓"},
                 {"name": "role", "description": "身份或作用"},
             ],
         },
@@ -1154,13 +1166,40 @@ def _validate_ontology(ontology: dict) -> dict:
             ontology["entity_types"].append(fb)
             existing_names.add(fb["name"])
 
-    # 限制数量（Graphiti 上限10+10）
+    # 截断到上限后，重新确保关键兜底类型存在（Person 收称谓角色/路人、
+    # Organization 收无名组织、Character 是核心实体）——如果截断砍掉了
+    # 兜底，用末尾的普通类型替换补回。
     MAX_ENTITY_TYPES = 10
     MAX_EDGE_TYPES = 10
     if len(ontology["entity_types"]) > MAX_ENTITY_TYPES:
         ontology["entity_types"] = ontology["entity_types"][:MAX_ENTITY_TYPES]
     if len(ontology["edge_types"]) > MAX_EDGE_TYPES:
         ontology["edge_types"] = ontology["edge_types"][:MAX_EDGE_TYPES]
+
+    critical_fallbacks = {et["name"] for et in ontology["entity_types"]} & {
+        "Character", "Person", "Organization",
+    }
+    for required in ("Character", "Person", "Organization"):
+        if required in critical_fallbacks:
+            continue
+        fb = next((f for f in fallbacks if f["name"] == required), None)
+        if fb is None and required == "Character":
+            fb = {
+                "name": "Character",
+                "description": "小说中的角色人物",
+                "attributes": [
+                    {"name": "full_name", "description": "角色全名"},
+                    {"name": "role_type", "description": "角色定位（主角/配角/反派等）"},
+                    {"name": "personality", "description": "性格特点"},
+                    {"name": "motivation", "description": "核心动机"},
+                ],
+            }
+        if fb is None:
+            continue
+        # 替换末尾一个非关键类型，保证不超上限
+        if len(ontology["entity_types"]) >= MAX_ENTITY_TYPES:
+            ontology["entity_types"].pop()
+        ontology["entity_types"].insert(0, fb)
 
     return ontology
 
@@ -1250,16 +1289,29 @@ async def _generate_dynamic_ontology(
     # ── 验证和后处理（借鉴 MiroFish OntologyGenerator._validate_and_process） ──
     ontology = _validate_ontology(ontology)
 
-    # 转为 Graphiti 所需的 Pydantic 模型
-    entity_types: dict[str, type[BaseModel]] = {}
+    # ── 与固定本体合并（关键）：动态本体只作增量，绝不替换基础类型。
+    #    否则 LLM 自由发挥会丢掉 LIVES_IN/RELATES_TO 等基础关系类型
+    #    （关系全 RELATES_TO）和 Faction/Foreshadowing 实体类型
+    #    （势力/伏笔漏提取），以及称谓型角色（妈妈/父亲）的 Person 兜底。
+    entity_types: dict[str, type[BaseModel]] = dict(NOVEL_ENTITY_TYPES)
+    edge_types: dict[str, type[BaseModel]] = dict(NOVEL_EDGE_TYPES)
+    edge_type_map: dict[tuple[str, str], list[str]] = {
+        k: list(v) for k, v in NOVEL_EDGE_TYPE_MAP.items()
+    }
+    # 固定类型在前（保底），动态类型在后（增量）；去重同名
+    seen_entity = set(entity_types)
     for et in ontology.get("entity_types", []):
         type_name = et["name"]
+        if type_name in seen_entity:
+            continue
+        seen_entity.add(type_name)
         entity_types[type_name] = _pydantic_model_from_schema(type_name, et)
-
-    edge_types: dict[str, type[BaseModel]] = {}
-    edge_type_map: dict[tuple[str, str], list[str]] = {}
+    seen_edge = set(edge_types)
     for edge in ontology.get("edge_types", []):
         edge_name = edge["name"]
+        if edge_name in seen_edge:
+            continue
+        seen_edge.add(edge_name)
         edge_types[edge_name] = _pydantic_model_from_schema(edge_name, edge)
         for st in edge.get("source_targets", []):
             key = (st["source"], st["target"])

@@ -250,7 +250,7 @@ async def graph_status(story: Story = Depends(get_owned_story)):
             labels = r.get("labels") or []
             cnt = r.get("cnt", 0)
             total += cnt
-            if "Character" in labels:
+            if "Character" in labels or "Person" in labels:
                 char_count += cnt
             if "Foreshadowing" in labels:
                 fore_count += cnt
@@ -348,10 +348,15 @@ async def list_entities_by_type(story: Story = Depends(get_owned_story)):
         try:
             # 直接按 Entity 标签 + group_id 检索
             # 与 graph-status 一样直接按 Entity 标签读取，避免语义搜索漏项。
+            # Person（称谓型角色/路人的兜底类型）并入 Character 返回，
+            # 避免动态本体的 Person 落入「其他」导致角色数看起来变少。
             cypher = """
                 MATCH (e:Entity)
                 WHERE e.group_id = $gid
-                  AND $type_name IN labels(e)
+                  AND (
+                    $type_name IN labels(e)
+                    OR ($type_name = 'Character' AND 'Person' IN labels(e))
+                  )
                 RETURN e.name AS name, e.summary AS summary, e.uuid AS uuid,
                        e.attributes AS attributes, labels(e) AS labels
                 LIMIT 50

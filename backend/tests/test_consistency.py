@@ -220,3 +220,52 @@ def test_enriched_profile_roundtrip():
     # 设定面板格式
     panel = p.to_setting_panel()
     assert panel["name"] == "张三" and panel["tag"] == "INTJ"
+
+
+def test_dynamic_ontology_merges_base_types():
+    """动态本体必须与固定本体合并：基础类型（Character/Location/Faction/
+    Foreshadowing/Event/Person）+ 基础关系（RELATES_TO/LIVES_IN）不能被
+    动态本体替换掉。回归：LLM 自由发挥曾丢弃 LIVES_IN（关系全 RELATES_TO）
+    和 Faction/Foreshadowing（势力/伏笔漏提取）。
+    """
+    from app.services.novel_graph_service import (
+        NOVEL_EDGE_TYPES,
+        NOVEL_ENTITY_TYPES,
+    )
+
+    # 基础类型必须存在（动态本体合并后仍保留）
+    assert "Character" in NOVEL_ENTITY_TYPES
+    assert "Location" in NOVEL_ENTITY_TYPES
+    assert "Faction" in NOVEL_ENTITY_TYPES
+    assert "Foreshadowing" in NOVEL_ENTITY_TYPES
+    assert "Event" in NOVEL_ENTITY_TYPES
+    # 基础关系必须存在
+    assert "RELATES_TO" in NOVEL_EDGE_TYPES
+    assert "LIVES_IN" in NOVEL_EDGE_TYPES
+    assert "PARTICIPATES" in NOVEL_EDGE_TYPES
+    assert "BELONGS_TO" in NOVEL_EDGE_TYPES
+    assert "OCCURS_AT" in NOVEL_EDGE_TYPES
+    assert "FORESHADOWED_BY" in NOVEL_EDGE_TYPES
+
+
+def test_validate_ontology_preserves_fallbacks_after_truncation():
+    """兜底类型（Person/Organization）不应被 [:10] 截断丢弃。
+
+    回归：LLM 生成 9 个类型时，兜底追加到 11 个后被截掉 Organization。
+    """
+    from app.services.novel_graph_service import _validate_ontology
+
+    # 构造 9 个类型 + 校验后应含 Person/Organization
+    ontology = {
+        "entity_types": [
+            {"name": f"Type{i}", "attributes": [{"name": "a", "description": "d"}]}
+            for i in range(9)
+        ],
+        "edge_types": [],
+        "extraction_instructions": "x",
+    }
+    result = _validate_ontology(ontology)
+    names = {et["name"] for et in result["entity_types"]}
+    assert "Person" in names, "Person 兜底被截断"
+    assert "Character" in names, "Character 兜底缺失"
+    assert len(result["entity_types"]) <= 10
