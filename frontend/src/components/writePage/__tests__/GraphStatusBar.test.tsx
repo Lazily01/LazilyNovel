@@ -27,6 +27,7 @@ describe('GraphStatusBar relationship network entry', () => {
       character_count: 3,
       foreshadowing_count: 2,
       total_entities: 5,
+      edge_count: 4,
       synced_chapter_numbers: [1, 2],
     });
 
@@ -43,6 +44,7 @@ describe('GraphStatusBar relationship network entry', () => {
       character_count: 0,
       foreshadowing_count: 0,
       total_entities: 0,
+      edge_count: 0,
       synced_chapter_numbers: [],
     });
 

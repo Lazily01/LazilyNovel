@@ -206,6 +206,9 @@ export default function GraphStatusBar({
             <div className="text-xs font-medium text-stone-700">作品记忆已同步</div>
             <div className="mt-0.5 text-[10px] text-stone-500">
               {status!.character_count} 角色 / {status!.foreshadowing_count} 伏笔
+              {(status!.edge_count ?? 0) > 0 && (
+                <span> / {status!.edge_count} 关系</span>
+              )}
             </div>
           </div>
         </div>

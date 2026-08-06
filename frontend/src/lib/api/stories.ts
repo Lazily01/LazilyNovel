@@ -293,6 +293,8 @@ export interface GraphStatus {
   character_count: number;
   foreshadowing_count: number;
   total_entities: number;
+  /** 业务关系数（排除 MENTIONS 内部边） */
+  edge_count: number;
   /** 已同步到图谱的章节号列表（第N章） */
   synced_chapter_numbers: number[];
 }
@@ -312,6 +314,21 @@ export function listGraphCharacters(storyId: number): Promise<{ characters: Grap
 
 export function listGraphEntities(storyId: number): Promise<Record<string, GraphCharacter[]>> {
   return request(`/api/stories/${storyId}/entities`);
+}
+
+/** 图谱中的一条业务关系（排除 MENTIONS 内部边） */
+export interface GraphRelationship {
+  source: string;
+  target: string;
+  relation_type: string;
+  fact: string;
+  description?: string;
+}
+
+export function listGraphRelationships(
+  storyId: number,
+): Promise<{ relationships: GraphRelationship[]; total: number }> {
+  return request(`/api/stories/${storyId}/graph-relationships`);
 }
 
 export function searchStoryGraph(storyId: number, query: string): Promise<unknown> {
@@ -410,7 +427,10 @@ export interface ImportNovelResult {
   id: number;
   title: string;
   description?: string;
+  cover_image?: string | null;
+  created_at?: string;
   chapter_count: number;
+  volume_count?: number;
   graph_building: boolean;
 }
 
@@ -426,6 +446,31 @@ export function importNovelText(payload: {
     method: 'POST',
     body: payload,
     timeoutMs: 120_000,
+  });
+}
+
+/** 上传电子书文件导入（txt / epub / mobi / azw3），后端按格式结构拆章。 */
+export function importNovelFile(
+  file: File,
+  payload: {
+    title?: string;
+    genre?: string;
+    era?: string;
+    description?: string;
+    build_graph?: boolean;
+  },
+): Promise<ImportNovelResult> {
+  const form = new FormData();
+  form.append('file', file);
+  if (payload.title) form.append('title', payload.title);
+  if (payload.genre) form.append('genre', payload.genre);
+  if (payload.era) form.append('era', payload.era);
+  if (payload.description) form.append('description', payload.description);
+  if (payload.build_graph) form.append('build_graph', 'true');
+  return request('/api/stories/import-novel-file', {
+    method: 'POST',
+    body: form,
+    timeoutMs: 180_000,
   });
 }
 
@@ -565,6 +610,7 @@ export interface ConsistencyFinding {
   sentence: string;
   issue: string;
   severity: 'high' | 'medium' | 'low';
+  evidence?: string;
 }
 
 export interface ConsistencyResponse {
@@ -572,6 +618,8 @@ export interface ConsistencyResponse {
   chapter_id: number;
   chapter_title: string;
   has_world_state: boolean;
+  can_check: boolean;
+  skipped_reason?: string | null;
 }
 
 export function consistencyCheck(chapterId: number): Promise<ConsistencyResponse> {
@@ -737,4 +785,3 @@ export function saveAnalysisResult(
     body: payload,
   });
 }
-
