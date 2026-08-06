@@ -7,7 +7,9 @@
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+import asyncio
+
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -172,6 +174,7 @@ _TITLE_PROMPT = """请给下面这段对话起一个简短的标题（10 字以�
 async def send_message(
     conversation_id: int,
     body: ChatSendIn,
+    request: Request = None,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -204,7 +207,6 @@ async def send_message(
     existing_count = db.query(AiMessage).filter(AiMessage.conversation_id == conv.id).count()
     is_first = existing_count <= 1
     if is_first and conv.title in ("", "新对话"):
-        import asyncio
 
         async def _summarize_title():
             try:
@@ -287,6 +289,11 @@ async def send_message(
     )
 
     async def gen():
+        async def client_disconnected() -> bool:
+            return await request.is_disconnected() if request is not None else False
+
+        if await client_disconnected():
+            return
         yield sse_event("thinking", {"message": "正在思考…"})
 
         collected: list[str] = []
@@ -296,6 +303,7 @@ async def send_message(
                 body.content,
                 deps=_ConvDeps(story_id=conv.story_id),
                 history_text=_format_history_text(history),
+                cancel_check=client_disconnected,
             ):
                 if ev["type"] == "tool_start":
                     name = ev.get("name", "")
@@ -316,22 +324,22 @@ async def send_message(
                             else "",
                         },
                     )
-                elif ev["type"] == "thinking_delta":
-                    # 推理模型的思考过程：作为 reasoning 事件流式转发
-                    # （前端展示为灰色思考文字；不进入正式回复/落库）
-                    yield sse_event(
-                        "reasoning",
-                        {"delta": ev.get("text", "")},
-                    )
                 elif ev["type"] == "delta":
                     collected.append(ev.get("text", ""))
                     yield sse_event("delta", ev.get("text", ""))
                 elif ev["type"] == "error":
                     yield sse_event("error", {"message": ev.get("message", "AI 回复失败")})
                     return
+            # stream_agent 在检测到客户端断开后会正常结束生成器；这里必须
+            # 再检查一次，避免把半截回复落库并发送 done。
+            if await client_disconnected():
+                return
+        except asyncio.CancelledError:
+            logger.debug("对话流被取消 conv=%s", conv_id)
+            return
         except Exception as exc:
             logger.warning("对话生成失败 conv=%s: %s", conv_id, exc)
-            yield sse_event("error", {"message": f"AI 回复失败: {exc}"})
+            yield sse_event("error", {"message": "AI 暂时无法回复，请稍后重试。"})
             return
 
         # 流结束：保存完整回复到会话
@@ -354,7 +362,6 @@ async def send_message(
         yield sse_event("done", {"message": reply})
 
         # 对话结论沉淀：后台把本轮「新确认的设定」追加到会话 summary（用户无感）
-        import asyncio
 
         async def _settle():
             from app.core.database import SessionLocal as _SL

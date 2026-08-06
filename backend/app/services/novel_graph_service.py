@@ -182,6 +182,9 @@ _graphiti_instance = None
 # Graphiti() + build_indices_and_constraints()，导致 Neo4j 端被双初始化（索引/约束
 # 重复创建），并占双倍 LLM 资源。加锁后第二个调用者会等第一个初始化完，直接复用同一实例。
 _graphiti_init_lock = asyncio.Lock()
+# cross_encoder reranker 是否可用（部分端点 /rerank 响应格式不兼容，
+# 首次调用报 zip 长度错误时置 False，检索回退 rrf）
+_cross_encoder_available = True
 
 
 async def get_graphiti():
@@ -262,8 +265,18 @@ async def get_graphiti():
                 else:
                     embedder = build_embedder_auto()
 
-                # reranker 仅在检索时使用，复用聊天模型；灌入阶段不触发
-                cross_encoder = OpenAIRerankerClient(config=llm_config)
+                # reranker 仅在检索时使用，复用聊天模型；灌入阶段不触发。
+                # 部分端点（火山 glm-5.2 等）的 /rerank 响应格式与
+                # OpenAIRerankerClient 期望不符（zip 长度不匹配报错）——
+                # 初始化失败时降级为 None，检索回退 rrf。
+                global _cross_encoder_available
+                try:
+                    cross_encoder = OpenAIRerankerClient(config=llm_config)
+                    _cross_encoder_available = True
+                except Exception as e:
+                    logger.warning("cross_encoder 初始化失败，检索将回退 rrf: %s", e)
+                    cross_encoder = None
+                    _cross_encoder_available = False
             finally:
                 db.close()
 
@@ -364,7 +377,9 @@ async def ingest_chapters(
                     extraction_instructions = dynamic_ontology["extraction_instructions"]
                     logger.info("使用动态本体（%s/%s）: %s", genre, era, list(entity_types.keys()))
         except Exception as e:
-            logger.warning("动态本体生成失败，降级到通用本体: %s", e)
+            logger.warning(
+                "动态本体生成失败，降级到通用本体: %s", e, exc_info=True
+            )
 
     group_id = f"story_{story_id}"
     total_entities = 0
@@ -579,7 +594,7 @@ async def search_graph(
     try:
         # Graphiti 较新版本 search_ 不再接受 num_results 参数，改用 SearchConfig.limit。
         # 兼容写法：构造一个带 limit 的 SearchConfig 传入。
-        # reranker 用 cross_encoder（复用聊天模型，比默认 rrf 更准，MiroFish 同款）
+        # reranker 优先 cross_encoder（复用聊天模型，比默认 rrf 更准，MiroFish 同款）
         # + mmr 去重（避免结果全是同一主题的相似事实）。
         from graphiti_core.search.search_config import (
             EdgeReranker,
@@ -590,22 +605,43 @@ async def search_graph(
             NodeSearchMethod,
             SearchConfig,
         )
-        edge_search = EdgeSearchConfig(
-            search_methods=[EdgeSearchMethod.cosine_similarity, EdgeSearchMethod.bm25],
-            reranker=EdgeReranker.cross_encoder,
-            mmr_lambda=0.6,
-        )
-        node_search = NodeSearchConfig(
-            search_methods=[NodeSearchMethod.cosine_similarity, NodeSearchMethod.bm25],
-            reranker=NodeReranker.cross_encoder,
-            mmr_lambda=0.6,
-        )
-        config = SearchConfig(limit=num_results, edge_config=edge_search, node_config=node_search)
-        results = await graphiti.search_(
-            query=query,
-            group_ids=[group_id],
-            config=config,
-        )
+        global _cross_encoder_available
+
+        def _build_config(reranker_ok: bool) -> SearchConfig:
+            reranker = EdgeReranker.cross_encoder if reranker_ok else EdgeReranker.rrf
+            node_reranker = NodeReranker.cross_encoder if reranker_ok else NodeReranker.rrf
+            edge_search = EdgeSearchConfig(
+                search_methods=[EdgeSearchMethod.cosine_similarity, EdgeSearchMethod.bm25],
+                reranker=reranker,
+                mmr_lambda=0.6,
+            )
+            node_search = NodeSearchConfig(
+                search_methods=[NodeSearchMethod.cosine_similarity, NodeSearchMethod.bm25],
+                reranker=node_reranker,
+                mmr_lambda=0.6,
+            )
+            return SearchConfig(limit=num_results, edge_config=edge_search, node_config=node_search)
+
+        try:
+            config = _build_config(_cross_encoder_available)
+            results = await graphiti.search_(
+                query=query,
+                group_ids=[group_id],
+                config=config,
+            )
+        except Exception as e:
+            # 端点 /rerank 响应格式不兼容（如火山 glm-5.2 zip 长度错误）：
+            # 降级 rrf 重试一次，并把标志置 False 避免后续每次都失败
+            if _cross_encoder_available and ("rerank" in str(e).lower() or "zip" in str(e).lower()):
+                _cross_encoder_available = False
+                logger.warning("cross_encoder 检索失败，降级 rrf: %s", e)
+                results = await graphiti.search_(
+                    query=query,
+                    group_ids=[group_id],
+                    config=_build_config(False),
+                )
+            else:
+                raise
 
         nodes = []
         for node in (results.nodes or []):
@@ -1293,6 +1329,7 @@ async def _generate_dynamic_ontology(
             LLMEndpoint.kind == LLMEndpointKind.text,
         ).first()
         if not ep:
+            logger.warning("动态本体：无活跃文本端点")
             return None
         api_key = llm_endpoint_service.decode_api_key(ep)
         cfg = TextModelConfig(
@@ -1322,6 +1359,7 @@ async def _generate_dynamic_ontology(
 
     raw = await complete_chat(messages, cfg, timeout=60, max_tokens=4096)
     if not raw:
+        logger.warning("动态本体：LLM 返回空")
         return None
 
     # 解析 JSON
@@ -1340,10 +1378,12 @@ async def _generate_dynamic_ontology(
     except _json.JSONDecodeError:
         match = re.search(r"\{[\s\S]*\}", raw)
         if not match:
+            logger.warning("动态本体：LLM 输出无 JSON（前200字符: %s）", raw[:200])
             return None
         try:
             ontology = _json.loads(match.group(0))
         except _json.JSONDecodeError:
+            logger.warning("动态本体：JSON 解析失败（前200字符: %s）", raw[:200])
             return None
 
     # ── 验证和后处理（借鉴 MiroFish OntologyGenerator._validate_and_process） ──
