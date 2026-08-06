@@ -109,6 +109,7 @@ NOVEL_EDGE_TYPES: dict[str, type[BaseModel]] = {
     "BELONGS_TO": BelongsToEdge,
     "OCCURS_AT": OccursAtEdge,
     "FORESHADOWED_BY": ForeshadowedByEdge,
+    "LIVES_IN": OccursAtEdge,  # 角色所在地点（居住/来自/到访）
 }
 
 # 关系方向映射：(source_type, target_type) -> [edge_type_names]
@@ -117,6 +118,8 @@ NOVEL_EDGE_TYPE_MAP: dict[tuple[str, str], list[str]] = {
     ("Character", "Event"): ["PARTICIPATES"],
     ("Character", "Faction"): ["BELONGS_TO"],
     ("Character", "Foreshadowing"): ["FORESHADOWED_BY"],
+    ("Character", "Location"): ["LIVES_IN"],
+    ("Location", "Character"): ["LIVES_IN"],
     ("Event", "Location"): ["OCCURS_AT"],
     ("Event", "Foreshadowing"): ["FORESHADOWED_BY"],
 }
@@ -132,12 +135,13 @@ NOVEL_EXTRACTION_INSTRUCTIONS = """
 - Foreshadowing（伏笔）：已埋下但尚未收束的悬念、预言、暗示
 - Event（事件）：关键情节转折点
 
-关系类型：
-- RELATES_TO：角色之间的关系（敌对/盟友/暗恋/师徒/亲子等）
-- PARTICIPATES：角色参与某事件
-- BELONGS_TO：角色从属于某势力
-- OCCURS_AT：事件发生在某地点
-- FORESHADOWED_BY：伏笔与角色/事件的关联
+关系类型（必须按实体类型选择，禁止一律用 RELATES_TO）：
+- RELATES_TO：角色↔角色（敌对/盟友/暗恋/师徒/亲子/主仆等，fact 里写明具体关系）
+- PARTICIPATES：角色↔事件（参与/经历/目睹）
+- BELONGS_TO：角色↔势力（从属/加入/效力）
+- OCCURS_AT：事件↔地点（发生在某处）
+- FORESHADOWED_BY：伏笔↔角色/事件（关联）
+- LIVES_IN：角色↔地点（居住/出生/来自/到访某地）
 
 注意：
 1. 角色名必须使用全名/常用名，不要带"同学""小姐""老板"等称谓后缀
@@ -147,14 +151,19 @@ NOVEL_EXTRACTION_INSTRUCTIONS = """
    - 如果角色有全名+简称（如"叶戈尔·叶菲莫夫"简称"叶菲莫夫"），全篇统一用全名或统一用简称，禁止混用
    - 不确定是否同一人时，优先合并为同一名字，不要创建近似实体
    - 关系提取时引用的实体名，必须和实体列表里的名字逐字一致（否则关系会被丢弃）
-3. 伏笔状态必须准确标注：
+3. 【关系目标必须真实——极其重要】
+   - 关系的 source/target 必须是指向实体列表中的真实实体，禁止把修饰语/定语当实体
+   - 错误示例："生于意大利的乐队长" → 关系目标是"意大利" ❌（意大利是修饰语）
+   - 正确示例："生于意大利的乐队长" → 关系目标是"意大利乐队长"（该角色的名字）✅
+   - 只有真正的场景地点（小说中反复出现的空间）才提取为 Location 实体
+4. 伏笔状态必须准确标注：
    - pending（已埋）：刚在本章首次埋下，尚未有任何回应
    - paid_off（已收）：之前埋下的伏笔在本章被明确回应/揭晓
    - dropped（已废弃）：该伏笔线索已明确被作者抛弃或不再成立
    重要：如果一条伏笔在前几章是 pending，但本章给出了回应，必须将其 status 改为 paid_off 并说明回应的内容
    重要：如果一条伏笔在前几章是 pending，本章继续铺垫但未揭晓，保持 pending 并更新 content 补充新的铺垫细节
-4. 性格和动机要基于文本描述，不要臆造
-5. 关系提取要全面：找出所有角色之间的明确关系（亲属/敌对/师徒/主仆/爱慕/共事等），
+5. 性格和动机要基于文本描述，不要臆造
+6. 关系提取要全面：找出所有角色之间的明确关系（亲属/敌对/师徒/主仆/爱慕/共事等），
    以及角色与势力、地点、事件、伏笔的关联。宁可多提，不要遗漏明显关系。
 """
 
