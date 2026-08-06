@@ -437,6 +437,7 @@ async def list_graph_relationships(story: Story = Depends(get_owned_story)):
                    labels(a) AS source_labels, labels(b) AS target_labels,
                    type(e) AS relation_type, e.fact AS fact,
                    e.episodes AS episodes,
+                   e.invalid_at AS invalid_at,
                    e.attributes AS attributes
             ORDER BY relation_type, source, target
             LIMIT 200
@@ -474,6 +475,11 @@ async def list_graph_relationships(story: Story = Depends(get_owned_story)):
             for u in episodes
             if u in episode_uuid_to_chapter
         })
+        # 时间衰减：Graphiti 检测到矛盾事实时会把旧边标 invalid_at
+        #（如「敌对→和解」）。失效边默认不展示（当前状态才是作者要看的），
+        # 但保留 is_valid 标记备用。
+        invalid_at = r.get("invalid_at")
+        is_valid = invalid_at is None
         rel = {
             "source": r.get("source") or "",
             "target": r.get("target") or "",
@@ -483,6 +489,7 @@ async def list_graph_relationships(story: Story = Depends(get_owned_story)):
             "target_type": _first_entity_label(r.get("target_labels")),
             "mode": "direct",
             "chapters": chapters,
+            "is_valid": is_valid,
         }
         attrs = r.get("attributes") or {}
         if isinstance(attrs, dict) and attrs.get("description"):
