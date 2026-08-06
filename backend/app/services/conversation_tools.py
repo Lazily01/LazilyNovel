@@ -183,15 +183,34 @@ async def search_chapter_content(
             for ch in matches[:3]:
                 text = _html_to_text(ch.novel_content or "")
                 title = ch.title or f"第{ch.chapter_number}章"
-                head = text[: _CHAPTER_TEXT_MAX]
+                if keyword.strip() and kw in text:
+                    # 关键词命中：返回命中处前后文（而非章节开头），
+                    # AI 能直接看到具体情节原文（如「彼得伪装」「情书」）
+                    head = _snippet_around(text, kw, _CHAPTER_TEXT_MAX)
+                else:
+                    head = text[: _CHAPTER_TEXT_MAX]
                 lines.append(f"## 第{ch.chapter_number}章 {title}")
                 lines.append(head)
-                if len(text) > _CHAPTER_TEXT_MAX:
-                    lines.append("…（章节较长，以上为开头部分）")
+                if len(text) > len(head):
+                    lines.append("…（章节较长，以上为相关片段）")
             return "\n\n".join(lines)[: _CHAPTER_TEXT_MAX * 3]
     except Exception as exc:
         logger.debug("search_chapter_content 失败: %s", exc)
         return "（章节正文检索失败）"
+
+
+def _snippet_around(text: str, keyword: str, max_chars: int) -> str:
+    """返回关键词命中处前后文（关键词居中，前后各取一半）。"""
+    pos = text.find(keyword)
+    if pos < 0:
+        return text[:max_chars]
+    half = max_chars // 2
+    start = max(0, pos - half)
+    end = min(len(text), pos + len(keyword) + half)
+    snippet = text[start:end]
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(text) else ""
+    return f"{prefix}{snippet}{suffix}"
 
 
 def _html_to_text(html: str) -> str:
