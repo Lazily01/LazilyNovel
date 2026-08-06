@@ -155,59 +155,8 @@ async def update_chapter_content(
             db.add(WritingLog(user_id=user.id, date=today, chars_written=delta_chars))
         db.commit()
 
-    # 增量图谱更新：后台将章节新内容灌入 Graphiti
-    import asyncio
-    # 请求内先提取纯值：session 关闭后 chapter 会 detach，后台任务不能再访问 ORM 属性
-    bg_story_id = chapter.story_id
-    bg_chapter_title = chapter.title or f"第{chapter.chapter_number}章"
-    bg_chapter_id = chapter.id
-    # index 必须用真实章节号（-1 因为 episode 名是「第{idx+1}章」）：
-    # 之前写死 0 导致增量更新的 episode 名全是「第1章」，与全量同步
-    # 的命名不一致，无法跨模式对齐。
-    bg_chapter_index = max(0, chapter.chapter_number - 1)
-
-    async def _update_graph():
-        try:
-            from app.core.database import SessionLocal
-            from app.services.novel_graph_service import (
-                get_graphiti,
-                ingest_chapters,
-                should_skip_chapter_ingest,
-            )
-            content = re.sub(r"<[^>]+>", "", str(novel_content)).strip()
-            if len(content) < 50:
-                return
-            # 幂等：内容未变（整章 hash 相同）则跳过重灌，避免每次保存都重复灌入
-            graphiti = await get_graphiti()
-            episode_name = f"第{bg_chapter_index + 1}章 {bg_chapter_title}"
-            if await should_skip_chapter_ingest(graphiti, bg_story_id, episode_name, content):
-                from app.core.logging import get_logger
-                get_logger("chapters").info(
-                    "增量图谱更新跳过（内容未变）chapter_id=%s", bg_chapter_id
-                )
-                return
-            # 后台任务必须用自己的 session：请求结束后 get_db 的 session 已被关闭
-            with SessionLocal() as bg_db:
-                story = bg_db.query(Story).filter(Story.id == bg_story_id).first()
-                await ingest_chapters(
-                    bg_story_id,
-                    [{"index": bg_chapter_index, "title": bg_chapter_title, "content": content[:8000]}],
-                    genre=story.genre if story else "",
-                    era=story.era if story else "",
-                    description=story.description if story else "",
-                )
-            from app.core.logging import get_logger
-            get_logger("chapters").info("增量图谱更新完成 chapter_id=%s", bg_chapter_id)
-        except Exception:
-            from app.core.logging import get_logger
-            get_logger("chapters").warning("增量图谱更新失败 chapter_id=%s", bg_chapter_id, exc_info=True)
-
-    try:
-        loop = asyncio.get_running_loop()
-        loop.create_task(_update_graph())
-    except RuntimeError:
-        logger.debug("事件循环不可用，跳过图谱后台更新")
-        pass
+    # 手动同步模式：保存章节不自动灌入图谱（避免每次保存都消耗 LLM 费用）。
+    # 用户需要时在「设定」页手动触发同步（当前章节/当前卷/整部作品）。
 
     # utc_now() 返回 aware datetime，isoformat 自带 +00:00 后缀，无需手动拼 'Z'
     return {"ok": True, "saved_at": utc_now().isoformat()}

@@ -27,8 +27,8 @@ import { RightAssistant } from './writePage/AssistantPanels';
 import { CharacterListEditorPanel, CharacterEditPanel } from './writePage/CharacterPanels';
 import WritePageEditor from './writePage/WritePageEditor';
 import { type WriteMode } from './writePage/types';
+import type { SaveState } from './writePage/types';
 import { useAssistantUIState } from './writePage/useAssistantUIState';
-import { useAutoGraphBuild } from './writePage/useAutoGraphBuild';
 import { useCharacterPanelState } from './writePage/useCharacterPanelState';
 import { useInlineSuggestion } from './writePage/useInlineSuggestion';
 import { useChapterSwitch } from './writePage/useChapterSwitch';
@@ -81,8 +81,8 @@ export default function WritePage({
   const assistantUI = useAssistantUIState();
   const { aiAssistantOpen, setAiAssistantOpen, mobileAIOpen, setMobileAIOpen } = assistantUI;
   const [writeMode, setWriteMode] = useState<WriteMode>('chapter');
-  const autoGraphBuild = useAutoGraphBuild(story.id);
   const [wordCount, setWordCount] = useState(0);
+  const [saveState, setSaveState] = useState<SaveState>('saved');
   const [inlineCompleteEnabled, setInlineCompleteEnabled] = useInlineCompleteToggle();
   const [missingKeyDialog, setMissingKeyDialog] = useState<boolean>(false);
 
@@ -121,9 +121,9 @@ export default function WritePage({
     editorRef, chaptersRef, currentIdRef, initialContentHTML, editorScrollRef,
     setCurrentId, setChapters, setWordCount,
     onBeforeSwitch,
-    autoGraphBuild,
     onDraftChange,
     onCurrentChapterChange,
+    onSaveStateChange: setSaveState,
     externalChapterId: initialChapter.id,
   });
 
@@ -140,6 +140,7 @@ export default function WritePage({
   const handleEditorUpdate = useCallback(({ editor }: { editor: EditorInstance }) => {
     editorRef.current = editor;
     const html = editor.getHTML();
+    setSaveState('saving');
     debouncedSave(currentIdRef.current, html);
     const plainText = editor.getText();
     setWordCount(plainText.replace(/\s+/g, '').length);
@@ -290,6 +291,7 @@ export default function WritePage({
               hasSelection={aiCard.hasSelection}
               inlineCompleteEnabled={inlineCompleteEnabled}
               wordCount={wordCount}
+              saveState={saveState}
               onAI={aiCard.handleAI}
               onAbortAI={aiCard.handleAbortAI}
               onToggleInlineComplete={() => {
@@ -307,7 +309,6 @@ export default function WritePage({
               nextChapter={nextChapter}
               onSwitchChapter={switchChapter}
               onCreateChapter={handleCreateChapter}
-              autoGraphBuild={autoGraphBuild}
               onGoToSettings={() => onGoToSettingsPage?.()}
               onAskText={(selection) => {
                 if (!aiAssistantOpen) setAiAssistantOpen(true);

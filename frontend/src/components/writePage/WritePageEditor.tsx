@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock, Sparkles } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   EditorCommand,
   EditorCommandEmpty,
@@ -14,14 +15,13 @@ import { SelectionAIBubble, type SelectionSnapshot } from '../SelectionAIBubble'
 import { AIInlineCard } from '../AIInlineCard';
 import { TopBar } from './AssistantPanels';
 import ChapterTitleBar from './ChapterTitleBar';
-import AutoGraphBuildBanner from './AutoGraphBuildBanner';
 import RevisionHistoryPanel from './RevisionHistoryPanel';
 import {
   editorExtensions,
   editorProps,
   EditorInstanceBridge,
 } from './editorConfig';
-import type { AutoGraphBuildState, AutoGraphBuildActions } from './useAutoGraphBuild';
+import type { SaveState } from './types';
 
 export interface WritePageEditorProps {
   storyId: number;
@@ -38,6 +38,7 @@ export interface WritePageEditorProps {
   hasSelection: boolean;
   inlineCompleteEnabled: boolean;
   wordCount: number;
+  saveState: SaveState;
   onAI: (action: AIAction, selectionSnapshot?: SelectionSnapshot) => void;
   onAbortAI: () => void;
   onToggleInlineComplete: () => void;
@@ -52,7 +53,6 @@ export interface WritePageEditorProps {
   nextChapter: Chapter | null;
   onSwitchChapter: (chapterId: number) => void;
   onCreateChapter: () => Promise<void>;
-  autoGraphBuild: AutoGraphBuildState & AutoGraphBuildActions;
   /** 跳转独立「设定」页（作品记忆同步入口） */
   onGoToSettings: () => void;
   onAskText: (selection: { text: string; from: number; to: number }) => void;
@@ -69,6 +69,7 @@ export default function WritePageEditor({
   hasSelection,
   inlineCompleteEnabled,
   wordCount,
+  saveState,
   onAI,
   onAbortAI,
   onToggleInlineComplete,
@@ -83,13 +84,19 @@ export default function WritePageEditor({
   nextChapter,
   onSwitchChapter,
   onCreateChapter,
-  autoGraphBuild,
   onGoToSettings,
   onAskText,
   editorInstance,
   editorScrollRef,
 }: WritePageEditorProps) {
   const [showHistory, setShowHistory] = useState(false);
+  const [graphGuideDismissed, setGraphGuideDismissed] = useState(() =>
+    Boolean(localStorage.getItem(`graphDismissed:${storyId}`)),
+  );
+
+  useEffect(() => {
+    setGraphGuideDismissed(Boolean(localStorage.getItem(`graphDismissed:${storyId}`)));
+  }, [storyId]);
 
   return (
     <div className="h-full flex flex-col min-w-0 rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden skin-surface">
@@ -101,28 +108,43 @@ export default function WritePageEditor({
         inlineCompleteEnabled={inlineCompleteEnabled}
         onToggleInlineComplete={onToggleInlineComplete}
         wordCount={wordCount}
+        saveState={saveState}
       />
       {/* 图谱引导横幅 */}
-      {!localStorage.getItem(`graphBuilt:${storyId}`) && !localStorage.getItem(`graphDismissed:${storyId}`) && (
-        <div className="flex items-center gap-2 px-4 py-2 bg-violet-50 border-b border-violet-100 text-xs text-violet-700 shrink-0">
-          <Sparkles size={14} />
-          <span>作品记忆待同步：去「设定」页整理角色、关系和伏笔</span>
-          <button
-            onClick={onGoToSettings}
-            className="ml-auto shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-100 text-violet-700 hover:bg-violet-200 transition"
+      <AnimatePresence initial={false}>
+        {!localStorage.getItem(`graphBuilt:${storyId}`) && !graphGuideDismissed && (
+          <motion.div
+            key="graph-guide"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            className="overflow-hidden"
           >
-            去设定 →
-          </button>
-          <button
-            onClick={() => localStorage.setItem(`graphDismissed:${storyId}`, '1')}
-            className="text-violet-400 hover:text-violet-600 shrink-0"
-          >
-            ✕
-          </button>
-        </div>
-      )}
+            <div className="flex items-center gap-2 px-4 py-2 bg-violet-50 border-b border-violet-100 text-xs text-violet-700 shrink-0">
+              <Sparkles size={14} />
+              <span>作品设定待整理：去「设定」页整理角色、关系和伏笔</span>
+              <button
+                onClick={onGoToSettings}
+                className="ml-auto shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-100 text-violet-700 hover:bg-violet-200 transition"
+              >
+                去设定 →
+              </button>
+              <button
+                aria-label="关闭作品设定提示"
+                onClick={() => {
+                  setGraphGuideDismissed(true);
+                  localStorage.setItem(`graphDismissed:${storyId}`, '1');
+                }}
+                className="text-violet-400 hover:text-violet-600 shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
       <main ref={editorScrollRef} className="flex-1 overflow-y-auto flex flex-col">
-        <AutoGraphBuildBanner state={autoGraphBuild} />
         <div className="w-full max-w-[760px] mx-auto px-6 md:px-12 pt-10 pb-6 flex-1">
           <ChapterTitleBar
             chapterNumber={currentChapter.chapter_number}
@@ -180,13 +202,13 @@ export default function WritePageEditor({
             disabled={!prevChapter}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg hover:bg-stone-50 hover:text-stone-700 disabled:opacity-30 disabled:cursor-not-allowed transition"
           >
-            <ChevronLeft size={13} /> {prevChapter ? `第 ${prevChapter.chapter_number} 话` : '已是第一话'}
+            <ChevronLeft size={13} /> {prevChapter ? `第 ${prevChapter.chapter_number} 章` : '已是第一章'}
           </button>
           <button
             onClick={() => (nextChapter ? onSwitchChapter(nextChapter.id) : onCreateChapter())}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg hover:bg-stone-50 hover:text-emerald-600 transition"
           >
-            {nextChapter ? `第 ${nextChapter.chapter_number} 话` : '新建下一话'} <ChevronRight size={13} />
+            {nextChapter ? `第 ${nextChapter.chapter_number} 章` : '新建下一章'} <ChevronRight size={13} />
           </button>
         </div>
       </main>

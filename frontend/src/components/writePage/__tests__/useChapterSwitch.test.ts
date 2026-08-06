@@ -30,7 +30,6 @@ function createOptions(html = '<p></p>') {
     setChapters: vi.fn(),
     setWordCount: vi.fn(),
     onBeforeSwitch: vi.fn(),
-    autoGraphBuild: { triggerChapterBuild: vi.fn() },
     onDraftChange: vi.fn(),
     onCurrentChapterChange: vi.fn(),
     externalChapterId: 1,
