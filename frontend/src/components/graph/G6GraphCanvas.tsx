@@ -239,9 +239,17 @@ export default function G6GraphCanvas({ nodes, edges, selectedName, pathNodes, l
       const id = (evt as { target?: { id?: string } }).target?.id;
       if (id) onSelect(id);
     };
+    const canvasHandler = (evt: IEvent) => {
+      // 点空白处 → 取消聚焦/选中（退出）
+      if ((evt as { targetType?: string }).targetType === 'canvas') {
+        onSelect('');
+      }
+    };
     graph.on('node:click', handler);
+    graph.on('canvas:click', canvasHandler);
     return () => {
       graph.off('node:click', handler);
+      graph.off('canvas:click', canvasHandler);
     };
   }, [onSelect]);
 
