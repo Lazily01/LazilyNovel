@@ -29,7 +29,7 @@ import {
   listGraphEntities,
   listGraphRelationships,
 } from '../lib/api/stories';
-import G6GraphCanvas, { type G6GraphEdge, type G6GraphNode } from './graph/G6GraphCanvas';
+import G6GraphCanvas, { translateRelation, type G6GraphEdge, type G6GraphNode } from './graph/G6GraphCanvas';
 
 interface GraphNode extends G6GraphNode {
   labels: string[];
@@ -477,7 +477,7 @@ function GraphDetail({
                       <span className="font-semibold text-stone-800">{otherName}</span>
                       <EvidenceBadge valid={edge.valid} />
                     </div>
-                    <p className="mt-1 text-[11px] leading-5 text-stone-500">{edge.relationType}{edge.fact ? ` · ${truncate(edge.fact, 72)}` : ''}</p>
+                    <p className="mt-1 text-[11px] leading-5 text-stone-500">{translateRelation(edge.relationType)}{edge.fact ? ` · ${truncate(edge.fact, 72)}` : ''}</p>
                   </button>
                   <button
                     type="button"

@@ -37,6 +37,31 @@ const NODE_COLORS: Record<string, string> = {
   Other: '#78716c',
 };
 
+// 关系类型中文名（连线标签治理：英文 RELATES_TO → 中文）
+const RELATION_LABELS: Record<string, string> = {
+  RELATES_TO: '关联',
+  LIVES_IN: '居住',
+  PARTICIPATES: '参与',
+  BELONGS_TO: '从属',
+  OCCURS_AT: '发生于',
+  FORESHADOWED_BY: '伏笔关联',
+  MENTIONS: '提及',
+};
+
+// 关系类型颜色（治理杂乱：类型即颜色，一眼区分）
+const EDGE_COLORS: Record<string, string> = {
+  RELATES_TO: '#94a3b8',
+  LIVES_IN: '#0ea5e9',
+  PARTICIPATES: '#f59e0b',
+  BELONGS_TO: '#8b5cf6',
+  OCCURS_AT: '#10b981',
+  FORESHADOWED_BY: '#f43f5e',
+};
+
+export function translateRelation(type: string) {
+  return RELATION_LABELS[type] ?? type;
+}
+
 const DEGREE_MIN = 14;
 const DEGREE_MAX = 34;
 
@@ -102,24 +127,32 @@ export default function G6GraphCanvas({ nodes, edges, selectedName, pathNodes, l
       },
       edge: {
         style: {
-          stroke: '#cbd5e1',
+          // 按关系类型着色（治理杂乱：类型即颜色，一眼区分）
+          stroke: (d: EdgeData) => EDGE_COLORS[(d.data as { relationType?: string })?.relationType ?? ''] ?? '#cbd5e1',
           lineWidth: 1,
           endArrow: false,
-          labelText: (d: EdgeData) => (d.data as { relationType?: string })?.relationType ?? '',
+          // 默认不显示连线标签（149 条线全带标签会挤成一团）；
+          // 悬停/聚焦的边通过 active 状态显示中文关系名
+          labelText: '',
           labelFontSize: 9,
-          labelFill: '#94a3b8',
+          labelFill: '#475569',
           labelBackground: true,
           labelBackgroundFill: '#ffffff',
         },
         state: {
-          active: { stroke: '#f59e0b', lineWidth: 2.5 },
-          dimmed: { opacity: 0.1 },
+          active: {
+            stroke: '#f59e0b',
+            lineWidth: 2.5,
+            labelText: (d: EdgeData) => translateRelation((d.data as { relationType?: string })?.relationType ?? ''),
+          },
+          dimmed: { opacity: 0.08 },
         },
       },
       layout: {
         type: 'force',
-        linkDistance: 130,
-        nodeStrength: -120,
+        // 布局更分散（治理杂乱：线距拉大减少重叠）
+        linkDistance: 180,
+        nodeStrength: -180,
         preventOverlap: true,
         manyBody: true,
       },
