@@ -155,13 +155,17 @@ export default function G6GraphCanvas({ nodes, edges, selectedName, pathNodes, l
         nodeStrength: -180,
         preventOverlap: true,
         manyBody: true,
+        // 治理「一直动」：非动画模式一次收敛 + 限制迭代 + 移动阈值
+        animation: false,
+        maxIteration: 300,
+        minMovement: 0.5,
       },
       behaviors: ['drag-canvas', 'zoom-canvas', 'drag-element', 'click-select', 'hover-activate'],
     });
 
     // radial 模式初始布局
     if (layoutType === 'radial') {
-      graph.setLayout({ type: 'radial', unitRadius: 130, linkDistance: 130 });
+      graph.setLayout({ type: 'radial', unitRadius: 130, linkDistance: 130, animation: false });
     }
 
     graphRef.current = graph;
@@ -199,14 +203,17 @@ export default function G6GraphCanvas({ nodes, edges, selectedName, pathNodes, l
     const graph = graphRef.current;
     if (!graph || !graph.rendered) return;
     if (layoutType === 'radial') {
-      graph.setLayout({ type: 'radial', unitRadius: 130, linkDistance: 130 });
+      graph.setLayout({ type: 'radial', unitRadius: 130, linkDistance: 130, animation: false });
     } else {
       graph.setLayout({
         type: 'force',
-        linkDistance: 130,
-        nodeStrength: -120,
+        linkDistance: 180,
+        nodeStrength: -180,
         preventOverlap: true,
         manyBody: true,
+        animation: false,
+        maxIteration: 300,
+        minMovement: 0.5,
       });
     }
     void graph.layout();
