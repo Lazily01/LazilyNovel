@@ -141,6 +141,21 @@ export default function GraphOverlay({ storyId, open, onClose, initialFocus }: P
     ? edges.filter((e) => e.source === selected.name || e.target === selected.name)
     : [];
 
+  // 聚焦数据：选中节点时只显示它 + 直接相连的节点和线（其他线隐藏）
+  const focusNodes = useMemo(() => {
+    if (viewMode !== 'focus' || !selected) return nodes;
+    const names = new Set<string>([selected.name]);
+    for (const e of edges) {
+      if (e.source === selected.name) names.add(e.target);
+      if (e.target === selected.name) names.add(e.source);
+    }
+    return nodes.filter((n) => names.has(n.name));
+  }, [viewMode, selected, edges, nodes]);
+  const focusEdges = useMemo(() => {
+    if (viewMode !== 'focus' || !selected) return edges;
+    return edges.filter((e) => e.source === selected.name || e.target === selected.name);
+  }, [viewMode, selected, edges]);
+
   // 脑图数据：以选中节点为中心的一层关系（radial 放射布局）
   const brainNodes = useMemo(() => {
     if (viewMode !== 'brain' || !selected) return [];
@@ -270,6 +285,22 @@ export default function GraphOverlay({ storyId, open, onClose, initialFocus }: P
           </button>
         </div>
 
+        {(viewMode === 'focus' || viewMode === 'brain') && selectedName && (
+          <div className="flex shrink-0 items-center gap-2 border-b border-emerald-100 bg-emerald-50/60 px-4 py-2 text-[11px] text-emerald-900">
+            <Focus size={12} className="shrink-0 text-emerald-600" />
+            <span className="min-w-0 truncate">
+              {viewMode === 'brain' ? `脑图「${selectedName}」—— 一层关系放射展开` : `聚焦「${selectedName}」—— 只显示它的直接关系`}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedName(null)}
+              className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md bg-white px-2 py-1 text-[11px] font-semibold text-emerald-700 shadow-sm transition hover:bg-emerald-700 hover:text-white"
+            >
+              <X size={11} /> 退出
+            </button>
+          </div>
+        )}
+
         {pathResult && (
           <div className="shrink-0 border-b border-amber-100 bg-amber-50/70 px-4 py-2 text-[11px] leading-5 text-amber-900">
             <span className="font-semibold">关系链：</span>
@@ -297,14 +328,14 @@ export default function GraphOverlay({ storyId, open, onClose, initialFocus }: P
           <div className="relative min-h-[390px] flex-1 overflow-hidden bg-[#f1f4ee]">
             {loading && <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#f1f4ee]/85 text-xs text-stone-500">正在读取人物关系…</div>}
             {error && <div className="absolute inset-0 z-20 flex items-center justify-center px-6 text-center text-xs text-rose-600">{error}</div>}
-            {!loading && (viewMode === 'brain' ? brainNodes.length > 0 : nodes.length > 0) && (
+            {!loading && (viewMode === 'brain' ? brainNodes.length > 0 : viewMode === 'focus' ? (focusNodes.length > 0) : nodes.length > 0) && (
               <G6GraphCanvas
-                nodes={viewMode === 'brain' ? brainNodes : nodes}
-                edges={viewMode === 'brain' ? brainEdges : edges}
+                nodes={viewMode === 'brain' ? brainNodes : viewMode === 'focus' ? focusNodes : nodes}
+                edges={viewMode === 'brain' ? brainEdges : viewMode === 'focus' ? focusEdges : edges}
                 selectedName={viewMode === 'focus' ? selectedName : null}
                 pathNodes={pathMode ? pathNodes : null}
                 layoutType={viewMode === 'brain' ? 'radial' : 'force'}
-                onSelect={setSelectedName}
+                onSelect={(name) => setSelectedName(name || null)}
               />
             )}
             {!loading && viewMode === 'brain' && brainNodes.length === 0 && !error && (
