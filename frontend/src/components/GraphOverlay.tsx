@@ -70,6 +70,7 @@ export default function GraphOverlay({ storyId, open, onClose, initialFocus }: P
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [viewMode, setViewMode] = useState<'focus' | 'all' | 'brain'>('focus');
+  const [typeFilter, setTypeFilter] = useState<string>('all');
   const [pathMode, setPathMode] = useState(false);
   const [pathSource, setPathSource] = useState('');
   const [pathTarget, setPathTarget] = useState('');
@@ -141,35 +142,55 @@ export default function GraphOverlay({ storyId, open, onClose, initialFocus }: P
     ? edges.filter((e) => e.source === selected.name || e.target === selected.name)
     : [];
 
+  // 类型筛选：只看某类实体（角色/地点/事件…）之间的网络
+  const typeCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const n of nodes) {
+      counts.set(n.group, (counts.get(n.group) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([group, count]) => ({ group, count }));
+  }, [nodes]);
+  const typeFilteredNodes = useMemo(() => {
+    if (typeFilter === 'all') return nodes;
+    return nodes.filter((n) => n.group === typeFilter);
+  }, [typeFilter, nodes]);
+  const typeFilteredEdges = useMemo(() => {
+    if (typeFilter === 'all') return edges;
+    const names = new Set(typeFilteredNodes.map((n) => n.name));
+    return edges.filter((e) => names.has(e.source) && names.has(e.target));
+  }, [typeFilter, typeFilteredNodes, edges]);
+
   // 聚焦数据：选中节点时只显示它 + 直接相连的节点和线（其他线隐藏）
   const focusNodes = useMemo(() => {
-    if (viewMode !== 'focus' || !selected) return nodes;
+    if (viewMode !== 'focus' || !selected) return typeFilteredNodes;
     const names = new Set<string>([selected.name]);
-    for (const e of edges) {
+    for (const e of typeFilteredEdges) {
       if (e.source === selected.name) names.add(e.target);
       if (e.target === selected.name) names.add(e.source);
     }
-    return nodes.filter((n) => names.has(n.name));
-  }, [viewMode, selected, edges, nodes]);
+    return typeFilteredNodes.filter((n) => names.has(n.name));
+  }, [viewMode, selected, typeFilteredEdges, typeFilteredNodes]);
   const focusEdges = useMemo(() => {
-    if (viewMode !== 'focus' || !selected) return edges;
-    return edges.filter((e) => e.source === selected.name || e.target === selected.name);
-  }, [viewMode, selected, edges]);
+    if (viewMode !== 'focus' || !selected) return typeFilteredEdges;
+    return typeFilteredEdges.filter((e) => e.source === selected.name || e.target === selected.name);
+  }, [viewMode, selected, typeFilteredEdges]);
 
   // 脑图数据：以选中节点为中心的一层关系（radial 放射布局）
   const brainNodes = useMemo(() => {
     if (viewMode !== 'brain' || !selected) return [];
     const names = new Set<string>([selected.name]);
-    for (const e of edges) {
+    for (const e of typeFilteredEdges) {
       if (e.source === selected.name) names.add(e.target);
       if (e.target === selected.name) names.add(e.source);
     }
-    return nodes.filter((n) => names.has(n.name));
-  }, [viewMode, selected, edges, nodes]);
+    return typeFilteredNodes.filter((n) => names.has(n.name));
+  }, [viewMode, selected, typeFilteredEdges, typeFilteredNodes]);
   const brainEdges = useMemo(() => {
     if (viewMode !== 'brain' || !selected) return [];
-    return edges.filter((e) => e.source === selected.name || e.target === selected.name);
-  }, [viewMode, selected, edges]);
+    return typeFilteredEdges.filter((e) => e.source === selected.name || e.target === selected.name);
+  }, [viewMode, selected, typeFilteredEdges]);
 
   // 路径查询：两人之间的最短关系链
   const queryPath = async () => {
@@ -328,15 +349,34 @@ export default function GraphOverlay({ storyId, open, onClose, initialFocus }: P
           <div className="relative min-h-[390px] flex-1 overflow-hidden bg-[#f1f4ee]">
             {loading && <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#f1f4ee]/85 text-xs text-stone-500">正在读取人物关系…</div>}
             {error && <div className="absolute inset-0 z-20 flex items-center justify-center px-6 text-center text-xs text-rose-600">{error}</div>}
-            {!loading && (viewMode === 'brain' ? brainNodes.length > 0 : viewMode === 'focus' ? (focusNodes.length > 0) : nodes.length > 0) && (
+            {!loading && (viewMode === 'brain' ? brainNodes.length > 0 : viewMode === 'focus' ? (focusNodes.length > 0) : typeFilteredNodes.length > 0) && (
               <G6GraphCanvas
-                nodes={viewMode === 'brain' ? brainNodes : viewMode === 'focus' ? focusNodes : nodes}
-                edges={viewMode === 'brain' ? brainEdges : viewMode === 'focus' ? focusEdges : edges}
+                nodes={viewMode === 'brain' ? brainNodes : viewMode === 'focus' ? focusNodes : typeFilteredNodes}
+                edges={viewMode === 'brain' ? brainEdges : viewMode === 'focus' ? focusEdges : typeFilteredEdges}
                 selectedName={viewMode === 'focus' ? selectedName : null}
                 pathNodes={pathMode ? pathNodes : null}
                 layoutType={viewMode === 'brain' ? 'radial' : 'force'}
                 onSelect={(name) => setSelectedName(name || null)}
               />
+            )}
+            {!loading && typeCategories.length > 1 && viewMode !== 'brain' && (
+              <div className="absolute left-3 top-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-1 rounded-xl border border-stone-200 bg-white/90 p-1 shadow-sm backdrop-blur-sm">
+                <TypeChip
+                  label="全部"
+                  count={nodes.length}
+                  active={typeFilter === 'all'}
+                  onClick={() => setTypeFilter('all')}
+                />
+                {typeCategories.map(({ group, count }) => (
+                  <TypeChip
+                    key={group}
+                    label={TYPE_LABELS[group] || group}
+                    count={count}
+                    active={typeFilter === group}
+                    onClick={() => setTypeFilter(group)}
+                  />
+                ))}
+              </div>
             )}
             {!loading && viewMode === 'brain' && brainNodes.length === 0 && !error && (
               <div className="absolute inset-0 z-20 flex flex-col items-center justify-center px-6 text-center text-stone-400">
@@ -478,6 +518,21 @@ function ModeButton({ active, onClick, icon: Icon, children }: { active: boolean
   return (
     <button type="button" onClick={onClick} className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold transition ${active ? 'bg-emerald-700 text-white shadow-sm' : 'text-stone-500 hover:bg-stone-100 hover:text-stone-800'}`}>
       <Icon size={12} /> {children}
+    </button>
+  );
+}
+
+function TypeChip({ label, count, active, onClick }: { label: string; count: number; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex h-6 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition ${
+        active ? 'bg-emerald-700 text-white shadow-sm' : 'text-stone-500 hover:bg-stone-100 hover:text-stone-800'
+      }`}
+    >
+      {label}
+      <span className={`text-[10px] tabular-nums ${active ? 'text-emerald-100' : 'text-stone-400'}`}>{count}</span>
     </button>
   );
 }
