@@ -359,6 +359,36 @@ class ChatCompletionsClient(OpenAIClient):
         """带重试的 chat.completions.create 调用。"""
         return await self.client.chat.completions.create(**kwargs)
 
+    async def generate_response(
+        self,
+        messages: list[Any],
+        response_model: type[BaseModel] | None = None,
+        max_tokens: int | None = None,
+        model_size: Any = None,
+        group_id: str | None = None,
+        prompt_name: str | None = None,
+        *,
+        attribute_extraction: bool = False,
+    ) -> dict[str, Any]:
+        """override：Graphiti 的 attributes 提取走 generate_response。
+
+        当实体类型不在本体的 entity_types 里时 response_model 为 None，
+        基类会走非 structured 路径（无清洗）——LLM 返回的嵌套对象
+        （如 {"quote": {"text": "..."}}）直接写入 Neo4j 报
+        "Property values can only be of primitive types"。
+        这里在基类返回后统一深度 primitive 化，兜住所有路径。
+        """
+        result = await super().generate_response(
+            messages,
+            response_model=response_model,
+            max_tokens=max_tokens,
+            model_size=model_size,
+            group_id=group_id,
+            prompt_name=prompt_name,
+            attribute_extraction=attribute_extraction,
+        )
+        return _deep_primitive_sanitize(result)
+
     async def _create_structured_completion(
         self,
         model: str,
