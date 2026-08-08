@@ -197,6 +197,22 @@ def _normalize_extracted_json(parsed: dict, schema_hint: dict) -> dict:
                 parsed[pydantic_field] = parsed.pop(alias)
                 break
 
+    # 1.5 LLM（尤其 json_object 模式）可能把数组输出成编号对象：
+    # {"extracted_entities": {"1": {...}, "2": {...}}}——pydantic 要 list。
+    # 按数字 key 排序转回 list；值本身是 list 时展平（{"1": [{...}]}），
+    # 否则元素是 list 会让 Graphiti 解析时 .get() 崩溃。
+    for _array_key in ("extracted_entities", "extracted_edges", "edges", "entities"):
+        if isinstance(parsed.get(_array_key), dict):
+            obj = parsed[_array_key]
+            flat: list[Any] = []
+            for k in sorted(obj.keys(), key=lambda x: int(x) if str(x).isdigit() else 0):
+                v = obj[k]
+                if isinstance(v, list):
+                    flat.extend(x for x in v if isinstance(x, dict))
+                else:
+                    flat.append(v)
+            parsed[_array_key] = flat
+
     # 2. 嵌套数组元素内字段修正
     _TOP_LEVEL_KEYS = {"extracted_entities", "extracted_edges", "edges"}
     for _pydantic_field, items in parsed.items():
@@ -226,6 +242,24 @@ def _normalize_extracted_json(parsed: dict, schema_hint: dict) -> dict:
             for k, v in list(item.items()):
                 if isinstance(v, dict):
                     _unwrap(v)
+            # Neo4j 属性只接受 primitive 或 primitive 数组：LLM 可能把
+            # attributes 的某个值塞成嵌套对象（如 {"quotes": {"text": "..."}}），
+            # 写入时抛 Property values can only be of primitive types。
+            # 只转 attributes 内部的值（attributes 本身保留 dict），
+            # 其他字段若整体是 dict/list 嵌套也转 JSON 字符串。
+            def _flatten_value(val: Any) -> Any:
+                if isinstance(val, dict):
+                    return json.dumps(val, ensure_ascii=False)
+                if isinstance(val, list) and any(isinstance(x, (dict, list)) for x in val):
+                    return json.dumps(val, ensure_ascii=False)
+                return val
+
+            for k, v in list(item.items()):
+                if k == "attributes" and isinstance(v, dict):
+                    for ak, av in list(v.items()):
+                        v[ak] = _flatten_value(av)
+                else:
+                    item[k] = _flatten_value(v)
             # LLM 可能误把顶层字段当实体属性塞进来，把值迁移到 name 再清除
             for top_key in _TOP_LEVEL_KEYS & item.keys():
                 if "name" not in item and isinstance(item[top_key], str):
@@ -249,7 +283,22 @@ def _normalize_extracted_json(parsed: dict, schema_hint: dict) -> dict:
 
     # 3. 兜底补全顶层缺失的必填字段
     _patch_missing_fields(parsed, schema_hint)
-    return parsed
+
+    # 4. 终极保险：深度 primitive 化——递归把任意层级的 dict/list 值转成
+    #    JSON 字符串（Neo4j 属性只接受 primitive）。上面只处理了 attributes
+    #    的直接值，若 LLM 在别处（边属性/嵌套结构）塞了对象，这里统一兜底。
+    return _deep_primitive_sanitize(parsed)
+
+
+def _deep_primitive_sanitize(obj: Any) -> Any:
+    """递归把非 primitive 的值转成 JSON 字符串（dict/list 容器本身保留）。"""
+    if isinstance(obj, dict):
+        return {k: _deep_primitive_sanitize(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_deep_primitive_sanitize(x) for x in obj]
+    if isinstance(obj, (str, int, float, bool)) or obj is None:
+        return obj
+    return json.dumps(obj, ensure_ascii=False)
 
 
 def _make_fake_response(content: str) -> Any:
