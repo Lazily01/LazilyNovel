@@ -135,3 +135,21 @@ def test_normalize_removes_echo_field():
     assert len(edges) == 1
     assert "edges" not in edges[0], "幻觉字段应被删除"
     assert edges[0]["source_entity_name"] == "地主"
+
+
+def test_normalize_numbered_object_to_list():
+    """json_object 模式：数组被 LLM 输出成编号对象（{"1": {...}}）→ 转 list。"""
+    from app.services.graphiti_compat import _normalize_extracted_json
+
+    parsed = {
+        "extracted_entities": {
+            "1": {"name": "张三", "attributes": {"personality": "勇敢"}},
+            "2": {"name": "李四", "attributes": {"personality": "谨慎"}},
+        },
+        "edges": [],
+    }
+    schema = _FakeModel.model_json_schema()
+    out = _normalize_extracted_json(parsed, schema)
+    entities = out["extracted_entities"]
+    assert isinstance(entities, list), f"应为 list，实际 {type(entities)}"
+    assert entities[0]["name"] == "张三" and entities[1]["name"] == "李四"
