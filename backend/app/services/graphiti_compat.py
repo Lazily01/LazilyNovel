@@ -93,11 +93,31 @@ def _fix_truncated_json(content: str) -> str:
     # 未闭合字符串：最后字符不是 JSON 结构字符
     if content[-1] not in '",}]':
         content += '"'
-    open_braces = content.count('{') - content.count('}')
-    open_brackets = content.count('[') - content.count(']')
-    content += ']' * open_brackets
-    content += '}' * open_braces
-    return content
+    # M2：栈按实际嵌套顺序补 closer（跳过字符串内括号）。
+    # 原来 count 后先补 ] 再补 }，对 [{...}] 交错嵌套会产出无效 JSON，该分段提取全部失败。
+    stack: list[str] = []
+    in_string = False
+    escape = False
+    for ch in content:
+        if escape:
+            escape = False
+            continue
+        if ch == '\\':
+            escape = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if ch in '{[':
+            stack.append(ch)
+        elif ch == '}' and stack and stack[-1] == '{':
+            stack.pop()
+        elif ch == ']' and stack and stack[-1] == '[':
+            stack.pop()
+    # 栈顶到底逆序补 closer
+    return content + ''.join('}' if o == '{' else ']' for o in reversed(stack))
 
 
 def _replace_nulls(obj: Any) -> Any:
@@ -190,6 +210,20 @@ def _normalize_extracted_json(parsed: dict, schema_hint: dict) -> dict:
     # 0. 递归替换所有 null 为空字符串
     parsed = _replace_nulls(parsed)
 
+    # 0.5 本地/部分模型会把整个对象输出成裸数组 [...]（而非 {"extracted_entities": [...]}）。
+    # 按 schema_hint 找到数组型字段名包一层 dict，避免后续 parsed.get() 崩溃。
+    if isinstance(parsed, list):
+        wrap_key = "extracted_entities"
+        try:
+            props = (schema_hint or {}).get("properties", {})
+            for k, v in props.items():
+                if isinstance(v, dict) and v.get("type") == "array":
+                    wrap_key = k
+                    break
+        except Exception:
+            pass
+        parsed = {wrap_key: parsed}
+
     # 1. 顶层字段别名映射（entities → extracted_entities 等）
     for pydantic_field, aliases in _FIELD_ALIASES.items():
         for alias in aliases:
@@ -278,7 +312,10 @@ def _normalize_extracted_json(parsed: dict, schema_hint: dict) -> dict:
                 except ValueError:
                     item["entity_type_id"] = 0
             # 补 episode_indices 默认值
-            if "episode_indices" not in item:
+            # L1：_replace_nulls 把 null 转成 ""，key 仍存在使 not in 检查失效，
+            # Graphiti 期望 list[int]，收到 "" 校验失败丢实体。改为类型校验。
+            ei = item.get("episode_indices")
+            if not isinstance(ei, list) or not ei:
                 item["episode_indices"] = [0]
 
     # 3. 兜底补全顶层缺失的必填字段
@@ -299,6 +336,29 @@ def _deep_primitive_sanitize(obj: Any) -> Any:
     if isinstance(obj, (str, int, float, bool)) or obj is None:
         return obj
     return json.dumps(obj, ensure_ascii=False)
+
+
+def _flatten_attributes_result(result: Any) -> dict[str, Any]:
+    """attributes 提取结果的激进展平：只保留最外层 dict，值一律转字符串。
+
+    Neo4j 属性值只接受 primitive——attributes 的 value 无论嵌套多深
+    （{"person": {"mother": "金花"}} / {"children": ["许一乐"]}）都转
+    JSON 字符串，确保写入不报 "Property values can only be of primitive
+    types"。
+    """
+    if not isinstance(result, dict):
+        return {"value": json.dumps(result, ensure_ascii=False) if not isinstance(result, (str, int, float, bool)) else result}
+    return {
+        str(k): _value_to_string(v)
+        for k, v in result.items()
+    }
+
+
+def _value_to_string(v: Any) -> Any:
+    """attributes 值转字符串：primitive 保留，dict/list 转 JSON 字符串。"""
+    if isinstance(v, (str, int, float, bool)) or v is None:
+        return v
+    return json.dumps(v, ensure_ascii=False)
 
 
 def _make_fake_response(content: str) -> Any:
@@ -378,6 +438,12 @@ class ChatCompletionsClient(OpenAIClient):
         "Property values can only be of primitive types"。
         这里在基类返回后统一深度 primitive 化，兜住所有路径。
         """
+        # Graphiti 基类 generate_response 无条件访问 model_size.value（tracing 用），
+        # 但调用方（node_operations 等）不传 model_size，默认 None 会崩。
+        # 兜底为 ModelSize.medium（与 Graphiti 各 client 的默认一致）。
+        if model_size is None:
+            from graphiti_core.llm_client.config import ModelSize
+            model_size = ModelSize.medium
         result = await super().generate_response(
             messages,
             response_model=response_model,
@@ -387,6 +453,11 @@ class ChatCompletionsClient(OpenAIClient):
             prompt_name=prompt_name,
             attribute_extraction=attribute_extraction,
         )
+        if attribute_extraction:
+            # attributes 提取：只保留最外层 dict，所有值（含任意深度
+            # 嵌套的 dict/list）递归转 JSON 字符串——Neo4j 属性只接受
+            # primitive，包一层（{"person": {mother: ...}}）也必须展平。
+            return _flatten_attributes_result(result)
         return _deep_primitive_sanitize(result)
 
     async def _create_structured_completion(
