@@ -5,9 +5,9 @@ export type Skin = 'light' | 'sepia' | 'dark';
 const STORAGE_KEY = 'lazilynovel.skin';
 
 export const SKIN_OPTIONS: { value: Skin; label: string; preview: string }[] = [
-  { value: 'light', label: '默认白', preview: '#ffffff' },
-  { value: 'sepia', label: '羊皮纸', preview: '#f5ecd9' },
-  { value: 'dark', label: '夜读黑', preview: '#1f1f24' },
+  { value: 'light', label: '原稿纸', preview: '#f6f2e9' },
+  { value: 'sepia', label: '羊皮纸', preview: '#eadfc3' },
+  { value: 'dark', label: '夜读黑', preview: '#1a1712' },
 ];
 
 function readSkin(): Skin {

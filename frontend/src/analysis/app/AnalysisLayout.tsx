@@ -9,7 +9,7 @@ import { useTourStore, TOUR_STEPS, TOTAL_TOUR_STEPS } from "@/stores/tourStore"
 import { cn } from "@/lib/utils"
 
 const NAV_TABS = [
-  { key: "read", label: "阅读", path: "/read" },
+  { key: "read", label: "原文", path: "/read" },
   { key: "analysis", label: "分析", path: "/analysis" },
   { key: "timeline", label: "时间线", path: "/timeline" },
   { key: "graph", label: "关系图", path: "/graph" },

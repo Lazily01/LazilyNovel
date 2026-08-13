@@ -534,47 +534,47 @@ h1, h2, h3, h4 {
    写作编辑器样式 · 中文友好
 ───────────────────────────────────────────── */
 
-/* 皮肤变量：作用范围是整个 :root → 全局生效 */
+/* 皮肤变量：作用范围是整个 :root → 全局生效（温暖编辑部对齐） */
 :root {
-  --skin-page-bg: #f6f4ff;     /* 整页背景（淡紫） */
-  --skin-card-bg: #ffffff;     /* 主卡片白底 */
-  --skin-card-border: #e7e5e4; /* 卡片描边 */
-  --skin-bg: #ffffff;          /* 编辑器/正文区域 */
-  --skin-text: #27272a;        /* 主文本 */
-  --skin-text-soft: #52525b;
-  --skin-text-mute: #a1a1aa;
-  --skin-placeholder: #a1a1aa;
+  --skin-page-bg: #f6f2e9;     /* 整页背景（暖纸张） */
+  --skin-card-bg: #fdfcf7;     /* 主卡片暖纸白 */
+  --skin-card-border: #e6dfcf; /* 卡片描边 */
+  --skin-bg: #fdfcf7;          /* 编辑器/正文区域 */
+  --skin-text: #23211d;        /* 墨色主文本 */
+  --skin-text-soft: #6b6557;
+  --skin-text-mute: #a49d8c;
+  --skin-placeholder: #a49d8c;
   --skin-quote-border: #10b981;
   --skin-quote-bg: rgba(16, 185, 129, 0.04);
-  --skin-code-bg: #f5f5f4;
+  --skin-code-bg: #f3ede0;
 }
 
 :root[data-skin='sepia'] {
-  --skin-page-bg: #efe6cf;
-  --skin-card-bg: #f7eed9;
-  --skin-card-border: #d8c79b;
-  --skin-bg: #f5ecd9;
+  --skin-page-bg: #eadfc3;
+  --skin-card-bg: #f4ead2;
+  --skin-card-border: #d9c9a3;
+  --skin-bg: #f4ead2;
   --skin-text: #3a2e1f;
   --skin-text-soft: #6b5a44;
   --skin-text-mute: #9c8a6a;
   --skin-placeholder: #b8a888;
   --skin-quote-border: #b08947;
   --skin-quote-bg: rgba(176, 137, 71, 0.08);
-  --skin-code-bg: #ece2cb;
+  --skin-code-bg: #e9dec3;
 }
 
 :root[data-skin='dark'] {
-  --skin-page-bg: #15151a;
-  --skin-card-bg: #1f1f24;
-  --skin-card-border: #2f2f37;
-  --skin-bg: #1f1f24;
-  --skin-text: #e7e5e4;
-  --skin-text-soft: #a1a1aa;
-  --skin-text-mute: #71717a;
-  --skin-placeholder: #6b6b75;
+  --skin-page-bg: #1a1712;
+  --skin-card-bg: #23201a;
+  --skin-card-border: #35322a;
+  --skin-bg: #23201a;
+  --skin-text: #e9e4d8;
+  --skin-text-soft: #a89e86;
+  --skin-text-mute: #6b6557;
+  --skin-placeholder: #6b6557;
   --skin-quote-border: #34d399;
   --skin-quote-bg: rgba(52, 211, 153, 0.08);
-  --skin-code-bg: #2a2a30;
+  --skin-code-bg: #2c2821;
 }
 
 /* ── 全局映射：把 Tailwind 硬编码的常见配色覆盖为皮肤变量 ── */
@@ -585,9 +585,9 @@ h1, h2, h3, h4 {
   color: var(--skin-text);
 }
 
-/* 整页紫色背景容器 */
-:root[data-skin='sepia'] .bg-\[\#f6f4ff\],
-:root[data-skin='dark'] .bg-\[\#f6f4ff\] {
+/* 页面背景容器（写作页/长篇写作页用 var(--c-bg)） */
+:root[data-skin='sepia'] .bg-\[var\(--c-bg\)\],
+:root[data-skin='dark'] .bg-\[var\(--c-bg\)\] {
   background-color: var(--skin-page-bg) !important;
 }
 
