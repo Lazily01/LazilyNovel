@@ -317,7 +317,6 @@ export default function WritePage({
             />
           ) : (
             <WritePageEditor
-              storyId={story.id}
               currentChapter={currentChapter}
               chaptersCount={chapters.length}
               aiBusy={aiCard.aiBusy}
@@ -344,7 +343,6 @@ export default function WritePage({
               nextChapter={nextChapter}
               onSwitchChapter={switchChapter}
               onCreateChapter={handleCreateChapter}
-              onGoToSettings={() => onGoToSettingsPage?.()}
               onAskText={(selection) => {
                 if (!aiAssistantOpen) setAiAssistantOpen(true);
                 setPendingAskQuote({ text: selection.text, from: selection.from, to: selection.to, capturedAt: Date.now() });

@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Clock, Sparkles } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { useState } from 'react';
+import { ChevronLeft, ChevronRight, Clock } from 'lucide-react';
 import {
   EditorCommand,
   EditorCommandEmpty,
@@ -24,7 +23,6 @@ import {
 import type { SaveState } from './types';
 
 export interface WritePageEditorProps {
-  storyId: number;
   currentChapter: Chapter;
   chaptersCount: number;
   aiBusy: AIAction | null;
@@ -54,8 +52,6 @@ export interface WritePageEditorProps {
   nextChapter: Chapter | null;
   onSwitchChapter: (chapterId: number) => void;
   onCreateChapter: () => Promise<void>;
-  /** 跳转独立「设定」页（作品记忆同步入口） */
-  onGoToSettings: () => void;
   onAskText: (selection: { text: string; from: number; to: number }) => void;
   /** 选中角色名 → 查角色现状快照（2-6 字中文选中时选区气泡显示「查状态」） */
   onCheckCharacter?: (name: string) => void;
@@ -64,7 +60,6 @@ export interface WritePageEditorProps {
 }
 
 export default function WritePageEditor({
-  storyId,
   currentChapter,
   chaptersCount,
   aiBusy,
@@ -88,20 +83,12 @@ export default function WritePageEditor({
   nextChapter,
   onSwitchChapter,
   onCreateChapter,
-  onGoToSettings,
   onAskText,
   onCheckCharacter,
   editorInstance,
   editorScrollRef,
 }: WritePageEditorProps) {
   const [showHistory, setShowHistory] = useState(false);
-  const [graphGuideDismissed, setGraphGuideDismissed] = useState(() =>
-    Boolean(localStorage.getItem(`graphDismissed:${storyId}`)),
-  );
-
-  useEffect(() => {
-    setGraphGuideDismissed(Boolean(localStorage.getItem(`graphDismissed:${storyId}`)));
-  }, [storyId]);
 
   return (
     <div className="h-full flex flex-col min-w-0 rounded-xl border border-stone-200/80 shadow-sm overflow-hidden skin-surface">
@@ -115,40 +102,6 @@ export default function WritePageEditor({
         wordCount={wordCount}
         saveState={saveState}
       />
-      {/* 图谱引导横幅 */}
-      <AnimatePresence initial={false}>
-        {!localStorage.getItem(`graphBuilt:${storyId}`) && !graphGuideDismissed && (
-          <motion.div
-            key="graph-guide"
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="overflow-hidden"
-          >
-            <div className="flex items-center gap-2 px-4 py-2 bg-emerald-50 border-b border-emerald-100 text-xs text-emerald-700 shrink-0">
-              <Sparkles size={14} />
-              <span>作品设定待整理：去「设定」页整理角色、关系和伏笔</span>
-              <button
-                onClick={onGoToSettings}
-                className="ml-auto shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-700 hover:bg-emerald-200 transition"
-              >
-                去设定 →
-              </button>
-              <button
-                aria-label="关闭作品设定提示"
-                onClick={() => {
-                  setGraphGuideDismissed(true);
-                  localStorage.setItem(`graphDismissed:${storyId}`, '1');
-                }}
-                className="text-emerald-400 hover:text-emerald-600 shrink-0"
-              >
-                ✕
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
       <main ref={editorScrollRef} className="flex-1 overflow-y-auto flex flex-col">
         <div className="w-full max-w-[760px] mx-auto px-6 md:px-12 pt-10 pb-6 flex-1">
           <ChapterTitleBar

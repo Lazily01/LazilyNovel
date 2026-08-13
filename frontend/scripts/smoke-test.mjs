@@ -71,47 +71,33 @@ try {
     record('编辑器写入标记文字', false, '未找到 contenteditable');
   }
 
-  // ── 4. 写作页「去设定 →」按钮（L2 回归点：改过接线） ──
-  const goSettingBtn = page.locator('button').filter({ hasText: /去设定/ }).first();
-  if ((await goSettingBtn.count()) === 0) {
-    record('写作页「去设定」按钮', false, 'banner 未出现（可能此小说无待整理设定）');
-    // 回退：先回首页走侧边栏「设定」
-    const exitBtn = page.locator('button').filter({ hasText: /^退出$/ }).first();
-    await exitBtn.click();
-    await page.waitForTimeout(1500);
-    const sidebarSetting = page.locator('button').filter({ hasText: /^设定$/ }).first();
-    if ((await sidebarSetting.count()) === 0) {
-      record('侧边栏设定入口', false, '首页侧边栏未找到设定按钮');
-      throw new Error('no settings entry');
-    }
-    record('侧边栏设定入口', true);
-    await sidebarSetting.click();
-  } else {
-    record('写作页「去设定」按钮', true);
-    await goSettingBtn.click();
+  // ── 4. 进入设定：退出 → 侧边栏「设定」→ 书架点小说 → 分析详情 ──
+  const exitBtn = page.locator('button').filter({ hasText: /^退出$/ }).first();
+  await exitBtn.click();
+  await page.waitForTimeout(1500);
+  const sidebarSetting = page.locator('button').filter({ hasText: /^设定$/ }).first();
+  if ((await sidebarSetting.count()) === 0) {
+    record('侧边栏设定入口', false, '首页侧边栏未找到设定按钮');
+    throw new Error('no settings entry');
   }
-  await page.waitForTimeout(2500);
+  record('侧边栏设定入口', true);
+  await sidebarSetting.click();
+  await page.waitForTimeout(2000);
   await shot(page, '03-analyzer');
-  const analyzerBody = await page.locator('body').innerText();
-  const inAnalyzer = /时间线|图谱|百科/.test(analyzerBody);
-  record('进入作品分析完整体验', inAnalyzer);
-
-  // ── 5. 若在书架（侧边栏路径），点进小说 ──
-  if (!inAnalyzer) {
-    const shelfCard = page.locator('button').filter({ hasText: /黄金时代|涅朵奇卡|许三观/ }).first();
-    if ((await shelfCard.count()) === 0) {
-      record('书架有小说', false, '分析书架为空');
-      throw new Error('no shelf card');
-    }
-    await shelfCard.click();
-    await page.waitForTimeout(3500);
-    await shot(page, '04-analysis');
-    record('书架点进分析详情（NovelLayout）', true);
-  } else {
-    await page.waitForTimeout(1500);
-    await shot(page, '04-analysis');
-    record('直达分析详情（NovelLayout）', true);
+  // 书架页点进第一本小说（NovelLayout 详情）
+  const shelfCard = page.locator('button').filter({ hasText: /黄金时代|涅朵奇卡|许三观/ }).first();
+  if ((await shelfCard.count()) === 0) {
+    record('书架有小说', false, '分析书架为空');
+    throw new Error('no shelf card');
   }
+  await shelfCard.click();
+  await page.waitForTimeout(3500);
+  await shot(page, '04-analysis');
+  // 以详情页顶部导航为判定依据（书架页文案可能误判）
+  const navBtns = page.locator('header nav button');
+  const inDetail = (await navBtns.count()) >= 8;
+  record('进入作品分析完整体验（NovelLayout）', inDetail);
+  if (!inDetail) throw new Error('not in detail');
 
   // ── 6. 顶部导航 Tab 完整性（AnalysisLayout：9 Tab） ──
   const tabs = ['原文', '分析', '时间线', '关系图', '地图', '百科', '伏笔', '问答', '冲突', '导出'];
