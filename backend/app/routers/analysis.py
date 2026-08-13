@@ -1,111 +1,353 @@
 """
-章节分析 API 路由：时间线提取 + 情节脑图 + 一致性检查 + 短剧改编 + 分镜脚本。
+章节分析 API 路由：开写状态卡 + 角色快照 + 一致性检查 + 修稿。
+
+短剧剧本转换和分镜脚本导出已拆到 routers/script.py。
 """
 from __future__ import annotations
 
 import json as _json
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, field_validator
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.logging import get_logger
 from app.deps import get_current_user, get_db, get_owned_chapter, get_owned_story, get_text_config
+from app.exceptions import UpstreamError
 from app.models.chapter import Chapter
 from app.models.story import Story
-from app.routers._sse import sse_event, sse_response
-from app.services.analysis_service import extract_mindmap, extract_timeline
-from app.services.consistency_service import check_chapter_consistency, revise_sentence
-from app.services.novel_graph_service import get_story_world_state
-from app.services.script_service import convert_to_script_stream, html_to_plain
-from app.services.storyboard_service import generate_storyboard_script, format_storyboard_markdown
-from app.services.style_service import format_style_for_prompt
+from app.services.consistency_service import (
+    MIN_CHECK_CHARS,
+    ConsistencyParseError,
+    _strip_html,
+    check_chapter_consistency,
+    revise_sentence,
+)
+from app.services.novel_graph_service import get_all_characters, get_story_world_state
 from app.services.text_model import TextModelConfig
 
 router = APIRouter(prefix="/api/stories", tags=["analysis"], dependencies=[Depends(get_current_user)])
 chapter_router = APIRouter(prefix="/api/chapters", tags=["analysis"], dependencies=[Depends(get_current_user)])
 
-
-# ─── Schema ─────────────────────────────────────────
-class TimelineEventOut(BaseModel):
-    id: str
-    time_label: str
-    description: str
-    characters: list[str] = Field(default_factory=list)
-    chapter_index: int = 0
+logger = get_logger("routers.analysis")
 
 
-class TimelineResponse(BaseModel):
-    events: list[TimelineEventOut]
-    time_span: str
+# ─── 开写状态卡（写之前 30 秒该知道的全部） ──────────
+class RecentChapterOut(BaseModel):
+    chapter_number: int
+    title: str
+    word_count: int = 0
+    summary: str = ""
 
 
-class MindmapNodeOut(BaseModel):
-    id: str
-    type: str  # foreshadow | conflict | turning_point | motivation
-    label: str
-    description: str
-    characters: list[str] = Field(default_factory=list)
-    chapter_index: int = 0
-    connections: list[str] = Field(default_factory=list)
+class CurrentCharacterOut(BaseModel):
+    name: str
+    summary: str = ""
 
 
-class MindmapResponse(BaseModel):
-    nodes: list[MindmapNodeOut]
-    summary: str
+class PendingForeshadowingOut(BaseModel):
+    name: str
+    summary: str = ""
+    uuid: str = ""
+    appeared_chapter: int | None = None
+    age_chapters: int | None = None
 
 
-class AnalysisRequest(BaseModel):
-    """可选：指定要分析的章节 ID 列表。为空则分析全部章节。"""
-    chapter_ids: list[int] = Field(default_factory=list)
+class WritingContextResponse(BaseModel):
+    chapter_id: int
+    chapter_title: str
+    recent_chapters: list[RecentChapterOut] = Field(default_factory=list)
+    current_characters: list[CurrentCharacterOut] = Field(default_factory=list)
+    pending_foreshadowing: list[PendingForeshadowingOut] = Field(default_factory=list)
 
 
-# ─── 路由 ───────────────────────────────────────────
-@router.post("/{story_id}/analysis/timeline", response_model=TimelineResponse)
-async def timeline_analysis(
-    body: AnalysisRequest,
-    story: Story = Depends(get_owned_story),
+@chapter_router.get("/{chapter_id}/writing-context", response_model=WritingContextResponse)
+async def chapter_writing_context(
+    chapter: Chapter = Depends(get_owned_chapter),
+    db: Session = Depends(get_db),
+):
+    """开写状态卡：最近章节元信息 + 本章在场角色 + 待回收伏笔（含已隔章节数）。
+
+    纯规则聚合（正则/匹配/截断），不消耗 LLM。摘要不在此生成：
+    用户点「生成摘要」后走 POST /{chapter_id}/writing-context/summarize，
+    生成结果存 AnalysisResult 表，这里只读取已生成的摘要。
+    """
+    from app.services.writing_context import (
+        annotate_foreshadowing_age,
+        collect_recent_chapters,
+        pick_current_characters,
+    )
+
+    # 最近3章（按章节号升序取当前章之前的）
+    chapters = (
+        db.query(Chapter)
+        .filter(Chapter.story_id == chapter.story_id)
+        .order_by(Chapter.chapter_number)
+        .all()
+    )
+    recent = collect_recent_chapters(chapter.chapter_number or 0, chapters)
+
+    # 已生成的章节摘要（analysis_type=chapter_summary，按章节号索引）
+    from app.models.analysis_result import AnalysisResult
+
+    summaries: dict[int, str] = {}
+    summary_records = (
+        db.query(AnalysisResult)
+        .filter(
+            AnalysisResult.story_id == chapter.story_id,
+            AnalysisResult.analysis_type == "chapter_summary",
+            AnalysisResult.chapter_id.isnot(None),
+        )
+        .all()
+    )
+    for rec in summary_records:
+        if rec.chapter_id is not None and rec.summary:
+            summaries[rec.chapter_id] = rec.summary
+
+    # 把已生成摘要挂到对应章节（按 chapter_number 反查 chapter_id）
+    chapter_id_by_number = {c.chapter_number: c.id for c in chapters}
+    for r in recent:
+        cid = chapter_id_by_number.get(r["chapter_number"])
+        if cid is not None and cid in summaries:
+            r["summary"] = summaries[cid]
+
+    # 图谱数据（world_state 带 60s 缓存，避免每次切章重复检索）
+    state = await get_story_world_state(chapter.story_id)
+    characters = pick_current_characters(chapter.novel_content, state.get("characters") or [])
+    foreshadowing = annotate_foreshadowing_age(
+        state.get("foreshadowing") or [],
+        chapter.chapter_number or 0,
+    )
+
+    return WritingContextResponse(
+        chapter_id=chapter.id,
+        chapter_title=chapter.title or f"第{chapter.chapter_number}章",
+        recent_chapters=[RecentChapterOut(**r) for r in recent],
+        current_characters=[CurrentCharacterOut(**c) for c in characters],
+        pending_foreshadowing=[PendingForeshadowingOut(**f) for f in foreshadowing],
+    )
+
+
+class SummarizeRecentRequest(BaseModel):
+    """按需生成最近章节摘要。用户二次确认后才调用（会消耗 LLM token）。"""
+    chapter_ids: list[int] = Field(..., min_length=1, max_length=3, description="要生成摘要的章节 ID 列表（最近章节）")
+
+
+class SummarizeRecentResponse(BaseModel):
+    summaries: list[RecentChapterOut] = Field(default_factory=list)
+
+
+@chapter_router.post("/{chapter_id}/writing-context/summarize", response_model=SummarizeRecentResponse)
+async def summarize_recent_chapters(
+    body: SummarizeRecentRequest,
+    chapter: Chapter = Depends(get_owned_chapter),
     cfg: TextModelConfig = Depends(get_text_config),
     db: Session = Depends(get_db),
 ):
-    """从章节内容中提取时间线。"""
-    chapters = _get_chapters(story.id, body.chapter_ids, db)
-    result = await extract_timeline(chapters, cfg)
-    events = [TimelineEventOut(**ev) for ev in result["events"]]
-    return TimelineResponse(events=events, time_span=result["time_span"])
+    """按需生成最近章节的 LLM 摘要，存入 AnalysisResult 表复用。
 
+    仅当用户主动点击「生成摘要」时调用（成本透明，不自动跑）。
+    摘要缓存：同一章节已生成过则直接复用，不重复消耗 token。
+    """
+    from app.models.analysis_result import AnalysisResult
+    from app.services.text_model import complete_chat
 
-@router.post("/{story_id}/analysis/mindmap", response_model=MindmapResponse)
-async def mindmap_analysis(
-    body: AnalysisRequest,
-    story: Story = Depends(get_owned_story),
-    cfg: TextModelConfig = Depends(get_text_config),
-    db: Session = Depends(get_db),
-):
-    """从章节内容中提取情节脑图。"""
-    chapters = _get_chapters(story.id, body.chapter_ids, db)
-    result = await extract_mindmap(chapters, cfg)
-    nodes = [MindmapNodeOut(**n) for n in result["nodes"]]
-    return MindmapResponse(nodes=nodes, summary=result["summary"])
-
-
-def _get_chapters(story_id: int, chapter_ids: list[int], db: Session) -> list[dict]:
-    """获取章节内容供 LLM 分析。"""
-    query = db.query(Chapter).filter(Chapter.story_id == story_id)
-    if chapter_ids:
-        query = query.filter(Chapter.id.in_(chapter_ids))
-    chapters = query.order_by(Chapter.chapter_number).all()
-
+    chapters = (
+        db.query(Chapter)
+        .filter(Chapter.story_id == chapter.story_id, Chapter.id.in_(body.chapter_ids))
+        .order_by(Chapter.chapter_number)
+        .all()
+    )
     if not chapters:
-        return []
+        from app.exceptions import BadRequest
+        raise BadRequest("未找到指定章节")
 
-    return [
-        {
-            "chapter_index": ch.chapter_number - 1,
-            "title": ch.title or f"第{ch.chapter_number}章",
-            "content": ch.novel_content or "",
-        }
+    results: list[RecentChapterOut] = []
+    for ch in chapters:
+        # 已生成过 → 直接复用
+        existing = (
+            db.query(AnalysisResult)
+            .filter(
+                AnalysisResult.story_id == chapter.story_id,
+                AnalysisResult.chapter_id == ch.id,
+                AnalysisResult.analysis_type == "chapter_summary",
+            )
+            .first()
+        )
+        if existing and existing.summary:
+            results.append(
+                RecentChapterOut(
+                    chapter_number=ch.chapter_number,
+                    title=ch.title or f"第{ch.chapter_number}章",
+                    word_count=len(_strip_html(ch.novel_content or "")),
+                    summary=existing.summary,
+                )
+            )
+            continue
+
+        # 生成摘要：每章一次小调用（正文截断到 3000 字控制成本）
+        plain = _strip_html(ch.novel_content or "")
+        content = plain[:3000]
+        prompt = (
+            "请用 2-3 句话概括以下小说章节发生了什么，"
+            "包括：主要事件、涉及角色、留下的悬念。"
+            "直接输出摘要内容，不要任何前缀。\n\n"
+            f"章节标题：{ch.title or f'第{ch.chapter_number}章'}\n\n"
+            f"章节正文：\n{content}"
+        )
+        try:
+            summary = await complete_chat(
+                [
+                    {"role": "system", "content": "你是资深小说编辑，擅长写简洁有信息量的章节摘要。"},
+                    {"role": "user", "content": prompt},
+                ],
+                cfg,
+                timeout=60,
+                max_tokens=300,
+            )
+            summary = (summary or "").strip()
+        except Exception as exc:
+            logger.warning("章节摘要生成失败 chapter_id=%s: %s", ch.id, exc)
+            summary = ""
+
+        if summary:
+            # 落库复用
+            db.add(
+                AnalysisResult(
+                    story_id=chapter.story_id,
+                    chapter_id=ch.id,
+                    analysis_type="chapter_summary",
+                    summary=summary[:1000],
+                    findings_count=0,
+                )
+            )
+        db.commit()
+        results.append(
+            RecentChapterOut(
+                chapter_number=ch.chapter_number,
+                title=ch.title or f"第{ch.chapter_number}章",
+                word_count=len(plain),
+                summary=summary,
+            )
+        )
+
+    return SummarizeRecentResponse(summaries=results)
+
+
+# ─── 角色现状快照 ────────────────────────────────────
+class CharacterSnapshotResponse(BaseModel):
+    name: str
+    last_chapter: int | None = None
+    last_appearance: str = ""
+    relationships: list[dict] = Field(default_factory=list)
+    key_events: list[str] = Field(default_factory=list)
+    pending_foreshadowing: list[str] = Field(default_factory=list)
+
+
+@router.get("/{story_id}/character-snapshot", response_model=CharacterSnapshotResponse)
+async def character_snapshot(
+    story: Story = Depends(get_owned_story),
+    name: str = Query(..., min_length=1, max_length=60, description="角色名"),
+    db: Session = Depends(get_db),
+):
+    """角色现状快照：最后一次出场章节 + 上下文 + 关系 + 关键事件 + 相关伏笔。
+
+    数据全部来自图谱检索（semantic search）+ 章节正文匹配，不消耗额外 LLM。
+    """
+    from app.services.novel_graph_service import (
+        get_character_relationships,
+        search_graph,
+    )
+
+    # 归一化角色名（去首尾空白），避免 " 林晓 " 这类输入查不到
+    name = name.strip()
+    if not name:
+        from app.exceptions import BadRequest
+        raise BadRequest("角色名不能为空")
+
+    # 最后一次出场：倒序找角色名
+    chapters = (
+        db.query(Chapter)
+        .filter(Chapter.story_id == story.id)
+        .order_by(Chapter.chapter_number.desc())
+        .all()
+    )
+    last_chapter: int | None = None
+    last_appearance = ""
+    for ch in chapters:
+        plain = _strip_html(ch.novel_content or "")
+        if name in plain:
+            last_chapter = ch.chapter_number
+            idx = plain.find(name)
+            if idx != -1:
+                start = max(0, idx - 60)
+                last_appearance = plain[start:idx + len(name) + 60].replace("\n", " ")
+            break
+
+    relationships = await get_character_relationships(story.id, name)
+    events_search = await search_graph(story.id, f"{name} 事件 经历 遭遇", num_results=10)
+    key_events = [e.get("fact", "") for e in events_search.get("edges", []) if e.get("fact")][:5]
+
+    fs_search = await search_graph(story.id, f"{name} 伏笔 秘密 悬念", num_results=10)
+    pending = [e.get("fact", "") for e in fs_search.get("edges", []) if e.get("fact")][:3]
+
+    return CharacterSnapshotResponse(
+        name=name,
+        last_chapter=last_chapter,
+        last_appearance=last_appearance,
+        relationships=relationships[:10],
+        key_events=key_events,
+        pending_foreshadowing=pending,
+    )
+
+
+class CharacterPresenceItem(BaseModel):
+    name: str
+    last_chapter: int | None = None
+
+
+class CharacterPresenceResponse(BaseModel):
+    characters: list[CharacterPresenceItem]
+    current_chapter: int | None = None
+
+
+@router.get("/{story_id}/character-presence", response_model=CharacterPresenceResponse)
+async def character_presence(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """批量返回角色出场信息：每个角色最后一次出场的章节号。
+
+    用于分析页面的「角色消失预警」：某角色上次出场是几章前。
+    一次查询所有章节正文 + 内存匹配角色名，避免 N 次 character-snapshot 调用。
+    """
+    chapters = (
+        db.query(Chapter)
+        .filter(Chapter.story_id == story.id)
+        .order_by(Chapter.chapter_number.desc())
+        .all()
+    )
+    # 预处理章节正文（倒序），后续在内存中匹配角色名
+    chapter_texts = [
+        (ch.chapter_number, _strip_html(ch.novel_content or ""))
         for ch in chapters
     ]
+    current_chapter = chapters[0].chapter_number if chapters else None
+
+    characters = await get_all_characters(story.id)
+    result: list[CharacterPresenceItem] = []
+    for char in characters:
+        name = char.get("name", "")
+        if not name or len(name) < 2:
+            continue
+        last_chapter: int | None = None
+        for chapter_num, text in chapter_texts:
+            if name in text:
+                last_chapter = chapter_num
+                break
+        result.append(CharacterPresenceItem(name=name, last_chapter=last_chapter))
+
+    return CharacterPresenceResponse(characters=result, current_chapter=current_chapter)
 
 
 # ─── 一致性检查 ───────────────────────────────────
@@ -113,6 +355,7 @@ class ConsistencyFinding(BaseModel):
     sentence: str
     issue: str
     severity: str  # "high" | "medium" | "low"
+    evidence: str = ""
 
 
 class ConsistencyResponse(BaseModel):
@@ -120,6 +363,8 @@ class ConsistencyResponse(BaseModel):
     chapter_id: int
     chapter_title: str = ""
     has_world_state: bool = False
+    can_check: bool = True
+    skipped_reason: str | None = None
 
 
 @chapter_router.post("/{chapter_id}/consistency-check", response_model=ConsistencyResponse)
@@ -140,17 +385,40 @@ async def consistency_check(
     has_world_state = bool(
         (state.get("characters") or [])
         or (state.get("foreshadowing") or [])
+        or (state.get("conflicts") or [])
+        or (state.get("recent_events") or [])
     )
-    findings = await check_chapter_consistency(
-        chapter.novel_content or "",
-        state,
-        cfg,
-    )
+    chapter_text = _strip_html(chapter.novel_content or "")
+    chapter_title = chapter.title or f"第{chapter.chapter_number}章"
+
+    if len(chapter_text) < MIN_CHECK_CHARS:
+        return ConsistencyResponse(
+            chapter_id=chapter.id,
+            chapter_title=chapter_title,
+            has_world_state=has_world_state,
+            can_check=False,
+            skipped_reason=f"正文至少需要 {MIN_CHECK_CHARS} 字，才能进行有效检查。",
+        )
+
+    if not has_world_state:
+        return ConsistencyResponse(
+            chapter_id=chapter.id,
+            chapter_title=chapter_title,
+            has_world_state=False,
+            can_check=False,
+            skipped_reason="请先同步作品记忆，整理角色、伏笔和关键事件。",
+        )
+
+    try:
+        findings = await check_chapter_consistency(chapter.novel_content or "", state, cfg)
+    except ConsistencyParseError as exc:
+        raise UpstreamError("模型没有返回可验证的检查结果，请重试。") from exc
+
     _save_consistency_result(db, chapter, findings, has_world_state)
     return ConsistencyResponse(
         findings=[ConsistencyFinding(**f) for f in findings],
         chapter_id=chapter.id,
-        chapter_title=chapter.title or f"第{chapter.chapter_number}章",
+        chapter_title=chapter_title,
         has_world_state=has_world_state,
     )
 
@@ -173,12 +441,26 @@ def _save_consistency_result(db: Session, chapter: Chapter, findings: list[dict]
             parts.append(f"一般 {medium}")
         summary = "，".join(parts)
 
+    payload = _json.dumps(findings, ensure_ascii=False)
+    latest = (
+        db.query(AnalysisResult)
+        .filter(
+            AnalysisResult.story_id == chapter.story_id,
+            AnalysisResult.chapter_id == chapter.id,
+            AnalysisResult.analysis_type == "consistency",
+        )
+        .order_by(AnalysisResult.created_at.desc())
+        .first()
+    )
+    if latest and latest.payload == payload:
+        return
+
     record = AnalysisResult(
         story_id=chapter.story_id,
         chapter_id=chapter.id,
         analysis_type="consistency",
         summary=summary,
-        payload=_json.dumps(findings, ensure_ascii=False),
+        payload=payload,
         findings_count=total,
     )
     db.add(record)
@@ -214,144 +496,3 @@ async def revise_chapter_sentence(
         cfg=cfg,
     )
     return ReviseResponse(**result)
-
-
-# ─── 短剧剧本转换 ─────────────────────────────
-class ConvertScriptRequest(BaseModel):
-    chapter_ids: list[int] = Field(..., min_length=1)
-    style: str = Field("竖屏短剧", description="竖屏短剧 / 横屏短剧 / 广播剧剧本")
-    max_episodes: int = Field(1, ge=1, le=10)
-
-
-@router.post("/{story_id}/convert-script")
-async def convert_script(
-    body: ConvertScriptRequest,
-    story: Story = Depends(get_owned_story),
-    cfg: TextModelConfig = Depends(get_text_config),
-    db: Session = Depends(get_db),
-):
-    """将选中章节改编为短剧剧本（SSE 流式输出）。"""
-    # 拼接章节正文
-    chapters = (
-        db.query(Chapter)
-        .filter(Chapter.story_id == story.id, Chapter.id.in_(body.chapter_ids))
-        .order_by(Chapter.chapter_number)
-        .all()
-    )
-    if not chapters:
-        from app.exceptions import BadRequest
-        raise BadRequest("未找到指定章节")
-
-    text_parts = []
-    for ch in chapters:
-        plain = html_to_plain(ch.novel_content or "")
-        if plain:
-            title = ch.title or f"第{ch.chapter_number}章"
-            text_parts.append(f"【{title}】\n{plain}")
-    full_text = "\n\n".join(text_parts)
-
-    # 角色设定
-    character_profiles = (story.character_profiles or "").strip()
-
-    # 文风约束
-    style_constraint_text = ""
-    if story.style_constraint:
-        try:
-            constraint = _json.loads(story.style_constraint)
-            style_constraint_text = format_style_for_prompt(constraint)
-        except Exception:
-            pass
-
-    async def gen():
-        async for delta in convert_to_script_stream(
-            full_text,
-            cfg,
-            style=body.style,
-            max_episodes=body.max_episodes,
-            character_profiles=character_profiles,
-            style_constraint=style_constraint_text,
-        ):
-            yield sse_event("delta", delta)
-        yield sse_event("done", "")
-
-    return sse_response(gen())
-
-
-# ─── 分镜脚本导出 ─────────────────────────────
-class StoryboardRequest(BaseModel):
-    style: str = Field("竖屏短剧", description="竖屏短剧 / 横屏短剧 / 动画")
-    shots_per_scene: int = Field(6, ge=3, le=12)
-
-
-class StoryboardShot(BaseModel):
-    scene: int = 1
-    shot: int = 1
-    scene_description: str = ""
-    camera: str = ""
-    action: str = ""
-    dialogue: str = ""
-    speaker: str = ""
-    emotion: str = ""
-    duration_sec: float = 3
-    image_prompt: str = ""
-    video_prompt: str = ""
-    sfx: str = ""
-
-    @field_validator("duration_sec", mode="before")
-    @classmethod
-    def _coerce_duration(cls, v):
-        """LLM 可能返回 '3秒' / '3s' / 2.5 等格式，尽量转为数字。"""
-        if isinstance(v, str):
-            import re as _re
-            m = _re.search(r"[\d.]+", v)
-            return float(m.group()) if m else 3.0
-        try:
-            return float(v)
-        except (TypeError, ValueError):
-            return 3.0
-
-
-class StoryboardResponse(BaseModel):
-    shots: list[StoryboardShot]
-    markdown: str
-    total_duration_sec: int
-
-
-@chapter_router.post("/{chapter_id}/storyboard-script", response_model=StoryboardResponse)
-async def storyboard_script(
-    body: StoryboardRequest,
-    chapter: Chapter = Depends(get_owned_chapter),
-    cfg: TextModelConfig = Depends(get_text_config),
-    db: Session = Depends(get_db),
-):
-    """从章节正文生成结构化分镜脚本。"""
-    content = html_to_plain(chapter.novel_content or "")
-    if not content:
-        from app.exceptions import BadRequest
-        raise BadRequest("章节正文为空")
-
-    # 获取角色设定
-    story = db.query(Story).filter(Story.id == chapter.story_id).first()
-    character_profiles = (story.character_profiles or "").strip() if story else ""
-
-    shots = await generate_storyboard_script(
-        content,
-        character_profiles,
-        cfg,
-        style=body.style,
-        shots_per_scene=body.shots_per_scene,
-    )
-    md = format_storyboard_markdown(shots)
-    # 容错：跳过无法解析的镜头，避免单个脏数据导致整个请求 500
-    parsed_shots: list[StoryboardShot] = []
-    for s in shots:
-        try:
-            parsed_shots.append(StoryboardShot(**s))
-        except Exception:
-            continue
-    total_dur = int(sum(s.duration_sec for s in parsed_shots))
-    return StoryboardResponse(
-        shots=parsed_shots,
-        markdown=md,
-        total_duration_sec=total_dur,
-    )

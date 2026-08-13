@@ -5,12 +5,14 @@
 """
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.capabilities import Capability
 
-from app.services.agent_base import run_agent
+from app.services.agent_base import AGENT_ERROR_MESSAGE, run_agent, stream_agent
 
 
 class _Out(BaseModel):
@@ -69,3 +71,127 @@ async def test_agent_error_wrapped():
     # 正常路径冒烟
     result = await run_agent(agent, "hi")
     assert result.output is not None
+
+
+class _FailingRunAgent:
+    async def run(self, *_args, **_kwargs):
+        raise RuntimeError("api-key=secret-value")
+
+
+@pytest.mark.asyncio
+async def test_run_agent_hides_upstream_error_details():
+    from app.exceptions import UpstreamError
+
+    with pytest.raises(UpstreamError, match="AI 暂时无法回复") as exc_info:
+        await run_agent(_FailingRunAgent(), "hi")
+
+    assert "secret-value" not in str(exc_info.value)
+
+
+class _FakeStream:
+    def __init__(self, events=None, error: BaseException | None = None):
+        self._events = list(events or [])
+        self._error = error
+
+    async def __aenter__(self):
+        if self._error:
+            raise self._error
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self._error:
+            error, self._error = self._error, None
+            raise error
+        if not self._events:
+            raise StopAsyncIteration
+        return self._events.pop(0)
+
+
+class _FakeAgent:
+    def __init__(self, events=None, error: BaseException | None = None):
+        self.events = events
+        self.error = error
+
+    def run_stream_events(self, *_args, **_kwargs):
+        return _FakeStream(self.events, self.error)
+
+
+class PartDeltaEvent:
+    def __init__(self, delta):
+        self.delta = delta
+
+
+class TextPartDelta:
+    def __init__(self, text: str):
+        self.content_delta = text
+
+
+class ThinkingPartDelta:
+    def __init__(self, text: str):
+        self.content_delta = text
+
+
+@pytest.mark.asyncio
+async def test_stream_agent_does_not_emit_internal_thinking():
+    events = [
+        PartDeltaEvent(ThinkingPartDelta("不可公开的思考")),
+        PartDeltaEvent(TextPartDelta("正式回复")),
+    ]
+
+    output = [event async for event in stream_agent(_FakeAgent(events), "hi")]
+
+    assert output == [
+        {"type": "delta", "text": "正式回复"},
+        {"type": "done", "answer": "正式回复"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_stream_agent_stops_on_client_cancellation_without_terminal_event():
+    checks = 0
+
+    async def cancel_check() -> bool:
+        nonlocal checks
+        checks += 1
+        return checks > 1
+
+    events = [
+        PartDeltaEvent(TextPartDelta("已生成")),
+        PartDeltaEvent(TextPartDelta("不应继续")),
+    ]
+    output = [
+        event
+        async for event in stream_agent(
+            _FakeAgent(events), "hi", cancel_check=cancel_check
+        )
+    ]
+
+    assert output == [{"type": "delta", "text": "已生成"}]
+
+
+@pytest.mark.asyncio
+async def test_stream_agent_propagates_cancelled_error_without_error_event():
+    with pytest.raises(asyncio.CancelledError):
+        async for _event in stream_agent(
+            _FakeAgent(error=asyncio.CancelledError()), "hi"
+        ):
+            pass
+
+
+@pytest.mark.asyncio
+async def test_stream_agent_hides_upstream_error_details():
+    output = [
+        event
+        async for event in stream_agent(
+            _FakeAgent(error=RuntimeError("api-key=secret-value")), "hi"
+        )
+    ]
+
+    assert output == [{"type": "error", "message": AGENT_ERROR_MESSAGE}]
+    assert "secret-value" not in output[0]["message"]

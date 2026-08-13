@@ -163,7 +163,8 @@ async def chat(
     if chapter.content_source == "import":
         raise Conflict("This chapter was imported and cannot use AI chat")
 
-    chapter.content_source = "chat"
+    # content_source='chat' 在流式成功后才设置（M4）：提前设置并 commit 后，
+    # 一旦流式失败，已提交的 'chat' 状态无法被 rollback 撤销，会永久阻塞该章导入。
     user_msg = ChatMessage(
         user_id=user.id,
         chapter_id=chapter.id,
@@ -186,10 +187,18 @@ async def chat(
         .order_by(Chapter.chapter_number)
         .all()
     )
-    history: list[dict] = []
+    raw_history: list[dict] = []
     for ch in all_chapters:
         for m in ch.messages:
-            history.append({"role": m.role, "content": m.content})
+            raw_history.append({"role": m.role, "content": m.content})
+    # 上下文压缩（M5）：长篇小说全量消息会超出模型上下文窗口导致请求失败。
+    # 与 ai_conversations.py / prediction.py 一致走三级降级压缩。
+    from app.services.context_compressor import compress_context
+    history = compress_context(raw_history, {
+        "max_turns": 30,
+        "max_tokens": 60_000,
+        "max_result_chars": 4_000,
+    })
 
     collected: list[str] = []
 
@@ -212,6 +221,7 @@ async def chat(
                 collected.append(token)
                 yield sse_event("token", {"content": token})
             full = "".join(collected)
+            chapter.content_source = "chat"  # 流式成功后才标记（M4）
             db.add(
                 ChatMessage(
                     user_id=user.id,

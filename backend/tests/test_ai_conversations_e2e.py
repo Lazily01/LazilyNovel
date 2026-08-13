@@ -226,8 +226,9 @@ async def test_thinking_content_not_leaked_to_reply():
         story_id, cid = await _create_story_and_conv()
         body = await _send(cid, "你是谁")
 
-        # 思考过程作为 reasoning 事件流式转发（WxClaw 方式）
-        assert "reasoning" in body, "思考过程应作为 reasoning 事件转发"
+        # 思考过程只在服务端消费，不能通过 SSE 暴露给前端。
+        assert "reasoning" not in body
+        assert "我要思考" not in body
         # 落库的 assistant 消息必须只含正式回复，不得含思考内容
         from app.models.ai_conversation import AiMessage
 

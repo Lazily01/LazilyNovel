@@ -160,6 +160,7 @@ async def search_chapter_content(
         from app.core.database import SessionLocal
         from app.models.chapter import Chapter
 
+        kw = keyword.strip()
         with SessionLocal() as db:
             query = db.query(Chapter).filter(Chapter.story_id == ctx.deps.story_id)
             if chapter_number is not None:
@@ -167,8 +168,7 @@ async def search_chapter_content(
                 if not chapter:
                     return f"作品中没有第 {chapter_number} 章。"
                 matches = [chapter]
-            elif keyword.strip():
-                kw = keyword.strip()
+            elif kw:
                 chapters = query.order_by(Chapter.chapter_number).all()
                 matches = [
                     c for c in chapters
@@ -183,7 +183,7 @@ async def search_chapter_content(
             for ch in matches[:3]:
                 text = _html_to_text(ch.novel_content or "")
                 title = ch.title or f"第{ch.chapter_number}章"
-                if keyword.strip() and kw in text:
+                if kw and kw in text:
                     # 关键词命中：返回命中处前后文（而非章节开头），
                     # AI 能直接看到具体情节原文（如「彼得伪装」「情书」）
                     head = _snippet_around(text, kw, _CHAPTER_TEXT_MAX)

@@ -40,7 +40,7 @@ class SubQueryResult:
             parts.append("相关实体：")
             for e in self.entities:
                 name = e.get("name", "?")
-                labels = [l for l in e.get("labels", []) if l not in ("Entity", "Node")]
+                labels = [lb for lb in e.get("labels", []) if lb not in ("Entity", "Node")]
                 summary = e.get("summary", "")
                 label_str = f"({','.join(labels)})" if labels else ""
                 parts.append(f"  - {name}{label_str}: {summary}")
@@ -187,7 +187,7 @@ async def _decompose_query(
     db = SessionLocal()
     try:
         ep = db.query(LLMEndpoint).filter(
-            LLMEndpoint.is_active == True,
+            LLMEndpoint.is_active == True,  # noqa: E712
             LLMEndpoint.kind == LLMEndpointKind.text,
         ).first()
         if not ep:

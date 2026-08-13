@@ -9,8 +9,9 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -27,6 +28,9 @@ from app.exceptions import UpstreamError
 from app.services.text_model import TextModelConfig
 
 logger = get_logger("services.agent_base")
+
+# 上游异常详情只进日志，不回传给客户端（可能包含 URL、请求体或密钥片段）。
+AGENT_ERROR_MESSAGE = "AI 暂时无法回复，请稍后重试。"
 
 DepsT = TypeVar("DepsT")
 
@@ -73,7 +77,6 @@ def create_agent(
     capabilities: list[Capability] | None = None,
     deps_type: type | None = None,
     retries: int = 1,
-    max_steps: int = 15,
     enable_tool_guard: bool = True,
 ) -> Agent:
     """构造 agent。
@@ -82,6 +85,9 @@ def create_agent(
     通过 capabilities 打包传入。
     enable_tool_guard：启用 FailureTracker（连续失败跳过）+ 失败文案，
     防烧 token 且失败对用户可见。
+
+    循环步数上限通过 run_agent / stream_agent 的 request_limit 控制
+    （每次 model request 算一步）。
     """
     from app.services.tool_guard import make_tool_guard_capability
 
@@ -99,7 +105,6 @@ def create_agent(
         retries=retries,
         model_settings={
             "max_tokens": 4096,
-            "max_steps": max_steps,
         },
         capabilities=caps or None,
     )
@@ -132,7 +137,7 @@ async def run_agent(
         )
     except Exception as exc:
         logger.warning("agent run failed: %s", exc)
-        raise UpstreamError(f"AI 推理失败: {exc}") from exc
+        raise UpstreamError(AGENT_ERROR_MESSAGE) from exc
     return AgentRunResult(output=result.output, react_trace=_collect_trace(result))
 
 
@@ -145,6 +150,7 @@ async def stream_agent(
     history_text: str = "",
     tool_calls_limit: int = 12,
     request_limit: int = 30,
+    cancel_check: Callable[[], Awaitable[bool]] | None = None,
 ) -> AsyncGenerator[dict, None]:
     """流式运行 agent，yield 统一事件（供 SSE 转发）。
 
@@ -158,11 +164,27 @@ async def stream_agent(
       {"type": "tool_result", "name", "content"} 工具结果（截断）
       {"type": "delta", "text"}      最终回复文本增量
       {"type": "done", "answer"}     完成（含完整回复）
+
+    cancel_check：可选的客户端断开检查。返回 True 时立即退出，且不再发送
+    error/done，避免用户点击停止后后端继续消耗模型请求。
     """
     from app.services.tool_guard import build_usage_limits
 
     full_prompt = f"{history_text}\n\n{prompt}".strip() if history_text else prompt
     collected: list[str] = []
+
+    async def is_cancelled() -> bool:
+        if cancel_check is None:
+            return False
+        try:
+            return bool(await cancel_check())
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            # 断开检查失败不应中断正常回复，记录后按未取消处理。
+            logger.debug("agent cancel check failed: %s", exc)
+            return False
+
     try:
         async with agent.run_stream_events(
             full_prompt,
@@ -173,6 +195,8 @@ async def stream_agent(
             ),
         ) as stream:
             async for ev in stream:
+                if await is_cancelled():
+                    return
                 name = type(ev).__name__
                 if name == "FunctionToolCallEvent":
                     part = getattr(ev, "part", None)
@@ -190,6 +214,22 @@ async def stream_agent(
                         "content": str(content)[:400],
                         "failed": failed,
                     }
+                elif name == "PartStartEvent":
+                    # 首个文本 chunk 通过 PartStartEvent.part.content 发出
+                    # （见 pydantic_ai._parts_manager.handle_text_delta），
+                    # 不处理会丢掉每条回复的开头一段文字。
+                    part = getattr(ev, "part", None)
+                    if part is None:
+                        continue
+                    ptype = type(part).__name__
+                    if ptype == "ThinkingPart":
+                        # 推理模型的内部思考不属于用户可见内容，不能通过 SSE 泄漏。
+                        continue
+                    if ptype == "TextPart":
+                        text = getattr(part, "content", "") or ""
+                        if text:
+                            collected.append(text)
+                            yield {"type": "delta", "text": text}
                 elif name == "PartDeltaEvent":
                     # delta 是 PartDelta 子类：TextPartDelta 才是最终文本；
                     # ThinkingPartDelta（推理模型思考过程）绝不能输出给用户
@@ -197,10 +237,7 @@ async def stream_agent(
                     if delta is None:
                         continue
                     if type(delta).__name__ == "ThinkingPartDelta":
-                        # 思考过程：可选作为 thinking 事件展示（不进入正式回复）
-                        thinking_text = getattr(delta, "content_delta", "") or ""
-                        if thinking_text:
-                            yield {"type": "thinking_delta", "text": thinking_text}
+                        # 推理模型的内部思考不属于用户可见内容，不能通过 SSE 泄漏。
                         continue
                     text = ""
                     if isinstance(delta, str):
@@ -213,11 +250,17 @@ async def stream_agent(
                 elif name == "FinalResultEvent":
                     # 文本已通过 delta 流出；这里只做标记
                     pass
+    except asyncio.CancelledError:
+        # 请求任务被 ASGI 取消时，退出生成器；不要再伪造 error/done 事件。
+        logger.debug("stream agent cancelled")
+        raise
     except Exception as exc:
         logger.warning("stream agent failed: %s", exc)
-        yield {"type": "error", "message": f"AI 推理失败: {exc}"}
+        yield {"type": "error", "message": AGENT_ERROR_MESSAGE}
         return
 
+    if await is_cancelled():
+        return
     yield {"type": "done", "answer": "".join(collected)}
 
 

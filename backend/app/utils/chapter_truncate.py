@@ -10,20 +10,18 @@
 from __future__ import annotations
 
 # ─── 分级预算（参考 MiroFish SimulationConfigGenerator） ──────
-# 图谱构建（Graphiti add_episode，每章走一次 LLM 提取）
-MAX_TOTAL_CHARS_GRAPH = 200_000       # 100K tokens
+# 图谱构建由 ingest_chapters 按句子边界分块后逐块处理，不设整部作品的
+# 总字符上限。这个常量保留给旧调用方，新的图谱入口不应使用它截断正文。
+MAX_TOTAL_CHARS_GRAPH = 200_000       # legacy single-request budget
 # 走向预测（ReACT，多轮检索，上下文预算较大）
 MAX_TOTAL_CHARS_PREDICTION = 160_000  # 80K tokens
 # 角色推演（simulate_characters，专注角色互动）
 MAX_TOTAL_CHARS_SIMULATION = 100_000  # 50K tokens
-# 时间线 / 脑图（analysis_service，单次 LLM 调用）
-MAX_TOTAL_CHARS_ANALYSIS = 120_000    # 60K tokens
 # 本体生成（ontology，只需前几章）
 MAX_TOTAL_CHARS_ONTOLOGY = 30_000     # 15K tokens
 
 # 单章上限
 MAX_PER_CHAPTER_GRAPH = 4_000
-MAX_PER_CHAPTER_ANALYSIS = 3_000
 MAX_PER_CHAPTER_DEFAULT = 2_000
 
 
@@ -81,22 +79,26 @@ def smart_truncate(
     return result
 
 
-def smart_truncate_analysis(chapters: list[dict]) -> list[dict]:
-    """时间线/脑图专用截断（较小预算）。"""
-    return smart_truncate(
-        chapters,
-        max_total=MAX_TOTAL_CHARS_ANALYSIS,
-        max_per_chapter=MAX_PER_CHAPTER_ANALYSIS,
-    )
+def prepare_graph_chapters(chapters: list[dict]) -> list[dict]:
+    """准备图谱输入，保留所有有正文的章节和完整正文。
+
+    Graphiti 的灌入层会再按句子边界切成约 4,000 字的 episode。这里不能
+    先按整部作品做头尾采样，否则中间章节永远不会进入图谱。
+    """
+    prepared: list[dict] = []
+    for chapter in chapters:
+        content = chapter.get("content", "")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        chapter_copy = dict(chapter)
+        chapter_copy["content"] = content
+        prepared.append(chapter_copy)
+    return prepared
 
 
 def smart_truncate_graph(chapters: list[dict]) -> list[dict]:
-    """图谱构建专用截断（最大预算）。"""
-    return smart_truncate(
-        chapters,
-        max_total=MAX_TOTAL_CHARS_GRAPH,
-        max_per_chapter=MAX_PER_CHAPTER_GRAPH,
-    )
+    """兼容旧调用名；图谱构建不再丢弃中间章节或正文尾部。"""
+    return prepare_graph_chapters(chapters)
 
 
 def smart_truncate_prediction(chapters: list[dict]) -> list[dict]:

@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session
 from app.deps import get_current_user, get_db, get_owned_story, get_text_config
 from app.models.story import Story
 from app.services.outline_service import (
-    detect_deviation,
     generate_outline,
     parse_outline,
     serialize_outline,
@@ -40,18 +39,6 @@ class OutlineSaveRequest(BaseModel):
 class OutlineResponse(BaseModel):
     story_id: int
     nodes: list[OutlineNode]
-
-
-class DeviationCheckRequest(BaseModel):
-    chapter_content: str
-
-
-class DeviationResultOut(BaseModel):
-    score: int
-    status: str  # on_track | slight_deviation | major_deviation
-    summary: str
-    affected_outline_points: list[str] = Field(default_factory=list)
-    suggestion: str
 
 
 class OutlineGenerateRequest(BaseModel):
@@ -86,18 +73,6 @@ def save_outline(
     db.refresh(story)
     nodes = parse_outline(story.plots)
     return OutlineResponse(story_id=story.id, nodes=nodes)
-
-
-@router.post("/{story_id}/outline/check", response_model=DeviationResultOut)
-async def check_deviation(
-    body: DeviationCheckRequest,
-    story: Story = Depends(get_owned_story),
-    cfg: TextModelConfig = Depends(get_text_config),
-):
-    """检测当前章节内容与大纲的偏离程度。"""
-    outline = parse_outline(story.plots)
-    result = await detect_deviation(outline, body.chapter_content, cfg)
-    return DeviationResultOut(**result)
 
 
 @router.post("/{story_id}/outline/generate", response_model=OutlineGenerateResponse)

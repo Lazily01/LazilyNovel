@@ -16,6 +16,7 @@ from app.routers.outlines import router as outlines_router
 from app.routers.prediction import router as prediction_router
 from app.routers.refs import router as refs_router
 from app.routers.reports import router as reports_router
+from app.routers.script import chapter_router as script_chapter_router, story_router as script_story_router
 from app.routers.stories import router as stories_router
 from app.routers.system import router as system_router
 from app.routers.tasks import router as tasks_router
@@ -39,7 +40,9 @@ ALL_ROUTERS = [
     analysis_router,       # /api/stories/{id}/analysis/* 先于 /api/stories/{id}
     analysis_results_router,  # /api/stories/{id}/analysis-results
     analysis_chapter_router,  # /api/chapters/{id}/consistency-check（一致性检查）
-    audio_router,          # /api/tts + /api/audio + /api/stories/{id}/audiobook
+    script_story_router,      # /api/stories/{id}/convert-script
+    script_chapter_router,    # /api/chapters/{id}/storyboard-script
+    audio_router,              # /api/tts + /api/audio + /api/stories/{id}/audiobook
     graph_router,
     prediction_router,
     character_router,

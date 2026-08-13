@@ -1,12 +1,10 @@
 """
-小说走向预测服务（ReACT 模式）。
+小说走向预测服务（ReACT 模式 + 丰富故事状态）。
 
-借鉴 MiroFish ReportAgent 的 ReACT 架构：
-- Thought → Action → Observation 多轮循环
-- 每轮自主决定检索什么信息，而非一次性生成
-- 强制最少 2 轮工具调用，确保数据驱动
-
-同时集成角色推演和角色访谈功能。
+核心改进（学习 MiroFish 的严谨性，但适配小说场景）：
+- assemble_story_state: 从图谱组装角色目标/关系张力/伏笔/冲突
+- 预测 prompt: 条件性预测框架 + 引用要求 + 禁止编造
+- ReACT 循环: 强制工具多样性 + 未用工具提示
 """
 from __future__ import annotations
 
@@ -75,6 +73,7 @@ class PredictionResult:
     analysis_summary: str = ""
     writing_suggestions: list[str] = field(default_factory=list)
     react_trace: list[ReactStep] = field(default_factory=list)
+    story_state_summary: str = ""
 
 
 # ─── 工具函数 ────────────────────────────────────────
@@ -97,48 +96,150 @@ def _extract_json(raw: str) -> dict:
     return extract_and_parse_json(raw, fix_truncated=True)
 
 
-def _format_world_state(snapshot: WorldSnapshot) -> str:
-    lines = []
-    lines.append("### 角色")
-    for c in snapshot.characters:
-        rels = "、".join(
-            f"{r.get('target', '?')}({r.get('type', '?')})"
-            for r in c.relationships
+# ─── 故事状态组装 ────────────────────────────────────
+
+async def assemble_story_state(story_id: int) -> WorldSnapshot:
+    """从图谱组装丰富的故事状态。
+
+    比 _world_state_to_snapshot 多了：
+    - 角色关系（去重：A->B 和 B->A 只保留一条，不重复 fact）
+    - 伏笔状态（只保留 pending）
+    - 限制主要角色数量（避免 token 爆炸）
+    """
+    import asyncio
+    from app.services.novel_graph_service import get_story_world_state
+    from app.services.graph_query import list_graph_relationships
+
+    # 真正并行获取（不是串行 await）
+    world_state, rels_result = await asyncio.gather(
+        get_story_world_state(story_id),
+        list_graph_relationships(story_id),
+    )
+    all_relationships = rels_result.get("relationships", [])
+
+    # 基础快照
+    snapshot = _world_state_to_snapshot(world_state)
+
+    # 按角色名分组关系（去重：A-B 只保留一条，每个角色看到对方 + fact）
+    rels_by_char: dict[str, list[dict]] = {}
+    seen_pairs: set[tuple[str, str]] = set()
+    for rel in all_relationships:
+        if not rel.get("is_valid", True):
+            continue
+        source = rel.get("source", "")
+        target = rel.get("target", "")
+        fact = rel.get("fact", "")
+        rel_type = rel.get("relation_type", "")
+        # 去重：A-B 和 B-A 视为同一条
+        pair_key = tuple(sorted([source, target]))
+        if pair_key in seen_pairs:
+            continue
+        seen_pairs.add(pair_key)
+        # 正向：source 看到 target
+        rels_by_char.setdefault(source, []).append(
+            {"target": target, "type": rel_type, "fact": fact}
         )
-        lines.append(
-            f"- **{c.name}**（{c.role_type}）：{c.personality}，"
-            f"动机：{c.motivation}，倾向：{c.behavior_tendency}，"
-            f"当前：{c.current_state}"
+        # 反向：target 看到 source，复用同一 fact（不重复展开）
+        rels_by_char.setdefault(target, []).append(
+            {"target": source, "type": rel_type, "fact": fact}
         )
-        if rels:
-            lines.append(f"  关系：{rels}")
-        if c.unsolved_foreshadowing:
-            lines.append(f"  伏笔：{'；'.join(c.unsolved_foreshadowing)}")
-    if snapshot.recent_events:
-        lines.append("\n### 近期事件")
-        for ev in snapshot.recent_events:
-            lines.append(f"- {ev}")
+
+    # 分配关系到角色（每人最多 5 条，避免 prompt 爆长）
+    for char in snapshot.characters:
+        char.relationships = rels_by_char.get(char.name, [])[:5]
+
+    # 限制主要角色数量（8 个主要角色足够预测）
+    if len(snapshot.characters) > 8:
+        snapshot.characters.sort(
+            key=lambda c: (-len(c.relationships), -bool(c.role_type)),
+        )
+        snapshot.characters = snapshot.characters[:8]
+
+    return snapshot
+
+
+def _build_state_summary(snapshot: WorldSnapshot) -> str:
+    """生成故事状态摘要（给前端展示「预测依据」）。"""
+    parts = []
+    char_names = [c.name for c in snapshot.characters[:8]]
+    if char_names:
+        parts.append(f"角色：{len(snapshot.characters)}个（{'/'.join(char_names)}）")
+    if snapshot.conflicts:
+        parts.append(f"活跃冲突：{len(snapshot.conflicts)}个")
     if snapshot.unsolved_foreshadowing:
-        lines.append("\n### 未解伏笔")
-        for fs in snapshot.unsolved_foreshadowing:
-            lines.append(f"- {fs}")
+        parts.append(f"待回收伏笔：{len(snapshot.unsolved_foreshadowing)}个")
+    # 关系张力
+    tensions = []
+    for c in snapshot.characters[:5]:
+        for r in c.relationships[:2]:
+            if r.get("fact"):
+                tensions.append(f"{c.name}↔{r.get('target', '')}")
+    if tensions:
+        parts.append(f"关系张力：{', '.join(tensions[:4])}")
+    return " · ".join(parts) if parts else "暂无故事状态数据"
+
+
+# ─── 世界状态格式化 ──────────────────────────────────
+
+def _format_world_state(snapshot: WorldSnapshot) -> str:
+    """把世界状态格式化为 LLM 可读的结构化文本。"""
+    lines = []
+
+    # 角色层：目标 + 性格 + 当前状态 + 关系
+    lines.append("### 角色状态")
+    for c in snapshot.characters:
+        lines.append(
+            f"- **{c.name}**（{c.role_type or '角色'}）"
+        )
+        if c.motivation:
+            lines.append(f"  目标/动机：{c.motivation}")
+        if c.personality:
+            lines.append(f"  性格：{c.personality}")
+        if c.current_state:
+            lines.append(f"  当前处境：{c.current_state}")
+        if c.behavior_tendency:
+            lines.append(f"  行为倾向：{c.behavior_tendency}")
+        # 关系张力（只展示有 fact 的）
+        rel_lines = []
+        for r in c.relationships[:5]:
+            fact = r.get("fact", "")
+            target = r.get("target", "")
+            if fact and target:
+                rel_lines.append(f"  → {target}：{fact}")
+        if rel_lines:
+            lines.extend(rel_lines)
+        # 该角色的未解伏笔
+        if c.unsolved_foreshadowing:
+            lines.append(f"  相关伏笔：{'；'.join(c.unsolved_foreshadowing[:3])}")
+
+    # 活跃冲突
     if snapshot.conflicts:
         lines.append("\n### 活跃冲突")
-        for cf in snapshot.conflicts:
+        for cf in snapshot.conflicts[:8]:
             lines.append(f"- {cf}")
+
+    # 待回收伏笔
+    if snapshot.unsolved_foreshadowing:
+        lines.append("\n### 待回收伏笔（预测时应考虑收束方式）")
+        for fs in snapshot.unsolved_foreshadowing[:8]:
+            lines.append(f"- {fs}")
+
+    # 近期事件
+    if snapshot.recent_events:
+        lines.append("\n### 近期关键事件")
+        for ev in snapshot.recent_events[:6]:
+            lines.append(f"- {ev}")
+
     if snapshot.tone_and_pacing:
         lines.append(f"\n### 叙事节奏：{snapshot.tone_and_pacing}")
+
     return "\n".join(lines)
 
 
-
-# ─── P0: ReACT 模式预测 ─────────────────────────────
-# 基于 pydantic-ai V2 的原生 function calling（替代旧文本协议 ReACT）。
-
+# ─── ReACT 预测 ─────────────────────────────────────
 
 class PredictionOutput(BaseModel):
-    """ReACT 预测的结构化输出（pydantic-ai result_type）。"""
-
+    """ReACT 预测的结构化输出。"""
     branches: list[dict] = Field(default_factory=list)
     analysis_summary: str = ""
     writing_suggestions: list[str] = Field(default_factory=list)
@@ -146,17 +247,12 @@ class PredictionOutput(BaseModel):
 
 @dataclass
 class _AgentDeps:
-    """工具运行时的依赖：世界快照 + 图谱 story_id。"""
-
     snapshot: WorldSnapshot
     story_id: int | None
 
 
 async def _tool_insight_forge(ctx: RunContext[_AgentDeps], query: str) -> str:
-    """深度洞察检索：把问题分解为多个子问题，从角色/情节/结构多维度检索。
-
-    使用场景：需要深入分析某个话题、角色动机、情节走向时。
-    """
+    """深度洞察检索：把问题分解为多个子问题，从角色/情节/结构多维度检索。"""
     if ctx.deps.story_id is None:
         return "（未关联故事，跳过深度检索）"
     try:
@@ -170,10 +266,7 @@ async def _tool_insight_forge(ctx: RunContext[_AgentDeps], query: str) -> str:
 
 
 async def _tool_panorama_search(ctx: RunContext[_AgentDeps], query: str) -> str:
-    """广度搜索：获取实体间关系网络的全貌视图。
-
-    使用场景：需要了解事件全貌、关系网络时。
-    """
+    """广度搜索：获取实体间关系网络的全貌视图。"""
     if ctx.deps.story_id is None:
         return "（未关联故事，跳过广度搜索）"
     try:
@@ -190,7 +283,7 @@ async def _tool_panorama_search(ctx: RunContext[_AgentDeps], query: str) -> str:
             parts.append("\n涉及实体：")
             for n in nodes[:10]:
                 name = n.get("name", "?")
-                labels = [l for l in n.get("labels", []) if l not in ("Entity", "Node")]
+                labels = [lb for lb in n.get("labels", []) if lb not in ("Entity", "Node")]
                 parts.append(f"  - {name}({','.join(labels)})")
         return "\n".join(parts)[:1500] if len(parts) > 1 else "未找到相关信息"
     except Exception as exc:
@@ -206,7 +299,7 @@ async def _tool_search_characters(ctx: RunContext[_AgentDeps], name: str = "") -
         if not name or name in c.name:
             lines.append(f"- {c.name}（{c.role_type}）：{c.personality}，动机：{c.motivation}，当前：{c.current_state}")
             for r in c.relationships:
-                lines.append(f"  关系：{r.get('target', '')}({r.get('type', '')})")
+                lines.append(f"  关系：{r.get('target', '')}({r.get('type', '')}) - {r.get('fact', '')}")
     return "\n".join(lines)[:1500] if lines else "未找到匹配角色"
 
 
@@ -228,12 +321,63 @@ async def _tool_search_events(ctx: RunContext[_AgentDeps]) -> str:
     return "\n".join(f"- {ev}" for ev in snapshot.recent_events) or "无近期事件"
 
 
+_REACT_SYSTEM_PROMPT = """你是一位资深小说编辑，正在用 ReACT 模式推演小说走向。
+
+## 预测框架（重要）
+
+你看到的「当前世界状态」是故事截至现在的真实状态。你的任务是预测：
+**如果当前条件不变（角色目标/冲突/伏笔继续按现有轨迹发展），故事可能怎样发展？**
+
+这不是"你建议怎么写"，而是"根据现有张力，故事自然往哪走"。
+
+## 工作流程
+
+1. 先调用检索工具获取更多细节（至少调用 2 次不同工具）
+2. 混合使用不同工具，不要只用一种
+3. 信息充分后生成 2-3 条差异化走向
+
+## 预测要求
+
+- **差异化**：走向之间要有真正的分歧（顺境/逆境/意外转折），不是同一方向的微调
+- **角色决策必须有依据**：每个角色的决策必须引用其性格/动机/当前状态作为理由
+  - 正确：「林晓选择正面硬刚，因为他性格冲动且动机是复仇」
+  - 错误：「林晓决定隐忍」（没有解释为什么冲动的人会突然隐忍）
+- **伏笔收束**：每条走向至少收束 1 个待回收伏笔，并说明收束方式
+- **禁止编造**：不能凭空创造不存在的角色、设定或情节。所有预测必须基于世界状态中的事实
+- **引用事实**：分析摘要中要引用角色动机、冲突、伏笔作为预测依据
+
+## 输出格式
+
+```json
+{{
+  "branches": [
+    {{
+      "title": "走向标题（4-8字）",
+      "probability": "高/中/低",
+      "storyline": "150-300字情节发展，有因果链和画面感",
+      "character_decisions": [
+        {{
+          "character": "角色名（必须是世界状态中存在的）",
+          "decision": "关键决策",
+          "reason": "决策动机（引用角色性格/动机/当前状态）"
+        }}
+      ],
+      "climax_point": "高潮/转折点",
+      "foreshadowing_resolution": ["伏笔名：收束方式"]
+    }}
+  ],
+  "analysis_summary": "50-100字，引用世界状态中的角色动机/冲突/伏笔",
+  "writing_suggestions": ["2-3条建议"]
+}}
+```"""
+
+
 async def forecast_with_react(
     snapshot: WorldSnapshot,
     cfg: TextModelConfig,
     story_id: int | None = None,
 ) -> PredictionResult:
-    """ReACT 模式推演：pydantic-ai 原生工具循环（Thought-Action-Observation 由框架驱动）。"""
+    """ReACT 模式推演。"""
     from app.services.agent_base import create_agent, run_agent
 
     world_text = _format_world_state(snapshot)
@@ -241,13 +385,7 @@ async def forecast_with_react(
 
     agent = create_agent(
         cfg,
-        instructions=(
-            "你是一位资深小说编辑，正在用 ReACT 模式推演小说走向。\n"
-            "先用检索工具获取事实（角色/伏笔/冲突/事件/深度洞察），"
-            "至少调用 2 次工具后再生成最终预测。\n"
-            "预测要求：走向之间差异化（顺境/逆境/意外转折）；"
-            "角色决策严格符合性格和动机，不要 OOC；伏笔收束要有铺垫。"
-        ),
+        instructions=_REACT_SYSTEM_PROMPT,
         output_type=PredictionOutput,
         tools=[
             _tool_insight_forge,
@@ -262,7 +400,9 @@ async def forecast_with_react(
 
     result = await run_agent(
         agent,
-        f"## 当前世界状态\n{world_text}\n\n请开始推演：先检索你需要的额外信息，再生成最终预测。",
+        f"## 当前世界状态\n{world_text}\n\n"
+        f"请开始推演：先检索你需要的额外信息（至少 2 次不同工具），"
+        f"再生成最终预测。",
         deps=deps,
     )
 
@@ -287,11 +427,11 @@ async def forecast_with_react(
         analysis_summary=data.analysis_summary or "",
         writing_suggestions=data.writing_suggestions or [],
         react_trace=result.react_trace,
+        story_state_summary=_build_state_summary(snapshot),
     )
 
 
-
-# ─── P3: 本体自动生成 ────────────────────────────────
+# ─── 本体自动生成 ────────────────────────────────────
 
 _ONTOLOGY_GEN_PROMPT = """你是一位知识图谱本体设计专家。分析小说内容，设计适合该类型小说的实体类型和关系类型。
 
@@ -307,9 +447,7 @@ _ONTOLOGY_GEN_PROMPT = """你是一位知识图谱本体设计专家。分析小
     {{
       "name": "实体类型名（英文 PascalCase）",
       "description": "描述",
-      "attributes": [
-        {{"name": "属性名（snake_case）", "description": "属性描述"}}
-      ]
+      "attributes": [{{"name": "属性名（snake_case）", "description": "属性描述"}}]
     }}
   ],
   "edge_types": [
@@ -353,21 +491,34 @@ async def generate_ontology(
     return _extract_json(raw)
 
 
-# ─── 完整预测流程 ────────────────────────────────
+# ─── 快速预测 ────────────────────────────────────────
 
-_FAST_PREDICT_PROMPT = """你是一位资深小说编辑，根据以下章节内容快速推演剧情可能的下一步走向。
+_FAST_PREDICT_PROMPT = """你是一位资深小说编辑，根据以下信息快速推演剧情可能的下一步走向。
+
+## 故事状态（来自作品记忆）
+{story_state}
 
 ## 最近章节内容
 {chapters_text}
 
-请输出 2-3 条差异化的走向预测，严格输出 JSON：
+## 预测要求
+
+- 如果故事状态有数据，优先基于角色动机/关系/冲突预测，而不是只看章节文本
+- 走向之间要差异化（顺境/逆境/意外转折）
+- 角色决策必须符合已展现的性格和动机，并说明理由
+- 禁止编造不存在的角色或设定
+- 如果有待回收伏笔，至少在一条走向中考虑收束
+
+请输出 JSON：
 {{
   "branches": [
     {{
       "title": "走向标题",
       "probability": "高/中/低",
-      "storyline": "150-300字情节发展，有画面感和因果链",
-      "character_decisions": [{{"character": "角色名", "decision": "关键决策", "reason": "决策动机"}}],
+      "storyline": "150-300字情节发展",
+      "character_decisions": [
+        {{"character": "角色名", "decision": "关键决策", "reason": "决策动机（引用性格/动机）"}}
+      ],
       "climax_point": "高潮/转折点",
       "foreshadowing_resolution": ["可能收束的伏笔及收束方式"]
     }}
@@ -376,20 +527,32 @@ _FAST_PREDICT_PROMPT = """你是一位资深小说编辑，根据以下章节内
   "writing_suggestions": ["给作者的写作建议"]
 }}
 
-要求：
-- 走向之间要差异化（顺境/逆境/意外转折）
-- 角色决策必须符合已展现的性格
-- 输出纯JSON"""
+输出纯 JSON，不要其他内容。"""
 
 
 async def predict_fast(
     cfg: TextModelConfig,
     chapters_text: str,
+    story_id: int | None = None,
 ) -> dict:
-    """快速预测：跳过图谱，直接用章节文本一次性生成。"""
+    """快速预测：如果图谱可用，附带故事状态；否则只用章节文本。"""
+    story_state = "暂无图谱数据"
+    state_summary = ""
+
+    if story_id:
+        try:
+            snapshot = await assemble_story_state(story_id)
+            story_state = _format_world_state(snapshot)
+            state_summary = _build_state_summary(snapshot)
+        except Exception:
+            logger.debug("快速预测：图谱不可用，降级为纯文本预测")
+
     messages = [
-        {"role": "system", "content": _FAST_PREDICT_PROMPT.format(chapters_text=chapters_text[:10000])},
-        {"role": "user", "content": "请基于以上内容快速推演走向。"},
+        {"role": "system", "content": _FAST_PREDICT_PROMPT.format(
+            story_state=story_state[:3000],
+            chapters_text=chapters_text[:10000],
+        )},
+        {"role": "user", "content": "请基于以上信息快速推演走向。"},
     ]
 
     raw = await complete_chat(messages, cfg, timeout=30, max_tokens=2048)
@@ -425,16 +588,19 @@ async def predict_fast(
         "writing_suggestions": data.get("writing_suggestions", []),
         "react_trace": [],
         "mode": "fast",
+        "story_state_summary": state_summary,
     }
 
+
+# ─── 深度预测（ReACT + 图谱） ───────────────────────
 
 async def predict_story_direction(
     cfg: TextModelConfig,
     *,
     story_id: int | None = None,
 ) -> dict:
-    """ReACT 模式预测：必须依赖知识图谱。"""
-    from app.services.novel_graph_service import get_graphiti, get_story_world_state
+    """ReACT 模式预测：组装丰富故事状态 + 多轮检索 + 预测。"""
+    from app.services.novel_graph_service import get_graphiti
 
     if story_id is None:
         raise BadRequest("预测走向需要关联故事ID")
@@ -443,14 +609,19 @@ async def predict_story_direction(
     if graphiti is None:
         raise BadRequest("知识图谱服务不可用，请先确认 Neo4j 已启动并构建知识图谱")
 
-    world_state = await get_story_world_state(story_id)
-    if not world_state.get("characters"):
-        raise BadRequest("知识图谱暂无数据，请先点击「构建图谱」按钮")
+    # 组装丰富的故事状态（含角色关系、伏笔、冲突）
+    snapshot = await assemble_story_state(story_id)
+    if not snapshot.characters:
+        raise BadRequest("知识图谱暂无数据，请先点击「同步作品记忆」")
 
-    snapshot = _world_state_to_snapshot(world_state)
-    logger.info("使用知识图谱构建世界状态: %d 角色", len(world_state["characters"]))
+    logger.info(
+        "预测：故事状态已组装 - %d 角色, %d 冲突, %d 伏笔, %d 事件",
+        len(snapshot.characters),
+        len(snapshot.conflicts),
+        len(snapshot.unsolved_foreshadowing),
+        len(snapshot.recent_events),
+    )
 
-    # ReACT 推演（替代原 forecast_narrative）
     result = await forecast_with_react(snapshot, cfg, story_id)
 
     return {
@@ -490,8 +661,11 @@ async def predict_story_direction(
             {"thought": s.thought, "action": s.action, "observation": s.observation}
             for s in result.react_trace
         ],
+        "story_state_summary": result.story_state_summary,
     }
 
+
+# ─── 世界状态转换 ────────────────────────────────────
 
 def _world_state_to_snapshot(world_state: dict) -> WorldSnapshot:
     """将图谱检索结果转换为 WorldSnapshot。"""
@@ -523,7 +697,11 @@ def _world_state_to_snapshot(world_state: dict) -> WorldSnapshot:
                 attrs = json.loads(attrs)
             except (json.JSONDecodeError, TypeError):
                 attrs = {}
-        foreshadowing.append(f"{node.get('name', '伏笔')}：{attrs.get('status', '悬而未决')}")
+        status = attrs.get("status", "pending")
+        if status == "pending":
+            name = node.get("name", "伏笔")
+            summary = node.get("summary", "")
+            foreshadowing.append(f"{name}：{summary[:80]}" if summary else name)
 
     conflicts = [e.get("fact", "") for e in world_state.get("conflicts", []) if e.get("fact")]
     recent_events = [e.get("fact", "") for e in world_state.get("recent_events", []) if e.get("fact")]
@@ -532,7 +710,6 @@ def _world_state_to_snapshot(world_state: dict) -> WorldSnapshot:
         characters=characters,
         recent_events=recent_events[:10],
         unsolved_foreshadowing=foreshadowing,
-        conflicts=conflicts[:5],
+        conflicts=conflicts[:8],
         tone_and_pacing="",
     )
-

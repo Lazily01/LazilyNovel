@@ -108,7 +108,7 @@ def format_storyboard_markdown(shots: list[dict[str, Any]]) -> str:
         if scene_num != current_scene:
             current_scene = scene_num
             lines.append(f"\n## 场景 {scene_num}：{s.get('scene_description', '')}\n")
-            lines.append("| 镜头 | 画面 | 镜头运动 | 对白 | 角色 | 时长 | 音效 |")
+            lines.append("| 镜头 | 画面 | 镜头运动 | 对白 | 情绪 | 时长 | 音效 |")  # L3：第5列数据是 emotion，原表头误写「角色」
             lines.append("|------|------|----------|------|------|------|------|")
 
         dialogue = s.get("dialogue", "")

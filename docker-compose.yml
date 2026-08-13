@@ -22,8 +22,8 @@ services:
       - "7474:7474"
       - "7687:7687"
     environment:
-      # 显式传入 NEO4J_PASSWORD：healthcheck 在容器内引用它，不传会永远 fallback 默认密码
-      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-lazilynovel2024}
+      # NEO4J_PASSWORD 不能作为普通 Neo4j_* 环境变量传入 5.26，
+      # 否则镜像会把它转换成非法的 PASSWORD 配置项。认证由 NEO4J_AUTH 提供。
       - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD:-lazilynovel2024}
       - NEO4J_PLUGINS=["apoc"]
       - NEO4J_server_memory_heap_initial__size=512m
@@ -34,7 +34,7 @@ services:
       - neo4j_logs:/logs
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_PASSWORD}\" 'RETURN 1' || exit 1"]
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#neo4j/}\" 'RETURN 1' || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5

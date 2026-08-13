@@ -61,6 +61,32 @@ def _char_summary(c: dict) -> str:
     return "，".join(parts)
 
 
+def _format_semantic_results(result: dict, max_lines: int = 8) -> list[str]:
+    """将 graph_search 返回的 nodes/edges 格式化为注入行。"""
+    lines: list[str] = []
+
+    for node in (result.get("nodes") or [])[:max_lines]:
+        name = node.get("name", "")
+        if not name:
+            continue
+        summary = node.get("summary", "")
+        labels = node.get("labels") or []
+        label = next((lbl for lbl in labels if lbl != "Entity"), "") if labels else ""
+        if summary:
+            lines.append(f"- {name}{'（'+label+'）' if label else ''}：{summary[:120]}")
+        else:
+            lines.append(f"- {name}{'（'+label+'）' if label else ''}")
+        if len(lines) >= max_lines:
+            return lines
+
+    for edge in (result.get("edges") or []):
+        fact = edge.get("fact", "")
+        if fact and len(lines) < max_lines:
+            lines.append(f"- 关系: {fact[:150]}")
+
+    return lines
+
+
 async def build_memory_injection(
     user_message: str,
     story_id: int,
@@ -70,17 +96,35 @@ async def build_memory_injection(
 ) -> str:
     """从作品记忆中检索与当前消息相关的角色/伏笔/事件，返回注入文本（空串=无匹配）。
 
-    匹配策略：
-    1. 用户消息中出现的角色名 → 注入该角色档案
-    2. 关键词命中伏笔/事件描述 → 注入相关内容
+    检索策略（双层降级）：
+    1. 优先语义检索：graph_search 做向量+BM25 混合检索，
+       能理解"矛盾激化""关系变化"等语义（关键词匹配抓不到）。
+    2. 降级关键词匹配：语义检索超时/失败或无结果时，回退到 world_state 关键词匹配。
 
-    性能保障：world_state 有 60s TTL 缓存（novel_graph_service）；
-    timeout 超时直接降级为不注入——对话首包不能被图谱检索拖慢。
+    性能保障：两层都受 timeout 限制，超时直接降级为不注入。
     """
     if not user_message.strip():
         return ""
+
+    import asyncio
+
+    # 1) 语义检索优先：能抓住语义类问题（"主角和反派的矛盾怎么激化的"）
     try:
-        import asyncio
+        from app.services.graph_search import search_graph
+
+        sem_result = await asyncio.wait_for(
+            search_graph(story_id, user_message, num_results=10),
+            timeout=timeout,
+        )
+        sem_lines = _format_semantic_results(sem_result)
+        if sem_lines:
+            text = "\n".join(sem_lines)[:max_chars]
+            return f"\n\n## 作品记忆（基于图谱语义检索）\n以下是与当前问题相关的作品设定，请基于这些事实回答，不要编造：\n{text}"
+    except Exception as exc:
+        logger.debug("语义检索降级（图谱慢/不可用）: %s", exc)
+
+    # 2) 降级：关键词匹配（原逻辑）
+    try:
         from app.services import novel_graph_service
 
         world = await asyncio.wait_for(

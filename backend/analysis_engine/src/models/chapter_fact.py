@@ -91,6 +91,13 @@ class ConceptFact(BaseModel):
     related: list[str] = []
 
 
+class ForeshadowingFact(BaseModel):
+    name: str
+    content: str = ""
+    status: str = "pending"  # pending=已埋未收 / paid_off=已回收 / dropped=已废弃
+    related: list[str] = []  # 关联的角色/事件名
+
+
 class SpatialRelationship(BaseModel):
     source: str
     target: str
@@ -133,4 +140,5 @@ class ChapterFact(BaseModel):
     org_events: list[OrgEventFact] = []
     events: list[EventFact] = []
     new_concepts: list[ConceptFact] = []
+    foreshadowing: list[ForeshadowingFact] = []
     world_declarations: list[WorldDeclaration] = []

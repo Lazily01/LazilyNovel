@@ -7,6 +7,7 @@
 
 模块导出（公开 API，无 _ 前缀）：
 - normalize_novel_text(text)         规范化网文 txt 排版
+- dedupe_repeated_paragraphs(text)   删除导入时产生的连续重复段落
 - text_to_html(text)                  纯文本 → Tiptap HTML
 - split_novel_chapters(text)          按章节标题拆分
 - extract_chapters_and_meta(text)     拆章 + 提取元信息（书名/作者/简介）
@@ -29,7 +30,7 @@ logger = get_logger("services.novel_split")
 
 _CHAPTER_PATTERNS = [
     # 第X章 / 第X节 / 第X回 / 第X卷 → 覆盖中文数字+阿拉伯数字
-    r"^第[零一二三四五六七八九十百千万\d]+[章节回卷部集篇](?:[\s　].*)?$",
+    r"^第[\s　]*[零一二三四五六七八九十百千万\d]+[\s　]*[章节回卷部集篇](?:[\s　].*)?$",
     # Chapter X / CHAPTER X（英文）
     r"^(?:Chapter|CHAPTER)\s+\d+",
     # 纯数字标题：1. / 1、/ 001 / 0001
@@ -39,7 +40,7 @@ _CHAPTER_PATTERNS = [
     # 序章/楔子/引子/终章/尾声/番外/后记 → 特殊章节
     r"^(?:序章|楔子|引子|前言|终章|尾声|大结局|番外[零一二三四五六七八九十百千万\d]*|后记|完结感言|上架感言)",
     # 第X章 无空格紧随标题 → 日轻/台轻常见
-    r"^第[零一二三四五六七八九十百千万\d]+章(?=\S)",
+    r"^第[\s　]*[零一二三四五六七八九十百千万\d]+[\s　]*章(?=\S)",
     # 零一二三...（纯中文数字开头的行，很可能是章节标题）
     r"^[零一二三四五六七八九十百千万]{2,}(?:[\s　].*)?$",
 ]
@@ -202,7 +203,7 @@ def _parse_chapter_number(title: str) -> int | None:
     t = title.strip()
     if any(t.startswith(kw) for kw in ("序章", "楔子", "引子", "前言")):
         return 0
-    m = _re.match(r"^第([零一二三四五六七八九十百千万\d]+)[章节回]", t)
+    m = _re.match(r"^第[\s　]*([零一二三四五六七八九十百千万\d]+)[\s　]*[章节回]", t)
     if m:
         return _cn_to_int(m.group(1))
     m = _re.match(r"^(?:Chapter|CHAPTER)\s+(\d+)", t)
@@ -329,6 +330,28 @@ def normalize_novel_text(text: str) -> str:
     result = result.replace("???", "?")
 
     return result
+
+
+def dedupe_repeated_paragraphs(text: str) -> str:
+    """删除连续完全相同的段落，修复旧版 HTML 导入的嵌套节点重复。
+
+    处理相邻且完全相同的段落，以及整段内容被连续复制一遍的情况；不会删除
+    正文中有意重复、但中间有其他内容的句子。
+    """
+    if not text or not text.strip():
+        return ""
+    paragraphs = [part.strip() for part in _re.split(r"\n\s*\n", text.strip()) if part.strip()]
+    # 旧版 EPUB 解析常把整个块级容器和其子段落各提取一次，结果是完整的
+    # [A, B, C, A, B, C]。先处理这种最明确的“整段重复”形态。
+    if len(paragraphs) >= 2 and len(paragraphs) % 2 == 0:
+        half = len(paragraphs) // 2
+        if paragraphs[:half] == paragraphs[half:]:
+            paragraphs = paragraphs[:half]
+    unique: list[str] = []
+    for paragraph in paragraphs:
+        if not unique or paragraph != unique[-1]:
+            unique.append(paragraph)
+    return "\n\n".join(unique)
 
 
 def text_to_html(text: str) -> str:

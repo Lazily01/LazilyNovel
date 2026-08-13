@@ -30,6 +30,12 @@ router = APIRouter(prefix="/api", tags=["audio"], dependencies=[Depends(get_curr
 _tasks: dict[str, dict] = {}
 
 
+async def _delayed_cleanup(task_id: str, delay: float = 300.0) -> None:
+    """L4：延迟清理已完成的任务状态，避免 _tasks 无限增长（音频文件本身仍在磁盘）。"""
+    await asyncio.sleep(delay)
+    _tasks.pop(task_id, None)
+
+
 # ─── Schema ─────────────────────────────────────────
 class AudiobookRequest(BaseModel):
     chapter_ids: list[int] = Field(..., min_length=1)
@@ -151,6 +157,9 @@ async def start_audiobook(
         except Exception as exc:
             logger.exception("有声书生成失败")
             _tasks[task_id] = {"status": "failed", "message": str(exc), "audio_url": None}
+        finally:
+            # L4：终态后延迟清理任务状态，避免 _tasks 无限增长
+            asyncio.create_task(_delayed_cleanup(task_id))
 
     asyncio.create_task(_run())
     return AudiobookTaskResponse(task_id=task_id, status="processing", message="任务已启动")

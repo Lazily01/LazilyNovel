@@ -10,6 +10,7 @@ from app.services.novel_split_service import (
     _cn_to_int,
     _is_chapter_title,
     _parse_chapter_number,
+    dedupe_repeated_paragraphs,
     extract_chapters_and_meta,
     normalize_novel_text,
     split_novel_chapters,
@@ -57,6 +58,20 @@ class TestNormalizeNovelText:
         assert out.strip() == ""
 
 
+class TestDedupeRepeatedParagraphs:
+    def test_removes_adjacent_duplicate_paragraphs(self):
+        text = "第一段。\n\n第一段。\n\n第二段。\n\n第二段。"
+        assert dedupe_repeated_paragraphs(text) == "第一段。\n\n第二段。"
+
+    def test_keeps_non_adjacent_repetition(self):
+        text = "第一段。\n\n第二段。\n\n第一段。"
+        assert dedupe_repeated_paragraphs(text) == text
+
+    def test_removes_repeated_contiguous_block(self):
+        text = "甲段。\n\n乙段。\n\n甲段。\n\n乙段。"
+        assert dedupe_repeated_paragraphs(text) == "甲段。\n\n乙段。"
+
+
 class TestChineseNumberParsing:
     def test_simple_digits(self):
         assert _cn_to_int("3") == 3
@@ -82,6 +97,10 @@ class TestParseChapterNumber:
 
     def test_chinese_numerals(self):
         assert _parse_chapter_number("第一章 都是盒饭") == 1
+
+    def test_spaces_between_chapter_parts(self):
+        assert _parse_chapter_number("第 1 章 测试") == 1
+        assert _parse_chapter_number("第　十二　回 测试") == 12
 
     def test_special_titles_zero(self):
         for t in ("序章", "楔子", "引子", "前言"):
@@ -121,6 +140,11 @@ class TestSplitNovelChapters:
         assert len(chapters) == 2
         assert chapters[0]["title"] == "第一章 开端"
         assert chapters[1]["title"] == "第二章 发展"
+
+    def test_chapter_titles_with_spaces_are_split(self):
+        text = "第 1 章 开始\n\n这是第一章的正文。\n\n第　2　章 继续\n\n这是第二章的正文。\n"
+        chapters, _ = split_novel_chapters(text)
+        assert [chapter["title"] for chapter in chapters] == ["第 1 章 开始", "第　2　章 继续"]
 
     def test_extracts_metadata(self):
         text = "《我的小说》\n作者：lazily\n内容简介：测试用书。\n\n第一章 开始\n\n正文一。\n\n第二章 继续\n\n正文二。\n"

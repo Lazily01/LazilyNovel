@@ -62,11 +62,12 @@ async def append_conversation_summary(
             conv = db.get(AiConversation, conversation_id)
             if not conv:
                 return None
-            lines = [l.strip() for l in extracted.splitlines() if l.strip()]
+            lines = [ln.strip() for ln in extracted.splitlines() if ln.strip()]
             new_block = "\n".join(lines)[:SUMMARY_APPEND_MAX]
             old = (conv.summary or "").strip()
             if old:
-                merged = f"{old}\n{new_block}"[:SUMMARY_TOTAL_MAX]
+                # M8：截断最旧部分（保留最新），原 [:MAX] 保留的是旧内容、丢的是新内容，与注释相反
+                merged = f"{old}\n{new_block}"[-SUMMARY_TOTAL_MAX:]
             else:
                 merged = new_block
             conv.summary = merged

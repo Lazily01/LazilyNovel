@@ -17,6 +17,12 @@ from app.services.text_model import TextModelConfig, complete_chat
 
 logger = get_logger("services.consistency")
 
+MIN_CHECK_CHARS = 40
+
+
+class ConsistencyParseError(RuntimeError):
+    """模型没有返回可验证的 JSON 结果，不能把它当成“无冲突”。"""
+
 
 _CHECK_PROMPT_TEMPLATE = """你是一位严谨的小说编辑，正在检查一章正文与已有设定是否冲突。
 
@@ -43,6 +49,7 @@ _CHECK_PROMPT_TEMPLATE = """你是一位严谨的小说编辑，正在检查一�
   {{
     "sentence": "正文中冲突的原句（精确摘录，不要改写）",
     "issue": "冲突点说明（哪个设定被违反，怎么违反的，1-2 句）",
+    "evidence": "触发判断的设定原文或关键事实（精确摘录）",
     "severity": "high"
   }},
   {{
@@ -53,6 +60,7 @@ _CHECK_PROMPT_TEMPLATE = """你是一位严谨的小说编辑，正在检查一�
 ]
 
 severity 只能是 "high" / "medium" / "low"。
+evidence 必须引用【已有设定 / 世界状态】中的原文或事实，不要凭空编造。
 high = 严重违反核心设定（角色身份/伏笔关键节点）
 medium = 与设定不一致但可补救
 low = 风格/小细节不一致
@@ -69,16 +77,28 @@ def _format_world_state(state: dict[str, Any]) -> str:
     chars = state.get("characters") or []
     if chars:
         lines.append("# 角色")
-        for c in chars[:20]:  # 限 20 个，避免 prompt 爆长
+        for c in chars[:20]:
             name = c.get("name") or c.get("entity_name") or "（无名）"
             attrs = c.get("attributes") or {}
-            summary = attrs.get("summary") or attrs.get("description") or ""
-            role = attrs.get("role") or attrs.get("identity") or ""
+            if isinstance(attrs, str):
+                try:
+                    import json as _json
+                    attrs = _json.loads(attrs)
+                except Exception:
+                    attrs = {}
+            summary = c.get("summary") or attrs.get("current_state") or ""
+            role = attrs.get("role_type") or ""
+            personality = attrs.get("personality") or ""
+            motivation = attrs.get("motivation") or ""
             line = f"- {name}"
             if role:
                 line += f"（{role}）"
+            if personality:
+                line += f"：{personality}"
+            if motivation:
+                line += f"；动机：{motivation}"
             if summary:
-                line += f"：{summary[:120]}"
+                line += f"；当前：{summary}"
             lines.append(line)
 
     # 伏笔
@@ -88,8 +108,14 @@ def _format_world_state(state: dict[str, Any]) -> str:
         for f in fores[:15]:
             name = f.get("name") or f.get("entity_name") or "（未命名伏笔）"
             attrs = f.get("attributes") or {}
+            if isinstance(attrs, str):
+                try:
+                    import json as _json
+                    attrs = _json.loads(attrs)
+                except Exception:
+                    attrs = {}
             status = attrs.get("status", "pending")
-            desc = attrs.get("description") or attrs.get("summary") or ""
+            desc = attrs.get("content") or f.get("summary") or ""
             line = f"- {name} [{status}]"
             if desc:
                 line += f"：{desc[:120]}"
@@ -132,10 +158,13 @@ def _strip_html(html: str) -> str:
     return text.strip()
 
 
-def _parse_findings(raw: str) -> list[dict[str, Any]]:
-    """LLM 输出 → 严格 list[dict]。容错：去 markdown 围栏，截取首个 JSON 数组。"""
+def _parse_findings_with_status(
+    raw: str,
+    chapter_text: str | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
+    """解析模型 JSON，并返回 (结果, 是否成功解析)。"""
     if not raw:
-        return []
+        return [], False
     text = raw.strip()
     # 去 markdown 代码块围栏
     text = re.sub(r"^```(?:json)?\s*", "", text)
@@ -145,17 +174,17 @@ def _parse_findings(raw: str) -> list[dict[str, Any]]:
     start = text.find("[")
     end = text.rfind("]")
     if start == -1 or end == -1 or end < start:
-        return []
+        return [], False
     snippet = text[start:end + 1]
 
     try:
         items = json.loads(snippet)
     except Exception as exc:
         logger.warning("一致性检查：JSON 解析失败 %s", exc)
-        return []
+        return [], False
 
     if not isinstance(items, list):
-        return []
+        return [], False
 
     cleaned: list[dict[str, Any]] = []
     for it in items:
@@ -163,12 +192,29 @@ def _parse_findings(raw: str) -> list[dict[str, Any]]:
             continue
         sentence = str(it.get("sentence", "")).strip()
         issue = str(it.get("issue", "")).strip()
+        evidence = str(it.get("evidence", "")).strip()
         severity = str(it.get("severity", "medium")).strip().lower()
         if severity not in ("high", "medium", "low"):
             severity = "medium"
         if sentence and issue:
-            cleaned.append({"sentence": sentence, "issue": issue, "severity": severity})
-    return cleaned
+            if chapter_text is not None:
+                normalized_sentence = re.sub(r"\s+", "", sentence)
+                normalized_chapter = re.sub(r"\s+", "", chapter_text)
+                if normalized_sentence not in normalized_chapter:
+                    # 跳过这条（LLM 幻觉的原句），不丢弃整个结果
+                    logger.warning("一致性检查：跳过原句不在正文中的发现: %s", sentence[:50])
+                    continue
+            finding = {"sentence": sentence, "issue": issue, "severity": severity}
+            if evidence:
+                finding["evidence"] = evidence
+            cleaned.append(finding)
+    return cleaned, True
+
+
+def _parse_findings(raw: str) -> list[dict[str, Any]]:
+    """LLM 输出 → list[dict]，保留给纯函数测试和兼容调用方。"""
+    findings, _ = _parse_findings_with_status(raw)
+    return findings
 
 
 async def check_chapter_consistency(
@@ -182,7 +228,7 @@ async def check_chapter_consistency(
         list of {"sentence": str, "issue": str, "severity": "high"|"medium"|"low"}
     """
     text = _strip_html(chapter_html)
-    if not text or len(text) < 40:
+    if not text or len(text) < MIN_CHECK_CHARS:
         return []
 
     # 截断保护：长章只看前 8000 字（约一章网文长度）
@@ -191,14 +237,8 @@ async def check_chapter_consistency(
 
     state_text = _format_world_state(world_state)
     if state_text == "（图谱中暂无足够设定信息）":
-        # 没有设定，没法检查；返回提示而非冲突
-        return [
-            {
-                "sentence": "（无法检查）",
-                "issue": "故事记忆还没有足够信息。先写几章正文让系统认识你的角色和伏笔，或在右侧栏点「同步作品记忆」。",
-                "severity": "low",
-            }
-        ]
+        # 没有设定，交由路由层返回 skipped，不制造一条假的“提示冲突”。
+        return []
 
     prompt = _CHECK_PROMPT_TEMPLATE.format(
         chapter_text=text,
@@ -210,7 +250,10 @@ async def check_chapter_consistency(
         cfg=cfg,
         max_tokens=2048,
     )
-    return _parse_findings(raw)
+    findings, parsed = _parse_findings_with_status(raw, chapter_text=text)
+    if not parsed:
+        raise ConsistencyParseError("模型未返回有效的一致性检查结果")
+    return findings
 
 
 # ─── 修稿建议 ────────────────────────────────────────

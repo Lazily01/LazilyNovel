@@ -95,6 +95,11 @@ def reorder_volumes(
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
 ):
+    # M11：reorder_volumes 两阶段写（先 100000+ 再目标值），重复序号会在第二阶段触发
+    # UniqueConstraint 失败，但第一阶段已 commit，所有卷号停在 100000+ 中间态。提前校验。
+    numbers = [i.volume_number for i in items]
+    if len(numbers) != len(set(numbers)):
+        raise BadRequest("卷序号不能重复")
     story_service.reorder_volumes(
         db,
         story.id,
