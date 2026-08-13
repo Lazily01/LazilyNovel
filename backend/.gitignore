@@ -1,0 +1,15 @@
+# 作品分析引擎（analysis_engine）运行时产物
+analysis_engine/data/
+analysis_engine/dist/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# 本地数据库与日志
+lazilynovel.db
+logs/
+.tasks/
