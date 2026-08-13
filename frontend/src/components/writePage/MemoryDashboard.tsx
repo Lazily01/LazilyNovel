@@ -10,7 +10,7 @@
  * 5. 本章在场角色
  * 6. 底部：复杂分析工具入口（大纲/时间线/脑图）
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Loader2,
@@ -22,6 +22,10 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import CharacterSnapshotPopover from './CharacterSnapshotPopover';
+import {
+  buildChapterGraph,
+  getTaskStatus,
+} from '../../lib/api/graph';
 import {
   consistencyCheck,
   getCharacterPresence,
@@ -39,6 +43,7 @@ import {
 interface Props {
   storyId: number;
   chapterId: number | null;
+  chapterNumber?: number | null;
   onOpenAnalysis?: (key: string) => void;
   onGoSettings?: () => void;
 }
@@ -57,7 +62,7 @@ function formatAge(age: number | null | undefined): string {
   return `${age} 章前`;
 }
 
-export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, onGoSettings }: Props) {
+export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onOpenAnalysis, onGoSettings }: Props) {
   const [graphStatus, setGraphStatus] = useState<GraphStatus | null>(null);
   const [writingContext, setWritingContext] = useState<WritingContext | null>(null);
   const [foreshadowing, setForeshadowing] = useState<ForeshadowingItem[]>([]);
@@ -66,45 +71,110 @@ export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, on
   const [checking, setChecking] = useState(false);
   // 点击角色 → 弹出角色现状快照（全屏大弹窗）
   const [snapName, setSnapName] = useState<string | null>(null);
+  // 本章增量同步：idle=空闲 / syncing=构建中
+  const [syncState, setSyncState] = useState<'idle' | 'syncing'>('idle');
+  const [syncProgress, setSyncProgress] = useState(0);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const loadTokenRef = useRef(0);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const [status, fsResult, analysisResult, presenceResult] = await Promise.all([
-          getGraphStatus(storyId).catch(() => null),
-          listForeshadowing(storyId).catch(() => ({ foreshadowing: [] as GraphCharacter[] })),
-          listAnalysisResults(storyId, 10).catch(() => ({ results: [] as AnalysisResult[] })),
-          getCharacterPresence(storyId).catch(() => ({ characters: [] as CharacterPresence[], current_chapter: null })),
-        ]);
-        if (cancelled) return;
-        setGraphStatus(status);
-        setCharacterPresence(presenceResult.characters || []);
-        const fsItems = (fsResult.foreshadowing || []).map((f: GraphCharacter) => ({
-          uuid: f.uuid || f.name,
-          name: f.name,
-          summary: f.summary || '',
-          // M14：直接用后端 latest_status，不要回退到 labels[0]（那是实体类型标签如 'Foreshadowing'，
-          // 会让 pendingFs 过滤为空、待回收伏笔和回收率显示错误）。与 ForeshadowingPanel 一致。
-          latest_status: (f as any).latest_status || (f as any).attributes?.status || 'pending',
-          age_chapters: (f as any).age_chapters ?? null,
-        })) as ForeshadowingItem[];
-        setForeshadowing(fsItems);
-        const consistency = (analysisResult.results || []).find(
-          (r: AnalysisResult) => r.analysis_type === 'consistency',
-        );
-        setLastConsistency(consistency ?? null);
-        if (chapterId) {
-          const ctx = await getWritingContext(chapterId).catch(() => null);
-          if (!cancelled) setWritingContext(ctx);
-        }
-      } catch { /* 静默 */ }
-
-    })();
-    return () => { cancelled = true; };
+  const load = useCallback(async () => {
+    // token 守卫：切章/手动刷新后旧请求回来直接丢弃，避免污染新数据
+    const token = ++loadTokenRef.current;
+    try {
+      const [status, fsResult, analysisResult, presenceResult] = await Promise.all([
+        getGraphStatus(storyId).catch(() => null),
+        listForeshadowing(storyId).catch(() => ({ foreshadowing: [] as GraphCharacter[] })),
+        listAnalysisResults(storyId, 10).catch(() => ({ results: [] as AnalysisResult[] })),
+        getCharacterPresence(storyId).catch(() => ({ characters: [] as CharacterPresence[], current_chapter: null })),
+      ]);
+      if (token !== loadTokenRef.current) return;
+      setGraphStatus(status);
+      setCharacterPresence(presenceResult.characters || []);
+      const fsItems = (fsResult.foreshadowing || []).map((f: GraphCharacter) => ({
+        uuid: f.uuid || f.name,
+        name: f.name,
+        summary: f.summary || '',
+        // M14：直接用后端 latest_status，不要回退到 labels[0]（那是实体类型标签如 'Foreshadowing'，
+        // 会让 pendingFs 过滤为空、待回收伏笔和回收率显示错误）。与 ForeshadowingPanel 一致。
+        latest_status: (f as any).latest_status || (f as any).attributes?.status || 'pending',
+        age_chapters: (f as any).age_chapters ?? null,
+      })) as ForeshadowingItem[];
+      setForeshadowing(fsItems);
+      const consistency = (analysisResult.results || []).find(
+        (r: AnalysisResult) => r.analysis_type === 'consistency',
+      );
+      setLastConsistency(consistency ?? null);
+      if (chapterId) {
+        const ctx = await getWritingContext(chapterId).catch(() => null);
+        if (token !== loadTokenRef.current) return;
+        setWritingContext(ctx);
+      }
+    } catch { /* 静默 */ }
   }, [storyId, chapterId]);
 
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // 卸载时清轮询
+  useEffect(() => {
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
+  }, []);
+
+  const stopPoll = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  }, []);
+
+  /** 同步本章：增量构建当前章节图谱，轮询到完成后全量刷新记忆数据。 */
+  const handleSyncChapter = useCallback(async () => {
+    if (!chapterId || syncState === 'syncing') return;
+    setSyncState('syncing');
+    setSyncProgress(0);
+    try {
+      const started = await buildChapterGraph(storyId, chapterId);
+      const taskId = started.task_id;
+      if (!taskId) throw new Error('同步任务启动失败');
+      stopPoll();
+      pollRef.current = setInterval(async () => {
+        try {
+          const task = await getTaskStatus(taskId);
+          setSyncProgress(task.progress ?? 0);
+          if (task.status === 'completed') {
+            stopPoll();
+            setSyncState('idle');
+            setSyncProgress(0);
+            toast.success('本章已同步，记忆已更新');
+            void load();
+          } else if (task.status === 'failed') {
+            stopPoll();
+            setSyncState('idle');
+            setSyncProgress(0);
+            toast.error('同步失败', { description: task.error || '未知错误' });
+          }
+        } catch {
+          stopPoll();
+          setSyncState('idle');
+          setSyncProgress(0);
+          toast.error('同步状态查询失败');
+        }
+      }, 2500);
+    } catch (err) {
+      setSyncState('idle');
+      setSyncProgress(0);
+      toast.error('同步失败', { description: err instanceof Error ? err.message : '请稍后重试' });
+    }
+  }, [storyId, chapterId, syncState, stopPoll, load]);
+
   const memoryReady = Boolean(graphStatus?.built && (graphStatus?.total_entities ?? 0) > 0);
+  // 当前章是否已同步（图谱已构建过本章）
+  const currentSynced = chapterNumber != null && Boolean(
+    graphStatus?.synced_chapter_numbers?.includes(chapterNumber),
+  );
   const syncedChapter = graphStatus?.synced_chapter_numbers?.length
     ? Math.max(...graphStatus.synced_chapter_numbers)
     : 0;
@@ -158,7 +228,12 @@ export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, on
         <div className="flex items-center gap-2">
           <span className={`w-2 h-2 rounded-full ${memoryReady ? 'bg-emerald-500' : 'bg-stone-300'}`} />
           <span className="text-xs font-bold text-stone-800">作品记忆</span>
-          {memoryReady ? (
+          {syncState === 'syncing' ? (
+            <span className="ml-auto flex items-center gap-1.5 text-[10px] text-emerald-600">
+              <Loader2 size={10} className="animate-spin" />
+              同步本章中 {syncProgress}%
+            </span>
+          ) : memoryReady ? (
             <span className="text-[10px] text-stone-400 ml-auto">
               第{syncedChapter}章 · {charCount}角色{fsCount > 0 ? ` · ${fsCount}伏笔` : ''}
             </span>
@@ -171,6 +246,16 @@ export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, on
             </button>
           )}
         </div>
+        {/* 当前章未同步：半自动同步入口（写完一章点一下，本章数据全部更新） */}
+        {memoryReady && !currentSynced && chapterId && syncState !== 'syncing' && (
+          <button
+            onClick={handleSyncChapter}
+            className="mt-2 w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-50 border border-emerald-200/70 px-2 py-1.5 text-[11px] font-medium text-emerald-700 transition hover:bg-emerald-100"
+          >
+            <RefreshCw size={11} />
+            同步本章（伏笔、角色、一致性实时更新）
+          </button>
+        )}
       </Section>
 
       {/* ── 伏笔回收率 ── */}
