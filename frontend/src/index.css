@@ -32,6 +32,14 @@
   /* ── 字体双轨 ── */
   --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
   --font-sans: 'PingFang SC', 'HarmonyOS Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  /* ── 阴影暖化：暖墨色低透明，替代默认纯黑塑料影 ── */
+  --shadow-2xs: 0 1px 2px 0 rgb(35 33 29 / 0.03);
+  --shadow-xs: 0 1px 2px 0 rgb(35 33 29 / 0.04);
+  --shadow-sm: 0 1px 2px 0 rgb(35 33 29 / 0.05);
+  --shadow-md: 0 4px 8px -2px rgb(35 33 29 / 0.07);
+  --shadow-lg: 0 10px 20px -6px rgb(35 33 29 / 0.10);
+  --shadow-xl: 0 16px 32px -10px rgb(35 33 29 / 0.14);
+  --shadow-2xl: 0 24px 48px -14px rgb(35 33 29 / 0.18);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);

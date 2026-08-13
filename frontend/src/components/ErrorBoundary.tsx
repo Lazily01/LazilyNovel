@@ -41,13 +41,13 @@ export default class ErrorBoundary extends Component<Props, State> {
           <div className="flex gap-3">
             <button
               onClick={this.reset}
-              className="rounded-2xl bg-[#5f4633] px-4 py-2 text-sm text-white hover:bg-[#4a3624] transition"
+              className="rounded-xl bg-[#5f4633] px-4 py-2 text-sm text-white hover:bg-[#4a3624] transition"
             >
               重试
             </button>
             <button
               onClick={() => window.location.reload()}
-              className="rounded-2xl border border-amber-900/20 px-4 py-2 text-sm text-[#5f4633] hover:bg-[#fff8ea] transition"
+              className="rounded-xl border border-amber-900/20 px-4 py-2 text-sm text-[#5f4633] hover:bg-[#fff8ea] transition"
             >
               刷新页面
             </button>

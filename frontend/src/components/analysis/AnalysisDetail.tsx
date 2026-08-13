@@ -21,7 +21,7 @@ export default function AnalysisDetail({ storyId, onBack, onNavigate, onOpenApiK
   return (
     <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
       <Sidebar active="settings" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
-      <main className="flex-1 min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
+      <main className="flex-1 min-w-0 rounded-xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
         <AnalysisWorkspace novelId={String(storyId)} onBack={onBack} />
       </main>
     </div>

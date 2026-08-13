@@ -44,7 +44,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose }: Pro
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-[2px]" onMouseDown={onClose}>
       <div
-        className="w-[420px] max-w-[92vw] max-h-[80vh] overflow-y-auto rounded-2xl bg-white shadow-2xl border border-stone-200"
+        className="w-[420px] max-w-[92vw] max-h-[80vh] overflow-y-auto rounded-xl bg-white shadow-2xl border border-stone-200"
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* 头部 */}

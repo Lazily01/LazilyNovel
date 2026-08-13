@@ -217,7 +217,7 @@ export default function NovelWritePage({ onSelectStory, onOpenApiKey, onNavigate
         onOpenApiKey={onOpenApiKey}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
+      <div className="flex-1 flex flex-col min-w-0 rounded-xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
         <header className="h-16 px-6 flex items-center shrink-0 border-b border-stone-200">
           <h1 className="text-xl font-black text-stone-900">长篇写作</h1>
           <span className="ml-3 text-xs text-stone-400">新建、导入或继续作品</span>

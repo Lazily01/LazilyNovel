@@ -28,7 +28,7 @@ export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps
 
   return (
     <>
-      <aside className="hidden md:flex w-56 shrink-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden">
+      <aside className="hidden md:flex w-56 shrink-0 rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden">
         <div className="h-16 px-4 border-b border-stone-100 flex items-center shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-emerald-500 flex items-center justify-center text-white font-black shrink-0">

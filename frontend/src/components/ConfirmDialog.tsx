@@ -46,7 +46,7 @@ export default function ConfirmDialog({
       <div
         role="dialog"
         aria-modal="true"
-        className="w-full max-w-sm rounded-2xl bg-white border border-stone-200 shadow-2xl overflow-hidden"
+        className="w-full max-w-sm rounded-xl bg-white border border-stone-200 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 pt-5 pb-3 flex items-start gap-3">

@@ -347,7 +347,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
       onMouseDown={onClose}
     >
       <div
-        className="bg-white rounded-2xl shadow-2xl w-[860px] max-w-[94vw] h-[76vh] flex flex-col overflow-hidden"
+        className="bg-white rounded-xl shadow-2xl w-[860px] max-w-[94vw] h-[76vh] flex flex-col overflow-hidden"
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* 头 */}
