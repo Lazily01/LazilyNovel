@@ -114,7 +114,7 @@ try {
   }
 
   // ── 6. 顶部导航 Tab 完整性（AnalysisLayout：9 Tab） ──
-  const tabs = ['阅读', '分析', '时间线', '关系图', '地图', '百科', '问答', '冲突', '导出'];
+  const tabs = ['原文', '分析', '时间线', '关系图', '地图', '百科', '问答', '冲突', '导出'];
   for (const t of tabs) {
     const btn = page.locator('header nav button').filter({ hasText: new RegExp(`^${t}$`) }).first();
     if ((await btn.count()) === 0) {
