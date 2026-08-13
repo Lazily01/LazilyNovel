@@ -10,7 +10,7 @@ interface VisualizationLayoutProps {
 
 /**
  * Shared layout for visualization pages (graph, map, timeline, factions).
- * Provides the chapter range slider. Top navigation is handled by NovelLayout.
+ * Provides the chapter range slider. Top navigation is handled by AnalysisLayout.
  */
 export function VisualizationLayout({ children }: VisualizationLayoutProps) {
   const { novelId } = useParams<{ novelId: string }>()

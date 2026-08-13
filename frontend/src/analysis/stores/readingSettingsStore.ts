@@ -45,6 +45,6 @@ export const useReadingSettingsStore = create<ReadingSettingsState>()(
             : [...s.hiddenEntityTypes, type],
         })),
     }),
-    { name: "ai-reader-reading-settings" },
+    { name: "lazilynovel-analysis-reading-settings" },
   ),
 )

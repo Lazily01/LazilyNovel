@@ -86,6 +86,29 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         except Exception as exc:
             logger.warning("Neo4j 自动启动失败（图谱功能将不可用）: %s", exc)
 
+    # 初始化作品分析引擎子应用（独立 SQLite + Chroma，不影响 LazilyNovel 数据）
+    try:
+        import sys as _sys
+        from pathlib import Path as _P
+
+        _reader_root = _P(__file__).resolve().parent.parent / "analysis_engine"
+        if str(_reader_root) not in _sys.path:
+            _sys.path.insert(0, str(_reader_root))
+
+        from src.db.sqlite_db import init_db as reader_init_db
+        await reader_init_db()
+        # 恢复持久化 LLM 设置（豆包 key 等）
+        from src.api.main import _restore_persisted_settings as reader_restore
+        await reader_restore()
+        try:
+            from src.api.main import _detect_context_window as reader_detect
+            await reader_detect()
+        except Exception:
+            pass
+        logger.info("作品分析引擎初始化完成")
+    except Exception as exc:
+        logger.warning("作品分析引擎初始化失败（分析功能不可用）: %s", exc)
+
     yield
     # 关闭 Graphiti 连接
     try:
@@ -194,6 +217,24 @@ app.mount(
 # ─── 注册所有 router ─────────────────────────────
 for router in ALL_ROUTERS:
     app.include_router(router)
+
+
+# ─── 挂载作品分析引擎子应用 ─────────────────────
+# 作品分析引擎提供提取/关系图/地图/时间线/百科/问答，作为独立 FastAPI app
+# 挂载到 /analyzer 前缀（自带 SQLite+Chroma，数据隔离）。
+try:
+    import sys as _sys
+    from pathlib import Path as _P
+
+    _reader_root = _P(__file__).resolve().parent.parent / "analysis_engine"
+    if str(_reader_root) not in _sys.path:
+        _sys.path.insert(0, str(_reader_root))
+
+    from src.api.main import app as ai_reader_app
+    app.mount("/analyzer", ai_reader_app)
+    logger.info("作品分析引擎已挂载到 /analyzer")
+except Exception as exc:
+    logger.warning("作品分析引擎挂载失败: %s", exc)
 
 
 # 健康检查（无鉴权，给负载均衡探活用）

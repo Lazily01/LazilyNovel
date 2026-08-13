@@ -37,8 +37,8 @@ export type View =
   | 'ai-tools'
   | 'write'
   | 'editor'
-  | 'analyzer'
-  | 'analyzer-detail';
+  | 'analysis'
+  | 'analysis-detail';
 
 export interface StoryNavigation {
   view: View;
@@ -65,10 +65,10 @@ export interface StoryNavigation {
    */
   mangaMode: boolean;
   setMangaMode: (v: boolean) => void;
-  /** analyzer 详情页当前小说 id（view='analyzer-detail' 时有效） */
-  analyzerStoryId: number | null;
-  enterAnalyzerDetail: (storyId: number) => void;
-  backToAnalyzerList: () => void;
+  /** analysis 详情页当前小说 id（view='analysis-detail' 时有效） */
+  analysisStoryId: number | null;
+  enterAnalysisDetail: (storyId: number) => void;
+  backToAnalysisList: () => void;
 }
 
 export function useStoryNavigation(): StoryNavigation {
@@ -79,7 +79,7 @@ export function useStoryNavigation(): StoryNavigation {
   const [currentIdx, _setCurrentIdx] = useState(0);
   const [loading, setLoading] = useState(true);
   const [mangaMode, setMangaMode] = useState(false);
-  const [analyzerStoryId, setAnalyzerStoryId] = useState<number | null>(null);
+  const [analysisStoryId, setAnalysisStoryId] = useState<number | null>(null);
 
   // 用 ref 存储最新 chapters，避免 setCurrentIdx 闭包陈旧导致竞态
   const chaptersRef = useRef(chapters);
@@ -196,14 +196,14 @@ export function useStoryNavigation(): StoryNavigation {
     localStorage.removeItem(LS_CHAPTER_IDX);
   }, []);
 
-  const enterAnalyzerDetail = useCallback((storyId: number) => {
-    setAnalyzerStoryId(storyId);
-    setView('analyzer-detail');
+  const enterAnalysisDetail = useCallback((storyId: number) => {
+    setAnalysisStoryId(storyId);
+    setView('analysis-detail');
   }, []);
 
-  const backToAnalyzerList = useCallback(() => {
-    setAnalyzerStoryId(null);
-    setView('analyzer');
+  const backToAnalysisList = useCallback(() => {
+    setAnalysisStoryId(null);
+    setView('analysis');
   }, []);
 
   return {
@@ -215,7 +215,7 @@ export function useStoryNavigation(): StoryNavigation {
     finishLoading,
     enterStory, openMangaWorkshop, goHome,
     mangaMode, setMangaMode,
-    analyzerStoryId, enterAnalyzerDetail, backToAnalyzerList,
+    analysisStoryId, enterAnalysisDetail, backToAnalysisList,
   };
 }
 

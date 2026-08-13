@@ -35,6 +35,6 @@ export const useTourStore = create<TourState>()(
       dismiss: () => set({ currentStep: -1, dismissed: true }),
       reset: () => set({ currentStep: 0, dismissed: false }),
     }),
-    { name: "ai-reader-tour-state" },
+    { name: "lazilynovel-analysis-tour-state" },
   ),
 )

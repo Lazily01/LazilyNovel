@@ -1,4 +1,4 @@
-const TABS_VISITED_KEY = "ai-reader-tabs-visited"
+const TABS_VISITED_KEY = "lazilynovel-analysis-tabs-visited"
 
 /** Track that a visualization tab has been visited */
 export function recordTabVisit(tabName: string) {

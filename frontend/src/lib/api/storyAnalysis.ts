@@ -1,5 +1,5 @@
 /**
- * analyzer（AI Reader）小说分析 API。后端挂在 /analyzer/api/*（FastAPI 子应用）。
+ * analysis（作品分析）小说分析 API。后端挂在 /analyzer/api/*（FastAPI 子应用）。
  * 走主应用统一 request()，Vite 已把 /analyzer 代理到 8000。
  *
  * Phase A 范围：书架列表 + 章节列表 + 触发分析 + 任务进度。
@@ -11,7 +11,7 @@ const BASE = '/analyzer/api';
 
 // ─── 类型 ────────────────────────────────────────────
 
-export interface AnalyzerNovel {
+export interface AnalysisNovel {
   id: string;
   title: string;
   author: string | null;
@@ -26,7 +26,7 @@ export interface AnalyzerNovel {
   updated_at: string | null;
 }
 
-export interface AnalyzerChapter {
+export interface AnalysisChapter {
   id: number | null;
   novel_id: string;
   chapter_num: number;
@@ -79,16 +79,16 @@ export interface AnalyzeEstimate {
 
 // ─── 调用 ────────────────────────────────────────────
 
-export function listNovels(): Promise<AnalyzerNovel[]> {
-  return request<{ novels: AnalyzerNovel[] }>(`${BASE}/novels`).then((r) => r.novels);
+export function listNovels(): Promise<AnalysisNovel[]> {
+  return request<{ novels: AnalysisNovel[] }>(`${BASE}/novels`).then((r) => r.novels);
 }
 
-export function getNovel(novelId: string | number): Promise<AnalyzerNovel> {
-  return request<AnalyzerNovel>(`${BASE}/novels/${novelId}`);
+export function getNovel(novelId: string | number): Promise<AnalysisNovel> {
+  return request<AnalysisNovel>(`${BASE}/novels/${novelId}`);
 }
 
-export function listChapters(novelId: string | number): Promise<AnalyzerChapter[]> {
-  return request<{ chapters: AnalyzerChapter[] }>(`${BASE}/novels/${novelId}/chapters`).then(
+export function listChapters(novelId: string | number): Promise<AnalysisChapter[]> {
+  return request<{ chapters: AnalysisChapter[] }>(`${BASE}/novels/${novelId}/chapters`).then(
     (r) => r.chapters,
   );
 }

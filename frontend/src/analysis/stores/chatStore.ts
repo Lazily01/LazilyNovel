@@ -64,7 +64,7 @@ const _MAX_RECONNECT = 5
 // Pending message to send after reconnection
 let _pendingPayload: string | null = null
 
-const FIRST_VISIT_KEY = "ai-reader-chat-first-visit"
+const FIRST_VISIT_KEY = "lazilynovel-analysis-chat-first-visit"
 
 export const useChatStore = create<ChatState>((set, get) => ({
   panelOpen: false,

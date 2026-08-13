@@ -21,8 +21,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      // analyzer 子应用源码在 src/analyzer/，用 @/ 引用
-      '@': fileURLToPath(new URL('./src/analyzer', import.meta.url)),
+      // 作品分析子应用源码在 src/analysis/，用 @/ 引用
+      '@': fileURLToPath(new URL('./src/analysis', import.meta.url)),
     },
   },
   define: {

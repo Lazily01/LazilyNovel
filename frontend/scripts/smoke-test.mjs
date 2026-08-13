@@ -113,10 +113,10 @@ try {
     record('直达分析详情（NovelLayout）', true);
   }
 
-  // ── 6. 顶部导航 Tab 完整性（NovelLayout web 版：9 Tab，graph=关系图，无势力） ──
+  // ── 6. 顶部导航 Tab 完整性（AnalysisLayout：9 Tab） ──
   const tabs = ['阅读', '分析', '时间线', '关系图', '地图', '百科', '问答', '冲突', '导出'];
   for (const t of tabs) {
-    const btn = page.locator('button').filter({ hasText: new RegExp(`^${t}$`) }).first();
+    const btn = page.locator('header nav button').filter({ hasText: new RegExp(`^${t}$`) }).first();
     if ((await btn.count()) === 0) {
       record(`顶部导航含「${t}」`, false);
     }
@@ -124,7 +124,7 @@ try {
   record('顶部导航 9 Tab 齐全', true);
 
   // ── 7. 切时间线 Tab ──
-  const timelineBtn = page.locator('button').filter({ hasText: /^时间线$/ }).first();
+  const timelineBtn = page.locator('header nav button').filter({ hasText: /^时间线$/ }).first();
   await timelineBtn.click();
   await page.waitForTimeout(3000);
   await shot(page, '05-timeline');
@@ -132,7 +132,7 @@ try {
   record('时间线页渲染', !timelineText.includes('加载失败') && !timelineText.includes('API error'));
 
   // ── 8. 切关系图 Tab ──
-  const graphBtn = page.locator('button').filter({ hasText: /^关系图$/ }).first();
+  const graphBtn = page.locator('header nav button').filter({ hasText: /^关系图$/ }).first();
   await graphBtn.click();
   await page.waitForTimeout(3000);
   await shot(page, '06-graph');
