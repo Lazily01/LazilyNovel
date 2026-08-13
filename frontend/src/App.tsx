@@ -9,8 +9,8 @@ import NovelWritePage from './components/NovelWritePage';
 import AIToolsPage from './components/AIToolsPage';
 import GeneralWritePage from './components/GeneralWritePage';
 import LabPage from './components/LabPage';
-import AnalyzerBookshelf from './components/analyzer/AnalyzerBookshelf';
-import AnalyzerDetail from './components/analyzer/AnalyzerDetail';
+import AnalysisBookshelf from './components/analysis/AnalysisBookshelf';
+import AnalysisDetail from './components/analysis/AnalysisDetail';
 import VolumeChapterTree from './components/VolumeChapterTree';
 import ConfirmDialog from './components/ConfirmDialog';
 import UserMenu from './components/UserMenu';
@@ -158,7 +158,7 @@ function App() {
     if (key === 'home') nav.setView('home');
     else if (key === 'novel') nav.setView('novel-write');
     else if (key === 'settings') {
-      nav.setView('analyzer');
+      nav.setView('analysis');
     }
     else if (key === 'lab') nav.setView('lab');
     else if (key === 'general') nav.setView('general-write');
@@ -263,13 +263,13 @@ function App() {
     );
   }
 
-  // ─── Analyzer：作品分析（书架 + 详情，嵌在主应用壳里）──
-  if (nav.view === 'analyzer') {
+  // ─── Analysis：作品分析（书架 + 详情，嵌在主应用壳里）──
+  if (nav.view === 'analysis') {
     return (
       <>
-        <AnalyzerBookshelf
+        <AnalysisBookshelf
           onNavigate={navigate}
-          onOpenStory={(storyId) => nav.enterAnalyzerDetail(storyId)}
+          onOpenStory={(storyId) => nav.enterAnalysisDetail(storyId)}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
@@ -279,12 +279,12 @@ function App() {
     );
   }
 
-  if (nav.view === 'analyzer-detail' && nav.analyzerStoryId != null) {
+  if (nav.view === 'analysis-detail' && nav.analysisStoryId != null) {
     return (
       <>
-        <AnalyzerDetail
-          storyId={nav.analyzerStoryId}
-          onBack={nav.backToAnalyzerList}
+        <AnalysisDetail
+          storyId={nav.analysisStoryId}
+          onBack={nav.backToAnalysisList}
           onNavigate={navigate}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
         />
@@ -346,7 +346,7 @@ function App() {
             }}
             onReorderChapters={ch.handleReorderChapters}
             onOpenApiKeySettings={() => setApiKeyModalOpen(true)}
-            onGoToSettingsPage={() => nav.story && nav.enterAnalyzerDetail(nav.story.id)}
+            onGoToSettingsPage={() => nav.story && nav.enterAnalysisDetail(nav.story.id)}
             // 漫画模式：右侧栏从「分析/设定/AI对话」三 Tab 换成 MangaPanel；
             // 编辑器、章节列表、皮肤、选区气泡、AI 工具完全复用，与小说写作页一脉相承。
             rightPanelOverride={

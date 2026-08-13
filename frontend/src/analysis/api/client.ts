@@ -1047,7 +1047,7 @@ export async function downloadBackupExport(): Promise<void> {
   a.href = url
   const cd = res.headers.get("content-disposition")
   const match = cd?.match(/filename="?([^"]+)"?/)
-  a.download = match?.[1] ?? "ai-reader-v2-backup.zip"
+  a.download = match?.[1] ?? "lazilynovel-analysis-backup.zip"
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)

@@ -32,9 +32,9 @@ const TOUR_TAB_MAP: Record<number, string> = {
  * Provides a unified top navigation bar.
  *
  * 视觉采用主应用（LazilyNovel）风格：stone 边框 + emerald 高亮，
- * 而非 ai-reader 的 shadcn 默认样式。
+ * 而非上游项目的 shadcn 默认样式。
  */
-export function NovelLayout() {
+export function AnalysisLayout() {
   const location = useLocation()
   const navigate = useNavigate()
   const [novel, setNovel] = useState<Novel | null>(null)

@@ -1,15 +1,15 @@
 /**
  * 作品分析 · 书架页（主应用壳内）。
  *
- * 列出主应用的故事（数据来自 analyzer /analyzer/api/novels，背后读 Postgres），
+ * 列出主应用的故事（数据来自 analysis /analyzer/api/novels，背后读 Postgres），
  * 点击进入该小说的分析详情页。不再整页跳 /analyzer/，左侧栏保留。
  *
- * 桌面 only，不搬 analyzer 旧书架的上传/导入/备份/排序等阅读向功能。
+ * 桌面 only，不搬 analysis 旧书架的上传/导入/备份/排序等阅读向功能。
  */
 import { useCallback, useEffect, useState } from 'react';
 import { BookOpen, ChevronRight, Loader2, RefreshCw } from 'lucide-react';
 import Sidebar, { type SidebarKey } from '../Sidebar';
-import { listNovels, type AnalyzerNovel } from '../../lib/api/analyzer';
+import { listNovels, type AnalysisNovel } from '../../lib/api/storyAnalysis';
 
 interface Props {
   onNavigate: (key: SidebarKey) => void;
@@ -17,8 +17,8 @@ interface Props {
   onOpenApiKey: () => void;
 }
 
-export default function AnalyzerBookshelf({ onNavigate, onOpenStory, onOpenApiKey }: Props) {
-  const [novels, setNovels] = useState<AnalyzerNovel[]>([]);
+export default function AnalysisBookshelf({ onNavigate, onOpenStory, onOpenApiKey }: Props) {
+  const [novels, setNovels] = useState<AnalysisNovel[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -96,7 +96,7 @@ export default function AnalyzerBookshelf({ onNavigate, onOpenStory, onOpenApiKe
   );
 }
 
-function NovelCard({ novel, onOpen }: { novel: AnalyzerNovel; onOpen: () => void }) {
+function NovelCard({ novel, onOpen }: { novel: AnalysisNovel; onOpen: () => void }) {
   const progress = Math.round((novel.analysis_progress || 0) * 100);
   const total = novel.total_chapters || 0;
   const updated = novel.updated_at ? new Date(novel.updated_at).toLocaleDateString('zh-CN') : '—';

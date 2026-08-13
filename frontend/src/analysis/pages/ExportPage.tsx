@@ -403,7 +403,7 @@ export default function ExportPage() {
               <div>
                 <h2 className="text-sm font-semibold">导出分析数据</h2>
                 <p className="text-xs text-muted-foreground mt-1">
-                  导出完整分析数据包（.air），可分享给其他 AI Reader 用户直接导入使用。
+                  导出完整分析数据包（.air），可分享给其他 LazilyNovel 作品分析 用户直接导入使用。
                 </p>
               </div>
 
