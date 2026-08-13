@@ -9,6 +9,7 @@
  * - 不与分镜/漫画生成逻辑耦合
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import {
   getCharacters,
   saveCharacters,
@@ -135,6 +136,9 @@ export function useChapterAssets(chapter: Chapter | null): UseChapterAssetsRetur
       setCharText(charDraft);
       setCharSource('chapter');
       setCharEditing(false);
+    } catch (err: unknown) {
+      // M28：保存失败给反馈（原无 catch，用户看不到错误，可能误以为保存成功后丢失草稿）
+      toast.error('角色设定保存失败', { description: err instanceof Error ? err.message : '请稍后重试' });
     } finally {
       setCharSaving(false);
     }
