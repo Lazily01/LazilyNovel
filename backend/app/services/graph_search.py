@@ -177,7 +177,12 @@ async def get_character_relationships(story_id: int, character_name: str) -> lis
 
 
 async def get_foreshadowing(story_id: int) -> list[dict]:
-    """获取所有伏笔实体；精确 Cypher 查询，不依赖向量检索 top-k。"""
+    """获取所有伏笔实体；精确 Cypher 查询，不依赖向量检索 top-k。
+
+    Graphiti 把属性提取结果展平存为节点顶层属性（status/content/
+    related_characters），这里按顶层读取并组装回 attributes 结构，
+    保持与下游 list_foreshadowing 路由 / 前端的消费契约不变。
+    """
     graphiti = await get_graphiti()
     if graphiti is None:
         return []
@@ -187,22 +192,32 @@ async def get_foreshadowing(story_id: int) -> list[dict]:
             MATCH (n:Entity)
             WHERE n.group_id = $gid AND 'Foreshadowing' IN labels(n)
             RETURN n.uuid AS uuid, n.name AS name, n.summary AS summary,
-                   labels(n) AS labels, n.attributes AS attributes
+                   labels(n) AS labels,
+                   n.status AS status, n.content AS content,
+                   n.related_characters AS related_characters
             ORDER BY n.name
             """,
             params={"gid": f"story_{story_id}"},
         )
-        return [
-            {
-                "uuid": row.get("uuid") or "",
-                "name": row.get("name") or "",
-                "summary": row.get("summary") or "",
-                "labels": row.get("labels") or [],
-                "attributes": row.get("attributes") or {},
-            }
-            for row in records.records
-            if row.get("uuid")
-        ]
+        result = []
+        for row in records.records:
+            if not row.get("uuid"):
+                continue
+            attributes = {}
+            for key in ("status", "content", "related_characters"):
+                value = row.get(key)
+                if value is not None:
+                    attributes[key] = value
+            result.append(
+                {
+                    "uuid": row.get("uuid") or "",
+                    "name": row.get("name") or "",
+                    "summary": row.get("summary") or "",
+                    "labels": row.get("labels") or [],
+                    "attributes": attributes,
+                }
+            )
+        return result
     except Exception as exc:
         logger.warning("读取全部伏笔失败 story_id=%s: %s", story_id, exc)
         return []
@@ -372,10 +387,12 @@ async def set_foreshadowing_status_manual(
             graphiti = await get_graphiti()
             if graphiti is not None:
                 group_id = f"story_{story_id}"
+                # Graphiti 把属性提取结果展平存为顶层属性，status 在 e.status
+                # （不是嵌套的 e.attributes），直接 SET 顶层字段。
                 await graphiti.driver.execute_query(
                     """
                     MATCH (e:Entity) WHERE e.group_id = $gid AND e.uuid = $uuid
-                    SET e.attributes = coalesce(e.attributes, {}) + {status: $status}
+                    SET e.status = $status
                     """,
                     params={"gid": group_id, "uuid": foreshadowing_uuid, "status": new_status},
                 )
