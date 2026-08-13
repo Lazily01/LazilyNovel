@@ -21,10 +21,6 @@ import type { AIAction } from '../../api';
 import { AI_BUTTONS } from './types';
 import type { SaveState } from './types';
 import { consistencyCheck, getGraphStatus } from '../../lib/api/stories';
-import OutlineDeviationPanel from './OutlineDeviationPanel';
-import TimelinePanel from './TimelinePanel';
-import MindMapPanel from './MindMapPanel';
-import GraphOverlay from '../GraphOverlay';
 import ForeshadowingPanel from './ForeshadowingPanel';
 import ConsistencyPanel from './ConsistencyPanel';
 import AssistantChatPanel, { type ChatQuote } from './AssistantChatPanel';
@@ -128,10 +124,6 @@ interface RightAssistantProps {
   onToggle: () => void;
   onGoToSettings?: () => void;
   storyId: number;
-  storyTitle: string;
-  storyDescription?: string;
-  storyGenre?: string;
-  storyEra?: string;
   getChapterContent: () => string;
   currentChapterId?: number | null;
   currentChapterTitle?: string;
@@ -147,10 +139,6 @@ export function RightAssistant({
   onToggle,
   onGoToSettings,
   storyId,
-  storyTitle,
-  storyDescription,
-  storyGenre,
-  storyEra,
   getChapterContent,
   currentChapterId,
   currentChapterTitle,
@@ -161,7 +149,6 @@ export function RightAssistant({
 }: RightAssistantProps) {
   const [activeTab, setActiveTab] = useState<AssistantTab>('chat');
   const [activePanel, setActivePanel] = useState<string | null>(null);
-  const [showGraph, setShowGraph] = useState(false);
   const [autoChecking, setAutoChecking] = useState(false);
   const [memoryReady, setMemoryReady] = useState<boolean | null>(null);
 
@@ -245,10 +232,6 @@ export function RightAssistant({
               activePanel={activePanel}
               onBack={() => setActivePanel(null)}
               storyId={storyId}
-              storyTitle={storyTitle}
-              storyDescription={storyDescription}
-              storyGenre={storyGenre}
-              storyEra={storyEra}
               getChapterContent={getChapterContent}
               currentChapterId={currentChapterId ?? null}
               currentChapterTitle={currentChapterTitle}
@@ -261,7 +244,6 @@ export function RightAssistant({
               storyId={storyId}
               chapterId={currentChapterId ?? null}
               onOpenAnalysis={(key) => setActivePanel(key)}
-              onOpenGraph={() => setShowGraph(true)}
               onGoSettings={onGoToSettings}
             />
           )}
@@ -277,8 +259,6 @@ export function RightAssistant({
           />
         </div>
       </div>
-
-      <GraphOverlay storyId={storyId} open={showGraph} onClose={() => setShowGraph(false)} />
     </aside>
   );
 }
@@ -298,15 +278,11 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
   );
 }
 
-// ─── 子面板渲染 ──────────────────────────────────
+// ─── 子面板渲染（仅写时相关的两个：伏笔 / 一致性；大纲/时间线/脑图/关系网络已统一走设定页）───
 function SubPanelRenderer({
   activePanel,
   onBack,
   storyId,
-  storyTitle,
-  storyDescription,
-  storyGenre,
-  storyEra,
   getChapterContent,
   currentChapterId,
   currentChapterTitle,
@@ -317,10 +293,6 @@ function SubPanelRenderer({
   activePanel: string;
   onBack: () => void;
   storyId: number;
-  storyTitle: string;
-  storyDescription?: string;
-  storyGenre?: string;
-  storyEra?: string;
   getChapterContent: () => string;
   currentChapterId: number | null;
   currentChapterTitle?: string;
@@ -337,32 +309,6 @@ function SubPanelRenderer({
     </div>
   );
 
-  if (activePanel === 'outline_deviation') {
-    return (
-      <div className="h-full overflow-y-auto">
-        {header('大纲偏离度')}
-        <div className="px-4 pb-4">
-          <OutlineDeviationPanel storyId={storyId} storyTitle={storyTitle} storyDescription={storyDescription} storyGenre={storyGenre} storyEra={storyEra} getChapterContent={getChapterContent} />
-        </div>
-      </div>
-    );
-  }
-  if (activePanel === 'timeline') {
-    return (
-      <div className="h-full overflow-y-auto">
-        {header('时间线')}
-        <div className="px-4 pb-4"><TimelinePanel storyId={storyId} /></div>
-      </div>
-    );
-  }
-  if (activePanel === 'mindmap') {
-    return (
-      <div className="h-full overflow-y-auto">
-        {header('情节脑图')}
-        <div className="px-4 pb-4"><MindMapPanel storyId={storyId} /></div>
-      </div>
-    );
-  }
   if (activePanel === 'foreshadowing') {
     return (
       <div className="h-full overflow-y-auto">

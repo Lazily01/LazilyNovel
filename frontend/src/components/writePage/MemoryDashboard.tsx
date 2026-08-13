@@ -13,11 +13,7 @@
 import { useEffect, useState } from 'react';
 import {
   BookOpen,
-  Clock,
-  GitBranch,
-  ListTree,
   Loader2,
-  Network,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -43,7 +39,6 @@ interface Props {
   storyId: number;
   chapterId: number | null;
   onOpenAnalysis?: (key: string) => void;
-  onOpenGraph?: () => void;
   onGoSettings?: () => void;
 }
 
@@ -61,7 +56,7 @@ function formatAge(age: number | null | undefined): string {
   return `${age} 章前`;
 }
 
-export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, onOpenGraph, onGoSettings }: Props) {
+export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, onGoSettings }: Props) {
   const [graphStatus, setGraphStatus] = useState<GraphStatus | null>(null);
   const [writingContext, setWritingContext] = useState<WritingContext | null>(null);
   const [foreshadowing, setForeshadowing] = useState<ForeshadowingItem[]>([]);
@@ -113,11 +108,15 @@ export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, on
   const charCount = graphStatus?.character_count ?? 0;
   const fsCount = graphStatus?.foreshadowing_count ?? 0;
 
-  const pendingFs = foreshadowing.filter((f) => f.latest_status === 'pending');
+  // 回收率统计用图谱快照（含 paid_off/dropped 完整状态）
   const paidOffFs = foreshadowing.filter((f) => f.latest_status === 'paid_off');
   const droppedFs = foreshadowing.filter((f) => f.latest_status === 'dropped');
+  const graphPendingCount = foreshadowing.filter((f) => f.latest_status === 'pending').length;
   const totalFs = foreshadowing.length;
   const recoveryRate = totalFs > 0 ? Math.round((paidOffFs.length / totalFs) * 100) : 0;
+
+  // 待回收伏笔：实时年龄来自开写状态卡（后端按当前章号实时计算 age_chapters，零 LLM 成本）
+  const pendingFs = writingContext?.pending_foreshadowing ?? [];
 
   // 角色消失预警：按上次出场距离当前章的章数排序，消失久的排前面
   const currentCh = graphStatus?.synced_chapter_numbers?.length
@@ -158,7 +157,7 @@ export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, on
           <span className="text-xs font-bold text-stone-800">作品记忆</span>
           {memoryReady ? (
             <span className="text-[10px] text-stone-400 ml-auto">
-              第{syncedChapter}章 · {charCount}角色 · {fsCount}伏笔
+              第{syncedChapter}章 · {charCount}角色{fsCount > 0 ? ` · ${fsCount}伏笔` : ''}
             </span>
           ) : (
             <button
@@ -178,7 +177,7 @@ export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, on
             <span className="text-emerald-600 font-semibold">{recoveryRate}%</span>
             <span className="text-stone-400">已回收 {paidOffFs.length}</span>
             <span className="text-stone-300">·</span>
-            <span className="text-amber-500">待回收 {pendingFs.length}</span>
+            <span className="text-amber-500">待回收 {graphPendingCount}</span>
             {droppedFs.length > 0 && (
               <>
                 <span className="text-stone-300">·</span>
@@ -253,36 +252,13 @@ export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, on
         </Section>
       )}
 
-      {/* ── 最近章节 ── */}
-      {writingContext && writingContext.recent_chapters.length > 0 && (
-        <Section title="最近章节" icon={BookOpen} count={writingContext.recent_chapters.length}>
-          <div className="space-y-2">
-            {writingContext.recent_chapters.map((c) => (
-              <div key={c.chapter_number}>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] font-semibold text-stone-700 truncate flex-1">{c.title}</span>
-                  {c.word_count > 0 && (
-                    <span className="text-[9px] text-stone-400 shrink-0">{(c.word_count / 1000).toFixed(1)}k</span>
-                  )}
-                </div>
-                {c.summary ? (
-                  <p className="text-[10px] text-stone-500 leading-snug line-clamp-2">{c.summary}</p>
-                ) : (
-                  <p className="text-[10px] text-stone-300">无摘要</p>
-                )}
-              </div>
-            ))}
-          </div>
-        </Section>
-      )}
-
       {/* ── 本章在场角色 ── */}
       {writingContext && writingContext.current_characters.length > 0 && (
         <Section title="本章在场" icon={Users} count={writingContext.current_characters.length}>
           <div className="flex flex-wrap gap-1">
-            {writingContext.current_characters.map((c) => (
+            {writingContext.current_characters.map((c, i) => (
               <span
-                key={c.name}
+                key={`${c.name}-${i}`}
                 className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 border border-emerald-100/60"
               >
                 {c.name}
@@ -296,11 +272,11 @@ export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, on
       {absentCharacters.length > 0 && (
         <Section title="角色消失预警" icon={Users} count={absentCharacters.length}>
           <div className="space-y-1.5">
-            {absentCharacters.map((c) => {
+            {absentCharacters.map((c, i) => {
               const ago = c.chapters_ago ?? 0;
               const isUrgent = ago >= 10;
               return (
-                <div key={c.name} className={`flex items-center gap-2 rounded-lg px-2 py-1.5 ${isUrgent ? 'bg-rose-50' : 'bg-stone-50'}`}>
+                <div key={`${c.name}-${i}`} className={`flex items-center gap-2 rounded-lg px-2 py-1.5 ${isUrgent ? 'bg-rose-50' : 'bg-stone-50'}`}>
                   <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isUrgent ? 'bg-rose-400' : 'bg-stone-300'}`} />
                   <span className="text-[11px] text-stone-700 truncate flex-1">{c.name}</span>
                   <span className={`text-[9px] font-medium shrink-0 ${isUrgent ? 'text-rose-500' : 'text-stone-400'}`}>
@@ -312,17 +288,6 @@ export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, on
           </div>
         </Section>
       )}
-
-      {/* ── 更多分析工具 ── */}
-      <div className="pt-2 border-t border-stone-100">
-        <div className="text-[9px] font-semibold uppercase tracking-wider text-stone-300 mb-2">更多分析</div>
-        <div className="grid grid-cols-2 gap-1.5">
-          <ToolBtn icon={ListTree} label="大纲偏离" color="text-amber-700" bg="bg-amber-50/80 hover:bg-amber-100/80" onClick={() => onOpenAnalysis?.('outline_deviation')} />
-          <ToolBtn icon={Clock} label="时间线" color="text-sky-600" bg="bg-sky-50/80 hover:bg-sky-100/80" onClick={() => onOpenAnalysis?.('timeline')} />
-          <ToolBtn icon={GitBranch} label="情节脑图" color="text-fuchsia-600" bg="bg-fuchsia-50/80 hover:bg-fuchsia-100/80" onClick={() => onOpenAnalysis?.('mindmap')} />
-          <ToolBtn icon={Network} label="关系网络" color="text-indigo-600" bg="bg-indigo-50/80 hover:bg-indigo-100/80" onClick={onOpenGraph} />
-        </div>
-      </div>
 
       {/* 无数据提示 */}
       {!memoryReady && !writingContext && (
@@ -366,30 +331,5 @@ function Section({
       </div>
       {children}
     </div>
-  );
-}
-
-function ToolBtn({
-  icon: Icon,
-  label,
-  color,
-  bg,
-  onClick,
-}: {
-  icon: typeof BookOpen;
-  label: string;
-  color: string;
-  bg: string;
-  onClick?: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`flex items-center gap-1.5 rounded-lg ${bg} border border-stone-100/80 px-2.5 py-1.5 transition hover:shadow-sm`}
-    >
-      <Icon size={12} className={color} />
-      <span className="text-[10px] font-medium text-stone-600">{label}</span>
-    </button>
   );
 }

@@ -1,5 +1,5 @@
 /** 开写状态卡 / 角色快照 / 一致性检查 / 修稿 / 文风 / 剧本 / 分镜 / 分析结果。*/
-import { request, streamSse } from './client';
+import { request } from './client';
 
 // ─── 开写状态卡 ──────────────────────────────────────
 
@@ -33,17 +33,6 @@ export interface WritingContext {
 
 export function getWritingContext(chapterId: number): Promise<WritingContext> {
   return request(`/api/chapters/${chapterId}/writing-context`);
-}
-
-export function summarizeRecentChapters(
-  chapterId: number,
-  chapterIds: number[],
-): Promise<{ summaries: RecentChapter[] }> {
-  return request(`/api/chapters/${chapterId}/writing-context/summarize`, {
-    method: 'POST',
-    body: { chapter_ids: chapterIds },
-    timeoutMs: 120_000,
-  });
 }
 
 // ─── 角色现状快照 ────────────────────────────────────
@@ -146,72 +135,6 @@ export function deleteStyleConstraint(storyId: number): Promise<{ ok: boolean }>
 /** 纯文风提取，不写库（H13：避免借作品做载体污染其 style_constraint）。 */
 export function extractStyle(text: string): Promise<{ ok: boolean; constraint?: StyleConstraint; error?: string }> {
   return request(`/api/stories/extract-style`, { method: 'POST', body: { text }, timeoutMs: 60_000 });
-}
-
-// ─── 短剧剧本转换 ──────────────────────────────────────
-
-export function convertScript(
-  storyId: number,
-  payload: { chapter_ids: number[]; style?: string; max_episodes?: number },
-  onDelta: (delta: string) => void,
-  onDone: () => void,
-  onError: (err: string) => void,
-): AbortController {
-  const ctrl = new AbortController();
-  (async () => {
-    try {
-      for await (const ev of streamSse(`/api/stories/${storyId}/convert-script`, {
-        body: payload,
-        signal: ctrl.signal,
-      })) {
-        if (ev.event === 'delta') {
-          onDelta(ev.data);
-        } else if (ev.event === 'done') {
-          onDone();
-          return;
-        } else if (ev.event === 'error') {
-          let msg = ev.data;
-          try { msg = JSON.parse(ev.data)?.error || ev.data; } catch { /* keep raw */ }
-          onError(msg);
-          return;
-        }
-      }
-      onDone();
-    } catch (e) {
-      if (!ctrl.signal.aborted) onError(e instanceof Error ? e.message : String(e));
-    }
-  })();
-  return ctrl;
-}
-
-// ─── 分镜脚本导出 ──────────────────────────────────────
-
-export interface StoryboardShot {
-  scene: number;
-  shot: number;
-  scene_description: string;
-  camera: string;
-  action: string;
-  dialogue: string;
-  speaker: string;
-  emotion: string;
-  duration_sec: number;
-  image_prompt: string;
-  video_prompt: string;
-  sfx: string;
-}
-
-export interface StoryboardResult {
-  shots: StoryboardShot[];
-  markdown: string;
-  total_duration_sec: number;
-}
-
-export function generateStoryboardScript(
-  chapterId: number,
-  payload: { style?: string; shots_per_scene?: number },
-): Promise<StoryboardResult> {
-  return request(`/api/chapters/${chapterId}/storyboard-script`, { method: 'POST', body: payload, timeoutMs: 120_000 });
 }
 
 // ─── 分析结果持久化 ────────────────────────────────────
