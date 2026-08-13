@@ -20,7 +20,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from src.db import world_structure_store
-from src.db.sqlite_db import get_connection
+from src.db.database import get_connection
 from src.infra.context_budget import get_budget
 from src.infra.llm_client import get_llm_client
 from src.models.chapter_fact import ChapterFact
@@ -215,23 +215,27 @@ class SpatialCompletionAgent:
 
     async def _load_all_facts(self) -> list[ChapterFact]:
         """Load all chapter facts for this novel."""
+        from sqlalchemy import text
+
         conn = await get_connection()
         try:
             cursor = await conn.execute(
-                """
-                SELECT cf.fact_json, c.chapter_num
-                FROM chapter_facts cf
-                JOIN chapters c ON cf.chapter_id = c.id AND cf.novel_id = c.novel_id
-                WHERE cf.novel_id = ?
-                ORDER BY c.chapter_num
-                """,
-                (self.novel_id,),
+                text(
+                    """
+                    SELECT cf.fact_json, c.chapter_num
+                    FROM analyzer_chapter_facts cf
+                    JOIN analyzer_chapters c ON cf.chapter_id = c.id AND cf.novel_id = c.novel_id
+                    WHERE cf.novel_id = :novel_id
+                    ORDER BY c.chapter_num
+                    """
+                ),
+                {"novel_id": self.novel_id},
             )
-            rows = await cursor.fetchall()
+            rows = cursor.fetchall()
             facts = []
             for row in rows:
-                data = json.loads(row["fact_json"])
-                data["chapter_id"] = row["chapter_num"]
+                data = dict(row[0])  # JSONB 直接是对象
+                data["chapter_id"] = row[1]
                 data["novel_id"] = self.novel_id
                 facts.append(ChapterFact.model_validate(data))
             return facts

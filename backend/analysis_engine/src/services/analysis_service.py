@@ -10,7 +10,7 @@ from fastapi import WebSocket
 
 from src.db import analysis_task_store, chapter_fact_store, entity_dictionary_store
 from src.db import novel_store, world_structure_store
-from src.db.sqlite_db import get_connection
+from src.db.database import get_connection
 from src.extraction.chapter_fact_extractor import ChapterFactExtractor, ExtractionError, ExtractionMeta
 from src.extraction.context_summary_builder import ContextSummaryBuilder
 from src.extraction.fact_validator import FactValidator
@@ -551,7 +551,7 @@ class AnalysisService:
                     )
                     _ch_cost_cny = round(_ch_cost_usd * 7.2, 4)
 
-                # Store fact first (INSERT OR REPLACE creates the row)
+                # Store fact first (upsert on (novel_id, chapter_id) creates the row)
                 await chapter_fact_store.insert_chapter_fact(
                     novel_id=novel_id,
                     chapter_id=chapter_pk,
@@ -819,18 +819,22 @@ class AnalysisService:
             if novel_row and not novel_row.get("synopsis"):
                 from src.extraction.synopsis_generator import SynopsisGenerator
 
+                from sqlalchemy import text
+
                 conn_syn = await get_connection()
                 try:
                     cur = await conn_syn.execute(
-                        "SELECT fact_json FROM chapter_facts WHERE novel_id = ?",
-                        (novel_id,),
+                        text(
+                            "SELECT fact_json FROM analyzer_chapter_facts "
+                            "WHERE novel_id = :novel_id"
+                        ),
+                        {"novel_id": novel_id},
                     )
-                    fact_rows = await cur.fetchall()
+                    fact_rows = cur.fetchall()
                     events, characters, locations = [], set(), set()
                     for r in fact_rows:
-                        try:
-                            fact = json.loads(r["fact_json"]) if isinstance(r["fact_json"], str) else r["fact_json"]
-                        except Exception:
+                        fact = r[0]  # JSONB 直接是对象
+                        if not fact:
                             continue
                         for evt in fact.get("events", []):
                             if evt.get("importance") in ("high", "medium"):
@@ -854,8 +858,8 @@ class AnalysisService:
                     ), timeout=120)
                     if synopsis:
                         await conn_syn.execute(
-                            "UPDATE novels SET synopsis = ? WHERE id = ?",
-                            (synopsis, novel_id),
+                            text("UPDATE analyzer_novels SET synopsis = :synopsis WHERE id = :id"),
+                            {"synopsis": synopsis, "id": novel_id},
                         )
                         await conn_syn.commit()
                         logger.info("Synopsis auto-generated for novel %s", novel_id)
@@ -981,19 +985,23 @@ class AnalysisService:
 
     async def retry_failed_chapters(self, novel_id: str) -> dict:
         """Start retrying failed chapters in the background. Returns immediately."""
+        from sqlalchemy import text
+
         # Get failed chapters
         conn = await get_connection()
         try:
             cursor = await conn.execute(
-                """
-                SELECT id, chapter_num, content
-                FROM chapters
-                WHERE novel_id = ? AND analysis_status = 'failed'
-                ORDER BY chapter_num
-                """,
-                (novel_id,),
+                text(
+                    """
+                    SELECT id, chapter_num, content
+                    FROM analyzer_chapters
+                    WHERE novel_id = :novel_id AND analysis_status = 'failed'
+                    ORDER BY chapter_num
+                    """
+                ),
+                {"novel_id": novel_id},
             )
-            rows = [dict(r) for r in await cursor.fetchall()]
+            rows = [dict(r._mapping) for r in cursor.fetchall()]
         finally:
             await conn.close()
 

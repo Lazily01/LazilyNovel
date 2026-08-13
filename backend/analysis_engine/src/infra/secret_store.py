@@ -1,4 +1,4 @@
-"""Secure API key storage — keyring with SQLite fallback."""
+"""Secure API key storage — keyring with database fallback."""
 
 import base64
 import logging
@@ -44,17 +44,22 @@ def _try_keyring_delete() -> bool:
 
 
 async def _fallback_save(api_key: str) -> None:
-    """Save API key to app_settings table (base64 obfuscated)."""
-    from src.db.sqlite_db import get_connection
+    """Save API key to analyzer_app_settings table (base64 obfuscated)."""
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
 
     encoded = base64.b64encode(api_key.encode()).decode()
     conn = await get_connection()
     try:
         await conn.execute(
-            """INSERT INTO app_settings (key, value, updated_at)
-               VALUES ('llm_api_key_b64', ?, datetime('now'))
-               ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
-            (encoded,),
+            text(
+                """INSERT INTO analyzer_app_settings (key, value, updated_at)
+                   VALUES ('llm_api_key_b64', :value, NOW())
+                   ON CONFLICT(key) DO UPDATE SET
+                       value = EXCLUDED.value, updated_at = EXCLUDED.updated_at"""
+            ),
+            {"value": encoded},
         )
         await conn.commit()
     finally:
@@ -62,18 +67,23 @@ async def _fallback_save(api_key: str) -> None:
 
 
 async def _fallback_load() -> str | None:
-    """Load API key from app_settings table."""
-    from src.db.sqlite_db import get_connection
+    """Load API key from analyzer_app_settings table."""
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
 
     conn = await get_connection()
     try:
-        row = await conn.execute(
-            "SELECT value FROM app_settings WHERE key='llm_api_key_b64'",
+        result = await conn.execute(
+            text(
+                "SELECT value FROM analyzer_app_settings "
+                "WHERE key='llm_api_key_b64'"
+            ),
         )
-        result = await row.fetchone()
-        if result and result[0]:
+        row = result.fetchone()
+        if row and row[0]:
             try:
-                return base64.b64decode(result[0].encode()).decode()
+                return base64.b64decode(row[0].encode()).decode()
             except Exception:
                 return None
     finally:
@@ -82,12 +92,14 @@ async def _fallback_load() -> str | None:
 
 
 async def _fallback_delete() -> None:
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
 
     conn = await get_connection()
     try:
         await conn.execute(
-            "DELETE FROM app_settings WHERE key='llm_api_key_b64'",
+            text("DELETE FROM analyzer_app_settings WHERE key='llm_api_key_b64'"),
         )
         await conn.commit()
     finally:

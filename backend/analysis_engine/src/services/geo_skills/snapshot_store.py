@@ -1,23 +1,24 @@
 """SnapshotStore — versioned persistence for HierarchySnapshot.
 
-Stores snapshot versions in SQLite alongside world_structures.
+Stores snapshot versions in Postgres (analyzer_hierarchy_snapshots).
 Enables rollback, A/B comparison, and paper metric tracking.
 
-Schema: hierarchy_snapshots table
+Schema: analyzer_hierarchy_snapshots table (Alembic managed)
   - novel_id TEXT
   - version INT
   - tag TEXT (e.g., "votes", "skeleton", "final")
-  - snapshot_json TEXT
-  - metrics_json TEXT
-  - created_at TEXT
+  - snapshot_json JSONB
+  - metrics_json JSONB
+  - created_at TIMESTAMPTZ
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 from collections import Counter
+
+from sqlalchemy import text
 
 from src.services.geo_skills.snapshot import (
     HierarchyMetrics,
@@ -26,38 +27,10 @@ from src.services.geo_skills.snapshot import (
 
 logger = logging.getLogger(__name__)
 
-_TABLE_CREATED = False
 
-
-async def _ensure_table():
-    """Create hierarchy_snapshots table if it doesn't exist."""
-    global _TABLE_CREATED
-    if _TABLE_CREATED:
-        return
-    from src.db.sqlite_db import get_connection
-
-    conn = await get_connection()
-    try:
-        await conn.execute("""
-            CREATE TABLE IF NOT EXISTS hierarchy_snapshots (
-                novel_id TEXT NOT NULL,
-                version INTEGER NOT NULL,
-                tag TEXT NOT NULL DEFAULT '',
-                snapshot_json TEXT NOT NULL,
-                metrics_json TEXT NOT NULL DEFAULT '{}',
-                created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                PRIMARY KEY (novel_id, version)
-            )
-        """)
-        await conn.commit()
-        _TABLE_CREATED = True
-    finally:
-        await conn.close()
-
-
-def _serialize_snapshot(snap: HierarchySnapshot) -> str:
-    """Serialize snapshot to JSON string."""
-    data = {
+def _snapshot_data(snap: HierarchySnapshot) -> dict:
+    """Serialize snapshot to a plain dict for JSONB storage."""
+    return {
         "location_parents": snap.location_parents,
         "location_tiers": snap.location_tiers,
         "parent_votes": {k: dict(v) for k, v in snap.parent_votes.items()},
@@ -69,12 +42,10 @@ def _serialize_snapshot(snap: HierarchySnapshot) -> str:
         "timestamp": snap.timestamp,
         "novel_genre_hint": snap.novel_genre_hint,
     }
-    return json.dumps(data, ensure_ascii=False)
 
 
-def _deserialize_snapshot(raw: str) -> HierarchySnapshot:
-    """Deserialize snapshot from JSON string."""
-    data = json.loads(raw)
+def _deserialize_snapshot(data: dict) -> HierarchySnapshot:
+    """Deserialize snapshot from a JSONB dict."""
     return HierarchySnapshot(
         location_parents=data.get("location_parents", {}),
         location_tiers=data.get("location_tiers", {}),
@@ -103,12 +74,11 @@ class SnapshotStore:
         tag: str = "",
     ) -> None:
         """Save a snapshot version. Computes and stores metrics."""
-        await _ensure_table()
-        from src.db.sqlite_db import get_connection
+        from src.db.database import get_connection, jsonb_bind
 
         metrics = HierarchyMetrics.compute(snapshot)
-        snap_json = _serialize_snapshot(snapshot)
-        metrics_json = json.dumps({
+        snap_data = _snapshot_data(snapshot)
+        metrics_data = {
             "avg_depth": metrics.avg_depth,
             "max_depth": metrics.max_depth,
             "root_count": metrics.root_count,
@@ -116,15 +86,32 @@ class SnapshotStore:
             "max_children_node": metrics.max_children_node,
             "total_locations": metrics.total_locations,
             "depth_distribution": metrics.depth_distribution,
-        }, ensure_ascii=False)
+        }
 
         conn = await get_connection()
         try:
             await conn.execute(
-                """INSERT OR REPLACE INTO hierarchy_snapshots
-                   (novel_id, version, tag, snapshot_json, metrics_json)
-                   VALUES (?, ?, ?, ?, ?)""",
-                (novel_id, snapshot.version, tag, snap_json, metrics_json),
+                jsonb_bind(
+                    """
+                    INSERT INTO analyzer_hierarchy_snapshots
+                        (novel_id, version, tag, snapshot_json, metrics_json)
+                    VALUES (:novel_id, :version, :tag, :snapshot_json, :metrics_json)
+                    ON CONFLICT (novel_id, version) DO UPDATE SET
+                        tag = EXCLUDED.tag,
+                        snapshot_json = EXCLUDED.snapshot_json,
+                        metrics_json = EXCLUDED.metrics_json,
+                        created_at = NOW()
+                    """,
+                    "snapshot_json",
+                    "metrics_json",
+                ),
+                {
+                    "novel_id": novel_id,
+                    "version": snapshot.version,
+                    "tag": tag,
+                    "snapshot_json": snap_data,
+                    "metrics_json": metrics_data,
+                },
             )
             await conn.commit()
             logger.info(
@@ -136,20 +123,21 @@ class SnapshotStore:
 
     async def load_latest(self, novel_id: str) -> HierarchySnapshot | None:
         """Load the latest snapshot version."""
-        await _ensure_table()
-        from src.db.sqlite_db import get_connection
+        from src.db.database import get_connection
 
         conn = await get_connection()
         try:
-            cursor = await conn.execute(
-                """SELECT snapshot_json FROM hierarchy_snapshots
-                   WHERE novel_id = ? ORDER BY version DESC LIMIT 1""",
-                (novel_id,),
+            result = await conn.execute(
+                text(
+                    "SELECT snapshot_json FROM analyzer_hierarchy_snapshots "
+                    "WHERE novel_id = :novel_id ORDER BY version DESC LIMIT 1"
+                ),
+                {"novel_id": novel_id},
             )
-            row = await cursor.fetchone()
+            row = result.fetchone()
             if not row:
                 return None
-            return _deserialize_snapshot(row["snapshot_json"])
+            return _deserialize_snapshot(row[0])
         finally:
             await conn.close()
 
@@ -157,45 +145,46 @@ class SnapshotStore:
         self, novel_id: str, version: int,
     ) -> HierarchySnapshot | None:
         """Load a specific snapshot version."""
-        await _ensure_table()
-        from src.db.sqlite_db import get_connection
+        from src.db.database import get_connection
 
         conn = await get_connection()
         try:
-            cursor = await conn.execute(
-                """SELECT snapshot_json FROM hierarchy_snapshots
-                   WHERE novel_id = ? AND version = ?""",
-                (novel_id, version),
+            result = await conn.execute(
+                text(
+                    "SELECT snapshot_json FROM analyzer_hierarchy_snapshots "
+                    "WHERE novel_id = :novel_id AND version = :version"
+                ),
+                {"novel_id": novel_id, "version": version},
             )
-            row = await cursor.fetchone()
+            row = result.fetchone()
             if not row:
                 return None
-            return _deserialize_snapshot(row["snapshot_json"])
+            return _deserialize_snapshot(row[0])
         finally:
             await conn.close()
 
     async def list_versions(self, novel_id: str) -> list[dict]:
         """List all snapshot versions with metrics (for paper tracking)."""
-        await _ensure_table()
-        from src.db.sqlite_db import get_connection
+        from src.db.database import get_connection
 
         conn = await get_connection()
         try:
-            cursor = await conn.execute(
-                """SELECT version, tag, metrics_json, created_at
-                   FROM hierarchy_snapshots
-                   WHERE novel_id = ? ORDER BY version""",
-                (novel_id,),
+            result = await conn.execute(
+                text(
+                    "SELECT version, tag, metrics_json, created_at "
+                    "FROM analyzer_hierarchy_snapshots "
+                    "WHERE novel_id = :novel_id ORDER BY version"
+                ),
+                {"novel_id": novel_id},
             )
-            rows = await cursor.fetchall()
             return [
                 {
-                    "version": r["version"],
-                    "tag": r["tag"],
-                    "metrics": json.loads(r["metrics_json"]),
-                    "created_at": r["created_at"],
+                    "version": r[0],
+                    "tag": r[1],
+                    "metrics": r[2],
+                    "created_at": r[3],
                 }
-                for r in rows
+                for r in result.fetchall()
             ]
         finally:
             await conn.close()
@@ -205,21 +194,22 @@ class SnapshotStore:
 
         Does NOT delete later versions — they remain for comparison.
         """
+        from src.db.database import get_connection
+
         snap = await self.load_version(novel_id, version)
         if not snap:
             return None
         # Get current max version
-        await _ensure_table()
-        from src.db.sqlite_db import get_connection
-
         conn = await get_connection()
         try:
-            cursor = await conn.execute(
-                "SELECT MAX(version) as mv FROM hierarchy_snapshots WHERE novel_id = ?",
-                (novel_id,),
+            result = await conn.execute(
+                text(
+                    "SELECT MAX(version) FROM analyzer_hierarchy_snapshots "
+                    "WHERE novel_id = :novel_id"
+                ),
+                {"novel_id": novel_id},
             )
-            row = await cursor.fetchone()
-            max_v = row["mv"] if row and row["mv"] is not None else 0
+            max_v = result.scalar_one()
         finally:
             await conn.close()
 
@@ -231,7 +221,7 @@ class SnapshotStore:
             location_frequencies=snap.location_frequencies,
             chapter_settings=snap.chapter_settings,
             location_chapters=snap.location_chapters,
-            version=max_v + 1,
+            version=(max_v or 0) + 1,
             source=f"rollback_to_v{version}",
             timestamp=time.time(),
             novel_genre_hint=snap.novel_genre_hint,
@@ -250,8 +240,7 @@ async def snapshot_from_world_structure(novel_id: str) -> HierarchySnapshot:
     This is the bridge between old system and new snapshot system.
     """
     from src.db import world_structure_store
-    from src.db.sqlite_db import get_connection
-    import json as _json
+    from src.db.database import get_connection
     from src.extraction.fact_validator import _is_generic_location
     from src.services.world_structure_agent import _get_suffix_rank, TIER_ORDER
 
@@ -267,11 +256,14 @@ async def snapshot_from_world_structure(novel_id: str) -> HierarchySnapshot:
     # Build frequency and chapter data from chapter facts
     conn = await get_connection()
     try:
-        cursor = await conn.execute(
-            "SELECT fact_json FROM chapter_facts WHERE novel_id = ? ORDER BY chapter_id",
-            (novel_id,),
+        result = await conn.execute(
+            text(
+                "SELECT fact_json FROM analyzer_chapter_facts "
+                "WHERE novel_id = :novel_id ORDER BY chapter_id"
+            ),
+            {"novel_id": novel_id},
         )
-        rows = await cursor.fetchall()
+        rows = result.fetchall()
     finally:
         await conn.close()
 
@@ -281,7 +273,7 @@ async def snapshot_from_world_structure(novel_id: str) -> HierarchySnapshot:
     tiers = ws.location_tiers if ws.location_tiers else {}
 
     for row in rows:
-        data = _json.loads(row["fact_json"])
+        data = row[0]  # fact_json(JSONB,直接为 dict)
         ch_id = data.get("chapter_id", 0)
         locations = data.get("locations", [])
         for loc in locations:

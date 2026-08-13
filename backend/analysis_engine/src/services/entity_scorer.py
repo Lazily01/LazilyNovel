@@ -194,7 +194,9 @@ async def extract_person_features(novel_id: str) -> dict[str, dict]:
     """
     from collections import defaultdict
 
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
     from src.services.alias_resolver import build_alias_map
     from src.services.hallucination_filter import get_ungrounded_persons
 
@@ -209,24 +211,24 @@ async def extract_person_features(novel_id: str) -> dict[str, dict]:
 
     conn = await get_connection()
     try:
-        cursor = await conn.execute(
-            """
-            SELECT cf.fact_json, c.chapter_num
-            FROM chapter_facts cf
-            JOIN chapters c ON cf.chapter_id = c.id AND cf.novel_id = c.novel_id
-            WHERE cf.novel_id = ?
-            ORDER BY c.chapter_num
-            """,
-            (novel_id,),
+        result = await conn.execute(
+            text(
+                """
+                SELECT cf.fact_json, c.chapter_num
+                FROM analyzer_chapter_facts cf
+                JOIN analyzer_chapters c ON cf.chapter_id = c.id AND cf.novel_id = c.novel_id
+                WHERE cf.novel_id = :novel_id
+                ORDER BY c.chapter_num
+                """
+            ),
+            {"novel_id": novel_id},
         )
-        rows = await cursor.fetchall()
+        rows = result.fetchall()
     finally:
         await conn.close()
 
     for row in rows:
-        import json
-
-        data = json.loads(row[0])
+        data = row[0]
         ch = row[1]
 
         for char in data.get("characters", []):
@@ -251,10 +253,11 @@ async def extract_person_features(novel_id: str) -> dict[str, dict]:
     # Total chapters for coverage normalization
     conn = await get_connection()
     try:
-        cursor = await conn.execute(
-            "SELECT COUNT(*) FROM chapters WHERE novel_id = ?", (novel_id,)
+        result = await conn.execute(
+            text("SELECT COUNT(*) FROM analyzer_chapters WHERE novel_id = :novel_id"),
+            {"novel_id": novel_id},
         )
-        total_chapters = (await cursor.fetchone())[0]
+        total_chapters = result.scalar_one()
     finally:
         await conn.close()
 

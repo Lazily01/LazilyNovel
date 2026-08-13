@@ -4,8 +4,10 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from src.db.sqlite_db import init_db
+from sqlalchemy import text
+
 from src.db.analysis_task_store import recover_stale_tasks
+from src.db.database import get_connection
 from src.services.sample_data_service import auto_import_samples
 from src.api.routes import (
     novels,
@@ -33,8 +35,8 @@ from src.api.websocket import analysis_ws, chat_ws
 
 
 async def _restore_persisted_settings() -> None:
-    """Restore LLM mode and settings from app_settings on startup."""
-    from src.db.sqlite_db import get_connection
+    """Restore LLM mode and settings from analyzer_app_settings on startup."""
+    from src.db.database import get_connection
 
     try:
         conn = await get_connection()
@@ -43,7 +45,8 @@ async def _restore_persisted_settings() -> None:
             for key in ("llm_mode", "ollama_default_model", "llm_max_tokens",
                          "cloud_base_url", "cloud_model"):
                 row = await conn.execute(
-                    "SELECT value FROM app_settings WHERE key=?", (key,),
+                    text("SELECT value FROM analyzer_app_settings WHERE key=:key"),
+                    {"key": key},
                 )
                 result = await row.fetchone()
                 if result and result[0]:
@@ -88,7 +91,7 @@ async def _detect_context_window() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await init_db()
+    # 表结构由主应用 Alembic 管理(analyzer_* 表),无需在此建表
     await _restore_persisted_settings()
     await _detect_context_window()
     await auto_import_samples()

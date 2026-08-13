@@ -13,8 +13,10 @@ import os
 import re
 from collections import Counter
 
+from sqlalchemy import text
+
 from src.db import entity_dictionary_store
-from src.db.sqlite_db import get_connection
+from src.db.database import get_connection
 from src.models.entity_dict import EntityDictEntry
 
 logger = logging.getLogger(__name__)
@@ -240,7 +242,7 @@ class EntityPreScanner:
         """Load all chapter contents and titles.
 
         主应用故事：正文来自 Postgres（HTML 现剥纯文本）。
-        legacy novel：sqlite 直读。
+        legacy novel：analyzer_chapters 直读。
         """
         from src.db import main_app_bridge
 
@@ -256,17 +258,19 @@ class EntityPreScanner:
 
         conn = await get_connection()
         try:
-            cursor = await conn.execute(
-                """
-                SELECT title, content FROM chapters
-                WHERE novel_id = ?
-                ORDER BY chapter_num
-                """,
-                (novel_id,),
+            result = await conn.execute(
+                text(
+                    """
+                    SELECT title, content FROM analyzer_chapters
+                    WHERE novel_id = :novel_id
+                    ORDER BY chapter_num
+                    """
+                ),
+                {"novel_id": novel_id},
             )
-            rows = await cursor.fetchall()
-            chapters = [row["content"] for row in rows]
-            titles = [row["title"] for row in rows]
+            rows = result.fetchall()
+            chapters = [row._mapping["content"] for row in rows]
+            titles = [row._mapping["title"] for row in rows]
             return chapters, titles
         finally:
             await conn.close()

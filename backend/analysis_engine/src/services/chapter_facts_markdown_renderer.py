@@ -10,10 +10,11 @@ world declarations) are omitted to keep it narrative-focused.
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 
-from src.db.sqlite_db import get_connection
+from sqlalchemy import text
+
+from src.db.database import get_connection
 from src.models.chapter_fact import ChapterFact
 from src.services.alias_resolver import build_alias_map
 
@@ -159,27 +160,38 @@ async def render_novel_markdown(novel_id: str) -> tuple[str, str]:
     """
     conn = await get_connection()
     try:
-        cur = await conn.execute("SELECT title FROM novels WHERE id = ?", (novel_id,))
-        row = await cur.fetchone()
+        cur = await conn.execute(
+            text("SELECT title FROM analyzer_novels WHERE id = :novel_id"),
+            {"novel_id": novel_id},
+        )
+        row = cur.fetchone()
         if not row:
             raise ValueError(f"Novel {novel_id} not found")
-        novel_title = row["title"]
+        novel_title = row[0]
 
         cur = await conn.execute(
-            "SELECT chapter_num, title FROM chapters WHERE novel_id = ? ORDER BY chapter_num",
-            (novel_id,),
+            text(
+                "SELECT chapter_num, title FROM analyzer_chapters "
+                "WHERE novel_id = :novel_id ORDER BY chapter_num"
+            ),
+            {"novel_id": novel_id},
         )
-        titles = {r["chapter_num"]: (r["title"] or "") for r in await cur.fetchall()}
+        titles = {
+            r._mapping["chapter_num"]: (r._mapping["title"] or "")
+            for r in cur.fetchall()
+        }
 
         cur = await conn.execute(
-            """SELECT c.chapter_num, cf.fact_json
-               FROM chapter_facts cf
-               JOIN chapters c ON c.id = cf.chapter_id AND c.novel_id = cf.novel_id
-               WHERE cf.novel_id = ?
-               ORDER BY c.chapter_num""",
-            (novel_id,),
+            text(
+                """SELECT c.chapter_num, cf.fact_json
+                   FROM analyzer_chapter_facts cf
+                   JOIN analyzer_chapters c ON c.id = cf.chapter_id AND c.novel_id = cf.novel_id
+                   WHERE cf.novel_id = :novel_id
+                   ORDER BY c.chapter_num"""
+            ),
+            {"novel_id": novel_id},
         )
-        fact_rows = await cur.fetchall()
+        fact_rows = cur.fetchall()
     finally:
         await conn.close()
 
@@ -196,9 +208,9 @@ async def render_novel_markdown(novel_id: str) -> tuple[str, str]:
     ]
 
     for r in fact_rows:
-        ch_num = r["chapter_num"]
+        ch_num = r._mapping["chapter_num"]
         try:
-            data = json.loads(r["fact_json"])
+            data = dict(r._mapping["fact_json"])  # JSONB 直接是对象
             data["chapter_id"] = ch_num
             data["novel_id"] = novel_id
             fact = ChapterFact.model_validate(data)

@@ -86,7 +86,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         except Exception as exc:
             logger.warning("Neo4j 自动启动失败（图谱功能将不可用）: %s", exc)
 
-    # 初始化作品分析引擎子应用（独立 SQLite + Chroma，不影响 LazilyNovel 数据）
+    # 初始化作品分析引擎子应用（结构化数据在主应用 Postgres 的 analyzer_* 表,
+    # 由 Alembic 管理;向量库 Chroma 仍为本地文件,不影响 LazilyNovel 数据）
     try:
         import sys as _sys
         from pathlib import Path as _P
@@ -95,8 +96,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         if str(_reader_root) not in _sys.path:
             _sys.path.insert(0, str(_reader_root))
 
-        from src.db.sqlite_db import init_db as reader_init_db
-        await reader_init_db()
         # 恢复持久化 LLM 设置（豆包 key 等）
         from src.api.main import _restore_persisted_settings as reader_restore
         await reader_restore()
@@ -220,8 +219,9 @@ for router in ALL_ROUTERS:
 
 
 # ─── 挂载作品分析引擎子应用 ─────────────────────
-# 作品分析引擎提供提取/关系图/地图/时间线/百科/问答，作为独立 FastAPI app
-# 挂载到 /analyzer 前缀（自带 SQLite+Chroma，数据隔离）。
+# 作品分析引擎提供提取/关系图/地图/时间线/百科/问答,作为独立 FastAPI app
+# 挂载到 /analyzer 前缀(结构化数据在主应用 Postgres 的 analyzer_* 表,
+# 向量库 Chroma 为本地文件)。
 try:
     import sys as _sys
     from pathlib import Path as _P

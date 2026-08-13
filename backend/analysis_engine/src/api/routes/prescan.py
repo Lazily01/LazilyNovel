@@ -1,6 +1,7 @@
 """Pre-scan and entity dictionary endpoints."""
 
 import asyncio
+from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
@@ -17,7 +18,7 @@ router = APIRouter(prefix="/api", tags=["prescan"])
 class PrescanStatusResponse(BaseModel):
     status: str
     entity_count: int
-    created_at: str | None = None
+    created_at: datetime | None = None
 
 
 class EntityDictItem(BaseModel):

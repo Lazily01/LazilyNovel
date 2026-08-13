@@ -426,16 +426,20 @@ async def pull_ollama_model(req: PullModelRequest):
 @router.post("/ollama/default-model")
 async def set_default_model(req: SetDefaultModelRequest):
     """Set the default Ollama model for analysis."""
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
     from src.infra import config
 
     conn = await get_connection()
     try:
         await conn.execute(
-            """INSERT INTO app_settings (key, value, updated_at)
-               VALUES ('ollama_default_model', ?, datetime('now'))
-               ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
-            (req.model,),
+            text(
+                """INSERT INTO analyzer_app_settings (key, value, updated_at)
+                   VALUES ('ollama_default_model', :model, NOW())
+                   ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at"""
+            ),
+            {"model": req.model},
         )
         await conn.commit()
     finally:
@@ -467,17 +471,19 @@ async def get_cloud_providers():
 @router.get("/cloud/config")
 async def get_cloud_config():
     """Return current cloud LLM configuration (API key masked)."""
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
     from src.infra.secret_store import load_api_key
 
-    # Load provider/model/base_url from app_settings
+    # Load provider/model/base_url from analyzer_app_settings
     config = {"provider": "", "base_url": "", "model": "", "has_api_key": False}
     conn = await get_connection()
     try:
         for key in ("cloud_provider", "cloud_base_url", "cloud_model"):
             row = await conn.execute(
-                "SELECT value FROM app_settings WHERE key=?",
-                (key,),
+                text("SELECT value FROM analyzer_app_settings WHERE key=:key"),
+                {"key": key},
             )
             result = await row.fetchone()
             short_key = key.replace("cloud_", "")
@@ -498,7 +504,9 @@ async def get_cloud_config():
 @router.post("/cloud/config")
 async def save_cloud_config(req: CloudConfigRequest):
     """Save cloud LLM configuration and update runtime config."""
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
     from src.infra.secret_store import load_api_key, save_api_key
 
     # Save API key securely (if provided; empty string = keep existing key)
@@ -508,7 +516,7 @@ async def save_cloud_config(req: CloudConfigRequest):
         # Keep existing key — user is only changing model/provider
         storage = "unchanged"
 
-    # Save provider/model/base_url to app_settings
+    # Save provider/model/base_url to analyzer_app_settings
     conn = await get_connection()
     try:
         for key, value in [
@@ -517,10 +525,12 @@ async def save_cloud_config(req: CloudConfigRequest):
             ("cloud_model", req.model),
         ]:
             await conn.execute(
-                """INSERT INTO app_settings (key, value, updated_at)
-                   VALUES (?, ?, datetime('now'))
-                   ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
-                (key, value),
+                text(
+                    """INSERT INTO analyzer_app_settings (key, value, updated_at)
+                       VALUES (:key, :value, NOW())
+                       ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at"""
+                ),
+                {"key": key, "value": value},
             )
         await conn.commit()
     finally:
@@ -629,7 +639,9 @@ async def validate_cloud_api(req: ValidateCloudRequest):
 @router.post("/llm-mode")
 async def switch_llm_mode(req: SwitchModeRequest):
     """Switch between Ollama and cloud LLM mode."""
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
 
     if req.mode not in ("ollama", "openai"):
         return {"success": False, "error": "无效模式，请选择 ollama 或 openai"}
@@ -637,10 +649,12 @@ async def switch_llm_mode(req: SwitchModeRequest):
     conn = await get_connection()
     try:
         await conn.execute(
-            """INSERT INTO app_settings (key, value, updated_at)
-               VALUES ('llm_mode', ?, datetime('now'))
-               ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
-            (req.mode,),
+            text(
+                """INSERT INTO analyzer_app_settings (key, value, updated_at)
+                   VALUES ('llm_mode', :mode, NOW())
+                   ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at"""
+            ),
+            {"mode": req.mode},
         )
         await conn.commit()
     finally:
@@ -661,8 +675,8 @@ async def switch_llm_mode(req: SwitchModeRequest):
             cloud_cfg: dict[str, str] = {}
             for key in ("cloud_base_url", "cloud_model"):
                 row = await conn.execute(
-                    "SELECT value FROM app_settings WHERE key=?",
-                    (key,),
+                    text("SELECT value FROM analyzer_app_settings WHERE key=:key"),
+                    {"key": key},
                 )
                 result = await row.fetchone()
                 cloud_cfg[key] = result[0] if result else ""
@@ -696,15 +710,19 @@ async def get_running_tasks():
 @router.post("/restore-defaults")
 async def restore_defaults():
     """Restore LLM config to defaults: local Ollama + qwen3:8b."""
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
     from src.infra.config import switch_to_ollama, update_max_tokens
 
     # Clear persisted LLM settings
     conn = await get_connection()
     try:
         await conn.execute(
-            "DELETE FROM app_settings WHERE key IN "
-            "('llm_mode', 'ollama_default_model', 'llm_max_tokens')",
+            text(
+                "DELETE FROM analyzer_app_settings WHERE key IN "
+                "('llm_mode', 'ollama_default_model', 'llm_max_tokens')"
+            ),
         )
         await conn.commit()
     finally:
@@ -919,7 +937,9 @@ def _evaluate_quality(llm_output) -> dict:
 @router.post("/model-benchmark")
 async def run_model_benchmark():
     """Run a realistic benchmark using the full extraction pipeline."""
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
     from src.extraction.chapter_fact_extractor import (
         _build_extraction_schema,
         _load_examples,
@@ -1009,23 +1029,33 @@ async def run_model_benchmark():
     # Quality evaluation
     quality = _evaluate_quality(result)
 
-    # Auto-save to benchmark_records
+    # Auto-save to analyzer_benchmark_records
     try:
         conn = await get_connection()
         try:
             await conn.execute(
-                """INSERT INTO benchmark_records
-                   (model, provider, context_window, elapsed_ms, input_tokens, output_tokens,
-                    tokens_per_second, estimated_chapter_time_s, estimated_chapter_chars,
-                    quality_score, quality_detail)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    model, provider, CONTEXT_WINDOW_SIZE, elapsed_ms,
-                    usage.prompt_tokens, output_tokens, tokens_per_second,
-                    estimated_chapter_s, _ESTIMATED_CHAPTER_CHARS,
-                    quality["overall_score"],
-                    json.dumps(quality, ensure_ascii=False),
+                text(
+                    """INSERT INTO analyzer_benchmark_records
+                       (model, provider, context_window, elapsed_ms, input_tokens, output_tokens,
+                        tokens_per_second, estimated_chapter_time_s, estimated_chapter_chars,
+                        quality_score, quality_detail)
+                       VALUES (:model, :provider, :context_window, :elapsed_ms, :input_tokens, :output_tokens,
+                               :tokens_per_second, :estimated_chapter_time_s, :estimated_chapter_chars,
+                               :quality_score, :quality_detail)"""
                 ),
+                {
+                    "model": model,
+                    "provider": provider,
+                    "context_window": CONTEXT_WINDOW_SIZE,
+                    "elapsed_ms": elapsed_ms,
+                    "input_tokens": usage.prompt_tokens,
+                    "output_tokens": output_tokens,
+                    "tokens_per_second": tokens_per_second,
+                    "estimated_chapter_time_s": estimated_chapter_s,
+                    "estimated_chapter_chars": _ESTIMATED_CHAPTER_CHARS,
+                    "quality_score": quality["overall_score"],
+                    "quality_detail": quality,
+                },
             )
             await conn.commit()
         finally:
@@ -1052,18 +1082,23 @@ async def run_model_benchmark():
 @router.get("/model-benchmark/history")
 async def get_benchmark_history():
     """Return recent benchmark records."""
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
 
     conn = await get_connection()
     try:
-        rows = await conn.execute_fetchall(
-            """SELECT id, model, provider, context_window, elapsed_ms,
-                      tokens_per_second, estimated_chapter_time_s,
-                      quality_score, created_at
-               FROM benchmark_records
-               ORDER BY created_at DESC
-               LIMIT 50"""
+        result = await conn.execute(
+            text(
+                """SELECT id, model, provider, context_window, elapsed_ms,
+                          tokens_per_second, estimated_chapter_time_s,
+                          quality_score, created_at
+                   FROM analyzer_benchmark_records
+                   ORDER BY created_at DESC
+                   LIMIT 50"""
+            )
         )
+        rows = result.fetchall()
         records = [
             {
                 "id": r[0],
@@ -1086,12 +1121,15 @@ async def get_benchmark_history():
 @router.delete("/model-benchmark/history/{record_id}")
 async def delete_benchmark_record(record_id: int):
     """Delete a benchmark record."""
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
 
     conn = await get_connection()
     try:
         await conn.execute(
-            "DELETE FROM benchmark_records WHERE id = ?", (record_id,)
+            text("DELETE FROM analyzer_benchmark_records WHERE id = :id"),
+            {"id": record_id},
         )
         await conn.commit()
         return {"success": True}

@@ -1,34 +1,44 @@
-"""CRUD operations for entity_dictionary table and novels.prescan_status."""
+"""CRUD operations for analyzer_entity_dictionary and analyzer_novels.prescan_status."""
 
-import json
+from sqlalchemy import text
 
-from src.db.sqlite_db import get_connection
+from src.db.database import get_connection, jsonb_bind
 from src.models.entity_dict import EntityDictEntry
 
 
 async def insert_batch(novel_id: str, entries: list[EntityDictEntry]) -> int:
-    """Batch insert dictionary entries. Uses INSERT OR REPLACE for dedup."""
+    """Batch insert dictionary entries. Upsert on (novel_id, name) for dedup."""
     if not entries:
         return 0
     conn = await get_connection()
     try:
-        await conn.executemany(
-            """
-            INSERT OR REPLACE INTO entity_dictionary
-                (novel_id, name, entity_type, frequency, confidence, aliases, source, sample_context)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
+        await conn.execute(
+            jsonb_bind(
+                """
+                INSERT INTO analyzer_entity_dictionary
+                    (novel_id, name, entity_type, frequency, confidence, aliases, source, sample_context)
+                VALUES (:novel_id, :name, :entity_type, :frequency, :confidence, :aliases, :source, :sample_context)
+                ON CONFLICT(novel_id, name) DO UPDATE SET
+                    entity_type = EXCLUDED.entity_type,
+                    frequency = EXCLUDED.frequency,
+                    confidence = EXCLUDED.confidence,
+                    aliases = EXCLUDED.aliases,
+                    source = EXCLUDED.source,
+                    sample_context = EXCLUDED.sample_context
+                """,
+                "aliases",
+            ),
             [
-                (
-                    novel_id,
-                    e.name,
-                    e.entity_type,
-                    e.frequency,
-                    e.confidence,
-                    json.dumps(e.aliases, ensure_ascii=False),
-                    e.source,
-                    e.sample_context,
-                )
+                {
+                    "novel_id": novel_id,
+                    "name": e.name,
+                    "entity_type": e.entity_type,
+                    "frequency": e.frequency,
+                    "confidence": e.confidence,
+                    "aliases": e.aliases,
+                    "source": e.source,
+                    "sample_context": e.sample_context,
+                }
                 for e in entries
             ],
         )
@@ -38,32 +48,35 @@ async def insert_batch(novel_id: str, entries: list[EntityDictEntry]) -> int:
         await conn.close()
 
 
+def _entry_from_row(row) -> EntityDictEntry:
+    d = dict(row._mapping)
+    return EntityDictEntry(
+        name=d["name"],
+        entity_type=d["entity_type"] or "unknown",
+        frequency=d["frequency"],
+        confidence=d["confidence"],
+        aliases=d["aliases"] or [],
+        source=d["source"],
+        sample_context=d["sample_context"],
+    )
+
+
 async def get_all(novel_id: str) -> list[EntityDictEntry]:
     """Get all dictionary entries for a novel, ordered by frequency DESC."""
     conn = await get_connection()
     try:
-        cursor = await conn.execute(
-            """
-            SELECT name, entity_type, frequency, confidence, aliases, source, sample_context
-            FROM entity_dictionary
-            WHERE novel_id = ?
-            ORDER BY frequency DESC
-            """,
-            (novel_id,),
+        result = await conn.execute(
+            text(
+                """
+                SELECT name, entity_type, frequency, confidence, aliases, source, sample_context
+                FROM analyzer_entity_dictionary
+                WHERE novel_id = :novel_id
+                ORDER BY frequency DESC
+                """
+            ),
+            {"novel_id": novel_id},
         )
-        rows = await cursor.fetchall()
-        return [
-            EntityDictEntry(
-                name=row["name"],
-                entity_type=row["entity_type"] or "unknown",
-                frequency=row["frequency"],
-                confidence=row["confidence"],
-                aliases=json.loads(row["aliases"]) if row["aliases"] else [],
-                source=row["source"],
-                sample_context=row["sample_context"],
-            )
-            for row in rows
-        ]
+        return [_entry_from_row(row) for row in result.fetchall()]
     finally:
         await conn.close()
 
@@ -74,29 +87,19 @@ async def get_by_type(
     """Get dictionary entries filtered by entity type."""
     conn = await get_connection()
     try:
-        cursor = await conn.execute(
-            """
-            SELECT name, entity_type, frequency, confidence, aliases, source, sample_context
-            FROM entity_dictionary
-            WHERE novel_id = ? AND entity_type = ?
-            ORDER BY frequency DESC
-            LIMIT ?
-            """,
-            (novel_id, entity_type, limit),
+        result = await conn.execute(
+            text(
+                """
+                SELECT name, entity_type, frequency, confidence, aliases, source, sample_context
+                FROM analyzer_entity_dictionary
+                WHERE novel_id = :novel_id AND entity_type = :entity_type
+                ORDER BY frequency DESC
+                LIMIT :limit
+                """
+            ),
+            {"novel_id": novel_id, "entity_type": entity_type, "limit": limit},
         )
-        rows = await cursor.fetchall()
-        return [
-            EntityDictEntry(
-                name=row["name"],
-                entity_type=row["entity_type"] or "unknown",
-                frequency=row["frequency"],
-                confidence=row["confidence"],
-                aliases=json.loads(row["aliases"]) if row["aliases"] else [],
-                source=row["source"],
-                sample_context=row["sample_context"],
-            )
-            for row in rows
-        ]
+        return [_entry_from_row(row) for row in result.fetchall()]
     finally:
         await conn.close()
 
@@ -105,12 +108,12 @@ async def delete_all(novel_id: str) -> int:
     """Delete all dictionary entries for a novel. Returns deleted count."""
     conn = await get_connection()
     try:
-        cursor = await conn.execute(
-            "DELETE FROM entity_dictionary WHERE novel_id = ?",
-            (novel_id,),
+        result = await conn.execute(
+            text("DELETE FROM analyzer_entity_dictionary WHERE novel_id = :novel_id"),
+            {"novel_id": novel_id},
         )
         await conn.commit()
-        return cursor.rowcount
+        return result.rowcount
     finally:
         await conn.close()
 
@@ -119,14 +122,14 @@ async def get_prescan_status(novel_id: str) -> str:
     """Get prescan status for a novel. Returns 'pending' if not found."""
     conn = await get_connection()
     try:
-        cursor = await conn.execute(
-            "SELECT prescan_status FROM novels WHERE id = ?",
-            (novel_id,),
+        result = await conn.execute(
+            text("SELECT prescan_status FROM analyzer_novels WHERE id = :id"),
+            {"id": novel_id},
         )
-        row = await cursor.fetchone()
+        row = result.fetchone()
         if row is None:
             return "pending"
-        return row["prescan_status"] or "pending"
+        return row[0] or "pending"
     finally:
         await conn.close()
 
@@ -136,8 +139,11 @@ async def update_prescan_status(novel_id: str, status: str) -> None:
     conn = await get_connection()
     try:
         await conn.execute(
-            "UPDATE novels SET prescan_status = ?, updated_at = datetime('now') WHERE id = ?",
-            (status, novel_id),
+            text(
+                "UPDATE analyzer_novels SET prescan_status = :status, "
+                "updated_at = NOW() WHERE id = :id"
+            ),
+            {"status": status, "id": novel_id},
         )
         await conn.commit()
     finally:

@@ -353,7 +353,7 @@ def upgrade() -> None:
         sa.Column("estimated_chapter_time_s", sa.Float()),
         sa.Column("estimated_chapter_chars", sa.Integer(), nullable=False, server_default="3000"),
         sa.Column("quality_score", sa.Float()),
-        sa.Column("quality_detail", sa.Text()),
+        sa.Column("quality_detail", postgresql.JSONB()),
         sa.Column("created_at", sa.TIMESTAMP(timezone=True), nullable=False, server_default=sa.func.now()),
     )
 
