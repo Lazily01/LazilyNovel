@@ -21,6 +21,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import CharacterSnapshotPopover from './CharacterSnapshotPopover';
 import {
   consistencyCheck,
   getCharacterPresence,
@@ -63,6 +64,8 @@ export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, on
   const [characterPresence, setCharacterPresence] = useState<CharacterPresence[]>([]);
   const [lastConsistency, setLastConsistency] = useState<AnalysisResult | null>(null);
   const [checking, setChecking] = useState(false);
+  // 点击角色 → 弹出角色现状快照（全屏大弹窗）
+  const [snapName, setSnapName] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -257,12 +260,15 @@ export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, on
         <Section title="本章在场" icon={Users} count={writingContext.current_characters.length}>
           <div className="flex flex-wrap gap-1">
             {writingContext.current_characters.map((c, i) => (
-              <span
+              <button
                 key={`${c.name}-${i}`}
-                className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 border border-emerald-100/60"
+                type="button"
+                onClick={() => setSnapName(c.name)}
+                className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 border border-emerald-100/60 transition hover:bg-emerald-100 hover:border-emerald-200"
+                title={`查看「${c.name}」现状`}
               >
                 {c.name}
-              </span>
+              </button>
             ))}
           </div>
         </Section>
@@ -276,13 +282,18 @@ export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, on
               const ago = c.chapters_ago ?? 0;
               const isUrgent = ago >= 10;
               return (
-                <div key={`${c.name}-${i}`} className={`flex items-center gap-2 rounded-lg px-2 py-1.5 ${isUrgent ? 'bg-rose-50' : 'bg-stone-50'}`}>
+                <button
+                  key={`${c.name}-${i}`}
+                  type="button"
+                  onClick={() => setSnapName(c.name)}
+                  className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${isUrgent ? 'bg-rose-50 hover:bg-rose-100' : 'bg-stone-50 hover:bg-stone-100'}`}
+                >
                   <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isUrgent ? 'bg-rose-400' : 'bg-stone-300'}`} />
                   <span className="text-[11px] text-stone-700 truncate flex-1">{c.name}</span>
                   <span className={`text-[9px] font-medium shrink-0 ${isUrgent ? 'text-rose-500' : 'text-stone-400'}`}>
                     {ago} 章未出场
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -297,6 +308,11 @@ export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, on
             同步作品记忆后<br />这里会显示伏笔、一致性、章节摘要等
           </p>
         </div>
+      )}
+
+      {/* 角色现状快照弹窗（全屏大卡片） */}
+      {snapName && (
+        <CharacterSnapshotPopover storyId={storyId} name={snapName} onClose={() => setSnapName(null)} />
       )}
     </div>
   );
