@@ -255,7 +255,7 @@ export default function ChatPanel({ chapter, onMessageSent, onChapterRefresh }: 
           <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-4 md:px-5 py-4 space-y-4 bg-stone-50">
             {messages.length === 0 && !streaming && (
               <div className="flex flex-col items-center justify-center h-full text-slate-400 gap-3">
-                <div className="w-16 h-16 rounded-2xl bg-white border border-stone-200 flex items-center justify-center shadow-sm">
+                <div className="w-16 h-16 rounded-xl bg-white border border-stone-200 flex items-center justify-center shadow-sm">
                   <MessageSquare size={26} className="text-emerald-500" />
                 </div>
                 <span className="text-sm text-stone-500">像写旁批一样，和 AI 讨论这一话的走向</span>
@@ -266,8 +266,8 @@ export default function ChatPanel({ chapter, onMessageSent, onChapterRefresh }: 
                 <div
                   className={`max-w-[80%] px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap shadow-sm ${
                     msg.role === 'user'
-                      ? 'rounded-2xl rounded-br-md bg-emerald-500 text-white'
-                      : 'rounded-2xl rounded-bl-md bg-white text-stone-800 border border-stone-200'
+                      ? 'rounded-xl rounded-br-md bg-emerald-500 text-white'
+                      : 'rounded-xl rounded-bl-md bg-white text-stone-800 border border-stone-200'
                   }`}
                 >
                   {msg.content}
@@ -276,7 +276,7 @@ export default function ChatPanel({ chapter, onMessageSent, onChapterRefresh }: 
             ))}
             {streaming && !streamContent && (
               <div className="flex justify-start">
-                <div className="flex items-center gap-3 px-4 py-3 rounded-2xl rounded-bl-md bg-white border border-stone-200">
+                <div className="flex items-center gap-3 px-4 py-3 rounded-xl rounded-bl-md bg-white border border-stone-200">
                   <svg className="w-5 h-5 animate-spin text-emerald-500" viewBox="0 0 24 24" fill="none">
                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
                     <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
@@ -287,7 +287,7 @@ export default function ChatPanel({ chapter, onMessageSent, onChapterRefresh }: 
             )}
             {streaming && streamContent && (
               <div className="flex justify-start">
-                <div className="max-w-[80%] px-4 py-2.5 rounded-2xl rounded-bl-md bg-white border border-stone-200 text-stone-800 text-sm leading-relaxed whitespace-pre-wrap">
+                <div className="max-w-[80%] px-4 py-2.5 rounded-xl rounded-bl-md bg-white border border-stone-200 text-stone-800 text-sm leading-relaxed whitespace-pre-wrap">
                   {streamContent}
                   <span className="inline-block w-1.5 h-4 ml-0.5 bg-emerald-500 animate-pulse rounded-full" />
                 </div>

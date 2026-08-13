@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { MessageCircle, Quote, X, Send, Plus, Loader2, Trash2, ChevronDown, Square, Search, PenLine, BrainCircuit } from 'lucide-react';
+import { MessageCircle, Quote, X, Send, Plus, Loader2, Trash2, ChevronDown, Square, Search, PenLine, BrainCircuit, ArrowUpRight } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   listConversations,
@@ -427,7 +427,8 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
                   className="animate-prompt-in group flex w-full items-center gap-2.5 rounded-xl border border-stone-200/80 bg-white px-3.5 py-2.5 text-left text-xs text-stone-600 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300/80 hover:bg-emerald-50/40 hover:text-emerald-800 hover:shadow-sm"
                 >
                   <Icon size={13} className="shrink-0 text-stone-400 transition-colors group-hover:text-emerald-600" />
-                  <span>「{text}」</span>
+                  <span className="flex-1">「{text}」</span>
+                  <ArrowUpRight size={12} className="shrink-0 text-stone-300 opacity-0 transition-all group-hover:opacity-100 group-hover:text-emerald-500" />
                 </button>
               ))}
             </div>
@@ -528,7 +529,7 @@ function MessageBubble({ msg, sending }: {
           </div>
         )}
         <div
-          className={`rounded-2xl px-3 py-2 text-xs leading-relaxed ${
+          className={`rounded-xl px-3 py-2 text-xs leading-relaxed ${
             isUser ? 'whitespace-pre-wrap' : ''
           } ${
             isUser

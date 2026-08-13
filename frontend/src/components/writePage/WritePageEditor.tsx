@@ -104,7 +104,7 @@ export default function WritePageEditor({
   }, [storyId]);
 
   return (
-    <div className="h-full flex flex-col min-w-0 rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden skin-surface">
+    <div className="h-full flex flex-col min-w-0 rounded-xl border border-stone-200/80 shadow-sm overflow-hidden skin-surface">
       <TopBar
         onAI={onAI}
         aiBusy={aiBusy}

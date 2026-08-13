@@ -43,7 +43,7 @@ export function CharacterListEditorPanel({
   const secondaryCharacters = characters.filter((character) => character.roleType === 'secondary');
 
   return (
-    <div className="h-full flex flex-col min-w-0 rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden skin-surface">
+    <div className="h-full flex flex-col min-w-0 rounded-xl border border-stone-200/80 shadow-sm overflow-hidden skin-surface">
       <header className="h-14 border-b border-stone-200/70 px-6 flex items-center justify-between shrink-0">
         <div className="text-lg font-bold text-stone-900">角色</div>
         <div className="flex items-center gap-2">
@@ -212,7 +212,7 @@ export function CharacterEditPanel({ character, onBack, onSave, saving }: Charac
   const update = (patch: Partial<CharacterOption>) => setDraft((current) => ({ ...current, ...patch }));
 
   return (
-    <div className="h-full flex flex-col min-w-0 rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden skin-surface">
+    <div className="h-full flex flex-col min-w-0 rounded-xl border border-stone-200/80 shadow-sm overflow-hidden skin-surface">
       <header className="h-14 border-b border-stone-200/70 px-6 flex items-center justify-between shrink-0">
         <div>
           <div className="text-lg font-bold text-stone-900">编辑角色</div>
@@ -268,7 +268,7 @@ export function CharacterEditPanel({ character, onBack, onSave, saving }: Charac
           <CharacterTextarea label="性格" value={draft.personality} onChange={(personality) => update({ personality })} rows={3} />
           <CharacterInput label="标签" value={draft.tag} onChange={(tag) => update({ tag })} />
           <CharacterTextarea label="背景" value={draft.background ?? ''} onChange={(background) => update({ background })} placeholder="填写角色过往经历、家庭、秘密、动机等" rows={4} />
-          <section className="space-y-3 rounded-2xl border border-stone-200 bg-white p-4">
+          <section className="space-y-3 rounded-xl border border-stone-200 bg-white p-4">
             <div className="text-sm font-bold text-stone-900">人物关系</div>
             <textarea
               value={draft.relationships ?? ''}

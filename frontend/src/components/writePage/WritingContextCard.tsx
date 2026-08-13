@@ -92,7 +92,7 @@ export default function WritingContextCard({ storyId, chapterId, chapterTitle, o
   const allSummarized = data?.recent_chapters.every((c) => c.summary) ?? false;
 
   return (
-    <div className="rounded-2xl border border-emerald-200/70 bg-gradient-to-br from-emerald-50/80 to-white mb-3 overflow-hidden">
+    <div className="rounded-xl border border-emerald-200/70 bg-gradient-to-br from-emerald-50/80 to-white mb-3 overflow-hidden">
       {/* 折叠头：一行摘要，点击展开/收起 */}
       <button
         type="button"

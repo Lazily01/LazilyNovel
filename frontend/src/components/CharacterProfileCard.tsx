@@ -69,7 +69,7 @@ export default function CharacterProfileCard({
               <textarea
                 value={draft}
                 onChange={(e) => onDraftChange(e.target.value)}
-                className="w-full bg-[#fffdf7]/80 text-xs text-[#4f3a2a] rounded-2xl p-3 resize-none outline-none border border-amber-900/10 focus:border-amber-700/30 focus:ring-2 focus:ring-amber-700/15 leading-relaxed transition"
+                className="w-full bg-[#fffdf7]/80 text-xs text-[#4f3a2a] rounded-xl p-3 resize-none outline-none border border-amber-900/10 focus:border-amber-700/30 focus:ring-2 focus:ring-amber-700/15 leading-relaxed transition"
                 rows={12}
                 placeholder={`角色名：塞蕾娜\n性别：女\n发色与发型：银灰色长发...\n（粘贴完整角色卡）`}
                 autoFocus
@@ -92,7 +92,7 @@ export default function CharacterProfileCard({
             </>
           ) : text ? (
             <>
-              <pre className="text-xs text-[#6f513b] leading-relaxed whitespace-pre-wrap max-h-48 overflow-y-auto bg-[#fffdf7]/60 rounded-2xl p-3">
+              <pre className="text-xs text-[#6f513b] leading-relaxed whitespace-pre-wrap max-h-48 overflow-y-auto bg-[#fffdf7]/60 rounded-xl p-3">
                 {text}
               </pre>
               <div className="mt-2 flex items-center gap-3 flex-wrap">

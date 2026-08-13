@@ -205,7 +205,7 @@ export function RightAssistant({
 
   if (collapsed) {
     return (
-      <aside className="hidden xl:flex w-10 shrink-0 h-full rounded-2xl bg-white border border-stone-200/80 shadow-sm flex-col items-center py-2 gap-1.5">
+      <aside className="hidden xl:flex w-10 shrink-0 h-full rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col items-center py-2 gap-1.5">
         <button onClick={onToggle} title="展开 AI 助手" className="w-8 h-8 rounded-lg text-stone-500 hover:bg-stone-100 hover:text-stone-900 flex items-center justify-center transition shrink-0">
           <PanelRightOpen size={15} />
         </button>
@@ -214,7 +214,7 @@ export function RightAssistant({
   }
 
   return (
-    <aside className={`${mobile ? 'flex' : 'hidden xl:flex'} w-full h-full rounded-2xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden`}>
+    <aside className={`${mobile ? 'flex' : 'hidden xl:flex'} w-full h-full rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden`}>
       {/* 头部：Tab 切换 + 收起 */}
       <div className="px-3 pt-3 border-b border-stone-100 shrink-0">
         <div className="flex items-center justify-between mb-2">

@@ -306,7 +306,7 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate }: Pr
       />
 
       {importProgress && (
-        <div className="fixed inset-x-0 top-4 z-[70] mx-auto w-[calc(100%-32px)] max-w-md rounded-2xl bg-white border border-stone-200/80 shadow-lg px-4 py-3 animate-fade-in-up">
+        <div className="fixed inset-x-0 top-4 z-[70] mx-auto w-[calc(100%-32px)] max-w-md rounded-xl bg-white border border-stone-200/80 shadow-lg px-4 py-3 animate-fade-in-up">
           <div className="flex items-center gap-2 text-sm text-stone-700 mb-2">
             <Loader2 size={14} className="animate-spin text-emerald-500" />
             {importProgress.message}
@@ -335,7 +335,7 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate }: Pr
         onOpenApiKey={onOpenApiKey}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 rounded-2xl bg-[#fcfcfb] border border-stone-200/80 shadow-sm overflow-hidden">
+      <div className="flex-1 flex flex-col min-w-0 rounded-xl bg-[#fcfcfb] border border-stone-200/80 shadow-sm overflow-hidden">
         {modelBanner}
         <HomeTopBar
           totalChars={totalChars}
@@ -352,7 +352,7 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate }: Pr
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.35, ease: 'easeOut' }}
-              className="relative overflow-hidden rounded-2xl bg-[#17221e] text-white shadow-[0_12px_30px_rgba(24,39,32,0.12)]"
+              className="relative overflow-hidden rounded-xl bg-[#17221e] text-white shadow-[0_12px_30px_rgba(24,39,32,0.12)]"
               aria-labelledby="continue-writing-title"
             >
               <div className="relative grid lg:grid-cols-[minmax(0,1fr)_220px]">
@@ -414,7 +414,7 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate }: Pr
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.35, ease: 'easeOut' }}
-              className="rounded-2xl border border-stone-200 bg-[#f7f8f5] p-5 sm:p-8"
+              className="rounded-xl border border-stone-200 bg-[#f7f8f5] p-5 sm:p-8"
             >
               <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
@@ -519,7 +519,7 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate }: Pr
       {/* 目标设置弹窗 */}
       {showGoalModal && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30" onClick={() => setShowGoalModal(false)}>
-          <div className="bg-white rounded-2xl p-6 w-80 shadow-xl" onClick={(e) => e.stopPropagation()}>
+          <div className="bg-white rounded-xl p-6 w-80 shadow-xl" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-sm font-bold text-stone-800 mb-3">设置每日写作目标</h3>
             <input
               type="number"

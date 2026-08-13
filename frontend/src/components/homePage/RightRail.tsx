@@ -11,7 +11,7 @@ interface RightRailProps {
 
 export function RightRail({ data, loading }: RightRailProps) {
   return (
-    <aside className="hidden lg:flex w-72 shrink-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden">
+    <aside className="hidden lg:flex w-72 shrink-0 rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden">
       <div className="h-16 px-4 border-b border-stone-100 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2">
           <Megaphone size={14} className="text-stone-500" />

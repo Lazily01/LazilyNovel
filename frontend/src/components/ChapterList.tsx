@@ -32,7 +32,7 @@ export default function ChapterList({
 }: Props) {
   if (collapsed) {
     return (
-      <aside className="hidden md:flex w-10 shrink-0 h-full rounded-2xl bg-white border border-stone-200/80 shadow-sm flex-col items-center py-2 gap-1.5">
+      <aside className="hidden md:flex w-10 shrink-0 h-full rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col items-center py-2 gap-1.5">
         <button
           onClick={onToggleCollapse}
           title="展开章节目录"
@@ -73,7 +73,7 @@ export default function ChapterList({
   }
 
   return (
-    <aside className="hidden md:flex w-full h-full rounded-2xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden">
+    <aside className="hidden md:flex w-full h-full rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden">
       <div className="px-4 h-12 flex items-center justify-between border-b border-stone-100 shrink-0">
         <div className="flex items-baseline gap-2 min-w-0">
           <span className="text-sm font-semibold text-stone-900">章节目录</span>
