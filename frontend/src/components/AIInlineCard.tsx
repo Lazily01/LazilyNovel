@@ -135,7 +135,7 @@ export function AIInlineCard({
       {/* 头 */}
       <div className="flex items-center justify-between px-4 py-2.5 border-b border-stone-100">
         <div className="flex items-center gap-2 text-sm">
-          <Sparkles size={14} className="text-violet-500" />
+          <Sparkles size={14} className="text-emerald-500" />
           <span className="font-medium text-stone-700">AI {ACTION_LABELS[action]}</span>
           {isStreaming && <Loader2 size={12} className="animate-spin text-stone-400" />}
         </div>
@@ -162,7 +162,7 @@ export function AIInlineCard({
         ) : ai.text ? (
           <>
             {ai.text}
-            {isStreaming && <span className="inline-block w-0.5 h-4 ml-0.5 bg-violet-400 animate-pulse align-middle" />}
+            {isStreaming && <span className="inline-block w-0.5 h-4 ml-0.5 bg-emerald-400 animate-pulse align-middle" />}
           </>
         ) : (
           <ThinkingIndicator />
@@ -175,7 +175,7 @@ export function AIInlineCard({
           type="button"
           disabled={!canApply}
           onClick={() => onReplace(ai.text, range)}
-          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-violet-500 text-white hover:bg-violet-600 disabled:bg-stone-200 disabled:text-stone-400 disabled:cursor-not-allowed transition"
+          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500 text-white hover:bg-emerald-600 disabled:bg-stone-200 disabled:text-stone-400 disabled:cursor-not-allowed transition"
         >
           <Check size={12} />
           替换原文
@@ -202,7 +202,7 @@ export function AIInlineCard({
 
       {/* 自定义指令栏 */}
       <form onSubmit={handleSubmitInstruction} className="px-4 pb-3">
-        <div className="flex items-center gap-2 rounded-lg border border-stone-200 px-3 py-1.5 focus-within:border-violet-300 focus-within:bg-violet-50/30 transition">
+        <div className="flex items-center gap-2 rounded-lg border border-stone-200 px-3 py-1.5 focus-within:border-emerald-300 focus-within:bg-emerald-50/30 transition">
           <input
             type="text"
             value={extraInstruction}
@@ -214,7 +214,7 @@ export function AIInlineCard({
           <button
             type="submit"
             disabled={!extraInstruction.trim() || isStreaming}
-            className="text-xs text-violet-500 disabled:text-stone-300 font-medium"
+            className="text-xs text-emerald-500 disabled:text-stone-300 font-medium"
           >
             发送
           </button>
@@ -238,9 +238,9 @@ function ThinkingIndicator() {
   return (
     <div className="flex items-center gap-2 text-stone-400 text-sm">
       <span className="inline-flex gap-1">
-        <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-        <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-bounce" style={{ animationDelay: '120ms' }} />
-        <span className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-bounce" style={{ animationDelay: '240ms' }} />
+        <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
+        <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '120ms' }} />
+        <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '240ms' }} />
       </span>
       <span>AI 正在思考{seconds > 0 ? ` · ${seconds}s` : '…'}</span>
     </div>

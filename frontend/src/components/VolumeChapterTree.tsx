@@ -82,6 +82,26 @@ function chapterDisplayTitle(chapter: Chapter): string {
   return stripped ? `${base} ${stripped}` : base;
 }
 
+/** 搜索结果里高亮命中的关键词 */
+function Highlighted({ text, terms }: { text: string; terms: string[] }) {
+  const cleaned = terms.filter(Boolean);
+  if (cleaned.length === 0) return <>{text}</>;
+  const escaped = cleaned.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const lowerTerms = cleaned.map((t) => t.toLowerCase());
+  const parts = text.split(new RegExp(`(${escaped.join('|')})`, 'gi'));
+  return (
+    <>
+      {parts.map((part, i) =>
+        lowerTerms.includes(part.toLowerCase()) ? (
+          <mark key={i} className="rounded-sm bg-amber-100 px-0.5 text-amber-900">{part}</mark>
+        ) : (
+          <span key={i}>{part}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 const volumeDndId = (id: number) => `volume:${id}`;
 const chapterDndId = (id: number) => `chapter:${id}`;
 
@@ -236,21 +256,33 @@ export default function VolumeChapterTree(props: Props) {
             {searchQuery.trim() && !searching && searchDone && searchResults.length === 0 && (
               <div className="px-2 py-3 text-xs text-stone-400 text-center">没有找到「{searchQuery.trim()}」相关章节</div>
             )}
-            {searchResults.map((r) => (
-              <button
-                key={r.id}
-                onClick={() => {
-                  const chapter = chapters.find((c) => c.id === r.id);
-                  if (chapter) onPickChapter(chapter);
-                }}
-                className="w-full text-left px-2 py-2 rounded-lg hover:bg-emerald-50/60 transition group"
-              >
-                <div className="text-xs font-medium text-stone-700 group-hover:text-emerald-700">
-                  {r.title}
-                </div>
-                <div className="text-[11px] leading-relaxed text-stone-400 mt-0.5 line-clamp-2">{r.snippet}</div>
-              </button>
-            ))}
+            {searchResults.map((r) => {
+              const searchTerms = searchQuery.trim().split(/\s+/).filter(Boolean);
+              return (
+                <button
+                  key={r.id}
+                  onClick={() => {
+                    const chapter = chapters.find((c) => c.id === r.id);
+                    if (chapter) onPickChapter(chapter);
+                  }}
+                  className="w-full text-left px-2 py-2 rounded-lg hover:bg-emerald-50/60 transition group"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-medium text-stone-700 group-hover:text-emerald-700 truncate">
+                      第{r.chapter_number}章{r.title ? ` ${r.title}` : ''}
+                    </div>
+                    <span className="shrink-0 text-[10px] text-stone-400 bg-stone-100 rounded-full px-1.5 py-0.5 tabular-nums">
+                      {r.hit_count} 处
+                    </span>
+                  </div>
+                  {r.snippets.map((snippet, si) => (
+                    <div key={si} className="text-[11px] leading-relaxed text-stone-400 mt-0.5 line-clamp-2">
+                      <Highlighted text={snippet} terms={searchTerms} />
+                    </div>
+                  ))}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

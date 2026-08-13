@@ -18,7 +18,7 @@ type PillKind = 'length' | 'perspective' | 'audience' | 'genre' | 'era';
 const PILL_STYLE: Record<PillKind, string> = {
   length: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/60',
   perspective: 'bg-sky-50 text-sky-700 ring-1 ring-sky-200/60',
-  audience: 'bg-violet-50 text-violet-700 ring-1 ring-violet-200/60',
+  audience: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/60',
   genre: 'bg-amber-50 text-amber-700 ring-1 ring-amber-200/60',
   era: 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/60',
 };
@@ -109,7 +109,7 @@ export default function WorkspaceHeader({
 
         {story?.has_style_constraint && (
           <span
-            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap bg-violet-50 text-violet-700 ring-1 ring-violet-200/60 cursor-default"
+            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/60 cursor-default"
             title="该作品已设定文风约束，AI 生成时将自动遵循"
           >
             <Lock size={10} />

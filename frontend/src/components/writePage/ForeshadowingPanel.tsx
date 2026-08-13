@@ -89,7 +89,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
         <BookOpen size={32} strokeWidth={1.2} />
         <p className="mt-2 text-sm">暂无伏笔数据</p>
         <p className="text-xs mt-1">同步作品记忆后自动整理</p>
-        <button type="button" onClick={load} className="mt-3 text-xs text-violet-600 hover:text-violet-800">
+        <button type="button" onClick={load} className="mt-3 text-xs text-emerald-600 hover:text-emerald-800">
           重新加载
         </button>
       </div>
@@ -108,7 +108,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
         {pendingCount > 0 && <span className="text-amber-600">● {pendingCount} 待回收</span>}
         {paidOffCount > 0 && <span className="text-emerald-600">● {paidOffCount} 已回收</span>}
         {droppedCount > 0 && <span className="text-stone-400">● {droppedCount} 已废弃</span>}
-        <button type="button" onClick={load} className="ml-auto text-xs text-violet-600 hover:text-violet-800">
+        <button type="button" onClick={load} className="ml-auto text-xs text-emerald-600 hover:text-emerald-800">
           刷新
         </button>
       </div>
@@ -138,7 +138,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
                       onClick={() => handleStatusChange(item.uuid, s)}
                       className={`text-[10px] px-1.5 py-0.5 rounded ${
                         s === item.latest_status
-                          ? 'ring-1 ring-violet-400 bg-violet-50 text-violet-700'
+                          ? 'ring-1 ring-emerald-400 bg-emerald-50 text-emerald-700'
                           : 'bg-stone-100 text-stone-500 hover:bg-stone-200'
                       }`}
                     >
@@ -203,7 +203,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
               <button
                 type="button"
                 onClick={() => setEditingUuid(item.uuid)}
-                className="text-[10px] text-stone-400 hover:text-violet-600 flex items-center gap-0.5"
+                className="text-[10px] text-stone-400 hover:text-emerald-600 flex items-center gap-0.5"
               >
                 <Pencil size={10} />
                 手动修改状态

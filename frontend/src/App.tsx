@@ -240,7 +240,7 @@ function App() {
   // ─── Write view ───────────────────────────────────
   if (nav.view === 'write' && nav.story && nav.currentChapter) {
     return (
-      <div className="h-screen flex flex-col text-stone-800 bg-[#f6f4ff] relative">
+      <div className="h-screen flex flex-col text-stone-800 bg-[var(--c-bg)] relative">
         <WorkspaceHeader
           isMobile={isMobile}
           story={nav.story}

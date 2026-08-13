@@ -35,7 +35,7 @@ export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps
               L
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-bold text-stone-900 truncate">LazilyNovel</div>
+              <div className="font-display text-sm font-bold text-stone-900 truncate">LazilyNovel</div>
               <div className="text-[11px] text-stone-500 truncate">长篇小说记忆助手</div>
             </div>
           </div>

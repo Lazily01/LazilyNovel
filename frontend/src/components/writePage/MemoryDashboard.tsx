@@ -283,7 +283,7 @@ export default function MemoryDashboard({ storyId, chapterId, onOpenAnalysis, on
             {writingContext.current_characters.map((c) => (
               <span
                 key={c.name}
-                className="inline-flex items-center rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-medium text-violet-700 border border-violet-100/60"
+                className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 border border-emerald-100/60"
               >
                 {c.name}
               </span>

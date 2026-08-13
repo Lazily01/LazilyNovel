@@ -353,7 +353,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
         {/* 头 */}
         <div className="px-5 py-3.5 border-b border-stone-100 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Sparkles size={16} className="text-violet-500" />
+            <Sparkles size={16} className="text-emerald-500" />
             <h2 className="text-base font-semibold text-stone-800">AI 模型设置</h2>
           </div>
           <div className="flex items-center gap-1">
@@ -362,7 +362,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
               onClick={handleDiagnostics}
               disabled={diagRunning}
               title="运行系统诊断"
-              className="p-1.5 rounded-lg text-stone-400 hover:bg-stone-100 hover:text-violet-600 transition disabled:opacity-50"
+              className="p-1.5 rounded-lg text-stone-400 hover:bg-stone-100 hover:text-emerald-600 transition disabled:opacity-50"
             >
               {diagRunning ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
             </button>
@@ -498,7 +498,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
                           key={tpl.id}
                           type="button"
                           onClick={() => applyTemplate(tpl)}
-                          className="px-3 py-1.5 rounded-lg text-xs border border-stone-200 bg-white hover:border-violet-300 hover:bg-violet-50/50 hover:text-violet-700 transition"
+                          className="px-3 py-1.5 rounded-lg text-xs border border-stone-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/50 hover:text-emerald-700 transition"
                         >
                           {tpl.label}
                         </button>
@@ -599,7 +599,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
                     type="button"
                     onClick={handleSave}
                     disabled={saving}
-                    className="px-4 py-2 rounded-lg bg-violet-500 text-white text-xs font-medium hover:bg-violet-600 disabled:bg-stone-200 disabled:text-stone-400 transition flex items-center gap-1.5"
+                    className="px-4 py-2 rounded-lg bg-emerald-500 text-white text-xs font-medium hover:bg-emerald-600 disabled:bg-stone-200 disabled:text-stone-400 transition flex items-center gap-1.5"
                   >
                     {saving && <Loader2 size={12} className="animate-spin" />}
                     保存
@@ -704,7 +704,7 @@ function EndpointGroup({
           type="button"
           onClick={onAdd}
           title="新建"
-          className="p-1 rounded text-stone-400 hover:bg-stone-100 hover:text-violet-500"
+          className="p-1 rounded text-stone-400 hover:bg-stone-100 hover:text-emerald-500"
         >
           <Plus size={12} />
         </button>
@@ -712,7 +712,7 @@ function EndpointGroup({
       {items.length === 0 ? (
         <div
           className={`text-xs text-stone-400 italic px-3 py-2 rounded-lg border border-dashed ${
-            creatingKind === kind ? 'border-violet-300 bg-violet-50/40' : 'border-stone-200'
+            creatingKind === kind ? 'border-emerald-300 bg-emerald-50/40' : 'border-stone-200'
           }`}
         >
           {creatingKind === kind ? '↑ 在右侧填表后保存' : '尚未添加，点 + 新建'}
@@ -726,7 +726,7 @@ function EndpointGroup({
               type="button"
               onClick={() => onSelect(e.id)}
               className={`group text-left px-3 py-2 rounded-lg flex items-center gap-2 transition ${
-                isSelected ? 'bg-violet-100 text-violet-900' : 'hover:bg-stone-100'
+                isSelected ? 'bg-emerald-100 text-emerald-900' : 'hover:bg-stone-100'
               }`}
             >
               <span
@@ -749,7 +749,7 @@ function EndpointGroup({
                     onActivate(e.id);
                   }}
                   title="设为激活"
-                  className="text-[11px] text-violet-500 hover:text-violet-700 font-medium transition"
+                  className="text-[11px] text-emerald-500 hover:text-emerald-700 font-medium transition"
                 >
                   激活
                 </button>
