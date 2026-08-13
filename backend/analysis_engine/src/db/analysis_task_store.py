@@ -4,7 +4,7 @@ import logging
 
 from sqlalchemy import text
 
-from src.db.database import get_connection, jsonb_bind, row_to_dict, row_to_dict
+from src.db.database import get_connection, jsonb_bind, row_to_dict
 
 logger = logging.getLogger(__name__)
 

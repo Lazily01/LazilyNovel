@@ -7,7 +7,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from src.db.analysis_task_store import recover_stale_tasks
-from src.db.database import get_connection
 from src.services.sample_data_service import auto_import_samples
 from src.api.routes import (
     novels,
