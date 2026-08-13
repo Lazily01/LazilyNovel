@@ -126,12 +126,12 @@ export default function WritePageEditor({
             transition={{ duration: 0.18, ease: 'easeOut' }}
             className="overflow-hidden"
           >
-            <div className="flex items-center gap-2 px-4 py-2 bg-violet-50 border-b border-violet-100 text-xs text-violet-700 shrink-0">
+            <div className="flex items-center gap-2 px-4 py-2 bg-emerald-50 border-b border-emerald-100 text-xs text-emerald-700 shrink-0">
               <Sparkles size={14} />
               <span>作品设定待整理：去「设定」页整理角色、关系和伏笔</span>
               <button
                 onClick={onGoToSettings}
-                className="ml-auto shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-100 text-violet-700 hover:bg-violet-200 transition"
+                className="ml-auto shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-700 hover:bg-emerald-200 transition"
               >
                 去设定 →
               </button>
@@ -141,7 +141,7 @@ export default function WritePageEditor({
                   setGraphGuideDismissed(true);
                   localStorage.setItem(`graphDismissed:${storyId}`, '1');
                 }}
-                className="text-violet-400 hover:text-violet-600 shrink-0"
+                className="text-emerald-400 hover:text-emerald-600 shrink-0"
               >
                 ✕
               </button>

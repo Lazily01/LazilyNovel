@@ -289,7 +289,7 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate }: Pr
   })();
 
   return (
-    <div className="h-screen flex flex-col md:flex-row bg-[#f1f3ef] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
+    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
       <input
         ref={importFileRef}
         type="file"
@@ -549,7 +549,7 @@ const METRIC_ACCENTS: Record<MetricAccent, { icon: string; value: string }> = {
   emerald: { icon: 'bg-emerald-50 text-emerald-600', value: 'text-emerald-700' },
   sky: { icon: 'bg-sky-50 text-sky-600', value: 'text-sky-700' },
   amber: { icon: 'bg-amber-50 text-amber-600', value: 'text-amber-700' },
-  violet: { icon: 'bg-violet-50 text-violet-600', value: 'text-violet-700' },
+  violet: { icon: 'bg-emerald-50 text-emerald-600', value: 'text-emerald-700' },
 };
 
 function MetricTile({

@@ -40,7 +40,7 @@ export default function AnalysisBookshelf({ onNavigate, onOpenStory, onOpenApiKe
   }, [load]);
 
   return (
-    <div className="h-screen flex flex-col md:flex-row bg-[#f1f3ef] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
+    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
       <Sidebar active="settings" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
       <main className="flex-1 min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm flex flex-col overflow-hidden">
         {/* 顶栏 */}
@@ -50,7 +50,7 @@ export default function AnalysisBookshelf({ onNavigate, onOpenStory, onOpenApiKe
               <BookOpen size={17} />
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-bold text-stone-900 truncate">作品分析</div>
+              <div className="font-display text-sm font-bold text-stone-900 truncate">作品分析</div>
               <div className="text-[11px] text-stone-500 truncate">角色 · 关系 · 地图 · 时间线 · 百科</div>
             </div>
           </div>

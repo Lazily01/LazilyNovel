@@ -107,12 +107,12 @@ export function TopBar({
           onClick={onToggleInlineComplete}
           title={inlineCompleteEnabled ? '关闭智能补全' : '开启智能补全'}
           className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition ${
-            inlineCompleteEnabled ? 'bg-violet-50 text-violet-700 hover:bg-violet-100' : 'bg-stone-50 text-stone-500 hover:bg-stone-100'
+            inlineCompleteEnabled ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100' : 'bg-stone-50 text-stone-500 hover:bg-stone-100'
           }`}
         >
           <Sparkles size={13} />
           智能补全
-          <span className={`ml-1 inline-flex h-3.5 w-6 items-center rounded-full transition ${inlineCompleteEnabled ? 'bg-violet-500 justify-end' : 'bg-stone-300 justify-start'}`}>
+          <span className={`ml-1 inline-flex h-3.5 w-6 items-center rounded-full transition ${inlineCompleteEnabled ? 'bg-emerald-500 justify-end' : 'bg-stone-300 justify-start'}`}>
             <span className="h-2.5 w-2.5 rounded-full bg-white shadow mx-0.5" />
           </span>
         </button>

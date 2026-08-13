@@ -69,8 +69,6 @@ export default function WritePage({
   // ── Chapter state ──
   const [chaptersFallback, setChaptersFallback] = useState<Chapter[]>([]);
   const chapters = chaptersProp ?? chaptersFallback;
-  const chaptersRef = useRef(chapters);
-  chaptersRef.current = chapters;
   const setChapters = setChaptersFallback;
   const [currentId, setCurrentId] = useState<number>(initialChapter.id);
   const currentIdRef = useRef<number>(initialChapter.id);
@@ -90,8 +88,8 @@ export default function WritePage({
   const syncSelectionRef = useRef<() => void>(() => {});
   const [editorInstance, setEditorInstance] = useState<EditorInstance | null>(null);
   const lastPMSelectionRef = useRef<{ from: number; to: number } | null>(null);
-  const aiWriter = useAIWriter(() => editorRef.current);
-  const initialContentHTML = useRef<string>(initialChapter.novel_content ?? '');
+  const getEditor = useCallback(() => editorRef.current, []);
+  const aiWriter = useAIWriter(getEditor);
   const editorScrollRef = useRef<HTMLElement>(null);
 
   // ── Ask quote ──
@@ -120,8 +118,8 @@ export default function WritePage({
   }, [inlineCleanup, aiCard.resetAIState]);
 
   const { debouncedSave, switchChapter } = useChapterSwitch({
-    editorRef, chaptersRef, currentIdRef, initialContentHTML, editorScrollRef,
-    setCurrentId, setChapters, setWordCount,
+    editorRef, currentIdRef, editorScrollRef,
+    setCurrentId, setChapters,
     onBeforeSwitch,
     onDraftChange,
     onCurrentChapterChange,
@@ -138,17 +136,29 @@ export default function WritePage({
     listChapters(story.id).then(setChaptersFallback).catch(() => setChaptersFallback([initialChapter]));
   }, [story.id, initialChapter, chaptersProp]);
 
+  // ── Derived ──
+  const currentIndex = chapters.findIndex((c) => c.id === currentId);
+  const prevChapter = currentIndex > 0 ? chapters[currentIndex - 1] : null;
+  const nextChapter = currentIndex >= 0 && currentIndex < chapters.length - 1 ? chapters[currentIndex + 1] : null;
+  const currentChapter = currentIndex >= 0 ? chapters[currentIndex] : initialChapter;
+  // 编辑器当前归属章节：自动保存以此为保存目标，不用滞后的 currentIdRef
+  // （切章瞬间 ref 还是旧章节，会把新内容存进旧章节）。
+  const activeChapterId = currentChapter?.id ?? initialChapter.id;
+
   // ── Editor callbacks ──
   const handleEditorUpdate = useCallback(({ editor }: { editor: EditorInstance }) => {
+    // 重挂载窗口内旧编辑器可能迟发 update，其内容已由 performSwitch 显式保存；
+    // 只处理当前活编辑器，避免旧内容被存进新章节。
+    if (editor !== editorRef.current) return;
     editorRef.current = editor;
     const html = editor.getHTML();
     setSaveState('saving');
-    debouncedSave(currentIdRef.current, html);
+    debouncedSave(activeChapterId, html);
     const plainText = editor.getText();
     setWordCount(plainText.replace(/\s+/g, '').length);
     if (aiCard.aiBusy) return;  // L7：AI 续写插入 chunk 时不触发内联补全，避免并发请求
     triggerInlineComplete(editor);
-  }, [debouncedSave, triggerInlineComplete, aiCard.aiBusy]);
+  }, [debouncedSave, triggerInlineComplete, aiCard.aiBusy, activeChapterId]);
 
   const handleEditorReady = useCallback((editor: EditorInstance | null) => {
     const prev = editorRef.current;
@@ -209,12 +219,6 @@ export default function WritePage({
     const rebased = without.map((c, i) => ({ ...c, chapter_number: i + 1 }));
     onReorderChapters?.(rebased);
   }, [chapters, onReorderChapters]);
-
-  // ── Derived ──
-  const currentIndex = chapters.findIndex((c) => c.id === currentId);
-  const prevChapter = currentIndex > 0 ? chapters[currentIndex - 1] : null;
-  const nextChapter = currentIndex >= 0 && currentIndex < chapters.length - 1 ? chapters[currentIndex + 1] : null;
-  const currentChapter = currentIndex >= 0 ? chapters[currentIndex] : initialChapter;
 
   // ── RightPanel props ──
   // getChapterContent 用 useCallback 稳定引用：避免下游（如自动一致性检查 effect）
@@ -373,7 +377,7 @@ export default function WritePage({
         {!mobileAIOpen && (
           <button
             onClick={() => setMobileAIOpen(true)}
-            className="fixed bottom-6 right-6 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-violet-600 text-white shadow-lg hover:bg-violet-700 transition"
+            className="fixed bottom-6 right-6 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-600 text-white shadow-lg hover:bg-emerald-700 transition"
             title="AI 助手"
           >
             <Sparkles size={22} />

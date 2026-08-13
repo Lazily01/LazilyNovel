@@ -52,7 +52,7 @@ export default function CharacterProfileCard({
             <span className="text-[10px] font-normal px-2 py-0.5 rounded-full bg-blue-100 text-blue-600">继承首页</span>
           )}
           {text && source === 'asset_group' && (
-            <span className="text-[10px] font-normal px-2 py-0.5 rounded-full bg-violet-100 text-violet-600">设定组</span>
+            <span className="text-[10px] font-normal px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-600">设定组</span>
           )}
           {text && source === 'chapter' && (
             <span className="text-[10px] font-normal px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-600">本话自定义</span>
@@ -115,7 +115,7 @@ export default function CharacterProfileCard({
           ) : (
             <button
               onClick={onStartEdit}
-              className="text-xs text-violet-500 hover:text-violet-700 transition"
+              className="text-xs text-emerald-500 hover:text-emerald-700 transition"
             >
               + 添加角色卡（粘贴 AI 生成的角色外貌描述）
             </button>

@@ -213,7 +213,7 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk, onCheckCharac
         e.stopPropagation();
       }}
     >
-      <div className="flex items-center gap-1 pl-1.5 pr-2 text-xs text-violet-500">
+      <div className="flex items-center gap-1 pl-1.5 pr-2 text-xs text-emerald-500">
         <Sparkles size={12} />
         <span className="select-none font-medium">AI</span>
       </div>
@@ -265,7 +265,7 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk, onCheckCharac
             type="button"
             onClick={() => onCheckCharacter(selection.text.trim())}
             title="查看这个角色的现状快照（上次出场 / 关系 / 伏笔）"
-            className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-violet-600 hover:bg-violet-50 hover:text-violet-800 transition"
+            className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-emerald-600 hover:bg-emerald-50 hover:text-emerald-800 transition"
           >
             <UserRound size={12} />
             <span>查状态</span>

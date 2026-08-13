@@ -208,7 +208,7 @@ export default function NovelWritePage({ onSelectStory, onOpenApiKey, onNavigate
   const recentStories = stories.slice(0, 5);
 
   return (
-    <div className="h-screen flex flex-col md:flex-row bg-[#f6f4ff] text-stone-800 gap-3 p-3">
+    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-3 p-3">
       {toast && <Toast message={toast} onDone={() => setToast(null)} />}
 
       <Sidebar

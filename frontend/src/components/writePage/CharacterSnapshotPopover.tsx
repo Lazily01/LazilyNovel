@@ -50,7 +50,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose }: Pro
         {/* 头部 */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-stone-100 sticky top-0 bg-white">
           <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-violet-100 text-violet-600">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
               <UserRound size={15} />
             </span>
             <div>
@@ -69,7 +69,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose }: Pro
         <div className="px-4 py-3 space-y-3">
           {loading && (
             <div className="flex flex-col items-center justify-center py-8 text-stone-400">
-              <Loader2 size={18} className="mb-2 animate-spin text-violet-500" />
+              <Loader2 size={18} className="mb-2 animate-spin text-emerald-500" />
               <div className="text-xs">正在查图谱…</div>
             </div>
           )}
@@ -113,7 +113,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose }: Pro
                     {data.relationships.slice(0, 6).map((r, i) => (
                       <span
                         key={i}
-                        className="inline-flex items-center rounded-full bg-violet-50 border border-violet-200 px-2 py-0.5 text-[10px] text-violet-700"
+                        className="inline-flex items-center rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] text-emerald-700"
                       >
                         {r.target_name || '?'}
                         {r.fact ? ` · ${r.fact.slice(0, 24)}` : ''}
@@ -134,7 +134,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose }: Pro
                   <ul className="space-y-1">
                     {data.key_events.map((e, i) => (
                       <li key={i} className="text-[11px] text-stone-600 leading-snug flex gap-1.5">
-                        <span className="text-violet-400 shrink-0">·</span>
+                        <span className="text-emerald-400 shrink-0">·</span>
                         {e}
                       </li>
                     ))}
