@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import DOMPurify from 'dompurify';
 import { toast } from 'sonner';
 import { Clock, Loader2, RotateCcw, X } from 'lucide-react';
 import {
@@ -131,7 +132,7 @@ export default function RevisionHistoryPanel({ chapterId, chapterTitle, onClose,
             <div className="p-4 max-h-[200px] overflow-y-auto">
               <div
                 className="prose prose-sm text-stone-700"
-                dangerouslySetInnerHTML={{ __html: preview.novel_content || '(空内容)' }}
+                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(preview.novel_content || '(空内容)') }}  // L8：净化防 XSS
               />
             </div>
             <div className="px-4 pb-4">

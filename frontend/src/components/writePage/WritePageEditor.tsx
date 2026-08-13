@@ -48,6 +48,7 @@ export interface WritePageEditorProps {
   onAiCardInsertAfter: (text: string, range: { from: number; to: number }) => void;
   onAiCardClose: () => void;
   onTitleCommit: (nextTitle: string) => Promise<void>;
+  onTitleInput?: (nextTitle: string) => void;
   onChapterNumberCommit: (nextNumber: number) => void;
   prevChapter: Chapter | null;
   nextChapter: Chapter | null;
@@ -56,6 +57,8 @@ export interface WritePageEditorProps {
   /** 跳转独立「设定」页（作品记忆同步入口） */
   onGoToSettings: () => void;
   onAskText: (selection: { text: string; from: number; to: number }) => void;
+  /** 选中角色名 → 查角色现状快照（2-6 字中文选中时选区气泡显示「查状态」） */
+  onCheckCharacter?: (name: string) => void;
   editorInstance: EditorInstance | null;
   editorScrollRef: React.MutableRefObject<HTMLElement | null>;
 }
@@ -79,6 +82,7 @@ export default function WritePageEditor({
   onAiCardInsertAfter,
   onAiCardClose,
   onTitleCommit,
+  onTitleInput,
   onChapterNumberCommit,
   prevChapter,
   nextChapter,
@@ -86,6 +90,7 @@ export default function WritePageEditor({
   onCreateChapter,
   onGoToSettings,
   onAskText,
+  onCheckCharacter,
   editorInstance,
   editorScrollRef,
 }: WritePageEditorProps) {
@@ -151,6 +156,7 @@ export default function WritePageEditor({
             title={currentChapter.title ?? ''}
             maxNumber={chaptersCount}
             onTitleCommit={onTitleCommit}
+            onTitleInput={onTitleInput}
             onChapterNumberCommit={onChapterNumberCommit}
           />
           <div className="flex items-center justify-end mb-4">
@@ -180,6 +186,7 @@ export default function WritePageEditor({
             busy={Boolean(aiBusy) || Boolean(aiCard)}
             onAction={(action, selection) => onAI(action, selection)}
             onAsk={(selection) => onAskText(selection)}
+            onCheckCharacter={onCheckCharacter}
           />
           {aiCard && (
             <AIInlineCard

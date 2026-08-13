@@ -11,7 +11,7 @@
  * - 中部：findings 列表（按严重度分组），每条：句子原文 + 问题说明 + 复制 + 在编辑器高亮
  * - 空态：刚进入 / 检查中 / 检查完无问题 / 图谱无数据 各自不同的引导
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -29,6 +29,8 @@ import { consistencyCheck, reviseSentence, type ConsistencyFinding, type Consist
 interface Props {
   chapterId: number;
   chapterTitle?: string;
+  getChapterContent?: () => string;
+  memoryReady?: boolean | null;
   /**
    * 高亮某个原文片段（编辑器层）。父级（WritePage）负责实现：在编辑器里搜出这段文字
    * 并加临时高亮 / 滚动定位。这里只发“高亮 X”信号。
@@ -47,25 +49,54 @@ const SEVERITY_META: Record<
   low: { label: '提示', color: 'sky', icon: Info },
 };
 
-export default function ConsistencyPanel({ chapterId, chapterTitle, onHighlightSentence, onReplaceSentence }: Props) {
+export default function ConsistencyPanel({
+  chapterId,
+  chapterTitle,
+  getChapterContent,
+  memoryReady,
+  onHighlightSentence,
+  onReplaceSentence,
+}: Props) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ConsistencyResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const requestTokenRef = useRef(0);
+
+  const chapterLength = getChapterContent ? getChapterContent().trim().length : null;
+  const blockedReason = memoryReady === false
+    ? '请先在「设定」中同步作品记忆。'
+    : chapterLength !== null && chapterLength < 40
+      ? '正文至少需要 40 字，才能进行有效检查。'
+      : null;
+
+  // 切章节后清掉上一章的结果；令旧请求失效，避免响应回来后串到新章节。
+  useEffect(() => {
+    const token = ++requestTokenRef.current;
+    setBusy(false);
+    setResult(null);
+    setError(null);
+    return () => {
+      if (requestTokenRef.current === token) requestTokenRef.current += 1;
+    };
+  }, [chapterId]);
 
   const run = async () => {
-    if (busy) return;
+    if (busy || blockedReason) return;
+    const requestToken = ++requestTokenRef.current;
     setBusy(true);
     setError(null);
     setResult(null);
     try {
       const data = await consistencyCheck(chapterId);
-      setResult(data);
+      if (requestToken === requestTokenRef.current) setResult(data);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      setError(msg);
-      toast.error('一致性检查失败', { description: msg });
+      if (requestToken === requestTokenRef.current) {
+        setError(msg);
+        toast.error('一致性检查失败', { description: msg });
+      }
     } finally {
-      setBusy(false);
+      if (requestToken === requestTokenRef.current) setBusy(false);
     }
   };
 
@@ -100,7 +131,7 @@ export default function ConsistencyPanel({ chapterId, chapterTitle, onHighlightS
       <div className="px-4 py-3 border-b border-stone-100 shrink-0">
         <button
           onClick={run}
-          disabled={busy}
+          disabled={busy || Boolean(blockedReason)}
           className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-emerald-500 hover:bg-emerald-600 text-white disabled:opacity-60 disabled:cursor-not-allowed transition"
         >
           {busy ? (
@@ -118,7 +149,7 @@ export default function ConsistencyPanel({ chapterId, chapterTitle, onHighlightS
           )}
         </button>
         <div className="mt-1.5 text-[10px] text-stone-400 leading-relaxed">
-          AI 会对照本章正文与作品记忆，找出可能冲突的句子。
+          {blockedReason || 'AI 会对照本章正文与作品记忆，找出可能冲突的句子。'}
         </div>
       </div>
 
@@ -135,11 +166,13 @@ export default function ConsistencyPanel({ chapterId, chapterTitle, onHighlightS
         {/* 初始空态 */}
         {!result && !busy && !error && (
           <div className="h-full min-h-[180px] flex flex-col items-center justify-center text-center text-stone-400">
-            <ShieldCheck size={20} className="mb-2 opacity-60" />
+            <Info size={20} className="mb-2 opacity-60" />
             <div className="text-xs leading-relaxed px-4">
-              点上方按钮，AI 会找出本章与已有设定（角色 / 伏笔 / 时间线）冲突的句子。
+              {blockedReason || '点上方按钮，AI 会找出本章与已有设定（角色 / 伏笔 / 时间线）冲突的句子。'}
               <br />
-              <span className="text-stone-300 mt-1 inline-block">第一次检查前，请先在「设定」中同步作品记忆</span>
+              {!blockedReason && (
+                <span className="text-stone-300 mt-1 inline-block">检查结果会保存到最近分析结果</span>
+              )}
             </div>
           </div>
         )}
@@ -157,19 +190,19 @@ export default function ConsistencyPanel({ chapterId, chapterTitle, onHighlightS
         )}
 
         {/* 图谱无数据 */}
-        {result && !result.has_world_state && (
+        {result && !result.can_check && (
           <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
             <div className="font-semibold mb-1 flex items-center gap-1">
-              <Info size={12} /> 作品记忆中暂无设定数据
+              <Info size={12} /> 暂时无法检查
             </div>
             <div className="leading-relaxed">
-              请先在「设定」中同步作品记忆，整理角色与伏笔后再检查。
+              {result.skipped_reason || '请补充正文和作品记忆后再试。'}
             </div>
           </div>
         )}
 
         {/* 检查完成 + 0 冲突 */}
-        {result && result.has_world_state && sortedFindings.length === 0 && (
+        {result && result.can_check && result.has_world_state && sortedFindings.length === 0 && (
           <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-4 text-emerald-900 text-center">
             <CheckCircle2 size={28} className="mx-auto mb-2 text-emerald-500" />
             <div className="text-sm font-semibold">未发现明显冲突</div>
@@ -200,6 +233,7 @@ export default function ConsistencyPanel({ chapterId, chapterTitle, onHighlightS
                 key={`${i}-${f.sentence.slice(0, 24)}`}
                 finding={f}
                 chapterId={chapterId}
+                getChapterContent={getChapterContent}
                 onHighlight={onHighlightSentence}
                 onReplace={onReplaceSentence}
               />
@@ -218,11 +252,13 @@ function severityOrder(s: ConsistencyFinding['severity']): number {
 function FindingCard({
   finding,
   chapterId,
+  getChapterContent,
   onHighlight,
   onReplace,
 }: {
   finding: ConsistencyFinding;
   chapterId: number;
+  getChapterContent?: () => string;
   onHighlight?: (sentence: string) => void;
   onReplace?: (original: string, suggestion: string) => void;
 }) {
@@ -255,7 +291,18 @@ function FindingCard({
     setReviseBusy(true);
     setReviseResult(null);
     try {
-      const res = await reviseSentence(chapterId, { sentence: finding.sentence, issue: finding.issue });
+      const context = getChapterContent?.() ?? '';
+      const sentenceIndex = context.indexOf(finding.sentence);
+      const contextBefore = sentenceIndex >= 0 ? context.slice(Math.max(0, sentenceIndex - 500), sentenceIndex) : '';
+      const contextAfter = sentenceIndex >= 0
+        ? context.slice(sentenceIndex + finding.sentence.length, sentenceIndex + finding.sentence.length + 500)
+        : '';
+      const res = await reviseSentence(chapterId, {
+        sentence: finding.sentence,
+        issue: finding.issue,
+        context_before: contextBefore,
+        context_after: contextAfter,
+      });
       setReviseResult(res);
     } catch (err: unknown) {
       toast.error('修稿失败', { description: err instanceof Error ? err.message : String(err) });
@@ -274,6 +321,11 @@ function FindingCard({
         “{finding.sentence}”
       </div>
       <div className="text-[11px] leading-relaxed opacity-80 mb-2">{finding.issue}</div>
+      {finding.evidence && (
+        <div className="mb-2 rounded-md bg-white/55 px-2 py-1.5 text-[10px] leading-relaxed text-stone-600">
+          <span className="font-semibold">设定依据：</span>{finding.evidence}
+        </div>
+      )}
 
       {/* 修稿结果 */}
       {reviseResult && reviseResult.suggestion && (

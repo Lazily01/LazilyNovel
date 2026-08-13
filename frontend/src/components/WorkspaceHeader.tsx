@@ -174,7 +174,7 @@ export default function WorkspaceHeader({
         </button>
 
         <span className="px-2.5 py-1 rounded-full bg-white/70 border border-stone-200/80 text-stone-700 font-medium tabular-nums">
-          第 {currentChapter?.chapter_number ?? '–'} / {chaptersCount} 话
+          第 {currentChapter?.chapter_number ?? '–'} / {chaptersCount} 章
         </span>
       </div>
     </header>

@@ -1,6 +1,13 @@
 /** 章节 API。*/
-import type { ChatMessage, MangaImage } from './manga';
 import { request, streamSse } from './client';
+
+export interface ChatMessage {
+  id: number;
+  chapter_id: number;
+  role: string;
+  content: string;
+  created_at: string;
+}
 
 export interface Chapter {
   id: number;
@@ -13,7 +20,6 @@ export interface Chapter {
   asset_group_id?: number | null;
   created_at: string;
   messages: ChatMessage[];
-  images: MangaImage[];
 }
 
 export function listChapters(storyId: number): Promise<Chapter[]> {

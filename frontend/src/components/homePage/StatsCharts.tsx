@@ -37,46 +37,51 @@ interface TrendChartProps {
 export function TrendChart({ data, className = '' }: TrendChartProps) {
   const formatted = data.map((d) => ({ ...d, label: d.date.slice(5).replace('-', '/') }));
   const total = data.reduce((s, x) => s + x.chars, 0);
+  const hasActivity = data.some((point) => point.chars > 0);
   return (
-    <div className={`surface p-5 flex flex-col ${className}`}>
+    <div className={`surface flex min-h-[220px] flex-col p-4 sm:p-5 ${className}`}>
       <div className="flex items-center justify-between mb-3 shrink-0">
         <div>
-          <div className="text-xs font-medium text-stone-500">本周字数走势</div>
+          <div className="text-xs font-medium text-stone-500">近 7 天字数</div>
           <div className="mt-1 flex items-baseline gap-1">
             <span className="text-2xl font-black text-stone-900 tabular-nums">{total.toLocaleString()}</span>
-            <span className="text-xs text-stone-500">字 / 7 天</span>
+            <span className="text-xs text-stone-500">字</span>
           </div>
         </div>
         <span className="text-[11px] text-stone-400 inline-flex items-center gap-1">
-          <TrendingUp size={11} /> 数据接口已留好
+          <TrendingUp size={11} /> 写作趋势
         </span>
       </div>
-      <div className="flex-1 min-h-[140px]">
-        <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 640, height: 140 }}>
-          <AreaChart data={formatted} margin={{ top: 8, right: 4, bottom: 0, left: -24 }}>
-            <defs>
-              <linearGradient id="chartGreen" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#10b981" stopOpacity={0.3} />
-                <stop offset="100%" stopColor="#10b981" stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: '#a1a1aa' }} />
-            <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: '#a1a1aa' }} width={32} />
-            <Tooltip
-              cursor={{ stroke: '#e7e5e4', strokeWidth: 1 }}
-              contentStyle={{
-                background: '#fff',
-                border: '1px solid #e7e5e4',
-                borderRadius: 8,
-                fontSize: 12,
-                padding: '6px 10px',
-              }}
-              labelStyle={{ color: '#52525b' }}
-              formatter={(v) => [`${Number(v).toLocaleString()} 字`, '']}
-            />
-            <Area type="monotone" dataKey="chars" stroke="#10b981" strokeWidth={2} fill="url(#chartGreen)" />
-          </AreaChart>
-        </ResponsiveContainer>
+      <div className="flex min-h-[140px] flex-1 items-center">
+        {hasActivity ? (
+          <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 640, height: 140 }}>
+            <AreaChart data={formatted} margin={{ top: 8, right: 4, bottom: 0, left: -24 }}>
+              <defs>
+                <linearGradient id="chartGreen" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#10b981" stopOpacity={0.3} />
+                  <stop offset="100%" stopColor="#10b981" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: '#a1a1aa' }} />
+              <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: '#a1a1aa' }} width={32} />
+              <Tooltip
+                cursor={{ stroke: '#e7e5e4', strokeWidth: 1 }}
+                contentStyle={{
+                  background: '#fff',
+                  border: '1px solid #e7e5e4',
+                  borderRadius: 8,
+                  fontSize: 12,
+                  padding: '6px 10px',
+                }}
+                labelStyle={{ color: '#52525b' }}
+                formatter={(v) => [`${Number(v).toLocaleString()} 字`, '']}
+              />
+              <Area type="monotone" dataKey="chars" stroke="#10b981" strokeWidth={2} fill="url(#chartGreen)" />
+            </AreaChart>
+          </ResponsiveContainer>
+        ) : (
+          <div className="w-full rounded-lg bg-stone-50 py-8 text-center text-xs text-stone-400">最近 7 天还没有写作记录</div>
+        )}
       </div>
     </div>
   );
@@ -149,11 +154,11 @@ export function GoalRing({ todayChars, target, onClick }: GoalRingProps) {
   return (
     <button
       onClick={onClick}
-      className="surface px-4 py-3.5 flex flex-col items-center justify-center gap-1 cursor-pointer hover:shadow-md transition-shadow"
+      className="surface flex min-h-[166px] cursor-pointer flex-col items-center justify-center gap-1 px-3 py-3.5 transition-shadow hover:shadow-md"
       title="点击修改目标"
     >
-      <div className="relative w-[80px] h-[80px]">
-        <svg viewBox="0 0 80 80" className="w-full h-full -rotate-90">
+      <div className="relative h-[68px] w-[68px]">
+        <svg viewBox="0 0 80 80" className="h-full w-full -rotate-90">
           <circle cx="40" cy="40" r={R} fill="none" stroke="#e7e5e4" strokeWidth="7" />
           <circle
             cx="40" cy="40" r={R} fill="none"
@@ -167,7 +172,7 @@ export function GoalRing({ todayChars, target, onClick }: GoalRingProps) {
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           <Target size={12} className={reached ? 'text-emerald-500' : 'text-amber-500'} />
-          <span className="text-[11px] font-bold text-stone-700 mt-0.5">
+          <span className="mt-0.5 text-[11px] font-bold text-stone-700">
             {Math.round(progress * 100)}%
           </span>
         </div>

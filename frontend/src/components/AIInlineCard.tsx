@@ -10,6 +10,7 @@
  * 不直接操作编辑器。所有变更通过 props.onAccept 回调由父组件执行。
  */
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Sparkles, X, Check, Plus, RefreshCw, Loader2 } from 'lucide-react';
 import type { AIAction } from '../api';
 import { useAIStream } from '../hooks/useAIStream';
@@ -58,15 +59,23 @@ export function AIInlineCard({
   const cardRef = useRef<HTMLDivElement>(null);
   const streamBodyRef = useRef<HTMLDivElement>(null);
 
-  // 卡片定位：选区下方 8px。靠近右边/底边时反向贴边
+  // 卡片定位：优先放在选区下方，空间不足时翻到上方，并始终留在视口内。
   const CARD_WIDTH = 480;
+  const VIEWPORT_GUTTER = 12;
+  const CARD_GAP = 8;
+  const cardWidth = Math.min(CARD_WIDTH, Math.max(0, window.innerWidth - VIEWPORT_GUTTER * 2));
+  const cardHeight = Math.min(480, Math.max(0, window.innerHeight - VIEWPORT_GUTTER * 2));
   const left = (() => {
     const center = anchorRect.left + anchorRect.width / 2;
-    const ideal = center - CARD_WIDTH / 2;
-    const max = window.innerWidth - CARD_WIDTH - 16;
-    return Math.max(16, Math.min(ideal, max));
+    const ideal = center - cardWidth / 2;
+    const max = window.innerWidth - cardWidth - VIEWPORT_GUTTER;
+    return Math.max(VIEWPORT_GUTTER, Math.min(ideal, max));
   })();
-  const top = anchorRect.top + 8;
+  const belowTop = anchorRect.top + CARD_GAP;
+  const aboveTop = anchorRect.top - CARD_GAP - cardHeight;
+  const top = belowTop + cardHeight <= window.innerHeight - VIEWPORT_GUTTER
+    ? belowTop
+    : Math.max(VIEWPORT_GUTTER, aboveTop);
 
   // 首次挂载自动开始。
   // 用 ref 守门，防止 React 18 StrictMode 下 effect 双跑 → 触发两次请求
@@ -116,12 +125,12 @@ export function AIInlineCard({
     setExtraInstruction('');
   };
 
-  return (
+  const card = (
     <div
       ref={cardRef}
       className="fixed z-50 rounded-xl border border-stone-200 bg-white shadow-xl flex flex-col"
-      style={{ top, left, width: CARD_WIDTH, maxHeight: 480 }}
-      onMouseDown={(e) => e.stopPropagation()}
+      style={{ top, left, width: cardWidth, maxWidth: `calc(100vw - ${VIEWPORT_GUTTER * 2}px)`, maxHeight: cardHeight }}
+      onPointerDown={(e) => e.stopPropagation()}
     >
       {/* 头 */}
       <div className="flex items-center justify-between px-4 py-2.5 border-b border-stone-100">
@@ -213,6 +222,8 @@ export function AIInlineCard({
       </form>
     </div>
   );
+
+  return createPortal(card, document.body);
 }
 
 /** 思考中指示器：跳动的点 + 经过秒数。

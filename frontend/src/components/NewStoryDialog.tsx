@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { X, ChevronRight, ChevronLeft } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   PERSPECTIVE_OPTIONS,
   AUDIENCE_OPTIONS,
@@ -86,6 +87,9 @@ export default function NewStoryDialog({ open, onClose, onCreate }: Props) {
         length_type: 'long',
       });
       onClose();
+    } catch (err: unknown) {
+      // M22：创建失败给用户反馈（原 try/finally 无 catch，异常静默吞没）
+      toast.error('创建失败', { description: err instanceof Error ? err.message : '未知错误' });
     } finally {
       setBusy(false);
     }

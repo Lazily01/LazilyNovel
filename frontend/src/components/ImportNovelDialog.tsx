@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, BookOpen, ImagePlus, Loader2, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { importNovelFile, importNovelText, uploadStoryCover } from '../lib/api/stories';
+import { generateOutline } from '../lib/api/outlines';
 import type { Story } from '../api';
 
 interface Props {
@@ -76,6 +77,8 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
   const [submitting, setSubmitting] = useState(false);
   // 默认开启记忆同步：这是产品核心承诺（导入 → 10 分钟内得到角色/伏笔洞察）
   const [buildGraph, setBuildGraph] = useState(true);
+  const [outline, setOutline] = useState('');
+  const [autoGenOutline, setAutoGenOutline] = useState(false);
   const [titleTouched, setTitleTouched] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const coverRef = useRef<HTMLInputElement>(null);
@@ -83,6 +86,24 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
   const [ebookFile, setEbookFile] = useState<File | null>(null);
   const [coverDataUrl, setCoverDataUrl] = useState<string | null>(null);
   const [coverFilename, setCoverFilename] = useState('');
+
+  // M21：打开时重置全部表单状态（组件常驻挂载，关闭后 state 仍保留，
+  // 重开时 titleTouched 仍为 true 会使标题自动填充失效）
+  useEffect(() => {
+    if (!open) return;
+    setText('');
+    setTitle('');
+    setGenre('');
+    setEra('');
+    setDescription('');
+    setBuildGraph(true);
+    setOutline('');
+    setAutoGenOutline(false);
+    setTitleTouched(false);
+    setEbookFile(null);
+    setCoverDataUrl(null);
+    setCoverFilename('');
+  }, [open]);
 
   // 实时识别书籍元信息
   const detectedMeta = useMemo(() => (text ? detectBookMeta(text) : {}), [text]);
@@ -185,10 +206,26 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
         era: era || undefined,
         description: description || undefined,
         build_graph: buildGraph,
+        outline: outline.trim() || undefined,
       };
       const result = ebookFile
         ? await importNovelFile(ebookFile, common)
         : await importNovelText({ text: text.trim(), ...common });
+
+      // 导入后 AI 生成大纲（用户勾选且没手动输入大纲时）
+      if (autoGenOutline && !outline.trim()) {
+        try {
+          await generateOutline(result.id, {
+            title: result.title || title,
+            description: description || result.description || '',
+            genre: genre || '',
+            era: era || '',
+          });
+          toast.success('大纲已生成', { description: '可在写作页「分析 -> 大纲偏离」查看' });
+        } catch {
+          toast.warning('大纲生成失败', { description: '可稍后在写作页手动生成' });
+        }
+      }
       let coverImage: string | null = null;
       if (coverDataUrl) {
         try {
@@ -221,6 +258,8 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
       setGenre('');
       setEra('');
       setDescription('');
+      setOutline('');
+      setAutoGenOutline(false);
       setTitleTouched(false);
       setEbookFile(null);
       setCoverDataUrl(null);
@@ -231,7 +270,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
     } finally {
       setSubmitting(false);
     }
-  }, [text, title, titleTouched, genre, era, description, ebookFile, buildGraph, coverDataUrl, onImported, onClose]);
+  }, [text, title, titleTouched, genre, era, description, ebookFile, buildGraph, outline, autoGenOutline, coverDataUrl, onImported, onClose]);
 
   if (!open) return null;
 
@@ -362,6 +401,34 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
               placeholder="可选，帮助 AI 更好地理解小说"
               className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-200 focus:border-rose-400 placeholder:text-stone-300"
             />
+          </div>
+
+          {/* 大纲 */}
+          <div>
+            <label htmlFor="import-novel-outline" className="block text-sm font-medium text-stone-600 mb-1">
+              大纲（可选）
+              <span className="font-normal ml-2 text-stone-400">每行一个情节点，导入后可直接用「大纲偏离」检测</span>
+            </label>
+            <textarea
+              id="import-novel-outline"
+              value={outline}
+              onChange={(e) => setOutline(e.target.value)}
+              placeholder={'可选，粘贴大纲文本…\n如：\n主角发现身世秘密\n与反派初次交锋\n获得关键道具\n最终决战'}
+              className="w-full h-24 px-3 py-2.5 text-sm border border-stone-200 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-rose-200 focus:border-rose-400 placeholder:text-stone-300"
+            />
+            <label className="flex items-start gap-2 mt-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoGenOutline}
+                onChange={(e) => setAutoGenOutline(e.target.checked)}
+                disabled={!!outline.trim()}
+                className="mt-0.5 accent-rose-600"
+              />
+              <span className={`text-xs ${outline.trim() ? 'text-stone-300' : 'text-stone-500'}`}>
+                导入后用 AI 自动生成大纲
+                {outline.trim() && <span className="ml-1 text-stone-300">（已手动输入大纲，无需生成）</span>}
+              </span>
+            </label>
           </div>
 
           {/* 封面 */}

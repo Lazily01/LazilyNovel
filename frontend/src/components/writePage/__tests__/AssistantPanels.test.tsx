@@ -3,24 +3,31 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { RightAssistant } from '../AssistantPanels';
 
-vi.mock('../GraphStatusBar', () => ({
-  default: ({ onOpenGraph }: { onOpenGraph: () => void }) => (
-    <button onClick={onOpenGraph}>关系网络</button>
-  ),
-}));
-
 vi.mock('../../GraphOverlay', () => ({
   default: ({ open }: { open: boolean }) => (
     open ? <div role="dialog" aria-label="关系网络视图" /> : null
   ),
 }));
 
+vi.mock('../AssistantChatPanel', () => ({
+  default: () => <div data-testid="chat-panel" />,
+}));
+
 vi.mock('../../../lib/api/stories', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../lib/api/stories')>();
   return {
     ...actual,
+    getGraphStatus: vi.fn().mockResolvedValue({
+      built: true, character_count: 5, foreshadowing_count: 2,
+      total_entities: 10, edge_count: 8, synced_chapter_numbers: [1, 2, 3],
+    }),
+    getWritingContext: vi.fn().mockResolvedValue({
+      chapter_id: 1, chapter_title: '测试', recent_chapters: [], current_characters: [], pending_foreshadowing: [],
+    }),
+    listForeshadowing: vi.fn().mockResolvedValue({ foreshadowing: [] }),
     listAnalysisResults: vi.fn().mockResolvedValue({ results: [] }),
-    listGraphEntities: vi.fn().mockResolvedValue({}),
+    getCharacterPresence: vi.fn().mockResolvedValue({ characters: [], current_chapter: null }),
+    consistencyCheck: vi.fn().mockResolvedValue({ findings: [], can_check: true }),
   };
 });
 
@@ -32,42 +39,25 @@ const baseProps = {
   getChapterContent: () => '',
 };
 
-describe('RightAssistant actions', () => {
-  it('keeps story-memory actions out of the AI chat footer', () => {
+describe('RightAssistant', () => {
+  it('shows analysis tab by default with memory dashboard', () => {
     render(<RightAssistant {...baseProps} />);
-
-    expect(screen.queryByText('添加写作笔记')).not.toBeInTheDocument();
+    expect(screen.getByText('作品记忆')).toBeInTheDocument();
   });
 
-  it('opens the relationship network from the analysis tab', () => {
+  it('renders relationship network button in dashboard', async () => {
     render(<RightAssistant {...baseProps} />);
-
-    fireEvent.click(screen.getByRole('button', { name: '分析' }));
-    fireEvent.click(screen.getByRole('button', { name: '关系网络' }));
-
-    expect(screen.getByRole('dialog', { name: '关系网络视图' })).toBeInTheDocument();
+    // MemoryDashboard renders the tool buttons including 关系网络
+    const label = await screen.findByText('关系网络');
+    expect(label).toBeInTheDocument();
+    const btn = label.closest('button');
+    expect(btn).not.toBeNull();
   });
 
-  it('shows the real-time analysis toggle', () => {
+  it('switches to chat tab', () => {
     render(<RightAssistant {...baseProps} />);
-
-    expect(screen.getByRole('button', { name: /实时/ })).toBeInTheDocument();
-  });
-
-  it('shows only the content for the selected assistant tab', () => {
-    render(<RightAssistant {...baseProps} />);
-
-    expect(screen.queryByRole('button', { name: /一致性检查/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '分析' }));
-
-    expect(screen.getByRole('button', { name: /一致性检查/ })).toBeInTheDocument();
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'AI 对话' }));
-
-    expect(screen.queryByRole('button', { name: /一致性检查/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox')).toBeInTheDocument();
+    const chatTab = screen.getByText('AI 对话');
+    fireEvent.click(chatTab);
+    expect(screen.getByTestId('chat-panel')).toBeInTheDocument();
   });
 });

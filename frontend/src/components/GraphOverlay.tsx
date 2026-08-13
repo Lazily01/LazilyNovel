@@ -126,7 +126,15 @@ export default function GraphOverlay({ storyId, open, onClose, initialFocus }: P
   }, [storyId]);
 
   useEffect(() => {
-    if (open) void loadData();
+    if (!open) return;
+    // H12：重开时重置选中/视图/路径状态，避免上次残留的 selectedName 导致全部节点被 dimmed。
+    // initialFocus effect 随后会按需再设选中（声明顺序在其后，会覆盖这里的 null）。
+    setSelectedName(null);
+    setViewMode('focus');
+    setPathMode(false);
+    setPathNodes(null);
+    setPathResult(null);
+    void loadData();
   }, [open, loadData]);
 
   // 初始聚焦
@@ -254,10 +262,10 @@ export default function GraphOverlay({ storyId, open, onClose, initialFocus }: P
 
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-stone-200 bg-[#f7f8f5] px-4 py-2.5 sm:px-5">
           <div className="flex rounded-lg border border-stone-200 bg-white p-0.5" aria-label="网络视图">
-            <ModeButton active={viewMode === 'focus'} onClick={() => { setViewMode('focus'); setPathMode(false); setPathNodes(null); }} icon={Focus}>人物脉络</ModeButton>
-            <ModeButton active={viewMode === 'all'} onClick={() => { setViewMode('all'); setPathMode(false); setPathNodes(null); }} icon={Maximize2}>全部探索</ModeButton>
-            <ModeButton active={viewMode === 'brain'} onClick={() => { if (!selectedName) toast.info('先点击一个角色，再看它的关系脑图'); else { setViewMode('brain'); setPathMode(false); setPathNodes(null); } }} icon={GitBranch}>脑图</ModeButton>
-            <ModeButton active={pathMode} onClick={() => setPathMode(true)} icon={Route}>关系链</ModeButton>
+            <ModeButton active={viewMode === 'focus' && !pathMode} onClick={() => { setViewMode('focus'); setPathMode(false); setPathNodes(null); }} icon={Focus}>人物脉络</ModeButton>
+            <ModeButton active={viewMode === 'all' && !pathMode} onClick={() => { setViewMode('all'); setPathMode(false); setPathNodes(null); }} icon={Maximize2}>全部探索</ModeButton>
+            <ModeButton active={viewMode === 'brain' && !pathMode} onClick={() => { if (!selectedName) toast.info('先点击一个角色，再看它的关系脑图'); else { setViewMode('brain'); setPathMode(false); setPathNodes(null); } }} icon={GitBranch}>脑图</ModeButton>
+            <ModeButton active={pathMode} onClick={() => { setPathMode(true); setViewMode('all'); }} icon={Route}>关系链</ModeButton>
           </div>
 
           {pathMode && (
@@ -487,6 +495,7 @@ function GraphDetail({
                         source: edge.source,
                         target: edge.target,
                         relation_type: edge.relationType,
+                        fact: edge.fact,  // M19：不传 fact 会误删同 source+target+relation_type 的所有边
                       })
                         .then((res) => {
                           if (res.ok) {

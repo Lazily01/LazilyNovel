@@ -3,7 +3,8 @@
  *
  * 行为：
  * - 章号 N 可编辑（数字），blur/Enter 时通过 onChapterNumberCommit 触发整体重排
- * - 标题输入框 blur/Enter 时持久化到 chapter.title
+ * - 标题输入框 blur/Enter 时持久化到 chapter.title（onTitleCommit -> 后端保存）
+ * - 标题输入每次 onChange 时通过 onTitleInput 实时同步到左侧目录（仅前端状态，不存后端）
  * - 标题/章号变化时通过 useEffect 同步外部 prop（章节切换/重排引起）
  */
 import { useEffect, useState } from 'react';
@@ -13,6 +14,7 @@ interface Props {
   title: string;
   maxNumber: number;
   onTitleCommit: (title: string) => void;
+  onTitleInput?: (title: string) => void;
   onChapterNumberCommit: (next: number) => void;
 }
 
@@ -21,10 +23,12 @@ export default function ChapterTitleBar({
   title,
   maxNumber,
   onTitleCommit,
+  onTitleInput,
   onChapterNumberCommit,
 }: Props) {
   const [titleDraft, setTitleDraft] = useState(title);
   const [numDraft, setNumDraft] = useState(String(chapterNumber));
+  const [titleFocused, setTitleFocused] = useState(false);
 
   useEffect(() => {
     setTitleDraft(title);
@@ -35,8 +39,15 @@ export default function ChapterTitleBar({
   }, [chapterNumber]);
 
   const commitTitle = () => {
+    setTitleFocused(false);
     const next = titleDraft.trim();
     if (next !== (title ?? '').trim()) onTitleCommit(next);
+    else if (next !== titleDraft) setTitleDraft(next);
+  };
+
+  const handleTitleChange = (raw: string) => {
+    setTitleDraft(raw);
+    onTitleInput?.(raw);
   };
 
   const commitNumber = () => {
@@ -73,7 +84,8 @@ export default function ChapterTitleBar({
       <span className="text-2xl font-bold text-stone-800 shrink-0">章</span>
       <input
         value={titleDraft}
-        onChange={(e) => setTitleDraft(e.target.value)}
+        onChange={(e) => handleTitleChange(e.target.value)}
+        onFocus={() => setTitleFocused(true)}
         onBlur={commitTitle}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
@@ -81,8 +93,10 @@ export default function ChapterTitleBar({
             (e.target as HTMLInputElement).blur();
           }
         }}
-        placeholder="请输入标题"
-        className="ml-3 flex-1 min-w-0 bg-transparent text-2xl font-bold text-stone-800 placeholder:text-stone-400 placeholder:font-normal outline-none border-none"
+        placeholder="请输入标题…"
+        className={`ml-3 flex-1 min-w-0 bg-transparent text-2xl font-bold text-stone-800 placeholder:text-stone-400 placeholder:font-normal outline-none border-b-2 pb-0.5 transition-colors ${
+          titleFocused ? 'border-emerald-400' : 'border-stone-200'
+        }`}
       />
     </div>
   );

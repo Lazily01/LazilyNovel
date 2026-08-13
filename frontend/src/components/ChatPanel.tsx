@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Send, Image, Square, MessageSquare, FileText, Save } from 'lucide-react';
+import { Send, Square, MessageSquare, FileText, Save } from 'lucide-react';
 import { chatStream, importNovel, type Chapter } from '../api';
 
 type Mode = 'chat' | 'import';
@@ -9,10 +9,9 @@ interface Props {
   chapter: Chapter | null;
   onMessageSent?: () => void;
   onChapterRefresh?: (chapterId: number) => void;
-  onGoToManga?: () => void;
 }
 
-export default function ChatPanel({ chapter, onMessageSent, onChapterRefresh, onGoToManga }: Props) {
+export default function ChatPanel({ chapter, onMessageSent, onChapterRefresh }: Props) {
   const [messages, setMessages] = useState<{ role: string; content: string }[]>([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
@@ -292,19 +291,6 @@ export default function ChatPanel({ chapter, onMessageSent, onChapterRefresh, on
                   {streamContent}
                   <span className="inline-block w-1.5 h-4 ml-0.5 bg-emerald-500 animate-pulse rounded-full" />
                 </div>
-              </div>
-            )}
-            {/* Mobile: Go to manga button */}
-            {onGoToManga && messages.length > 0 && !streaming && (
-              <div className="flex justify-center py-3">
-                <button
-                  onClick={onGoToManga}
-                  className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg
-                         bg-emerald-500 text-white transition hover:bg-emerald-600"
-                >
-                  <Image size={14} />
-                  查看漫画 / 生成分镜
-                </button>
               </div>
             )}
             <div ref={messagesEndRef} />

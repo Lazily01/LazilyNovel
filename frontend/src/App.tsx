@@ -2,13 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { BookOpenText } from 'lucide-react';
 import type { SidebarKey } from './components/Sidebar';
-import MangaPanel from './components/MangaPanel';
 import HomePage from './components/HomePage';
 import WritePage from './components/WritePage';
 import NovelWritePage from './components/NovelWritePage';
-import AIToolsPage from './components/AIToolsPage';
-import GeneralWritePage from './components/GeneralWritePage';
-import LabPage from './components/LabPage';
 import AnalysisBookshelf from './components/analysis/AnalysisBookshelf';
 import AnalysisDetail from './components/analysis/AnalysisDetail';
 import VolumeChapterTree from './components/VolumeChapterTree';
@@ -153,17 +149,13 @@ function App() {
     />
   ) : null;
 
-  // 侧边栏导航统一映射（原来每个页面重复 6 遍相同的 if 链）
+  // 侧边栏导航统一映射
   const navigate = useCallback((key: SidebarKey) => {
     if (key === 'home') nav.setView('home');
     else if (key === 'novel') nav.setView('novel-write');
     else if (key === 'settings') {
       nav.setView('analysis');
     }
-    else if (key === 'lab') nav.setView('lab');
-    else if (key === 'general') nav.setView('general-write');
-    else if (key === 'ai') nav.setView('ai-tools');
-    else if (key === 'manga') nav.openMangaWorkshop();
   }, [nav]);
 
   // ─── Loading ──────────────────────────────────────
@@ -186,7 +178,6 @@ function App() {
       <>
         <HomePage
           onSelectStory={nav.enterStory}
-          onOpenMangaWorkshop={() => nav.openMangaWorkshop()}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
         />
@@ -204,55 +195,6 @@ function App() {
         <NovelWritePage
           active="novel"
           onSelectStory={nav.enterStory}
-          onOpenMangaWorkshop={() => nav.openMangaWorkshop()}
-          onOpenApiKey={() => setApiKeyModalOpen(true)}
-          onNavigate={navigate}
-        />
-        <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
-        {confirmDialogNode}
-        <UserMenu />
-      </>
-    );
-  }
-
-  // ─── Experimental features ─────────────────────────
-  if (nav.view === 'lab') {
-    return (
-      <>
-        <LabPage
-          onOpenMangaWorkshop={() => nav.openMangaWorkshop()}
-          onOpenApiKey={() => setApiKeyModalOpen(true)}
-          onNavigate={navigate}
-        />
-        <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
-        {confirmDialogNode}
-        <UserMenu />
-      </>
-    );
-  }
-
-  // ─── AI Tools page ────────────────────────────────
-  if (nav.view === 'ai-tools') {
-    return (
-      <>
-        <AIToolsPage
-          active="ai"
-          onOpenApiKey={() => setApiKeyModalOpen(true)}
-          onNavigate={navigate}
-        />
-        <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
-        {confirmDialogNode}
-        <UserMenu />
-      </>
-    );
-  }
-
-  // ─── General write page ───────────────────────────
-  if (nav.view === 'general-write') {
-    return (
-      <>
-        <GeneralWritePage
-          active="general"
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
         />
@@ -347,17 +289,6 @@ function App() {
             onReorderChapters={ch.handleReorderChapters}
             onOpenApiKeySettings={() => setApiKeyModalOpen(true)}
             onGoToSettingsPage={() => nav.story && nav.enterAnalysisDetail(nav.story.id)}
-            // 漫画模式：右侧栏从「分析/设定/AI对话」三 Tab 换成 MangaPanel；
-            // 编辑器、章节列表、皮肤、选区气泡、AI 工具完全复用，与小说写作页一脉相承。
-            rightPanelOverride={
-              nav.mangaMode
-                ? ({ chapter }) => (
-                    <div className="h-full min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
-                      <MangaPanel chapter={chapter} onChapterRefresh={ch.refreshChapter} />
-                    </div>
-                  )
-                : undefined
-            }
           />
         </main>
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
@@ -367,11 +298,7 @@ function App() {
     );
   }
 
-  // ─── Editor view（已废弃） ─────────────────────────
-  // 旧版漫画工坊用 'editor' view，中间挂 ChatPanel + 右边 MangaPanel，
-  // 用户反馈那个中间编辑器"非常割裂"。F1 改造把漫画工坊改为复用 view='write' +
-  // mangaMode=true（rightPanelOverride 注入 MangaPanel），整段拼接被删除。
-  // 保留以下 fallback 仅用于：万一某处旧调用还在用 setView('editor')，回到首页。
+  // 未知 view 兜底回首页
   return (
     <div className="h-screen flex items-center justify-center text-stone-500">
       <button
