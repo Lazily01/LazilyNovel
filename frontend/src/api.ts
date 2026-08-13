@@ -11,7 +11,6 @@ import {
   chatStream as chatStreamNew,
   fetchAnnouncements,
   fetchDashboardStats,
-  generateMangaStream as generateMangaStreamNew,
   getChapterCharacters,
   listChapterRefs,
   saveChapterCharacters,
@@ -21,9 +20,6 @@ import {
   setColorMode as setColorModeNew,
   getImageCount as getImageCountNew,
   setImageCount as setImageCountNew,
-  getScenes as getScenesNew,
-  generateScenes as generateScenesNew,
-  updateScenes as updateScenesNew,
   exportStory as exportStoryNew,
   exportStoryMarkdown as exportStoryMarkdownNew,
   exportStoryTxt as exportStoryTxtNew,
@@ -46,7 +42,6 @@ export type {
   Volume,
   Chapter,
   ChatMessage,
-  MangaImage,
   ChapterCharacters,
   ColorMode,
   AiAssistAction,
@@ -125,9 +120,6 @@ export {
   saveChapterContent,
   reorderChapters,
   resetChapterCharacters,
-  // 漫画
-  regenerateImage,
-  updateScenes,
   // 参考图
   listStoryRefs,
   uploadStoryRef,
@@ -161,34 +153,11 @@ export {
   analyzeMindmap,
 } from './lib/api';
 
-/**
- * 旧版 MangaProgress 形态：event.type 字符串 + event.data 强类型字段。
- * 数据字段在不同 event type 下有不同含义，旧组件按 type 分支后访问，
- * 这里都标 required 让 TS 不报错；运行时的容错由组件自己负责。
- */
-export interface MangaProgress {
-  type: string;
-  event?: string;
-  data: {
-    image_number: number;
-    image_path: string;
-    prompt: string;
-    current: number;
-    total: number;
-    error: string;
-    message: string;
-    scenes: string[];
-    [k: string]: unknown;
-  };
-}
-
 // ─── 类型别名 ───────────────────────────────────────
 export type AIAction = AiAssistAction;
 export type AnnouncementsPayload = AnnouncementsResponse;
 export type RefSource = NonNullable<RefImagesResponse['source']>;
 export type CharacterSource = 'chapter' | 'asset_group' | 'story' | 'none';
-export const ALLOWED_IMAGE_COUNTS = [4, 6, 8, 10, 12, 15, 20] as const;
-export const DEFAULT_IMAGE_COUNT = 10;
 
 // ─── 函数别名（同形态） ──────────────────────────
 export const getDashboardStats = fetchDashboardStats;
@@ -211,18 +180,6 @@ export async function getImageCount(chapterId: number): Promise<number> {
   return r.image_count;
 }
 export const setImageCount = setImageCountNew;
-
-export async function getScenes(chapterId: number): Promise<string[]> {
-  const r = await getScenesNew(chapterId);
-  return r.scenes || [];
-}
-
-export async function generateScenes(chapterId: number, signal?: AbortSignal): Promise<string[]> {
-  const r = await generateScenesNew(chapterId, signal);
-  return r.scenes || [];
-}
-
-export const saveScenes = updateScenesNew;
 
 export async function uploadStoryCover(storyId: number, base64Image: string): Promise<string> {
   const r = await uploadStoryCoverNew(storyId, base64Image);
@@ -510,71 +467,6 @@ export function streamInlineComplete(
   return ctrl;
 }
 
-export function generateMangaStream(
-  chapterId: number,
-  onEvent: (ev: MangaProgress) => void,
-): AbortController {
-  const ctrl = new AbortController();
-  const quality = getImageQuality();
-  (async () => {
-    // 仅在「网络层异常」时有限重试（连接被中断/超时），
-    // 流正常结束但未收 done/error 时不重连：后端 job 可能已完成，
-    // 此时重连会触发 start_or_attach_job 启动新任务 = 重复扣费。
-    let attempts = 0;
-    const MAX = 3;
-    while (!ctrl.signal.aborted && attempts < MAX) {
-      attempts++;
-      try {
-        for await (const ev of generateMangaStreamNew(chapterId, ctrl.signal, { quality })) {
-          let data: Record<string, unknown> = {};
-          try {
-            data = ev.data ? JSON.parse(ev.data) : {};
-          } catch {
-            data = { raw: ev.data };
-          }
-          // 旧组件使用 event.type，新组件使用 event.event；都兼容
-          onEvent({ type: ev.event, event: ev.event, data: data as MangaProgress['data'] });
-          if (ev.event === 'done' || ev.event === 'error') return;
-        }
-        // 流正常结束：任务已在服务端收敛（完成/失败/取消），不再重发生成请求
-        return;
-      } catch (err) {
-        void err;
-        if (ctrl.signal.aborted) return;
-        await new Promise((r) => setTimeout(r, 3000));
-      }
-    }
-  })();
-  return ctrl;
-}
-
-// ─── 客户端 UI 偏好（image_quality 不算机密，仍存 localStorage） ────
-const LS_IMAGE_QUALITY = 'lazilynovel.imageQuality';
-export const IMAGE_QUALITY_CHANGE_EVENT = 'lazilynovel:image-quality-change';
-
 export const DEEPSEEK_USAGE_URL = 'https://platform.deepseek.com/usage';
 export const QWEN_CONSOLE_URL = 'https://bailian.console.aliyun.com/';
 export const IMAGE2_CONSOLE_URL = 'https://api.duojie.games/console/token';
-
-export const IMAGE_QUALITY_OPTIONS: { value: 'low' | 'medium' | 'high' | 'auto'; label: string; desc: string }[] = [
-  { value: 'low', label: '省钱', desc: '~5分/张，30-60秒' },
-  { value: 'medium', label: '标准', desc: '~4毛/张，1-2分钟' },
-  { value: 'high', label: '精美', desc: '~1.3元/张，4-5分钟' },
-  { value: 'auto', label: '自动', desc: '由模型决定' },
-];
-
-export type ImageQuality = 'low' | 'medium' | 'high' | 'auto';
-
-export function getImageQuality(): ImageQuality {
-  const v = localStorage.getItem(LS_IMAGE_QUALITY);
-  return v === 'low' || v === 'high' || v === 'auto' ? v : 'medium';
-}
-
-export function setImageQuality(quality: ImageQuality): void {
-  localStorage.setItem(LS_IMAGE_QUALITY, quality);
-  try {
-    window.dispatchEvent(new Event(IMAGE_QUALITY_CHANGE_EVENT));
-  } catch {
-    // ignore
-  }
-}

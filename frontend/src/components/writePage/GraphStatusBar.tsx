@@ -34,6 +34,7 @@ import {
   type GraphBuildTaskStarted,
   type GraphStatus,
 } from '../../lib/api/stories';
+import type { Volume } from '../../lib/api/stories';
 
 interface Props {
   storyId: number;
@@ -41,6 +42,8 @@ interface Props {
   currentChapterId?: number | null;
   /** 当前卷 id（用于"构建当前卷"）；为 null 时该选项禁用 */
   currentVolumeId?: number | null;
+  /** 作品全部卷，供用户选择要同步的卷 */
+  volumes?: Volume[];
   /** 当前章节总数（用于全量构建的风险提示估算） */
   chaptersCount?: number;
   /** 图谱构建完成后回调（让设定面板刷新实体） */
@@ -55,6 +58,7 @@ export default function GraphStatusBar({
   storyId,
   currentChapterId,
   currentVolumeId,
+  volumes = [],
   chaptersCount,
   onGraphBuilt,
   onOpenGraph,
@@ -66,7 +70,7 @@ export default function GraphStatusBar({
   const [buildMessage, setBuildMessage] = useState<string>('');
   const [confirmFull, setConfirmFull] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
-  const [parallelBatch, setParallelBatch] = useState(3);
+  const [parallelBatch, setParallelBatch] = useState(1);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // 全量构建确认弹窗打开期间暂存的并行度（弹窗确认后传给 startBuild）
   const pendingParallel = useRef<number | undefined>(undefined);
@@ -105,6 +109,7 @@ export default function GraphStatusBar({
     })();
     return () => {
       cancelled = true;
+      stopPoll();  // M27：清掉旧故事的轮询 interval，避免切故事后旧轮询触发错误故事的状态更新
     };
   }, [storyId]);
 
@@ -119,17 +124,22 @@ export default function GraphStatusBar({
         if (task.status === 'completed') {
           stopPoll();
           setBuilding(false);
-          const result = task.result as { cancelled?: boolean; failed_details?: Array<{ name?: string; error?: string }> } | undefined;
+          const result = task.result as {
+            cancelled?: boolean;
+            failed_chunks?: number;
+            failed_details?: Array<{ name?: string; error?: string }>;
+          } | undefined;
           if (result?.cancelled) {
             // 中断 ≠ 成功：告知已中断，保留已灌入的章节
             toast.info('已中断，保留已灌入的章节');
           } else {
             const failed = result?.failed_details ?? [];
-            if (failed.length > 0) {
+            const failedCount = result?.failed_chunks ?? failed.length;
+            if (failedCount > 0) {
               const names = failed.map((f) => f.name).filter(Boolean).join('、');
               const firstError = failed[0]?.error;
               toast.warning(
-                `同步完成，但 ${failed.length} 段灌入失败`,
+                `同步完成，但 ${failedCount} 段灌入失败`,
                 { description: firstError ? `原因：${firstError.slice(0, 120)}` : (names ? `失败章节：${names.slice(0, 100)}` : undefined) },
               );
             } else {
@@ -158,14 +168,15 @@ export default function GraphStatusBar({
 
   useEffect(() => () => stopPoll(), []);
 
-  const startBuild = async (kind: BuildKind, parallelBatch?: number) => {
+  const startBuild = async (kind: BuildKind, parallelBatch?: number, selectedVolumeId?: number | null) => {
     if (building) return;
     if (kind === 'chapter' && !currentChapterId) {
       toast.info('请先打开一个章节');
       return;
     }
-    if (kind === 'volume' && !currentVolumeId) {
-      toast.info('当前章节不属于任何卷');
+    const volumeId = selectedVolumeId ?? currentVolumeId;
+    if (kind === 'volume' && !volumeId) {
+      toast.info('请先选择要同步的卷');
       return;
     }
     setBuilding(true);
@@ -175,8 +186,8 @@ export default function GraphStatusBar({
       let result: GraphBuildTaskStarted | undefined;
       if (kind === 'chapter' && currentChapterId) {
         result = await buildChapterGraph(storyId, currentChapterId, parallelBatch);
-      } else if (kind === 'volume' && currentVolumeId) {
-        result = await buildVolumeGraph(storyId, currentVolumeId, parallelBatch);
+      } else if (kind === 'volume' && volumeId) {
+        result = await buildVolumeGraph(storyId, volumeId, parallelBatch);
       } else {
         result = await buildStoryGraph(storyId, parallelBatch);
       }
@@ -283,23 +294,34 @@ export default function GraphStatusBar({
               <SyncExplainDialog
                 currentChapterId={currentChapterId}
                 currentVolumeId={currentVolumeId}
+                volumes={volumes}
                 chaptersCount={chaptersCount}
                 parallelBatch={parallelBatch}
                 onParallelBatchChange={setParallelBatch}
                 onClose={() => setInfoOpen(false)}
-                onPick={(kind, pickedParallel) => {
+                onPick={(kind, pickedParallel, pickedVolumeId) => {
                   setInfoOpen(false);
                   if (kind === 'full') {
                     setConfirmFull(true);
                     pendingParallel.current = pickedParallel;
                   } else {
-                    startBuild(kind, pickedParallel);
+                    startBuild(kind, pickedParallel, pickedVolumeId);
                   }
                 }}
               />
             )}
           </div>
         </div>
+        {confirmFull && (
+          <ConfirmFullDialog
+            chaptersCount={chaptersCount ?? 0}
+            onCancel={() => setConfirmFull(false)}
+            onConfirm={() => {
+              setConfirmFull(false);
+              startBuild('full', pendingParallel.current);
+            }}
+          />
+        )}
       </div>
     );
   }
@@ -323,17 +345,18 @@ export default function GraphStatusBar({
             <SyncExplainDialog
               currentChapterId={currentChapterId}
               currentVolumeId={currentVolumeId}
+              volumes={volumes}
               chaptersCount={chaptersCount}
               parallelBatch={parallelBatch}
               onParallelBatchChange={setParallelBatch}
               onClose={() => setInfoOpen(false)}
-              onPick={(kind, pickedParallel) => {
+              onPick={(kind, pickedParallel, pickedVolumeId) => {
                 setInfoOpen(false);
                 if (kind === 'full') {
                   setConfirmFull(true);
                   pendingParallel.current = pickedParallel;
                 } else {
-                  startBuild(kind, pickedParallel);
+                  startBuild(kind, pickedParallel, pickedVolumeId);
                 }
               }}
             />
@@ -362,6 +385,7 @@ export default function GraphStatusBar({
 function SyncExplainDialog({
   currentChapterId,
   currentVolumeId,
+  volumes,
   chaptersCount,
   parallelBatch,
   onParallelBatchChange,
@@ -370,16 +394,24 @@ function SyncExplainDialog({
 }: {
   currentChapterId?: number | null;
   currentVolumeId?: number | null;
+  volumes: Volume[];
   chaptersCount?: number;
   parallelBatch: number;
   onParallelBatchChange: (value: number) => void;
   onClose: () => void;
-  onPick: (kind: BuildKind, parallelBatch?: number) => void;
+  onPick: (kind: BuildKind, parallelBatch?: number, volumeId?: number | null) => void;
 }) {
-  // 费用预估：每章 ≈ 2.5 万 token（输入 2 万 + 输出 5 千），
-  // 按 DeepSeek 单价估算（输入 1 元/M、输出 3 元/M）。
-  const estimatedTokens = chaptersCount ? Math.round(chaptersCount * 2.5) : 0;
-  const estimatedCost = chaptersCount ? (chaptersCount * 0.035).toFixed(2) : '0.00';
+  const [selectedVolumeId, setSelectedVolumeId] = useState<number | null>(
+    currentVolumeId ?? volumes[0]?.id ?? null,
+  );
+
+  useEffect(() => {
+    if (selectedVolumeId && volumes.some((volume) => volume.id === selectedVolumeId)) return;
+    setSelectedVolumeId(currentVolumeId ?? volumes[0]?.id ?? null);
+  }, [currentVolumeId, volumes, selectedVolumeId]);
+
+  const selectedVolume = volumes.find((volume) => volume.id === selectedVolumeId);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={onClose}>
       <div
@@ -401,17 +433,34 @@ function SyncExplainDialog({
           <ExplainOption
             icon={FileText}
             label="同步当前章节"
-            hint="推荐 · 约 10-30 秒，只同步正在写的这一章"
+            hint="推荐 · 约 3-8 分钟，只同步正在写的这一章"
             disabled={!currentChapterId}
-            onClick={() => onPick('chapter')}
+            onClick={() => onPick('chapter', parallelBatch)}
           />
           <ExplainOption
             icon={Layers}
-            label="同步当前卷"
-            hint="复盘一卷时用 · 约 1-3 分钟"
-            disabled={!currentVolumeId}
-            onClick={() => onPick('volume')}
+            label="同步选择的卷"
+            hint={selectedVolume ? `同步「${selectedVolume.title}」· 按章节数量计算，可能需要较长时间` : '请先选择一个卷'}
+            disabled={!selectedVolumeId}
+            onClick={() => onPick('volume', parallelBatch, selectedVolumeId)}
           />
+          {volumes.length > 0 && (
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-stone-100 px-3 py-2">
+              <span className="text-xs font-semibold text-stone-700">同步卷</span>
+              <select
+                value={selectedVolumeId ?? ''}
+                onChange={(event) => setSelectedVolumeId(Number(event.target.value) || null)}
+                className="h-8 min-w-0 max-w-[190px] rounded-lg border border-stone-200 bg-white px-2 text-xs text-stone-600 outline-none transition focus:border-emerald-500"
+                aria-label="选择同步卷"
+              >
+                {volumes.map((volume) => (
+                  <option key={volume.id} value={volume.id}>
+                    第{volume.volume_number}卷 · {volume.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="my-1 h-px bg-stone-100" />
           <ExplainOption
             icon={BookOpen}
@@ -424,7 +473,7 @@ function SyncExplainDialog({
             <div className="min-w-0">
               <div className="text-xs font-semibold text-stone-700">并行章节数</div>
               <div className="text-[10px] text-stone-400 leading-snug">
-                越高越快，但更易触发限流（429）。慢速端点建议 1-2。
+                1 最能保持前后章节上下文；越高越快，但更易触发限流（429）。
               </div>
             </div>
             <select
@@ -433,9 +482,9 @@ function SyncExplainDialog({
               className="h-8 shrink-0 rounded-lg border border-stone-200 bg-white px-2 text-xs text-stone-600 outline-none transition focus:border-emerald-500"
               aria-label="并行章节数"
             >
-              <option value={1}>1（最稳）</option>
+              <option value={1}>1（默认/最稳）</option>
               <option value={2}>2</option>
-              <option value={3}>3（默认）</option>
+              <option value={3}>3（较快）</option>
               <option value={5}>5（较快）</option>
               <option value={8}>8（最快）</option>
             </select>
@@ -443,9 +492,9 @@ function SyncExplainDialog({
           {chaptersCount ? (
             <div className="flex items-center gap-1.5 rounded-xl bg-stone-50 px-3 py-2 text-[10px] text-stone-500">
               <span className="font-medium text-stone-600">
-                预计消耗约 {estimatedTokens} 万 token（约 ¥{estimatedCost}）
+                共 {chaptersCount} 章，整部正文都会参与同步
               </span>
-              <span>· 按每章 2.5 万 token 估算</span>
+              <span>· 长章节会按句子边界分段</span>
             </div>
           ) : null}
         </div>
@@ -509,8 +558,6 @@ function ConfirmFullDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  // 粗略估算：每章 1-4 分钟（含并行/限流波动），按 2 分钟算
-  const estMinutes = Math.max(1, Math.round(chaptersCount * 2));
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
       <div className="bg-white rounded-2xl shadow-xl max-w-sm w-full mx-4 p-5">
@@ -519,13 +566,12 @@ function ConfirmFullDialog({
           <div>
             <div className="text-sm font-bold text-stone-900">确认同步整部作品？</div>
             <p className="mt-1 text-xs text-stone-600 leading-relaxed">
-              这部作品有 <b>{chaptersCount}</b> 章。完整同步预计需要约{' '}
-              <b>{estMinutes} 分钟</b>，期间会占用模型额度。
+              这部作品有 <b>{chaptersCount}</b> 章。完整同步会按全部正文分段处理，并占用模型额度。
             </p>
             <p className="mt-1.5 text-xs text-stone-500 leading-relaxed">
               建议先用「同步当前章节」确认效果，再决定是否同步整部作品。
               <br />
-              超过 200k 字的章节会被自动截断（前面的优先）。
+              每个章节会在句子边界切成约 4,000 字的小段；不会跳过中间章节。
             </p>
           </div>
         </div>

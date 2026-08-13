@@ -3,7 +3,7 @@
  *
  * 从 WritePage.tsx 提取：角色增删改查、图谱发现角色同步、模式切换。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { streamAIChat } from '../../api';
 import { listGraphCharacters, type GraphCharacter } from '../../lib/api/stories';
@@ -25,8 +25,11 @@ export function useCharacterCRUD({ characterPanel, setWriteMode, storyId }: Opts
   const [generatingRole, setGeneratingRole] = useState<CharacterRoleType | null>(null);
 
   // ── 图谱角色同步：首次加载时从 Neo4j 拉已发现角色 ──
+  // M25：用 syncedStoryId ref 取代 characters.length 守卫，避免用户删空角色后触发重新导入。
+  const syncedStoryId = useRef<number | null>(null);
   useEffect(() => {
-    if (!storyId || characters.length > 0) return;
+    if (!storyId || syncedStoryId.current === storyId) return;
+    syncedStoryId.current = storyId;
     let cancelled = false;
     (async () => {
       try {
@@ -56,7 +59,7 @@ export function useCharacterCRUD({ characterPanel, setWriteMode, storyId }: Opts
       } catch { /* silent */ }
     })();
     return () => { cancelled = true; };
-  }, [storyId, characters.length, setCharacters]);
+  }, [storyId, setCharacters]);
 
   // ── 图谱/AI 发现角色回调 ──
   const handleCharactersDiscovered = useCallback((discovered: GraphCharacter[]) => {

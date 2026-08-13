@@ -6,6 +6,7 @@ import { Loader2, BookOpen, ChevronDown, ChevronUp, Pencil } from 'lucide-react'
 import { toast } from 'sonner';
 import type { ForeshadowingTransition } from '../../lib/api/stories';
 import { listForeshadowing, updateForeshadowingStatus } from '../../lib/api/stories';
+import { parseAttrs } from '../settings/helpers';
 
 interface ForeshadowingItem {
   uuid: string;
@@ -39,7 +40,11 @@ export default function ForeshadowingPanel({ storyId }: Props) {
     setLoading(true);
     try {
       const data = await listForeshadowing(storyId);
-      setItems(data.foreshadowing as ForeshadowingItem[]);
+      // attributes 在 Neo4j 里是 JSON 字符串，解析成对象（否则 .related_characters 等取不到）
+      setItems((data.foreshadowing as ForeshadowingItem[]).map((item) => ({
+        ...item,
+        attributes: parseAttrs(item.attributes),
+      })));
     } catch (err) {
       toast.error('伏笔加载失败', { description: err instanceof Error ? err.message : '请稍后重试' });
     } finally {

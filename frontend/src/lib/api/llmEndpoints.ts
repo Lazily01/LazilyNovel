@@ -45,7 +45,9 @@ export interface LLMTestResult {
   message: string;
   /** 模型是否支持 response_format json_schema（图谱构建高质量模式） */
   json_schema_supported?: boolean | null;
-  /** 测试通过但存在警告（如模型不支持 json_schema） */
+  /** 模型是否支持 reranker 参数 logprobs/top_logprobs/logit_bias（图谱检索重排序） */
+  reranker_supported?: boolean | null;
+  /** 测试通过但存在警告（如模型不支持 json_schema / reranker） */
   warning?: string | null;
 }
 

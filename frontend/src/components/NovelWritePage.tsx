@@ -19,7 +19,6 @@ import ImportNovelDialog from './ImportNovelDialog';
 
 interface Props {
   onSelectStory: (story: Story) => void;
-  onOpenMangaWorkshop: () => void;
   onOpenApiKey: () => void;
   onNavigate: (key: SidebarKey) => void;
   active: SidebarKey;
@@ -171,7 +170,7 @@ function RecentWorkRow({ story, onWrite }: { story: Story; onWrite: () => void }
 
 // ─── 主页面 ──────────────────────────────────────────────
 
-export default function NovelWritePage({ onSelectStory, onOpenMangaWorkshop, onOpenApiKey, onNavigate, active }: Props) {
+export default function NovelWritePage({ onSelectStory, onOpenApiKey, onNavigate, active }: Props) {
   const [stories, setStories] = useState<Story[]>([]);
   const [loading, setLoading] = useState(true);
   const [showNew, setShowNew] = useState(false);
@@ -214,10 +213,7 @@ export default function NovelWritePage({ onSelectStory, onOpenMangaWorkshop, onO
 
       <Sidebar
         active={active}
-        onChange={(key) => {
-          if (key === 'manga') onOpenMangaWorkshop();
-          else onNavigate(key);
-        }}
+        onChange={(key) => onNavigate(key)}
         onOpenApiKey={onOpenApiKey}
       />
 

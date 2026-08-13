@@ -24,6 +24,7 @@ import {
 import ResizeBar from '../components/ResizeBar';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { RightAssistant } from './writePage/AssistantPanels';
+import CharacterSnapshotPopover from './writePage/CharacterSnapshotPopover';
 import { CharacterListEditorPanel, CharacterEditPanel } from './writePage/CharacterPanels';
 import WritePageEditor from './writePage/WritePageEditor';
 import { type WriteMode } from './writePage/types';
@@ -50,7 +51,6 @@ interface Props {
   onOpenApiKeySettings?: () => void;
   /** 跳转到独立「设定」页（走向预测的同步记忆引导用） */
   onGoToSettingsPage?: () => void;
-  rightPanelOverride?: (ctx: { chapter: Chapter | null }) => React.ReactNode;
 }
 
 export default function WritePage({
@@ -65,7 +65,6 @@ export default function WritePage({
   onReorderChapters,
   onOpenApiKeySettings,
   onGoToSettingsPage,
-  rightPanelOverride,
 }: Props) {
   // ── Chapter state ──
   const [chaptersFallback, setChaptersFallback] = useState<Chapter[]>([]);
@@ -99,6 +98,9 @@ export default function WritePage({
   const [pendingAskQuote, setPendingAskQuote] = useState<{
     text: string; from: number; to: number; capturedAt: number;
   } | null>(null);
+
+  // ── 角色现状快照（编辑器选中角色名 → 查状态） ──
+  const [snapshotName, setSnapshotName] = useState<string | null>(null);
 
   // ── Hooks ──
   const onMissingKey = useCallback(() => setMissingKeyDialog(true), []);
@@ -144,8 +146,9 @@ export default function WritePage({
     debouncedSave(currentIdRef.current, html);
     const plainText = editor.getText();
     setWordCount(plainText.replace(/\s+/g, '').length);
+    if (aiCard.aiBusy) return;  // L7：AI 续写插入 chunk 时不触发内联补全，避免并发请求
     triggerInlineComplete(editor);
-  }, [debouncedSave, triggerInlineComplete]);
+  }, [debouncedSave, triggerInlineComplete, aiCard.aiBusy]);
 
   const handleEditorReady = useCallback((editor: EditorInstance | null) => {
     const prev = editorRef.current;
@@ -188,6 +191,11 @@ export default function WritePage({
     catch (err: unknown) { toast.error('保存标题失败', { description: err instanceof Error ? err.message : '未知错误' }); }
   }, [onTitleChange]);
 
+  const handleTitleInput = useCallback((nextTitle: string) => {
+    const cid = currentIdRef.current;
+    onTitleChange?.(cid, nextTitle);
+  }, [onTitleChange]);
+
   const handleChapterNumberCommit = useCallback((nextNumber: number) => {
     const cid = currentIdRef.current;
     const currentChapter = chapters.find((c) => c.id === cid);
@@ -209,6 +217,13 @@ export default function WritePage({
   const currentChapter = currentIndex >= 0 ? chapters[currentIndex] : initialChapter;
 
   // ── RightPanel props ──
+  // getChapterContent 用 useCallback 稳定引用：避免下游（如自动一致性检查 effect）
+  // 把它放进依赖数组后，每次按键重渲染都重跑 effect、清掉延时，导致检查永不触发。
+  // 只读 editorRef.current（ref），空依赖安全。
+  const getChapterContent = useCallback(() => {
+    const ed = editorRef.current;
+    return ed ? ed.getText() : '';
+  }, []);
   const rightPanelProps = {
     collapsed: false,
     onToggle: (() => {}) as () => void,
@@ -217,7 +232,7 @@ export default function WritePage({
     storyDescription: story.description ?? undefined,
     storyGenre: story.genre ?? undefined,
     storyEra: story.era ?? undefined,
-    getChapterContent: () => { const ed = editorRef.current; return ed ? ed.getText() : ''; },
+    getChapterContent,
   };
 
   const fullRightPanelProps = {
@@ -246,11 +261,30 @@ export default function WritePage({
       if (!found) toast.error('未找到原文，请手动替换');
       else toast.success('已替换');
     },
+    onHighlightSentence: (sentence: string) => {
+      const ed = editorRef.current;
+      if (!ed) return;
+      let found = false;
+      ed.state.doc.descendants((node, nodePos) => {
+        if (found) return false;
+        if (node.isText && node.text) {
+          const localIdx = node.text.indexOf(sentence);
+          if (localIdx !== -1) {
+            const start = nodePos + localIdx;
+            const end = start + sentence.length;
+            ed.chain().focus().setTextSelection({ from: start, to: end }).run();
+            found = true;
+            return false;
+          }
+        }
+      });
+      if (!found) toast.error('未在当前章节中找到该句');
+    },
   };
 
   return (
     <div className="h-full text-stone-800 pr-3 pb-3 pl-3 pt-3">
-      <PanelGroup direction="horizontal" autoSaveId="lazilynovel.write.layout.v1" className="h-full">
+      <PanelGroup direction="horizontal" autoSaveId="lazilynovel.write.layout.v2" className="h-full">
         {chapterNav ? (
           <>
             <Panel defaultSize={16} minSize={12} maxSize={28} className="hidden md:block">
@@ -304,6 +338,7 @@ export default function WritePage({
               onAiCardInsertAfter={aiCard.handleAiCardInsertAfter}
               onAiCardClose={aiCard.closeAiCard}
               onTitleCommit={handleTitleCommit}
+              onTitleInput={handleTitleInput}
               onChapterNumberCommit={handleChapterNumberCommit}
               prevChapter={prevChapter}
               nextChapter={nextChapter}
@@ -314,6 +349,7 @@ export default function WritePage({
                 if (!aiAssistantOpen) setAiAssistantOpen(true);
                 setPendingAskQuote({ text: selection.text, from: selection.from, to: selection.to, capturedAt: Date.now() });
               }}
+              onCheckCharacter={(name) => setSnapshotName(name)}
               editorInstance={editorInstance}
               editorScrollRef={editorScrollRef}
             />
@@ -323,18 +359,12 @@ export default function WritePage({
         {aiAssistantOpen ? (
           <>
             <ResizeBar />
-            <Panel defaultSize={20} minSize={14} maxSize={36}>
-              {rightPanelOverride ? (
-                rightPanelOverride({ chapter: currentChapter })
-              ) : (
-                <RightAssistant {...fullRightPanelProps} collapsed={false} onToggle={() => setAiAssistantOpen(false)} />
-              )}
+            <Panel defaultSize={24} minSize={18} maxSize={36} className="px-1">
+              <RightAssistant {...fullRightPanelProps} collapsed={false} onToggle={() => setAiAssistantOpen(false)} />
             </Panel>
           </>
         ) : (
-          rightPanelOverride ? null : (
-            <RightAssistant {...rightPanelProps} collapsed onToggle={() => setAiAssistantOpen(true)} />
-          )
+          <RightAssistant {...rightPanelProps} collapsed onToggle={() => setAiAssistantOpen(true)} />
         )}
       </PanelGroup>
 
@@ -356,11 +386,7 @@ export default function WritePage({
               <button onClick={() => setMobileAIOpen(false)} className="text-stone-400 hover:text-stone-600">✕</button>
             </div>
             <div className="flex-1 overflow-y-auto">
-              {rightPanelOverride ? (
-                rightPanelOverride({ chapter: currentChapter })
-              ) : (
-                <RightAssistant {...fullRightPanelProps} collapsed={false} onToggle={() => setMobileAIOpen(false)} />
-              )}
+              <RightAssistant {...fullRightPanelProps} collapsed={false} mobile onToggle={() => setMobileAIOpen(false)} />
             </div>
           </div>
         )}
@@ -392,6 +418,15 @@ export default function WritePage({
         onConfirm={() => { setMissingKeyDialog(false); onOpenApiKeySettings?.(); }}
         onCancel={() => setMissingKeyDialog(false)}
       />
+
+      {/* 角色现状快照弹层（编辑器选中角色名触发） */}
+      {snapshotName && (
+        <CharacterSnapshotPopover
+          storyId={story.id}
+          name={snapshotName}
+          onClose={() => setSnapshotName(null)}
+        />
+      )}
     </div>
   );
 }

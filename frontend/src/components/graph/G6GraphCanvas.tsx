@@ -26,6 +26,12 @@ export interface G6GraphEdge {
   valid: boolean;
 }
 
+// H11：同节点对间可能有多条边（不同 fact），ID 含 relationType+fact 区分，
+// 避免 source->target 碰撞导致 G6 静默丢弃。纯内容派生，数据 effect 与状态 effect 共用。
+function edgeId(e: Pick<G6GraphEdge, 'source' | 'target' | 'relationType' | 'fact'>): string {
+  return `${e.source}->${e.target}#${e.relationType}|${e.fact}`;
+}
+
 const NODE_COLORS: Record<string, string> = {
   Character: '#0f766e',
   Person: '#0f766e',
@@ -188,7 +194,7 @@ export default function G6GraphCanvas({ nodes, edges, selectedName, pathNodes, l
       edges: edges
         .filter((e) => e.valid)
         .map((e) => ({
-          id: `${e.source}->${e.target}`,
+          id: edgeId(e),
           source: e.source,
           target: e.target,
           data: { relationType: e.relationType, fact: e.fact },
@@ -227,7 +233,7 @@ export default function G6GraphCanvas({ nodes, edges, selectedName, pathNodes, l
     const selected = selectedRef.current;
     const path = pathRef.current;
 
-    const edgeIds = edges.map((e) => `${e.source}->${e.target}`);
+    const edgeIds = edges.map((e) => edgeId(e));
     const nodeIds = nodes.map((n) => n.name);
 
     // 批量重置所有状态（G6 v5 无 'all' 选择器，用 Record 批量形式）
@@ -250,7 +256,7 @@ export default function G6GraphCanvas({ nodes, edges, selectedName, pathNodes, l
       });
       const edgeStates: Record<string, string[]> = {};
       edges.forEach((e) => {
-        const id = `${e.source}->${e.target}`;
+        const id = edgeId(e);
         if (e.source === selected || e.target === selected) edgeStates[id] = ['active'];
         else if (!(neighborNames.has(e.source) && neighborNames.has(e.target))) edgeStates[id] = ['dimmed'];
         else edgeStates[id] = [];
@@ -264,7 +270,7 @@ export default function G6GraphCanvas({ nodes, edges, selectedName, pathNodes, l
       });
       const edgeStates: Record<string, string[]> = {};
       edges.forEach((e) => {
-        const id = `${e.source}->${e.target}`;
+        const id = edgeId(e);
         edgeStates[id] = path.has(e.source) && path.has(e.target) ? ['active'] : ['dimmed'];
       });
       void graph.setElementState({ ...nodeStates, ...edgeStates });

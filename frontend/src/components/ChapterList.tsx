@@ -48,7 +48,7 @@ export default function ChapterList({
               <button
                 key={chapter.id}
                 onClick={() => onPick(chapter, idx)}
-                title={`第 ${chapter.chapter_number} 话`}
+                title={`第 ${chapter.chapter_number} 章`}
                 className={`w-8 h-8 rounded-lg text-[11px] font-bold tabular-nums flex items-center justify-center transition shrink-0 ${
                   active
                     ? 'bg-emerald-500 text-white shadow-sm'
@@ -114,7 +114,7 @@ export default function ChapterList({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate">第 {chapter.chapter_number} 话</span>
+                    <span className="truncate">第 {chapter.chapter_number} 章</span>
                     {showCharCount && charCount > 0 && (
                       <span className="text-[10px] text-stone-400 tabular-nums shrink-0">
                         {charCount}

@@ -6,6 +6,7 @@ import {
   Box,
   BookOpen,
   Clock,
+  CircleHelp,
   Feather,
   GitBranch,
   IdCard,
@@ -20,9 +21,10 @@ import {
 } from 'lucide-react';
 import type { AIAction } from '../../api';
 
-export type AssistantTab = 'analysis' | 'settings' | 'chat';
+export type AssistantTab = 'analysis' | 'chat';
 export type WriteMode = 'chapter' | 'characters' | 'characterEdit';
 export type CharacterRoleType = 'main' | 'secondary';
+export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 export interface AssistantStudioItem {
   title: string;
@@ -89,6 +91,7 @@ export const ASSISTANT_SETTING_ITEMS: AssistantSettingItem[] = [
   { title: '地点', icon: MapPin },
   { title: '物品', icon: Box },
   { title: '事件', icon: Clock },
+  { title: '其他', icon: CircleHelp },
 ];
 
 export const CHARACTER_OPTIONS: CharacterOption[] = [];

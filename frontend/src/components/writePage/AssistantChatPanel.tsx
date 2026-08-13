@@ -9,7 +9,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { MessageCircle, Quote, X, Sparkles, Send, Plus, Loader2, Trash2, ChevronDown, Square } from 'lucide-react';
+import remarkGfm from 'remark-gfm';
+import { MessageCircle, Quote, X, Sparkles, Send, Plus, Loader2, Trash2, ChevronDown, Square, Search, PenLine, BrainCircuit } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   listConversations,
@@ -62,18 +63,24 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [convListOpen, setConvListOpen] = useState(false);
-  const [toolMsg, setToolMsg] = useState<string | null>(null);
-  const [reasoningText, setReasoningText] = useState('');
+  const [agentStatus, setAgentStatus] = useState<string | null>(null);
   const lastQuoteRef = useRef<number | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const streamCtrlRef = useRef<AbortController | null>(null);
+  const requestTokenRef = useRef(0);
+  const loadTokenRef = useRef(0);
+  const stickToBottomRef = useRef(true);
   const storyIdRef = useRef(storyId);
   storyIdRef.current = storyId;
 
   const activeTitle = conversations.find((c) => c.id === activeConvId)?.title ?? '新对话';
 
   const openConversation = useCallback(async (convId: number) => {
+    const requestedStoryId = storyIdRef.current;
     try {
       const detail = await getConversation(convId);
+      if (storyIdRef.current !== requestedStoryId) return;
       setActiveConvId(detail.id);
       setMessages(detail.messages);
       setConvListOpen(false);
@@ -84,8 +91,11 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
 
   // 加载会话列表 + 自动打开最近一个
   const loadConversations = useCallback(async (openLatest: boolean) => {
+    const requestedStoryId = storyId;
+    const loadToken = ++loadTokenRef.current;
     try {
       const list = await listConversations(storyId);
+      if (loadToken !== loadTokenRef.current || storyIdRef.current !== requestedStoryId) return;
       setConversations(list);
       if (openLatest && list.length > 0) {
         await openConversation(list[0].id);
@@ -98,11 +108,20 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
   }, [storyId, openConversation]);
 
   useEffect(() => {
+    requestTokenRef.current += 1;
+    streamCtrlRef.current?.abort();
+    streamCtrlRef.current = null;
+    loadTokenRef.current += 1;
+    stickToBottomRef.current = true;
     setLoading(true);
     setMessages([]);
     setActiveConvId(null);
-    loadConversations(true);
-  }, [storyId]);
+    setActiveQuote(null);
+    setSending(false);
+    setAgentStatus(null);
+    lastQuoteRef.current = null;
+    void loadConversations(true);
+  }, [storyId, loadConversations]);
 
   const handleNewConversation = useCallback(async () => {
     try {
@@ -142,19 +161,14 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
     lastQuoteRef.current = pendingQuote.capturedAt;
     setActiveQuote(pendingQuote);
     onQuoteConsumed?.();
-    queueMicrotask(() => {
-      const ta = document.getElementById('assistant-chat-input') as HTMLTextAreaElement | null;
-      ta?.focus();
-    });
+    queueMicrotask(() => inputRef.current?.focus());
   }, [pendingQuote, onQuoteConsumed]);
 
   // 自动滚到底
   useEffect(() => {
     const el = scrollerRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
   }, [messages, sending]);
-
-  const streamCtrlRef = useRef<AbortController | null>(null);
 
   // 组件卸载时中断未完成的流
   useEffect(() => {
@@ -164,6 +178,11 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
   const send = async () => {
     const trimmed = input.trim();
     if (!trimmed || sending) return;
+    const requestToken = ++requestTokenRef.current;
+    const requestStoryId = storyId;
+    const isCurrentRequest = () =>
+      requestTokenRef.current === requestToken && storyIdRef.current === requestStoryId;
+
     // 没有会话时自动新建（豆包式体验：打开即可直接聊，无需手动点新对话）
     let convId = activeConvId;
     if (convId === null) {
@@ -177,6 +196,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
         return;
       }
     }
+    if (!isCurrentRequest()) return;
     const userMsg: ConversationMessage = {
       id: -Date.now(),
       role: 'user',
@@ -196,12 +216,14 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
     setInput('');
     setActiveQuote(null);
     setSending(true);
+    setAgentStatus('正在思考…');
 
     const ctrl = new AbortController();
     streamCtrlRef.current = ctrl;
 
     // 更新占位气泡内容（思考提示/工具过程/流式文本共用）
     const updatePlaceholder = (content: string) => {
+      if (!isCurrentRequest()) return;
       setMessages((m) =>
         m.map((x) => (x.id === placeholder.id ? { ...x, content } : x)),
       );
@@ -209,6 +231,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
 
     let collected = '';
     let failed = false;
+    let cancelled = false;
     try {
       for await (const ev of streamConversationMessage(
         convId,
@@ -219,20 +242,10 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
         },
         ctrl.signal,
       )) {
+        if (!isCurrentRequest()) break;
         if (ev.event === 'thinking') {
           // 首包：清空占位，MessageBubble 显示三点动画（豆包风格）
-          updatePlaceholder('');
-        } else if (ev.event === 'reasoning') {
-          // 推理过程：流式累积到思考文字区（灰色小字，快速显示）
-          let deltaText = ev.data;
-          try {
-            deltaText = JSON.parse(ev.data).delta ?? ev.data;
-          } catch {
-            /* 兼容纯文本 */
-          }
-          if (deltaText) {
-            setReasoningText((prev) => prev + deltaText);
-          }
+          setAgentStatus('正在思考…');
           updatePlaceholder('');
         } else if (ev.event === 'tool') {
           // 工具调用过程：轻量小字提示（agent 特有信息）
@@ -243,53 +256,64 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
             /* 忽略解析失败 */
           }
           if (payload.status === 'start' && payload.message) {
-            setToolMsg(payload.message);
+            setAgentStatus(payload.message);
           } else if (payload.status === 'done') {
-            setToolMsg(null);
+            setAgentStatus('正在组织回复…');
           } else if (payload.status === 'failed') {
             // 工具检索失败：提示用户，AI 会基于现有信息回答
-            setToolMsg('⚠ 检索失败，AI 将基于现有信息回答');
-            window.setTimeout(() => setToolMsg(null), 4000);
+            setAgentStatus('检索失败，正在基于现有信息回答…');
           }
           updatePlaceholder('');
         } else if (ev.event === 'delta') {
-          setToolMsg(null);
+          setAgentStatus('正在组织回复…');
           collected += ev.data;
           updatePlaceholder(collected);
         } else if (ev.event === 'done') {
+          setAgentStatus('正在完成回复…');
           collected = ev.data || collected;
         } else if (ev.event === 'error') {
           failed = true;
+          setAgentStatus('回复失败');
           toast.error(ev.data || 'AI 回复失败');
         }
       }
     } catch (err: any) {
       if (ctrl.signal.aborted) {
-        // 用户主动停止：保留已生成部分
+        // 用户主动停止：保留已生成部分，并在没有正文时给出准确状态。
+        cancelled = true;
       } else {
         failed = true;
         toast.error(err?.message || '发送失败，请重试');
       }
     } finally {
-      streamCtrlRef.current = null;
+      if (isCurrentRequest()) streamCtrlRef.current = null;
     }
 
+    if (!isCurrentRequest()) return;
+
     // 用最终内容替换占位（停止/失败时保留已生成部分）
+    const wasCancelled = cancelled || ctrl.signal.aborted;
+    const finalContent = collected.trim()
+      ? wasCancelled
+        ? `${collected}\n\n（已停止生成）`
+        : collected
+      : wasCancelled
+        ? '（已停止生成）'
+        : failed
+          ? '（AI 回复失败）'
+          : '（AI 没有返回内容）';
     setMessages((m) =>
       m.map((x) =>
         x.id === placeholder.id
           ? {
               ...x,
-              content:
-                collected.trim() ||
-                (failed ? '（AI 回复失败）' : '（AI 没有返回内容）'),
+              content: finalContent,
             }
           : x,
       ),
     );
     setSending(false);
-    setToolMsg(null);
-    setReasoningText('');
+    setAgentStatus(null);
 
     // 刷新会话列表（首条消息后后端异步生成标题，重拉以显示）
     try {
@@ -310,6 +334,17 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
       e.preventDefault();
       send();
     }
+  };
+
+  const fillPrompt = (prompt: string) => {
+    setInput(prompt);
+    queueMicrotask(() => inputRef.current?.focus());
+  };
+
+  const handleScrollerScroll = () => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
   };
 
   return (
@@ -366,7 +401,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
       </div>
 
       {/* 消息列表 */}
-      <div ref={scrollerRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+      <div ref={scrollerRef} onScroll={handleScrollerScroll} className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
         {loading ? (
           <div className="h-full min-h-[200px] flex items-center justify-center text-stone-400">
             <Loader2 size={16} className="animate-spin" />
@@ -381,10 +416,33 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
               <br />
               在编辑器里选中文字，点浮气泡的「询问」即可带着引用提问。
             </div>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => fillPrompt('这个章节的核心冲突是什么？')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-[11px] text-stone-600 shadow-sm transition hover:border-emerald-300 hover:text-emerald-700"
+              >
+                <Search size={12} /> 核心冲突
+              </button>
+              <button
+                type="button"
+                onClick={() => fillPrompt('请分析主要角色的动机和变化。')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-[11px] text-stone-600 shadow-sm transition hover:border-emerald-300 hover:text-emerald-700"
+              >
+                <BrainCircuit size={12} /> 角色动机
+              </button>
+              <button
+                type="button"
+                onClick={() => fillPrompt('请给这段文字提出三条具体的润色建议。')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-[11px] text-stone-600 shadow-sm transition hover:border-emerald-300 hover:text-emerald-700"
+              >
+                <PenLine size={12} /> 润色建议
+              </button>
+            </div>
           </div>
         ) : (
           messages.map((m) => (
-            <MessageBubble key={m.id} msg={m} sending={sending} toolMsg={toolMsg} reasoningText={reasoningText} />
+            <MessageBubble key={m.id} msg={m} sending={sending} />
           ))
         )}
       </div>
@@ -413,16 +471,21 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
       )}
 
       {/* 输入栏 */}
-      <div className="px-4 pb-3 pt-1 border-t border-stone-100 shrink-0">
-        <div className="rounded-xl border border-stone-200 bg-white p-2 flex items-end gap-2 focus-within:border-emerald-400 focus-within:ring-2 focus-within:ring-emerald-200/40 transition">
+      <div className="px-4 pb-2 pt-1.5 border-t border-stone-100 shrink-0">
+        <div className={`flex items-center gap-1.5 px-1 pb-1 text-[11px] text-stone-400 overflow-hidden transition-all ${sending ? 'h-5 opacity-100' : 'h-0 opacity-0'}`} aria-live="polite" aria-hidden={!sending}>
+          <Loader2 size={12} className="animate-spin text-emerald-500" />
+          <span>{agentStatus || '正在思考…'}</span>
+        </div>
+        <div className="rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 flex items-end gap-2 focus-within:border-emerald-400 focus-within:ring-2 focus-within:ring-emerald-200/40 transition">
           <textarea
             id="assistant-chat-input"
+            ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={onKeyDown}
             placeholder={activeQuote ? '关于这段文字，你想问什么？' : '问 AI 任何关于这部作品的问题…'}
-            rows={2}
-            className="flex-1 resize-none bg-transparent text-sm text-stone-800 placeholder-stone-400 outline-none disabled:opacity-50"
+            rows={1}
+            className="flex-1 resize-none bg-transparent text-sm leading-6 text-stone-800 placeholder-stone-400 outline-none disabled:opacity-50 max-h-32 overflow-auto"
             disabled={sending}
           />
           <button
@@ -443,11 +506,9 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
   );
 }
 
-function MessageBubble({ msg, sending, toolMsg, reasoningText }: {
+function MessageBubble({ msg, sending }: {
   msg: ConversationMessage;
   sending?: boolean;
-  toolMsg?: string | null;
-  reasoningText?: string;
 }) {
   const isUser = msg.role === 'user';
   return (
@@ -478,21 +539,13 @@ function MessageBubble({ msg, sending, toolMsg, reasoningText }: {
           }`}
         >
           {!isUser && sending && !msg.content.trim() ? (
-            /* 豆包风格：三点跳动动画 + 思考过程（灰色小字流式显示）+ 工具提示 */
+            /* 豆包风格：三点跳动动画 + 工具提示 */
             <span className="inline-flex flex-col gap-1.5 min-w-[60px]">
               <span className="inline-flex items-center gap-1.5 h-4">
                 <span className="chat-dot" />
                 <span className="chat-dot" style={{ animationDelay: '0.15s' }} />
                 <span className="chat-dot" style={{ animationDelay: '0.3s' }} />
               </span>
-              {reasoningText && (
-                <span className="text-[11px] text-stone-400 leading-relaxed max-w-[420px] line-clamp-4">
-                  {reasoningText}
-                </span>
-              )}
-              {toolMsg && (
-                <span className="text-[10px] text-emerald-600/80 leading-none">{toolMsg}</span>
-              )}
             </span>
           ) : (
             <RichContent text={msg.content} />
@@ -503,13 +556,15 @@ function MessageBubble({ msg, sending, toolMsg, reasoningText }: {
   );
 }
 
-/** 把 AI 回复渲染为 Markdown，其中「【第N章】」出处标记渲染成高亮标签（引用溯源）。 */
+/** 把 AI 回复渲染为 Markdown，其中「【第N章】」出处标记渲染成高亮标签（引用溯源）。
+ * remark-gfm：启用 GFM 扩展（表格 / 删除线 / 任务列表 / 自动链接），
+ * 否则 AI 输出的 Markdown 表格会原样显示为管道符文本。 */
 function RichContent({ text }: { text: string }) {
   const parts = text.split(/(【第\d+章[^】]*】)/g);
   if (parts.length === 1) {
     return (
       <div className="chat-markdown">
-        <ReactMarkdown>{text}</ReactMarkdown>
+        <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
       </div>
     );
   }
@@ -525,7 +580,7 @@ function RichContent({ text }: { text: string }) {
             {p.slice(1, -1)}
           </span>
         ) : (
-          <ReactMarkdown key={i}>{p}</ReactMarkdown>
+          <ReactMarkdown key={i} remarkPlugins={[remarkGfm]}>{p}</ReactMarkdown>
         ),
       )}
     </div>

@@ -1,4 +1,23 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  TouchSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Plus,
   Trash2,
@@ -6,6 +25,7 @@ import {
   PanelLeftOpen,
   ChevronDown,
   ChevronRight,
+  GripVertical,
   Pencil,
   Check,
   X,
@@ -36,14 +56,40 @@ interface Props {
   onCreateChapter: (volumeId: number) => void;
   onRenameChapter: (chapter: Chapter, title: string) => void;
   onDeleteChapter: (chapter: Chapter) => void;
+  onReorderVolumes: (volumes: Volume[]) => void;
+  onReorderChapters: (chapters: Chapter[]) => void;
 
   creating?: boolean;
 }
 
 function chapterDisplayTitle(chapter: Chapter): string {
   const base = `第${chapter.chapter_number}章`;
-  const title = (chapter.title ?? '').trim();
-  return title ? `${base} ${title}` : base;
+  const raw = (chapter.title ?? '').trim();
+  if (!raw) return base;
+
+  // 剥掉导入标题里的章号前缀，避免「第1章 第一章 开端」这种重复。
+  // 第一章 开端 -> 开端 | 第1402章 殷延鹏 -> 殷延鹏 | Chapter 7 Title -> Title
+  // 一、开端 -> 开端 | 1. 开端 -> 开端 | 第 1 章 开始 -> 开始
+  const sp = '[\\s\\u3000]*';
+  const stripped = raw
+    .replace(new RegExp(`^第${sp}[零〇一二三四五六七八九十百千万\\d]+${sp}[章节回卷部集篇段]${sp}`), '')
+    .replace(/^(?:Chapter|CHAPTER)\s+\d+[\s\u3000]*/, '')
+    .replace(/^[零〇一二三四五六七八九十百千万]+[、,，.][\s\u3000]*/, '')
+    .replace(/^\d{1,4}[.、)）,，][\s\u3000]*/, '')
+    .replace(/^\d{1,4}\s+/, '')
+    .trim();
+
+  return stripped ? `${base} ${stripped}` : base;
+}
+
+const volumeDndId = (id: number) => `volume:${id}`;
+const chapterDndId = (id: number) => `chapter:${id}`;
+
+function moveItem<T>(items: T[], from: number, to: number): T[] {
+  const next = [...items];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
 }
 
 export default function VolumeChapterTree(props: Props) {
@@ -62,6 +108,8 @@ export default function VolumeChapterTree(props: Props) {
     onCreateChapter,
     onRenameChapter,
     onDeleteChapter,
+    onReorderVolumes,
+    onReorderChapters,
     creating,
   } = props;
 
@@ -70,6 +118,9 @@ export default function VolumeChapterTree(props: Props) {
   const [searchResults, setSearchResults] = useState<ChapterSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchDone, setSearchDone] = useState(false);
+  // M20：搜索防抖 + 请求 ID，避免快输时旧结果覆盖新结果
+  const searchReqId = useRef(0);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   if (collapsed) {
     return (
@@ -89,7 +140,7 @@ export default function VolumeChapterTree(props: Props) {
               <button
                 key={chapter.id}
                 onClick={() => onPickChapter(chapter)}
-                title={`第 ${chapter.chapter_number} 话`}
+                title={`第 ${chapter.chapter_number} 章`}
                 className={`w-8 h-8 rounded-lg text-[11px] font-bold tabular-nums flex items-center justify-center transition shrink-0 ${
                   active
                     ? 'bg-emerald-500 text-white shadow-sm'
@@ -155,14 +206,18 @@ export default function VolumeChapterTree(props: Props) {
                   setSearchResults([]);
                   return;
                 }
-                setSearching(true);
-                searchChapters(storyId, v.trim())
-                  .then((res) => setSearchResults(res.results))
-                  .catch(() => setSearchResults([]))
-                  .finally(() => {
-                    setSearching(false);
-                    setSearchDone(true);
-                  });
+                // M20：300ms 防抖 + 请求 ID 只接受最新响应，避免快输时旧结果覆盖新结果
+                if (searchTimer.current) clearTimeout(searchTimer.current);
+                searchTimer.current = setTimeout(() => {
+                  setSearching(true);
+                  const myId = ++searchReqId.current;
+                  searchChapters(storyId, v.trim())
+                    .then((res) => { if (searchReqId.current === myId) setSearchResults(res.results); })
+                    .catch(() => { if (searchReqId.current === myId) setSearchResults([]); })
+                    .finally(() => {
+                      if (searchReqId.current === myId) { setSearching(false); setSearchDone(true); }
+                    });
+                }, 300);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
@@ -204,7 +259,7 @@ export default function VolumeChapterTree(props: Props) {
         {volumes.length === 0 ? (
           <div className="px-2 py-6 text-xs text-stone-400 text-center">还没有卷，点下方新建</div>
         ) : (
-          <VolumeList
+          <SortableVolumeTree
             volumes={volumes}
             chapters={chapters}
             currentChapterId={currentChapterId}
@@ -215,6 +270,8 @@ export default function VolumeChapterTree(props: Props) {
             onCreateChapter={onCreateChapter}
             onRenameChapter={onRenameChapter}
             onDeleteChapter={onDeleteChapter}
+            onReorderVolumes={onReorderVolumes}
+            onReorderChapters={onReorderChapters}
           />
         )}
       </div>
@@ -232,6 +289,115 @@ export default function VolumeChapterTree(props: Props) {
   );
 }
 
+function SortableVolumeTree({
+  volumes,
+  chapters,
+  currentChapterId,
+  syncedChapters,
+  onPickChapter,
+  onRenameVolume,
+  onDeleteVolume,
+  onCreateChapter,
+  onRenameChapter,
+  onDeleteChapter,
+  onReorderVolumes,
+  onReorderChapters,
+}: Omit<Props, 'storyId' | 'collapsed' | 'onToggleCollapse' | 'onCreateVolume' | 'creating'>) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const [activeDrag, setActiveDrag] = useState<{ type: 'volume' | 'chapter'; label: string } | null>(null);
+
+  const handleDragStart = ({ active }: DragStartEvent) => {
+    const id = String(active.id);
+    if (id.startsWith('volume:')) {
+      const volume = volumes.find((item) => volumeDndId(item.id) === id);
+      if (volume) setActiveDrag({ type: 'volume', label: volume.title });
+      return;
+    }
+    const chapter = chapters.find((item) => chapterDndId(item.id) === id);
+    if (chapter) setActiveDrag({ type: 'chapter', label: chapterDisplayTitle(chapter) });
+  };
+
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    setActiveDrag(null);
+    if (!over || active.id === over.id) return;
+
+    const activeId = String(active.id);
+    const overId = String(over.id);
+    if (activeId.startsWith('volume:') && overId.startsWith('volume:')) {
+      const from = volumes.findIndex((item) => volumeDndId(item.id) === activeId);
+      const to = volumes.findIndex((item) => volumeDndId(item.id) === overId);
+      if (from >= 0 && to >= 0 && from !== to) onReorderVolumes(moveItem(volumes, from, to));
+      return;
+    }
+
+    if (!activeId.startsWith('chapter:')) return;
+    const source = chapters.find((chapter) => chapterDndId(chapter.id) === activeId);
+    if (!source) return;
+
+    const targetVolumeId = overId.startsWith('volume:')
+      ? Number(overId.slice('volume:'.length))
+      : chapters.find((chapter) => chapterDndId(chapter.id) === overId)?.volume_id;
+    if (!targetVolumeId || !volumes.some((volume) => volume.id === targetVolumeId)) return;
+
+    const grouped = new Map<number, Chapter[]>();
+    const defaultVolumeId = volumes[0]?.id;
+    for (const volume of volumes) {
+      grouped.set(
+        volume.id,
+        chapters
+          .filter((chapter) => (chapter.volume_id ?? defaultVolumeId) === volume.id && chapter.id !== source.id)
+          .sort((a, b) => a.chapter_number - b.chapter_number),
+      );
+    }
+
+    const targetChapters = grouped.get(targetVolumeId) ?? [];
+    const overChapter = chapters.find((chapter) => chapterDndId(chapter.id) === overId);
+    const targetIndex = overChapter && overChapter.volume_id === targetVolumeId
+      ? targetChapters.findIndex((chapter) => chapter.id === overChapter.id)
+      : targetChapters.length;
+    targetChapters.splice(Math.max(0, targetIndex), 0, { ...source, volume_id: targetVolumeId });
+
+    const next = volumes.flatMap((volume) => grouped.get(volume.id) ?? []);
+    onReorderChapters(next);
+  };
+
+  return (
+    <DndContext
+      sensors={sensors}
+      onDragStart={handleDragStart}
+      onDragCancel={() => setActiveDrag(null)}
+      onDragEnd={handleDragEnd}
+    >
+      <SortableContext items={volumes.map((volume) => volumeDndId(volume.id))} strategy={verticalListSortingStrategy}>
+        <VolumeList
+          volumes={volumes}
+          chapters={chapters}
+          currentChapterId={currentChapterId}
+          syncedChapters={syncedChapters}
+          onPickChapter={onPickChapter}
+          onRenameVolume={onRenameVolume}
+          onDeleteVolume={onDeleteVolume}
+          onCreateChapter={onCreateChapter}
+          onRenameChapter={onRenameChapter}
+          onDeleteChapter={onDeleteChapter}
+        />
+      </SortableContext>
+      <DragOverlay dropAnimation={null}>
+        {activeDrag ? (
+          <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs font-semibold text-stone-800 shadow-lg">
+            <GripVertical size={12} className="mr-1 inline text-emerald-500" />
+            {activeDrag.label}
+          </div>
+        ) : null}
+      </DragOverlay>
+    </DndContext>
+  );
+}
+
 function VolumeList({
   volumes,
   chapters,
@@ -243,14 +409,14 @@ function VolumeList({
   onCreateChapter,
   onRenameChapter,
   onDeleteChapter,
-}: Omit<Props, 'collapsed' | 'onToggleCollapse' | 'onCreateVolume' | 'creating' | 'storyId'>) {
+}: Omit<Props, 'collapsed' | 'onToggleCollapse' | 'onCreateVolume' | 'creating' | 'storyId' | 'onReorderVolumes' | 'onReorderChapters'>) {
   return (
     <div className="space-y-1">
       {volumes.map((volume) => (
         <VolumeNode
           key={volume.id}
           volume={volume}
-          chapters={chapters.filter((chapter) => chapter.volume_id === volume.id)}
+          chapters={chapters.filter((chapter) => (chapter.volume_id ?? volumes[0]?.id) === volume.id)}
           currentChapterId={currentChapterId}
           syncedChapters={syncedChapters}
           onPickChapter={onPickChapter}
@@ -291,6 +457,15 @@ function VolumeNode({
   const [open, setOpen] = useState(true);
   const [renaming, setRenaming] = useState(false);
   const [tmpTitle, setTmpTitle] = useState(volume.title);
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: volumeDndId(volume.id),
+    data: { type: 'volume' },
+  });
+  const volumeStyle = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    zIndex: isDragging ? 2 : undefined,
+  };
 
   const sortedChapters = useMemo(
     () => [...chapters].sort((a, b) => a.chapter_number - b.chapter_number),
@@ -305,7 +480,7 @@ function VolumeNode({
   };
 
   return (
-    <div>
+    <motion.div ref={setNodeRef} style={volumeStyle} layout className={isDragging ? 'opacity-60' : undefined}>
       <div className="group flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-stone-50">
         <button
           onClick={() => setOpen((value) => !value)}
@@ -343,6 +518,17 @@ function VolumeNode({
           </button>
         )}
 
+        <button
+          type="button"
+          {...attributes}
+          {...listeners}
+          aria-label={`拖动卷：${volume.title}`}
+          title="拖动排序"
+          className="order-first p-1 rounded text-stone-300 opacity-0 group-hover:opacity-100 hover:text-stone-600 touch-none cursor-grab active:cursor-grabbing"
+        >
+          <GripVertical size={12} />
+        </button>
+
         <span className="text-[10px] text-stone-400 tabular-nums shrink-0">{sortedChapters.length}</span>
 
         <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 shrink-0">
@@ -373,33 +559,44 @@ function VolumeNode({
         </div>
       </div>
 
-      {open && (
-        <div className="ml-4 mt-0.5 mb-1">
-          {sortedChapters.length === 0 ? (
-            <button
-              onClick={() => onCreateChapter(volume.id)}
-              className="w-full text-left text-xs text-stone-400 hover:text-emerald-600 px-2 py-1.5 rounded transition"
+      <SortableContext items={sortedChapters.map((chapter) => chapterDndId(chapter.id))} strategy={verticalListSortingStrategy}>
+        <AnimatePresence initial={false}>
+          {open && (
+            <motion.div
+              key="chapters"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              className="ml-4 mt-0.5 mb-1 overflow-hidden"
             >
-              + 新建第一章
-            </button>
-          ) : (
-            <div className="space-y-0.5">
-              {sortedChapters.map((chapter) => (
-                <ChapterRow
-                  key={chapter.id}
-                  chapter={chapter}
-                  active={chapter.id === currentChapterId}
-                  synced={syncedChapters?.has(chapter.chapter_number) ?? false}
-                  onPick={onPickChapter}
-                  onRename={onRenameChapter}
-                  onDelete={onDeleteChapter}
-                />
-              ))}
-            </div>
+              {sortedChapters.length === 0 ? (
+                <button
+                  onClick={() => onCreateChapter(volume.id)}
+                  className="w-full text-left text-xs text-stone-400 hover:text-emerald-600 px-2 py-1.5 rounded transition"
+                >
+                  + 新建第一章
+                </button>
+              ) : (
+                <div className="space-y-0.5">
+                  {sortedChapters.map((chapter) => (
+                    <ChapterRow
+                      key={chapter.id}
+                      chapter={chapter}
+                      active={chapter.id === currentChapterId}
+                      synced={syncedChapters?.has(chapter.chapter_number) ?? false}
+                      onPick={onPickChapter}
+                      onRename={onRenameChapter}
+                      onDelete={onDeleteChapter}
+                    />
+                  ))}
+                </div>
+              )}
+            </motion.div>
           )}
-        </div>
-      )}
-    </div>
+        </AnimatePresence>
+      </SortableContext>
+    </motion.div>
   );
 }
 
@@ -421,6 +618,15 @@ function ChapterRow({
   const [renaming, setRenaming] = useState(false);
   const [tmp, setTmp] = useState(chapter.title ?? '');
   const display = chapterDisplayTitle(chapter);
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: chapterDndId(chapter.id),
+    data: { type: 'chapter' },
+  });
+  const chapterStyle = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    zIndex: isDragging ? 2 : undefined,
+  };
 
   const commit = () => {
     const title = tmp.trim();
@@ -429,11 +635,24 @@ function ChapterRow({
   };
 
   return (
-    <div
+    <motion.div
+      ref={setNodeRef}
+      style={chapterStyle}
+      layout
       className={`group flex items-center gap-1 rounded-xl px-2 py-1.5 ${
-        active ? 'bg-emerald-50 text-emerald-900 font-semibold' : 'text-stone-600 hover:bg-stone-50'
+        isDragging ? 'bg-white shadow-md ring-1 ring-emerald-200' : active ? 'bg-emerald-50 text-emerald-900 font-semibold' : 'text-stone-600 hover:bg-stone-50'
       }`}
     >
+      <button
+        type="button"
+        {...attributes}
+        {...listeners}
+        aria-label={`拖动章节：${display}`}
+        title="拖动排序或移动到其它卷"
+        className="shrink-0 p-1 rounded text-stone-300 opacity-0 group-hover:opacity-100 hover:text-stone-600 touch-none cursor-grab active:cursor-grabbing"
+      >
+        <GripVertical size={11} />
+      </button>
       {renaming ? (
         <div className="flex-1 flex items-center gap-1">
           <input
@@ -504,6 +723,6 @@ function ChapterRow({
           </button>
         </div>
       )}
-    </div>
+    </motion.div>
   );
 }

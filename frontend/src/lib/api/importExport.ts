@@ -1,0 +1,121 @@
+/** 导入导出 / 小说拆书。*/
+import { request, requestRaw } from './client';
+
+export interface ImportProgress {
+  loaded: number;
+  total: number;
+  percent: number;
+  message: string;
+}
+
+export interface ImportNovelResult {
+  id: number;
+  title: string;
+  description?: string;
+  cover_image?: string | null;
+  created_at?: string;
+  chapter_count: number;
+  volume_count?: number;
+  graph_building: boolean;
+}
+
+// ─── 导出 ────────────────────────────────────────────
+
+export async function exportStory(id: number): Promise<Blob> {
+  const res = await requestRaw(`/api/stories/${id}/export`, { method: 'GET' });
+  return res.blob();
+}
+
+export async function exportStoryMarkdown(id: number): Promise<Blob> {
+  const res = await requestRaw(`/api/stories/${id}/export/markdown`, { method: 'GET' });
+  return res.blob();
+}
+
+export async function exportStoryTxt(id: number): Promise<Blob> {
+  const res = await requestRaw(`/api/stories/${id}/export/txt`, { method: 'GET' });
+  return res.blob();
+}
+
+// ─── 导入 ────────────────────────────────────────────
+
+export async function importStoryPackage(
+  blob: Blob,
+  onProgress?: (progress: ImportProgress) => void,
+): Promise<ImportNovelResult> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/stories/import');
+    xhr.setRequestHeader('Content-Type', 'application/zip');
+    if (onProgress) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+          const percent = Math.round((e.loaded / e.total) * 100);
+          onProgress({
+            loaded: e.loaded,
+            total: e.total,
+            percent,
+            message: percent < 100 ? `正在上传... ${percent}%` : '处理中...',
+          });
+        }
+      };
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText));
+        } catch (e) {
+          reject(e);
+        }
+      } else {
+        try {
+          const err = JSON.parse(xhr.responseText);
+          reject(new Error(err?.error?.message || err?.detail || `HTTP ${xhr.status}`));
+        } catch {
+          reject(new Error(`HTTP ${xhr.status}`));
+        }
+      }
+    };
+    xhr.onerror = () => reject(new Error('网络错误'));
+    xhr.ontimeout = () => reject(new Error('上传超时'));
+    xhr.send(blob);
+  });
+}
+
+export function importNovelText(payload: {
+  text: string;
+  title?: string;
+  genre?: string;
+  era?: string;
+  description?: string;
+  build_graph?: boolean;
+  outline?: string;
+}): Promise<ImportNovelResult> {
+  return request('/api/stories/import-novel', { method: 'POST', body: payload, timeoutMs: 120_000 });
+}
+
+export function importNovelFile(
+  file: File,
+  payload: {
+    title?: string;
+    genre?: string;
+    era?: string;
+    description?: string;
+    build_graph?: boolean;
+    outline?: string;
+  },
+): Promise<ImportNovelResult> {
+  const form = new FormData();
+  form.append('file', file);
+  if (payload.title) form.append('title', payload.title);
+  if (payload.genre) form.append('genre', payload.genre);
+  if (payload.era) form.append('era', payload.era);
+  if (payload.description) form.append('description', payload.description);
+  if (payload.build_graph) form.append('build_graph', 'true');
+  return request('/api/stories/import-novel-file', { method: 'POST', body: form, timeoutMs: 180_000 });
+}
+
+export function reformatStoryChapters(
+  storyId: number,
+): Promise<{ ok: boolean; total: number; reformatted: number }> {
+  return request(`/api/stories/${storyId}/reformat`, { method: 'POST', timeoutMs: 120_000 });
+}

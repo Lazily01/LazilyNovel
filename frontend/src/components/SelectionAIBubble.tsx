@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Editor as EditorInstance } from '@tiptap/core';
-import { Sparkles, Wand2, Maximize2, Minimize2, RefreshCw, MessageCircle } from 'lucide-react';
+import { Sparkles, Wand2, Maximize2, Minimize2, RefreshCw, MessageCircle, UserRound } from 'lucide-react';
 import { toast } from 'sonner';
 import type { AIAction } from '../api';
 
@@ -22,12 +23,23 @@ interface SelectionAIBubbleProps {
    * 父组件如未提供，按钮就不渲染（向后兼容）。
    */
   onAsk?: (selection: SelectionSnapshot) => void;
+  /**
+   * 点击「查状态」时触发：把选中文字当作角色名，打开角色现状快照。
+   * 只有选中 2-6 字（像角色名）时才显示该按钮。
+   */
+  onCheckCharacter?: (name: string) => void;
 }
 
 interface BubblePos {
   top: number;
   left: number;
+  placement: 'above' | 'below';
 }
+
+const VIEWPORT_GUTTER = 12;
+const BUBBLE_GAP = 8;
+const BUBBLE_HEIGHT = 40;
+const ESTIMATED_BUBBLE_WIDTH = 840;
 
 const ACTIONS: {
   action: AIAction;
@@ -49,10 +61,17 @@ const ACTIONS: {
  * - 选区为空 / busy / 未聚焦 → 不显示
  * - 任意动作触发后由父组件设置 busy=true 自动隐藏
  */
-export function SelectionAIBubble({ editor, busy, onAction, onAsk }: SelectionAIBubbleProps) {
+export function SelectionAIBubble({ editor, busy, onAction, onAsk, onCheckCharacter }: SelectionAIBubbleProps) {
   const [pos, setPos] = useState<BubblePos | null>(null);
   const [selection, setSelection] = useState<SelectionSnapshot | null>(null);
+  const frameRef = useRef<number | null>(null);
   const selLen = selection?.text.replace(/\s+/g, '').length ?? 0;
+  // 选中 2-6 个汉字 → 大概率是角色名，提供「查状态」入口
+  const looksLikeCharacterName = Boolean(
+    onCheckCharacter &&
+    selection &&
+    /^[\u4e00-\u9fff]{2,6}$/.test(selection.text.trim()),
+  );
 
   useEffect(() => {
     const updatePos = () => {
@@ -68,7 +87,9 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk }: SelectionAI
         return;
       }
       const range = sel.getRangeAt(0);
-      const editorDom = document.querySelector('.prose-write');
+      // Bind to this editor instance. A global selector can point at another
+      // editor when a page keeps more than one editor mounted.
+      const editorDom = editor?.view.dom ?? null;
       if (!editorDom || !editorDom.contains(range.commonAncestorContainer)) {
         setPos(null);
         setSelection(null);
@@ -76,6 +97,11 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk }: SelectionAI
       }
       const rect = range.getBoundingClientRect();
       if (!rect || (rect.top === 0 && rect.left === 0)) {
+        setPos(null);
+        setSelection(null);
+        return;
+      }
+      if (rect.bottom <= 0 || rect.top >= window.innerHeight) {
         setPos(null);
         setSelection(null);
         return;
@@ -102,18 +128,45 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk }: SelectionAI
         from: pmFrom,
         to: pmTo,
       });
-      setPos({ top: rect.top - 8, left: rect.left + rect.width / 2 });
+
+      // Keep the toolbar inside the viewport. The old implementation always
+      // placed it above the selection, which made it disappear at the top of
+      // the editor and clip at the left/right edges.
+      const bubbleWidth = Math.min(ESTIMATED_BUBBLE_WIDTH, Math.max(0, window.innerWidth - VIEWPORT_GUTTER * 2));
+      const halfWidth = bubbleWidth / 2;
+      const center = rect.left + rect.width / 2;
+      const left = Math.max(
+        VIEWPORT_GUTTER + halfWidth,
+        Math.min(window.innerWidth - VIEWPORT_GUTTER - halfWidth, center),
+      );
+      const placeAbove =
+        rect.top >= BUBBLE_HEIGHT + BUBBLE_GAP + VIEWPORT_GUTTER ||
+        rect.top >= window.innerHeight - rect.bottom;
+      const placement = placeAbove ? 'above' : 'below';
+      const rawTop = placeAbove ? rect.top - BUBBLE_GAP : rect.bottom + BUBBLE_GAP;
+      const top = placeAbove
+        ? Math.max(VIEWPORT_GUTTER + BUBBLE_HEIGHT, rawTop)
+        : Math.min(rawTop, window.innerHeight - VIEWPORT_GUTTER - BUBBLE_HEIGHT);
+      setPos({ top, left, placement });
     };
 
-    const onSelectionChange = () => requestAnimationFrame(updatePos);
+    const scheduleUpdate = () => {
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+      frameRef.current = requestAnimationFrame(() => {
+        frameRef.current = null;
+        updatePos();
+      });
+    };
+    const onSelectionChange = scheduleUpdate;
     document.addEventListener('selectionchange', onSelectionChange);
-    window.addEventListener('scroll', updatePos, true);
-    window.addEventListener('resize', updatePos);
+    window.addEventListener('scroll', scheduleUpdate, true);
+    window.addEventListener('resize', scheduleUpdate);
     updatePos();
     return () => {
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
       document.removeEventListener('selectionchange', onSelectionChange);
-      window.removeEventListener('scroll', updatePos, true);
-      window.removeEventListener('resize', updatePos);
+      window.removeEventListener('scroll', scheduleUpdate, true);
+      window.removeEventListener('resize', scheduleUpdate);
     };
   }, [busy, editor]);
 
@@ -147,12 +200,18 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk }: SelectionAI
     onAction(action, selection);
   };
 
-  return (
+  const bubble = (
     <div
-      className="fixed z-40 -translate-x-1/2 -translate-y-full rounded-full border border-amber-900/10 bg-white/95 px-1.5 py-1 shadow-lg backdrop-blur-sm flex items-center gap-0.5"
+      className={
+        'fixed z-[70] flex w-max max-w-[calc(100vw-24px)] flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full border border-amber-900/10 bg-white/95 px-1.5 py-1 shadow-lg backdrop-blur-sm ' +
+        (pos.placement === 'above' ? '-translate-x-1/2 -translate-y-full' : '-translate-x-1/2')
+      }
       style={{ top: pos.top, left: pos.left }}
-      // 阻止选区因点击工具条而丢失
-      onMouseDown={(e) => e.preventDefault()}
+      // Keep the editor selection when the pointer moves onto the portal.
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
     >
       <div className="flex items-center gap-1 pl-1.5 pr-2 text-xs text-violet-500">
         <Sparkles size={12} />
@@ -199,6 +258,22 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk }: SelectionAI
           </button>
         </>
       )}
+      {looksLikeCharacterName && onCheckCharacter && selection && (
+        <>
+          <div className="mx-1 h-4 w-px bg-stone-200" aria-hidden />
+          <button
+            type="button"
+            onClick={() => onCheckCharacter(selection.text.trim())}
+            title="查看这个角色的现状快照（上次出场 / 关系 / 伏笔）"
+            className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-violet-600 hover:bg-violet-50 hover:text-violet-800 transition"
+          >
+            <UserRound size={12} />
+            <span>查状态</span>
+          </button>
+        </>
+      )}
     </div>
   );
+
+  return createPortal(bubble, document.body);
 }

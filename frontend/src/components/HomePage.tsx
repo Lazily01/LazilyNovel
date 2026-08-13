@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Activity, AlertTriangle, ArrowRight, BookMarked, BookOpen, FileText, Flame, Loader2, PenLine, Plus, Upload } from 'lucide-react';
+import { motion } from 'motion/react';
+import { AlertTriangle, ArrowRight, BookMarked, BookOpen, Clock3, FileText, Flame, Loader2, PenLine, Plus, Sparkles, Upload, type LucideIcon } from 'lucide-react';
 import {
   listStories,
   createStory,
@@ -11,6 +12,7 @@ import {
   exportStoryAsTxt,
   importStoryPackage,
   uploadStoryCover,
+  mangaThumbUrl,
   getDashboardStats,
   type Story,
   type DashboardStats,
@@ -23,18 +25,17 @@ import Sidebar, { type SidebarKey } from './Sidebar';
 import NewStoryDialog from './NewStoryDialog';
 import ImportNovelDialog from './ImportNovelDialog';
 import ConfirmDialog from './ConfirmDialog';
-import { StatCard, TrendChart, Heatmap, GoalRing } from './homePage/StatsCharts';
+import { TrendChart, Heatmap, GoalRing } from './homePage/StatsCharts';
 import { Bookshelf, EditTitleModal } from './homePage/Bookshelf';
 import { HomeTopBar } from './homePage/HomeTopBar';
 
 interface Props {
   onSelectStory: (story: Story) => void;
-  onOpenMangaWorkshop: () => void;
   onOpenApiKey: () => void;
   onNavigate: (key: SidebarKey) => void;
 }
 
-export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApiKey, onNavigate }: Props) {
+export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate }: Props) {
   const [stories, setStories] = useState<Story[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -192,7 +193,9 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
       });
       const list = await listStories();
       setStories(list);
-      onSelectStory(imported);
+      // 用列表中的完整 Story 对象（含 created_at 等字段），而不是导入响应
+      const fullStory = list.find((s) => s.id === imported.id);
+      onSelectStory(fullStory ?? (imported as Story));
     } catch (err: any) {
       toast.error('导入失败', { description: err.message });
     } finally {
@@ -270,7 +273,7 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
     if (user?.has_active_text_endpoint) return null;
     if (user === null) return null; // /me 尚未返回，避免误报
     return (
-      <div className="flex items-center gap-3 px-6 py-3 bg-amber-50/80 border-b border-amber-200/60 text-amber-800">
+      <div className="flex items-center gap-3 px-4 sm:px-7 py-3 bg-amber-50/80 border-b border-amber-200/60 text-amber-800">
         <AlertTriangle size={15} className="shrink-0" />
         <div className="flex-1 min-w-0 text-xs leading-relaxed">
           还没有配置文本模型——AI 续写、一致性检查和作品记忆整理都需要它。
@@ -286,7 +289,7 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
   })();
 
   return (
-    <div className="h-screen flex flex-col md:flex-row bg-[#f6f4ff] text-stone-800 gap-3 p-3">
+    <div className="h-screen flex flex-col md:flex-row bg-[#f1f3ef] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
       <input
         ref={importFileRef}
         type="file"
@@ -324,140 +327,172 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
             onNavigate('novel');
             return;
           }
-          if (key === 'manga') {
-            onOpenMangaWorkshop();
-            return;
-          }
-          if (key === 'lab' || key === 'general' || key === 'ai') {
-            onNavigate(key);
+          if (key === 'settings') {
+            onNavigate('settings');
             return;
           }
         }}
         onOpenApiKey={onOpenApiKey}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
+      <div className="flex-1 flex flex-col min-w-0 rounded-2xl bg-[#fcfcfb] border border-stone-200/80 shadow-sm overflow-hidden">
         {modelBanner}
         <HomeTopBar
           totalChars={totalChars}
           todayChars={todayChars}
+          onCreateStory={() => setShowNew(true)}
           onImportNovel={() => setShowImportNovel(true)}
           onRestoreBackup={() => importFileRef.current?.click()}
           restoringBackup={importingStory}
         />
 
-        <main className="flex-1 overflow-y-auto px-6 py-6 space-y-5">
+        <main className="flex-1 overflow-y-auto px-4 sm:px-7 lg:px-10 py-5 sm:py-7 space-y-8">
           {stories[0] ? (
-            <section className="-mx-6 -mt-6 px-6 py-4 border-b border-stone-100 bg-stone-50/70 flex flex-col sm:flex-row sm:items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-                <BookMarked size={17} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-medium text-stone-500">作品记忆</div>
-                <div className="text-sm font-bold text-stone-900 truncate">{stories[0].title}</div>
-                <div className="mt-0.5 text-[11px] text-stone-500">
-                  {memoryStatus?.built
-                    ? `${memoryStatus.character_count} 位角色 · ${memoryStatus.foreshadowing_count} 条伏笔 · ${memoryStatus.total_entities} 项记忆`
-                    : '待同步'}
+            <motion.section
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35, ease: 'easeOut' }}
+              className="relative overflow-hidden rounded-2xl bg-[#17221e] text-white shadow-[0_12px_30px_rgba(24,39,32,0.12)]"
+              aria-labelledby="continue-writing-title"
+            >
+              <div className="relative grid lg:grid-cols-[minmax(0,1fr)_220px]">
+                <div className="min-w-0 p-5 sm:p-7 lg:p-8">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-emerald-300">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1">
+                      <Sparkles size={12} /> 最近工作
+                    </span>
+                    {stories[0].genre && <span className="text-emerald-100/60">{stories[0].genre}</span>}
+                  </div>
+                  <h2 id="continue-writing-title" className="mt-4 max-w-2xl text-xl sm:text-2xl font-bold leading-tight tracking-normal">
+                    继续写《{stories[0].title}》
+                  </h2>
+                  <p className="mt-3 max-w-xl text-sm leading-6 text-stone-300 line-clamp-2">
+                    {stories[0].description || '从最近一次停下的地方继续，把故事写下去。'}
+                  </p>
+                  <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-stone-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <BookMarked size={13} className="text-emerald-300" />
+                      {memoryStatus?.built
+                        ? `${memoryStatus.character_count} 位角色 · ${memoryStatus.foreshadowing_count} 条伏笔`
+                        : '作品记忆待同步'}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock3 size={13} className="text-amber-300" /> 最近打开的作品
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => onSelectStory(stories[0])}
+                    className="mt-6 inline-flex items-center gap-2 rounded-lg bg-white px-3.5 py-2.5 text-xs font-semibold text-stone-900 transition-colors hover:bg-emerald-50"
+                  >
+                    进入作品
+                    <ArrowRight size={14} />
+                  </button>
+                </div>
+                <div className="hidden lg:flex items-center justify-center border-l border-white/10 bg-white/[0.03] p-7">
+                  <div className="w-full max-w-[152px]">
+                    <div className="aspect-[3/4] overflow-hidden rounded-lg border border-white/15 bg-[#2d453b] shadow-2xl">
+                      {stories[0].cover_image ? (
+                        <img
+                          src={mangaThumbUrl(stories[0].cover_image, 480) ?? ''}
+                          alt=""
+                          className="h-full w-full object-cover"
+                          loading="eager"
+                        />
+                      ) : (
+                        <div className="flex h-full items-center justify-center p-5 text-center text-4xl font-black text-emerald-200/70">
+                          {stories[0].title.slice(0, 1)}
+                        </div>
+                      )}
+                    </div>
+                    <div className="mt-3 truncate text-center text-[11px] font-medium text-stone-300">{stories[0].title}</div>
+                  </div>
                 </div>
               </div>
-              <button
-                onClick={() => onSelectStory(stories[0])}
-                className="brand-button inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs shrink-0"
-              >
-                继续写作
-                <ArrowRight size={13} />
-              </button>
-            </section>
+            </motion.section>
           ) : (
-            <section className="-mx-6 -mt-6 px-6 py-5 border-b border-stone-100 bg-stone-50/70 flex flex-col sm:flex-row sm:items-center gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-medium text-emerald-700">开始第一部作品</div>
-                <h2 className="mt-0.5 text-base font-bold text-stone-900">导入已有长篇，或从第一章开始</h2>
+            <motion.section
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35, ease: 'easeOut' }}
+              className="rounded-2xl border border-stone-200 bg-[#f7f8f5] p-5 sm:p-8"
+            >
+              <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
+                    <PenLine size={13} /> 从这里开始
+                  </div>
+                  <h2 className="mt-2 text-xl font-bold text-stone-900">建立你的第一部作品</h2>
+                  <p className="mt-2 max-w-lg text-sm leading-6 text-stone-500">导入已有长篇，或者从一个新故事开始。你的写作空间会记住角色、伏笔和每一次修改。</p>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  <button
+                    onClick={() => setShowNew(true)}
+                    className="brand-button inline-flex items-center gap-1.5 px-4 py-2.5 text-xs"
+                  >
+                    <Plus size={13} /> 新建作品
+                  </button>
+                  <button
+                    onClick={() => setShowImportNovel(true)}
+                    className="ghost-button inline-flex items-center gap-1.5 px-4 py-2.5 text-xs"
+                  >
+                    <Upload size={13} /> 导入长篇
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  onClick={() => setShowImportNovel(true)}
-                  className="brand-button inline-flex items-center gap-1.5 px-4 py-2 text-xs"
-                >
-                  <Upload size={13} />
-                  导入长篇
-                </button>
-                <button
-                  onClick={() => setShowNew(true)}
-                  className="ghost-button inline-flex items-center gap-1.5 px-4 py-2 text-xs"
-                >
-                  <Plus size={13} />
-                  新建作品
-                </button>
-              </div>
-            </section>
+            </motion.section>
           )}
 
-          {/* 数据概况 + 走势图 */}
-          <div className="grid grid-cols-12 gap-4">
-            <div className="col-span-12 lg:col-span-5 grid grid-cols-2 gap-3 content-start">
-              <StatCard
-                label="累计字数"
-                value={totalChars.toLocaleString()}
-                unit="字"
-                icon={PenLine}
-              />
+          <section aria-labelledby="writing-overview-title">
+            <div className="mb-3 flex items-end justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-stone-400">写作概览</div>
+                <h2 id="writing-overview-title" className="mt-1 text-base font-bold text-stone-900">今天的节奏</h2>
+              </div>
+              <button
+                onClick={() => { setGoalInput(String(dailyGoal)); setShowGoalModal(true); }}
+                className="text-xs font-medium text-stone-500 transition-colors hover:text-emerald-700"
+              >
+                编辑每日目标
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-5">
+              <MetricTile label="今天写了" value={todayChars.toLocaleString()} unit="字" icon={PenLine} accent="emerald" />
+              <MetricTile label="累计字数" value={totalChars.toLocaleString()} unit="字" icon={FileText} accent="sky" />
+              <MetricTile label="连续创作" value={streak} unit="天" icon={Flame} accent="amber" />
+              <MetricTile label="作品数量" value={storyCount} unit="部" icon={BookOpen} accent="violet" />
               <GoalRing
                 todayChars={todayChars}
                 target={dailyGoal}
                 onClick={() => { setGoalInput(String(dailyGoal)); setShowGoalModal(true); }}
               />
-              <StatCard
-                label="连续创作"
-                value={streak}
-                unit="天"
-                icon={Flame}
-              />
-              <StatCard
-                label="作品数量"
-                value={storyCount}
-                unit="部"
-                icon={BookOpen}
-              />
-              <StatCard
-                label="章节总数"
-                value={stats?.chapter_count ?? 0}
-                unit="章"
-                icon={FileText}
-              />
-              <StatCard
-                label="平均每天"
-                value={streak > 0 ? Math.round(totalChars / Math.max(streak, 1)).toLocaleString() : '—'}
-                unit="字"
-                icon={Activity}
-              />
             </div>
-            <div className="col-span-12 lg:col-span-7">
-              <TrendChart data={weeklyTrend} className="h-full" />
-            </div>
-          </div>
+          </section>
 
-          {/* 书架 + 热力图 左右各占一半 */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Bookshelf
-              stories={stories}
-              onSelect={onSelectStory}
-              onCreate={() => setShowNew(true)}
-              onEdit={setEditing}
-              onDelete={handleDelete}
-              onExport={handleExport}
-              onExportMd={handleExportMd}
-              onExportTxt={handleExportTxt}
-              onCover={handleCoverClick}
-              exportingId={exportingId}
-            />
-            <Heatmap data={heatmap} />
-          </div>
+          <Bookshelf
+            stories={stories}
+            onSelect={onSelectStory}
+            onCreate={() => setShowNew(true)}
+            onEdit={setEditing}
+            onDelete={handleDelete}
+            onExport={handleExport}
+            onExportMd={handleExportMd}
+            onExportTxt={handleExportTxt}
+            onCover={handleCoverClick}
+            exportingId={exportingId}
+          />
 
-          <div className="text-center text-xs text-stone-400 py-4">
-            更多数据维度即将开放 · 期待你的写作旅程 ✏️
-          </div>
+          {(weeklyTrend.length > 0 || heatmap.length > 0) && (
+            <section aria-labelledby="writing-rhythm-title">
+              <div className="mb-3">
+                <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-stone-400">写作节奏</div>
+                <h2 id="writing-rhythm-title" className="mt-1 text-base font-bold text-stone-900">回看你的创作轨迹</h2>
+              </div>
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.1fr_.9fr]">
+                {weeklyTrend.length > 0 && <TrendChart data={weeklyTrend} />}
+                {heatmap.length > 0 && <Heatmap data={heatmap} />}
+              </div>
+            </section>
+          )}
         </main>
       </div>
 
@@ -505,5 +540,49 @@ export default function HomePage({ onSelectStory, onOpenMangaWorkshop, onOpenApi
         </div>
       )}
     </div>
+  );
+}
+
+type MetricAccent = 'emerald' | 'sky' | 'amber' | 'violet';
+
+const METRIC_ACCENTS: Record<MetricAccent, { icon: string; value: string }> = {
+  emerald: { icon: 'bg-emerald-50 text-emerald-600', value: 'text-emerald-700' },
+  sky: { icon: 'bg-sky-50 text-sky-600', value: 'text-sky-700' },
+  amber: { icon: 'bg-amber-50 text-amber-600', value: 'text-amber-700' },
+  violet: { icon: 'bg-violet-50 text-violet-600', value: 'text-violet-700' },
+};
+
+function MetricTile({
+  label,
+  value,
+  unit,
+  icon: Icon,
+  accent,
+}: {
+  label: string;
+  value: string | number;
+  unit: string;
+  icon: LucideIcon;
+  accent: MetricAccent;
+}) {
+  const colors = METRIC_ACCENTS[accent];
+
+  return (
+    <motion.div
+      whileHover={{ y: -2 }}
+      transition={{ duration: 0.16 }}
+      className="min-w-0 rounded-xl border border-stone-200/80 bg-white p-3 sm:p-3.5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-[11px] font-medium text-stone-500">{label}</span>
+        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${colors.icon}`}>
+          <Icon size={14} />
+        </span>
+      </div>
+      <div className="mt-3 flex items-baseline gap-1">
+        <span className={`truncate text-xl font-bold tabular-nums ${colors.value}`}>{value}</span>
+        <span className="shrink-0 text-[11px] text-stone-400">{unit}</span>
+      </div>
+    </motion.div>
   );
 }
