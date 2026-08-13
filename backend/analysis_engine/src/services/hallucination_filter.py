@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 
-from src.db.sqlite_db import get_connection
 
 logger = logging.getLogger(__name__)
 
@@ -30,32 +29,31 @@ MIN_VERIFIABLE_LEN = 2
 
 
 async def _get_corpus(novel_id: str) -> tuple[int, str]:
-    """Concatenate all chapter text of a novel (titles included), cached."""
-    conn = await get_connection()
-    try:
-        cursor = await conn.execute(
-            "SELECT COUNT(*) AS n FROM chapters WHERE novel_id = ?", (novel_id,)
-        )
-        row = await cursor.fetchone()
-        count: int = row["n"] if row else 0
+    """Concatenate all chapter text of a novel (titles included), cached.
 
-        cached = _corpus_cache.get(novel_id)
-        if cached and cached[0] == count:
-            return cached
+    LazilyNovel 集成版：正文唯一来源是主应用 Postgres（analyzer 的 sqlite
+    chapters 表不存正文），这里走 main_app_bridge 读取并剥 HTML。
+    """
+    from src.db import main_app_bridge
 
-        cursor = await conn.execute(
-            "SELECT title, content FROM chapters WHERE novel_id = ? ORDER BY chapter_num",
-            (novel_id,),
-        )
-        rows = await cursor.fetchall()
-        corpus = "\n".join(f"{r['title'] or ''}\n{r['content'] or ''}" for r in rows)
+    chapters = await main_app_bridge.fetch_chapters(main_app_bridge.story_id_of(novel_id))
+    count = len(chapters)
+    if count == 0:
+        return (0, "")
 
-        if len(_corpus_cache) >= _MAX_CORPUS_CACHE:
-            _corpus_cache.pop(next(iter(_corpus_cache)))
-        _corpus_cache[novel_id] = (count, corpus)
-        return (count, corpus)
-    finally:
-        await conn.close()
+    cached = _corpus_cache.get(novel_id)
+    if cached and cached[0] == count:
+        return cached
+
+    corpus = "\n".join(
+        f"{ch.get('title') or ''}\n{main_app_bridge.html_to_plain(ch.get('novel_content'))}"
+        for ch in chapters
+    )
+
+    if len(_corpus_cache) >= _MAX_CORPUS_CACHE:
+        _corpus_cache.pop(next(iter(_corpus_cache)))
+    _corpus_cache[novel_id] = (count, corpus)
+    return (count, corpus)
 
 
 def find_ungrounded_names(
