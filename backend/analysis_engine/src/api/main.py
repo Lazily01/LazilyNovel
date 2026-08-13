@@ -97,7 +97,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="AI Reader V2", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="作品分析引擎", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

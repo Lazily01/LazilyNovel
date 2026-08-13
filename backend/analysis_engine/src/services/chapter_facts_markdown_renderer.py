@@ -189,7 +189,7 @@ async def render_novel_markdown(novel_id: str) -> tuple[str, str]:
         f"# 《{novel_title}》分析报告",
         "",
         f"> 共 {len(fact_rows)} 章已分析 · 导出于 {datetime.now().strftime('%Y-%m-%d %H:%M')}",
-        "> 由 AI Reader 生成；名称已套用别名归并与手动修正。",
+        "> 由 LazilyNovel 作品分析生成；名称已套用别名归并与手动修正。",
         "",
         "---",
         "",

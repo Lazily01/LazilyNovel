@@ -116,7 +116,7 @@ def render_markdown(data: SeriesBibleData, template: str = "complete", export_al
 
     # Footer
     lines.append("---\n")
-    lines.append("*由 AI Reader V2 自动生成*\n")
+    lines.append("*由 LazilyNovel 作品分析自动生成*\n")
 
     return "\n".join(lines)
 

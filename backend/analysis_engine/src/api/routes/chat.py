@@ -132,7 +132,7 @@ async def export_all_conversations(novel_id: str):
 
     lines.append("---")
     lines.append("")
-    lines.append("*由 AI Reader V2 导出*")
+    lines.append("*由 LazilyNovel 作品分析导出*")
 
     md = "\n".join(lines)
     filename = f"{novel['title']}_全部对话.md"
