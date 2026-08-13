@@ -74,12 +74,12 @@
 - **不可逆删除**：Phase 6 放最后，且 git 可回退；Phase 2~5 期间保留 Neo4j 数据可读，直到所有故事用 analyzer 重分析过再退场。
 - **提取质量回退**：analyzer 提取是对经典文学调的（金标准=西游/红楼），WIP 草稿/未完结可能抽取异常。Phase 2 必须拿真实 WIP 故事早测，发现问题先调 analyzer 的 prompt/validator，不回头补 Graphiti。
 - **ID 映射一致性**：`story_id:int → str` 必须全链路一致，一处错位全链路查不到。建议在适配层集中一个 `to_analyzer_novel_id(story_id)` 函数。
-- **双存储并存**：analyzer sqlite+chromadb 与主应用 Postgres 并存（B 方案的代价）。文档标注为"已知技术债，后续可选迁移到 Postgres"，不算缝补--是显式边界。
+- **存储已统一**：analyzer 的结构化数据已迁移到主应用 Postgres（`analyzer_*` 表，Alembic 管理，见迁移 a9e8f7c6b5d4 与 scripts/migrate_analyzer_sqlite_to_pg.py），仅 Chroma 向量库保留为本地文件。
 - **路由前缀**：analyzer 挂在 `/analyzer`，主应用适配层转发时注意 base URL 与 CORS（已配）。
 
 ## 不在本方案范围（后续可选）
 
-- analyzer 的 sqlite/chromadb 迁移到 Postgres（当前 B 方案已够干净）。
+- analyzer 的 Chroma 向量库迁移（本地文件，与正文/提取结果分离，暂无必要）。
 - analyzer 的 chat_ws 是否保留（如保留作主应用对话后端，另议）。
 - `series_bible` 导出能力对作者的进一步打磨。
 
