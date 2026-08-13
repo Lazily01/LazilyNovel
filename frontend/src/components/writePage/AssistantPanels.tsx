@@ -8,7 +8,6 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   CheckCircle2,
   Loader2,
   MessageCircle,
@@ -16,6 +15,7 @@ import {
   PanelRightOpen,
   Sparkles,
   StopCircle,
+  X,
 } from 'lucide-react';
 import type { AIAction } from '../../api';
 import { AI_BUTTONS } from './types';
@@ -201,7 +201,7 @@ export function RightAssistant({
   }
 
   return (
-    <aside className={`${mobile ? 'flex' : 'hidden xl:flex'} w-full h-full rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden`}>
+    <aside className={`${mobile ? 'flex' : 'hidden xl:flex'} relative w-full h-full rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden`}>
       {/* 头部：Tab 切换 + 收起 */}
       <div className="px-3 pt-3 border-b border-stone-100 shrink-0">
         <div className="flex items-center justify-between mb-2">
@@ -214,7 +214,7 @@ export function RightAssistant({
           </div>
         </div>
         <div className="flex gap-1 rounded-full bg-stone-100 p-1 mb-2">
-          <TabBtn active={activeTab === 'chat'} onClick={() => setActiveTab('chat')}>
+          <TabBtn active={activeTab === 'chat'} onClick={() => { setActiveTab('chat'); setActivePanel(null); }}>
             <MessageCircle size={11} /> AI 对话
           </TabBtn>
           <TabBtn active={activeTab === 'analysis' && !activePanel} onClick={() => { setActiveTab('analysis'); setActivePanel(null); }}>
@@ -225,28 +225,14 @@ export function RightAssistant({
 
       {/* 内容区 */}
       <div className="flex-1 min-h-0">
-        {/* 记忆 Tab：扁平信息流 或 子面板 */}
+        {/* 记忆 Tab：扁平信息流 */}
         <div hidden={activeTab !== 'analysis'} className="h-full">
-          {activePanel ? (
-            <SubPanelRenderer
-              activePanel={activePanel}
-              onBack={() => setActivePanel(null)}
-              storyId={storyId}
-              getChapterContent={getChapterContent}
-              currentChapterId={currentChapterId ?? null}
-              currentChapterTitle={currentChapterTitle}
-              memoryReady={memoryReady}
-              onReplaceSentence={onReplaceSentence}
-              onHighlightSentence={onHighlightSentence}
-            />
-          ) : (
-            <MemoryDashboard
-              storyId={storyId}
-              chapterId={currentChapterId ?? null}
-              onOpenAnalysis={(key) => setActivePanel(key)}
-              onGoSettings={onGoToSettings}
-            />
-          )}
+          <MemoryDashboard
+            storyId={storyId}
+            chapterId={currentChapterId ?? null}
+            onOpenAnalysis={(key) => setActivePanel(key)}
+            onGoSettings={onGoToSettings}
+          />
         </div>
 
         {/* 对话 Tab：始终挂载，不中断流式 */}
@@ -259,6 +245,23 @@ export function RightAssistant({
           />
         </div>
       </div>
+
+      {/* 详情弹窗：覆盖在面板上，可关闭，不再替换内容区（用户不离开记忆面板） */}
+      {activePanel && (
+        <div className="absolute inset-0 z-20 flex flex-col bg-white animate-status-in">
+          <SubPanelRenderer
+            activePanel={activePanel}
+            onBack={() => setActivePanel(null)}
+            storyId={storyId}
+            getChapterContent={getChapterContent}
+            currentChapterId={currentChapterId ?? null}
+            currentChapterTitle={currentChapterTitle}
+            memoryReady={memoryReady}
+            onReplaceSentence={onReplaceSentence}
+            onHighlightSentence={onHighlightSentence}
+          />
+        </div>
+      )}
     </aside>
   );
 }
@@ -302,10 +305,10 @@ function SubPanelRenderer({
 }) {
   const header = (title: string) => (
     <div className="flex items-center gap-2 px-4 py-2.5 border-b border-stone-100 sticky top-0 bg-white z-10">
-      <button onClick={onBack} className="w-7 h-7 rounded-lg hover:bg-stone-100 flex items-center justify-center transition text-stone-500">
-        <ArrowLeft size={14} />
-      </button>
       <span className="text-xs font-semibold text-stone-700">{title}</span>
+      <button onClick={onBack} title="关闭" className="ml-auto w-7 h-7 rounded-lg hover:bg-stone-100 flex items-center justify-center transition text-stone-500">
+        <X size={14} />
+      </button>
     </div>
   );
 
