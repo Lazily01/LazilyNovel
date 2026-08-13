@@ -15,12 +15,12 @@ import {
   PanelRightOpen,
   Sparkles,
   StopCircle,
-  X,
 } from 'lucide-react';
 import type { AIAction } from '../../api';
 import { AI_BUTTONS } from './types';
 import type { SaveState } from './types';
 import { consistencyCheck, getGraphStatus } from '../../lib/api/stories';
+import AppModal from '../shared/AppModal';
 import ForeshadowingPanel from './ForeshadowingPanel';
 import ConsistencyPanel from './ConsistencyPanel';
 import AssistantChatPanel, { type ChatQuote } from './AssistantChatPanel';
@@ -201,7 +201,7 @@ export function RightAssistant({
   }
 
   return (
-    <aside className={`${mobile ? 'flex' : 'hidden xl:flex'} relative w-full h-full rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden`}>
+    <aside className={`${mobile ? 'flex' : 'hidden xl:flex'} w-full h-full rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden`}>
       {/* 头部：Tab 切换 + 收起 */}
       <div className="px-3 pt-3 border-b border-stone-100 shrink-0">
         <div className="flex items-center justify-between mb-2">
@@ -246,12 +246,15 @@ export function RightAssistant({
         </div>
       </div>
 
-      {/* 详情弹窗：覆盖在面板上，可关闭，不再替换内容区（用户不离开记忆面板） */}
+      {/* 详情弹窗：全屏居中大卡片，不再挤在右侧栏 */}
       {activePanel && (
-        <div className="absolute inset-0 z-20 flex flex-col bg-white animate-status-in">
+        <AppModal
+          title={PANEL_TITLES[activePanel] ?? '详情'}
+          onClose={() => setActivePanel(null)}
+          size="3xl"
+        >
           <SubPanelRenderer
             activePanel={activePanel}
-            onBack={() => setActivePanel(null)}
             storyId={storyId}
             getChapterContent={getChapterContent}
             currentChapterId={currentChapterId ?? null}
@@ -260,7 +263,7 @@ export function RightAssistant({
             onReplaceSentence={onReplaceSentence}
             onHighlightSentence={onHighlightSentence}
           />
-        </div>
+        </AppModal>
       )}
     </aside>
   );
@@ -281,10 +284,14 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
   );
 }
 
-// ─── 子面板渲染（仅写时相关的两个：伏笔 / 一致性；大纲/时间线/脑图/关系网络已统一走设定页）───
+// ─── 子面板（详情弹窗内容：仅写时相关的两个） ───
+const PANEL_TITLES: Record<string, string> = {
+  foreshadowing: '伏笔追踪',
+  consistency: '一致性检查',
+};
+
 function SubPanelRenderer({
   activePanel,
-  onBack,
   storyId,
   getChapterContent,
   currentChapterId,
@@ -294,7 +301,6 @@ function SubPanelRenderer({
   onHighlightSentence,
 }: {
   activePanel: string;
-  onBack: () => void;
   storyId: number;
   getChapterContent: () => string;
   currentChapterId: number | null;
@@ -303,32 +309,18 @@ function SubPanelRenderer({
   onReplaceSentence?: (original: string, suggestion: string) => void;
   onHighlightSentence?: (sentence: string) => void;
 }) {
-  const header = (title: string) => (
-    <div className="flex items-center gap-2 px-4 py-2.5 border-b border-stone-100 sticky top-0 bg-white z-10">
-      <span className="text-xs font-semibold text-stone-700">{title}</span>
-      <button onClick={onBack} title="关闭" className="ml-auto w-7 h-7 rounded-lg hover:bg-stone-100 flex items-center justify-center transition text-stone-500">
-        <X size={14} />
-      </button>
-    </div>
-  );
-
   if (activePanel === 'foreshadowing') {
     return (
-      <div className="h-full overflow-y-auto">
-        {header('伏笔追踪')}
-        <div className="px-4 pb-4"><ForeshadowingPanel storyId={storyId} /></div>
-      </div>
+      <div className="px-4 pb-4"><ForeshadowingPanel storyId={storyId} /></div>
     );
   }
   if (activePanel === 'consistency') {
+    if (!currentChapterId) {
+      return <div className="px-4 py-8 text-xs text-stone-400 text-center">先打开任一章节再使用</div>;
+    }
     return (
-      <div className="h-full overflow-y-auto">
-        {header('一致性检查')}
-        {currentChapterId ? (
-          <ConsistencyPanel chapterId={currentChapterId} chapterTitle={currentChapterTitle} getChapterContent={getChapterContent} memoryReady={memoryReady} onReplaceSentence={onReplaceSentence} onHighlightSentence={onHighlightSentence} />
-        ) : (
-          <div className="px-4 py-8 text-xs text-stone-400 text-center">先打开任一章节再使用</div>
-        )}
+      <div className="px-4 pb-4">
+        <ConsistencyPanel chapterId={currentChapterId} chapterTitle={currentChapterTitle} getChapterContent={getChapterContent} memoryReady={memoryReady} onReplaceSentence={onReplaceSentence} onHighlightSentence={onHighlightSentence} />
       </div>
     );
   }

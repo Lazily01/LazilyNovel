@@ -42,13 +42,17 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose }: Pro
   }, [load]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-[2px]" onMouseDown={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-[2px] p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div
-        className="w-[420px] max-w-[92vw] max-h-[80vh] overflow-y-auto rounded-xl bg-white shadow-2xl border border-stone-200"
-        onMouseDown={(e) => e.stopPropagation()}
+        className="animate-message-in flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl border border-stone-200"
       >
         {/* 头部 */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-stone-100 sticky top-0 bg-white">
+        <div className="flex shrink-0 items-center justify-between px-4 py-3 border-b border-stone-100 bg-white">
           <div className="flex items-center gap-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
               <UserRound size={15} />
@@ -66,7 +70,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose }: Pro
           </button>
         </div>
 
-        <div className="px-4 py-3 space-y-3">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 space-y-3">
           {loading && (
             <div className="flex flex-col items-center justify-center py-8 text-stone-400">
               <Loader2 size={18} className="mb-2 animate-spin text-emerald-500" />
