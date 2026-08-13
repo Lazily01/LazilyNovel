@@ -114,7 +114,7 @@ def render_docx(data: SeriesBibleData, template: str = "complete", export_all: b
     doc.add_paragraph()
     footer = doc.add_paragraph()
     footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = footer.add_run("由 AI Reader V2 自动生成")
+    run = footer.add_run("由 LazilyNovel 作品分析自动生成")
     run.font.size = Pt(8)
     run.font.color.rgb = RGBColor(0x99, 0x99, 0x99)
     run.italic = True

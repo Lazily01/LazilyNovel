@@ -185,7 +185,7 @@ def render_pdf(data: SeriesBibleData, template: str = "complete", export_all: bo
         leftMargin=2 * cm,
         rightMargin=2 * cm,
         title=f"{data.novel_title} - {'网文作者套件' if template == 'author' else '设定集'}",
-        author="AI Reader V2",
+        author="LazilyNovel 作品分析",
     )
 
     story: list = []
@@ -239,7 +239,7 @@ def render_pdf(data: SeriesBibleData, template: str = "complete", export_all: bo
 
     # ── Footer ────────────────────────────────────
     story.append(Spacer(1, 1 * cm))
-    story.append(Paragraph("由 AI Reader V2 自动生成", styles["footer"]))
+    story.append(Paragraph("由 LazilyNovel 作品分析自动生成", styles["footer"]))
 
     doc.build(story, onFirstPage=_header_footer, onLaterPages=_header_footer)
     buf.seek(0)
