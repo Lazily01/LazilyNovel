@@ -25,6 +25,7 @@ const MapPage = lazy(() => import('@/pages/MapPage'));
 const TimelinePage = lazy(() => import('@/pages/TimelinePage'));
 const FactionsPage = lazy(() => import('@/pages/FactionsPage'));
 const EncyclopediaPage = lazy(() => import('@/pages/EncyclopediaPage'));
+const ForeshadowingPage = lazy(() => import('@/pages/ForeshadowingPage'));
 const ChatPage = lazy(() => import('@/pages/ChatPage'));
 const ConflictsPage = lazy(() => import('@/pages/ConflictsPage'));
 const ExportPage = lazy(() => import('@/pages/ExportPage'));
@@ -68,6 +69,7 @@ export default function AnalysisWorkspace({ novelId, onBack }: Props) {
           <Route path="/timeline/:novelId" element={<SuspenseWrapper><TimelinePage /></SuspenseWrapper>} />
           <Route path="/factions/:novelId" element={<SuspenseWrapper><FactionsPage /></SuspenseWrapper>} />
           <Route path="/encyclopedia/:novelId" element={<SuspenseWrapper><EncyclopediaPage /></SuspenseWrapper>} />
+          <Route path="/foreshadowing/:novelId" element={<SuspenseWrapper><ForeshadowingPage /></SuspenseWrapper>} />
           <Route path="/chat/:novelId" element={<SuspenseWrapper><ChatPage /></SuspenseWrapper>} />
           <Route path="/conflicts/:novelId" element={<SuspenseWrapper><ConflictsPage /></SuspenseWrapper>} />
           <Route path="/export/:novelId" element={<SuspenseWrapper><ExportPage /></SuspenseWrapper>} />

@@ -15,6 +15,7 @@ const NAV_TABS = [
   { key: "graph", label: "关系图", path: "/graph" },
   { key: "map", label: "地图", path: "/map" },
   { key: "encyclopedia", label: "百科", path: "/encyclopedia" },
+  { key: "foreshadowing", label: "伏笔", path: "/foreshadowing" },
   { key: "chat", label: "问答", path: "/chat" },
   { key: "conflicts", label: "冲突", path: "/conflicts" },
   { key: "export", label: "导出", path: "/export" },

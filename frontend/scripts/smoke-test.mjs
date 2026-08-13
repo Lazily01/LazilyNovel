@@ -114,14 +114,14 @@ try {
   }
 
   // ── 6. 顶部导航 Tab 完整性（AnalysisLayout：9 Tab） ──
-  const tabs = ['原文', '分析', '时间线', '关系图', '地图', '百科', '问答', '冲突', '导出'];
+  const tabs = ['原文', '分析', '时间线', '关系图', '地图', '百科', '伏笔', '问答', '冲突', '导出'];
   for (const t of tabs) {
     const btn = page.locator('header nav button').filter({ hasText: new RegExp(`^${t}$`) }).first();
     if ((await btn.count()) === 0) {
       record(`顶部导航含「${t}」`, false);
     }
   }
-  record('顶部导航 9 Tab 齐全', true);
+  record('顶部导航 10 Tab 齐全', true);
 
   // ── 7. 切时间线 Tab ──
   const timelineBtn = page.locator('header nav button').filter({ hasText: /^时间线$/ }).first();
