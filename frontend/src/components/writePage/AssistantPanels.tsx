@@ -126,6 +126,7 @@ interface RightAssistantProps {
   storyId: number;
   getChapterContent: () => string;
   currentChapterId?: number | null;
+  currentChapterNumber?: number | null;
   currentChapterTitle?: string;
   pendingAskQuote?: ChatQuote | null;
   onAskQuoteConsumed?: () => void;
@@ -141,6 +142,7 @@ export function RightAssistant({
   storyId,
   getChapterContent,
   currentChapterId,
+  currentChapterNumber,
   currentChapterTitle,
   pendingAskQuote,
   onAskQuoteConsumed,
@@ -230,6 +232,7 @@ export function RightAssistant({
           <MemoryDashboard
             storyId={storyId}
             chapterId={currentChapterId ?? null}
+            chapterNumber={currentChapterNumber ?? null}
             onOpenAnalysis={(key) => setActivePanel(key)}
             onGoSettings={onGoToSettings}
           />

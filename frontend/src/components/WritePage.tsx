@@ -239,6 +239,7 @@ export default function WritePage({
     ...rightPanelProps,
     onGoToSettings: onGoToSettingsPage,
     currentChapterId: currentChapter?.id ?? null,
+    currentChapterNumber: currentChapter?.chapter_number ?? null,
     currentChapterTitle: currentChapter?.title ?? undefined,
     pendingAskQuote,
     onAskQuoteConsumed: () => setPendingAskQuote(null),
