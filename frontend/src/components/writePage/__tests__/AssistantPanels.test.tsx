@@ -3,12 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { RightAssistant } from '../AssistantPanels';
 
-vi.mock('../../GraphOverlay', () => ({
-  default: ({ open }: { open: boolean }) => (
-    open ? <div role="dialog" aria-label="关系网络视图" /> : null
-  ),
-}));
-
 vi.mock('../AssistantChatPanel', () => ({
   default: () => <div data-testid="chat-panel" />,
 }));
@@ -35,7 +29,6 @@ const baseProps = {
   collapsed: false,
   onToggle: vi.fn(),
   storyId: 1,
-  storyTitle: '测试作品',
   getChapterContent: () => '',
 };
 
@@ -45,13 +38,13 @@ describe('RightAssistant', () => {
     expect(screen.getByText('作品记忆')).toBeInTheDocument();
   });
 
-  it('renders relationship network button in dashboard', async () => {
+  it('does not render thinking-time tools in the write panel', async () => {
     render(<RightAssistant {...baseProps} />);
-    // MemoryDashboard renders the tool buttons including 关系网络
-    const label = await screen.findByText('关系网络');
-    expect(label).toBeInTheDocument();
-    const btn = label.closest('button');
-    expect(btn).not.toBeNull();
+    // 大纲偏离/时间线/情节脑图/关系网络 已统一收进设定页，写时面板不再提供入口
+    await screen.findByText('作品记忆');
+    expect(screen.queryByText('更多分析')).not.toBeInTheDocument();
+    expect(screen.queryByText('大纲偏离')).not.toBeInTheDocument();
+    expect(screen.queryByText('关系网络')).not.toBeInTheDocument();
   });
 
   it('switches to chat tab', () => {
