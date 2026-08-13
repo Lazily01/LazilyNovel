@@ -19,9 +19,22 @@ from app.services.graph_ontology import (
     NOVEL_EDGE_TYPES,
     NOVEL_ENTITY_TYPES,
     NOVEL_EXTRACTION_INSTRUCTIONS,
+    ForeshadowingEntity,
+    ForeshadowedByEdge,
 )
 
 logger = get_logger("services.novel_graph")
+
+# 伏笔提取固定指令：动态本体可能不覆盖伏笔，这里无条件追加，
+# 保证每次构建都有伏笔提取能力（伏笔是产品核心承诺）。
+_FORESHADOWING_EXTRACTION_NOTES = """
+## 伏笔提取规则（必须执行，与实体类型无关）
+- 识别本章埋下的伏笔、悬念、预言、未回收的暗示：人物身份之谜、物品来历、
+  事件前兆、未说明的动机等，提取为 Foreshadowing 实体。
+- 每条伏笔的 content 写清"埋设了什么 + 暗示了什么"，一句话概括。
+- status 一律填 pending（后续章节回收时由状态检测更新为 paid_off/dropped）。
+- 同一伏笔在前几章已提取过、本章只是继续铺垫时，更新其 content 补充新线索，status 保持 pending。
+"""
 
 _EXTRACTION_QUALITY_GUARD = """
 【最终质量约束】
@@ -270,9 +283,27 @@ async def ingest_chapters(
                 "动态本体生成失败，降级到通用本体: %s", e, exc_info=True
             )
 
+    # 伏笔强制注入：动态本体可能不含 Foreshadowing 类型（历史上导致
+    # 图谱里伏笔实体为 0），这里无论默认还是动态本体都保证存在。
+    entity_types = dict(entity_types)
+    if "Foreshadowing" not in entity_types:
+        entity_types["Foreshadowing"] = ForeshadowingEntity
+        logger.info("动态本体缺少 Foreshadowing 类型，已补入")
+
+    # 伏笔关联边同样补入：动态本体的 edge_type_map 可能不含
+    # (Character|Event) → Foreshadowing 的 FORESHADOWED_BY 映射，
+    # 缺失会导致伏笔实体能提取但关联不上角色/事件。
+    edge_type_map = dict(edge_type_map)
+    if "FORESHADOWED_BY" not in edge_types:
+        edge_types["FORESHADOWED_BY"] = ForeshadowedByEdge
+    edge_type_map.setdefault(("Character", "Foreshadowing"), ["FORESHADOWED_BY"])
+    edge_type_map.setdefault(("Event", "Foreshadowing"), ["FORESHADOWED_BY"])
+
     # Dynamic ontology instructions are model-generated; append a fixed guard
     # so provider-specific prompts cannot weaken the novel-world boundary.
     extraction_instructions = f"{extraction_instructions}\n{_EXTRACTION_QUALITY_GUARD}"
+    if "伏笔提取规则" not in extraction_instructions:
+        extraction_instructions = f"{extraction_instructions}\n{_FORESHADOWING_EXTRACTION_NOTES}"
 
     group_id = f"story_{story_id}"
     total_entities = 0

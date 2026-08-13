@@ -31,23 +31,25 @@ async def main() -> None:
 
     gid = f"story_{STORY_ID}"
 
-    # 1) Cypher 精确计数 + 属性
+    # 1) Cypher 精确计数 + 属性（属性存顶层或 attributes JSON 均可展示）
     rec = await g.driver.execute_query(
         """
         MATCH (n:Foreshadowing) WHERE n.group_id = $gid
-        RETURN n.uuid AS uuid, n.name AS name,
-               n.summary AS summary, n.status AS status,
-               n.first_chapter AS first_chapter
-        ORDER BY first_chapter
+        RETURN n.uuid AS uuid, n.name AS name, n.summary AS summary,
+               n.status AS status, n.first_chapter AS first_chapter,
+               keys(n) AS keys
+        ORDER BY n.name
         """,
         params={"gid": gid},
     )
     cypher_rows = [r for r in rec.records]
     print(f"[Cypher] Foreshadowing 实体数: {len(cypher_rows)}")
+    if cypher_rows:
+        print(f"  属性 keys 样例: {sorted(cypher_rows[0].get('keys') or [])}")
     for r in cypher_rows[:10]:
         print(
-            f"  - 第{r.get('first_chapter')}章 | {r.get('name')} | "
-            f"status={r.get('status')} | {str(r.get('summary'))[:40]}"
+            f"  - {r.get('name')} | status={r.get('status')} | "
+            f"first_chapter={r.get('first_chapter')} | {str(r.get('summary'))[:40]}"
         )
 
     # 2) 检索层返回对比
