@@ -100,9 +100,21 @@ async def get_analysis_result_detail(
     )
     if not record:
         raise NotFound("Analysis result not found")
-    out = _to_out(record, db)
-    out.payload = _parse_payload(record.payload)
-    return out
+    chapter_title = ""
+    if record.chapter_id:
+        chapter = db.get(Chapter, record.chapter_id)
+        if chapter:
+            chapter_title = chapter.title or f"第{chapter.chapter_number}章"
+    return AnalysisResultDetailOut(
+        id=record.id,
+        analysis_type=record.analysis_type,
+        chapter_id=record.chapter_id,
+        chapter_title=chapter_title,
+        summary=record.summary or "",
+        findings_count=record.findings_count,
+        created_at=record.created_at.isoformat() if record.created_at else "",
+        payload=_parse_payload(record.payload),
+    )
 
 
 def _parse_payload(raw: str | None) -> dict | list | None:

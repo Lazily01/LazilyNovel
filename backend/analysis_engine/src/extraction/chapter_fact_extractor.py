@@ -153,6 +153,16 @@ def _merge_chapter_facts(
             if c.name not in concept_map or (c.definition and len(c.definition) > len(concept_map[c.name].definition)):
                 concept_map[c.name] = c
 
+    # Foreshadowing: deduplicate by name, resolved states win over pending
+    fs_map: dict[str, object] = {}
+    status_rank = {"pending": 0, "paid_off": 1, "dropped": 1}
+    for fact in facts:
+        for fs in fact.foreshadowing:
+            existing = fs_map.get(fs.name)
+            if existing is None or status_rank.get(fs.status, 0) > status_rank.get(existing.status, 0):
+                fs_map[fs.name] = fs
+    foreshadowing = list(fs_map.values())
+
     # World declarations: deduplicate by (type, key content)
     wd_seen: set[str] = set()
     world_declarations = []
@@ -174,6 +184,7 @@ def _merge_chapter_facts(
         org_events=org_events,
         events=events,
         new_concepts=list(concept_map.values()),
+        foreshadowing=foreshadowing,
         world_declarations=world_declarations,
     )
 

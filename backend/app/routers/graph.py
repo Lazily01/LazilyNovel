@@ -1,6 +1,7 @@
 """知识图谱子路由：构建、检索、实体管理。
 
 从 prediction.py 拆分出，只负责图谱 CRUD，不涉及预测/推演/访谈。
+Cypher 查询逻辑已下沉到 app.services.graph_query。
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from app.deps import get_current_user, get_db, get_owned_story
 from app.models.chapter import Chapter
 from app.models.story import Story
 from app.schemas.graph import (
+    EntityUpdateIn,
     ForeshadowingStatusIn,
     GraphSearchIn,
     InsightForgeIn,
@@ -25,8 +27,27 @@ from app.services.novel_graph_service import (
     get_foreshadowing,
     get_foreshadowing_transitions,
     ingest_chapters,
+    merge_duplicate_entities,
     search_graph,
     set_foreshadowing_status_manual,
+)
+from app.services.graph_merge import (
+    consolidate_edges,
+    consolidate_entity_summaries,
+    merge_deterministic_alias_entities,
+    prune_low_signal_characters,
+)
+from app.services.graph_query import (
+    delete_entity as svc_delete_entity,
+    delete_graph_relationship as svc_delete_relationship,
+    get_entity_detail as svc_get_entity_detail,
+    get_graph_insight as svc_get_graph_insight,
+    get_graph_path as svc_get_graph_path,
+    get_graph_status as svc_get_graph_status,
+    list_entities_by_type as svc_list_entities,
+    list_graph_relationships as svc_list_relationships,
+    reset_graph as svc_reset_graph,
+    update_entity as svc_update_entity,
 )
 
 from ._prediction_helpers import require_content
@@ -48,7 +69,7 @@ async def build_graph(
     """全量构建：所有章节灌入图谱。
 
     parallel_batch：每批并行章节数（1-8）。默认取配置（3）。
-    用户可按 LLM 端点并发承受力调整——并发越高越快，但更容易触发 429 限流。
+    用户可按 LLM 端点并发承受力调整--并发越高越快，但更容易触发 429 限流。
     """
     chapters = (
         db.query(Chapter)
@@ -56,7 +77,9 @@ async def build_graph(
         .order_by(Chapter.chapter_number)
         .all()
     )
-    return await _build_graph_for_chapters(story, chapters)
+    # M1：全量构建也要把 parallel_batch 传下去（单章/按卷都已传，
+    # 全量漏传会退回默认 3，用户调大的并发参数不生效）
+    return await _build_graph_for_chapters(story, chapters, parallel_batch=parallel_batch)
 
 
 @router.post("/stories/{story_id}/chapters/{chapter_id}/build-graph")
@@ -144,9 +167,14 @@ async def _build_graph_for_chapters(
     ]
     require_content(chapters_data, "章节内容为空")
 
-    from app.utils.chapter_truncate import smart_truncate_graph
-    chapters_data = smart_truncate_graph(chapters_data)
-    logger.info("图谱构建 story_id=%s chapters=%d", story.id, len(chapters_data))
+    from app.utils.chapter_truncate import prepare_graph_chapters
+    chapters_data = prepare_graph_chapters(chapters_data)
+    logger.info(
+        "图谱构建 story_id=%s chapters=%d chars=%d",
+        story.id,
+        len(chapters_data),
+        sum(len(ch["content"]) for ch in chapters_data),
+    )
 
     story_id_val = story.id
     genre = story.genre or ""
@@ -155,8 +183,19 @@ async def _build_graph_for_chapters(
 
     async def _build_graph_bg():
         try:
+            last_progress = 0
+
             def on_progress(progress: int, message: str):
-                tm.update_task(task_id, status=TaskStatus.PROCESSING, progress=progress, message=message)
+                nonlocal last_progress
+                # 多章并行时不同章节会交错回调；任务进度必须单调递增，
+                # 否则前端会看到 55% 又退回 50%，误以为同步卡住。
+                last_progress = max(last_progress, min(99, progress))
+                tm.update_task(
+                    task_id,
+                    status=TaskStatus.PROCESSING,
+                    progress=last_progress,
+                    message=message,
+                )
 
             on_progress(5, "正在初始化…")
             result = await ingest_chapters(
@@ -183,9 +222,14 @@ async def _build_graph_for_chapters(
                 return
 
             if chapters_ingested == 0 and failed_chunks > 0:
+                first_error = ""
+                if failed_details:
+                    first_error = str(failed_details[0].get("error") or "").strip()
+                error_suffix = f"；首个错误：{first_error}" if first_error else ""
                 tm.fail_task(
                     task_id,
-                    f"图谱构建失败：全部 {failed_chunks} 段灌入均失败，请检查 LLM 端点配置或提取模式",
+                    f"图谱构建失败：全部 {failed_chunks} 段灌入均失败"
+                    f"{error_suffix}",
                 )
                 return
 
@@ -203,7 +247,6 @@ async def _build_graph_for_chapters(
 
             if chapters_ingested > 0:
                 try:
-                    from app.services.novel_graph_service import merge_duplicate_entities
                     merge_result = await merge_duplicate_entities(story_id_val)
                     if merge_result.get("removed"):
                         logger.info(
@@ -213,22 +256,64 @@ async def _build_graph_for_chapters(
                 except Exception as e:
                     logger.warning("全图实体合并异常(非致命): %s", e)
 
-            # ── 别名归并：第一人称小说「主角/继父/妈妈」与「涅朵奇卡/
-            #    叶菲莫夫」是同一人但名字不同，精确同名合并救不了——
-            #    用 LLM 识别别名分组后合并（MiroFish/Zep 都没做这个）。
-            #    向量粗筛（本地 bge-m3）作为参考线索注入 prompt，
-            #    让 LLM 参考「经历高度相似的对」做最终语义判断。 ──
+            # 精确同名合并后再做一次确定性别名归并。只处理全名/简称、职业
+            # 前缀和明确亲属称谓，不发额外模型请求，避免同步被别名判断拖住。
             if chapters_ingested > 0:
                 try:
-                    from app.services.novel_graph_service import merge_alias_entities
-                    alias_result = await merge_alias_entities(story_id_val)
+                    alias_result = await merge_deterministic_alias_entities(story_id_val)
                     if alias_result.get("removed"):
                         logger.info(
-                            "别名归并完成 story=%s: %d 组, 删除 %d 个节点",
-                            story_id_val, alias_result["groups"], alias_result["removed"],
+                            "角色别名归并完成 story=%s: %d 组, 删除 %d 个节点",
+                            story_id_val,
+                            alias_result.get("groups", 0),
+                            alias_result.get("removed", 0),
                         )
                 except Exception as e:
-                    logger.warning("别名归并异常(非致命): %s", e)
+                    logger.warning("角色别名归并异常(非致命): %s", e)
+
+            if chapters_ingested > 0:
+                try:
+                    prune_result = await prune_low_signal_characters(story_id_val)
+                    if prune_result.get("removed"):
+                        logger.info(
+                            "低信号角色清洗完成 story=%s: 删除 %d 个节点",
+                            story_id_val, prune_result["removed"],
+                        )
+                except Exception as e:
+                    logger.warning("低信号角色清洗异常(非致命): %s", e)
+
+            # ── 摘要合并概括：Graphiti 默认拼接 edge facts（不调 LLM），
+            #    导致 summary 变成事实流水账。灌完后用 LLM 合成简洁角色简介。 ──
+            if chapters_ingested > 0:
+                try:
+                    cons_result = await consolidate_entity_summaries(story_id_val)
+                    if cons_result.get("consolidated"):
+                        logger.info(
+                            "摘要合并完成 story=%s: %d 个角色已概括",
+                            story_id_val, cons_result["consolidated"],
+                        )
+                except Exception as e:
+                    logger.warning("摘要合并异常(非致命): %s", e)
+
+            # ── 边合并 + 类型修正：Graphiti 每章增量建边不查重（许三观->许玉兰 24 条边），
+            #    LLM 还无视 prompt 类型规则全用 RELATES_TO。合并重复边 + 按 target 类型重标。 ──
+            if chapters_ingested > 0:
+                try:
+                    edge_result = await consolidate_edges(story_id_val)
+                    if edge_result.get("merged") or edge_result.get("retyped"):
+                        logger.info(
+                            "边整理完成 story=%s: 合并 %d 组, 重标 %d 条",
+                            story_id_val, edge_result.get("merged", 0), edge_result.get("retyped", 0),
+                        )
+                except Exception as e:
+                    logger.warning("边整理异常(非致命): %s", e)
+
+            # 清除世界状态缓存：图谱刚更新，旧缓存必须失效
+            try:
+                from app.services.graph_search import invalidate_world_state_cache
+                invalidate_world_state_cache(story_id_val)
+            except Exception:
+                pass
 
             tm.complete_task(task_id, {
                 "story_id": story_id_val,
@@ -283,384 +368,20 @@ async def list_characters(story: Story = Depends(get_owned_story)):
 
 @router.get("/stories/{story_id}/graph-status")
 async def graph_status(story: Story = Depends(get_owned_story)):
-    """图谱构建状态（轻量）：是否已构建 + 实体计数 + 已同步章节号。
-
-    用于 UI 状态条显示「✅ 图谱已构建（X 角色 / Y 伏笔）」或「⚠️ 未构建」。
-
-    实现：直接走 Cypher 数节点，不用 search_graph（向量检索受 embedding
-    模型质量影响，可能在图谱已构建时返回空导致 false negative）。
-    """
-    try:
-        from app.services.novel_graph_service import get_graphiti
-        graphiti = await get_graphiti()
-        if graphiti is None:
-            return {
-                "built": False,
-                "character_count": 0,
-                "foreshadowing_count": 0,
-                "total_entities": 0,
-                "edge_count": 0,
-                "synced_chapter_numbers": [],
-            }
-
-        group_id = f"story_{story.id}"
-        # 一次 Cypher 拿到分类计数
-        records = await graphiti.driver.execute_query(
-            """
-            MATCH (n) WHERE n.group_id = $gid AND 'Entity' IN labels(n)
-            RETURN labels(n) AS labels, count(DISTINCT n.name) AS cnt
-            """,
-            params={"gid": group_id},
-        )
-        char_count = 0
-        fore_count = 0
-        total = 0
-        for r in records.records:
-            labels = r.get("labels") or []
-            cnt = r.get("cnt", 0)
-            total += cnt
-            if "Character" in labels or "Person" in labels:
-                char_count += cnt
-            if "Foreshadowing" in labels:
-                fore_count += cnt
-
-        # 关系计数：优先统计 AI 抽取的业务边；旧数据如果只有章节提及边，
-        # 用同章共现的去重数量作为可视化网络的降级统计。
-        edge_records = await graphiti.driver.execute_query(
-            """
-            MATCH (a:Entity)-[e]->(b:Entity)
-            WHERE a.group_id = $gid AND b.group_id = $gid AND type(e) <> 'MENTIONS'
-            RETURN count(e) AS c
-            """,
-            params={"gid": group_id},
-        )
-        edge_count = 0
-        for r in edge_records.records:
-            edge_count = r.get("c") or 0
-        if edge_count == 0:
-            fallback_records = await graphiti.driver.execute_query(
-                """
-                MATCH (ep:Episodic)-[:MENTIONS]->(a:Entity),
-                      (ep)-[:MENTIONS]->(b:Entity)
-                WHERE ep.group_id = $gid
-                  AND a.group_id = $gid
-                  AND b.group_id = $gid
-                  AND a.uuid < b.uuid
-                WITH DISTINCT a, b
-                RETURN count(*) AS c
-                """,
-                params={"gid": group_id},
-            )
-            for r in fallback_records.records:
-                edge_count = r.get("c") or 0
-
-        # 已同步章节号：Episodic 节点名形如「第N章 <标题>」，解析出 N
-        synced_chapter_numbers: list[int] = []
-        try:
-            ep_records = await graphiti.driver.execute_query(
-                """
-                MATCH (e:Episodic) WHERE e.group_id = $gid
-                RETURN e.name AS name
-                """,
-                params={"gid": group_id},
-            )
-            for r in ep_records.records:
-                name = r.get("name") or ""
-                m = re.match(r"^第(\d+)章", name)
-                if m:
-                    synced_chapter_numbers.append(int(m.group(1)))
-        except Exception as e:
-            logger.warning("章节同步号解析失败(非致命): %s", e)
-        synced_chapter_numbers = sorted(set(synced_chapter_numbers))
-
-        return {
-            "built": total > 0,
-            "character_count": char_count,
-            "foreshadowing_count": fore_count,
-            "total_entities": total,
-            "edge_count": edge_count,
-            "synced_chapter_numbers": synced_chapter_numbers,
-        }
-    except Exception:
-        # Neo4j 没起 / 图谱未初始化 → 视为未构建
-        return {
-            "built": False,
-            "character_count": 0,
-            "foreshadowing_count": 0,
-            "total_entities": 0,
-            "edge_count": 0,
-            "synced_chapter_numbers": [],
-        }
+    """图谱构建状态（轻量）：是否已构建 + 实体计数 + 已同步章节号。"""
+    return await svc_get_graph_status(story.id)
 
 
 @router.get("/stories/{story_id}/entities")
 async def list_entities_by_type(story: Story = Depends(get_owned_story)):
-    """按类型列出图谱中所有实体，用于设定面板。
-
-    Graphiti 把实体全部存为 :Entity 标签，类型通过 :Community 节点区分。
-    这里直接用 Cypher 遍历 Community→Entity 关系，不走语义搜索。
-    """
-    from app.services.novel_graph_service import get_graphiti
-    graphiti = await get_graphiti()
-    if graphiti is None:
-        return {}
-
-    group_id = f"story_{story.id}"
-    # 固定类型始终返回（可能为空数组）；动态本体生成的其他实际类型
-    # （Artwork/PsychologicalTrait 等）动态追加为独立分类，不再全部
-    # 塞进 Other——前端分类 tab 由返回的 keys 驱动。
-    entity_types = ["Character", "Faction", "Location", "Item", "Foreshadowing", "Event"]
-    known_entity_types = set(entity_types)
-
-    # 动态发现图谱中实际存在的业务标签（排除通用 Entity）
-    try:
-        label_records = await graphiti.driver.execute_query(
-            """
-            MATCH (e:Entity)
-            WHERE e.group_id = $gid
-            UNWIND labels(e) AS lbl
-            WITH lbl WHERE lbl <> 'Entity'
-            RETURN lbl AS label, count(*) AS cnt
-            ORDER BY cnt DESC
-            """,
-            params={"gid": group_id},
-        )
-        dynamic_types = [
-            r.get("label")
-            for r in label_records.records
-            if r.get("label") and r.get("label") not in known_entity_types
-        ]
-    except Exception:
-        dynamic_types = []
-    all_types = entity_types + dynamic_types
-
-    result: dict[str, list[dict]] = {}
-    seen_names: set[str] = set()
-
-    for entity_type in all_types:
-        entities: list[dict] = []
-        try:
-            # 直接按 Entity 标签 + group_id 检索
-            # 与 graph-status 一样直接按 Entity 标签读取，避免语义搜索漏项。
-            # Person（称谓型角色/路人的兜底类型）并入 Character 返回，
-            # 避免动态本体的 Person 落入「其他」导致角色数看起来变少。
-            cypher = """
-                MATCH (e:Entity)
-                WHERE e.group_id = $gid
-                  AND (
-                    $type_name IN labels(e)
-                    OR ($type_name = 'Character' AND 'Person' IN labels(e))
-                  )
-                RETURN e.name AS name, e.summary AS summary, e.uuid AS uuid,
-                       e.attributes AS attributes, labels(e) AS labels
-                LIMIT 50
-            """
-            records = await graphiti.driver.execute_query(
-                cypher,
-                params={"gid": group_id, "type_name": entity_type},
-            )
-            for rec in records.records:
-                name = rec.get("name", "") or ""
-                if not name or name in seen_names:
-                    continue
-                seen_names.add(name)
-                entities.append({
-                    "uuid": rec.get("uuid", ""),
-                    "name": name,
-                    "labels": [entity_type],
-                    "summary": rec.get("summary", "") or "",
-                    "attributes": rec.get("attributes", {}) or {},
-                })
-        except Exception:
-            pass
-        result[entity_type] = entities
-
-    # 图谱抽取偶尔会留下只有通用 :Entity 标签的节点。不能让这些节点
-    # 只存在于关系边里，否则状态栏有实体、设定页却找不到它们。
-    other_entities: list[dict] = []
-    try:
-        records = await graphiti.driver.execute_query(
-            """
-            MATCH (e:Entity)
-            WHERE e.group_id = $gid
-            RETURN e.name AS name, e.summary AS summary, e.uuid AS uuid,
-                   e.attributes AS attributes, labels(e) AS labels
-            ORDER BY e.name
-            LIMIT 200
-            """,
-            params={"gid": group_id},
-        )
-        for rec in records.records:
-            name = rec.get("name", "") or ""
-            labels = rec.get("labels") or []
-            if not name or name in seen_names or any(label in known_entity_types for label in labels):
-                continue
-            # 动态类型已有独立分类，Other 只收无业务标签的裸实体
-            if any(label in dynamic_types for label in labels):
-                continue
-            seen_names.add(name)
-            other_entities.append({
-                "uuid": rec.get("uuid", ""),
-                "name": name,
-                "labels": ["Other"],
-                "summary": rec.get("summary", "") or "",
-                "attributes": rec.get("attributes", {}) or {},
-            })
-    except Exception:
-        pass
-    result["Other"] = other_entities
-
-    return result
+    """按类型列出图谱中所有实体，用于设定面板。"""
+    return await svc_list_entities(story.id)
 
 
 @router.get("/stories/{story_id}/graph-relationships")
 async def list_graph_relationships(story: Story = Depends(get_owned_story)):
-    """列出图谱中所有业务关系（排除 MENTIONS 内部边），用于设定面板。
-
-    返回 [{source, target, relation_type, fact}]，按关系类型分组计数。
-    """
-    from app.services.novel_graph_service import get_graphiti
-    graphiti = await get_graphiti()
-    if graphiti is None:
-        return {"relationships": [], "total": 0}
-
-    group_id = f"story_{story.id}"
-    try:
-        records = await graphiti.driver.execute_query(
-            """
-            MATCH (a:Entity)-[e]->(b:Entity)
-            WHERE a.group_id = $gid AND b.group_id = $gid AND type(e) <> 'MENTIONS'
-            RETURN a.name AS source, b.name AS target,
-                   labels(a) AS source_labels, labels(b) AS target_labels,
-                   type(e) AS relation_type, e.fact AS fact,
-                   e.episodes AS episodes,
-                   e.invalid_at AS invalid_at,
-                   e.attributes AS attributes
-            ORDER BY relation_type, source, target
-            LIMIT 200
-            """,
-            params={"gid": group_id},
-        )
-    except Exception as exc:
-        logger.warning("读取图谱业务关系失败: %s", exc)
-        return {"relationships": [], "total": 0, "source": "unavailable"}
-
-    # episode UUID → 章节号（Episodic 节点名形如「第N章 <标题>」）
-    episode_uuid_to_chapter: dict[str, int] = {}
-    try:
-        all_ep_uuids = {u for r in records.records for u in (r.get("episodes") or [])}
-        if all_ep_uuids:
-            ep_records = await graphiti.driver.execute_query(
-                """
-                MATCH (e:Episodic) WHERE e.uuid IN $uuids
-                RETURN e.uuid AS uuid, e.name AS name
-                """,
-                params={"uuids": list(all_ep_uuids)},
-            )
-            for r in ep_records.records:
-                m = re.match(r"^第(\d+)章", r.get("name") or "")
-                if m:
-                    episode_uuid_to_chapter[r.get("uuid")] = int(m.group(1))
-    except Exception as exc:
-        logger.warning("关系章节出处解析失败(非致命): %s", exc)
-
-    relationships = []
-    for r in records.records:
-        episodes = r.get("episodes") or []
-        chapters = sorted({
-            episode_uuid_to_chapter[u]
-            for u in episodes
-            if u in episode_uuid_to_chapter
-        })
-        # 时间衰减：Graphiti 检测到矛盾事实时会把旧边标 invalid_at
-        #（如「敌对→和解」）。失效边默认不展示（当前状态才是作者要看的），
-        # 但保留 is_valid 标记备用。
-        invalid_at = r.get("invalid_at")
-        is_valid = invalid_at is None
-        rel = {
-            "source": r.get("source") or "",
-            "target": r.get("target") or "",
-            "relation_type": r.get("relation_type") or "",
-            "fact": r.get("fact") or "",
-            "source_type": _first_entity_label(r.get("source_labels")),
-            "target_type": _first_entity_label(r.get("target_labels")),
-            "mode": "direct",
-            "chapters": chapters,
-            "is_valid": is_valid,
-        }
-        attrs = r.get("attributes") or {}
-        if isinstance(attrs, dict) and attrs.get("description"):
-            rel["description"] = str(attrs["description"])[:200]
-        relationships.append(rel)
-
-    if relationships:
-        return {"relationships": relationships, "total": len(relationships), "source": "direct"}
-
-    # 旧图谱/低质量抽取模式经常只有 MENTIONS 边。把同一章节共同出现的
-    # 实体做成可解释的弱关联，帮助作者从空白网络开始校对，而不是伪装成
-    # AI 已经判断出的亲属、敌对或盟友关系。
-    try:
-        fallback_records = await graphiti.driver.execute_query(
-            """
-            MATCH (ep:Episodic)-[:MENTIONS]->(a:Entity),
-                  (ep)-[:MENTIONS]->(b:Entity)
-            WHERE ep.group_id = $gid
-              AND a.group_id = $gid
-              AND b.group_id = $gid
-              AND a.uuid < b.uuid
-            RETURN a.name AS source, b.name AS target,
-                   labels(a) AS source_labels, labels(b) AS target_labels,
-                   count(DISTINCT ep) AS chapter_count,
-                   collect(DISTINCT ep.name)[0..5] AS chapters
-            ORDER BY chapter_count DESC, source, target
-            LIMIT 200
-            """,
-            params={"gid": group_id},
-        )
-    except Exception as exc:
-        logger.warning("读取图谱共现关系失败: %s", exc)
-        return {"relationships": [], "total": 0, "source": "unavailable"}
-
-    for r in fallback_records.records:
-        source = r.get("source") or ""
-        target = r.get("target") or ""
-        if not source or not target:
-            continue
-        # 共现分支的 chapters 是「第N章 <标题>」名，统一解析成数字数组
-        raw_chapters = r.get("chapters") or []
-        chapters = sorted({
-            int(m.group(1))
-            for name in raw_chapters
-            if (m := re.match(r"^第(\d+)章", str(name)))
-        })
-        count = r.get("chapter_count") or len(chapters)
-        chapter_text = "、".join(f"第{c}章" for c in chapters[:3])
-        if len(chapters) > 3:
-            chapter_text += "等"
-        relationships.append({
-            "source": source,
-            "target": target,
-            "relation_type": "同章共现",
-            "fact": f"在 {chapter_text} 共同出现" if chapter_text else "在同一章节共同出现",
-            "description": "这是根据章节共同出现生成的关联，不代表明确的人物关系。",
-            "source_type": _first_entity_label(r.get("source_labels")),
-            "target_type": _first_entity_label(r.get("target_labels")),
-            "mode": "cooccurrence",
-            "chapter_count": count,
-            "chapters": chapters,
-        })
-
-    return {"relationships": relationships, "total": len(relationships), "source": "cooccurrence"}
-
-
-def _first_entity_label(labels: object) -> str:
-    """从 Neo4j labels 中取出业务类型，避免把通用 Entity 暴露给前端。"""
-    if not isinstance(labels, list):
-        return "Entity"
-    for label in labels:
-        if label != "Entity":
-            return str(label)
-    return "Entity"
+    """列出图谱中所有业务关系（排除 MENTIONS 内部边），用于设定面板。"""
+    return await svc_list_relationships(story.id)
 
 
 @router.delete("/stories/{story_id}/graph-relationship")
@@ -671,48 +392,12 @@ async def delete_graph_relationship(
     relation_type: str = "",
     fact: str = "",
 ):
-    """删除一条业务关系（作者校对时修正错误的 AI 关系）。
-
-    按 source/target 定位两端实体，再按关系类型（+可选 fact 精确匹配）
-    删除。删错可重新同步恢复。
-    """
+    """删除一条业务关系（作者校对时修正错误的 AI 关系）。"""
     from app.exceptions import BadRequest
-    from app.services.novel_graph_service import get_graphiti
 
     if not source or not target:
         raise BadRequest("source 和 target 必填")
-    graphiti = await get_graphiti()
-    if graphiti is None:
-        raise BadRequest("知识图谱服务不可用")
-
-    group_id = f"story_{story.id}"
-    try:
-        params = {"gid": group_id, "source": source, "target": target}
-        match_clause = ""
-        if relation_type:
-            match_clause += " AND type(e) = $rtype"
-            params["rtype"] = relation_type
-        if fact:
-            match_clause += " AND e.fact = $fact"
-            params["fact"] = fact
-
-        result = await graphiti.driver.execute_query(
-            f"""
-            MATCH (a:Entity {{group_id: $gid, name: $source}})-[e]->(b:Entity {{group_id: $gid, name: $target}})
-            WHERE type(e) <> 'MENTIONS'{match_clause}
-            DETACH DELETE e
-            RETURN count(e) AS deleted
-            """,
-            params=params,
-        )
-        deleted = 0
-        for r in result.records:
-            deleted = r.get("deleted") or 0
-        return {"deleted": deleted, "ok": deleted > 0}
-    except Exception as exc:
-        logger.warning("删除图谱关系失败: %s", exc)
-        from app.exceptions import UpstreamError
-        raise UpstreamError(f"删除关系失败: {exc}") from exc
+    return await svc_delete_relationship(story.id, source, target, relation_type, fact)
 
 
 @router.get("/stories/{story_id}/entity/{entity_name}")
@@ -721,128 +406,36 @@ async def get_entity_detail(story: Story = Depends(get_owned_story), entity_name
     if not entity_name:
         from app.exceptions import BadRequest
         raise BadRequest("entity_name 不能为空")
+    return await svc_get_entity_detail(story.id, entity_name)
 
-    from app.services.novel_graph_service import get_graphiti
 
-    graphiti = await get_graphiti()
-    entity_node = None
-    relationships: list[dict] = []
-    events: list[dict] = []
-    if graphiti is not None:
-        group_id = f"story_{story.id}"
-        node_records = await graphiti.driver.execute_query(
-            """
-            MATCH (e:Entity)
-            WHERE e.group_id = $gid AND toLower(e.name) = toLower($name)
-            RETURN e.uuid AS uuid, e.name AS name, labels(e) AS labels,
-                   e.summary AS summary, e.attributes AS attributes
-            LIMIT 1
-            """,
-            params={"gid": group_id, "name": entity_name},
-        )
-        if node_records.records:
-            row = node_records.records[0]
-            entity_node = {
-                "uuid": row.get("uuid") or "",
-                "name": row.get("name") or entity_name,
-                "labels": row.get("labels") or [],
-                "summary": row.get("summary") or "",
-                "attributes": row.get("attributes") or {},
-            }
+@router.delete("/stories/{story_id}/entity/{entity_name}")
+async def delete_entity(
+    story: Story = Depends(get_owned_story),
+    entity_name: str = "",
+):
+    """删除一个实体节点（作者纠错：删除错误抽取的角色/物品等）。"""
+    from app.exceptions import BadRequest
 
-            relation_records = await graphiti.driver.execute_query(
-                """
-                MATCH (e:Entity)-[r]->(other:Entity)
-                WHERE e.group_id = $gid AND other.group_id = $gid
-                  AND toLower(e.name) = toLower($name)
-                  AND type(r) <> 'MENTIONS'
-                RETURN other.name AS target_name, labels(other) AS target_labels,
-                       type(r) AS relation_type, r.fact AS fact,
-                       r.attributes AS attributes
-                UNION ALL
-                MATCH (other:Entity)-[r]->(e:Entity)
-                WHERE e.group_id = $gid AND other.group_id = $gid
-                  AND toLower(e.name) = toLower($name)
-                  AND type(r) <> 'MENTIONS'
-                RETURN other.name AS target_name, labels(other) AS target_labels,
-                       type(r) AS relation_type, r.fact AS fact,
-                       r.attributes AS attributes
-                LIMIT 50
-                """,
-                params={"gid": group_id, "name": entity_name},
-            )
-            for row in relation_records.records:
-                attributes = row.get("attributes") or {}
-                relationships.append({
-                    "target_name": row.get("target_name") or "",
-                    "target_type": _first_entity_label(row.get("target_labels")),
-                    "relation_type": row.get("relation_type") or "",
-                    "fact": row.get("fact") or "",
-                    "description": attributes.get("description", "") if isinstance(attributes, dict) else "",
-                    "mode": "direct",
-                })
+    if not entity_name:
+        raise BadRequest("entity_name 不能为空")
+    return await svc_delete_entity(story.id, entity_name)
 
-            if not relationships:
-                cooccurrence_records = await graphiti.driver.execute_query(
-                    """
-                    MATCH (ep:Episodic)-[:MENTIONS]->(e:Entity),
-                          (ep)-[:MENTIONS]->(other:Entity)
-                    WHERE ep.group_id = $gid
-                      AND e.group_id = $gid
-                      AND other.group_id = $gid
-                      AND toLower(e.name) = toLower($name)
-                      AND other.name <> e.name
-                    RETURN other.name AS target_name, labels(other) AS target_labels,
-                           count(DISTINCT ep) AS chapter_count,
-                           collect(DISTINCT ep.name)[0..5] AS chapters
-                    ORDER BY chapter_count DESC, target_name
-                    LIMIT 30
-                    """,
-                    params={"gid": group_id, "name": entity_name},
-                )
-                for row in cooccurrence_records.records:
-                    chapters = [str(ch) for ch in (row.get("chapters") or []) if ch]
-                    chapter_text = "、".join(chapters[:3])
-                    if len(chapters) > 3:
-                        chapter_text += "等"
-                    relationships.append({
-                        "target_name": row.get("target_name") or "",
-                        "target_type": _first_entity_label(row.get("target_labels")),
-                        "relation_type": "同章共现",
-                        "fact": f"在 {chapter_text} 共同出现" if chapter_text else "在同一章节共同出现",
-                        "description": "这是根据章节共同出现生成的关联，不代表明确的人物关系。",
-                        "mode": "cooccurrence",
-                        "chapter_count": row.get("chapter_count") or len(chapters),
-                    })
 
-            event_records = await graphiti.driver.execute_query(
-                """
-                MATCH (ep:Episodic)-[:MENTIONS]->(e:Entity),
-                      (ep)-[:MENTIONS]->(event:Entity:Event)
-                WHERE ep.group_id = $gid AND e.group_id = $gid
-                  AND event.group_id = $gid
-                  AND toLower(e.name) = toLower($name)
-                RETURN DISTINCT event.name AS name, event.summary AS summary,
-                       ep.name AS chapter
-                ORDER BY chapter
-                LIMIT 20
-                """,
-                params={"gid": group_id, "name": entity_name},
-            )
-            for row in event_records.records:
-                events.append({
-                    "name": row.get("name") or "",
-                    "summary": row.get("summary") or "",
-                    "chapter": row.get("chapter") or "",
-                })
+@router.patch("/stories/{story_id}/entity/{entity_name}")
+async def update_entity(
+    payload: EntityUpdateIn,
+    story: Story = Depends(get_owned_story),
+    entity_name: str = "",
+):
+    """修正实体名称/摘要（作者纠错）。"""
+    from app.exceptions import BadRequest
 
-    return {
-        "entity": entity_node,
-        "relationships": relationships,
-        "events": events[:15],
-        "total_relationships": len(relationships),
-        "total_events": len(events),
-    }
+    if not entity_name:
+        raise BadRequest("entity_name 不能为空")
+    return await svc_update_entity(
+        story.id, entity_name, name=payload.name, summary=payload.summary
+    )
 
 
 # ─── 图谱检索 ──────────────────────────────────────────
@@ -923,7 +516,7 @@ async def panorama_search_endpoint(
 @router.post("/stories/{story_id}/cancel-graph-build")
 async def cancel_graph_build_endpoint(story: Story = Depends(get_owned_story)):
     """中断正在进行的图谱构建任务。已灌入的章节会保留。"""
-    from app.services.novel_graph_service import cancel_graph_build
+    from app.services.graph_ingest import cancel_graph_build
     cancel_graph_build(story.id)
     return {"ok": True, "message": "已发送取消信号，当前章节处理完后停止"}
 
@@ -931,16 +524,7 @@ async def cancel_graph_build_endpoint(story: Story = Depends(get_owned_story)):
 @router.post("/stories/{story_id}/reset-graph")
 async def reset_graph(story: Story = Depends(get_owned_story)):
     """重置图谱构建状态，允许重新构建。"""
-    try:
-        from app.services.novel_graph_service import get_graphiti
-
-        graphiti = await get_graphiti()
-        if graphiti is not None:
-            group_id = f"story_{story.id}"
-            await graphiti.delete_group(group_id)
-    except Exception as e:
-        logger.warning("图谱清理失败: %s", e)
-
+    await svc_reset_graph(story.id)
     return {"ok": True, "message": "图谱状态已重置，可以重新构建"}
 
 
@@ -951,39 +535,7 @@ async def graph_insight(story: Story = Depends(get_owned_story)):
     供 G6 关系网络前端使用：节点大小 = 度数（关系数），
     一眼看出谁是核心角色/枢纽实体。
     """
-    from app.services.novel_graph_service import get_graphiti
-    graphiti = await get_graphiti()
-    if graphiti is None:
-        return {"degrees": {}, "top": []}
-
-    group_id = f"story_{story.id}"
-    try:
-        records = await graphiti.driver.execute_query(
-            """
-            MATCH (a:Entity)-[e]->(b:Entity)
-            WHERE a.group_id = $gid AND b.group_id = $gid AND type(e) <> 'MENTIONS'
-              AND e.invalid_at IS NULL
-            UNWIND [a.name, b.name] AS name
-            WITH name, count(*) AS degree
-            RETURN name AS name, degree AS degree
-            ORDER BY degree DESC
-            """,
-            params={"gid": group_id},
-        )
-        degrees = {}
-        for r in records.records:
-            name = r.get("name") or ""
-            degree = r.get("degree") or 0
-            if name:
-                degrees[name] = degree
-        top = [
-            {"name": name, "degree": deg}
-            for name, deg in sorted(degrees.items(), key=lambda x: -x[1])[:10]
-        ]
-        return {"degrees": degrees, "top": top}
-    except Exception as exc:
-        logger.warning("图洞察计算失败: %s", exc)
-        return {"degrees": {}, "top": []}
+    return await svc_get_graph_insight(story.id)
 
 
 @router.get("/stories/{story_id}/graph-path")
@@ -994,47 +546,11 @@ async def graph_path(
 ):
     """两人之间的最短关系链（Cypher shortestPath）。
 
-    例：彼得 → 阿列克桑德拉 → 涅朵奇卡 → 叶菲莫夫。
+    例：彼得 -> 阿列克桑德拉 -> 涅朵奇卡 -> 叶菲莫夫。
     返回路径上的节点名 + 每条关系的事实。
     """
     from app.exceptions import BadRequest
-    from app.services.novel_graph_service import get_graphiti
+
     if not source or not target:
         raise BadRequest("source 和 target 必填")
-
-    graphiti = await get_graphiti()
-    if graphiti is None:
-        return {"found": False, "path": [], "edges": []}
-
-    group_id = f"story_{story.id}"
-    try:
-        records = await graphiti.driver.execute_query(
-            """
-            MATCH (a:Entity {group_id: $gid, name: $source}),
-                  (b:Entity {group_id: $gid, name: $target})
-            MATCH p = shortestPath((a)-[*..8]-(b))
-            WHERE ALL(r IN relationships(p) WHERE type(r) <> 'MENTIONS')
-            RETURN [n IN nodes(p) | n.name] AS names,
-                   [r IN relationships(p) | {type: type(r), fact: r.fact}] AS rels
-            LIMIT 3
-            """,
-            params={"gid": group_id, "source": source, "target": target},
-        )
-        for r in records.records:
-            names = r.get("names") or []
-            rels = r.get("rels") or []
-            return {
-                "found": bool(names),
-                "path": names,
-                "edges": [
-                    {
-                        "type": rel.get("type", ""),
-                        "fact": (rel.get("fact") or "")[:200],
-                    }
-                    for rel in rels
-                ],
-            }
-        return {"found": False, "path": [], "edges": []}
-    except Exception as exc:
-        logger.warning("关系链查询失败: %s", exc)
-        return {"found": False, "path": [], "edges": []}
+    return await svc_get_graph_path(story.id, source, target)

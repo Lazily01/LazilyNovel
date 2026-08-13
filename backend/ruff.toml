@@ -1,0 +1,7 @@
+# Ruff 配置
+# E402: 项目中大量使用函数内延迟 import（避免循环依赖 / 减少启动开销），是刻意的模式
+target-version = "py312"
+line-length = 120
+
+[lint]
+ignore = ["E402"]

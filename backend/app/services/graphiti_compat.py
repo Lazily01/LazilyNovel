@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from contextvars import ContextVar
 from typing import Any
 
 import httpx
@@ -21,12 +22,16 @@ from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel
 
-from graphiti_core.llm_client.config import DEFAULT_MAX_TOKENS, LLMConfig
+from graphiti_core.llm_client.config import LLMConfig
 from graphiti_core.llm_client.openai_client import OpenAIClient
 
-from app.utils.retry import retry_with_backoff
-
 logger = logging.getLogger(__name__)
+
+_GRAPH_EXTRACTION_MAX_TOKENS = 4096
+_DISABLE_THINKING = {"thinking": {"type": "disabled"}}
+_EXTRACTION_MODE_OVERRIDE: ContextVar[str | None] = ContextVar(
+    "graphiti_extraction_mode_override", default=None
+)
 
 # Graphiti 的 Pydantic 模型字段名到 LLM 可能输出的别名映射
 _FIELD_ALIASES: dict[str, list[str]] = {
@@ -78,6 +83,109 @@ def _clean_json_content(content: str) -> str:
     content = re.sub(r"^```(?:json)?\s*\n?", "", content, flags=re.IGNORECASE)
     content = re.sub(r"\n?```\s*$", "", content)
     return _fix_truncated_json(content.strip())
+
+
+def _extract_json_substring(content: str) -> str | None:
+    """从 LLM 输出中提取第一个完整 JSON 值（对象/数组）的子串。
+
+    LLM 可能夹带前后缀文字（如「好的，以下是提取结果：{...}」），
+    或输出多个 JSON 块。用括号配对找到第一个 `{`/`[` 到匹配闭合位置。
+    找不到则返回 None。
+    """
+    start = -1
+    for ch in ('{', '['):
+        idx = content.find(ch)
+        if idx != -1 and (start == -1 or idx < start):
+            start = idx
+    if start == -1:
+        return None
+
+    stack: list[str] = []
+    in_string = False
+    escape = False
+    for i in range(start, len(content)):
+        ch = content[i]
+        if escape:
+            escape = False
+            continue
+        if ch == '\\':
+            escape = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if ch in '{[':
+            stack.append(ch)
+        elif ch in '}]':
+            if stack and ((ch == '}' and stack[-1] == '{') or (ch == ']' and stack[-1] == '[')):
+                stack.pop()
+                if not stack:
+                    return content[start:i + 1]
+            else:
+                # 括号不匹配（截断/损坏），放弃提取
+                return None
+    return None
+
+
+def _empty_struct_from_schema(schema_hint: dict) -> dict:
+    """按 JSON Schema 生成空结构，作为 LLM 输出完全非法时的兜底。
+
+    Graphiti 基类对空字符串会抛 "Invalid response from LLM" 并重试——
+    与其让整章重试 3 次，不如返回按 schema 的空提取结果（如
+    {"extracted_entities": []}），让管线继续走。
+    """
+    defs = schema_hint.get("$defs", {})
+
+    def _default_for(prop: dict) -> Any:
+        ref = prop.get("$ref")
+        if ref:
+            name = ref.split("/")[-1]
+            return _empty_obj(defs.get(name, {}))
+        t = prop.get("type")
+        if t == "array":
+            return []
+        if t == "string":
+            return ""
+        if t in ("integer", "number"):
+            return 0
+        if t == "boolean":
+            return False
+        return None
+
+    def _empty_obj(schema: dict) -> dict:
+        result = {}
+        for k, v in schema.get("properties", {}).items():
+            result[k] = _default_for(v)
+        return result
+
+    return _empty_obj(schema_hint)
+
+
+def _parse_llm_json(raw_content: str, schema_hint: dict) -> dict:
+    """清洗并解析 LLM 输出；任何失败都返回按 schema 的空结构（不抛异常）。
+
+    统一三条路径（json_schema / json_object / 非结构化）的兜底逻辑：
+    清洗 → 提取 JSON 子串 → 解析 → 归一化；失败则空结构。
+    """
+    cleaned = _clean_json_content(raw_content or "")
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        extracted = _extract_json_substring(raw_content or "")
+        if extracted is None:
+            return _empty_struct_from_schema(schema_hint)
+        try:
+            parsed = json.loads(extracted)
+        except json.JSONDecodeError:
+            return _empty_struct_from_schema(schema_hint)
+
+    # 允许 list（本地模型可能输出裸数组 [...] 而非 {"edges": [...]}，
+    # _normalize_extracted_json 会按 schema 包层）；仅标量视为非法。
+    if not isinstance(parsed, (dict, list)):
+        return _empty_struct_from_schema(schema_hint)
+    return _normalize_extracted_json(parsed, schema_hint)
 
 
 def _fix_truncated_json(content: str) -> str:
@@ -247,6 +355,22 @@ def _normalize_extracted_json(parsed: dict, schema_hint: dict) -> dict:
                     flat.append(v)
             parsed[_array_key] = flat
 
+    # A single malformed edge must not discard the entire chunk. Compatible
+    # endpoints occasionally return an edge object without `fact` or without
+    # one endpoint; those objects cannot become a useful graph edge anyway.
+    # Drop them before Pydantic validation so valid edges in the same response
+    # are retained.
+    for _edge_key in ("edges", "extracted_edges"):
+        if isinstance(parsed.get(_edge_key), list):
+            parsed[_edge_key] = [
+                item for item in parsed[_edge_key]
+                if isinstance(item, dict)
+                and str(item.get("source_entity_name") or "").strip()
+                and str(item.get("target_entity_name") or "").strip()
+                and str(item.get("relation_type") or "").strip()
+                and str(item.get("fact") or "").strip()
+            ]
+
     # 2. 嵌套数组元素内字段修正
     _TOP_LEVEL_KEYS = {"extracted_entities", "extracted_edges", "edges"}
     for _pydantic_field, items in parsed.items():
@@ -279,9 +403,9 @@ def _normalize_extracted_json(parsed: dict, schema_hint: dict) -> dict:
             # Neo4j 属性只接受 primitive 或 primitive 数组：LLM 可能把
             # attributes 的某个值塞成嵌套对象（如 {"quotes": {"text": "..."}}），
             # 写入时抛 Property values can only be of primitive types。
-            # 只转 attributes 内部的值（attributes 本身保留 dict），
-            # 其他字段若整体是 dict/list 嵌套也转 JSON 字符串。
-            def _flatten_value(val: Any) -> Any:
+            # attributes 嵌套 dict 用扁平化展开（parent_child 键），
+            # 其他字段若整体是 dict/list 嵌套也转 JSON 字符串兜底。
+            def _sanitize_value(val: Any) -> Any:
                 if isinstance(val, dict):
                     return json.dumps(val, ensure_ascii=False)
                 if isinstance(val, list) and any(isinstance(x, (dict, list)) for x in val):
@@ -290,10 +414,10 @@ def _normalize_extracted_json(parsed: dict, schema_hint: dict) -> dict:
 
             for k, v in list(item.items()):
                 if k == "attributes" and isinstance(v, dict):
-                    for ak, av in list(v.items()):
-                        v[ak] = _flatten_value(av)
+                    # 嵌套属性扁平化：{"appearance": {"hair": "黑"}} → {"appearance_hair": "黑"}
+                    item[k] = _flatten_attributes(v)
                 else:
-                    item[k] = _flatten_value(v)
+                    item[k] = _sanitize_value(v)
             # LLM 可能误把顶层字段当实体属性塞进来，把值迁移到 name 再清除
             for top_key in _TOP_LEVEL_KEYS & item.keys():
                 if "name" not in item and isinstance(item[top_key], str):
@@ -338,27 +462,55 @@ def _deep_primitive_sanitize(obj: Any) -> Any:
     return json.dumps(obj, ensure_ascii=False)
 
 
-def _flatten_attributes_result(result: Any) -> dict[str, Any]:
-    """attributes 提取结果的激进展平：只保留最外层 dict，值一律转字符串。
+def _flatten_attributes(attrs: dict[str, Any]) -> dict[str, Any]:
+    """嵌套属性扁平化：`{"appearance": {"hair": "黑"}}` → `{"appearance_hair": "黑"}`。
 
-    Neo4j 属性值只接受 primitive——attributes 的 value 无论嵌套多深
-    （{"person": {"mother": "金花"}} / {"children": ["许一乐"]}）都转
-    JSON 字符串，确保写入不报 "Property values can only be of primitive
-    types"。
+    替代「转 JSON 字符串」的粗暴方案——Neo4j 属性只接受 primitive，
+    但把嵌套 dict 转成字符串会让下游（角色档案 / 一致性检查 / 记忆注入）
+    读到的是一坨不可查询的文本。这里把嵌套键展开为 `parent_child`
+    平铺键，既满足 Neo4j 约束，又保留结构化语义。
+
+    规则：
+    - primitive（str/int/float/bool/None）原样保留
+    - dict 递归展开为 `parent_child` 键
+    - list：全 primitive 保留；含对象/嵌套列表则转 JSON 字符串（Neo4j 不支持）
+    """
+    out: dict[str, Any] = {}
+    for key, val in attrs.items():
+        if isinstance(val, dict):
+            for sub_key, sub_val in _flatten_attributes(val).items():
+                out[f"{key}_{sub_key}"] = sub_val
+        elif isinstance(val, list):
+            if any(isinstance(x, (dict, list)) for x in val):
+                out[key] = json.dumps(val, ensure_ascii=False)
+            else:
+                out[key] = val
+        else:
+            out[key] = val
+    return out
+
+
+def _flatten_attributes_result(
+    result: Any,
+    allowed_fields: set[str] | None = None,
+) -> dict[str, Any]:
+    """attributes 提取结果的扁平化：保留结构化语义，仅拆嵌套。
+
+    Graphiti 按 Pydantic 实体模型期望结构化属性，LLM 返回的嵌套对象
+    （{"appearance": {"hair": "黑"}}）需要落库为 Neo4j primitive——
+    扁平化为 `appearance_hair` 而不是转 JSON 字符串，保住可查询性。
     """
     if not isinstance(result, dict):
-        return {"value": json.dumps(result, ensure_ascii=False) if not isinstance(result, (str, int, float, bool)) else result}
-    return {
-        str(k): _value_to_string(v)
-        for k, v in result.items()
-    }
-
-
-def _value_to_string(v: Any) -> Any:
-    """attributes 值转字符串：primitive 保留，dict/list 转 JSON 字符串。"""
-    if isinstance(v, (str, int, float, bool)) or v is None:
-        return v
-    return json.dumps(v, ensure_ascii=False)
+        return {"value": result if isinstance(result, (str, int, float, bool)) or result is None else json.dumps(result, ensure_ascii=False)}
+    # Some compatible endpoints wrap structured attributes in an additional
+    # `attributes` object. Graphiti expects entity fields at the top level.
+    wrapped = result.get("attributes")
+    if isinstance(wrapped, dict):
+        result = {**{k: v for k, v in result.items() if k != "attributes"}, **wrapped}
+    flattened = _flatten_attributes(result)
+    if allowed_fields is not None:
+        flattened = {k: v for k, v in flattened.items() if k in allowed_fields}
+    return flattened
 
 
 def _make_fake_response(content: str) -> Any:
@@ -383,7 +535,7 @@ class ChatCompletionsClient(OpenAIClient):
         config: LLMConfig | None = None,
         cache: bool = False,
         client: Any = None,
-        max_tokens: int = DEFAULT_MAX_TOKENS,
+        max_tokens: int = _GRAPH_EXTRACTION_MAX_TOKENS,
         reasoning: str | None = None,
         verbosity: str | None = None,
         extraction_mode: str = "json_schema",
@@ -403,21 +555,60 @@ class ChatCompletionsClient(OpenAIClient):
             config = LLMConfig()
 
         if client is None:
-            # timeout 必须显式设置：AsyncOpenAI 默认无超时，DeepSeek 等
-            # 端点请求挂起时线程会永久卡死（任务无响应、中断无效、CPU≈0）。
-            # 120s 连接 + 300s 读取：单章抽取（多次 LLM 调用）较长，但不能无限等。
+            # 每次 Graphiti 提取会调用 LLM 多次，必须显式限制单次等待。
+            # 使用系统网络环境：用户的火山端点在当前 Mac 上经系统代理
+            # 3-7 秒可达，强制 trust_env=False 曾出现 DNS ConnectError，两段
+            # 正文因此全部失败。OpenAI SDK 仅保留 1 次内建重试，避免再与
+            # 项目外层的 4 次重试相乘。
+            request_timeout = httpx.Timeout(
+                connect=20.0,
+                read=120.0,
+                write=60.0,
+                pool=60.0,
+            )
             self.client = AsyncOpenAI(
                 api_key=config.api_key,
                 base_url=config.base_url,
-                timeout=httpx.Timeout(connect=120.0, read=300.0, write=120.0, pool=120.0),
+                timeout=request_timeout,
+                max_retries=1,
+                http_client=httpx.AsyncClient(
+                    trust_env=True,
+                    timeout=request_timeout,
+                ),
             )
         else:
             self.client = client
 
-    @retry_with_backoff(max_retries=4, initial_delay=2.0, exceptions=(Exception,))
     async def _chat_completion_with_retry(self, **kwargs: Any):
-        """带重试的 chat.completions.create 调用。"""
+        """只使用 SDK 内建短重试的 chat.completions.create 调用。
+
+        SDK 超时会抛 APITimeoutError，Graphiti 会直接向上抛；不能在这里
+        再包 asyncio.wait_for，否则通用 TimeoutError 会被 Graphiti 当成格式
+        错误重试多轮。
+        """
         return await self.client.chat.completions.create(**kwargs)
+
+    async def _create_completion(
+        self,
+        model: str,
+        messages: list[ChatCompletionMessageParam],
+        temperature: float | None,
+        max_tokens: int,
+        response_model: type[BaseModel] | None = None,
+        reasoning: str | None = None,
+        verbosity: str | None = None,
+    ):
+        """兼容端点的普通 JSON 调用，强制关闭推理输出。"""
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "max_tokens": min(max_tokens, self.max_tokens),
+            "response_format": {"type": "json_object"},
+            "extra_body": _DISABLE_THINKING,
+        }
+        if temperature is not None:
+            kwargs["temperature"] = temperature
+        return await self._chat_completion_with_retry(**kwargs)
 
     async def generate_response(
         self,
@@ -444,20 +635,31 @@ class ChatCompletionsClient(OpenAIClient):
         if model_size is None:
             from graphiti_core.llm_client.config import ModelSize
             model_size = ModelSize.medium
-        result = await super().generate_response(
-            messages,
-            response_model=response_model,
-            max_tokens=max_tokens,
-            model_size=model_size,
-            group_id=group_id,
-            prompt_name=prompt_name,
-            attribute_extraction=attribute_extraction,
-        )
+        # Graphiti 的边提示包含大量候选关系类型。部分兼容端点会接受简单
+        # json_schema 探测，却在这个大 schema 上返回自然语言，随后触发一次
+        # 慢速降级重试。边对象仍由 _parse_llm_json + Pydantic 校验，直接使用
+        # json_object 可以保留 relation_type/fact，同时避免这次重复请求。
+        mode_token = None
+        if prompt_name == "extract_edges.edge" and self.extraction_mode == "json_schema":
+            mode_token = _EXTRACTION_MODE_OVERRIDE.set("json_object")
+        try:
+            result = await super().generate_response(
+                messages,
+                response_model=response_model,
+                max_tokens=max_tokens,
+                model_size=model_size,
+                group_id=group_id,
+                prompt_name=prompt_name,
+                attribute_extraction=attribute_extraction,
+            )
+        finally:
+            if mode_token is not None:
+                _EXTRACTION_MODE_OVERRIDE.reset(mode_token)
         if attribute_extraction:
-            # attributes 提取：只保留最外层 dict，所有值（含任意深度
-            # 嵌套的 dict/list）递归转 JSON 字符串——Neo4j 属性只接受
-            # primitive，包一层（{"person": {mother: ...}}）也必须展平。
-            return _flatten_attributes_result(result)
+            # 属性提取无论走哪条 provider 路径，都先解开兼容端点偶发返回的
+            # {"attributes": {...}} 包装，并保证 Neo4j 只收到 primitive 属性值。
+            allowed_fields = set(response_model.model_fields) if response_model else None
+            return _flatten_attributes_result(result, allowed_fields)
         return _deep_primitive_sanitize(result)
 
     async def _create_structured_completion(
@@ -477,7 +679,8 @@ class ChatCompletionsClient(OpenAIClient):
         """
         effective_max_tokens = max(int(max_tokens), 256)
 
-        if self.extraction_mode == "json_object":
+        extraction_mode = _EXTRACTION_MODE_OVERRIDE.get() or self.extraction_mode
+        if extraction_mode == "json_object":
             return await self._create_json_object(
                 model, messages, temperature, effective_max_tokens, response_model
             )
@@ -492,7 +695,9 @@ class ChatCompletionsClient(OpenAIClient):
         try:
             response = await self._chat_completion_with_retry(
                 model=model, messages=messages, temperature=temperature,
-                max_tokens=effective_max_tokens, response_format=response_format,
+                max_tokens=min(effective_max_tokens, self.max_tokens),
+                response_format=response_format,
+                extra_body=_DISABLE_THINKING,
             )
         except Exception as exc:
             # 自动降级：模型不支持 json_schema（豆包/DeepSeek/GLM 等国内模型
@@ -512,15 +717,31 @@ class ChatCompletionsClient(OpenAIClient):
         # 或夹带 markdown/think 标签，导致 Graphiti 的 Pydantic 校验直接失败。
         # 这里统一清洗 + 字段归一化后再交给 wrapper，与 json_object 模式保持一致。
         raw_content = response.choices[0].message.content if response.choices else ""
-        cleaned = _clean_json_content(raw_content or "")
-        try:
-            parsed = json.loads(cleaned)
-        except json.JSONDecodeError:
-            # 解析失败则保留原始响应，交由上层按原逻辑处理
-            return ChatCompletionResultWrapper(response, response_model)
+        # 部分本地模型（deepseek-v4-flash 经 Ollama 等）完全忽略 json_schema 约束，
+        # 输出自由文本（如「实体提取结果：\n- 李强 — Character」）而非 JSON。
+        # 此时静默解析成空结构会产出 0 实体——检测到整体非 JSON 则降级 json_object
+        # 重试一次（json_object + 样例注入对这些模型有效，已实测验证）。
+        # 判定必须用「整体清洗后能否解析」而非 _extract_json_substring：
+        # 长文本的自由输出里可能恰好包含成对的 {} / []（markdown/示例），
+        # 用子串提取会误判为「有 JSON」而不降级，导致 0 实体。
+        if raw_content and raw_content.strip():
+            try:
+                json.loads(_clean_json_content(raw_content))
+                content_is_json = True
+            except json.JSONDecodeError:
+                content_is_json = False
+            if not content_is_json:
+                logger.warning(
+                    "json_schema 模式输出非 JSON（模型可能忽略 response_format 约束），降级 json_object 重试: %s",
+                    raw_content[:120],
+                )
+                self.extraction_mode = "json_object"
+                return await self._create_json_object(
+                    model, messages, temperature, effective_max_tokens, response_model
+                )
 
         schema_hint = response_model.model_json_schema()
-        parsed = _normalize_extracted_json(parsed, schema_hint)
+        parsed = _parse_llm_json(raw_content, schema_hint)
         normalized = json.dumps(parsed, ensure_ascii=False)
         return ChatCompletionResultWrapper(_make_fake_response(normalized), response_model)
 
@@ -559,22 +780,15 @@ class ChatCompletionsClient(OpenAIClient):
             model=model,
             messages=augmented_messages,
             temperature=temperature,
-            max_tokens=max_tokens,
+            max_tokens=min(max_tokens, self.max_tokens),
             response_format={"type": "json_object"},
+            extra_body=_DISABLE_THINKING,
         )
 
         raw_content = response.choices[0].message.content if response.choices else ""
-        cleaned = _clean_json_content(raw_content or "")
-
-        try:
-            parsed = json.loads(cleaned)
-        except json.JSONDecodeError:
+        parsed = _parse_llm_json(raw_content, schema_hint)
+        if not parsed:
             logger.warning("json_object 模式解析失败，原始内容前500字符: %s", (raw_content or "")[:500])
-            return ChatCompletionResultWrapper(response, response_model)
-
-        # 统一后处理（null 替换、字段别名映射、嵌套修正、补全必填字段）
-        parsed = _normalize_extracted_json(parsed, schema_hint)
-
         cleaned = json.dumps(parsed, ensure_ascii=False)
         return ChatCompletionResultWrapper(_make_fake_response(cleaned), response_model)
 

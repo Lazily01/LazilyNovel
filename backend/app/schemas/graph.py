@@ -31,6 +31,13 @@ class ForeshadowingStatusIn(BaseModel):
     status: str = Field(..., min_length=1, max_length=64)
 
 
+class EntityUpdateIn(BaseModel):
+    """PATCH /api/stories/{id}/entity/{name}：作者修正实体名称/摘要。"""
+
+    name: str | None = Field(None, min_length=1, max_length=200)
+    summary: str | None = Field(None, max_length=2000)
+
+
 class SimulationIn(BaseModel):
     """POST /api/stories/{id}/simulate-characters：角色推演情境。"""
 

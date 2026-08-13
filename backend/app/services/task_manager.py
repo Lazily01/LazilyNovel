@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -90,33 +91,47 @@ class TaskManager:
         story_id: int,
         metadata: dict | None = None,
     ) -> str | None:
-        """原子创建任务：若同 story 已有 processing 的同类型任务则不创建。
+        """原子创建任务：若同 story 已有活跃的同类型任务则不创建。
 
         防双跑：检查与创建在同一个锁内完成，避免两个请求同时通过检查
         （list_tasks 与 create_task 分离时有竞态窗口，多 worker 下会双跑）。
         返回新任务 id；已有进行中任务时返回 None。
+
+        活跃 = PENDING 或 PROCESSING 且未超时（H17：PENDING 窗口也要防；
+        M9：worker 崩溃后 stale 任务不阻塞新提交）。
         """
         with self._lock:
+            now = time.time()
             for path in TASKS_DIR.glob("*.json"):
                 try:
                     data = json.loads(path.read_text("utf-8"))
                 except Exception:
                     continue
+                status = data.get("status")
+                is_active = status in (TaskStatus.PROCESSING.value, TaskStatus.PENDING.value)
+                # 超时无更新的任务视为已死（worker 崩溃），不阻塞新任务
+                is_stale = now - data.get("updated_at", 0) > STALE_TIMEOUT
                 if (
                     data.get("task_type") == task_type
                     and (data.get("metadata") or {}).get("story_id") == story_id
-                    and data.get("status") == TaskStatus.PROCESSING.value
+                    and is_active
+                    and not is_stale
                 ):
                     return None
             return self.create_task(task_type=task_type, metadata=metadata or {"story_id": story_id})
 
-    def get_task(self, task_id: str) -> AsyncTask | None:
+    def _read_task_raw(self, task_id: str) -> AsyncTask | None:
+        """读取任务原始状态，不做 stale 副作用。
+
+        供 update_task 等使用：避免 get_task 先把 stale 任务标 FAILED、
+        随后又被 update 覆盖回 PROCESSING 而复活已死任务（M30）。
+        """
         path = self._task_path(task_id)
         if not path.exists():
             return None
         try:
             data = json.loads(path.read_text("utf-8"))
-            task = AsyncTask(
+            return AsyncTask(
                 task_id=data["task_id"],
                 task_type=data.get("task_type", ""),
                 status=TaskStatus(data.get("status", "pending")),
@@ -129,16 +144,21 @@ class TaskManager:
                 updated_at=data.get("updated_at", time.time()),
                 metadata=data.get("metadata", {}),
             )
-            # 超时保护：PROCESSING 任务超过 STALE_TIMEOUT 无进展（如后端重启
-            # 中断了执行中的任务），标记为失败，避免前端永远显示"进行中"。
-            if task.status == TaskStatus.PROCESSING and time.time() - task.updated_at > STALE_TIMEOUT:
-                task.status = TaskStatus.FAILED
-                task.error = "任务超时（可能因服务重启中断），请重新提交"
-                task.updated_at = time.time()
-                self._save(task)
-            return task
         except Exception:
             return None
+
+    def get_task(self, task_id: str) -> AsyncTask | None:
+        task = self._read_task_raw(task_id)
+        if task is None:
+            return None
+        # 超时保护：PROCESSING 任务超过 STALE_TIMEOUT 无进展（如后端重启
+        # 中断了执行中的任务），标记为失败，避免前端永远显示"进行中"。
+        if task.status == TaskStatus.PROCESSING and time.time() - task.updated_at > STALE_TIMEOUT:
+            task.status = TaskStatus.FAILED
+            task.error = "任务超时（可能因服务重启中断），请重新提交"
+            task.updated_at = time.time()
+            self._save(task)
+        return task
 
     def update_task(
         self,
@@ -149,8 +169,11 @@ class TaskManager:
         message: str | None = None,
         progress_detail: dict | None = None,
     ) -> None:
-        task = self.get_task(task_id)
+        task = self._read_task_raw(task_id)
         if not task:
+            return
+        # 不复活已失败的任务（M30）：stale 或显式失败的 task 不应被 update 回 PROCESSING
+        if task.status == TaskStatus.FAILED and status == TaskStatus.PROCESSING:
             return
         if status is not None:
             task.status = status
@@ -184,7 +207,7 @@ class TaskManager:
 
     def list_tasks(self, task_type: str = "", limit: int = 50) -> list[AsyncTask]:
         tasks: list[AsyncTask] = []
-        for path in sorted(TASKS_DIR.glob("*.json"), reverse=True):
+        for path in TASKS_DIR.glob("*.json"):
             try:
                 data = json.loads(path.read_text("utf-8"))
                 task = AsyncTask(
@@ -205,12 +228,15 @@ class TaskManager:
                 tasks.append(task)
             except Exception:
                 continue
-            if len(tasks) >= limit:
-                break
-        return tasks
+        # 按创建时间倒序（M33：原来按文件名随机 UUID 排序，limit 会截掉最近任务）
+        tasks.sort(key=lambda t: t.created_at, reverse=True)
+        return tasks[:limit]
 
     def _save(self, task: AsyncTask) -> None:
         with self._lock:
-            self._task_path(task.task_id).write_text(
+            path = self._task_path(task.task_id)
+            tmp = path.with_suffix(".json.tmp")
+            tmp.write_text(
                 json.dumps(task.to_dict(), ensure_ascii=False, indent=2), "utf-8"
             )
+            os.replace(tmp, path)  # 原子替换（M32）：避免崩溃时任务文件半截损坏

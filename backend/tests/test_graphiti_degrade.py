@@ -70,8 +70,10 @@ async def test_json_schema_failure_degrades_to_json_object(monkeypatch):
     )
     assert calls["n"] == 2, "第一次失败后应降级重试一次"
     assert last_payload.get("response_format", {}).get("type") == "json_object"
+    assert last_payload.get("extra_body") == {"thinking": {"type": "disabled"}}
     # 降级后客户端模式同步更新，后续请求直接走 json_object
     assert client.extraction_mode == "json_object"
+    assert client.max_tokens == 4096
     assert result is not None
 
 
@@ -153,3 +155,25 @@ def test_normalize_numbered_object_to_list():
     entities = out["extracted_entities"]
     assert isinstance(entities, list), f"应为 list，实际 {type(entities)}"
     assert entities[0]["name"] == "张三" and entities[1]["name"] == "李四"
+
+
+def test_normalize_drops_malformed_edges_but_keeps_valid_edges():
+    """单条缺 fact 的关系不能让同一响应中的有效关系全部失效。"""
+    from app.services.graphiti_compat import _normalize_extracted_json
+
+    out = _normalize_extracted_json(
+        {
+            "edges": [
+                {"source_entity_name": "张三", "target_entity_name": "李四", "relation_type": "RELATES_TO"},
+                {
+                    "source_entity_name": "张三",
+                    "target_entity_name": "王五",
+                    "relation_type": "RELATES_TO",
+                    "fact": "张三与王五是同事",
+                },
+            ]
+        },
+        {"type": "object", "properties": {}},
+    )
+    assert len(out["edges"]) == 1
+    assert out["edges"][0]["target_entity_name"] == "王五"

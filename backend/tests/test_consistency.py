@@ -102,7 +102,7 @@ class TestFormatWorldState:
     def test_characters_section(self):
         state = {
             "characters": [
-                {"name": "林浪", "attributes": {"role": "主角", "summary": "一个少年"}},
+                {"name": "林浪", "summary": "一个少年", "attributes": {"role_type": "主角", "personality": "冲动", "motivation": "复仇"}},
             ]
         }
         out = _format_world_state(state)
@@ -114,7 +114,7 @@ class TestFormatWorldState:
     def test_foreshadowing_section(self):
         state = {
             "foreshadowing": [
-                {"name": "黑剑", "attributes": {"status": "pending", "description": "出处不明的黑剑"}}
+                {"name": "黑剑", "attributes": {"status": "pending", "content": "出处不明的黑剑"}}
             ]
         }
         out = _format_world_state(state)
@@ -164,16 +164,17 @@ class TestCheckChapterConsistency:
 
     @pytest.mark.asyncio
     async def test_model_sentence_must_exist_in_chapter(self, config, monkeypatch):
+        """幻觉原句被跳过（不丢弃整个结果），返回空 findings。"""
         async def hallucinated_sentence(*args, **kwargs):
             return '[{"sentence":"正文里不存在","issue":"冲突","severity":"high"}]'
 
         monkeypatch.setattr(consistency_service, "complete_chat", hallucinated_sentence)
-        with pytest.raises(ConsistencyParseError):
-            await check_chapter_consistency(
-                "<p>" + "正文" * 30 + "</p>",
-                {"characters": [{"name": "林浪"}]},
-                config,
-            )
+        result = await check_chapter_consistency(
+            "<p>" + "正文" * 30 + "</p>",
+            {"characters": [{"name": "林浪"}]},
+            config,
+        )
+        assert result == []  # 幻觉原句被跳过，返回空列表
 
 
 def test_dynamic_ontology_model_from_schema():
@@ -280,3 +281,36 @@ def test_alias_name_priority_prefers_real_names():
     assert _alias_name_priority("叶戈尔·叶菲莫夫") > _alias_name_priority("叶菲莫夫")
     assert _alias_name_priority("妈妈") == 0  # 称谓词最弱
     assert _alias_name_priority("卡佳") >= 1  # 普通名字
+
+
+def test_graph_edge_type_uses_both_endpoint_labels():
+    """事件到地点必须是 OCCURS_AT，不能因 target 是地点就误标 LIVES_IN。"""
+    from app.services.graph_merge import _edge_type_for_labels
+
+    assert _edge_type_for_labels(["Entity", "Event"], ["Entity", "Location"]) == "OCCURS_AT"
+    assert _edge_type_for_labels(["Entity", "Character"], ["Entity", "Location"]) == "LIVES_IN"
+    assert _edge_type_for_labels(["Entity", "Character"], ["Entity", "Event"]) == "PARTICIPATES"
+    assert _edge_type_for_labels(["Entity", "Character"], ["Entity", "Character"]) == "RELATES_TO"
+
+
+def test_character_summary_prefers_stable_structured_attributes():
+    from app.services.graph_merge import _summary_from_attributes
+
+    summary = _summary_from_attributes("秦朝", {
+        "role_type": "主角",
+        "personality": "落魄, 冲动, 有血性",
+        "motivation": "找到工作并在苏南市立足",
+        "current_state": "待业，体内寄宿着魔神罗德",
+    })
+
+    assert summary == (
+        "秦朝是主角，性格落魄、冲动、有血性。"
+        "核心目标是找到工作并在苏南市立足。当前待业，体内寄宿着魔神罗德。"
+    )
+    assert "被泼洗脚水" not in summary
+
+
+def test_duplicate_edge_fact_uses_longest_unique_fact_without_llm():
+    from app.services.graph_merge import _pick_edge_fact
+
+    assert _pick_edge_fact(["秦朝遇袭", "秦朝在公园遇袭并反击", "秦朝遇袭"]) == "秦朝在公园遇袭并反击"

@@ -36,6 +36,65 @@ logger = get_logger("routers.chapters")
 
 router = APIRouter(prefix="/api", tags=["chapters"], dependencies=[Depends(get_current_user)])
 
+# 版本历史策略：同一章相邻快照内容相同则跳过；同一章两次快照间隔小于该秒数则跳过；
+# 每章最多保留 REVISION_KEEP_PER_CHAPTER 条，超出裁剪最旧的。
+REVISION_MIN_INTERVAL_SECONDS = 30
+REVISION_KEEP_PER_CHAPTER = 100
+
+
+def _as_naive_utc(dt: datetime.datetime | None) -> datetime.datetime | None:
+    """统一成 naive UTC：DateTime 列（无时区）读回的是 naive 时间，utc_now() 是 aware，
+    直接相减会 TypeError；PostgreSQL/SQLite 两边的列类型也不一致，统一转换最稳。"""
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _snapshot_chapter_revision(
+    db: Session,
+    chapter_id: int,
+    novel_content: str | None,
+    plain_text: str,
+) -> None:
+    """为章节内容创建历史快照（保存旧内容用）。"""
+    latest = (
+        db.query(ChapterRevision)
+        .filter(ChapterRevision.chapter_id == chapter_id)
+        .order_by(ChapterRevision.id.desc())
+        .first()
+    )
+    # 去重：与最新一条快照内容完全相同 → 不重复记录
+    if latest is not None and latest.novel_content == novel_content:
+        return
+    # 限频：距上一条快照不足 REVISION_MIN_INTERVAL_SECONDS → 跳过，避免自动保存噪音刷屏
+    if latest is not None and latest.created_at is not None:
+        elapsed = (_as_naive_utc(utc_now()) - _as_naive_utc(latest.created_at)).total_seconds()
+        if 0 <= elapsed < REVISION_MIN_INTERVAL_SECONDS:
+            return
+
+    db.add(ChapterRevision(
+        chapter_id=chapter_id,
+        novel_content=novel_content,
+        word_count=len(plain_text.replace(" ", "").replace("\n", "")),
+    ))
+    db.flush()
+
+    # 保留上限：超出部分删除最旧的
+    stale_ids = [
+        row[0]
+        for row in db.query(ChapterRevision.id)
+        .filter(ChapterRevision.chapter_id == chapter_id)
+        .order_by(ChapterRevision.id.desc())
+        .offset(REVISION_KEEP_PER_CHAPTER)
+        .all()
+    ]
+    if stale_ids:
+        db.query(ChapterRevision).filter(ChapterRevision.id.in_(stale_ids)).delete(
+            synchronize_session=False
+        )
+
 
 @router.get("/stories/{story_id}/chapters", response_model=list[ChapterOut])
 def list_chapters(
@@ -126,6 +185,8 @@ async def update_chapter_content(
     new_text = re.sub(r"<[^>]+>", "", novel_content or "")
     delta_chars = max(0, len(new_text) - len(old_text))
 
+    # 保存旧内容（用于版本历史快照）--必须在赋新值之前捕获
+    old_novel_content = chapter.novel_content
     chapter.novel_content = novel_content
     if payload.title is not None:
         chapter.title = payload.title
@@ -134,11 +195,7 @@ async def update_chapter_content(
 
     # 版本历史：每次保存前自动创建一个快照（保存旧版本）
     if old_text.strip() and old_text != new_text:
-        db.add(ChapterRevision(
-            chapter_id=chapter.id,
-            novel_content=chapter.novel_content,  # 保存旧内容
-            word_count=len(old_text.replace(" ", "").replace("\n", "")),
-        ))
+        _snapshot_chapter_revision(db, chapter.id, old_novel_content, old_text)
     db.commit()
 
     # 写作日志：记录当日新增字符数
@@ -370,18 +427,13 @@ def restore_revision(
         from app.exceptions import NotFound
         raise NotFound("Revision not found")
 
-    # 保存当前内容为快照
     old_content = chapter.novel_content
-    if old_content and old_content.strip():
-        import re as _re
-        old_text = _re.sub(r"<[^>]+>", "", old_content)
-        db.add(ChapterRevision(
-            chapter_id=chapter.id,
-            novel_content=old_content,
-            word_count=len(old_text.replace(" ", "").replace("\n", "")),
-        ))
+    # 当前内容与目标版本相同 → 无需恢复，也不产生多余快照
+    if old_content != rev.novel_content:
+        if old_content and old_content.strip():
+            old_text = re.sub(r"<[^>]+>", "", old_content)
+            _snapshot_chapter_revision(db, chapter.id, old_content, old_text)
+        chapter.novel_content = rev.novel_content
+        db.commit()
 
-    # 恢复
-    chapter.novel_content = rev.novel_content
-    db.commit()
-    return {"ok": True, "restored_from": revision_id}
+    return {"ok": True, "restored_from": rev.id}

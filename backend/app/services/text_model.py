@@ -198,6 +198,7 @@ async def _stream_anthropic_messages(
     url = _anthropic_messages_url(cfg)
 
     last_exc: Exception | None = None
+    yielded_any = False  # H7：已下发内容后断连不重试，避免客户端收到重复内容
     for attempt in range(1, _STREAM_RETRIES + 2):
         try:
             last_activity_time = time.monotonic()
@@ -230,6 +231,7 @@ async def _stream_anthropic_messages(
                             if delta.get("type") == "text_delta":
                                 text = delta.get("text", "")
                                 if text:
+                                    yielded_any = True
                                     yield text
                                     last_activity_time = now
                             elif delta.get("type") == "thinking_delta":
@@ -246,6 +248,11 @@ async def _stream_anthropic_messages(
                 "anthropic stream attempt %d/%d failed: %s",
                 attempt, _STREAM_RETRIES + 1, exc,
             )
+            # H7：已下发过内容则不重试（从头重发会让客户端收到重复内容并存入数据库）
+            if yielded_any:
+                raise UpstreamError(
+                    f"上游连接中断（已输出部分内容，不重试以免重复）: {exc}"
+                ) from exc
             if attempt <= _STREAM_RETRIES:
                 await asyncio.sleep(_STREAM_RETRY_DELAY)
             continue
@@ -370,6 +377,7 @@ async def _stream_chat_completions(
 
     # OpenAI 兼容协议
     last_exc: Exception | None = None
+    yielded_any = False  # H7：已下发内容后断连不重试，避免客户端收到重复内容
     for attempt in range(1, _STREAM_RETRIES + 2):
         try:
             import time
@@ -425,6 +433,7 @@ async def _stream_chat_completions(
                             last_activity_time = now
                         content = _extract_content(delta)
                         if content:
+                            yielded_any = True
                             yield content
                             last_activity_time = now
             # 流正常结束（非重试循环退出）
@@ -444,6 +453,11 @@ async def _stream_chat_completions(
                 _STREAM_RETRIES + 1,
                 exc,
             )
+            # H7：已下发过内容则不重试（从头重发会让客户端收到重复内容并存入数据库）
+            if yielded_any:
+                raise UpstreamError(
+                    f"上游连接中断（已输出部分内容，不重试以免重复）: {exc}"
+                ) from exc
             if attempt <= _STREAM_RETRIES:
                 await asyncio.sleep(_STREAM_RETRY_DELAY)
             continue
@@ -497,6 +511,8 @@ async def complete_chat(
     *,
     timeout: float = 180,
     max_tokens: int = 4096,
+    response_format: dict | None = None,
+    extra_body: dict | None = None,
 ) -> str:
     """非流式调用，直接返回完整响应文本。
 
@@ -509,6 +525,10 @@ async def complete_chat(
         "stream": False,
         "max_tokens": max_tokens,
     }
+    if response_format is not None:
+        payload["response_format"] = response_format
+    if extra_body:
+        payload.update(extra_body)
     return await _complete_with_payload(payload, cfg, timeout=timeout)
 
 

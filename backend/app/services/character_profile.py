@@ -78,7 +78,7 @@ _ENRICH_PROMPT = """你是一位资深小说编辑，擅长深度剖析角色。
 ## 输出要求
 
 输出纯JSON（不要markdown包裹）：
-{{{{
+{{
   "role_type": "角色定位（主角/配角/反派/导师/亦敌亦友等）",
   "personality": "性格特点描述（3-5句话，包含核心性格、表层性格、深层矛盾）",
   "motivation": "核心动机（角色最想要什么，为什么）",
@@ -88,7 +88,7 @@ _ENRICH_PROMPT = """你是一位资深小说编辑，擅长深度剖析角色。
   "arc": "角色弧线（角色从开始到现在的变化轨迹）",
   "dialogue_style": "对话风格（角色说话的语气、常用词汇、口头禅）",
   "key_quotes": ["角色说过的关键台词或体现性格的话（1-3句）"]
-}}}}
+}}
 
 注意：
 1. 所有分析必须基于图谱中检索到的信息，不要凭空编造
@@ -134,7 +134,7 @@ async def enrich_character_profile(
     if rels:
         rel_strs = []
         for r in rels:
-            target = r.get("target_name", "?")
+            target = r.get("target_node_name") or r.get("source_node_name") or "?"
             rel_type = r.get("fact", r.get("name", "?"))
             rel_strs.append(f"- 与 {target}: {rel_type}")
         context_parts.append("### 人物关系\n" + "\n".join(rel_strs))
@@ -155,7 +155,7 @@ async def enrich_character_profile(
     db = SessionLocal()
     try:
         ep = db.query(LLMEndpoint).filter(
-            LLMEndpoint.is_active == True,
+            LLMEndpoint.is_active == True,  # noqa: E712
             LLMEndpoint.kind == LLMEndpointKind.text,
         ).first()
         if not ep:

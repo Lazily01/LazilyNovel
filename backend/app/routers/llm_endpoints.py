@@ -11,6 +11,7 @@ POST   /api/users/me/llm-endpoints/test-connection  测试连接（未保存，�
 from __future__ import annotations
 
 import datetime
+import json
 from typing import Literal
 
 import httpx
@@ -162,7 +163,7 @@ def delete_(
 
 
 @router.post("/{endpoint_id}/activate", response_model=LLMEndpointOut)
-def activate_(
+async def activate_(
     endpoint_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -172,13 +173,8 @@ def activate_(
     # 切换激活端点后必须关闭旧实例，下次 get_graphiti() 用新端点重建——
     # 否则图谱一直用旧端点（用户切了模型却没效果）。
     try:
-        import asyncio
         from app.services.novel_graph_service import close_graphiti
-        try:
-            loop = asyncio.get_running_loop()
-            loop.create_task(close_graphiti())
-        except RuntimeError:
-            pass
+        await close_graphiti()
     except Exception:
         pass
     return LLMEndpointOut.from_orm_safe(e)
@@ -259,32 +255,85 @@ async def _test_text(base_url: str, model: str, api_key: str, protocol: str = "o
             # 不支持 json_schema 的模型（豆包/GLM 等）会导致图谱灌入全部失败，
             # 必须在测试阶段就暴露，而不是等同步作品记忆时才发现。
             json_schema_supported: bool | None = None
+            reranker_supported: bool | None = None
             if protocol != "anthropic":
                 probe_payload = {
                     "model": model,
                     "messages": [{"role": "user", "content": "ping"}],
-                    "max_tokens": 1,
+                    # 推理模型可能先消耗 completion budget 输出 reasoning；设为 1
+                    # 会得到 HTTP 200 + 空 content，不能据此判断 json_schema 不支持。
+                    "max_tokens": 256,
                     "stream": False,
                     "response_format": {
                         "type": "json_schema",
                         "json_schema": {
                             "name": "probe",
-                            "schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}},
+                            "schema": {
+                                "type": "object",
+                                "properties": {"ok": {"type": "boolean"}},
+                                "required": ["ok"],
+                                "additionalProperties": False,
+                            },
+                            "strict": True,
                         },
                     },
+                    "extra_body": {"thinking": {"type": "disabled"}},
                 }
                 try:
-                    probe = await client.post(url, json=probe_payload, headers=headers)
-                    json_schema_supported = probe.status_code == 200
+                    async with httpx.AsyncClient(timeout=15) as probe_client:
+                        probe = await probe_client.post(url, json=probe_payload, headers=headers)
+                    if probe.status_code == 200:
+                        try:
+                            probe_json = probe.json()
+                            content = (
+                                probe_json.get("choices", [{}])[0]
+                                .get("message", {})
+                                .get("content", "")
+                            )
+                            parsed = json.loads(content)
+                            json_schema_supported = parsed.get("ok") is True
+                        except (ValueError, TypeError, IndexError, AttributeError):
+                            json_schema_supported = False
+                    else:
+                        json_schema_supported = False
                 except Exception:
                     json_schema_supported = False
+
+                # reranker 参数探测（图谱检索重排序用）：
+                # Graphiti 的 OpenAIRerankerClient 硬编码 logprobs/top_logprobs/logit_bias，
+                # 推理模型（DeepSeek-R1 等）拒绝这些参数会 400 + 重试风暴 → 检索超时。
+                # 必须在测试阶段就暴露，而不是等作者点分析时才发现。
+                reranker_payload = {
+                    "model": model,
+                    "messages": [{"role": "user", "content": "ping"}],
+                    "max_tokens": 1,
+                    "stream": False,
+                    "logprobs": True,
+                    "top_logprobs": 2,
+                    "logit_bias": {"6432": 1, "7983": 1},
+                }
+                try:
+                    async with httpx.AsyncClient(timeout=15) as probe_client:
+                        probe2 = await probe_client.post(url, json=reranker_payload, headers=headers)
+                    reranker_supported = probe2.status_code == 200
+                except Exception:
+                    reranker_supported = False
+
+            warnings: list[str] = []
+            if json_schema_supported is False:
+                warnings.append(
+                    "该模型不支持 json_schema 格式：图谱构建将使用兼容模式（json_object），提取质量略低但可用。"
+                )
+            if reranker_supported is False:
+                warnings.append(
+                    "该模型不支持图谱检索重排序（推理模型常见）：检索将使用基础模式，精度略降但可用。"
+                )
             return {
                 "ok": True,
                 "message": "连接成功",
                 "json_schema_supported": json_schema_supported,
-                "warning": None
-                if json_schema_supported is not False
-                else "该模型不支持 json_schema 格式：图谱构建将使用兼容模式（json_object），提取质量略低但可用。",
+                "reranker_supported": reranker_supported,
+                "warning": "; ".join(warnings) if warnings else None,
             }
         if resp.status_code in (401, 403):
             return {"ok": False, "message": f"API Key 无效（HTTP {resp.status_code}）"}

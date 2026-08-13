@@ -1,7 +1,7 @@
 """伏笔状态转移日志 —— 独立持久化，非 LLM 重抽。"""
-from datetime import datetime, timezone
+from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -38,5 +38,5 @@ class ForeshadowingTransition(Base):
         Text, nullable=False, default="", comment="转移理由/LLM 给出的判断依据"
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, nullable=False, default=lambda: datetime.now(timezone.utc)
+        DateTime, nullable=False, server_default=func.now()  # L6：与其他表一致用 DB 本地时间，原 Python 侧 UTC 会早 8 小时
     )

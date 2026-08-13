@@ -81,7 +81,7 @@ async def predict(
         raise BadRequest("章节内容为空，无法预测")
 
     chapters_text = "\n\n".join(parts)
-    return await predict_fast(cfg, chapters_text)
+    return await predict_fast(cfg, chapters_text, story_id=story.id)
 
 
 # ─── 角色推演模拟 ──────────────────────────────────────

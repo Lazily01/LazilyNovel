@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     max_character_profile_chars: int = 20000
     max_imported_novel_chars: int = 5_000_000  # 500万字，长篇小说也装得下
     max_import_zip_bytes: int = 500 * 1024 * 1024  # 500MB
+    max_import_file_bytes: int = 500 * 1024 * 1024  # 电子书文件导入上限（txt/epub/mobi/azw3）
     max_ref_images_per_level: int = 4
 
     # ─── 文本/图像模型 fallback ─────────────────────────
@@ -91,8 +92,10 @@ class Settings(BaseSettings):
     # 本机默认值仅供首次启动；prod 启动校验会强制要求修改（见 main.py 的 _validate_prod_secrets）
     neo4j_password: str = "lazilynovel2024"
     graphiti_enabled: bool = True
-    # 图谱构建并行度：同时灌入的章节数（1=串行, 3=推荐, 不宜超过5避免 LLM 并发限流）
-    graph_parallel_batch: int = 3
+    # 图谱构建并行度：1 保证前后章节上下文完全连续（质量最优，最慢）；
+    # 4 是速度与质量的平衡点——同批章节看不到彼此刚抽取的实体，
+    # 但跨批上下文仍链接，中小篇幅几乎无损，大部头提速明显。
+    graph_parallel_batch: int = 4
 
     # ─── Embedding（图谱向量化）──────────────────────────
     # provider: "ollama"=Ollama 本地 bge-m3, "local"=sentence-transformers BGE-M3, "api"=远程端点

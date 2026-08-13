@@ -9,6 +9,10 @@ from app.core.logging import get_logger
 
 logger = get_logger("services.search")
 
+SNIPPET_CONTEXT_BEFORE = 40
+SNIPPET_CONTEXT_AFTER = 120
+SNIPPETS_PER_CHAPTER = 3
+
 
 def _html_to_text(html: str) -> str:
     """HTML → 纯文本（与 import_export.py 中的实现一致）。"""
@@ -20,6 +24,41 @@ def _html_to_text(html: str) -> str:
     return text.strip()
 
 
+def _find_all(haystack: str, needle: str) -> list[int]:
+    """大小写不敏感地找出 needle 在 haystack 中的所有命中位置。"""
+    hay = haystack.lower()
+    nd = needle.lower()
+    positions: list[int] = []
+    start = 0
+    while True:
+        idx = hay.find(nd, start)
+        if idx == -1:
+            break
+        positions.append(idx)
+        start = idx + max(1, len(nd))
+    return positions
+
+
+def _make_snippets(plain: str, positions: list[int]) -> list[str]:
+    snippets: list[str] = []
+    last_end = -1
+    for idx in positions:
+        start = max(0, idx - SNIPPET_CONTEXT_BEFORE)
+        end = min(len(plain), idx + SNIPPET_CONTEXT_AFTER)
+        if start < last_end:
+            continue  # 与前一个片段重叠，跳过避免重复展示
+        snippet = plain[start:end]
+        if start > 0:
+            snippet = "…" + snippet
+        if end < len(plain):
+            snippet += "…"
+        snippets.append(snippet)
+        last_end = end
+        if len(snippets) >= SNIPPETS_PER_CHAPTER:
+            break
+    return snippets
+
+
 def search_chapters(
     db: Session,
     story_id: int,
@@ -27,55 +66,47 @@ def search_chapters(
     *,
     limit: int = 20,
 ) -> list[dict]:
-    """在指定故事的所有章节中搜索关键词。
+    """在指定故事的所有章节中搜索关键词（标题 + 正文）。
 
-    返回匹配的章节列表，每个结果包含章节信息和匹配片段。
-    中文字符串匹配（ILIKE）对中文可靠；PostgreSQL 的 tsvector 中文分词
-    依赖 zhparser 等扩展，暂不引入，统一走 ILIKE。
+    - 空格分隔的词全部命中才算匹配（AND 语义）
+    - 每章返回最多 SNIPPETS_PER_CHAPTER 个命中片段
+    - 按命中次数降序，同数按章节号升序
     """
-    if not query.strip():
+    terms = [t for t in re.split(r"\s+", query.strip()) if t]
+    if not terms:
         return []
 
-    return _like_search(db, story_id, query, limit)
-
-
-def _like_search(db: Session, story_id: int, query: str, limit: int) -> list[dict]:
-    """ILIKE 搜索（SQLite / PostgreSQL 通用，对中文可靠）。"""
     from app.models.chapter import Chapter
 
-    like_pattern = f"%{query}%"
     chapters = (
         db.query(Chapter)
-        .filter(
-            Chapter.story_id == story_id,
-            Chapter.novel_content.ilike(like_pattern),
-        )
+        .filter(Chapter.story_id == story_id)
         .order_by(Chapter.chapter_number)
-        .limit(limit)
         .all()
     )
 
-    results = []
+    results: list[dict] = []
     for ch in chapters:
         plain = _html_to_text(ch.novel_content or "")
-        # 找到匹配位置，取前后文
-        idx = plain.lower().find(query.lower())
-        if idx == -1:
-            snippet = plain[:200]
-        else:
-            start = max(0, idx - 40)
-            end = min(len(plain), idx + len(query) + 80)
-            snippet = plain[start:end]
-            if start > 0:
-                snippet = "…" + snippet
-            if end < len(plain):
-                snippet += "…"
+        title = (ch.title or "").strip()
 
-        results.append({
-            "id": ch.id,
-            "chapter_number": ch.chapter_number,
-            "title": ch.title or f"第{ch.chapter_number}章",
-            "snippet": snippet[:300],
-            "rank": 0.0,
-        })
-    return results
+        hit_count = 0
+        positions: list[int] = []
+        for term in terms:
+            title_hits = _find_all(title, term)
+            content_hits = _find_all(plain, term)
+            if not title_hits and not content_hits:
+                break  # 该词无命中 → 整章不匹配
+            hit_count += len(title_hits) + len(content_hits)
+            positions.extend(content_hits)
+        else:
+            results.append({
+                "id": ch.id,
+                "chapter_number": ch.chapter_number,
+                "title": title,
+                "hit_count": hit_count,
+                "snippets": _make_snippets(plain, sorted(set(positions))),
+            })
+
+    results.sort(key=lambda r: (-r["hit_count"], r["chapter_number"]))
+    return results[:limit]

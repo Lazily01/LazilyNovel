@@ -144,14 +144,12 @@ async def stream_job(chapter_id: int, db: Session) -> AsyncGenerator[dict, None]
     scenes = json.loads(job.scenes_json) if job.scenes_json else []
     yield {"event": "scenes", "data": json.dumps({"scenes": scenes}, ensure_ascii=False)}
 
-    images = (
-        db.query(MangaImage)
-        .filter(MangaImage.chapter_id == chapter_id)
-        .order_by(MangaImage.image_number)
-        .all()
-    )
-    for img in images:
-        yield {
+    # H8：刷新 job 状态，避免过期缓存（expire_on_commit=False + identity map）
+    # 导致 _run_job 已完成仍误判为 running、走入 broker 缺失分支误报「任务状态异常」
+    db.refresh(job)
+
+    def _image_event(img: MangaImage) -> dict:
+        return {
             "event": "image",
             "data": json.dumps(
                 {
@@ -163,6 +161,17 @@ async def stream_job(chapter_id: int, db: Session) -> AsyncGenerator[dict, None]
                 ensure_ascii=False,
             ),
         }
+
+    sent_image_ids: set[int] = set()
+    images = (
+        db.query(MangaImage)
+        .filter(MangaImage.chapter_id == chapter_id)
+        .order_by(MangaImage.image_number)
+        .all()
+    )
+    for img in images:
+        sent_image_ids.add(img.id)
+        yield _image_event(img)
 
     if job.status == MangaJobStatus.succeeded:
         yield {
@@ -181,18 +190,40 @@ async def stream_job(chapter_id: int, db: Session) -> AsyncGenerator[dict, None]
     broker = _BROKERS.get(chapter_id)
     if not broker:
         # 没有 broker 但 DB 状态还是 running → 异常情况，标失败
-        yield {
-            "event": "error",
-            "data": json.dumps({"error": "任务状态异常，请重新启动"}, ensure_ascii=False),
-        }
+        # H8：broker 没了但状态仍 running，可能 _run_job 刚完成已移除 broker，再确认终态
+        db.refresh(job)
+        if job.status == MangaJobStatus.succeeded:
+            # M7：补发 DB 快照之后刚提交的图
+            fresh = (
+                db.query(MangaImage)
+                .filter(MangaImage.chapter_id == chapter_id, ~MangaImage.id.in_(sent_image_ids))
+                .order_by(MangaImage.image_number)
+                .all()
+            )
+            for img in fresh:
+                yield _image_event(img)
+            yield {"event": "done", "data": json.dumps({"message": "漫画生成完成！"}, ensure_ascii=False)}
+            return
+        if job.status in (MangaJobStatus.failed, MangaJobStatus.cancelled):
+            yield {"event": "error", "data": json.dumps({"error": job.error or "任务已中止"}, ensure_ascii=False)}
+            return
+        yield {"event": "error", "data": json.dumps({"error": "任务状态异常，请重新启动"}, ensure_ascii=False)}
         return
 
     queue = broker.subscribe()
     try:
-        # 先发已有的进度事件（不含 image，已在前面发过）
+        # M7：history 不再跳过 image 事件，按 id 去重（DB 快照可能漏掉刚提交的图）
         for ev in broker.history:
-            if ev.get("event") not in ("image",):
-                yield ev
+            if ev.get("event") == "image":
+                try:
+                    img_id = json.loads(ev.get("data") or "{}").get("id")
+                    if img_id in sent_image_ids:
+                        continue
+                    if img_id is not None:
+                        sent_image_ids.add(img_id)
+                except Exception:
+                    pass
+            yield ev
         while True:
             ev = await queue.get()
             yield ev

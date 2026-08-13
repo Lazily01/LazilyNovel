@@ -9,6 +9,7 @@ import logging
 import time
 from dataclasses import dataclass, field, asdict
 
+import httpx
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
@@ -265,7 +266,7 @@ async def _check_text_llm() -> CheckResult:
     db = SessionLocal()
     try:
         ep = db.query(LLMEndpoint).filter(
-            LLMEndpoint.is_active == True,
+            LLMEndpoint.is_active == True,  # noqa: E712
             LLMEndpoint.kind == LLMEndpointKind.text,
         ).first()
         if not ep:
@@ -277,7 +278,12 @@ async def _check_text_llm() -> CheckResult:
     from openai import AsyncOpenAI
     from app.utils.retry import call_with_retry
 
-    client = AsyncOpenAI(api_key=api_key, base_url=ep.base_url)
+    # trust_env=False：不走系统代理（国内端点经代理会超时，见 graphiti_compat 同款处理）
+    client = AsyncOpenAI(
+        api_key=api_key,
+        base_url=ep.base_url,
+        http_client=httpx.AsyncClient(trust_env=False),
+    )
     try:
         resp = await call_with_retry(
             lambda: client.chat.completions.create(
@@ -302,7 +308,7 @@ async def _check_embedding() -> CheckResult:
     db = SessionLocal()
     try:
         emb_ep = db.query(LLMEndpoint).filter(
-            LLMEndpoint.is_active == True,
+            LLMEndpoint.is_active == True,  # noqa: E712
             LLMEndpoint.kind == LLMEndpointKind.embedding,
         ).first()
         if emb_ep:
@@ -334,12 +340,15 @@ async def _check_neo4j() -> CheckResult:
 
     try:
         driver = GraphDatabase.driver(settings.neo4j_uri, auth=(settings.neo4j_user, settings.neo4j_password))
-        with driver.session() as session:
-            result = session.run("RETURN 1 AS n")
-            record = result.single()
-            if record and record["n"] == 1:
-                return CheckResult(name="Neo4j图数据库", ok=True, detail="连接正常")
-            return CheckResult(name="Neo4j图数据库", ok=False, detail="查询返回异常")
+        try:
+            with driver.session() as session:
+                result = session.run("RETURN 1 AS n")
+                record = result.single()
+                if record and record["n"] == 1:
+                    return CheckResult(name="Neo4j图数据库", ok=True, detail="连接正常")
+                return CheckResult(name="Neo4j图数据库", ok=False, detail="查询返回异常")
+        finally:
+            driver.close()  # M10：driver 含连接池，必须 close，否则每次诊断泄漏
     except Exception as e:
         return CheckResult(name="Neo4j图数据库", ok=False, detail=f"{type(e).__name__}: {e}")
 

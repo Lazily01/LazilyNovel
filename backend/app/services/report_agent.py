@@ -150,7 +150,7 @@ async def generate_analysis_report(
         sec_title = sec.get("title", f"第{idx+1}章")
         sec_desc = sec.get("description", "")
 
-        research_material = _research_section(story_id, sec_title, sec_desc, world_text, trace)
+        research_material = await _research_section(story_id, sec_title, sec_desc, world_text, trace)
 
         sec_messages = [
             {"role": "system", "content": _REPORT_SECTION_PROMPT.format(

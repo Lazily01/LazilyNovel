@@ -373,8 +373,6 @@ async def import_story(
                 db.add(Chapter(user_id=user.id, story_id=story.id, chapter_number=1))
 
             db.commit()
-            db.refresh(story)
-            return story_service.serialize_story(story)
     except zipfile.BadZipFile as exc:
         db.rollback()
         raise BadRequest("Import package is not a valid zip file") from exc
@@ -385,6 +383,11 @@ async def import_story(
         db.rollback()
         logger.exception("Failed to import story package")
         raise
+
+    # L5：refresh/serialize 放在 try 之外--commit 已完成，若此处失败不应 rollback
+    # （rollback 撤不回已提交数据，反而让用户以为导入失败、重试导致重复故事）
+    db.refresh(story)
+    return story_service.serialize_story(story)
 
 
 # ─── 纯文本导出 ────────────────────────────────────────

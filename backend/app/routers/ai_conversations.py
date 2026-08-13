@@ -285,7 +285,6 @@ async def send_message(
         instructions=system_prompt,
         tools=CONVERSATION_TOOLS,
         deps_type=_ConvDeps,
-        max_steps=8,
     )
 
     async def gen():
@@ -304,6 +303,7 @@ async def send_message(
                 deps=_ConvDeps(story_id=conv.story_id),
                 history_text=_format_history_text(history),
                 cancel_check=client_disconnected,
+                request_limit=8,
             ):
                 if ev["type"] == "tool_start":
                     name = ev.get("name", "")
@@ -359,10 +359,9 @@ async def send_message(
                 ))
                 conv_row.updated_at = utc_now()
                 save_db.commit()
-        yield sse_event("done", {"message": reply})
-
         # 对话结论沉淀：后台把本轮「新确认的设定」追加到会话 summary（用户无感）
-
+        # M29：必须在 yield done 之前 create_task，否则客户端收到 done 后断开连接，
+        # 生成器被取消，_settle 永不执行，对话设定不会沉淀到 summary。
         async def _settle():
             from app.core.database import SessionLocal as _SL
             from app.services.conversation_summary import append_conversation_summary
@@ -384,6 +383,7 @@ async def send_message(
 
         asyncio.create_task(_settle())
 
+        yield sse_event("done", {"message": reply})
     return sse_response(gen())
 
 
@@ -393,6 +393,7 @@ def _tool_label(name: str) -> str:
         "search_foreshadowing": "伏笔",
         "search_events": "事件",
         "search_conflicts": "冲突",
+        "search_chapter_content": "章节正文",
     }.get(name, "作品记忆")
 
 
