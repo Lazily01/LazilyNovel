@@ -425,7 +425,7 @@ async def confirm_import(
     excluded_set = set(excluded_chapters) if excluded_chapters else None
 
     # Persist to DB with transaction protection
-    from src.db.sqlite_db import get_connection
+    from src.db.database import get_connection
     conn = await get_connection()
     try:
         await novel_store.insert_novel(

@@ -1,5 +1,7 @@
 """Pydantic request/response schemas for novel endpoints."""
 
+from datetime import datetime
+
 from pydantic import BaseModel
 
 
@@ -81,8 +83,8 @@ class NovelResponse(BaseModel):
     total_chapters: int
     total_words: int
     is_sample: bool = False
-    created_at: str | None = None
-    updated_at: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
     analysis_progress: float = 0.0
     failed_count: int = 0
 
@@ -93,9 +95,9 @@ class NovelListItem(BaseModel):
     author: str | None
     total_chapters: int
     total_words: int
-    created_at: str
-    updated_at: str
+    created_at: datetime
+    updated_at: datetime
     is_sample: bool = False
     analysis_progress: float = 0.0
     reading_progress: float = 0.0
-    last_opened: str | None = None
+    last_opened: datetime | None = None

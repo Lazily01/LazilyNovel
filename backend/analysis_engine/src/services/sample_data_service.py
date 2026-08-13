@@ -1,6 +1,6 @@
 """Auto-import sample novels on startup.
 
-Called from lifespan in main.py after init_db(). Scans for .air files in
+Called from lifespan in main.py after startup. Scans for .air files in
 resource directories and imports any that aren't already in the database
 (checked by file_hash + is_sample flag).
 
@@ -18,7 +18,9 @@ import os
 import uuid
 from pathlib import Path
 
-from src.db.sqlite_db import get_connection
+from sqlalchemy import text
+
+from src.db.database import get_connection
 from src.services.export_service import import_novel
 from src.utils.chapter_splitter import split_chapters_ex
 
@@ -68,15 +70,20 @@ async def _is_sample_imported(file_hash: str | None, title: str) -> bool:
     try:
         if file_hash:
             cur = await conn.execute(
-                "SELECT id FROM novels WHERE (file_hash = ? OR title = ?) AND is_sample = 1",
-                (file_hash, title),
+                text(
+                    "SELECT id FROM analyzer_novels "
+                    "WHERE (file_hash = :file_hash OR title = :title) AND is_sample = TRUE"
+                ),
+                {"file_hash": file_hash, "title": title},
             )
         else:
             cur = await conn.execute(
-                "SELECT id FROM novels WHERE title = ? AND is_sample = 1",
-                (title,),
+                text(
+                    "SELECT id FROM analyzer_novels WHERE title = :title AND is_sample = TRUE"
+                ),
+                {"title": title},
             )
-        return await cur.fetchone() is not None
+        return cur.fetchone() is not None
     finally:
         await conn.close()
 
@@ -109,12 +116,16 @@ async def _import_air_file(air_path: Path) -> None:
     conn = await get_connection()
     try:
         await conn.execute(
-            "UPDATE novels SET is_sample = 1 WHERE id = ?", (novel_id,)
+            text("UPDATE analyzer_novels SET is_sample = TRUE WHERE id = :id"),
+            {"id": novel_id},
         )
         await conn.execute(
-            """INSERT INTO analysis_tasks (id, novel_id, status, chapter_start, chapter_end, current_chapter)
-               VALUES (?, ?, 'completed', 1, ?, ?)""",
-            (str(uuid.uuid4()), novel_id, total_chapters, total_chapters),
+            text(
+                """INSERT INTO analyzer_analysis_tasks
+                   (id, novel_id, status, chapter_start, chapter_end, current_chapter)
+                   VALUES (:id, :novel_id, 'completed', 1, :end, :end)"""
+            ),
+            {"id": str(uuid.uuid4()), "novel_id": novel_id, "end": total_chapters},
         )
         await conn.commit()
     finally:
@@ -150,12 +161,16 @@ async def _import_legacy_sample(json_file: str, txt_file: str) -> None:
     conn = await get_connection()
     try:
         await conn.execute(
-            "UPDATE novels SET is_sample = 1 WHERE id = ?", (novel_id,)
+            text("UPDATE analyzer_novels SET is_sample = TRUE WHERE id = :id"),
+            {"id": novel_id},
         )
         await conn.execute(
-            """INSERT INTO analysis_tasks (id, novel_id, status, chapter_start, chapter_end, current_chapter)
-               VALUES (?, ?, 'completed', 1, ?, ?)""",
-            (str(uuid.uuid4()), novel_id, total_chapters, total_chapters),
+            text(
+                """INSERT INTO analyzer_analysis_tasks
+                   (id, novel_id, status, chapter_start, chapter_end, current_chapter)
+                   VALUES (:id, :novel_id, 'completed', 1, :end, :end)"""
+            ),
+            {"id": str(uuid.uuid4()), "novel_id": novel_id, "end": total_chapters},
         )
         await conn.commit()
     finally:
@@ -206,8 +221,11 @@ async def _restore_chapter_content(novel_id: str, txt_path: Path, expected_chapt
     try:
         for ch in chapters:
             await conn.execute(
-                "UPDATE chapters SET content = ? WHERE novel_id = ? AND chapter_num = ?",
-                (ch.content, novel_id, ch.chapter_num),
+                text(
+                    "UPDATE analyzer_chapters SET content = :content "
+                    "WHERE novel_id = :novel_id AND chapter_num = :chapter_num"
+                ),
+                {"content": ch.content, "novel_id": novel_id, "chapter_num": ch.chapter_num},
             )
         await conn.commit()
         logger.info("恢复章节内容: %d 章 (%s)", len(chapters), txt_path.name)

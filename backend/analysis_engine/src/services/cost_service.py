@@ -153,17 +153,20 @@ def _monthly_key() -> str:
 
 async def get_monthly_budget() -> float:
     """Get monthly budget in CNY. Default ¥50."""
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
 
     conn = await get_connection()
     try:
-        row = await conn.execute(
-            "SELECT value FROM app_settings WHERE key='budget_monthly_cny'",
+        result = await conn.execute(
+            text("SELECT value FROM analyzer_app_settings WHERE key = :key"),
+            {"key": "budget_monthly_cny"},
         )
-        result = await row.fetchone()
-        if result:
+        row = result.fetchone()
+        if row:
             try:
-                return float(result[0])
+                return float(row[0])
             except (ValueError, TypeError):
                 pass
     finally:
@@ -173,15 +176,19 @@ async def get_monthly_budget() -> float:
 
 async def set_monthly_budget(amount_cny: float) -> None:
     """Set monthly budget in CNY."""
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
 
     conn = await get_connection()
     try:
         await conn.execute(
-            """INSERT INTO app_settings (key, value, updated_at)
-               VALUES ('budget_monthly_cny', ?, datetime('now'))
-               ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
-            (str(amount_cny),),
+            text(
+                """INSERT INTO analyzer_app_settings (key, value, updated_at)
+                   VALUES ('budget_monthly_cny', :value, NOW())
+                   ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at"""
+            ),
+            {"value": str(amount_cny)},
         )
         await conn.commit()
     finally:
@@ -193,18 +200,20 @@ async def get_monthly_usage() -> dict:
 
     Returns dict with keys: usd, cny, input_tokens, output_tokens.
     """
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
 
     conn = await get_connection()
     try:
-        row = await conn.execute(
-            "SELECT value FROM app_settings WHERE key=?",
-            (_monthly_key(),),
+        result = await conn.execute(
+            text("SELECT value FROM analyzer_app_settings WHERE key = :key"),
+            {"key": _monthly_key()},
         )
-        result = await row.fetchone()
-        if result:
+        row = result.fetchone()
+        if row:
             try:
-                return json.loads(result[0])
+                return json.loads(row[0])
             except (json.JSONDecodeError, TypeError):
                 pass
     finally:
@@ -216,7 +225,9 @@ async def add_monthly_usage(
     cost_usd: float, cost_cny: float, input_tokens: int, output_tokens: int,
 ) -> dict:
     """Add to current month's cumulative usage. Returns updated totals."""
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
 
     key = _monthly_key()
     current = await get_monthly_usage()
@@ -228,10 +239,12 @@ async def add_monthly_usage(
     conn = await get_connection()
     try:
         await conn.execute(
-            """INSERT INTO app_settings (key, value, updated_at)
-               VALUES (?, ?, datetime('now'))
-               ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
-            (key, json.dumps(current)),
+            text(
+                """INSERT INTO analyzer_app_settings (key, value, updated_at)
+                   VALUES (:key, :value, NOW())
+                   ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at"""
+            ),
+            {"key": key, "value": json.dumps(current)},
         )
         await conn.commit()
     finally:

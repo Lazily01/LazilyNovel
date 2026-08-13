@@ -100,7 +100,9 @@ async def preview_import(file: UploadFile):
         preview["llm_models"] = []
 
     # Check if a novel with the same title or file_hash exists
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
 
     novel_data = data.get("novel", {})
     file_hash = novel_data.get("file_hash")
@@ -109,16 +111,19 @@ async def preview_import(file: UploadFile):
     try:
         if file_hash:
             cur = await conn.execute(
-                "SELECT id, title FROM novels WHERE title = ? OR file_hash = ?",
-                (novel_data.get("title"), file_hash),
+                text(
+                    "SELECT id, title FROM analyzer_novels "
+                    "WHERE title = :title OR file_hash = :file_hash"
+                ),
+                {"title": novel_data.get("title"), "file_hash": file_hash},
             )
         else:
             cur = await conn.execute(
-                "SELECT id, title FROM novels WHERE title = ?",
-                (novel_data.get("title"),),
+                text("SELECT id, title FROM analyzer_novels WHERE title = :title"),
+                {"title": novel_data.get("title")},
             )
-        existing = await cur.fetchone()
-        preview["existing_novel_id"] = existing["id"] if existing else None
+        existing = cur.fetchone()
+        preview["existing_novel_id"] = existing[0] if existing else None
     finally:
         await conn.close()
 

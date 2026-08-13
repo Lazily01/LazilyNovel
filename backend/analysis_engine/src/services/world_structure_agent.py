@@ -2097,8 +2097,9 @@ class WorldStructureAgent:
         Also populates ``self._chapter_primary_settings`` mapping chapter_id → primary
         setting location name (used for micro-location auto-mount).
         """
-        from src.db.sqlite_db import get_connection
-        import json as _json
+        from sqlalchemy import text
+
+        from src.db.database import get_connection
 
         votes: dict[str, Counter] = {}
 
@@ -2110,10 +2111,13 @@ class WorldStructureAgent:
         conn = await get_connection()
         try:
             cursor = await conn.execute(
-                "SELECT fact_json FROM chapter_facts WHERE novel_id = ? ORDER BY chapter_id",
-                (self.novel_id,),
+                text(
+                    "SELECT fact_json FROM analyzer_chapter_facts "
+                    "WHERE novel_id = :novel_id ORDER BY chapter_id"
+                ),
+                {"novel_id": self.novel_id},
             )
-            rows = await cursor.fetchall()
+            rows = cursor.fetchall()
         finally:
             await conn.close()
 
@@ -2123,7 +2127,7 @@ class WorldStructureAgent:
         _cf_parent_pairs: set[tuple[str, str]] = set()
         _children_with_cf_evidence: set[str] = set()
         for row in rows:
-            data = _json.loads(row["fact_json"])
+            data = row[0]  # JSONB 直接是对象
             for loc in data.get("locations", []):
                 name = loc.get("name", "")
                 parent = loc.get("parent", "")

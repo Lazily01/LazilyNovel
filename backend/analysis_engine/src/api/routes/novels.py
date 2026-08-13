@@ -149,13 +149,18 @@ async def update_synopsis(novel_id: str, body: dict):
         raise HTTPException(status_code=404, detail="小说不存在")
 
     synopsis = body.get("synopsis", "").strip() or None
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
 
     conn = await get_connection()
     try:
         await conn.execute(
-            "UPDATE novels SET synopsis = ?, updated_at = datetime('now') WHERE id = ?",
-            (synopsis, novel_id),
+            text(
+                "UPDATE analyzer_novels SET synopsis = :synopsis, "
+                "updated_at = NOW() WHERE id = :id"
+            ),
+            {"synopsis": synopsis, "id": novel_id},
         )
         await conn.commit()
     finally:
@@ -166,7 +171,6 @@ async def update_synopsis(novel_id: str, body: dict):
 @router.post("/{novel_id}/synopsis/generate")
 async def generate_synopsis(novel_id: str):
     """Trigger LLM synopsis generation for a novel."""
-    import json as _json
     import logging
 
     logger = logging.getLogger(__name__)
@@ -175,16 +179,20 @@ async def generate_synopsis(novel_id: str):
     if not novel:
         raise HTTPException(status_code=404, detail="小说不存在")
 
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
     from src.extraction.synopsis_generator import SynopsisGenerator
 
     conn = await get_connection()
     try:
         # Gather high-importance events
         cur = await conn.execute(
-            """SELECT cf.fact_json FROM chapter_facts cf
-               WHERE cf.novel_id = ? ORDER BY cf.chapter_id""",
-            (novel_id,),
+            text(
+                """SELECT cf.fact_json FROM analyzer_chapter_facts cf
+                   WHERE cf.novel_id = :novel_id ORDER BY cf.chapter_id"""
+            ),
+            {"novel_id": novel_id},
         )
         rows = await cur.fetchall()
 
@@ -193,11 +201,7 @@ async def generate_synopsis(novel_id: str):
         locations = set()
         for row in rows:
             try:
-                fact = (
-                    row["fact_json"]
-                    if isinstance(row["fact_json"], dict)
-                    else _json.loads(row["fact_json"])
-                )
+                fact = row[0]
             except Exception:
                 continue
             for evt in fact.get("events", []):
@@ -231,8 +235,11 @@ async def generate_synopsis(novel_id: str):
 
         if synopsis:
             await conn.execute(
-                "UPDATE novels SET synopsis = ?, updated_at = datetime('now') WHERE id = ?",
-                (synopsis, novel_id),
+                text(
+                    "UPDATE analyzer_novels SET synopsis = :synopsis, "
+                    "updated_at = NOW() WHERE id = :id"
+                ),
+                {"synopsis": synopsis, "id": novel_id},
             )
             await conn.commit()
         else:
@@ -250,21 +257,25 @@ async def get_novel_stats(novel_id: str):
     if not novel:
         raise HTTPException(status_code=404, detail="小说不存在")
 
-    from src.db.sqlite_db import get_connection
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
     from src.services import entity_aggregator
 
     conn = await get_connection()
     try:
         # Chapter stats
         cur = await conn.execute(
-            """SELECT
-                COUNT(*) AS total,
-                SUM(CASE WHEN analysis_status = 'completed' THEN 1 ELSE 0 END) AS analyzed,
-                SUM(CASE WHEN is_excluded = 1 THEN 1 ELSE 0 END) AS excluded
-            FROM chapters WHERE novel_id = ?""",
-            (novel_id,),
+            text(
+                """SELECT
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN analysis_status = 'completed' THEN 1 ELSE 0 END) AS analyzed,
+                    SUM(CASE WHEN is_excluded THEN 1 ELSE 0 END) AS excluded
+                FROM analyzer_chapters WHERE novel_id = :novel_id"""
+            ),
+            {"novel_id": novel_id},
         )
-        ch_row = await cur.fetchone()
+        ch_row = cur.fetchone()
 
         # Entity counts from chapter_facts aggregation (not entity_dictionary)
         entities = await entity_aggregator.get_all_entities(novel_id)
@@ -275,27 +286,29 @@ async def get_novel_stats(novel_id: str):
 
         # LLM model and extraction time
         cur = await conn.execute(
-            """SELECT
-                GROUP_CONCAT(DISTINCT cf.llm_model) AS llm_models,
-                SUM(cf.extraction_ms) AS total_extraction_ms
-            FROM chapter_facts cf WHERE cf.novel_id = ?""",
-            (novel_id,),
+            text(
+                """SELECT
+                    STRING_AGG(DISTINCT cf.llm_model, ',') AS llm_models,
+                    SUM(cf.extraction_ms) AS total_extraction_ms
+                FROM analyzer_chapter_facts cf WHERE cf.novel_id = :novel_id"""
+            ),
+            {"novel_id": novel_id},
         )
-        fact_row = await cur.fetchone()
+        fact_row = cur.fetchone()
 
         return {
             "novel_id": novel_id,
             "chapters": {
-                "total": ch_row["total"] if ch_row else 0,
-                "analyzed": ch_row["analyzed"] if ch_row else 0,
-                "excluded": ch_row["excluded"] if ch_row else 0,
+                "total": ch_row[0] if ch_row else 0,
+                "analyzed": ch_row[1] if ch_row else 0,
+                "excluded": ch_row[2] if ch_row else 0,
             },
             "entities": {
                 **counts,
                 "total": sum(counts.values()),
             },
-            "llm_models": (fact_row["llm_models"] or "").split(",") if fact_row and fact_row["llm_models"] else [],
-            "total_extraction_ms": fact_row["total_extraction_ms"] if fact_row else 0,
+            "llm_models": (fact_row[0] or "").split(",") if fact_row and fact_row[0] else [],
+            "total_extraction_ms": fact_row[1] if fact_row else 0,
             "synopsis": novel.get("synopsis"),
         }
     finally:

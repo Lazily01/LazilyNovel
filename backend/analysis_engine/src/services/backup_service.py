@@ -1,6 +1,6 @@
 """Full data backup / restore — ZIP archive with all novels and settings.
 
-Export: SQLite → per-novel JSON + manifest → ZIP
+Export: Postgres → per-novel JSON + manifest → ZIP
 Import: ZIP → validate → per-novel import (with conflict detection)
 
 API Keys are NEVER included in backups.
@@ -11,7 +11,9 @@ import json
 import zipfile
 from datetime import datetime
 
-from src.db.sqlite_db import get_connection
+from sqlalchemy import text
+
+from src.db.database import get_connection
 from src.services.export_service import export_novel, import_novel
 
 
@@ -48,8 +50,10 @@ async def export_all() -> io.BytesIO:
     """
     conn = await get_connection()
     try:
-        cur = await conn.execute("SELECT id, title FROM novels ORDER BY title")
-        novels = [dict(r) for r in await cur.fetchall()]
+        cur = await conn.execute(
+            text("SELECT id, title FROM analyzer_novels ORDER BY title")
+        )
+        novels = [dict(r._mapping) for r in cur.fetchall()]
     finally:
         await conn.close()
 
@@ -107,8 +111,10 @@ async def preview_backup_import(data: bytes) -> dict:
     # Check each novel for conflicts
     conn = await get_connection()
     try:
-        cur = await conn.execute("SELECT id, title FROM novels")
-        existing = {row["title"]: row["id"] for row in await cur.fetchall()}
+        cur = await conn.execute(text("SELECT id, title FROM analyzer_novels"))
+        existing = {
+            r._mapping["title"]: r._mapping["id"] for r in cur.fetchall()
+        }
     finally:
         await conn.close()
 
@@ -160,8 +166,8 @@ async def import_all(
     # Get existing novels for conflict detection
     conn = await get_connection()
     try:
-        cur = await conn.execute("SELECT title FROM novels")
-        existing_titles = {row["title"] for row in await cur.fetchall()}
+        cur = await conn.execute(text("SELECT title FROM analyzer_novels"))
+        existing_titles = {r._mapping["title"] for r in cur.fetchall()}
     finally:
         await conn.close()
 

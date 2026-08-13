@@ -1,11 +1,12 @@
-"""CRUD operations for world_structures and layer_layouts tables."""
+"""CRUD operations for analyzer_world_structures and analyzer_layer_layouts tables."""
 
 from __future__ import annotations
 
-import json
 import logging
 
-from src.db.sqlite_db import get_connection
+from sqlalchemy import text
+
+from src.db.database import get_connection, jsonb_bind
 from src.models.world_structure import Portal, WorldStructure
 
 logger = logging.getLogger(__name__)
@@ -44,14 +45,17 @@ async def save(novel_id: str, structure: WorldStructure) -> None:
     conn = await get_connection()
     try:
         await conn.execute(
-            """
-            INSERT INTO world_structures (novel_id, structure_json, updated_at)
-            VALUES (?, ?, datetime('now'))
-            ON CONFLICT(novel_id) DO UPDATE SET
-                structure_json = excluded.structure_json,
-                updated_at = datetime('now')
-            """,
-            (novel_id, structure.model_dump_json(ensure_ascii=False)),
+            jsonb_bind(
+                """
+                INSERT INTO analyzer_world_structures (novel_id, structure_json, updated_at)
+                VALUES (:novel_id, :structure_json, NOW())
+                ON CONFLICT(novel_id) DO UPDATE SET
+                    structure_json = EXCLUDED.structure_json,
+                    updated_at = NOW()
+                """,
+                "structure_json",
+            ),
+            {"novel_id": novel_id, "structure_json": structure.model_dump()},
         )
         await conn.commit()
     finally:
@@ -62,15 +66,16 @@ async def load(novel_id: str) -> WorldStructure | None:
     """Load the world structure for a novel. Returns Pydantic model or None."""
     conn = await get_connection()
     try:
-        cursor = await conn.execute(
-            "SELECT structure_json FROM world_structures WHERE novel_id = ?",
-            (novel_id,),
+        result = await conn.execute(
+            text(
+                "SELECT structure_json FROM analyzer_world_structures WHERE novel_id = :novel_id"
+            ),
+            {"novel_id": novel_id},
         )
-        row = await cursor.fetchone()
+        row = result.fetchone()
         if row is None:
             return None
-        data = json.loads(row["structure_json"])
-        return WorldStructure.model_validate(data)
+        return WorldStructure.model_validate(row[0])
     finally:
         await conn.close()
 
@@ -80,8 +85,8 @@ async def delete(novel_id: str) -> None:
     conn = await get_connection()
     try:
         await conn.execute(
-            "DELETE FROM world_structures WHERE novel_id = ?",
-            (novel_id,),
+            text("DELETE FROM analyzer_world_structures WHERE novel_id = :novel_id"),
+            {"novel_id": novel_id},
         )
         await conn.commit()
     finally:
@@ -100,17 +105,27 @@ async def save_layer_layout(
     conn = await get_connection()
     try:
         await conn.execute(
-            """
-            INSERT INTO layer_layouts
-                (novel_id, layer_id, chapter_hash, layout_json, layout_mode, terrain_path)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(novel_id, layer_id, chapter_hash) DO UPDATE SET
-                layout_json = excluded.layout_json,
-                layout_mode = excluded.layout_mode,
-                terrain_path = excluded.terrain_path,
-                created_at = datetime('now')
-            """,
-            (novel_id, layer_id, chapter_hash, layout_json, layout_mode, terrain_path),
+            jsonb_bind(
+                """
+                INSERT INTO analyzer_layer_layouts
+                    (novel_id, layer_id, chapter_hash, layout_json, layout_mode, terrain_path)
+                VALUES (:novel_id, :layer_id, :chapter_hash, :layout_json, :layout_mode, :terrain_path)
+                ON CONFLICT(novel_id, layer_id, chapter_hash) DO UPDATE SET
+                    layout_json = EXCLUDED.layout_json,
+                    layout_mode = EXCLUDED.layout_mode,
+                    terrain_path = EXCLUDED.terrain_path,
+                    created_at = NOW()
+                """,
+                "layout_json",
+            ),
+            {
+                "novel_id": novel_id,
+                "layer_id": layer_id,
+                "chapter_hash": chapter_hash,
+                "layout_json": layout_json,
+                "layout_mode": layout_mode,
+                "terrain_path": terrain_path,
+            },
         )
         await conn.commit()
     finally:
@@ -123,22 +138,25 @@ async def load_layer_layout(
     """Load a cached layer layout. Returns parsed dict or None."""
     conn = await get_connection()
     try:
-        cursor = await conn.execute(
-            """
-            SELECT layout_json, layout_mode, terrain_path, created_at
-            FROM layer_layouts
-            WHERE novel_id = ? AND layer_id = ? AND chapter_hash = ?
-            """,
-            (novel_id, layer_id, chapter_hash),
+        result = await conn.execute(
+            text(
+                """
+                SELECT layout_json, layout_mode, terrain_path, created_at
+                FROM analyzer_layer_layouts
+                WHERE novel_id = :novel_id AND layer_id = :layer_id AND chapter_hash = :chapter_hash
+                """
+            ),
+            {"novel_id": novel_id, "layer_id": layer_id, "chapter_hash": chapter_hash},
         )
-        row = await cursor.fetchone()
+        row = result.fetchone()
         if row is None:
             return None
+        d = dict(row._mapping)
         return {
-            "layout": json.loads(row["layout_json"]),
-            "layout_mode": row["layout_mode"],
-            "terrain_path": row["terrain_path"],
-            "created_at": row["created_at"],
+            "layout": d["layout_json"],
+            "layout_mode": d["layout_mode"],
+            "terrain_path": d["terrain_path"],
+            "created_at": d["created_at"],
         }
     finally:
         await conn.close()
@@ -149,8 +167,8 @@ async def delete_layer_layouts(novel_id: str) -> None:
     conn = await get_connection()
     try:
         await conn.execute(
-            "DELETE FROM layer_layouts WHERE novel_id = ?",
-            (novel_id,),
+            text("DELETE FROM analyzer_layer_layouts WHERE novel_id = :novel_id"),
+            {"novel_id": novel_id},
         )
         await conn.commit()
     finally:

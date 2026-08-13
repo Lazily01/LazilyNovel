@@ -6,13 +6,14 @@ Uses LRU caching keyed by (novel_id, entity_name) with per-novel invalidation.
 
 from __future__ import annotations
 
-import json
 import logging
 from collections import defaultdict
 from functools import lru_cache
 from typing import Any
 
-from src.db.sqlite_db import get_connection
+from sqlalchemy import text
+
+from src.db.database import get_connection
 from src.models.chapter_fact import ChapterFact
 from src.services.alias_resolver import build_alias_map
 from src.services.relation_utils import classify_relation_category, normalize_relation_type
@@ -104,24 +105,25 @@ async def _apply_edit_markers(profile: Any, novel_id: str) -> Any:
 
 
 async def _load_chapter_facts(novel_id: str) -> list[ChapterFact]:
-    """Load all ChapterFacts for a novel, ordered by chapter_id."""
+    """Load all ChapterFacts for a novel, ordered by chapter_num."""
     conn = await get_connection()
     try:
-        cursor = await conn.execute(
-            """
-            SELECT cf.fact_json, c.chapter_num
-            FROM chapter_facts cf
-            JOIN chapters c ON cf.chapter_id = c.id AND cf.novel_id = c.novel_id
-            WHERE cf.novel_id = ?
-            ORDER BY c.chapter_num
-            """,
-            (novel_id,),
+        result = await conn.execute(
+            text(
+                """
+                SELECT cf.fact_json, c.chapter_num
+                FROM analyzer_chapter_facts cf
+                JOIN analyzer_chapters c ON cf.chapter_id = c.id AND cf.novel_id = c.novel_id
+                WHERE cf.novel_id = :novel_id
+                ORDER BY c.chapter_num
+                """
+            ),
+            {"novel_id": novel_id},
         )
-        rows = await cursor.fetchall()
         facts: list[ChapterFact] = []
-        for row in rows:
-            data = json.loads(row["fact_json"])
-            data["chapter_id"] = row["chapter_num"]
+        for row in result.fetchall():
+            data = dict(row[0])
+            data["chapter_id"] = row[1]
             data["novel_id"] = novel_id
             facts.append(ChapterFact.model_validate(data))
         return facts

@@ -7,6 +7,8 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from sqlalchemy import text
+
 from src.db import (
     analysis_task_store,
     chapter_fact_store,
@@ -14,7 +16,7 @@ from src.db import (
     world_structure_override_store,
     world_structure_store,
 )
-from src.db.sqlite_db import get_connection
+from src.db.database import get_connection
 from src.services.analysis_service import get_analysis_service
 
 router = APIRouter(prefix="/api", tags=["analysis"])
@@ -36,7 +38,10 @@ async def get_active_analyses():
     conn = await get_connection()
     try:
         cursor = await conn.execute(
-            "SELECT novel_id, status FROM analysis_tasks WHERE status IN ('running', 'paused')"
+            text(
+                "SELECT novel_id, status FROM analyzer_analysis_tasks "
+                "WHERE status IN ('running', 'paused')"
+            )
         )
         rows = await cursor.fetchall()
         # If multiple tasks per novel, prefer 'running' over 'paused'
@@ -85,8 +90,8 @@ async def estimate_analysis_cost(
     conn = await get_connection()
     try:
         row = await conn.execute(
-            "SELECT 1 FROM entity_dictionary WHERE novel_id = ? LIMIT 1",
-            (novel_id,),
+            text("SELECT 1 FROM analyzer_entity_dictionary WHERE novel_id = :novel_id LIMIT 1"),
+            {"novel_id": novel_id},
         )
         result = await row.fetchone()
         prescan_done = result is not None
@@ -267,36 +272,38 @@ async def clear_analysis_data(novel_id: str):
     conn = await get_connection()
     try:
         await conn.execute(
-            "UPDATE chapters SET analysis_status = 'pending', analyzed_at = NULL "
-            "WHERE novel_id = ?",
-            (novel_id,),
+            text(
+                "UPDATE analyzer_chapters SET analysis_status = 'pending', analyzed_at = NULL "
+                "WHERE novel_id = :novel_id"
+            ),
+            {"novel_id": novel_id},
         )
         # Delete analysis tasks
         await conn.execute(
-            "DELETE FROM analysis_tasks WHERE novel_id = ?",
-            (novel_id,),
+            text("DELETE FROM analyzer_analysis_tasks WHERE novel_id = :novel_id"),
+            {"novel_id": novel_id},
         )
         # Delete world structure + overrides
         await conn.execute(
-            "DELETE FROM world_structures WHERE novel_id = ?",
-            (novel_id,),
+            text("DELETE FROM analyzer_world_structures WHERE novel_id = :novel_id"),
+            {"novel_id": novel_id},
         )
         await conn.execute(
-            "DELETE FROM world_structure_overrides WHERE novel_id = ?",
-            (novel_id,),
+            text("DELETE FROM analyzer_world_structure_overrides WHERE novel_id = :novel_id"),
+            {"novel_id": novel_id},
         )
         # Delete layout caches
         await conn.execute(
-            "DELETE FROM map_layouts WHERE novel_id = ?",
-            (novel_id,),
+            text("DELETE FROM analyzer_map_layouts WHERE novel_id = :novel_id"),
+            {"novel_id": novel_id},
         )
         await conn.execute(
-            "DELETE FROM layer_layouts WHERE novel_id = ?",
-            (novel_id,),
+            text("DELETE FROM analyzer_layer_layouts WHERE novel_id = :novel_id"),
+            {"novel_id": novel_id},
         )
         await conn.execute(
-            "DELETE FROM map_user_overrides WHERE novel_id = ?",
-            (novel_id,),
+            text("DELETE FROM analyzer_map_user_overrides WHERE novel_id = :novel_id"),
+            {"novel_id": novel_id},
         )
         await conn.commit()
     finally:
@@ -475,49 +482,58 @@ async def get_analysis_records():
     conn = await get_connection()
     try:
         cursor = await conn.execute(
-            """
-            SELECT t.id, t.novel_id, t.status, t.chapter_start, t.chapter_end,
-                   t.created_at, t.updated_at, n.title as novel_title
-            FROM analysis_tasks t
-            LEFT JOIN novels n ON t.novel_id = n.id
-            WHERE t.status IN ('completed', 'cancelled')
-            ORDER BY t.created_at DESC
-            LIMIT 50
-            """
+            text(
+                """
+                SELECT t.id, t.novel_id, t.status, t.chapter_start, t.chapter_end,
+                       t.created_at, t.updated_at, n.title as novel_title
+                FROM analyzer_analysis_tasks t
+                LEFT JOIN analyzer_novels n ON t.novel_id = n.id
+                WHERE t.status IN ('completed', 'cancelled')
+                ORDER BY t.created_at DESC
+                LIMIT 50
+                """
+            )
         )
         rows = await cursor.fetchall()
 
         records = []
         for row in rows:
-            # Get cost summary from chapter_facts for this task's range
+            d = dict(row._mapping)
+            # Get cost summary from analyzer_chapter_facts for this task's range
             fact_cursor = await conn.execute(
-                """
-                SELECT COALESCE(SUM(input_tokens), 0) as total_input,
-                       COALESCE(SUM(output_tokens), 0) as total_output,
-                       COALESCE(SUM(cost_usd), 0) as total_usd,
-                       COALESCE(SUM(cost_cny), 0) as total_cny,
-                       COUNT(*) as chapter_count
-                FROM chapter_facts
-                WHERE novel_id = ?
-                  AND chapter_id >= ? AND chapter_id <= ?
-                """,
-                (row["novel_id"], row["chapter_start"], row["chapter_end"]),
+                text(
+                    """
+                    SELECT COALESCE(SUM(input_tokens), 0) as total_input,
+                           COALESCE(SUM(output_tokens), 0) as total_output,
+                           COALESCE(SUM(cost_usd), 0) as total_usd,
+                           COALESCE(SUM(cost_cny), 0) as total_cny,
+                           COUNT(*) as chapter_count
+                    FROM analyzer_chapter_facts
+                    WHERE novel_id = :novel_id
+                      AND chapter_id >= :chapter_start AND chapter_id <= :chapter_end
+                    """
+                ),
+                {
+                    "novel_id": d["novel_id"],
+                    "chapter_start": d["chapter_start"],
+                    "chapter_end": d["chapter_end"],
+                },
             )
             cost_row = await fact_cursor.fetchone()
 
             records.append({
-                "task_id": row["id"],
-                "novel_id": row["novel_id"],
-                "novel_title": row["novel_title"] or "",
-                "status": row["status"],
-                "chapter_range": [row["chapter_start"], row["chapter_end"]],
-                "chapter_count": cost_row["chapter_count"] if cost_row else 0,
-                "total_input_tokens": cost_row["total_input"] if cost_row else 0,
-                "total_output_tokens": cost_row["total_output"] if cost_row else 0,
-                "total_cost_usd": round(cost_row["total_usd"], 4) if cost_row else 0,
-                "total_cost_cny": round(cost_row["total_cny"], 2) if cost_row else 0,
-                "started_at": row["created_at"],
-                "completed_at": row["updated_at"],
+                "task_id": d["id"],
+                "novel_id": d["novel_id"],
+                "novel_title": d["novel_title"] or "",
+                "status": d["status"],
+                "chapter_range": [d["chapter_start"], d["chapter_end"]],
+                "chapter_count": cost_row[4] if cost_row else 0,
+                "total_input_tokens": cost_row[0] if cost_row else 0,
+                "total_output_tokens": cost_row[1] if cost_row else 0,
+                "total_cost_usd": round(cost_row[2], 4) if cost_row else 0,
+                "total_cost_cny": round(cost_row[3], 2) if cost_row else 0,
+                "started_at": d["created_at"],
+                "completed_at": d["updated_at"],
             })
 
         return {"records": records}

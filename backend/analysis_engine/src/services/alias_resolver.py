@@ -11,11 +11,12 @@ See _is_unsafe_alias() for the filtering logic.
 
 from __future__ import annotations
 
-import json
 import logging
 from collections import defaultdict
 
-from src.db.sqlite_db import get_connection
+from sqlalchemy import text
+
+from src.db.database import get_connection
 from src.extraction.fact_validator import _normalize_char_variants
 from src.services import name_authority
 
@@ -471,34 +472,39 @@ async def _build_merged(novel_id: str) -> dict[str, str]:
     conn = await get_connection()
     try:
         # Source 1: entity_dictionary
-        cursor = await conn.execute(
-            """
-            SELECT name, frequency, aliases, entity_type
-            FROM entity_dictionary
-            WHERE novel_id = ?
-            ORDER BY frequency DESC
-            """,
-            (novel_id,),
+        result = await conn.execute(
+            text(
+                """
+                SELECT name, frequency, aliases, entity_type
+                FROM analyzer_entity_dictionary
+                WHERE novel_id = :novel_id
+                ORDER BY frequency DESC
+                """
+            ),
+            {"novel_id": novel_id},
         )
-        dict_rows = await cursor.fetchall()
+        dict_rows = [dict(r._mapping) for r in result.fetchall()]
 
         # Source 2: chapter_facts
-        cursor = await conn.execute(
-            """
-            SELECT cf.fact_json
-            FROM chapter_facts cf
-            WHERE cf.novel_id = ?
-            """,
-            (novel_id,),
+        result = await conn.execute(
+            text(
+                """
+                SELECT cf.fact_json
+                FROM analyzer_chapter_facts cf
+                WHERE cf.novel_id = :novel_id
+                """
+            ),
+            {"novel_id": novel_id},
         )
-        fact_rows = await cursor.fetchall()
+        fact_rows = [dict(r._mapping) for r in result.fetchall()]
 
         # Source 3 (v0.71.1): novel title → knowledge prior lookup
-        cursor = await conn.execute(
-            "SELECT title FROM novels WHERE id = ?", (novel_id,)
+        result = await conn.execute(
+            text("SELECT title FROM analyzer_novels WHERE id = :novel_id"),
+            {"novel_id": novel_id},
         )
-        title_row = await cursor.fetchone()
-        novel_title = (title_row["title"] if title_row else "") or ""
+        title_row = result.fetchone()
+        novel_title = (dict(title_row._mapping)["title"] if title_row else "") or ""
     finally:
         await conn.close()
 
@@ -682,8 +688,7 @@ async def _build_merged(novel_id: str) -> dict[str, str]:
 
         name = _normalize_char_variants(row["name"])
         frequency = row["frequency"] or 0
-        aliases_raw = row["aliases"]
-        aliases: list[str] = json.loads(aliases_raw) if aliases_raw else []
+        aliases: list[str] = row["aliases"] or []
 
         # If name is a generic/contextual term (妖精, 那怪, 父王, 公主, etc.):
         # Don't register it as a UF node, but rescue its safe aliases by
@@ -723,7 +728,7 @@ async def _build_merged(novel_id: str) -> dict[str, str]:
 
     # ── Ingest chapter_facts new_aliases ──
     for row in fact_rows:
-        data = json.loads(row["fact_json"])
+        data = row["fact_json"]
         for char in data.get("characters", []):
             name = _normalize_char_variants(char.get("name", ""))
             if not name:

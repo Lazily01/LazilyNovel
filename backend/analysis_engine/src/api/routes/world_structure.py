@@ -21,8 +21,9 @@ async def _redetect_genre(novel_id: str, agent) -> None:
     This fixes genre misdetection for novels analyzed with older keyword lists
     (e.g., Water Margin classified as 'fantasy' due to broad single-char keywords).
     """
-    from src.db.sqlite_db import get_connection
-    import json as _json
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
     from src.models.chapter_fact import ChapterFact
 
     ws = agent.structure
@@ -37,21 +38,23 @@ async def _redetect_genre(novel_id: str, agent) -> None:
     conn = await get_connection()
     try:
         cursor = await conn.execute(
-            """SELECT c.chapter_num, c.content, cf.fact_json
-            FROM chapters c
-            JOIN chapter_facts cf ON c.id = cf.chapter_id AND c.novel_id = cf.novel_id
-            WHERE c.novel_id = ? AND c.chapter_num <= 10
-            ORDER BY c.chapter_num""",
-            (novel_id,),
+            text(
+                """SELECT c.chapter_num, c.content, cf.fact_json
+                FROM analyzer_chapters c
+                JOIN analyzer_chapter_facts cf ON c.id = cf.chapter_id AND c.novel_id = cf.novel_id
+                WHERE c.novel_id = :novel_id AND c.chapter_num <= 10
+                ORDER BY c.chapter_num"""
+            ),
+            {"novel_id": novel_id},
         )
         rows = await cursor.fetchall()
     finally:
         await conn.close()
 
     for row in rows:
-        chapter_text = row["content"] or ""
-        data = _json.loads(row["fact_json"])
-        fact = ChapterFact.model_validate({**data, "chapter_id": row["chapter_num"], "novel_id": novel_id})
+        chapter_text = row[1] or ""
+        data = row[2]
+        fact = ChapterFact.model_validate({**data, "chapter_id": row[0], "novel_id": novel_id})
         agent._detect_genre(chapter_text, fact)
 
     # Also recalculate spatial scale
@@ -909,16 +912,21 @@ async def apply_hierarchy_changes(novel_id: str, body: HierarchyChangesRequest):
     # Skip locked overrides (constraint_type='locked') — those are user-pinned.
     affected_locs = {c.location for c in body.changes}
     if affected_locs:
-        from src.db.sqlite_db import get_connection
+        from sqlalchemy import text
+
+        from src.db.database import get_connection
 
         conn = await get_connection()
         try:
-            placeholders = ",".join("?" for _ in affected_locs)
+            loc_params = {f"loc{i}": loc for i, loc in enumerate(sorted(affected_locs))}
+            placeholders = ",".join(f":{k}" for k in loc_params)
             await conn.execute(
-                f"DELETE FROM map_user_overrides WHERE novel_id = ? "
-                f"AND location_name IN ({placeholders}) "
-                f"AND (constraint_type IS NULL OR constraint_type != 'locked')",
-                (novel_id, *affected_locs),
+                text(
+                    f"DELETE FROM analyzer_map_user_overrides WHERE novel_id = :novel_id "
+                    f"AND location_name IN ({placeholders}) "
+                    f"AND (constraint_type IS NULL OR constraint_type != 'locked')"
+                ),
+                {"novel_id": novel_id, **loc_params},
             )
             await conn.commit()
         finally:

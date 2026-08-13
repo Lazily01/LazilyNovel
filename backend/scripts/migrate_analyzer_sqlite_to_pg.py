@@ -73,7 +73,12 @@ _TABLES: dict[str, tuple[str, set[str], set[str], str | None]] = {
     "entity_dictionary": ("analyzer_entity_dictionary", {"aliases"}, set(), "id"),
     "app_settings": ("analyzer_app_settings", set(), set(), None),
     "usage_events": ("analyzer_usage_events", {"metadata"}, set(), "id"),
-    "benchmark_records": ("analyzer_benchmark_records", set(), set(), "id"),
+    "benchmark_records": (
+        "analyzer_benchmark_records",
+        {"quality_detail"},
+        set(),
+        "id",
+    ),
     "hierarchy_snapshots": (
         "analyzer_hierarchy_snapshots",
         {"snapshot_json", "metrics_json"},
