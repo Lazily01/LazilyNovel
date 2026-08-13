@@ -6,7 +6,7 @@
  * - enterStory / openMangaWorkshop / goHome
  * - 章节导航（currentIdx + hash 同步）
  */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { listStories, listChapters, listVolumes, type Story, type Chapter, type Volume } from '../api';
 
 const LS_STORY_ID = 'lazilynovel.currentStoryId';
@@ -29,7 +29,16 @@ export function replaceHash(hash: string) {
   if (next !== current) window.history.replaceState(null, '', next);
 }
 
-export type View = 'home' | 'novel-write' | 'lab' | 'general-write' | 'ai-tools' | 'write' | 'editor' | 'settings';
+export type View =
+  | 'home'
+  | 'novel-write'
+  | 'lab'
+  | 'general-write'
+  | 'ai-tools'
+  | 'write'
+  | 'editor'
+  | 'analyzer'
+  | 'analyzer-detail';
 
 export interface StoryNavigation {
   view: View;
@@ -42,10 +51,11 @@ export interface StoryNavigation {
   setVolumes: (vols: Volume[] | ((prev: Volume[]) => Volume[])) => void;
   currentChapter: Chapter | null;
   setCurrentIdx: (idx: number | ((prev: number) => number)) => void;
+  selectChapterById: (id: number) => void;
   selectChapterNumber: (chapterNumber: number) => void;
   loading: boolean;
   finishLoading: () => void;
-  enterStory: (s: Story) => Promise<void>;
+  enterStory: (s: Story, chapterNumber?: number) => Promise<void>;
   openMangaWorkshop: (s?: Story) => Promise<void>;
   goHome: () => void;
   /**
@@ -55,6 +65,10 @@ export interface StoryNavigation {
    */
   mangaMode: boolean;
   setMangaMode: (v: boolean) => void;
+  /** analyzer 详情页当前小说 id（view='analyzer-detail' 时有效） */
+  analyzerStoryId: number | null;
+  enterAnalyzerDetail: (storyId: number) => void;
+  backToAnalyzerList: () => void;
 }
 
 export function useStoryNavigation(): StoryNavigation {
@@ -65,6 +79,7 @@ export function useStoryNavigation(): StoryNavigation {
   const [currentIdx, _setCurrentIdx] = useState(0);
   const [loading, setLoading] = useState(true);
   const [mangaMode, setMangaMode] = useState(false);
+  const [analyzerStoryId, setAnalyzerStoryId] = useState<number | null>(null);
 
   // 用 ref 存储最新 chapters，避免 setCurrentIdx 闭包陈旧导致竞态
   const chaptersRef = useRef(chapters);
@@ -88,6 +103,23 @@ export function useStoryNavigation(): StoryNavigation {
     });
   }, [persistSelectedChapter]);
 
+  // 延迟选中：记录待选 chapter id，chapters 更新后在 effect 中选中
+  // （H15：新建章节后立即 setCurrentIdx 会因 chaptersRef 未更新被 clamp 到旧最后一章）
+  const pendingSelectId = useRef<number | null>(null);
+  useEffect(() => {
+    const id = pendingSelectId.current;
+    if (id == null) return;
+    const idx = chapters.findIndex((c) => c.id === id);
+    if (idx >= 0) {
+      pendingSelectId.current = null;
+      setCurrentIdx(idx);
+    }
+  }, [chapters, setCurrentIdx]);
+
+  const selectChapterById = useCallback((id: number) => {
+    pendingSelectId.current = id;
+  }, []);
+
   const selectChapterNumber = useCallback((chapterNumber: number) => {
     const idx = chapters.findIndex((c) => c.chapter_number === chapterNumber);
     if (idx >= 0) setCurrentIdx(idx);
@@ -99,7 +131,7 @@ export function useStoryNavigation(): StoryNavigation {
   // 在 App 中通过 useEffect 调用 restoreSession，此处不自动调用
   // 提供 enterStory / openMangaWorkshop / goHome 即可
 
-  const enterStory = useCallback(async (s: Story) => {
+  const enterStory = useCallback(async (s: Story, chapterNumber?: number) => {
     setLoading(true);
     try {
       setStory(s);
@@ -107,8 +139,12 @@ export function useStoryNavigation(): StoryNavigation {
       const [chs, vols] = await Promise.all([listChapters(s.id), listVolumes(s.id)]);
       setChapters(chs);
       setVolumes(vols);
-      _setCurrentIdx(Math.max(0, chs.length - 1));
-      persistSelectedChapter(chs[chs.length - 1]);
+      const requestedIdx = chapterNumber == null
+        ? -1
+        : chs.findIndex((chapter) => chapter.chapter_number === chapterNumber);
+      const targetIdx = requestedIdx >= 0 ? requestedIdx : Math.max(0, chs.length - 1);
+      _setCurrentIdx(targetIdx);
+      persistSelectedChapter(chs[targetIdx]);
       setMangaMode(false);
       setView('write');
     } finally {
@@ -160,15 +196,26 @@ export function useStoryNavigation(): StoryNavigation {
     localStorage.removeItem(LS_CHAPTER_IDX);
   }, []);
 
+  const enterAnalyzerDetail = useCallback((storyId: number) => {
+    setAnalyzerStoryId(storyId);
+    setView('analyzer-detail');
+  }, []);
+
+  const backToAnalyzerList = useCallback(() => {
+    setAnalyzerStoryId(null);
+    setView('analyzer');
+  }, []);
+
   return {
     view, setView,
     story, chapters, volumes, currentIdx,
     setChapters, setVolumes,
-    currentChapter, setCurrentIdx, selectChapterNumber,
+    currentChapter, setCurrentIdx, selectChapterById, selectChapterNumber,
     loading,
     finishLoading,
     enterStory, openMangaWorkshop, goHome,
     mangaMode, setMangaMode,
+    analyzerStoryId, enterAnalyzerDetail, backToAnalyzerList,
   };
 }
 

@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { fileURLToPath } from 'node:url';
+
+const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'));
 
 /**
  * 手动 chunk 拆分：把"重而稳定"的第三方依赖单独打包，避免：
@@ -15,6 +19,19 @@ import tailwindcss from '@tailwindcss/vite';
  */
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      // analyzer 子应用源码在 src/analyzer/，用 @/ 引用
+      '@': fileURLToPath(new URL('./src/analyzer', import.meta.url)),
+    },
+  },
+  define: {
+    // analyzer 的 api/client 用 VITE_API_BASE 作前缀；后端挂在 /analyzer 下，路由前缀 /api。
+    // getBase() 会再拼 /api，所以这里只给 /analyzer（参照项目同款约定）。
+    'import.meta.env.VITE_API_BASE': JSON.stringify('/analyzer'),
+    // analyzer 子应用的 NovelLayout 等组件引用了 __APP_VERSION__（参照项目 vite define 注入）
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   server: {
     host: '0.0.0.0',
     proxy: {
@@ -39,6 +56,13 @@ export default defineConfig({
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
         agent: false,
+      },
+      // AI Reader 小说分析子应用（独立构建，由 8000 后端托管）
+      '/analyzer': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        agent: false,
+        ws: true,
       },
     },
   },
