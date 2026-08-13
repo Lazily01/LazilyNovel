@@ -9,7 +9,8 @@ import NovelWritePage from './components/NovelWritePage';
 import AIToolsPage from './components/AIToolsPage';
 import GeneralWritePage from './components/GeneralWritePage';
 import LabPage from './components/LabPage';
-import SettingsPage from './components/SettingsPage';
+import AnalyzerBookshelf from './components/analyzer/AnalyzerBookshelf';
+import AnalyzerDetail from './components/analyzer/AnalyzerDetail';
 import VolumeChapterTree from './components/VolumeChapterTree';
 import ConfirmDialog from './components/ConfirmDialog';
 import UserMenu from './components/UserMenu';
@@ -156,7 +157,9 @@ function App() {
   const navigate = useCallback((key: SidebarKey) => {
     if (key === 'home') nav.setView('home');
     else if (key === 'novel') nav.setView('novel-write');
-    else if (key === 'settings') nav.setView('settings');
+    else if (key === 'settings') {
+      nav.setView('analyzer');
+    }
     else if (key === 'lab') nav.setView('lab');
     else if (key === 'general') nav.setView('general-write');
     else if (key === 'ai') nav.setView('ai-tools');
@@ -260,16 +263,28 @@ function App() {
     );
   }
 
-  // ─── Settings page（设定独立页）────────────────────
-  if (nav.view === 'settings') {
+  // ─── Analyzer：作品分析（书架 + 详情，嵌在主应用壳里）──
+  if (nav.view === 'analyzer') {
     return (
       <>
-        <SettingsPage
-          story={nav.story}
-          currentChapterId={nav.currentChapter?.id ?? null}
-          currentVolumeId={nav.currentChapter?.volume_id ?? null}
-          chaptersCount={nav.chapters.length}
-          onGoWrite={() => nav.story && nav.setView('write')}
+        <AnalyzerBookshelf
+          onNavigate={navigate}
+          onOpenStory={(storyId) => nav.enterAnalyzerDetail(storyId)}
+          onOpenApiKey={() => setApiKeyModalOpen(true)}
+        />
+        <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
+        {confirmDialogNode}
+        <UserMenu />
+      </>
+    );
+  }
+
+  if (nav.view === 'analyzer-detail' && nav.analyzerStoryId != null) {
+    return (
+      <>
+        <AnalyzerDetail
+          storyId={nav.analyzerStoryId}
+          onBack={nav.backToAnalyzerList}
           onNavigate={navigate}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
         />
@@ -307,11 +322,8 @@ function App() {
               try {
                 const lastVol = nav.volumes[nav.volumes.length - 1];
                 const newCh = await createNextChapter(nav.story.id, lastVol?.id);
-                nav.setChapters((prev: any) => {
-                  const next = [...prev, newCh];
-                  nav.setCurrentIdx(next.length - 1);
-                  return next;
-                });
+                nav.selectChapterById(newCh.id);
+                nav.setChapters((prev: any) => [...prev, newCh]);
                 return newCh;
               } catch (err: any) {
                 toast.error('新建章节失败', { description: err.message });
@@ -334,7 +346,7 @@ function App() {
             }}
             onReorderChapters={ch.handleReorderChapters}
             onOpenApiKeySettings={() => setApiKeyModalOpen(true)}
-            onGoToSettingsPage={() => nav.setView('settings')}
+            onGoToSettingsPage={() => nav.story && nav.enterAnalyzerDetail(nav.story.id)}
             // 漫画模式：右侧栏从「分析/设定/AI对话」三 Tab 换成 MangaPanel；
             // 编辑器、章节列表、皮肤、选区气泡、AI 工具完全复用，与小说写作页一脉相承。
             rightPanelOverride={
