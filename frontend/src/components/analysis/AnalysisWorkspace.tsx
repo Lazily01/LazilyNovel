@@ -5,7 +5,7 @@
  *   /analysis/:novelId  /read/:novelId  /graph/:novelId  /map/:novelId
  *   /timeline/:novelId /factions/:novelId /encyclopedia/:novelId
  *   /chat/:novelId /conflicts/:novelId /export/:novelId
- * 由 AnalysisLayout（顶部导航：阅读/分析/时间线/图谱/地图/百科/势力/问答/冲突/导出）包裹。
+ * 由 AnalysisLayout（顶部导航：原文/分析/时间线/图谱/地图/百科/势力/问答/冲突/导出）包裹。
  *
  * 这里用 MemoryRouter 注入 novelId 路径，AnalysisLayout 从 pathname 提取 novelId。
  * 返回书架：AnalysisLayout 的返回按钮 navigate("/")，由 "/" 路由触发 onBack 回调。

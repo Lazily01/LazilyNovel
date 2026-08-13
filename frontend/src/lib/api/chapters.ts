@@ -30,8 +30,8 @@ export interface ChapterSearchResult {
   id: number;
   chapter_number: number;
   title: string;
-  snippet: string;
-  rank: number;
+  hit_count: number;
+  snippets: string[];
 }
 
 /** 作品内章节搜索（写新章前搜旧章：角色/事件/设定的出处） */

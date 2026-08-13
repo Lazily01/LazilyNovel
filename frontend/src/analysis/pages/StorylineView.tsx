@@ -719,7 +719,7 @@ export default function StorylineView({
                     )}
                   </div>
                   <button className="text-xs text-primary hover:underline flex-shrink-0" onClick={() => navigate(resolvePath("read", `chapter=${selectedEvent.chapter}`))}>
-                    前往阅读 →
+                    前往原文 →
                   </button>
                 </div>
               </div>

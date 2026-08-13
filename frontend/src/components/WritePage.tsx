@@ -232,10 +232,6 @@ export default function WritePage({
     collapsed: false,
     onToggle: (() => {}) as () => void,
     storyId: story.id,
-    storyTitle: story.title,
-    storyDescription: story.description ?? undefined,
-    storyGenre: story.genre ?? undefined,
-    storyEra: story.era ?? undefined,
     getChapterContent,
   };
 

@@ -6,7 +6,7 @@
  * - 下一话导航（最后章节时自动新建）
  * - 确认弹窗集成
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   createNextChapter,
@@ -45,6 +45,20 @@ export function useChapterCRUD({
 }: UseChapterCRUDProps) {
   const [creatingChapter, setCreatingChapter] = useState(false);
 
+  // 新建章节后要选中的 chapter id（H15：不在 setChapters updater 内调 setCurrentIdx，
+  // 因为 setCurrentIdx 的 clamp 用 chaptersRef.current，updater 内仍是旧值，会 clamp 到旧最后一章。
+  // 改为记下 id，在渲染后用 effect 选中——此时 chaptersRef 已更新，clamp 正确。）
+  const pendingSelectId = useRef<number | null>(null);
+  useEffect(() => {
+    const id = pendingSelectId.current;
+    if (id == null) return;
+    const idx = chapters.findIndex((c) => c.id === id);
+    if (idx >= 0) {
+      pendingSelectId.current = null;
+      setCurrentIdx(idx);
+    }
+  }, [chapters, setCurrentIdx]);
+
   const refreshChapter = useCallback(async (chapterId: number) => {
     try {
       const updated = await getChapter(chapterId);
@@ -60,13 +74,10 @@ export function useChapterCRUD({
       setCreatingChapter(true);
       try {
         const newCh = await createNextChapter(story.id);
-        setChapters((prev) => {
-          const next = [...prev, newCh];
-          setCurrentIdx(next.length - 1);
-          return next;
-        });
+        pendingSelectId.current = newCh.id;
+        setChapters((prev) => [...prev, newCh]);
       } catch (err: any) {
-        toast.error('创建下一话失败', { description: err.message });
+        toast.error('创建下一章失败', { description: err.message });
       } finally {
         setCreatingChapter(false);
       }
@@ -77,7 +88,7 @@ export function useChapterCRUD({
     if (!currentChapter || !story) return;
     setConfirm({
       title: '删除当前章节',
-      message: `确定删除第 ${currentChapter.chapter_number} 话？对话和漫画都将被删除。`,
+      message: `确定删除第 ${currentChapter.chapter_number} 章？对话和漫画都将被删除。`,
       confirmText: '删除',
       danger: true,
       onConfirm: async () => {
@@ -104,11 +115,8 @@ export function useChapterCRUD({
     if (!story) return;
     try {
       const newCh = await createNextChapter(story.id, volumeId);
-      setChapters((prev) => {
-        const next = [...prev, newCh];
-        setCurrentIdx(next.length - 1);
-        return next;
-      });
+      pendingSelectId.current = newCh.id;
+      setChapters((prev) => [...prev, newCh]);
     } catch (err: any) {
       toast.error('新建章节失败', { description: err.message });
     }
@@ -152,7 +160,12 @@ export function useChapterCRUD({
 
   const handleReorderChapters = useCallback(async (next: Chapter[]) => {
     if (!story) return;
+    const currentChapterId = currentChapter?.id;
     setChapters(next);
+    if (currentChapterId) {
+      const nextIndex = next.findIndex((chapter) => chapter.id === currentChapterId);
+      if (nextIndex >= 0) setCurrentIdx(nextIndex);
+    }
     try {
       const updated = await reorderChapters(story.id, next.map((c) => ({
         id: c.id, volume_id: c.volume_id ?? volumes[0]?.id, chapter_number: c.chapter_number,
@@ -164,7 +177,7 @@ export function useChapterCRUD({
       const chs = await listChapters(story.id);
       setChapters(chs);
     }
-  }, [story, volumes, setChapters]);
+  }, [story, volumes, currentChapter, setChapters, setCurrentIdx]);
 
   return {
     creatingChapter,

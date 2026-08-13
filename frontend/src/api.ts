@@ -63,14 +63,8 @@ export type {
   LLMTestResult,
   OutlineNode,
   OutlineResponse,
-  DeviationResult,
   OutlineGenerateRequest,
   OutlineGenerateResponse,
-  TimelineEvent,
-  TimelineResponse,
-  MindmapNode,
-  MindmapResponse,
-  AnalysisRequest,
 } from './lib/api';
 
 export {
@@ -146,11 +140,7 @@ export {
   // 大纲
   getOutline,
   saveOutline,
-  checkDeviation,
   generateOutline,
-  // 分析
-  analyzeTimeline,
-  analyzeMindmap,
 } from './lib/api';
 
 // ─── 类型别名 ───────────────────────────────────────

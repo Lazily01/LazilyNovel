@@ -35,10 +35,15 @@ export interface StartArgs {
  */
 export function useAIWriter(getEditor: () => EditorInstance | null) {
   const ctrlRef = useRef<AbortController | null>(null);
+  // getEditor 存 ref：调用方每次渲染传新箭头函数也不影响 start/abort 引用稳定，
+  // 否则引用链（aiWriter→resetAIState→onBeforeSwitch→performSwitch）全部每渲染重建，
+  // 导致 useChapterSwitch 的同步 effect 每渲染都重跑、与编辑器重挂载竞争。
+  const getEditorRef = useRef(getEditor);
+  getEditorRef.current = getEditor;
 
   const start = useCallback(
     (args: StartArgs) => {
-      const editor = getEditor();
+      const editor = getEditorRef.current();
       if (!editor) {
         args.onError?.('编辑器未就绪');
         return;
@@ -77,7 +82,7 @@ export function useAIWriter(getEditor: () => EditorInstance | null) {
         context: args.context,
         onDelta: (chunk) => {
           if (!chunk) return;
-          const ed = getEditor();
+          const ed = getEditorRef.current();
           if (!ed) return;
           // cursor 按「实际插入的文档长度」步进，而非 chunk.length：
           // insertContentAt 按 HTML 解析 chunk，含 <>&、换行时实际增长 ≠ 字符串长度，
@@ -92,7 +97,7 @@ export function useAIWriter(getEditor: () => EditorInstance | null) {
         onError: (msg) => finish(msg),
       });
     },
-    [getEditor],
+    [],
   );
 
   const abort = useCallback(() => {

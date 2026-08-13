@@ -5,7 +5,7 @@ import { useCallback } from 'react';
 import { toast } from 'sonner';
 import {
   createVolume, updateVolume, deleteVolume,
-  listChapters, listVolumes,
+  listChapters, listVolumes, reorderVolumes,
   type Volume,
 } from '../api';
 import type { Story } from '../api';
@@ -70,5 +70,21 @@ export function useVolumeCRUD({ story, volumes, setVolumes, setChapters, setConf
     });
   }, [story, volumes.length, setVolumes, setChapters, setConfirm]);
 
-  return { handleCreateVolume, handleRenameVolume, handleDeleteVolume };
+  const handleReorderVolumes = useCallback(async (next: Volume[]) => {
+    if (!story) return;
+    const previous = volumes;
+    setVolumes(next);
+    try {
+      const updated = await reorderVolumes(
+        story.id,
+        next.map((volume, index) => ({ id: volume.id, volume_number: index + 1 })),
+      );
+      setVolumes(updated);
+    } catch (err: any) {
+      setVolumes(previous);
+      toast.error('卷排序失败', { description: err.message });
+    }
+  }, [story, volumes, setVolumes]);
+
+  return { handleCreateVolume, handleRenameVolume, handleDeleteVolume, handleReorderVolumes };
 }
