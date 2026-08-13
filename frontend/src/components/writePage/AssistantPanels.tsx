@@ -1,9 +1,9 @@
 /**
  * 写作页右侧 AI 助手面板。
  * - TopBar：编辑器顶部 AI 操作工具条
- * - RightAssistant：右侧栏（分析 / AI 对话 双 Tab）
+ * - RightAssistant：右侧栏（记忆 / AI 对话 双 Tab）
  *
- * V3：分析 Tab 改为扁平信息流（MemoryDashboard），不再点卡片进子面板。
+ * V3：记忆 Tab 改为扁平信息流（MemoryDashboard），不再点卡片进子面板。
  * 子面板（大纲偏离/时间线/脑图）保留为「更多分析」入口。
  */
 import { useEffect, useRef, useState } from 'react';
@@ -231,14 +231,14 @@ export function RightAssistant({
             <MessageCircle size={11} /> AI 对话
           </TabBtn>
           <TabBtn active={activeTab === 'analysis' && !activePanel} onClick={() => { setActiveTab('analysis'); setActivePanel(null); }}>
-            分析
+            记忆
           </TabBtn>
         </div>
       </div>
 
       {/* 内容区 */}
       <div className="flex-1 min-h-0">
-        {/* 分析 Tab：扁平信息流 或 子面板 */}
+        {/* 记忆 Tab：扁平信息流 或 子面板 */}
         <div hidden={activeTab !== 'analysis'} className="h-full">
           {activePanel ? (
             <SubPanelRenderer
@@ -287,8 +287,10 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
   return (
     <button
       onClick={onClick}
-      className={`flex-1 flex items-center justify-center gap-1 h-7 rounded-full text-xs font-medium transition ${
-        active ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-800'
+      className={`flex-1 flex items-center justify-center gap-1 h-7 rounded-full text-xs font-medium transition-all duration-200 ${
+        active
+          ? 'bg-white text-stone-900 shadow-sm scale-[1.02]'
+          : 'text-stone-500 hover:text-stone-800 hover:bg-white/50'
       }`}
     >
       {children}

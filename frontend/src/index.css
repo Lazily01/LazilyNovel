@@ -294,6 +294,46 @@ body {
   animation: chat-dot-bounce 1.2s ease-in-out infinite;
 }
 
+/* ─── Kimi 式"思考中"呼吸圆点：柔和缩放呼吸，替代硬跳动 ─── */
+@keyframes kimi-breathe {
+  0%, 100% { transform: scale(1); opacity: 0.45; }
+  50%      { transform: scale(0.68); opacity: 1; }
+}
+.kimi-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: kimi-breathe 1.15s ease-in-out infinite;
+}
+
+/* ─── 消息气泡进入：轻微上移 + 缩放，缓出曲线 ─── */
+@keyframes message-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.animate-message-in {
+  animation: message-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ─── 空状态示例问题：依次错峰淡入上移 ─── */
+@keyframes prompt-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.animate-prompt-in {
+  animation: prompt-in 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ─── 状态提示（正在思考/组织回复）渐显 ─── */
+@keyframes status-in {
+  from { opacity: 0; transform: translateY(2px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.animate-status-in {
+  animation: status-in 0.22s ease-out both;
+}
+
 /* ─── AI 对话 Markdown 渲染样式 ─────────────────────────
    AI 回答用 Markdown 结构化输出（标题/列表/加粗），这里做
    与气泡风格一致的精简排版。 */
