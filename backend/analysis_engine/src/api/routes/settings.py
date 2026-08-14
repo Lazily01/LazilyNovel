@@ -697,7 +697,7 @@ async def _check_ollama() -> dict:
                 ]
                 model_names = [m.get("name", "") for m in models_raw]
                 # Loose match — any Ollama model counts as "available" since
-                # users can switch via switch_to_ollama API or env OLLAMA_MODEL.
+                # users can use it as a local endpoint configured in the main app.
                 result["model_available"] = len(model_names) > 0
                 # Strict match — kept as a hint for the UI to guide new users
                 # toward the recommended default.
