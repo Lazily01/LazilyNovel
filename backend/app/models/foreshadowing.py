@@ -17,7 +17,7 @@ class ForeshadowingTransition(Base):
         Integer, ForeignKey("stories.id", ondelete="CASCADE"), nullable=False, index=True
     )
     foreshadowing_uuid: Mapped[str] = mapped_column(
-        String(64), nullable=False, index=True, comment="Neo4j 中 Foreshadowing 实体的 UUID"
+        String(64), nullable=False, index=True, comment="伏笔实体 UUID（作品记忆覆盖层用）"
     )
     summary: Mapped[str] = mapped_column(
         Text, nullable=False, default="", comment="伏笔内容摘要（状态转移时的快照）"

@@ -3,7 +3,7 @@ import { checkEnvironment } from "@/api/client"
 
 interface LlmInfoState {
   model: string | null
-  provider: string | null // "ollama" | "openai"
+  provider: string | null // "openai" | "anthropic" | "none"（主应用激活端点协议）
   loading: boolean
   /** Fetch LLM info from backend health-check. Cached — only fetches once per session unless force=true. */
   fetch: (force?: boolean) => Promise<void>
@@ -32,12 +32,13 @@ export const useLlmInfoStore = create<LlmInfoState>((set, get) => ({
   },
 }))
 
-/** Format model label for display: "qwen3:8b（本地）" or "deepseek-chat（云端）" */
+/** Format model label for display: "deepseek-chat（云端）" / "claude-*（Claude）" / 无端点时仅模型名 */
 export function formatLlmLabel(
   model: string | null | undefined,
   provider: string | null | undefined,
 ): string {
   if (!model) return ""
-  const suffix = provider === "openai" ? "（云端）" : "（本地）"
-  return `${model}${suffix}`
+  if (!provider || provider === "none") return model
+  const suffix = provider === "anthropic" ? "Claude" : "云端"
+  return `${model}（${suffix}）`
 }
