@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 from src.db import novel_store
 from src.services import encyclopedia_service
 
-router = APIRouter(prefix="/api/novels/{novel_id}/encyclopedia", tags=["encyclopedia"])
+router = APIRouter(prefix="/novels/{novel_id}/encyclopedia", tags=["encyclopedia"])
 
 
 @router.get("")

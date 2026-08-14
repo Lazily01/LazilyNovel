@@ -7,7 +7,7 @@
 
 ## 一句话
 
-**FastAPI（22+ router / 27 service）+ React 19（70+ 组件）+ SQLAlchemy + Postgres + Neo4j + Graphiti + Tiptap + zustand + Tailwind 4。**
+**FastAPI（21 router / 25 service）+ 作品分析引擎（analysis_engine，同进程挂载）+ React 19（70+ 组件）+ SQLAlchemy + Postgres + Chroma + Tiptap + zustand + Tailwind 4。**
 
 ---
 
@@ -33,50 +33,72 @@
 │                     FastAPI（uvicorn）                        │
 │  ┌──────────────┐ ┌─────────────────────────────────────────┐│
 │  │ Middleware   │ │ Routers (21)                            ││
-│  │ ─ CORS       │ │ ai / analysis / auth / chapters /       ││
-│  │ ─ RequestID  │ │ character / graph / import_export /     ││
-│  │ ─ RateLimit  │ │ llm_endpoints / manga / outlines /      ││
-│  │              │ │ prediction / refs / reports / stories / ││
+│  │ ─ CORS       │ │ ai / ai_conversations / analysis /      ││
+│  │ ─ RequestID  │ │ analysis_results / audio / auth /       ││
+│  │ ─ RateLimit  │ │ chapters / general_drafts / graph /     ││
+│  │              │ │ import_export / llm_endpoints / manga / ││
+│  │              │ │ outlines / refs / script / stories /    ││
 │  │              │ │ system / tasks / thumbnails / users /   ││
-│  │              │ │ volumes（含 _sse / _prediction_helpers）││
+│  │              │ │ volumes（含 _sse 工具模块）              ││
 │  └──────────────┘ └─────────────────────────────────────────┘│
 │  ┌─────────────────────────────────────────────────────────┐ │
-│  │ Services (19)                                           │ │
-│  │ analysis / character_profile / embedding /              │ │
-│  │ graphiti_compat / image_model / insight_forge /         │ │
-│  │ interview / llm_endpoint / manga_jobs /                 │ │
-│  │ novel_graph / outline / paths / prediction /            │ │
-│  │ prompts / report_agent / simulation / story /           │ │
-│  │ task_manager / text_model                               │ │
+│  │ Services (25)                                           │ │
+│  │ agent_base / audiobook / context_compressor /           │ │
+│  │ conversation_summary / conversation_tools /             │ │
+│  │ ebook_parser / image_model / llm_endpoint /             │ │
+│  │ manga_jobs / memory_facts / memory_inject /             │ │
+│  │ novel_split / outline / paths / prompts / script /      │ │
+│  │ search / story / storyboard / style / task_manager /    │ │
+│  │ text_model / tool_guard / tts / writing_context         │ │
+│  └─────────────────────────────────────────────────────────┘ │
+│  ┌─────────────────────────────────────────────────────────┐ │
+│  │ 作品分析引擎 analysis_engine（同进程挂载）               │ │
+│  │ src/db/*_store：analyzer_* 事实表读写                   │ │
+│  │ src/services/analysis_service：逐章事实抽取任务          │ │
+│  │ src/services/entity_aggregator：实体档案聚合            │ │
 │  └─────────────────────────────────────────────────────────┘ │
 │  ┌──────────┐ ┌──────────┐ ┌────────────────────────────────┐│
-│  │ AppError │ │ deps.py  │ │ Lifespan: 启动校验 / Neo4j 拉起 ││
-│  │ 统一异常 │ │ owner校验│ │           cleanup_stale_jobs   ││
+│  │ AppError │ │ deps.py  │ │ Lifespan: 启动校验 / 分析引擎   ││
+│  │ 统一异常 │ │ owner校验│ │ 初始化 / cleanup_stale_jobs     ││
 │  └──────────┘ └──────────┘ └────────────────────────────────┘│
 └──────────────────────────────────────────────────────────────┘
         │                      │                      │
         ▼                      ▼                      ▼
 ┌──────────────┐      ┌─────────────────┐    ┌──────────────────┐
-│  Postgres    │      │   Neo4j 5.26    │    │  外部 LLM 端点     │
-│  (业务数据)   │      │  (知识图谱节点)  │    │  (用户配置的)     │
-│  via SQLAlchemy     │  via Graphiti   │    │  via httpx + SSE │
-│  + Alembic   │      │  bolt://7687    │    │                  │
+│  Postgres    │      │ Chroma（本地文件）│   │  外部 LLM 端点     │
+│ 业务数据      │      │ 向量库           │    │  (用户配置的)     │
+│ + analyzer_* │      │ 分析引擎检索用    │    │  via httpx + SSE │
+│ via SQLAlchemy     │                  │    │                  │
+│ + Alembic   │      │                  │    │                  │
 └──────────────┘      └─────────────────┘    └──────────────────┘
 ```
 
 ---
 
-## 数据模型（核心 7 张表）
+## 数据模型
+
+### 主应用核心表
 
 ```
 User ─┬─ Story ─┬─ Volume ── Chapter
-      │         ├─ Foreshadowing（伏笔）
+      │         ├─ Foreshadowing（伏笔，写作侧手动追踪）
       │         └─ Manga（分镜 / 图像作业）
       │
       ├─ LlmEndpoint（用户的 LLM 端点配置 + Fernet 加密的 api_key）
       │
       └─ Usage（调用次数 / 配额追踪）
 ```
+
+### 分析引擎事实表（analyzer_* 前缀，同一 Postgres）
+
+作品记忆的数据层。Alembic 迁移 `a9e8f7c6b5d4` 引入，正文不重复存储——
+唯一来源是主应用 `chapters` 表（`analysis_engine/src/db/main_app_bridge.py` 桥接读取并剥 HTML）：
+
+- `analyzer_chapters`：章节分析状态（pending / completed / failed、is_excluded）
+- `analyzer_chapter_facts`：每章 `ChapterFact` JSON（事实抽取产出）
+- `analyzer_analysis_tasks`：抽取任务（running / paused / cancelled 等）
+- `analyzer_entity_overrides`：用户手动修正覆盖层（别名归并/拆分、伏笔状态）
+- `analyzer_world_structure[_overrides]`、`analyzer_entity_dictionary` 等世界设定结构
 
 ### 关键字段
 
@@ -87,6 +109,57 @@ User ─┬─ Story ─┬─ Volume ── Chapter
 - **Manga**：`status / progress` 通过 SSE 推给前端
 
 迁移历史在 `backend/alembic/versions/`，按时间命名。
+
+---
+
+## 作品记忆（分析引擎事实层）
+
+写作侧"记忆"能力（同步按钮、伏笔追踪、角色发现、对话记忆注入）的数据源。
+2026-08 之前这里挂的是 Graphiti 知识图谱（Neo4j 容器 + graphiti-core），
+已整体移除，改由 analysis_engine 的事实层统一承担。
+
+### 数据流
+
+```
+写作侧                                    analysis_engine
+────────                                  ──────────────
+POST /api/stories/{id}/build-graph   →    AnalysisService.start()
+                                          ├─ 逐章读主应用 chapters 表
+                                          ├─ LLM 抽取 ChapterFact
+                                          │  （人物/关系/地点/物品/组织/
+                                          │   事件/概念/伏笔/空间关系/世界声明）
+                                          ├─ 写 analyzer_chapter_facts
+                                          └─ 任务状态 analyzer_analysis_tasks
+GET /api/stories/{id}/graph-status   ←    chapter_store + 实体/伏笔聚合统计
+GET /api/stories/{id}/foreshadowing  ←    foreshadowing_service（按名聚合、状态随章节演进）
+PUT /api/stories/{id}/foreshadowing/
+    {uuid}/status                    →    entity_override_store 写覆盖层
+GET /api/stories/{id}/graph-characters ← entity_aggregator 人物实体
+```
+
+适配层是 `backend/app/services/memory_facts.py`：import analysis_engine 的
+`src.*` 模块，把聚合结果翻译成写作侧消费的形状，并封装任务启动/取消。
+`backend/app/routers/graph.py` 只做薄路由（保留 build-graph / graph-status /
+foreshadowing 等端点，语义从"图谱构建"变为"作品记忆同步"）。
+
+### 抽取任务
+
+- 由 `AnalysisService` 异步执行，支持 pause / cancel / resume（WebSocket 广播进度）
+- 章节范围：全量（跳过已完成章）、单章（force 重抽）、按卷
+- LLM 走分析引擎自己的客户端（`src/infra/llm_client.py`）与 `prompt_registry`（按名加载提示词文件）
+
+### 记忆消费点
+
+- **AI 对话工具**（`conversation_tools.py`）：LLM 按需调 `memory_facts` 查角色/伏笔/事件
+- **记忆注入**（`memory_inject.py`）：从消息关键词匹配 ChapterFact 注入 system prompt
+- **写作侧辅助端点**（`analysis.py`）：开写状态卡 / 角色快照 / 在场角色
+- **前端**：GraphStatusBar（同步入口+进度）、MemoryDashboard（伏笔/角色预警）、
+  ForeshadowingPanel（状态手动修正）、useCharacterCRUD（从记忆发现角色）
+
+### 用户感知
+
+**永远不让用户看到"图谱"两个字**。所有产出都翻译成"作品记忆 / 自动设定卡 /
+角色档案 / 伏笔追踪"等具体功能。
 
 ---
 
@@ -151,31 +224,6 @@ AppError                          ← 业务异常基类
 
 ---
 
-## 知识图谱（Graphiti + Neo4j）
-
-`backend/app/services/novel_graph_service.py` 是入口。
-
-### 启动
-
-应用 lifespan 里调 `docker compose up -d neo4j`（如果检测不到容器在跑）。这种**应用层调度容器**的写法是为了让作者本机一键启动，**生产部署由 docker-compose 显式拉起 Neo4j**（见"部署"节）。
-
-### 单例
-
-`get_graphiti()` 是 async，内部用 `asyncio.Lock` + double-check 保护初始化（单例只建一次）。
-
-### 章节灌入
-
-每写完一章触发 `build_graph_background`：
-1. Embedding：默认 Ollama 的 `bge-m3`（1024 维）
-2. Graphiti `add_episode`：抽取实体 / 关系 / 时序事件
-3. 自动维护人物状态、伏笔、地点等节点
-
-### 用户感知
-
-**永远不让用户看到"图谱"两个字**。所有图谱产出都翻译成"自动设定卡 / 角色档案 / 时间线 / 伏笔追踪"等具体功能。
-
----
-
 ## AI 流式（SSE）
 
 `backend/app/routers/_sse.py` 提供统一的 SSE 工具。两类长任务用它：
@@ -224,10 +272,10 @@ NovelWritePage
    ├─ Editor（Tiptap）             （中：正文编辑器，挂载 prose-write）
    │  ├─ SelectionAIBubble        （选中文字浮气泡：扩写 / 缩写 / 润色 / 重写 / 询问）
    │  └─ AIInlineCard             （AI 流式生成的内联卡片）
-   └─ RightAssistant              （右：AI 助手，3 Tab）
-      ├─ Tab 分析:  大纲偏离度 / 伏笔追踪 / 时间线 / 情节脑图
-      ├─ Tab 设定:  角色 / 背景 / 势力 / 地点 / 物品
-      └─ Tab 对话:  ChatPanel（接收选区气泡的"询问"）
+   └─ RightAssistant              （右：AI 助手）
+      ├─ 分析:  大纲偏离度 / 伏笔追踪 / 时间线 / 情节脑图
+      ├─ 设定:  角色 / 背景 / 势力 / 地点 / 物品
+      └─ 对话:  ChatPanel（接收选区气泡的"询问"）
 ```
 
 ### 状态管理
@@ -238,7 +286,7 @@ NovelWritePage
 
 ### API 封装
 
-`frontend/src/lib/api/` 按业务分文件（stories / chapters / characters / ...）。`api.ts` 是入口，导出的 `request()` 处理 JSON / SSE / 错误统一。
+`frontend/src/lib/api/` 按业务分文件（stories / chapters / graph / ...）。`api.ts` 是入口，导出的 `request()` 处理 JSON / SSE / 错误统一。
 
 ---
 
@@ -264,11 +312,12 @@ NovelWritePage
 ./start.command
 ```
 
-会做：清理旧端口 → 起 Neo4j → 起后端 → 起前端 → 打开浏览器。
+会做：清理旧端口 → 起后端（含 `alembic upgrade head`）→ 起前端 → 打开浏览器。
+基础设施只有 Postgres（`docker compose up -d`），无其他外部容器。
 
 ### 生产（已容器化）
 
-`docker-compose.yml` 已包含 postgres / neo4j / backend / frontend（backend 与 frontend 带 `profiles: ["prod"]`），完整启动：
+`docker-compose.yml` 包含 postgres / backend / frontend（backend 与 frontend 带 `profiles: ["prod"]`），完整启动：
 
 ```bash
 docker compose --profile prod up -d --build
@@ -278,7 +327,7 @@ docker compose --profile prod up -d --build
 
 ### CI
 
-`.github/workflows/ci.yml` 跑 ruff + compileall + pytest（后端），tsc + eslint + vitest（前端），docker 构建 sanity。
+`.github/workflows/ci.yml` 跑 ruff + compileall + pytest（后端），tsc + eslint + vitest（前端），docker 构建 sanity。pytest 用 SQLite in-memory，不依赖任何外部服务。
 
 ---
 
@@ -288,22 +337,23 @@ docker compose --profile prod up -d --build
 |---|---|---|
 | `_SINGLE_USER_ID = 1` 硬编码鉴权 | `deps.py` | 单用户模式，多用户时需恢复 JWT（auth 路由只剩 /me） |
 | `audio.py` / `tasks.py` 等 router 鉴权一致性 | `routers/*` | 已统一加 router 级依赖，但 `thumbnails.py` 是静态资源例外 |
-| 后台任务复用请求级 session | `chapters.py` `_update_graph` | 已改为任务内新建 `SessionLocal()` |
 | `api.ts` 兼容层（约 470 行） | `frontend/src/api.ts` | 双形态 API 并存，PR2 遗留，待收敛到 `lib/api/*` |
 | `genStore.ts` Map 生命周期 | `frontend/src/genStore.ts` | `clear()` 由调用方在完成后触发，长期会话需留意 |
 | PG 全文搜索无 GIN 索引 | `search_service.py` | 中文场景需 pg_trgm / zhparser 方案 |
 | `IntegrityError` 全转 409 | `main.py` | 拆开 unique / fk / not-null 区分（低优先） |
+| `memory_facts.search_graph` 是关键词匹配 | `memory_facts.py` | 原图谱语义检索（向量+rerank）随 Graphiti 移除，语义查询能力待补 |
 
 ---
 
 ## 给新人的"读代码顺序"
 
-1. `backend/app/main.py` → 看应用怎么启动、中间件、异常 handler
+1. `backend/app/main.py` → 看应用怎么启动、中间件、异常 handler、分析引擎挂载
 2. `backend/app/core/config.py` → 看所有环境变量
 3. `backend/app/routers/stories.py` → 最厚的路由，看典型的 CRUD + 业务调度
-4. `backend/app/services/novel_graph_service.py` → 知识图谱怎么集成
-5. `frontend/src/App.tsx` → 顶层 Tab + 路由
-6. `frontend/src/components/WritePage.tsx` → 主战场
-7. `frontend/src/components/SelectionAIBubble.tsx` → 选区气泡（行业里少有的 ProseMirror 时序处理）
+4. `backend/app/services/memory_facts.py` → 作品记忆怎么从分析引擎事实层取数
+5. `backend/analysis_engine/src/db/main_app_bridge.py` → 分析引擎怎么读主应用正文
+6. `frontend/src/App.tsx` → 顶层 Tab + 路由
+7. `frontend/src/components/WritePage.tsx` → 主战场
+8. `frontend/src/components/SelectionAIBubble.tsx` → 选区气泡（行业里少有的 ProseMirror 时序处理）
 
-读完这 7 个文件，整套系统的骨架就清楚了。
+读完这 8 个文件，整套系统的骨架就清楚了。

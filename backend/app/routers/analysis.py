@@ -1,11 +1,12 @@
 """
-章节分析 API 路由：开写状态卡 + 角色快照 + 一致性检查 + 修稿。
+章节分析 API 路由：开写状态卡 + 角色快照。
 
 短剧剧本转换和分镜脚本导出已拆到 routers/script.py。
 """
 from __future__ import annotations
 
-import json as _json
+import html as _html
+import re
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
@@ -13,23 +14,29 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.deps import get_current_user, get_db, get_owned_chapter, get_owned_story, get_text_config
-from app.exceptions import UpstreamError
 from app.models.chapter import Chapter
 from app.models.story import Story
-from app.services.consistency_service import (
-    MIN_CHECK_CHARS,
-    ConsistencyParseError,
-    _strip_html,
-    check_chapter_consistency,
-    revise_sentence,
-)
-from app.services.novel_graph_service import get_all_characters, get_story_world_state
+from app.services import memory_facts
 from app.services.text_model import TextModelConfig
 
 router = APIRouter(prefix="/api/stories", tags=["analysis"], dependencies=[Depends(get_current_user)])
 chapter_router = APIRouter(prefix="/api/chapters", tags=["analysis"], dependencies=[Depends(get_current_user)])
 
 logger = get_logger("routers.analysis")
+
+
+def _strip_html(html: str) -> str:
+    """把 ProseMirror HTML 转成纯文本，保留段落分隔。"""
+    if not html:
+        return ""
+    # 段落标签换成换行
+    text = re.sub(r"</p\s*>", "\n", html, flags=re.IGNORECASE)
+    text = re.sub(r"<br\s*/?\s*>", "\n", text, flags=re.IGNORECASE)
+    # 其余标签全删
+    text = re.sub(r"<[^>]+>", "", text)
+    # 解 HTML 实体
+    text = _html.unescape(text)
+    return text.strip()
 
 
 # ─── 开写状态卡（写之前 30 秒该知道的全部） ──────────
@@ -112,7 +119,7 @@ async def chapter_writing_context(
             r["summary"] = summaries[cid]
 
     # 图谱数据（world_state 带 60s 缓存，避免每次切章重复检索）
-    state = await get_story_world_state(chapter.story_id)
+    state = await memory_facts.get_story_world_state(chapter.story_id)
     characters = pick_current_characters(chapter.novel_content, state.get("characters") or [])
     foreshadowing = annotate_foreshadowing_age(
         state.get("foreshadowing") or [],
@@ -254,11 +261,6 @@ async def character_snapshot(
 
     数据全部来自图谱检索（semantic search）+ 章节正文匹配，不消耗额外 LLM。
     """
-    from app.services.novel_graph_service import (
-        get_character_relationships,
-        search_graph,
-    )
-
     # 归一化角色名（去首尾空白），避免 " 林晓 " 这类输入查不到
     name = name.strip()
     if not name:
@@ -284,11 +286,11 @@ async def character_snapshot(
                 last_appearance = plain[start:idx + len(name) + 60].replace("\n", " ")
             break
 
-    relationships = await get_character_relationships(story.id, name)
-    events_search = await search_graph(story.id, f"{name} 事件 经历 遭遇", num_results=10)
+    relationships = await memory_facts.get_character_relationships(story.id, name)
+    events_search = await memory_facts.search_graph(story.id, f"{name} 事件 经历 遭遇", num_results=10)
     key_events = [e.get("fact", "") for e in events_search.get("edges", []) if e.get("fact")][:5]
 
-    fs_search = await search_graph(story.id, f"{name} 伏笔 秘密 悬念", num_results=10)
+    fs_search = await memory_facts.search_graph(story.id, f"{name} 伏笔 秘密 悬念", num_results=10)
     pending = [e.get("fact", "") for e in fs_search.get("edges", []) if e.get("fact")][:3]
 
     return CharacterSnapshotResponse(
@@ -334,7 +336,7 @@ async def character_presence(
     ]
     current_chapter = chapters[0].chapter_number if chapters else None
 
-    characters = await get_all_characters(story.id)
+    characters = await memory_facts.get_all_characters(story.id)
     result: list[CharacterPresenceItem] = []
     for char in characters:
         name = char.get("name", "")
@@ -348,151 +350,3 @@ async def character_presence(
         result.append(CharacterPresenceItem(name=name, last_chapter=last_chapter))
 
     return CharacterPresenceResponse(characters=result, current_chapter=current_chapter)
-
-
-# ─── 一致性检查 ───────────────────────────────────
-class ConsistencyFinding(BaseModel):
-    sentence: str
-    issue: str
-    severity: str  # "high" | "medium" | "low"
-    evidence: str = ""
-
-
-class ConsistencyResponse(BaseModel):
-    findings: list[ConsistencyFinding] = Field(default_factory=list)
-    chapter_id: int
-    chapter_title: str = ""
-    has_world_state: bool = False
-    can_check: bool = True
-    skipped_reason: str | None = None
-
-
-@chapter_router.post("/{chapter_id}/consistency-check", response_model=ConsistencyResponse)
-async def consistency_check(
-    chapter: Chapter = Depends(get_owned_chapter),
-    cfg: TextModelConfig = Depends(get_text_config),
-    db: Session = Depends(get_db),
-):
-    """对当前章节做与已有设定的一致性检查。
-
-    后端流程：
-    1. 取该章节正文（HTML → 纯文本）
-    2. 拉故事的 world_state（角色 / 伏笔 / 关键冲突 / 关键事件）
-    3. 喂给 LLM 让它输出冲突列表（JSON 数组）
-    4. 解析、过滤、返回；同时落一条 AnalysisResult 供右侧栏「最近分析结果」回溯
-    """
-    state = await get_story_world_state(chapter.story_id)
-    has_world_state = bool(
-        (state.get("characters") or [])
-        or (state.get("foreshadowing") or [])
-        or (state.get("conflicts") or [])
-        or (state.get("recent_events") or [])
-    )
-    chapter_text = _strip_html(chapter.novel_content or "")
-    chapter_title = chapter.title or f"第{chapter.chapter_number}章"
-
-    if len(chapter_text) < MIN_CHECK_CHARS:
-        return ConsistencyResponse(
-            chapter_id=chapter.id,
-            chapter_title=chapter_title,
-            has_world_state=has_world_state,
-            can_check=False,
-            skipped_reason=f"正文至少需要 {MIN_CHECK_CHARS} 字，才能进行有效检查。",
-        )
-
-    if not has_world_state:
-        return ConsistencyResponse(
-            chapter_id=chapter.id,
-            chapter_title=chapter_title,
-            has_world_state=False,
-            can_check=False,
-            skipped_reason="请先同步作品记忆，整理角色、伏笔和关键事件。",
-        )
-
-    try:
-        findings = await check_chapter_consistency(chapter.novel_content or "", state, cfg)
-    except ConsistencyParseError as exc:
-        raise UpstreamError("模型没有返回可验证的检查结果，请重试。") from exc
-
-    _save_consistency_result(db, chapter, findings, has_world_state)
-    return ConsistencyResponse(
-        findings=[ConsistencyFinding(**f) for f in findings],
-        chapter_id=chapter.id,
-        chapter_title=chapter_title,
-        has_world_state=has_world_state,
-    )
-
-
-def _save_consistency_result(db: Session, chapter: Chapter, findings: list[dict], has_world_state: bool) -> None:
-    """一致性检查完成后自动落库，供「最近分析结果」区展示与回溯。"""
-    from app.models.analysis_result import AnalysisResult
-
-    high = sum(1 for f in findings if f.get("severity") == "high")
-    medium = sum(1 for f in findings if f.get("severity") == "medium")
-    total = len(findings)
-    if total == 0:
-        summary = ("已完成检查，未发现与设定的冲突" if has_world_state
-                   else "作品记忆中暂无设定数据，未检查出冲突")
-    else:
-        parts = [f"发现 {total} 处冲突"]
-        if high:
-            parts.append(f"严重 {high}")
-        if medium:
-            parts.append(f"一般 {medium}")
-        summary = "，".join(parts)
-
-    payload = _json.dumps(findings, ensure_ascii=False)
-    latest = (
-        db.query(AnalysisResult)
-        .filter(
-            AnalysisResult.story_id == chapter.story_id,
-            AnalysisResult.chapter_id == chapter.id,
-            AnalysisResult.analysis_type == "consistency",
-        )
-        .order_by(AnalysisResult.created_at.desc())
-        .first()
-    )
-    if latest and latest.payload == payload:
-        return
-
-    record = AnalysisResult(
-        story_id=chapter.story_id,
-        chapter_id=chapter.id,
-        analysis_type="consistency",
-        summary=summary,
-        payload=payload,
-        findings_count=total,
-    )
-    db.add(record)
-    db.commit()
-
-
-# ─── 修稿建议 ─────────────────────────────────
-class ReviseRequest(BaseModel):
-    sentence: str
-    issue: str
-    context_before: str = ""
-    context_after: str = ""
-
-
-class ReviseResponse(BaseModel):
-    original: str
-    suggestion: str
-    explanation: str
-
-
-@chapter_router.post("/{chapter_id}/revise", response_model=ReviseResponse)
-async def revise_chapter_sentence(
-    body: ReviseRequest,
-    chapter: Chapter = Depends(get_owned_chapter),
-    cfg: TextModelConfig = Depends(get_text_config),
-):
-    """根据一致性检查发现的冲突，生成单句修稿建议。"""
-    result = await revise_sentence(
-        sentence=body.sentence,
-        issue=body.issue,
-        context_before=body.context_before,
-        context_after=body.context_after,
-        cfg=cfg,
-    )
-    return ReviseResponse(**result)

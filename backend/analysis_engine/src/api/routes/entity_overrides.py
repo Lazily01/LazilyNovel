@@ -15,7 +15,7 @@ from src.services import entity_aggregator
 from src.services.alias_resolver import build_alias_map
 
 router = APIRouter(
-    prefix="/api/novels/{novel_id}/entity-overrides", tags=["entity-overrides"]
+    prefix="/novels/{novel_id}/entity-overrides", tags=["entity-overrides"]
 )
 
 

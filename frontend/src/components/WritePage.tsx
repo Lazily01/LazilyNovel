@@ -240,47 +240,8 @@ export default function WritePage({
     onGoToSettings: onGoToSettingsPage,
     currentChapterId: currentChapter?.id ?? null,
     currentChapterNumber: currentChapter?.chapter_number ?? null,
-    currentChapterTitle: currentChapter?.title ?? undefined,
     pendingAskQuote,
     onAskQuoteConsumed: () => setPendingAskQuote(null),
-    onReplaceSentence: (original: string, suggestion: string) => {
-      const ed = editorRef.current;
-      if (!ed) return;
-      let found = false;
-      ed.state.doc.descendants((node, nodePos) => {
-        if (found) return false;
-        if (node.isText && node.text) {
-          const localIdx = node.text.indexOf(original);
-          if (localIdx !== -1) {
-            const start = nodePos + localIdx;
-            ed.chain().focus().deleteRange({ from: start, to: start + original.length }).insertContentAt(start, suggestion).run();
-            found = true;
-            return false;
-          }
-        }
-      });
-      if (!found) toast.error('未找到原文，请手动替换');
-      else toast.success('已替换');
-    },
-    onHighlightSentence: (sentence: string) => {
-      const ed = editorRef.current;
-      if (!ed) return;
-      let found = false;
-      ed.state.doc.descendants((node, nodePos) => {
-        if (found) return false;
-        if (node.isText && node.text) {
-          const localIdx = node.text.indexOf(sentence);
-          if (localIdx !== -1) {
-            const start = nodePos + localIdx;
-            const end = start + sentence.length;
-            ed.chain().focus().setTextSelection({ from: start, to: end }).run();
-            found = true;
-            return false;
-          }
-        }
-      });
-      if (!found) toast.error('未在当前章节中找到该句');
-    },
   };
 
   return (

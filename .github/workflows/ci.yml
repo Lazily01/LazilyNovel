@@ -3,7 +3,7 @@
 # 设计：
 # - 后端 / 前端 / docker 三条 job 并行，单条失败不阻断其他
 # - 用 paths-filter 实现"前端没改就跳过 frontend job"，节省 Actions 配额
-# - pytest 不依赖 Neo4j（GRAPHITI_ENABLED=false）和 Postgres（DATABASE_URL=sqlite::memory:）
+# - pytest 不依赖外部服务（DATABASE_URL=sqlite::memory:）
 # - 后端用 ruff 做静态检查（F 规则：未定义名 / 未使用 import 等）
 # - 重型依赖（sentence-transformers ~2GB）已移出 requirements.txt，CI 安装快速
 name: CI
@@ -84,7 +84,6 @@ jobs:
         env:
           APP_ENV: test
           DATABASE_URL: 'sqlite:///:memory:'
-          GRAPHITI_ENABLED: 'false'
           SECRET_KEY: 'ci-secret-key-do-not-deploy'
           RATE_LIMIT_ENABLED: 'false'
         run: |

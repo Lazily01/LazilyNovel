@@ -1,8 +1,8 @@
 /**
  * 作品分析 · 书架页（主应用壳内）。
  *
- * 列出主应用的故事（数据来自 analysis /analyzer/api/novels，背后读 Postgres），
- * 点击进入该小说的分析详情页。不再整页跳 /analyzer/，左侧栏保留。
+ * 列出主应用的故事（数据来自 analysis /api/analysis/novels，背后读 Postgres），
+ * 点击进入该小说的分析详情页。不再整页跳独立 SPA，左侧栏保留。
  *
  * 桌面 only，不搬 analysis 旧书架的上传/导入/备份/排序等阅读向功能。
  */
@@ -118,6 +118,10 @@ function NovelCard({ novel, onOpen }: { novel: AnalysisNovel; onOpen: () => void
           </div>
           <ChevronRight size={16} className="text-stone-300 group-hover:text-emerald-500 shrink-0 mt-0.5" />
         </div>
+
+        {novel.synopsis && (
+          <p className="text-xs leading-relaxed text-stone-500 line-clamp-2">{novel.synopsis}</p>
+        )}
 
         <div className="flex items-center gap-2">
           <div className="flex-1 h-1.5 rounded-full bg-stone-100 overflow-hidden">

@@ -24,7 +24,7 @@ from src.infra.config import (
     get_model_name,
 )
 
-router = APIRouter(prefix="/api/settings", tags=["settings"])
+router = APIRouter(prefix="/settings", tags=["settings"])
 
 REQUIRED_MODEL = "qwen3:8b"  # renamed semantically "recommended"; fallback default only
 

@@ -15,6 +15,7 @@ import {
 } from "@/api/client"
 import type { CostEstimate, EntityDictItem, Novel, PrescanStatus } from "@/api/types"
 import { CostPreviewDialog } from "@/components/shared/CostPreviewDialog"
+import { NovelOverviewCard } from "@/components/shared/NovelOverviewCard"
 import { useAnalysisStore } from "@/stores/analysisStore"
 import { useLlmInfoStore, formatLlmLabel } from "@/stores/llmInfoStore"
 import { Button } from "@/components/ui/button"
@@ -568,6 +569,9 @@ export default function AnalysisPage() {
           {novel.total_words.toLocaleString()} 字
         </p>
       </div>
+
+      {/* 简介 + 实体统计（synopsis 前端化：选书后在此展示/生成简介） */}
+      <NovelOverviewCard novel={novel} novelId={novelId ?? ""} />
 
       {/* Prescan card */}
       <PrescanCard

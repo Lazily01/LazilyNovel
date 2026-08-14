@@ -6,7 +6,7 @@
  * V3：记忆 Tab 改为扁平信息流（MemoryDashboard），不再点卡片进子面板。
  * 子面板（大纲偏离/时间线/脑图）保留为「更多分析」入口。
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Loader2,
@@ -19,16 +19,12 @@ import {
 import type { AIAction } from '../../api';
 import { AI_BUTTONS } from './types';
 import type { SaveState } from './types';
-import { consistencyCheck, getGraphStatus } from '../../lib/api/stories';
 import AppModal from '../shared/AppModal';
 import ForeshadowingPanel from './ForeshadowingPanel';
-import ConsistencyPanel from './ConsistencyPanel';
 import AssistantChatPanel, { type ChatQuote } from './AssistantChatPanel';
 import MemoryDashboard from './MemoryDashboard';
 
 type AssistantTab = 'analysis' | 'chat';
-
-const LS_AUTO_ANALYZE = 'lazilynovel.autoAnalyze';
 
 // ─── TopBar ──────────────────────────────────────
 interface TopBarProps {
@@ -127,11 +123,8 @@ interface RightAssistantProps {
   getChapterContent: () => string;
   currentChapterId?: number | null;
   currentChapterNumber?: number | null;
-  currentChapterTitle?: string;
   pendingAskQuote?: ChatQuote | null;
   onAskQuoteConsumed?: () => void;
-  onReplaceSentence?: (original: string, suggestion: string) => void;
-  onHighlightSentence?: (sentence: string) => void;
 }
 
 export function RightAssistant({
@@ -143,46 +136,11 @@ export function RightAssistant({
   getChapterContent,
   currentChapterId,
   currentChapterNumber,
-  currentChapterTitle,
   pendingAskQuote,
   onAskQuoteConsumed,
-  onReplaceSentence,
-  onHighlightSentence,
 }: RightAssistantProps) {
   const [activeTab, setActiveTab] = useState<AssistantTab>('chat');
   const [activePanel, setActivePanel] = useState<string | null>(null);
-  const [autoChecking, setAutoChecking] = useState(false);
-  const [memoryReady, setMemoryReady] = useState<boolean | null>(null);
-
-  // 自动检查开关（localStorage，默认关）
-  const autoAnalyze = (() => { try { return localStorage.getItem(LS_AUTO_ANALYZE) === '1'; } catch { return false; } })();
-  // useRef 保证 current 跨渲染持久：普通对象 { current: 0 } 每次渲染重建，去重永远失效。
-  const lastAutoChapter = useRef(0);
-
-  // 记忆状态
-  useEffect(() => {
-    let cancelled = false;
-    setMemoryReady(null);
-    getGraphStatus(storyId)
-      .then((s) => { if (!cancelled) setMemoryReady(Boolean(s.built && s.total_entities > 0)); })
-      .catch(() => { if (!cancelled) setMemoryReady(null); });
-    return () => { cancelled = true; };
-  }, [storyId]);
-
-  // 自动一致性检查
-  useEffect(() => {
-    if (!autoAnalyze || !currentChapterId || memoryReady !== true) return;
-    if (getChapterContent().trim().length < 40) return;
-    const chId = currentChapterId;
-    const t = window.setTimeout(async () => {
-      if (lastAutoChapter.current === chId) return;
-      lastAutoChapter.current = chId;
-      setAutoChecking(true);
-      try { await consistencyCheck(chId); } catch { /* 静默 */ }
-      finally { setAutoChecking(false); }
-    }, 2500);
-    return () => window.clearTimeout(t);
-  }, [currentChapterId, memoryReady, autoAnalyze, getChapterContent]);
 
   // pendingAskQuote -> 切对话 Tab
   useEffect(() => {
@@ -209,7 +167,6 @@ export function RightAssistant({
         <div className="flex items-center justify-between mb-2">
           <span className="text-xs font-semibold text-stone-800">AI 助手</span>
           <div className="flex items-center gap-1">
-            {autoChecking && <Loader2 size={10} className="animate-spin text-stone-400" />}
             <button onClick={onToggle} title="收起" className="p-1 rounded text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition shrink-0">
               <PanelRightClose size={14} />
             </button>
@@ -259,12 +216,6 @@ export function RightAssistant({
           <SubPanelRenderer
             activePanel={activePanel}
             storyId={storyId}
-            getChapterContent={getChapterContent}
-            currentChapterId={currentChapterId ?? null}
-            currentChapterTitle={currentChapterTitle}
-            memoryReady={memoryReady}
-            onReplaceSentence={onReplaceSentence}
-            onHighlightSentence={onHighlightSentence}
           />
         </AppModal>
       )}
@@ -287,44 +238,21 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
   );
 }
 
-// ─── 子面板（详情弹窗内容：仅写时相关的两个） ───
+// ─── 子面板（详情弹窗内容） ───
 const PANEL_TITLES: Record<string, string> = {
   foreshadowing: '伏笔追踪',
-  consistency: '一致性检查',
 };
 
 function SubPanelRenderer({
   activePanel,
   storyId,
-  getChapterContent,
-  currentChapterId,
-  currentChapterTitle,
-  memoryReady,
-  onReplaceSentence,
-  onHighlightSentence,
 }: {
   activePanel: string;
   storyId: number;
-  getChapterContent: () => string;
-  currentChapterId: number | null;
-  currentChapterTitle?: string;
-  memoryReady: boolean | null;
-  onReplaceSentence?: (original: string, suggestion: string) => void;
-  onHighlightSentence?: (sentence: string) => void;
 }) {
   if (activePanel === 'foreshadowing') {
     return (
       <div className="px-4 pb-4"><ForeshadowingPanel storyId={storyId} /></div>
-    );
-  }
-  if (activePanel === 'consistency') {
-    if (!currentChapterId) {
-      return <div className="px-4 py-8 text-xs text-stone-400 text-center">先打开任一章节再使用</div>;
-    }
-    return (
-      <div className="px-4 pb-4">
-        <ConsistencyPanel chapterId={currentChapterId} chapterTitle={currentChapterTitle} getChapterContent={getChapterContent} memoryReady={memoryReady} onReplaceSentence={onReplaceSentence} onHighlightSentence={onHighlightSentence} />
-      </div>
     );
   }
   return null;

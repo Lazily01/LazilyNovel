@@ -40,7 +40,6 @@ export default function ForeshadowingPanel({ storyId }: Props) {
     setLoading(true);
     try {
       const data = await listForeshadowing(storyId);
-      // attributes 在 Neo4j 里是 JSON 字符串，解析成对象（否则 .related_characters 等取不到）
       setItems((data.foreshadowing as ForeshadowingItem[]).map((item) => ({
         ...item,
         attributes: parseAttrs(item.attributes),

@@ -19,7 +19,7 @@ from src.db import (
 from src.db.database import get_connection
 from src.services.analysis_service import get_analysis_service
 
-router = APIRouter(prefix="/api", tags=["analysis"])
+router = APIRouter(prefix="", tags=["analysis"])
 
 
 class AnalyzeRequest(BaseModel):
@@ -32,7 +32,7 @@ class PatchTaskRequest(BaseModel):
     status: str  # "paused" | "running" | "cancelled"
 
 
-@router.get("/analysis/active")
+@router.get("/active")
 async def get_active_analyses():
     """Return novel IDs with their active analysis status (running/paused/retrying)."""
     conn = await get_connection()
@@ -163,7 +163,7 @@ async def start_analysis(novel_id: str, req: AnalyzeRequest | None = None):
     return {"task_id": task_id, "status": "running"}
 
 
-@router.patch("/analysis/{task_id}")
+@router.patch("/tasks/{task_id}")
 async def patch_task(task_id: str, req: PatchTaskRequest):
     """Pause, resume, or cancel an analysis task."""
     task = await analysis_task_store.get_task(task_id)
@@ -186,7 +186,7 @@ async def patch_task(task_id: str, req: PatchTaskRequest):
     return {"task_id": task_id, "status": req.status}
 
 
-@router.get("/analysis/{task_id}")
+@router.get("/tasks/{task_id}")
 async def get_task(task_id: str):
     """Query task status and progress."""
     task = await analysis_task_store.get_task(task_id)

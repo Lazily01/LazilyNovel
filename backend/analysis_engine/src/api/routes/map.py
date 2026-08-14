@@ -13,7 +13,7 @@ from src.services.visualization_service import (
     save_user_override,
 )
 
-router = APIRouter(prefix="/api/novels/{novel_id}/map", tags=["map"])
+router = APIRouter(prefix="/novels/{novel_id}/map", tags=["map"])
 
 
 @router.get("")

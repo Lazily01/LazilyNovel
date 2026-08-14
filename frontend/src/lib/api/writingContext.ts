@@ -1,4 +1,4 @@
-/** 开写状态卡 / 角色快照 / 一致性检查 / 修稿 / 文风 / 剧本 / 分镜 / 分析结果。*/
+/** 开写状态卡 / 角色快照 / 文风 / 剧本 / 分镜 / 分析结果。*/
 import { request } from './client';
 
 // ─── 开写状态卡 ──────────────────────────────────────
@@ -61,47 +61,6 @@ export function getCharacterPresence(
   storyId: number,
 ): Promise<{ characters: CharacterPresence[]; current_chapter: number | null }> {
   return request(`/api/stories/${storyId}/character-presence`);
-}
-
-// ─── 一致性检查 ────────────────────────────────────────
-
-export interface ConsistencyFinding {
-  sentence: string;
-  issue: string;
-  severity: 'high' | 'medium' | 'low';
-  evidence?: string;
-}
-
-export interface ConsistencyResponse {
-  findings: ConsistencyFinding[];
-  chapter_id: number;
-  chapter_title: string;
-  has_world_state: boolean;
-  can_check: boolean;
-  skipped_reason?: string | null;
-}
-
-export function consistencyCheck(chapterId: number): Promise<ConsistencyResponse> {
-  return request(`/api/chapters/${chapterId}/consistency-check`, { method: 'POST' });
-}
-
-// ─── 修稿建议 ────────────────────────────────────────
-
-export interface RevisePayload {
-  sentence: string;
-  issue: string;
-  context_before?: string;
-  context_after?: string;
-}
-
-export interface ReviseResult {
-  original: string;
-  suggestion: string;
-  explanation: string;
-}
-
-export function reviseSentence(chapterId: number, payload: RevisePayload): Promise<ReviseResult> {
-  return request(`/api/chapters/${chapterId}/revise`, { method: 'POST', body: payload });
 }
 
 // ─── 文风约束 ────────────────────────────────────────

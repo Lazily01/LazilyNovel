@@ -15,7 +15,6 @@ import {
   BookOpen,
   Loader2,
   RefreshCw,
-  ShieldCheck,
   Sparkles,
   Users,
   Zap,
@@ -27,16 +26,13 @@ import {
   getTaskStatus,
 } from '../../lib/api/graph';
 import {
-  consistencyCheck,
   getCharacterPresence,
   getGraphStatus,
   getWritingContext,
-  listAnalysisResults,
   listForeshadowing,
   type GraphStatus,
   type WritingContext,
-  type AnalysisResult,
-  type GraphCharacter,
+  type ForeshadowingItem,
   type CharacterPresence,
 } from '../../lib/api/stories';
 
@@ -46,14 +42,6 @@ interface Props {
   chapterNumber?: number | null;
   onOpenAnalysis?: (key: string) => void;
   onGoSettings?: () => void;
-}
-
-interface ForeshadowingItem {
-  uuid: string;
-  name: string;
-  summary: string;
-  latest_status: string;
-  age_chapters?: number | null;
 }
 
 function formatAge(age: number | null | undefined): string {
@@ -67,8 +55,6 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
   const [writingContext, setWritingContext] = useState<WritingContext | null>(null);
   const [foreshadowing, setForeshadowing] = useState<ForeshadowingItem[]>([]);
   const [characterPresence, setCharacterPresence] = useState<CharacterPresence[]>([]);
-  const [lastConsistency, setLastConsistency] = useState<AnalysisResult | null>(null);
-  const [checking, setChecking] = useState(false);
   // 点击角色 → 弹出角色现状快照（全屏大弹窗）
   const [snapName, setSnapName] = useState<string | null>(null);
   // 本章增量同步：idle=空闲 / syncing=构建中
@@ -81,29 +67,24 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
     // token 守卫：切章/手动刷新后旧请求回来直接丢弃，避免污染新数据
     const token = ++loadTokenRef.current;
     try {
-      const [status, fsResult, analysisResult, presenceResult] = await Promise.all([
+      const [status, fsResult, presenceResult] = await Promise.all([
         getGraphStatus(storyId).catch(() => null),
-        listForeshadowing(storyId).catch(() => ({ foreshadowing: [] as GraphCharacter[] })),
-        listAnalysisResults(storyId, 10).catch(() => ({ results: [] as AnalysisResult[] })),
+        listForeshadowing(storyId).catch(() => ({ foreshadowing: [] as ForeshadowingItem[] })),
         getCharacterPresence(storyId).catch(() => ({ characters: [] as CharacterPresence[], current_chapter: null })),
       ]);
       if (token !== loadTokenRef.current) return;
       setGraphStatus(status);
       setCharacterPresence(presenceResult.characters || []);
-      const fsItems = (fsResult.foreshadowing || []).map((f: GraphCharacter) => ({
+      const fsItems = (fsResult.foreshadowing || []).map((f) => ({
         uuid: f.uuid || f.name,
         name: f.name,
         summary: f.summary || '',
         // M14：直接用后端 latest_status，不要回退到 labels[0]（那是实体类型标签如 'Foreshadowing'，
         // 会让 pendingFs 过滤为空、待回收伏笔和回收率显示错误）。与 ForeshadowingPanel 一致。
-        latest_status: (f as any).latest_status || (f as any).attributes?.status || 'pending',
-        age_chapters: (f as any).age_chapters ?? null,
+        latest_status: f.latest_status || 'pending',
+        age_chapters: f.age_chapters ?? null,
       })) as ForeshadowingItem[];
       setForeshadowing(fsItems);
-      const consistency = (analysisResult.results || []).find(
-        (r: AnalysisResult) => r.analysis_type === 'consistency',
-      );
-      setLastConsistency(consistency ?? null);
       if (chapterId) {
         const ctx = await getWritingContext(chapterId).catch(() => null);
         if (token !== loadTokenRef.current) return;
@@ -205,22 +186,6 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
     .sort((a, b) => (b.chapters_ago ?? 0) - (a.chapters_ago ?? 0))
     .slice(0, 6);
 
-  const handleCheck = async () => {
-    if (!chapterId || checking) return;
-    setChecking(true);
-    try {
-      await consistencyCheck(chapterId);
-      const results = await listAnalysisResults(storyId, 10).catch(() => ({ results: [] as AnalysisResult[] }));
-      const consistency = (results.results || []).find((r: AnalysisResult) => r.analysis_type === 'consistency');
-      setLastConsistency(consistency ?? null);
-      toast.success('一致性检查完成');
-    } catch (err: unknown) {
-      toast.error('检查失败', { description: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setChecking(false);
-    }
-  };
-
   return (
     <div className="flex flex-col h-full overflow-y-auto px-3.5 py-3 space-y-3">
       {/* ── 记忆状态 ── */}
@@ -302,41 +267,6 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
                 </button>
             )}
           </div>
-        </Section>
-      )}
-
-      {/* ── 一致性检查 ── */}
-      {chapterId && (
-        <Section
-          title="一致性检查"
-          icon={ShieldCheck}
-          count={lastConsistency?.findings_count}
-          action={
-            <button
-              onClick={handleCheck}
-              disabled={checking || !memoryReady}
-              className="text-[10px] font-medium text-emerald-600 hover:text-emerald-800 disabled:opacity-40 flex items-center gap-1"
-            >
-              {checking ? <Loader2 size={10} className="animate-spin" /> : <RefreshCw size={10} />}
-              {lastConsistency ? '重新检查' : '检查'}
-            </button>
-          }
-        >
-          {!memoryReady ? (
-            <p className="text-[10px] text-stone-400">同步作品记忆后可检查</p>
-          ) : lastConsistency ? (
-            <div>
-              <p className="text-[10px] text-stone-500 mb-1">{lastConsistency.summary}</p>
-              <button
-                onClick={() => onOpenAnalysis?.('consistency')}
-                className="text-[10px] text-emerald-600 hover:underline"
-              >
-                查看详情 &rarr;
-              </button>
-            </div>
-          ) : (
-            <p className="text-[10px] text-stone-400">尚未检查，点击「检查」</p>
-          )}
         </Section>
       )}
 

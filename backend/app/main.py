@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
-from app.core.config import settings, BACKEND_DIR
+from app.core.config import settings
 from app.core.logging import get_logger, request_id_ctx, setup_logging
 from app.core.ratelimit import RateLimitMiddleware
 from app.core.storage import storage
@@ -40,8 +40,6 @@ def _validate_prod_settings() -> None:
         errors.append("prod 环境禁止使用 SQLite，请配置 PostgreSQL DATABASE_URL")
     if "*" in settings.cors_origins_list:
         errors.append("prod 环境禁止 CORS 通配 *")
-    if settings.graphiti_enabled and settings.neo4j_password == "lazilynovel2024":
-        errors.append("NEO4J_PASSWORD 必须从 env 提供，不能用本机默认值")
     if errors:
         raise RuntimeError("prod 配置校验失败:\n  - " + "\n  - ".join(errors))
 
@@ -64,28 +62,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # 初始 admin 由 Alembic 迁移期间创建（见 scripts/init_admin.py）
 
-    # 自动启动 Neo4j Docker 容器（如果 Docker 可用且容器未运行）
-    if settings.graphiti_enabled:
-        try:
-            import subprocess
-            result = subprocess.run(
-                ["docker", "compose", "-f", str(BACKEND_DIR.parent / "docker-compose.yml"), "ps", "-q", "neo4j"],
-                capture_output=True, text=True, timeout=10,
-            )
-            if not result.stdout.strip():
-                logger.info("Neo4j 容器未运行，自动启动...")
-                subprocess.run(
-                    ["docker", "compose", "-f", str(BACKEND_DIR.parent / "docker-compose.yml"), "up", "-d", "neo4j"],
-                    capture_output=True, text=True, timeout=60,
-                )
-                logger.info("Neo4j 容器已启动")
-            else:
-                logger.info("Neo4j 容器已在运行")
-        except FileNotFoundError:
-            logger.info("Docker 未安装，跳过 Neo4j 自动启动")
-        except Exception as exc:
-            logger.warning("Neo4j 自动启动失败（图谱功能将不可用）: %s", exc)
-
     # 初始化作品分析引擎子应用（结构化数据在主应用 Postgres 的 analyzer_* 表,
     # 由 Alembic 管理;向量库 Chroma 仍为本地文件,不影响 LazilyNovel 数据）
     try:
@@ -104,17 +80,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await reader_detect()
         except Exception:
             pass
+        # 恢复上次进程遗留的 running 状态分析任务
+        from src.db.analysis_task_store import recover_stale_tasks
+        await recover_stale_tasks()
         logger.info("作品分析引擎初始化完成")
     except Exception as exc:
         logger.warning("作品分析引擎初始化失败（分析功能不可用）: %s", exc)
 
     yield
-    # 关闭 Graphiti 连接
-    try:
-        from app.services.novel_graph_service import close_graphiti
-        await close_graphiti()
-    except Exception as exc:
-        logger.warning("close_graphiti failed: %s", exc)
     logger.info("shutting down")
 
 
@@ -218,10 +191,10 @@ for router in ALL_ROUTERS:
     app.include_router(router)
 
 
-# ─── 挂载作品分析引擎子应用 ─────────────────────
-# 作品分析引擎提供提取/关系图/地图/时间线/百科/问答,作为独立 FastAPI app
-# 挂载到 /analyzer 前缀(结构化数据在主应用 Postgres 的 analyzer_* 表,
-# 向量库 Chroma 为本地文件)。
+# ─── 挂载作品分析引擎路由 ─────────────────────
+# 方向 A：作品分析引擎（提取/关系图/地图/时间线/百科/问答/伏笔/一致性/场景）
+# 已从独立子应用并入主应用路由，统一前缀 /api/analysis。
+# 结构化数据在主应用 Postgres 的 analyzer_* 表，向量库 Chroma 为本地文件。
 try:
     import sys as _sys
     from pathlib import Path as _P
@@ -230,11 +203,55 @@ try:
     if str(_reader_root) not in _sys.path:
         _sys.path.insert(0, str(_reader_root))
 
-    from src.api.main import app as ai_reader_app
-    app.mount("/analyzer", ai_reader_app)
-    logger.info("作品分析引擎已挂载到 /analyzer")
+    from src.api.routes import (
+        novels as _an_novels,
+        chapters as _an_chapters,
+        entities as _an_entities,
+        entity_overrides as _an_entity_overrides,
+        graph as _an_graph,
+        map as _an_map,
+        timeline as _an_timeline,
+        factions as _an_factions,
+        chat as _an_chat,
+        analysis as _an_analysis,
+        settings as _an_settings,
+        encyclopedia as _an_encyclopedia,
+        world_structure as _an_world_structure,
+        prescan as _an_prescan,
+        conflicts as _an_conflicts,
+        scenes as _an_scenes,
+        usage as _an_usage,
+        foreshadowing as _an_foreshadowing,
+    )
+    from src.api.websocket import analysis_ws as _an_analysis_ws, chat_ws as _an_chat_ws
+
+    for _r in (
+        _an_novels.router,
+        _an_chapters.router,
+        _an_chapters.bookmark_router,
+        _an_entities.router,
+        _an_entity_overrides.router,
+        _an_graph.router,
+        _an_map.router,
+        _an_timeline.router,
+        _an_factions.router,
+        _an_chat.router,
+        _an_analysis.router,
+        _an_settings.router,
+        _an_encyclopedia.router,
+        _an_world_structure.router,
+        _an_prescan.router,
+        _an_conflicts.router,
+        _an_scenes.router,
+        _an_usage.router,
+        _an_foreshadowing.router,
+        _an_analysis_ws.router,
+        _an_chat_ws.router,
+    ):
+        app.include_router(_r, prefix="/api/analysis")
+    logger.info("作品分析引擎路由已并入 /api/analysis")
 except Exception as exc:
-    logger.warning("作品分析引擎挂载失败: %s", exc)
+    logger.warning("作品分析引擎路由并入失败: %s", exc)
 
 
 # 健康检查（无鉴权，给负载均衡探活用）

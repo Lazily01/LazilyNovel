@@ -31,7 +31,7 @@ LazilyNovel/
 │   │   ├── models/             SQLAlchemy 模型
 │   │   ├── schemas/            Pydantic 请求/响应 schema
 │   │   ├── routers/            22+ 个路由（按业务划分）
-│   │   ├── services/           27 个业务服务（Graphiti / 拆书 / 推演 / 漫画 ...）
+│   │   ├── services/           业务服务（作品记忆 / 拆书 / AI 对话 / 漫画 ...）
 │   │   ├── deps.py             依赖注入（鉴权 / ownership 校验）
 │   │   ├── exceptions.py       AppError 统一异常体系
 │   │   └── utils/              工具函数（base64 / utc_now / ...）
@@ -51,7 +51,7 @@ LazilyNovel/
 │   │   ├── useSkin.ts          皮肤切换
 │   │   └── index.css           Tailwind 入口 + 皮肤变量 + utility
 │   └── logs/
-├── docker-compose.yml          全栈容器化编排（postgres / neo4j / backend / frontend）
+├── docker-compose.yml          全栈容器化编排（postgres / backend / frontend）
 ├── start.command               一键启动（macOS / Linux）
 ├── install.bat / start.bat     Windows 一键启动
 ├── .env.example                环境变量样例
@@ -69,8 +69,7 @@ LazilyNovel/
 
 - **Python 3.11+**（已知兼容 3.12）
 - **Node 18+**（前端 Vite 8 + React 19）
-- **Docker**（运行 Neo4j 知识图谱；不装也能跑，但图谱功能不可用）
-- **Ollama**（默认的 Embedding 提供方，模型 `bge-m3`；不想装可改 `EMBEDDING_PROVIDER=local` 用 sentence-transformers，首次会下载 2GB）
+- **Docker**（可选：用容器跑 Postgres；本机已有 Postgres 或临时用 SQLite 则不需要）
 
 ### 1. 拉代码 & 配置环境变量
 
@@ -81,7 +80,6 @@ cp .env.example backend/.env
 
 # 至少要改：
 #   SECRET_KEY  ← Fernet 密钥，生成方式见下文
-#   NEO4J_PASSWORD  ← 不再用默认值
 #   DATABASE_URL  ← 默认 Postgres，本机离线开发可改 sqlite:///./lazilynovel.db
 ```
 
@@ -91,14 +89,7 @@ cp .env.example backend/.env
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-### 2. 启动 Neo4j
-
-```bash
-docker compose up -d neo4j
-# 浏览器 UI: http://localhost:7474
-```
-
-### 3. 启动后端
+### 2. 启动后端
 
 ```bash
 cd backend
@@ -115,7 +106,7 @@ python -m app.main
 # /api/docs 是 Swagger UI（仅 dev/test 暴露）
 ```
 
-### 4. 启动前端
+### 3. 启动前端
 
 ```bash
 cd frontend
@@ -124,9 +115,9 @@ npm run dev
 # 默认 http://localhost:5173
 ```
 
-### 5. 一键启动（macOS）
+### 4. 一键启动（macOS）
 
-如果上面太繁琐，根目录有 `start.command`：会清理旧端口、起 Neo4j、起后端、起前端，并自动打开浏览器。
+如果上面太繁琐，根目录有 `start.command`：会清理旧端口、起后端、起前端，并自动打开浏览器。
 
 ```bash
 ./start.command
@@ -144,9 +135,7 @@ npm run dev
 | `SECRET_KEY` | （dev 占位） | Fernet 密钥，加密存储用户的 LLM API Key |
 | `DATABASE_URL` | Postgres | `prod` 拒绝 SQLite |
 | `CORS_ORIGINS` | localhost | `prod` 拒绝 `*` |
-| `NEO4J_PASSWORD` | `lazilynovel2024` | `prod` 拒绝默认值 |
 | `RATE_LIMIT_ENABLED` | `false` | 启用前必须配 `REDIS_URL` |
-| `EMBEDDING_PROVIDER` | `ollama` | `ollama` / `local` / `api` |
 
 ### prod 启动校验
 
@@ -155,7 +144,6 @@ npm run dev
 1. `SECRET_KEY` 仍含 `dev-secret-key`
 2. `DATABASE_URL` 以 `sqlite` 开头
 3. `CORS_ORIGINS` 含 `*`
-4. `NEO4J_PASSWORD` 仍是 `lazilynovel2024`（在 `GRAPHITI_ENABLED=true` 时检查）
 
 ---
 
@@ -206,7 +194,7 @@ npx vitest run       # 组件/单元测试
 
 测试覆盖：鉴权依赖 / Fernet 加解密 / 限流滑动窗口 / 拆书核心正则 / AppError 体系（后端），组件渲染 / hooks 行为（前端）。
 
-> 注意：目前后端测试为单元测试，尚未覆盖 HTTP 端点 / SSE / LLM 调用 / 图谱灌入等集成路径。
+> 注意：目前后端测试为单元测试，尚未覆盖 HTTP 端点 / SSE / LLM 调用 / 事实抽取等集成路径。
 
 ---
 

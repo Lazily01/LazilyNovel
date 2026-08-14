@@ -203,14 +203,12 @@ class CheckResult:
 @dataclass
 class DiagnosticsResult:
     text_llm: CheckResult = field(default_factory=lambda: CheckResult(name="文本LLM", ok=False))
-    embedding: CheckResult = field(default_factory=lambda: CheckResult(name="Embedding", ok=False))
-    neo4j: CheckResult = field(default_factory=lambda: CheckResult(name="Neo4j图数据库", ok=False))
-    mini_extraction: CheckResult = field(default_factory=lambda: CheckResult(name="实体提取测试", ok=False))
+    analyzer: CheckResult = field(default_factory=lambda: CheckResult(name="作品分析引擎", ok=False))
     overall_ok: bool = False
 
     def to_dict(self):
         return {
-            "checks": [asdict(self.text_llm), asdict(self.embedding), asdict(self.neo4j), asdict(self.mini_extraction)],
+            "checks": [asdict(self.text_llm), asdict(self.analyzer)],
             "overall_ok": self.overall_ok,
         }
 
@@ -221,7 +219,7 @@ SAMPLE_TEXT = """秦朝从面试公司里出来，一脸沮丧。他母亲难产
 
 @router.post("/diagnostics", response_model=dict)
 async def run_diagnostics(user: User = Depends(get_current_user)):
-    """运行知识图谱全链路诊断：文本LLM → Embedding → Neo4j → 实体提取。"""
+    """运行全链路诊断：文本LLM → 作品分析引擎。"""
     result = DiagnosticsResult()
 
     # 1. 文本 LLM 连通性
@@ -229,30 +227,14 @@ async def run_diagnostics(user: User = Depends(get_current_user)):
     result.text_llm = await _check_text_llm()
     result.text_llm.latency_ms = round((time.monotonic() - t0) * 1000)
 
-    # 2. Embedding 连通性
+    # 2. 作品分析引擎（analyzer 表 + 事实库）
     t0 = time.monotonic()
-    result.embedding = await _check_embedding()
-    result.embedding.latency_ms = round((time.monotonic() - t0) * 1000)
-
-    # 3. Neo4j 连通性
-    t0 = time.monotonic()
-    result.neo4j = await _check_neo4j()
-    result.neo4j.latency_ms = round((time.monotonic() - t0) * 1000)
-
-    # 4. 迷你提取测试（仅当前三步都通过时执行）
-    if result.text_llm.ok and result.embedding.ok and result.neo4j.ok:
-        t0 = time.monotonic()
-        result.mini_extraction = await _check_extraction()
-        result.mini_extraction.latency_ms = round((time.monotonic() - t0) * 1000)
-    else:
-        result.mini_extraction = CheckResult(
-            name="实体提取测试", ok=False,
-            detail="前置检查未通过，跳过提取测试",
-        )
+    result.analyzer = await _check_analyzer()
+    result.analyzer.latency_ms = round((time.monotonic() - t0) * 1000)
 
     result.overall_ok = all([
-        result.text_llm.ok, result.embedding.ok,
-        result.neo4j.ok, result.mini_extraction.ok,
+        result.text_llm.ok,
+        result.analyzer.ok,
     ])
     return result.to_dict()
 
@@ -299,105 +281,21 @@ async def _check_text_llm() -> CheckResult:
         return CheckResult(name="文本LLM", ok=False, detail=f"{type(e).__name__}: {e}")
 
 
-async def _check_embedding() -> CheckResult:
-    """测试 embedding 连通性：优先 UI 端点，其次 build_embedder_auto。"""
-    from app.core.database import SessionLocal
-    from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
-    from app.services import llm_endpoint_service, embedding_service
-
-    db = SessionLocal()
+async def _check_analyzer() -> CheckResult:
+    """测试作品分析引擎：analyzer 事实表可访问 + 事实抽取管线可用。"""
     try:
-        emb_ep = db.query(LLMEndpoint).filter(
-            LLMEndpoint.is_active == True,  # noqa: E712
-            LLMEndpoint.kind == LLMEndpointKind.embedding,
-        ).first()
-        if emb_ep:
-            api_key = llm_endpoint_service.decode_api_key(emb_ep)
-            embedder = embedding_service.build_embedder_from_endpoint(
-                base_url=emb_ep.base_url, api_key=api_key, model=emb_ep.model,
-            )
-        else:
-            embedder = embedding_service.build_embedder_auto()
-    finally:
-        db.close()
+        from src.db.database import engine as analyzer_engine
+        from sqlalchemy import text as _text
 
-    if embedder is None:
-        return CheckResult(name="Embedding", ok=False, detail="无法创建 embedding 实例")
-
-    try:
-        vec = await embedder.create(["ping"])
-        # OllamaEmbedder 返回 list[float]；其他返回 list[list[float]]
-        dim = len(vec[0]) if vec and isinstance(vec[0], list) else (len(vec) if vec else 0)
-        return CheckResult(name="Embedding", ok=dim > 0, detail=f"向量维度 {dim}")
-    except Exception as e:
-        return CheckResult(name="Embedding", ok=False, detail=f"{type(e).__name__}: {e}")
-
-
-async def _check_neo4j() -> CheckResult:
-    """测试 Neo4j 连通性。"""
-    from neo4j import GraphDatabase
-    from app.core.config import settings
-
-    try:
-        driver = GraphDatabase.driver(settings.neo4j_uri, auth=(settings.neo4j_user, settings.neo4j_password))
-        try:
-            with driver.session() as session:
-                result = session.run("RETURN 1 AS n")
-                record = result.single()
-                if record and record["n"] == 1:
-                    return CheckResult(name="Neo4j图数据库", ok=True, detail="连接正常")
-                return CheckResult(name="Neo4j图数据库", ok=False, detail="查询返回异常")
-        finally:
-            driver.close()  # M10：driver 含连接池，必须 close，否则每次诊断泄漏
-    except Exception as e:
-        return CheckResult(name="Neo4j图数据库", ok=False, detail=f"{type(e).__name__}: {e}")
-
-
-async def _check_extraction() -> CheckResult:
-    """用示例文本做一次完整的实体提取，验证 Graphiti 全链路。"""
-    import uuid
-    from datetime import datetime, timezone
-
-    from graphiti_core.nodes import EpisodeType
-
-    from app.services.novel_graph_service import (
-        NOVEL_EDGE_TYPE_MAP,
-        NOVEL_EDGE_TYPES,
-        NOVEL_ENTITY_TYPES,
-        NOVEL_EXTRACTION_INSTRUCTIONS,
-        get_graphiti,
-    )
-
-    graphiti = await get_graphiti()
-    if graphiti is None:
-        return CheckResult(name="实体提取测试", ok=False, detail="Graphiti 未初始化")
-
-    try:
-        result = await graphiti.add_episode(
-            name=f"诊断测试-{uuid.uuid4().hex[:6]}",
-            episode_body=SAMPLE_TEXT,
-            source_description="系统诊断自动测试",
-            reference_time=datetime.now(timezone.utc),
-            source=EpisodeType.text,
-            group_id="diagnostics-test",
-            entity_types=NOVEL_ENTITY_TYPES,
-            edge_types=NOVEL_EDGE_TYPES,
-            edge_type_map=NOVEL_EDGE_TYPE_MAP,
-            custom_extraction_instructions=NOVEL_EXTRACTION_INSTRUCTIONS,
-            previous_episode_uuids=None,
-        )
-        n_nodes = len(result.nodes) if result.nodes else 0
-        n_edges = len(result.edges) if result.edges else 0
-        if n_nodes == 0 and n_edges == 0:
-            # 可能是文本 LLM 不支持结构化输出
+        async with analyzer_engine.connect() as conn:
+            row = await conn.execute(_text("SELECT 1"))
+            if row.scalar() != 1:
+                return CheckResult(name="作品分析引擎", ok=False, detail="数据库查询异常")
+            chapters = await conn.execute(_text("SELECT COUNT(*) FROM analyzer_chapters"))
+            facts = await conn.execute(_text("SELECT COUNT(*) FROM analyzer_chapter_facts"))
             return CheckResult(
-                name="实体提取测试", ok=False,
-                detail="提取到 0 个实体 & 0 条关系，文本 LLM 可能不支持 json_schema 结构化输出",
+                name="作品分析引擎", ok=True,
+                detail=f"已分析章节 {chapters.scalar()}，事实记录 {facts.scalar()}",
             )
-        nodes_preview = ", ".join(n.name for n in (result.nodes or [])[:5])
-        return CheckResult(
-            name="实体提取测试", ok=True,
-            detail=f"提取 {n_nodes} 实体, {n_edges} 关系: {nodes_preview}",
-        )
     except Exception as e:
-        return CheckResult(name="实体提取测试", ok=False, detail=f"{type(e).__name__}: {e}")
+        return CheckResult(name="作品分析引擎", ok=False, detail=f"{type(e).__name__}: {e}")

@@ -6,23 +6,17 @@ import type {
   ChapterContent,
   ChapterEntity,
   ChatMessage,
-  CleanAndReSplitRequest,
-  ConfirmImportRequest,
   Conversation,
   EntityDictionaryResponse,
   EntitySummary,
   EntityOverride,
   EnvironmentCheck,
   HierarchyRebuildResult,
-  ImportPreview,
   MapData,
   Novel,
   NovelsListResponse,
   OverrideType,
   PrescanStatusResponse,
-  ReSplitRequest,
-  SplitModesResponse,
-  UploadPreviewResponse,
   UserState,
   WorldStructureData,
   WorldStructureOverride,
@@ -31,9 +25,9 @@ import { isTauri, getSidecarBaseUrl } from "./sidecarBridge"
 
 function getBase(): string {
   if (isTauri) return `${getSidecarBaseUrl()}/api`
-  // VITE_API_BASE: 部署为子应用时前缀（如 /analyzer），build 时注入
-  const sub = (import.meta.env.VITE_API_BASE as string) || ""
-  return `${sub}/api`
+  // 作品分析引擎已并入主应用 API：VITE_API_BASE=/api/analysis（build 时注入）
+  const sub = (import.meta.env.VITE_API_BASE as string) || "/api/analysis"
+  return sub
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -57,60 +51,6 @@ export function fetchNovel(novelId: string): Promise<Novel> {
 
 export function deleteNovel(novelId: string): Promise<{ ok: boolean }> {
   return apiFetch<{ ok: boolean }>(`/novels/${novelId}`, { method: "DELETE" })
-}
-
-export async function uploadNovel(file: File): Promise<UploadPreviewResponse> {
-  const form = new FormData()
-  form.append("file", file)
-  const res = await fetch(`${getBase()}/novels/upload`, {
-    method: "POST",
-    body: form,
-  })
-  if (!res.ok) {
-    const body = await res.json().catch(() => null)
-    throw new Error(body?.detail ?? `上传失败: ${res.status}`)
-  }
-  return res.json() as Promise<UploadPreviewResponse>
-}
-
-export function uploadNovelWithProgress(
-  file: File,
-  onProgress: (pct: number) => void,
-): Promise<UploadPreviewResponse> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest()
-    const form = new FormData()
-    form.append("file", file)
-
-    xhr.upload.addEventListener("progress", (e) => {
-      if (e.lengthComputable) {
-        onProgress(Math.round((e.loaded / e.total) * 100))
-      }
-    })
-
-    xhr.addEventListener("load", () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        try {
-          resolve(JSON.parse(xhr.responseText) as UploadPreviewResponse)
-        } catch {
-          reject(new Error("解析响应失败"))
-        }
-      } else {
-        try {
-          const body = JSON.parse(xhr.responseText)
-          reject(new Error(body?.detail ?? `上传失败: ${xhr.status}`))
-        } catch {
-          reject(new Error(`上传失败: ${xhr.status}`))
-        }
-      }
-    })
-
-    xhr.addEventListener("error", () => reject(new Error("网络错误")))
-    xhr.addEventListener("abort", () => reject(new Error("上传已取消")))
-
-    xhr.open("POST", `${getBase()}/novels/upload`)
-    xhr.send(form)
-  })
 }
 
 export function checkEnvironment(): Promise<EnvironmentCheck> {
@@ -273,47 +213,6 @@ export function setBudget(monthlyCny: number): Promise<{ success: boolean; month
   return apiFetch("/settings/budget", {
     method: "POST",
     body: JSON.stringify({ monthly_budget_cny: monthlyCny }),
-  })
-}
-
-export function confirmImport(req: ConfirmImportRequest): Promise<Novel> {
-  return apiFetch<Novel>("/novels/confirm", {
-    method: "POST",
-    body: JSON.stringify(req),
-  })
-}
-
-export function fetchSplitModes(): Promise<SplitModesResponse> {
-  return apiFetch<SplitModesResponse>("/novels/split-modes")
-}
-
-export function reSplitChapters(req: ReSplitRequest): Promise<UploadPreviewResponse> {
-  return apiFetch<UploadPreviewResponse>("/novels/re-split", {
-    method: "POST",
-    body: JSON.stringify(req),
-  })
-}
-
-export function inferPattern(req: { file_hash: string; split_points: number[] }): Promise<{
-  inferred_regex: string | null
-  match_count?: number
-  message: string
-  preview: UploadPreviewResponse
-}> {
-  return apiFetch("/novels/infer-pattern", {
-    method: "POST",
-    body: JSON.stringify(req),
-  })
-}
-
-export function fetchRawText(fileHash: string): Promise<{ text: string }> {
-  return apiFetch<{ text: string }>(`/novels/raw-text/${encodeURIComponent(fileHash)}`)
-}
-
-export function cleanAndResplit(req: CleanAndReSplitRequest): Promise<UploadPreviewResponse> {
-  return apiFetch<UploadPreviewResponse>("/novels/clean-and-resplit", {
-    method: "POST",
-    body: JSON.stringify(req),
   })
 }
 
@@ -750,6 +649,24 @@ export function fetchFactionsData(
   return apiFetch(`/novels/${novelId}/factions${rangeParams(start, end)}`)
 }
 
+// ── Foreshadowing ───────────────────────────────
+
+export interface ForeshadowingItem {
+  name: string
+  content: string
+  status: string // pending(待回收) / paid_off(已回收) / dropped(已废弃)
+  first_chapter: number
+  last_chapter: number
+  related: string[]
+  chapter_count: number
+}
+
+export function fetchForeshadowing(
+  novelId: string,
+): Promise<{ foreshadowing: ForeshadowingItem[]; total: number }> {
+  return apiFetch(`/novels/${novelId}/foreshadowing`)
+}
+
 // ── Scenes (Screenplay Mode) ─────────────────────
 
 export function fetchChapterScenes(
@@ -784,14 +701,14 @@ export function patchAnalysisTask(
   taskId: string,
   status: "paused" | "running" | "cancelled",
 ): Promise<{ task_id: string; status: string }> {
-  return apiFetch(`/analysis/${taskId}`, {
+  return apiFetch(`/tasks/${taskId}`, {
     method: "PATCH",
     body: JSON.stringify({ status }),
   })
 }
 
 export function getAnalysisTask(taskId: string): Promise<AnalysisTask> {
-  return apiFetch<AnalysisTask>(`/analysis/${taskId}`)
+  return apiFetch<AnalysisTask>(`/tasks/${taskId}`)
 }
 
 export function getLatestAnalysisTask(
@@ -822,7 +739,7 @@ export function retryFailedChapters(
 export function fetchActiveAnalyses(): Promise<{
   items: { novel_id: string; status: "running" | "paused" }[]
 }> {
-  return apiFetch(`/analysis/active`)
+  return apiFetch(`/active`)
 }
 
 export function fetchCostDetail(
@@ -897,10 +814,6 @@ export function fetchMessages(
   return apiFetch(`/conversations/${conversationId}/messages`)
 }
 
-export function exportConversationUrl(conversationId: string): string {
-  return `${getBase()}/conversations/${conversationId}/export`
-}
-
 // ── Encyclopedia ─────────────────────────────
 
 export function fetchEncyclopediaStats(
@@ -948,141 +861,3 @@ export function fetchLocationConflicts(
   return apiFetch(`/novels/${novelId}/encyclopedia/location-conflicts`)
 }
 
-// ── Series Bible ────────────────────────────────
-
-export async function exportSeriesBible(
-  novelId: string,
-  req?: import("./types").SeriesBibleRequest,
-): Promise<void> {
-  const res = await fetch(`${getBase()}/novels/${novelId}/series-bible/export`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(req ?? {}),
-  })
-  if (!res.ok) {
-    const body = await res.json().catch(() => null)
-    throw new Error(body?.detail ?? `导出失败: ${res.status}`)
-  }
-  const blob = await res.blob()
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement("a")
-  a.href = url
-  const defaultName = req?.format === "docx"
-    ? "设定集.docx"
-    : req?.format === "xlsx"
-      ? "设定集.xlsx"
-      : req?.format === "pdf"
-        ? "设定集.pdf"
-        : "设定集.md"
-  a.download = decodeURIComponent(
-    res.headers.get("Content-Disposition")?.match(/filename\*=UTF-8''(.+)/)?.[1] ?? defaultName,
-  )
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
-}
-
-// ── Export / Import ─────────────────────────────
-
-export function exportNovelUrl(novelId: string): string {
-  return `${getBase()}/novels/${novelId}/export`
-}
-
-export function exportNovelAirUrl(novelId: string): string {
-  return `${getBase()}/novels/${novelId}/export?format=air`
-}
-
-export function exportNovelMarkdownUrl(novelId: string): string {
-  return `${getBase()}/novels/${novelId}/export?format=markdown`
-}
-
-export function exportAllConversationsUrl(novelId: string): string {
-  return `${getBase()}/novels/${novelId}/conversations/export`
-}
-
-export async function previewImport(file: File): Promise<ImportPreview> {
-  const form = new FormData()
-  form.append("file", file)
-  const res = await fetch(`${getBase()}/novels/import/preview`, {
-    method: "POST",
-    body: form,
-  })
-  if (!res.ok) {
-    const body = await res.json().catch(() => null)
-    throw new Error(body?.detail ?? `Preview failed: ${res.status}`)
-  }
-  return res.json() as Promise<ImportPreview>
-}
-
-export async function confirmDataImport(
-  file: File,
-  overwrite: boolean = false,
-): Promise<Record<string, unknown>> {
-  const form = new FormData()
-  form.append("file", file)
-  const res = await fetch(
-    `${getBase()}/novels/import/confirm?overwrite=${overwrite}`,
-    { method: "POST", body: form },
-  )
-  if (!res.ok) {
-    const body = await res.json().catch(() => null)
-    throw new Error(body?.detail ?? `Import failed: ${res.status}`)
-  }
-  return res.json() as Promise<Record<string, unknown>>
-}
-
-// ── Full Backup ──────────────────────────────────
-
-export function backupExportUrl(): string {
-  return `${getBase()}/backup/export`
-}
-
-export async function downloadBackupExport(): Promise<void> {
-  const res = await fetch(backupExportUrl())
-  if (!res.ok) throw new Error(`备份导出失败: ${res.status}`)
-  const blob = await res.blob()
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement("a")
-  a.href = url
-  const cd = res.headers.get("content-disposition")
-  const match = cd?.match(/filename="?([^"]+)"?/)
-  a.download = match?.[1] ?? "lazilynovel-analysis-backup.zip"
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
-}
-
-export async function previewBackupImport(
-  file: File,
-): Promise<import("./types").BackupPreview> {
-  const form = new FormData()
-  form.append("file", file)
-  const res = await fetch(`${getBase()}/backup/import/preview`, {
-    method: "POST",
-    body: form,
-  })
-  if (!res.ok) {
-    const body = await res.json().catch(() => null)
-    throw new Error(body?.detail ?? `预览失败: ${res.status}`)
-  }
-  return res.json() as Promise<import("./types").BackupPreview>
-}
-
-export async function confirmBackupImport(
-  file: File,
-  conflictMode: "skip" | "overwrite" = "skip",
-): Promise<import("./types").BackupImportResult> {
-  const form = new FormData()
-  form.append("file", file)
-  const res = await fetch(
-    `${getBase()}/backup/import/confirm?conflict_mode=${conflictMode}`,
-    { method: "POST", body: form },
-  )
-  if (!res.ok) {
-    const body = await res.json().catch(() => null)
-    throw new Error(body?.detail ?? `导入失败: ${res.status}`)
-  }
-  return res.json() as Promise<import("./types").BackupImportResult>
-}

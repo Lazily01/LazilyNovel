@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 from src.db import novel_store
 from src.services.visualization_service import get_graph_data, get_analyzed_range
 
-router = APIRouter(prefix="/api/novels/{novel_id}/graph", tags=["graph"])
+router = APIRouter(prefix="/novels/{novel_id}/graph", tags=["graph"])
 
 
 @router.get("")

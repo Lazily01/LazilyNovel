@@ -9,7 +9,7 @@ from src.db import chapter_store, novel_store
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/novels/{novel_id}", tags=["chapters"])
+router = APIRouter(prefix="/novels/{novel_id}", tags=["chapters"])
 
 
 @router.get("/chapters")
@@ -149,7 +149,7 @@ async def create_bookmark(novel_id: str, req: BookmarkRequest):
 
 
 # Separate router for bookmark delete (no novel_id prefix needed)
-bookmark_router = APIRouter(prefix="/api", tags=["bookmarks"])
+bookmark_router = APIRouter(prefix="", tags=["bookmarks"])
 
 
 @bookmark_router.delete("/bookmarks/{bookmark_id}")

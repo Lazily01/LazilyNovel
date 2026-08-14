@@ -6,16 +6,13 @@ from app.routers.analysis_results import router as analysis_results_router
 from app.routers.audio import router as audio_router
 from app.routers.auth import router as auth_router
 from app.routers.chapters import router as chapters_router
-from app.routers.character import router as character_router
 from app.routers.general_drafts import router as general_drafts_router
 from app.routers.graph import router as graph_router
 from app.routers.import_export import router as import_export_router
 from app.routers.llm_endpoints import router as llm_endpoints_router
 from app.routers.manga import router as manga_router
 from app.routers.outlines import router as outlines_router
-from app.routers.prediction import router as prediction_router
 from app.routers.refs import router as refs_router
-from app.routers.reports import router as reports_router
 from app.routers.script import chapter_router as script_chapter_router, story_router as script_story_router
 from app.routers.stories import router as stories_router
 from app.routers.system import router as system_router
@@ -44,9 +41,6 @@ ALL_ROUTERS = [
     script_chapter_router,    # /api/chapters/{id}/storyboard-script
     audio_router,              # /api/tts + /api/audio + /api/stories/{id}/audiobook
     graph_router,
-    prediction_router,
-    character_router,
-    reports_router,
     ai_router,
     ai_conversations_router,  # /api/stories/{id}/conversations + /api/conversations/{id}
     volumes_router,

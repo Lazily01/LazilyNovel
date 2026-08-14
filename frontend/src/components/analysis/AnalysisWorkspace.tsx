@@ -2,9 +2,10 @@
  * AnalysisWorkspace：把作品分析引擎的完整体验嵌进主应用壳。
  *
  * 参照项目（长篇小说测试）web 模式路由结构：
- *   /analysis/:novelId  /read/:novelId  /graph/:novelId  /map/:novelId
+ * 路由结构（并入主应用后保留的页面）：
+ *   /analysis/:novelId  /graph/:novelId  /map/:novelId
  *   /timeline/:novelId /factions/:novelId /encyclopedia/:novelId
- *   /chat/:novelId /conflicts/:novelId /export/:novelId
+ *   /foreshadowing/:novelId /scenes/:novelId /chat/:novelId /conflicts/:novelId
  * 由 AnalysisLayout（顶部导航：原文/分析/时间线/图谱/地图/百科/势力/问答/冲突/导出）包裹。
  *
  * 这里用 MemoryRouter 注入 novelId 路径，AnalysisLayout 从 pathname 提取 novelId。
@@ -19,16 +20,15 @@ const AnalysisLayout = lazy(() =>
   import('@/app/AnalysisLayout').then((m) => ({ default: m.AnalysisLayout })),
 );
 const AnalysisPage = lazy(() => import('@/pages/AnalysisPage'));
-const ReadingPage = lazy(() => import('@/pages/ReadingPage'));
 const GraphPage = lazy(() => import('@/pages/GraphPage'));
 const MapPage = lazy(() => import('@/pages/MapPage'));
 const TimelinePage = lazy(() => import('@/pages/TimelinePage'));
 const FactionsPage = lazy(() => import('@/pages/FactionsPage'));
 const EncyclopediaPage = lazy(() => import('@/pages/EncyclopediaPage'));
 const ForeshadowingPage = lazy(() => import('@/pages/ForeshadowingPage'));
+const ScenesPage = lazy(() => import('@/pages/ScenesPage'));
 const ChatPage = lazy(() => import('@/pages/ChatPage'));
 const ConflictsPage = lazy(() => import('@/pages/ConflictsPage'));
-const ExportPage = lazy(() => import('@/pages/ExportPage'));
 
 function Loading() {
   return (
@@ -63,16 +63,15 @@ export default function AnalysisWorkspace({ novelId, onBack }: Props) {
         <Route path="/" element={<BackToShelf onBack={onBack} />} />
         <Route element={<SuspenseWrapper><AnalysisLayout /></SuspenseWrapper>}>
           <Route path="/analysis/:novelId" element={<SuspenseWrapper><AnalysisPage /></SuspenseWrapper>} />
-          <Route path="/read/:novelId" element={<SuspenseWrapper><ReadingPage /></SuspenseWrapper>} />
           <Route path="/graph/:novelId" element={<SuspenseWrapper><GraphPage /></SuspenseWrapper>} />
           <Route path="/map/:novelId" element={<SuspenseWrapper><MapPage /></SuspenseWrapper>} />
           <Route path="/timeline/:novelId" element={<SuspenseWrapper><TimelinePage /></SuspenseWrapper>} />
           <Route path="/factions/:novelId" element={<SuspenseWrapper><FactionsPage /></SuspenseWrapper>} />
           <Route path="/encyclopedia/:novelId" element={<SuspenseWrapper><EncyclopediaPage /></SuspenseWrapper>} />
           <Route path="/foreshadowing/:novelId" element={<SuspenseWrapper><ForeshadowingPage /></SuspenseWrapper>} />
+          <Route path="/scenes/:novelId" element={<SuspenseWrapper><ScenesPage /></SuspenseWrapper>} />
           <Route path="/chat/:novelId" element={<SuspenseWrapper><ChatPage /></SuspenseWrapper>} />
           <Route path="/conflicts/:novelId" element={<SuspenseWrapper><ConflictsPage /></SuspenseWrapper>} />
-          <Route path="/export/:novelId" element={<SuspenseWrapper><ExportPage /></SuspenseWrapper>} />
         </Route>
       </Routes>
     </MemoryRouter>
