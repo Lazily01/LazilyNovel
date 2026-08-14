@@ -86,31 +86,6 @@ class Settings(BaseSettings):
     rate_limit_ai_image: str = "10/minute"
     redis_url: str = ""  # 留空则使用进程内存 storage
 
-    # ─── 知识图谱（Neo4j + Graphiti）──────────────────────
-    neo4j_uri: str = "bolt://localhost:7687"
-    neo4j_user: str = "neo4j"
-    # 本机默认值仅供首次启动；prod 启动校验会强制要求修改（见 main.py 的 _validate_prod_secrets）
-    neo4j_password: str = "lazilynovel2024"
-    graphiti_enabled: bool = True
-    # 图谱构建并行度：1 保证前后章节上下文完全连续（质量最优，最慢）；
-    # 4 是速度与质量的平衡点——同批章节看不到彼此刚抽取的实体，
-    # 但跨批上下文仍链接，中小篇幅几乎无损，大部头提速明显。
-    graph_parallel_batch: int = 4
-
-    # ─── Embedding（图谱向量化）──────────────────────────
-    # provider: "ollama"=Ollama 本地 bge-m3, "local"=sentence-transformers BGE-M3, "api"=远程端点
-    embedding_provider: Literal["ollama", "local", "api"] = "ollama"
-    # Ollama 模型名（provider=ollama 时生效）
-    embedding_ollama_model: str = "bge-m3"
-    # 本地模型（provider=local 时生效，首次用会自动下载 ~2GB）
-    embedding_local_model: str = "BAAI/bge-m3"
-    # 远程 API（provider=api 时生效）
-    embedding_api_base_url: str = ""
-    embedding_api_key: str = ""
-    embedding_api_model: str = "text-embedding-3-small"
-    # 向量维度（bge-m3=1024，OpenAI small=1536）
-    embedding_dim: int = 1024
-
     # ─── 文件存储 ─────────────────────────────────────────
     storage_backend: Literal["local", "s3"] = "local"
     storage_local_root: Path = BACKEND_DIR / "manga_outputs"

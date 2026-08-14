@@ -157,7 +157,7 @@ export function SceneCard({
   )
 }
 
-// ── Scene Panel (right sidebar for ReadingPage) ─
+// ── Scene Panel (剧本场景列表，ScenesPage 使用) ─
 
 const FILTER_TONES = ["战斗", "紧张", "悲伤", "欢乐", "平静"] as const
 

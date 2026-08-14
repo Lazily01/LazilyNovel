@@ -6,7 +6,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { streamAIChat } from '../../api';
-import { listGraphCharacters, type GraphCharacter } from '../../lib/api/stories';
+import {
+  getGraphStatus,
+  listGraphCharacters,
+  type GraphCharacter,
+} from '../../lib/api/stories';
 import type { CharacterOption, CharacterRoleType, WriteMode } from './types';
 import type { useCharacterPanelState } from './useCharacterPanelState';
 
@@ -24,7 +28,7 @@ export function useCharacterCRUD({ characterPanel, setWriteMode, storyId }: Opts
   } = characterPanel;
   const [generatingRole, setGeneratingRole] = useState<CharacterRoleType | null>(null);
 
-  // ── 图谱角色同步：首次加载时从 Neo4j 拉已发现角色 ──
+  // ── 作品记忆角色同步：首次加载时从记忆（事实层）拉已发现角色 ──
   // M25：用 syncedStoryId ref 取代 characters.length 守卫，避免用户删空角色后触发重新导入。
   const syncedStoryId = useRef<number | null>(null);
   useEffect(() => {
@@ -33,8 +37,9 @@ export function useCharacterCRUD({ characterPanel, setWriteMode, storyId }: Opts
     let cancelled = false;
     (async () => {
       try {
-        const built = localStorage.getItem(`graphBuilt:${storyId}`);
-        if (!built) return;
+        // 记忆尚未同步（无分析数据）时不拉取，避免空请求
+        const status = await getGraphStatus(storyId);
+        if (cancelled || !status.built) return;
         const { characters: discovered } = await listGraphCharacters(storyId);
         if (cancelled || !discovered?.length) return;
         setCharacters((prev) => {

@@ -6,8 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-import app.services.novel_graph_service as ngs
-from app.services import memory_inject
+from app.services import memory_facts, memory_inject
 
 _FAKE_WORLD = {
     "characters": [
@@ -30,7 +29,11 @@ def _mock_world(monkeypatch):
     async def fake_world(story_id):
         return _FAKE_WORLD
 
-    monkeypatch.setattr(ngs, "get_story_world_state", fake_world)
+    async def fake_search(story_id, query, num_results=20):
+        return {"nodes": [], "edges": [], "episodes": []}
+
+    monkeypatch.setattr(memory_facts, "get_story_world_state", fake_world)
+    monkeypatch.setattr(memory_facts, "search_graph", fake_search)
 
 
 @pytest.mark.asyncio

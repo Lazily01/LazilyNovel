@@ -96,9 +96,6 @@ export {
   deleteStory,
   getStoryCharacters,
   saveStoryCharacters,
-  // 知识图谱
-  listGraphEntities,
-  searchStoryGraph,
   // 卷
   listVolumes,
   createVolume,

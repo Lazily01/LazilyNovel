@@ -12,7 +12,6 @@ psycopg2-binary==2.9.9
 asyncpg==0.29.0
 
 # ─── 数据校验 / 配置 ─────────────────────────────────
-# pydantic：graphiti-core 0.29.x 要求 >= 2.11.5
 pydantic>=2.11.5,<3.0.0
 pydantic-settings>=2.6.1,<3.0.0
 python-dotenv==1.0.1
@@ -47,15 +46,11 @@ EbookLib==0.20
 mobi==0.4.1
 beautifulsoup4==4.12.3
 
-# ─── 知识图谱 ──────────────────────────────────────────
-# 锁定 minor 版本：Graphiti 在 minor 版本间频繁改 API（add_episode 签名、返回字段、Client 构造）
-graphiti-core>=0.29.0,<0.30.0
-
 # ─── Agent 框架（ReACT 工具循环 / 结构化输出，替代手写文本协议） ─
 # pydantic-ai V2（2026-06 GA）：capabilities/harness 原语，支持 OpenAI 兼容端点 + Anthropic
 pydantic-ai>=2.0,<3.0
 
-# ─── 本地 Embedding（图谱向量化，中文 BGE-M3）────────
+# ─── 本地 Embedding（LLM 端点连通性测试用，中文 BGE-M3）────────
 # 仅在 embedding_provider=local 时需要（~2GB，含 torch），已移出主依赖以加速 CI/部署：
 #   需要本地向量化时手动安装：pip install sentence-transformers==3.3.1
 # 代码侧为函数内延迟 import，不安装也能跑（默认走 Ollama/API provider）

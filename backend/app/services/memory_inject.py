@@ -110,29 +110,29 @@ async def build_memory_injection(
 
     # 1) 语义检索优先：能抓住语义类问题（"主角和反派的矛盾怎么激化的"）
     try:
-        from app.services.graph_search import search_graph
+        from app.services import memory_facts
 
         sem_result = await asyncio.wait_for(
-            search_graph(story_id, user_message, num_results=10),
+            memory_facts.search_graph(story_id, user_message, num_results=10),
             timeout=timeout,
         )
         sem_lines = _format_semantic_results(sem_result)
         if sem_lines:
             text = "\n".join(sem_lines)[:max_chars]
-            return f"\n\n## 作品记忆（基于图谱语义检索）\n以下是与当前问题相关的作品设定，请基于这些事实回答，不要编造：\n{text}"
+            return f"\n\n## 作品记忆（基于作品事实检索）\n以下是与当前问题相关的作品设定，请基于这些事实回答，不要编造：\n{text}"
     except Exception as exc:
-        logger.debug("语义检索降级（图谱慢/不可用）: %s", exc)
+        logger.debug("事实检索降级（超时/不可用）: %s", exc)
 
     # 2) 降级：关键词匹配（原逻辑）
     try:
-        from app.services import novel_graph_service
+        from app.services import memory_facts
 
         world = await asyncio.wait_for(
-            novel_graph_service.get_story_world_state(story_id),
+            memory_facts.get_story_world_state(story_id),
             timeout=timeout,
         )
     except Exception as exc:
-        logger.debug("作品记忆注入降级（图谱慢/不可用）: %s", exc)
+        logger.debug("作品记忆注入降级（超时/不可用）: %s", exc)
         return ""
 
     keywords = _extract_keywords(user_message)

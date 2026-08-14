@@ -4,7 +4,6 @@ from sqlalchemy import text
 
 from src.db import main_app_bridge
 from src.db.database import get_connection, row_to_dict
-from src.utils.chapter_splitter import ChapterInfo
 
 
 async def ensure_novel_row(novel_id: str) -> bool:
@@ -46,83 +45,6 @@ async def ensure_novel_row(novel_id: str) -> bool:
     return True
 
 
-async def insert_novel(
-    novel_id: str,
-    title: str,
-    author: str | None,
-    file_hash: str,
-    total_chapters: int,
-    total_words: int,
-    conn=None,
-) -> None:
-    own_conn = conn is None
-    if own_conn:
-        conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                """
-                INSERT INTO analyzer_novels (id, title, author, file_hash, total_chapters, total_words)
-                VALUES (:id, :title, :author, :file_hash, :total_chapters, :total_words)
-                """
-            ),
-            {
-                "id": novel_id,
-                "title": title,
-                "author": author,
-                "file_hash": file_hash,
-                "total_chapters": total_chapters,
-                "total_words": total_words,
-            },
-        )
-        if own_conn:
-            await conn.commit()
-    finally:
-        if own_conn:
-            await conn.close()
-
-
-async def insert_chapters(
-    novel_id: str,
-    chapters: list[ChapterInfo],
-    excluded_nums: set[int] | None = None,
-    conn=None,
-) -> None:
-    own_conn = conn is None
-    if own_conn:
-        conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                """
-                INSERT INTO analyzer_chapters
-                    (novel_id, chapter_num, volume_num, volume_title, title, content, word_count, is_excluded)
-                VALUES (:novel_id, :chapter_num, :volume_num, :volume_title, :title, :content, :word_count, :is_excluded)
-                """
-            ),
-            [
-                {
-                    "novel_id": novel_id,
-                    "chapter_num": ch.chapter_num,
-                    "volume_num": ch.volume_num,
-                    "volume_title": ch.volume_title,
-                    "title": ch.title,
-                    "content": ch.content,
-                    "word_count": ch.word_count,
-                    "is_excluded": bool(
-                        excluded_nums and ch.chapter_num in excluded_nums
-                    ),
-                }
-                for ch in chapters
-            ],
-        )
-        if own_conn:
-            await conn.commit()
-    finally:
-        if own_conn:
-            await conn.close()
-
-
 async def list_novels() -> list[dict]:
     """书架:列出主应用故事,合并 analyzer 的分析进度/失败数/最近打开。
 
@@ -158,6 +80,14 @@ async def list_novels() -> list[dict]:
             d["novel_id"]: d
             for d in (dict(row._mapping) for row in result2.fetchall())
         }
+        # 简介：来自 analyzer_novels 镜像行的 synopsis
+        result3 = await conn.execute(
+            text("SELECT id, synopsis FROM analyzer_novels WHERE synopsis IS NOT NULL AND synopsis != ''")
+        )
+        synopsis_map = {
+            d["id"]: d["synopsis"]
+            for d in (dict(row._mapping) for row in result3.fetchall())
+        }
     finally:
         await conn.close()
 
@@ -184,6 +114,7 @@ async def list_novels() -> list[dict]:
                 "failed_count": st.get("failed") or 0,
                 "reading_progress": 0,
                 "last_opened": us.get("updated_at"),
+                "synopsis": synopsis_map.get(novel_id) or None,
             }
         )
     return out
@@ -280,20 +211,5 @@ async def delete_novel(novel_id: str) -> bool:
         )
         await conn.commit()
         return result.rowcount > 0
-    finally:
-        await conn.close()
-
-
-async def find_by_hash(file_hash: str) -> dict | None:
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                "SELECT id, title, author, total_chapters, total_words, created_at, updated_at "
-                "FROM analyzer_novels WHERE file_hash = :file_hash"
-            ),
-            {"file_hash": file_hash},
-        )
-        return row_to_dict(result.fetchone())
     finally:
         await conn.close()

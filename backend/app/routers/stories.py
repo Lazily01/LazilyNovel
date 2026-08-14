@@ -495,73 +495,16 @@ async def _import_chapters(
             "graph_building": False,
         }
 
-    bg_genre = genre
-    bg_era = era
-    bg_description = description
     bg_story_id = story.id
 
     async def _build_graph_background():
-        from app.services.novel_graph_service import ingest_chapters
-        from app.services.task_manager import TaskManager, TaskStatus
+        from app.services import memory_facts
 
-        # 走 TaskManager 防双跑（H18）：导入触发的后台构建也注册任务，
-        # 这样用户导入后立即点「全量构建」时，手动构建能感知到它、不会双跑。
-        tm = TaskManager()
-        task_id = tm.create_task_if_not_running("build_graph", bg_story_id)
-        if task_id is None:
-            logger.info("导入图谱构建跳过：已有进行中任务 story_id=%s", bg_story_id)
-            return
-        try:
-            # 规范化每章内容
-            chapters_raw_norm = [
-                {"index": i, "title": c["title"], "content": _normalize_novel_text(c["content"])}
-                for i, c in enumerate(chapters_raw)
-            ]
-            from app.utils.chapter_truncate import prepare_graph_chapters
-
-            graph_chapters = prepare_graph_chapters(chapters_raw_norm)
-            logger.info(
-                "图谱后台构建 story_id=%s chapters=%d chars=%d",
-                bg_story_id,
-                len(graph_chapters),
-                sum(len(ch["content"]) for ch in graph_chapters),
-            )
-            def on_progress(progress: int, message: str) -> None:
-                tm.update_task(task_id, status=TaskStatus.PROCESSING, progress=progress, message=message)
-
-            result = await ingest_chapters(
-                bg_story_id, graph_chapters,
-                genre=bg_genre, era=bg_era, description=bg_description,
-                progress_callback=on_progress,
-            )
-            task_result = {
-                "story_id": bg_story_id,
-                "chapters_ingested": result.get("chapters_ingested", 0),
-                "chunks_ingested": result.get("chunks_ingested", 0),
-                "total_entities": result.get("total_entities", 0),
-                "total_edges": result.get("total_edges", 0),
-                "failed_chunks": result.get("failed_chunks", 0),
-                "failed_details": result.get("failed_details", []),
-                "cancelled": result.get("cancelled", False),
-            }
-            if task_result["cancelled"]:
-                tm.complete_task(task_id, task_result)
-                logger.info("图谱后台构建已中断 story_id=%s", bg_story_id)
-                return
-            if (
-                task_result["chapters_ingested"] == 0
-                and task_result["failed_chunks"] > 0
-            ):
-                tm.fail_task(
-                    task_id,
-                    f"图谱构建失败：全部 {task_result['failed_chunks']} 段灌入均失败，请检查 LLM 端点配置或提取模式",
-                )
-                return
-            tm.complete_task(task_id, task_result)
-            logger.info("图谱后台构建完成 story_id=%s", bg_story_id)
-        except Exception as e:
-            tm.fail_task(task_id, str(e))
-            logger.warning("图谱后台构建失败 story_id=%s", bg_story_id, exc_info=True)
+        task_id, err = await memory_facts.start_fact_extraction(bg_story_id, force=False)
+        if task_id:
+            logger.info("导入后事实抽取已启动 story_id=%s task_id=%s", bg_story_id, task_id)
+        else:
+            logger.info("导入后事实抽取跳过 story_id=%s: %s", bg_story_id, err)
 
     _asyncio.create_task(_build_graph_background())
 

@@ -2,16 +2,14 @@
  *
  * 其余领域已拆到子模块，这里 re-export 保持向后兼容：
  *   graph.ts          - 知识图谱 / 伏笔 / 实体 / 任务
- *   prediction.ts     - 走向预测 / 推演 / 访谈 / 角色丰富 / Agent 对话
  *   dashboard.ts      - 仪表盘 / 公告
  *   importExport.ts   - 导入导出 / 小说拆书
- *   writingContext.ts - 开写状态卡 / 一致性检查 / 修稿 / 文风 / 剧本 / 分镜 / 分析结果
+ *   writingContext.ts - 开写状态卡 / 文风 / 剧本 / 分镜 / 分析结果
  */
 import { request } from './client';
 
 // ─── re-export 子模块 ──────────────────────────────
 export * from './graph';
-export * from './prediction';
 export * from './dashboard';
 export * from './importExport';
 export * from './writingContext';

@@ -1,129 +1,24 @@
-"""Novel management endpoints: upload, confirm, list, delete."""
+"""小说管理端点：书架列表、元数据、简介。
 
-from fastapi import APIRouter, HTTPException, UploadFile
+方向 A 后 analyzer 不再承担正文导入——正文唯一来源是主应用 Postgres
+（main_app_bridge）。EPUB 上传/章节切分等 reader 壳已删除。
+"""
 
-from src.api.schemas.novels import (
-    CleanAndReSplitRequest,
-    ConfirmImportRequest,
-    NovelListItem,
-    NovelResponse,
-    ReSplitRequest,
-    UploadPreviewResponse,
-)
+from fastapi import APIRouter, HTTPException
+
 from src.db import novel_store
-from src.services import novel_service
 
-router = APIRouter(prefix="/api/novels", tags=["novels"])
-
-_ALLOWED_EXTENSIONS = {".txt", ".md", ".epub"}
-_MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100MB
+router = APIRouter(prefix="/novels", tags=["novels"])
 
 
 @router.get("")
 async def list_novels():
     """Return list of all imported novels with progress info."""
     rows = await novel_store.list_novels()
-    novels = [NovelListItem(**row) for row in rows]
-    return {"novels": novels}
+    return {"novels": rows}
 
 
-@router.post("/upload", response_model=UploadPreviewResponse)
-async def upload_novel(file: UploadFile):
-    """Upload a .txt/.md file and return chapter-split preview."""
-    # Validate extension
-    filename = file.filename or "unknown.txt"
-    suffix = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    if suffix not in _ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"不支持的文件格式 '{suffix}'，仅支持 .txt/.md/.epub",
-        )
-
-    # Read content
-    content = await file.read()
-    if not content:
-        raise HTTPException(status_code=400, detail="上传文件为空")
-    if len(content) > _MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="文件大小超过 100MB 限制")
-
-    preview = await novel_service.parse_upload(filename, content)
-    return preview
-
-
-@router.get("/split-modes")
-async def get_split_modes():
-    """Return available chapter splitting modes."""
-    return {"modes": novel_service.get_available_modes()}
-
-
-@router.post("/re-split", response_model=UploadPreviewResponse)
-async def re_split_chapters(req: ReSplitRequest):
-    """Re-split a previously uploaded file using a different mode."""
-    try:
-        preview = await novel_service.re_split(
-            file_hash=req.file_hash,
-            mode=req.mode,
-            custom_regex=req.custom_regex,
-            split_points=req.split_points,
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    return preview
-
-
-@router.get("/raw-text/{file_hash}")
-async def get_raw_text(file_hash: str):
-    """Return cached raw text for preview panel (available within 30-min upload window)."""
-    text = novel_service.get_cached_raw_text(file_hash)
-    if text is None:
-        raise HTTPException(status_code=404, detail="上传数据已过期，请重新上传文件")
-    return {"text": text}
-
-
-@router.post("/infer-pattern")
-async def infer_pattern(req: ReSplitRequest):
-    """Infer a regex pattern from user-marked split points, then re-split using it."""
-    if not req.split_points or len(req.split_points) < 2:
-        raise HTTPException(status_code=400, detail="至少需要标记 2 个分割点才能推断模式")
-    try:
-        result = await novel_service.infer_and_resplit(
-            file_hash=req.file_hash,
-            split_points=req.split_points,
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    return result
-
-
-@router.post("/clean-and-resplit", response_model=UploadPreviewResponse)
-async def clean_and_resplit(req: CleanAndReSplitRequest):
-    """Clean text noise and re-split chapters."""
-    try:
-        preview = await novel_service.clean_and_resplit(
-            file_hash=req.file_hash,
-            clean_mode=req.clean_mode,
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    return preview
-
-
-@router.post("/confirm", response_model=NovelResponse)
-async def confirm_import(req: ConfirmImportRequest):
-    """Confirm import of a previously uploaded file."""
-    try:
-        novel = await novel_service.confirm_import(
-            file_hash=req.file_hash,
-            title=req.title,
-            author=req.author,
-            excluded_chapters=req.excluded_chapters or None,
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    return novel
-
-
-@router.get("/{novel_id}", response_model=NovelResponse)
+@router.get("/{novel_id}")
 async def get_novel(novel_id: str):
     """Return a single novel by ID."""
     novel = await novel_store.get_novel(novel_id)

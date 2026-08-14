@@ -50,29 +50,6 @@ kill_port "$BACKEND_PORT"
 kill_port "$FRONTEND_PORT"
 
 echo ""
-echo "启动 Neo4j 知识图谱..."
-NEO4J_COMPOSE_FILE="$PROJECT_DIR/docker-compose.yml"
-if command -v docker >/dev/null 2>&1; then
-  if docker compose -f "$NEO4J_COMPOSE_FILE" ps -q neo4j 2>/dev/null | grep -q .; then
-    echo "Neo4j 容器已在运行"
-  else
-    echo "启动 Neo4j 容器..."
-    docker compose -f "$NEO4J_COMPOSE_FILE" up -d neo4j
-    echo "等待 Neo4j 就绪..."
-    for i in {1..30}; do
-      # 健康检查使用与 docker-compose 同一份 NEO4J_PASSWORD（默认值见 .env.example）
-      if docker compose -f "$NEO4J_COMPOSE_FILE" exec -T neo4j cypher-shell -u neo4j -p "${NEO4J_PASSWORD:-lazilynovel2024}" "RETURN 1" >/dev/null 2>&1; then
-        echo "Neo4j 已就绪"
-        break
-      fi
-      sleep 2
-    done
-  fi
-else
-  echo "警告：未检测到 Docker，知识图谱功能将不可用"
-fi
-
-echo ""
 echo "启动后端..."
 if [[ ! -x "$BACKEND_DIR/.venv/bin/python" ]]; then
   echo "错误：未找到后端虚拟环境 $BACKEND_DIR/.venv"

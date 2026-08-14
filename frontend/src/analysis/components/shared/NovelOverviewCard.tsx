@@ -1,6 +1,6 @@
 /**
  * NovelOverviewCard — collapsible overview card showing novel synopsis
- * and analysis statistics at the top of ReadingPage.
+ * and analysis statistics at the top of the Analysis page.
  */
 import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"

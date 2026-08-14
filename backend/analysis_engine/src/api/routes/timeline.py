@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 from src.db import novel_store
 from src.services.visualization_service import get_timeline_data, get_analyzed_range
 
-router = APIRouter(prefix="/api/novels/{novel_id}/timeline", tags=["timeline"])
+router = APIRouter(prefix="/novels/{novel_id}/timeline", tags=["timeline"])
 
 
 @router.get("")

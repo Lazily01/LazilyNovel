@@ -64,78 +64,6 @@ export interface NovelsListResponse {
   novels: Novel[]
 }
 
-export interface ChapterPreview {
-  chapter_num: number
-  title: string
-  word_count: number
-  start_offset?: number
-  is_suspect?: boolean
-  content_preview?: string
-}
-
-export interface SplitDiagnosis {
-  tag: string
-  message: string
-  suggestion?: string
-  // Sprint C backend fields — optional for forward compatibility
-  auto_optimized?: boolean
-  user_message?: string
-  technical_detail?: string
-  detected_genre?: string
-  original_mode?: string | null
-  alternatives_tried?: string[]
-}
-
-export interface SuspectLine {
-  line_num: number
-  content: string
-  category: string
-  confidence: number
-}
-
-export interface HygieneReport {
-  total_suspect_lines: number
-  by_category: Record<string, number>
-  samples: SuspectLine[]
-}
-
-export interface UploadPreviewResponse {
-  title: string
-  author: string | null
-  file_hash: string
-  total_chapters: number
-  total_words: number
-  chapters: ChapterPreview[]
-  warnings: string[]
-  duplicate_novel_id: string | null
-  diagnosis?: SplitDiagnosis | null
-  hygiene_report?: HygieneReport | null
-  matched_mode?: string | null
-}
-
-export interface ConfirmImportRequest {
-  file_hash: string
-  title: string
-  author?: string | null
-  excluded_chapters?: number[]
-}
-
-export interface ReSplitRequest {
-  file_hash: string
-  mode?: string | null
-  custom_regex?: string | null
-  split_points?: number[] | null
-}
-
-export interface CleanAndReSplitRequest {
-  file_hash: string
-  clean_mode?: string
-}
-
-export interface SplitModesResponse {
-  modes: string[]
-}
-
 export interface HealthResponse {
   status: string
 }
@@ -797,37 +725,6 @@ export interface AnalysisRecord {
   completed_at: string
 }
 
-// ── Series Bible ──────────────────────────────
-
-export interface SeriesBibleRequest {
-  modules?: string[]
-  template?: string
-  format?: string
-  chapter_start?: number
-  chapter_end?: number
-  export_all?: boolean
-}
-
-export interface SeriesBibleTemplate {
-  id: string
-  name: string
-  description: string
-}
-
-export const SERIES_BIBLE_MODULES = [
-  { id: "characters", label: "人物档案" },
-  { id: "relations", label: "关系网络" },
-  { id: "locations", label: "地点百科" },
-  { id: "items", label: "物品道具" },
-  { id: "orgs", label: "组织势力" },
-  { id: "timeline", label: "时间线" },
-] as const
-
-export const SERIES_BIBLE_TEMPLATES = [
-  { id: "complete", name: "通用模板", description: "完整世界观文档，含全部模块" },
-  { id: "author", name: "网文作者套件", description: "人物设定卡 + 势力分布 + 时间线大纲" },
-] as const
-
 // ── Scenes (Screenplay Mode) ─────────────────────
 
 export interface SceneCharacterRole {
@@ -859,52 +756,4 @@ export interface ChapterScenesResponse {
   chapter: number
   scenes: Scene[]
   scene_count: number
-}
-
-// ── Export / Import ──────────────────────────────
-
-export interface ImportPreview {
-  format_version: number
-  title: string
-  author: string | null
-  total_chapters: number
-  total_words: number
-  analyzed_chapters: number
-  facts_count: number
-  has_user_state: boolean
-  data_size_bytes: number
-  existing_novel_id: string | null
-  bookmarks_count?: number
-  map_overrides_count?: number
-  ws_overrides_count?: number
-  entity_dict_count?: number
-  conversations_count?: number
-  llm_models?: string[]
-}
-
-// ── Backup (full data) ──────────────────────────
-
-export interface BackupNovelPreview {
-  id: string
-  title: string
-  total_chapters: number
-  conflict: boolean
-  existing_id: string | null
-}
-
-export interface BackupPreview {
-  backup_format_version: number
-  exported_at: string
-  novel_count: number
-  novels: BackupNovelPreview[]
-  conflict_count: number
-  zip_size_bytes: number
-}
-
-export interface BackupImportResult {
-  total: number
-  imported: number
-  skipped: number
-  overwritten: number
-  errors: string[]
 }

@@ -6,7 +6,6 @@ from dotenv import load_dotenv
 load_dotenv()
 
 DATA_DIR = Path(os.environ.get("AI_READER_DATA_DIR", Path.home() / ".ai-reader-v2"))
-DB_PATH = DATA_DIR / "data.db"
 CHROMA_DIR = DATA_DIR / "chroma"
 GEONAMES_DIR = DATA_DIR / "geonames"
 

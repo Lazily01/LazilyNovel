@@ -26,10 +26,9 @@ export default defineConfig({
     },
   },
   define: {
-    // analyzer 的 api/client 用 VITE_API_BASE 作前缀；后端挂在 /analyzer 下，路由前缀 /api。
-    // getBase() 会再拼 /api，所以这里只给 /analyzer（参照项目同款约定）。
-    'import.meta.env.VITE_API_BASE': JSON.stringify('/analyzer'),
-    // analyzer 子应用的 NovelLayout 等组件引用了 __APP_VERSION__（参照项目 vite define 注入）
+    // 作品分析引擎已并入主应用 API（/api/analysis/*），不再有独立 /analyzer 子应用前缀。
+    'import.meta.env.VITE_API_BASE': JSON.stringify('/api/analysis'),
+    // analyzer 组件引用了 __APP_VERSION__（vite define 注入）
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
   server: {
@@ -41,6 +40,7 @@ export default defineConfig({
         timeout: 0,
         // 强制绕过系统代理（clash/EasyClaw 等代理软件会缓冲 SSE 流）
         agent: false,
+        ws: true,
         // SSE / 流式响应：禁止缓冲，数据到了立刻转发给浏览器
         configure: (proxy) => {
           proxy.on('proxyRes', (proxyRes) => {
@@ -56,13 +56,6 @@ export default defineConfig({
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
         agent: false,
-      },
-      // AI Reader 小说分析子应用（独立构建，由 8000 后端托管）
-      '/analyzer': {
-        target: 'http://127.0.0.1:8000',
-        changeOrigin: true,
-        agent: false,
-        ws: true,
       },
     },
   },

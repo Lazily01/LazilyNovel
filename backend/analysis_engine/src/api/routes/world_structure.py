@@ -12,7 +12,7 @@ from src.db import novel_store, world_structure_store, world_structure_override_
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/novels/{novel_id}/world-structure", tags=["world-structure"])
+router = APIRouter(prefix="/novels/{novel_id}/world-structure", tags=["world-structure"])
 
 
 async def _redetect_genre(novel_id: str, agent) -> None:

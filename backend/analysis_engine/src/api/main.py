@@ -7,7 +7,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from src.db.analysis_task_store import recover_stale_tasks
-from src.services.sample_data_service import auto_import_samples
 from src.api.routes import (
     novels,
     chapters,
@@ -21,14 +20,12 @@ from src.api.routes import (
     analysis,
     settings,
     encyclopedia,
-    export_import,
     world_structure,
     prescan,
-    series_bible,
-    backup,
     conflicts,
     scenes,
     usage,
+    foreshadowing,
 )
 from src.api.websocket import analysis_ws, chat_ws
 
@@ -93,7 +90,6 @@ async def lifespan(app: FastAPI):
     # 表结构由主应用 Alembic 管理(analyzer_* 表),无需在此建表
     await _restore_persisted_settings()
     await _detect_context_window()
-    await auto_import_samples()
     # Recover tasks left in 'running' state from a previous server session
     await recover_stale_tasks()
     yield
@@ -123,21 +119,19 @@ app.include_router(chat.router)
 app.include_router(analysis.router)
 app.include_router(settings.router)
 app.include_router(encyclopedia.router)
-app.include_router(export_import.router)
 app.include_router(world_structure.router)
 app.include_router(prescan.router)
-app.include_router(series_bible.router)
-app.include_router(backup.router)
 app.include_router(conflicts.router)
 app.include_router(scenes.router)
 app.include_router(usage.router)
+app.include_router(foreshadowing.router)
 
 # WebSocket routes
 app.include_router(analysis_ws.router)
 app.include_router(chat_ws.router)
 
 
-@app.get("/api/health")
+@app.get("/health")
 async def health():
     from src.infra.config import LLM_PROVIDER, get_model_name
     return {
@@ -146,43 +140,6 @@ async def health():
         "llm_model": get_model_name(),
     }
 
+# 方向 A：analyzer 前端已并入主应用（frontend/src/analysis + components/analysis），
+# 不再有独立 SPA 构建产物，也不再从 /analyzer 托管静态页面。
 
-# 静态前端托管：作品分析前端构建产物（vite base=/analyzer/）
-# 挂载为子应用后，浏览器访问 /analyzer/ 即命中 index.html。
-# 深层路径（如 /analyzer/graph/xxx）用 catch-all 返回 index.html 做 SPA fallback，
-# 由前端 router 接管渲染——StaticFiles(html=True) 对不存在的深层路径会 404。
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
-
-_ANALYSIS_DIST = Path(__file__).resolve().parent.parent.parent / "dist"
-if _ANALYSIS_DIST.exists():
-    app.mount(
-        "/assets",
-        StaticFiles(directory=str(_ANALYSIS_DIST / "assets")),
-        name="analysis-assets",
-    )
-    for _sub in ("demo-data", "sample-data", "map-icons"):
-        if (_ANALYSIS_DIST / _sub).exists():
-            app.mount(
-                f"/{_sub}",
-                StaticFiles(directory=str(_ANALYSIS_DIST / _sub)),
-                name=f"analysis-{_sub}",
-            )
-
-    _index_file = _ANALYSIS_DIST / "index.html"
-
-    def _index_response() -> FileResponse:
-        # 不缓存 index.html —— SPA 每次都要拿最新的 bundle 引用，
-        # 否则浏览器缓存旧 HTML 会加载旧版 JS（缺 basename 等修复）。
-        resp = FileResponse(str(_index_file))
-        resp.headers["Cache-Control"] = "no-store"
-        return resp
-
-    @app.get("/", include_in_schema=False)
-    async def _reader_index():
-        return _index_response()
-
-    @app.get("/{full_path:path}", include_in_schema=False)
-    async def _reader_spa_fallback(full_path: str):
-        # API/WS 请求不落到这里（具体路由优先）；其余全部回退到 index.html
-        return _index_response()

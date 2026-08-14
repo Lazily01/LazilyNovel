@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from src.db import entity_dictionary_store, novel_store
 
-router = APIRouter(prefix="/api", tags=["prescan"])
+router = APIRouter(prefix="", tags=["prescan"])
 
 
 # ---------------------------------------------------------------------------

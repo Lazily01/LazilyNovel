@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
 import Markdown from "react-markdown"
-import { exportConversationUrl } from "@/api/client"
 import { useChatStore } from "@/stores/chatStore"
 import { novelPath } from "@/lib/novelPaths"
 import { useLlmInfoStore, formatLlmLabel } from "@/stores/llmInfoStore"
@@ -58,9 +57,8 @@ export default function ChatPage() {
   const handleSend = useCallback(async () => {
     if (!input.trim() || !novelId || streaming) return
 
-    let convId = activeConversationId
-    if (!convId) {
-      convId = await newConversation(novelId)
+    if (!activeConversationId) {
+      await newConversation(novelId)
     }
 
     sendQuestion(novelId, input.trim())
@@ -152,16 +150,6 @@ export default function ChatPage() {
             </span>
           )}
           <div className="flex-1" />
-          {activeConversationId && messages.length > 0 && (
-            <Button
-              variant="ghost"
-              size="xs"
-              className="text-muted-foreground text-[11px]"
-              onClick={() => window.open(exportConversationUrl(activeConversationId), "_blank")}
-            >
-              导出
-            </Button>
-          )}
           <span className="text-[10px] text-muted-foreground">
             Cmd/Ctrl+K 快速问答
           </span>

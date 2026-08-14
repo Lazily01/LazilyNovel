@@ -1,7 +1,7 @@
 """Evaluation dashboard for EMNLP paper — computes all quality metrics across dimensions.
 
 Usage:
-    uv run python -m src.utils.eval_dashboard [novel_id]
+    uv run python -m src.utils.eval_dashboard [novel_name]
 
 Dimensions:
     1. Entity (character) precision/recall
@@ -13,17 +13,39 @@ Dimensions:
 
 from __future__ import annotations
 
+import asyncio
 import json
-import sqlite3
 import os
 from pathlib import Path
-from collections import Counter
+
+import asyncpg
+from dotenv import load_dotenv
 
 from src.utils.topology_metrics import compute_topology_metrics
 
 FIXTURES_DIR = Path(__file__).parent.parent.parent / "tests" / "fixtures"
 ANNOTATION_DIR = FIXTURES_DIR / "annotation_templates"
-DB_PATH = os.path.expanduser("~/.ai-reader-v2/data.db")
+
+# 独立运行时复用主应用 DATABASE_URL(backend/.env);作为挂载子应用运行时继承环境变量
+_BACKEND_ENV = Path(__file__).resolve().parents[3] / ".env"
+if _BACKEND_ENV.exists():
+    load_dotenv(_BACKEND_ENV)
+
+
+def _query(sql: str, *params):
+    """对主应用 Postgres 执行只读查询(同步包装,仅供本 CLI 使用)。"""
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise RuntimeError("DATABASE_URL 未配置(请设置环境变量或 backend/.env)")
+
+    async def _run():
+        conn = await asyncpg.connect(url)
+        try:
+            return await conn.fetch(sql, *params)
+        finally:
+            await conn.close()
+
+    return asyncio.run(_run())
 
 
 def _load_annotation(filename: str) -> dict | None:
@@ -141,16 +163,14 @@ def eval_topology(novel_id: str, novel_name: str) -> dict | None:
     with open(golden_path, encoding="utf-8") as f:
         golden_data = json.load(f)
 
-    conn = sqlite3.connect(DB_PATH)
-    row = conn.execute(
-        "SELECT structure_json FROM world_structures WHERE novel_id=?", (novel_id,)
-    ).fetchone()
-    conn.close()
-
-    if not row:
+    rows = _query(
+        "SELECT structure_json FROM analyzer_world_structures WHERE novel_id = $1",
+        novel_id,
+    )
+    if not rows:
         return None
 
-    ws = json.loads(row[0])
+    ws = rows[0]["structure_json"]
     predicted = ws.get("location_parents", {})
 
     return compute_topology_metrics(predicted, golden_data["locations"])
@@ -158,43 +178,34 @@ def eval_topology(novel_id: str, novel_name: str) -> dict | None:
 
 def eval_efficiency(novel_id: str) -> dict | None:
     """Collect processing efficiency metrics from DB."""
-    conn = sqlite3.connect(DB_PATH)
+    task_rows = _query(
+        "SELECT timing_summary FROM analyzer_analysis_tasks "
+        "WHERE novel_id = $1 ORDER BY updated_at DESC LIMIT 1",
+        novel_id,
+    )
+    task_row = task_rows[0] if task_rows else None
 
-    # Get chapter-level timing from analysis_tasks
-    task_row = conn.execute(
-        "SELECT timing_summary FROM analysis_tasks WHERE novel_id=? ORDER BY updated_at DESC LIMIT 1",
-        (novel_id,),
-    ).fetchone()
+    # 成本数据已并入 analyzer_chapter_facts(迁移后无独立 cost_tracking 表)
+    cost_rows = _query(
+        "SELECT SUM(input_tokens), SUM(output_tokens), SUM(cost_usd), COUNT(*) "
+        "FROM analyzer_chapter_facts WHERE novel_id = $1",
+        novel_id,
+    )[0]
 
-    # Get cost data
-    try:
-        cost_rows = conn.execute(
-            "SELECT SUM(input_tokens), SUM(output_tokens), SUM(cost_usd), COUNT(*) "
-            "FROM cost_tracking WHERE novel_id=?",
-            (novel_id,),
-        ).fetchone()
-    except Exception:
-        cost_rows = None
-
-    # Get chapter count
-    ch_count = conn.execute(
-        "SELECT COUNT(*) FROM chapter_facts WHERE novel_id=?", (novel_id,)
-    ).fetchone()[0]
-
-    conn.close()
+    ch_count = _query(
+        "SELECT COUNT(*) FROM analyzer_chapter_facts WHERE novel_id = $1",
+        novel_id,
+    )[0][0]
 
     result = {"chapters_analyzed": ch_count}
 
-    if task_row and task_row[0]:
-        try:
-            timing = json.loads(task_row[0])
-            if isinstance(timing, dict):
-                total_ms = timing.get("total_ms") or timing.get("elapsed_ms", 0)
-                if total_ms:
-                    result["total_time_s"] = round(total_ms / 1000, 1)
-                    result["avg_chapter_time_s"] = round(total_ms / 1000 / ch_count, 1) if ch_count else 0
-        except (json.JSONDecodeError, TypeError):
-            pass
+    if task_row and task_row["timing_summary"]:
+        timing = task_row["timing_summary"]
+        if isinstance(timing, dict):
+            total_ms = timing.get("total_ms") or timing.get("elapsed_ms", 0)
+            if total_ms:
+                result["total_time_s"] = round(total_ms / 1000, 1)
+                result["avg_chapter_time_s"] = round(total_ms / 1000 / ch_count, 1) if ch_count else 0
 
     if cost_rows and cost_rows[0]:
         result["total_input_tokens"] = cost_rows[0]
@@ -245,11 +256,17 @@ def print_dashboard(results: dict) -> None:
 if __name__ == "__main__":
     import sys
 
-    novels = {
-        "journey_to_west": "4e5904eb-37b9-4da6-b7ac-13e63dd8a200",
-        "dream_of_red_chamber": "3e850a88-e624-4176-8edf-bb24c2dba083",
-        "water_margin": "4ac43c73-f67b-427c-8d6d-e766a1423977",
+    # 按书名从 analyzer_novels 解析 id(不再硬编码 UUID)
+    title_map = {
+        "journey_to_west": "西游记",
+        "dream_of_red_chamber": "红楼梦",
+        "water_margin": "水浒传",
     }
+    novels = {}
+    for name, title in title_map.items():
+        rows = _query("SELECT id FROM analyzer_novels WHERE title = $1 LIMIT 1", title)
+        if rows:
+            novels[name] = rows[0][0]
 
     if len(sys.argv) > 1:
         target = sys.argv[1]

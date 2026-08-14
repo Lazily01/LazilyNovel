@@ -1,13 +1,13 @@
 /**
- * analysis（作品分析）小说分析 API。后端挂在 /analyzer/api/*（FastAPI 子应用）。
- * 走主应用统一 request()，Vite 已把 /analyzer 代理到 8000。
+ * analysis（作品分析）小说分析 API。后端已并入主应用 /api/analysis/*。
+ * 走主应用统一 request()。
  *
  * Phase A 范围：书架列表 + 章节列表 + 触发分析 + 任务进度。
  * 可视化（实体/图/地图/时间线/百科）端点在 Phase B 补。
  */
 import { request } from './client';
 
-const BASE = '/analyzer/api';
+const BASE = '/api/analysis';
 
 // ─── 类型 ────────────────────────────────────────────
 
@@ -24,6 +24,7 @@ export interface AnalysisNovel {
   last_opened: string | null;
   created_at: string | null;
   updated_at: string | null;
+  synopsis: string | null;
 }
 
 export interface AnalysisChapter {
@@ -101,7 +102,7 @@ export function startAnalysis(
 }
 
 export function getAnalysisTask(taskId: string): Promise<AnalysisTask> {
-  return request<AnalysisTask>(`${BASE}/analysis/${taskId}`);
+  return request<AnalysisTask>(`${BASE}/tasks/${taskId}`);
 }
 
 export function getLatestTask(
@@ -111,14 +112,14 @@ export function getLatestTask(
 }
 
 export function getActiveAnalyses(): Promise<{ items: ActiveAnalysisItem[] }> {
-  return request(`${BASE}/analysis/active`);
+  return request(`${BASE}/active`);
 }
 
 export function patchAnalysisTask(
   taskId: string,
   status: 'paused' | 'running' | 'cancelled',
 ): Promise<{ task_id: string; status: string }> {
-  return request(`${BASE}/analysis/${taskId}`, { method: 'PATCH', body: { status } });
+  return request(`${BASE}/tasks/${taskId}`, { method: 'PATCH', body: { status } });
 }
 
 export function estimateAnalysis(

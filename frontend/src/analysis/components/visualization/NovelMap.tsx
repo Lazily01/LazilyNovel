@@ -458,9 +458,8 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
       Promise.all(
         ICON_NAMES.map(async (name) => {
           try {
-            // map-icons 静态资源挂在 /analyzer/map-icons（子应用前缀同 VITE_API_BASE）
-            const base = import.meta.env.VITE_API_BASE ?? ""
-            const resp = await fetch(`${base}/map-icons/${name}.svg`)
+            // map-icons 由主应用 Vite public 静态服务托管
+            const resp = await fetch(`/map-icons/${name}.svg`)
             const text = await resp.text()
             // Extract inner SVG content
             const match = text.match(/<svg[^>]*>([\s\S]*)<\/svg>/i)

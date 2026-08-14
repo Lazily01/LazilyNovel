@@ -1,8 +1,7 @@
 /** 设定面板辅助函数。*/
 
 /**
- * Neo4j 存的 attributes 是 JSON 字符串（不是 Map），前端直接 Object.entries
- * 会逐字符拆开。统一解析成对象。
+ * 后端存的 attributes 可能是 JSON 字符串，统一解析成对象。
  */
 export function parseAttrs(attrs: unknown): Record<string, string> {
   if (typeof attrs === 'string') {

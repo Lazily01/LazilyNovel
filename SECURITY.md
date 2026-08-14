@@ -10,7 +10,7 @@
 
 | 泄露物 | 位置 | 替代方案 |
 |---|---|---|
-| `lazilynovel2024`（Neo4j 默认密码） | `docker-compose.yml`, `start.command`, `config.py:91` 注释 | 改为 `${NEO4J_PASSWORD}`，从 `.env` 读取 |
+| `lazilynovel2024`（Neo4j 默认密码） | `docker-compose.yml`, `start.command`, `config.py:91` 注释 | 组件已移除（Neo4j/Graphiti 栈已于 2026-08 删除，相关配置不再存在）；但旧 commit 历史仍需重写 |
 | `dev-secret-key-change-me-in-production-please`（Fernet 默认密钥） | `config.py:50` | prod 启动校验拒绝该值；本机开发仍可用，但任何"被人访问得到"的部署都必须替换 |
 
 清历史的标准做法（**确认仓库无对外协作者后再做**）：
@@ -29,9 +29,9 @@ git push --force-with-lease
 
 | 项 | 之前 | 现在 |
 |---|---|---|
-| Neo4j 密码 | 写死 `lazilynovel2024` | `docker-compose.yml` 用 `${NEO4J_PASSWORD:-lazilynovel2024}`；prod 启动校验该字段不能等于默认值 |
+| Neo4j 密码 | 写死 `lazilynovel2024` | 组件已移除（2026-08 删除 Neo4j/Graphiti 栈，无此配置） |
 | 环境变量样例 | 无 | `.env.example` 列出全部字段 |
-| `start.command` 健康检查 | 写死密码 | 读 `${NEO4J_PASSWORD}` |
+| `start.command` 健康检查 | 写死密码 | 已随 Neo4j 栈移除（不再拉起容器） |
 | `start.command` Python 路径 | 硬编码 `~/.pyenv/versions/3.12.7` | 提示用户用 `python3 -m venv .venv` |
 | 散落的 `.bak/.backup/.log/.DS_Store` | 散落根目录、可能进 git | `.gitignore` 全面收口；备份移入 `backend/var/backups/` |
 
@@ -52,7 +52,7 @@ git push --force-with-lease
 ```bash
 # 1. 复制并修改 env
 cp .env.example backend/.env
-# 编辑 backend/.env，至少替换：SECRET_KEY、NEO4J_PASSWORD、DATABASE_URL
+# 编辑 backend/.env，至少替换：SECRET_KEY、DATABASE_URL
 
 # 2. 生成 Fernet 密钥
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
@@ -62,5 +62,4 @@ APP_ENV=prod python -m app.main
 #   - SECRET_KEY 含 "dev-secret-key"
 #   - DATABASE_URL 以 "sqlite" 开头
 #   - CORS_ORIGINS 含 "*"
-#   - NEO4J_PASSWORD 等于默认值（如启用 Graphiti）
 ```

@@ -19,9 +19,7 @@ vi.mock('../../../lib/api/stories', async (importOriginal) => {
       chapter_id: 1, chapter_title: '测试', recent_chapters: [], current_characters: [], pending_foreshadowing: [],
     }),
     listForeshadowing: vi.fn().mockResolvedValue({ foreshadowing: [] }),
-    listAnalysisResults: vi.fn().mockResolvedValue({ results: [] }),
     getCharacterPresence: vi.fn().mockResolvedValue({ characters: [], current_chapter: null }),
-    consistencyCheck: vi.fn().mockResolvedValue({ findings: [], can_check: true }),
   };
 });
 

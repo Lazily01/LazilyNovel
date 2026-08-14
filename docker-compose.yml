@@ -1,44 +1,17 @@
 # LazilyNovel 完整应用容器栈
 #
 # 起服务：
-#   docker compose up -d                        # 仅基础设施（neo4j + postgres）
+#   docker compose up -d                        # 仅基础设施（postgres）
 #   docker compose --profile prod up -d --build # 全栈（+ backend + frontend）
-#   docker compose up -d neo4j                  # 仅 neo4j（本地开发，应用走源码）
 #
 # 端口：
 #   :5173    frontend (nginx)
 #   :8000    backend  (uvicorn)
-#   :7474    neo4j browser
-#   :7687    neo4j bolt
 #   :5432    postgres
 #
 # 凭据通过 .env.docker 注入（容器专用，已被 gitignore）；`.env.example` 列出全部字段。
 
 services:
-  neo4j:
-    image: neo4j:5.26-community
-    hostname: neo4j
-    ports:
-      - "7474:7474"
-      - "7687:7687"
-    environment:
-      # NEO4J_PASSWORD 不能作为普通 Neo4j_* 环境变量传入 5.26，
-      # 否则镜像会把它转换成非法的 PASSWORD 配置项。认证由 NEO4J_AUTH 提供。
-      - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD:-lazilynovel2024}
-      - NEO4J_PLUGINS=["apoc"]
-      - NEO4J_server_memory_heap_initial__size=512m
-      - NEO4J_server_memory_heap_max__size=1G
-      - NEO4J_server_memory_pagecache_size=256m
-    volumes:
-      - neo4j_data:/data
-      - neo4j_logs:/logs
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#neo4j/}\" 'RETURN 1' || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   # ─── 应用 DB（生产推荐用） ──────────────────────────
   postgres:
     image: postgres:15-alpine
@@ -67,13 +40,10 @@ services:
       - .env.docker
     environment:
       # 容器内服务名解析（覆盖 env_file 里的值，确保一致性）
-      NEO4J_URI: bolt://neo4j:7687
       DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/lazilynovel}
     ports:
       - "8000:8000"
     depends_on:
-      neo4j:
-        condition: service_healthy
       postgres:
         condition: service_healthy
     volumes:
@@ -105,8 +75,6 @@ services:
     restart: unless-stopped
 
 volumes:
-  neo4j_data:
-  neo4j_logs:
   postgres_data:
   manga_outputs:
   backend_logs:

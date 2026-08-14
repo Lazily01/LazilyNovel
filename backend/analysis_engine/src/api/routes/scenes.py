@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, HTTPException, Query
 
-router = APIRouter(prefix="/api/novels/{novel_id}/scenes", tags=["scenes"])
+router = APIRouter(prefix="/novels/{novel_id}/scenes", tags=["scenes"])
 
 
 @router.get("/{chapter_num}")

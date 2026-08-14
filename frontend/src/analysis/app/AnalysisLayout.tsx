@@ -4,44 +4,32 @@ import { ArrowLeft } from "lucide-react"
 import { fetchNovel } from "@/api/client"
 import type { Novel } from "@/api/types"
 
-import { GuidedTourBubble } from "@/components/shared/GuidedTourBubble"
-import { useTourStore, TOUR_STEPS, TOTAL_TOUR_STEPS } from "@/stores/tourStore"
 import { cn } from "@/lib/utils"
 
 const NAV_TABS = [
-  { key: "read", label: "原文", path: "/read" },
   { key: "analysis", label: "分析", path: "/analysis" },
   { key: "timeline", label: "时间线", path: "/timeline" },
   { key: "graph", label: "关系图", path: "/graph" },
   { key: "map", label: "地图", path: "/map" },
   { key: "encyclopedia", label: "百科", path: "/encyclopedia" },
   { key: "foreshadowing", label: "伏笔", path: "/foreshadowing" },
+  { key: "scenes", label: "场景", path: "/scenes" },
   { key: "chat", label: "问答", path: "/chat" },
   { key: "conflicts", label: "冲突", path: "/conflicts" },
-  { key: "export", label: "导出", path: "/export" },
 ] as const
-
-// Map tour steps 1-3 to nav tab keys
-const TOUR_TAB_MAP: Record<number, string> = {
-  1: "graph",
-  2: "map",
-  3: "chat",
-}
 
 /**
  * Layout wrapper for all novel-scoped pages.
  * Provides a unified top navigation bar.
  *
- * 视觉采用主应用（LazilyNovel）风格：stone 边框 + emerald 高亮，
- * 而非上游项目的 shadcn 默认样式。
+ * 视觉采用主应用（LazilyNovel）风格：stone 边框 + emerald 高亮。
  */
 export function AnalysisLayout() {
   const location = useLocation()
   const navigate = useNavigate()
   const [novel, setNovel] = useState<Novel | null>(null)
-  const { currentStep, dismissed, nextStep, dismiss } = useTourStore()
 
-  // Extract novelId from the URL: /read/abc123 → abc123
+  // Extract novelId from the URL: /analysis/abc123 → abc123
   const segments = location.pathname.split("/").filter(Boolean)
   const novelId = segments.length >= 2 ? segments[1] : undefined
 
@@ -52,11 +40,6 @@ export function AnalysisLayout() {
     if (!novelId) return
     fetchNovel(novelId).then(setNovel).catch(() => {})
   }, [novelId])
-
-  // Show tour bubble on a specific tab?
-  const tourTabKey = novel?.is_sample && !dismissed && currentStep >= 1 && currentStep <= 3
-    ? TOUR_TAB_MAP[currentStep]
-    : null
 
   // Don't render the nav bar if novelId is missing (shouldn't happen in practice)
   if (!novelId) return <Outlet />
@@ -92,16 +75,6 @@ export function AnalysisLayout() {
                 >
                   {tab.label}
                 </button>
-                {tourTabKey === tab.key && (
-                  <GuidedTourBubble
-                    step={currentStep}
-                    totalSteps={TOTAL_TOUR_STEPS}
-                    message={TOUR_STEPS[currentStep].message}
-                    onNext={nextStep}
-                    onDismiss={dismiss}
-                    position="bottom"
-                  />
-                )}
               </div>
             )
           })}

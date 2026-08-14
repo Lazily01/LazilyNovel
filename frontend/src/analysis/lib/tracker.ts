@@ -3,25 +3,22 @@
  * Events are stored in local SQLite only — never uploaded.
  * Respects the tracking_enabled setting.
  *
- * 埋点端点挂在 /analyzer/api/usage（子应用前缀与 client.ts 的 getBase() 一致，
- * VITE_API_BASE 由主应用 vite define 注入）。
+ * 埋点端点挂在 /api/analysis/usage/track（与 client.ts 的 getBase() 一致）。
  */
 
-const TRACK_URL = `${import.meta.env.VITE_API_BASE ?? ""}/api/usage/track`
+const TRACK_URL = `${import.meta.env.VITE_API_BASE ?? "/api/analysis"}/usage/track`
 
 export type EventType =
-  | "novel_upload"
   | "novel_delete"
   | "analysis_start"
   | "analysis_complete"
-  | "export_series_bible"
-  | "export_data"
   | "view_entity_card"
   | "view_graph"
   | "view_map"
   | "view_timeline"
   | "view_factions"
   | "view_encyclopedia"
+  | "view_foreshadowing"
   | "view_conflicts"
   | "view_screenplay"
   | "chat_question"

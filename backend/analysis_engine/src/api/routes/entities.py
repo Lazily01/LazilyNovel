@@ -6,7 +6,7 @@ from src.db import novel_store
 from src.services import entity_aggregator
 from src.services.alias_resolver import build_alias_map
 
-router = APIRouter(prefix="/api/novels/{novel_id}/entities", tags=["entities"])
+router = APIRouter(prefix="/novels/{novel_id}/entities", tags=["entities"])
 
 
 @router.get("")

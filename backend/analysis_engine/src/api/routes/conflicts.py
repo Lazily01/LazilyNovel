@@ -1,40 +1,90 @@
-"""Conflict detection API endpoint."""
+"""设定冲突检测：LLM 一致性检查（统一入口，替代旧的规则检测）。
 
-from fastapi import APIRouter, HTTPException, Query
+按章节 / 全书 / 区间三种范围，同一套 LLM 检查。
+"""
 
-router = APIRouter(prefix="/api/novels/{novel_id}/conflicts", tags=["conflicts"])
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from src.db import chapter_store, novel_store
+from src.services.consistency_service import check_chapter_consistency, load_world_state
+
+router = APIRouter(prefix="/novels/{novel_id}/conflicts", tags=["conflicts"])
 
 
-@router.get("")
-async def get_conflicts(
-    novel_id: str,
-    chapter_start: int | None = Query(None),
-    chapter_end: int | None = Query(None),
-):
-    """Detect and return setting conflicts for a novel."""
-    from src.db import novel_store
-    from src.services.conflict_detector import detect_conflicts
+class ConflictCheckRequest(BaseModel):
+    chapter_start: int | None = None
+    chapter_end: int | None = None
 
+
+@router.post("/check")
+async def run_conflict_check(novel_id: str, body: ConflictCheckRequest | None = None):
+    """对章节范围跑 LLM 一致性检查，返回发现的冲突。"""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
         raise HTTPException(status_code=404, detail="小说不存在")
 
-    conflicts = await detect_conflicts(
-        novel_id,
-        chapter_start=chapter_start,
-        chapter_end=chapter_end,
-    )
+    chapters = await chapter_store.list_chapters(novel_id)
+    if not chapters:
+        return _empty_result()
 
-    # Summary counts
+    start = body.chapter_start if body and body.chapter_start else 1
+    end = body.chapter_end if body and body.chapter_end else novel.total_chapters
+
+    # 世界状态加载一次，多章复用（含伏笔/角色/关系/事件）
+    world_state = await load_world_state(novel_id)
+
+    conflicts: list[dict] = []
+    checked: list[int] = []
+    for ch in chapters:
+        num = ch["chapter_num"]
+        if num < start or num > end:
+            continue
+        content = await chapter_store.get_chapter_content(novel_id, num)
+        text = (content or {}).get("content", "") or ""
+        findings = await check_chapter_consistency(text, world_state=world_state)
+        checked.append(num)
+        for f in findings:
+            conflicts.append({
+                "type": "consistency",
+                "severity": {"high": "严重", "medium": "一般", "low": "提示"}.get(f.get("severity", ""), "提示"),
+                "description": f"{f.get('sentence', '')}：{f.get('issue', '')}",
+                "chapters": [num],
+                "entity": f.get("evidence", "") or "",
+                "details": {
+                    "sentence": f.get("sentence", ""),
+                    "issue": f.get("issue", ""),
+                    "evidence": f.get("evidence", ""),
+                },
+            })
+
+    return _result(conflicts, checked)
+
+
+@router.get("")
+async def get_conflicts(novel_id: str):
+    """兼容旧前端：返回空结果，实际检查走 POST /check。"""
+    return _empty_result()
+
+
+def _empty_result() -> dict:
+    return {
+        "conflicts": [],
+        "total": 0,
+        "severity_counts": {"严重": 0, "一般": 0, "提示": 0},
+        "type_counts": {},
+        "checked_chapters": [],
+    }
+
+
+def _result(conflicts: list[dict], checked: list[int]) -> dict:
     severity_counts = {"严重": 0, "一般": 0, "提示": 0}
-    type_counts: dict[str, int] = {}
     for c in conflicts:
         severity_counts[c.get("severity", "")] = severity_counts.get(c.get("severity", ""), 0) + 1
-        type_counts[c.get("type", "")] = type_counts.get(c.get("type", ""), 0) + 1
-
     return {
         "conflicts": conflicts,
         "total": len(conflicts),
         "severity_counts": severity_counts,
-        "type_counts": type_counts,
+        "type_counts": {"consistency": len(conflicts)},
+        "checked_chapters": checked,
     }
