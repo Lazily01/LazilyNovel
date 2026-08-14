@@ -13,8 +13,6 @@ from src.db import (
     analysis_task_store,
     chapter_fact_store,
     novel_store,
-    world_structure_override_store,
-    world_structure_store,
 )
 from src.db.database import get_connection
 from src.services.analysis_service import get_analysis_service
@@ -66,7 +64,7 @@ async def estimate_analysis_cost(
     chapter_end: int | None = None,
 ):
     """Return cost estimate for cloud LLM analysis."""
-    from src.infra.config import LLM_PROVIDER
+    from src.db import main_app_bridge
     from src.services.cost_service import estimate_analysis_cost as calc_estimate
 
     novel = await novel_store.get_novel(novel_id)
@@ -104,17 +102,19 @@ async def estimate_analysis_cost(
         include_prescan=not prescan_done,
     )
 
-    # Include budget info for cloud mode
+    # Include budget info for cloud mode（激活端点非本地 Ollama 即视为云端）
+    ep = main_app_bridge.fetch_active_text_endpoint_sync()
+    is_cloud = bool(ep) and "11434" not in (ep.get("base_url") or "")
     monthly_budget_cny = 0.0
     monthly_used_cny = 0.0
-    if LLM_PROVIDER == "openai":
+    if is_cloud:
         from src.services.cost_service import get_monthly_budget, get_monthly_usage
         monthly_budget_cny = await get_monthly_budget()
         usage = await get_monthly_usage()
         monthly_used_cny = usage.get("cny", 0.0)
 
     return {
-        "is_cloud": LLM_PROVIDER == "openai",
+        "is_cloud": is_cloud,
         "novel_title": novel["title"],
         "chapter_range": [start, end],
         "chapter_count": chapter_count,

@@ -1,4 +1,10 @@
-"""Settings and environment health-check endpoints."""
+"""Settings and environment health-check endpoints.
+
+LLM 模型配置统一在主应用「AI 模型设置」（LLMEndpoint 表）：
+分析任务读激活的文本端点，向量检索读激活的 embedding 端点。
+这里只保留：环境健康检查（只读展示 + Ollama 本地环境管理）、
+硬件信息、预算、benchmark。
+"""
 
 import asyncio
 import json
@@ -13,16 +19,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from src.infra.config import (
-    CONTEXT_WINDOW_SIZE,
-    LLM_API_KEY,
-    LLM_BASE_URL,
-    LLM_MAX_TOKENS,
-    LLM_PROVIDER,
-    OLLAMA_BASE_URL,
-    OLLAMA_MODEL,
-    get_model_name,
-)
+from src.infra.config import CONTEXT_WINDOW_SIZE, OLLAMA_BASE_URL
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -55,172 +52,8 @@ MODEL_CATALOG = [
 ]
 
 
-# ── Cloud provider presets ────────────────────────
-
-# TODO: replace with live /v1/models lookup per-provider at settings page load.
-# These hard-coded lists go stale every 3-6 months. Last audit: 2026-04-18.
-CLOUD_PROVIDERS = [
-    # 国产模型
-    {
-        "id": "deepseek",
-        "name": "DeepSeek",
-        "base_url": "https://api.deepseek.com",
-        "default_model": "deepseek-chat",
-        "models": ["deepseek-chat", "deepseek-reasoner"],
-        "api_format": "openai",
-    },
-    {
-        "id": "minimax",
-        "name": "MiniMax",
-        "base_url": "https://api.minimax.chat/v1",
-        "default_model": "MiniMax-M2.7",
-        "models": ["MiniMax-M2.7", "MiniMax-M2.5", "MiniMax-Text-01"],
-        "api_format": "openai",
-    },
-    {
-        "id": "qwen",
-        "name": "阿里云百炼（Qwen）",
-        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "default_model": "qwen-max",
-        "models": ["qwen-max", "qwen-plus", "qwen-turbo", "qwen-long", "qwen3-235b-a22b"],
-        "api_format": "openai",
-    },
-    {
-        "id": "moonshot",
-        "name": "Moonshot / Kimi",
-        "base_url": "https://api.moonshot.cn/v1",
-        "default_model": "kimi-latest",
-        "models": ["kimi-latest", "moonshot-v1-32k", "moonshot-v1-128k"],
-        "api_format": "openai",
-    },
-    {
-        "id": "zhipu",
-        "name": "智谱 GLM",
-        "base_url": "https://open.bigmodel.cn/api/paas/v4",
-        "default_model": "glm-4-plus",
-        "models": ["glm-4-plus", "glm-4-air", "glm-4-flash", "glm-4-long"],
-        "api_format": "openai",
-    },
-    {
-        "id": "siliconflow",
-        "name": "SiliconFlow",
-        "base_url": "https://api.siliconflow.cn/v1",
-        "default_model": "deepseek-ai/DeepSeek-V3-0324",
-        "models": ["deepseek-ai/DeepSeek-V3-0324", "Qwen/Qwen2.5-72B-Instruct", "Qwen/QwQ-32B"],
-        "api_format": "openai",
-    },
-    {
-        "id": "yi",
-        "name": "零一万物（Yi）",
-        "base_url": "https://api.lingyiwanwu.com/v1",
-        "default_model": "yi-large",
-        "models": ["yi-large", "yi-large-turbo", "yi-medium"],
-        "api_format": "openai",
-    },
-    # 海外模型
-    {
-        "id": "openai",
-        "name": "OpenAI",
-        "base_url": "https://api.openai.com/v1",
-        "default_model": "gpt-5-mini",
-        "models": [
-            "gpt-5",
-            "gpt-5-mini",
-            "gpt-5-nano",
-            "gpt-4.1",
-            "gpt-4.1-mini",
-            "gpt-4.1-nano",
-            "gpt-4o",
-            "gpt-4o-mini",
-            "o3-mini",
-        ],
-        "api_format": "openai",
-    },
-    {
-        "id": "anthropic",
-        "name": "Anthropic（Claude）",
-        "base_url": "https://api.anthropic.com",
-        "default_model": "claude-sonnet-4-6",
-        "models": [
-            "claude-opus-4-7",
-            "claude-opus-4-6",
-            "claude-opus-4-5",
-            "claude-sonnet-4-6",
-            "claude-sonnet-4-5",
-            "claude-haiku-4-5",
-        ],
-        "api_format": "anthropic",
-    },
-    {
-        "id": "gemini",
-        "name": "Google Gemini",
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "default_model": "gemini-2.5-flash",
-        "models": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
-        "api_format": "openai",
-    },
-    # 本地 OpenAI 兼容服务（无需 API Key，需先在对应应用里加载模型）
-    {
-        "id": "lmstudio",
-        "name": "LM Studio（本地）",
-        "base_url": "http://localhost:1234/v1",
-        "default_model": "",
-        "models": [],
-        "api_format": "openai",
-    },
-    {
-        "id": "vllm",
-        "name": "vLLM（本地）",
-        "base_url": "http://localhost:8000/v1",
-        "default_model": "",
-        "models": [],
-        "api_format": "openai",
-    },
-    {
-        "id": "ollama_openai",
-        "name": "Ollama OpenAI 端点（本地）",
-        "base_url": "http://localhost:11434/v1",
-        "default_model": "",
-        "models": [],
-        "api_format": "openai",
-    },
-    # 自定义
-    {
-        "id": "custom",
-        "name": "自定义",
-        "base_url": "",
-        "default_model": "",
-        "models": [],
-        "api_format": "openai",
-    },
-]
-
-
 class PullModelRequest(BaseModel):
     model: str
-
-
-class SetDefaultModelRequest(BaseModel):
-    model: str
-
-
-class CloudConfigRequest(BaseModel):
-    provider: str
-    base_url: str
-    model: str
-    api_key: str
-
-
-class ValidateCloudRequest(BaseModel):
-    base_url: str
-    api_key: str
-    provider: str = ""  # provider id，用于识别 Anthropic 等特殊格式
-    model: str = ""  # 探测时使用的模型名；本地 OpenAI 兼容服务（LM Studio/vLLM）需要真实模型名
-
-
-class SwitchModeRequest(BaseModel):
-    mode: str  # "ollama" or "openai"
-    ollama_model: str | None = None
 
 
 class BudgetRequest(BaseModel):
@@ -229,16 +62,17 @@ class BudgetRequest(BaseModel):
 
 @router.get("")
 async def get_settings():
+    """只读展示：当前使用的模型来自主应用「AI 模型设置」的激活端点。"""
+    from src.db import main_app_bridge
     from src.infra import config
 
+    ep = main_app_bridge.fetch_active_text_endpoint_sync()
+    emb_ep = main_app_bridge.fetch_active_embedding_endpoint_sync()
     return {
         "settings": {
-            "llm_provider": config.LLM_PROVIDER,
-            "llm_model": get_model_name(),
-            "ollama_base_url": OLLAMA_BASE_URL,
-            "ollama_model": config.OLLAMA_MODEL,
-            "required_model": REQUIRED_MODEL,  # backwards compat
-            "recommended_model": REQUIRED_MODEL,
+            "llm_provider": ep.get("protocol", "openai") if ep else "none",
+            "llm_model": ep.get("model") if ep else None,
+            "embedding_model": emb_ep.get("model") if emb_ep else None,
             "context_window": config.CONTEXT_WINDOW_SIZE,
             "llm_quality_review": config.LLM_QUALITY_REVIEW,
         }
@@ -247,16 +81,15 @@ async def get_settings():
 
 @router.get("/health-check")
 async def health_check():
-    """Check LLM connectivity — always returns both Ollama and cloud status."""
-    from src.infra import config
+    """环境健康检查：主应用激活端点状态 + 本地 Ollama 环境状态。"""
+    from src.db import main_app_bridge
 
     ollama_result = await _check_ollama()
-    openai_result = await _check_openai()
-    # Merge: ollama fields as base, overlay cloud fields, set active provider
-    merged = {**ollama_result, **openai_result}
-    merged["llm_provider"] = config.LLM_PROVIDER
-    merged["llm_model"] = config.get_model_name()
-    merged["llm_base_url"] = config.LLM_BASE_URL
+    ep = main_app_bridge.fetch_active_text_endpoint_sync()
+    merged = dict(ollama_result)
+    merged["llm_provider"] = ep.get("protocol", "openai") if ep else "none"
+    merged["llm_model"] = ep.get("model") if ep else None
+    merged["endpoint_configured"] = ep is not None
     return merged
 
 
@@ -423,281 +256,6 @@ async def pull_ollama_model(req: PullModelRequest):
     )
 
 
-@router.post("/ollama/default-model")
-async def set_default_model(req: SetDefaultModelRequest):
-    """Set the default Ollama model for analysis."""
-    from sqlalchemy import text
-
-    from src.db.database import get_connection
-    from src.infra import config
-
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                """INSERT INTO analyzer_app_settings (key, value, updated_at)
-                   VALUES ('ollama_default_model', :model, NOW())
-                   ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at"""
-            ),
-            {"model": req.model},
-        )
-        await conn.commit()
-    finally:
-        await conn.close()
-
-    # Also update runtime config
-    config.OLLAMA_MODEL = req.model
-
-    # Reset cached LLM client so next call picks up the new model.
-    # Without this, _client retains the old model reference across switches.
-    config._reset_llm_client()
-
-    # Re-detect context window for the new model
-    from src.infra.context_budget import detect_and_update_context_window
-    await detect_and_update_context_window()
-
-    return {"success": True, "model": req.model}
-
-
-# ── Cloud LLM configuration ─────────────────────────
-
-
-@router.get("/cloud/providers")
-async def get_cloud_providers():
-    """Return list of cloud LLM provider presets."""
-    return {"providers": CLOUD_PROVIDERS}
-
-
-@router.get("/cloud/config")
-async def get_cloud_config():
-    """Return current cloud LLM configuration (API key masked)."""
-    from sqlalchemy import text
-
-    from src.db.database import get_connection
-    from src.infra.secret_store import load_api_key
-
-    # Load provider/model/base_url from analyzer_app_settings
-    config = {"provider": "", "base_url": "", "model": "", "has_api_key": False}
-    conn = await get_connection()
-    try:
-        for key in ("cloud_provider", "cloud_base_url", "cloud_model"):
-            row = await conn.execute(
-                text("SELECT value FROM analyzer_app_settings WHERE key=:key"),
-                {"key": key},
-            )
-            result = await row.fetchone()
-            short_key = key.replace("cloud_", "")
-            config[short_key] = result[0] if result else ""
-    finally:
-        await conn.close()
-
-    api_key = await load_api_key()
-    config["has_api_key"] = bool(api_key)
-    if api_key:
-        config["api_key_masked"] = api_key[:4] + "****" + api_key[-4:] if len(api_key) > 8 else "****"
-    else:
-        config["api_key_masked"] = ""
-
-    return config
-
-
-@router.post("/cloud/config")
-async def save_cloud_config(req: CloudConfigRequest):
-    """Save cloud LLM configuration and update runtime config."""
-    from sqlalchemy import text
-
-    from src.db.database import get_connection
-    from src.infra.secret_store import load_api_key, save_api_key
-
-    # Save API key securely (if provided; empty string = keep existing key)
-    if req.api_key:
-        storage = await save_api_key(req.api_key)
-    else:
-        # Keep existing key — user is only changing model/provider
-        storage = "unchanged"
-
-    # Save provider/model/base_url to analyzer_app_settings
-    conn = await get_connection()
-    try:
-        for key, value in [
-            ("cloud_provider", req.provider),
-            ("cloud_base_url", req.base_url),
-            ("cloud_model", req.model),
-        ]:
-            await conn.execute(
-                text(
-                    """INSERT INTO analyzer_app_settings (key, value, updated_at)
-                       VALUES (:key, :value, NOW())
-                       ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at"""
-                ),
-                {"key": key, "value": value},
-            )
-        await conn.commit()
-    finally:
-        await conn.close()
-
-    # Hot-update runtime config
-    from src.infra.config import update_cloud_config
-
-    # Use provided key, or load existing if not provided
-    effective_key = req.api_key or (await load_api_key() or "")
-    update_cloud_config(
-        provider="openai",
-        api_key=effective_key,
-        base_url=req.base_url,
-        model=req.model,
-    )
-
-    # Re-detect context window for the new cloud config
-    from src.infra.context_budget import detect_and_update_context_window
-    await detect_and_update_context_window()
-
-    return {"success": True, "storage": storage}
-
-
-def _is_local_base_url(url: str) -> bool:
-    """检测是否为本地 OpenAI 兼容服务（LM Studio / vLLM / Ollama-openai 等）。"""
-    return any(host in url for host in ("localhost", "127.0.0.1", "0.0.0.0"))
-
-
-@router.post("/cloud/validate")
-async def validate_cloud_api(req: ValidateCloudRequest):
-    """Test cloud LLM API connectivity with provided credentials.
-
-    本地 OpenAI 兼容服务（LM Studio/vLLM）特殊处理：
-    - API Key 可空（本地通常不校验）
-    - 503 视为"服务可达，模型未加载"，仍返回 valid=True 带 warning
-    - Probe 优先使用用户填的真实模型名，避免 LM Studio 严格校验拒绝
-    - 超时延长到 30s，应对本地大模型冷启动
-    """
-    is_local = _is_local_base_url(req.base_url)
-
-    if not req.base_url:
-        return {"valid": False, "error": "Base URL 不能为空"}
-    if not req.api_key and not is_local:
-        return {"valid": False, "error": "API Key 不能为空"}
-
-    is_anthropic = req.provider == "anthropic" or "anthropic.com" in req.base_url
-    timeout_s = 30.0 if is_local else 10.0
-    api_key = req.api_key or "local-no-auth"  # 本地服务允许空 key
-
-    try:
-        base = req.base_url.rstrip("/")
-        # trust_env=True so HTTPS_PROXY is honored (geo-restricted regions)
-        async with httpx.AsyncClient(timeout=timeout_s, trust_env=True) as client:
-            if is_anthropic:
-                headers = {
-                    "x-api-key": api_key,
-                    "anthropic-version": "2023-06-01",
-                }
-                resp = await client.get(f"{base}/v1/models", headers=headers)
-            else:
-                headers = {"Authorization": f"Bearer {api_key}"}
-                # 先尝试 GET /models；部分供应商（MiniMax 等）不实现该端点
-                resp = await client.get(f"{base}/models", headers=headers)
-                if resp.status_code == 404:
-                    # Fallback：用最小化 completions 请求探测鉴权是否有效
-                    # 优先用用户填的模型名（LM Studio 等本地服务严格校验模型存在性）
-                    probe_model = req.model or "__probe__"
-                    probe = await client.post(
-                        f"{base}/chat/completions",
-                        headers={**headers, "Content-Type": "application/json"},
-                        json={
-                            "model": probe_model,
-                            "messages": [{"role": "user", "content": "hi"}],
-                            "max_tokens": 1,
-                        },
-                    )
-                    if probe.status_code == 401:
-                        return {"valid": False, "error": "API Key 无效（401 Unauthorized）"}
-                    # 任何非 401 响应（包括 400/422 模型不存在）都说明 key 有效、接口可达
-                    return {"valid": True}
-
-            if resp.status_code == 200:
-                return {"valid": True}
-            elif resp.status_code == 401:
-                return {"valid": False, "error": "API Key 无效（401 Unauthorized）"}
-            elif resp.status_code == 503 and is_local:
-                # 本地服务模型未加载时常返回 503，但接口本身是可达的
-                return {
-                    "valid": True,
-                    "warning": "服务可达，但模型可能未加载。请在 LM Studio/vLLM 中确认模型已加载。",
-                }
-            else:
-                return {"valid": False, "error": f"服务器返回 {resp.status_code}"}
-    except httpx.ConnectError:
-        return {"valid": False, "error": f"无法连接到 {req.base_url}"}
-    except httpx.TimeoutException:
-        return {"valid": False, "error": f"连接超时（{int(timeout_s)}秒）"}
-    except Exception as e:
-        return {"valid": False, "error": str(e)[:200]}
-
-
-# ── Mode switching & advanced settings ──────────────
-
-
-@router.post("/llm-mode")
-async def switch_llm_mode(req: SwitchModeRequest):
-    """Switch between Ollama and cloud LLM mode."""
-    from sqlalchemy import text
-
-    from src.db.database import get_connection
-
-    if req.mode not in ("ollama", "openai"):
-        return {"success": False, "error": "无效模式，请选择 ollama 或 openai"}
-
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                """INSERT INTO analyzer_app_settings (key, value, updated_at)
-                   VALUES ('llm_mode', :mode, NOW())
-                   ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at"""
-            ),
-            {"mode": req.mode},
-        )
-        await conn.commit()
-    finally:
-        await conn.close()
-
-    if req.mode == "ollama":
-        from src.infra.config import switch_to_ollama
-
-        model = req.ollama_model or "qwen3:8b"
-        switch_to_ollama(model)
-    else:
-        # Cloud mode — load saved config
-        from src.infra.config import update_cloud_config
-        from src.infra.secret_store import load_api_key
-
-        conn = await get_connection()
-        try:
-            cloud_cfg: dict[str, str] = {}
-            for key in ("cloud_base_url", "cloud_model"):
-                row = await conn.execute(
-                    text("SELECT value FROM analyzer_app_settings WHERE key=:key"),
-                    {"key": key},
-                )
-                result = await row.fetchone()
-                cloud_cfg[key] = result[0] if result else ""
-        finally:
-            await conn.close()
-
-        api_key = await load_api_key() or ""
-        update_cloud_config(
-            provider="openai",
-            api_key=api_key,
-            base_url=cloud_cfg.get("cloud_base_url", ""),
-            model=cloud_cfg.get("cloud_model", ""),
-        )
-
-    # Re-detect context window for the new mode/model
-    from src.infra.context_budget import detect_and_update_context_window
-    await detect_and_update_context_window()
-
-    return {"success": True, "mode": req.mode}
-
-
 @router.get("/running-tasks")
 async def get_running_tasks():
     """Return the count of currently running analysis tasks."""
@@ -705,37 +263,6 @@ async def get_running_tasks():
 
     service = get_analysis_service()
     return {"running_count": len(service._active_loops)}
-
-
-@router.post("/restore-defaults")
-async def restore_defaults():
-    """Restore LLM config to defaults: local Ollama + qwen3:8b."""
-    from sqlalchemy import text
-
-    from src.db.database import get_connection
-    from src.infra.config import switch_to_ollama, update_max_tokens
-
-    # Clear persisted LLM settings
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                "DELETE FROM analyzer_app_settings WHERE key IN "
-                "('llm_mode', 'ollama_default_model', 'llm_max_tokens')"
-            ),
-        )
-        await conn.commit()
-    finally:
-        await conn.close()
-
-    switch_to_ollama("qwen3:8b")
-    update_max_tokens(8192)
-
-    # Re-detect context window for default model
-    from src.infra.context_budget import detect_and_update_context_window
-    await detect_and_update_context_window()
-
-    return {"success": True}
 
 
 @router.get("/budget")
@@ -951,13 +478,10 @@ async def run_model_benchmark():
     from src.infra.openai_client import OpenAICompatibleClient
     from src.infra.anthropic_client import AnthropicClient
 
-    model = _cfg.get_model_name()      # dynamic read
-    provider = _cfg.LLM_PROVIDER       # dynamic read
-
-    try:
-        client = get_llm_client()
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=str(e))
+    # 当前实际使用的模型 = 主应用激活文本端点
+    client = get_llm_client()
+    model = client.model
+    provider = "anthropic" if isinstance(client, AnthropicClient) else "openai"
 
     is_cloud = isinstance(client, (OpenAICompatibleClient, AnthropicClient))
     budget = get_budget()
@@ -999,7 +523,6 @@ async def run_model_benchmark():
     )
 
     max_out = _cfg.LLM_MAX_TOKENS if is_cloud else 8192
-    # v0.71.7: bump Ollama timeout 300→600 给冷启动大模型(Gemma 4B/7B)留够时间
     # cloud path 120 仍受 OpenAICompatibleClient localhost 检测自动拔到 600
     timeout = 120 if is_cloud else 600
 
@@ -1138,21 +661,18 @@ async def delete_benchmark_record(record_id: int):
 
 
 async def _check_ollama() -> dict:
-    """Check Ollama installation, connectivity, and available models."""
+    """Check Ollama installation, connectivity, and available models.
+
+    Ollama 仅作为本地环境（embedding 降级链 / 本地模型来源）检查——
+    分析任务使用的模型来自主应用激活端点，与此无关。
+    """
     ollama_installed = shutil.which("ollama") is not None
 
     result: dict = {
-        "llm_provider": "ollama",
-        "llm_model": get_model_name(),
         "ollama_running": False,
         "ollama_status": "not_installed" if not ollama_installed else "installed_not_running",
         "ollama_url": OLLAMA_BASE_URL,
-        # Kept for backwards compatibility — front-end prefers `recommended_model`.
-        "required_model": REQUIRED_MODEL,
         "recommended_model": REQUIRED_MODEL,
-        # v0.71.3: "model_available" now means "any usable Ollama model installed"
-        # (v0.71.2 and earlier required an exact match, blocking users with
-        # qwen3.5:9b or other equivalent models — see GitHub issue #9).
         "model_available": False,
         "recommended_model_installed": False,
         "available_models": [],
@@ -1192,58 +712,5 @@ async def _check_ollama() -> dict:
                 )
     except (httpx.ConnectError, httpx.TimeoutException, Exception) as e:
         result["error"] = str(e)[:200]
-
-    return result
-
-
-async def _check_openai() -> dict:
-    """Check OpenAI-compatible API connectivity."""
-    from src.infra import config
-
-    result: dict = {
-        "llm_base_url": config.LLM_BASE_URL,
-        "api_available": False,
-    }
-
-    if not config.LLM_API_KEY or not config.LLM_BASE_URL:
-        result["cloud_error"] = "API Key 和 Base URL 未配置"
-        return result
-
-    try:
-        base = config.LLM_BASE_URL.rstrip("/")
-        from src.infra.config import LLM_PROVIDER_FORMAT
-        is_anthropic = LLM_PROVIDER_FORMAT == "anthropic"
-        # trust_env=True so HTTPS_PROXY / https_proxy env vars are honored
-        # (needed for Anthropic from geo-restricted regions)
-        async with httpx.AsyncClient(timeout=15.0, trust_env=True) as client:
-            if is_anthropic:
-                headers = {
-                    "x-api-key": config.LLM_API_KEY,
-                    "anthropic-version": "2023-06-01",
-                }
-                resp = await client.get(f"{base}/v1/models", headers=headers)
-                result["api_available"] = resp.status_code == 200
-            else:
-                headers = {"Authorization": f"Bearer {config.LLM_API_KEY}"}
-                resp = await client.get(f"{base}/models", headers=headers)
-                if resp.status_code in (401, 403, 404):
-                    # 部分供应商不实现 /models，或 /models 鉴权方式不同
-                    # （火山方舟 Coding Plan 的 /models 返回 401 但 chat 可用）。
-                    # 用真实 chat/completions 探测：非 401 即说明接口可达、key 有效。
-                    probe_model = config.get_model_name() or "__probe__"
-                    probe = await client.post(
-                        f"{base}/chat/completions",
-                        headers={**headers, "Content-Type": "application/json"},
-                        json={
-                            "model": probe_model,
-                            "messages": [{"role": "user", "content": "hi"}],
-                            "max_tokens": 1,
-                        },
-                    )
-                    result["api_available"] = probe.status_code not in (401, 403)
-                else:
-                    result["api_available"] = resp.status_code == 200
-    except (httpx.ConnectError, httpx.TimeoutException, Exception) as e:
-        result["cloud_error"] = str(e)[:200]
 
     return result

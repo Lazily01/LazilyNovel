@@ -4,12 +4,15 @@
 @custom-variant dark (&:is(.dark *));
 
 /* ─────────────────────────────────────────────
-   shadcn/ui 主题变量（供嵌入的 analyzer 子应用页面使用）
-   ─ 参照项目（长篇小说测试）index.css 同款变量
-   ─ 主应用自身用 --c-* 变量，两者互不冲突
+   统一设计 token（单一来源）
+   ─ 规范名：--c-*（主应用语义 token）
+   ─ shadcn 语义变量（--background/--primary/…）与 --skin-*
+     全部映射到 --c-*，皮肤切换 = 重声明 :root[data-skin] 下的 --c-*
+   ─ @theme（非 inline）让 stone 色变成真实 CSS 变量，
+     皮肤块重声明 --color-stone-* 即可整体换肤，无需 !important
 ───────────────────────────────────────────── */
 
-@theme inline {
+@theme {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -74,41 +77,43 @@
 }
 
 :root {
+  /* ── shadcn 语义变量 → 统一映射到 --c-*（规范名见下方 LazilyNovel 主题块） ── */
   --radius: 0.5rem;
-  --background: #fdfcf7;
-  --foreground: #23211d;
-  --card: #fdfcf7;
-  --card-foreground: #23211d;
-  --popover: #fdfcf7;
-  --popover-foreground: #23211d;
-  --primary: oklch(0.596 0.145 163.225);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: #f3ede0;
-  --secondary-foreground: #23211d;
-  --muted: #f3ede0;
-  --muted-foreground: #6b6557;
-  --accent: #eef7f1;
-  --accent-foreground: #23211d;
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: #e7dfcc;
-  --input: #e7dfcc;
-  --ring: oklch(0.696 0.17 162.48);
+  --background: var(--c-surface);
+  --foreground: var(--c-text);
+  --card: var(--c-surface);
+  --card-foreground: var(--c-text);
+  --popover: var(--c-surface);
+  --popover-foreground: var(--c-text);
+  --primary: var(--c-brand);
+  --primary-foreground: #ffffff;
+  --secondary: var(--c-surface-soft);
+  --secondary-foreground: var(--c-text);
+  --muted: var(--c-surface-soft);
+  --muted-foreground: var(--c-text-soft);
+  --accent: var(--c-brand-faint);
+  --accent-foreground: var(--c-text);
+  --destructive: var(--c-danger);
+  --border: var(--c-border);
+  --input: var(--c-border);
+  --ring: var(--c-brand);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: #faf6ec;
-  --sidebar-foreground: #23211d;
-  --sidebar-primary: oklch(0.596 0.145 163.225);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: #f3ede0;
-  --sidebar-accent-foreground: #23211d;
-  --sidebar-border: #e7dfcc;
-  --sidebar-ring: oklch(0.696 0.17 162.48);
+  --sidebar: var(--c-surface);
+  --sidebar-foreground: var(--c-text);
+  --sidebar-primary: var(--c-brand);
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: var(--c-surface-soft);
+  --sidebar-accent-foreground: var(--c-text);
+  --sidebar-border: var(--c-border);
+  --sidebar-ring: var(--c-brand);
 }
 
 .dark {
+  /* 保留：目前无 JS 会加 .dark 类，此块为兼容预留（与 --c-* 无关） */
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);
@@ -534,122 +539,76 @@ h1, h2, h3, h4 {
    写作编辑器样式 · 中文友好
 ───────────────────────────────────────────── */
 
-/* 皮肤变量：作用范围是整个 :root → 全局生效（温暖编辑部对齐） */
+/* ── 编辑器语义变量：统一映射到 --c-*（单源） ── */
 :root {
-  --skin-page-bg: #f6f2e9;     /* 整页背景（暖纸张） */
-  --skin-card-bg: #fdfcf7;     /* 主卡片暖纸白 */
-  --skin-card-border: #e6dfcf; /* 卡片描边 */
-  --skin-bg: #fdfcf7;          /* 编辑器/正文区域 */
-  --skin-text: #23211d;        /* 墨色主文本 */
-  --skin-text-soft: #6b6557;
-  --skin-text-mute: #a49d8c;
-  --skin-placeholder: #a49d8c;
-  --skin-quote-border: #10b981;
+  --skin-page-bg: var(--c-bg);
+  --skin-card-bg: var(--c-surface);
+  --skin-card-border: var(--c-border);
+  --skin-bg: var(--c-surface);
+  --skin-text: var(--c-text);
+  --skin-text-soft: var(--c-text-soft);
+  --skin-text-mute: var(--c-text-mute);
+  --skin-placeholder: var(--c-text-mute);
+  --skin-quote-border: var(--c-brand);
   --skin-quote-bg: rgba(16, 185, 129, 0.04);
-  --skin-code-bg: #f3ede0;
+  --skin-code-bg: var(--c-surface-soft);
 }
 
+/* ── 羊皮纸皮肤：重声明统一 token + stone 色 ── */
 :root[data-skin='sepia'] {
-  --skin-page-bg: #eadfc3;
-  --skin-card-bg: #f4ead2;
-  --skin-card-border: #d9c9a3;
-  --skin-bg: #f4ead2;
-  --skin-text: #3a2e1f;
-  --skin-text-soft: #6b5a44;
-  --skin-text-mute: #9c8a6a;
-  --skin-placeholder: #b8a888;
+  --c-bg: #eadfc3;
+  --c-surface: #f4ead2;
+  --c-surface-soft: #e9dec3;
+  --c-border: #d9c9a3;
+  --c-border-strong: #c4b18f;
+  --c-text: #3a2e1f;
+  --c-text-soft: #6b5a44;
+  --c-text-mute: #9c8a6a;
   --skin-quote-border: #b08947;
   --skin-quote-bg: rgba(176, 137, 71, 0.08);
   --skin-code-bg: #e9dec3;
+  /* stone 色：让 Tailwind 工具类随皮肤走（替代原 !important 覆盖） */
+  --color-stone-50: rgba(176, 137, 71, 0.12);
+  --color-stone-100: rgba(176, 137, 71, 0.12);
+  --color-stone-200: #d9c9a3;
+  --color-stone-300: #c4b18f;
+  --color-stone-400: #9c8a6a;
+  --color-stone-500: #8a7660;
+  --color-stone-600: #6b5a44;
+  --color-stone-700: #57493a;
+  --color-stone-800: #3a2e1f;
+  --color-stone-900: #3a2e1f;
+  --color-stone-950: #2b241c;
 }
 
+/* ── 夜读黑皮肤：重声明统一 token + stone 色 ── */
 :root[data-skin='dark'] {
-  --skin-page-bg: #1a1712;
-  --skin-card-bg: #23201a;
-  --skin-card-border: #35322a;
-  --skin-bg: #23201a;
-  --skin-text: #e9e4d8;
-  --skin-text-soft: #a89e86;
-  --skin-text-mute: #6b6557;
-  --skin-placeholder: #6b6557;
+  --c-bg: #1a1712;
+  --c-surface: #23201a;
+  --c-surface-soft: #2c2821;
+  --c-border: #35322a;
+  --c-border-strong: #454032;
+  --c-text: #e9e4d8;
+  --c-text-soft: #a89e86;
+  --c-text-mute: #6b6557;
   --skin-quote-border: #34d399;
   --skin-quote-bg: rgba(52, 211, 153, 0.08);
   --skin-code-bg: #2c2821;
+  /* stone 色：反相，让 Tailwind 工具类随皮肤走 */
+  --color-stone-50: rgba(255, 255, 255, 0.04);
+  --color-stone-100: rgba(255, 255, 255, 0.04);
+  --color-stone-200: #35322a;
+  --color-stone-300: #4a453a;
+  --color-stone-400: #6b6557;
+  --color-stone-500: #877d66;
+  --color-stone-600: #a89e86;
+  --color-stone-700: #b8b09c;
+  --color-stone-800: #d4cdbe;
+  --color-stone-900: #e9e4d8;
+  --color-stone-950: #f4f0e6;
 }
 
-/* ── 全局映射：把 Tailwind 硬编码的常见配色覆盖为皮肤变量 ── */
-/* 仅在切换到 sepia / dark 时生效，light 保持完全原样 */
-:root[data-skin='sepia'] body,
-:root[data-skin='dark'] body {
-  background: var(--skin-page-bg) !important;
-  color: var(--skin-text);
-}
-
-/* 页面背景容器（写作页/长篇写作页用 var(--c-bg)） */
-:root[data-skin='sepia'] .bg-\[var\(--c-bg\)\],
-:root[data-skin='dark'] .bg-\[var\(--c-bg\)\] {
-  background-color: var(--skin-page-bg) !important;
-}
-
-/* 主要白色卡片（侧栏、header、内容区） */
-:root[data-skin='sepia'] .bg-white,
-:root[data-skin='dark'] .bg-white,
-:root[data-skin='sepia'] .bg-white\/70,
-:root[data-skin='dark'] .bg-white\/70 {
-  background-color: var(--skin-card-bg) !important;
-}
-
-/* 浅灰描边变成皮肤描边 */
-:root[data-skin='sepia'] .border-stone-200,
-:root[data-skin='dark'] .border-stone-200,
-:root[data-skin='sepia'] .border-stone-200\/80,
-:root[data-skin='dark'] .border-stone-200\/80,
-:root[data-skin='sepia'] .border-stone-200\/60,
-:root[data-skin='dark'] .border-stone-200\/60,
-:root[data-skin='sepia'] .border-stone-100,
-:root[data-skin='dark'] .border-stone-100 {
-  border-color: var(--skin-card-border) !important;
-}
-
-/* 文本颜色：dark 把 stone 系深色文字翻成浅色 */
-:root[data-skin='dark'] .text-stone-900,
-:root[data-skin='dark'] .text-stone-800,
-:root[data-skin='dark'] .text-stone-700 {
-  color: var(--skin-text) !important;
-}
-:root[data-skin='dark'] .text-stone-600,
-:root[data-skin='dark'] .text-stone-500 {
-  color: var(--skin-text-soft) !important;
-}
-:root[data-skin='dark'] .text-stone-400 {
-  color: var(--skin-text-mute) !important;
-}
-
-/* sepia：稍微调一下偏暖文字色 */
-:root[data-skin='sepia'] .text-stone-900,
-:root[data-skin='sepia'] .text-stone-800 {
-  color: var(--skin-text) !important;
-}
-:root[data-skin='sepia'] .text-stone-700,
-:root[data-skin='sepia'] .text-stone-600 {
-  color: var(--skin-text-soft) !important;
-}
-
-/* 浅灰底块（hover 用的 stone-50 / stone-100） */
-:root[data-skin='dark'] .bg-stone-50,
-:root[data-skin='dark'] .bg-stone-100,
-:root[data-skin='dark'] .hover\:bg-stone-50:hover,
-:root[data-skin='dark'] .hover\:bg-stone-100:hover {
-  background-color: rgba(255, 255, 255, 0.04) !important;
-}
-:root[data-skin='sepia'] .bg-stone-50,
-:root[data-skin='sepia'] .bg-stone-100,
-:root[data-skin='sepia'] .hover\:bg-stone-50:hover,
-:root[data-skin='sepia'] .hover\:bg-stone-100:hover {
-  background-color: rgba(176, 137, 71, 0.12) !important;
-}
-
-/* 编辑器卡片：用单独的 .skin-surface 进一步同步（已存在） */
+/* 编辑器卡片：用单独的 .skin-surface 进一步同步 */
 .skin-surface {
   background: var(--skin-bg);
   color: var(--skin-text);
@@ -746,12 +705,16 @@ h1, h2, h3, h4 {
 }
 
 /* ─────────────────────────────────────────────
-   温暖编辑部覆盖层：全站纯白卡片 → 暖纸白
+   温暖编辑部覆盖层：全站纯白卡片 → 皮肤表面色
    （不动 --color-white——text-white 仍需纯白文字）
+   ─ 由统一 token 驱动，随皮肤自动变化（无 !important）
 ───────────────────────────────────────────── */
 .bg-white {
-  background-color: #fdfcf7;
+  background-color: var(--c-surface);
+}
+.bg-white\/70 {
+  background-color: color-mix(in srgb, var(--c-surface) 70%, transparent);
 }
 .hover\:bg-white:hover {
-  background-color: #fdfcf7;
+  background-color: var(--c-surface);
 }

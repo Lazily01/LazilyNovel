@@ -6,8 +6,6 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 
-from src.infra import config as _config
-
 _DEFAULT_MONTHLY_BUDGET_CNY = 50.0
 
 # ── Pricing per 1M tokens (USD) ─────────────────────
@@ -95,8 +93,15 @@ def estimate_analysis_cost(
         provider: LLM provider override (default: current config).
         model: Model name override (default: current config).
     """
-    effective_provider = provider or _config.LLM_PROVIDER
-    effective_model = model or _config.LLM_MODEL
+    effective_provider = provider
+    effective_model = model
+    if not effective_model or not effective_provider:
+        from src.db import main_app_bridge
+
+        ep = main_app_bridge.fetch_active_text_endpoint_sync()
+        if ep:
+            effective_model = effective_model or ep.get("model") or ""
+            effective_provider = effective_provider or ep.get("protocol", "openai")
 
     input_price, output_price = get_pricing(effective_model)
 

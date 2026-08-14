@@ -72,9 +72,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         if str(_reader_root) not in _sys.path:
             _sys.path.insert(0, str(_reader_root))
 
-        # 恢复持久化 LLM 设置（豆包 key 等）
-        from src.api.main import _restore_persisted_settings as reader_restore
-        await reader_restore()
+        # LLM 模型统一读主应用 LLMEndpoint 激活端点（文本/embedding），
+        # analyzer 不再有独立 LLM 配置域。
         try:
             from src.api.main import _detect_context_window as reader_detect
             await reader_detect()

@@ -124,73 +124,20 @@ export function pullOllamaModel(
   return () => controller.abort()
 }
 
-export function setDefaultModel(model: string): Promise<{ success: boolean; model: string }> {
-  return apiFetch("/settings/ollama/default-model", {
-    method: "POST",
-    body: JSON.stringify({ model }),
-  })
-}
-
-export function fetchCloudProviders(): Promise<{ providers: import("./types").CloudProvider[] }> {
-  return apiFetch("/settings/cloud/providers")
-}
-
-export function fetchCloudConfig(): Promise<import("./types").CloudConfig> {
-  return apiFetch("/settings/cloud/config")
-}
-
-export function saveCloudConfig(config: {
-  provider: string
-  base_url: string
-  model: string
-  api_key: string
-}): Promise<{ success: boolean; storage: string }> {
-  return apiFetch("/settings/cloud/config", {
-    method: "POST",
-    body: JSON.stringify(config),
-  })
-}
-
-export function validateCloudApi(
-  base_url: string,
-  api_key: string,
-  provider: string = "",
-  model: string = "",
-): Promise<{ valid: boolean; error?: string; warning?: string }> {
-  return apiFetch("/settings/cloud/validate", {
-    method: "POST",
-    body: JSON.stringify({ base_url, api_key, provider, model }),
-  })
-}
-
 export function fetchSettings(): Promise<{
   settings: {
     llm_provider: string
-    llm_model: string
-    ollama_base_url: string
-    ollama_model: string
-    required_model: string
+    llm_model: string | null
+    embedding_model: string | null
+    context_window: number
+    llm_quality_review: boolean
   }
 }> {
   return apiFetch("/settings")
 }
 
-export function switchLlmMode(
-  mode: string,
-  ollamaModel?: string,
-): Promise<{ success: boolean; mode: string; error?: string }> {
-  return apiFetch("/settings/llm-mode", {
-    method: "POST",
-    body: JSON.stringify({ mode, ollama_model: ollamaModel }),
-  })
-}
-
 export function fetchRunningTasks(): Promise<{ running_count: number }> {
   return apiFetch("/settings/running-tasks")
-}
-
-export function restoreDefaults(): Promise<{ success: boolean }> {
-  return apiFetch("/settings/restore-defaults", { method: "POST" })
 }
 
 export function runModelBenchmark(): Promise<import("./types").BenchmarkResult> {
