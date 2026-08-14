@@ -16,11 +16,12 @@ import json
 import logging
 import re
 from pathlib import Path
+from typing import Any
 
 from src.db import world_structure_override_store, world_structure_store
 from src.extraction.fact_validator import _is_generic_location
 from src.infra.context_budget import get_budget
-from src.infra.llm_client import LLMClient, get_llm_client
+from src.infra.llm_client import get_llm_client
 from src.models.chapter_fact import ChapterFact
 from src.services.location_hint_service import extract_direction_hint
 from src.services.hierarchy_consolidator import consolidate_hierarchy
@@ -582,7 +583,7 @@ def _load_update_prompt_template() -> str:
 class WorldStructureAgent:
     """Scans chapters for world-building signals and updates WorldStructure."""
 
-    def __init__(self, novel_id: str, llm: LLMClient | None = None) -> None:
+    def __init__(self, novel_id: str, llm: Any | None = None) -> None:
         self.novel_id = novel_id
         self.structure: WorldStructure | None = None
         self._pending_signals: list[WorldBuildingSignal] = []

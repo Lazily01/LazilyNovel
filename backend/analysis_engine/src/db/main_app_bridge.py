@@ -31,6 +31,8 @@ __all__ = [
     "fetch_all_stories",
     "fetch_active_text_endpoint",
     "fetch_active_text_endpoint_sync",
+    "fetch_active_embedding_endpoint",
+    "fetch_active_embedding_endpoint_sync",
     "html_to_plain",
     "story_id_of",
     "to_main_story_id",
@@ -235,3 +237,40 @@ def fetch_active_text_endpoint_sync() -> dict[str, Any] | None:
 
 async def fetch_active_text_endpoint() -> dict[str, Any] | None:
     return await asyncio.to_thread(fetch_active_text_endpoint_sync)
+
+
+def fetch_active_embedding_endpoint_sync() -> dict[str, Any] | None:
+    """读主应用激活的 embedding LLM 端点（analyzer 向量检索用）。
+
+    与文本端点同构：取 is_active 的 embedding 类型端点，Fernet 解密 api_key。
+    无激活 embedding 端点返回 None（调用方降级到本地 Ollama/本地模型）。
+    """
+    from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+    from app.services.llm_endpoint_service import decode_api_key
+
+    db = SessionLocal()
+    try:
+        ep = (
+            db.query(LLMEndpoint)
+            .filter(
+                LLMEndpoint.kind == LLMEndpointKind.embedding,
+                LLMEndpoint.is_active.is_(True),
+            )
+            .order_by(LLMEndpoint.sort_order)
+            .first()
+        )
+        if not ep:
+            return None
+        return {
+            "id": ep.id,
+            "base_url": ep.base_url,
+            "model": ep.model,
+            "api_key": decode_api_key(ep),
+            "protocol": (ep.protocol or "openai").strip().lower(),
+        }
+    finally:
+        db.close()
+
+
+async def fetch_active_embedding_endpoint() -> dict[str, Any] | None:
+    return await asyncio.to_thread(fetch_active_embedding_endpoint_sync)

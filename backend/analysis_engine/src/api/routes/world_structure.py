@@ -227,7 +227,7 @@ async def rebuild_hierarchy(novel_id: str):
     async def event_stream():
         try:
             from src.services.world_structure_agent import WorldStructureAgent
-            from src.infra.config import get_model_name, LLM_PROVIDER
+            from src.db import main_app_bridge
 
             agent = WorldStructureAgent(novel_id)
             agent.structure = ws
@@ -471,8 +471,9 @@ async def rebuild_hierarchy(novel_id: str):
             temp_parents = agent._resolve_parents()
             temp_root_count, _ = _count_roots(temp_parents)
             if temp_root_count >= 3:
-                model_name = get_model_name()
-                provider_label = "Cloud" if LLM_PROVIDER == "openai" else "Ollama"
+                ep = main_app_bridge.fetch_active_text_endpoint_sync()
+                model_name = ep.get("model") if ep else None
+                provider_label = ("Cloud" if (ep and "11434" not in (ep.get("base_url") or "")) else "Ollama")
                 yield _sse(
                     "llm",
                     f"正在调用 LLM 审查层级 ({provider_label}: {model_name})...",

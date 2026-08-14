@@ -15,34 +15,15 @@ import { MapQualityPanel } from "@/components/visualization/MapQualityPanel"
 import { EntityCardDrawer } from "@/components/entity-cards/EntityCardDrawer"
 import { WorldStructureEditor } from "@/components/visualization/WorldStructureEditor"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Download, Loader2, RefreshCw } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { trackEvent } from "@/lib/tracker"
 import { recordTabVisit } from "@/lib/tabTracking"
-import { annealLabels, type AnnealItem } from "@/lib/labelAnnealing"
-
-const ICON_LEGEND: { icon: string; label: string }[] = [
-  { icon: "capital", label: "都城" },
-  { icon: "city", label: "城市" },
-  { icon: "town", label: "城镇" },
-  { icon: "village", label: "村庄" },
-  { icon: "camp", label: "营地" },
-  { icon: "mountain", label: "山脉" },
-  { icon: "forest", label: "森林" },
-  { icon: "water", label: "水域" },
-  { icon: "desert", label: "沙漠" },
-  { icon: "island", label: "岛屿" },
-  { icon: "temple", label: "寺庙" },
-  { icon: "palace", label: "宫殿" },
-  { icon: "cave", label: "洞穴" },
-  { icon: "tower", label: "塔楼" },
-  { icon: "gate", label: "关隘" },
-  { icon: "portal", label: "传送门" },
-  { icon: "ruins", label: "废墟" },
-  { icon: "sacred", label: "圣地" },
-  { icon: "generic", label: "其他" },
-]
+import { exportMapToPng } from "./mapPage/exportMap"
+import { MapLegend } from "./mapPage/legend"
+import { TrajectoryPanel } from "./mapPage/TrajectoryPanel"
+import { RebuildProgressDialog } from "./mapPage/RebuildProgressDialog"
+import { HierarchyChangesDialog } from "./mapPage/HierarchyChangesDialog"
 
 export default function MapPage() {
   const { novelId } = useParams<{ novelId: string }>()
@@ -399,151 +380,21 @@ export default function MapPage() {
     setExportProgress("准备中...")
 
     try {
-      // 1. Clone SVG
-      const clone = svgEl.cloneNode(true) as SVGSVGElement
-
-      // 2. Reset viewport zoom transform → identity
-      const viewport = clone.querySelector("#viewport")
-      if (viewport) viewport.setAttribute("transform", "")
-
-      // 3. Remove counter-scale from each location item
-      clone.querySelectorAll(".location-item").forEach((g) => {
-        ;(g as SVGGElement).setAttribute("transform", "")
-      })
-
-      // 4. Show all tier groups (undo zoom-based hiding)
-      const tiers = ["continent", "kingdom", "region", "city", "site", "building"]
-      for (const tier of tiers) {
-        const group = clone.querySelector(`#locations-${tier}`) as SVGGElement | null
-        if (group) {
-          group.style.display = ""
-          group.style.opacity = "1"
-        }
-      }
-
-      // 5. Show all labels initially
-      clone.querySelectorAll(".loc-label").forEach((el) => {
-        ;(el as SVGElement).style.display = ""
-      })
-
-      // 6. Hide interactive-only elements
-      clone.querySelectorAll(".loc-hitarea").forEach((el) => el.remove())
-      const conflictG = clone.querySelector("#conflict-markers")
-      if (conflictG) conflictG.innerHTML = ""
-      const focusG = clone.querySelector("#focus-overlay")
-      if (focusG) focusG.innerHTML = ""
-      const overviewG = clone.querySelector("#overview-dots")
-      if (overviewG) overviewG.innerHTML = ""
-
-      // 7. Extract label items for annealing
-      const items: AnnealItem[] = []
-      clone.querySelectorAll(".location-item").forEach((g) => {
-        const name = g.getAttribute("data-name") ?? ""
-        const cx = parseFloat(g.getAttribute("data-x") ?? "0")
-        const cy = parseFloat(g.getAttribute("data-y") ?? "0")
-        if (!name || isNaN(cx) || isNaN(cy)) return
-        const label = g.querySelector(".loc-label") as SVGTextElement | null
-        if (!label) return
-        const fontSize = parseFloat(label.getAttribute("font-size") ?? "12")
-        const icon = g.querySelector("use")
-        const iconSize = parseFloat(icon?.getAttribute("width") ?? "20")
-        items.push({
-          name, cx, cy, iconSize, fontSize,
-          labelW: name.length * fontSize + 4,
-          labelH: fontSize + 4,
-        })
-      })
-
-      // 8. Run simulated annealing
-      setExportProgress("正在优化标签布局...")
-      const placements = await annealLabels(items, (pct) => {
-        setExportProgress(`正在优化标签布局... ${Math.round(pct * 100)}%`)
-      })
-
-      // 9. Apply annealed positions
-      clone.querySelectorAll(".location-item").forEach((g) => {
-        const name = g.getAttribute("data-name") ?? ""
-        const label = g.querySelector(".loc-label") as SVGTextElement | null
-        if (!label || !name) return
-        const cx = parseFloat(g.getAttribute("data-x") ?? "0")
-        const cy = parseFloat(g.getAttribute("data-y") ?? "0")
-        const placement = placements.get(name)
-        if (placement) {
-          label.setAttribute("x", String(cx + placement.offsetX))
-          label.setAttribute("y", String(cy + placement.offsetY))
-          label.setAttribute("text-anchor", placement.textAnchor)
-          label.style.display = ""
-        } else {
-          label.style.display = "none"
-        }
-      })
-
-      // 10. Set viewBox to canvas bounds + padding
-      const bgRect = clone.querySelector("#bg")
-      const cw = parseFloat(bgRect?.getAttribute("width") ?? "1600")
-      const ch = parseFloat(bgRect?.getAttribute("height") ?? "900")
-      const pad = 50
-      clone.setAttribute("viewBox", `${-pad} ${-pad} ${cw + pad * 2} ${ch + pad * 2}`)
-      const outW = (cw + pad * 2) * 3
-      const outH = (ch + pad * 2) * 3
-      clone.setAttribute("width", String(outW))
-      clone.setAttribute("height", String(outH))
-      clone.style.width = `${outW}px`
-      clone.style.height = `${outH}px`
-
-      // 11. Add watermark
-      const watermark = document.createElementNS("http://www.w3.org/2000/svg", "text")
-      watermark.setAttribute("x", String(cw - 10))
-      watermark.setAttribute("y", String(ch + pad - 10))
-      watermark.setAttribute("text-anchor", "end")
-      watermark.setAttribute("font-size", "10")
-      watermark.setAttribute("fill", "#999")
-      watermark.setAttribute("opacity", "0.5")
-      watermark.textContent = "Generated by LazilyNovel 作品分析"
-      viewport?.appendChild(watermark)
-
-      // 12. Serialize SVG → PNG
-      setExportProgress("正在生成图片...")
-      const svgStr = new XMLSerializer().serializeToString(clone)
-      const blob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" })
-      const url = URL.createObjectURL(blob)
-
-      const img = new Image()
-      img.onload = () => {
-        const canvas = document.createElement("canvas")
-        canvas.width = outW
-        canvas.height = outH
-        const ctx = canvas.getContext("2d")!
-        ctx.drawImage(img, 0, 0)
-        URL.revokeObjectURL(url)
-
-        canvas.toBlob((pngBlob) => {
-          if (!pngBlob) {
-            setExporting(false)
-            setExportProgress("")
-            return
-          }
-          const pngUrl = URL.createObjectURL(pngBlob)
-          const a = document.createElement("a")
-          a.href = pngUrl
-          a.download = `novel-map-${Date.now()}.png`
-          a.click()
-          URL.revokeObjectURL(pngUrl)
-
+      await exportMapToPng(svgEl, {
+        onProgress: setExportProgress,
+        onSuccess: () => {
           setExporting(false)
           setExportProgress("")
           setToast("地图已导出")
           setTimeout(() => setToast(null), 3000)
-        }, "image/png")
-      }
-      img.onerror = () => {
-        URL.revokeObjectURL(url)
-        setExporting(false)
-        setExportProgress("")
-        setToast("导出失败")
-        setTimeout(() => setToast(null), 4000)
-      }
-      img.src = url
+        },
+        onError: () => {
+          setExporting(false)
+          setExportProgress("")
+          setToast("导出失败")
+          setTimeout(() => setToast(null), 4000)
+        },
+      })
     } catch {
       setExporting(false)
       setExportProgress("")
@@ -765,29 +616,11 @@ export default function MapPage() {
 
             {/* Legend (hide in geographic mode — icons are fantasy-specific) */}
             {layoutMode !== "geographic" && (
-              <div className="rounded-lg border bg-background/90 p-2">
-                <button
-                  onClick={() => setLegendOpen((v) => !v)}
-                  className="text-muted-foreground flex items-center gap-1 text-[10px] hover:text-foreground"
-                >
-                  图例 {legendOpen ? "▾" : "▸"}
-                </button>
-                {legendOpen && (
-                  <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5">
-                    {ICON_LEGEND.filter((item) => usedIcons.has(item.icon)).map((item) => (
-                      <div key={item.icon} className="flex items-center gap-1.5 text-xs">
-                        <img
-                          src={`/map-icons/${item.icon}.svg`}
-                          alt={item.label}
-                          className="size-3.5 opacity-60"
-                          style={{ filter: "invert(0.4)" }}
-                        />
-                        {item.label}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <MapLegend
+                open={legendOpen}
+                usedIcons={usedIcons}
+                onToggle={() => setLegendOpen((v) => !v)}
+              />
             )}
           </div>
 
@@ -799,54 +632,12 @@ export default function MapPage() {
           )}
 
           {/* Rebuild progress dialog (centered, detailed) */}
-          {rebuilding && (
-            <>
-              <div className="absolute inset-0 z-30 bg-black/40 backdrop-blur-sm" />
-              <div className="absolute inset-0 z-40 flex items-center justify-center p-8">
-                <div className="w-full max-w-lg rounded-xl border bg-background shadow-2xl">
-                  {/* Header */}
-                  <div className="flex items-center gap-3 border-b px-5 py-4">
-                    <RefreshCw className="h-5 w-5 text-emerald-500 animate-spin" />
-                    <div>
-                      <h3 className="font-medium">智能重绘进行中</h3>
-                      <p className="text-xs text-muted-foreground">
-                        请勿关闭页面，正在优化地点层级结构...
-                      </p>
-                    </div>
-                  </div>
-                  {/* Current step */}
-                  <div className="px-5 py-3 border-b bg-muted/30">
-                    <div className="flex items-center gap-2">
-                      <span className="relative flex h-2 w-2">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                      </span>
-                      <span className="text-sm font-medium text-emerald-600">{rebuildProgress}</span>
-                    </div>
-                  </div>
-                  {/* Log area */}
-                  <div className="px-5 py-3 max-h-60 overflow-y-auto font-mono text-xs space-y-0.5">
-                    {rebuildLogs.map((log, i) => (
-                      <div key={i} className={cn(
-                        "py-0.5",
-                        log.includes("✅") ? "text-green-600" :
-                        log.includes("❌") ? "text-red-500" :
-                        log.includes("Step") ? "text-emerald-500 font-medium" :
-                        "text-muted-foreground",
-                      )}>
-                        {log}
-                      </div>
-                    ))}
-                    <div ref={rebuildLogsEndRef} />
-                  </div>
-                  {/* Footer hint */}
-                  <div className="px-5 py-3 border-t text-[10px] text-muted-foreground">
-                    💡 层级优化使用 Edmonds 增量修复算法，保留 LLM 提取的正确层级关系，仅修复结构问题
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
+          <RebuildProgressDialog
+            rebuilding={rebuilding}
+            progress={rebuildProgress}
+            logs={rebuildLogs}
+            logsEndRef={rebuildLogsEndRef}
+          />
 
           {/* Current trajectory info bar */}
           {hasTrajectory && currentLocation && (
@@ -1000,154 +791,25 @@ export default function MapPage() {
                 onLocationClick={handleGeoLocationClick}
               />
             ) : (
-              <div className="p-3">
-                {personList.length === 0 && (
-                  <p className="text-muted-foreground text-xs">暂无轨迹数据</p>
-                )}
-
-                {/* Person selector */}
-                <div className="space-y-1 mb-3 max-h-48 overflow-auto">
-                  {personList.map((person) => (
-                    <button
-                      key={person}
-                      className={cn(
-                        "w-full text-left text-xs px-2 py-1.5 rounded-md hover:bg-muted/50 transition-colors",
-                        selectedPerson === person &&
-                          "bg-primary/10 text-primary font-medium",
-                      )}
-                      onClick={() =>
-                        setSelectedPerson(selectedPerson === person ? null : person)
-                      }
-                    >
-                      <span>{person}</span>
-                      <span className="text-muted-foreground ml-1">
-                        ({trajectories[person]?.length ?? 0}站)
-                      </span>
-                    </button>
-                  ))}
-                </div>
-
-                {/* Selected trajectory with playback */}
-                {selectedPerson && selectedTrajectory.length > 0 && (
-                  <div className="border-t pt-3">
-                    <div className="flex items-center justify-between mb-2">
-                      <h4 className="text-xs font-medium">
-                        {selectedPerson} ({selectedTrajectory.length}站)
-                      </h4>
-                      <div className="flex gap-1 items-center">
-                        {playing ? (
-                          <Button variant="outline" size="xs" onClick={stopPlay}>
-                            停止
-                          </Button>
-                        ) : (
-                          <Button variant="outline" size="xs" onClick={startPlay}>
-                            播放
-                          </Button>
-                        )}
-                        {/* Speed control */}
-                        <div className="flex border rounded-md overflow-hidden ml-1">
-                          {([
-                            { label: "×0.5", ms: 1200 },
-                            { label: "×1", ms: 800 },
-                            { label: "×2", ms: 400 },
-                          ] as const).map(({ label, ms }) => (
-                            <button
-                              key={ms}
-                              className={cn(
-                                "px-1.5 py-0.5 text-[10px] transition-colors",
-                                playSpeed === ms
-                                  ? "bg-primary text-primary-foreground"
-                                  : "hover:bg-muted",
-                              )}
-                              onClick={() => setPlaySpeed(ms)}
-                            >
-                              {label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Progress bar during playback */}
-                    {(playing || playIndex > 0) && (
-                      <div className="mb-2">
-                        <input
-                          type="range"
-                          min={0}
-                          max={selectedTrajectory.length - 1}
-                          value={playIndex}
-                          onChange={(e) => {
-                            stopPlay()
-                            setPlayIndex(Number(e.target.value))
-                          }}
-                          className="w-full h-1 accent-primary"
-                        />
-                        <div className="flex justify-between text-[10px] text-muted-foreground">
-                          <span>Ch.{selectedTrajectory[0]?.chapter}</span>
-                          <span>
-                            Ch.{selectedTrajectory[selectedTrajectory.length - 1]?.chapter}
-                          </span>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="space-y-0">
-                      {selectedTrajectory.map((point, i) => {
-                        const isVisible = i <= playIndex || (!playing && playIndex === 0)
-                        const isCurrent = playing && i === playIndex
-                        const stays = stayDurations.get(point.location) ?? 0
-
-                        return (
-                          <div
-                            key={`${i}-${point.chapter}-${point.location}`}
-                            className={cn(
-                              "flex items-start gap-2 transition-opacity",
-                              !isVisible && "opacity-20",
-                            )}
-                          >
-                            {/* Timeline dot + line */}
-                            <div className="flex flex-col items-center">
-                              <div
-                                className={cn(
-                                  "rounded-full flex-shrink-0 transition-all",
-                                  isCurrent
-                                    ? "size-3 bg-amber-500 ring-2 ring-amber-300"
-                                    : stays >= 3
-                                      ? "size-2.5 bg-primary"
-                                      : "size-2 bg-primary",
-                                  i === 0 && !isCurrent && "ring-2 ring-primary/30",
-                                )}
-                              />
-                              {i < selectedTrajectory.length - 1 && (
-                                <div className="w-px h-5 bg-border" />
-                              )}
-                            </div>
-
-                            {/* Content */}
-                            <div className="flex-1 -mt-0.5 pb-1">
-                              <span
-                                className={cn(
-                                  "text-xs hover:underline cursor-pointer",
-                                  isCurrent && "font-bold text-amber-600",
-                                )}
-                                onClick={() => {
-                                  handleGeoLocationClick(point.location)
-                                  openEntityCard(point.location, "location")
-                                }}
-                              >
-                                {point.location}
-                              </span>
-                              <span className="text-[10px] text-muted-foreground ml-1">
-                                Ch.{point.chapter}
-                              </span>
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <TrajectoryPanel
+                personList={personList}
+                selectedPerson={selectedPerson}
+                trajectories={trajectories}
+                selectedTrajectory={selectedTrajectory}
+                playing={playing}
+                playIndex={playIndex}
+                playSpeed={playSpeed}
+                stayDurations={stayDurations}
+                onSelectPerson={(person) => setSelectedPerson(person)}
+                onPlay={startPlay}
+                onStop={stopPlay}
+                onSpeedChange={setPlaySpeed}
+                onSeek={(index) => setPlayIndex(index)}
+                onLocationClick={(location) => {
+                  handleGeoLocationClick(location)
+                  openEntityCard(location, "location")
+                }}
+              />
             )}
           </div>
         </div>
@@ -1163,125 +825,44 @@ export default function MapPage() {
         )}
 
         {/* Hierarchy changes preview Dialog */}
-        <Dialog open={rebuildResult !== null} onOpenChange={(open) => { if (!open) setRebuildResult(null) }}>
-          <DialogContent className="max-w-2xl max-h-[80vh] flex flex-col">
-            <DialogHeader>
-              <DialogTitle>层级变更预览</DialogTitle>
-              {rebuildResult && (
-                <div className="flex items-center gap-3 text-xs text-muted-foreground pt-1">
-                  <span className="text-green-600">+{rebuildResult.summary.added} 新增</span>
-                  <span className="text-yellow-600">~{rebuildResult.summary.changed} 变更</span>
-                  <span className="text-red-600">-{rebuildResult.summary.removed} 移除</span>
-                  <span className="mx-1">|</span>
-                  <span>根节点 {rebuildResult.summary.old_root_count} → {rebuildResult.summary.new_root_count}</span>
-                  {rebuildResult.summary.scene_analysis_used && <span className="px-1 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300">场景分析</span>}
-                  {rebuildResult.summary.llm_review_used && <span className="px-1 py-0.5 rounded bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300">LLM审查</span>}
-                </div>
-              )}
-            </DialogHeader>
-
-            {rebuildResult && (
-              <div className="flex-1 overflow-auto border rounded-md">
-                <table className="w-full text-xs">
-                  <thead className="bg-muted/50 sticky top-0">
-                    <tr>
-                      <th className="w-8 px-2 py-1.5 text-left">
-                        <input
-                          type="checkbox"
-                          checked={selectedChanges.size === rebuildResult.changes.length}
-                          ref={(el) => { if (el) el.indeterminate = selectedChanges.size > 0 && selectedChanges.size < rebuildResult.changes.length }}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setSelectedChanges(new Set(rebuildResult.changes.map((_, i) => i)))
-                            } else {
-                              setSelectedChanges(new Set())
-                            }
-                          }}
-                        />
-                      </th>
-                      <th className="px-2 py-1.5 text-left">地点</th>
-                      <th className="px-2 py-1.5 text-left">原父级</th>
-                      <th className="w-6 px-1 py-1.5" />
-                      <th className="px-2 py-1.5 text-left">新父级</th>
-                      <th className="w-16 px-2 py-1.5 text-left">类型</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {rebuildResult.changes.map((change, idx) => (
-                      <tr key={change.location} className={cn("hover:bg-muted/30", !change.auto_select && "opacity-60")}>
-                        <td className="px-2 py-1.5">
-                          <input
-                            type="checkbox"
-                            checked={selectedChanges.has(idx)}
-                            onChange={(e) => {
-                              setSelectedChanges((prev) => {
-                                const next = new Set(prev)
-                                if (e.target.checked) next.add(idx)
-                                else next.delete(idx)
-                                return next
-                              })
-                            }}
-                          />
-                        </td>
-                        <td className="px-2 py-1.5 font-medium">
-                          {change.location}
-                          {change.reason && <span className="block text-[10px] text-muted-foreground font-normal">{change.reason}</span>}
-                        </td>
-                        <td className="px-2 py-1.5 text-muted-foreground">{change.old_parent ?? "—"}</td>
-                        <td className="px-1 py-1.5 text-muted-foreground text-center">→</td>
-                        <td className="px-2 py-1.5">{change.new_parent ?? "—"}</td>
-                        <td className="px-2 py-1.5">
-                          <span className={cn(
-                            "px-1.5 py-0.5 rounded text-[10px]",
-                            change.change_type === "added" && "bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300",
-                            change.change_type === "changed" && "bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-300",
-                            change.change_type === "removed" && "bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300",
-                          )}>
-                            {change.change_type === "added" ? "新增" : change.change_type === "changed" ? "变更" : "移除"}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            <DialogFooter className="flex-row items-center gap-2 sm:flex-row">
-              <span className="text-xs text-muted-foreground flex-1">
-                已选 {selectedChanges.size} / {rebuildResult?.changes.length ?? 0} 项
-              </span>
-              <Button variant="outline" size="sm" onClick={() => setRebuildResult(null)}>
-                取消
-              </Button>
-              <Button
-                size="sm"
-                disabled={applying || selectedChanges.size === 0}
-                onClick={() => {
-                  if (!novelId || !rebuildResult || applying) return
-                  setApplying(true)
-                  const selected = rebuildResult.changes
-                    .filter((_, i) => selectedChanges.has(i))
-                    .map((c) => ({ location: c.location, new_parent: c.new_parent }))
-                  applyHierarchyChanges(novelId, selected, rebuildResult.location_tiers)
-                    .then((res) => {
-                      setRebuildResult(null)
-                      setToast(`层级已更新: ${res.root_count} 个根节点`)
-                      setTimeout(() => setToast(null), 4000)
-                      setReloadTrigger((n) => n + 1)
-                    })
-                    .catch(() => {
-                      setToast("应用变更失败")
-                      setTimeout(() => setToast(null), 4000)
-                    })
-                    .finally(() => setApplying(false))
-                }}
-              >
-                {applying ? "应用中..." : `应用 ${selectedChanges.size} 项变更`}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        <HierarchyChangesDialog
+          result={rebuildResult}
+          selectedChanges={selectedChanges}
+          applying={applying}
+          onSelectAll={() => {
+            if (!rebuildResult) return
+            setSelectedChanges(new Set(rebuildResult.changes.map((_, i) => i)))
+          }}
+          onSelectNone={() => setSelectedChanges(new Set())}
+          onToggleChange={(idx) => {
+            setSelectedChanges((prev) => {
+              const next = new Set(prev)
+              if (next.has(idx)) next.delete(idx)
+              else next.add(idx)
+              return next
+            })
+          }}
+          onClose={() => setRebuildResult(null)}
+          onApply={() => {
+            if (!novelId || !rebuildResult || applying) return
+            setApplying(true)
+            const selected = rebuildResult.changes
+              .filter((_, i) => selectedChanges.has(i))
+              .map((c) => ({ location: c.location, new_parent: c.new_parent }))
+            applyHierarchyChanges(novelId, selected, rebuildResult.location_tiers)
+              .then((res) => {
+                setRebuildResult(null)
+                setToast(`层级已更新: ${res.root_count} 个根节点`)
+                setTimeout(() => setToast(null), 4000)
+                setReloadTrigger((n) => n + 1)
+              })
+              .catch(() => {
+                setToast("应用变更失败")
+                setTimeout(() => setToast(null), 4000)
+              })
+              .finally(() => setApplying(false))
+          }}
+        />
         </div>
       </div>
     </VisualizationLayout>

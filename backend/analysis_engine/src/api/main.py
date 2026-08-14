@@ -1,10 +1,7 @@
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-
-from sqlalchemy import text
 
 from src.db.analysis_task_store import recover_stale_tasks
 from src.api.routes import (
@@ -30,54 +27,8 @@ from src.api.routes import (
 from src.api.websocket import analysis_ws, chat_ws
 
 
-async def _restore_persisted_settings() -> None:
-    """Restore LLM mode and settings from analyzer_app_settings on startup."""
-    from src.db.database import get_connection
-
-    try:
-        conn = await get_connection()
-        try:
-            settings: dict[str, str] = {}
-            for key in ("llm_mode", "ollama_default_model", "llm_max_tokens",
-                         "cloud_base_url", "cloud_model"):
-                row = await conn.execute(
-                    text("SELECT value FROM analyzer_app_settings WHERE key=:key"),
-                    {"key": key},
-                )
-                result = await row.fetchone()
-                if result and result[0]:
-                    settings[key] = result[0]
-        finally:
-            await conn.close()
-
-        if not settings:
-            return
-
-        from src.infra import config
-
-        if settings.get("llm_max_tokens"):
-            config.update_max_tokens(int(settings["llm_max_tokens"]))
-
-        mode = settings.get("llm_mode", "ollama")
-        if mode == "openai":
-            from src.infra.secret_store import load_api_key
-
-            api_key = await load_api_key() or ""
-            config.update_cloud_config(
-                provider="openai",
-                api_key=api_key,
-                base_url=settings.get("cloud_base_url", ""),
-                model=settings.get("cloud_model", ""),
-            )
-        else:
-            model = settings.get("ollama_default_model", "qwen3:8b")
-            config.switch_to_ollama(model)
-    except Exception:
-        pass  # Don't block startup on settings restore errors
-
-
 async def _detect_context_window() -> None:
-    """Detect model context window size after settings are restored."""
+    """Detect context window from the active endpoint (main app's text endpoint)."""
     try:
         from src.infra.context_budget import detect_and_update_context_window
         await detect_and_update_context_window()
@@ -88,7 +39,6 @@ async def _detect_context_window() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 表结构由主应用 Alembic 管理(analyzer_* 表),无需在此建表
-    await _restore_persisted_settings()
     await _detect_context_window()
     # Recover tasks left in 'running' state from a previous server session
     await recover_stale_tasks()
@@ -133,11 +83,15 @@ app.include_router(chat_ws.router)
 
 @app.get("/health")
 async def health():
-    from src.infra.config import LLM_PROVIDER, get_model_name
+    from src.db import main_app_bridge
+    from src.infra.config import CONTEXT_WINDOW_SIZE
+
+    ep = main_app_bridge.fetch_active_text_endpoint_sync()
     return {
         "status": "ok",
-        "llm_provider": LLM_PROVIDER,
-        "llm_model": get_model_name(),
+        "llm_provider": (ep or {}).get("protocol", "openai") if ep else "none",
+        "llm_model": ep.get("model") if ep else None,
+        "context_window": CONTEXT_WINDOW_SIZE,
     }
 
 # 方向 A：analyzer 前端已并入主应用（frontend/src/analysis + components/analysis），

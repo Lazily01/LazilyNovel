@@ -90,38 +90,21 @@ export interface ModelRecommendation {
   installed: boolean
 }
 
-export interface CloudProvider {
-  id: string
-  name: string
-  base_url: string
-  default_model: string
-  models?: string[]       // 该供应商支持的模型预设列表
-  api_format?: string     // "openai" (默认) | "anthropic"
-}
-
-export interface CloudConfig {
-  provider: string
-  base_url: string
-  model: string
-  has_api_key: boolean
-  api_key_masked: string
-}
-
 export interface EnvironmentCheck {
   llm_provider: string
-  llm_model: string
-  // Ollama mode fields
+  llm_model: string | null
+  endpoint_configured?: boolean
+  llm_base_url?: string
+  api_available?: boolean
+  cloud_error?: string
+  // Ollama mode fields（仅本地环境状态，不再作为模型选择）
   ollama_running?: boolean
   ollama_status?: "not_installed" | "installed_not_running" | "running"
   ollama_url?: string
-  required_model?: string  // backwards compat — same value as recommended_model
   recommended_model?: string  // v0.71.3+: the suggested default (e.g. "qwen3:8b")
   model_available?: boolean  // v0.71.3+: true if ANY Ollama model is installed
   recommended_model_installed?: boolean  // v0.71.3+: true if the specific recommended model is installed
   available_models?: (OllamaModel | string)[]
-  // Cloud mode fields
-  llm_base_url?: string
-  api_available?: boolean
   error?: string
 }
 

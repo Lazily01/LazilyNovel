@@ -1,7 +1,6 @@
 """Analysis service: orchestrates chapter-by-chapter analysis with progress broadcasting."""
 
 import asyncio
-import json
 import logging
 import time
 import uuid
@@ -11,12 +10,12 @@ from fastapi import WebSocket
 from src.db import analysis_task_store, chapter_fact_store, entity_dictionary_store
 from src.db import novel_store, world_structure_store
 from src.db.database import get_connection
-from src.extraction.chapter_fact_extractor import ChapterFactExtractor, ExtractionError, ExtractionMeta
+from src.extraction.chapter_fact_extractor import ChapterFactExtractor, ExtractionError
 from src.extraction.context_summary_builder import ContextSummaryBuilder
 from src.extraction.fact_validator import FactValidator
 from src.extraction.name_resolver import NameResolver
 from src.extraction.scene_llm_extractor import SceneLLMExtractor
-from src.infra.llm_client import LLMError, LLMParseError, LLMTimeoutError, LlmUsage, get_llm_client
+from src.infra.llm_client import LLMError, LLMParseError, LLMTimeoutError, get_llm_client
 from src.models.world_structure import WorldStructure
 from src.services.cost_service import add_monthly_usage, get_monthly_budget, get_monthly_usage, get_pricing
 from src.services import embedding_service
@@ -25,6 +24,23 @@ from src.services.visualization_service import invalidate_layout_cache
 from src.services.world_structure_agent import WorldStructureAgent
 
 logger = logging.getLogger(__name__)
+
+
+def _active_endpoint() -> dict | None:
+    """当前实际使用的 LLM 端点（主应用激活文本端点）。"""
+    from src.db import main_app_bridge
+
+    return main_app_bridge.fetch_active_text_endpoint_sync()
+
+
+def _current_model_name() -> str:
+    ep = _active_endpoint()
+    return ep["model"] if ep else ""
+
+
+def _is_cloud_endpoint() -> bool:
+    ep = _active_endpoint()
+    return bool(ep) and "11434" not in (ep.get("base_url") or "")
 
 # Keywords that indicate a content-policy rejection from cloud APIs
 _CONTENT_POLICY_SIGNALS = [
@@ -115,13 +131,13 @@ class AnalysisService:
     @staticmethod
     async def _broadcast_stage(novel_id: str, chapter: int, label: str) -> None:
         """Broadcast a stage label for the current chapter processing step."""
-        from src.infra.config import LLM_PROVIDER, get_model_name
+        ep = _active_endpoint()
         await manager.broadcast(novel_id, {
             "type": "stage",
             "chapter": chapter,
             "stage_label": label,
-            "llm_model": get_model_name(),
-            "llm_provider": LLM_PROVIDER,
+            "llm_model": ep["model"] if ep else None,
+            "llm_provider": (ep or {}).get("protocol", "openai") if ep else "none",
         })
 
     async def start(
@@ -275,9 +291,8 @@ class AnalysisService:
         # Quality tracking
         _quality_stats = {"truncated_count": 0, "segmented_count": 0, "total_segments": 0}
 
-        # Cost tracking (cloud mode only)
-        from src.infra import config as _cfg
-        is_cloud = _cfg.LLM_PROVIDER == "openai"
+        # Cost tracking (cloud mode only: 激活端点非本地 Ollama)
+        is_cloud = _is_cloud_endpoint()
         cost_stats: dict = {
             "total_input_tokens": 0,
             "total_output_tokens": 0,
@@ -290,7 +305,7 @@ class AnalysisService:
             "monthly_budget_cny": 0.0,
         }
         if is_cloud:
-            _input_price, _output_price = get_pricing(_cfg.LLM_MODEL or "")
+            _input_price, _output_price = get_pricing(_current_model_name())
             # Load initial monthly usage and budget
             _monthly_usage = await get_monthly_usage()
             _monthly_budget = await get_monthly_budget()
@@ -556,7 +571,7 @@ class AnalysisService:
                     novel_id=novel_id,
                     chapter_id=chapter_pk,
                     fact=fact,
-                    llm_model=_cfg.get_model_name(),
+                    llm_model=_current_model_name(),
                     extraction_ms=elapsed_ms,
                     input_tokens=chapter_usage.prompt_tokens,
                     output_tokens=chapter_usage.completion_tokens,
@@ -719,7 +734,7 @@ class AnalysisService:
                         novel_id=novel_id,
                         chapter_id=retry_ch["id"],
                         fact=fact,
-                        llm_model=_cfg.get_model_name(),
+                        llm_model=_current_model_name(),
                         extraction_ms=retry_elapsed,
                         input_tokens=usage.prompt_tokens,
                         output_tokens=usage.completion_tokens,
@@ -1014,7 +1029,6 @@ class AnalysisService:
 
     async def _retry_failed_bg(self, novel_id: str, rows: list[dict]) -> None:
         """Background coroutine: retry failed chapters with WS progress."""
-        from src.infra import config as _cfg
         ws_struct = await world_structure_store.load(novel_id)
         loc_parents = ws_struct.location_parents if ws_struct else None
         loc_tiers = dict(ws_struct.location_tiers) if ws_struct and ws_struct.location_tiers else None
@@ -1064,7 +1078,7 @@ class AnalysisService:
                     novel_id=novel_id,
                     chapter_id=ch_id,
                     fact=fact,
-                    llm_model=_cfg.get_model_name(),
+                    llm_model=_current_model_name(),
                     extraction_ms=0,
                     input_tokens=usage.prompt_tokens,
                     output_tokens=usage.completion_tokens,

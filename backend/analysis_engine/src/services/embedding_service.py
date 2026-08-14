@@ -29,6 +29,40 @@ def _get_client() -> chromadb.ClientAPI:
     return _client
 
 
+class _ApiEmbeddingFunction:
+    """ChromaDB embedding function backed by the main app's active embedding
+    endpoint (「AI 模型设置」里配的 embedding 类型端点，OpenAI 兼容 /embeddings)。"""
+
+    def __init__(self, base_url: str, api_key: str, model: str):
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.model = model
+
+    def __call__(self, input: list[str]) -> list[list[float]]:
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        results: list[list[float]] = []
+        with httpx.Client(timeout=60) as client:
+            for i in range(0, len(input), 32):
+                batch = input[i:i + 32]
+                resp = client.post(
+                    f"{self.base_url}/embeddings",
+                    json={"model": self.model, "input": batch},
+                    headers=headers,
+                )
+                resp.raise_for_status()
+                results.extend(d["embedding"] for d in resp.json()["data"])
+        return results
+
+    def embed_query(self, query: str = "", input: str | list[str] | None = None, **kwargs) -> list[list[float]]:
+        q = input if input is not None else query
+        if isinstance(q, list):
+            q = q[0] if q else ""
+        return self([q])
+
+    def name(self) -> str:
+        return f"api-{self.model}"
+
+
 class _OllamaEmbeddingFunction:
     """ChromaDB embedding function backed by local Ollama (bge-m3).
 
@@ -77,7 +111,21 @@ def _get_embed_fn() -> Any:
     if _embed_fn is not None:
         return _embed_fn
 
-    # Prefer local Ollama bge-m3 — best quality, zero extra RAM/GPU.
+    # 最高优先：主应用「AI 模型设置」里激活的 embedding 端点（与文本模型同一入口）。
+    try:
+        from src.db import main_app_bridge
+
+        ep = main_app_bridge.fetch_active_embedding_endpoint_sync()
+        if ep:
+            _embed_fn = _ApiEmbeddingFunction(
+                base_url=ep["base_url"], api_key=ep["api_key"], model=ep["model"],
+            )
+            logger.info("Embedding: 主应用激活端点 (%s)", ep["model"])
+            return _embed_fn
+    except Exception as e:
+        logger.warning("主应用 embedding 端点不可用 (%s)，降级本地", e)
+
+    # 降级：本地 Ollama bge-m3 — best quality, zero extra RAM/GPU.
     try:
         with httpx.Client(timeout=5) as client:
             tags = client.get(f"{OLLAMA_BASE_URL}/api/tags")

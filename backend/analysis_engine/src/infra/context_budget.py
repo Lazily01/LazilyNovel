@@ -143,55 +143,58 @@ async def detect_context_window_ollama(base_url: str, model: str) -> int | None:
 async def detect_and_update_context_window() -> int:
     """Detect context window and update config.CONTEXT_WINDOW_SIZE.
 
-    Detection order:
-    1. Cloud mode -> 131072 (128K default)
-    2. Ollama -> POST /api/show, capped at _OLLAMA_CTX_CAP
-    3. Failure -> 8192 (conservative fallback)
+    Detection is based on the ACTUAL endpoint in use (main app's active text
+    endpoint, read via get_llm_client), not a local config flag:
 
-    Ollama models (e.g. qwen3:4b) may report very large theoretical context
-    windows (262K) that are impractical for local inference.  Allocating a
-    huge KV cache dramatically slows generation and causes timeouts.  We cap
-    the detected value to _OLLAMA_CTX_CAP so that budget parameters stay
-    practical for local hardware.
+    1. No endpoint configured -> 8192 (conservative fallback)
+    2. Anthropic protocol -> 200000
+    3. Local Ollama endpoint (base_url contains 11434) -> POST /api/show,
+       capped at _OLLAMA_CTX_CAP
+    4. Other OpenAI-compatible cloud -> 131072
     """
     from src.infra import config
 
     ctx: int | None = None
 
-    if config.LLM_PROVIDER == "openai" and config.LLM_PROVIDER_FORMAT == "anthropic":
-        ctx = 200000
-        logger.info(
-            "Context window: %d (Anthropic/Claude, model=%s)",
-            ctx, config.get_model_name(),
-        )
-    elif config.LLM_PROVIDER == "openai":
-        ctx = 131072
-        logger.info(
-            "Context window: %d (cloud mode, model=%s)",
-            ctx, config.get_model_name(),
-        )
+    try:
+        from src.db import main_app_bridge
+
+        ep = main_app_bridge.fetch_active_text_endpoint_sync()
+    except Exception:
+        ep = None
+
+    if not ep:
+        ctx = 8192
+        logger.warning("主应用未配置激活文本端点，context window 使用兜底 %d", ctx)
     else:
-        raw_ctx = await detect_context_window_ollama(
-            config.OLLAMA_BASE_URL, config.OLLAMA_MODEL,
-        )
-        if raw_ctx is not None:
-            ctx = min(raw_ctx, _OLLAMA_CTX_CAP)
-            if raw_ctx > _OLLAMA_CTX_CAP:
-                logger.info(
-                    "Context window for %s: reported %d, capped to %d for local inference",
-                    config.OLLAMA_MODEL, raw_ctx, ctx,
-                )
+        model = ep.get("model", "")
+        base_url = ep.get("base_url", "") or ""
+        protocol = ep.get("protocol", "openai")
+        if protocol == "anthropic":
+            ctx = 200000
+            logger.info("Context window: %d (Anthropic/Claude, model=%s)", ctx, model)
+        elif "11434" in base_url:
+            # 本地 Ollama：端点可能是 OpenAI 兼容的 /v1，但 /api/show 要用
+            # Ollama 原生端口（同 host，路径剥掉）。
+            from urllib.parse import urlparse
+
+            host = urlparse(base_url).hostname or "localhost"
+            raw_ctx = await detect_context_window_ollama(f"http://{host}:11434", model)
+            if raw_ctx is not None:
+                ctx = min(raw_ctx, _OLLAMA_CTX_CAP)
+                if raw_ctx > _OLLAMA_CTX_CAP:
+                    logger.info(
+                        "Context window for %s: reported %d, capped to %d for local inference",
+                        model, raw_ctx, ctx,
+                    )
+                else:
+                    logger.info("Context window detected: %d for model %s", ctx, model)
             else:
-                logger.info(
-                    "Context window detected: %d for model %s",
-                    ctx, config.OLLAMA_MODEL,
-                )
+                ctx = 8192
+                logger.warning("Context window detection failed for %s, using fallback %d", model, ctx)
         else:
-            ctx = 8192
-            logger.warning(
-                "Context window detection failed for %s, using fallback %d",
-                config.OLLAMA_MODEL, ctx,
-            )
+            ctx = 131072
+            logger.info("Context window: %d (cloud mode, model=%s)", ctx, model)
 
     config.update_context_window(ctx)
     return ctx
