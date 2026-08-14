@@ -8,7 +8,7 @@ from pathlib import Path as _Path
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel as _BM
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -167,7 +167,7 @@ def list_stories(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    q = db.query(Story)
+    q = db.query(Story).options(selectinload(Story.chapters))
     if not user.is_admin:
         q = q.filter(Story.user_id == user.id)
     stories = q.order_by(Story.created_at.desc()).all()

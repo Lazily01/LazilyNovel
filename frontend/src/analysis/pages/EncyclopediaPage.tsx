@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
 import { useVirtualizer } from "@tanstack/react-virtual"
+import { BookOpen } from "lucide-react"
 import { fetchEncyclopediaStats, fetchEncyclopediaEntries, fetchConceptDetail, fetchLocationConflicts, fetchWorldStructure, rebuildHierarchy, applyHierarchyChanges, conceptRename, conceptRecategory, conceptDelete } from "@/api/client"
 import type { WorldStructureData } from "@/api/types"
 import { novelPath } from "@/lib/novelPaths"
@@ -332,50 +333,81 @@ export default function EncyclopediaPage() {
 
   return (
     <div className="flex h-full flex-col">
-      {/* Search bar */}
-      <div className="flex items-center gap-4 border-b bg-muted/30 px-4 py-1.5">
-        <span className="text-muted-foreground text-xs">搜索</span>
-        <Input
-          type="text"
-          placeholder="搜索实体、概念..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-56 h-7 text-xs"
-        />
+      {/* 杂志式页头：eyebrow + 衬线大标题 + 引导语（warm-editorial hero） */}
+      <div className="shrink-0 px-6 sm:px-8 pt-6 pb-4 border-b border-stone-100">
+        <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-600">
+          设定集 · 百科
+        </div>
+        <div className="mt-2 flex items-end justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="font-display text-[28px] leading-tight font-bold text-stone-900">
+              {activeCategory === "__worldview__"
+                ? "世界观"
+                : activeCategory === "__myedits__"
+                  ? "我的修正"
+                  : categoryItems.find((c) => c.key === activeCategory)?.label ?? "百科"}
+            </h1>
+            <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-stone-500">
+              你的小说世界里出现过的每一个人、每一个地方、每一件物品——
+              {stats ? `共 ${stats.total} 个条目，按出场顺序整理。` : "由 AI 逐章提取整理。"}
+            </p>
+          </div>
+          <div className="shrink-0 text-right">
+            <div className="font-display text-3xl font-bold tabular-nums text-stone-900">
+              {stats?.total ?? "—"}
+            </div>
+            <div className="text-[10px] uppercase tracking-wider text-stone-400">条目总数</div>
+          </div>
+        </div>
+      </div>
+
+      {/* 分类胶囊横排 + 搜索（替代旧的左侧窄栏） */}
+      <div className="shrink-0 px-6 sm:px-8 py-3 flex flex-wrap items-center gap-2 border-b border-stone-100">
+        {categoryItems.map((item) => {
+          const active = activeCategory === item.key
+          return (
+            <button
+              key={item.key ?? "all"}
+              onClick={() => setActiveCategory(item.key)}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs transition-all",
+                active
+                  ? "bg-emerald-600 text-white font-medium shadow-sm"
+                  : "border border-stone-200 bg-[var(--c-surface)] text-stone-600 hover:border-emerald-300 hover:text-emerald-700",
+              )}
+            >
+              {item.indent > 0 && item.key && TYPE_COLORS[item.key] && (
+                <span
+                  className="inline-block size-1.5 rounded-full"
+                  style={{ backgroundColor: active ? "#fff" : TYPE_COLORS[item.key] }}
+                />
+              )}
+              {item.label}
+              {item.count > 0 && (
+                <span className={cn("tabular-nums", active ? "text-emerald-100" : "text-stone-400")}>
+                  {item.count}
+                </span>
+              )}
+            </button>
+          )
+        })}
+        <div className="ml-auto flex items-center">
+          <Input
+            type="text"
+            placeholder="搜索实体、概念…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="h-9 w-56 rounded-full border-stone-200 bg-[var(--c-surface)] pl-4 text-xs focus:ring-2 focus:ring-emerald-200"
+          />
+        </div>
       </div>
 
       <div className="flex flex-1 overflow-hidden">
-        {/* Left: Category sidebar */}
-        <div className="w-52 flex-shrink-0 border-r overflow-auto py-2">
-          {categoryItems.map((item) => (
-            <button
-              key={item.key ?? "all"}
-              className={cn(
-                "w-full text-left text-xs py-1.5 px-3 hover:bg-muted/50 flex items-center justify-between transition-colors",
-                activeCategory === item.key && "bg-muted font-medium",
-              )}
-              style={{ paddingLeft: `${item.indent * 16 + 12}px` }}
-              onClick={() => setActiveCategory(item.key)}
-            >
-              <span className="flex items-center gap-1.5">
-                {item.indent > 0 && item.key && TYPE_COLORS[item.key] && (
-                  <span
-                    className="inline-block size-2 rounded-full"
-                    style={{ backgroundColor: TYPE_COLORS[item.key] }}
-                  />
-                )}
-                {item.label}
-              </span>
-              <span className="text-muted-foreground">{item.count}</span>
-            </button>
-          ))}
-        </div>
-
         {/* Middle: Entry list */}
         <div ref={listContainerRef} className="flex-1 overflow-auto">
           {/* Sort controls */}
-          <div className={cn("flex items-center gap-2 border-b px-4 py-2 sticky top-0 bg-background z-10", (activeCategory === "__worldview__" || activeCategory === "__myedits__") && "hidden")}>
-            <span className="text-xs text-muted-foreground">排序</span>
+          <div className={cn("flex items-center gap-2 border-b border-stone-50 px-6 sm:px-8 py-2 sticky top-0 bg-[var(--c-surface)] z-10", (activeCategory === "__worldview__" || activeCategory === "__myedits__") && "hidden")}>
+            <span className="text-[10px] uppercase tracking-wider text-stone-400">排序</span>
             <Button
               variant={sortBy === "name" ? "default" : "outline"}
               size="xs"
@@ -463,14 +495,14 @@ export default function EncyclopediaPage() {
                     <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2">世界层级</h4>
                     <div className="space-y-2">
                       {worldStructure.layers.map((layer) => (
-                        <div key={layer.layer_id} className="rounded border p-2">
+                        <div key={layer.layer_id} className="rounded-lg border border-stone-200/80 p-3 hover:border-stone-300 transition-colors">
                           <div className="flex items-center gap-2 mb-1">
                             <span className="text-sm font-medium">{layer.name}</span>
-                            <span className="text-[10px] px-1 py-0.5 rounded bg-muted text-muted-foreground">{layer.layer_type}</span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-stone-100 text-stone-500">{layer.layer_type}</span>
                           </div>
-                          {layer.description && <p className="text-xs text-muted-foreground">{layer.description}</p>}
+                          {layer.description && <p className="text-xs text-stone-500">{layer.description}</p>}
                           {layer.regions.length > 0 && (
-                            <div className="mt-1 text-xs text-muted-foreground">
+                            <div className="mt-1 text-xs text-stone-500">
                               {layer.regions.length} 区域: {layer.regions.map((r) => r.name).join("、")}
                             </div>
                           )}
@@ -513,13 +545,13 @@ export default function EncyclopediaPage() {
 
                   {/* Location stats */}
                   <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded bg-muted/50 p-2 text-sm">
-                      <span className="text-muted-foreground text-xs block">父子关系</span>
-                      <span className="font-medium">{Object.keys(worldStructure.location_parents).length}</span>
+                    <div className="rounded-lg bg-stone-50 p-3 text-sm">
+                      <span className="text-stone-500 text-xs block">父子关系</span>
+                      <span className="font-display font-bold">{Object.keys(worldStructure.location_parents).length}</span>
                     </div>
-                    <div className="rounded bg-muted/50 p-2 text-sm">
-                      <span className="text-muted-foreground text-xs block">层级分类</span>
-                      <span className="font-medium">{Object.keys(worldStructure.location_tiers).length}</span>
+                    <div className="rounded-lg bg-stone-50 p-3 text-sm">
+                      <span className="text-stone-500 text-xs block">层级分类</span>
+                      <span className="font-display font-bold">{Object.keys(worldStructure.location_tiers).length}</span>
                     </div>
                   </div>
                 </>
@@ -527,11 +559,14 @@ export default function EncyclopediaPage() {
             </div>
           ) : loading ? (
             <div className="flex items-center justify-center h-40">
-              <p className="text-muted-foreground text-sm">加载中...</p>
+              <p className="text-stone-400 text-sm">加载中…</p>
             </div>
           ) : filteredEntries.length === 0 ? (
-            <div className="flex items-center justify-center h-40">
-              <p className="text-muted-foreground text-sm">暂无数据</p>
+            <div className="flex flex-col items-center justify-center h-40 gap-2 text-stone-400">
+              <BookOpen size={22} strokeWidth={1.5} className="text-stone-300" />
+              <p className="text-xs">
+                {search ? "没有匹配的条目" : "该分类下还没有条目。完成章节分析后，实体和概念会自动出现在这里。"}
+              </p>
             </div>
           ) : virtualItemCount === 0 ? null : (
             <div
@@ -551,12 +586,12 @@ export default function EncyclopediaPage() {
                         transform: `translateY(${virtualRow.start}px)`,
                         paddingLeft: `${entry.depth * 20 + 16}px`,
                       }}
-                      className="flex items-center gap-2 py-2 pr-4 hover:bg-muted/30 cursor-pointer transition-colors border-b"
+                      className="group mx-2 flex items-center gap-2 rounded-lg px-2 py-2 pr-4 hover:bg-emerald-50/40 cursor-pointer transition-colors border-b border-stone-50"
                       onClick={() => handleEntryClick(entry)}
                     >
                       {entry.hasChildren ? (
                         <button
-                          className="w-4 text-xs text-muted-foreground hover:text-foreground flex-shrink-0"
+                          className="w-4 text-xs text-stone-400 hover:text-stone-700 flex-shrink-0"
                           onClick={(e) => {
                             e.stopPropagation()
                             toggleExpand(entry.name)
@@ -610,7 +645,7 @@ export default function EncyclopediaPage() {
                         width: "100%",
                         transform: `translateY(${virtualRow.start}px)`,
                       }}
-                      className="flex items-start gap-3 px-4 py-2.5 hover:bg-muted/30 cursor-pointer transition-colors border-b"
+                      className="group mx-2 flex items-start gap-3 rounded-lg px-3 py-2.5 hover:bg-emerald-50/40 cursor-pointer transition-colors border-b border-stone-50"
                       onClick={() => handleEntryClick(entry)}
                     >
                       <span
@@ -656,19 +691,25 @@ export default function EncyclopediaPage() {
           )}
         </div>
 
-        {/* Right: Concept detail (shown when a concept is selected) */}
+        {/* Right: Concept detail —— 杂志式滑出抽屉 */}
         {conceptDetail && (
-          <div className="w-80 flex-shrink-0 border-l overflow-auto">
-            <div className="p-4">
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="text-sm font-medium">{conceptDetail.name}</h3>
-                <button
-                  className="text-muted-foreground text-xs hover:text-foreground"
-                  onClick={() => { setConceptDetail(null); setConceptEditMode(null) }}
-                >
-                  ✕
-                </button>
-              </div>
+          <>
+            <div
+              className="fixed inset-0 z-30 bg-black/10"
+              onClick={() => { setConceptDetail(null); setConceptEditMode(null) }}
+            />
+            <div className="w-[380px] flex-shrink-0 border-l border-stone-200 bg-[var(--c-surface)] shadow-[-8px_0_24px_-12px_rgba(24,39,32,0.12)] overflow-auto animate-message-in">
+              <div className="p-5">
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className="font-display text-lg font-bold text-stone-900">{conceptDetail.name}</h3>
+                  <button
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition"
+                    onClick={() => { setConceptDetail(null); setConceptEditMode(null) }}
+                    aria-label="关闭"
+                  >
+                    ✕
+                  </button>
+                </div>
 
               {/* Edit actions (concept editing — issue #26 #1) */}
               {conceptEditMode ? (
@@ -686,11 +727,11 @@ export default function EncyclopediaPage() {
                 </div>
               ) : (
                 <div className="mb-3 flex items-center gap-2 text-xs">
-                  <button className="text-muted-foreground hover:text-primary hover:underline"
+                  <button className="text-stone-500 hover:text-emerald-700 hover:underline transition"
                     onClick={() => { setConceptEditMode("rename"); setConceptEditValue(conceptDetail.name) }}>改名</button>
-                  <button className="text-muted-foreground hover:text-primary hover:underline"
+                  <button className="text-stone-500 hover:text-emerald-700 hover:underline transition"
                     onClick={() => { setConceptEditMode("recategory"); setConceptEditValue(conceptDetail.category) }}>改分类</button>
-                  <button className="text-muted-foreground hover:text-destructive hover:underline"
+                  <button className="text-stone-500 hover:text-red-600 hover:underline transition"
                     onClick={handleConceptDelete} disabled={conceptEditBusy}
                     title="删除该概念(可在「我的修正」撤销)">删除</button>
                 </div>
@@ -699,12 +740,12 @@ export default function EncyclopediaPage() {
               <div className="space-y-3">
                 {/* Category */}
                 <div>
-                  <span className="text-[10px] text-muted-foreground block mb-0.5">分类</span>
-                  <span className="text-xs px-1.5 py-0.5 rounded bg-muted">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 block mb-1">分类</span>
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-stone-100 text-stone-600">
                     {conceptDetail.category}
                   </span>
                   <button
-                    className="text-xs text-muted-foreground ml-2 hover:text-primary hover:underline cursor-pointer"
+                    className="text-xs text-stone-500 ml-2 hover:text-emerald-700 hover:underline cursor-pointer transition"
                     onClick={() => navigate(novelPath(novelId!, "read", `chapter=${conceptDetail.first_chapter}`))}
                   >
                     首次出现: 第{conceptDetail.first_chapter}章
@@ -713,22 +754,22 @@ export default function EncyclopediaPage() {
 
                 {/* Definition */}
                 <div>
-                  <span className="text-[10px] text-muted-foreground block mb-0.5">定义</span>
-                  <p className="text-sm">{conceptDetail.definition}</p>
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 block mb-1">定义</span>
+                  <p className="text-sm leading-relaxed text-stone-700">{conceptDetail.definition}</p>
                 </div>
 
                 {/* Excerpts */}
                 {conceptDetail.excerpts.length > 0 && (
                   <div>
-                    <span className="text-[10px] text-muted-foreground block mb-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 block mb-1.5">
                       原文摘录 ({conceptDetail.excerpts.length})
                     </span>
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       {conceptDetail.excerpts.map((ex, i) => (
-                        <div key={i} className="text-xs border-l-2 border-muted pl-2">
-                          <p>{ex.text}</p>
+                        <div key={i} className="rounded-r-lg border-l-2 border-emerald-200 bg-stone-50/60 px-2.5 py-1.5 text-xs">
+                          <p className="text-stone-600">{ex.text}</p>
                           <button
-                            className="text-[10px] text-muted-foreground hover:text-primary hover:underline cursor-pointer"
+                            className="text-[10px] text-stone-400 hover:text-emerald-700 hover:underline cursor-pointer transition"
                             onClick={() => navigate(novelPath(novelId!, "read", `chapter=${ex.chapter}`))}
                           >
                             — 第{ex.chapter}章
@@ -742,14 +783,14 @@ export default function EncyclopediaPage() {
                 {/* Related concepts */}
                 {conceptDetail.related_concepts.length > 0 && (
                   <div>
-                    <span className="text-[10px] text-muted-foreground block mb-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 block mb-1.5">
                       关联概念 ({conceptDetail.related_concepts.length})
                     </span>
-                    <div className="flex flex-wrap gap-1">
+                    <div className="flex flex-wrap gap-1.5">
                       {conceptDetail.related_concepts.map((c) => (
                         <button
                           key={c}
-                          className="text-xs px-1.5 py-0.5 rounded bg-muted hover:bg-muted/80"
+                          className="rounded-full border border-stone-200 px-2.5 py-0.5 text-xs text-stone-600 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
                           onClick={() => {
                             if (novelId)
                               fetchConceptDetail(novelId, c).then((d) =>
@@ -767,14 +808,14 @@ export default function EncyclopediaPage() {
                 {/* Related entities */}
                 {conceptDetail.related_entities.length > 0 && (
                   <div>
-                    <span className="text-[10px] text-muted-foreground block mb-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 block mb-1.5">
                       关联实体 ({conceptDetail.related_entities.length})
                     </span>
                     <div className="space-y-1">
                       {conceptDetail.related_entities.map((e) => (
                         <div key={e.name} className="text-xs flex items-center gap-1">
                           <button
-                            className="text-emerald-600 hover:underline"
+                            className="text-emerald-700 hover:underline transition"
                             onClick={() =>
                               openEntityCard(e.name, e.type as "person" | "location" | "item" | "org")
                             }

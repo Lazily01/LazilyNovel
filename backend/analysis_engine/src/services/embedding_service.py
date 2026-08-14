@@ -41,14 +41,33 @@ def _get_client() -> chromadb.ClientAPI:
 
 class _ApiEmbeddingFunction:
     """ChromaDB embedding function backed by the main app's active embedding
-    endpoint (「AI 模型设置」里配的 embedding 类型端点，OpenAI 兼容 /embeddings)。"""
+    endpoint (「AI 模型设置」里配的 embedding 类型端点)。
+
+    兼容两种端点形态：
+    - Ollama 原生（base_url 含 11434 且非 /v1）→ POST /api/embed
+    - OpenAI 兼容 → POST /embeddings
+    """
 
     def __init__(self, base_url: str, api_key: str, model: str):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
+        self._is_ollama = "11434" in base_url and "/v1" not in base_url
 
     def __call__(self, input: list[str]) -> list[list[float]]:
+        if self._is_ollama:
+            results: list[list[float]] = []
+            with httpx.Client(timeout=60) as client:
+                for i in range(0, len(input), 32):
+                    batch = input[i:i + 32]
+                    resp = client.post(
+                        f"{self.base_url}/api/embed",
+                        json={"model": self.model, "input": batch},
+                    )
+                    resp.raise_for_status()
+                    results.extend(resp.json()["embeddings"])
+            return results
+
         headers = {"Authorization": f"Bearer {self.api_key}"}
         results: list[list[float]] = []
         with httpx.Client(timeout=60) as client:

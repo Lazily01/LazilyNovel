@@ -1,5 +1,8 @@
 /**
- * 首页顶栏：问候语 + 字数统计 + 导入入口。
+ * 首页顶栏：问候语 + 今日写作进度 + 快捷动作（新建/导入/恢复备份）。
+ *
+ * 企业级布局：左侧为问候与今日进度（信息区），右侧为动作区（操作区），
+ * 中间用柔和的进度条把「今日目标」可视化，而不是只给一个数字。
  */
 import { useMemo } from 'react';
 import { ArchiveRestore, Loader2, Plus, Upload } from 'lucide-react';
@@ -7,6 +10,7 @@ import { ArchiveRestore, Loader2, Plus, Upload } from 'lucide-react';
 interface Props {
   totalChars: number;
   todayChars: number;
+  dailyGoal: number;
   onCreateStory?: () => void;
   onImportNovel: () => void;
   onRestoreBackup: () => void;
@@ -16,6 +20,7 @@ interface Props {
 export function HomeTopBar({
   totalChars,
   todayChars,
+  dailyGoal,
   onCreateStory,
   onImportNovel,
   onRestoreBackup,
@@ -29,17 +34,29 @@ export function HomeTopBar({
     return '晚上好';
   }, []);
 
+  const progress = dailyGoal > 0 ? Math.min(todayChars / dailyGoal, 1) : 0;
+
   return (
-    <header className="min-h-[72px] border-b border-stone-100 px-4 sm:px-7 py-3.5 flex items-center justify-between gap-4 shrink-0">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
+    <header className="min-h-[76px] border-b border-stone-100 px-4 sm:px-7 py-3.5 flex items-center justify-between gap-4 shrink-0">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2.5">
           <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_0_4px_rgba(16,185,129,0.12)]" />
-          <h1 className="text-sm sm:text-base font-bold text-stone-900 truncate">{greeting}，作者</h1>
+          <h1 className="font-display text-sm sm:text-base font-bold text-stone-900 truncate">{greeting}，作者</h1>
         </div>
-        <div className="text-[11px] sm:text-xs text-stone-500 mt-1 truncate">
-          今天写了 <span className="text-stone-900 font-bold tabular-nums">{todayChars.toLocaleString()}</span> 字
-          <span className="mx-1.5 text-stone-300">·</span>
-          累计 <span className="text-stone-700 font-medium tabular-nums">{totalChars.toLocaleString()}</span> 字
+        <div className="mt-1.5 flex items-center gap-3 max-w-md">
+          <span className="shrink-0 text-[11px] sm:text-xs text-stone-500 truncate">
+            今日 <span className="text-stone-900 font-bold tabular-nums">{todayChars.toLocaleString()}</span>
+            <span className="text-stone-400"> / {dailyGoal.toLocaleString()} 字</span>
+          </span>
+          <div className="h-1.5 flex-1 min-w-16 rounded-full bg-stone-100 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+              style={{ width: `${Math.round(progress * 100)}%` }}
+            />
+          </div>
+          <span className="shrink-0 hidden sm:inline text-[11px] text-stone-400 tabular-nums">
+            累计 {totalChars.toLocaleString()} 字
+          </span>
         </div>
       </div>
       <div className="flex items-center gap-1.5 shrink-0">

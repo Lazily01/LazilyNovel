@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
+import { BookOpen, Loader2 } from "lucide-react"
 import {
   checkEnvironment,
   clearAnalysisData,
@@ -512,8 +513,9 @@ export default function AnalysisPage() {
 
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center">
-        <p className="text-muted-foreground">加载中...</p>
+      <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground">
+        <Loader2 size={22} className="animate-spin text-emerald-500" />
+        <p className="text-sm">正在加载分析数据…</p>
       </div>
     )
   }
@@ -521,7 +523,8 @@ export default function AnalysisPage() {
   if (!novel) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4">
-        <p className="text-muted-foreground">未找到该小说</p>
+        <BookOpen size={28} strokeWidth={1.5} className="text-stone-300" />
+        <p className="text-muted-foreground text-sm">未找到该小说</p>
         <Button variant="outline" onClick={() => navigate("/")}>
           返回书架
         </Button>
@@ -529,14 +532,43 @@ export default function AnalysisPage() {
     )
   }
 
+  // 页面状态徽章（卡片层级的第一层：一眼看出当前状态）
+  const statusBadge = (() => {
+    if (isActive) {
+      return isRunning
+        ? { label: "分析中", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" }
+        : { label: "已暂停", cls: "bg-amber-50 text-amber-700 border-amber-200" }
+    }
+    if (isCompletedWithErrors) {
+      return { label: "部分失败", cls: "bg-amber-50 text-amber-700 border-amber-200" }
+    }
+    if (isCompleted) {
+      return { label: "已完成", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" }
+    }
+    if (isCancelled) {
+      return { label: "已取消", cls: "bg-stone-100 text-stone-500 border-stone-200" }
+    }
+    return { label: "未分析", cls: "bg-stone-100 text-stone-500 border-stone-200" }
+  })()
+
   return (
-    <div className="mx-auto max-w-3xl overflow-auto p-8 h-full">
-      {/* Novel info */}
+    <div className="mx-auto max-w-3xl overflow-auto p-6 sm:p-8 h-full">
+      {/* 页头：eyebrow + 衬线大标题 + 状态（warm-editorial 排版节奏） */}
       <div className="mb-6">
-        <h1 className="text-2xl font-bold">{novel.title}</h1>
-        <p className="text-muted-foreground text-sm">
+        <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
+          作品分析
+        </div>
+        <div className="mt-1.5 flex flex-wrap items-center gap-3">
+          <h1 className="font-display text-2xl sm:text-[28px] font-bold leading-tight text-stone-900">
+            {novel.title}
+          </h1>
+          <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${statusBadge.cls}`}>
+            {statusBadge.label}
+          </span>
+        </div>
+        <p className="mt-2 text-sm text-stone-500">
           共 {novel.total_chapters} 章 &middot;{" "}
-          {novel.total_words.toLocaleString()} 字
+          {novel.total_words.toLocaleString()} 字 &middot; 逐章提取人物、关系、地点、事件
         </p>
       </div>
 
@@ -580,40 +612,41 @@ export default function AnalysisPage() {
               {isPaused && (
                 <span className="inline-block size-2 rounded-full bg-yellow-500" />
               )}
-              {isRunning ? (
-                <>
-                  正在分析...
-                  {stageLabel && (
-                    <span className="text-sm font-normal text-muted-foreground ml-1">
-                      {stageLabel}
-                    </span>
-                  )}
-                  {llmLabel && (
-                    <Badge variant="outline" className="ml-2 text-xs font-normal">
-                      {llmLabel}
-                    </Badge>
-                  )}
-                </>
-              ) : "已暂停"}
+              {isRunning ? "正在分析" : "已暂停"}
+              {llmLabel && (
+                <Badge variant="outline" className="ml-2 text-xs font-normal">
+                  {llmLabel}
+                </Badge>
+              )}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
+            {/* 进度可视化：阶段标签 + 大进度条 + 章节刻度 */}
             <div>
-              <div className="mb-1 flex justify-between text-sm">
-                <span>
-                  第 {currentChapter} 章 / 共 {totalChapters} 章
+              <div className="mb-1.5 flex items-center justify-between text-sm">
+                <span className="text-muted-foreground">
+                  第 <span className="text-foreground font-semibold">{currentChapter}</span> / {totalChapters} 章
                 </span>
-                <span>{progress}%</span>
+                <span className="text-lg font-bold tabular-nums">{progress}%</span>
               </div>
-              <Progress value={progress} />
-              {timingStats && (
-                <div className="mt-1.5 text-muted-foreground text-sm flex flex-wrap gap-x-3">
-                  <span>本章 {formatDuration(timingStats.last_chapter_ms)}</span>
-                  <span>均速 {formatDuration(timingStats.avg_chapter_ms)}/章</span>
-                  <span>已用 {formatDuration(timingStats.elapsed_total_ms)}</span>
-                  <span>预计剩余 {formatDuration(timingStats.eta_ms)}</span>
-                </div>
-              )}
+              <Progress value={progress} className="h-2.5" />
+              {/* 阶段标签：当前提取阶段的可视化提示 */}
+              <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+                {stageLabel && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700">
+                    <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
+                    {stageLabel}
+                  </span>
+                )}
+                {timingStats && (
+                  <span className="flex flex-wrap gap-x-3">
+                    <span>本章 {formatDuration(timingStats.last_chapter_ms)}</span>
+                    <span>均速 {formatDuration(timingStats.avg_chapter_ms)}/章</span>
+                    <span>已用 {formatDuration(timingStats.elapsed_total_ms)}</span>
+                    <span>预计剩余 {formatDuration(timingStats.eta_ms)}</span>
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-3 gap-4 text-center">
@@ -845,11 +878,20 @@ export default function AnalysisPage() {
         </Card>
       )}
 
-      {/* Start analysis panel (shown when no active task) */}
+      {/* Start analysis panel：未分析时是引导式空状态，已分析时是低调的继续入口 */}
       {!isActive && (
-        <Card>
+        <Card className={isCompleted || isCancelled || failedChapters.length > 0 ? "" : "border-emerald-200/70 bg-emerald-50/20"}>
           <CardHeader>
-            <CardTitle>开始分析</CardTitle>
+            <CardTitle className="flex items-center gap-2">
+              {progress === 0 && !isCompleted && !isCancelled ? (
+                <>
+                  <SparklesIcon className="size-4 text-emerald-500" />
+                  开始分析你的小说
+                </>
+              ) : (
+                "继续分析"
+              )}
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <p className="text-muted-foreground text-sm">
@@ -1013,6 +1055,24 @@ export default function AnalysisPage() {
         </div>
       )}
     </div>
+  )
+}
+
+/** 星形图标（引导空状态用，避免额外 lucide import） */
+function SparklesIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+    </svg>
   )
 }
 

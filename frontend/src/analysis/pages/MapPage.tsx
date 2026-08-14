@@ -15,7 +15,7 @@ import { MapQualityPanel } from "@/components/visualization/MapQualityPanel"
 import { EntityCardDrawer } from "@/components/entity-cards/EntityCardDrawer"
 import { WorldStructureEditor } from "@/components/visualization/WorldStructureEditor"
 import { Button } from "@/components/ui/button"
-import { Download, Loader2, RefreshCw } from "lucide-react"
+import { Download, Loader2, RefreshCw, Map as MapIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { trackEvent } from "@/lib/tracker"
 import { recordTabVisit } from "@/lib/tabTracking"
@@ -511,23 +511,26 @@ export default function MapPage() {
         {/* Main: D3+SVG map */}
         <div className="relative flex-1">
           {loading && (
-            <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/60">
+            <div className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--c-surface)]/60">
               <div className="flex flex-col items-center gap-2">
-                <Loader2 className="size-5 animate-spin text-muted-foreground" />
-                <p className="text-muted-foreground text-sm">{loadingStage}</p>
+                <Loader2 className="size-5 animate-spin text-stone-400" />
+                <p className="text-stone-500 text-sm">{loadingStage}</p>
               </div>
             </div>
           )}
 
           {!loading && locations.length === 0 && (
-            <div className="absolute inset-0 flex items-center justify-center">
-              <p className="text-muted-foreground">暂无地点数据</p>
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-100">
+                <MapIcon size={22} strokeWidth={1.5} className="text-stone-300" />
+              </div>
+              <p className="text-xs text-stone-500">完成章节分析后，地点会在这里生成地图</p>
             </div>
           )}
 
           {/* Hierarchy mode hint */}
           {!loading && layoutMode === "hierarchy" && locations.length > 0 && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs text-amber-700 shadow">
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs text-amber-700 shadow-sm">
               空间约束不足，使用层级布局
             </div>
           )}
@@ -541,12 +544,12 @@ export default function MapPage() {
 
             {/* Mention count filter slider */}
             {maxMentionCount > 1 && (
-              <div className="rounded-lg border bg-background/90 px-2.5 py-2 w-44">
+              <div className="rounded-xl border border-stone-200 bg-[var(--c-surface)]/95 px-2.5 py-2 w-44">
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-muted-foreground text-[11px]">
+                  <label className="text-stone-500 text-[11px]">
                     最少提及: {minMentions}
                   </label>
-                  <span className="text-[10px] text-muted-foreground">
+                  <span className="text-[10px] text-stone-400">
                     {filteredLocations.length} / {layerLocations.length}
                   </span>
                 </div>
@@ -556,7 +559,7 @@ export default function MapPage() {
                   max={Math.min(maxMentionCount, 30)}
                   value={minMentions}
                   onChange={(e) => setMinMentions(Number(e.target.value))}
-                  className="w-full h-1 accent-primary"
+                  className="w-full h-1 accent-emerald-500"
                 />
               </div>
             )}
@@ -566,7 +569,7 @@ export default function MapPage() {
               <div className="flex gap-1">
                 <button
                   onClick={expandedNodes.size > 0 ? handleCollapseAll : handleExpandAll}
-                  className="rounded-lg border bg-background/90 px-2.5 py-1.5 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+                  className="rounded-xl border border-stone-200 bg-[var(--c-surface)]/95 px-2.5 py-1.5 text-[11px] text-stone-500 hover:text-stone-800 transition-colors"
                 >
                   {expandedNodes.size > 0 ? "全部折叠" : "全部展开"}
                 </button>
@@ -578,10 +581,10 @@ export default function MapPage() {
               <button
                 onClick={() => setShowConflicts((v) => !v)}
                 className={cn(
-                  "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] transition-colors",
+                  "flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] transition-colors",
                   showConflicts
                     ? "border-red-300 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-400"
-                    : "bg-background/90 text-muted-foreground hover:text-foreground",
+                    : "border-stone-200 bg-[var(--c-surface)]/95 text-stone-500 hover:text-stone-800",
                 )}
               >
                 <span className={cn(
@@ -600,8 +603,7 @@ export default function MapPage() {
                 onClick={handleExport}
                 disabled={exporting}
                 className={cn(
-                  "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] transition-colors",
-                  "bg-background/90 text-muted-foreground hover:text-foreground",
+                  "flex items-center gap-1.5 rounded-xl border border-stone-200 bg-[var(--c-surface)]/95 px-2.5 py-1.5 text-[11px] transition-colors text-stone-500 hover:text-stone-800",
                   exporting && "opacity-60 cursor-not-allowed",
                 )}
               >
@@ -626,7 +628,7 @@ export default function MapPage() {
 
           {/* Toast (non-rebuild) */}
           {toast && !rebuilding && (
-            <div className="absolute top-3 right-3 z-20 rounded-lg border bg-background px-3 py-2 text-xs shadow-lg">
+            <div className="absolute top-3 right-3 z-20 rounded-xl border border-stone-200 bg-[var(--c-surface)] px-3 py-2 text-xs shadow-md">
               {toast}
             </div>
           )}
@@ -641,11 +643,11 @@ export default function MapPage() {
 
           {/* Current trajectory info bar */}
           {hasTrajectory && currentLocation && (
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 rounded-full border bg-background/95 px-4 py-1.5 shadow-lg flex items-center gap-2">
+            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 rounded-full border border-stone-200 bg-[var(--c-surface)]/95 px-4 py-1.5 shadow-md flex items-center gap-2">
               <span className="text-xs">
                 {selectedPerson}: {currentLocation}
                 {playing && visibleTrajectory.length > 0 && (
-                  <span className="text-muted-foreground ml-1">
+                  <span className="text-stone-400 ml-1">
                     (Ch.{visibleTrajectory[visibleTrajectory.length - 1].chapter})
                   </span>
                 )}

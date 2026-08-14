@@ -41,6 +41,10 @@ export interface Story extends StoryMeta {
   has_ref_image?: boolean;
   has_style_constraint?: boolean;
   created_at: string;
+  /** 书架统计（serialize_story 计算）：章节数 / 总字数 / 最近更新时间 */
+  chapter_count?: number;
+  total_words?: number;
+  last_updated?: string;
 }
 
 export interface CreateStoryPayload extends StoryMeta {
