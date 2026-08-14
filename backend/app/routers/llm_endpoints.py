@@ -128,11 +128,13 @@ def create_(
         extraction_mode=body.extraction_mode,
         protocol=body.protocol,
     )
+    if body.is_active:
+        _invalidate_analyzer_llm()
     return LLMEndpointOut.from_orm_safe(e)
 
 
 @router.patch("/{endpoint_id}", response_model=LLMEndpointOut)
-def patch_(
+async def patch_(
     endpoint_id: int,
     body: LLMEndpointPatch,
     user: User = Depends(get_current_user),
@@ -149,7 +151,37 @@ def patch_(
         extraction_mode=body.extraction_mode,
         protocol=body.protocol,
     )
+    # 端点配置变了：失效分析引擎缓存的 client / embedding 函数，
+    # 并后台重探上下文窗口（下次分析立即用新配置）。
+    _invalidate_analyzer_llm()
     return LLMEndpointOut.from_orm_safe(e)
+
+
+def _invalidate_analyzer_llm() -> None:
+    """主应用端点配置变化后，通知分析引擎重置 LLM 缓存（联动）。"""
+    import asyncio
+
+    try:
+        from src.infra.llm_client import invalidate_llm_client
+        from src.services.embedding_service import invalidate_embedding_fn
+
+        invalidate_llm_client()
+        invalidate_embedding_fn()
+
+        async def _redetect() -> None:
+            try:
+                from src.infra.context_budget import detect_and_update_context_window
+                await detect_and_update_context_window()
+            except Exception:
+                pass
+
+        try:
+            asyncio.get_running_loop()
+            asyncio.create_task(_redetect())
+        except RuntimeError:
+            pass  # 无事件循环（测试环境），跳过重探测
+    except ImportError:
+        pass  # 分析引擎未挂载（如独立运行的主应用），无联动需求
 
 
 @router.delete("/{endpoint_id}")
@@ -159,6 +191,7 @@ def delete_(
     db: Session = Depends(get_db),
 ):
     llm_endpoint_service.delete(db, user.id, endpoint_id)
+    _invalidate_analyzer_llm()
     return {"ok": True}
 
 
@@ -169,6 +202,8 @@ async def activate_(
     db: Session = Depends(get_db),
 ):
     e = llm_endpoint_service.activate(db, user.id, endpoint_id)
+    # 联动：分析引擎按 endpoint_id 缓存 client，切换激活端点后立即失效重建
+    _invalidate_analyzer_llm()
     return LLMEndpointOut.from_orm_safe(e)
 
 
