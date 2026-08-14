@@ -56,7 +56,7 @@ pydantic-ai>=2.0,<3.0
 # 代码侧为函数内延迟 import，不安装也能跑（默认走 Ollama/API provider）
 
 # ─── 测试（dev 环境 / CI） ─────────────────────────
-pytest==8.3.3
+pytest==9.1.1
 pytest-asyncio==0.24.0
 ruff==0.8.4
 # httpx 已在 HTTP 客户端组里安装，pytest 用同一份做 TestClient
