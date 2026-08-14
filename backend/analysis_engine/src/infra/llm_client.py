@@ -134,6 +134,17 @@ _client: OpenAICompatibleClient | AnthropicClient | None = None
 _client_endpoint_id: int | None = None
 
 
+def invalidate_llm_client() -> None:
+    """主应用端点配置变化（激活/编辑）后调用：下次 get_llm_client 重建。
+
+    主应用「AI 模型设置」的 activate/patch 端点调用此函数，保证
+    分析任务立即使用新配置，无需重启。
+    """
+    global _client, _client_endpoint_id
+    _client = None
+    _client_endpoint_id = None
+
+
 def get_llm_client() -> OpenAICompatibleClient | AnthropicClient:
     """Return LLM client configured from the main app's active text endpoint.
 

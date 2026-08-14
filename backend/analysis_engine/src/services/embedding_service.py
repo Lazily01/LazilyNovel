@@ -22,6 +22,16 @@ _client: chromadb.ClientAPI | None = None
 _embed_fn: Any = None
 
 
+def invalidate_embedding_fn() -> None:
+    """主应用 embedding 端点变化后调用，下次取嵌入函数时重建。
+
+    注意：已建 Chroma collection 绑定旧向量空间（维度/语义），
+    切换 embedding 模型后需重新分析章节以重建向量索引。
+    """
+    global _embed_fn
+    _embed_fn = None
+
+
 def _get_client() -> chromadb.ClientAPI:
     global _client
     if _client is None:
