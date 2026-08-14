@@ -10,7 +10,6 @@ import { useVisualizationFocusStore } from "@/stores/visualizationFocusStore"
 import { novelPath } from "@/lib/novelPaths"
 import { VisualizationLayout } from "@/components/visualization/VisualizationLayout"
 import { EntityCardDrawer } from "@/components/entity-cards/EntityCardDrawer"
-import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { trackEvent } from "@/lib/tracker"
 import { recordTabVisit } from "@/lib/tabTracking"
@@ -280,110 +279,134 @@ export default function TimelinePage() {
   return (
     <VisualizationLayout>
       <div className="flex h-full flex-col">
-        {/* Toolbar */}
-        <div className="flex items-center gap-3 border-b px-4 py-2 flex-shrink-0">
-          {/* View mode tabs */}
-          <div className="flex items-center gap-1 mr-2">
-            <button
-              className={cn(
-                "px-2.5 py-1 rounded text-xs font-medium transition",
-                viewMode === "list"
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-              onClick={() => setViewMode("list")}
-            >
-              ▤ 事件列表
-            </button>
-            <button
-              className={cn(
-                "px-2.5 py-1 rounded text-xs font-medium transition",
-                viewMode === "storyline"
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-              onClick={() => setViewMode("storyline")}
-            >
-              ═ 故事线
-            </button>
+        {/* 页头：eyebrow + 衬线标题 + 事件统计（warm-editorial） */}
+        <div className="shrink-0 border-b border-stone-100 px-5 py-3.5 flex items-end justify-between gap-3">
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
+              可视化 · 时间线
+            </div>
+            <h1 className="font-display mt-0.5 text-lg font-bold text-stone-900">时间线</h1>
           </div>
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] text-stone-500">
+              <b className="font-display text-sm text-stone-900">{filteredEvents.length}</b> / {events.length} 事件
+            </span>
+            {/* View mode tabs */}
+            <div className="flex items-center gap-0.5 rounded-lg bg-stone-100 p-0.5">
+              <button
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-xs font-medium transition",
+                  viewMode === "list"
+                    ? "bg-white text-stone-900 shadow-sm"
+                    : "text-stone-500 hover:text-stone-800"
+                )}
+                onClick={() => setViewMode("list")}
+              >
+                ▤ 事件列表
+              </button>
+              <button
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-xs font-medium transition",
+                  viewMode === "storyline"
+                    ? "bg-white text-stone-900 shadow-sm"
+                    : "text-stone-500 hover:text-stone-800"
+                )}
+                onClick={() => setViewMode("storyline")}
+              >
+                ═ 故事线
+              </button>
+            </div>
+          </div>
+        </div>
 
-          <div className="w-px h-5 bg-border" />
-
+        {/* Toolbar */}
+        <div className="flex items-center gap-3 border-b border-stone-100 px-5 py-2 flex-shrink-0">
           {/* Type filter (multi-select) */}
           <div className="flex items-center gap-1 flex-wrap">
-            <span className="text-xs text-muted-foreground mr-1">类型</span>
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 mr-1">类型</span>
             {EVENT_TYPES.map((t) => {
               const isActive = t === "all" ? isAllSelected : filterTypes.has(t as FilterType)
               const isHiddenDefault = DEFAULT_HIDDEN.includes(t as FilterType)
               return (
-                <Button
+                <button
                   key={t}
-                  variant={isActive ? "default" : "outline"}
-                  size="xs"
                   onClick={() => toggleTypeFilter(t)}
-                  className={cn(!isActive && isHiddenDefault && "opacity-60")}
+                  className={cn(
+                    "rounded-md px-2 py-1 text-[11px] font-medium transition border",
+                    isActive
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-stone-200 text-stone-500 hover:bg-stone-50 hover:text-stone-800",
+                    !isActive && isHiddenDefault && "opacity-60",
+                  )}
                 >
                   {t === "all" ? "全部" : t}
-                </Button>
+                </button>
               )
             })}
           </div>
 
-          <div className="w-px h-5 bg-border" />
+          <div className="w-px h-5 bg-stone-200" />
 
           {/* Importance filter */}
           <div className="flex items-center gap-1">
-            <span className="text-xs text-muted-foreground mr-1">重要度</span>
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 mr-1">重要度</span>
             {(["all", "medium", "high"] as const).map((level) => (
-              <Button
+              <button
                 key={level}
-                variant={filterImportance === level ? "default" : "outline"}
-                size="xs"
                 onClick={() => setFilterImportance(level)}
+                className={cn(
+                  "rounded-md px-2 py-1 text-[11px] font-medium transition border",
+                  filterImportance === level
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                    : "border-stone-200 text-stone-500 hover:bg-stone-50 hover:text-stone-800",
+                )}
               >
                 {level === "all" ? "全部" : level === "medium" ? "中+" : "仅高"}
-              </Button>
+              </button>
             ))}
           </div>
 
-          <div className="w-px h-5 bg-border" />
+          <div className="w-px h-5 bg-stone-200" />
 
           {/* Auto-collapse toggle */}
-          <Button
-            variant={autoCollapseLow ? "default" : "outline"}
-            size="xs"
+          <button
             onClick={() => setAutoCollapseLow(!autoCollapseLow)}
             title="自动折叠仅有低重要度事件的章节"
+            className={cn(
+              "rounded-md px-2 py-1 text-[11px] font-medium transition border",
+              autoCollapseLow
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                : "border-stone-200 text-stone-500 hover:bg-stone-50 hover:text-stone-800",
+            )}
           >
             自动折叠
-          </Button>
+          </button>
 
           <div className="flex-1" />
 
-          <span className="text-xs text-muted-foreground">
-            {filteredEvents.length} / {events.length} 事件
-          </span>
-
-          <Button variant="outline" size="xs" onClick={collapseAll}>
+          <button onClick={collapseAll} className="rounded-md border border-stone-200 px-2 py-1 text-[11px] text-stone-500 transition hover:bg-stone-50 hover:text-stone-800">
             折叠
-          </Button>
-          <Button variant="outline" size="xs" onClick={expandAll}>
+          </button>
+          <button onClick={expandAll} className="rounded-md border border-stone-200 px-2 py-1 text-[11px] text-stone-500 transition hover:bg-stone-50 hover:text-stone-800">
             展开
-          </Button>
+          </button>
 
-          <Button
-            variant={showSwimlanes ? "default" : "outline"}
-            size="xs"
+          <button
             onClick={() => setShowSwimlanes(!showSwimlanes)}
+            className={cn(
+              "rounded-md px-2 py-1 text-[11px] font-medium transition border",
+              showSwimlanes
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                : "border-stone-200 text-stone-500 hover:bg-stone-50 hover:text-stone-800",
+            )}
           >
             泳道
-          </Button>
+          </button>
         </div>
 
         {/* Storyline view */}
         {viewMode === "storyline" && (
-          <Suspense fallback={<div className="flex items-center justify-center flex-1 text-muted-foreground text-sm">加载故事线视图...</div>}>
+          <Suspense fallback={<div className="flex items-center justify-center flex-1 text-stone-400 text-sm">加载故事线视图…</div>}>
             <StorylineView
               events={filteredEvents}
               swimlanes={swimlanes}
@@ -400,20 +423,23 @@ export default function TimelinePage() {
           <div ref={timelineContainerRef} className="flex-1 overflow-auto">
             {loading && (
               <div className="flex items-center justify-center h-full">
-                <p className="text-muted-foreground">Loading timeline...</p>
+                <p className="text-stone-400">正在加载时间线…</p>
               </div>
             )}
 
             {!loading && events.length === 0 && (
-              <div className="flex items-center justify-center h-full">
-                <p className="text-muted-foreground">暂无事件数据</p>
+              <div className="flex flex-col items-center justify-center h-full gap-2.5 text-stone-400">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-100">
+                  <ClockIcon className="text-stone-300" />
+                </div>
+                <p className="text-xs">完成章节分析后，事件会按时间顺序自动排布在这里</p>
               </div>
             )}
 
             {!loading && flatItems.length > 0 && (
               <div className="p-4">
                 {/* Legend */}
-                <div className="flex items-center gap-3 mb-4 text-[10px] text-muted-foreground flex-wrap">
+                <div className="flex items-center gap-3 mb-4 text-[10px] text-stone-400 flex-wrap">
                   {[
                     { label: "战斗", color: "#ef4444" },
                     { label: "成长", color: "#3b82f6" },
@@ -442,7 +468,7 @@ export default function TimelinePage() {
                   style={{ height: `${timelineVirtualizer.getTotalSize()}px` }}
                 >
                   {/* Vertical timeline line */}
-                  <div className="absolute left-[60px] top-0 bottom-0 w-px bg-border" />
+                  <div className="absolute left-[60px] top-0 bottom-0 w-px bg-stone-200" />
 
                   {timelineVirtualizer.getVirtualItems().map((virtualRow) => {
                     const item = flatItems[virtualRow.index]
@@ -460,11 +486,11 @@ export default function TimelinePage() {
                           className="flex items-center gap-3 py-1 cursor-pointer select-none"
                           onClick={() => toggleChapterCollapse(item.chapter)}
                         >
-                          <span className="text-xs font-mono text-muted-foreground w-[52px] text-right">
+                          <span className="text-xs font-mono text-stone-400 w-[52px] text-right">
                             Ch.{item.chapter}
                           </span>
-                          <div className="size-2.5 rounded-full bg-border z-10" />
-                          <span className="text-[10px] text-muted-foreground">
+                          <div className="size-2.5 rounded-full bg-stone-300 z-10" />
+                          <span className="text-[10px] text-stone-500">
                             {item.eventCount} 事件 {item.isCollapsed ? "▸" : "▾"}
                             {item.isAutoCollapsed && (
                               <span className="ml-1 text-yellow-600 dark:text-yellow-400">(低)</span>
@@ -489,17 +515,17 @@ export default function TimelinePage() {
                       >
                         <div
                           className={cn(
-                            "flex items-start gap-2 p-2 rounded-md border cursor-pointer transition-colors",
+                            "flex items-start gap-2 rounded-lg border p-2 cursor-pointer transition-colors",
                             selectedEvent?.id === evt.id
-                              ? "bg-muted border-primary/50"
-                              : "hover:bg-muted/50",
+                              ? "border-emerald-300 bg-emerald-50/50"
+                              : "border-stone-200/70 hover:border-emerald-200 hover:bg-emerald-50/30",
                           )}
                           onClick={() => setSelectedEvent(selectedEvent?.id === evt.id ? null : evt)}
                         >
                           <span
                             className={cn(
                               "rounded-full flex-shrink-0 mt-1",
-                              evt.is_major && "ring-2 ring-offset-1 ring-primary/40",
+                              evt.is_major && "ring-2 ring-offset-1 ring-emerald-300/60",
                             )}
                             style={{
                               width: importanceSize(evt.importance, evt.is_major) * 2,
@@ -508,10 +534,10 @@ export default function TimelinePage() {
                             }}
                           />
                           <div className="flex-1 min-w-0">
-                            <p className="text-sm leading-snug">{evt.summary}</p>
+                            <p className="text-sm leading-snug text-stone-800">{evt.summary}</p>
                             <div className="flex items-center gap-2 mt-1 flex-wrap">
                               <span
-                                className="text-[10px] px-1.5 py-0.5 rounded"
+                                className="text-[10px] px-1.5 py-0.5 rounded-full"
                                 style={{
                                   backgroundColor: eventColor(evt.type) + "20",
                                   color: eventColor(evt.type),
@@ -520,26 +546,26 @@ export default function TimelinePage() {
                                 {evt.type}
                               </span>
                               {evt.is_major && (
-                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-600 dark:bg-purple-950/30">
+                                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-purple-50 text-purple-600 dark:bg-purple-950/30">
                                   关键
                                 </span>
                               )}
                               {!evt.is_major && evt.importance === "high" && (
-                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-50 text-red-600 dark:bg-red-950/30">
+                                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-red-50 text-red-600 dark:bg-red-950/30">
                                   重要
                                 </span>
                               )}
                               {evt.emotional_tone && (
                                 <span className={cn(
-                                  "text-[10px] px-1.5 py-0.5 rounded",
-                                  TONE_COLORS[evt.emotional_tone] ?? "bg-muted text-muted-foreground",
+                                  "text-[10px] px-1.5 py-0.5 rounded-full",
+                                  TONE_COLORS[evt.emotional_tone] ?? "bg-stone-100 text-stone-500",
                                 )}>
                                   {evt.emotional_tone}
                                 </span>
                               )}
                               {evt.location && (
                                 <button
-                                  className="text-[10px] text-green-600 dark:text-green-400 hover:underline"
+                                  className="text-[10px] text-emerald-700 hover:underline transition"
                                   onClick={(e) => {
                                     e.stopPropagation()
                                     setFocusLocation(evt.location!, "timeline")
@@ -552,11 +578,11 @@ export default function TimelinePage() {
                             </div>
                             {selectedEvent?.id === evt.id && evt.participants.length > 0 && (
                               <div className="mt-2 flex items-center gap-1.5 flex-wrap">
-                                <span className="text-[10px] text-muted-foreground">参与者:</span>
+                                <span className="text-[10px] text-stone-400">参与者:</span>
                                 {evt.participants.map((p) => (
                                   <button
                                     key={p}
-                                    className="text-[10px] text-emerald-600 hover:underline"
+                                    className="text-[10px] text-emerald-700 hover:underline transition"
                                     onClick={(e) => { e.stopPropagation(); handlePersonClick(p) }}
                                   >
                                     {p}
@@ -576,46 +602,50 @@ export default function TimelinePage() {
 
           {/* Swimlane sidebar */}
           {showSwimlanes && (
-            <div className="w-64 flex-shrink-0 border-l overflow-auto">
+            <div className="w-64 flex-shrink-0 border-l border-stone-100 overflow-auto bg-[var(--c-surface)]/60">
               <div className="p-3">
-                <h3 className="text-sm font-medium mb-2">人物泳道</h3>
-                <p className="text-[10px] text-muted-foreground mb-2">
+                <h3 className="font-display text-sm font-bold text-stone-900 mb-1">人物泳道</h3>
+                <p className="text-[10px] text-stone-400 mb-2.5">
                   选择人物筛选其相关事件
                 </p>
 
                 {/* Min event threshold */}
                 <div className="flex items-center gap-2 mb-3">
-                  <span className="text-[10px] text-muted-foreground">最少事件</span>
+                  <span className="text-[10px] text-stone-400">最少事件</span>
                   <div className="flex items-center gap-1">
                     {[1, 3, 5, 10].map((n) => (
-                      <Button
+                      <button
                         key={n}
-                        variant={minSwimlaneEvents === n ? "default" : "outline"}
-                        size="xs"
                         onClick={() => setMinSwimlaneEvents(n)}
+                        className={cn(
+                          "rounded-md px-1.5 py-0.5 text-[10px] transition border",
+                          minSwimlaneEvents === n
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                            : "border-stone-200 text-stone-500 hover:bg-stone-50",
+                        )}
                       >
                         {n}
-                      </Button>
+                      </button>
                     ))}
                   </div>
                 </div>
 
-                <p className="text-[10px] text-muted-foreground mb-2">
-                  {filteredPersons.length} / {totalPersons} 人物
+                <p className="text-[10px] text-stone-400 mb-2">
+                  <b className="font-display text-xs text-stone-700">{filteredPersons.length}</b> / {totalPersons} 人物
                 </p>
 
-                <div className="space-y-1">
+                <div className="space-y-0.5">
                   {filteredPersons.map((person) => (
                     <button
                       key={person}
                       className={cn(
-                        "w-full text-left text-xs px-2 py-1.5 rounded-md hover:bg-muted/50 transition-colors flex items-center justify-between",
-                        selectedPersons.includes(person) && "bg-primary/10 text-primary font-medium",
+                        "w-full text-left text-xs px-2.5 py-1.5 rounded-lg hover:bg-emerald-50/40 transition-colors flex items-center justify-between",
+                        selectedPersons.includes(person) && "bg-emerald-50/70 text-emerald-800 font-medium",
                       )}
                       onClick={() => togglePerson(person)}
                     >
                       <span>{person}</span>
-                      <span className="text-muted-foreground">
+                      <span className="text-stone-400 tabular-nums">
                         {swimlanes[person]?.length ?? 0}
                       </span>
                     </button>
@@ -623,14 +653,12 @@ export default function TimelinePage() {
                 </div>
 
                 {selectedPersons.length > 0 && (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    className="mt-2 w-full"
+                  <button
+                    className="mt-2 w-full rounded-lg border border-stone-200 px-2 py-1 text-[11px] text-stone-500 transition hover:bg-stone-50 hover:text-stone-800"
                     onClick={() => setSelectedPersons([])}
                   >
                     清除筛选
-                  </Button>
+                  </button>
                 )}
               </div>
             </div>
@@ -640,5 +668,24 @@ export default function TimelinePage() {
         {novelId && <EntityCardDrawer novelId={novelId} />}
       </div>
     </VisualizationLayout>
+  )
+}
+
+/** 时钟图标（空状态用，内联避免额外 import） */
+function ClockIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <circle cx="12" cy="12" r="10" />
+      <polyline points="12 6 12 12 16 14" />
+    </svg>
   )
 }

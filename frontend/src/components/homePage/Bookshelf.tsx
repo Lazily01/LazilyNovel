@@ -1,10 +1,13 @@
 /**
  * 首页书架区：Bookshelf 容器 + BookshelfBook 单本书 + NewBookCard + EditTitleModal。
  * 全部状态由父组件管理（stories/exportingId/editing），本文件只渲染并向上抛事件。
+ *
+ * 企业级信息密度：每张书卡展示 章节数 / 总字数 / 最近更新（来自 serialize_story
+ * 的计算字段），替换旧的低密度「创建日期」。
  */
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Download, FileText, FileType, ImagePlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Clock3, Download, FileText, FileType, ImagePlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { mangaThumbUrl, type Story } from '../../api';
 
 const BOOK_PALETTES = [
@@ -18,6 +21,23 @@ const BOOK_PALETTES = [
 
 function pickPalette(seed: number) {
   return BOOK_PALETTES[Math.abs(seed) % BOOK_PALETTES.length];
+}
+
+function formatWords(n: number | undefined): string {
+  if (!n) return '0 字';
+  if (n >= 10000) return `${(n / 10000).toFixed(1)} 万字`;
+  return `${n.toLocaleString()} 字`;
+}
+
+function formatUpdated(iso: string | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  const now = new Date();
+  const diffDays = Math.floor((now.getTime() - d.getTime()) / 86400000);
+  if (diffDays <= 0) return '今天更新';
+  if (diffDays === 1) return '昨天更新';
+  if (diffDays < 7) return `${diffDays} 天前更新`;
+  return d.toLocaleDateString('zh-CN');
 }
 
 type BookAction = 'edit' | 'export' | 'export-md' | 'export-txt' | 'delete' | 'cover';
@@ -53,7 +73,7 @@ export function Bookshelf({
         <div>
           <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-stone-400">作品库</div>
           <div className="mt-1 flex items-baseline gap-2">
-            <h2 id="all-works-title" className="text-base font-bold text-stone-900">所有作品</h2>
+            <h2 id="all-works-title" className="font-display text-base font-bold text-stone-900">所有作品</h2>
             <span className="text-xs text-stone-400">{stories.length} 部</span>
           </div>
         </div>
@@ -121,7 +141,7 @@ function BookshelfBook({ story, index, onClick, onAction, exporting }: Bookshelf
     >
       <button
         onClick={onClick}
-        className="surface-hover relative flex min-h-[166px] w-full gap-3 overflow-hidden p-3 text-left transition-transform duration-200 hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-emerald-200"
+        className="surface-hover relative flex min-h-[166px] w-full gap-3.5 overflow-hidden p-3.5 text-left transition-transform duration-200 hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-emerald-200"
       >
         <div className="relative w-[76px] shrink-0 overflow-hidden rounded-lg sm:w-[84px]" style={{ background: palette.cover }}>
           <div className="absolute inset-x-2 top-3 h-px opacity-60" style={{ background: palette.accent }} />
@@ -143,7 +163,7 @@ function BookshelfBook({ story, index, onClick, onAction, exporting }: Bookshelf
         </div>
 
         <div className="min-w-0 flex-1 pr-7">
-          <div className="text-sm font-bold leading-5 text-stone-900 line-clamp-2">{story.title}</div>
+          <div className="font-display text-sm font-bold leading-5 text-stone-900 line-clamp-2">{story.title}</div>
           <div className="mt-1.5 text-xs leading-5 text-stone-500 line-clamp-2">
             {story.description || '还没有简介，从第一章开始写吧。'}
           </div>
@@ -151,9 +171,19 @@ function BookshelfBook({ story, index, onClick, onAction, exporting }: Bookshelf
             <span className="rounded bg-stone-100 px-1.5 py-0.5">{story.genre || '长篇小说'}</span>
             {story.era && <span className="rounded bg-stone-100 px-1.5 py-0.5">{story.era}</span>}
           </div>
-          <div className="mt-2.5 flex items-center gap-1 text-[10px] text-stone-400">
-            <ClockIcon />
-            {new Date(story.created_at).toLocaleDateString('zh-CN')}
+          {/* 企业级信息密度：章节/字数/更新时间（替代旧的低密度创建日期） */}
+          <div className="mt-2.5 flex items-center gap-2 text-[10px] text-stone-400">
+            <span className="inline-flex items-center gap-1">
+              <FileText size={10} className="text-stone-300" />
+              {story.chapter_count ?? 0} 章
+            </span>
+            <span className="text-stone-200">·</span>
+            <span>{formatWords(story.total_words)}</span>
+            <span className="text-stone-200">·</span>
+            <span className="inline-flex items-center gap-1">
+              <Clock3 size={10} className="text-stone-300" />
+              {formatUpdated(story.last_updated)}
+            </span>
           </div>
         </div>
       </button>
@@ -234,9 +264,9 @@ function BookshelfBook({ story, index, onClick, onAction, exporting }: Bookshelf
             e.stopPropagation();
             onAction('delete');
           }}
-          title="删除"
-          aria-label="删除"
-          className="rounded-md p-1.5 text-stone-500 hover:bg-rose-50 hover:text-rose-600"
+          title="删除作品"
+          aria-label="删除作品"
+          className="rounded-md p-1.5 text-stone-500 hover:bg-red-50 hover:text-red-600"
         >
           <Trash2 size={12} />
         </button>
@@ -245,37 +275,33 @@ function BookshelfBook({ story, index, onClick, onAction, exporting }: Bookshelf
   );
 }
 
-function ClockIcon() {
-  return <span className="h-1.5 w-1.5 rounded-full bg-stone-300" aria-hidden="true" />;
-}
-
 function NewBookCard({ onClick }: { onClick: () => void }) {
   return (
     <button
       onClick={onClick}
-      className="surface-hover group flex min-h-[166px] w-full items-center justify-center gap-3 border-dashed bg-stone-50/50 p-4 text-left transition-colors hover:border-emerald-300 hover:bg-emerald-50/50"
+      className="flex min-h-[166px] w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-stone-200 bg-transparent p-4 text-stone-400 transition-colors hover:border-emerald-300 hover:bg-emerald-50/40 hover:text-emerald-600"
     >
-      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-400 transition-colors group-hover:border-emerald-300 group-hover:text-emerald-600">
-        <Plus size={18} />
+      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-stone-100">
+        <Plus size={16} />
       </span>
-      <span>
-        <span className="block text-sm font-semibold text-stone-700">新建作品</span>
-        <span className="mt-0.5 block text-xs text-stone-400">从一个新故事开始</span>
-      </span>
+      <span className="text-xs font-medium">新建作品</span>
     </button>
   );
 }
 
-interface EditTitleModalProps {
+// ─── 编辑书名弹窗 ─────────────────────────────────────
+
+export function EditTitleModal({
+  story,
+  onClose,
+  onSave,
+}: {
   story: Story | null;
   onClose: () => void;
-  onSave: (id: number, title: string, desc: string) => Promise<void>;
-}
-
-export function EditTitleModal({ story, onClose, onSave }: EditTitleModalProps) {
+  onSave: (id: number, title: string, desc: string) => void;
+}) {
   const [title, setTitle] = useState('');
   const [desc, setDesc] = useState('');
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (story) {
@@ -286,51 +312,51 @@ export function EditTitleModal({ story, onClose, onSave }: EditTitleModalProps) 
 
   if (!story) return null;
 
-  const handleSave = async () => {
-    setBusy(true);
-    try {
-      await onSave(story.id, title.trim() || '未命名作品', desc.trim());
-      onClose();
-    } finally {
-      setBusy(false);
-    }
+  const handleSubmit = () => {
+    const t = title.trim();
+    if (!t) return;
+    onSave(story.id, t, desc.trim());
+    onClose();
   };
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-stone-900/30 backdrop-blur-sm p-4 animate-fade-in-up"
-      onClick={onClose}
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 backdrop-blur-[2px]"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="w-full max-w-md surface overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <div className="px-5 py-4 soft-divider flex items-center justify-between">
-          <h3 className="text-sm font-bold text-stone-900">编辑作品信息</h3>
-          <button onClick={onClose} className="p-1 rounded text-stone-400 hover:text-stone-700 hover:bg-stone-100">
-            <X size={16} />
+      <div className="animate-message-in w-full max-w-md rounded-xl border border-stone-200 bg-white p-5 shadow-2xl">
+        <div className="flex items-center justify-between">
+          <h3 className="font-display text-sm font-bold text-stone-800">编辑作品信息</h3>
+          <button onClick={onClose} className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700">
+            <X size={14} />
           </button>
         </div>
-        <div className="p-5 space-y-3">
-          <input
-            autoFocus
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="作品标题"
-            className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
-          />
-          <textarea
-            value={desc}
-            onChange={(e) => setDesc(e.target.value)}
-            rows={3}
-            placeholder="简介（可选）"
-            className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 resize-none"
-          />
+        <div className="mt-4 space-y-3">
+          <div>
+            <label className="text-xs font-medium text-stone-500">书名</label>
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
+              autoFocus
+              className="mt-1 w-full rounded-lg border border-stone-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-medium text-stone-500">简介</label>
+            <textarea
+              value={desc}
+              onChange={(e) => setDesc(e.target.value)}
+              rows={3}
+              className="mt-1 w-full resize-none rounded-lg border border-stone-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400"
+            />
+          </div>
         </div>
-        <div className="px-5 py-3 soft-divider bg-stone-50 flex justify-end gap-2">
-          <button onClick={onClose} className="ghost-button px-4 py-2 text-sm">
-            取消
-          </button>
-          <button onClick={handleSave} disabled={busy} className="brand-button px-5 py-2 text-sm disabled:opacity-40">
-            {busy ? '保存中…' : '保存'}
-          </button>
+        <div className="mt-4 flex justify-end gap-2">
+          <button onClick={onClose} className="ghost-button px-3.5 py-1.5 text-xs">取消</button>
+          <button onClick={handleSubmit} className="brand-button px-4 py-1.5 text-xs">保存</button>
         </div>
       </div>
     </div>

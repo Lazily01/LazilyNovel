@@ -5,6 +5,7 @@ Story / Volume / Chapter / AssetGroup 业务逻辑。
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +83,16 @@ def story_has_character_profiles(story: Story) -> bool:
 
 # ─── 序列化：ORM → dict（service 层填充计算字段） ──────
 def serialize_story(story: Story) -> dict[str, Any]:
+    # 书架统计：章节数 + 总字数 + 最近更新时间（chapters 由调用方 eager load）
+    total_words = 0
+    for ch in story.chapters:
+        # 字数 = novel_content 纯文本长度（去掉 HTML 标签）
+        content = ch.novel_content or ""
+        total_words += len(re.sub(r"<[^>]+>", "", content))
+    last_updated = max(
+        (ch.updated_at for ch in story.chapters),
+        default=story.updated_at,
+    )
     return {
         "id": story.id,
         "title": story.title,
@@ -99,6 +110,10 @@ def serialize_story(story: Story) -> dict[str, Any]:
         "moods": parse_str_list(story.moods),
         "era": story.era or "",
         "created_at": story.created_at,
+        # 书架统计（企业级信息密度：章节/字数/最近更新）
+        "chapter_count": len(story.chapters),
+        "total_words": total_words,
+        "last_updated": last_updated,
     }
 
 

@@ -8,7 +8,6 @@ import { useChapterRangeStore } from "@/stores/chapterRangeStore"
 import { useEntityCardStore } from "@/stores/entityCardStore"
 import { VisualizationLayout } from "@/components/visualization/VisualizationLayout"
 import { EntityCardDrawer } from "@/components/entity-cards/EntityCardDrawer"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import {
@@ -353,55 +352,94 @@ export default function GraphPage() {
 
   return (
     <VisualizationLayout>
-      <div className="relative h-full" ref={containerRef}>
+      <div className="flex h-full flex-col">
+        {/* 页头：eyebrow + 衬线标题 + 统计（warm-editorial） */}
+        <div className="shrink-0 border-b border-stone-100 px-5 py-3.5 flex items-end justify-between gap-3">
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
+              可视化 · 关系图
+            </div>
+            <h1 className="font-display mt-0.5 text-lg font-bold text-stone-900">关系图</h1>
+          </div>
+          <span className="text-[11px] text-stone-500">
+            <b className="font-display text-sm text-stone-900">{filteredNodes.length}</b> / {nodes.length} 人物
+            <span className="mx-1.5 text-stone-300">·</span>
+            <b className="font-display text-sm text-stone-900">{filteredEdges.length}</b> / {edges.length} 关系
+          </span>
+        </div>
+
+        <div className="relative flex-1 min-h-0" ref={containerRef}>
         {loading && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/60">
-            <p className="text-muted-foreground">Loading graph...</p>
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--c-surface)]/70">
+            <p className="text-stone-400">正在加载关系图…</p>
+          </div>
+        )}
+
+        {/* 空状态 */}
+        {!loading && nodes.length === 0 && (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 text-stone-400">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-100">
+              <NetworkIcon className="text-stone-300" />
+            </div>
+            <p className="text-xs">完成章节分析后，人物关系会在这里自动连成网络</p>
           </div>
         )}
 
         {/* Top-left controls */}
         <div className="absolute top-3 left-3 z-10 flex gap-1 flex-wrap items-start">
-          <Button
-            variant="outline"
-            size="xs"
+          <button
             onClick={() => { setShowFilters(!showFilters); setShowPathPanel(false) }}
+            className={cn(
+              "rounded-lg border px-2.5 py-1.5 text-xs font-medium transition",
+              showFilters
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                : "border-stone-200 bg-[var(--c-surface)]/95 text-stone-600 hover:bg-stone-50",
+            )}
           >
             筛选
-          </Button>
-          <Button
-            variant={showPathPanel ? "default" : "outline"}
-            size="xs"
+          </button>
+          <button
             onClick={() => { setShowPathPanel(!showPathPanel); setShowFilters(false) }}
+            className={cn(
+              "rounded-lg border px-2.5 py-1.5 text-xs font-medium transition",
+              showPathPanel
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                : "border-stone-200 bg-[var(--c-surface)]/95 text-stone-600 hover:bg-stone-50",
+            )}
           >
             路径查找
-          </Button>
+          </button>
 
           {/* Category filter chips */}
-          <div className="w-px h-5 bg-border mx-0.5" />
+          <div className="w-px h-6 bg-stone-200 mx-0.5" />
           {ALL_CATEGORIES.map((cat) => {
             const count = categoryCounts[cat] ?? 0
             if (count === 0) return null
             const hidden = hiddenCategories.has(cat)
             return (
-              <Button
+              <button
                 key={cat}
-                variant={hidden ? "outline" : "default"}
-                size="xs"
                 onClick={() => toggleCategory(cat)}
-                className={cn(hidden && "opacity-50")}
-                style={hidden ? undefined : { backgroundColor: CATEGORY_COLORS[cat], borderColor: CATEGORY_COLORS[cat] }}
+                className={cn(
+                  "rounded-full px-2.5 py-1.5 text-[11px] font-medium transition",
+                  hidden && "opacity-40",
+                )}
+                style={
+                  hidden
+                    ? { backgroundColor: "var(--c-surface)", border: "1px solid var(--c-border)", color: "var(--c-text-soft)" }
+                    : { backgroundColor: CATEGORY_COLORS[cat], color: "#fff" }
+                }
               >
                 {CATEGORY_LABELS[cat]} {count}
-              </Button>
+              </button>
             )
           })}
 
           {showFilters && (
-            <div className="absolute top-8 left-0 w-56 rounded-lg border bg-background p-3 shadow-lg space-y-3">
+            <div className="absolute top-9 left-0 w-60 rounded-xl border border-stone-200 bg-[var(--c-surface)] p-3.5 shadow-lg space-y-3">
               <div>
-                <label className="text-muted-foreground text-xs">
-                  最少出场章节: {minChapters}
+                <label className="text-stone-500 text-xs">
+                  最少出场章节: <span className="font-display font-bold text-stone-800">{minChapters}</span>
                 </label>
                 <input
                   type="range"
@@ -409,12 +447,12 @@ export default function GraphPage() {
                   max={Math.max(10, Math.round(nodes.length > 0 ? nodes[0].chapter_count / 2 : 10))}
                   value={minChapters}
                   onChange={(e) => setMinChapters(Number(e.target.value))}
-                  className="w-full h-1.5 mt-1 accent-primary"
+                  className="w-full h-1.5 mt-1 accent-emerald-500"
                 />
               </div>
               <div>
-                <label className="text-muted-foreground text-xs">
-                  最少关系强度: {minEdgeWeight}
+                <label className="text-stone-500 text-xs">
+                  最少关系强度: <span className="font-display font-bold text-stone-800">{minEdgeWeight}</span>
                 </label>
                 <input
                   type="range"
@@ -422,10 +460,10 @@ export default function GraphPage() {
                   max={Math.max(5, maxEdgeWeight)}
                   value={minEdgeWeight}
                   onChange={(e) => setMinEdgeWeight(Number(e.target.value))}
-                  className="w-full h-1.5 mt-1 accent-primary"
+                  className="w-full h-1.5 mt-1 accent-emerald-500"
                 />
               </div>
-              <p className="text-muted-foreground text-[10px] border-t pt-2">
+              <p className="text-stone-400 text-[10px] border-t border-stone-100 pt-2">
                 {filteredNodes.length}/{nodes.length} 人物，{filteredEdges.length}/{edges.length} 关系
                 {hiddenCategories.size > 0 && (
                   <span className="ml-1 text-amber-600">
@@ -437,33 +475,33 @@ export default function GraphPage() {
           )}
 
           {showPathPanel && (
-            <div className="absolute top-8 left-0 w-64 rounded-lg border bg-background p-3 shadow-lg space-y-2">
-              <p className="text-xs text-muted-foreground">
+            <div className="absolute top-9 left-0 w-64 rounded-xl border border-stone-200 bg-[var(--c-surface)] p-3.5 shadow-lg space-y-2">
+              <p className="text-xs text-stone-500">
                 Shift+点击两个人物节点，或输入名字搜索
               </p>
               <Input
                 placeholder="人物 A"
                 value={pathSearchA}
                 onChange={(e) => setPathSearchA(e.target.value)}
-                className="h-7 text-xs"
+                className="h-7 text-xs rounded-lg border-stone-200 focus:ring-2 focus:ring-emerald-200"
               />
               <Input
                 placeholder="人物 B"
                 value={pathSearchB}
                 onChange={(e) => setPathSearchB(e.target.value)}
-                className="h-7 text-xs"
+                className="h-7 text-xs rounded-lg border-stone-200 focus:ring-2 focus:ring-emerald-200"
               />
-              <div className="flex gap-1">
-                <Button size="xs" onClick={handleSearchPath}>
+              <div className="flex gap-1.5">
+                <button onClick={handleSearchPath} className="rounded-lg bg-emerald-500 px-3 py-1 text-xs font-medium text-white transition hover:bg-emerald-600">
                   查找
-                </Button>
-                <Button variant="ghost" size="xs" onClick={clearPath}>
+                </button>
+                <button onClick={clearPath} className="rounded-lg border border-stone-200 px-3 py-1 text-xs text-stone-500 transition hover:bg-stone-50">
                   清除
-                </Button>
+                </button>
               </div>
               {pathInfo.length > 1 && (
-                <div className="border-t pt-2">
-                  <p className="text-[10px] text-muted-foreground mb-1">
+                <div className="border-t border-stone-100 pt-2">
+                  <p className="text-[10px] text-stone-400 mb-1">
                     最短路径 ({pathInfo.length - 1} 步)
                   </p>
                   <div className="text-xs space-y-0.5">
@@ -489,7 +527,7 @@ export default function GraphPage() {
 
         {/* Path indicator bar */}
         {(hasPath || pathStart) && (
-          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 rounded-full border bg-background/95 px-4 py-1.5 shadow-lg flex items-center gap-2">
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 rounded-full border border-stone-200 bg-[var(--c-surface)]/95 px-4 py-1.5 shadow-lg flex items-center gap-2">
             {hasPath ? (
               <>
                 <span className="text-xs flex items-center gap-0.5 flex-wrap">
@@ -501,9 +539,9 @@ export default function GraphPage() {
                     </span>
                   )) : <span>{pathInfo.join(" → ")}</span>}
                 </span>
-                <Button variant="ghost" size="xs" onClick={clearPath}>
+                <button onClick={clearPath} className="rounded-md px-2 py-0.5 text-[11px] text-stone-500 transition hover:bg-stone-100">
                   清除
-                </Button>
+                </button>
               </>
             ) : (
               <span className="text-xs text-amber-600">
@@ -515,8 +553,8 @@ export default function GraphPage() {
 
         {/* Legend */}
         <div className="absolute top-3 right-3 z-10 flex flex-col gap-2">
-          <div className="rounded-lg border bg-background/90 p-2">
-            <p className="text-muted-foreground mb-1 text-[10px]">关系线</p>
+          <div className="rounded-xl border border-stone-200 bg-[var(--c-surface)]/95 p-2.5">
+            <p className="text-stone-400 mb-1.5 text-[10px] font-semibold uppercase tracking-wider">关系线</p>
             {ALL_CATEGORIES.map((cat) => {
               const count = categoryCounts[cat] ?? 0
               if (count === 0) return null
@@ -525,7 +563,7 @@ export default function GraphPage() {
                 <div
                   key={cat}
                   className={cn(
-                    "flex items-center gap-1.5 text-xs cursor-pointer hover:bg-muted/50 rounded px-0.5",
+                    "flex items-center gap-1.5 text-xs cursor-pointer rounded-md px-1 py-0.5 hover:bg-emerald-50/40 transition-colors",
                     hidden && "opacity-40",
                   )}
                   onClick={() => toggleCategory(cat)}
@@ -534,18 +572,18 @@ export default function GraphPage() {
                     className="inline-block h-0.5 w-4 rounded-full"
                     style={{ backgroundColor: CATEGORY_COLORS[cat] }}
                   />
-                  <span>{CATEGORY_LABELS[cat]}</span>
-                  <span className="text-muted-foreground text-[10px]">{count}</span>
+                  <span className="text-stone-600">{CATEGORY_LABELS[cat]}</span>
+                  <span className="text-stone-400 text-[10px]">{count}</span>
                 </div>
               )
             })}
           </div>
 
           {orgColorMap.size > 0 && (
-            <div className="rounded-lg border bg-background/90 p-2">
-              <p className="text-muted-foreground mb-1 text-[10px]">组织</p>
+            <div className="rounded-xl border border-stone-200 bg-[var(--c-surface)]/95 p-2.5">
+              <p className="text-stone-400 mb-1.5 text-[10px] font-semibold uppercase tracking-wider">组织</p>
               {Array.from(orgColorMap.entries()).map(([org, color]) => (
-                <div key={org} className="flex items-center gap-1.5 text-xs">
+                <div key={org} className="flex items-center gap-1.5 text-xs text-stone-600">
                   <span
                     className="inline-block size-2.5 rounded-full"
                     style={{ backgroundColor: color }}
@@ -767,7 +805,29 @@ export default function GraphPage() {
         />
 
         {novelId && <EntityCardDrawer novelId={novelId} />}
+        </div>
       </div>
     </VisualizationLayout>
+  )
+}
+
+/** 网络图标（空状态用，内联避免额外 import） */
+function NetworkIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <circle cx="12" cy="5" r="2.5" />
+      <circle cx="5" cy="18" r="2.5" />
+      <circle cx="19" cy="18" r="2.5" />
+      <path d="M12 7.5v4M10.4 15.5 7 16.7M13.6 15.5l3.4 1.2M5 15.5h14" />
+    </svg>
   )
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useParams } from "react-router-dom"
+import { TriangleAlert } from "lucide-react"
 import { apiFetch } from "@/api/client"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -85,12 +86,18 @@ export default function ConflictsPage() {
 
   return (
     <div className="flex-1 overflow-auto">
-      <div className="max-w-3xl mx-auto p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <h1 className="text-lg font-medium">设定冲突检测</h1>
+      <div className="mx-auto max-w-3xl space-y-4 p-6">
+        {/* 页头：eyebrow + 衬线标题（warm-editorial） */}
+        <div className="flex items-end justify-between gap-3 border-b border-stone-100 pb-3.5">
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
+              工具 · 冲突
+            </div>
+            <h1 className="font-display mt-0.5 text-lg font-bold text-stone-900">一致性检查</h1>
+          </div>
           {data && (
-            <span className="text-xs text-muted-foreground">
-              共 {data.total} 个冲突
+            <span className="text-xs text-stone-500">
+              <b className="font-display text-sm text-stone-900">{data.total}</b> 个冲突
               {data.checked_chapters && data.checked_chapters.length > 0 && (
                 <span className="ml-1">· 已查 {data.checked_chapters.length} 章</span>
               )}
@@ -98,49 +105,49 @@ export default function ConflictsPage() {
           )}
         </div>
 
-        {/* 检查面板：按章节 / 全书 */}
-        <div className="border rounded-lg p-4 space-y-3">
+        {/* 检查面板 */}
+        <div className="space-y-3 rounded-xl border border-stone-200/80 bg-[var(--c-surface)] p-4">
           <div className="flex items-end gap-3">
             <div className="space-y-1">
-              <Label htmlFor="range-start" className="text-xs">起始章（留空=第1章）</Label>
+              <Label htmlFor="range-start" className="text-xs text-stone-500">起始章（留空=第1章）</Label>
               <Input
                 id="range-start"
                 type="number"
                 min={1}
                 value={rangeStart}
                 onChange={(e) => setRangeStart(e.target.value)}
-                className="w-28"
+                className="w-28 rounded-lg border-stone-200 focus:ring-2 focus:ring-emerald-200"
               />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="range-end" className="text-xs">结束章（留空=最后一章）</Label>
+              <Label htmlFor="range-end" className="text-xs text-stone-500">结束章（留空=最后一章）</Label>
               <Input
                 id="range-end"
                 type="number"
                 min={1}
                 value={rangeEnd}
                 onChange={(e) => setRangeEnd(e.target.value)}
-                className="w-28"
+                className="w-28 rounded-lg border-stone-200 focus:ring-2 focus:ring-emerald-200"
               />
             </div>
             <Button onClick={handleCheck} disabled={checking}>
               {checking ? "检查中…" : rangeStart || rangeEnd ? "检查指定章节" : "检查全书"}
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs leading-relaxed text-stone-400">
             AI 对照全书已建立的设定（角色/伏笔/事件/关系），逐章找出叙述矛盾。按章节数量消耗 LLM 额度。
           </p>
         </div>
 
         {error && (
-          <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
             {error}
           </div>
         )}
 
         {/* Summary badges */}
         {data && data.total > 0 && (
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             {Object.entries(data.severity_counts)
               .filter(([, count]) => count > 0)
               .map(([sev, count]) => {
@@ -148,9 +155,9 @@ export default function ConflictsPage() {
                 return cfg ? (
                   <span
                     key={sev}
-                    className={cn("text-xs px-2 py-1 rounded", cfg.bg, cfg.color)}
+                    className={cn("rounded-full px-2.5 py-0.5 text-xs font-medium", cfg.bg, cfg.color)}
                   >
-                    {cfg.label}: {count}
+                    {cfg.label}: <b className="font-display">{count}</b>
                   </span>
                 ) : null
               })}
@@ -160,7 +167,7 @@ export default function ConflictsPage() {
         {/* Severity filter */}
         {data && data.total > 0 && (
           <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">筛选</span>
+            <span className="text-xs text-stone-400">筛选</span>
             {(["all", "严重", "一般", "提示"] as SeverityFilter[]).map((f) => (
               <Button
                 key={f}
@@ -176,15 +183,21 @@ export default function ConflictsPage() {
 
         {/* Conflict list */}
         {data === null ? (
-          <div className="text-center py-12">
-            <p className="text-muted-foreground">
+          <div className="flex flex-col items-center justify-center gap-3 py-14 text-stone-400">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-100">
+              <TriangleAlert size={20} strokeWidth={1.5} className="text-stone-400" />
+            </div>
+            <p className="text-xs">
               点击「检查全书」或指定章节范围，AI 会对照设定找出叙述矛盾。
             </p>
           </div>
         ) : filteredConflicts.length === 0 ? (
-          <div className="text-center py-12">
-            <p className="text-muted-foreground">
-              {data.total === 0 ? "未检测到设定冲突" : "当前筛选无结果"}
+          <div className="flex flex-col items-center justify-center gap-3 py-14 text-stone-400">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50">
+              <TriangleAlert size={20} strokeWidth={1.5} className="text-emerald-500" />
+            </div>
+            <p className="text-xs">
+              {data.total === 0 ? "未检测到设定冲突，叙述一致性良好" : "当前筛选无结果"}
             </p>
           </div>
         ) : (
@@ -197,43 +210,43 @@ export default function ConflictsPage() {
                 <div
                   key={idx}
                   className={cn(
-                    "border rounded-lg transition-colors cursor-pointer",
-                    isExpanded ? "bg-muted/30" : "hover:bg-muted/20",
+                    "cursor-pointer rounded-xl border border-stone-200/80 transition-colors",
+                    isExpanded ? "bg-emerald-50/30 border-emerald-200/60" : "hover:bg-emerald-50/20 hover:border-emerald-200/50",
                   )}
                   onClick={() => toggleExpand(idx)}
                 >
-                  <div className="flex items-start gap-3 p-3">
-                    <span className="text-base flex-shrink-0 mt-0.5">⚠️</span>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
+                  <div className="flex items-start gap-3 p-3.5">
+                    <span className="mt-0.5 flex-shrink-0 text-base">⚠️</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-1 flex items-center gap-2">
                         <span
                           className={cn(
-                            "text-[10px] px-1.5 py-0.5 rounded font-medium",
+                            "rounded-full px-2 py-0.5 text-[10px] font-medium",
                             sevCfg.bg, sevCfg.color,
                           )}
                         >
                           {sevCfg.label}
                         </span>
-                        <span className="text-[10px] text-muted-foreground ml-auto flex-shrink-0">
+                        <span className="ml-auto flex-shrink-0 text-[10px] text-stone-400">
                           第{conflict.chapters.join("/")}章
                         </span>
                       </div>
-                      <p className="text-sm leading-relaxed">{conflict.description}</p>
+                      <p className="text-sm leading-relaxed text-stone-700">{conflict.description}</p>
                     </div>
-                    <span className="text-muted-foreground text-xs mt-1 flex-shrink-0">
+                    <span className="mt-1 flex-shrink-0 text-xs text-stone-400">
                       {isExpanded ? "▾" : "▸"}
                     </span>
                   </div>
 
                   {isExpanded && Object.keys(conflict.details).length > 0 && (
-                    <div className="px-3 pb-3 pt-0 ml-8">
-                      <div className="text-xs text-muted-foreground space-y-1 border-t pt-2">
+                    <div className="ml-8 px-3 pb-3 pt-0">
+                      <div className="space-y-1 border-t border-stone-100 pt-2 text-xs text-stone-500">
                         {conflict.entity && (
-                          <p><span className="font-medium">设定依据:</span> {conflict.entity}</p>
+                          <p><span className="font-medium text-stone-600">设定依据:</span> {conflict.entity}</p>
                         )}
                         {Object.entries(conflict.details).map(([key, val]) => (
                           <p key={key}>
-                            <span className="font-medium">{key === "sentence" ? "冲突原句" : key === "issue" ? "冲突说明" : key === "evidence" ? "设定依据" : key}:</span>{" "}
+                            <span className="font-medium text-stone-600">{key === "sentence" ? "冲突原句" : key === "issue" ? "冲突说明" : key === "evidence" ? "设定依据" : key}:</span>{" "}
                             {String(val)}
                           </p>
                         ))}

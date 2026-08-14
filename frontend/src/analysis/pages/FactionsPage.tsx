@@ -210,8 +210,8 @@ export default function FactionsPage() {
       <div className="flex h-full flex-col">
         {/* Toolbar */}
         {availableTypes.length > 0 && (
-          <div className="flex items-center gap-2 border-b px-4 py-2 flex-shrink-0">
-            <span className="text-xs text-muted-foreground mr-1">类型筛选</span>
+          <div className="flex items-center gap-2 border-b border-stone-100 px-4 py-2 flex-shrink-0">
+            <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-stone-400">类型筛选</span>
             <Button
               variant={filterTypes.has("all") ? "default" : "outline"}
               size="xs"
@@ -234,8 +234,8 @@ export default function FactionsPage() {
               </Button>
             ))}
             <div className="flex-1" />
-            <span className="text-xs text-muted-foreground">
-              {filteredOrgs.length} / {orgs.length} 组织
+            <span className="text-xs text-stone-400">
+              <b className="font-display text-stone-700">{filteredOrgs.length}</b> / {orgs.length} 组织
             </span>
           </div>
         )}
@@ -250,10 +250,10 @@ export default function FactionsPage() {
           )}
 
           {/* Legend */}
-          <div className="absolute top-3 left-3 z-10 rounded-lg border bg-background/90 p-2">
-            <p className="text-muted-foreground mb-1 text-[10px]">组织类型</p>
+          <div className="absolute top-3 left-3 z-10 rounded-xl border border-stone-200/80 bg-[var(--c-surface)]/95 p-2.5 shadow-sm backdrop-blur-sm">
+            <p className="text-stone-400 mb-1.5 text-[10px] font-semibold uppercase tracking-wider">组织类型</p>
             {Object.entries(ORG_TYPE_COLORS).map(([type, color]) => (
-              <div key={type} className="flex items-center gap-1.5 text-xs">
+              <div key={type} className="flex items-center gap-1.5 py-0.5 text-xs text-stone-600">
                 <span
                   className="inline-block size-2.5 rounded-full"
                   style={{ backgroundColor: color }}
@@ -261,19 +261,19 @@ export default function FactionsPage() {
                 {type}
               </div>
             ))}
-            <div className="mt-2 border-t pt-1.5">
-              <p className="text-muted-foreground mb-1 text-[10px]">关系</p>
-              <div className="flex items-center gap-1.5 text-xs">
+            <div className="mt-2 border-t border-stone-100 pt-1.5">
+              <p className="text-stone-400 mb-1.5 text-[10px] font-semibold uppercase tracking-wider">关系</p>
+              <div className="flex items-center gap-1.5 py-0.5 text-xs text-stone-600">
                 <span className="inline-block w-4 h-0.5 bg-green-500" />盟友
               </div>
-              <div className="flex items-center gap-1.5 text-xs">
+              <div className="flex items-center gap-1.5 py-0.5 text-xs text-stone-600">
                 <span className="inline-block w-4 h-0.5 bg-red-500" />敌对
               </div>
-              <div className="flex items-center gap-1.5 text-xs">
+              <div className="flex items-center gap-1.5 py-0.5 text-xs text-stone-600">
                 <span className="inline-block w-4 h-0.5 border-t border-dashed border-blue-500" />从属
               </div>
             </div>
-            <p className="text-muted-foreground mt-1.5 text-[10px]">单击选中·双击查看卡片</p>
+            <p className="text-stone-400 mt-1.5 text-[10px]">单击选中 · 双击查看卡片</p>
           </div>
 
           <ForceGraph2D
@@ -375,10 +375,15 @@ export default function FactionsPage() {
         </div>
 
         {/* Right: Members panel */}
-        <div className="w-72 flex-shrink-0 border-l overflow-auto">
+        <div className="w-72 flex-shrink-0 border-l border-stone-100 overflow-auto bg-[var(--c-surface)]/40">
           <div className="p-3">
-            <h3 className="text-sm font-medium mb-2">组织成员</h3>
-            <p className="text-[10px] text-muted-foreground mb-3">
+            <div className="border-b border-stone-100 pb-2 mb-2">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
+                势力成员
+              </div>
+              <h3 className="font-display mt-0.5 text-base font-bold text-stone-900">组织成员</h3>
+            </div>
+            <p className="text-[10px] text-stone-400 mb-3">
               点击展开/折叠成员列表
             </p>
 
@@ -391,10 +396,10 @@ export default function FactionsPage() {
                   <div key={org.id}>
                     <button
                       className={cn(
-                        "w-full flex items-center gap-2 text-xs px-2 py-1.5 rounded-md transition-colors",
+                        "w-full flex items-center gap-2 text-xs px-2 py-1.5 rounded-lg transition-colors",
                         selectedOrg === org.name
-                          ? "bg-primary/10 font-medium"
-                          : "hover:bg-muted/50",
+                          ? "bg-emerald-50/80 font-medium text-emerald-800"
+                          : "text-stone-600 hover:bg-emerald-50/40",
                       )}
                       onClick={() => {
                         toggleOrgExpand(org.name)
@@ -402,14 +407,14 @@ export default function FactionsPage() {
                       }}
                     >
                       <span
-                        className="inline-block size-2.5 rounded flex-shrink-0"
+                        className="inline-block size-2.5 rounded-full flex-shrink-0"
                         style={{ backgroundColor: orgColor(org.type) }}
                       />
                       <span className="flex-1 text-left truncate">{org.name}</span>
-                      <span className="text-muted-foreground flex-shrink-0">
+                      <span className="text-stone-400 flex-shrink-0">
                         {orgMembers.length}人
                       </span>
-                      <span className="text-muted-foreground text-[10px]">
+                      <span className="text-stone-400 text-[10px]">
                         {isExpanded ? "▾" : "▸"}
                       </span>
                     </button>
@@ -419,27 +424,27 @@ export default function FactionsPage() {
                         {orgMembers.map((m) => (
                           <div
                             key={`${org.id}-${m.person}-${m.role}`}
-                            className="flex items-center gap-2 text-xs px-2 py-1 rounded-md hover:bg-muted/50"
+                            className="flex items-center gap-2 text-xs px-2 py-1 rounded-lg hover:bg-emerald-50/40 transition-colors"
                           >
                             <button
-                              className="text-emerald-600 hover:underline flex-1 text-left truncate"
+                              className="text-emerald-700 hover:underline flex-1 text-left truncate"
                               onClick={() => openEntityCard(m.person, "person")}
                             >
                               {m.person}
                             </button>
 
                             {m.role && (
-                              <span className="text-muted-foreground flex-shrink-0">
+                              <span className="text-stone-400 flex-shrink-0">
                                 {m.role}
                               </span>
                             )}
 
                             <span
                               className={cn(
-                                "text-[10px] px-1 py-0.5 rounded flex-shrink-0",
+                                "rounded-full px-1.5 py-0.5 text-[10px] flex-shrink-0",
                                 m.status === "离开" || m.status === "叛出" || m.status === "阵亡"
                                   ? "bg-red-50 text-red-600 dark:bg-red-950/30"
-                                  : "bg-green-50 text-green-600 dark:bg-green-950/30",
+                                  : "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/30",
                               )}
                             >
                               {m.status || "在籍"}
@@ -447,7 +452,7 @@ export default function FactionsPage() {
                           </div>
                         ))}
                         <button
-                          className="text-[10px] text-muted-foreground hover:text-foreground px-2"
+                          className="text-[10px] text-stone-400 hover:text-emerald-700 transition px-2"
                           onClick={() => openEntityCard(org.name, "org")}
                         >
                           查看组织详情

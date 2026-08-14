@@ -12,6 +12,7 @@ describe('HomeTopBar import actions', () => {
       <HomeTopBar
         totalChars={120000}
         todayChars={1800}
+        dailyGoal={2000}
         onImportNovel={onImportNovel}
         onRestoreBackup={onRestoreBackup}
         restoringBackup={false}
