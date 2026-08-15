@@ -1642,6 +1642,11 @@ class ConstraintSolver:
 
         self.all_locations = geo_locations  # only geographic for solver
 
+        # Name → tier lookup for tier-aware child placement radii.
+        self._name_tier = {
+            loc["name"]: loc.get("tier", "city") for loc in locations
+        }
+
         # Build parent -> children mapping (for all locations including non-geo)
         self._parent_map: dict[str, str | None] = {}
         for loc in locations:
@@ -1780,7 +1785,9 @@ class ConstraintSolver:
             if pname and pname in skeleton and pname in self.loc_index:
                 px, py = skeleton[pname]
                 radius = self._get_parent_radius(self.loc_index[pname])
-                r = max(radius * 1.5, self._min_spacing * 2)
+                # Lock children within the strict contains radius so the
+                # satisfaction check (dist <= radius * 1.2) stays passable.
+                r = max(radius * 1.2, self._min_spacing * 2)
                 bounds.extend([(px - r, px + r), (py - r, py + r)])
             elif name in self._location_region_bounds:
                 rx1, ry1, rx2, ry2 = self._location_region_bounds[name]
@@ -2626,7 +2633,13 @@ class ConstraintSolver:
         parents: list[str],
         child_radius: float,
     ) -> None:
-        """Recursively place children around their parent positions."""
+        """Recursively place children around their parent positions.
+
+        The placement radius follows the parent's tier (PARENT_RADIUS_BY_TIER)
+        so children land within the strict contains satisfaction radius
+        (dist <= radius * 1.2) — making the skeleton itself pass the contains
+        check, with DE only nudging siblings afterwards.
+        """
         golden_angle = math.pi * (3 - math.sqrt(5))  # ≈ 137.5°
         canvas_w = self._canvas_max_x - self._canvas_min_x
         canvas_h = self._canvas_max_y - self._canvas_min_y
@@ -2636,8 +2649,10 @@ class ConstraintSolver:
                 continue
             px, py = layout.get(parent, (self._canvas_cx, self._canvas_cy))
             n = len(children)
-            # Adaptive radius: scale with sqrt(n_children) for better spread
-            effective_radius = child_radius * max(1.0, math.sqrt(n / 5))
+            # Tier-aware radius: match the contains check for this parent.
+            p_tier = self._name_tier.get(parent, "city")
+            tier_radius = PARENT_RADIUS_BY_TIER.get(p_tier, PARENT_RADIUS)
+            effective_radius = tier_radius * max(1.0, math.sqrt(n / 8))
             effective_radius = min(effective_radius, min(canvas_w, canvas_h) * 0.3)
             for i, child in enumerate(children):
                 if child in layout:

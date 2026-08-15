@@ -172,11 +172,11 @@ function RankStep({ onBenchmark }: { onBenchmark: (book: BookDetail) => void }) 
   const [loading, setLoading] = useState(false);
   const [preview, setPreview] = useState<RankBook | null>(null);
 
-  const runScan = useCallback(async () => {
+  const runScan = useCallback(async (force = false) => {
     setLoading(true);
     setData(null);
     try {
-      const res = await fetchMarketRank({ sex, type, time, top });
+      const res = await fetchMarketRank({ sex, type, time, top, force });
       setData(res);
     } catch (err) {
       toast.error('扫榜失败', { description: err instanceof Error ? err.message : '未知错误' });
@@ -185,9 +185,9 @@ function RankStep({ onBenchmark }: { onBenchmark: (book: BookDetail) => void }) 
     }
   }, [sex, type, time, top]);
 
-  // 首屏自动扫一次；筛选条件变化立即重扫（服务端 5 分钟 TTL 缓存，代价低）
+  // 首屏/筛选变化：优先命中日级缓存（秒回，不触发风控）；「重新扫榜」按钮强制实抓
   useEffect(() => {
-    void runScan();
+    void runScan(false);
   }, [runScan]);
 
   const genreDist = useMemo(() => {
@@ -231,11 +231,11 @@ function RankStep({ onBenchmark }: { onBenchmark: (book: BookDetail) => void }) 
           <div className="ml-auto flex items-center gap-2 shrink-0">
             {data && (
               <span className="text-[11px] text-stone-400 hidden xl:inline">
-                {data.label} · 更新于 {data.date}
+                {data.label} · {data.date}（缓存一天内更新）
               </span>
             )}
             <button
-              onClick={() => void runScan()}
+              onClick={() => void runScan(true)}
               disabled={loading}
               className="ghost-button inline-flex items-center gap-1.5 px-3 py-2 text-xs"
             >

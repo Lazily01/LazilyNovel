@@ -1,13 +1,19 @@
-"""七猫市场扫榜服务：调用 node 抓取脚本（纯 HTTP，无浏览器），输出结构化数据。
+"""七猫市场扫榜服务：调用 node 抓取脚本（纯 HTTP + 无头浏览器后备），输出结构化数据。
 
 脚本是 qimao-novel-scraper skill 的产品化移植（backend/scripts/qimao_scrape.mjs），
-坑点（curl 而非 undici、eval NUXT、chapter-detail-article 后缀 class）都在脚本里封装。
-服务层只负责：子进程调度、超时、结果解析、短 TTL 缓存。
+WAF 绕过（curl → cookie 快路径 → 无头浏览器）在脚本里封装。
+服务层只负责：子进程调度、超时、结果解析、**日级缓存**。
+
+缓存策略（避免触发七猫风控）：
+- 内存 dict 快速命中 + 磁盘 JSON 持久化（重启不丢）
+- TTL 24 小时：同一榜单一天最多实抓一次
+- force=True 时绕过缓存（前端「重新扫榜」按钮）
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -18,11 +24,35 @@ from app.exceptions import UpstreamError
 logger = get_logger("services.market")
 
 _SCRIPT = Path(__file__).resolve().parent.parent.parent / "scripts" / "qimao_scrape.mjs"
-_UA_TIMEOUT = 90  # 单次抓取（curl + 多页递推）最长等待
+_CACHE_FILE = Path(__file__).resolve().parent.parent.parent / "var" / "market_cache.json"
+_UA_TIMEOUT = 120  # 单次抓取最长等待（含浏览器后备）
 
-# 短 TTL 缓存：避免用户连点按钮反复打七猫（ponytail: 简单 dict，容量 32，够用）
+_CACHE_TTL = 24 * 3600  # 日级缓存：一天最多实抓一次
+_LOCK = threading.Lock()
+
+# 内存缓存：{key: (fetched_at, value)}，启动时从磁盘加载
 _CACHE: dict[str, tuple[float, Any]] = {}
-_CACHE_TTL = 300  # 秒
+
+
+def _load_disk_cache() -> None:
+    try:
+        data = json.loads(_CACHE_FILE.read_text(encoding="utf-8"))
+        for key, item in data.items():
+            if isinstance(item, list) and len(item) == 2:
+                _CACHE[key] = (float(item[0]), item[1])
+    except (OSError, json.JSONDecodeError):
+        pass
+
+
+def _persist() -> None:
+    try:
+        _CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _CACHE_FILE.write_text(json.dumps(_CACHE, ensure_ascii=False), encoding="utf-8")
+    except OSError as exc:
+        logger.warning("market cache persist failed: %s", exc)
+
+
+_load_disk_cache()
 
 
 def _cache_get(key: str) -> Any | None:
@@ -34,9 +64,11 @@ def _cache_get(key: str) -> Any | None:
 
 
 def _cache_put(key: str, value: Any) -> None:
-    if len(_CACHE) >= 32:
-        _CACHE.pop(next(iter(_CACHE)))
-    _CACHE[key] = (time.time(), value)
+    with _LOCK:
+        if len(_CACHE) >= 200:
+            _CACHE.pop(next(iter(_CACHE)))
+        _CACHE[key] = (time.time(), value)
+        _persist()
 
 
 async def _run_script(*args: str) -> Any:
@@ -65,24 +97,27 @@ async def _run_script(*args: str) -> Any:
 
 
 async def fetch_rank(
-    *, sex: str = "boy", type_: str = "new", time_: str = "date", top: int = 20
+    *, sex: str = "boy", type_: str = "new", time_: str = "date", top: int = 20,
+    force: bool = False,
 ) -> dict[str, Any]:
-    """抓榜单。缓存 key 含全部参数。"""
+    """抓榜单。缓存 key 含全部参数；force 绕过缓存。"""
     key = f"rank:{sex}:{type_}:{time_}:{top}"
-    cached = _cache_get(key)
-    if cached is not None:
-        return cached
+    if not force:
+        cached = _cache_get(key)
+        if cached is not None:
+            return cached
     result = await _run_script("rank", f"--sex={sex}", f"--type={type_}", f"--time={time_}", f"--top={top}", "--json")
     _cache_put(key, result)
     return result
 
 
-async def fetch_book(book_id: str, *, chapters: int = 3) -> dict[str, Any]:
+async def fetch_book(book_id: str, *, chapters: int = 3, force: bool = False) -> dict[str, Any]:
     """抓书详情 + 前 N 章原文（供预览与拆解）。"""
     key = f"book:{book_id}:{chapters}"
-    cached = _cache_get(key)
-    if cached is not None:
-        return cached
+    if not force:
+        cached = _cache_get(key)
+        if cached is not None:
+            return cached
     result = await _run_script("book", book_id, f"--chapters={chapters}", "--json")
     _cache_put(key, result)
     return result
