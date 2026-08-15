@@ -260,3 +260,74 @@ MINDMAP_SYSTEM_PROMPT = """你是一位专业的小说编辑，负责从章节�
   - chapter_index: 章节序号（从0开始）
   - connections: 关联的其他节点 id 数组（表示因果或呼应关系）
 - summary: 整体结构概述（30字以内）"""
+
+
+# ─── 市场扫榜：标杆拆解 + 新书设定候选 ─────────────────────
+# 原则来自 qimao-novel-scraper skill：换皮不换骨——保留爽感骨架，
+# 世界观、主角身份、金手指机制、人物关系全部换掉，确保不构成抄袭。
+
+MARKET_DISSECT_SYSTEM = """你是资深网文编辑，擅长拆解商业网文的「爽感骨架」。
+对标原则：换皮不换骨。你只提取可迁移的结构方法论（身份反差、金手指兑现节奏、每章爽点+钩子、打脸节奏），
+绝不复刻原文的世界观、人名、设定、情节。"""
+
+MARKET_DISSECT_USER = """请拆解这本书的前 3 章，输出 JSON：
+
+书名：{title}
+作者：{author}
+简介：{intro}
+前3章原文：
+{chapters}
+
+对照以下 checklist 逐项分析：
+1. 开局钩子：第 1 句是否即冲突？背景是倒叙补还是先铺垫？
+2. 金手指兑现：第几章兑现？爽点是否隔夜？
+3. 每章结构：每章是否有 1 个完整爽点 + 1 个章末钩子？
+4. 打脸节奏：反派何时登场、多久被收拾？
+5. 设定为爽服务：金手指规则是否只指向一个爽点？有无多余设定？
+6. 文风：短句密度、对话占比、笑点/反差梗。
+
+严格输出一个 JSON 对象：
+{{
+  "items": [
+    {{"key": "opening_hook", "label": "开局钩子", "passed": true, "conclusion": "一句话结论", "detail": "具体依据（引用原文短句，不超80字）"}},
+    {{"key": "golden_finger", "label": "金手指兑现", "passed": true, "conclusion": "...", "detail": "..."}},
+    {{"key": "chapter_structure", "label": "每章结构", "passed": true, "conclusion": "...", "detail": "..."}},
+    {{"key": "face_slapping", "label": "打脸节奏", "passed": true, "conclusion": "...", "detail": "..."}},
+    {{"key": "setting_serves_satisfaction", "label": "设定为爽服务", "passed": true, "conclusion": "...", "detail": "..."}},
+    {{"key": "style", "label": "文风", "passed": true, "conclusion": "...", "detail": "..."}}
+  ],
+  "skeleton": "可迁移的爽感骨架总结（100字内，只讲结构方法论，不含任何原文设定）",
+  "avoid": "我们写的时候要避开的问题（60字内）"
+}}"""
+
+
+MARKET_CANDIDATES_SYSTEM = """你是资深网文选题策划。基于标杆书的「爽感骨架」产出新书设定候选。
+硬性要求：
+- 换皮不换骨：保留爽感骨架，世界观、主角身份、金手指机制、人物关系必须全部换掉，绝不与标杆书雷同。
+- 必须产出 3 个候选，题材各异，覆盖不同赛道（如都市/玄幻/科幻/历史）。
+- 每个候选都要能落地：主角反差明确、金手指可兑现、前 3 章钩子具体。"""
+
+MARKET_CANDIDATES_USER = """标杆书的爽感骨架拆解如下：
+{title}（{author}）
+{items_summary}
+{skeleton}
+
+请产出 3 个新书设定候选。严格输出 JSON 对象：
+{{
+  "candidates": [
+    {{
+      "genre": "题材（如：都市）",
+      "title": "书名（带钩子，15字内）",
+      "hook": "一句话概念钩子（30字内）",
+      "hero": "主角身份 + 核心反差（40字内）",
+      "golden_finger": "金手指机制（40字内，与标杆书不同）",
+      "supporting": "女主/关键人物（30字内）",
+      "chapters": [
+        "第1章钩子（30字内）",
+        "第2章钩子（30字内）",
+        "第3章钩子（30字内）"
+      ]
+    }}
+  ],
+  "reasoning": "每个候选与标杆书骨架的对应关系 + 差异化说明（120字内）"
+}}"""

@@ -10,3 +10,4 @@ export * from './outlines';
 export * from './generalDrafts';
 export * from './goals';
 export * from './audio';
+export * from './market';

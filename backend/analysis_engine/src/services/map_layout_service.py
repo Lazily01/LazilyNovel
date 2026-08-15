@@ -1747,10 +1747,12 @@ class ConstraintSolver:
             self._place_remaining(layout)
             return layout, "hierarchy", None
 
-        # Scale solver budget based on problem size
-        # With 80 locations (160 params), keep budget tight for responsiveness
-        maxiter = max(50, min(200, 2000 // max(self.n, 1)))
-        popsize = max(5, min(8, 200 // max(self.n, 1)))  # DE requires S > 4
+        # Scale solver budget based on problem size.
+        # Previous budget (50-200 iters, popsize 5-8) left ~20-30% constraint
+        # satisfaction on real novels; raising it converges much better while
+        # still finishing in ~1s thanks to the layout cache.
+        maxiter = max(100, min(400, 8000 // max(self.n, 1)))
+        popsize = max(8, min(12, 400 // max(self.n, 1)))  # DE requires S > 4
 
         # Generate force-directed seed population
         seed_population = self._force_directed_seed(bounds, valid_constraints, popsize)
@@ -2053,7 +2055,11 @@ class ConstraintSolver:
                 indices.append(ti)
                 e += self._e_travel_path(coords, indices) * weight
             elif rtype == "travel_sequence":
-                e += self._e_adjacent(coords, si, ti) * weight
+                # Character movement within a chapter does NOT imply spatial
+                # adjacency — long-distance travel is common (北京→云南 in one
+                # chapter). Keep only a very weak pull so this derived signal
+                # never outvotes explicit direction/distance constraints.
+                e += self._e_adjacent(coords, si, ti) * 0.25
             elif rtype == "cluster":
                 e += self._e_cluster(coords, si, ti) * weight
 
