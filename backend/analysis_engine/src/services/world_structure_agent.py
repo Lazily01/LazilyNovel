@@ -251,6 +251,11 @@ _NAME_SUFFIX_TIER: list[tuple[str, str]] = [
     ("自治区", "region"),
     ("直辖市", "city"),
     ("黑龙江", "region"),  # 黑龙江省 — protect from 1-char 江→region
+    # Water-body suffixes — small water features are site-level, not continents
+    ("河汊", "site"), ("水汊", "site"),
+    ("海湾", "site"), ("湖湾", "site"), ("河湾", "site"), ("江湾", "site"),
+    ("河滩", "site"), ("海滩", "site"), ("滩涂", "site"),
+    ("溪流", "site"), ("瀑布", "site"), ("山溪", "site"),
     # Sci-fi / astronomy suffixes
     ("太阳系", "continent"),  # solar system — continent-level for hierarchy
     ("银河系", "world"),      # galaxy — world-level
@@ -430,6 +435,28 @@ _NAME_SUFFIX_TIER: list[tuple[str, str]] = [
     ("坞", "site"),      # 芭蕉坞 — garden area
     ("径", "site"),      # 羊肠小径 — path/trail
 ]
+
+# Deterministic geographic knowledge: PRC provincial-level divisions.
+# Valid for any novel set in modern China. LLM extractions routinely label
+# these with vague types ("区域") and mis-tier them (河北→continent), so a
+# hard lookup outranks both suffix heuristics and LLM fallbacks.
+_PRC_PROVINCES = frozenset({
+    "北京", "北京市", "上海", "上海市", "天津", "天津市", "重庆", "重庆市",
+    "河北", "河北省", "河南", "河南省", "山东", "山东省", "山西", "山西省",
+    "陕西", "陕西省", "甘肃", "甘肃省", "青海", "青海省", "辽宁", "辽宁省",
+    "吉林", "吉林省", "黑龙江", "黑龙江省", "江苏", "江苏省", "浙江", "浙江省",
+    "安徽", "安徽省", "江西", "江西省", "福建", "福建省", "湖南", "湖南省",
+    "湖北", "湖北省", "广东", "广东省", "海南", "海南省", "四川", "四川省",
+    "贵州", "贵州省", "云南", "云南省", "台湾", "台湾省",
+    "内蒙古", "内蒙古自治区", "广西", "广西壮族自治区", "西藏", "西藏自治区",
+    "宁夏", "宁夏回族自治区", "新疆", "新疆维吾尔自治区",
+    "香港", "香港特别行政区", "澳门", "澳门特别行政区",
+})
+
+# Municipalities (直辖市): a province can never contain them.
+_PRC_MUNICIPALITIES = frozenset({
+    "北京", "北京市", "上海", "上海市", "天津", "天津市", "重庆", "重庆市",
+})
 
 
 def _find_continent(
@@ -1609,6 +1636,13 @@ class WorldStructureAgent:
             return LocationTier.region.value
         if name in ("大唐", "大宋", "大明", "大清", "大汉", "大秦", "大元"):
             return LocationTier.kingdom.value
+
+        # ── Layer 0.5: PRC province/municipality knowledge ──
+        # Hard lookup outranks suffix heuristics and LLM fallbacks.
+        if name in _PRC_PROVINCES:
+            if name in _PRC_MUNICIPALITIES:
+                return LocationTier.city.value
+            return LocationTier.region.value
 
         # ── Layer 1: name suffix matching (name is more reliable than LLM type) ──
         raw_tier: str | None = None

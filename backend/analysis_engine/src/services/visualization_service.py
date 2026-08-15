@@ -650,6 +650,31 @@ _TIER_RANK: dict[str, int] = {
 }
 
 
+# PRC geographic knowledge for parent-vote guards (see _PRC_PROVINCES in
+# world_structure_agent — kept in sync here for the visualization layer).
+_PRC_MUNICIPALITY_NAMES = frozenset({
+    "北京", "北京市", "上海", "上海市", "天津", "天津市", "重庆", "重庆市",
+})
+_PRC_PROVINCE_NAMES = frozenset({
+    "河北", "河北省", "河南", "河南省", "山东", "山东省", "山西", "山西省",
+    "陕西", "陕西省", "甘肃", "甘肃省", "青海", "青海省", "辽宁", "辽宁省",
+    "吉林", "吉林省", "黑龙江", "黑龙江省", "江苏", "江苏省", "浙江", "浙江省",
+    "安徽", "安徽省", "江西", "江西省", "福建", "福建省", "湖南", "湖南省",
+    "湖北", "湖北省", "广东", "广东省", "海南", "海南省", "四川", "四川省",
+    "贵州", "贵州省", "云南", "云南省", "台湾", "台湾省",
+    "内蒙古", "内蒙古自治区", "广西", "广西壮族自治区", "西藏", "西藏自治区",
+    "宁夏", "宁夏回族自治区", "新疆", "新疆维吾尔自治区",
+})
+
+
+def _is_prc_municipality(name: str) -> bool:
+    return name in _PRC_MUNICIPALITY_NAMES
+
+
+def _is_prc_province(name: str) -> bool:
+    return name in _PRC_PROVINCE_NAMES
+
+
 def _enhance_constraints(
     spatial_constraints: list[dict],
     trajectories: dict[str, list[dict]],
@@ -854,14 +879,20 @@ async def get_map_data(
 
         for loc in fact.locations:
             loc_chapters[loc.name].add(ch)
+            # Deterministic guard: a PRC municipality can never be contained
+            # inside a province (北京 ⊄ 河北). LLM extraction repeats this
+            # error across chapters; drop the parent at the source.
+            raw_parent = loc.parent
+            if raw_parent and _is_prc_municipality(loc.name) and _is_prc_province(raw_parent):
+                raw_parent = None
             if loc.name not in loc_info:
                 loc_info[loc.name] = {
                     "name": loc.name,
                     "type": loc.type,
-                    "parent": loc.parent,
+                    "parent": raw_parent,
                 }
-            elif loc.parent and not loc_info[loc.name]["parent"]:
-                loc_info[loc.name]["parent"] = loc.parent
+            elif raw_parent and not loc_info[loc.name]["parent"]:
+                loc_info[loc.name]["parent"] = raw_parent
             # Upgrade role to most significant seen
             new_role = loc.role
             if new_role:
@@ -1049,6 +1080,11 @@ async def get_map_data(
                 for loc in locations:
                     authoritative = ws.location_parents.get(loc["name"])
                     if authoritative:
+                        # Deterministic guard: a PRC municipality can never be
+                        # contained inside a province (北京 ⊄ 河北). The voting
+                        # layer routinely invents such parents.
+                        if _is_prc_municipality(loc["name"]) and _is_prc_province(authoritative):
+                            continue
                         loc["parent"] = authoritative
 
             # Override parents with user-locked parents (highest priority)
