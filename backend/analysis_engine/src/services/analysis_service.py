@@ -438,31 +438,49 @@ class AnalysisService:
         except Exception as e:
             logger.warning("Failed to load NameResolver from entity_dictionary: %s", e)
 
-        # Pipeline prefetch: while chapter N's post-processing runs, the
-        # (context build + LLM extract) for chapter N+1 is already in flight.
-        # Context for N+1 is built from the DB state BEFORE chapter N lands,
-        # so it misses at most one chapter of increment — negligible impact,
-        # while hiding the dominant ~30s LLM latency of the next chapter.
-        _prefetch_task: asyncio.Task | None = None
-        _prefetch_num = -1
+        # Pipeline prefetch window: up to _CONCURRENT_WINDOW chapters have their
+        # (context build + LLM extract) in flight concurrently, hiding the
+        # dominant ~30s LLM latency. Chapters inside the window build context
+        # from the DB state at launch time, so they miss at most (window-1)
+        # chapters of increment — an accepted quality tradeoff for speed.
+        _CONCURRENT_WINDOW = 3
+        _prefetch: dict[int, asyncio.Task | None] = {}
+        _genre = world_agent.structure.novel_genre_hint if world_agent.structure else None
 
         for chapter_num in range(chapter_start, chapter_end + 1):
             # Check for pause/cancel signal
             signal = self._task_signals.get(task_id, "running")
-            if signal == "paused":
-                # DB status and broadcast already handled by pause()
-                logger.info("Task %s loop stopping (paused) at chapter %d", task_id, chapter_num)
-                if _prefetch_task:
-                    _prefetch_task.cancel()
+            if signal in ("paused", "cancelled"):
+                for _t in _prefetch.values():
+                    if _t is not None:
+                        _t.cancel()
+                if signal == "cancelled":
+                    # DB status and broadcast already handled by cancel()
+                    logger.info("Task %s loop stopping (cancelled) at chapter %d", task_id, chapter_num)
+                    self._task_signals.pop(task_id, None)
+                    self._live_timing.pop(novel_id, None)
+                else:
+                    # DB status and broadcast already handled by pause()
+                    logger.info("Task %s loop stopping (paused) at chapter %d", task_id, chapter_num)
                 return
-            if signal == "cancelled":
-                # DB status and broadcast already handled by cancel()
-                logger.info("Task %s loop stopping (cancelled) at chapter %d", task_id, chapter_num)
-                self._task_signals.pop(task_id, None)
-                self._live_timing.pop(novel_id, None)
-                if _prefetch_task:
-                    _prefetch_task.cancel()
-                return
+
+            # Fill the concurrency window: launch (context + extract) for the
+            # next few chapters in parallel.
+            for _n in range(chapter_num, min(chapter_num + _CONCURRENT_WINDOW, chapter_end + 1)):
+                if _n in _prefetch:
+                    continue
+                try:
+                    _nch = await analysis_task_store.get_chapter_content(novel_id, _n)
+                except Exception:
+                    _nch = None
+                if _nch and not _nch.get("is_excluded"):
+                    _prefetch[_n] = asyncio.create_task(
+                        self._prefetch_extract(
+                            novel_id, _n, _nch["content"], _genre, world_agent,
+                        )
+                    )
+                else:
+                    _prefetch[_n] = None  # excluded/missing → handled by main loop
 
             # Get chapter content
             chapter = await analysis_task_store.get_chapter_content(novel_id, chapter_num)
@@ -520,8 +538,9 @@ class AnalysisService:
 
             try:
                 # Build context summary (inject location hierarchy if available)
-                # Skip when the pipelined prefetch already built it for this chapter.
-                if not (_prefetch_task is not None and _prefetch_num == chapter_num):
+                # Skip when the prefetch window already built it for this chapter.
+                _prefetched = chapter_num in _prefetch and _prefetch[chapter_num] is not None
+                if not _prefetched:
                     await self._broadcast_stage(novel_id, chapter_num, "构建上下文")
                     _loc_parents = (
                         world_agent.structure.location_parents
@@ -540,10 +559,8 @@ class AnalysisService:
 
                 # Extract facts (pipelined prefetch hides the LLM latency)
                 await self._broadcast_stage(novel_id, chapter_num, "AI 提取中")
-                _genre = world_agent.structure.novel_genre_hint if world_agent.structure else None
-                if _prefetch_task is not None and _prefetch_num == chapter_num:
-                    fact, chapter_usage, extraction_meta = await _prefetch_task
-                    _prefetch_task = None
+                if _prefetched:
+                    fact, chapter_usage, extraction_meta = await _prefetch.pop(chapter_num)
                 else:
                     fact, chapter_usage, extraction_meta = await self.extractor.extract(
                         novel_id=novel_id,
@@ -762,23 +779,6 @@ class AnalysisService:
                     "eta_ms": avg_ms * remaining,
                 }
             await manager.broadcast(novel_id, progress_msg)
-
-            # Pipeline prefetch: start next chapter's (context + LLM extract)
-            # while this chapter's post-processing and broadcasts are still
-            # unwinding. Hides the dominant LLM latency of the next chapter.
-            _next_num = chapter_num + 1
-            if _next_num <= chapter_end and self._task_signals.get(task_id, "running") == "running":
-                try:
-                    _next_ch = await analysis_task_store.get_chapter_content(novel_id, _next_num)
-                    if _next_ch and not _next_ch.get("is_excluded"):
-                        _prefetch_num = _next_num
-                        _prefetch_task = asyncio.create_task(
-                            self._prefetch_extract(
-                                novel_id, _next_num, _next_ch["content"], _genre, world_agent,
-                            )
-                        )
-                except Exception as e:
-                    logger.debug("Prefetch setup failed for chapter %d: %s", _next_num, e)
 
         # ── Auto-retry failed chapters (1 attempt) ──
         if _failed_in_run:
