@@ -297,6 +297,10 @@ def normalize_novel_text(text: str) -> str:
     - 超长段落智能拆分（对话/句末边界）
     - 清理连续3个以上的标点（如「。。。」→「……」）
     """
+    # 网文 txt 常混入 NUL 字节（\x00，编码残留/防盗水印）——Postgres 拒绝
+    # NUL 字符串字面量，入库会直接报错。此处统一清洗（所有导入路径共用）。
+    text = text.replace("\x00", "")
+
     paragraphs: list[str] = []
     current: list[str] = []
     blank_count = 0
@@ -359,6 +363,8 @@ def text_to_html(text: str) -> str:
 
     每个段落包成 <p>，前端编辑器才能正确分段渲染。
     """
+    # 最终保险：入库前清洗 NUL（EPUB 等未走 normalize 的路径也可能带）
+    text = _strip_nuls(text)
     paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
     if not paragraphs:
         return "<p></p>"
@@ -445,7 +451,7 @@ def decode_text(raw: bytes) -> str:
         text = raw.decode('utf-8')
         # 检查是否有大量替换字符
         if text.count('�') / max(len(text), 1) < 0.01:
-            return text
+            return _strip_nuls(text)
     except UnicodeDecodeError:
         logger.debug("文本编码检测失败，使用原始内容")
 
@@ -454,7 +460,7 @@ def decode_text(raw: bytes) -> str:
         try:
             text = raw.decode(encoding)
             if text.count('�') / max(len(text), 1) < 0.01:
-                return text
+                return _strip_nuls(text)
         except (UnicodeDecodeError, LookupError):
             continue
 
@@ -463,9 +469,15 @@ def decode_text(raw: bytes) -> str:
         import chardet
         result = chardet.detect(raw)
         if result and result.get('encoding'):
-            return raw.decode(result['encoding'], errors='replace')
+            return _strip_nuls(raw.decode(result['encoding'], errors='replace'))
     except ImportError:
         logger.debug("chardet 未安装，跳过编码检测")
 
     # 4. 最终兜底
-    return raw.decode('utf-8', errors='replace')
+    text = raw.decode('utf-8', errors='replace')
+    return text.replace("\x00", "")
+
+
+def _strip_nuls(text: str) -> str:
+    """统一清洗 NUL 字节（解码后立即调用，防入库报错）。"""
+    return text.replace("\x00", "") if "\x00" in text else text

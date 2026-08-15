@@ -67,7 +67,7 @@ export default function AnalysisBookshelf({ onNavigate, onOpenStory, onOpenApiKe
 
   return (
     <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
-      <Sidebar active="settings" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
+      <Sidebar active="world" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
       <main className="flex-1 min-w-0 rounded-xl bg-[var(--c-surface)] border border-stone-200/80 shadow-sm flex flex-col overflow-hidden">
         {/* 页头：eyebrow + 衬线大标题 + 统计（warm-editorial 排版节奏） */}
         <header className="shrink-0 border-b border-stone-100 px-6 sm:px-8 py-5 flex items-end justify-between gap-4">
