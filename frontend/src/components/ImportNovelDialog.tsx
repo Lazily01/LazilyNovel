@@ -16,7 +16,7 @@ interface Props {
 }
 
 const GENRE_OPTIONS = ['玄幻', '都市', '科幻', '历史', '武侠', '仙侠', '悬疑', '言情', '奇幻', '其他'];
-const MAX_IMPORT_CHARS = 5_000_000; // 500万字
+const MAX_IMPORT_CHARS = 10_000_000; // 1000万字
 
 interface BookMeta {
   title?: string;
