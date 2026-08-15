@@ -29,11 +29,16 @@ _LOC_HIERARCHY = {
     "海": 2, "山": 2, "江": 2, "河": 2, "湖": 2, "县": 2, "省": 2,
     "城": 3, "镇": 3, "庄": 3, "堡": 3, "市": 3,
     "村": 4, "洞": 4, "寺": 4, "庙": 4, "宫": 4, "园": 4, "府": 4,
-    "家": 4, "门": 4, "谷": 4, "街": 4, "巷": 4,
+    "家": 4, "门": 4, "谷": 4, "街": 4, "巷": 4, "队": 4, "站": 4,
+    "校": 4,
     "殿": 5, "楼": 5, "房": 5, "院": 5, "台": 5, "阁": 5, "亭": 5,
-    "堂": 5, "室": 5, "间": 5,
+    "堂": 5, "室": 5, "间": 5, "场": 5, "店": 5,
     "口": 6,  # 门口/路口 — 比所在建筑/街道更小
 }
+
+# Facility-like 台 (舞台/井台/看台/擂台) is inside a building, not a building
+# itself — treat as level 6 so "礼堂 contains 舞台" stays correct.
+_FACILITY_TAI = ("舞台", "井台", "看台", "擂台", "阳台", "站台", "戏台")
 
 # ── 2. relation type normalization ──────────────────────────────────────────
 # Stable vocabulary kept as-is (matches extraction_system.txt recommendation).
@@ -81,6 +86,8 @@ _GENERIC_PLACES = frozenset({
     "县里", "村里", "镇上", "城里", "庄里", "山上", "山下", "河边",
     "门口", "门外", "屋内", "屋里", "院外", "院内", "家里", "门外",
     "城外", "省内", "市里",
+    # 抽象概念（prompt 明令禁止当地名）
+    "天下", "世界", "人间", "凡间", "江湖",
 })
 
 # "六层的巨大房子的屋顶下" — starts with a numeral/quantifier AND contains 的.
@@ -96,6 +103,8 @@ def _location_level(name: str) -> int:
     """Hierarchy level of a location name from its suffix. 9 = unknown."""
     if not name:
         return 9
+    if name.endswith(_FACILITY_TAI):
+        return 6
     return _LOC_HIERARCHY.get(name[-1], 9)
 
 
@@ -118,6 +127,9 @@ def _fix_contains_direction(fact: ChapterFact) -> None:
     """Swap reversed contains pairs (source must be the larger location)."""
     for sr in fact.spatial_relationships:
         if sr.relation_type != "contains":
+            continue
+        if _looks_like_descriptive_phrase(sr.source) or _looks_like_descriptive_phrase(sr.target):
+            # Descriptive endpoints carry no usable hierarchy info — skip.
             continue
         src_lv = _location_level(sr.source)
         tgt_lv = _location_level(sr.target)
@@ -172,7 +184,8 @@ def _filter_descriptive_locations(fact: ChapterFact) -> None:
 
 def apply_deterministic_fixes(fact: ChapterFact) -> ChapterFact:
     """Run all deterministic post-extraction checks. Mutates and returns fact."""
+    # Filter first: descriptive endpoints must not participate in direction checks.
+    _filter_descriptive_locations(fact)
     _fix_contains_direction(fact)
     _normalize_relation_types(fact)
-    _filter_descriptive_locations(fact)
     return fact

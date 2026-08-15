@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from app.core.database import SessionLocal
 
-NOVEL_ID = "19"
+NOVEL_ID = "21"
 
 
 def level(name: str) -> int:
