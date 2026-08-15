@@ -32,11 +32,13 @@ export function replaceHash(hash: string) {
 export type View =
   | 'home'
   | 'novel-write'
+  | 'short-write'
   | 'write'
   | 'analysis'
   | 'analysis-detail'
   | 'market'
-  | 'workflow';
+  | 'workflow'
+  | 'lab';
 
 export interface StoryNavigation {
   view: View;

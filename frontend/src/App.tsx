@@ -5,6 +5,8 @@ import type { SidebarKey } from './components/Sidebar';
 import HomePage from './components/HomePage';
 import WritePage from './components/WritePage';
 import NovelWritePage from './components/NovelWritePage';
+import ShortWritePage from './components/ShortWritePage';
+import LabPage from './components/LabPage';
 import MarketFlow from './components/market/MarketFlow';
 import WorkflowPage from './components/craft/WorkflowPage';
 import AnalysisBookshelf from './components/analysis/AnalysisBookshelf';
@@ -155,10 +157,10 @@ function App() {
   const navigate = useCallback((key: SidebarKey) => {
     if (key === 'home') nav.setView('home');
     else if (key === 'novel') nav.setView('novel-write');
+    else if (key === 'short') nav.setView('short-write');
     else if (key === 'market') nav.setView('market');
-    else if (key === 'settings') {
-      nav.setView('analysis');
-    }
+    else if (key === 'world') nav.setView('analysis');
+    else if (key === 'lab') nav.setView('lab');
   }, [nav]);
 
   // ─── Loading ──────────────────────────────────────
@@ -201,6 +203,36 @@ function App() {
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
           onOpenWorkflow={nav.enterWorkflow}
+        />
+        <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
+        {confirmDialogNode}
+        <UserMenu />
+      </>
+    );
+  }
+
+  // ─── Short write：短篇写作（轻量草稿） ──
+  if (nav.view === 'short-write') {
+    return (
+      <>
+        <ShortWritePage
+          onOpenApiKey={() => setApiKeyModalOpen(true)}
+          onNavigate={navigate}
+        />
+        <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
+        {confirmDialogNode}
+        <UserMenu />
+      </>
+    );
+  }
+
+  // ─── Lab：实验室（漫画 / TTS / 短剧 等实验功能） ──
+  if (nav.view === 'lab') {
+    return (
+      <>
+        <LabPage
+          onOpenApiKey={() => setApiKeyModalOpen(true)}
+          onNavigate={navigate}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
