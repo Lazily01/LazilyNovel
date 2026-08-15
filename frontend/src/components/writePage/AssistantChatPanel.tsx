@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Quote, X, Send, Plus, Loader2, Trash2, ChevronDown, Square, Search, PenLine, BrainCircuit, ArrowUpRight } from 'lucide-react';
+import { Quote, X, Send, Plus, Loader2, Trash2, ChevronDown, Square, Search, PenLine, BrainCircuit, ArrowUpRight, History } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   listConversations,
@@ -340,19 +340,20 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
 
   return (
     <div className="-mx-4 -mt-4 flex flex-col h-full min-h-0">
-      {/* Header：会话切换（左）+ 新对话（右，互斥常驻） */}
+      {/* Header：会话切换（左，胶囊按钮）+ 新对话（右，实底小按钮） */}
       <div className="px-4 py-2 border-b border-stone-100 flex items-center gap-2 shrink-0">
         <div className="relative flex-1 min-w-0">
           <button
             onClick={() => setConvListOpen((v) => !v)}
-            className="flex items-center gap-1.5 max-w-full text-stone-700 hover:text-emerald-700 transition truncate"
+            className="flex items-center gap-1.5 h-7 max-w-full rounded-full border border-stone-200/80 bg-stone-50 pl-2.5 pr-2 text-stone-700 hover:border-emerald-300 hover:text-emerald-700 hover:bg-emerald-50/50 transition truncate"
             title="切换对话"
           >
-            <span className="font-display truncate text-[13px] font-bold text-stone-900">{shortTitle(activeTitle)}</span>
-            <ChevronDown size={12} className="shrink-0 opacity-50" />
+            <History size={11} className="shrink-0 text-emerald-600" />
+            <span className="truncate text-xs font-medium">{shortTitle(activeTitle, 10)}</span>
+            <ChevronDown size={11} className={`shrink-0 opacity-50 transition-transform ${convListOpen ? 'rotate-180' : ''}`} />
           </button>
           {convListOpen && (
-            <div className="absolute left-0 top-full mt-1 z-20 w-56 max-h-64 overflow-y-auto rounded-xl bg-white border border-stone-200/80 shadow-lg py-1">
+            <div className="absolute left-0 top-full mt-1 z-20 w-full max-h-64 overflow-y-auto rounded-xl bg-white border border-stone-200/80 shadow-lg py-1">
               {conversations.length === 0 && (
                 <div className="px-3 py-2 text-[11px] text-stone-400">还没有对话</div>
               )}
@@ -364,7 +365,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
                   }`}
                   onClick={() => openConversation(c.id)}
                 >
-                  <span className="flex-1 min-w-0 truncate text-xs text-stone-700">{shortTitle(c.title)}</span>
+                  <span className="flex-1 min-w-0 truncate text-xs text-stone-700">{shortTitle(c.title, 20)}</span>
                   <span className="text-[10px] text-stone-400 tabular-nums shrink-0">{c.message_count}</span>
                   <button
                     onClick={(e) => {
@@ -384,9 +385,10 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
         <button
           onClick={handleNewConversation}
           title="新对话"
-          className="h-[26px] w-[26px] rounded-lg border border-dashed border-stone-300 text-stone-400 hover:border-emerald-400 hover:bg-emerald-50/60 hover:text-emerald-600 transition shrink-0 flex items-center justify-center"
+          className="h-7 shrink-0 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 transition"
         >
-          <Plus size={13} />
+          <Plus size={12} />
+          新对话
         </button>
       </div>
 
@@ -459,10 +461,10 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
       )}
 
       {/* 输入栏 */}
-      <div className="px-4 pb-2 pt-1.5 border-t border-stone-100 shrink-0">
+      <div className="px-3 pb-3 pt-2 border-t border-stone-100 shrink-0">
         {/* 思考状态：只渲染三点动画，无文字（修复：原模板字符串写在普通引号里导致常驻显示） */}
         {sending && (
-          <div className="flex items-center px-1 pb-1" aria-live="polite">
+          <div className="flex items-center px-1 pb-1.5" aria-live="polite">
             <span className="flex items-center gap-1.5 h-4">
               <span className="kimi-dot text-emerald-500" />
               <span className="kimi-dot text-emerald-500" style={{ animationDelay: '0.18s' }} />
@@ -470,7 +472,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
             </span>
           </div>
         )}
-        <div className="rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 flex items-end gap-2 focus-within:border-emerald-400 focus-within:ring-2 focus-within:ring-emerald-200/40 transition">
+        <div className="rounded-2xl border border-stone-200 bg-white pl-4 pr-1.5 py-1.5 flex items-end gap-1.5 focus-within:border-emerald-400 focus-within:ring-2 focus-within:ring-emerald-200/40 transition shadow-sm">
           <textarea
             id="assistant-chat-input"
             ref={inputRef}
@@ -479,13 +481,13 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
             onKeyDown={onKeyDown}
             placeholder={activeQuote ? '关于这段文字，你想问什么？' : '问 AI 任何关于这部作品的问题…'}
             rows={1}
-            className="flex-1 resize-none bg-transparent text-sm leading-6 text-stone-800 placeholder-stone-400 outline-none disabled:opacity-50 max-h-32 overflow-auto"
+            className="min-h-[28px] flex-1 resize-none bg-transparent py-1 text-sm leading-6 text-stone-800 placeholder-stone-400 outline-none disabled:opacity-50 max-h-32 overflow-auto"
             disabled={sending}
           />
           <button
             onClick={sending ? stop : send}
             disabled={!sending && !input.trim()}
-            className={`h-8 w-8 rounded-lg disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition-all duration-200 active:scale-90 ${sending
+            className={`h-8 w-8 shrink-0 rounded-full disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition-all duration-200 active:scale-90 ${sending
                 ? 'bg-rose-500 hover:bg-rose-600 text-white'
                 : 'bg-emerald-500 hover:bg-emerald-600 hover:shadow-md hover:shadow-emerald-200 text-white'
             }`}
@@ -523,12 +525,12 @@ function MessageBubble({ msg, sending }: {
           </div>
         )}
         <div
-          className={`rounded-2xl px-3 py-2 text-xs leading-relaxed ${
+          className={`rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
             isUser ? 'whitespace-pre-wrap' : ''
           } ${
             isUser
               ? 'bg-gradient-to-br from-emerald-500 to-emerald-600 text-white rounded-br-md shadow-[0_4px_12px_-4px_rgba(16,185,129,0.4)]'
-              : 'bg-white text-stone-700 rounded-bl-md border border-stone-200/70 shadow-[0_2px_8px_rgba(35,33,29,0.04)]'
+              : 'chat-bubble-ai bg-stone-100 text-stone-800 rounded-bl-md'
           }`}
         >
           {!isUser && sending && !msg.content.trim() ? (

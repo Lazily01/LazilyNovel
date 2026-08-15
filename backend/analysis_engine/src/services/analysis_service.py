@@ -140,6 +140,41 @@ class AnalysisService:
             "llm_provider": (ep or {}).get("protocol", "openai") if ep else "none",
         })
 
+    async def _prefetch_extract(
+        self,
+        novel_id: str,
+        chapter_num: int,
+        chapter_text: str,
+        genre: str | None,
+        world_agent,
+    ):
+        """Build context + run LLM extract for the next chapter in advance.
+
+        Runs as a background task while the current chapter's post-processing
+        is still in flight. Context is built from the DB state before the
+        current chapter lands, so it misses at most one chapter of increment.
+        """
+        _loc_parents = (
+            world_agent.structure.location_parents if world_agent.structure else None
+        )
+        _loc_tiers = (
+            dict(world_agent.structure.location_tiers)
+            if world_agent.structure and world_agent.structure.location_tiers
+            else None
+        )
+        context = await self.context_builder.build(
+            novel_id, chapter_num,
+            location_parents=_loc_parents,
+            location_tiers=_loc_tiers,
+        )
+        return await self.extractor.extract(
+            novel_id=novel_id,
+            chapter_id=chapter_num,
+            chapter_text=chapter_text,
+            context_summary=context,
+            genre_hint=genre,
+        )
+
     async def start(
         self,
         novel_id: str,
@@ -403,18 +438,30 @@ class AnalysisService:
         except Exception as e:
             logger.warning("Failed to load NameResolver from entity_dictionary: %s", e)
 
+        # Pipeline prefetch: while chapter N's post-processing runs, the
+        # (context build + LLM extract) for chapter N+1 is already in flight.
+        # Context for N+1 is built from the DB state BEFORE chapter N lands,
+        # so it misses at most one chapter of increment — negligible impact,
+        # while hiding the dominant ~30s LLM latency of the next chapter.
+        _prefetch_task: asyncio.Task | None = None
+        _prefetch_num = -1
+
         for chapter_num in range(chapter_start, chapter_end + 1):
             # Check for pause/cancel signal
             signal = self._task_signals.get(task_id, "running")
             if signal == "paused":
                 # DB status and broadcast already handled by pause()
                 logger.info("Task %s loop stopping (paused) at chapter %d", task_id, chapter_num)
+                if _prefetch_task:
+                    _prefetch_task.cancel()
                 return
             if signal == "cancelled":
                 # DB status and broadcast already handled by cancel()
                 logger.info("Task %s loop stopping (cancelled) at chapter %d", task_id, chapter_num)
                 self._task_signals.pop(task_id, None)
                 self._live_timing.pop(novel_id, None)
+                if _prefetch_task:
+                    _prefetch_task.cancel()
                 return
 
             # Get chapter content
@@ -473,32 +520,38 @@ class AnalysisService:
 
             try:
                 # Build context summary (inject location hierarchy if available)
-                await self._broadcast_stage(novel_id, chapter_num, "构建上下文")
-                _loc_parents = (
-                    world_agent.structure.location_parents
-                    if world_agent.structure else None
-                )
-                _loc_tiers = (
-                    dict(world_agent.structure.location_tiers)
-                    if world_agent.structure and world_agent.structure.location_tiers
-                    else None
-                )
-                context = await self.context_builder.build(
-                    novel_id, chapter_num,
-                    location_parents=_loc_parents,
-                    location_tiers=_loc_tiers,
-                )
+                # Skip when the pipelined prefetch already built it for this chapter.
+                if not (_prefetch_task is not None and _prefetch_num == chapter_num):
+                    await self._broadcast_stage(novel_id, chapter_num, "构建上下文")
+                    _loc_parents = (
+                        world_agent.structure.location_parents
+                        if world_agent.structure else None
+                    )
+                    _loc_tiers = (
+                        dict(world_agent.structure.location_tiers)
+                        if world_agent.structure and world_agent.structure.location_tiers
+                        else None
+                    )
+                    context = await self.context_builder.build(
+                        novel_id, chapter_num,
+                        location_parents=_loc_parents,
+                        location_tiers=_loc_tiers,
+                    )
 
-                # Extract facts
+                # Extract facts (pipelined prefetch hides the LLM latency)
                 await self._broadcast_stage(novel_id, chapter_num, "AI 提取中")
                 _genre = world_agent.structure.novel_genre_hint if world_agent.structure else None
-                fact, chapter_usage, extraction_meta = await self.extractor.extract(
-                    novel_id=novel_id,
-                    chapter_id=chapter_num,
-                    chapter_text=chapter["content"],
-                    context_summary=context,
-                    genre_hint=_genre,
-                )
+                if _prefetch_task is not None and _prefetch_num == chapter_num:
+                    fact, chapter_usage, extraction_meta = await _prefetch_task
+                    _prefetch_task = None
+                else:
+                    fact, chapter_usage, extraction_meta = await self.extractor.extract(
+                        novel_id=novel_id,
+                        chapter_id=chapter_num,
+                        chapter_text=chapter["content"],
+                        context_summary=context,
+                        genre_hint=_genre,
+                    )
                 # Track quality stats
                 if extraction_meta.is_truncated:
                     _quality_stats["truncated_count"] += 1
@@ -709,6 +762,23 @@ class AnalysisService:
                     "eta_ms": avg_ms * remaining,
                 }
             await manager.broadcast(novel_id, progress_msg)
+
+            # Pipeline prefetch: start next chapter's (context + LLM extract)
+            # while this chapter's post-processing and broadcasts are still
+            # unwinding. Hides the dominant LLM latency of the next chapter.
+            _next_num = chapter_num + 1
+            if _next_num <= chapter_end and self._task_signals.get(task_id, "running") == "running":
+                try:
+                    _next_ch = await analysis_task_store.get_chapter_content(novel_id, _next_num)
+                    if _next_ch and not _next_ch.get("is_excluded"):
+                        _prefetch_num = _next_num
+                        _prefetch_task = asyncio.create_task(
+                            self._prefetch_extract(
+                                novel_id, _next_num, _next_ch["content"], _genre, world_agent,
+                            )
+                        )
+                except Exception as e:
+                    logger.debug("Prefetch setup failed for chapter %d: %s", _next_num, e)
 
         # ── Auto-retry failed chapters (1 attempt) ──
         if _failed_in_run:

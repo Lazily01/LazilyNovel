@@ -1327,6 +1327,7 @@ class FactValidator:
             org_events=org_events,
             events=events,
             new_concepts=new_concepts,
+            foreshadowing=fact.foreshadowing,
             world_declarations=world_declarations,
         )
 

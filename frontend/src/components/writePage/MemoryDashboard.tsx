@@ -5,10 +5,8 @@
  * 而是一屏滚动看完：
  * 1. 记忆同步状态
  * 2. 待回收伏笔（直接列出，带年龄色标）
- * 3. 一致性检查结果（直接列出冲突句）
- * 4. 最近章节摘要
- * 5. 本章在场角色
- * 6. 底部：复杂分析工具入口（大纲/时间线/脑图）
+ * 3. 本章在场角色
+ * 4. 底部：复杂分析工具入口（大纲/时间线/脑图）
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -167,11 +165,16 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
   // 待回收伏笔：实时年龄来自开写状态卡（后端按当前章号实时计算 age_chapters，零 LLM 成本）
   const pendingFs = writingContext?.pending_foreshadowing ?? [];
 
-  // 角色消失预警：按上次出场距离当前章的章数排序，消失久的排前面
-  const currentCh = graphStatus?.synced_chapter_numbers?.length
-    ? Math.max(...graphStatus.synced_chapter_numbers)
-    : null;
+  // 角色消失预警：以「当前查看章」为基准，按距上次出场章数排序，消失久的排前面。
+  // 已在当前章出场的角色不算消失（避免「本章在场」和「消失预警」同时出现同一个人）。
+  const currentCh = chapterNumber != null
+    ? chapterNumber
+    : (graphStatus?.synced_chapter_numbers?.length
+        ? Math.max(...graphStatus.synced_chapter_numbers)
+        : null);
+  const presentNames = new Set((writingContext?.current_characters ?? []).map((c) => c.name));
   const absentCharacters = characterPresence
+    .filter((c) => !presentNames.has(c.name))
     .map((c) => ({
       name: c.name,
       last_chapter: c.last_chapter,
@@ -213,7 +216,7 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
             className="mt-2 w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200/70 px-2 py-1.5 text-[11px] font-medium text-emerald-700 transition hover:bg-emerald-100"
           >
             <RefreshCw size={11} />
-            同步本章（伏笔、角色、一致性实时更新）
+            同步本章（伏笔、角色实时更新）
           </button>
         )}
       </div>
@@ -316,7 +319,7 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
         <div className="text-center py-6">
           <Sparkles size={24} className="mx-auto text-stone-300 mb-2" />
           <p className="text-[11px] text-stone-400 leading-relaxed">
-            同步作品记忆后<br />这里会显示伏笔、一致性、章节摘要等
+            同步作品记忆后<br />这里会显示伏笔、在场角色、消失预警等
           </p>
         </div>
       )}
