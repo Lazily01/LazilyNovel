@@ -229,6 +229,7 @@ function App() {
           onBack={nav.backToAnalysisList}
           onNavigate={navigate}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
+          onOpenChapter={(storyId, chapter) => nav.enterStoryFromAnalysis(storyId, chapter)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}

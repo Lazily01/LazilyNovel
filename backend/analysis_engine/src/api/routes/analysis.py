@@ -57,83 +57,6 @@ async def get_active_analyses():
         await conn.close()
 
 
-@router.get("/novels/{novel_id}/analyze/estimate")
-async def estimate_analysis_cost(
-    novel_id: str,
-    chapter_start: int | None = None,
-    chapter_end: int | None = None,
-):
-    """Return cost estimate for cloud LLM analysis."""
-    from src.db import main_app_bridge
-    from src.services.cost_service import estimate_analysis_cost as calc_estimate
-
-    novel = await novel_store.get_novel(novel_id)
-    if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
-
-    start = chapter_start or 1
-    end = chapter_end or novel["total_chapters"]
-
-    if start < 1 or end > novel["total_chapters"] or start > end:
-        raise HTTPException(status_code=400, detail="无效的章节范围")
-
-    chapter_count = end - start + 1
-
-    # Estimate total words for the range (proportional to full novel)
-    proportion = chapter_count / max(novel["total_chapters"], 1)
-    range_words = int(novel["total_words"] * proportion)
-
-    # Check if prescan is already done
-    prescan_done = False
-    conn = await get_connection()
-    try:
-        row = await conn.execute(
-            text("SELECT 1 FROM analyzer_entity_dictionary WHERE novel_id = :novel_id LIMIT 1"),
-            {"novel_id": novel_id},
-        )
-        result = await row.fetchone()
-        prescan_done = result is not None
-    finally:
-        await conn.close()
-
-    estimate = calc_estimate(
-        chapter_count=chapter_count,
-        total_words=range_words,
-        include_prescan=not prescan_done,
-    )
-
-    # Include budget info for cloud mode（激活端点非本地 Ollama 即视为云端）
-    ep = main_app_bridge.fetch_active_text_endpoint_sync()
-    is_cloud = bool(ep) and "11434" not in (ep.get("base_url") or "")
-    monthly_budget_cny = 0.0
-    monthly_used_cny = 0.0
-    if is_cloud:
-        from src.services.cost_service import get_monthly_budget, get_monthly_usage
-        monthly_budget_cny = await get_monthly_budget()
-        usage = await get_monthly_usage()
-        monthly_used_cny = usage.get("cny", 0.0)
-
-    return {
-        "is_cloud": is_cloud,
-        "novel_title": novel["title"],
-        "chapter_range": [start, end],
-        "chapter_count": chapter_count,
-        "total_words": range_words,
-        "provider": estimate.provider,
-        "model": estimate.model,
-        "estimated_input_tokens": estimate.estimated_input_tokens,
-        "estimated_output_tokens": estimate.estimated_output_tokens,
-        "estimated_total_tokens": estimate.estimated_total_tokens,
-        "estimated_cost_usd": estimate.estimated_cost_usd,
-        "estimated_cost_cny": estimate.estimated_cost_cny,
-        "includes_prescan": estimate.includes_prescan,
-        "input_price_per_1m": estimate.input_price_per_1m,
-        "output_price_per_1m": estimate.output_price_per_1m,
-        "monthly_budget_cny": monthly_budget_cny,
-        "monthly_used_cny": monthly_used_cny,
-    }
-
-
 @router.post("/novels/{novel_id}/analyze")
 async def start_analysis(novel_id: str, req: AnalyzeRequest | None = None):
     """Trigger full or range analysis for a novel."""
@@ -200,7 +123,15 @@ async def get_latest_task(novel_id: str):
     """Get the most recent analysis task for a novel, with cumulative stats."""
     task = await analysis_task_store.get_latest_task(novel_id)
     if not task:
-        return {"task": None, "stats": None}
+        # 无任务时返回完整结构，避免前端访问 quality/timing/failed_chapters 等字段时 undefined 崩溃
+        return {
+            "task": None,
+            "stats": {"entities": 0, "relations": 0, "events": 0},
+            "quality": {"truncated_chapters": 0, "segmented_chapters": 0, "total_segments": 0},
+            "timing": None,
+            "failed_chapters": [],
+            "retry_progress": None,
+        }
 
     # Compute cumulative stats from existing chapter facts.
     # Note: get_all_chapter_facts already filters by novel_id, and chapter_id

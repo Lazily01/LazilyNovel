@@ -79,7 +79,9 @@ export default function TimelinePage() {
   const [events, setEvents] = useState<TimelineEvent[]>([])
   const [swimlanes, setSwimlanes] = useState<Record<string, string[]>>({})
   const [loading, setLoading] = useState(true)
-  const [, setSuggestedMinSwimlane] = useState(1)
+  const [error, setError] = useState<string | null>(null)
+  // 用户是否手动调整过泳道阈值：仅首次加载应用后端建议值，之后不再覆盖
+  const userAdjustedMinSwimlaneRef = useRef(false)
 
   // Filters — persisted in store across page navigations
   const {
@@ -135,6 +137,7 @@ export default function TimelinePage() {
     if (!novelId) return
     let cancelled = false
     setLoading(true)
+    setError(null)
     trackEvent("view_timeline")
 
     fetchTimelineData(novelId, chapterStart, chapterEnd)
@@ -147,15 +150,20 @@ export default function TimelinePage() {
         setEvents((data.events as TimelineEvent[]) ?? [])
         setSwimlanes((data.swimlanes as Record<string, string[]>) ?? {})
         const minSl = (data.suggested_min_swimlane as number) ?? 5
-        setSuggestedMinSwimlane(minSl)
-        setMinSwimlaneEvents(minSl)
+        // 仅当用户未手动调整过阈值时应用后端建议值
+        if (!userAdjustedMinSwimlaneRef.current) {
+          setMinSwimlaneEvents(minSl)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setError("加载失败，请重试")
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
 
     return () => { cancelled = true }
-  }, [novelId, chapterStart, chapterEnd, setAnalyzedRange])
+  }, [novelId, chapterStart, chapterEnd, setAnalyzedRange, setMinSwimlaneEvents])
 
   // Filtered events
   const filteredEvents = useMemo(() => {
@@ -427,7 +435,13 @@ export default function TimelinePage() {
               </div>
             )}
 
-            {!loading && events.length === 0 && (
+            {error && (
+              <div className="flex flex-col items-center justify-center h-full gap-2 text-red-500">
+                <p className="text-xs">{error}</p>
+              </div>
+            )}
+
+            {!loading && !error && events.length === 0 && (
               <div className="flex flex-col items-center justify-center h-full gap-2.5 text-stone-400">
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-100">
                   <ClockIcon className="text-stone-300" />
@@ -436,7 +450,7 @@ export default function TimelinePage() {
               </div>
             )}
 
-            {!loading && flatItems.length > 0 && (
+            {!loading && !error && flatItems.length > 0 && (
               <div className="p-4">
                 {/* Legend */}
                 <div className="flex items-center gap-3 mb-4 text-[10px] text-stone-400 flex-wrap">
@@ -616,7 +630,10 @@ export default function TimelinePage() {
                     {[1, 3, 5, 10].map((n) => (
                       <button
                         key={n}
-                        onClick={() => setMinSwimlaneEvents(n)}
+                        onClick={() => {
+                          userAdjustedMinSwimlaneRef.current = true
+                          setMinSwimlaneEvents(n)
+                        }}
                         className={cn(
                           "rounded-md px-1.5 py-0.5 text-[10px] transition border",
                           minSwimlaneEvents === n

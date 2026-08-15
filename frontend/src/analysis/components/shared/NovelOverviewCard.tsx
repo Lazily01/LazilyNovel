@@ -21,19 +21,8 @@ const ENTITY_STAT_ITEMS = [
   { key: "concept", label: "概念", color: "text-gray-500", page: "encyclopedia" },
 ] as const
 
-function formatDuration(ms: number): string {
-  if (!ms) return "—"
-  const seconds = Math.floor(ms / 1000)
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}min`
-  const hours = Math.floor(minutes / 60)
-  const remainMin = minutes % 60
-  return remainMin > 0 ? `${hours}h ${remainMin}min` : `${hours}h`
-}
-
 export function NovelOverviewCard({
-  novel,
+  novel: _novel,
   novelId,
 }: {
   novel: Novel
@@ -41,13 +30,6 @@ export function NovelOverviewCard({
 }) {
   const navigate = useNavigate()
   const [stats, setStats] = useState<NovelStats | null>(null)
-  const [collapsed, setCollapsed] = useState(() => {
-    try {
-      return localStorage.getItem(`overview-collapsed-${novelId}`) === "1"
-    } catch {
-      return false
-    }
-  })
   const [loading, setLoading] = useState(true)
   const [synopsisEditing, setSynopsisEditing] = useState(false)
   const [synopsisText, setSynopsisText] = useState("")
@@ -63,16 +45,6 @@ export function NovelOverviewCard({
       })
       .catch(() => {})
       .finally(() => setLoading(false))
-  }, [novelId])
-
-  const toggleCollapse = useCallback(() => {
-    setCollapsed((v) => {
-      const next = !v
-      try {
-        localStorage.setItem(`overview-collapsed-${novelId}`, next ? "1" : "0")
-      } catch { /* ignore */ }
-      return next
-    })
   }, [novelId])
 
   const handleGenerate = useCallback(async () => {
@@ -105,10 +77,10 @@ export function NovelOverviewCard({
 
   if (loading) {
     return (
-      <div className="mb-6 rounded-lg border bg-card p-4 animate-pulse">
-        <div className="h-5 w-1/3 rounded bg-muted" />
-        <div className="mt-3 h-4 w-2/3 rounded bg-muted" />
-        <div className="mt-2 h-4 w-1/2 rounded bg-muted" />
+      <div className="mb-6 rounded-xl border border-stone-200/80 bg-[var(--c-surface)] p-5 animate-pulse">
+        <div className="h-4 w-1/4 rounded bg-stone-100" />
+        <div className="mt-3 h-4 w-2/3 rounded bg-stone-100" />
+        <div className="mt-2 h-4 w-1/2 rounded bg-stone-100" />
       </div>
     )
   }
@@ -116,138 +88,101 @@ export function NovelOverviewCard({
   if (!stats) return null
 
   return (
-    <div className="mb-6 rounded-lg border bg-card overflow-hidden">
-      {/* Header — always visible */}
-      <button
-        className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent/30 transition-colors"
-        onClick={toggleCollapse}
-      >
-        <div className="flex-1 min-w-0">
-          <h3 className="font-semibold truncate">{novel.title}</h3>
-          <p className="text-xs text-muted-foreground">
-            {novel.author && <span>{novel.author} · </span>}
-            {stats.chapters.total - stats.chapters.excluded} 章 ·{" "}
-            {novel.total_words >= 10000
-              ? `${(novel.total_words / 10000).toFixed(1)}万字`
-              : `${novel.total_words}字`}
-            {stats.chapters.analyzed > 0 && (
-              <span>
-                {" "}· 分析进度{" "}
-                {Math.round(
-                  (stats.chapters.analyzed /
-                    Math.max(stats.chapters.total - stats.chapters.excluded, 1)) *
-                    100,
-                )}
-                %
-              </span>
-            )}
-          </p>
+    <div className="mb-6 space-y-3">
+      {/* 简介卡（设计稿 S2）：eyebrow + 点击编辑正文 */}
+      <div className="rounded-xl border border-stone-200/80 bg-[var(--c-surface)] p-5">
+        <div className="flex items-center justify-between">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
+            作品简介
+          </span>
+          {!synopsisEditing && (
+            <span className="text-[11px] text-stone-400">点击编辑</span>
+          )}
         </div>
-        <span className="text-xs text-muted-foreground shrink-0">
-          {collapsed ? "展开" : "收起"}
-        </span>
-      </button>
-
-      {/* Expandable content */}
-      {!collapsed && (
-        <div className="border-t px-4 pb-4 pt-3 space-y-4">
-          {/* Synopsis */}
-          {synopsisEditing ? (
-            <div className="space-y-2">
-              <textarea
-                className="w-full rounded-md border bg-background px-3 py-2 text-sm resize-none focus:outline-none focus:ring-1 focus:ring-primary"
-                rows={4}
-                value={synopsisText}
-                onChange={(e) => setSynopsisText(e.target.value)}
-                placeholder="输入小说简介..."
-              />
-              <div className="flex gap-2 justify-end">
-                <button
-                  className="text-xs text-muted-foreground hover:text-foreground"
-                  onClick={() => {
-                    setSynopsisText(stats.synopsis ?? "")
-                    setSynopsisEditing(false)
-                  }}
-                >
-                  取消
-                </button>
-                <button
-                  className="text-xs text-primary hover:underline"
-                  onClick={handleSaveSynopsis}
-                >
-                  保存
-                </button>
-              </div>
+        {synopsisEditing ? (
+          <div className="mt-3 space-y-2">
+            <textarea
+              className="w-full rounded-lg border border-stone-200 bg-[var(--c-surface)] px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-emerald-200"
+              rows={4}
+              value={synopsisText}
+              onChange={(e) => setSynopsisText(e.target.value)}
+              placeholder="输入小说简介..."
+            />
+            <div className="flex gap-2 justify-end">
+              <button
+                className="text-xs text-stone-500 hover:text-stone-800"
+                onClick={() => {
+                  setSynopsisText(stats.synopsis ?? "")
+                  setSynopsisEditing(false)
+                }}
+              >
+                取消
+              </button>
+              <button
+                className="text-xs font-medium text-emerald-700 hover:underline"
+                onClick={handleSaveSynopsis}
+              >
+                保存
+              </button>
             </div>
-          ) : synopsisText ? (
-            <div
-              className="text-sm text-muted-foreground leading-relaxed cursor-pointer hover:text-foreground transition-colors"
-              title="点击编辑"
+          </div>
+        ) : synopsisText ? (
+          <div
+            className="mt-2.5 cursor-pointer text-[13.5px] leading-relaxed text-stone-600 transition-colors hover:text-stone-900"
+            title="点击编辑"
+            onClick={() => setSynopsisEditing(true)}
+          >
+            {synopsisText}
+          </div>
+        ) : isAnalyzed ? (
+          <div className="mt-2.5 flex items-center gap-2">
+            <button
+              className="text-xs font-medium text-emerald-700 hover:underline disabled:opacity-50"
+              onClick={handleGenerate}
+              disabled={generating}
+            >
+              {generating ? "AI 生成中，请稍候..." : "生成小说简介"}
+            </button>
+            <span className="text-xs text-stone-400">或</span>
+            <button
+              className="text-xs text-stone-500 hover:text-stone-800"
               onClick={() => setSynopsisEditing(true)}
             >
-              {synopsisText}
-            </div>
-          ) : isAnalyzed ? (
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <button
-                  className="text-xs text-primary hover:underline disabled:opacity-50"
-                  onClick={handleGenerate}
-                  disabled={generating}
-                >
-                  {generating ? "AI 生成中，请稍候..." : "生成小说简介"}
-                </button>
-                <span className="text-xs text-muted-foreground">
-                  或
-                </span>
-                <button
-                  className="text-xs text-muted-foreground hover:text-foreground"
-                  onClick={() => setSynopsisEditing(true)}
-                >
-                  手动输入
-                </button>
-              </div>
-              {generateError && (
-                <p className="text-xs text-red-500">{generateError}</p>
-              )}
-            </div>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              分析完成后可自动生成简介
-            </p>
-          )}
+              手动输入
+            </button>
+            {generateError && (
+              <span className="text-xs text-red-500">{generateError}</span>
+            )}
+          </div>
+        ) : (
+          <p className="mt-2.5 text-xs text-stone-400">分析完成后可自动生成简介</p>
+        )}
+      </div>
 
-          {/* Entity stats grid */}
-          {isAnalyzed && (
-            <div className="grid grid-cols-5 gap-2">
-              {ENTITY_STAT_ITEMS.map(({ key, label, color, page }) => {
-                const count = stats.entities[key as keyof typeof stats.entities] ?? 0
-                return (
-                  <button
-                    key={key}
-                    className="rounded-md border bg-muted/30 px-2 py-2 text-center hover:bg-accent/50 transition-colors"
-                    onClick={() => navigate(novelPath(novelId, page))}
-                    title={`查看${label}`}
-                  >
-                    <div className={`text-lg font-bold ${color}`}>{count}</div>
-                    <div className="text-[10px] text-muted-foreground">{label}</div>
-                  </button>
-                )
-              })}
-            </div>
-          )}
+      {/* 实体统计卡行（设计稿 S2）：衬线大数字 */}
+      {isAnalyzed && (
+        <div className="grid grid-cols-5 gap-3">
+          {ENTITY_STAT_ITEMS.map(({ key, label, color, page }) => {
+            const count = stats.entities[key as keyof typeof stats.entities] ?? 0
+            return (
+              <button
+                key={key}
+                className="rounded-xl border border-stone-200/80 bg-[var(--c-surface)] px-3 py-3.5 text-center transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-[0_10px_24px_-12px_rgba(24,39,32,0.14)]"
+                onClick={() => navigate(novelPath(novelId, page))}
+                title={`查看${label}`}
+              >
+                <div className={`font-display text-2xl font-bold tabular-nums ${color}`}>{count}</div>
+                <div className="mt-1 text-[10px] uppercase tracking-wider text-stone-400">{label}</div>
+              </button>
+            )
+          })}
+        </div>
+      )}
 
-          {/* Analysis meta */}
-          {isAnalyzed && (
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-              {stats.llm_models.length > 0 && (
-                <span>分析模型：{stats.llm_models.join(", ")}</span>
-              )}
-              {stats.total_extraction_ms > 0 && (
-                <span>分析耗时：{formatDuration(stats.total_extraction_ms)}</span>
-              )}
-            </div>
-          )}
+      {/* Analysis meta：只保留模型信息，耗时不再展示 */}
+      {isAnalyzed && stats.llm_models.length > 0 && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 px-1 text-[11px] text-stone-400">
+          <span>分析模型：{stats.llm_models.join(", ")}</span>
         </div>
       )}
     </div>

@@ -162,17 +162,22 @@ export function RightAssistant({
 
   return (
     <aside className={`${mobile ? 'flex' : 'hidden xl:flex'} w-full h-full rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden`}>
-      {/* 头部：Tab 切换 + 收起 */}
+      {/* 头部：品牌标 + 衬线标题 + Tab 切换 + 收起 */}
       <div className="px-3 pt-3 border-b border-stone-100 shrink-0">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-semibold text-stone-800">AI 助手</span>
+          <span className="flex items-center gap-1.5">
+            <span className="flex h-[22px] w-[22px] items-center justify-center rounded-[7px] bg-gradient-to-br from-emerald-500 to-emerald-700">
+              <Sparkles size={12} className="text-white" />
+            </span>
+            <span className="font-display text-[13.5px] font-bold text-stone-900">AI 助手</span>
+          </span>
           <div className="flex items-center gap-1">
             <button onClick={onToggle} title="收起" className="p-1 rounded text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition shrink-0">
               <PanelRightClose size={14} />
             </button>
           </div>
         </div>
-        <div className="flex gap-1 rounded-full bg-stone-100 p-1 mb-2">
+        <div className="flex gap-1 rounded-full bg-[#f7f3ea] border border-stone-200/60 p-1 mb-2">
           <TabBtn active={activeTab === 'chat'} onClick={() => { setActiveTab('chat'); setActivePanel(null); }}>
             <MessageCircle size={11} /> AI 对话
           </TabBtn>
@@ -227,12 +232,13 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
   return (
     <button
       onClick={onClick}
-      className={`flex-1 flex items-center justify-center gap-1 h-7 rounded-full text-xs font-medium transition-all duration-200 ${
+      className={`flex-1 flex items-center justify-center gap-1.5 h-7 rounded-full text-xs transition-all duration-200 ${
         active
-          ? 'bg-white text-stone-900 shadow-sm scale-[1.02]'
-          : 'text-stone-500 hover:text-stone-800 hover:bg-white/50'
+          ? 'bg-white text-stone-900 font-semibold shadow-sm'
+          : 'text-stone-500 hover:text-stone-800'
       }`}
     >
+      <span className={`h-[5px] w-[5px] rounded-full ${active ? 'bg-emerald-500' : 'bg-stone-300'}`} />
       {children}
     </button>
   );

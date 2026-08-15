@@ -5,7 +5,19 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
-import { TYPE_LABELS, TYPE_BADGE_COLORS } from "./constants"
+
+const TYPE_LABELS: Record<string, string> = {
+  person: "人物", location: "地点", item: "物品",
+  org: "组织", concept: "概念", unknown: "未知",
+}
+const TYPE_BADGE_COLORS: Record<string, string> = {
+  person: "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
+  location: "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
+  item: "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300",
+  org: "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300",
+  concept: "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300",
+  unknown: "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400",
+}
 
 export function PrescanCard({
   status,

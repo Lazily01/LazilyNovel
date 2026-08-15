@@ -31,6 +31,94 @@ async def list_entities(
     }
 
 
+@router.get("/persons")
+async def list_persons(
+    novel_id: str,
+    chapter_start: int | None = Query(None, description="只返回在该章节及之后出场过的人物"),
+    chapter_end: int | None = Query(None, description="只返回在该章节及之前出场过的人物"),
+):
+    """人物列表（人物页一级页面的数据源）。
+
+    一次遍历全部 ChapterFacts 聚合每个人：出场章数、首次/最后出场、
+    关系数、关联伏笔数、首次出场描述。不逐人调用 aggregate（避免 N 次全量加载）。
+    chapter_start/chapter_end：只返回在该章节范围内出场过的人物。
+    """
+    from collections import defaultdict
+
+    from src.services.entity_aggregator import _load_chapter_facts
+
+    novel = await novel_store.get_novel(novel_id)
+    if not novel:
+        raise HTTPException(status_code=404, detail="小说不存在")
+
+    facts = await _load_chapter_facts(novel_id)
+    alias_map = await build_alias_map(novel_id)
+    total_chapters = novel.get("total_chapters") or 1
+
+    chapters: dict[str, set[int]] = defaultdict(set)
+    first_desc: dict[str, str] = {}
+    relations: dict[str, set[str]] = defaultdict(set)
+    foreshadow: dict[str, int] = defaultdict(int)
+    aliases: dict[str, list[str]] = defaultdict(list)
+
+    def canon(name: str) -> str:
+        return alias_map.get(name, name)
+
+    for fact in facts:
+        ch = fact.chapter_id
+        for char in fact.characters:
+            cname = canon(char.name)
+            chapters[cname].add(ch)
+            if char.appearance and cname not in first_desc:
+                first_desc[cname] = char.appearance
+            for al in char.new_aliases:
+                if al and al != cname:
+                    aliases[cname].append(al)
+        for rel in fact.relationships:
+            a, b = canon(rel.person_a), canon(rel.person_b)
+            if a != b:
+                relations[a].add(b)
+                relations[b].add(a)
+        for fs in fact.foreshadowing:
+            for r in fs.related:
+                foreshadow[canon(r)] += 1
+
+    # 保存全书出场数据用于统计（role/出场章数/首次最后出场都用全书口径，区间筛选只决定是否入选）
+    all_chapters = dict(chapters)
+
+    # 章节范围过滤：只保留在该范围内至少出场过一次的人物
+    if chapter_start is not None or chapter_end is not None:
+        lo = chapter_start if chapter_start is not None else 1
+        hi = chapter_end if chapter_end is not None else 999999
+        filtered_names = {
+            name for name, ch_set in chapters.items()
+            if any(lo <= c <= hi for c in ch_set)
+        }
+        chapters = {name: ch_set for name, ch_set in chapters.items() if name in filtered_names}
+
+    persons = []
+    for name in sorted(chapters.keys(), key=lambda n: -len(all_chapters[n])):
+        total_appearances = len(all_chapters[name])
+        first = min(all_chapters[name])
+        last = max(all_chapters[name])
+        # 角色分量：出场 >= 40% 章节 = 主角；>= 15% = 重要配角（基于全书出场，不受区间筛选影响）
+        ratio = total_appearances / total_chapters
+        role = "main" if ratio >= 0.4 else ("major" if ratio >= 0.15 else "minor")
+        persons.append({
+            "name": name,
+            "role": role,
+            "chapter_count": total_appearances,
+            "first_chapter": first,
+            "last_chapter": last,
+            "relation_count": len(relations[name]),
+            "foreshadow_count": foreshadow[name],
+            "description": first_desc.get(name, ""),
+            "aliases": sorted(set(aliases[name]))[:5],
+        })
+
+    return {"persons": persons, "total_chapters": total_chapters}
+
+
 @router.get("/{name}")
 async def get_entity(
     novel_id: str,

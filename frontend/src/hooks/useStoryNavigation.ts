@@ -7,7 +7,7 @@
  * - 章节导航（currentIdx + hash 同步）
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { listChapters, listVolumes, type Story, type Chapter, type Volume } from '../api';
+import { listChapters, listStories, listVolumes, type Story, type Chapter, type Volume } from '../api';
 
 const LS_STORY_ID = 'lazilynovel.currentStoryId';
 const LS_CHAPTER_ID = 'lazilynovel.currentChapterId';
@@ -57,6 +57,8 @@ export interface StoryNavigation {
   analysisStoryId: number | null;
   enterAnalysisDetail: (storyId: number) => void;
   backToAnalysisList: () => void;
+  /** 从分析详情页跳转到写作页指定章节 */
+  enterStoryFromAnalysis: (storyId: number, chapterNumber?: number) => Promise<void>;
 }
 
 export function useStoryNavigation(): StoryNavigation {
@@ -156,6 +158,19 @@ export function useStoryNavigation(): StoryNavigation {
     setView('analysis-detail');
   }, []);
 
+  /** 从分析详情页跳转到写作页指定章节（"前往原文"）。 */
+  const enterStoryFromAnalysis = useCallback(async (storyId: number, chapterNumber?: number) => {
+    try {
+      const stories = await listStories();
+      const target = stories.find((s) => s.id === storyId);
+      if (target) {
+        await enterStory(target, chapterNumber);
+      }
+    } catch {
+      // 找不到故事则留在分析页
+    }
+  }, [enterStory]);
+
   const backToAnalysisList = useCallback(() => {
     setAnalysisStoryId(null);
     setView('analysis');
@@ -170,6 +185,7 @@ export function useStoryNavigation(): StoryNavigation {
     finishLoading,
     enterStory, goHome,
     analysisStoryId, enterAnalysisDetail, backToAnalysisList,
+    enterStoryFromAnalysis,
   };
 }
 

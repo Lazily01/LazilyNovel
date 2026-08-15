@@ -1,0 +1,178 @@
+"""Deterministic post-extraction validation and fixes.
+
+LLM prompt rules are soft constraints — they are violated in practice.
+These are hard, code-level checks that catch the most damaging extraction
+errors deterministically (based on real extraction data audits):
+
+1. contains direction reversal (location suffix hierarchy)
+2. relation type normalization (ad-hoc types → stable vocabulary)
+3. descriptive-phrase location filtering (quantifier phrases, generic places)
+
+Applied to every ChapterFact before persistence (single or segmented flow).
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+
+from src.models.chapter_fact import ChapterFact, RelationshipFact
+
+logger = logging.getLogger(__name__)
+
+# ── 1. contains direction check ─────────────────────────────────────────────
+# Smaller number = larger/containing level. Only the strict ordering matters:
+# if source's level > target's level, the LLM most likely swapped the two.
+_LOC_HIERARCHY = {
+    "洲": 0, "洋": 0, "域": 0,
+    "国": 1,
+    "海": 2, "山": 2, "江": 2, "河": 2, "湖": 2, "县": 2, "省": 2,
+    "城": 3, "镇": 3, "庄": 3, "堡": 3, "市": 3,
+    "村": 4, "洞": 4, "寺": 4, "庙": 4, "宫": 4, "园": 4, "府": 4,
+    "家": 4, "门": 4, "谷": 4, "街": 4, "巷": 4,
+    "殿": 5, "楼": 5, "房": 5, "院": 5, "台": 5, "阁": 5, "亭": 5,
+    "堂": 5, "室": 5, "间": 5,
+    "口": 6,  # 门口/路口 — 比所在建筑/街道更小
+}
+
+# ── 2. relation type normalization ──────────────────────────────────────────
+# Stable vocabulary kept as-is (matches extraction_system.txt recommendation).
+_STANDARD_RELATION_TYPES = frozenset({
+    # 血亲
+    "父子", "父女", "母子", "母女", "兄弟", "兄妹", "姐弟", "姐妹",
+    "叔侄", "姑侄", "祖孙", "继父子", "继父女",
+    # 亲密
+    "夫妻", "恋人", "爱慕", "求亲", "逼婚",
+    # 师承/从属
+    "师徒", "主仆", "君臣", "上下级", "同门", "师兄弟",
+    # 社交
+    "朋友", "结拜兄弟", "同学", "同事", "同僚", "邻居", "熟人",
+    "陌生人", "同行",
+    # 其他
+    "敌对", "救助", "收养", "监护", "宠物主人",
+})
+
+# Ad-hoc types observed in real extractions → stable vocabulary.
+# A None value means the relation is an artifact and should be dropped
+# (e.g. "同一人" — a self-relation the prompt explicitly forbids).
+_RELATION_NORMALIZATION: dict[str, str | None] = {
+    "求助者与资助者": "救助",
+    "资助者与求助者": "救助",
+    "救助者与被救助者": "救助",
+    "救助者与宠物": "宠物主人",
+    "熟人与工作人员": "熟人",
+    "陌生与认出": "陌生人",
+    "同情与被同情": "熟人",
+    "听众与艺术家": "社交",
+    "顾客与店主": "社交",
+    "同伴": "朋友",
+    "前朋友": "朋友",
+    "收养者与被收养者": "收养",
+    "监护人与被监护人": "监护",
+    "主人与宠物": "宠物主人",
+    "师生": "师徒",
+    "社交": "朋友",
+    "同一人": None,
+}
+
+# ── 3. descriptive-phrase location filtering ────────────────────────────────
+# Exact generic-place blacklist (方位词+场所词，LLM 常误当地名).
+_GENERIC_PLACES = frozenset({
+    "县里", "村里", "镇上", "城里", "庄里", "山上", "山下", "河边",
+    "门口", "门外", "屋内", "屋里", "院外", "院内", "家里", "门外",
+    "城外", "省内", "市里",
+})
+
+# "六层的巨大房子的屋顶下" — starts with a numeral/quantifier AND contains 的.
+_NUMERAL_START = re.compile(r"^[0-9一二三四五六七八九十百千万两]+")
+_QUANTIFIER_START = ("某", "各", "每", "几", "数")
+# "一个破旧山洞" — measure-word prefix (一个/几个/一座…) even without 的.
+_MEASURE_PREFIX = re.compile(
+    r"^(一个|几个|某个|数个|一名|一座|一条|一间|一片|一处|一些|有位)"
+)
+
+
+def _location_level(name: str) -> int:
+    """Hierarchy level of a location name from its suffix. 9 = unknown."""
+    if not name:
+        return 9
+    return _LOC_HIERARCHY.get(name[-1], 9)
+
+
+def _looks_like_descriptive_phrase(name: str) -> bool:
+    """Detect descriptive phrases the prompt forbids as place names."""
+    if not name:
+        return True
+    if name in _GENERIC_PLACES:
+        return True
+    if _MEASURE_PREFIX.match(name):
+        return True
+    if _NUMERAL_START.match(name) and "的" in name:
+        return True
+    if name.startswith(_QUANTIFIER_START) and "的" in name:
+        return True
+    return False
+
+
+def _fix_contains_direction(fact: ChapterFact) -> None:
+    """Swap reversed contains pairs (source must be the larger location)."""
+    for sr in fact.spatial_relationships:
+        if sr.relation_type != "contains":
+            continue
+        src_lv = _location_level(sr.source)
+        tgt_lv = _location_level(sr.target)
+        if src_lv > tgt_lv:
+            logger.info(
+                "Chapter %d: contains direction swapped %r → %r",
+                fact.chapter_id, sr.source, sr.target,
+            )
+            sr.source, sr.target = sr.target, sr.source
+            sr.confidence = "low"
+
+
+def _normalize_relation_types(fact: ChapterFact) -> None:
+    """Map ad-hoc relation types to the stable vocabulary; drop artifacts."""
+    kept: list[RelationshipFact] = []
+    for rel in fact.relationships:
+        rt = rel.relation_type.strip()
+        if rt in _RELATION_NORMALIZATION:
+            mapped = _RELATION_NORMALIZATION[rt]
+            if mapped is None:
+                logger.info(
+                    "Chapter %d: dropped self-relation %r-%r (%s)",
+                    fact.chapter_id, rel.person_a, rel.person_b, rt,
+                )
+                continue
+            if rt != mapped:
+                logger.info(
+                    "Chapter %d: relation type %r → %r (%s-%s)",
+                    fact.chapter_id, rt, mapped, rel.person_a, rel.person_b,
+                )
+            rel.relation_type = mapped
+        # Unknown types kept as-is: the LLM may have coined a genuinely new one.
+        kept.append(rel)
+    fact.relationships = kept
+
+
+def _filter_descriptive_locations(fact: ChapterFact) -> None:
+    """Drop descriptive phrases from locations; demote relations referencing them."""
+    dropped = [l.name for l in fact.locations if _looks_like_descriptive_phrase(l.name)]
+    if dropped:
+        logger.info(
+            "Chapter %d: filtered descriptive locations %r",
+            fact.chapter_id, dropped,
+        )
+    fact.locations = [l for l in fact.locations if not _looks_like_descriptive_phrase(l.name)]
+
+    for sr in fact.spatial_relationships:
+        if _looks_like_descriptive_phrase(sr.source) or _looks_like_descriptive_phrase(sr.target):
+            # Keep the relation (it still carries narrative info) but demote it.
+            sr.confidence = "low"
+
+
+def apply_deterministic_fixes(fact: ChapterFact) -> ChapterFact:
+    """Run all deterministic post-extraction checks. Mutates and returns fact."""
+    _fix_contains_direction(fact)
+    _normalize_relation_types(fact)
+    _filter_descriptive_locations(fact)
+    return fact

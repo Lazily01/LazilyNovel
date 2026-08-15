@@ -23,12 +23,16 @@ async def get_entries(
     novel_id: str,
     category: str | None = Query(None, description="Category filter: person/location/item/org/concept or sub-category"),
     sort: str = Query("name", description="Sort by: name or chapter"),
+    chapter_start: int | None = Query(None, description="只显示该章节及之后出场的实体"),
+    chapter_end: int | None = Query(None, description="只显示该章节及之前出场的实体"),
 ):
-    """Get encyclopedia entries, optionally filtered by category."""
+    """Get encyclopedia entries, optionally filtered by category and chapter range."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
         raise HTTPException(status_code=404, detail="小说不存在")
-    entries = await encyclopedia_service.get_encyclopedia_entries(novel_id, category, sort)
+    entries = await encyclopedia_service.get_encyclopedia_entries(
+        novel_id, category, sort, chapter_start, chapter_end,
+    )
     return {"entries": entries}
 
 

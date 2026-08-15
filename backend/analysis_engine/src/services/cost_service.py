@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from datetime import datetime
 
 _DEFAULT_MONTHLY_BUDGET_CNY = 50.0
@@ -27,43 +26,6 @@ _PRICING: dict[str, tuple[float, float]] = {
 
 _DEFAULT_PRICING = (0.50, 1.50)  # conservative fallback
 
-# ── Token estimation constants ───────────────────────
-
-# Chinese text: ~1.5 tokens per character (varies by tokenizer)
-_TOKENS_PER_CHAR = 1.5
-
-# Fixed prompt overhead per LLM call (system prompt + schema + few-shot examples)
-# system_prompt: ~10KB + examples: ~21KB ≈ 31KB → ~47K tokens overhead
-_PROMPT_OVERHEAD_TOKENS = 47_000
-
-# Average output tokens per chapter (typical ChapterFact JSON)
-_OUTPUT_TOKENS_PER_CHAPTER = 4_000
-
-# Entity pre-scan LLM classification call (one-time)
-_PRESCAN_INPUT_TOKENS = 25_000
-_PRESCAN_OUTPUT_TOKENS = 5_000
-
-# Context summary overhead per chapter (grows with analysis progress)
-_CONTEXT_SUMMARY_CHARS = 2_000  # average context summary per chapter
-
-
-@dataclass
-class CostEstimate:
-    """Cost estimation result."""
-
-    provider: str
-    model: str
-    chapter_count: int
-    total_words: int
-    estimated_input_tokens: int
-    estimated_output_tokens: int
-    estimated_total_tokens: int
-    estimated_cost_usd: float
-    estimated_cost_cny: float
-    includes_prescan: bool
-    input_price_per_1m: float
-    output_price_per_1m: float
-
 
 def get_pricing(model: str) -> tuple[float, float]:
     """Get (input_per_1m, output_per_1m) pricing for a model."""
@@ -75,77 +37,6 @@ def get_pricing(model: str) -> tuple[float, float]:
         if model.startswith(key.split("-")[0]):
             return pricing
     return _DEFAULT_PRICING
-
-
-def estimate_analysis_cost(
-    chapter_count: int,
-    total_words: int,
-    include_prescan: bool = True,
-    provider: str | None = None,
-    model: str | None = None,
-) -> CostEstimate:
-    """Estimate the cost of analyzing chapters with cloud LLM.
-
-    Args:
-        chapter_count: Number of chapters to analyze.
-        total_words: Total word count across all chapters.
-        include_prescan: Whether entity pre-scan LLM call is included.
-        provider: LLM provider override (default: current config).
-        model: Model name override (default: current config).
-    """
-    effective_provider = provider
-    effective_model = model
-    if not effective_model or not effective_provider:
-        from src.db import main_app_bridge
-
-        ep = main_app_bridge.fetch_active_text_endpoint_sync()
-        if ep:
-            effective_model = effective_model or ep.get("model") or ""
-            effective_provider = effective_provider or ep.get("protocol", "openai")
-
-    input_price, output_price = get_pricing(effective_model)
-
-    # Average chars per chapter
-    avg_chars_per_chapter = total_words / max(chapter_count, 1)
-
-    # Per-chapter input tokens: chapter text + context summary + prompt overhead
-    # Prompt overhead is amortized per call (each chapter = 1 call for short, 2-3 for long)
-    per_chapter_text_tokens = avg_chars_per_chapter * _TOKENS_PER_CHAR
-    per_chapter_context_tokens = _CONTEXT_SUMMARY_CHARS * _TOKENS_PER_CHAR
-    per_chapter_input = (
-        _PROMPT_OVERHEAD_TOKENS + per_chapter_text_tokens + per_chapter_context_tokens
-    )
-
-    # Total tokens
-    total_input = int(per_chapter_input * chapter_count)
-    total_output = _OUTPUT_TOKENS_PER_CHAPTER * chapter_count
-
-    if include_prescan:
-        total_input += _PRESCAN_INPUT_TOKENS
-        total_output += _PRESCAN_OUTPUT_TOKENS
-
-    total_tokens = total_input + total_output
-
-    # Cost calculation
-    cost_usd = (total_input / 1_000_000) * input_price + (
-        total_output / 1_000_000
-    ) * output_price
-    cost_cny = cost_usd * 7.2  # approximate USD→CNY
-
-    return CostEstimate(
-        provider=effective_provider,
-        model=effective_model,
-        chapter_count=chapter_count,
-        total_words=total_words,
-        estimated_input_tokens=total_input,
-        estimated_output_tokens=total_output,
-        estimated_total_tokens=total_tokens,
-        estimated_cost_usd=round(cost_usd, 4),
-        estimated_cost_cny=round(cost_cny, 2),
-        includes_prescan=include_prescan,
-        input_price_per_1m=input_price,
-        output_price_per_1m=output_price,
-    )
 
 
 # ── Monthly budget & usage tracking ──────────────────

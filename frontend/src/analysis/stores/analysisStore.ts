@@ -2,11 +2,8 @@ import { create } from "zustand"
 import { getLatestAnalysisTask } from "@/api/client"
 import { isTauri, getSidecarWsUrl } from "@/api/sidecarBridge"
 import type {
-  AnalysisCostStats,
-  AnalysisQualitySummary,
   AnalysisStats,
   AnalysisTask,
-  AnalysisTimingStats,
   AnalysisWsMessage,
   FailedChapter as ApiFailedChapter,
 } from "@/api/types"
@@ -30,9 +27,6 @@ interface AnalysisState {
   currentChapter: number
   totalChapters: number
   stats: AnalysisStats
-  costStats: AnalysisCostStats | null
-  timingStats: AnalysisTimingStats | null
-  qualitySummary: AnalysisQualitySummary | null
   stageLabel: string | null
   llmModel: string | null
   llmProvider: string | null // "openai" | "anthropic" | "none"（主应用激活端点协议）
@@ -49,7 +43,6 @@ interface AnalysisState {
   _connGen: number
 
   setTask: (task: AnalysisTask | null) => void
-  setQualitySummary: (q: AnalysisQualitySummary | null) => void
   resetProgress: () => void
   connectWs: (novelId: string) => void
   disconnectWs: () => void
@@ -65,9 +58,6 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   currentChapter: 0,
   totalChapters: 0,
   stats: { ...initialStats },
-  costStats: null,
-  timingStats: null,
-  qualitySummary: null,
   stageLabel: null,
   llmModel: null,
   llmProvider: null,
@@ -80,7 +70,6 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   _connGen: 0,
 
   setTask: (task) => set({ task }),
-  setQualitySummary: (q) => set({ qualitySummary: q }),
 
   resetProgress: () =>
     set({
@@ -88,9 +77,6 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       currentChapter: 0,
       totalChapters: 0,
       stats: { ...initialStats },
-      costStats: null,
-      timingStats: null,
-      qualitySummary: null,
       stageLabel: null,
       llmModel: null,
       llmProvider: null,
@@ -111,7 +97,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       state.ws.close()
     }
 
-    set({ _novelId: novelId, _reconnectAttempt: 0, _connGen: gen, ws: null })
+    set({ _novelId: novelId, _connGen: gen, ws: null })
 
     const sub = (import.meta.env.VITE_API_BASE as string) || ""
     const wsBase = isTauri
@@ -150,15 +136,12 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
             progress: Math.round((msg.done / msg.total) * 100),
             stats: msg.stats,
             stageLabel: null,
-            ...(msg.cost ? { costStats: msg.cost } : {}),
-            ...(msg.timing ? { timingStats: msg.timing } : {}),
           })
         } else if (msg.type === "processing") {
           set({
             currentChapter: msg.chapter,
             totalChapters: msg.total,
             stageLabel: null,
-            ...(msg.timing ? { timingStats: msg.timing } : {}),
           })
         } else if (msg.type === "chapter_done") {
           set({ stageLabel: null })
@@ -202,9 +185,6 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
           }
           if (msg.stats) {
             set({ stats: msg.stats })
-          }
-          if (msg.cost) {
-            set({ costStats: msg.cost })
           }
           if (msg.status !== "running") {
             set({ stageLabel: null })
@@ -286,7 +266,7 @@ async function _pollTaskStatus(
   set: (partial: Partial<AnalysisState>) => void,
 ) {
   try {
-    const { task, stats: latestStats, timing: latestTiming, failed_chapters } =
+    const { task, stats: latestStats, failed_chapters } =
       await getLatestAnalysisTask(novelId)
     if (task) {
       set({ task })
@@ -304,13 +284,12 @@ async function _pollTaskStatus(
       // Update progress from task's current_chapter
       if (task.status === "running" || task.status === "paused") {
         const total = task.chapter_end - task.chapter_start + 1
-        const done = task.current_chapter - task.chapter_start + 1
+        const done = task.current_chapter - task.chapter_start
         set({
           currentChapter: task.current_chapter,
           totalChapters: total,
           progress: Math.round((done / total) * 100),
           ...(latestStats ? { stats: latestStats } : {}),
-          ...(latestTiming ? { timingStats: latestTiming } : {}),
         })
       } else if (task.status === "completed") {
         set({ progress: 100, ...(latestStats ? { stats: latestStats } : {}) })

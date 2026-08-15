@@ -1,0 +1,138 @@
+"""Tests for deterministic post-extraction validation (post_validate.py)."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis_engine"))
+
+from src.extraction.post_validate import (  # noqa: E402
+    _looks_like_descriptive_phrase,
+    apply_deterministic_fixes,
+)
+from src.models.chapter_fact import (  # noqa: E402
+    ChapterFact,
+    LocationFact,
+    RelationshipFact,
+    SpatialRelationship,
+)
+
+
+def _fact(**overrides) -> ChapterFact:
+    base = dict(chapter_id=1, novel_id="n1")
+    base.update(overrides)
+    return ChapterFact.model_validate(base)
+
+
+def test_contains_direction_swap():
+    fact = _fact(
+        locations=[
+            LocationFact(name="彼得堡", type="城市"),
+            LocationFact(name="楼顶间", type="住所"),
+        ],
+        spatial_relationships=[
+            SpatialRelationship(
+                source="楼顶间", target="彼得堡", relation_type="contains",
+                value="", confidence="high",
+            ),
+        ],
+    )
+    apply_deterministic_fixes(fact)
+    sr = fact.spatial_relationships[0]
+    assert sr.source == "彼得堡"
+    assert sr.target == "楼顶间"
+    assert sr.confidence == "low"
+
+
+def test_contains_correct_direction_untouched():
+    fact = _fact(
+        locations=[LocationFact(name="花果山", type="山"),
+                   LocationFact(name="水帘洞", type="洞")],
+        spatial_relationships=[
+            SpatialRelationship(
+                source="花果山", target="水帘洞", relation_type="contains",
+                value="", confidence="high",
+            ),
+        ],
+    )
+    apply_deterministic_fixes(fact)
+    assert fact.spatial_relationships[0].source == "花果山"
+    assert fact.spatial_relationships[0].confidence == "high"
+
+
+def test_contains_equal_level_untouched():
+    """府(4) vs 寺(4) — same level, no swap (avoid false positives)."""
+    fact = _fact(
+        spatial_relationships=[
+            SpatialRelationship(
+                source="开封府", target="相国寺", relation_type="contains",
+                value="", confidence="medium",
+            ),
+        ],
+    )
+    apply_deterministic_fixes(fact)
+    assert fact.spatial_relationships[0].source == "开封府"
+
+
+def test_relation_type_normalization():
+    fact = _fact(relationships=[
+        RelationshipFact(person_a="甲", person_b="乙", relation_type="求助者与资助者"),
+        RelationshipFact(person_a="丙", person_b="丁", relation_type="师生"),
+        RelationshipFact(person_a="戊", person_b="己", relation_type="朋友"),
+    ])
+    apply_deterministic_fixes(fact)
+    types = [r.relation_type for r in fact.relationships]
+    assert types == ["救助", "师徒", "朋友"]
+
+
+def test_self_relation_dropped():
+    fact = _fact(relationships=[
+        RelationshipFact(person_a="甲", person_b="乙", relation_type="同一人"),
+        RelationshipFact(person_a="甲", person_b="丙", relation_type="父子"),
+    ])
+    apply_deterministic_fixes(fact)
+    assert len(fact.relationships) == 1
+    assert fact.relationships[0].relation_type == "父子"
+
+
+def test_unknown_relation_type_kept():
+    fact = _fact(relationships=[
+        RelationshipFact(person_a="甲", person_b="乙", relation_type="宿敌"),
+    ])
+    apply_deterministic_fixes(fact)
+    assert fact.relationships[0].relation_type == "宿敌"
+
+
+def test_descriptive_location_filtered():
+    fact = _fact(locations=[
+        LocationFact(name="六层的巨大房子的屋顶下", type="住所"),
+        LocationFact(name="县里", type="城镇"),
+        LocationFact(name="彼得堡", type="城市"),
+    ])
+    apply_deterministic_fixes(fact)
+    names = [l.name for l in fact.locations]
+    assert names == ["彼得堡"]
+
+
+def test_spatial_relation_with_descriptive_endpoint_demoted():
+    fact = _fact(
+        locations=[LocationFact(name="小巷", type="街道")],
+        spatial_relationships=[
+            SpatialRelationship(
+                source="熏黑的小房间", target="小巷", relation_type="contains",
+                value="", confidence="high",
+            ),
+        ],
+    )
+    apply_deterministic_fixes(fact)
+    assert fact.spatial_relationships[0].confidence == "low"
+
+
+def test_looks_like_descriptive_phrase():
+    assert _looks_like_descriptive_phrase("六层的巨大房子的屋顶下")
+    assert _looks_like_descriptive_phrase("县里")
+    assert _looks_like_descriptive_phrase("一个破旧山洞")
+    assert not _looks_like_descriptive_phrase("彼得堡")
+    assert not _looks_like_descriptive_phrase("花果山")
+    assert not _looks_like_descriptive_phrase("汉口")
+    assert _looks_like_descriptive_phrase("")  # empty name is invalid

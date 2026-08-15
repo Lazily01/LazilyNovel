@@ -69,6 +69,7 @@ export default function FactionsPage() {
   const [relations, setRelations] = useState<OrgRelation[]>([])
   const [members, setMembers] = useState<Record<string, OrgMember[]>>({})
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [hoverNode, setHoverNode] = useState<string | null>(null)
   const [selectedOrg, setSelectedOrg] = useState<string | null>(null)
   const [filterTypes, setFilterTypes] = useState<Set<string>>(new Set(["all"]))
@@ -97,6 +98,7 @@ export default function FactionsPage() {
     if (!novelId) return
     let cancelled = false
     setLoading(true)
+    setError(null)
     trackEvent("view_factions")
 
     fetchFactionsData(novelId, chapterStart, chapterEnd)
@@ -109,6 +111,9 @@ export default function FactionsPage() {
         setOrgs((data.orgs as OrgNode[]) ?? [])
         setRelations((data.relations as OrgRelation[]) ?? [])
         setMembers((data.members as Record<string, OrgMember[]>) ?? {})
+      })
+      .catch(() => {
+        if (!cancelled) setError("势力加载失败，请重试")
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -245,7 +250,17 @@ export default function FactionsPage() {
         <div className="relative flex-1" ref={containerRef}>
           {loading && (
             <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/60">
-              <p className="text-muted-foreground">Loading factions...</p>
+              <p className="text-muted-foreground">加载势力…</p>
+            </div>
+          )}
+          {error && !loading && (
+            <div className="absolute inset-0 z-10 flex items-center justify-center">
+              <p className="text-xs text-red-500">{error}</p>
+            </div>
+          )}
+          {!loading && !error && filteredOrgs.length === 0 && (
+            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 text-stone-400">
+              <p className="text-xs">完成章节分析后，组织势力会在这里自动聚合</p>
             </div>
           )}
 
