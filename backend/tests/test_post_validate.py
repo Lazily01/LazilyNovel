@@ -128,6 +128,30 @@ def test_spatial_relation_with_descriptive_endpoint_demoted():
     assert fact.spatial_relationships[0].confidence == "low"
 
 
+def test_composite_relation_type_split():
+    fact = _fact(relationships=[
+        RelationshipFact(person_a="甲", person_b="乙", relation_type="主仆/医患"),
+    ])
+    apply_deterministic_fixes(fact)
+    assert fact.relationships[0].relation_type == "主仆"
+
+
+def test_annotation_alias_removed():
+    fact = _fact(characters=[
+        {"name": "王二", "new_aliases": ["我", "王二注", "李麻子"]},
+    ])
+    apply_deterministic_fixes(fact)
+    assert fact.characters[0].new_aliases == ["我", "李麻子"]
+
+
+def test_normal_alias_kept():
+    fact = _fact(characters=[
+        {"name": "王二", "new_aliases": ["王老二"]},
+    ])
+    apply_deterministic_fixes(fact)
+    assert fact.characters[0].new_aliases == ["王老二"]
+
+
 def test_looks_like_descriptive_phrase():
     assert _looks_like_descriptive_phrase("六层的巨大房子的屋顶下")
     assert _looks_like_descriptive_phrase("县里")

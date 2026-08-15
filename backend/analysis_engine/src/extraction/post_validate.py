@@ -77,8 +77,37 @@ _RELATION_NORMALIZATION: dict[str, str | None] = {
     "主人与宠物": "宠物主人",
     "师生": "师徒",
     "社交": "朋友",
+    "邻里": "邻居",
+    "同窗": "同学",
+    "旧情人": "恋人",
+    "旧恋人": "恋人",
+    "相识": "熟人",
+    "同伙": "同僚",
+    "搭伙": "合作",
     "同一人": None,
+    "不明": None,
 }
+
+# Alias suffixes that mark editorial/annotation artifacts, not names.
+# "王二注" is a footnote marker in the source text, not an alias of 王二.
+_ALIAS_ANNOTATION_SUFFIXES = ("注", "按")
+
+
+def _clean_alias_artifacts(fact: ChapterFact) -> None:
+    """Remove annotation artifacts from character aliases."""
+    for ch in fact.characters:
+        cleaned = [
+            a for a in ch.new_aliases
+            if not (len(a) >= 3 and a.endswith(_ALIAS_ANNOTATION_SUFFIXES))
+        ]
+        if len(cleaned) != len(ch.new_aliases):
+            logger.info(
+                "Chapter %d: removed annotation alias %r from %s",
+                fact.chapter_id,
+                [a for a in ch.new_aliases if a not in cleaned],
+                ch.name,
+            )
+            ch.new_aliases = cleaned
 
 # ── 3. descriptive-phrase location filtering ────────────────────────────────
 # Exact generic-place blacklist (方位词+场所词，LLM 常误当地名).
@@ -147,6 +176,10 @@ def _normalize_relation_types(fact: ChapterFact) -> None:
     kept: list[RelationshipFact] = []
     for rel in fact.relationships:
         rt = rel.relation_type.strip()
+        # Composite types like "主仆/医患" — keep the dominant (first) segment.
+        if "/" in rt:
+            rt = rt.split("/")[0].strip()
+            rel.relation_type = rt
         if rt in _RELATION_NORMALIZATION:
             mapped = _RELATION_NORMALIZATION[rt]
             if mapped is None:
@@ -188,4 +221,5 @@ def apply_deterministic_fixes(fact: ChapterFact) -> ChapterFact:
     _filter_descriptive_locations(fact)
     _fix_contains_direction(fact)
     _normalize_relation_types(fact)
+    _clean_alias_artifacts(fact)
     return fact
