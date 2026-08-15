@@ -185,6 +185,12 @@ class ContextSummaryBuilder:
         if dict_section:
             sections.append(dict_section)
 
+        # Registered-character roster: keeps the LLM reusing established
+        # canonical names across chapters instead of drifting to new aliases.
+        roster_section = self._build_character_roster_section(chapter_facts)
+        if roster_section:
+            sections.append(roster_section)
+
         if not sections:
             return ""
 
@@ -195,6 +201,47 @@ class ContextSummaryBuilder:
             summary = summary[:max_chars] + "\n...(已截断)"
 
         return summary
+
+    def _build_character_roster_section(
+        self, chapter_facts: list[ChapterFact],
+    ) -> str:
+        """Build the registered-character roster section.
+
+        Aggregates character names + aliases from preceding facts, ordered by
+        appearance frequency, capped by context budget. Instructs the LLM to
+        reuse established names — the main lever against cross-chapter alias
+        drift (e.g. the same character extracted under new names every chapter).
+        """
+        if not chapter_facts:
+            return ""
+
+        freq: Counter[str] = Counter()
+        aliases: dict[str, list[str]] = {}
+        for fact in chapter_facts:
+            for ch in fact.characters:
+                name = ch.name.strip()
+                if not name:
+                    continue
+                freq[name] += 1
+                entry = aliases.setdefault(name, [])
+                for alias in ch.new_aliases:
+                    if alias and alias not in entry:
+                        entry.append(alias)
+
+        budget = get_budget()
+        limit = 40 if budget.context_window > 16384 else 20
+        top = [name for name, _ in freq.most_common(limit)]
+        if not top:
+            return ""
+
+        lines = ["### 已登记人物（请复用这些名称，不要为新角色发明新称呼）"]
+        for name in top:
+            alias_str = "、".join(aliases[name][:3])
+            if alias_str:
+                lines.append(f"- {name}（别名：{alias_str}）")
+            else:
+                lines.append(f"- {name}")
+        return "\n".join(lines)
 
     def _aggregate_characters(
         self, all_facts: list[ChapterFact], recent_facts: list[ChapterFact]

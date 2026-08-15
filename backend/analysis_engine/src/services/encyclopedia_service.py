@@ -257,15 +257,22 @@ async def get_encyclopedia_entries(
                     if cat != category:
                         continue
                 entry_chapters.setdefault(name, set()).add(chapter_id)
+                new_def = (nc.get("definition") or "")[:100]
                 if name not in entries:
                     entries[name] = {
                         "name": name,
                         "type": "concept",
                         "category": cat,
-                        "definition": (nc.get("definition") or "")[:100],
+                        "definition": new_def,
                         "first_chapter": chapter_id,
                         "edited": edited,
                     }
+                elif len(new_def) > len(entries[name]["definition"]):
+                    # Same concept extracted in multiple chapters — keep the
+                    # most detailed definition (and the later category, which
+                    # usually reflects the accumulated understanding).
+                    entries[name]["definition"] = new_def
+                    entries[name]["category"] = cat
 
     # Hallucination guard (issue #30): drop person entries whose canonical
     # name and aliases never literally appear in the novel text, so the
