@@ -85,6 +85,7 @@ _RELATION_NORMALIZATION: dict[str, str | None] = {
     "同伙": "同僚",
     "搭伙": "合作",
     "执法": "上下级",
+    "陪同": "朋友",
     "同一人": None,
     "不明": None,
 }

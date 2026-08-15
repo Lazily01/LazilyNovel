@@ -4,7 +4,7 @@ import json
 import time
 import urllib.request
 
-TASK_ID = "ffa62f8a-d896-48b8-ac1d-db5e19680970"
+TASK_ID = "c6823589-4d13-483e-a396-677dffe29fbb"
 URL = f"http://127.0.0.1:8000/api/analysis/tasks/{TASK_ID}"
 
 
