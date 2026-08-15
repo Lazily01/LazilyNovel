@@ -32,6 +32,7 @@ export default function MapPage() {
 
   const [mapData, setMapData] = useState<MapData | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
   // Layer state
@@ -142,6 +143,7 @@ export default function MapPage() {
     if (!novelId) return
     let cancelled = false
     setLoading(true)
+    setError(null)
     trackEvent("view_map")
 
     const layerParam =
@@ -167,6 +169,9 @@ export default function MapPage() {
         setMinMentions(suggested)
         setDebouncedMinMentions(suggested)
         setMaxMentionCount(maxMC)
+      })
+      .catch(() => {
+        if (!cancelled) setError("地图加载失败，请重试")
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -519,14 +524,18 @@ export default function MapPage() {
             </div>
           )}
 
-          {!loading && locations.length === 0 && (
+          {error ? (
+            <div className="absolute inset-0 flex items-center justify-center">
+              <p className="text-xs text-red-500">{error}</p>
+            </div>
+          ) : !loading && locations.length === 0 ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-100">
                 <MapIcon size={22} strokeWidth={1.5} className="text-stone-300" />
               </div>
               <p className="text-xs text-stone-500">完成章节分析后，地点会在这里生成地图</p>
             </div>
-          )}
+          ) : null}
 
           {/* Hierarchy mode hint */}
           {!loading && layoutMode === "hierarchy" && locations.length > 0 && (

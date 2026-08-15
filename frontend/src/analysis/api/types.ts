@@ -148,26 +148,6 @@ export interface AnalyzeRequest {
   force?: boolean
 }
 
-export interface CostEstimate {
-  is_cloud: boolean
-  novel_title: string
-  chapter_range: [number, number]
-  chapter_count: number
-  total_words: number
-  provider: string
-  model: string
-  estimated_input_tokens: number
-  estimated_output_tokens: number
-  estimated_total_tokens: number
-  estimated_cost_usd: number
-  estimated_cost_cny: number
-  includes_prescan: boolean
-  input_price_per_1m: number
-  output_price_per_1m: number
-  monthly_budget_cny: number
-  monthly_used_cny: number
-}
-
 export interface AnalysisTimingStats {
   last_chapter_ms: number
   avg_chapter_ms: number

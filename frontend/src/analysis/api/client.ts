@@ -49,6 +49,31 @@ export function fetchNovel(novelId: string): Promise<Novel> {
   return apiFetch<Novel>(`/novels/${novelId}`)
 }
 
+/** 人物列表（人物页一级页面）。 */
+export interface PersonSummary {
+  name: string
+  role: "main" | "major" | "minor"
+  chapter_count: number
+  first_chapter: number
+  last_chapter: number
+  relation_count: number
+  foreshadow_count: number
+  description: string
+  aliases: string[]
+}
+
+export function fetchPersons(
+  novelId: string,
+  chapterStart?: number,
+  chapterEnd?: number,
+): Promise<{ persons: PersonSummary[]; total_chapters: number }> {
+  const params: string[] = []
+  if (chapterStart) params.push(`chapter_start=${chapterStart}`)
+  if (chapterEnd) params.push(`chapter_end=${chapterEnd}`)
+  const qs = params.length > 0 ? `?${params.join("&")}` : ""
+  return apiFetch<{ persons: PersonSummary[]; total_chapters: number }>(`/novels/${novelId}/entities/persons${qs}`)
+}
+
 export function deleteNovel(novelId: string): Promise<{ ok: boolean }> {
   return apiFetch<{ ok: boolean }>(`/novels/${novelId}`, { method: "DELETE" })
 }
@@ -610,8 +635,14 @@ export interface ForeshadowingItem {
 
 export function fetchForeshadowing(
   novelId: string,
+  chapterStart?: number,
+  chapterEnd?: number,
 ): Promise<{ foreshadowing: ForeshadowingItem[]; total: number }> {
-  return apiFetch(`/novels/${novelId}/foreshadowing`)
+  const params: string[] = []
+  if (chapterStart) params.push(`chapter_start=${chapterStart}`)
+  if (chapterEnd) params.push(`chapter_end=${chapterEnd}`)
+  const qs = params.length > 0 ? `?${params.join("&")}` : ""
+  return apiFetch(`/novels/${novelId}/foreshadowing${qs}`)
 }
 
 // ── Scenes (Screenplay Mode) ─────────────────────
@@ -624,15 +655,6 @@ export function fetchChapterScenes(
 }
 
 // ── Analysis ──────────────────────────────────
-
-export function fetchCostEstimate(
-  novelId: string,
-  chapterStart?: number,
-  chapterEnd?: number,
-): Promise<import("./types").CostEstimate> {
-  const params = rangeParams(chapterStart, chapterEnd)
-  return apiFetch(`/novels/${novelId}/analyze/estimate${params}`)
-}
 
 export function startAnalysis(
   novelId: string,
@@ -773,10 +795,14 @@ export function fetchEncyclopediaEntries(
   novelId: string,
   category?: string,
   sort?: string,
-): Promise<{ entries: { name: string; type: string; category: string; definition: string; first_chapter: number; parent?: string | null; depth?: number }[] }> {
+  chapterStart?: number,
+  chapterEnd?: number,
+): Promise<{ entries: { name: string; type: string; category: string; definition: string; first_chapter: number; parent?: string | null; depth?: number; chapter_count?: number }[] }> {
   const params: string[] = []
   if (category) params.push(`category=${category}`)
   if (sort) params.push(`sort=${sort}`)
+  if (chapterStart) params.push(`chapter_start=${chapterStart}`)
+  if (chapterEnd) params.push(`chapter_end=${chapterEnd}`)
   const qs = params.length > 0 ? `?${params.join("&")}` : ""
   return apiFetch(`/novels/${novelId}/encyclopedia/entries${qs}`)
 }

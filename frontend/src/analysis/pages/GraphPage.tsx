@@ -29,6 +29,7 @@ export default function GraphPage() {
   const [nodes, setNodes] = useState<GraphNode[]>([])
   const [edges, setEdges] = useState<GraphEdge[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [hoverNode, setHoverNode] = useState<string | null>(null)
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({})
 
@@ -110,6 +111,7 @@ export default function GraphPage() {
     if (!novelId) return
     let cancelled = false
     setLoading(true)
+    setError(null)
     trackEvent("view_graph")
 
     fetchGraphData(novelId, chapterStart, chapterEnd)
@@ -132,6 +134,9 @@ export default function GraphPage() {
         if (nodeCount > 200) setMinChapters(3)
         else if (nodeCount > 100) setMinChapters(2)
         else setMinChapters(1)
+      })
+      .catch(() => {
+        if (!cancelled) setError("加载失败，请重试")
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -267,6 +272,11 @@ export default function GraphPage() {
     setPathInfo([])
   }, [])
 
+  // 筛选变化时清理路径状态，避免幽灵高亮指向被过滤掉的节点
+  useEffect(() => {
+    clearPath()
+  }, [debouncedMinChapters, debouncedMinEdgeWeight, hiddenCategories, clearPath])
+
   // Sort nodes by chapter_count desc so high-importance nodes claim label space first
   const graphData = useMemo(
     () => ({
@@ -375,15 +385,19 @@ export default function GraphPage() {
           </div>
         )}
 
-        {/* 空状态 */}
-        {!loading && nodes.length === 0 && (
+        {/* 空状态 / 错误态 */}
+        {error ? (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 text-red-500">
+            <p className="text-xs">{error}</p>
+          </div>
+        ) : !loading && nodes.length === 0 ? (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 text-stone-400">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-100">
               <NetworkIcon className="text-stone-300" />
             </div>
             <p className="text-xs">完成章节分析后，人物关系会在这里自动连成网络</p>
           </div>
-        )}
+        ) : null}
 
         {/* Top-left controls */}
         <div className="absolute top-3 left-3 z-10 flex gap-1 flex-wrap items-start">

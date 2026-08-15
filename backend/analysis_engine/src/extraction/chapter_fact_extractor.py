@@ -563,7 +563,14 @@ class ChapterFactExtractor:
         result["novel_id"] = novel_id
         result["chapter_id"] = chapter_id
 
-        return ChapterFact.model_validate(result), usage
+        fact = ChapterFact.model_validate(result)
+
+        # Deterministic post-extraction checks (contains direction, relation
+        # vocabulary, descriptive phrases) — hard fixes for LLM soft rules.
+        from src.extraction.post_validate import apply_deterministic_fixes
+        apply_deterministic_fixes(fact)
+
+        return fact, usage
 
 
 def _normalize_field_names(data: dict) -> None:

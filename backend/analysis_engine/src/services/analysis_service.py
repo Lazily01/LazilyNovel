@@ -189,7 +189,9 @@ class AnalysisService:
         # pause was signalled), it will see the signal reset to "running" and
         # continue on its own — no new loop needed.
         if task_id not in self._active_loops:
-            resume_from = task["current_chapter"] + 1
+            # current_chapter 初始为 chapter_start（首章尚未完成时即为此值）。
+            # 不 +1，依赖主循环「跳过已完成章节」逻辑：首章未完成则重做，已完成则跳过。
+            resume_from = task["current_chapter"]
             chapter_end = task["chapter_end"]
             asyncio.create_task(self._run_loop(task_id, novel_id, resume_from, chapter_end))
 
@@ -202,6 +204,8 @@ class AnalysisService:
         task = await analysis_task_store.get_task(task_id)
         if not task:
             raise ValueError(f"Task {task_id} not found")
+        if task["status"] != "running":
+            raise ValueError(f"Task {task_id} is {task['status']}, cannot pause")
         self._task_signals[task_id] = "paused"
         # Immediate DB + broadcast so frontend updates without waiting for the loop
         await analysis_task_store.update_task_status(task_id, "paused")
@@ -215,6 +219,8 @@ class AnalysisService:
         task = await analysis_task_store.get_task(task_id)
         if not task:
             raise ValueError(f"Task {task_id} not found")
+        if task["status"] != "running":
+            raise ValueError(f"Task {task_id} is {task['status']}, cannot cancel")
         self._task_signals[task_id] = "cancelled"
         # Immediate DB + broadcast so frontend updates without waiting for the loop
         await analysis_task_store.update_task_status(task_id, "cancelled")
@@ -268,8 +274,18 @@ class AnalysisService:
         self._active_loops.add(task_id)
         try:
             await self._run_loop_inner(task_id, novel_id, chapter_start, chapter_end, force)
+        except Exception as e:
+            # 兜底：循环体之外的异常（DB 错误、后处理 KeyError 等）不应让任务卡死为 running
+            logger.error("Analysis loop crashed for task %s: %s", task_id, e, exc_info=True)
+            try:
+                await analysis_task_store.update_task_status(task_id, "completed_with_errors")
+                await manager.broadcast(novel_id, {"type": "task_status", "status": "completed_with_errors"})
+            except Exception:
+                logger.exception("Failed to mark crashed task %s as completed_with_errors", task_id)
         finally:
             self._active_loops.discard(task_id)
+            self._task_signals.pop(task_id, None)
+            self._live_timing.pop(novel_id, None)
 
     async def _run_loop_inner(
         self,
@@ -887,9 +903,23 @@ class AnalysisService:
 
         # All chapters processed — check for remaining failures
         await self._broadcast_stage(novel_id, chapter_end, "完成分析")
+        # 写入终态前检查信号：若在收尾阶段被暂停/取消，不覆盖用户看到的 paused/cancelled
+        if self._task_signals.get(task_id, "running") in ("paused", "cancelled"):
+            logger.info("Task %s was paused/cancelled during finalization, skip final_status overwrite", task_id)
+            self._task_signals.pop(task_id, None)
+            self._live_timing.pop(novel_id, None)
+            return
         remaining_failures = await analysis_task_store.get_failed_chapters(novel_id)
         final_status = "completed_with_errors" if remaining_failures else "completed"
         await analysis_task_store.update_task_status(task_id, final_status)
+        # 分析完成：失效别名缓存与实体档案缓存，让后续聚合/百科/图谱读到最新别名组
+        try:
+            from src.services.alias_resolver import invalidate_alias_cache
+            from src.services import entity_aggregator
+            invalidate_alias_cache(novel_id)
+            entity_aggregator.invalidate_cache(novel_id)
+        except Exception:
+            logger.warning("缓存失效失败 for novel %s", novel_id, exc_info=True)
         completed_msg: dict = {
             "type": "task_status",
             "status": final_status,
@@ -1002,6 +1032,10 @@ class AnalysisService:
         """Start retrying failed chapters in the background. Returns immediately."""
         from sqlalchemy import text
 
+        # 并发防护：已有重试任务进行中则拒绝，避免双重 LLM 调用/双写
+        if novel_id in self._retry_progress:
+            raise ValueError("已有重试任务进行中，请稍候")
+
         # Get failed chapters
         conn = await get_connection()
         try:
@@ -1023,9 +1057,15 @@ class AnalysisService:
         if not rows:
             return {"retried": 0, "total": 0}
 
-        # Launch retry in background
-        asyncio.create_task(self._retry_failed_bg(novel_id, rows))
+        # Launch retry in background（外层 finally 兜底清理 _retry_progress，避免异常后永久残留）
+        asyncio.create_task(self._retry_failed_safe(novel_id, rows))
         return {"retried": len(rows), "total": len(rows)}
+
+    async def _retry_failed_safe(self, novel_id: str, rows: list[dict]) -> None:
+        try:
+            await self._retry_failed_bg(novel_id, rows)
+        finally:
+            self._retry_progress.pop(novel_id, None)
 
     async def _retry_failed_bg(self, novel_id: str, rows: list[dict]) -> None:
         """Background coroutine: retry failed chapters with WS progress."""
@@ -1050,7 +1090,20 @@ class AnalysisService:
         for i, row in enumerate(rows):
             ch_id = row["id"]
             ch_num = row["chapter_num"]
-            ch_content = row["content"]
+            # 正文从 get_chapter_content 取：主应用小说的 analyzer_chapters.content 恒为 NULL，
+            # 正文只存主应用 Postgres，直接读 row["content"] 会拿到 None 导致每次重试必然失败。
+            chapter = await analysis_task_store.get_chapter_content(novel_id, ch_num)
+            if not chapter or not chapter.get("content"):
+                await manager.broadcast(novel_id, {
+                    "type": "chapter_done",
+                    "chapter": ch_num,
+                    "status": "failed",
+                    "error": "章节正文为空，无法重试",
+                    "error_type": "empty_content",
+                })
+                failed_count += 1
+                continue
+            ch_content = chapter["content"]
 
             self._retry_progress[novel_id] = {"total": total, "done": i, "current_chapter": ch_num}
             await manager.broadcast(novel_id, {
@@ -1120,6 +1173,15 @@ class AnalysisService:
                 )
 
         self._retry_progress.pop(novel_id, None)
+
+        # 重试完成后失效缓存，让聚合/百科读到重试后的最新事实
+        try:
+            from src.services.alias_resolver import invalidate_alias_cache
+            from src.services import entity_aggregator
+            invalidate_alias_cache(novel_id)
+            entity_aggregator.invalidate_cache(novel_id)
+        except Exception:
+            logger.warning("重试后缓存失效失败 for novel %s", novel_id, exc_info=True)
 
         await manager.broadcast(novel_id, {
             "type": "retry_done",

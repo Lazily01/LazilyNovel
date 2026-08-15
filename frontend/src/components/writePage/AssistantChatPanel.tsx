@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { MessageCircle, Quote, X, Send, Plus, Loader2, Trash2, ChevronDown, Square, Search, PenLine, BrainCircuit, ArrowUpRight } from 'lucide-react';
+import { Quote, X, Send, Plus, Loader2, Trash2, ChevronDown, Square, Search, PenLine, BrainCircuit, ArrowUpRight } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   listConversations,
@@ -63,7 +63,6 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [convListOpen, setConvListOpen] = useState(false);
-  const [agentStatus, setAgentStatus] = useState<string | null>(null);
   const lastQuoteRef = useRef<number | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -118,7 +117,6 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
     setActiveConvId(null);
     setActiveQuote(null);
     setSending(false);
-    setAgentStatus(null);
     lastQuoteRef.current = null;
     void loadConversations(true);
   }, [storyId, loadConversations]);
@@ -216,7 +214,6 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
     setInput('');
     setActiveQuote(null);
     setSending(true);
-    setAgentStatus('正在思考…');
 
     const ctrl = new AbortController();
     streamCtrlRef.current = ctrl;
@@ -245,7 +242,6 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
         if (!isCurrentRequest()) break;
         if (ev.event === 'thinking') {
           // 首包：清空占位，MessageBubble 显示三点动画（豆包风格）
-          setAgentStatus('正在思考…');
           updatePlaceholder('');
         } else if (ev.event === 'tool') {
           // 工具调用过程：轻量小字提示（agent 特有信息）
@@ -256,24 +252,20 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
             /* 忽略解析失败 */
           }
           if (payload.status === 'start' && payload.message) {
-            setAgentStatus(payload.message);
+            updatePlaceholder('');
           } else if (payload.status === 'done') {
-            setAgentStatus('正在组织回复…');
+            updatePlaceholder('');
           } else if (payload.status === 'failed') {
             // 工具检索失败：提示用户，AI 会基于现有信息回答
-            setAgentStatus('检索失败，正在基于现有信息回答…');
+            updatePlaceholder('');
           }
-          updatePlaceholder('');
         } else if (ev.event === 'delta') {
-          setAgentStatus('正在组织回复…');
           collected += ev.data;
           updatePlaceholder(collected);
         } else if (ev.event === 'done') {
-          setAgentStatus('正在完成回复…');
           collected = ev.data || collected;
         } else if (ev.event === 'error') {
           failed = true;
-          setAgentStatus('回复失败');
           toast.error(ev.data || 'AI 回复失败');
         }
       }
@@ -313,7 +305,6 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
       ),
     );
     setSending(false);
-    setAgentStatus(null);
 
     // 刷新会话列表（首条消息后后端异步生成标题，重拉以显示）
     try {
@@ -351,15 +342,14 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
     <div className="-mx-4 -mt-4 flex flex-col h-full min-h-0">
       {/* Header：会话切换（左）+ 新对话（右，互斥常驻） */}
       <div className="px-4 py-2 border-b border-stone-100 flex items-center gap-2 shrink-0">
-        <MessageCircle size={13} className="text-emerald-600 shrink-0" />
         <div className="relative flex-1 min-w-0">
           <button
             onClick={() => setConvListOpen((v) => !v)}
-            className="flex items-center gap-1 max-w-full text-xs font-semibold text-stone-700 hover:text-emerald-700 transition truncate"
+            className="flex items-center gap-1.5 max-w-full text-stone-700 hover:text-emerald-700 transition truncate"
             title="切换对话"
           >
-            <span className="truncate">{shortTitle(activeTitle)}</span>
-            <ChevronDown size={12} className="shrink-0 opacity-60" />
+            <span className="font-display truncate text-[13px] font-bold text-stone-900">{shortTitle(activeTitle)}</span>
+            <ChevronDown size={12} className="shrink-0 opacity-50" />
           </button>
           {convListOpen && (
             <div className="absolute left-0 top-full mt-1 z-20 w-56 max-h-64 overflow-y-auto rounded-xl bg-white border border-stone-200/80 shadow-lg py-1">
@@ -394,9 +384,9 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
         <button
           onClick={handleNewConversation}
           title="新对话"
-          className="p-1.5 rounded-lg text-stone-400 hover:bg-emerald-50 hover:text-emerald-600 transition shrink-0"
+          className="h-[26px] w-[26px] rounded-lg border border-dashed border-stone-300 text-stone-400 hover:border-emerald-400 hover:bg-emerald-50/60 hover:text-emerald-600 transition shrink-0 flex items-center justify-center"
         >
-          <Plus size={14} />
+          <Plus size={13} />
         </button>
       </div>
 
@@ -410,23 +400,25 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
           /* Kimi 式空状态：一句问候 + 拟真示例问题（点击填入输入框） */
           <div className="h-full min-h-[240px] flex flex-col justify-center px-2">
             <div className="animate-prompt-in text-center mb-6">
-              <div className="text-sm font-semibold text-stone-800">聊聊你的故事</div>
+              <div className="font-display text-[16px] font-bold text-stone-900">聊聊你的故事</div>
               <div className="mt-1.5 text-[11px] text-stone-400">剧情、角色、设定，想到什么问什么</div>
             </div>
             <div className="space-y-2">
               {[
-                { icon: Search, text: '这个章节的核心冲突是什么？', delay: '0.06s' },
-                { icon: BrainCircuit, text: '主要角色现在的动机是什么？', delay: '0.16s' },
-                { icon: PenLine, text: '这段对话的节奏怎么样？', delay: '0.26s' },
-              ].map(({ icon: Icon, text, delay }) => (
+                { icon: Search, text: '这个章节的核心冲突是什么？', delay: '0.06s', iconBg: 'bg-sky-50', iconColor: 'text-sky-600' },
+                { icon: BrainCircuit, text: '主要角色现在的动机是什么？', delay: '0.16s', iconBg: 'bg-violet-50', iconColor: 'text-violet-600' },
+                { icon: PenLine, text: '这段对话的节奏怎么样？', delay: '0.26s', iconBg: 'bg-emerald-50', iconColor: 'text-emerald-600' },
+              ].map(({ icon: Icon, text, delay, iconBg, iconColor }) => (
                 <button
                   key={text}
                   type="button"
                   onClick={() => fillPrompt(text)}
                   style={{ animationDelay: delay }}
-                  className="animate-prompt-in group flex w-full items-center gap-2.5 rounded-xl border border-stone-200/80 bg-white px-3.5 py-2.5 text-left text-xs text-stone-600 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300/80 hover:bg-emerald-50/40 hover:text-emerald-800 hover:shadow-sm"
+                  className="animate-prompt-in group flex w-full items-center gap-2.5 rounded-xl border border-stone-200/80 bg-white px-3 py-2.5 text-left text-xs text-stone-600 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300/80 hover:shadow-[0_10px_24px_-12px_rgba(24,39,32,0.16)]"
                 >
-                  <Icon size={13} className="shrink-0 text-stone-400 transition-colors group-hover:text-emerald-600" />
+                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${iconBg}`}>
+                    <Icon size={13} className={iconColor} />
+                  </span>
                   <span className="flex-1">「{text}」</span>
                   <ArrowUpRight size={12} className="shrink-0 text-stone-300 opacity-0 transition-all group-hover:opacity-100 group-hover:text-emerald-500" />
                 </button>
@@ -445,7 +437,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
 
       {/* 待处理的引用气泡 */}
       {activeQuote && (
-        <div className="animate-message-in mx-4 mb-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 flex items-start gap-2 shrink-0">
+        <div className="animate-message-in mx-4 mb-2 rounded-xl border border-emerald-200/70 bg-emerald-50/80 px-3 py-2 flex items-start gap-2 shrink-0">
           <Quote size={12} className="mt-0.5 text-emerald-600 shrink-0" />
           <div className="flex-1 min-w-0 text-[11px] text-emerald-900 leading-relaxed">
             <div className="font-semibold mb-0.5">将引用 {activeQuote.text.length} 字：</div>
@@ -468,14 +460,16 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
 
       {/* 输入栏 */}
       <div className="px-4 pb-2 pt-1.5 border-t border-stone-100 shrink-0">
-        <div className="flex items-center gap-2 px-1 pb-1 text-[11px] text-stone-400 overflow-hidden transition-all ${sending ? 'h-5 opacity-100' : 'h-0 opacity-0'}" aria-live="polite" aria-hidden={!sending}>
-          <span className="flex items-center gap-1.5 h-4">
-            <span className="kimi-dot text-emerald-500" />
-            <span className="kimi-dot text-emerald-500" style={{ animationDelay: '0.18s' }} />
-            <span className="kimi-dot text-emerald-500" style={{ animationDelay: '0.36s' }} />
-          </span>
-          <span className="animate-status-in">{agentStatus || '正在思考…'}</span>
-        </div>
+        {/* 思考状态：只渲染三点动画，无文字（修复：原模板字符串写在普通引号里导致常驻显示） */}
+        {sending && (
+          <div className="flex items-center px-1 pb-1" aria-live="polite">
+            <span className="flex items-center gap-1.5 h-4">
+              <span className="kimi-dot text-emerald-500" />
+              <span className="kimi-dot text-emerald-500" style={{ animationDelay: '0.18s' }} />
+              <span className="kimi-dot text-emerald-500" style={{ animationDelay: '0.36s' }} />
+            </span>
+          </div>
+        )}
         <div className="rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 flex items-end gap-2 focus-within:border-emerald-400 focus-within:ring-2 focus-within:ring-emerald-200/40 transition">
           <textarea
             id="assistant-chat-input"
@@ -529,12 +523,12 @@ function MessageBubble({ msg, sending }: {
           </div>
         )}
         <div
-          className={`rounded-xl px-3 py-2 text-xs leading-relaxed ${
+          className={`rounded-2xl px-3 py-2 text-xs leading-relaxed ${
             isUser ? 'whitespace-pre-wrap' : ''
           } ${
             isUser
-              ? 'bg-emerald-500 text-white rounded-br-sm'
-              : 'bg-stone-100 text-stone-800 rounded-bl-sm'
+              ? 'bg-gradient-to-br from-emerald-500 to-emerald-600 text-white rounded-br-md shadow-[0_4px_12px_-4px_rgba(16,185,129,0.4)]'
+              : 'bg-white text-stone-700 rounded-bl-md border border-stone-200/70 shadow-[0_2px_8px_rgba(35,33,29,0.04)]'
           }`}
         >
           {!isUser && sending && !msg.content.trim() ? (

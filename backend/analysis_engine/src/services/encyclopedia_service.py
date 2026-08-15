@@ -3,8 +3,57 @@
 import json
 from collections import Counter
 
+from sqlalchemy import text
+
 from src.db import chapter_fact_store
+from src.db.database import get_connection
 from src.extraction.fact_validator import _is_generic_person
+
+
+async def _load_facts_with_chapter_num(novel_id: str) -> list[dict]:
+    """加载章节事实，chapter_id 字段替换为真正的章节号（chapter_num）。
+
+    get_all_chapter_facts 返回的 chapter_id 是 analyzer_chapters 自增主键，
+    而百科的 first_chapter / chapter_count / 章节范围筛选都需要章节号。
+    这里 JOIN analyzer_chapters 拿到 chapter_num，其余字段保持不变。
+    """
+    conn = await get_connection()
+    try:
+        result = await conn.execute(
+            text(
+                """
+                SELECT cf.fact_json, cf.llm_model, cf.extracted_at, cf.extraction_ms,
+                       cf.input_tokens, cf.output_tokens, cf.cost_usd, cf.cost_cny,
+                       cf.is_truncated, cf.segment_count, c.chapter_num
+                FROM analyzer_chapter_facts cf
+                JOIN analyzer_chapters c ON cf.chapter_id = c.id AND cf.novel_id = c.novel_id
+                WHERE cf.novel_id = :novel_id
+                ORDER BY c.chapter_num
+                """
+            ),
+            {"novel_id": novel_id},
+        )
+        out = []
+        for row in result.fetchall():
+            d = dict(row._mapping)
+            out.append(
+                {
+                    "chapter_id": d["chapter_num"],
+                    "fact": d["fact_json"],
+                    "llm_model": d["llm_model"],
+                    "extracted_at": d["extracted_at"],
+                    "extraction_ms": d["extraction_ms"],
+                    "input_tokens": d["input_tokens"] or 0,
+                    "output_tokens": d["output_tokens"] or 0,
+                    "cost_usd": d["cost_usd"] or 0.0,
+                    "cost_cny": d["cost_cny"] or 0.0,
+                    "is_truncated": bool(d["is_truncated"]) if d["is_truncated"] is not None else False,
+                    "segment_count": d["segment_count"] or 1,
+                }
+            )
+        return out
+    finally:
+        await conn.close()
 
 
 async def _load_concept_overrides(
@@ -92,9 +141,14 @@ async def get_encyclopedia_entries(
     novel_id: str,
     category: str | None = None,
     sort_by: str = "name",
+    chapter_start: int | None = None,
+    chapter_end: int | None = None,
 ) -> list[dict]:
-    """Get entity/concept entries for encyclopedia listing."""
-    facts = await chapter_fact_store.get_all_chapter_facts(novel_id)
+    """Get entity/concept entries for encyclopedia listing.
+
+    chapter_start/chapter_end: 只返回在指定章节范围内出场过的实体（含范围判断）。
+    """
+    facts = await _load_facts_with_chapter_num(novel_id)
     # Resolve raw fact names to canonical so aliases (incl. user merges/splits)
     # collapse into one entry, consistent with cards/graph (FR8 / Epic 5).
     from src.services.alias_resolver import build_alias_map
@@ -228,6 +282,18 @@ async def get_encyclopedia_entries(
         import logging
         logging.getLogger(__name__).warning("hallucination guard failed in encyclopedia: %s", e)
 
+    # 章节范围过滤：实体必须在该范围内至少出场过一次
+    if chapter_start is not None or chapter_end is not None:
+        lo = chapter_start if chapter_start is not None else 1
+        hi = chapter_end if chapter_end is not None else 999999
+        filtered_names = {
+            name for name, chs in entry_chapters.items()
+            if any(lo <= c <= hi for c in chs)
+        }
+        for name in list(entries.keys()):
+            if name not in filtered_names:
+                entries.pop(name, None)
+
     # Inject chapter_count and variant hints into every entry
     from src.extraction.fact_validator import get_name_variant_hint
     for name, entry in entries.items():
@@ -343,7 +409,7 @@ def _sort_by_hierarchy(entries: list[dict]) -> list[dict]:
 
 async def get_concept_detail(novel_id: str, name: str) -> dict | None:
     """Get full detail for a concept entry. `name` may be a user-renamed name."""
-    facts = await chapter_fact_store.get_all_chapter_facts(novel_id)
+    facts = await _load_facts_with_chapter_num(novel_id)
     c_renames, c_recat, c_deleted = await _load_concept_overrides(novel_id)
     # `name` is the display name; resolve back to the original extracted name to
     # match against the facts (which store the original).

@@ -49,6 +49,9 @@ export default function ConflictsPage() {
   useEffect(() => {
     if (!novelId) return
     trackEvent("view_conflicts")
+    // 切换小说时清空旧结果与展开状态
+    setData(null)
+    setExpandedIdx(null)
   }, [novelId])
 
   const handleCheck = useCallback(async () => {
@@ -83,6 +86,11 @@ export default function ConflictsPage() {
   const toggleExpand = useCallback((idx: number) => {
     setExpandedIdx((prev) => (prev === idx ? null : idx))
   }, [])
+
+  // 严重度筛选变化时，展开索引指向的冲突会改变，重置展开状态
+  useEffect(() => {
+    setExpandedIdx(null)
+  }, [severityFilter])
 
   return (
     <div className="flex-1 overflow-auto">

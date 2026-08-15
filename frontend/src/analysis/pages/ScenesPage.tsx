@@ -28,10 +28,20 @@ export default function ScenesPage() {
   const [sceneError, setSceneError] = useState(false)
   const [activeSceneIndex, setActiveSceneIndex] = useState(0)
   const sceneCacheRef = useRef(new Map<number, Scene[]>())
+  const cacheNovelIdRef = useRef<string | null>(null)
+  const loadTokenRef = useRef(0)
 
   useEffect(() => {
     if (!novelId) return
     let cancelled = false
+    // 切换小说时清空场景缓存与旧状态，避免跨小说污染
+    if (cacheNovelIdRef.current !== novelId) {
+      cacheNovelIdRef.current = novelId
+      sceneCacheRef.current.clear()
+      setScenes([])
+      setActiveSceneIndex(0)
+      setLoading(true)
+    }
     Promise.all([
       fetchNovel(novelId).catch(() => null),
       fetchChapters(novelId).catch(() => ({ chapters: [] as Chapter[] })),
@@ -49,6 +59,7 @@ export default function ScenesPage() {
 
   const loadScenes = useCallback((chapterNum: number) => {
     if (!novelId) return
+    const token = ++loadTokenRef.current
     setScenesLoading(true)
     setSceneError(false)
 
@@ -62,11 +73,13 @@ export default function ScenesPage() {
 
     fetchChapterScenes(novelId, chapterNum)
       .then((resp) => {
+        if (token !== loadTokenRef.current) return
         setScenes(resp.scenes)
         setActiveSceneIndex(0)
         sceneCacheRef.current.set(chapterNum, resp.scenes)
       })
       .catch(() => {
+        if (token !== loadTokenRef.current) return
         setSceneError(true)
         setScenes([])
       })

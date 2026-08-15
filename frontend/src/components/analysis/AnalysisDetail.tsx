@@ -15,14 +15,16 @@ interface Props {
   onBack: () => void;
   onNavigate: (key: SidebarKey) => void;
   onOpenApiKey: () => void;
+  /** 跳转到写作页指定章节（"前往原文"） */
+  onOpenChapter: (storyId: number, chapter: number) => void;
 }
 
-export default function AnalysisDetail({ storyId, onBack, onNavigate, onOpenApiKey }: Props) {
+export default function AnalysisDetail({ storyId, onBack, onNavigate, onOpenApiKey, onOpenChapter }: Props) {
   return (
     <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
       <Sidebar active="settings" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
       <main className="flex-1 min-w-0 rounded-xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
-        <AnalysisWorkspace novelId={String(storyId)} onBack={onBack} />
+        <AnalysisWorkspace novelId={String(storyId)} onBack={onBack} onOpenChapter={onOpenChapter} />
       </main>
     </div>
   );

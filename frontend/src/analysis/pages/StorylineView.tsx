@@ -134,6 +134,12 @@ export default function StorylineView({
     return () => clearTimeout(t)
   }, [toast])
 
+  // 切换小说时重置角色选择状态，避免残留旧小说角色
+  useEffect(() => {
+    setInitialized(false)
+    setSelectedChars([])
+  }, [novelId])
+
   // Auto-select top N on first load
   useEffect(() => {
     if (initialized || sortedCharacters.length === 0) return

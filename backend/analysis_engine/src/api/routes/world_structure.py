@@ -47,7 +47,7 @@ async def _redetect_genre(novel_id: str, agent) -> None:
             ),
             {"novel_id": novel_id},
         )
-        rows = await cursor.fetchall()
+        rows = cursor.fetchall()
     finally:
         await conn.close()
 

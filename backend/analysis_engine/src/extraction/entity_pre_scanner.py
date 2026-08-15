@@ -116,9 +116,10 @@ _STOPWORDS: set[str] = {
 }
 
 # Patterns to strip from candidates (e.g., "宋江道" -> "宋江")
+# 组1 非贪婪 + 多字后缀在前：避免 "韩立说道" 被贪婪回溯误拆成 "韩立说"+"道"（产生假实体）
 _DIALOGUE_VERB_SUFFIX = re.compile(
-    r'^([\u4e00-\u9fff]{2,6})'
-    r'(道|说|曰|笑道|叫道|问道|答道|喝道|叹道|骂道|喊道|怒道|惊道|忙道|急道)$'
+    r'^([\u4e00-\u9fff]{2,6}?)'
+    r'(说道|笑道|叫道|问道|答道|喝道|叹道|骂道|喊道|怒道|惊道|忙道|急道|道|说|曰)$'
 )
 
 # ---------------------------------------------------------------------------
@@ -705,13 +706,18 @@ class EntityPreScanner:
         by_name: dict[str, EntityDictEntry] = {c.name: c for c in candidates}
 
         # Update entity types from LLM
+        _VALID_TYPES = {"person", "location", "item", "org", "concept", "unknown"}
+        _VALID_CONFIDENCE = {"high", "medium", "low"}
         for entity in llm_result.get("entities", []):
             name = entity.get("name", "")
             if name in by_name:
-                if entity.get("type"):
-                    by_name[name].entity_type = entity["type"]
-                if entity.get("confidence"):
-                    by_name[name].confidence = entity["confidence"]
+                raw_type = entity.get("type")
+                # 白名单校验：LLM 可能返回对象/非法值，非法则忽略（避免写库失败）
+                if isinstance(raw_type, str) and raw_type in _VALID_TYPES:
+                    by_name[name].entity_type = raw_type
+                raw_conf = entity.get("confidence")
+                if isinstance(raw_conf, str) and raw_conf in _VALID_CONFIDENCE:
+                    by_name[name].confidence = raw_conf
 
         # Process alias groups — only include names that actually exist
         # in the candidate list. LLMs sometimes hallucinate alias group

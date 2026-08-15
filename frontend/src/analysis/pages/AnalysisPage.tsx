@@ -4,7 +4,6 @@ import { BookOpen, Loader2 } from "lucide-react"
 import {
   checkEnvironment,
   clearAnalysisData,
-  fetchCostEstimate,
   fetchEntityDictionary,
   fetchNovel,
   fetchPrescanStatus,
@@ -14,8 +13,7 @@ import {
   startAnalysis,
   triggerPrescan,
 } from "@/api/client"
-import type { CostEstimate, EntityDictItem, Novel, PrescanStatus } from "@/api/types"
-import { CostPreviewDialog } from "@/components/shared/CostPreviewDialog"
+import type { EntityDictItem, Novel, PrescanStatus } from "@/api/types"
 import { NovelOverviewCard } from "@/components/shared/NovelOverviewCard"
 import { useAnalysisStore } from "@/stores/analysisStore"
 import { useLlmInfoStore, formatLlmLabel } from "@/stores/llmInfoStore"
@@ -38,7 +36,6 @@ import {
 } from "@/components/ui/alert-dialog"
 import { StatCard } from "./analysisPage/StatCard"
 import { PrescanCard } from "./analysisPage/PrescanCard"
-import { formatTokens, formatDuration } from "./analysisPage/constants"
 
 export default function AnalysisPage() {
   const { novelId } = useParams<{ novelId: string }>()
@@ -56,12 +53,6 @@ export default function AnalysisPage() {
   const [rangeEnd, setRangeEnd] = useState(1)
   const [showRangeMode, setShowRangeMode] = useState(false)
 
-  // Cost preview dialog (cloud mode)
-  const [showCostPreview, setShowCostPreview] = useState(false)
-  const [costEstimate, setCostEstimate] = useState<CostEstimate | null>(null)
-  const [costLoading, setCostLoading] = useState(false)
-  const [pendingForce, setPendingForce] = useState(false)
-
   // Re-analysis confirmation
   const [showReanalyzeConfirm, setShowReanalyzeConfirm] = useState(false)
 
@@ -73,12 +64,6 @@ export default function AnalysisPage() {
   const [retrying, setRetrying] = useState(false)
   const prevRetryProgressRef = useRef<typeof retryProgress>(null)
 
-  // Budget alert state
-  const [budgetToast, setBudgetToast] = useState<string | null>(null)
-  const [showBudgetExceeded, setShowBudgetExceeded] = useState(false)
-  const budgetWarning80Ref = useRef(false)
-  const budgetWarning100Ref = useRef(false)
-
   // Prescan state
   const [prescanStatus, setPrescanStatus] = useState<PrescanStatus>("pending")
   const [prescanEntityCount, setPrescanEntityCount] = useState(0)
@@ -86,6 +71,9 @@ export default function AnalysisPage() {
   const [prescanLoading, setPrescanLoading] = useState(false)
   const [prescanExpanded, setPrescanExpanded] = useState(false)
   const prescanPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  // 当前 novelId 引用：用于在异步回调里判断是否已切换小说（防跨小说污染）
+  const novelIdRef = useRef<string | null>(null)
+  novelIdRef.current = novelId ?? null
 
   const {
     task,
@@ -93,16 +81,12 @@ export default function AnalysisPage() {
     currentChapter,
     totalChapters,
     stats,
-    costStats,
-    timingStats,
-    qualitySummary,
     stageLabel,
     llmModel: wsLlmModel,
     llmProvider: wsLlmProvider,
     failedChapters,
     retryProgress,
     setTask,
-    setQualitySummary,
     resetProgress,
     connectWs,
     disconnectWs,
@@ -123,33 +107,15 @@ export default function AnalysisPage() {
   const isCancelled = task?.status === "cancelled"
   const isActive = isRunning || isPaused
 
-  // Budget threshold checks during analysis
-  useEffect(() => {
-    if (!costStats?.is_cloud || costStats.monthly_budget_cny <= 0) return
-    const pct = costStats.monthly_used_cny / costStats.monthly_budget_cny
-    if (pct >= 1 && !budgetWarning100Ref.current) {
-      budgetWarning100Ref.current = true
-      setShowBudgetExceeded(true)
-    } else if (pct >= 0.8 && !budgetWarning80Ref.current) {
-      budgetWarning80Ref.current = true
-      const remaining = costStats.monthly_budget_cny - costStats.monthly_used_cny
-      setBudgetToast(`本月云端预算已用 ${Math.round(pct * 100)}%，剩余 ¥${Math.max(0, remaining).toFixed(2)}`)
-      setTimeout(() => setBudgetToast(null), 5000)
-    }
-  }, [costStats])
-
   // Reload data when retry completes (retryProgress: non-null → null)
   useEffect(() => {
     const wasRetrying = prevRetryProgressRef.current !== null
     prevRetryProgressRef.current = retryProgress
     if (wasRetrying && retryProgress === null && novelId) {
       // Retry finished — reload task & failed chapters
-      getLatestAnalysisTask(novelId).then(({ task: t, stats: s, quality: q, failed_chapters: fc }) => {
-        if (t) {
-          setTask(t)
-          setQualitySummary(q ?? null)
-          if (s) useAnalysisStore.setState({ stats: s })
-        }
+      getLatestAnalysisTask(novelId).then(({ task: t, stats: s, failed_chapters: fc }) => {
+        if (t) setTask(t)
+        if (s) useAnalysisStore.setState({ stats: s })
         useAnalysisStore.setState({
           failedChapters: (fc ?? []).map((f) => ({
             chapter: f.chapter_num,
@@ -160,24 +126,18 @@ export default function AnalysisPage() {
         })
       }).catch(() => {})
     }
-  }, [retryProgress, novelId, setTask, setQualitySummary])
-
-  // Reset budget warning refs when starting new analysis
-  useEffect(() => {
-    if (isRunning) {
-      budgetWarning80Ref.current = false
-      budgetWarning100Ref.current = false
-    }
-  }, [isRunning])
+  }, [retryProgress, novelId, setTask])
 
   // Load prescan data (status + entities if completed)
   const loadPrescanData = useCallback(async (nId: string) => {
     try {
       const res = await fetchPrescanStatus(nId)
+      if (novelIdRef.current !== nId) return
       setPrescanStatus(res.status)
       setPrescanEntityCount(res.entity_count)
       if (res.status === "completed" && res.entity_count > 0) {
         const dict = await fetchEntityDictionary(nId, undefined, 50)
+        if (novelIdRef.current !== nId) return
         setPrescanEntities(dict.data)
       }
     } catch {
@@ -232,7 +192,7 @@ export default function AnalysisPage() {
 
     async function load() {
       try {
-        const [n, { task: latestTask, stats: latestStats, quality: latestQuality, timing: latestTiming, failed_chapters: latestFailed, retry_progress: latestRetry }, envCheck] = await Promise.all([
+        const [n, { task: latestTask, stats: latestStats, failed_chapters: latestFailed, retry_progress: latestRetry }, envCheck] = await Promise.all([
           fetchNovel(novelId!),
           getLatestAnalysisTask(novelId!),
           checkEnvironment().catch(() => null),
@@ -248,7 +208,6 @@ export default function AnalysisPage() {
         setRangeEnd(n.total_chapters)
         if (latestTask) {
           setTask(latestTask)
-          setQualitySummary(latestQuality ?? null)
           // Load failed chapters from REST
           if (latestFailed && latestFailed.length > 0) {
             useAnalysisStore.setState({
@@ -275,7 +234,6 @@ export default function AnalysisPage() {
               totalChapters: total,
               progress: total > 0 ? Math.round((done / total) * 100) : 0,
               ...(restHasMore ? { stats: latestStats } : {}),
-              ...(latestTiming ? { timingStats: latestTiming } : {}),
             })
             connectWs(novelId!)
           } else if ((latestTask.status === "completed" || latestTask.status === "completed_with_errors") && latestStats) {
@@ -333,6 +291,7 @@ export default function AnalysisPage() {
     prescanPollRef.current = setInterval(async () => {
       try {
         const res = await fetchPrescanStatus(novelId)
+        if (novelIdRef.current !== novelId) return
         setPrescanStatus(res.status)
         setPrescanEntityCount(res.entity_count)
         if (res.status === "completed" || res.status === "failed") {
@@ -342,6 +301,7 @@ export default function AnalysisPage() {
           }
           if (res.status === "completed" && res.entity_count > 0) {
             const dict = await fetchEntityDictionary(novelId, undefined, 50)
+            if (novelIdRef.current !== novelId) return
             setPrescanEntities(dict.data)
           }
         }
@@ -365,7 +325,8 @@ export default function AnalysisPage() {
     function handleVisibilityChange() {
       if (document.visibilityState !== "visible") return
       // Re-fetch task status and reconnect WS if needed
-      getLatestAnalysisTask(novelId!).then(({ task: latestTask, stats: latestStats, timing: latestTiming }) => {
+      getLatestAnalysisTask(novelId!).then(({ task: latestTask, stats: latestStats }) => {
+        if (novelIdRef.current !== novelId) return
         if (latestTask) {
           setTask(latestTask)
           if (latestTask.status === "running" || latestTask.status === "paused") {
@@ -376,7 +337,6 @@ export default function AnalysisPage() {
               totalChapters: total,
               progress: total > 0 ? Math.round((done / total) * 100) : 0,
               ...(latestStats ? { stats: latestStats } : {}),
-              ...(latestTiming ? { timingStats: latestTiming } : {}),
             })
             connectWs(novelId!)
           }
@@ -422,36 +382,10 @@ export default function AnalysisPage() {
   const handleStartAnalysis = useCallback(
     async (force = false) => {
       if (!novelId || !novel) return
-      // Cloud mode: show cost preview first
-      setPendingForce(force)
-      setCostLoading(true)
-      setCostEstimate(null)
-      try {
-        const est = await fetchCostEstimate(
-          novelId,
-          showRangeMode ? rangeStart : undefined,
-          showRangeMode ? rangeEnd : undefined,
-        )
-        if (est.is_cloud) {
-          setCostEstimate(est)
-          setShowCostPreview(true)
-          return
-        }
-      } catch {
-        // If estimate fails, proceed anyway (local mode or network issue)
-      } finally {
-        setCostLoading(false)
-      }
-      // Local mode: start directly
       doStartAnalysis(force)
     },
-    [novelId, novel, showRangeMode, rangeStart, rangeEnd, doStartAnalysis],
+    [novelId, novel, doStartAnalysis],
   )
-
-  const handleCostConfirm = useCallback(() => {
-    setShowCostPreview(false)
-    doStartAnalysis(pendingForce)
-  }, [pendingForce, doStartAnalysis])
 
   const handlePause = useCallback(async () => {
     if (!task) return
@@ -638,14 +572,6 @@ export default function AnalysisPage() {
                     {stageLabel}
                   </span>
                 )}
-                {timingStats && (
-                  <span className="flex flex-wrap gap-x-3">
-                    <span>本章 {formatDuration(timingStats.last_chapter_ms)}</span>
-                    <span>均速 {formatDuration(timingStats.avg_chapter_ms)}/章</span>
-                    <span>已用 {formatDuration(timingStats.elapsed_total_ms)}</span>
-                    <span>预计剩余 {formatDuration(timingStats.eta_ms)}</span>
-                  </span>
-                )}
               </div>
             </div>
 
@@ -654,40 +580,6 @@ export default function AnalysisPage() {
               <StatCard label="关系" value={stats.relations} />
               <StatCard label="事件" value={stats.events} />
             </div>
-
-            {costStats?.is_cloud && (
-              <div className="rounded-md border p-3 space-y-1.5 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">已用 Token</span>
-                  <span className="font-mono text-xs">
-                    {formatTokens(costStats.total_input_tokens)} 入 / {formatTokens(costStats.total_output_tokens)} 出
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">已花费</span>
-                  <span>
-                    ¥{costStats.total_cost_cny}
-                    <span className="text-muted-foreground text-xs ml-1">(${costStats.total_cost_usd})</span>
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">预估剩余</span>
-                  <span>
-                    ¥{costStats.estimated_remaining_cny}
-                    <span className="text-muted-foreground text-xs ml-1">(${costStats.estimated_remaining_usd})</span>
-                  </span>
-                </div>
-                <div className="flex justify-between border-t pt-1.5 font-medium">
-                  <span>预估总计</span>
-                  <span>
-                    ¥{(costStats.total_cost_cny + costStats.estimated_remaining_cny).toFixed(2)}
-                    <span className="text-muted-foreground text-xs ml-1">
-                      (${(costStats.total_cost_usd + costStats.estimated_remaining_usd).toFixed(4)})
-                    </span>
-                  </span>
-                </div>
-              </div>
-            )}
 
             <div className="flex gap-2">
               {isRunning && (
@@ -731,42 +623,6 @@ export default function AnalysisPage() {
             <p className="text-muted-foreground text-sm">
               已分析第 {task?.chapter_start} - {task?.chapter_end} 章
             </p>
-            {task?.timing_summary && (
-              <div className="rounded-md border p-3 text-sm flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
-                <span>总耗时 {formatDuration(task.timing_summary.total_ms)}</span>
-                <span>均速 {formatDuration(task.timing_summary.avg_chapter_ms)}/章</span>
-                <span>最快 {formatDuration(task.timing_summary.min_chapter_ms)}</span>
-                <span>最慢 {formatDuration(task.timing_summary.max_chapter_ms)}</span>
-              </div>
-            )}
-            {qualitySummary && (totalChapters > 0) && (
-              <div className="rounded-md border p-3 text-sm space-y-1">
-                <span className="text-muted-foreground text-xs font-medium">分析质量</span>
-                <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-muted-foreground">
-                  <span>{totalChapters - (qualitySummary.truncated_chapters + qualitySummary.segmented_chapters)} 章完整提取</span>
-                  {qualitySummary.truncated_chapters > 0 && (
-                    <span className="text-yellow-600 dark:text-yellow-400">
-                      {qualitySummary.truncated_chapters} 章被截断（Token不足）
-                    </span>
-                  )}
-                  {qualitySummary.segmented_chapters > 0 && (
-                    <span>{qualitySummary.segmented_chapters} 章使用分段提取</span>
-                  )}
-                </div>
-              </div>
-            )}
-            {costStats?.is_cloud && costStats.total_cost_usd > 0 && (
-              <div className="rounded-md border p-3 text-sm flex justify-between">
-                <span className="text-muted-foreground">本次分析费用</span>
-                <span className="font-medium">
-                  ¥{costStats.total_cost_cny}
-                  <span className="text-muted-foreground text-xs ml-1">(${costStats.total_cost_usd})</span>
-                  <span className="text-muted-foreground text-xs ml-2">
-                    {formatTokens(costStats.total_input_tokens + costStats.total_output_tokens)} tokens
-                  </span>
-                </span>
-              </div>
-            )}
             <div className="flex gap-2">
               <Button variant="outline" onClick={handleReanalyze}>
                 重新分析
@@ -824,6 +680,7 @@ export default function AnalysisPage() {
                       await retryFailedChapters(novelId)
                     } catch (err) {
                       setError(`重试失败: ${String(err)}`)
+                    } finally {
                       setRetrying(false)
                     }
                   }}
@@ -894,9 +751,28 @@ export default function AnalysisPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <p className="text-muted-foreground text-sm">
-              使用 AI 逐章分析小说，提取人物、关系、地点、事件、物品、组织等结构化信息。已完成的章节将自动跳过。
-            </p>
+            {progress === 0 && !isCompleted && !isCancelled && (
+              /* 未分析空状态：两步流程引导 */
+              <div className="space-y-2.5">
+                <div className="flex items-start gap-3">
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[11px] font-bold text-emerald-700">1</span>
+                  <p className="text-sm text-stone-600">
+                    <b className="font-medium text-stone-800">实体预扫描</b>（推荐）——先快速扫一遍全书，锁定人物、地名的标准名，让后续提取更准确。在上方卡片点「开始扫描」。
+                  </p>
+                </div>
+                <div className="flex items-start gap-3">
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[11px] font-bold text-emerald-700">2</span>
+                  <p className="text-sm text-stone-600">
+                    <b className="font-medium text-stone-800">逐章分析</b>——AI 逐章提取人物、关系、地点、事件、物品、组织。已完成的章节会自动跳过，随时可暂停续跑。
+                  </p>
+                </div>
+              </div>
+            )}
+            {!(progress === 0 && !isCompleted && !isCancelled) && (
+              <p className="text-muted-foreground text-sm">
+                使用 AI 逐章分析小说，提取人物、关系、地点、事件、物品、组织等结构化信息。已完成的章节将自动跳过。
+              </p>
+            )}
 
             {/* Range toggle */}
             <div className="flex items-center gap-2">
@@ -1018,42 +894,6 @@ export default function AnalysisPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      {/* Cost preview dialog (cloud mode) */}
-      <CostPreviewDialog
-        open={showCostPreview}
-        onOpenChange={setShowCostPreview}
-        estimate={costEstimate}
-        loading={costLoading}
-        onConfirm={handleCostConfirm}
-      />
-
-      {/* Budget exceeded dialog (100%) */}
-      <AlertDialog open={showBudgetExceeded} onOpenChange={setShowBudgetExceeded}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>已达月度预算上限</AlertDialogTitle>
-            <AlertDialogDescription>
-              本月云端 AI 消费已达预算上限 ¥{costStats?.monthly_budget_cny?.toFixed(0)}。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <Button variant="outline" onClick={() => { setShowBudgetExceeded(false); handlePause() }}>
-              暂停分析
-            </Button>
-            <Button variant="outline" onClick={() => setShowBudgetExceeded(false)}>
-              继续分析
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Budget toast (80%) */}
-      {budgetToast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-yellow-50 dark:bg-yellow-950/80 text-yellow-800 dark:text-yellow-200 border border-yellow-200 dark:border-yellow-800 rounded-lg px-4 py-2 text-sm shadow-lg">
-          {budgetToast}
-        </div>
-      )}
     </div>
   )
 }

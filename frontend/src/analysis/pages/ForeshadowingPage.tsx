@@ -21,6 +21,9 @@ export default function ForeshadowingPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
+  // 章节范围筛选（只显示埋设/回收章节落在范围内的伏笔）
+  const [chapterStart, setChapterStart] = useState<number | null>(null)
+  const [chapterEnd, setChapterEnd] = useState<number | null>(null)
 
   useEffect(() => {
     if (!novelId) return
@@ -29,7 +32,10 @@ export default function ForeshadowingPage() {
     setError(null)
     trackEvent("view_foreshadowing")
 
-    Promise.all([fetchForeshadowing(novelId), fetchNovel(novelId).catch(() => null)])
+    Promise.all([
+      fetchForeshadowing(novelId, chapterStart ?? undefined, chapterEnd ?? undefined),
+      fetchNovel(novelId).catch(() => null),
+    ])
       .then(([res, novel]) => {
         if (cancelled) return
         setItems(res.foreshadowing)
@@ -43,7 +49,7 @@ export default function ForeshadowingPage() {
       })
 
     return () => { cancelled = true }
-  }, [novelId])
+  }, [novelId, chapterStart, chapterEnd])
 
   const filtered = useMemo(() => {
     if (statusFilter === "all") return items
@@ -63,18 +69,10 @@ export default function ForeshadowingPage() {
     return `隔 ${age} 章`
   }, [totalChapters])
 
-  if (loading) {
+  if (loading && items.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center">
         <p className="text-stone-400">正在整理伏笔…</p>
-      </div>
-    )
-  }
-
-  if (error) {
-    return (
-      <div className="flex-1 flex items-center justify-center">
-        <p className="text-red-500">{error}</p>
       </div>
     )
   }
@@ -94,20 +92,31 @@ export default function ForeshadowingPage() {
         </span>
       </div>
 
-      <div className="max-w-3xl mx-auto p-6 space-y-4">
-        {/* Summary */}
-        <div className="flex items-center gap-2">
-          {(["pending", "paid_off", "dropped"] as const).map((s) =>
-            counts[s] > 0 ? (
-              <span key={s} className={cn("rounded-full px-2.5 py-0.5 text-[11px] font-medium", STATUS_CONFIG[s].bg, STATUS_CONFIG[s].color)}>
-                {STATUS_CONFIG[s].label}
-                <b className="font-display ml-1">{counts[s]}</b>
-              </span>
-            ) : null,
-          )}
+      <div className="max-w-3xl mx-auto p-6 space-y-5">
+        {/* 统计卡行（设计稿 S4）：待回收/已回收/已废弃 */}
+        <div className="flex gap-2.5">
+          {([
+            { key: "pending", label: "待回收", numCls: "text-amber-600" },
+            { key: "paid_off", label: "已回收", numCls: "text-emerald-700" },
+            { key: "dropped", label: "已废弃", numCls: "text-stone-400" },
+          ] as const).map((s) => (
+            <button
+              key={s.key}
+              onClick={() => setStatusFilter(statusFilter === s.key ? "all" : s.key)}
+              className={cn(
+                "flex-1 rounded-xl border px-4 py-3 text-center transition-all",
+                statusFilter === s.key
+                  ? "border-emerald-300 bg-emerald-50/50"
+                  : "border-stone-200/80 bg-[var(--c-surface)] hover:border-emerald-200",
+              )}
+            >
+              <div className={cn("font-display text-2xl font-bold", s.numCls)}>{counts[s.key]}</div>
+              <div className="mt-0.5 text-[10px] uppercase tracking-wider text-stone-400">{s.label}</div>
+            </button>
+          ))}
         </div>
 
-        {/* Filter */}
+        {/* Filter + 章节范围筛选（warm-editorial） */}
         <div className="flex items-center gap-1.5">
           <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-stone-400">筛选</span>
           {(["all", "pending", "paid_off", "dropped"] as StatusFilter[]).map((f) => (
@@ -120,9 +129,46 @@ export default function ForeshadowingPage() {
               {f === "all" ? "全部" : STATUS_CONFIG[f]?.label ?? f}
             </Button>
           ))}
+          <div className="ml-auto flex items-center gap-1.5 text-xs text-stone-500">
+            <span className="text-[10px] uppercase tracking-wider text-stone-400">章节</span>
+            <input
+              type="number"
+              min={1}
+              value={chapterStart ?? ""}
+              onChange={(e) => setChapterStart(e.target.value ? Number(e.target.value) : null)}
+              placeholder="起"
+              className="w-14 rounded-md border border-stone-200 bg-[var(--c-surface)] px-1.5 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-300"
+            />
+            <span className="text-stone-300">–</span>
+            <input
+              type="number"
+              min={1}
+              value={chapterEnd ?? ""}
+              onChange={(e) => setChapterEnd(e.target.value ? Number(e.target.value) : null)}
+              placeholder="止"
+              className="w-14 rounded-md border border-stone-200 bg-[var(--c-surface)] px-1.5 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-300"
+            />
+            {(chapterStart || chapterEnd) && (
+              <button
+                onClick={() => { setChapterStart(null); setChapterEnd(null); }}
+                className="text-stone-400 hover:text-rose-500 transition"
+                title="清除章节筛选"
+              >
+                ✕
+              </button>
+            )}
+          </div>
         </div>
 
-        {filtered.length === 0 ? (
+        {error ? (
+          <div className="flex flex-col items-center justify-center gap-2 py-14 text-red-500">
+            <p className="text-xs">{error}</p>
+          </div>
+        ) : loading ? (
+          <div className="flex items-center justify-center py-14 text-stone-400">
+            <p className="text-xs">正在加载…</p>
+          </div>
+        ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2.5 py-14 text-stone-400">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-100">
               <Flag size={20} strokeWidth={1.5} className="text-stone-300" />
@@ -134,30 +180,45 @@ export default function ForeshadowingPage() {
             </p>
           </div>
         ) : (
-          <div className="space-y-2">
-            {filtered.map((f) => {
-              const cfg = STATUS_CONFIG[f.status] ?? STATUS_CONFIG.dropped
-              return (
-                <div key={f.name} className="rounded-xl border border-stone-200/80 p-3.5 space-y-1.5 transition-colors hover:border-emerald-200 hover:bg-emerald-50/30">
-                  <div className="flex items-center gap-2">
-                    <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium", cfg.bg, cfg.color)}>
-                      {cfg.label}
-                    </span>
-                    <span className="text-sm font-medium text-stone-900">{f.name}</span>
-                    <span className="ml-auto flex-shrink-0 text-[10px] text-stone-400">
-                      第{f.first_chapter}章{f.last_chapter !== f.first_chapter ? ` - ${f.last_chapter}章` : ""}
-                      {ageText(f.last_chapter) && <span className="ml-1">· {ageText(f.last_chapter)}</span>}
-                    </span>
+          /* 时间轴布局（设计稿 S4）：左侧竖线 + 节点圆点 + 伏笔卡 */
+          <div className="relative pl-7">
+            {/* 时间轴线 */}
+            <div className="absolute left-[7px] top-1.5 bottom-1.5 w-[1.5px] bg-stone-200" />
+            <div className="space-y-3.5">
+              {filtered.map((f) => {
+                const cfg = STATUS_CONFIG[f.status] ?? STATUS_CONFIG.dropped
+                const paid = f.status === "paid_off" || f.status === "dropped"
+                return (
+                  <div key={f.name} className="relative">
+                    {/* 节点圆点 */}
+                    <span
+                      className={cn(
+                        "absolute -left-7 top-3.5 h-[9px] w-[9px] rounded-full border-2 bg-[var(--c-surface)]",
+                        paid ? "border-stone-300" : "border-[var(--c-brand)]",
+                      )}
+                    />
+                    <div className="rounded-xl border border-stone-200/80 bg-[var(--c-surface)] p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-[0_10px_24px_-12px_rgba(24,39,32,0.14)]">
+                      <div className="flex items-center gap-2">
+                        <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium", cfg.bg, cfg.color)}>
+                          {cfg.label}
+                        </span>
+                        <span className="font-display text-[15px] font-bold text-stone-900">{f.name}</span>
+                        <span className="ml-auto flex-shrink-0 text-[10px] text-stone-400">
+                          第{f.first_chapter}章{f.last_chapter !== f.first_chapter ? ` - ${f.last_chapter}章` : ""}
+                          {ageText(f.last_chapter) && <span className="ml-1">· {ageText(f.last_chapter)}</span>}
+                        </span>
+                      </div>
+                      {f.content && <p className="mt-2 text-[13px] leading-relaxed text-stone-600">{f.content}</p>}
+                      {f.related.length > 0 && (
+                        <p className="mt-2 text-xs text-stone-400">
+                          关联：{f.related.slice(0, 6).join("、")}
+                        </p>
+                      )}
+                    </div>
                   </div>
-                  {f.content && <p className="text-sm leading-relaxed text-stone-600">{f.content}</p>}
-                  {f.related.length > 0 && (
-                    <p className="text-xs text-stone-400">
-                      关联：{f.related.slice(0, 6).join("、")}
-                    </p>
-                  )}
-                </div>
-              )
-            })}
+                )
+              })}
+            </div>
           </div>
         )}
       </div>
