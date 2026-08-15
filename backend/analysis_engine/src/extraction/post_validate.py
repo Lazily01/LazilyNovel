@@ -114,6 +114,7 @@ def _clean_alias_artifacts(fact: ChapterFact) -> None:
 # Exact generic-place blacklist (方位词+场所词，LLM 常误当地名).
 _GENERIC_PLACES = frozenset({
     "县里", "村里", "镇上", "城里", "庄里", "山上", "山下", "河边",
+    "小河边", "大河边", "路边", "井边", "田边", "水边", "岸边", "海边",
     "门口", "门外", "屋内", "屋里", "院外", "院内", "家里", "门外",
     "城外", "省内", "市里",
     # 抽象概念（prompt 明令禁止当地名）
