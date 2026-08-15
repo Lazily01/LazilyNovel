@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     # ─── 上传 / 限制 ──────────────────────────────────────
     max_upload_bytes: int = 10 * 1024 * 1024  # 10MB
     max_character_profile_chars: int = 20000
-    max_imported_novel_chars: int = 5_000_000  # 500万字，长篇小说也装得下
+    max_imported_novel_chars: int = 10_000_000  # 1000万字，超长网文也装得下
     max_import_zip_bytes: int = 500 * 1024 * 1024  # 500MB
     max_import_file_bytes: int = 500 * 1024 * 1024  # 电子书文件导入上限（txt/epub/mobi/azw3）
     max_ref_images_per_level: int = 4
