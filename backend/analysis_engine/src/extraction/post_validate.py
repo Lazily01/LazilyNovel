@@ -126,7 +126,8 @@ _NUMERAL_START = re.compile(r"^[0-9一二三四五六七八九十百千万两]+"
 _QUANTIFIER_START = ("某", "各", "每", "几", "数")
 # "一个破旧山洞" — measure-word prefix (一个/几个/一座…) even without 的.
 _MEASURE_PREFIX = re.compile(
-    r"^(一个|几个|某个|数个|一名|一座|一条|一间|一片|一处|一些|有位)"
+    r"^(一个|几个|某个|数个|一名|一座|一条|一间|一片|一处|一些|有位|"
+    r"那[爿座间片栋条个处])"
 )
 
 
