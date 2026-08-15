@@ -320,14 +320,8 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate }: Pr
       <Sidebar
         active="home"
         onChange={(key) => {
-          if (key === 'novel') {
-            onNavigate('novel');
-            return;
-          }
-          if (key === 'settings') {
-            onNavigate('settings');
-            return;
-          }
+          if (key === 'home') return;
+          onNavigate(key);
         }}
         onOpenApiKey={onOpenApiKey}
       />

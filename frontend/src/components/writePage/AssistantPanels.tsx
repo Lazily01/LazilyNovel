@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
 import {
   BrainCircuit,
   CheckCircle2,
+  ClipboardCheck,
   Loader2,
   MessageCircle,
   PanelRightClose,
@@ -23,9 +24,10 @@ import type { SaveState } from './types';
 import AppModal from '../shared/AppModal';
 import ForeshadowingPanel from './ForeshadowingPanel';
 import AssistantChatPanel, { type ChatQuote } from './AssistantChatPanel';
+import CheckupPanel from './CheckupPanel';
 import MemoryDashboard from './MemoryDashboard';
 
-type AssistantTab = 'analysis' | 'chat';
+type AssistantTab = 'analysis' | 'chat' | 'checkup';
 
 // ─── TopBar ──────────────────────────────────────
 interface TopBarProps {
@@ -153,8 +155,8 @@ export function RightAssistant({
 
   if (collapsed) {
     return (
-      <aside className="hidden xl:flex w-10 shrink-0 h-full rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col items-center py-2 gap-1.5">
-        <button onClick={onToggle} title="展开 AI 助手" className="w-8 h-8 rounded-lg text-stone-500 hover:bg-stone-100 hover:text-stone-900 flex items-center justify-center transition shrink-0">
+      <aside className="assistant-shell hidden h-full w-10 shrink-0 flex-col items-center gap-1.5 border-l border-stone-200 bg-white py-2 xl:flex">
+        <button onClick={onToggle} title="展开 AI 助手" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-stone-500 transition hover:bg-stone-50 hover:text-stone-900">
           <PanelRightOpen size={15} />
         </button>
       </aside>
@@ -162,30 +164,30 @@ export function RightAssistant({
   }
 
   return (
-    <aside className={`${mobile ? 'flex' : 'hidden xl:flex'} w-full h-full rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden`}>
-      {/* 头部：品牌标 + 衬线标题 + Tab 切换 + 收起 */}
-      <div className="px-3 pt-3 border-b border-stone-100 shrink-0">
-        <div className="flex items-center justify-between mb-2">
-          <span className="flex items-center gap-1.5">
-            <span className="flex h-[22px] w-[22px] items-center justify-center rounded-[7px] bg-gradient-to-br from-emerald-500 to-emerald-700">
-              <Sparkles size={12} className="text-white" />
-            </span>
-            <span className="font-display text-[13.5px] font-bold text-stone-900">AI 助手</span>
-          </span>
-          <div className="flex items-center gap-1">
-            <button onClick={onToggle} title="收起" className="p-1 rounded text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition shrink-0">
-              <PanelRightClose size={14} />
-            </button>
-          </div>
-        </div>
-        <div className="flex gap-1 rounded-full bg-stone-100 border border-stone-200/60 p-1 mb-2">
-          <TabBtn active={activeTab === 'chat'} onClick={() => { setActiveTab('chat'); setActivePanel(null); }}>
-            <MessageCircle size={11} /> AI 对话
-          </TabBtn>
-          <TabBtn active={activeTab === 'analysis' && !activePanel} onClick={() => { setActiveTab('analysis'); setActivePanel(null); }}>
-            <BrainCircuit size={11} /> 记忆
-          </TabBtn>
-        </div>
+    <aside className={`assistant-shell ${mobile ? 'flex' : 'hidden xl:flex'} h-full w-full flex-col overflow-hidden rounded-lg border-l border-stone-200 bg-white`}>
+      <div className="flex h-16 shrink-0 items-center gap-3 border-b border-stone-200 px-4">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--c-brand)] text-white">
+          <Sparkles size={16} strokeWidth={1.8} />
+        </span>
+        <span className="min-w-0">
+          <span className="block font-display text-[15px] font-bold leading-tight text-stone-900">AI 助手</span>
+          <span className="mt-1 block truncate text-[10px] text-stone-400">理解当前作品与章节</span>
+        </span>
+        <button onClick={onToggle} title="收起助手" className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-stone-400 transition hover:bg-stone-50 hover:text-stone-700">
+          <PanelRightClose size={16} strokeWidth={1.8} />
+        </button>
+      </div>
+
+      <div className="grid h-12 shrink-0 grid-cols-3 gap-1 border-b border-stone-200 px-3 py-1.5" role="tablist" aria-label="助手页面">
+        <TabBtn active={activeTab === 'chat'} onClick={() => { setActiveTab('chat'); setActivePanel(null); }}>
+          <MessageCircle size={14} /> AI 对话
+        </TabBtn>
+        <TabBtn active={activeTab === 'analysis' && !activePanel} onClick={() => { setActiveTab('analysis'); setActivePanel(null); }}>
+          <BrainCircuit size={14} /> 记忆
+        </TabBtn>
+        <TabBtn active={activeTab === 'checkup'} onClick={() => { setActiveTab('checkup'); setActivePanel(null); }}>
+          <ClipboardCheck size={14} /> 体检
+        </TabBtn>
       </div>
 
       {/* 内容区 */}
@@ -210,6 +212,11 @@ export function RightAssistant({
             getChapterContent={getChapterContent}
           />
         </div>
+
+        {/* 体检 Tab：章节机械检查（无需 LLM） */}
+        <div hidden={activeTab !== 'checkup'} className="h-full">
+          <CheckupPanel getChapterContent={getChapterContent} />
+        </div>
       </div>
 
       {/* 详情弹窗：全屏居中大卡片，不再挤在右侧栏 */}
@@ -233,13 +240,16 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
   return (
     <button
       onClick={onClick}
-      className={`flex-1 flex items-center justify-center gap-1.5 h-7 rounded-full text-xs transition-all duration-200 ${
+      role="tab"
+      aria-selected={active}
+      className={`relative flex min-w-0 items-center justify-center gap-1.5 rounded-md px-1 text-[11px] transition-colors ${
         active
-          ? 'bg-white text-stone-900 font-semibold shadow-sm'
-          : 'text-stone-500 hover:text-stone-800'
+          ? 'bg-[var(--c-brand-faint)] font-semibold text-[var(--c-brand)]'
+          : 'text-stone-500 hover:bg-stone-50 hover:text-stone-800'
       }`}
     >
       {children}
+      {active && <span aria-hidden="true" className="absolute inset-x-4 bottom-0 h-0.5 rounded-full bg-[var(--c-brand)]" />}
     </button>
   );
 }

@@ -17,7 +17,7 @@ from app.exceptions import UpstreamError
 
 logger = get_logger("services.market")
 
-_SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "qimao_scrape.mjs"
+_SCRIPT = Path(__file__).resolve().parent.parent.parent / "scripts" / "qimao_scrape.mjs"
 _UA_TIMEOUT = 90  # 单次抓取（curl + 多页递推）最长等待
 
 # 短 TTL 缓存：避免用户连点按钮反复打七猫（ponytail: 简单 dict，容量 32，够用）

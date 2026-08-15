@@ -2,6 +2,7 @@
  * 市场扫榜 + 章节体检 API。
  */
 import { request } from './client';
+import type { Story } from './stories';
 
 // ─── 类型 ──────────────────────────────────────────────
 
@@ -136,7 +137,7 @@ export function createStoryFromCandidate(payload: {
   genre: string;
   description: string;
   outline: string;
-}): Promise<{ id: number } & Record<string, unknown>> {
+}): Promise<Story> {
   return request('/api/market/create-story', { method: 'POST', body: payload });
 }
 
