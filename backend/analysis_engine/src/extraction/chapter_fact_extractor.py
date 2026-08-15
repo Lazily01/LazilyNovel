@@ -321,7 +321,8 @@ class ChapterFactExtractor:
             "5. spatial_relationships：提取地点间的方位(direction)、距离(distance)、包含(contains)、相邻(adjacent)、分隔(separated_by)、地形(terrain)、夹在中间(in_between)、移动路径(travel_path)、规模对比(relative_scale)、聚类(cluster)关系。可选填 distance_class(near/medium/far/very_far) 和 confidence_score(0.0-1.0)\n"
             "6. world_declarations：当文中有世界宏观结构描述时必须提取（区域划分region_division、区域方位region_position、空间层layer_exists如天界/地府/海底、传送通道portal），没有则输出空列表\n"
             "7. new_concepts：功法、丹药、修炼体系、世界观规则等首次出现或有详细介绍的概念，definition 必须详细（2-5句话）\n"
-            "8. 只提取原文明确出现的内容，禁止编造\n"
+            "8. foreshadowing：⚠️必须认真提取本章埋下的伏笔/悬念/预言/反常细节（如神秘物件、意味深长的话、反常行为）。每章通常有1-3条。没有才输出空数组。status: pending=刚埋下/paid_off=本章回收了前文伏笔\n"
+            "9. 只提取原文明确出现的内容，禁止编造\n"
         )
 
     async def extract(

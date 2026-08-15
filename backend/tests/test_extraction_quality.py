@@ -57,3 +57,31 @@ def test_character_roster_section():
 def test_character_roster_empty():
     builder = ContextSummaryBuilder()
     assert builder._build_character_roster_section([]) == ""
+
+
+def test_foreshadowing_ledger_pending_only():
+    builder = ContextSummaryBuilder()
+    facts = [
+        ChapterFact.model_validate({
+            "chapter_id": 3, "novel_id": "n",
+            "foreshadowing": [
+                {"name": "玉佩来历", "content": "神秘玉佩", "status": "pending"},
+                {"name": "旧事", "content": "已回收", "status": "paid_off"},
+            ],
+        }),
+        ChapterFact.model_validate({
+            "chapter_id": 5, "novel_id": "n",
+            "foreshadowing": [
+                {"name": "玉佩来历", "content": "玉佩仍在", "status": "pending"},
+            ],
+        }),
+    ]
+    section = builder._build_foreshadowing_ledger_section(facts)
+    assert "未回收伏笔" in section
+    assert "玉佩来历" in section
+    assert "旧事" not in section  # paid_off 不注入
+
+
+def test_foreshadowing_ledger_empty():
+    builder = ContextSummaryBuilder()
+    assert builder._build_foreshadowing_ledger_section([]) == ""

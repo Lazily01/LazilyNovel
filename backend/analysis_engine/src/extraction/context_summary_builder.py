@@ -191,6 +191,13 @@ class ContextSummaryBuilder:
         if roster_section:
             sections.append(roster_section)
 
+        # Pending-foreshadowing ledger: tells the LLM which planted threads are
+        # still open so it can mark paid_off when this chapter resolves one.
+        # Without this, the LLM cannot recognize cross-chapter resolutions.
+        ledger_section = self._build_foreshadowing_ledger_section(chapter_facts)
+        if ledger_section:
+            sections.append(ledger_section)
+
         if not sections:
             return ""
 
@@ -241,6 +248,52 @@ class ContextSummaryBuilder:
                 lines.append(f"- {name}（别名：{alias_str}）")
             else:
                 lines.append(f"- {name}")
+        return "\n".join(lines)
+
+    def _build_foreshadowing_ledger_section(
+        self, chapter_facts: list[ChapterFact],
+    ) -> str:
+        """Build the open-foreshadowing ledger for context injection.
+
+        Aggregates foreshadowing entries from preceding chapters, keeping only
+        those whose latest status is pending (open threads). Tells the LLM
+        what is still unresolved so it can emit paid_off entries when the
+        current chapter resolves one. Closed/dropped threads are omitted.
+        """
+        if not chapter_facts:
+            return ""
+
+        ledger: dict[str, dict] = {}
+        for fact in chapter_facts:
+            for fs in fact.foreshadowing:
+                name = (fs.name or "").strip()
+                if not name:
+                    continue
+                ch = fact.chapter_id
+                entry = ledger.get(name)
+                if entry is None or ch >= entry["last_chapter"]:
+                    ledger[name] = {
+                        "content": (fs.content or "").strip(),
+                        "status": fs.status or "pending",
+                        "last_chapter": ch,
+                    }
+
+        open_items = [
+            (name, info) for name, info in ledger.items()
+            if info["status"] == "pending"
+        ]
+        if not open_items:
+            return ""
+
+        # Cap to avoid token bloat; order by most recent chapter first.
+        open_items.sort(key=lambda x: -x[1]["last_chapter"])
+        limit = 10
+        lines = [
+            "### 未回收伏笔（若本章揭晓了其中某条，请输出同名伏笔且 status=paid_off）"
+        ]
+        for name, info in open_items[:limit]:
+            content = info["content"][:60]
+            lines.append(f"- {name}：{content}")
         return "\n".join(lines)
 
     def _aggregate_characters(

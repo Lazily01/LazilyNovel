@@ -163,7 +163,18 @@
         ]
       }
     ],
-    "world_declarations": []
+    "world_declarations": [],
+    "foreshadowing": [
+      {
+        "name": "七玄门招收弟子",
+        "content": "三叔提议带韩立参加七玄门内门弟子测试，暗示韩立的人生轨迹将因此改变，此事尚未有结果",
+        "status": "pending",
+        "related": [
+          "韩立",
+          "三叔"
+        ]
+      }
+    ]
   },
   {
     "_comment": "示例2：展示功法/丹药/物品的详细描述提取",
@@ -293,7 +304,17 @@
         ]
       }
     ],
-    "world_declarations": []
+    "world_declarations": [],
+    "foreshadowing": [
+      {
+        "name": "神秘玉佩的来历",
+        "content": "韩立在山村废弃祠堂中得到一枚神秘玉佩，玉佩来历不明，可能暗藏机缘",
+        "status": "pending",
+        "related": [
+          "韩立"
+        ]
+      }
+    ]
   },
   {
     "_comment": "示例3：展示空间关系的丰富提取",

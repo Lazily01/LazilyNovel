@@ -8,6 +8,7 @@
  */
 import { useEffect, useState } from 'react';
 import {
+  BrainCircuit,
   CheckCircle2,
   Loader2,
   MessageCircle,
@@ -177,12 +178,12 @@ export function RightAssistant({
             </button>
           </div>
         </div>
-        <div className="flex gap-1 rounded-full bg-[#f7f3ea] border border-stone-200/60 p-1 mb-2">
+        <div className="flex gap-1 rounded-full bg-stone-100 border border-stone-200/60 p-1 mb-2">
           <TabBtn active={activeTab === 'chat'} onClick={() => { setActiveTab('chat'); setActivePanel(null); }}>
             <MessageCircle size={11} /> AI 对话
           </TabBtn>
           <TabBtn active={activeTab === 'analysis' && !activePanel} onClick={() => { setActiveTab('analysis'); setActivePanel(null); }}>
-            记忆
+            <BrainCircuit size={11} /> 记忆
           </TabBtn>
         </div>
       </div>
@@ -238,7 +239,6 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
           : 'text-stone-500 hover:text-stone-800'
       }`}
     >
-      <span className={`h-[5px] w-[5px] rounded-full ${active ? 'bg-emerald-500' : 'bg-stone-300'}`} />
       {children}
     </button>
   );
