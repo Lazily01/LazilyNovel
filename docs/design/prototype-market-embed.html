@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LazilyNovel · 市场扫榜与新书立项 · 原型</title>
+<style>
+  :root {
+    --c-bg: #f6f2e9;
+    --c-surface: #fdfcf7;
+    --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf;
+    --c-border-strong: #d5ccb6;
+    --c-text: #23211d;
+    --c-text-soft: #6b6557;
+    --c-text-mute: #a49d8c;
+    --c-brand: #10b981;
+    --c-brand-hover: #059669;
+    --c-brand-soft: #d1fae5;
+    --c-brand-faint: #ecfdf5;
+    --c-danger: #ef4444;
+    --c-warning: #f59e0b;
+    --c-info: #3b82f6;
+    --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', serif;
+    --font-sans: 'PingFang SC', 'HarmonyOS Sans', 'Inter', system-ui, sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--c-bg);
+    color: var(--c-text);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .app { display: flex; height: 100vh; padding: 16px; gap: 16px; }
+
+  /* ── 侧边栏 ── */
+  aside {
+    width: 224px; flex-shrink: 0; background: #fff; border: 1px solid var(--c-border);
+    border-radius: 12px; box-shadow: 0 1px 2px rgb(35 33 29 / .05);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .logo-row { height: 64px; padding: 0 16px; border-bottom: 1px solid var(--c-surface-soft); display: flex; align-items: center; gap: 8px; }
+  .logo-box { width: 32px; height: 32px; border-radius: 8px; background: #10b981; color: #fff; font-weight: 900; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .logo-title { font-family: var(--font-display); font-weight: 700; font-size: 14px; }
+  .logo-sub { font-size: 11px; color: var(--c-text-mute); }
+  nav { flex: 1; padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px;
+    font-size: 14px; color: var(--c-text-soft); cursor: pointer; border: none; background: none;
+    text-align: left; width: 100%; transition: all .15s;
+  }
+  .nav-item:hover { background: var(--c-surface-soft); color: var(--c-text); }
+  .nav-item.active { background: var(--c-brand-faint); color: var(--c-brand-hover); font-weight: 600; }
+  .nav-item svg { flex-shrink: 0; }
+  .badge-new { margin-left: auto; font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--c-brand-soft); color: var(--c-brand-hover); font-weight: 600; }
+  .aside-foot { padding: 12px; border-top: 1px solid var(--c-surface-soft); }
+  .aside-foot button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; border-radius: 8px; border: none; background: none; font-size: 12px; color: var(--c-text-mute); cursor: pointer; }
+  .aside-foot button:hover { background: var(--c-surface-soft); color: var(--c-text); }
+
+  /* ── 主区 ── */
+  main { flex: 1; min-width: 0; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 12px; box-shadow: 0 1px 2px rgb(35 33 29 / .05); display: flex; flex-direction: column; overflow: hidden; }
+  .view { display: none; flex: 1; min-height: 0; flex-direction: column; }
+  .view.active { display: flex; }
+  .view-header { padding: 20px 28px 16px; border-bottom: 1px solid var(--c-border); flex-shrink: 0; }
+  .view-title { font-family: var(--font-display); font-size: 22px; font-weight: 700; }
+  .view-desc { font-size: 13px; color: var(--c-text-soft); margin-top: 4px; }
+  .view-body { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 28px 32px; }
+
+  /* ── 通用组件 ── */
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: 8px; font-size: 13px; font-weight: 600; border: 1px solid var(--c-border); background: #fff; color: var(--c-text-soft); cursor: pointer; transition: all .15s; }
+  .btn:hover { border-color: var(--c-border-strong); color: var(--c-text); }
+  .btn-primary { background: var(--c-brand); border-color: var(--c-brand); color: #fff; }
+  .btn-primary:hover { background: var(--c-brand-hover); border-color: var(--c-brand-hover); color: #fff; }
+  .btn-sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+  .chip { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; background: var(--c-surface-soft); color: var(--c-text-soft); }
+  .chip-green { background: var(--c-brand-soft); color: var(--c-brand-hover); }
+  .chip-amber { background: #fef3c7; color: #b45309; }
+  .card { background: #fff; border: 1px solid var(--c-border); border-radius: 12px; padding: 18px; }
+  .card h3 { font-size: 14px; font-weight: 700; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+  .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+  .seg { display: inline-flex; background: var(--c-surface-soft); border-radius: 8px; padding: 3px; gap: 2px; }
+  .seg button { border: none; background: none; padding: 5px 14px; border-radius: 6px; font-size: 12.5px; color: var(--c-text-soft); cursor: pointer; }
+  .seg button.on { background: #fff; color: var(--c-text); font-weight: 600; box-shadow: 0 1px 2px rgb(35 33 29 / .08); }
+
+  /* ── 榜单表格 ── */
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 12px; color: var(--c-text-mute); font-weight: 500; padding: 8px 10px; border-bottom: 1px solid var(--c-border); white-space: nowrap; }
+  td { padding: 10px; border-bottom: 1px solid var(--c-surface-soft); font-size: 13px; vertical-align: middle; }
+  tr:hover td { background: #fbf8f1; }
+  .rank { font-family: var(--font-display); font-weight: 700; color: var(--c-text-mute); width: 40px; }
+  tr:nth-child(1) .rank, tr:nth-child(2) .rank, tr:nth-child(3) .rank { color: var(--c-brand); font-size: 15px; }
+  .book-name { font-weight: 600; color: var(--c-text); }
+  .book-author { font-size: 12px; color: var(--c-text-mute); }
+  .heat { color: #ea580c; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .status { font-size: 12px; }
+
+  /* ── 题材分布条 ── */
+  .bar-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 12.5px; }
+  .bar-label { width: 64px; color: var(--c-text-soft); text-align: right; flex-shrink: 0; }
+  .bar-track { flex: 1; height: 10px; background: var(--c-surface-soft); border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: var(--c-brand); }
+  .bar-num { width: 40px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 320px; gap: 20px; align-items: start; }
+  .grid-3 { display: grid; grid-template-columns: 300px 1fr 320px; gap: 20px; align-items: start; }
+
+  /* ── 拆解 checklist ── */
+  .check-item { display: flex; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--c-surface-soft); }
+  .check-item:last-child { border-bottom: none; }
+  .check-icon { width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; margin-top: 2px; }
+  .check-pass { background: var(--c-brand-soft); color: var(--c-brand-hover); }
+  .check-warn { background: #fef3c7; color: #b45309; }
+  .check-title { font-weight: 600; font-size: 13.5px; }
+  .check-desc { font-size: 12.5px; color: var(--c-text-soft); margin-top: 2px; }
+
+  /* ── 候选卡片 ── */
+  .candidate { border: 1px solid var(--c-border); border-radius: 12px; padding: 20px; background: #fff; position: relative; transition: all .15s; }
+  .candidate:hover { border-color: var(--c-brand); box-shadow: 0 4px 12px -4px rgb(16 185 129 / .15); }
+  .candidate.selected { border-color: var(--c-brand); box-shadow: 0 0 0 2px var(--c-brand-soft); }
+  .cand-tag { position: absolute; top: -10px; left: 16px; background: var(--c-brand); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 10px; border-radius: 999px; }
+  .cand-title { font-family: var(--font-display); font-size: 17px; font-weight: 700; margin-bottom: 2px; }
+  .cand-hook { font-size: 13px; color: var(--c-brand-hover); font-weight: 600; margin-bottom: 12px; }
+  .cand-row { font-size: 12.5px; color: var(--c-text-soft); margin-bottom: 6px; display: flex; gap: 6px; }
+  .cand-row b { color: var(--c-text); flex-shrink: 0; font-weight: 600; }
+  .cand-chapters { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--c-border); font-size: 12.5px; color: var(--c-text-soft); }
+
+  /* ── 工作流步骤条 ── */
+  .steps { display: flex; align-items: flex-start; margin-bottom: 24px; }
+  .step { flex: 1; text-align: center; position: relative; }
+  .step-dot { width: 30px; height: 30px; border-radius: 50%; background: #fff; border: 2px solid var(--c-border-strong); color: var(--c-text-mute); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; position: relative; z-index: 1; }
+  .step.done .step-dot { background: var(--c-brand); border-color: var(--c-brand); color: #fff; }
+  .step.current .step-dot { border-color: var(--c-brand); color: var(--c-brand-hover); box-shadow: 0 0 0 4px var(--c-brand-soft); }
+  .step-line { position: absolute; top: 15px; left: 50%; width: 100%; height: 2px; background: var(--c-border); z-index: 0; }
+  .step:last-child .step-line { display: none; }
+  .step.done .step-line { background: var(--c-brand-soft); }
+  .step-name { font-size: 12px; margin-top: 8px; color: var(--c-text-soft); }
+  .step.current .step-name { color: var(--c-brand-hover); font-weight: 700; }
+  .step.done .step-name { color: var(--c-text); }
+
+  /* ── 章节体检 ── */
+  .editor-mock { background: #fff; border: 1px solid var(--c-border); border-radius: 10px; padding: 24px 28px; font-family: var(--font-display); font-size: 15px; line-height: 2.1; color: var(--c-text); position: relative; }
+  .editor-mock .mark { background: #fef3c7; border-bottom: 2px solid #f59e0b; padding: 0 1px; border-radius: 2px; }
+  .editor-toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--c-border); margin-bottom: 0; }
+  .check-panel { display: flex; flex-direction: column; gap: 12px; }
+  .check-stat { display: flex; justify-content: space-between; font-size: 13px; padding: 8px 0; border-bottom: 1px solid var(--c-surface-soft); }
+  .check-stat:last-child { border-bottom: none; }
+  .check-stat b { font-variant-numeric: tabular-nums; }
+  .ok { color: var(--c-brand-hover); }
+  .bad { color: var(--c-warning); }
+  .issue { background: var(--c-surface-soft); border-radius: 8px; padding: 10px 12px; font-size: 12.5px; color: var(--c-text-soft); }
+  .issue b { color: var(--c-text); }
+
+  .note { font-size: 12px; color: var(--c-text-mute); background: var(--c-surface-soft); border-radius: 8px; padding: 10px 14px; margin-top: 14px; }
+  .flow-hint { display: flex; gap: 8px; align-items: center; color: var(--c-text-mute); font-size: 12px; margin-top: 12px; }
+  .flow-hint svg { flex-shrink: 0; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="logo-row">
+      <div class="logo-box">L</div>
+      <div>
+        <div class="logo-title">LazilyNovel</div>
+        <div class="logo-sub">长篇小说记忆助手</div>
+      </div>
+    </div>
+    <nav>
+      <button class="nav-item" onclick="showView('books')">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        作品
+      </button>
+      <button class="nav-item" onclick="showView('write')">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg>
+        长篇写作
+      </button>
+      <button class="nav-item active" onclick="showView('market')">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+        市场扫榜
+        <span class="badge-new">NEW</span>
+      </button>
+      <button class="nav-item" onclick="showView('settings')">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        设定
+      </button>
+    </nav>
+    <div class="aside-foot">
+      <button onclick="alert('原型演示：模型设置')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+        模型设置
+      </button>
+    </div>
+  </aside>
+
+  <main>
+    <!-- ═══════ 视图 1：扫榜 ═══════ -->
+    <section class="view active" id="view-market">
+      <div class="view-header">
+        <div class="view-title">市场扫榜</div>
+        <div class="view-desc">扫榜看简介 → 挑热门赛道里最能打的标杆 → 拆解前 3 章 → 生成新书设定</div>
+      </div>
+      <div class="view-body">
+        <div class="toolbar">
+          <div class="seg">
+            <button class="on">男频</button><button>女频</button>
+          </div>
+          <div class="seg">
+            <button class="on">新书榜</button><button>热销榜</button>
+          </div>
+          <div class="seg">
+            <button class="on">日榜</button><button>月榜</button>
+          </div>
+          <span style="color:var(--c-text-mute);font-size:12px">TOP 20 · 更新于 12:40</span>
+          <span style="flex:1"></span>
+          <button class="btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            重新扫榜
+          </button>
+          <button class="btn btn-primary" onclick="showView('benchmark')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            挑标杆并拆解
+          </button>
+        </div>
+
+        <div class="grid-2">
+          <div class="card" style="padding:8px 6px">
+            <table>
+              <thead>
+                <tr><th style="width:44px">#</th><th>书名</th><th>类别</th><th>字数</th><th>热度</th><th>状态</th><th></th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="rank">1</td>
+                  <td><div class="book-name">我，镇龙关保安，开局拦下第一剑仙</div><div class="book-author">青石渡口 · 都市玄幻</div></td>
+                  <td><span class="chip">都市玄幻</span></td>
+                  <td>32.4万</td>
+                  <td class="heat">986万</td>
+                  <td><span class="status" style="color:var(--c-brand-hover)">连载中</span></td>
+                  <td><button class="btn btn-sm" onclick="showView('benchmark')">拆解</button></td>
+                </tr>
+                <tr>
+                  <td class="rank">2</td>
+                  <td><div class="book-name">开局假扮药神，被全城名医跪求收徒</div><div class="book-author">夜雨听澜 · 都市</div></td>
+                  <td><span class="chip">都市</span></td>
+                  <td>28.1万</td>
+                  <td class="heat">874万</td>
+                  <td><span class="status" style="color:var(--c-brand-hover)">连载中</span></td>
+                  <td><button class="btn btn-sm">拆解</button></td>
+                </tr>
+                <tr>
+                  <td class="rank">3</td>
+                  <td><div class="book-name">灵气复苏：我在夜市摆摊卖符纸</div><div class="book-author">南山樵客 · 玄幻</div></td>
+                  <td><span class="chip">玄幻</span></td>
+                  <td>41.7万</td>
+                  <td class="heat">812万</td>
+                  <td><span class="status" style="color:var(--c-brand-hover)">连载中</span></td>
+                  <td><button class="btn btn-sm">拆解</button></td>
+                </tr>
+                <tr>
+                  <td class="rank">4</td>
+                  <td><div class="book-name">高考前夜，我觉醒了全国天骄面板</div><div class="book-author">白袍少年 · 都市</div></td>
+                  <td><span class="chip">都市</span></td>
+                  <td>25.9万</td>
+                  <td class="heat">756万</td>
+                  <td><span class="status" style="color:var(--c-brand-hover)">连载中</span></td>
+                  <td><button class="btn btn-sm">拆解</button></td>
+                </tr>
+                <tr>
+                  <td class="rank">5</td>
+                  <td><div class="book-name">重生回到煤窑塌方前十分钟</div><div class="book-author">黄土高坡 · 都市</div></td>
+                  <td><span class="chip">都市</span></td>
+                  <td>36.2万</td>
+                  <td class="heat">689万</td>
+                  <td><span class="status" style="color:var(--c-brand-hover)">连载中</span></td>
+                  <td><button class="btn btn-sm">拆解</button></td>
+                </tr>
+                <tr>
+                  <td class="rank">6</td>
+                  <td><div class="book-name">外卖小哥：每单奖励一个修仙点</div><div class="book-author">风起长街 · 都市</div></td>
+                  <td><span class="chip">都市</span></td>
+                  <td>22.8万</td>
+                  <td class="heat">601万</td>
+                  <td><span class="status" style="color:var(--c-brand-hover)">连载中</span></td>
+                  <td><button class="btn btn-sm">拆解</button></td>
+                </tr>
+                <tr>
+                  <td class="rank">7</td>
+                  <td><div class="book-name">全民转职：我偷学了 boss 的技能</div><div class="book-author">云中客 · 玄幻</div></td>
+                  <td><span class="chip">玄幻</span></td>
+                  <td>30.5万</td>
+                  <td class="heat">543万</td>
+                  <td><span class="status" style="color:var(--c-brand-hover)">连载中</span></td>
+                  <td><button class="btn btn-sm">拆解</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:20px">
+            <div class="card">
+              <h3>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="10" width="3" height="8" rx="1"/><rect x="12" y="6" width="3" height="12" rx="1"/><rect x="17" y="13" width="3" height="5" rx="1"/></svg>
+                题材分布（TOP20）
+              </h3>
+              <div class="bar-row"><span class="bar-label">都市</span><div class="bar-track"><div class="bar-fill" style="width:45%"></div></div><span class="bar-num">9本</span></div>
+              <div class="bar-row"><span class="bar-label">玄幻</span><div class="bar-track"><div class="bar-fill" style="width:30%"></div></div><span class="bar-num">6本</span></div>
+              <div class="bar-row"><span class="bar-label">科幻</span><div class="bar-track"><div class="bar-fill" style="width:10%"></div></div><span class="bar-num">2本</span></div>
+              <div class="bar-row"><span class="bar-label">历史</span><div class="bar-track"><div class="bar-fill" style="width:10%"></div></div><span class="bar-num">2本</span></div>
+              <div class="bar-row"><span class="bar-label">悬疑</span><div class="bar-track"><div class="bar-fill" style="width:5%"></div></div><span class="bar-num">1本</span></div>
+              <div class="note">都市 + 玄幻合计占 75%，都市仍是男频基本盘；「职业反差 + 金手指面板」是本周最密集的标题公式。</div>
+            </div>
+            <div class="card">
+              <h3>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                平台政策动态
+              </h3>
+              <div style="font-size:12.5px;color:var(--c-text-soft);line-height:1.9">
+                <p>· 七猫短剧剧本征集：悬疑 / 甜宠赛道，保底 2 万起</p>
+                <p>· 男频高保底签约向「都市脑洞 + 强钩子开头」倾斜</p>
+                <p>· 新书期热度窗口：23–50 万字 / 2–3 个月，日更稳定是上榜门槛</p>
+              </div>
+            </div>
+            <div class="card" style="border-color:var(--c-brand);background:var(--c-brand-faint)">
+              <h3 style="color:var(--c-brand-hover)">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+                本次标杆推荐
+              </h3>
+              <div style="font-size:13px">
+                <b>《我，镇龙关保安，开局拦下第一剑仙》</b>
+                <div style="color:var(--c-text-soft);font-size:12.5px;margin-top:4px">理由：赛道占比第一 + 排名第一 + 热度断层领先（986万 vs 第2名874万）+ 标题本身就是完整钩子。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════ 视图 2：标杆拆解 ═══════ -->
+    <section class="view" id="view-benchmark">
+      <div class="view-header">
+        <div class="view-title">标杆拆解</div>
+        <div class="view-desc">《我，镇龙关保安，开局拦下第一剑仙》· 前 3 章 · 原文已一字不改存档</div>
+      </div>
+      <div class="view-body">
+        <div class="toolbar">
+          <button class="btn" onclick="showView('market')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
+            返回扫榜
+          </button>
+          <span class="chip chip-green">换皮不换骨 · 防抄袭边界已检查</span>
+          <span style="flex:1"></span>
+          <button class="btn btn-primary" onclick="showView('candidates')">生成新书设定候选（2–3 个）</button>
+        </div>
+
+        <div class="grid-3">
+          <div class="card">
+            <h3>标杆书信息</h3>
+            <div style="font-family:var(--font-display);font-size:16px;font-weight:700;line-height:1.5">我，镇龙关保安，开局拦下第一剑仙</div>
+            <div style="font-size:12px;color:var(--c-text-mute);margin:4px 0 12px">青石渡口 · 32.4万字 · 热度986万 · 连载中</div>
+            <div style="font-size:13px;color:var(--c-text-soft);line-height:1.9">
+              三年前，镇龙关来了个新保安。剑仙之首驾云而来，被拦在门外："请出示证件。"<br>
+              全网笑了三年。直到灵气复苏，万族叩关，他一个人站在关前……
+            </div>
+            <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:6px">
+              <span class="chip">身份反差</span><span class="chip">保安</span><span class="chip">剑仙</span><span class="chip">灵气复苏</span><span class="chip">镇守关隘</span>
+            </div>
+            <div class="note">对标原则：保留「爽感骨架」（身份反差、金手指快速兑现、每章爽点+钩子），世界观、身份、金手指机制全部换掉。</div>
+          </div>
+
+          <div class="card">
+            <h3>爽感骨架拆解（6 项 checklist）</h3>
+            <div class="check-item">
+              <div class="check-icon check-pass">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <div><div class="check-title">开局钩子</div><div class="check-desc">第 1 句即冲突："剑仙被保安拦在关外"——不铺垫，冲突先行，倒叙补背景。</div></div>
+            </div>
+            <div class="check-item">
+              <div class="check-icon check-pass">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <div><div class="check-title">金手指兑现</div><div class="check-desc">第 2 章兑现：拦下剑仙后获得「镇龙关令」，练气 1→4 层，爽点不隔夜。</div></div>
+            </div>
+            <div class="check-item">
+              <div class="check-icon check-pass">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <div><div class="check-title">每章结构</div><div class="check-desc">每章 1 个完整爽点 + 1 个章末钩子，3 章 = 3 次追读冲动。</div></div>
+            </div>
+            <div class="check-item">
+              <div class="check-icon check-pass">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <div><div class="check-title">打脸节奏</div><div class="check-desc">势利门卫组长第 2 章登场嘲讽，第 3 章被连招收服。</div></div>
+            </div>
+            <div class="check-item">
+              <div class="check-icon check-pass">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <div><div class="check-title">设定为爽服务</div><div class="check-desc">镇龙关规则只指向一个爽点：谁都别想不排队进门。无多余设定。</div></div>
+            </div>
+            <div class="check-item">
+              <div class="check-icon check-warn">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+              </div>
+              <div><div class="check-title">文风</div><div class="check-desc">短句密度高、对话占比 45%，但第 3 章有 1 处大段设定说明，是潜在流失点——我们写的时候避开。</div></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>前 3 章原文（存档）</h3>
+            <div style="font-family:var(--font-display);font-size:13px;line-height:2;color:var(--c-text-soft);max-height:520px;overflow-y:auto;padding-right:6px">
+              <b style="color:var(--c-text)">第1章 · 剑仙驾云，被保安拦在门外</b><br>
+              "请出示证件。"<br>
+              镇龙关前，李青把扫码器往前一递。<br>
+              云头上那位天下第一剑仙，脸都绿了。<br>
+              ……<br><br>
+              <b style="color:var(--c-text)">第2章 · 关令到手，练气四层</b><br>
+              "此关自上古便镇龙脉，你拦得住本座？"<br>
+              李青指了指告示牌："排队。"<br>
+              下一刻，关令自虚空而来，没入他眉心。<br>
+              ……<br><br>
+              <b style="color:var(--c-text)">第3章 · 组长上门，被连招收服</b><br>
+              "李青！一个保安，也配拦剑仙？"<br>
+              三个呼吸后，组长被按在签到表上。<br>
+              "今天，你迟到三次。"<br>
+              ……
+            </div>
+            <div class="note">原文由抓取脚本自动存档：调研- / 原文- / 拆解- / 新书设定- 四类产物统一落盘。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════ 视图 3：新书设定候选 ═══════ -->
+    <section class="view" id="view-candidates">
+      <div class="view-header">
+        <div class="view-title">新书设定候选</div>
+        <div class="view-desc">爽感骨架已提炼，世界观 / 身份 / 金手指全部换掉——选定一个方向，或先提调整意见</div>
+      </div>
+      <div class="view-body">
+        <div class="toolbar">
+          <button class="btn" onclick="showView('benchmark')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
+            返回拆解
+          </button>
+        </div>
+
+        <div class="grid-3" style="grid-template-columns:1fr 1fr 1fr">
+          <div class="candidate selected" onclick="selectCandidate(this)">
+            <span class="cand-tag">候选 A · 都市</span>
+            <div class="cand-title">小区物业费，我收了三千年的</div>
+            <div class="cand-hook">全小区都是转世大佬，只有物业经理知道他们的底细</div>
+            <div class="cand-row"><b>主角反差</b> 社恐物业经理 × 掌握所有业主前世档案</div>
+            <div class="cand-row"><b>金手指</b> 「业主档案系统」：读档、催费、临时封号</div>
+            <div class="cand-row"><b>关键人物</b> 欠费三千年不肯搬的退休剑仙女主</div>
+            <div class="cand-chapters">
+              第1章：新任经理上门催费，敲开退休剑仙的门<br>
+              第2章：档案系统激活，当场封停剑仙的灵气<br>
+              第3章：全小区大佬排队交费，只求经理高抬贵手
+            </div>
+          </div>
+
+          <div class="candidate" onclick="selectCandidate(this)">
+            <span class="cand-tag">候选 B · 玄幻</span>
+            <div class="cand-title">宗门破产，我在山下卖符纸</div>
+            <div class="cand-hook">全修真界最废的宗门，靠掌门摆摊养活了</div>
+            <div class="cand-row"><b>主角反差</b> 最弱掌门 × 最强商业头脑</div>
+            <div class="cand-row"><b>金手指</b> 「每日签到」：摆摊收入兑换宗门资源</div>
+            <div class="cand-row"><b>关键人物</b> 来收保护费的魔道圣女，成了常客</div>
+            <div class="cand-chapters">
+              第1章：宗门被讨债，掌门连夜支起符纸摊<br>
+              第2章：签到奖励到账，符纸吓退来闹事的筑基<br>
+              第3章：魔道圣女包场，大宗门排队求合作
+            </div>
+          </div>
+
+          <div class="candidate" onclick="selectCandidate(this)">
+            <span class="cand-tag">候选 C · 科幻</span>
+            <div class="cand-title">我把现实玩成了挂机游戏</div>
+            <div class="cand-hook">别人卷生卷死，他睡觉也能升级</div>
+            <div class="cand-row"><b>主角反差</b> 996 社畜 × 全服唯一挂机玩家</div>
+            <div class="cand-row"><b>金手指</b> 「离线收益」：睡眠时间自动练功</div>
+            <div class="cand-row"><b>关键人物</b> 盯上他的全民竞技榜首女主</div>
+            <div class="cand-chapters">
+              第1章：游戏降临现实，全人类同服开卷<br>
+              第2章：他睡了 8 小时，醒来等级反超榜首<br>
+              第3章：榜单震动，全球开始调查"挂机哥"
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:12px;align-items:center;margin-top:24px">
+          <button class="btn btn-primary" onclick="confirmCreate()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+            选定候选 A · 以此创建新书
+          </button>
+          <span style="font-size:12px;color:var(--c-text-mute)">创建后将直接进入「长篇写作」，生成完整设定文档 + 前 3 章大纲，可继续六阶段创作流程。</span>
+        </div>
+
+        <div class="flow-hint">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+          闭环：扫榜 → 拆解 → 新书设定 → 一键建书 → 六阶段创作 → 连载期记忆管理
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════ 视图 4：六阶段创作工作流 ═══════ -->
+    <section class="view" id="view-workflow">
+      <div class="view-header">
+        <div class="view-title">六阶段创作工作流</div>
+        <div class="view-desc">《小区物业费，我收了三千年的》· 需求 → 角色 DNA → 大纲 → 情绪节拍 → 正文 → 分层润色</div>
+      </div>
+      <div class="view-body">
+        <div class="steps">
+          <div class="step done"><div class="step-line"></div><div class="step-dot">1</div><div class="step-name">需求采集</div></div>
+          <div class="step done"><div class="step-line"></div><div class="step-dot">2</div><div class="step-name">角色 DNA</div></div>
+          <div class="step done"><div class="step-line"></div><div class="step-dot">3</div><div class="step-name">故事大纲</div></div>
+          <div class="step current"><div class="step-line"></div><div class="step-dot">4</div><div class="step-name">情绪节拍</div></div>
+          <div class="step"><div class="step-line"></div><div class="step-dot">5</div><div class="step-name">正文创作</div></div>
+          <div class="step"><div class="step-line"></div><div class="step-dot">6</div><div class="step-name">分层润色</div></div>
+        </div>
+
+        <div class="grid-3" style="grid-template-columns:340px 1fr 1fr">
+          <div class="card">
+            <h3>角色 DNA 档案</h3>
+            <div style="font-size:13px;line-height:1.9">
+              <b style="font-family:var(--font-display)">江一苇</b> · 26岁 · 新上任的物业经理<br>
+              <span style="color:var(--c-text-mute)">过去：</span>社恐，面试失败 37 次，靠背业主手册考进物业<br>
+              <span style="color:var(--c-text-mute)">恐惧：</span>敲陌生人的门、当众说话<br>
+              <span style="color:var(--c-text-mute)">渴望：</span>把小区管好，证明自己有用<br>
+              <span style="color:var(--c-text-mute)">身体感知清单：</span>手汗、膝盖发软、耳根发热<br>
+              <span style="color:var(--c-text-mute)">内心独白语气：</span>怂但嘴硬，爱背业主手册条文<br><br>
+              <b style="font-family:var(--font-display)">沈霜白</b> · 女主 · 退休剑仙<br>
+              <span style="color:var(--c-text-mute)">功能：</span>情绪代理人——每次被催费都用剑气"讲道理"<br>
+              <span style="color:var(--c-text-mute)">反差：</span>剑可斩天，却赖着不交物业费<br><br>
+              <b style="font-family:var(--font-display)">反派组</b> · 开发商背景的业委会<br>
+              <span style="color:var(--c-text-mute)">轻蔑表达习惯：</span>"小江啊，物业费的事，轮不到你操心。"
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>故事大纲 · 第一卷（1–5 章）</h3>
+            <div style="font-size:13px;line-height:1.9;color:var(--c-text-soft)">
+              <b style="color:var(--c-text)">第1章</b> 上任第一天，敲开 13 栋 1301 的门催费——门内是退休剑仙<br>
+              <b style="color:var(--c-text)">第2章</b> 「业主档案系统」激活，封停灵气，剑仙当场认怂<br>
+              <b style="color:var(--c-text)">第3章</b> 全小区大佬排队缴费，业委会坐不住了<br>
+              <b style="color:var(--c-text)">第4章</b> 业委会带开发商来拆物业办公室，江一苇翻开对方的档案页<br>
+              <b style="color:var(--c-text)">第5章</b> 卷末钩子：小区地底下，埋着三千年前的"第一任经理"
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>情绪节拍 · 第 4 章（示例）</h3>
+            <div style="font-size:13px;line-height:1.9;color:var(--c-text-soft)">
+              <b style="color:var(--c-text)">事件目标：</b>守住物业办公室，第一次主动反击<br>
+              <b style="color:var(--c-text)">情绪变化：</b>怂 → 被逼到墙角 → 硬着头皮翻档案 → 反转<br>
+              <b style="color:var(--c-text)">价值转折：</b>规则对抗：开发商强拆 vs 小区公约<br>
+              <b style="color:var(--c-text)">代价：</b>得罪业委会，办公室被封停风险<br>
+              <b style="color:var(--c-text)">信息变化：</b>开发商老板的档案页有"欠费 3000 年"记录<br>
+              <b style="color:var(--c-text)">章末事件：</b>全场静默——档案页上写着：<i>"该业主已于三千年前注销。"</i>
+            </div>
+          </div>
+        </div>
+
+        <div class="flow-hint">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+          每阶段产出独立存档（角色 DNA / 大纲 / 节拍表），正文每章自动跑机械检查，长篇每卷确认一次。
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════ 视图 5：章节体检 ═══════ -->
+    <section class="view" id="view-checkup">
+      <div class="view-header">
+        <div class="view-title">章节体检</div>
+        <div class="view-desc">第 1 章 · 编辑器内置机械检查（字数 / AI 味模具句 / 视角一致性 / 爽点密度）</div>
+      </div>
+      <div class="view-body">
+        <div class="toolbar">
+          <button class="btn btn-primary" onclick="showView('workflow')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
+            返回创作工作流
+          </button>
+          <span class="chip chip-green">机械指标已通过（重跑 2 次后）</span>
+        </div>
+
+        <div class="grid-2" style="grid-template-columns:1fr 300px">
+          <div>
+            <div class="editor-toolbar">
+              <span style="font-size:12px;color:var(--c-text-mute)">第 1 章 · 敲开 1301 的门</span>
+              <span style="flex:1"></span>
+              <button class="btn btn-sm" onclick="showView('checkup')">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+                体检
+              </button>
+            </div>
+            <div class="editor-mock">
+              江一苇在 1301 门口站了整整五分钟。<br>
+              手里的催费单被他捏出了汗印。<br><br>
+              敲，还是不敲。<br><br>
+              他深吸一口气，把催费单举到猫眼前，<span class="mark">仿佛这样就能证明自己是来办正事的</span>——腿已经开始发软。<br><br>
+              门开了。<br><br>
+              门后站着一个穿睡衣的女人，头发散着，<span class="mark">她的眼神里透露出一种复杂的情绪</span>。<br><br>
+              "您好……交物业费。"江一苇的声音在发抖，"三千年的，一共。"
+            </div>
+            <div class="note">黄色高亮 = 体检标记的待修改处（AI 味模具句）。示例仅示意，真实实现为编辑器内联标注。</div>
+          </div>
+
+          <div class="check-panel">
+            <div class="card" style="padding:14px 16px">
+              <h3 style="font-size:13px">机械指标</h3>
+              <div class="check-stat"><span>字数</span><b class="ok">2417 / 目标 2500（±200 内）</b></div>
+              <div class="check-stat"><span>视角一致性</span><b class="ok">贴身视角无漂移</b></div>
+              <div class="check-stat"><span>对话占比</span><b>38%</b></div>
+              <div class="check-stat"><span>AI 味模具句</span><b class="bad">2 处</b></div>
+              <div class="check-stat"><span>爽点 / 章末钩子</span><b class="ok">各 1 处 ✓</b></div>
+            </div>
+            <div class="card" style="padding:14px 16px">
+              <h3 style="font-size:13px">待修改（2）</h3>
+              <div class="issue" style="margin-bottom:8px"><b>模具句</b>：<span class="mark">"仿佛这样就能证明自己是来办正事的"</span>——机械解释句，删掉或改成具体动作。</div>
+              <div class="issue"><b>模具句</b>：<span class="mark">"她的眼神里透露出一种复杂的情绪"</span>——用具体神态替换，如"她挑了下眉"。</div>
+            </div>
+            <div class="flow-hint" style="margin-top:0">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+              来源：novel-writer 的 check_novel.py 机械检查（字数 / 模具句 / 视角 / 节奏），移植为编辑器内联体检。
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 占位视图 -->
+    <section class="view" id="view-books">
+      <div class="view-header"><div class="view-title">作品</div><div class="view-desc">现有功能（原型未改动）</div></div>
+      <div class="view-body"><div class="note">此处为现有「作品」书架页，本原型不做演示。重点看「市场扫榜」及其后续闭环。</div></div>
+    </section>
+    <section class="view" id="view-write">
+      <div class="view-header"><div class="view-title">长篇写作</div><div class="view-desc">现有功能（原型未改动）</div></div>
+      <div class="view-body"><div class="note">现有「长篇写作」页，本原型不做演示。新书设定创建后将进入此页并衔接六阶段工作流。</div></div>
+    </section>
+    <section class="view" id="view-settings">
+      <div class="view-header"><div class="view-title">设定</div><div class="view-desc">现有功能（原型未改动）</div></div>
+      <div class="view-body"><div class="note">现有「设定」页，本原型不做演示。</div></div>
+    </section>
+  </main>
+</div>
+
+<script>
+  const views = ['market','benchmark','candidates','workflow','checkup','books','write','settings'];
+  function showView(name) {
+    views.forEach(v => {
+      document.getElementById('view-' + v).classList.toggle('active', v === name);
+    });
+    const navItems = document.querySelectorAll('.nav-item');
+    const navMap = { market:2, benchmark:2, candidates:2, workflow:2, checkup:2, books:0, write:1, settings:3 };
+    navItems.forEach((el, i) => {
+      const target = navMap[name];
+      const isMarketFlow = ['market','benchmark','candidates','workflow','checkup'].includes(name);
+      el.classList.toggle('active', i === target || (isMarketFlow && i === 2));
+    });
+  }
+  function selectCandidate(el) {
+    document.querySelectorAll('.candidate').forEach(c => c.classList.remove('selected'));
+    el.classList.add('selected');
+    const tag = el.querySelector('.cand-tag').textContent.trim();
+    const btn = document.querySelector('#view-candidates .btn-primary');
+    btn.textContent = '选定 ' + tag + ' · 以此创建新书';
+  }
+  function confirmCreate() {
+    alert('原型演示：\n\n1. 生成《新书设定-小区物业费，我收了三千年的.md》\n2. 一键创建 Story（含前 3 章大纲）\n3. 跳转「长篇写作」进入六阶段创作工作流');
+    showView('workflow');
+  }
+</script>
+</body>
+</html>
