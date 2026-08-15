@@ -271,12 +271,19 @@ class ContextSummaryBuilder:
                     continue
                 ch = fact.chapter_id
                 entry = ledger.get(name)
-                if entry is None or ch >= entry["last_chapter"]:
+                if entry is None:
                     ledger[name] = {
                         "content": (fs.content or "").strip(),
                         "status": fs.status or "pending",
+                        "first_chapter": ch,
                         "last_chapter": ch,
                     }
+                elif ch >= entry["last_chapter"]:
+                    entry.update({
+                        "content": (fs.content or "").strip(),
+                        "status": fs.status or "pending",
+                        "last_chapter": ch,
+                    })
 
         open_items = [
             (name, info) for name, info in ledger.items()
@@ -285,8 +292,13 @@ class ContextSummaryBuilder:
         if not open_items:
             return ""
 
-        # Cap to avoid token bloat; order by most recent chapter first.
-        open_items.sort(key=lambda x: -x[1]["last_chapter"])
+        # Order by EARLIEST-planted first (not most recent): resolutions in
+        # later chapters overwhelmingly pay off old threads (一乐的身世 was
+        # planted in the opening chapters and resolved near the end), while
+        # recently-planted threads are usually still developing. Capping to 10
+        # with "recent first" meant the very threads due for payoff were
+        # pushed out of the ledger.
+        open_items.sort(key=lambda x: x[1]["first_chapter"])
         limit = 10
         lines = [
             "### 未回收伏笔（若本章揭晓了其中某条，请输出同名伏笔且 status=paid_off）"
