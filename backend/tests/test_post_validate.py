@@ -163,7 +163,8 @@ def test_world_declaration_region_division_facilities_dropped():
     ])
     apply_deterministic_fixes(fact)
     assert len(fact.world_declarations) == 1
-    assert fact.world_declarations[0].content["children"] == ["城里", "农村"]
+    # "城里" 是泛称（尾字"里"非行政后缀）也被剔除，只保留真正的行政区域
+    assert fact.world_declarations[0].content["children"] == ["农村"]
 
 
 def test_world_declaration_invalid_direction_dropped():
