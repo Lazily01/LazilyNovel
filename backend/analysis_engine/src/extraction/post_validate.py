@@ -219,6 +219,69 @@ def _filter_descriptive_locations(fact: ChapterFact) -> None:
             sr.confidence = "low"
 
 
+# Administrative-region suffixes for world_declarations region_division.
+# Children of a region division must be administrative areas — facilities
+# (厂/学校/饭店/医院…) are NOT sub-regions. The LLM routinely mislabels
+# them (["城里","农村","丝厂","机械厂","学校"] under 中国).
+_ADMIN_REGION_SUFFIXES = (
+    "城", "镇", "村", "乡", "庄", "县", "州", "省", "市", "国", "洲", "域",
+    "区", "郡", "府", "道", "都", "京",
+)
+
+# Valid direction values for region_position declarations.
+_VALID_REGION_DIRECTIONS = ("east", "west", "south", "north", "center")
+
+
+def _is_admin_region_name(name: str) -> bool:
+    """行政区域类地名判定（后缀规则，含 天下/人间 等抽象根）。"""
+    if not name:
+        return False
+    if name in ("天下", "人间", "凡间", "世界", "全国"):
+        return True
+    return name.endswith(_ADMIN_REGION_SUFFIXES)
+
+
+def _validate_world_declarations(fact: ChapterFact) -> None:
+    """Deterministic checks for world_declarations.
+
+    1. region_division children must be administrative regions — facility
+       names (丝厂/学校/饭店) are dropped; the declaration is discarded
+       when nothing valid remains.
+    2. region_position direction must be a valid enum value.
+    """
+    kept = []
+    for wd in fact.world_declarations:
+        dt = wd.declaration_type
+        content = wd.content if isinstance(wd.content, dict) else {}
+
+        if dt == "region_division":
+            children = content.get("children")
+            if isinstance(children, list):
+                valid = [c for c in children if isinstance(c, str) and _is_admin_region_name(c)]
+                dropped = [c for c in children if c not in valid]
+                if dropped:
+                    logger.info(
+                        "Chapter %d: region_division dropped non-region children %r",
+                        fact.chapter_id, dropped,
+                    )
+                if not valid:
+                    continue  # nothing left — discard the declaration
+                content = {**content, "children": valid}
+                wd.content = content
+
+        elif dt == "region_position":
+            direction = content.get("direction")
+            if direction not in _VALID_REGION_DIRECTIONS:
+                logger.info(
+                    "Chapter %d: region_position dropped invalid direction %r",
+                    fact.chapter_id, direction,
+                )
+                continue
+
+        kept.append(wd)
+    fact.world_declarations = kept
+
+
 def apply_deterministic_fixes(fact: ChapterFact) -> ChapterFact:
     """Run all deterministic post-extraction checks. Mutates and returns fact."""
     # Filter first: descriptive endpoints must not participate in direction checks.
@@ -226,4 +289,5 @@ def apply_deterministic_fixes(fact: ChapterFact) -> ChapterFact:
     _fix_contains_direction(fact)
     _normalize_relation_types(fact)
     _clean_alias_artifacts(fact)
+    _validate_world_declarations(fact)
     return fact
