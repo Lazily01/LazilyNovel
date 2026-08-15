@@ -99,8 +99,9 @@ export function fetchMarketRank(params: {
   type: string;
   time: string;
   top: number;
+  force?: boolean;
 }): Promise<RankResponse> {
-  return request('/api/market/rank', { query: params, timeoutMs: 90_000 });
+  return request('/api/market/rank', { query: params, timeoutMs: 150_000 });
 }
 
 export function fetchMarketBook(bookId: string, chapters = 3): Promise<BookDetail> {

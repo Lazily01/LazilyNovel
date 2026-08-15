@@ -38,6 +38,29 @@ def _current_model_name() -> str:
     return ep["model"] if ep else ""
 
 
+# Front/back matter keywords — generic title-based detection. Chapters titled
+# 自序/再版自序/韩文版自序/后记/跋 etc. are not narrative content and are
+# skipped during analysis (unless the user explicitly included them).
+_FRONT_MATTER_KEYWORDS = (
+    "自序", "序言", "代序", "译者序", "作者序", "编者序",
+    "前言", "引言", "出版说明", "写在前面",
+)
+_BACK_MATTER_KEYWORDS = (
+    "后记", "跋", "致谢", "附录", "完本感言", "完结感言", "上架感言",
+)
+
+
+def _is_front_back_matter(title: str | None) -> bool:
+    if not title:
+        return False
+    t = title.strip()
+    if any(kw in t for kw in _FRONT_MATTER_KEYWORDS):
+        return True
+    if any(kw in t for kw in _BACK_MATTER_KEYWORDS):
+        return True
+    return False
+
+
 def _is_cloud_endpoint() -> bool:
     ep = _active_endpoint()
     return bool(ep) and "11434" not in (ep.get("base_url") or "")
@@ -498,8 +521,12 @@ class AnalysisService:
                 continue
 
             # Skip excluded chapters (user decision — always skip, even with force)
-            if chapter.get("is_excluded"):
-                logger.debug("Skipping excluded chapter %d", chapter_num)
+            if chapter.get("is_excluded") or _is_front_back_matter(chapter.get("title", "")):
+                _reason = "用户排除" if chapter.get("is_excluded") else "序言/后记"
+                logger.info(
+                    "Skipping chapter %d (%s): %s", chapter_num, _reason,
+                    chapter.get("title"),
+                )
                 await analysis_task_store.update_task_progress(task_id, chapter_num)
                 done_count = chapter_num - chapter_start + 1
                 await manager.broadcast(novel_id, {

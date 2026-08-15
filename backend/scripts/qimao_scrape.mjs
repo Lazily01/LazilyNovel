@@ -1,15 +1,64 @@
 #!/usr/bin/env node
-// 七猫小说抓取脚本（纯 HTTP，无浏览器）
-// 源自 qimao-novel-scraper skill，产品化适配：新增 --json 结构化输出。
+// 七猫小说抓取脚本（纯 HTTP + 无头浏览器后备）
+// 源自 qimao-novel-scraper skill，产品化适配：--json 结构化输出。
+// 2026-08：七猫加装了阿里云 WAF（acw_sc__v2 JS challenge），纯 HTTP 首次请求会
+// 被拦截；fallback 链：curl → 带已解 cookie 的 curl → 无头浏览器（解出 cookie 并持久化）。
 // 用法：
 //   node qimao_scrape.mjs rank [--sex boy|girl] [--type new|hot] [--time date|month] [--top N] [--json]
-//   node qimao_scrape.mjs book <bookid> [--json]
+//   node qimao_scrape.mjs book <bookid> [--chapters N] [--json]
 import { execSync } from "child_process";
+import { readFileSync } from "fs";
+import { dirname, join } from "path";
+import { fileURLToPath } from "url";
 
+const __dirname = dirname(fileURLToPath(import.meta.url));
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+const COOKIE_FILE = join(__dirname, ".qimao_cookies.json");
+
+// 判断页面是否为 WAF challenge（真实页必含 __NUXT__ 或正文容器）
+function isChallenge(html) {
+  return !/__NUXT__|chapter-detail-article/.test(html);
+}
+
+function curlGet(url, cookie) {
+  const ck = cookie ? `-b "${cookie}"` : "";
+  return execSync(`curl -sL --compressed -A "${UA}" ${ck} "${url}"`, { maxBuffer: 50 * 1024 * 1024 }).toString("utf-8");
+}
+
+function loadCookie() {
+  try {
+    const data = JSON.parse(readFileSync(COOKIE_FILE, "utf-8"));
+    if (Date.now() - data.savedAt > 50 * 60 * 1000) return null;
+    const acw = (data.cookies || []).find((c) => c.name === "acw_sc__v2");
+    return acw ? `acw_sc__v2=${acw.value}` : null;
+  } catch {
+    return null;
+  }
+}
+
+function browserGet(url) {
+  return execSync(
+    `node "${join(__dirname, "fetch_via_browser.mjs")}" --save-cookies "${COOKIE_FILE}" "${url}" 30`,
+    { maxBuffer: 50 * 1024 * 1024 },
+  ).toString("utf-8");
+}
 
 function get(url) {
-  return execSync(`curl -sL --compressed -A "${UA}" "${url}"`, { maxBuffer: 50 * 1024 * 1024 }).toString("utf-8");
+  // 1) 直连
+  try {
+    const html = curlGet(url);
+    if (!isChallenge(html)) return html;
+  } catch { /* 继续 */ }
+  // 2) 已解 cookie
+  const cookie = loadCookie();
+  if (cookie) {
+    try {
+      const html = curlGet(url, cookie);
+      if (!isChallenge(html)) return html;
+    } catch { /* 继续 */ }
+  }
+  // 3) 无头浏览器解 challenge（cookie 已持久化，后续请求走快路径）
+  return browserGet(url);
 }
 
 // 从 SSR 页面提取 window.__NUXT__ 并 eval 成干净对象

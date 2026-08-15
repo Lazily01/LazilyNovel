@@ -96,6 +96,7 @@ async def get_rank(
     type: str = "new",
     time: str = "date",
     top: int = 20,
+    force: bool = False,
 ):
     if sex not in ("boy", "girl"):
         raise BadRequest("sex 仅支持 boy / girl")
@@ -105,16 +106,16 @@ async def get_rank(
         raise BadRequest("time 仅支持 date / month")
     if not 5 <= top <= 50:
         raise BadRequest("top 取值范围 5~50")
-    return await market_service.fetch_rank(sex=sex, type_=type, time_=time, top=top)
+    return await market_service.fetch_rank(sex=sex, type_=type, time_=time, top=top, force=force)
 
 
 @router.get("/book/{book_id}")
-async def get_book(book_id: str, chapters: int = 3):
+async def get_book(book_id: str, chapters: int = 3, force: bool = False):
     if not re.fullmatch(r"\d{4,12}", book_id):
         raise BadRequest("book_id 格式不正确")
     if not 3 <= chapters <= 10:
         raise BadRequest("chapters 取值范围 3~10")
-    return await market_service.fetch_book(book_id, chapters=chapters)
+    return await market_service.fetch_book(book_id, chapters=chapters, force=force)
 
 
 # ─── LLM 拆解 / 候选 ───────────────────────────────────
