@@ -1029,12 +1029,15 @@ async def get_map_data(
                 loc_type = loc.get("type", "")
                 parent = loc.get("parent")
                 level = loc.get("level", 0)
-                tier = _tier_map.get(name, "")
-                if not tier:
-                    if _agent is None:
-                        _agent = WorldStructureAgent.__new__(WorldStructureAgent)
-                        _agent.structure = ws
-                    tier = _agent._classify_tier(name, loc_type, parent, level)
+                if _agent is None:
+                    _agent = WorldStructureAgent.__new__(WorldStructureAgent)
+                    _agent.structure = ws
+                # LLM tier is only a fallback: deterministic suffix/type rules
+                # (inside _classify_tier) outrank it.
+                tier = _agent._classify_tier(
+                    name, loc_type, parent, level,
+                    llm_tier=_tier_map.get(name, ""),
+                )
                 loc["tier"] = tier
                 icon = _icon_map.get(name, "")
                 if not icon or icon == "generic":

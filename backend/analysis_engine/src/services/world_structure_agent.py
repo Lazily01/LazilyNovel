@@ -205,17 +205,16 @@ _MIN_MICRO_VOTES = 3
 
 # Administrative system (realistic + historical)
 _ADMIN_TIER_MAP: dict[str, str] = {
-    # continent level
-    "省": "continent", "自治区": "continent", "直辖市": "continent",
-    # kingdom level
-    "市": "kingdom", "州": "kingdom", "地区": "kingdom",
-    "府": "kingdom", "道": "kingdom", "路": "kingdom",
-    # region level
-    "县": "region", "区": "region", "郡": "region",
+    # region level（省/大区——国家下一级）
+    "省": "region", "自治区": "region", "州": "region",
+    "地区": "region", "道": "region",
     # city level
-    "镇": "city", "乡": "city", "公社": "city",
-    "集镇": "city", "街道": "city",
+    "市": "city", "直辖市": "city", "县": "city", "区": "city",
+    "郡": "city", "府": "city", "路": "city",
     # site level
+    "镇": "site", "乡": "site", "公社": "site",
+    "集镇": "site", "街道": "site",
+    # site level（居民点）
     "村": "site", "庄": "site", "屯": "site", "寨": "site",
     "大队": "site", "生产队": "site", "自然村": "site",
 }
@@ -249,9 +248,9 @@ _FACILITY_TIER_MAP: dict[str, str] = {
 # Comprehensive coverage: administrative, fantasy, natural features, buildings.
 _NAME_SUFFIX_TIER: list[tuple[str, str]] = [
     # ── 3+ char suffixes ──
-    ("自治区", "continent"),
-    ("直辖市", "continent"),
-    ("黑龙江", "continent"),  # 黑龙江省 — protect from 1-char 江→region
+    ("自治区", "region"),
+    ("直辖市", "city"),
+    ("黑龙江", "region"),  # 黑龙江省 — protect from 1-char 江→region
     # Sci-fi / astronomy suffixes
     ("太阳系", "continent"),  # solar system — continent-level for hierarchy
     ("银河系", "world"),      # galaxy — world-level
@@ -330,7 +329,7 @@ _NAME_SUFFIX_TIER: list[tuple[str, str]] = [
     ("部洲", "continent"),  # 四大部洲 = collective → protect, but also 南赡部洲 etc.
     ("瀛洲", "region"),     # 瀛洲 — mythical island, not continent
     # ── 1-char: macro geography (continent) ──
-    ("省", "continent"),
+    ("省", "region"),
     ("界", "continent"),   # 幽冥界, 仙界 — true realm-level (after 2-char filters above)
     ("洲", "continent"),
     ("域", "continent"),
@@ -1575,6 +1574,7 @@ class WorldStructureAgent:
 
     def _classify_tier(
         self, name: str, loc_type: str, parent: str | None, level: int = 0,
+        llm_tier: str = "",
     ) -> str:
         """Classify a location into a spatial tier using multi-signal fusion.
 
@@ -1584,6 +1584,11 @@ class WorldStructureAgent:
         Layer 3: Learned type hierarchy (from WorldStructure.type_hierarchy).
         Layer 4: Legacy heuristics (level-based fallback).
         Layer 5: Parent tier constraint (child cannot be >= parent).
+
+        llm_tier: the tier previously stored by the LLM world-structure pass.
+        Used only as a fallback when the deterministic layers (1-4) miss —
+        deterministic suffix/type rules outrank LLM guesses (the LLM routinely
+        mislabels 北京 as continent or 省 as kingdom).
         """
         assert self.structure is not None
 
@@ -1649,6 +1654,8 @@ class WorldStructureAgent:
                 raw_tier = LocationTier.site.value
             elif level >= 2:
                 raw_tier = LocationTier.site.value
+            elif llm_tier:
+                pass  # stay None → Layer 4.5 picks up the LLM tier
             # region fallback for top-level locations with informative type
             elif level == 0 and parent is None and effective_type and not any(
                 kw in effective_type for kw in ("城", "镇", "都", "村")
@@ -1658,6 +1665,13 @@ class WorldStructureAgent:
                 raw_tier = LocationTier.site.value
             else:
                 raw_tier = LocationTier.site.value
+
+        # ── Layer 4.5: LLM tier fallback ──
+        # Only when deterministic layers missed entirely. The LLM world-structure
+        # pass routinely mislabels tiers (北京→continent, 省→kingdom), so its
+        # value never overrides a deterministic hit.
+        if raw_tier is None and llm_tier:
+            raw_tier = llm_tier
 
         # ── Layer 5: parent tier constraint ──
         if parent and raw_tier:
