@@ -1,6 +1,7 @@
 """故事 CRUD + 封面上传 + 角色设定（故事级）。"""
 from __future__ import annotations
 
+import asyncio as _asyncio
 import re as _re
 import html as _html
 import zipfile as _zipfile
@@ -312,7 +313,6 @@ async def save_story_characters(
 # 拆书核心算法（章节识别正则 / 中文数字解析 / 段落规范化 / 编码探测）
 # 已抽出到 app/services/novel_split_service.py。这里仅保留 router 层的 HTTP 调度。
 # 后续要改拆章规则，去那个文件改；测试在 backend/tests/test_split_novel.py。
-import asyncio as _asyncio  # noqa: F401  (_do_import_novel 用 asyncio.create_task)
 
 from app.services.novel_split_service import (
     _parse_chapter_number,
@@ -328,7 +328,8 @@ async def _do_import_novel(
     *, fallback_title: str = "", build_graph: bool = False, outline: str = "",
 ):
     """小说导入核心逻辑（txt 文本版）：拆章 → 建库 → 可选后台同步记忆。"""
-    chapters_raw, metadata = _split_novel_chapters(text)
+    # 拆章是纯 CPU 密集（680万字逐行正则），放线程池避免阻塞事件循环。
+    chapters_raw, metadata = await _asyncio.to_thread(_split_novel_chapters, text)
     if not chapters_raw:
         from app.exceptions import BadRequest
         raise BadRequest("无法识别章节，请检查文本格式")
@@ -404,8 +405,11 @@ async def _import_chapters(
 
     # 标题：用户填了优先用，否则用提取的书名
     if not title or title == "导入的小说":
-        # 电子书内置元数据优先；没有元数据时用文件名兜底，避免作品落成“导入的小说”。
-        title = (extracted_title or fallback_title or "导入的小说")[:120]
+        # 电子书内置元数据优先；没有元数据时用文件名兜底；再没有就用
+        # 带日期的占位名（可区分多本，避免全部落成"导入的小说"）。
+        from datetime import datetime
+        _placeholder = f"未命名小说 {datetime.now().strftime('%m-%d %H:%M')}"
+        title = (extracted_title or fallback_title or _placeholder)[:120]
     # 简介：用户没填则用提取的，并把作者拼进去
     if not description:
         desc_parts = []

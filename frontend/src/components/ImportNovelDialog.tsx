@@ -200,8 +200,9 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
     setSubmitting(true);
     try {
       const common = {
-        // 自动填充的标题只用于预览；提交时交给后端优先读取电子书内置元数据。
-        title: titleTouched ? title.trim() || undefined : undefined,
+        // 自动填充的标题也随提交带上：粘贴/TXT 模式没有内置元数据可兜底，
+        // 后端只在 title 为空或"导入的小说"时才走提取/文件名/占位链。
+        title: title.trim() || undefined,
         genre: genre || undefined,
         era: era || undefined,
         description: description || undefined,
