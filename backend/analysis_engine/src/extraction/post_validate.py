@@ -54,7 +54,7 @@ _STANDARD_RELATION_TYPES = frozenset({
     "朋友", "结拜兄弟", "同学", "同事", "同僚", "邻居", "熟人",
     "陌生人", "同行",
     # 其他
-    "敌对", "救助", "收养", "监护", "宠物主人",
+    "敌对", "救助", "收养", "监护", "宠物主人", "合作", "医患",
 })
 
 # Ad-hoc types observed in real extractions → stable vocabulary.
@@ -84,6 +84,7 @@ _RELATION_NORMALIZATION: dict[str, str | None] = {
     "相识": "熟人",
     "同伙": "同僚",
     "搭伙": "合作",
+    "执法": "上下级",
     "同一人": None,
     "不明": None,
 }
