@@ -713,7 +713,7 @@ function CandidatesStep({
         description: `${cand.hook}\n\n主角反差：${cand.hero}\n金手指：${cand.golden_finger}\n关键人物：${cand.supporting}`,
         outline: `前 3 章大纲：\n${cand.chapters.map((c, i) => `第${i + 1}章：${c}`).join('\n')}`,
       });
-      toast.success('新书已创建', { description: `《${cand.title}》已进入你的作品列表` });
+      toast.success('新书已创建', { description: `《${cand.title}》已创建，进入创作工作流` });
       onStoryCreated(story);
     } catch (err) {
       toast.error('创建失败', { description: err instanceof Error ? err.message : '未知错误' });
@@ -790,7 +790,7 @@ function CandidatesStep({
                 {creating ? '正在创建新书…' : `选定候选 ${['A', 'B', 'C'][selected] ?? ''} · 以此创建新书`}
               </button>
               <span className="text-[11.5px] text-stone-400">
-                创建后直接进入「长篇写作」：生成完整设定文档 + 前 3 章大纲，继续六阶段创作流程。
+                创建后直接进入「创作工作流」：六阶段（需求 → 角色 DNA → 大纲 → 节拍 → 正文 → 润色），前 3 章大纲已自动写入。
               </span>
             </div>
           </div>

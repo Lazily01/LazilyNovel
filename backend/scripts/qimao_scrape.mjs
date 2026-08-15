@@ -59,14 +59,22 @@ function today() {
 
 function parseArgs(argv) {
   const opts = { sex: "boy", type: "new", time: "date", top: 20, chapters: 3, json: false };
+  // 支持 `--key value` 与 `--key=value` 两种形式；位置参数（bookId）与未知参数跳过不消费
+  const VALUE_KEYS = new Set(["--sex", "--type", "--time", "--top", "--chapters"]);
+  const kv = (a) => {
+    const i = a.indexOf("=");
+    return i >= 0 ? [a.slice(0, i), a.slice(i + 1)] : [a, null];
+  };
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--sex") opts.sex = argv[++i];
-    else if (a === "--type") opts.type = argv[++i];
-    else if (a === "--time") opts.time = argv[++i];
-    else if (a === "--top") opts.top = parseInt(argv[++i], 10);
-    else if (a === "--chapters") opts.chapters = parseInt(argv[++i], 10);
-    else if (a === "--json") opts.json = true;
+    const [key, inline] = kv(argv[i]);
+    if (key === "--json") { opts.json = true; continue; }
+    if (!VALUE_KEYS.has(key)) continue;
+    const value = inline !== null ? inline : argv[++i];
+    if (key === "--sex") opts.sex = value;
+    else if (key === "--type") opts.type = value;
+    else if (key === "--time") opts.time = value;
+    else if (key === "--top") opts.top = parseInt(value, 10);
+    else if (key === "--chapters") opts.chapters = parseInt(value, 10);
   }
   return opts;
 }

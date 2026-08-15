@@ -578,7 +578,7 @@ function RichContent({ text }: { text: string }) {
         /^【第\d+章[^】]*】$/.test(p) ? (
           <span
             key={i}
-            className="mx-0.5 inline-flex items-center rounded bg-emerald-100 px-1 py-px text-[10px] font-semibold text-emerald-700 align-middle cursor-help"
+            className="mx-0.5 inline-flex cursor-help items-center rounded bg-[var(--c-brand-faint)] px-1 py-px align-middle text-[10px] font-semibold text-[var(--c-brand)]"
             title="AI 回答引用的作品出处（引用溯源）"
           >
             {p.slice(1, -1)}
