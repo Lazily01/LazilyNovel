@@ -675,6 +675,52 @@ def _is_prc_province(name: str) -> bool:
     return name in _PRC_PROVINCE_NAMES
 
 
+# Space-signal keywords: only these justify a cosmic-scale canvas.
+_SPACE_SIGNAL_KEYWORDS = (
+    "星系", "恒星", "宇宙", "太空", "星域", "银河", "星球", "星际",
+    "行星", "太阳系",
+)
+
+
+def _effective_spatial_scale(
+    ws_scale: str | None,
+    locations: list[dict],
+    layer_id: str | None = None,
+    ws_layer_scales: dict | None = None,
+) -> str | None:
+    """Deterministic spatial-scale correction.
+
+    The LLM world-structure pass routinely labels modern realistic novels as
+    "cosmic" (黄金时代/涅朵奇卡 both got cosmic), blowing the canvas up to
+    8000×4500 and scattering nodes into a meaningless star chart. Guard: a
+    cosmic scale is only trusted when space-like locations actually exist;
+    otherwise the scale is re-inferred from the highest tier present.
+    """
+    if layer_id and layer_id != "overworld" and (ws_layer_scales or {}).get(layer_id):
+        return ws_layer_scales[layer_id]
+
+    if ws_scale == "cosmic":
+        any_space = any(
+            kw in (loc.get("name", "") + loc.get("type", ""))
+            for loc in locations
+            for kw in _SPACE_SIGNAL_KEYWORDS
+        )
+        if not any_space:
+            ws_scale = None  # LLM mislabel — re-infer from tiers
+
+    if ws_scale:
+        return ws_scale
+
+    tiers = {loc.get("tier", "") for loc in locations}
+    if "world" in tiers or "continent" in tiers or "kingdom" in tiers:
+        return "national"
+    if "region" in tiers:
+        return "national"
+    if "city" in tiers:
+        return "city"
+    return "district"
+
+
 def _enhance_constraints(
     spatial_constraints: list[dict],
     trajectories: dict[str, list[dict]],
@@ -1186,9 +1232,12 @@ async def get_map_data(
                     )
                     active_regions = active_regions[:MAX_DISPLAY_REGIONS]
 
-                # Dynamic canvas size for region layout
+                # Dynamic canvas size for region layout (scale-corrected)
+                _eff_scale_regions = _effective_spatial_scale(
+                    ws.spatial_scale if ws else None, locations,
+                )
                 _ws_cw, _ws_ch = SPATIAL_SCALE_CANVAS.get(
-                    ws.spatial_scale or "", (CANVAS_WIDTH, CANVAS_HEIGHT)
+                    _eff_scale_regions or "", (CANVAS_WIDTH, CANVAS_HEIGHT)
                 )
                 region_layout = _layout_regions(active_regions, canvas_width=_ws_cw, canvas_height=_ws_ch)
 
@@ -1219,7 +1268,9 @@ async def get_map_data(
     )
 
     # ── Layout computation with caching ──
-    _ws_scale_for_hash = ws.spatial_scale if ws else None
+    _ws_scale_for_hash = _effective_spatial_scale(
+        ws.spatial_scale if ws else None, locations,
+    )
     _cw_hash, _ch_hash = SPATIAL_SCALE_CANVAS.get(
         _ws_scale_for_hash or "", (CANVAS_WIDTH, CANVAS_HEIGHT)
     )
@@ -1495,10 +1546,10 @@ async def get_map_data(
 
     # Compute canvas_size for API response (per-layer scale if available)
     _ws_scale = ws.spatial_scale if ws else None
-    if ws and layer_id and layer_id != "overworld" and ws.layer_spatial_scales.get(layer_id):
-        _effective_scale = ws.layer_spatial_scales[layer_id]
-    else:
-        _effective_scale = _ws_scale
+    _effective_scale = _effective_spatial_scale(
+        _ws_scale, locations, layer_id=layer_id,
+        ws_layer_scales=ws.layer_spatial_scales if ws else None,
+    )
     _resp_cw, _resp_ch = SPATIAL_SCALE_CANVAS.get(
         _effective_scale or "", (CANVAS_WIDTH, CANVAS_HEIGHT)
     ) if ws else (CANVAS_WIDTH, CANVAS_HEIGHT)
@@ -1641,7 +1692,7 @@ async def get_map_data(
         "region_boundaries": region_boundaries,
         "portals": portals_response,
         "revealed_location_names": revealed_names,
-        "spatial_scale": _ws_scale,
+        "spatial_scale": _effective_scale,
         "layer_spatial_scales": ws.layer_spatial_scales if ws else {},
         "canvas_size": {"width": _resp_cw, "height": _resp_ch},
         "geography_context": geo_context,

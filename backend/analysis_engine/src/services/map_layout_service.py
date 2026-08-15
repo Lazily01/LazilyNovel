@@ -2224,12 +2224,12 @@ class ConstraintSolver:
             expected_sign = vec[0]
             violation = -expected_sign * dx + DIRECTION_MARGIN
             if violation > 0:
-                penalty += violation ** 2
+                penalty += (violation / DIRECTION_MARGIN) ** 2 * 100
         if vec[1] != 0:  # y-axis constraint
             expected_sign = vec[1]
             violation = -expected_sign * dy + DIRECTION_MARGIN
             if violation > 0:
-                penalty += violation ** 2
+                penalty += (violation / DIRECTION_MARGIN) ** 2 * 100
 
         return penalty
 
@@ -2265,11 +2265,16 @@ class ConstraintSolver:
         return PARENT_RADIUS_BY_TIER.get(tier, PARENT_RADIUS)
 
     def _e_contains(self, coords: np.ndarray, si: int, ti: int) -> float:
-        """Containment penalty: target (child) should be within parent radius."""
+        """Containment penalty: target (child) should be within parent radius.
+
+        Normalized: raw pixel violation² previously reached ~1e6 for far
+        pairs, dwarfing every other penalty and starving direction/distance
+        constraints in the DE optimization.
+        """
         dist = np.linalg.norm(coords[si] - coords[ti])
         radius = self._get_parent_radius(si)
         violation = max(0.0, dist - radius)
-        return violation ** 2
+        return (violation / max(radius, 1.0)) ** 2 * 100
 
     def _e_adjacent(self, coords: np.ndarray, si: int, ti: int) -> float:
         """Adjacency penalty: locations should be relatively close."""
@@ -2280,7 +2285,7 @@ class ConstraintSolver:
         """Separation penalty: locations should be far enough apart."""
         dist = np.linalg.norm(coords[si] - coords[ti])
         violation = max(0.0, SEPARATION_DIST - dist)
-        return violation ** 2
+        return (violation / SEPARATION_DIST) ** 2 * 100
 
     def _e_in_between(
         self, coords: np.ndarray, ai: int, bi: int, ci: int
@@ -2413,6 +2418,9 @@ class ConstraintSolver:
             elif rtype == "contains":
                 satisfied = self._is_satisfied_contains(coords_2d, si, ti)
             elif rtype == "adjacent":
+                satisfied = self._is_satisfied_adjacent(coords_2d, si, ti)
+            elif rtype == "travel_sequence":
+                # Same as adjacent in the energy function (weak pull).
                 satisfied = self._is_satisfied_adjacent(coords_2d, si, ti)
             elif rtype == "separated_by":
                 satisfied = self._is_satisfied_separated(coords_2d, si, ti)

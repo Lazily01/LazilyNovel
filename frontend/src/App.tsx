@@ -5,6 +5,7 @@ import type { SidebarKey } from './components/Sidebar';
 import HomePage from './components/HomePage';
 import WritePage from './components/WritePage';
 import NovelWritePage from './components/NovelWritePage';
+import MarketFlow from './components/market/MarketFlow';
 import AnalysisBookshelf from './components/analysis/AnalysisBookshelf';
 import AnalysisDetail from './components/analysis/AnalysisDetail';
 import VolumeChapterTree from './components/VolumeChapterTree';
@@ -153,6 +154,7 @@ function App() {
   const navigate = useCallback((key: SidebarKey) => {
     if (key === 'home') nav.setView('home');
     else if (key === 'novel') nav.setView('novel-write');
+    else if (key === 'market') nav.setView('market');
     else if (key === 'settings') {
       nav.setView('analysis');
     }
@@ -197,6 +199,24 @@ function App() {
           onSelectStory={nav.enterStory}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
+        />
+        <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
+        {confirmDialogNode}
+        <UserMenu />
+      </>
+    );
+  }
+
+  // ─── Market：市场扫榜（扫榜 → 拆解 → 新书设定 → 一键建书） ──
+  if (nav.view === 'market') {
+    return (
+      <>
+        <MarketFlow
+          onOpenApiKey={() => setApiKeyModalOpen(true)}
+          onNavigate={navigate}
+          onStoryCreated={(story) => {
+            void nav.enterStory(story);
+          }}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
