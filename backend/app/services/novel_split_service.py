@@ -299,7 +299,7 @@ def normalize_novel_text(text: str) -> str:
     """
     # 网文 txt 常混入 NUL 字节（\x00，编码残留/防盗水印）——Postgres 拒绝
     # NUL 字符串字面量，入库会直接报错。此处统一清洗（所有导入路径共用）。
-    text = text.replace("\x00", "")
+    text = _strip_nuls(text)
 
     paragraphs: list[str] = []
     current: list[str] = []
@@ -411,7 +411,7 @@ def split_novel_chapters(text: str) -> tuple[list[dict], dict]:
         next_idx = splits[idx + 1][0] if idx + 1 < len(splits) else len(lines)
         content = "\n".join(lines[line_idx + 1:next_idx]).strip()
         if content:
-            chapters.append({"title": title[:80], "content": content})
+            chapters.append({"title": _strip_nuls(title)[:80], "content": content})
 
     # 规范化每章内容：合并「一行一句」为正常段落
     normalized: list[dict] = []
@@ -479,5 +479,12 @@ def decode_text(raw: bytes) -> str:
 
 
 def _strip_nuls(text: str) -> str:
-    """统一清洗 NUL 字节（解码后立即调用，防入库报错）。"""
-    return text.replace("\x00", "") if "\x00" in text else text
+    """统一清洗 NUL/控制字节（解码后立即调用，防入库报错与标题杂质）。
+
+    网文 txt 常混入 NUL（\\x00，Postgres 拒绝）、DEL（\\x7f）等控制字符。
+    保留 \\t 与 \\n（排版需要），其余 C0 控制字符全部移除。
+    """
+    if "\x00" not in text and "\x7f" not in text:
+        return text
+    return text.translate({c: None for c in range(0, 32) if c not in (9, 10, 13)}
+                          | {127: None})
