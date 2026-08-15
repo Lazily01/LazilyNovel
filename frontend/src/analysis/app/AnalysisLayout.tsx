@@ -37,8 +37,11 @@ export function AnalysisLayout() {
   const segments = location.pathname.split("/").filter(Boolean)
   const novelId = segments.length >= 2 ? segments[1] : undefined
 
-  // Detect active tab from path prefix
-  const activeKey = NAV_TABS.find((t) => location.pathname.startsWith(t.path))?.key ?? ""
+  // Detect active tab by exact first path segment. Prefix matching
+  // (startsWith) falsely highlighted multiple tabs on nested paths like
+  // /analysis/{id}/map — match "/analysis" vs "/map" exactly instead.
+  const firstSegment = "/" + (segments[0] ?? "")
+  const activeKey = NAV_TABS.find((t) => t.path === firstSegment)?.key ?? ""
 
   useEffect(() => {
     if (!novelId) return

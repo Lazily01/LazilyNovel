@@ -152,6 +152,34 @@ def test_normal_alias_kept():
     assert fact.characters[0].new_aliases == ["王老二"]
 
 
+def test_world_declaration_region_division_facilities_dropped():
+    fact = _fact(world_declarations=[
+        {"declaration_type": "region_division",
+         "content": {"parent": "中国", "children": ["城里", "农村", "丝厂", "学校"]},
+         "narrative_evidence": "x", "confidence": "medium"},
+        {"declaration_type": "region_division",
+         "content": {"parent": "中国", "children": ["丝厂", "机械厂"]},
+         "narrative_evidence": "x", "confidence": "medium"},
+    ])
+    apply_deterministic_fixes(fact)
+    assert len(fact.world_declarations) == 1
+    assert fact.world_declarations[0].content["children"] == ["城里", "农村"]
+
+
+def test_world_declaration_invalid_direction_dropped():
+    fact = _fact(world_declarations=[
+        {"declaration_type": "region_position",
+         "content": {"region_name": "农村", "direction": "outside"},
+         "narrative_evidence": "x", "confidence": "medium"},
+        {"declaration_type": "region_position",
+         "content": {"region_name": "城里", "direction": "center"},
+         "narrative_evidence": "x", "confidence": "medium"},
+    ])
+    apply_deterministic_fixes(fact)
+    assert len(fact.world_declarations) == 1
+    assert fact.world_declarations[0].content["direction"] == "center"
+
+
 def test_looks_like_descriptive_phrase():
     assert _looks_like_descriptive_phrase("六层的巨大房子的屋顶下")
     assert _looks_like_descriptive_phrase("县里")
