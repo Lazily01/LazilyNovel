@@ -58,13 +58,14 @@ function today() {
 }
 
 function parseArgs(argv) {
-  const opts = { sex: "boy", type: "new", time: "date", top: 20, json: false };
+  const opts = { sex: "boy", type: "new", time: "date", top: 20, chapters: 3, json: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--sex") opts.sex = argv[++i];
     else if (a === "--type") opts.type = argv[++i];
     else if (a === "--time") opts.time = argv[++i];
     else if (a === "--top") opts.top = parseInt(argv[++i], 10);
+    else if (a === "--chapters") opts.chapters = parseInt(argv[++i], 10);
     else if (a === "--json") opts.json = true;
   }
   return opts;
@@ -103,11 +104,12 @@ async function cmdRank(argv) {
   });
 }
 
-// ---------- 子命令: book 抓简介 + 前3章 ----------
+// ---------- 子命令: book 抓简介 + 前N章 ----------
 async function cmdBook(argv) {
   const bookId = argv[0];
   const o = parseArgs(argv);
   if (!bookId) throw new Error("缺少 bookid");
+  const want = Math.min(Math.max(o.chapters || 3, 3), 10);
 
   const detailHtml = get(`https://www.qimao.com/shuku/${bookId}/`);
   const detail = extractNuxT(detailHtml);
@@ -127,26 +129,24 @@ async function cmdBook(argv) {
     title: introData.first_chapter_title || "第1章",
     text: extractParagraphs(introData.first_chapter_content || ""),
   });
-  // 第2、3章：阅读器页拿第2章 id，再递推
-  const reader = extractNuxT(get(`https://www.qimao.com/reader/index/${bookId}/`));
-  const rc = findChapterNav(reader);
-  const ch2Id = rc?.nextChapter?.chapter_id;
-  if (ch2Id) {
-    const ch2Html = get(`https://www.qimao.com/shuku/${bookId}-${ch2Id}/`);
-    const ch2Nav = findChapterNav(extractNuxT(ch2Html));
-    chapters.push({ n: 2, title: ch2Nav?.chapterInfo?.title || "第2章", text: extractContent(ch2Html) });
-    if (ch2Nav?.nextChapter?.chapter_id) {
-      const ch3Html = get(`https://www.qimao.com/shuku/${bookId}-${ch2Nav.nextChapter.chapter_id}/`);
-      const ch3Nav = findChapterNav(extractNuxT(ch3Html));
-      chapters.push({ n: 3, title: ch3Nav?.chapterInfo?.title || "第3章", text: extractContent(ch3Html) });
-    }
+  // 第 2..N 章：阅读器页拿第 2 章 id，沿 nextChapter 递推
+  let nav = findChapterNav(extractNuxT(get(`https://www.qimao.com/reader/index/${bookId}/`)));
+  while (chapters.length < want && nav?.nextChapter?.chapter_id) {
+    const html = get(`https://www.qimao.com/shuku/${bookId}-${nav.nextChapter.chapter_id}/`);
+    nav = findChapterNav(extractNuxT(html));
+    if (!nav?.chapterInfo) break;
+    chapters.push({
+      n: chapters.length + 1,
+      title: nav.chapterInfo.title || `第${chapters.length + 1}章`,
+      text: extractContent(html),
+    });
   }
 
   if (o.json) {
     console.log(JSON.stringify({ title, author, book_id: bookId, intro, date: today(), chapters }));
     return;
   }
-  console.log(`# 《${title}》 前3章原文\n\n- 作者：${author}\n- book_id：${bookId}\n- 抓取日期：${today()}\n\n## 简介\n\n${intro.trim() || "（无）"}`);
+  console.log(`# 《${title}》 前${want}章原文\n\n- 作者：${author}\n- book_id：${bookId}\n- 抓取日期：${today()}\n\n## 简介\n\n${intro.trim() || "（无）"}`);
   for (const c of chapters) {
     console.log(`\n## 第${c.n}章 ${c.title.replace(/^第\d+章\s*/, "")}\n\n${c.text || "（正文抓取失败）"}`);
   }

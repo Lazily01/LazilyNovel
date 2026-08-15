@@ -10,7 +10,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Quote, X, Send, Plus, Loader2, Trash2, ChevronDown, Square, Search, PenLine, BrainCircuit, ArrowUpRight, History } from 'lucide-react';
+import {
+  ArrowUp,
+  ArrowUpRight,
+  AudioLines,
+  BrainCircuit,
+  ChevronDown,
+  History,
+  Loader2,
+  Plus,
+  Quote,
+  Sparkles,
+  Square,
+  Target,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import {
   listConversations,
@@ -339,29 +354,30 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
   };
 
   return (
-    <div className="-mx-4 -mt-4 flex flex-col h-full min-h-0">
-      {/* Header：会话切换（左，胶囊按钮）+ 新对话（右，实底小按钮） */}
-      <div className="px-4 py-2 border-b border-stone-100 flex items-center gap-2 shrink-0">
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-stone-200 px-3">
         <div className="relative flex-1 min-w-0">
           <button
             onClick={() => setConvListOpen((v) => !v)}
-            className="flex items-center gap-1.5 h-7 max-w-full rounded-full border border-stone-200/80 bg-stone-50 pl-2.5 pr-2 text-stone-700 hover:border-emerald-300 hover:text-emerald-700 hover:bg-emerald-50/50 transition truncate"
+            aria-haspopup="menu"
+            aria-expanded={convListOpen}
+            className="flex h-8 max-w-full items-center gap-1.5 truncate rounded-md border border-transparent px-2 text-stone-600 transition hover:border-stone-200 hover:bg-stone-50 hover:text-stone-900"
             title="切换对话"
           >
-            <History size={11} className="shrink-0 text-emerald-600" />
-            <span className="truncate text-xs font-medium">{shortTitle(activeTitle, 10)}</span>
-            <ChevronDown size={11} className={`shrink-0 opacity-50 transition-transform ${convListOpen ? 'rotate-180' : ''}`} />
+            <History size={14} className="shrink-0 text-[var(--c-brand)]" />
+            <span className="truncate text-[11px] font-semibold">{shortTitle(activeTitle, 12)}</span>
+            <ChevronDown size={13} className={`shrink-0 opacity-50 transition-transform ${convListOpen ? 'rotate-180' : ''}`} />
           </button>
           {convListOpen && (
-            <div className="absolute left-0 top-full mt-1 z-20 w-full max-h-64 overflow-y-auto rounded-xl bg-white border border-stone-200/80 shadow-lg py-1">
+            <div className="absolute left-0 top-full z-20 mt-1 max-h-64 w-full min-w-56 overflow-y-auto rounded-lg border border-stone-200 bg-white py-1 shadow-lg" role="menu">
               {conversations.length === 0 && (
                 <div className="px-3 py-2 text-[11px] text-stone-400">还没有对话</div>
               )}
               {conversations.map((c) => (
                 <div
                   key={c.id}
-                  className={`group flex items-center gap-1 px-3 py-1.5 cursor-pointer transition ${
-                    c.id === activeConvId ? 'bg-emerald-50/70' : 'hover:bg-stone-50'
+                  className={`group flex cursor-pointer items-center gap-1 px-3 py-2 transition ${
+                    c.id === activeConvId ? 'bg-[var(--c-brand-faint)]' : 'hover:bg-stone-50'
                   }`}
                   onClick={() => openConversation(c.id)}
                 >
@@ -372,7 +388,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
                       e.stopPropagation();
                       handleDeleteConversation(c.id);
                     }}
-                    className="opacity-0 group-hover:opacity-100 text-stone-300 hover:text-rose-500 transition shrink-0"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-stone-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-500 group-hover:opacity-100"
                     title="删除对话"
                   >
                     <Trash2 size={11} />
@@ -385,49 +401,48 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
         <button
           onClick={handleNewConversation}
           title="新对话"
-          className="h-7 shrink-0 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 transition"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] font-semibold text-[var(--c-brand)] transition hover:bg-[var(--c-brand-faint)]"
         >
-          <Plus size={12} />
+          <Plus size={14} />
           新对话
         </button>
       </div>
 
       {/* 消息列表 */}
-      <div ref={scrollerRef} onScroll={handleScrollerScroll} className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+      <div ref={scrollerRef} onScroll={handleScrollerScroll} className="flex-1 space-y-6 overflow-y-auto px-4 py-5">
         {loading ? (
           <div className="h-full min-h-[200px] flex items-center justify-center text-stone-400">
             <Loader2 size={16} className="animate-spin" />
           </div>
         ) : messages.length === 0 ? (
-          /* Kimi 式空状态：一句问候 + 拟真示例问题（点击填入输入框） */
-          <div className="h-full min-h-[240px] flex flex-col justify-center px-2">
-            <div className="animate-prompt-in text-center mb-6">
-              <div className="font-display text-[16px] font-bold text-stone-900">聊聊你的故事</div>
-              <div className="mt-1.5 text-[11px] text-stone-400">剧情、角色、设定，想到什么问什么</div>
+          <div className="flex h-full min-h-[280px] flex-col justify-center px-1">
+            <div className="animate-prompt-in mb-5">
+              <span className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--c-brand-faint)] text-[var(--c-brand)]">
+                <Sparkles size={18} strokeWidth={1.8} />
+              </span>
+              <div className="font-display text-[18px] font-bold text-stone-900">聊聊你的故事</div>
+              <div className="mt-1.5 text-[11px] leading-5 text-stone-400">基于当前章节和作品记忆，继续梳理创作思路。</div>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1">
               {[
-                { icon: Search, text: '这个章节的核心冲突是什么？', delay: '0.06s', iconBg: 'bg-sky-50', iconColor: 'text-sky-600' },
-                { icon: BrainCircuit, text: '主要角色现在的动机是什么？', delay: '0.16s', iconBg: 'bg-violet-50', iconColor: 'text-violet-600' },
-                { icon: PenLine, text: '这段对话的节奏怎么样？', delay: '0.26s', iconBg: 'bg-emerald-50', iconColor: 'text-emerald-600' },
+                { icon: Target, text: '这个章节的核心冲突是什么？', delay: '0.06s', iconBg: 'bg-sky-50', iconColor: 'text-sky-600' },
+                { icon: BrainCircuit, text: '主要角色现在的动机是什么？', delay: '0.16s', iconBg: 'bg-[var(--c-brand-faint)]', iconColor: 'text-[var(--c-brand)]' },
+                { icon: AudioLines, text: '这段对话的节奏怎么样？', delay: '0.26s', iconBg: 'bg-amber-50', iconColor: 'text-amber-600' },
               ].map(({ icon: Icon, text, delay, iconBg, iconColor }) => (
                 <button
                   key={text}
                   type="button"
                   onClick={() => fillPrompt(text)}
                   style={{ animationDelay: delay }}
-                  className="animate-prompt-in group flex w-full items-center gap-2.5 rounded-xl border border-stone-200/80 bg-white px-3 py-2.5 text-left text-xs text-stone-600 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300/80 hover:shadow-[0_10px_24px_-12px_rgba(24,39,32,0.16)]"
+                  className="animate-prompt-in group grid min-h-12 w-full grid-cols-[28px_minmax(0,1fr)_16px] items-center gap-2.5 rounded-md border border-transparent px-2.5 py-1.5 text-left text-[11px] text-stone-600 transition hover:border-stone-200 hover:bg-stone-50 hover:text-stone-900"
                 >
-                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${iconBg}`}>
+                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${iconBg}`}>
                     <Icon size={13} className={iconColor} />
                   </span>
-                  <span className="flex-1">「{text}」</span>
-                  <ArrowUpRight size={12} className="shrink-0 text-stone-300 opacity-0 transition-all group-hover:opacity-100 group-hover:text-emerald-500" />
+                  <span className="min-w-0">{text}</span>
+                  <ArrowUpRight size={13} className="shrink-0 text-stone-300 transition group-hover:text-[var(--c-brand)]" />
                 </button>
               ))}
-            </div>
-            <div className="animate-prompt-in mt-5 text-center text-[10px] text-stone-300" style={{ animationDelay: '0.36s' }}>
-              选中正文 → 浮气泡「询问」可带引用提问
             </div>
           </div>
         ) : (
@@ -439,11 +454,11 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
 
       {/* 待处理的引用气泡 */}
       {activeQuote && (
-        <div className="animate-message-in mx-4 mb-2 rounded-xl border border-emerald-200/70 bg-emerald-50/80 px-3 py-2 flex items-start gap-2 shrink-0">
-          <Quote size={12} className="mt-0.5 text-emerald-600 shrink-0" />
-          <div className="flex-1 min-w-0 text-[11px] text-emerald-900 leading-relaxed">
+        <div className="animate-message-in mx-3 mb-2 flex shrink-0 items-start gap-2 rounded-lg border border-[var(--c-brand-soft)] bg-[var(--c-brand-faint)] px-3 py-2">
+          <Quote size={12} className="mt-0.5 shrink-0 text-[var(--c-brand)]" />
+          <div className="min-w-0 flex-1 text-[11px] leading-relaxed text-stone-700">
             <div className="font-semibold mb-0.5">将引用 {activeQuote.text.length} 字：</div>
-            <div className="line-clamp-2 text-emerald-800/80">
+            <div className="line-clamp-2 text-stone-500">
               {activeQuote.text.length > QUOTE_PREVIEW_MAX
                 ? activeQuote.text.slice(0, QUOTE_PREVIEW_MAX) + '…'
                 : activeQuote.text}
@@ -452,7 +467,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
           <button
             type="button"
             onClick={() => setActiveQuote(null)}
-            className="text-emerald-700/60 hover:text-emerald-900 transition shrink-0"
+            className="shrink-0 text-stone-400 transition hover:text-stone-800"
             title="移除引用"
           >
             <X size={12} />
@@ -461,18 +476,8 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
       )}
 
       {/* 输入栏 */}
-      <div className="px-3 pb-3 pt-2 border-t border-stone-100 shrink-0">
-        {/* 思考状态：只渲染三点动画，无文字（修复：原模板字符串写在普通引号里导致常驻显示） */}
-        {sending && (
-          <div className="flex items-center px-1 pb-1.5" aria-live="polite">
-            <span className="flex items-center gap-1.5 h-4">
-              <span className="kimi-dot text-emerald-500" />
-              <span className="kimi-dot text-emerald-500" style={{ animationDelay: '0.18s' }} />
-              <span className="kimi-dot text-emerald-500" style={{ animationDelay: '0.36s' }} />
-            </span>
-          </div>
-        )}
-        <div className="rounded-2xl border border-stone-200 bg-white pl-4 pr-1.5 py-1.5 flex items-end gap-1.5 focus-within:border-emerald-400 focus-within:ring-2 focus-within:ring-emerald-200/40 transition shadow-sm">
+      <div className="shrink-0 border-t border-stone-200 bg-white px-3 pb-3 pt-2.5">
+        <div className="flex items-end gap-1.5 rounded-lg border border-stone-300 bg-white py-1.5 pl-3 pr-1.5 shadow-sm transition focus-within:border-[var(--c-brand)] focus-within:ring-2 focus-within:ring-[var(--c-brand-soft)]">
           <textarea
             id="assistant-chat-input"
             ref={inputRef}
@@ -481,19 +486,19 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
             onKeyDown={onKeyDown}
             placeholder={activeQuote ? '关于这段文字，你想问什么？' : '问 AI 任何关于这部作品的问题…'}
             rows={1}
-            className="min-h-[28px] flex-1 resize-none bg-transparent py-1 text-sm leading-6 text-stone-800 placeholder-stone-400 outline-none disabled:opacity-50 max-h-32 overflow-auto"
+            className="min-h-[30px] max-h-32 flex-1 resize-none overflow-auto bg-transparent py-1 text-[12px] leading-6 text-stone-800 outline-none placeholder:text-stone-400 disabled:opacity-50"
             disabled={sending}
           />
           <button
             onClick={sending ? stop : send}
             disabled={!sending && !input.trim()}
-            className={`h-8 w-8 shrink-0 rounded-full disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition-all duration-200 active:scale-90 ${sending
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-white transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 ${sending
                 ? 'bg-rose-500 hover:bg-rose-600 text-white'
-                : 'bg-emerald-500 hover:bg-emerald-600 hover:shadow-md hover:shadow-emerald-200 text-white'
+                : 'bg-[var(--c-brand)] hover:bg-[var(--c-brand-hover)]'
             }`}
             title={sending ? '停止生成' : '发送（Enter）'}
           >
-            {sending ? <Square size={13} /> : <Send size={14} />}
+            {sending ? <Square size={13} /> : <ArrowUp size={16} />}
           </button>
         </div>
       </div>
@@ -507,11 +512,19 @@ function MessageBubble({ msg, sending }: {
 }) {
   const isUser = msg.role === 'user';
   return (
-    <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
-      <div className="max-w-[85%] animate-message-in">
+    <div className={`animate-message-in ${isUser ? 'flex justify-end' : 'block'}`}>
+      <div className={isUser ? 'max-w-[78%]' : 'max-w-[94%]'}>
+        {!isUser && (
+          <div className="mb-2 flex items-center gap-2 text-[10px] font-semibold text-stone-400">
+            <span className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--c-brand-faint)] text-[var(--c-brand)]">
+              <Sparkles size={11} strokeWidth={2} />
+            </span>
+            AI 助手
+          </div>
+        )}
         {msg.quote && (
-          <div className="mb-1 rounded-md border border-emerald-200 bg-emerald-50/60 px-2 py-1 text-[10px] text-emerald-800/85 leading-snug">
-            <div className="flex items-center gap-1 mb-0.5 text-emerald-700">
+          <div className="mb-1.5 rounded-md border border-[var(--c-brand-soft)] bg-[var(--c-brand-faint)] px-2 py-1 text-[10px] leading-snug text-stone-600">
+            <div className="mb-0.5 flex items-center gap-1 text-[var(--c-brand)]">
               <Quote size={9} />
               <span className="font-semibold">引用</span>
               <span className="text-emerald-600/60">·</span>
@@ -525,17 +538,15 @@ function MessageBubble({ msg, sending }: {
           </div>
         )}
         <div
-          className={`rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
-            isUser ? 'whitespace-pre-wrap' : ''
-          } ${
+          className={`${
             isUser
-              ? 'bg-gradient-to-br from-emerald-500 to-emerald-600 text-white rounded-br-md shadow-[0_4px_12px_-4px_rgba(16,185,129,0.4)]'
-              : 'chat-bubble-ai bg-stone-100 text-stone-800 rounded-bl-md'
+              ? 'whitespace-pre-wrap rounded-lg rounded-br-sm bg-[var(--c-brand)] px-3 py-2 text-[11px] leading-5 text-white shadow-sm'
+              : 'text-[12px] leading-6 text-stone-800'
           }`}
         >
           {!isUser && sending && !msg.content.trim() ? (
             /* Kimi 式：呼吸圆点 */
-            <span className="inline-flex items-center gap-1.5 h-4 min-w-[48px]">
+            <span className="inline-flex h-5 min-w-[48px] items-center gap-1.5 text-stone-400">
               <span className="kimi-dot" />
               <span className="kimi-dot" style={{ animationDelay: '0.18s' }} />
               <span className="kimi-dot" style={{ animationDelay: '0.36s' }} />

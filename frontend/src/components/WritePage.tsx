@@ -319,7 +319,7 @@ export default function WritePage({
         {aiAssistantOpen ? (
           <>
             <ResizeBar />
-            <Panel defaultSize={24} minSize={18} maxSize={36} className="px-1">
+            <Panel defaultSize={24} minSize={18} maxSize={36} className="min-w-0">
               <RightAssistant {...fullRightPanelProps} collapsed={false} onToggle={() => setAiAssistantOpen(false)} />
             </Panel>
           </>
@@ -329,7 +329,7 @@ export default function WritePage({
       </PanelGroup>
 
       {/* Mobile AI overlay */}
-      <div className="xl:hidden">
+      <div className="lg:hidden">
         {!mobileAIOpen && (
           <button
             onClick={() => setMobileAIOpen(true)}
@@ -340,14 +340,8 @@ export default function WritePage({
           </button>
         )}
         {mobileAIOpen && (
-          <div className="fixed inset-0 z-50 bg-white flex flex-col">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-stone-200 shrink-0">
-              <h2 className="text-sm font-semibold text-stone-800">AI 助手</h2>
-              <button onClick={() => setMobileAIOpen(false)} className="text-stone-400 hover:text-stone-600">✕</button>
-            </div>
-            <div className="flex-1 overflow-y-auto">
-              <RightAssistant {...fullRightPanelProps} collapsed={false} mobile onToggle={() => setMobileAIOpen(false)} />
-            </div>
+          <div className="fixed inset-0 z-50 bg-white">
+            <RightAssistant {...fullRightPanelProps} collapsed={false} mobile onToggle={() => setMobileAIOpen(false)} />
           </div>
         )}
       </div>

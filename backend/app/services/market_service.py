@@ -77,12 +77,12 @@ async def fetch_rank(
     return result
 
 
-async def fetch_book(book_id: str) -> dict[str, Any]:
-    """抓书详情 + 前 3 章原文（供拆解）。"""
-    key = f"book:{book_id}"
+async def fetch_book(book_id: str, *, chapters: int = 3) -> dict[str, Any]:
+    """抓书详情 + 前 N 章原文（供预览与拆解）。"""
+    key = f"book:{book_id}:{chapters}"
     cached = _cache_get(key)
     if cached is not None:
         return cached
-    result = await _run_script("book", book_id, "--json")
+    result = await _run_script("book", book_id, f"--chapters={chapters}", "--json")
     _cache_put(key, result)
     return result

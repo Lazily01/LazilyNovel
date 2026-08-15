@@ -155,7 +155,7 @@ export function RightAssistant({
 
   if (collapsed) {
     return (
-      <aside className="assistant-shell hidden h-full w-10 shrink-0 flex-col items-center gap-1.5 border-l border-stone-200 bg-white py-2 xl:flex">
+      <aside className="assistant-shell hidden h-full w-10 shrink-0 flex-col items-center gap-1.5 border-l border-stone-200 bg-white py-2 lg:flex">
         <button onClick={onToggle} title="展开 AI 助手" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-stone-500 transition hover:bg-stone-50 hover:text-stone-900">
           <PanelRightOpen size={15} />
         </button>
@@ -164,7 +164,7 @@ export function RightAssistant({
   }
 
   return (
-    <aside className={`assistant-shell ${mobile ? 'flex' : 'hidden xl:flex'} h-full w-full flex-col overflow-hidden rounded-lg border-l border-stone-200 bg-white`}>
+    <aside className={`assistant-shell ${mobile ? 'flex' : 'hidden lg:flex'} h-full w-full flex-col overflow-hidden rounded-lg border-l border-stone-200 bg-white`}>
       <div className="flex h-16 shrink-0 items-center gap-3 border-b border-stone-200 px-4">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--c-brand)] text-white">
           <Sparkles size={16} strokeWidth={1.8} />

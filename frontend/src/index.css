@@ -460,6 +460,96 @@ h1, h2, h3, h4 {
   padding: 4px 8px;
 }
 
+/* ─── 写作页 AI 助手：独立的安静工作台配色 ─── */
+.assistant-shell {
+  --c-bg: #f3f5f4;
+  --c-surface: #ffffff;
+  --c-surface-soft: #f7f8f7;
+  --c-border: #e3e7e4;
+  --c-border-strong: #d3dad6;
+  --c-text: #202422;
+  --c-text-soft: #626965;
+  --c-text-mute: #909792;
+  --c-brand: #087a5b;
+  --c-brand-hover: #056347;
+  --c-brand-soft: #d9f2e8;
+  --c-brand-faint: #edf8f4;
+  --color-stone-50: #f7f8f7;
+  --color-stone-100: #f0f2f1;
+  --color-stone-200: #e3e7e4;
+  --color-stone-300: #d3dad6;
+  --color-stone-400: #909792;
+  --color-stone-500: #737a76;
+  --color-stone-600: #626965;
+  --color-stone-700: #454b47;
+  --color-stone-800: #303532;
+  --color-stone-900: #202422;
+  color: var(--c-text);
+}
+
+:root[data-skin='sepia'] .assistant-shell {
+  --c-surface: #fbfaf6;
+  --c-surface-soft: #f5f2eb;
+  --c-border: #e7e0d2;
+  --c-border-strong: #d6cdbb;
+  --c-text: #292822;
+  --c-text-soft: #69665c;
+  --c-text-mute: #989284;
+  --c-brand: #087458;
+  --c-brand-hover: #055d46;
+  --c-brand-soft: #dcefe7;
+  --c-brand-faint: #eef7f3;
+  --color-stone-50: #f5f2eb;
+  --color-stone-100: #efebe2;
+  --color-stone-200: #e7e0d2;
+  --color-stone-300: #d6cdbb;
+  --color-stone-400: #989284;
+  --color-stone-500: #7c776c;
+  --color-stone-600: #69665c;
+  --color-stone-700: #4d4b43;
+  --color-stone-800: #37362f;
+  --color-stone-900: #292822;
+}
+
+:root[data-skin='dark'] .assistant-shell {
+  --c-surface: #1f2421;
+  --c-surface-soft: #282e2a;
+  --c-border: #343c37;
+  --c-border-strong: #465149;
+  --c-text: #eef2ef;
+  --c-text-soft: #b2bbb5;
+  --c-text-mute: #78827c;
+  --c-brand: #49c89b;
+  --c-brand-hover: #68d7ae;
+  --c-brand-soft: #244b3d;
+  --c-brand-faint: #253a32;
+  --color-stone-50: #282e2a;
+  --color-stone-100: #2c332f;
+  --color-stone-200: #343c37;
+  --color-stone-300: #465149;
+  --color-stone-400: #78827c;
+  --color-stone-500: #939d97;
+  --color-stone-600: #b2bbb5;
+  --color-stone-700: #cbd2cd;
+  --color-stone-800: #dfe5e1;
+  --color-stone-900: #eef2ef;
+}
+
+.assistant-shell .chat-markdown code,
+.assistant-shell .chat-markdown pre,
+.assistant-shell .chat-markdown th {
+  background: var(--c-surface-soft);
+}
+
+.assistant-shell .chat-markdown th,
+.assistant-shell .chat-markdown td {
+  border-color: var(--c-border);
+}
+
+.assistant-shell .chat-markdown blockquote {
+  border-left-color: var(--c-border-strong);
+}
+
 /* ─────────────────────────────────────────────
    羊皮纸/原稿主题 utility（漫画工坊 / 角色卡 用）
    ─ 用 CSS 变量保证在 sepia / dark 皮肤下也自洽
