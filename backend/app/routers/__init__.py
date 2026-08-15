@@ -6,6 +6,8 @@ from app.routers.analysis_results import router as analysis_results_router
 from app.routers.audio import router as audio_router
 from app.routers.auth import router as auth_router
 from app.routers.chapters import router as chapters_router
+from app.routers.checkup import router as checkup_router
+from app.routers.market import router as market_router
 from app.routers.general_drafts import router as general_drafts_router
 from app.routers.graph import router as graph_router
 from app.routers.import_export import router as import_export_router
@@ -43,6 +45,8 @@ ALL_ROUTERS = [
     graph_router,
     ai_router,
     ai_conversations_router,  # /api/stories/{id}/conversations + /api/conversations/{id}
+    market_router,           # /api/market 扫榜 / 拆解 / 新书设定（独立前缀，顺序无关）
+    checkup_router,          # /api/checkup 章节体检（独立前缀，顺序无关）
     volumes_router,
     chapters_router,
     stories_router,

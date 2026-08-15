@@ -34,7 +34,8 @@ export type View =
   | 'novel-write'
   | 'write'
   | 'analysis'
-  | 'analysis-detail';
+  | 'analysis-detail'
+  | 'market';
 
 export interface StoryNavigation {
   view: View;

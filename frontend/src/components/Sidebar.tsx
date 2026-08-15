@@ -1,7 +1,7 @@
-import { KeyRound, Library, PenLine, Settings } from 'lucide-react';
+import { KeyRound, Library, PenLine, Settings, TrendingUp } from 'lucide-react';
 
 // 全局侧边栏导航：所有页面共用同一份配置。
-export type SidebarKey = 'home' | 'novel' | 'settings';
+export type SidebarKey = 'home' | 'novel' | 'market' | 'settings';
 
 interface SidebarItem {
   key: SidebarKey;
@@ -14,6 +14,7 @@ interface SidebarItem {
 const SIDEBAR_ITEMS: SidebarItem[] = [
   { key: 'home', label: '作品', icon: Library },
   { key: 'novel', label: '长篇写作', icon: PenLine },
+  { key: 'market', label: '市场扫榜', icon: TrendingUp, badge: '新' },
   { key: 'settings', label: '设定', icon: Settings },
 ];
 
