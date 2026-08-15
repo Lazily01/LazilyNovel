@@ -1,8 +1,8 @@
 /**
- * 市场扫榜主流程：扫榜 → 标杆拆解 → 新书设定候选 → 一键建书。
+ * 市场扫榜主流程：扫榜 → 书籍预览弹窗 → 标杆拆解 → 生成选项弹窗 → 新书设定候选 → 一键建书。
  *
  * 单组件内部状态机（rank → benchmark → candidates），不依赖路由。
- * 建书成功后通过 onStoryCreated 交还 App（nav.enterStory 进编辑器）。
+ * 流程对齐 qimao-novel-scraper skill：扫榜看简介 → 挑标杆 → 拆解 → 候选拍板 → 建书。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -18,6 +18,7 @@ import {
   Sparkles,
   TrendingUp,
   TriangleAlert,
+  X,
 } from 'lucide-react';
 import Sidebar, { type SidebarKey } from '../Sidebar';
 import { authStore } from '../../lib/auth/authStore';
@@ -25,16 +26,17 @@ import type { Story } from '../../lib/api/stories';
 import {
   createStoryFromCandidate,
   dissectMarketBook,
-  fetchMarketBook,
-  fetchMarketRank,
   generateMarketCandidates,
+  fetchMarketRank,
   type BookDetail,
   type Candidate,
   type CandidatesResponse,
   type Dissection,
+  type RankBook,
   type RankResponse,
 } from '../../lib/api/market';
 import { LLMProgress, ScanProgress, SkeletonCandidates, Spinner } from './loading';
+import BookPreviewModal from './BookPreviewModal';
 
 interface Props {
   onOpenApiKey: () => void;
@@ -64,6 +66,16 @@ const POLICY_NOTES = [
   '新书期热度窗口：23–50 万字 / 2–3 个月，日更稳定是上榜门槛',
   '首页政策动态随榜单更新，扫榜时留意最新征稿方向',
 ];
+
+function parseHeat(heat: string): number {
+  const m = heat.replace(/,/g, '').match(/^([\d.]+)/);
+  return m ? Number(m[1]) : 0;
+}
+
+function parseWords(words: string): number {
+  const m = words.match(/^([\d.]+)/);
+  return m ? Number(m[1]) : 0;
+}
 
 // ─── 小部件 ────────────────────────────────────────────
 
@@ -122,14 +134,7 @@ export default function MarketFlow({ onOpenApiKey, onNavigate, onStoryCreated }:
       <main className="flex-1 flex flex-col min-w-0 rounded-xl bg-[var(--c-surface)] border border-stone-200/80 shadow-sm overflow-hidden">
         {step.name === 'rank' && (
           <RankStep
-            onOpenBook={async (bookId) => {
-              try {
-                const book = await fetchMarketBook(bookId);
-                setStep({ name: 'benchmark', book });
-              } catch (err) {
-                toast.error('抓取标杆书失败', { description: err instanceof Error ? err.message : '未知错误' });
-              }
-            }}
+            onBenchmark={(book) => setStep({ name: 'benchmark', book })}
           />
         )}
         {step.name === 'benchmark' && (
@@ -158,14 +163,14 @@ export default function MarketFlow({ onOpenApiKey, onNavigate, onStoryCreated }:
 
 // ═══════════════════════════ 第一步：扫榜 ═══════════════════════════
 
-function RankStep({ onOpenBook }: { onOpenBook: (bookId: string) => Promise<void> }) {
+function RankStep({ onBenchmark }: { onBenchmark: (book: BookDetail) => void }) {
   const [sex, setSex] = useState<'boy' | 'girl'>('boy');
   const [type, setType] = useState<'new' | 'hot'>('new');
   const [time, setTime] = useState<'date' | 'month'>('date');
   const [top, setTop] = useState(20);
   const [data, setData] = useState<RankResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [openingBookId, setOpeningBookId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<RankBook | null>(null);
 
   const runScan = useCallback(async () => {
     setLoading(true);
@@ -180,26 +185,10 @@ function RankStep({ onOpenBook }: { onOpenBook: (bookId: string) => Promise<void
     }
   }, [sex, type, time, top]);
 
-  // 首屏自动扫一次默认榜单（只跑一次，换筛选不自动重扫）
-  const autoFired = useRef(false);
+  // 首屏自动扫一次；筛选条件变化立即重扫（服务端 5 分钟 TTL 缓存，代价低）
   useEffect(() => {
-    if (autoFired.current) return;
-    autoFired.current = true;
     void runScan();
   }, [runScan]);
-
-  const handleOpenBook = useCallback(
-    async (bookId: string) => {
-      if (openingBookId) return;
-      setOpeningBookId(bookId);
-      try {
-        await onOpenBook(bookId);
-      } finally {
-        setOpeningBookId(null);
-      }
-    },
-    [openingBookId, onOpenBook],
-  );
 
   const genreDist = useMemo(() => {
     const counts = new Map<string, number>();
@@ -208,6 +197,23 @@ function RankStep({ onOpenBook }: { onOpenBook: (bookId: string) => Promise<void
     }
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
   }, [data]);
+
+  // 情报提炼（skill Step 2）：热度断层 + 字数窗口，用真实数据
+  const stats = useMemo(() => {
+    const books = data?.books ?? [];
+    if (books.length === 0) return null;
+    const heats = books.map((b) => parseHeat(b.heat)).filter((h) => h > 0);
+    const words = books.map((b) => parseWords(b.words)).filter((w) => w > 0);
+    const gap = heats.length >= 2 && heats[0] > 0 ? (heats[0] / heats[1]).toFixed(1) : null;
+    const topCategory = genreDist[0];
+    return {
+      gap,
+      wordsMin: words.length ? Math.min(...words) : null,
+      wordsMax: words.length ? Math.max(...words) : null,
+      topCategory,
+      dailyCount: books.filter((b) => b.status === '连载').length,
+    };
+  }, [data, genreDist]);
 
   const topBook = data?.books[0];
 
@@ -237,11 +243,11 @@ function RankStep({ onOpenBook }: { onOpenBook: (bookId: string) => Promise<void
               重新扫榜
             </button>
             <button
-              onClick={() => topBook && void handleOpenBook(topBook.book_id)}
-              disabled={!topBook || openingBookId !== null}
+              onClick={() => topBook && setPreview(topBook)}
+              disabled={!topBook}
               className="brand-button inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
             >
-              {openingBookId ? <Spinner /> : <Flame size={13} />}
+              <Flame size={13} />
               挑标杆并拆解
             </button>
           </div>
@@ -267,7 +273,7 @@ function RankStep({ onOpenBook }: { onOpenBook: (bookId: string) => Promise<void
 
         {!loading && data && (
           <div className="grid lg:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start animate-fade-in">
-            {/* 榜单表格 */}
+            {/* 榜单表格：点击行打开书籍预览弹窗 */}
             <div className="rounded-xl border border-stone-200/80 bg-white overflow-hidden">
               <table className="w-full text-sm">
                 <thead>
@@ -285,7 +291,8 @@ function RankStep({ onOpenBook }: { onOpenBook: (bookId: string) => Promise<void
                   {data.books.map((b) => (
                     <tr
                       key={b.book_id}
-                      className="border-b border-stone-50 hover:bg-stone-50/60 transition-colors group"
+                      onClick={() => setPreview(b)}
+                      className="border-b border-stone-50 hover:bg-emerald-50/40 transition-colors cursor-pointer group"
                     >
                       <td className={`py-2.5 pl-4 pr-2 font-display font-bold ${b.rank <= 3 ? 'text-emerald-600 text-[15px]' : 'text-stone-400'}`}>
                         {b.rank}
@@ -305,20 +312,20 @@ function RankStep({ onOpenBook }: { onOpenBook: (bookId: string) => Promise<void
                         <span className={`text-[11px] ${b.status === '连载' ? 'text-emerald-600' : 'text-stone-400'}`}>{b.status}</span>
                       </td>
                       <td className="py-2.5 pl-2 pr-4 text-right">
-                        <button
-                          onClick={() => void handleOpenBook(b.book_id)}
-                          className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-stone-200 text-stone-500 opacity-0 group-hover:opacity-100 hover:border-emerald-300 hover:text-emerald-700 hover:bg-emerald-50 transition-all"
-                        >
-                          <BookOpen size={11} /> 拆解
-                        </button>
+                        <span className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-stone-200 text-stone-500 opacity-0 group-hover:opacity-100 group-hover:border-emerald-300 group-hover:text-emerald-700 group-hover:bg-emerald-50 transition-all">
+                          <BookOpen size={11} /> 预览
+                        </span>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              <div className="px-4 py-2.5 border-t border-stone-100 text-[11px] text-stone-400">
+                点击任意一本书查看简介与前几章原文预览
+              </div>
             </div>
 
-            {/* 右栏 */}
+            {/* 右栏：情报提炼 */}
             <div className="flex flex-col gap-4">
               <div className="rounded-xl border border-stone-200/80 bg-white p-4">
                 <h3 className="text-[13px] font-bold text-stone-800 mb-3">题材分布（TOP{top}）</h3>
@@ -334,9 +341,30 @@ function RankStep({ onOpenBook }: { onOpenBook: (bookId: string) => Promise<void
                     <span className="w-7 text-[11px] text-stone-400 tabular-nums">{count}本</span>
                   </div>
                 ))}
-                <p className="text-[11px] text-stone-400 leading-5 mt-1">
-                  都市 + 玄幻合计占比常超 70%，都市仍是基本盘；「职业反差 + 金手指面板」是最密集的标题公式。
-                </p>
+                {stats && (
+                  <div className="mt-3 pt-3 border-t border-stone-100 grid grid-cols-2 gap-x-3 gap-y-2">
+                    <div className="flex flex-col">
+                      <span className="text-[10.5px] text-stone-400">热度断层（第1/第2）</span>
+                      <span className="text-[13px] font-bold text-orange-600 tabular-nums">
+                        {stats.gap ? `${stats.gap}×` : '—'}
+                      </span>
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-[10.5px] text-stone-400">字数窗口</span>
+                      <span className="text-[13px] font-bold text-stone-700 tabular-nums">
+                        {stats.wordsMin != null ? `${stats.wordsMin}–${stats.wordsMax}万` : '—'}
+                      </span>
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-[10.5px] text-stone-400">榜首题材</span>
+                      <span className="text-[13px] font-bold text-emerald-700">{stats.topCategory?.[0] ?? '—'}</span>
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-[10.5px] text-stone-400">当日更新中</span>
+                      <span className="text-[13px] font-bold text-stone-700 tabular-nums">{stats.dailyCount} 本</span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="rounded-xl border border-stone-200/80 bg-white p-4">
@@ -363,10 +391,10 @@ function RankStep({ onOpenBook }: { onOpenBook: (bookId: string) => Promise<void
                     赛道占比第一 + 排名第一 + 热度断层领先（{topBook.heat}）+ 标题本身就是完整钩子。
                   </p>
                   <button
-                    onClick={() => void handleOpenBook(topBook.book_id)}
+                    onClick={() => setPreview(topBook)}
                     className="mt-3 inline-flex items-center gap-1 text-[11.5px] font-semibold text-emerald-700 hover:text-emerald-800"
                   >
-                    查看简介并拆解 →
+                    查看简介并预览前几章 →
                   </button>
                 </div>
               )}
@@ -374,6 +402,19 @@ function RankStep({ onOpenBook }: { onOpenBook: (bookId: string) => Promise<void
           </div>
         )}
       </div>
+
+      {/* 书籍预览弹窗：弹窗内拍板「设为标杆并拆解」 */}
+      {preview && (
+        <BookPreviewModal
+          bookId={preview.book_id}
+          meta={preview}
+          onClose={() => setPreview(null)}
+          onBenchmark={(book) => {
+            setPreview(null);
+            onBenchmark(book);
+          }}
+        />
+      )}
     </>
   );
 }
@@ -394,6 +435,8 @@ function BenchmarkStep({
   const [dissection, setDissection] = useState<Dissection | null>(null);
   const [dissecting, setDissecting] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+  const [showGenOptions, setShowGenOptions] = useState(false);
 
   const runDissect = useCallback(async () => {
     if (!ensureTextApiKey()) return;
@@ -410,23 +453,27 @@ function BenchmarkStep({
     }
   }, [book, ensureTextApiKey]);
 
-  const runCandidates = useCallback(async () => {
-    if (!dissection) return;
-    if (!ensureTextApiKey()) return;
-    setGenerating(true);
-    try {
-      const res = await generateMarketCandidates({
-        book_title: book.title,
-        book_author: book.author,
-        dissection,
-      });
-      // 候选结果随步骤传下去，避免下一步重复调用 LLM（省 token）
-      onCandidates(dissection, res);
-    } catch (err) {
-      toast.error('生成候选失败', { description: err instanceof Error ? err.message : '未知错误' });
-      setGenerating(false);
-    }
-  }, [dissection, book, ensureTextApiKey, onCandidates]);
+  const runCandidates = useCallback(
+    async (count: number) => {
+      if (!dissection) return;
+      if (!ensureTextApiKey()) return;
+      setGenerating(true);
+      try {
+        const res = await generateMarketCandidates({
+          book_title: book.title,
+          book_author: book.author,
+          dissection,
+          candidate_count: count,
+        });
+        // 候选结果随步骤传下去，避免下一步重复调用 LLM（省 token）
+        onCandidates(dissection, res);
+      } catch (err) {
+        toast.error('生成候选失败', { description: err instanceof Error ? err.message : '未知错误' });
+        setGenerating(false);
+      }
+    },
+    [dissection, book, ensureTextApiKey, onCandidates],
+  );
 
   return (
     <>
@@ -436,7 +483,7 @@ function BenchmarkStep({
             <ArrowLeft size={13} /> 返回扫榜
           </button>
           <h1 className="font-display text-lg font-bold text-stone-900">标杆拆解</h1>
-          <span className="text-xs text-stone-400 truncate max-w-[280px]">《{book.title}》· 前 3 章</span>
+          <span className="text-xs text-stone-400 truncate max-w-[280px]">《{book.title}》· 前 {book.chapters.length} 章</span>
           <div className="ml-auto flex items-center gap-2 shrink-0">
             <span className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-medium">
               <ShieldCheck size={12} /> 换皮不换骨 · 防抄袭边界
@@ -448,12 +495,12 @@ function BenchmarkStep({
             )}
             {dissection && (
               <button
-                onClick={() => void runCandidates()}
+                onClick={() => setShowGenOptions(true)}
                 disabled={generating}
                 className="brand-button inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
               >
                 {generating ? <Spinner /> : <Sparkles size={13} />}
-                {generating ? '生成中…' : '生成新书设定候选（2–3 个）'}
+                {generating ? '生成中…' : '生成新书设定候选'}
               </button>
             )}
           </div>
@@ -461,16 +508,26 @@ function BenchmarkStep({
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto p-5">
-        <div className="grid lg:grid-cols-[280px_minmax(0,1fr)_300px] gap-5 items-start">
-          {/* 书信息 */}
-          <div className="rounded-xl border border-stone-200/80 bg-white p-4">
-            <h3 className="text-[13px] font-bold text-stone-800 mb-2">标杆书信息</h3>
-            <div className="font-display text-[15px] font-bold text-stone-900 leading-snug">{book.title}</div>
-            <div className="text-[11px] text-stone-400 mt-1 mb-3">{book.author}</div>
-            <p className="text-[12px] text-stone-500 leading-6 whitespace-pre-wrap">{book.intro || '（无简介）'}</p>
-            <div className="mt-3 pt-3 border-t border-stone-100 text-[11px] text-stone-400 leading-5">
-              对标原则：保留「爽感骨架」（身份反差、金手指快速兑现、每章爽点+钩子），世界观、身份、金手指机制全部换掉。
+        <div className="grid lg:grid-cols-[300px_minmax(0,1fr)] gap-5 items-start">
+          {/* 书信息 + 原文入口 */}
+          <div className="flex flex-col gap-4">
+            <div className="rounded-xl border border-stone-200/80 bg-white p-4">
+              <h3 className="text-[13px] font-bold text-stone-800 mb-2">标杆书信息</h3>
+              <div className="font-display text-[15px] font-bold text-stone-900 leading-snug">{book.title}</div>
+              <div className="text-[11px] text-stone-400 mt-1 mb-3">{book.author}</div>
+              <p className="text-[12px] text-stone-500 leading-6 whitespace-pre-wrap">{book.intro || '（无简介）'}</p>
+              <div className="mt-3 pt-3 border-t border-stone-100 text-[11px] text-stone-400 leading-5">
+                对标原则：保留「爽感骨架」（身份反差、金手指快速兑现、每章爽点+钩子），世界观、身份、金手指机制全部换掉。
+              </div>
             </div>
+
+            <button
+              onClick={() => setShowPreview(true)}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-stone-200 bg-white text-[12px] text-stone-600 hover:border-emerald-300 hover:text-emerald-700 hover:bg-emerald-50 transition"
+            >
+              <BookOpen size={13} />
+              查看前 {book.chapters.length} 章原文
+            </button>
           </div>
 
           {/* 拆解 checklist */}
@@ -479,7 +536,7 @@ function BenchmarkStep({
             {dissecting && <LLMProgress steps={DISSECT_STEPS} />}
             {!dissecting && !dissection && (
               <div className="py-16 text-center">
-                <p className="text-[13px] text-stone-400">点击「开始拆解」，AI 将逐项分析前 3 章的爽感骨架</p>
+                <p className="text-[13px] text-stone-400">点击「开始拆解」，AI 将逐项分析前 {book.chapters.length} 章的爽感骨架</p>
               </div>
             )}
             {!dissecting && dissection && (
@@ -517,24 +574,85 @@ function BenchmarkStep({
               </div>
             )}
           </div>
-
-          {/* 前3章原文 */}
-          <div className="rounded-xl border border-stone-200/80 bg-white p-4">
-            <h3 className="text-[13px] font-bold text-stone-800 mb-2">前 3 章原文</h3>
-            <div className="max-h-[560px] overflow-y-auto pr-1 space-y-4">
-              {book.chapters.map((c) => (
-                <div key={c.n}>
-                  <div className="font-display text-[13px] font-bold text-stone-800 mb-1.5">
-                    第{c.n}章 {c.title.replace(/^第\d+章\s*/, '')}
-                  </div>
-                  <p className="text-[12px] text-stone-500 leading-6 whitespace-pre-wrap">{c.text}</p>
-                </div>
-              ))}
-            </div>
-          </div>
         </div>
       </div>
+
+      {/* 原文预览弹窗（复用已抓数据） */}
+      {showPreview && (
+        <BookPreviewModal
+          bookId={book.book_id}
+          initialBook={book}
+          onClose={() => setShowPreview(false)}
+          onBenchmark={() => setShowPreview(false)}
+        />
+      )}
+
+      {/* 生成选项弹窗：候选数量拍板（skill Step 7 要求用户确认后再产出） */}
+      {showGenOptions && (
+        <GenOptionsModal
+          onClose={() => setShowGenOptions(false)}
+          onConfirm={(count) => {
+            setShowGenOptions(false);
+            void runCandidates(count);
+          }}
+        />
+      )}
     </>
+  );
+}
+
+// ─── 生成选项弹窗 ──────────────────────────────────────
+
+function GenOptionsModal({
+  onClose,
+  onConfirm,
+}: {
+  onClose: () => void;
+  onConfirm: (candidateCount: number) => void;
+}) {
+  const [count, setCount] = useState(3);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 backdrop-blur-[2px] p-4 animate-fade-in"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-md rounded-2xl bg-[var(--c-surface)] border border-stone-200 shadow-2xl overflow-hidden">
+        <div className="px-6 pt-5 pb-4 border-b border-stone-100 flex items-center justify-between">
+          <div>
+            <h2 className="font-display text-[15px] font-bold text-stone-900">生成新书设定候选</h2>
+            <p className="text-[11.5px] text-stone-400 mt-0.5">基于标杆书的爽感骨架，换皮不换骨</p>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition">
+            <X size={16} />
+          </button>
+        </div>
+        <div className="px-6 py-4 space-y-4">
+          <div>
+            <div className="text-[12px] font-semibold text-stone-600 mb-2">生成几个候选？</div>
+            <Seg
+              value={count === 2 ? '2' : '3'}
+              onChange={(v) => setCount(Number(v))}
+              options={[{ value: '2', label: '2 个候选' }, { value: '3', label: '3 个候选' }]}
+            />
+            <p className="text-[11px] text-stone-400 mt-2 leading-5">
+              每个候选包含：题材、书名、一句话钩子、主角反差、金手指、关键人物、前 3 章钩子。生成后由你拍板选一个建书。
+            </p>
+          </div>
+        </div>
+        <div className="px-6 py-4 border-t border-stone-100 flex items-center justify-end gap-2">
+          <button onClick={onClose} className="ghost-button inline-flex items-center px-3.5 py-2 text-xs">取消</button>
+          <button
+            onClick={() => onConfirm(count)}
+            className="brand-button inline-flex items-center gap-1.5 px-4 py-2 text-xs"
+          >
+            <Sparkles size={13} /> 生成 {count} 个候选
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -559,7 +677,7 @@ function CandidatesStep({
   const [creating, setCreating] = useState(false);
   const genFired = useRef(false);
 
-  // 无初始结果时进入本步骤自动生成候选
+  // 无初始结果时进入本步骤自动生成（正常流程由拆解页弹窗拍板后传入）
   useEffect(() => {
     if (initial || genFired.current) return;
     genFired.current = true;
@@ -624,7 +742,7 @@ function CandidatesStep({
 
         {!loading && candidates && candidates.length > 0 && (
           <div className="animate-fade-in">
-            <div className="grid lg:grid-cols-3 gap-5">
+            <div className={`grid gap-5 ${candidates.length === 2 ? 'lg:grid-cols-2 max-w-4xl' : 'lg:grid-cols-3'}`}>
               {candidates.map((cand, i) => (
                 <button
                   key={cand.title}

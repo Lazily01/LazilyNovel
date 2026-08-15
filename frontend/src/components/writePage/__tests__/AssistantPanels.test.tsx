@@ -31,9 +31,11 @@ const baseProps = {
 };
 
 describe('RightAssistant', () => {
-  it('shows analysis tab by default with memory dashboard', () => {
+  it('renders all assistant tabs and opens chat by default', () => {
     render(<RightAssistant {...baseProps} />);
-    expect(screen.getByText('作品记忆')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'AI 对话' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: '记忆' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('tab', { name: '体检' })).toBeInTheDocument();
   });
 
   it('does not render thinking-time tools in the write panel', async () => {
@@ -45,10 +47,14 @@ describe('RightAssistant', () => {
     expect(screen.queryByText('关系网络')).not.toBeInTheDocument();
   });
 
-  it('switches to chat tab', () => {
+  it('keeps chat mounted while switching tabs', () => {
     render(<RightAssistant {...baseProps} />);
-    const chatTab = screen.getByText('AI 对话');
-    fireEvent.click(chatTab);
+    const chatTab = screen.getByRole('tab', { name: 'AI 对话' });
+    const memoryTab = screen.getByRole('tab', { name: '记忆' });
+    fireEvent.click(memoryTab);
+    expect(memoryTab).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('chat-panel')).toBeInTheDocument();
+    fireEvent.click(chatTab);
+    expect(chatTab).toHaveAttribute('aria-selected', 'true');
   });
 });

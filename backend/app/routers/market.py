@@ -53,6 +53,7 @@ class CandidatesIn(BaseModel):
     book_title: str
     book_author: str = ""
     dissection: dict = Field(default_factory=dict)
+    candidate_count: int = Field(default=3, ge=2, le=3)
 
 
 class CreateStoryIn(BaseModel):
@@ -108,10 +109,12 @@ async def get_rank(
 
 
 @router.get("/book/{book_id}")
-async def get_book(book_id: str):
+async def get_book(book_id: str, chapters: int = 3):
     if not re.fullmatch(r"\d{4,12}", book_id):
         raise BadRequest("book_id 格式不正确")
-    return await market_service.fetch_book(book_id)
+    if not 3 <= chapters <= 10:
+        raise BadRequest("chapters 取值范围 3~10")
+    return await market_service.fetch_book(book_id, chapters=chapters)
 
 
 # ─── LLM 拆解 / 候选 ───────────────────────────────────
@@ -122,8 +125,9 @@ async def dissect_book(
     cfg: TextModelConfig = Depends(get_text_config),
 ):
     if not body.chapters:
-        raise BadRequest("缺少前 3 章原文，请先抓取标杆书")
+        raise BadRequest("缺少章节原文，请先抓取标杆书")
     user_prompt = MARKET_DISSECT_USER.format(
+        count=len(body.chapters),
         title=body.title,
         author=body.author,
         intro=body.intro or "（无）",
@@ -150,13 +154,15 @@ async def generate_candidates(
     ) or "（无拆解数据）"
     skeleton = (body.dissection or {}).get("skeleton") or "（无）"
     user_prompt = MARKET_CANDIDATES_USER.format(
+        count=body.candidate_count,
         title=body.book_title,
         author=body.book_author,
         items_summary=items_summary,
         skeleton=skeleton,
     )
+    system_prompt = MARKET_CANDIDATES_SYSTEM.format(count=body.candidate_count)
     raw = await complete_chat(
-        [{"role": "system", "content": MARKET_CANDIDATES_SYSTEM},
+        [{"role": "system", "content": system_prompt},
          {"role": "user", "content": user_prompt}],
         cfg,
         max_tokens=4096,
@@ -178,6 +184,9 @@ def create_story_from_candidate(
     if len(title) > 255:
         raise BadRequest("书名过长")
 
+    # 大纲落库：复用 Story.plots 的 OutlineNode 结构，写作页大纲树直接可读
+    outline_nodes = _build_outline_nodes(body.outline)
+
     story = Story(
         user_id=user.id,
         title=title,
@@ -186,6 +195,7 @@ def create_story_from_candidate(
         perspective="third",
         audience="all",
         genre=body.genre,
+        plots=outline_nodes,
     )
     db.add(story)
     db.flush()
@@ -197,3 +207,31 @@ def create_story_from_candidate(
     db.refresh(story)
     logger.info("market: created story %s (id=%s) for user %s", title, story.id, user.id)
     return serialize_story(story)
+
+
+def _build_outline_nodes(outline: str) -> str:
+    """把候选设定文本转成大纲节点 JSON（写入 Story.plots）。
+
+    空文本返回 '[]'；非空时按行拆成节点：'第N章：…' 行挂根节点下，其余行作为独立节点。
+    """
+    from app.services.outline_service import serialize_outline
+
+    lines = [line.strip() for line in (outline or "").splitlines() if line.strip()]
+    nodes: list[dict] = [
+        {"id": "n0", "text": "新书设定（市场扫榜生成）", "order": 0, "parentId": None}
+    ]
+    order = 1
+    chapter_re = re.compile(r"^第([一二三四五六七八九十\d]+)章[:：]\s*(.+)$")
+    for line in lines:
+        m = chapter_re.match(line)
+        if m:
+            nodes.append({
+                "id": f"n{order}",
+                "text": f"第{m.group(1)}章：{m.group(2)}",
+                "order": order,
+                "parentId": "n0",
+            })
+        else:
+            nodes.append({"id": f"n{order}", "text": line, "order": order, "parentId": None})
+        order += 1
+    return serialize_outline(nodes)

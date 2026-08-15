@@ -103,8 +103,8 @@ export function fetchMarketRank(params: {
   return request('/api/market/rank', { query: params, timeoutMs: 90_000 });
 }
 
-export function fetchMarketBook(bookId: string): Promise<BookDetail> {
-  return request(`/api/market/book/${bookId}`, { timeoutMs: 90_000 });
+export function fetchMarketBook(bookId: string, chapters = 3): Promise<BookDetail> {
+  return request(`/api/market/book/${bookId}`, { query: { chapters }, timeoutMs: 120_000 });
 }
 
 export function dissectMarketBook(book: BookDetail): Promise<Dissection> {
@@ -124,6 +124,7 @@ export function generateMarketCandidates(body: {
   book_title: string;
   book_author: string;
   dissection: Dissection;
+  candidate_count?: number;
 }): Promise<CandidatesResponse> {
   return request('/api/market/candidates', {
     method: 'POST',

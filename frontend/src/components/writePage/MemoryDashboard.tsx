@@ -10,9 +10,11 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowRight,
   Loader2,
   RefreshCw,
   Sparkles,
+  UserX,
   Users,
   Zap,
 } from 'lucide-react';
@@ -183,86 +185,88 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
     .filter((c) => c.chapters_ago !== null && c.chapters_ago > 0)
     .sort((a, b) => (b.chapters_ago ?? 0) - (a.chapters_ago ?? 0))
     .slice(0, 6);
+  const recoveryRate = totalFs > 0 ? Math.round((paidOffFs.length / totalFs) * 100) : 0;
 
   return (
-    <div className="flex flex-col h-full overflow-y-auto px-3.5 py-3 space-y-2.5">
-      {/* ── 记忆状态条（含回收率小字） ── */}
-      <div className="rounded-2xl border border-stone-200/80 bg-gradient-to-br from-[#fdfbf5] to-[#faf6ec] px-3.5 py-2.5">
-        <div className="flex items-center gap-2">
-          <span className={`w-2 h-2 rounded-full shadow-[0_0_0_4px_rgba(16,185,129,0.12)] ${memoryReady ? 'bg-emerald-500' : 'bg-stone-300'}`} />
-          <span className="font-display text-[13px] font-bold text-stone-900">作品记忆</span>
-          {syncState === 'syncing' ? (
-            <span className="ml-auto flex items-center gap-1.5 text-[10px] text-emerald-600">
-              <Loader2 size={10} className="animate-spin" />
-              同步本章中 {syncProgress}%
-            </span>
-          ) : memoryReady ? (
-            <span className="ml-auto text-[10px] text-stone-400">
-              第{syncedChapter}章 · {charCount}角色{totalFs > 0 ? ` · 伏笔${paidOffFs.length}/${totalFs}已回收` : ''}
-            </span>
-          ) : (
-            <button
-              onClick={onGoSettings}
-              className="ml-auto text-[10px] font-medium text-emerald-600 hover:underline"
-            >
-              去同步 &rarr;
-            </button>
-          )}
+    <div className="h-full overflow-y-auto px-4 py-5">
+      <div className="flex items-start gap-3 border-b border-stone-200 pb-5">
+        <div className="min-w-0 flex-1">
+          <p className="mb-1 text-[10px] font-bold text-[var(--c-brand)]">作品记忆</p>
+          <h2 className="m-0 font-display text-[17px] font-bold leading-6 text-stone-900">
+            {chapterNumber != null ? `第 ${chapterNumber} 章` : '全书记忆'}
+          </h2>
+          <p className="mt-1 text-[10px] leading-4 text-stone-400">
+            {syncState === 'syncing'
+              ? `正在同步本章，当前 ${syncProgress}%`
+              : memoryReady
+                ? `已同步至第 ${syncedChapter} 章，伏笔与角色状态可用`
+                : '同步作品后，这里会持续更新写作线索'}
+          </p>
         </div>
-        {/* 当前章未同步：半自动同步入口（写完一章点一下，本章数据全部更新） */}
-        {memoryReady && !currentSynced && chapterId && syncState !== 'syncing' && (
-          <button
-            onClick={handleSyncChapter}
-            className="mt-2 w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200/70 px-2 py-1.5 text-[11px] font-medium text-emerald-700 transition hover:bg-emerald-100"
-          >
-            <RefreshCw size={11} />
-            同步本章（伏笔、角色实时更新）
+        {memoryReady ? (
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-[5px] border-[var(--c-brand-soft)] text-[11px] font-bold text-[var(--c-brand)]" title="伏笔回收率">
+            {recoveryRate}%
+          </div>
+        ) : (
+          <button onClick={onGoSettings} className="shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold text-[var(--c-brand)] transition hover:bg-[var(--c-brand-faint)]">
+            去同步
           </button>
         )}
       </div>
 
-      {/* ── 待回收伏笔：只显示最紧急 2 条 ── */}
+      <div className="grid grid-cols-3 border-b border-stone-200 py-4" aria-label="作品记忆数据">
+        <MemoryMetric value={charCount} label="人物" />
+        <MemoryMetric value={totalFs} label="伏笔" bordered />
+        <MemoryMetric value={paidOffFs.length} label="已回收" />
+      </div>
+
+      {memoryReady && !currentSynced && chapterId && (
+        <button
+          onClick={handleSyncChapter}
+          disabled={syncState === 'syncing'}
+          className="mt-4 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-[var(--c-brand-faint)] px-2 text-[10px] font-semibold text-[var(--c-brand)] transition hover:bg-[var(--c-brand-soft)] disabled:cursor-wait disabled:opacity-70"
+        >
+          {syncState === 'syncing' ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+          {syncState === 'syncing' ? `同步本章中 ${syncProgress}%` : '同步本章记忆'}
+        </button>
+      )}
+
       {pendingFs.length > 0 && (
-        <div className="rounded-2xl border border-stone-200/80 bg-white px-3.5 py-3">
-          <div className="flex items-center gap-1.5 mb-2">
-            <Zap size={11} className="text-amber-500 shrink-0" />
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">待回收伏笔</span>
-            <span className="ml-auto text-[10px] text-stone-400 tabular-nums">{pendingFs.length} 条</span>
+        <section className="border-b border-stone-200 py-5">
+          <div className="mb-2 flex items-center gap-2">
+            <Zap size={14} className="shrink-0 text-amber-600" />
+            <h3 className="m-0 text-[11px] font-bold text-stone-800">待回收伏笔</h3>
+            <span className="ml-auto text-[10px] tabular-nums text-stone-400">{pendingFs.length} 条</span>
           </div>
-          <div className="space-y-1">
-            {pendingFs.slice(0, 2).map((f) => {
+          <div>
+            {pendingFs.slice(0, 3).map((f) => {
               const age = f.age_chapters ?? 0;
-              const ageColor = age >= 20 ? 'text-rose-500' : age >= 10 ? 'text-amber-600' : 'text-emerald-600';
-              const ageBg = age >= 20 ? 'bg-rose-50' : age >= 10 ? 'bg-amber-50' : 'bg-emerald-50';
-              const dotColor = age >= 20 ? 'bg-rose-400' : age >= 10 ? 'bg-amber-400' : 'bg-emerald-400';
+              const ageClass = age >= 20
+                ? 'bg-rose-50 text-rose-500'
+                : age >= 10
+                  ? 'bg-amber-50 text-amber-700'
+                  : 'bg-[var(--c-brand-faint)] text-[var(--c-brand)]';
               return (
-                <div key={f.uuid} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-stone-50 transition-colors">
-                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
-                  <span className="text-[11px] font-semibold text-stone-800 truncate flex-1">{f.name}</span>
-                  {f.summary && <span className="text-[10px] text-stone-400 truncate flex-1 hidden sm:block">{f.summary}</span>}
-                  <span className={`text-[9px] font-bold ${ageColor} shrink-0 rounded-full px-1.5 py-0.5 ${ageBg}`}>{formatAge(age)}</span>
+                <div key={f.uuid} className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t border-stone-50 py-2 first:border-t-0">
+                  <span className="min-w-0">
+                    <span className="block truncate text-[11px] font-semibold text-stone-800">{f.name}</span>
+                    {f.summary && <span className="mt-0.5 block truncate text-[9px] text-stone-400">{f.summary}</span>}
+                  </span>
+                  <span className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-bold ${ageClass}`}>{formatAge(age)}</span>
                 </div>
               );
             })}
           </div>
-          {pendingFs.length > 2 && (
-            <button
-              onClick={() => onOpenAnalysis?.('foreshadowing')}
-              className="mt-2 w-full rounded-lg border border-dashed border-stone-200 py-1.5 text-[10px] text-stone-400 hover:border-emerald-300 hover:text-emerald-600 transition-colors"
-            >
-              查看全部 {pendingFs.length} 个 →
-            </button>
-          )}
-        </div>
+          <TextAction onClick={() => onOpenAnalysis?.('foreshadowing')}>查看全部伏笔</TextAction>
+        </section>
       )}
 
-      {/* ── 本章在场角色（渐变头像胶囊） ── */}
       {writingContext && writingContext.current_characters.length > 0 && (
-        <div className="rounded-2xl border border-stone-200/80 bg-white px-3.5 py-3">
-          <div className="flex items-center gap-1.5 mb-2">
-            <Users size={11} className="text-sky-500 shrink-0" />
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">本章在场</span>
-            <span className="ml-auto text-[10px] text-stone-400 tabular-nums">{writingContext.current_characters.length} 人</span>
+        <section className="border-b border-stone-200 py-5">
+          <div className="mb-3 flex items-center gap-2">
+            <Users size={14} className="shrink-0 text-sky-600" />
+            <h3 className="m-0 text-[11px] font-bold text-stone-800">本章在场</h3>
+            <span className="ml-auto text-[10px] tabular-nums text-stone-400">{writingContext.current_characters.length} 人</span>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {writingContext.current_characters.map((c, i) => (
@@ -270,29 +274,28 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
                 key={`${c.name}-${i}`}
                 type="button"
                 onClick={() => setSnapName(c.name)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-stone-200/80 bg-white px-2 py-0.5 text-[10px] font-semibold text-stone-700 transition hover:-translate-y-0.5 hover:border-emerald-300 hover:text-emerald-700 hover:shadow-sm"
+                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-stone-200 bg-white py-0.5 pl-1 pr-2 text-[10px] font-semibold text-stone-700 transition hover:border-[var(--c-brand-soft)] hover:text-[var(--c-brand)]"
                 title={`查看「${c.name}」现状`}
               >
-                <span className="flex h-4 w-4 items-center justify-center rounded-full font-display text-[9px] text-white" style={{ background: AVATAR_GRADIENTS[i % AVATAR_GRADIENTS.length] }}>
+                <span className="flex h-5 w-5 items-center justify-center rounded-full font-display text-[9px] text-white" style={{ background: AVATAR_COLORS[i % AVATAR_COLORS.length] }}>
                   {c.name.slice(0, 1)}
                 </span>
                 {c.name}
               </button>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* ── 角色消失预警：只显示最紧急 2 人 ── */}
       {absentCharacters.length > 0 && (
-        <div className="rounded-2xl border border-stone-200/80 bg-white px-3.5 py-3">
-          <div className="flex items-center gap-1.5 mb-2">
-            <Users size={11} className="text-rose-400 shrink-0" />
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">角色消失预警</span>
-            <span className="ml-auto text-[10px] text-stone-400 tabular-nums">{absentCharacters.length} 人</span>
+        <section className="border-b border-stone-200 py-5">
+          <div className="mb-2 flex items-center gap-2">
+            <UserX size={14} className="shrink-0 text-rose-500" />
+            <h3 className="m-0 text-[11px] font-bold text-stone-800">角色消失预警</h3>
+            <span className="ml-auto text-[10px] tabular-nums text-stone-400">{absentCharacters.length} 人</span>
           </div>
-          <div className="space-y-1">
-            {absentCharacters.slice(0, 2).map((c, i) => {
+          <div>
+            {absentCharacters.slice(0, 3).map((c, i) => {
               const ago = c.chapters_ago ?? 0;
               const isUrgent = ago >= 10;
               return (
@@ -300,39 +303,35 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
                   key={`${c.name}-${i}`}
                   type="button"
                   onClick={() => setSnapName(c.name)}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-stone-50"
+                  className="flex min-h-11 w-full items-center gap-2 border-t border-stone-50 py-2 text-left transition-colors first:border-t-0 hover:bg-stone-50"
                 >
                   <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isUrgent ? 'bg-rose-400' : 'bg-stone-300'}`} />
                   <span className="text-[11px] font-semibold text-stone-800 truncate flex-1">{c.name}</span>
-                  <span className={`text-[9px] font-bold shrink-0 rounded-full px-1.5 py-0.5 ${isUrgent ? 'text-rose-500 bg-rose-50' : 'text-stone-500 bg-stone-50'}`}>
+                  <span className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-bold ${isUrgent ? 'bg-rose-50 text-rose-500' : 'bg-stone-50 text-stone-500'}`}>
                     {ago} 章未出场
                   </span>
                 </button>
               );
             })}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* 无数据提示 */}
       {!memoryReady && !writingContext && (
-        <div className="text-center py-6">
-          <Sparkles size={24} className="mx-auto text-stone-300 mb-2" />
-          <p className="text-[11px] text-stone-400 leading-relaxed">
-            同步作品记忆后<br />这里会显示伏笔、在场角色、消失预警等
+        <div className="py-10 text-center">
+          <span className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-stone-50 text-stone-300">
+            <Sparkles size={18} />
+          </span>
+          <p className="text-[10px] leading-5 text-stone-400">
+            同步作品记忆后，这里会显示<br />伏笔、在场角色和消失预警
           </p>
         </div>
       )}
 
-      {/* ── 底部入口行（详情弹窗化） ── */}
-      <button
-        onClick={() => onOpenAnalysis?.('foreshadowing')}
-        className="w-full rounded-xl border border-dashed border-stone-200 py-2 text-[11px] text-stone-400 hover:border-emerald-300 hover:text-emerald-600 transition-colors"
-      >
-        更多分析 · 伏笔追踪 →
-      </button>
+      <div className="pt-4">
+        <TextAction onClick={() => onOpenAnalysis?.('foreshadowing')}>打开伏笔追踪</TextAction>
+      </div>
 
-      {/* 角色现状快照弹窗（全屏大卡片） */}
       {snapName && (
         <CharacterSnapshotPopover storyId={storyId} name={snapName} onClose={() => setSnapName(null)} />
       )}
@@ -340,12 +339,29 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
   );
 }
 
-/** 在场角色头像渐变（与设定模块人物页一致） */
-const AVATAR_GRADIENTS = [
-  'linear-gradient(135deg,#14b8a6,#0d9488)',
-  'linear-gradient(135deg,#d97706,#b45309)',
-  'linear-gradient(135deg,#8b5cf6,#6d28d9)',
-  'linear-gradient(135deg,#3b82f6,#2563eb)',
-  'linear-gradient(135deg,#06b6d4,#0891b2)',
-  'linear-gradient(135deg,#f59e0b,#d97706)',
+function MemoryMetric({ value, label, bordered = false }: { value: number; label: string; bordered?: boolean }) {
+  return (
+    <div className={`min-w-0 px-3 first:pl-0 last:pr-0 ${bordered ? 'border-x border-stone-200' : ''}`}>
+      <strong className="block text-[16px] leading-5 text-stone-900">{value}</strong>
+      <span className="mt-1 block truncate text-[9px] text-stone-400">{label}</span>
+    </div>
+  );
+}
+
+function TextAction({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button onClick={onClick} className="mt-2 inline-flex h-7 items-center gap-1 text-[10px] font-semibold text-[var(--c-brand)] transition hover:text-[var(--c-brand-hover)]">
+      {children}
+      <ArrowRight size={12} />
+    </button>
+  );
+}
+
+const AVATAR_COLORS = [
+  '#0f9b78',
+  '#c87908',
+  '#4777d2',
+  '#7755c7',
+  '#168ca8',
+  '#d65d45',
 ];

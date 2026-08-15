@@ -1598,6 +1598,21 @@ class ConstraintSolver:
         canvas_w = self._canvas_max_x - self._canvas_min_x
         self._min_spacing = max(MIN_SPACING, canvas_w * 0.015)
 
+        # Distance/adjacency/separation targets scaled to the actual canvas.
+        # The module-level constants were absolute pixels, which broke when
+        # canvas size varies with spatial scale (far=300px on a 3200px canvas
+        # is not "far" → distance constraints all failed).
+        canvas_h = self._canvas_max_y - self._canvas_min_y
+        _diag = (canvas_w ** 2 + canvas_h ** 2) ** 0.5
+        self._dc_target = {
+            "near": _diag * 0.03,
+            "medium": _diag * 0.10,
+            "far": _diag * 0.30,
+            "very_far": _diag * 0.55,
+        }
+        self._adjacent_dist = max(60.0, _diag * 0.03)
+        self._separation_dist = max(100.0, _diag * 0.06)
+
         # Compute chapter range for normalization
         chapters = [ch for ch in self.first_chapter.values() if ch > 0]
         self._min_chapter = min(chapters) if chapters else 1
@@ -2250,8 +2265,8 @@ class ConstraintSolver:
         Prefers structured distance_class when available (near/medium/far/very_far)
         over free-text parsing, as it's more reliable.
         """
-        if distance_class and distance_class in self._DC_TARGET:
-            target_dist = self._DC_TARGET[distance_class]
+        if distance_class and distance_class in self._dc_target:
+            target_dist = self._dc_target[distance_class]
         else:
             target_dist = parse_distance(value)
         if target_dist <= 0:
@@ -2279,13 +2294,13 @@ class ConstraintSolver:
     def _e_adjacent(self, coords: np.ndarray, si: int, ti: int) -> float:
         """Adjacency penalty: locations should be relatively close."""
         dist = np.linalg.norm(coords[si] - coords[ti])
-        return ((dist - ADJACENT_DIST) / ADJACENT_DIST) ** 2 * 50
+        return ((dist - self._adjacent_dist) / self._adjacent_dist) ** 2 * 50
 
     def _e_separated(self, coords: np.ndarray, si: int, ti: int) -> float:
         """Separation penalty: locations should be far enough apart."""
         dist = np.linalg.norm(coords[si] - coords[ti])
-        violation = max(0.0, SEPARATION_DIST - dist)
-        return (violation / SEPARATION_DIST) ** 2 * 100
+        violation = max(0.0, self._separation_dist - dist)
+        return (violation / self._separation_dist) ** 2 * 100
 
     def _e_in_between(
         self, coords: np.ndarray, ai: int, bi: int, ci: int
@@ -2293,7 +2308,7 @@ class ConstraintSolver:
         """In-between penalty: A should lie near the midpoint of B and C."""
         midpoint = (coords[bi] + coords[ci]) / 2.0
         dist = np.linalg.norm(coords[ai] - midpoint)
-        return (dist / max(ADJACENT_DIST, 1.0)) ** 2 * 50
+        return (dist / max(self._adjacent_dist, 1.0)) ** 2 * 50
 
     def _e_travel_path(self, coords: np.ndarray, indices: list[int]) -> float:
         """Travel path penalty: waypoints should maintain topological order.
@@ -2345,8 +2360,8 @@ class ConstraintSolver:
         self, coords: np.ndarray, si: int, ti: int, value: str,
         distance_class: str | None = None,
     ) -> bool:
-        if distance_class and distance_class in self._DC_TARGET:
-            target = self._DC_TARGET[distance_class]
+        if distance_class and distance_class in self._dc_target:
+            target = self._dc_target[distance_class]
         else:
             target = parse_distance(value)
         if target <= 0:
@@ -2361,16 +2376,16 @@ class ConstraintSolver:
 
     def _is_satisfied_adjacent(self, coords: np.ndarray, si: int, ti: int) -> bool:
         dist = float(np.linalg.norm(coords[si] - coords[ti]))
-        return ADJACENT_DIST * 0.5 <= dist <= ADJACENT_DIST * 1.5
+        return self._adjacent_dist * 0.5 <= dist <= self._adjacent_dist * 1.5
 
     def _is_satisfied_separated(self, coords: np.ndarray, si: int, ti: int) -> bool:
         dist = float(np.linalg.norm(coords[si] - coords[ti]))
-        return dist >= SEPARATION_DIST * 0.8
+        return dist >= self._separation_dist * 0.8
 
     def _is_satisfied_in_between(self, coords: np.ndarray, ai: int, bi: int, ci: int) -> bool:
         midpoint = (coords[bi] + coords[ci]) / 2.0
         dist = float(np.linalg.norm(coords[ai] - midpoint))
-        return dist <= ADJACENT_DIST
+        return dist <= self._adjacent_dist
 
     def _is_satisfied_travel_path(self, coords: np.ndarray, indices: list[int]) -> bool:
         if len(indices) < 3:
