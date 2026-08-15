@@ -35,7 +35,8 @@ export type View =
   | 'write'
   | 'analysis'
   | 'analysis-detail'
-  | 'market';
+  | 'market'
+  | 'workflow';
 
 export interface StoryNavigation {
   view: View;
@@ -60,6 +61,9 @@ export interface StoryNavigation {
   backToAnalysisList: () => void;
   /** 从分析详情页跳转到写作页指定章节 */
   enterStoryFromAnalysis: (storyId: number, chapterNumber?: number) => Promise<void>;
+  /** 六阶段创作工作流（故事级） */
+  enterWorkflow: (s: Story) => void;
+  backToNovelWrite: () => void;
 }
 
 export function useStoryNavigation(): StoryNavigation {
@@ -177,6 +181,16 @@ export function useStoryNavigation(): StoryNavigation {
     setView('analysis');
   }, []);
 
+  const enterWorkflow = useCallback((s: Story) => {
+    setStory(s);
+    setView('workflow');
+  }, []);
+
+  const backToNovelWrite = useCallback(() => {
+    setStory(null);
+    setView('novel-write');
+  }, []);
+
   return {
     view, setView,
     story, chapters, volumes, currentIdx,
@@ -187,6 +201,7 @@ export function useStoryNavigation(): StoryNavigation {
     enterStory, goHome,
     analysisStoryId, enterAnalysisDetail, backToAnalysisList,
     enterStoryFromAnalysis,
+    enterWorkflow, backToNovelWrite,
   };
 }
 

@@ -186,6 +186,9 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
     .sort((a, b) => (b.chapters_ago ?? 0) - (a.chapters_ago ?? 0))
     .slice(0, 6);
   const recoveryRate = totalFs > 0 ? Math.round((paidOffFs.length / totalFs) * 100) : 0;
+  const hasMemoryDetails = pendingFs.length > 0
+    || (writingContext?.current_characters.length ?? 0) > 0
+    || absentCharacters.length > 0;
 
   return (
     <div className="h-full overflow-y-auto px-4 py-5">
@@ -317,7 +320,7 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
         </section>
       )}
 
-      {!memoryReady && !writingContext && (
+      {!memoryReady && !hasMemoryDetails && (
         <div className="py-10 text-center">
           <span className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-stone-50 text-stone-300">
             <Sparkles size={18} />
@@ -325,12 +328,17 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
           <p className="text-[10px] leading-5 text-stone-400">
             同步作品记忆后，这里会显示<br />伏笔、在场角色和消失预警
           </p>
+          <button onClick={onGoSettings} className="mt-3 inline-flex h-8 items-center rounded-md bg-[var(--c-brand-faint)] px-3 text-[10px] font-semibold text-[var(--c-brand)] transition hover:bg-[var(--c-brand-soft)]">
+            去同步作品记忆
+          </button>
         </div>
       )}
 
-      <div className="pt-4">
-        <TextAction onClick={() => onOpenAnalysis?.('foreshadowing')}>打开伏笔追踪</TextAction>
-      </div>
+      {(memoryReady || totalFs > 0) && (
+        <div className="pt-4">
+          <TextAction onClick={() => onOpenAnalysis?.('foreshadowing')}>打开伏笔追踪</TextAction>
+        </div>
+      )}
 
       {snapName && (
         <CharacterSnapshotPopover storyId={storyId} name={snapName} onClose={() => setSnapName(null)} />

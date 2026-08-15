@@ -5,6 +5,7 @@ import {
   Loader2,
   ArrowRight,
   Upload,
+  ListTree,
 } from 'lucide-react';
 import {
   listStories,
@@ -22,6 +23,7 @@ interface Props {
   onOpenApiKey: () => void;
   onNavigate: (key: SidebarKey) => void;
   active: SidebarKey;
+  onOpenWorkflow?: (story: Story) => void;
 }
 
 type CreationKind = 'long' | 'import';
@@ -112,7 +114,7 @@ function CreationCard({ option, onClick }: { option: CreationOption; onClick: ()
 
 // ─── 近期作品行 ──────────────────────────────────────────
 
-function RecentWorkRow({ story, onWrite }: { story: Story; onWrite: () => void }) {
+function RecentWorkRow({ story, onWrite, onWorkflow }: { story: Story; onWrite: () => void; onWorkflow?: (story: Story) => void }) {
   const tags = useMemo(() => {
     // 简单从描述里挑标签，没描述就给个默认
     const desc = (story.description || '').trim();
@@ -155,13 +157,24 @@ function RecentWorkRow({ story, onWrite }: { story: Story; onWrite: () => void }
         </div>
         <div className="mt-auto pt-2 flex items-center justify-between gap-2 text-xs text-stone-400">
           <span>更新时间：{updatedText}</span>
-          <button
-            onClick={onWrite}
-            className="brand-button inline-flex items-center gap-1.5 px-4 py-1.5 text-xs"
-          >
-            开始写作
-            <ArrowRight size={12} />
-          </button>
+          <div className="flex items-center gap-2">
+            {onWorkflow && (
+              <button
+                onClick={() => onWorkflow(story)}
+                className="ghost-button inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+              >
+                <ListTree size={12} />
+                创作工作流
+              </button>
+            )}
+            <button
+              onClick={onWrite}
+              className="brand-button inline-flex items-center gap-1.5 px-4 py-1.5 text-xs"
+            >
+              开始写作
+              <ArrowRight size={12} />
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -170,7 +183,7 @@ function RecentWorkRow({ story, onWrite }: { story: Story; onWrite: () => void }
 
 // ─── 主页面 ──────────────────────────────────────────────
 
-export default function NovelWritePage({ onSelectStory, onOpenApiKey, onNavigate, active }: Props) {
+export default function NovelWritePage({ onSelectStory, onOpenApiKey, onNavigate, active, onOpenWorkflow }: Props) {
   const [stories, setStories] = useState<Story[]>([]);
   const [loading, setLoading] = useState(true);
   const [showNew, setShowNew] = useState(false);
@@ -263,7 +276,12 @@ export default function NovelWritePage({ onSelectStory, onOpenApiKey, onNavigate
             ) : (
               <div className="space-y-3">
                 {recentStories.map((s) => (
-                  <RecentWorkRow key={s.id} story={s} onWrite={() => onSelectStory(s)} />
+                  <RecentWorkRow
+                    key={s.id}
+                    story={s}
+                    onWrite={() => onSelectStory(s)}
+                    onWorkflow={onOpenWorkflow}
+                  />
                 ))}
               </div>
             )}

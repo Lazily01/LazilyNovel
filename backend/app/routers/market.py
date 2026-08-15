@@ -183,6 +183,7 @@ def create_story_from_candidate(
         raise BadRequest("书名不能为空")
     if len(title) > 255:
         raise BadRequest("书名过长")
+    genre = (body.genre or "").strip()[:40]  # Story.genre 为 varchar(40)，超长截断
 
     # 大纲落库：复用 Story.plots 的 OutlineNode 结构，写作页大纲树直接可读
     outline_nodes = _build_outline_nodes(body.outline)
@@ -194,7 +195,7 @@ def create_story_from_candidate(
         length_type="long",
         perspective="third",
         audience="all",
-        genre=body.genre,
+        genre=genre,
         plots=outline_nodes,
     )
     db.add(story)
@@ -212,7 +213,8 @@ def create_story_from_candidate(
 def _build_outline_nodes(outline: str) -> str:
     """把候选设定文本转成大纲节点 JSON（写入 Story.plots）。
 
-    空文本返回 '[]'；非空时按行拆成节点：'第N章：…' 行挂根节点下，其余行作为独立节点。
+    空文本返回 '[]'；'第N章：…' 行挂根节点下，其余行作为独立节点；
+    纯标题行（如「前 3 章大纲：」）跳过。
     """
     from app.services.outline_service import serialize_outline
 
@@ -222,7 +224,10 @@ def _build_outline_nodes(outline: str) -> str:
     ]
     order = 1
     chapter_re = re.compile(r"^第([一二三四五六七八九十\d]+)章[:：]\s*(.+)$")
+    heading_re = re.compile(r"^前\s*\d+\s*章大纲[:：]?$")
     for line in lines:
+        if heading_re.match(line):
+            continue
         m = chapter_re.match(line)
         if m:
             nodes.append({

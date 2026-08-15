@@ -9,6 +9,7 @@ from app.models.manga import MangaImage, MangaJob, MangaJobStatus  # noqa: F401
 from app.models.usage import UsageLog, UsageKind  # noqa: F401
 from app.models.foreshadowing import ForeshadowingTransition  # noqa: F401
 from app.models.general_draft import GeneralDraft  # noqa: F401
+from app.models.craft_doc import CraftDoc  # noqa: F401
 from app.models.writing_log import WritingLog  # noqa: F401
 from app.models.writing_goal import WritingGoal  # noqa: F401
 from app.models.chapter_revision import ChapterRevision  # noqa: F401
@@ -28,6 +29,7 @@ __all__ = [
     "MangaImage",
     "MangaJob",
     "MangaJobStatus",
+    "CraftDoc",
     "UsageLog",
     "UsageKind",
     "ForeshadowingTransition",

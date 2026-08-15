@@ -1733,14 +1733,55 @@ class ConstraintSolver:
             self.n, len(self.constraints),
         )
 
-        # Build bounds: each location has (x, y) within canvas or region bounds.
-        # User-overridden locations are fixed (narrow bounds).
-        # Locations in a region are constrained to the region bounding box.
+        # ── Two-phase layout: deterministic hierarchy skeleton + local
+        # sibling refinement ──────────────────────────────────────────────
+        # Phase 1: the hierarchy skeleton guarantees parent-child containment
+        # (the one structure every novel shares) without any solver.
+        skeleton = self._hierarchy_layout()
+
+        # Phase 2: refine only sibling constraints (same-parent pairs) via DE.
+        # Children are bounds-locked near their parent's skeleton position so
+        # the hierarchy can never break, and contains constraints are dropped
+        # from the energy (already guaranteed). This removes the structural
+        # constraint conflicts that capped global-solving satisfaction at
+        # ~20-30% on real novels.
+        parent_of = self._parent_map
+        sibling_constraints = []
+        for c in self.constraints:
+            if c["source"] not in self.loc_index or c["target"] not in self.loc_index:
+                continue
+            if parent_of.get(c["source"]) != parent_of.get(c["target"]):
+                continue
+            if c["relation_type"] == "contains":
+                continue  # guaranteed by skeleton + bounds
+            sibling_constraints.append(c)
+
+        if len(sibling_constraints) < 3:
+            logger.info(
+                "Only %d sibling constraints, keeping deterministic hierarchy skeleton",
+                len(sibling_constraints),
+            )
+            self._place_remaining(skeleton)
+            return skeleton, "hierarchy", None
+
+        logger.info(
+            "Two-phase: hierarchy skeleton + %d sibling constraints",
+            len(sibling_constraints),
+        )
+
+        # Build bounds: children locked near their parent's skeleton position.
         bounds = []
         for name in self.loc_names:
             if name in self.user_overrides:
                 ox, oy = self.user_overrides[name]
                 bounds.extend([(ox - 0.1, ox + 0.1), (oy - 0.1, oy + 0.1)])
+                continue
+            pname = parent_of.get(name)
+            if pname and pname in skeleton and pname in self.loc_index:
+                px, py = skeleton[pname]
+                radius = self._get_parent_radius(self.loc_index[pname])
+                r = max(radius * 1.5, self._min_spacing * 2)
+                bounds.extend([(px - r, px + r), (py - r, py + r)])
             elif name in self._location_region_bounds:
                 rx1, ry1, rx2, ry2 = self._location_region_bounds[name]
                 bounds.extend([(rx1, rx2), (ry1, ry2)])
@@ -1750,18 +1791,6 @@ class ConstraintSolver:
                     (self._canvas_min_y, self._canvas_max_y),
                 ])
 
-        # Filter constraints to only those referencing solver locations
-        valid_constraints = [
-            c for c in self.constraints
-            if c["source"] in self.loc_index and c["target"] in self.loc_index
-        ]
-
-        if len(valid_constraints) < 3:
-            logger.info("Only %d valid constraints after filtering, using hierarchy", len(valid_constraints))
-            layout = self._hierarchy_layout()
-            self._place_remaining(layout)
-            return layout, "hierarchy", None
-
         # Scale solver budget based on problem size.
         # Previous budget (50-200 iters, popsize 5-8) left ~20-30% constraint
         # satisfaction on real novels; raising it converges much better while
@@ -1769,20 +1798,30 @@ class ConstraintSolver:
         maxiter = max(100, min(400, 8000 // max(self.n, 1)))
         popsize = max(8, min(12, 400 // max(self.n, 1)))  # DE requires S > 4
 
-        # Generate force-directed seed population
-        seed_population = self._force_directed_seed(bounds, valid_constraints, popsize)
-        seed_energy = self._energy(seed_population[0], valid_constraints)
-        random_energy = self._energy(seed_population[1], valid_constraints) if popsize > 1 else float("inf")
-        logger.info(
-            "Force-directed seed energy=%.2f, random sample energy=%.2f",
-            seed_energy, random_energy,
-        )
+        # Seed population: skeleton coords + perturbed variants (DE init).
+        # Starting from the deterministic skeleton keeps children near parents
+        # and lets DE only nudge sibling orientation.
+        skel_vec = np.array(
+            [skeleton.get(name, (self._canvas_cx, self._canvas_cy)) for name in self.loc_names],
+            dtype=np.float64,
+        ).reshape(-1)
+        rng = np.random.default_rng(42)
+        seed_population = [skel_vec]
+        scale = (self._canvas_max_x - self._canvas_min_x) * 0.05
+        for _ in range(max(popsize - 1, 1)):
+            perturbed = skel_vec + rng.normal(0, scale, size=skel_vec.shape)
+            # Clamp to bounds
+            for i, (lo, hi) in enumerate(bounds):
+                perturbed[i] = min(max(perturbed[i], lo), hi)
+            seed_population.append(perturbed)
+        # Keep skeleton drift penalty available inside _energy
+        self._skeleton_vec = skel_vec
 
         try:
             result = differential_evolution(
                 self._energy,
                 bounds=bounds,
-                args=(valid_constraints,),
+                args=(sibling_constraints,),
                 maxiter=maxiter,
                 popsize=popsize,
                 tol=1e-4,
@@ -1797,7 +1836,7 @@ class ConstraintSolver:
             }
             satisfaction = self._calculate_satisfaction(coords)
             logger.info(
-                "Constraint solver converged: energy=%.2f, iter=%d, satisfaction=%.1f%%",
+                "Two-phase solver converged: energy=%.2f, iter=%d, satisfaction=%.1f%%",
                 result.fun, result.nit, satisfaction["total_satisfaction"] * 100,
             )
             self._place_remaining(layout)
@@ -2077,6 +2116,18 @@ class ConstraintSolver:
                 e += self._e_adjacent(coords, si, ti) * 0.25
             elif rtype == "cluster":
                 e += self._e_cluster(coords, si, ti) * weight
+
+        # Skeleton drift: stay near the deterministic hierarchy position so
+        # child nodes don't wander away from their parents mid-optimization.
+        _skel = getattr(self, "_skeleton_vec", None)
+        if _skel is not None:
+            _drift = np.sum((coords_flat - _skel) ** 2)
+            _canvas_scale = max(
+                (self._canvas_max_x - self._canvas_min_x) ** 2
+                + (self._canvas_max_y - self._canvas_min_y) ** 2,
+                1.0,
+            )
+            e += (_drift / _canvas_scale) * 300
 
         # Anti-overlap penalty (vectorized)
         e += self._e_overlap(coords)

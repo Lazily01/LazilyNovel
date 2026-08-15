@@ -6,6 +6,7 @@ import HomePage from './components/HomePage';
 import WritePage from './components/WritePage';
 import NovelWritePage from './components/NovelWritePage';
 import MarketFlow from './components/market/MarketFlow';
+import WorkflowPage from './components/craft/WorkflowPage';
 import AnalysisBookshelf from './components/analysis/AnalysisBookshelf';
 import AnalysisDetail from './components/analysis/AnalysisDetail';
 import VolumeChapterTree from './components/VolumeChapterTree';
@@ -199,6 +200,7 @@ function App() {
           onSelectStory={nav.enterStory}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
+          onOpenWorkflow={nav.enterWorkflow}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -215,8 +217,28 @@ function App() {
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
           onStoryCreated={(story) => {
-            void nav.enterStory(story);
+            nav.enterWorkflow(story);
           }}
+        />
+        <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
+        {confirmDialogNode}
+        <UserMenu />
+      </>
+    );
+  }
+
+  // ─── Workflow：六阶段创作工作流（故事级） ──
+  if (nav.view === 'workflow' && nav.story) {
+    return (
+      <>
+        <WorkflowPage
+          story={nav.story}
+          onBack={nav.backToNovelWrite}
+          onOpenWriter={() => {
+            const s = nav.story;
+            if (s) void nav.enterStory(s);
+          }}
+          onOpenApiKey={() => setApiKeyModalOpen(true)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
