@@ -85,3 +85,31 @@ def test_foreshadowing_ledger_pending_only():
 def test_foreshadowing_ledger_empty():
     builder = ContextSummaryBuilder()
     assert builder._build_foreshadowing_ledger_section([]) == ""
+
+
+def test_organization_ledger_section():
+    builder = ContextSummaryBuilder()
+    facts = [
+        ChapterFact.model_validate({
+            "chapter_id": 2, "novel_id": "n",
+            "org_events": [
+                {"org_name": "萧家", "org_type": "家族"},
+                {"org_name": "云岚宗", "org_type": "宗门"},
+            ],
+        }),
+        ChapterFact.model_validate({
+            "chapter_id": 5, "novel_id": "n",
+            "org_events": [
+                {"org_name": "萧家", "org_type": "家族"},
+            ],
+        }),
+    ]
+    section = builder._build_organization_ledger_section(facts)
+    assert "已登记组织" in section
+    assert "萧家（家族）" in section
+    assert "云岚宗（宗门）" in section
+
+
+def test_organization_ledger_empty():
+    builder = ContextSummaryBuilder()
+    assert builder._build_organization_ledger_section([]) == ""

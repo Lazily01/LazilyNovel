@@ -191,6 +191,12 @@ class ContextSummaryBuilder:
         if roster_section:
             sections.append(roster_section)
 
+        # Registered-organization ledger: tells the LLM which names are
+        # organizations (萧家/云岚宗…) so it stops extracting them as persons.
+        org_section = self._build_organization_ledger_section(chapter_facts)
+        if org_section:
+            sections.append(org_section)
+
         # Pending-foreshadowing ledger: tells the LLM which planted threads are
         # still open so it can mark paid_off when this chapter resolves one.
         # Without this, the LLM cannot recognize cross-chapter resolutions.
@@ -208,6 +214,50 @@ class ContextSummaryBuilder:
             summary = summary[:max_chars] + "\n...(已截断)"
 
         return summary
+
+    def _build_organization_ledger_section(
+        self, chapter_facts: list[ChapterFact],
+    ) -> str:
+        """Build the registered-organization ledger for context injection.
+
+        Aggregates org_names from preceding facts with their types and
+        appearance counts. Instructs the LLM that these names are
+        organizations, not people — the single-chapter extractor has no
+        cross-chapter memory, so without this it re-extracts known
+        organizations as characters (萧家/云岚宗 appearing as persons).
+        """
+        if not chapter_facts:
+            return ""
+
+        orgs: dict[str, dict] = {}
+        for fact in chapter_facts:
+            for oe in fact.org_events:
+                name = (oe.org_name or "").strip()
+                if not name:
+                    continue
+                entry = orgs.setdefault(name, {"org_type": "", "chapters": set()})
+                entry["chapters"].add(fact.chapter_id)
+                if oe.org_type and not entry["org_type"]:
+                    entry["org_type"] = oe.org_type
+
+        if not orgs:
+            return ""
+
+        ranked = sorted(
+            orgs.items(),
+            key=lambda kv: (-len(kv[1]["chapters"]), kv[0]),
+        )
+        limit = 30
+        lines = [
+            "### 已登记组织（这些是组织/势力，请勿提取为人物）"
+        ]
+        for name, info in ranked[:limit]:
+            org_type = info["org_type"]
+            if org_type:
+                lines.append(f"- {name}（{org_type}）")
+            else:
+                lines.append(f"- {name}")
+        return "\n".join(lines)
 
     def _build_character_roster_section(
         self, chapter_facts: list[ChapterFact],
