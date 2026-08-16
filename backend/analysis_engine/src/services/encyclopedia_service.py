@@ -153,6 +153,9 @@ async def get_encyclopedia_entries(
     # collapse into one entry, consistent with cards/graph (FR8 / Epic 5).
     from src.services.alias_resolver import build_alias_map
     alias_map = await build_alias_map(novel_id)
+    # 组织别名归一（译名变体/错别字）
+    from src.services.org_alias_resolver import build_org_alias_map
+    org_alias_map = await build_org_alias_map(novel_id)
     c_renames, c_recat, c_deleted = await _load_concept_overrides(novel_id)
 
     # Collect entries with first chapter and definition
@@ -230,6 +233,8 @@ async def get_encyclopedia_entries(
                 if not name:
                     continue
                 name = alias_map.get(name, name)
+                # 组织别名归一（译名变体/错别字 → canonical）
+                name = org_alias_map.get(name, name)
                 entry_chapters.setdefault(name, set()).add(chapter_id)
                 if name not in entries:
                     entries[name] = {
