@@ -1013,7 +1013,11 @@ class AnalysisService:
         try:
             from src.services.alias_resolver import invalidate_alias_cache
             from src.services import entity_aggregator
+            from src.services.org_alias_resolver import invalidate_org_alias_cache
+            from src.services.foreshadowing_service import invalidate_fs_cache
             invalidate_alias_cache(novel_id)
+            invalidate_org_alias_cache(novel_id)
+            invalidate_fs_cache(novel_id)
             entity_aggregator.invalidate_cache(novel_id)
         except Exception:
             logger.warning("缓存失效失败 for novel %s", novel_id, exc_info=True)
@@ -1275,7 +1279,11 @@ class AnalysisService:
         try:
             from src.services.alias_resolver import invalidate_alias_cache
             from src.services import entity_aggregator
+            from src.services.org_alias_resolver import invalidate_org_alias_cache
+            from src.services.foreshadowing_service import invalidate_fs_cache
             invalidate_alias_cache(novel_id)
+            invalidate_org_alias_cache(novel_id)
+            invalidate_fs_cache(novel_id)
             entity_aggregator.invalidate_cache(novel_id)
         except Exception:
             logger.warning("重试后缓存失效失败 for novel %s", novel_id, exc_info=True)

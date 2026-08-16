@@ -24,6 +24,14 @@ _FS_NAME_SUFFIXES = (
 _FS_NAME_PREFIXES = ("萧炎的", "神秘的", "关于", "有关于")
 
 
+_fs_cache: dict[str, list[dict]] = {}
+
+
+def invalidate_fs_cache(novel_id: str) -> None:
+    """分析完成/数据变化后调用：清伏笔聚合缓存。"""
+    _fs_cache.pop(novel_id, None)
+
+
 def _merge_fs_entry(entry: dict, other: dict, preserve_name: bool = False) -> None:
     """把 other 合并进 entry（other 可为 item 或 entry 形态）。
 
@@ -93,6 +101,9 @@ async def get_foreshadowing_list(novel_id: str) -> list[dict]:
     3. content 2-gram Jaccard 相似度 ≥ 0.5 兜底合并
     status 合并：paid_off 优先于 pending（任一变体标回收=已回收）。
     """
+    if novel_id in _fs_cache:
+        return _fs_cache[novel_id]
+
     facts = await _load_chapter_facts(novel_id)
     if not facts:
         return []
@@ -193,4 +204,5 @@ async def get_foreshadowing_list(novel_id: str) -> list[dict]:
 
     # 待回收排最前（最需要提醒），同状态埋得越久越靠前
     result.sort(key=lambda e: (0 if e["status"] == "pending" else 1, -e["last_chapter"]))
+    _fs_cache[novel_id] = result
     return result
