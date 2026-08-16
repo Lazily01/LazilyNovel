@@ -104,22 +104,59 @@ _RELATION_NORMALIZATION: dict[str, str | None] = {
 # "王二注" is a footnote marker in the source text, not an alias of 王二.
 _ALIAS_ANNOTATION_SUFFIXES = ("注", "按")
 
+# Descriptive/insulting/ambiguous appellations the LLM repeatedly stuffs into
+# new_aliases (斗破实测: 萧炎 got 39 aliases including 赤背少年/黑影/小王八蛋/
+# 神秘人/斗皇强者 — and worse, 药老/云宗主 which belong to OTHER characters).
+# These are not stable aliases; strip them.
+_DESCRIPTIVE_ALIAS_KEYWORDS = (
+    "少年", "少女", "老者", "老头", "黑影", "黑袍", "白袍", "青衫",
+    "黑衫", "灰袍", "红袍", "蓝袍", "神秘", "强者", "废物", "混蛋",
+    "王八蛋", "老家伙", "老混蛋", "怪胎", "清秀", "赤背", "黑斗篷",
+    "废柴", "大汉", "汉子", "妇人", "老人家", "小混蛋", "小怪胎",
+)
+
 
 def _clean_alias_artifacts(fact: ChapterFact) -> None:
-    """Remove annotation artifacts from character aliases."""
+    """Remove annotation artifacts from character aliases.
+
+    Also strips descriptive appellations and aliases that collide with
+    another character's name in the same chapter (药老 can never be an
+    alias of 萧炎 when 药老 is a separate character in the same fact).
+    """
+    other_names = {c.name for c in fact.characters}
     for ch in fact.characters:
-        cleaned = [
-            a for a in ch.new_aliases
-            if not (len(a) >= 3 and a.endswith(_ALIAS_ANNOTATION_SUFFIXES))
-        ]
+        cleaned = []
+        for a in ch.new_aliases:
+            if len(a) >= 3 and a.endswith(_ALIAS_ANNOTATION_SUFFIXES):
+                continue
+            if any(kw in a for kw in _DESCRIPTIVE_ALIAS_KEYWORDS):
+                continue
+            if a in other_names and a != ch.name:
+                # Alias collides with another independent character.
+                continue
+            cleaned.append(a)
         if len(cleaned) != len(ch.new_aliases):
             logger.info(
-                "Chapter %d: removed annotation alias %r from %s",
-                fact.chapter_id,
-                [a for a in ch.new_aliases if a not in cleaned],
-                ch.name,
+                "Chapter %d: cleaned aliases of %s %r → %r",
+                fact.chapter_id, ch.name,
+                [a for a in ch.new_aliases if a not in cleaned], cleaned,
             )
             ch.new_aliases = cleaned
+
+
+def _remove_orgs_from_characters(fact: ChapterFact) -> None:
+    """Organizations are not people: drop characters whose name matches an
+    org_name in the same fact (迦南学院/云岚宗/萧家 appearing as persons)."""
+    org_names = {o.org_name for o in fact.org_events if o.org_name}
+    if not org_names:
+        return
+    removed = [c.name for c in fact.characters if c.name in org_names]
+    if removed:
+        logger.info(
+            "Chapter %d: removed organizations from characters %r",
+            fact.chapter_id, removed,
+        )
+    fact.characters = [c for c in fact.characters if c.name not in org_names]
 
 # ── 3. descriptive-phrase location filtering ────────────────────────────────
 # Exact generic-place blacklist (方位词+场所词，LLM 常误当地名).
@@ -299,5 +336,6 @@ def apply_deterministic_fixes(fact: ChapterFact) -> ChapterFact:
     _fix_contains_direction(fact)
     _normalize_relation_types(fact)
     _clean_alias_artifacts(fact)
+    _remove_orgs_from_characters(fact)
     _validate_world_declarations(fact)
     return fact
