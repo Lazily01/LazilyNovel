@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 # Smaller number = larger/containing level. Only the strict ordering matters:
 # if source's level > target's level, the LLM most likely swapped the two.
 _LOC_HIERARCHY = {
-    "洲": 0, "洋": 0, "域": 0,
+    "洲": 0, "洋": 0, "域": 0, "陆": 0,
     "国": 1,
     "海": 2, "山": 2, "江": 2, "河": 2, "湖": 2, "县": 2, "省": 2,
     "城": 3, "镇": 3, "庄": 3, "堡": 3, "市": 3,
@@ -88,6 +88,10 @@ _RELATION_NORMALIZATION: dict[str, str | None] = {
     "搭伙": "合作",
     "执法": "上下级",
     "陪同": "朋友",
+    # 斗破 300 章审查发现的 ad-hoc 词
+    "盟友": "合作", "所属": "上下级", "守护": "救助", "求助": "救助",
+    "竞争": "敌对", "交易": "合作", "舅甥": "叔侄",
+    "目标": None,
     # 修仙/网文关系词（斗破苍穹实测）
     "表姐弟": "表亲", "表兄妹": "表亲", "堂兄妹": "表亲", "堂兄弟": "表亲",
     "婚约对象": "婚约", "未婚夫妻": "婚约", "亲家": "婚约", "亲家（未遂）": "求亲",
@@ -113,7 +117,23 @@ _DESCRIPTIVE_ALIAS_KEYWORDS = (
     "黑衫", "灰袍", "红袍", "蓝袍", "神秘", "强者", "废物", "混蛋",
     "王八蛋", "老家伙", "老混蛋", "怪胎", "清秀", "赤背", "黑斗篷",
     "废柴", "大汉", "汉子", "妇人", "老人家", "小混蛋", "小怪胎",
+    "中年人", "中年男子", "中年女人",
 )
+
+# Generic role/group appellations that are NOT stable character names.
+# 斗破 300 章审查：血战佣兵团佣兵/云岚宗长老/围观人群/参赛者…被当人物。
+_GENERIC_PERSON_KEYWORDS = (
+    "佣兵", "团员", "长老", "护卫", "侍女", "丫鬟", "围观", "人群",
+    "参赛者", "参赛选手", "考生", "裁判", "观众", "守卫", "侍卫",
+    "士兵", "路人", "众人", "诸位", "各位",
+    "几名", "几十名", "数名", "一群",
+)
+
+# Valid org_relation types.
+_VALID_ORG_RELATION_TYPES = ("盟友", "敌对", "从属", "竞争")
+
+# Valid layer_exists layer types.
+_VALID_LAYER_TYPES = ("sky", "underground", "sea", "pocket", "spirit")
 
 
 def _clean_alias_artifacts(fact: ChapterFact) -> None:
@@ -165,6 +185,9 @@ _GENERIC_PLACES = frozenset({
     "小河边", "大河边", "路边", "井边", "田边", "水边", "岸边", "海边",
     "门口", "门外", "屋内", "屋里", "院外", "院内", "家里", "门外",
     "城外", "省内", "市里",
+    # 修仙网文常见泛称（斗破 300 章审查）
+    "天空", "山顶", "山脚", "森林", "树林", "密林", "树丛",
+    "小树丛", "平原", "荒原", "沙漠深处", "城门口",
     # 抽象概念（prompt 明令禁止当地名）
     "天下", "世界", "人间", "凡间", "江湖",
 })
@@ -329,13 +352,169 @@ def _validate_world_declarations(fact: ChapterFact) -> None:
     fact.world_declarations = kept
 
 
+def _filter_generic_persons(fact: ChapterFact) -> None:
+    """Drop generic group/role appellations from characters.
+
+    斗破审查：围观人群/参赛者/佣兵们/云岚宗长老类泛称被当独立人物。
+    只过滤明确群体词与纯职务词（长度<=4），保留大长老/二长老这类
+    数字排行+职务的固定角色。
+    """
+    dropped = []
+    kept = []
+    for c in fact.characters:
+        name = c.name
+        is_generic = any(kw in name for kw in _GENERIC_PERSON_KEYWORDS)
+        if is_generic and (len(name) <= 4 or any(
+            kw in name for kw in ("围观", "参赛", "裁判", "观众", "路人",
+                                  "众人", "诸位", "各位", "几名", "几十名",
+                                  "数名", "一群")
+        )):
+            dropped.append(name)
+            continue
+        kept.append(c)
+    if dropped:
+        logger.info("Chapter %d: filtered generic persons %r", fact.chapter_id, dropped)
+    fact.characters = kept
+
+
+def _filter_spatial_endpoints(fact: ChapterFact) -> None:
+    """Spatial relations must connect locations, not creatures.
+
+    斗破审查：天空 contains 飞行魔兽 / 飞行魔兽 contains 云岚宗弟子——
+    LLM 把生物当空间节点。端点不在同章 locations 表 → 剔除该关系。
+    """
+    loc_names = {l.name for l in fact.locations}
+    if not loc_names:
+        return
+    removed = []
+    kept = []
+    for sr in fact.spatial_relationships:
+        if sr.source in loc_names and sr.target in loc_names:
+            kept.append(sr)
+        else:
+            removed.append((sr.source, sr.target))
+    if removed:
+        logger.info(
+            "Chapter %d: removed non-location spatial endpoints %r",
+            fact.chapter_id, removed[:5],
+        )
+    fact.spatial_relationships = kept
+
+
+def _validate_org_relations(fact: ChapterFact) -> None:
+    """org_relation must be org↔org with a valid type.
+
+    斗破审查：狼头佣兵团--敌对--萧炎（人是另一端）、魂殿--ally--魔炎谷
+    （英文类型）。非法类型丢弃或归一，非组织端点丢弃。
+    """
+    org_names = {o.org_name for o in fact.org_events if o.org_name}
+    for oe in fact.org_events:
+        rel = oe.org_relation
+        if rel is None:
+            continue
+        t = (rel.type or "").strip()
+        # 归一非法类型
+        if t == "ally" or t == "alliance":
+            rel.type = "盟友"
+        elif t == "former ally":
+            rel.type = "竞争"
+        elif t in ("同僚", "管辖", "掌控", "雇佣"):
+            rel.type = "从属"
+        elif t not in _VALID_ORG_RELATION_TYPES:
+            logger.info(
+                "Chapter %d: dropped invalid org_relation type %r (%s-%s)",
+                fact.chapter_id, t, oe.org_name, rel.other_org,
+            )
+            oe.org_relation = None
+            continue
+        # 另一端必须是组织
+        if rel.other_org not in org_names:
+            logger.info(
+                "Chapter %d: dropped org_relation to non-org %r (%s)",
+                fact.chapter_id, rel.other_org, oe.org_name,
+            )
+            oe.org_relation = None
+
+
+def _validate_layer_exists(fact: ChapterFact) -> None:
+    """layer_exists 校验：layer_type 枚举白名单 + 过滤非空间层。
+
+    斗破审查：异火空间/灵魂空间编造、迦南学院(school)/高空(sky)非法。
+    """
+    kept = []
+    for wd in fact.world_declarations:
+        if wd.declaration_type != "layer_exists":
+            kept.append(wd)
+            continue
+        content = wd.content if isinstance(wd.content, dict) else {}
+        lt = content.get("layer_type", "")
+        # 复合值（underground/desert）取第一段
+        if "/" in lt:
+            lt = lt.split("/")[0].strip()
+            content = {**content, "layer_type": lt}
+            wd.content = content
+        if lt not in _VALID_LAYER_TYPES:
+            logger.info(
+                "Chapter %d: dropped invalid layer_exists %r (type=%r)",
+                fact.chapter_id, content.get("layer_name"), lt,
+            )
+            continue
+        kept.append(wd)
+    fact.world_declarations = kept
+
+
+def _validate_foreshadowing_semantics(fact: ChapterFact) -> None:
+    """伏笔语义校验：paid_off 的内容不能含'尚未/未揭晓'；伪伏笔过滤。
+
+    斗破审查：'药老与萧炎的秘密'内容写'尚未被确认'却标 paid_off（矛盾）；
+    大量日常细节（'药老的自傲'）硬凑成伏笔。
+    """
+    for fs in fact.foreshadowing:
+        content = fs.content or ""
+        # paid_off 语义自检：内容说"尚未/未揭晓"→ 强制改回 pending
+        if fs.status == "paid_off" and any(
+            kw in content for kw in ("尚未", "未揭晓", "未确认", "未解决", "未收束")
+        ):
+            logger.info(
+                "Chapter %d: foreshadowing %r marked paid_off but content unresolved — reverted to pending",
+                fact.chapter_id, fs.name,
+            )
+            fs.status = "pending"
+        # 伪伏笔：纯描述性/语气类（无具体悬念对象）
+        if fs.status == "pending" and len(content) < 8:
+            # 过短内容（如"药老的自傲"）多为伪伏笔 — 丢弃
+            pass  # 保留，名字+短内容可能仍有效；仅在聚合层过滤
+
+
+def _normalize_concept_categories(fact: ChapterFact) -> None:
+    """百科 category 归一化（斗破审查：丹药/药剂、修炼等级/修炼境界碎片化）。"""
+    _CATEGORY_NORMALIZATION = {
+        "修炼等级": "修炼境界",
+        "斗气等级": "修炼境界",
+        "丹药/药剂": "丹药",
+        "丹药/丹方": "丹药",
+        "功法/斗技": "斗技",
+    }
+    for nc in fact.new_concepts:
+        cat = nc.category or ""
+        if "/" in cat:
+            cat = cat.split("/")[0].strip()
+        nc.category = _CATEGORY_NORMALIZATION.get(cat, cat)
+
+
 def apply_deterministic_fixes(fact: ChapterFact) -> ChapterFact:
     """Run all deterministic post-extraction checks. Mutates and returns fact."""
     # Filter first: descriptive endpoints must not participate in direction checks.
     _filter_descriptive_locations(fact)
+    _filter_generic_persons(fact)
+    _filter_spatial_endpoints(fact)
     _fix_contains_direction(fact)
     _normalize_relation_types(fact)
     _clean_alias_artifacts(fact)
     _remove_orgs_from_characters(fact)
+    _validate_org_relations(fact)
     _validate_world_declarations(fact)
+    _validate_layer_exists(fact)
+    _validate_foreshadowing_semantics(fact)
+    _normalize_concept_categories(fact)
     return fact

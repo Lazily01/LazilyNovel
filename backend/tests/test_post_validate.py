@@ -125,7 +125,8 @@ def test_spatial_relation_with_descriptive_endpoint_demoted():
         ],
     )
     apply_deterministic_fixes(fact)
-    assert fact.spatial_relationships[0].confidence == "low"
+    # 新规则：端点不在同章地点表 → 直接剔除（旧行为是降 confidence）
+    assert len(fact.spatial_relationships) == 0
 
 
 def test_composite_relation_type_split():
