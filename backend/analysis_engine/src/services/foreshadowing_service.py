@@ -147,7 +147,6 @@ async def get_foreshadowing_list(novel_id: str) -> list[dict]:
 
     # 第二层：包含关系合并（短名是长名的子串 → 合并到短名）
     groups = list(agg.values())
-    merged_into: dict[str, str] = {}
     for i, g1 in enumerate(groups):
         for g2 in groups[i + 1:]:
             n1, n2 = g1["norm"], g2["norm"]
