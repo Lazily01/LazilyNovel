@@ -13,51 +13,157 @@ from src.services.entity_aggregator import _load_chapter_facts
 logger = logging.getLogger(__name__)
 
 
+# 伏笔名修饰词（前缀/后缀）——LLM 给同一悬念换名字时加的修饰。
+# 归一化后按核心词合并："萧炎的三年之约"→"三年之约"、"黑色戒指的秘密"→"黑色戒指"。
+_FS_NAME_SUFFIXES = (
+    "的秘密", "的真相", "的来历", "的结局", "的后续", "的影响", "的问题",
+    "的进展", "的发展", "的身份", "的去向", "的归宿", "的约定", "的压力",
+    "的后果", "的威胁", "之谜", "的谜团", "的身世", "的病情", "的争议",
+    "的后续发展", "的动向",
+)
+_FS_NAME_PREFIXES = ("萧炎的", "神秘的", "关于", "有关于")
+
+
+def _merge_fs_entry(entry: dict, other: dict, preserve_name: bool = False) -> None:
+    """把 other 合并进 entry（other 可为 item 或 entry 形态）。
+
+    status：paid_off 优先（任一变体标回收=已回收，而不是只看最新章）。
+    content：取更长的（信息更全）。
+    preserve_name：保留 entry 原名（content 相似度合并时不改名）。
+    """
+    other_first = other.get("first_chapter", other.get("chapter", 0))
+    other_last = other.get("last_chapter", other.get("chapter", 0))
+    if not preserve_name and len(other.get("content", "")) > len(entry.get("content", "")):
+        entry["content"] = other["content"]
+    if other.get("status") == "paid_off" and entry.get("status") != "paid_off":
+        entry["status"] = "paid_off"
+    if other.get("status") == "dropped" and entry.get("status") == "pending":
+        entry["status"] = "dropped"
+    if other.get("content") and not entry.get("content"):
+        entry["content"] = other["content"]
+    if other_first:
+        entry["first_chapter"] = min(entry["first_chapter"], other_first)
+    if other_last:
+        entry["last_chapter"] = max(entry["last_chapter"], other_last)
+    entry["chapter_count"] += 1
+    for r in other.get("related", []):
+        if r:
+            entry["related"].add(r)
+
+
+def _normalize_fs_name(name: str) -> str:
+    """伏笔名归一化：去常见前后缀修饰词，提取核心词。"""
+    n = name.strip()
+    for suffix in sorted(_FS_NAME_SUFFIXES, key=len, reverse=True):
+        if n.endswith(suffix) and len(n) - len(suffix) >= 2:
+            n = n[: -len(suffix)]
+            break
+    for prefix in _FS_NAME_PREFIXES:
+        if n.startswith(prefix) and len(n) - len(prefix) >= 2:
+            n = n[len(prefix):]
+            break
+    return n.strip() or name.strip()
+
+
+def _content_keywords(content: str) -> set[str]:
+    """content 关键词提取（中文按2-gram切分，用于相似度）。"""
+    text = content or ""
+    if not text:
+        return set()
+    # 简单 2-gram（中文没有空格分词，2-gram 是通用近似）
+    grams = {text[i:i + 2] for i in range(len(text) - 1)}
+    return grams
+
+
+def _jaccard(a: set[str], b: set[str]) -> float:
+    if not a or not b:
+        return 0.0
+    return len(a & b) / len(a | b)
+
+
 async def get_foreshadowing_list(novel_id: str) -> list[dict]:
     """聚合全书伏笔，返回列表（待回收在前）。
 
     每条：{name, content, status, first_chapter, last_chapter, related, chapter_count}
     status: pending(待回收) / paid_off(已回收) / dropped(已废弃)
+
+    合并策略（解决名字漂移——同一悬念被 LLM 换多个名字重新埋）：
+    1. 名字归一化（去"的秘密/的后续"等后缀、"萧炎的"等前缀）
+    2. 归一化名包含关系（"三年之约"⊂"萧炎的三年之约"）
+    3. content 2-gram Jaccard 相似度 ≥ 0.5 兜底合并
+    status 合并：paid_off 优先于 pending（任一变体标回收=已回收）。
     """
     facts = await _load_chapter_facts(novel_id)
     if not facts:
         return []
 
-    agg: dict[str, dict] = {}
-
+    # 收集所有伏笔条目（含归一化名）
+    items: list[dict] = []
     for fact in facts:
-        ch = fact.chapter_id  # _load_chapter_facts 里 chapter_id 存的是 chapter_num
+        ch = fact.chapter_id
         for fs in fact.foreshadowing:
             name = (fs.name or "").strip()
             if not name:
                 continue
-            entry = agg.get(name)
-            if entry is None:
-                entry = {
-                    "name": name,
-                    "content": fs.content or "",
-                    "status": fs.status or "pending",
-                    "first_chapter": ch,
-                    "last_chapter": ch,
-                    "related": set(),
-                    "chapter_count": 0,
-                }
-                agg[name] = entry
+            items.append({
+                "name": name,
+                "norm": _normalize_fs_name(name),
+                "content": fs.content or "",
+                "status": fs.status or "pending",
+                "chapter": ch,
+                "related": fs.related or [],
+            })
 
-            # 状态随章节演进：以章节号最大的那次为准
-            if ch >= entry["last_chapter"]:
-                entry["status"] = fs.status or "pending"
-                if fs.content:
-                    entry["content"] = fs.content
-            entry["first_chapter"] = min(entry["first_chapter"], ch)
-            entry["last_chapter"] = max(entry["last_chapter"], ch)
-            entry["chapter_count"] += 1
-            for r in fs.related:
-                if r:
-                    entry["related"].add(r)
+    # 第一层：归一化名完全匹配合并
+    agg: dict[str, dict] = {}
+    for it in items:
+        key = it["norm"]
+        entry = agg.get(key)
+        if entry is None:
+            agg[key] = entry = {
+                "name": it["name"],
+                "norm": it["norm"],
+                "content": it["content"],
+                "status": it["status"],
+                "first_chapter": it["chapter"],
+                "last_chapter": it["chapter"],
+                "related": set(it["related"]),
+                "chapter_count": 1,
+                "contents": [it["content"]],
+            }
+        else:
+            _merge_fs_entry(entry, it)
+
+    # 第二层：包含关系合并（短名是长名的子串 → 合并到短名）
+    groups = list(agg.values())
+    merged_into: dict[str, str] = {}
+    for i, g1 in enumerate(groups):
+        for g2 in groups[i + 1:]:
+            n1, n2 = g1["norm"], g2["norm"]
+            short, long = (n1, n2) if len(n1) <= len(n2) else (n2, n1)
+            if len(short) >= 3 and short in long:
+                # 合并 long 到 short 所属条目
+                _merge_fs_entry(g1, g2)
+                g2["_merged"] = True
+
+    groups = [g for g in agg.values() if not g.get("_merged")]
+
+    # 第三层：content 相似度兜底合并（2-gram Jaccard ≥ 0.5）
+    final: list[dict] = []
+    for g in groups:
+        g.setdefault("_kw", _content_keywords(g["content"]))
+        matched = None
+        for f in final:
+            if _jaccard(g["_kw"], f["_kw"]) >= 0.5:
+                matched = f
+                break
+        if matched is not None:
+            _merge_fs_entry(matched, g, preserve_name=True)
+        else:
+            final.append(g)
 
     result: list[dict] = []
-    for e in agg.values():
+    for e in final:
         result.append({
             "name": e["name"],
             "content": e["content"],
