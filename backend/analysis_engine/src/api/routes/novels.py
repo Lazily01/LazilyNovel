@@ -93,6 +93,45 @@ async def extract_outline(novel_id: str):
     return {"outline": outline}
 
 
+@router.post("/{novel_id}/style-extract")
+async def extract_style(novel_id: str):
+    """分析本书文风画像（采样前中后章节，复用主应用文风提取服务）。"""
+    novel = await novel_store.get_novel(novel_id)
+    if not novel:
+        raise HTTPException(status_code=404, detail="小说不存在")
+
+    from app.services.style_service import extract_style_constraint
+    from app.services.text_model import get_text_model_config
+    from src.db import main_app_bridge
+
+    # 采样：前中后各取一段正文（每段≤4000字）
+    story_id = main_app_bridge.to_main_story_id(novel_id)
+    if story_id is None:
+        raise HTTPException(status_code=400, detail="该作品无正文可分析")
+    chapters = await main_app_bridge.fetch_chapters(story_id)
+    if not chapters:
+        raise HTTPException(status_code=400, detail="该作品无正文可分析")
+
+    total = len(chapters)
+    sample_idx = sorted(set([0, total // 2, total - 1]))
+    # 去 Tiptap HTML 标签，纯文本送文风分析
+    import re as _re
+    texts: list[str] = []
+    for i in sample_idx:
+        if 0 <= i < total:
+            content = chapters[i].get("novel_content") or ""
+            if content:
+                plain = _re.sub(r"<[^>]+>", "", content).strip()
+                if plain:
+                    texts.append(plain[:4000])
+    if not texts:
+        raise HTTPException(status_code=400, detail="无正文可分析")
+
+    cfg = get_text_model_config()
+    style = await extract_style_constraint("\n\n".join(texts), cfg)
+    return {"style": style}
+
+
 @router.get("/{novel_id}/synopsis")
 async def get_synopsis(novel_id: str):
     """Get the novel's synopsis."""

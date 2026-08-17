@@ -45,6 +45,17 @@ export default function AnalysisPage() {
   const [error, setError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
 
+  // 「分析」页仅作为未分析时的引导：一旦有分析数据，自动跳到「人物」页。
+  useEffect(() => {
+    if (!novelId) return
+    getLatestAnalysisTask(novelId).then(({ stats: s }) => {
+      const hasData = s && ((s.entities ?? 0) > 0 || (s.events ?? 0) > 0)
+      if (hasData) {
+        navigate(`/persons/${novelId}`, { replace: true })
+      }
+    }).catch(() => { /* 未分析或无数据 → 留在引导页 */ })
+  }, [novelId, navigate])
+
   // LLM availability check
   const [llmAvailable, setLlmAvailable] = useState<boolean | null>(null)
 

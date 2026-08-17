@@ -834,3 +834,32 @@ export function fetchLocationConflicts(
   return apiFetch(`/novels/${novelId}/encyclopedia/location-conflicts`)
 }
 
+// ─── 大纲 ─────────────────────────────────────────────
+export interface OutlineNode {
+  text: string
+  children?: OutlineNode[]
+}
+
+export function fetchOutline(novelId: string): Promise<{ outline: OutlineNode[]; generated: boolean }> {
+  return apiFetch(`/novels/${novelId}/outline`)
+}
+
+export function extractOutline(novelId: string): Promise<{ outline: OutlineNode[] }> {
+  return apiFetch(`/novels/${novelId}/outline-extract`, { method: "POST" })
+}
+
+// ─── 文风 ─────────────────────────────────────────────
+export interface StyleProfile {
+  tone?: string
+  pacing?: string
+  pov?: string
+  dialogue_style?: string
+  description_density?: string
+  sentence_rhythm?: string
+  taboos?: string[]
+}
+
+export function extractStyle(novelId: string): Promise<{ style: StyleProfile }> {
+  return apiFetch(`/novels/${novelId}/style-extract`, { method: "POST" })
+}
+
