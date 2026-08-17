@@ -83,7 +83,7 @@ async def ai_inline_complete(payload: AIInlineCompleteIn, cfg: TextModelConfig =
 
 
 # ─── /api/ai/chat（通用多轮对话，写作页 AI 对话 Tab 用） ──────
-_CHAT_SYSTEM_PROMPT = """你是 LazilyNovel 写作工作台的 AI 助手，帮助作者讨论和解决写作中的问题。
+_CHAT_SYSTEM_PROMPT = """你是懒人写作工作台的 AI 助手，帮助作者讨论和解决写作中的问题。
 
 你的职责：
 - 回答作者关于剧情、角色、设定、文笔的问题

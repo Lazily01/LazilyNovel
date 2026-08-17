@@ -31,7 +31,7 @@ MIN_VERIFIABLE_LEN = 2
 async def _get_corpus(novel_id: str) -> tuple[int, str]:
     """Concatenate all chapter text of a novel (titles included), cached.
 
-    LazilyNovel 集成版：正文唯一来源是主应用 Postgres（analyzer 的 sqlite
+    懒人写作集成版：正文唯一来源是主应用 Postgres（analyzer 的 sqlite
     chapters 表不存正文），这里走 main_app_bridge 读取并剥 HTML。
     """
     from src.db import main_app_bridge

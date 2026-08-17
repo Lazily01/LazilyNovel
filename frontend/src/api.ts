@@ -183,7 +183,7 @@ export async function exportStory(storyOrId: number | { id: number; title?: stri
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${safeTitle}_lazilynovel.zip`;
+  a.download = `${safeTitle}_懒人写作.zip`;
   document.body.appendChild(a);
   a.click();
   a.remove();

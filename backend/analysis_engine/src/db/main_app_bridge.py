@@ -4,7 +4,7 @@
 （Tiptap HTML，这里现剥为纯文本）。analyzer 的 sqlite 只保留"分析状态"
 （chapter_facts / analysis_status / world_structure 等提取结果）。
 
-运行环境：LazilyNovel 主应用与 analyzer 子应用挂在同一进程，`app` 包在
+运行环境：懒人写作主应用与 analyzer 子应用挂在同一进程，`app` 包在
 sys.path 上（uvicorn 以 `python -m app.main` 从 backend/ 启动）。因此本
 模块可直接 import 主应用的 models 与 SessionLocal。
 

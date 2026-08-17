@@ -26,6 +26,7 @@ import ForeshadowingPanel from './ForeshadowingPanel';
 import AssistantChatPanel, { type ChatQuote } from './AssistantChatPanel';
 import CheckupPanel from './CheckupPanel';
 import MemoryDashboard from './MemoryDashboard';
+import type { RecallResult } from './useWritingRecall';
 
 type AssistantTab = 'analysis' | 'chat' | 'checkup';
 
@@ -128,6 +129,9 @@ interface RightAssistantProps {
   currentChapterNumber?: number | null;
   pendingAskQuote?: ChatQuote | null;
   onAskQuoteConsumed?: () => void;
+  recall?: RecallResult | null;
+  recallLoading?: boolean;
+  onRecallCharacter?: (name: string) => void;
 }
 
 export function RightAssistant({
@@ -141,6 +145,9 @@ export function RightAssistant({
   currentChapterNumber,
   pendingAskQuote,
   onAskQuoteConsumed,
+  recall,
+  recallLoading,
+  onRecallCharacter,
 }: RightAssistantProps) {
   const [activeTab, setActiveTab] = useState<AssistantTab>('chat');
   const [activePanel, setActivePanel] = useState<string | null>(null);
@@ -200,6 +207,9 @@ export function RightAssistant({
             chapterNumber={currentChapterNumber ?? null}
             onOpenAnalysis={(key) => setActivePanel(key)}
             onGoSettings={onGoToSettings}
+            recall={recall}
+            recallLoading={recallLoading}
+            onRecallCharacter={onRecallCharacter}
           />
         </div>
 

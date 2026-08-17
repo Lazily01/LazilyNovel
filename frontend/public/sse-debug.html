@@ -39,7 +39,7 @@
   document.getElementById('getTok').onclick = async () => {
     const refresh = localStorage.getItem('lazilynovel.refresh');
     if (!refresh) {
-      $tokState.textContent = '没有 refresh token，请先去 LazilyNovel 登录';
+      $tokState.textContent = '没有 refresh token，请先去懒人写作登录';
       return;
     }
     try {

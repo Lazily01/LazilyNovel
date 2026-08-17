@@ -13,6 +13,7 @@ import {
   ArrowRight,
   Check,
   ClipboardList,
+  Globe,
   ListTree,
   Loader2,
   PenLine,
@@ -40,6 +41,8 @@ interface Props {
   onBack: () => void;
   /** 打开写作页（阶段五跳转） */
   onOpenWriter: () => void;
+  /** 打开世界观（作品分析） */
+  onOpenWorld: () => void;
   onOpenApiKey: () => void;
 }
 
@@ -126,7 +129,7 @@ const REVISION_LAYERS = [
 
 // ─── 主组件 ────────────────────────────────────────────
 
-export default function WorkflowPage({ story, onBack, onOpenWriter, onOpenApiKey }: Props) {
+export default function WorkflowPage({ story, onBack, onOpenWriter, onOpenWorld, onOpenApiKey }: Props) {
   const [stageIdx, setStageIdx] = useState(0);
 
   return (
@@ -139,6 +142,9 @@ export default function WorkflowPage({ story, onBack, onOpenWriter, onOpenApiKey
               <ArrowLeft size={13} /> 返回
             </button>
             <h1 className="font-display text-lg font-bold text-stone-900">创作工作流</h1>
+            <button onClick={onOpenWorld} className="ghost-button inline-flex items-center gap-1.5 px-3 py-1.5 text-xs">
+              <Globe size={13} /> 世界观
+            </button>
             <span className="text-xs text-stone-400 truncate">《{story.title}》</span>
           </div>
 

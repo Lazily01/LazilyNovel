@@ -7,6 +7,7 @@
  *
  * 返回书架：AnalysisLayout 顶部返回按钮触发 onBack（回到 AnalysisBookshelf）。
  */
+import { ListTree } from 'lucide-react';
 import Sidebar, { type SidebarKey } from '../Sidebar';
 import AnalysisWorkspace from './AnalysisWorkspace';
 
@@ -17,15 +18,26 @@ interface Props {
   onOpenApiKey: () => void;
   /** 跳转到写作页指定章节（"前往原文"） */
   onOpenChapter: (storyId: number, chapter: number) => void;
+  /** 进入创作工作流（六阶段） */
+  onOpenWorkflow: (storyId: number) => void;
 }
 
-export default function AnalysisDetail({ storyId, onBack, onNavigate, onOpenApiKey, onOpenChapter }: Props) {
+export default function AnalysisDetail({ storyId, onBack, onNavigate, onOpenApiKey, onOpenChapter, onOpenWorkflow }: Props) {
   return (
     <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
       <Sidebar active="world" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
-      <main className="flex-1 min-w-0 rounded-xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
-        <AnalysisWorkspace novelId={String(storyId)} onBack={onBack} onOpenChapter={onOpenChapter} />
-      </main>
+      <div className="flex-1 min-w-0 relative">
+        <main className="h-full rounded-xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
+          <AnalysisWorkspace novelId={String(storyId)} onBack={onBack} onOpenChapter={onOpenChapter} />
+        </main>
+        <button
+          onClick={() => onOpenWorkflow(storyId)}
+          className="absolute bottom-5 right-5 z-30 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium text-white bg-emerald-500 hover:bg-emerald-600 shadow-lg transition"
+          title="进入创作工作流（需求采集 → 角色 DNA → 大纲 → 节拍 → 正文）"
+        >
+          <ListTree size={13} /> 创作工作流
+        </button>
+      </div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 """Async LLM client backed by the main app's active text endpoint.
 
-analyzer 不自带 LLM 配置——统一读主应用 LazilyNovel 的激活文本端点
+analyzer 不自带 LLM 配置——统一读主应用懒人写作的激活文本端点
 （LLMEndpoint，Fernet 解密 api_key，见 src/db/main_app_bridge）。
 按 endpoint_id 缓存：主应用切换激活端点后，下一次取自动重建 client。
 """
@@ -156,7 +156,7 @@ def get_llm_client() -> OpenAICompatibleClient | AnthropicClient:
     cfg = main_app_bridge.fetch_active_text_endpoint_sync()
     if not cfg:
         raise ValueError(
-            "主应用未配置激活的文本 LLM 端点。请在 LazilyNovel「设定 -> 模型设置」"
+            "主应用未配置激活的文本 LLM 端点。请在懒人写作「设定 -> 模型设置」"
             "里配一个文本端点并激活，再运行分析。"
         )
     if _client is not None and _client_endpoint_id == cfg["id"]:

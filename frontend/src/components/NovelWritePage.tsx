@@ -14,15 +14,11 @@ import {
   type Story,
   type CreateStoryPayload,
 } from '../api';
-import Sidebar, { type SidebarKey } from './Sidebar';
 import NewStoryDialog from './NewStoryDialog';
 import ImportNovelDialog from './ImportNovelDialog';
 
 interface Props {
   onSelectStory: (story: Story) => void;
-  onOpenApiKey: () => void;
-  onNavigate: (key: SidebarKey) => void;
-  active: SidebarKey;
   onOpenWorkflow?: (story: Story) => void;
 }
 
@@ -183,7 +179,7 @@ function RecentWorkRow({ story, onWrite, onWorkflow }: { story: Story; onWrite: 
 
 // ─── 主页面 ──────────────────────────────────────────────
 
-export default function NovelWritePage({ onSelectStory, onOpenApiKey, onNavigate, active, onOpenWorkflow }: Props) {
+export default function NovelWritePage({ onSelectStory, onOpenWorkflow }: Props) {
   const [stories, setStories] = useState<Story[]>([]);
   const [loading, setLoading] = useState(true);
   const [showNew, setShowNew] = useState(false);
@@ -221,22 +217,10 @@ export default function NovelWritePage({ onSelectStory, onOpenApiKey, onNavigate
   const recentStories = stories.slice(0, 5);
 
   return (
-    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-3 p-3">
+    <div className="h-full flex flex-col min-w-0">
       {toast && <Toast message={toast} onDone={() => setToast(null)} />}
 
-      <Sidebar
-        active={active}
-        onChange={(key) => onNavigate(key)}
-        onOpenApiKey={onOpenApiKey}
-      />
-
-      <div className="flex-1 flex flex-col min-w-0 rounded-xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
-        <header className="h-16 px-6 flex items-center shrink-0 border-b border-stone-200">
-          <h1 className="text-xl font-black text-stone-900">长篇写作</h1>
-          <span className="ml-3 text-xs text-stone-400">新建、导入或继续作品</span>
-        </header>
-
-        <main className="flex-1 overflow-y-auto px-6 py-6 space-y-6">
+      <main className="flex-1 overflow-y-auto px-6 py-6 space-y-6">
           {/* 新的创作 */}
           <section>
             <div className="flex items-center justify-between mb-3 px-1">
@@ -290,8 +274,7 @@ export default function NovelWritePage({ onSelectStory, onOpenApiKey, onNavigate
           <div className="text-center text-xs text-stone-400 py-6">
             作品记忆会在写作过程中持续更新
           </div>
-        </main>
-      </div>
+      </main>
 
       <NewStoryDialog open={showNew} onClose={() => setShowNew(false)} onCreate={handleCreate} />
       <ImportNovelDialog

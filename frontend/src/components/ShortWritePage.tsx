@@ -7,14 +7,8 @@ import {
   deleteGeneralDraft,
   type GeneralDraft,
 } from '../lib/api/generalDrafts';
-import Sidebar, { type SidebarKey } from './Sidebar';
 
-interface Props {
-  onOpenApiKey: () => void;
-  onNavigate: (key: SidebarKey) => void;
-}
-
-export default function ShortWritePage({ onOpenApiKey, onNavigate }: Props) {
+export default function ShortWritePage() {
   const [drafts, setDrafts] = useState<GeneralDraft[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [templateKey, setTemplateKey] = useState<string | null>(null);
@@ -83,24 +77,18 @@ export default function ShortWritePage({ onOpenApiKey, onNavigate }: Props) {
   const wordCount = content.replace(/\s+/g, '').length;
 
   return (
-    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-3 p-3">
-      <Sidebar active="short" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
+    <div className="h-full flex flex-col min-w-0">
+      <header className="h-14 px-6 flex items-center justify-between shrink-0 border-b border-stone-200">
+        <span className="text-xs text-stone-400">轻量写作，一次成稿</span>
+        <button
+          onClick={handleNew}
+          className="brand-button inline-flex items-center gap-1.5 px-4 py-2 text-xs"
+        >
+          <Plus size={13} /> 新建
+        </button>
+      </header>
 
-      <div className="flex-1 flex flex-col min-w-0 rounded-xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
-        <header className="h-16 px-6 flex items-center justify-between shrink-0 border-b border-stone-200">
-          <div className="flex items-center gap-3">
-            <h1 className="text-xl font-black text-stone-900">短篇写作</h1>
-            <span className="text-xs text-stone-400">轻量写作，一次成稿</span>
-          </div>
-          <button
-            onClick={handleNew}
-            className="brand-button inline-flex items-center gap-1.5 px-4 py-2 text-xs"
-          >
-            <Plus size={13} /> 新建
-          </button>
-        </header>
-
-        <div className="flex-1 flex min-h-0">
+      <div className="flex-1 flex min-h-0">
           <aside className="w-60 shrink-0 border-r border-stone-200 overflow-y-auto">
             {loading ? (
               <div className="p-8 flex items-center justify-center text-stone-400">
@@ -167,7 +155,6 @@ export default function ShortWritePage({ onOpenApiKey, onNavigate }: Props) {
             </div>
           </main>
         </div>
-      </div>
     </div>
   );
 }

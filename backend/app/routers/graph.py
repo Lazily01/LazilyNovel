@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
@@ -133,6 +134,24 @@ async def graph_characters(story: Story = Depends(get_owned_story)):
     """作品记忆中发现的人物实体（设定面板「从记忆发现角色」用）。"""
     characters = await memory_facts.get_all_characters(story.id)
     return {"characters": characters}
+
+
+# ─── 写作召回（边写边召回：光标上下文 → 相关记忆） ───
+
+
+class RecallIn(BaseModel):
+    context: str
+
+
+@router.post("/stories/{story_id}/recall")
+async def recall_story(
+    payload: RecallIn,
+    story: Story = Depends(get_owned_story),
+):
+    """写作时上下文召回：返回与当前段落相关的角色/伏笔/事实（超时静默降级）。"""
+    from app.services.recall_service import recall_for_context
+
+    return await recall_for_context(story.id, payload.context)
 
 
 # ─── 伏笔 ───────────────────────────────────────────

@@ -20,6 +20,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import CharacterSnapshotPopover from './CharacterSnapshotPopover';
+import RecallPanel from './RecallPanel';
+import type { RecallResult } from './useWritingRecall';
 import {
   buildChapterGraph,
   getTaskStatus,
@@ -41,6 +43,9 @@ interface Props {
   chapterNumber?: number | null;
   onOpenAnalysis?: (key: string) => void;
   onGoSettings?: () => void;
+  recall?: RecallResult | null;
+  recallLoading?: boolean;
+  onRecallCharacter?: (name: string) => void;
 }
 
 function formatAge(age: number | null | undefined): string {
@@ -49,7 +54,7 @@ function formatAge(age: number | null | undefined): string {
   return `${age} 章前`;
 }
 
-export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onOpenAnalysis, onGoSettings }: Props) {
+export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onOpenAnalysis, onGoSettings, recall, recallLoading, onRecallCharacter }: Props) {
   const [graphStatus, setGraphStatus] = useState<GraphStatus | null>(null);
   const [writingContext, setWritingContext] = useState<WritingContext | null>(null);
   const [foreshadowing, setForeshadowing] = useState<ForeshadowingItem[]>([]);
@@ -192,6 +197,14 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
 
   return (
     <div className="h-full overflow-y-auto px-4 py-5">
+      {/* ── 边写边召回：光标上下文 → 相关记忆 ── */}
+      <RecallPanel
+        recall={recall ?? null}
+        loading={recallLoading ?? false}
+        onOpenCharacter={(name) => onRecallCharacter?.(name)}
+        onOpenForeshadowing={() => onOpenAnalysis?.('foreshadowing')}
+      />
+
       <div className="flex items-start gap-3 border-b border-stone-200 pb-5">
         <div className="min-w-0 flex-1">
           <p className="mb-1 text-[10px] font-bold text-[var(--c-brand)]">作品记忆</p>
