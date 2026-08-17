@@ -131,6 +131,8 @@ class AnalysisService:
         self.extractor = ChapterFactExtractor(get_llm_client())
         self.context_builder = ContextSummaryBuilder()
         self.scene_extractor = SceneLLMExtractor(get_llm_client())
+        # Background scene-extraction tasks (fire-and-forget, non-blocking)
+        self._scene_tasks: set[asyncio.Task] = set()
         # Track running tasks for pause/cancel
         self._task_signals: dict[str, str] = {}  # task_id -> desired status
         self._active_loops: set[str] = set()  # task_ids with currently-running loops
@@ -162,6 +164,28 @@ class AnalysisService:
             "llm_model": ep["model"] if ep else None,
             "llm_provider": (ep or {}).get("protocol", "openai") if ep else "none",
         })
+
+    async def _run_scene_extraction(
+        self,
+        novel_id: str,
+        chapter_pk: int,
+        chapter_num: int,
+        chapter_text: str,
+        fact,
+    ) -> None:
+        """后台执行场景抽取（不阻塞主循环，失败静默）。"""
+        try:
+            scenes = await self.scene_extractor.extract(
+                chapter_text, chapter_num, fact,
+            )
+            if scenes:
+                await chapter_fact_store.update_scenes(
+                    novel_id, chapter_pk, scenes,
+                )
+        except Exception as e:
+            logger.warning(
+                "场景提取失败 (chapter %d): %s", chapter_num, e,
+            )
 
     async def _prefetch_extract(
         self,
@@ -694,21 +718,18 @@ class AnalysisService:
                     segment_count=extraction_meta.segment_count,
                 )
 
-                # Scene extraction via LLM (non-fatal)
-                # Must run AFTER insert_chapter_fact so the row exists for UPDATE
-                await self._broadcast_stage(novel_id, chapter_num, "场景分析")
-                try:
-                    scenes = await self.scene_extractor.extract(
-                        chapter["content"], chapter_num, fact,
+                # Scene extraction via LLM (non-fatal, background)
+                # Must run AFTER insert_chapter_fact so the row exists for UPDATE.
+                # Runs in the background so it doesn't block the next chapter —
+                # scenes are a display enhancement, not part of the fact layer.
+                _scene_task = asyncio.create_task(
+                    self._run_scene_extraction(
+                        novel_id, chapter_pk, chapter_num,
+                        chapter["content"], fact,
                     )
-                    if scenes:
-                        await chapter_fact_store.update_scenes(
-                            novel_id, chapter_pk, scenes,
-                        )
-                except Exception as e:
-                    logger.warning(
-                        "场景提取失败 (chapter %d): %s", chapter_num, e,
-                    )
+                )
+                self._scene_tasks.add(_scene_task)
+                _scene_task.add_done_callback(self._scene_tasks.discard)
 
                 # Index embeddings in ChromaDB
                 try:
