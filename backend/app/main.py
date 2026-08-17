@@ -221,6 +221,7 @@ try:
         scenes as _an_scenes,
         usage as _an_usage,
         foreshadowing as _an_foreshadowing,
+        outline_routes as _an_outline,
     )
     from src.api.websocket import analysis_ws as _an_analysis_ws, chat_ws as _an_chat_ws
 
@@ -244,6 +245,7 @@ try:
         _an_scenes.router,
         _an_usage.router,
         _an_foreshadowing.router,
+        _an_outline.router,
         _an_analysis_ws.router,
         _an_chat_ws.router,
     ):

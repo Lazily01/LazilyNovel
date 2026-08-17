@@ -73,7 +73,7 @@ async def extract_outline(novel_id: str):
     if not outline:
         raise HTTPException(status_code=500, detail="大纲生成失败")
 
-    # 存 KV（key=outline_{novel_id}），避免表结构迁移
+    # 存 KV（key=outline_l2_{novel_id}，四层大纲体系统一存储）
     import json as _json
     from src.db.database import get_connection
     from sqlalchemy import text
@@ -85,7 +85,7 @@ async def extract_outline(novel_id: str):
                 "INSERT INTO analyzer_app_settings (key, value) VALUES (:k, :v) "
                 "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
             ),
-            {"k": f"outline_{novel_id}", "v": _json.dumps(outline, ensure_ascii=False)},
+            {"k": f"outline_l2_{novel_id}", "v": _json.dumps(outline, ensure_ascii=False)},
         )
         await conn.commit()
     finally:
