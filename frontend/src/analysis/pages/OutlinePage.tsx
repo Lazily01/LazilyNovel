@@ -41,16 +41,46 @@ import {
 export default function OutlinePage() {
   const { novelId } = useParams<{ novelId: string }>()
 
+  // 全局状态：L3 生成后强制刷新 + 展开 L3 卡
+  const [l3RefreshKey, setL3RefreshKey] = useState(0)
+  const [l3ForcedOpen, setL3ForcedOpen] = useState(false)
+  const [generatingL3, setGeneratingL3] = useState(false)
+
+  const onGenerateL3 = async () => {
+    if (!novelId) return
+    setGeneratingL3(true)
+    try {
+      const res = await generateL3(novelId)
+      toast.success(`拆解完成：${res.beats.length} 章节拍`)
+      setL3RefreshKey((k) => k + 1)
+      setL3ForcedOpen(true)
+    } catch (e: any) {
+      toast.error("拆解失败：请先保存 L2 分卷大纲")
+    } finally {
+      setGeneratingL3(false)
+    }
+  }
+
   return (
     <div className="mx-auto max-w-4xl px-6 py-6">
-      <div className="mb-5 flex items-baseline gap-3">
-        <h2 className="font-display text-base font-bold text-stone-900">四层大纲</h2>
-        <p className="text-xs text-stone-400">L1 定死方向 · L2 卷级骨架 · L3 章级节拍 · 正文写作不回头改大纲</p>
+      <div className="mb-5 flex items-center justify-between gap-3">
+        <div className="flex items-baseline gap-3">
+          <h2 className="font-display text-base font-bold text-stone-900">四层大纲</h2>
+          <p className="text-xs text-stone-400">L1 定死方向 · L2 卷级骨架 · L3 章级节拍 · 正文写作不回头改大纲</p>
+        </div>
+        <button
+          onClick={onGenerateL3}
+          disabled={generatingL3}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-60"
+        >
+          {generatingL3 ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+          {generatingL3 ? "拆解中…" : "拆解单章节拍"}
+        </button>
       </div>
       <div className="space-y-6">
         <L1Section novelId={novelId!} />
         <L2Section novelId={novelId!} />
-        <L3Section novelId={novelId!} />
+        <L3Section novelId={novelId!} refreshKey={l3RefreshKey} forcedOpen={l3ForcedOpen} />
       </div>
     </div>
   )
@@ -228,7 +258,6 @@ function L2Section({ novelId }: { novelId: string }) {
                 <div key={vi} className="rounded-md border border-stone-200">
                   <div className="flex items-center gap-2 border-b border-stone-100 px-3 py-2">
                     <GripVertical className="h-3.5 w-3.5 text-stone-300" />
-                    <span className="text-xs font-medium text-stone-400">第{vi + 1}卷</span>
                     <input
                       value={vol.text}
                       onChange={(e) => updateVol(vi, { text: e.target.value })}
@@ -299,7 +328,15 @@ function L2Section({ novelId }: { novelId: string }) {
 }
 
 // ─── L3 单章节拍 ───────────────────────────────────────────────────────────
-function L3Section({ novelId }: { novelId: string }) {
+function L3Section({
+  novelId,
+  refreshKey,
+  forcedOpen,
+}: {
+  novelId: string
+  refreshKey: number
+  forcedOpen: boolean
+}) {
   const [beats, setBeats] = useState<Beat[]>([])
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
@@ -310,7 +347,12 @@ function L3Section({ novelId }: { novelId: string }) {
 
   useEffect(() => {
     fetchL3(novelId).then((res) => setBeats(res.beats)).finally(() => setLoading(false))
-  }, [novelId])
+  }, [novelId, refreshKey])
+
+  // 全局拆解按钮触发后自动展开
+  useEffect(() => {
+    if (forcedOpen) setExpanded(true)
+  }, [forcedOpen])
 
   const onGenerate = async () => {
     setGenerating(true)
