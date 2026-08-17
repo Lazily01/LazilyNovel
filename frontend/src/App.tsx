@@ -4,8 +4,7 @@ import { BookOpenText } from 'lucide-react';
 import type { SidebarKey } from './components/Sidebar';
 import HomePage from './components/HomePage';
 import WritePage from './components/WritePage';
-import NovelWritePage from './components/NovelWritePage';
-import ShortWritePage from './components/ShortWritePage';
+import WriteHubPage from './components/WriteHubPage';
 import LabPage from './components/LabPage';
 import MarketFlow from './components/market/MarketFlow';
 import WorkflowPage from './components/craft/WorkflowPage';
@@ -156,8 +155,7 @@ function App() {
   // 侧边栏导航统一映射
   const navigate = useCallback((key: SidebarKey) => {
     if (key === 'home') nav.setView('home');
-    else if (key === 'novel') nav.setView('novel-write');
-    else if (key === 'short') nav.setView('short-write');
+    else if (key === 'write') nav.setView('write-hub');
     else if (key === 'market') nav.setView('market');
     else if (key === 'world') nav.setView('analysis');
     else if (key === 'lab') nav.setView('lab');
@@ -193,31 +191,15 @@ function App() {
     );
   }
 
-  // ─── Novel write page ─────────────────────────────
-  if (nav.view === 'novel-write') {
+  // ─── Write hub：写作（长篇 / 短篇 体裁切换） ──
+  if (nav.view === 'write-hub') {
     return (
       <>
-        <NovelWritePage
-          active="novel"
+        <WriteHubPage
           onSelectStory={nav.enterStory}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
           onOpenWorkflow={nav.enterWorkflow}
-        />
-        <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
-        {confirmDialogNode}
-        <UserMenu />
-      </>
-    );
-  }
-
-  // ─── Short write：短篇写作（轻量草稿） ──
-  if (nav.view === 'short-write') {
-    return (
-      <>
-        <ShortWritePage
-          onOpenApiKey={() => setApiKeyModalOpen(true)}
-          onNavigate={navigate}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -270,6 +252,7 @@ function App() {
             const s = nav.story;
             if (s) void nav.enterStory(s);
           }}
+          onOpenWorld={() => nav.story && nav.enterAnalysisDetail(nav.story.id)}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
@@ -304,6 +287,15 @@ function App() {
           onNavigate={navigate}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onOpenChapter={(storyId, chapter) => nav.enterStoryFromAnalysis(storyId, chapter)}
+          onOpenWorkflow={async (storyId) => {
+            try {
+              const stories = await listStories();
+              const target = stories.find((s) => s.id === storyId);
+              if (target) nav.enterWorkflow(target);
+            } catch {
+              /* 找不到故事则留在世界观页 */
+            }
+          }}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -323,6 +315,7 @@ function App() {
           chaptersCount={nav.chapters.length}
           view={nav.view}
           onGoHome={nav.goHome}
+          onOpenWorld={() => nav.story && nav.enterAnalysisDetail(nav.story.id)}
           skin={skin}
           onSkinChange={setSkin}
           skinMenuOpen={skinMenuOpen}

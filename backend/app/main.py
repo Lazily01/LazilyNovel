@@ -63,7 +63,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # 初始 admin 由 Alembic 迁移期间创建（见 scripts/init_admin.py）
 
     # 初始化作品分析引擎子应用（结构化数据在主应用 Postgres 的 analyzer_* 表,
-    # 由 Alembic 管理;向量库 Chroma 仍为本地文件,不影响 LazilyNovel 数据）
+    # 由 Alembic 管理;向量库 Chroma 仍为本地文件,不影响懒人写作数据）
     try:
         import sys as _sys
         from pathlib import Path as _P

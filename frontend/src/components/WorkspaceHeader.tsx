@@ -7,7 +7,7 @@
  *
  * 状态全部由父组件传入（本组件只渲染、不持久化任何 state）。
  */
-import { Check, Download, LogOut, Palette, Lock } from 'lucide-react';
+import { Check, Download, Globe, LogOut, Palette, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { exportStory, type Chapter, type Story } from '../api';
 import { metaLabel } from '../storyMeta';
@@ -45,8 +45,10 @@ interface Props {
   story: Story | null;
   currentChapter: Chapter | null;
   chaptersCount: number;
-  view: 'home' | 'novel-write' | 'write' | 'editor';
+  view: 'home' | 'write' | 'editor';
   onGoHome: () => void;
+  /** 打开世界观（作品分析） */
+  onOpenWorld: () => void;
   // 皮肤
   skin: Skin;
   onSkinChange: (skin: Skin) => void;
@@ -61,6 +63,7 @@ export default function WorkspaceHeader({
   chaptersCount,
   view,
   onGoHome,
+  onOpenWorld,
   skin,
   onSkinChange,
   skinMenuOpen,
@@ -91,7 +94,7 @@ export default function WorkspaceHeader({
         </button>
 
         <span className="text-sm font-bold text-stone-900 truncate shrink-0 max-w-[180px]">
-          {story?.title ?? 'LazilyNovel'}
+          {story?.title ?? '懒人写作'}
         </span>
 
         {metaPills.length > 0 && (
@@ -119,6 +122,16 @@ export default function WorkspaceHeader({
       </div>
 
       <div className="flex items-center gap-2 md:gap-3 text-xs shrink-0">
+        {view === 'write' && (
+          <button
+            onClick={onOpenWorld}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-stone-600 hover:bg-white hover:text-stone-900 transition"
+            title="打开世界观（人物、伏笔、关系、时间线）"
+          >
+            <Globe size={13} />
+            {!isMobile && '世界观'}
+          </button>
+        )}
         {view === 'write' && (
           <div className="relative">
             <button

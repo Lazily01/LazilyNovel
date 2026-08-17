@@ -1,7 +1,7 @@
-import { Feather, FlaskConical, Globe, KeyRound, LayoutDashboard, PenLine, TrendingUp } from 'lucide-react';
+import { FlaskConical, Globe, KeyRound, LayoutDashboard, PenLine, TrendingUp } from 'lucide-react';
 
 // 全局侧边栏导航：所有页面共用同一份配置。
-export type SidebarKey = 'home' | 'novel' | 'short' | 'market' | 'world' | 'lab';
+export type SidebarKey = 'home' | 'write' | 'market' | 'world' | 'lab';
 
 interface SidebarItem {
   key: SidebarKey;
@@ -13,8 +13,7 @@ interface SidebarItem {
 
 const SIDEBAR_ITEMS: SidebarItem[] = [
   { key: 'home', label: '工作台', icon: LayoutDashboard },
-  { key: 'novel', label: '长篇写作', icon: PenLine },
-  { key: 'short', label: '短篇写作', icon: Feather },
+  { key: 'write', label: '写作', icon: PenLine },
   { key: 'market', label: '市场扫榜', icon: TrendingUp, badge: '新' },
   { key: 'world', label: '世界观', icon: Globe },
   { key: 'lab', label: '实验室', icon: FlaskConical },
@@ -38,7 +37,7 @@ export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps
               L
             </div>
             <div className="min-w-0">
-              <div className="font-display text-sm font-bold text-stone-900 truncate">LazilyNovel</div>
+              <div className="font-display text-sm font-bold text-stone-900 truncate">懒人写作</div>
               <div className="text-[11px] text-stone-500 truncate">长篇小说记忆助手</div>
             </div>
           </div>
@@ -86,7 +85,7 @@ export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps
         </div>
       </aside>
 
-      <nav className="md:hidden h-14 shrink-0 rounded-xl bg-white border border-stone-200/80 shadow-sm grid grid-cols-7 overflow-hidden">
+      <nav className="md:hidden h-14 shrink-0 rounded-xl bg-white border border-stone-200/80 shadow-sm grid grid-cols-6 overflow-hidden">
         {SIDEBAR_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = item.key === visibleActive;

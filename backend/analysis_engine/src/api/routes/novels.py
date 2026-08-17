@@ -27,6 +27,72 @@ async def get_novel(novel_id: str):
     return novel
 
 
+@router.get("/{novel_id}/outline")
+async def get_outline(novel_id: str):
+    """返回剧情大纲树（从事实层生成，缓存于 analyzer_app_settings）。"""
+    novel = await novel_store.get_novel(novel_id)
+    if not novel:
+        raise HTTPException(status_code=404, detail="小说不存在")
+    from src.db.database import get_connection
+    from sqlalchemy import text
+
+    conn = await get_connection()
+    try:
+        row = await conn.execute(
+            text("SELECT value FROM analyzer_app_settings WHERE key = :k"),
+            {"k": f"outline_{novel_id}"},
+        )
+        result = row.fetchone()
+    finally:
+        await conn.close()
+    if not result:
+        return {"outline": [], "generated": False}
+    import json as _json
+    try:
+        outline = _json.loads(result[0])
+    except Exception:
+        outline = []
+    return {"outline": outline, "generated": True}
+
+
+@router.post("/{novel_id}/outline-extract")
+async def extract_outline(novel_id: str):
+    """从已分析事实层提取剧情大纲树（拆书），并保存。"""
+    novel = await novel_store.get_novel(novel_id)
+    if not novel:
+        raise HTTPException(status_code=404, detail="小说不存在")
+
+    from src.db.chapter_fact_store import get_all_chapter_facts
+    from src.extraction.outline_extractor import generate_outline_from_facts
+
+    facts = await get_all_chapter_facts(novel_id)
+    if not facts:
+        raise HTTPException(status_code=400, detail="尚未分析，无法提取大纲。请先同步记忆。")
+
+    outline = await generate_outline_from_facts(facts)
+    if not outline:
+        raise HTTPException(status_code=500, detail="大纲生成失败")
+
+    # 存 KV（key=outline_{novel_id}），避免表结构迁移
+    import json as _json
+    from src.db.database import get_connection
+    from sqlalchemy import text
+
+    conn = await get_connection()
+    try:
+        await conn.execute(
+            text(
+                "INSERT INTO analyzer_app_settings (key, value) VALUES (:k, :v) "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+            ),
+            {"k": f"outline_{novel_id}", "v": _json.dumps(outline, ensure_ascii=False)},
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
+    return {"outline": outline}
+
+
 @router.get("/{novel_id}/synopsis")
 async def get_synopsis(novel_id: str):
     """Get the novel's synopsis."""

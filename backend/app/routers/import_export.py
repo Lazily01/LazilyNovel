@@ -184,10 +184,10 @@ def export_story(story: Story = Depends(get_owned_story)):
     buf.seek(0)
     safe_title = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in story.title).strip("_")
     safe_title = safe_title or f"story_{story.id}"
-    download_name = f"{safe_title}_lazilynovel.zip"
+    download_name = f"{safe_title}_懒人写作.zip"
     headers = {
         "Content-Disposition": (
-            f'attachment; filename="story_{story.id}_lazilynovel.zip"; '
+            f'attachment; filename="story_{story.id}.zip"; '
             f"filename*=UTF-8''{quote(download_name)}"
         )
     }

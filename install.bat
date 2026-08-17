@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 >nul
-title LazilyNovel Installer
+title 懒人写作 Installer
 cd /d "%~dp0"
 
 echo ==========================================
-echo    LazilyNovel - One-Click Installer
+echo    懒人写作 - One-Click Installer
 echo ==========================================
 echo.
 

@@ -31,8 +31,7 @@ export function replaceHash(hash: string) {
 
 export type View =
   | 'home'
-  | 'novel-write'
-  | 'short-write'
+  | 'write-hub'
   | 'write'
   | 'analysis'
   | 'analysis-detail'
@@ -190,7 +189,7 @@ export function useStoryNavigation(): StoryNavigation {
 
   const backToNovelWrite = useCallback(() => {
     setStory(null);
-    setView('novel-write');
+    setView('write-hub');
   }, []);
 
   return {

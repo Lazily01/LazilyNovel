@@ -1,4 +1,4 @@
-# LazilyNovel Product Strategy
+# 懒人写作 Product Strategy
 
 Status: Approved
 Date: 2026-08-13 (revision 2: positioning upgraded from "memory assistant" to "second brain")
@@ -6,20 +6,20 @@ Supersedes: 2026-07-31 edition
 
 ## Product Name
 
-The product name is **LazilyNovel**, everywhere: code, scripts, docs, and user-facing copy. No aliases, no internal codenames surfaced to users. Historical identifiers that are wire-format contracts (e.g. the legacy export format `lorevista.story.export`) stay as-is for backward compatibility only.
+The product name is **懒人写作**, everywhere in user-facing copy: UI, scripts, docs, and AI prompts. The legacy technical identifier `lazilynovel` (database name, localStorage keys, export format, file names) stays as-is for data compatibility — it is a wire-format contract, not a product name. No aliases, no internal codenames surfaced to users. Historical identifiers that are wire-format contracts (e.g. the legacy export format `lorevista.story.export`) stay as-is for backward compatibility only.
 
 ## Product Positioning
 
-**LazilyNovel is the second brain for long-form Chinese fiction.**
+**懒人写作 is the second brain for long-form Chinese fiction.**
 
 One sentence: *AI reads your manuscript, builds a living world you can explore, and hands you the right memory the moment you write the next chapter.*
 
 The product separates two jobs that authors constantly mix up:
 
-- **Writing time (写)** — the editor. The author's only job is to move the story forward. LazilyNovel injects the relevant memory quietly so writing is never interrupted.
+- **Writing time (写)** — the editor. The author's only job is to move the story forward. 懒人写作 injects the relevant memory quietly so writing is never interrupted.
 - **Thinking time (想)** — the world workbench. Encyclopedia, relationship network, timeline, map, factions, conflicts, Q&A. The author explores their own built world like a museum, checks consistency, plans threads, then returns to writing.
 
-Neither is auxiliary. Both are first-class. This dual-mode design is what separates LazilyNovel from both "AI writing tools" (which only care about generating more words) and "note tools" (which organize but never understand).
+Neither is auxiliary. Both are first-class. This dual-mode design is what separates 懒人写作 from both "AI writing tools" (which only care about generating more words) and "note tools" (which organize but never understand).
 
 ## Why This Positioning
 
@@ -125,5 +125,5 @@ The current release remains local-first and single-user. It must not be exposed 
 
 ## Open Decisions (carry-over)
 
-- Whether the workbench should support **manual world-building** (author-authored entries without an import) — this would move LazilyNovel from "analysis of what exists" toward "planning what comes next", and is a positioning fork to revisit after beta evidence.
+- Whether the workbench should support **manual world-building** (author-authored entries without an import) — this would move 懒人写作 from "analysis of what exists" toward "planning what comes next", and is a positioning fork to revisit after beta evidence.
 - Multi-user and cloud deployment remain gated on retention evidence.

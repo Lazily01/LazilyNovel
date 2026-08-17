@@ -24,6 +24,7 @@ import {
 import ResizeBar from '../components/ResizeBar';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { RightAssistant } from './writePage/AssistantPanels';
+import { useWritingRecall } from './writePage/useWritingRecall';
 import CharacterSnapshotPopover from './writePage/CharacterSnapshotPopover';
 import { CharacterListEditorPanel, CharacterEditPanel } from './writePage/CharacterPanels';
 import WritePageEditor from './writePage/WritePageEditor';
@@ -112,10 +113,16 @@ export default function WritePage({
 
   const aiCard = useAICard({ editorRef, lastPMSelectionRef, aiWriter, onMissingKey });
 
+  const { recall: writingRecall, loading: recallLoading, reset: resetRecall } = useWritingRecall({
+    editor: editorInstance,
+    storyId: story.id,
+  });
+
   const onBeforeSwitch = useCallback(() => {
     inlineCleanup();
     aiCard.resetAIState();
-  }, [inlineCleanup, aiCard.resetAIState]);
+    resetRecall();
+  }, [inlineCleanup, aiCard.resetAIState, resetRecall]);
 
   const { debouncedSave, switchChapter } = useChapterSwitch({
     editorRef, currentIdRef, editorScrollRef,
@@ -242,6 +249,9 @@ export default function WritePage({
     currentChapterNumber: currentChapter?.chapter_number ?? null,
     pendingAskQuote,
     onAskQuoteConsumed: () => setPendingAskQuote(null),
+    recall: writingRecall,
+    recallLoading,
+    onRecallCharacter: (name: string) => setSnapshotName(name),
   };
 
   return (

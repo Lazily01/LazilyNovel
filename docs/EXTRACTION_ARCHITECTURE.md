@@ -1,4 +1,4 @@
-# LazilyNovel 提取架构：从现状到企业级
+# 懒人写作 提取架构：从现状到企业级
 
 > 日期：2026-08-09
 > 状态：方案设计
@@ -22,7 +22,7 @@
 
 ## 二、Graphiti 自带但没开的企业能力
 
-Graphiti 0.29.2 内部有但 LazilyNovel **默认没开**的：
+Graphiti 0.29.2 内部有但懒人写作 **默认没开**的：
 
 | 能力 | 位置 | 现状 |
 |---|---|---|
@@ -36,7 +36,7 @@ Graphiti 0.29.2 内部有但 LazilyNovel **默认没开**的：
 
 ## 三、行业方案对比
 
-| 方案 | 类型 | 核心思路 | 适合 LazilyNovel 吗 |
+| 方案 | 类型 | 核心思路 | 适合懒人写作吗 |
 |---|---|---|---|
 | **Microsoft GraphRAG** | 开源 | 多阶段管线：抽取→实体消解→社区检测（Leiden）→层级摘要→全局/局部搜索 | 思路最佳，但全量重建，不适合增量 |
 | **Zep Cloud**（MiroFish 用的） | 商业 | 黑盒：发文本进去，自动抽取+摘要+合并 | 省事但不可控、要付费 |
@@ -104,7 +104,7 @@ Graphiti 0.29.2 内部有但 LazilyNovel **默认没开**的：
 
 ## 六、和 MiroFish 的最终对比
 
-| 维度 | MiroFish（Zep Cloud） | LazilyNovel（Graphiti） | 差距 |
+| 维度 | MiroFish（Zep Cloud） | 懒人写作（Graphiti） | 差距 |
 |---|---|---|---|
 | 抽取 | Zep 黑盒 | Graphiti + 质量约束 prompt | 持平（都靠 LLM） |
 | schema 约束 | Pydantic + Zep API 强制 | Pydantic 模型（LLM 不完全遵守） | 需后处理修正 |
@@ -112,8 +112,8 @@ Graphiti 0.29.2 内部有但 LazilyNovel **默认没开**的：
 | 边去重 | Zep 自动做 | consolidate_edges（已补） | ✅ 已补齐 |
 | 裸节点过滤 | filter_defined_entities | 已抄 | ✅ |
 | 社区检测 | Zep 有 | Graphiti 有但没开 | ❌ 开了就齐 |
-| 别名归并 | 没有 | 有（LLM 语义） | LazilyNovel 更好 |
-| 自序过滤 | 没有 | prompt 已改 | LazilyNovel 更好 |
-| 成本 | 付费 | 自托管 | LazilyNovel 更省 |
+| 别名归并 | 没有 | 有（LLM 语义） | 懒人写作 更好 |
+| 自序过滤 | 没有 | prompt 已改 | 懒人写作 更好 |
+| 成本 | 付费 | 自托管 | 懒人写作 更省 |
 
-**结论**：开了社区检测后，LazilyNovel 的提取管线在功能上超过 MiroFish（多了别名归并 + 自序过滤），不需要换框架。
+**结论**：开了社区检测后，懒人写作的提取管线在功能上超过 MiroFish（多了别名归并 + 自序过滤），不需要换框架。

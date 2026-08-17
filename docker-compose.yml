@@ -1,4 +1,4 @@
-# LazilyNovel 完整应用容器栈
+# 懒人写作 完整应用容器栈
 #
 # 起服务：
 #   docker compose up -d                        # 仅基础设施（postgres）

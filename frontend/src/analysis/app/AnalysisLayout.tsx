@@ -26,7 +26,7 @@ const NAV_TABS = [
  * Layout wrapper for all novel-scoped pages.
  * 顶部：作品身份条（返回 + 书名 + 同步状态）+ 一行 6 个 tab。
  *
- * 视觉采用主应用（LazilyNovel）风格：stone 边框 + emerald 高亮。
+ * 视觉采用主应用（懒人写作）风格：stone 边框 + emerald 高亮。
  */
 export function AnalysisLayout() {
   const location = useLocation()

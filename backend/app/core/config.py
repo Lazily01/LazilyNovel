@@ -28,7 +28,7 @@ class Settings(BaseSettings):
 
     # ─── 运行环境 ──────────────────────────────────────────
     app_env: Literal["dev", "test", "prod"] = "dev"
-    app_name: str = "LazilyNovel"
+    app_name: str = "懒人写作"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     # ─── 服务监听 ──────────────────────────────────────────
