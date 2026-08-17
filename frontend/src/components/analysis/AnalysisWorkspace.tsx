@@ -26,6 +26,7 @@ const AnalysisLayout = lazy(() =>
   import('@/app/AnalysisLayout').then((m) => ({ default: m.AnalysisLayout })),
 );
 const AnalysisPage = lazy(() => import('@/pages/AnalysisPage'));
+const OverviewPage = lazy(() => import('@/pages/OverviewPage'));
 const PersonsPage = lazy(() => import('@/pages/PersonsPage'));
 const TimelinePage = lazy(() => import('@/pages/TimelinePage'));
 const EncyclopediaPage = lazy(() => import('@/pages/EncyclopediaPage'));
@@ -35,8 +36,7 @@ const GraphPage = lazy(() => import('@/pages/GraphPage'));
 const MapPage = lazy(() => import('@/pages/MapPage'));
 const FactionsPage = lazy(() => import('@/pages/FactionsPage'));
 const ScenesPage = lazy(() => import('@/pages/ScenesPage'));
-const OutlinePage = lazy(() => import('@/pages/OutlinePage'));
-const StylePage = lazy(() => import('@/pages/StylePage'));
+// OutlinePage/StylePage 已并入总概页（OverviewPage），保留文件供写作页 L1/L3 复用
 
 function Loading() {
   return (
@@ -73,6 +73,7 @@ export default function AnalysisWorkspace({ novelId, onBack, onOpenChapter }: Pr
         <Route path="/" element={<BackToShelf onBack={onBack} />} />
         <Route element={<SuspenseWrapper><AnalysisLayout /></SuspenseWrapper>}>
           <Route path="/analysis/:novelId" element={<SuspenseWrapper><AnalysisPage /></SuspenseWrapper>} />
+          <Route path="/overview/:novelId" element={<SuspenseWrapper><OverviewPage /></SuspenseWrapper>} />
           <Route path="/persons/:novelId" element={<SuspenseWrapper><PersonsPage /></SuspenseWrapper>} />
           <Route path="/encyclopedia/:novelId" element={<SuspenseWrapper><EncyclopediaPage /></SuspenseWrapper>} />
           <Route path="/foreshadowing/:novelId" element={<SuspenseWrapper><ForeshadowingPage /></SuspenseWrapper>} />
@@ -82,8 +83,6 @@ export default function AnalysisWorkspace({ novelId, onBack, onOpenChapter }: Pr
           <Route path="/map/:novelId" element={<SuspenseWrapper><MapPage /></SuspenseWrapper>} />
           <Route path="/factions/:novelId" element={<SuspenseWrapper><FactionsPage /></SuspenseWrapper>} />
           <Route path="/scenes/:novelId" element={<SuspenseWrapper><ScenesPage /></SuspenseWrapper>} />
-          <Route path="/outline/:novelId" element={<SuspenseWrapper><OutlinePage /></SuspenseWrapper>} />
-          <Route path="/style/:novelId" element={<SuspenseWrapper><StylePage /></SuspenseWrapper>} />
         </Route>
         {/* 通配路由：捕获 read/reading 等主应用路径，桥接到写作页章节跳转 */}
         <Route path="*" element={<ChapterJumpBridge onOpenChapter={onOpenChapter} />} />
