@@ -834,6 +834,36 @@ export function fetchLocationConflicts(
   return apiFetch(`/novels/${novelId}/encyclopedia/location-conflicts`)
 }
 
+// ─── 总概（拆解报告：论述/技法/骨架/文风）──────────────────────────────
+export interface VolumeTechniques {
+  爽点?: string[]
+  钩子?: string
+  情绪?: string
+  伏笔?: string[]
+}
+
+export interface VolumeOverview {
+  name: string
+  range: string
+  summary: string
+  techniques?: VolumeTechniques
+}
+
+export interface OverviewReport {
+  summary: string
+  volumes: VolumeOverview[]
+  skeleton: OutlineNode[]
+  style: StyleProfile
+}
+
+export function fetchOverview(novelId: string): Promise<{ overview: OverviewReport; generated: boolean }> {
+  return apiFetch(`/novels/${novelId}/outline/overview`)
+}
+
+export function extractOverview(novelId: string): Promise<{ overview: OverviewReport }> {
+  return apiFetch(`/novels/${novelId}/outline/overview-extract`, { method: "POST" })
+}
+
 // ─── 四层大纲（L1总纲 / L2分卷 / L3节拍 / 漂移校验）──────────────────────
 export interface OutlineNode {
   text: string

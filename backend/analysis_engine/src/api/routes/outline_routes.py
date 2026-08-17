@@ -214,7 +214,67 @@ async def generate_l3(novel_id: str):
     return {"beats": beats}
 
 
-# ── 漂移校验（L4 正文 vs L3 节拍）───────────────────────────────────────────
+# ── 总概页 ──────────────────────────────────────────────────────────────────
+_OVERVIEW_KEY = "overview_{id}"
+
+
+@router.get("/overview")
+async def get_overview(novel_id: str):
+    """返回总概拆解报告（summary/volumes/skeleton/style）。"""
+    await _novel_or_404(novel_id)
+    data = await _kv_get(_OVERVIEW_KEY.format(id=novel_id))
+    return {"overview": data or {}, "generated": bool(data)}
+
+
+@router.post("/overview-extract")
+async def extract_overview(novel_id: str):
+    """从事实层生成总概拆解报告（论述+技法），文风/骨架复用已有数据。"""
+    await _novel_or_404(novel_id)
+
+    from src.db.chapter_fact_store import get_all_chapter_facts
+    from src.extraction.overview_generator import generate_overview
+
+    facts = await get_all_chapter_facts(novel_id)
+    if not facts:
+        raise HTTPException(status_code=400, detail="尚未分析，无法生成总概。请先同步记忆。")
+
+    # 骨架：复用 L2 分卷大纲
+    l2 = await _kv_get(_L2_KEY.format(id=novel_id)) or await _kv_get(f"outline_{novel_id}") or []
+
+    try:
+        report = await generate_overview(facts, l2)
+    except Exception as e:
+        logger.warning("总概生成失败: %s", e)
+        raise HTTPException(status_code=500, detail=f"总概生成失败：{e}") from e
+
+    # 文风：复用主应用 style_service（失败不阻塞总概）
+    style = {}
+    try:
+        from app.services.style_service import extract_style_constraint
+        from app.services.text_model import get_text_model_config
+        from src.db import main_app_bridge
+        import re as _re
+
+        story_id = main_app_bridge.to_main_story_id(novel_id)
+        if story_id is not None:
+            chapters = await main_app_bridge.fetch_chapters(story_id)
+            total = len(chapters)
+            sample_idx = sorted(set([0, total // 2, total - 1]))
+            texts = []
+            for i in sample_idx:
+                if 0 <= i < total:
+                    plain = _re.sub(r"<[^>]+>", "", chapters[i].get("novel_content") or "").strip()
+                    if plain:
+                        texts.append(plain[:4000])
+            if texts:
+                cfg = get_text_model_config()
+                style = await extract_style_constraint("\n\n".join(texts), cfg)
+    except Exception as e:
+        logger.warning("总概文风提取失败: %s", e)
+
+    report["style"] = style
+    await _kv_put(_OVERVIEW_KEY.format(id=novel_id), report)
+    return {"overview": report}
 _BEAT_CHECK_PROMPT = """你是小说编辑。对比「本章节拍计划」与「本章实际发生的剧情」，判断剧情是否偏离节拍。
 
 输出 JSON：
