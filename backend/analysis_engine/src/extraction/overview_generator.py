@@ -47,14 +47,15 @@ _OVERVIEW_PROMPT = """你是一位资深网文编辑兼书评人。根据提供�
 
 
 def _build_event_digest(facts: list[dict], max_per_chapter: int = 2) -> str:
-    """每章取最重要的2条事件摘要，按卷分段拼输入。"""
-    from src.services.world_structure_service import group_chapters_by_volume  # noqa: F401
+    """每章取最重要的2条事件摘要，按章拼输入。
 
+    facts: ChapterFact.model_dump() 列表（chapter_id=章号，events 在顶层）。
+    """
     rank = {"high": 0, "medium": 1, "low": 2}
     lines: list[str] = []
     for row in facts:
         ch = row.get("chapter_id", 0)
-        fact = row.get("fact") or {}
+        fact = row.get("fact") or row
         events = sorted(
             fact.get("events", []) or [],
             key=lambda e: rank.get(e.get("importance", "medium"), 1),
@@ -78,7 +79,7 @@ def _parse_json(text: str) -> dict:
 async def generate_overview(
     facts: list[dict],
     l2_outline: list[dict],
-    batch_size: int = 150,
+    batch_size: int = 80,
 ) -> dict:
     """生成总概拆解报告。章节多时按批生成卷论述再拼接。"""
     llm = get_llm_client()
@@ -105,11 +106,11 @@ async def generate_overview(
                 f"【分卷大纲】\n{l2_text}\n\n"
                 f"【章节事件摘要】\n{digest}\n\n请输出拆解报告 JSON。"
             ),
-            format=None, temperature=0.1, max_tokens=8192, timeout=600, num_ctx=None,
+            format=None, temperature=0.1, max_tokens=12000, timeout=600, num_ctx=None,
         )
         report = _parse_json(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))
     else:
-        # 分批：每批生成该批章节的卷论述
+        # 分批：每批生成该批章节的卷论述；JSON 解析失败重试一次
         batches = [facts[i:i + batch_size] for i in range(0, len(facts), batch_size)]
         volumes: list[dict] = []
         summary = ""
@@ -117,22 +118,26 @@ async def generate_overview(
             b_digest = _build_event_digest(batch)
             first_ch = batch[0].get("chapter_id", 0)
             last_ch = batch[-1].get("chapter_id", 0)
-            try:
-                result, _ = await llm.generate(
-                    system=_OVERVIEW_PROMPT,
-                    prompt=(
-                        f"本书第 {first_ch}-{last_ch} 章（第 {bi + 1}/{len(batches)} 批）。\n\n"
-                        f"【分卷大纲（本批相关部分）】\n{l2_text}\n\n"
-                        f"【章节事件摘要】\n{b_digest}\n\n请输出拆解报告 JSON（summary 可留空）。"
-                    ),
-                    format=None, temperature=0.1, max_tokens=8192, timeout=600, num_ctx=None,
-                )
-                part = _parse_json(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))
+            part = None
+            for attempt in range(2):
+                try:
+                    result, _ = await llm.generate(
+                        system=_OVERVIEW_PROMPT,
+                        prompt=(
+                            f"本书第 {first_ch}-{last_ch} 章（第 {bi + 1}/{len(batches)} 批）。\n\n"
+                            f"【分卷大纲（本批相关部分）】\n{l2_text}\n\n"
+                            f"【章节事件摘要】\n{b_digest}\n\n请输出拆解报告 JSON（summary 可留空）。"
+                        ),
+                        format=None, temperature=0.1, max_tokens=12000, timeout=600, num_ctx=None,
+                    )
+                    part = _parse_json(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))
+                    break
+                except Exception as e:
+                    logger.warning("总概批次 %d 第 %d 次失败: %s", bi + 1, attempt + 1, e)
+            if part:
                 if part.get("summary"):
                     summary = part["summary"]
                 volumes.extend(part.get("volumes", []))
-            except Exception as e:
-                logger.warning("总概批次 %d 失败: %s", bi + 1, e)
         report = {"summary": summary, "volumes": volumes}
 
     report["skeleton"] = l2_outline

@@ -231,12 +231,13 @@ async def extract_overview(novel_id: str):
     """从事实层生成总概拆解报告（论述+技法），文风/骨架复用已有数据。"""
     await _novel_or_404(novel_id)
 
-    from src.db.chapter_fact_store import get_all_chapter_facts
+    from src.services.entity_aggregator import _load_chapter_facts
     from src.extraction.overview_generator import generate_overview
 
-    facts = await get_all_chapter_facts(novel_id)
-    if not facts:
+    chapter_facts = await _load_chapter_facts(novel_id)
+    if not chapter_facts:
         raise HTTPException(status_code=400, detail="尚未分析，无法生成总概。请先同步记忆。")
+    facts = [f.model_dump() for f in chapter_facts]
 
     # 骨架：复用 L2 分卷大纲
     l2 = await _kv_get(_L2_KEY.format(id=novel_id)) or await _kv_get(f"outline_{novel_id}") or []
@@ -247,11 +248,10 @@ async def extract_overview(novel_id: str):
         logger.warning("总概生成失败: %s", e)
         raise HTTPException(status_code=500, detail=f"总概生成失败：{e}") from e
 
-    # 文风：复用主应用 style_service（失败不阻塞总概）
+    # 文风：采样前中后章节，用 analyzer LLM 提取（失败不阻塞总概）
     style = {}
     try:
-        from app.services.style_service import extract_style_constraint
-        from app.services.text_model import get_text_model_config
+        from src.infra.llm_client import get_llm_client
         from src.db import main_app_bridge
         import re as _re
 
@@ -267,8 +267,18 @@ async def extract_overview(novel_id: str):
                     if plain:
                         texts.append(plain[:4000])
             if texts:
-                cfg = get_text_model_config()
-                style = await extract_style_constraint("\n\n".join(texts), cfg)
+                llm = get_llm_client()
+                result, _usage = await llm.generate(
+                    system="你是一位文学评论家，分析小说片段的写作风格，输出结构化 JSON 文风配方（字段：tone/pacing/pov/dialogue_style/description_density/sentence_rhythm/taboos）。只输出 JSON。",
+                    prompt="【小说片段】\n" + "\n\n".join(texts),
+                    format=None, temperature=0.1, max_tokens=1024, timeout=120, num_ctx=None,
+                )
+                raw = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+                raw = re.sub(r"^```(?:json)?\s*", "", raw.strip())
+                raw = re.sub(r"\s*```$", "", raw)
+                s, e = raw.find("{"), raw.rfind("}")
+                if s != -1 and e > s:
+                    style = json.loads(raw[s:e + 1])
     except Exception as e:
         logger.warning("总概文风提取失败: %s", e)
 
