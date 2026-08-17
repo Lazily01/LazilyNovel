@@ -834,18 +834,81 @@ export function fetchLocationConflicts(
   return apiFetch(`/novels/${novelId}/encyclopedia/location-conflicts`)
 }
 
-// ─── 大纲 ─────────────────────────────────────────────
+// ─── 四层大纲（L1总纲 / L2分卷 / L3节拍 / 漂移校验）──────────────────────
 export interface OutlineNode {
   text: string
+  description?: string
   children?: OutlineNode[]
 }
 
+export interface L1Outline {
+  theme: string
+  goal: string
+  fear: string
+  ending: string
+  redlines: string[]
+  conflict: string
+}
+
+export interface Beat {
+  chapter: number
+  title: string
+  goal: string
+  characters: string[]
+  events: string
+  emotion: string
+  hook: string
+  foreshadow: string
+}
+
+export function fetchL1(novelId: string): Promise<{ outline: L1Outline }> {
+  return apiFetch(`/novels/${novelId}/outline/l1`)
+}
+
+export function putL1(novelId: string, body: L1Outline): Promise<{ ok: boolean }> {
+  return apiFetch(`/novels/${novelId}/outline/l1`, { method: "PUT", body: JSON.stringify(body) })
+}
+
+export function fetchL2(novelId: string): Promise<{ outline: OutlineNode[]; generated: boolean }> {
+  return apiFetch(`/novels/${novelId}/outline/l2`)
+}
+
+export function putL2(novelId: string, body: OutlineNode[]): Promise<{ ok: boolean }> {
+  return apiFetch(`/novels/${novelId}/outline/l2`, { method: "PUT", body: JSON.stringify(body) })
+}
+
+/** 从事实层提取 L2 分卷大纲（拆书）。 */
+export function extractL2(novelId: string): Promise<{ outline: OutlineNode[] }> {
+  return apiFetch(`/novels/${novelId}/outline-extract`, { method: "POST" })
+}
+
+export function fetchL3(novelId: string): Promise<{ beats: Beat[] }> {
+  return apiFetch(`/novels/${novelId}/outline/l3`)
+}
+
+export function putL3(novelId: string, body: Beat[]): Promise<{ ok: boolean }> {
+  return apiFetch(`/novels/${novelId}/outline/l3`, { method: "PUT", body: JSON.stringify(body) })
+}
+
+/** 从 L2 拆解 L3 单章节拍。 */
+export function generateL3(novelId: string): Promise<{ beats: Beat[] }> {
+  return apiFetch(`/novels/${novelId}/outline/l3/generate`, { method: "POST" })
+}
+
+export function beatCheck(
+  novelId: string,
+  chapter: number,
+): Promise<{ drifted: boolean; reason: string; beat: Beat | null }> {
+  return apiFetch(`/novels/${novelId}/outline/beat-check?chapter=${chapter}`, { method: "POST" })
+}
+
+// 旧接口（兼容已发布页面，指向 L2）
 export function fetchOutline(novelId: string): Promise<{ outline: OutlineNode[]; generated: boolean }> {
-  return apiFetch(`/novels/${novelId}/outline`)
+  return fetchL2(novelId)
 }
 
 export function extractOutline(novelId: string): Promise<{ outline: OutlineNode[] }> {
-  return apiFetch(`/novels/${novelId}/outline-extract`, { method: "POST" })
+  return extractL2(novelId)
 }
 
 // ─── 文风 ─────────────────────────────────────────────
