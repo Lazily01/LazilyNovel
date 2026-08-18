@@ -49,7 +49,7 @@ export function GenWizardModal({
   const [audience, setAudience] = useState(initialAudience);
   const [length, setLength] = useState(initialLength);
   const [protagonist, setProtagonist] = useState('');
-  const [opening, setOpening] = useState('');
+  const [bookTitle, setBookTitle] = useState('');
   const [style, setStyle] = useState('');
   const [viewpoint, setViewpoint] = useState('');
   const [wordCount, setWordCount] = useState(0);
@@ -79,7 +79,8 @@ export function GenWizardModal({
         length,
         style,
         protagonist,
-        opening,
+        opening: '',
+        title: bookTitle,
         viewpoint,
         word_count: wordCount,
         adjust: adjustText,
@@ -183,11 +184,11 @@ export function GenWizardModal({
                   />
                 </div>
                 <div>
-                  <div className="mb-1.5 text-xs font-medium text-stone-400">开头场景→结尾落点（可选）</div>
+                  <div className="mb-1.5 text-xs font-medium text-stone-400">书名（可选）</div>
                   <input
-                    value={opening}
-                    onChange={(e) => setOpening(e.target.value)}
-                    placeholder="黄昏后山遥望乌坦城→转身回屋"
+                    value={bookTitle}
+                    onChange={(e) => setBookTitle(e.target.value)}
+                    placeholder="如：退婚之后：三年之约"
                     className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-[13px] outline-none transition placeholder:text-stone-300 focus:border-emerald-400"
                   />
                 </div>

@@ -320,6 +320,7 @@ class GenOutlineIn(BaseModel):
     style: str = ""      # 文风（热血爽文/细腻文艺/…）
     protagonist: str = ""   # 主角极简信息（名字+当下处境+心情）
     opening: str = ""       # 开头场景+结尾落点（本片段确切剧情）
+    title: str = ""         # 书名（用户指定时严格遵循）
     viewpoint: str = ""     # 第一人称/第三人称
     word_count: int = 0     # 每章字数
     adjust: str = ""        # 用户对上一版概要的调整意见
@@ -368,6 +369,8 @@ async def gen_outline(
         parts.append(f"文风要求：{payload.style}")
     if payload.protagonist.strip():
         parts.append(f"主角（必须遵循）：{payload.protagonist.strip()}")
+    if payload.title.strip():
+        parts.append(f"书名（必须遵循）：{payload.title.strip()}")
     if payload.opening.strip():
         parts.append(f"开篇剧情与结尾落点（必须遵循）：{payload.opening.strip()}")
     if payload.viewpoint.strip():

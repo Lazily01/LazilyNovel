@@ -225,6 +225,7 @@ export interface GenOutlinePayload {
   style: string;
   protagonist: string;
   opening: string;
+  title: string;
   viewpoint: string;
   word_count: number;
   adjust: string;
