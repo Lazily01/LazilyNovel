@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { BookOpenText } from 'lucide-react';
 import type { SidebarKey } from './components/Sidebar';
 import HomePage from './components/HomePage';
+import GenWritePage from './components/GenWritePage';
 import WritePage from './components/WritePage';
 import WriteHubPage from './components/WriteHubPage';
 import LabPage from './components/LabPage';
@@ -161,6 +162,9 @@ function App() {
     else if (key === 'lab') nav.setView('lab');
   }, [nav]);
 
+  // AI 写作（一句话生成）：genParams 非 null 时打开 GenWritePage
+  const [genParams, setGenParams] = useState<{ prompt: string; genre: string; audience: string; length: string } | null>(null);
+
   // ─── Loading ──────────────────────────────────────
   if (nav.loading) {
     return (
@@ -175,6 +179,11 @@ function App() {
     );
   }
 
+  // ─── AI 写作（一句话生成） ──
+  if (genParams) {
+    return <GenWritePage initialParams={genParams} onBack={() => setGenParams(null)} />;
+  }
+
   // ─── Home ─────────────────────────────────────────
   if (nav.view === 'home') {
     return (
@@ -183,6 +192,7 @@ function App() {
           onSelectStory={nav.enterStory}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
+          onOpenGenWrite={(p) => setGenParams(p)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -191,7 +201,7 @@ function App() {
     );
   }
 
-  // ─── Write hub：写作（长篇 / 短篇 体裁切换） ──
+  // ─── Write hub：写作（长篇 / 短篇 / AI 写作） ──
   if (nav.view === 'write-hub') {
     return (
       <>
@@ -200,6 +210,7 @@ function App() {
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
           onOpenWorkflow={nav.enterWorkflow}
+          onOpenGenWrite={(p) => setGenParams(p)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}

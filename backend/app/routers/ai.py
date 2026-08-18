@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import re
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -308,3 +310,114 @@ async def import_novel(
     db.commit()
     db.refresh(chapter)
     return chapter
+
+
+# ─── /api/ai/gen-draft ────────────────────────────
+class GenDraftIn(BaseModel):
+    prompt: str = ""
+    genre: str = ""
+    audience: str = ""   # 男频/女频/全频
+    length: str = ""     # 短篇/长篇
+
+
+_GEN_DRAFT_SYSTEM = """你是一位网文作者。根据用户的创作需求，直接写出作品的开篇第一章正文。
+
+要求：
+- 先输出一行标题（格式：【标题】xxx）
+- 然后输出第一章正文（2000-3500字），分段落，段落间空一行
+- 不写大纲、不写设定说明，直接写正文
+- 文风符合题材与目标读者（男频重爽感打脸、女频重情感拉扯）
+- 正文用纯文本，不要 markdown 标记
+"""
+
+
+@router.post("/ai/gen-draft")
+async def gen_draft(
+    payload: GenDraftIn,
+    cfg: TextModelConfig = Depends(get_text_config),
+):
+    """一句话生成第一章初稿（SSE 流式：title 事件→delta 流→done）。"""
+    prompt = payload.prompt.strip()
+    if not prompt:
+        raise BadRequest("需求不能为空")
+
+    dims = []
+    if payload.genre:
+        dims.append(f"题材：{payload.genre}")
+    if payload.audience:
+        dims.append(f"目标读者：{payload.audience}")
+    if payload.length:
+        dims.append(f"篇幅：{payload.length}")
+    dim_text = "；".join(dims)
+    user_content = f"创作需求：{prompt}"
+    if dim_text:
+        user_content += f"\n{dim_text}"
+
+    async def gen():
+        title_sent = False
+        async for delta in stream_with_system(
+            [{"role": "user", "content": user_content}],
+            cfg,
+            system_prompt=_GEN_DRAFT_SYSTEM,
+            max_tokens=4096,
+        ):
+            if not title_sent:
+                # 标题事件：第一个 delta 若含【标题】，先发 title
+                m = re.search(r"【标题】\s*([^\n【】]+)", delta)
+                if m:
+                    yield sse_event("title", m.group(1).strip())
+                    title_sent = True
+            yield sse_event("delta", delta)
+        yield sse_event("done", "")
+
+    return sse_response(gen())
+
+
+# ─── /api/ai/gen-revise ───────────────────────────
+class GenReviseIn(BaseModel):
+    title: str = ""
+    content: str = ""
+    instruction: str = ""
+    history: list[dict] = []  # [{role, content}] 之前的对话
+
+
+_GEN_REVISE_SYSTEM = """你是网文改稿编辑。用户给你当前全文和一条修改意见，请输出修改后的完整全文。
+
+规则：
+- 只修改意见涉及的部分，其余部分保持原样
+- 输出完整全文（不是只输出改动），纯文本、分段落
+- 不要输出任何说明、不要 markdown 标记
+"""
+
+
+@router.post("/ai/gen-revise")
+async def gen_revise(
+    payload: GenReviseIn,
+    cfg: TextModelConfig = Depends(get_text_config),
+):
+    """改稿：按修改意见重写全文（SSE 流式）。"""
+    if not payload.content.strip():
+        raise BadRequest("正文不能为空")
+    if not payload.instruction.strip():
+        raise BadRequest("修改意见不能为空")
+
+    history = payload.history[-6:] if payload.history else []
+    messages = [*history, {
+        "role": "user",
+        "content": (
+            f"【当前全文】\n{payload.content[-20000:]}\n\n"
+            f"【修改意见】\n{payload.instruction}"
+        ),
+    }]
+
+    async def gen():
+        async for delta in stream_with_system(
+            messages,
+            cfg,
+            system_prompt=_GEN_REVISE_SYSTEM,
+            max_tokens=4096,
+        ):
+            yield sse_event("delta", delta)
+        yield sse_event("done", "")
+
+    return sse_response(gen())
