@@ -24,15 +24,15 @@ logger = logging.getLogger(__name__)
 # Smaller number = larger/containing level. Only the strict ordering matters:
 # if source's level > target's level, the LLM most likely swapped the two.
 _LOC_HIERARCHY = {
-    "洲": 0, "洋": 0, "域": 0, "陆": 0,
+    "洲": 0, "洋": 0, "域": 0, "陆": 0, "界": 0,
     "国": 1,
-    "海": 2, "山": 2, "江": 2, "河": 2, "湖": 2, "县": 2, "省": 2,
+    "海": 2, "山": 2, "江": 2, "河": 2, "湖": 2, "县": 2, "省": 2, "脉": 2,
     "城": 3, "镇": 3, "庄": 3, "堡": 3, "市": 3,
     "村": 4, "洞": 4, "寺": 4, "庙": 4, "宫": 4, "园": 4, "府": 4,
     "家": 4, "门": 4, "谷": 4, "街": 4, "巷": 4, "队": 4, "站": 4,
     "校": 4,
     "殿": 5, "楼": 5, "房": 5, "院": 5, "台": 5, "阁": 5, "亭": 5,
-    "堂": 5, "室": 5, "间": 5, "场": 5, "店": 5,
+    "堂": 5, "室": 5, "间": 5, "场": 5, "店": 5, "塔": 5,
     "口": 6,  # 门口/路口 — 比所在建筑/街道更小
 }
 
@@ -78,7 +78,7 @@ _RELATION_NORMALIZATION: dict[str, str | None] = {
     "监护人与被监护人": "监护",
     "主人与宠物": "宠物主人",
     "师生": "师徒",
-    "社交": "朋友",
+    "社交": None,
     "邻里": "邻居",
     "同窗": "同学",
     "旧情人": "恋人",
@@ -370,20 +370,31 @@ def _validate_world_declarations(fact: ChapterFact) -> None:
 def _filter_generic_persons(fact: ChapterFact) -> None:
     """Drop generic group/role appellations from characters.
 
-    斗破审查：围观人群/参赛者/佣兵们/云岚宗长老类泛称被当独立人物。
-    只过滤明确群体词与纯职务词（长度<=4），保留大长老/二长老这类
-    数字排行+职务的固定角色。
+    斗破审查：围观人群/参赛者/佣兵们类泛称被当独立人物。
+    只过滤「纯职务/群体词」（name 完全等于词表词，或词表词+们），
+    带姓氏/组织前缀（云岚宗长老）与数字排行+职务（大长老/二长老）
+    是具体角色，保留。
     """
+    _PURE_GENERIC = {
+        "佣兵", "团员", "长老", "护卫", "侍女", "丫鬟", "守卫", "侍卫",
+        "士兵", "裁判", "考生", "围观人群", "参赛者", "参赛选手", "观众",
+        "路人", "众人", "诸位", "各位",
+    }
+    # 数字排行+职务 = 固定角色（斗破的大长老/二长老/三长老），不删
+    _RANKED_ROLE_RE = __import__("re").compile(r"^[大二三四五六七八九十]+(长老|护卫|供奉|执事)$")
+
     dropped = []
     kept = []
     for c in fact.characters:
         name = c.name
-        is_generic = any(kw in name for kw in _GENERIC_PERSON_KEYWORDS)
-        if is_generic and (len(name) <= 4 or any(
-            kw in name for kw in ("围观", "参赛", "裁判", "观众", "路人",
-                                  "众人", "诸位", "各位", "几名", "几十名",
-                                  "数名", "一群")
-        )):
+        bare = name.removesuffix("们")
+        is_pure = bare in _PURE_GENERIC
+        is_group = any(
+            kw in name for kw in ("围观", "参赛", "观众", "众人", "诸位", "各位",
+                                  "几名", "几十名", "数名", "一群")
+        )
+        is_ranked = bool(_RANKED_ROLE_RE.match(name))
+        if (is_pure or is_group) and not is_ranked:
             dropped.append(name)
             continue
         kept.append(c)
@@ -484,6 +495,7 @@ def _validate_foreshadowing_semantics(fact: ChapterFact) -> None:
     斗破审查：'药老与萧炎的秘密'内容写'尚未被确认'却标 paid_off（矛盾）；
     大量日常细节（'药老的自傲'）硬凑成伏笔。
     """
+    kept = []
     for fs in fact.foreshadowing:
         content = fs.content or ""
         # paid_off 语义自检：内容说"尚未/未揭晓"→ 强制改回 pending
@@ -495,10 +507,14 @@ def _validate_foreshadowing_semantics(fact: ChapterFact) -> None:
                 fact.chapter_id, fs.name,
             )
             fs.status = "pending"
-        # 伪伏笔：纯描述性/语气类（无具体悬念对象）
-        if fs.status == "pending" and len(content) < 8:
-            # 过短内容（如"药老的自傲"）多为伪伏笔 — 丢弃
-            pass  # 保留，名字+短内容可能仍有效；仅在聚合层过滤
+        # 伪伏笔：过短内容且无悬念对象（"药老的自傲"类硬凑的）→ 丢弃
+        if fs.status == "pending" and len(content) < 8 and not any(
+            kw in content for kw in ("秘密", "身份", "来历", "真相", "下落", "目的")
+        ):
+            logger.info("Chapter %d: dropped pseudo-foreshadowing %r", fact.chapter_id, fs.name)
+            continue
+        kept.append(fs)
+    fact.foreshadowing = kept
 
 
 def _normalize_concept_categories(fact: ChapterFact) -> None:

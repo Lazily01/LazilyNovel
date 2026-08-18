@@ -71,6 +71,18 @@ def invalidate_cache(novel_id: str) -> None:
         _cache.pop(k, None)
     _cache_order[:] = [k for k in _cache_order if k[0] != novel_id]
     invalidate_alias_cache(novel_id)
+    # 补全失效链路：组织别名与伏笔聚合缓存也随实体缓存一起失效
+    # （用户改实体/组织数据后，org_alias 映射与伏笔列表必须重算）
+    try:
+        from src.services.org_alias_resolver import invalidate_org_alias_cache
+        invalidate_org_alias_cache(novel_id)
+    except Exception:
+        pass
+    try:
+        from src.services.foreshadowing_service import invalidate_fs_cache
+        invalidate_fs_cache(novel_id)
+    except Exception:
+        pass
     invalidate_hallucination_cache(novel_id)
 
 

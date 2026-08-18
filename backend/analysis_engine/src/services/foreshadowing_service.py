@@ -21,7 +21,7 @@ _FS_NAME_SUFFIXES = (
     "的后果", "的威胁", "之谜", "的谜团", "的身世", "的病情", "的争议",
     "的后续发展", "的动向",
 )
-_FS_NAME_PREFIXES = ("萧炎的", "神秘的", "关于", "有关于")
+_FS_NAME_PREFIXES = ("神秘的", "关于", "有关于")
 
 
 _fs_cache: dict[str, list[dict]] = {}
@@ -145,16 +145,20 @@ async def get_foreshadowing_list(novel_id: str) -> list[dict]:
         else:
             _merge_fs_entry(entry, it)
 
-    # 第二层：包含关系合并（短名是长名的子串 → 合并到短名）
+    # 第二层：包含关系合并（短名是长名的子串 → 短名恒为 canonical）
     groups = list(agg.values())
     for i, g1 in enumerate(groups):
+        if g1.get("_merged"):
+            continue
         for g2 in groups[i + 1:]:
+            if g2.get("_merged"):
+                continue
             n1, n2 = g1["norm"], g2["norm"]
-            short, long = (n1, n2) if len(n1) <= len(n2) else (n2, n1)
-            if len(short) >= 3 and short in long:
-                # 合并 long 到 short 所属条目
-                _merge_fs_entry(g1, g2)
-                g2["_merged"] = True
+            short, long = (g1, g2) if len(n1) <= len(n2) else (g2, g1)
+            if len(short["norm"]) >= 3 and short["norm"] in long["norm"]:
+                # 合并 long 到 short（短名恒为 canonical，不被修饰前缀污染）
+                _merge_fs_entry(short, long)
+                long["_merged"] = True
 
     groups = [g for g in agg.values() if not g.get("_merged")]
 

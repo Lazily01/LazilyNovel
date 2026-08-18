@@ -310,8 +310,10 @@ async def build_alias_map(novel_id: str) -> dict[str, str]:
 
     alias_map = await _build_merged(novel_id)
     alias_map = _apply_known_hotfix_patches(alias_map)
-    alias_map = await _apply_user_overrides(novel_id, alias_map)
+    # 跨章冲突清洗必须先于用户覆盖：用户手动合并/拆分是最终写入者，
+    # 不能被自动清洗静默覆盖（此前清洗在覆盖之后跑，用户编辑会被回滚）
     alias_map = await _remove_cross_character_aliases(novel_id, alias_map)
+    alias_map = await _apply_user_overrides(novel_id, alias_map)
 
     _alias_cache[novel_id] = alias_map
     if alias_map:

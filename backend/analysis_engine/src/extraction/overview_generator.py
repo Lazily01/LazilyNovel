@@ -168,12 +168,22 @@ async def generate_overview(
                 summary = part["summary"]
             volumes.extend(part.get("volumes", []))
 
-    # 后处理：修复相邻卷 range 重叠（LLM 偶发），后者起点推到前者终点+1
-    for i in range(1, len(volumes)):
-        prev_r = _range_of(volumes[i - 1])
-        cur_r = _range_of(volumes[i])
-        if prev_r and cur_r and cur_r[0] <= prev_r[1]:
-            volumes[i]["range"] = f"第{prev_r[1] + 1}-{cur_r[1]}章"
+    # 后处理：修复相邻卷 range 重叠/包含（LLM 偶发）
+    cleaned_volumes: list[dict] = []
+    for vol in volumes:
+        cur_r = _range_of(vol)
+        if not cleaned_volumes:
+            cleaned_volumes.append(vol)
+            continue
+        prev_r = _range_of(cleaned_volumes[-1])
+        if prev_r and cur_r:
+            if cur_r[1] <= prev_r[1]:
+                # 当前卷被上一卷完全包含 → 丢弃（LLM 重复输出）
+                continue
+            if cur_r[0] <= prev_r[1]:
+                vol["range"] = f"第{prev_r[1] + 1}-{cur_r[1]}章"
+        cleaned_volumes.append(vol)
+    volumes = cleaned_volumes
 
     report = {"summary": summary, "volumes": volumes}
 

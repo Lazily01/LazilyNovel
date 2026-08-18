@@ -1852,8 +1852,10 @@ class WorldStructureAgent:
         # so count correction has final say on preventing oversized canvas
         if genre in ("wuxia", "historical", "realistic") and base_scale in ("room", "building", "district", "city"):
             base_scale = "national"
+        # fantasy floor 只到 continental：cosmic 必须由真实太空/星际地点证据
+        # 触发（此前任何奇幻小说一律 cosmic → 8000×4500 画布比例失调）
         if genre == "fantasy" and base_scale in ("room", "building", "district", "city", "national"):
-            base_scale = "cosmic"
+            base_scale = "continental"
 
         # Location count correction: very few locations → force smaller scale
         # (overrides genre floor to prevent huge canvas for tiny datasets)
@@ -2227,7 +2229,7 @@ class WorldStructureAgent:
         chapter_settings: dict[int, str] = {}  # chapter_id → primary setting
         loc_chapters: dict[str, list[int]] = {}  # location → [chapter_ids]
         for row in rows:
-            data = _json.loads(row["fact_json"])
+            data = json.loads(row["fact_json"])
             ch_id = data.get("chapter_id", 0)
             locations = data.get("locations", [])
             for loc in locations:
@@ -2273,7 +2275,7 @@ class WorldStructureAgent:
         # Rebuild peer pairs from chapter facts
         self._peer_pairs.clear()
         for row in rows:
-            data = _json.loads(row["fact_json"])
+            data = json.loads(row["fact_json"])
             for loc in data.get("locations", []):
                 peers = loc.get("peers")
                 name = loc.get("name", "")
@@ -2292,7 +2294,7 @@ class WorldStructureAgent:
         total_chapters = max(len(rows), 1)
 
         for chapter_idx, row in enumerate(rows):
-            data = _json.loads(row["fact_json"])
+            data = json.loads(row["fact_json"])
             # Temporal weight: later chapters get slightly higher weight (1.0 ~ 1.5)
             # to address "geographic drift" in long novels (Story 2.2)
             chapter_weight = 1.0 + 0.5 * (chapter_idx / total_chapters)
