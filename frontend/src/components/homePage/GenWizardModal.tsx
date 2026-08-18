@@ -6,6 +6,9 @@ import { genOutlineStream } from '../../lib/api/chapters';
 const STYLES = ['热血爽文', '细腻文艺', '冷峻克制', '轻松幽默', '古风雅致', '悬疑惊悚'];
 const VIEWPOINTS = ['第一人称', '第三人称'];
 const WORD_COUNTS = [1500, 2000, 3000];
+const GENRES = ['玄幻', '都市', '言情', '悬疑', '科幻', '仙侠', '历史', '游戏'];
+const AUDIENCES = ['男频', '女频', '全频'];
+const LENGTHS = ['短篇', '长篇'];
 
 export interface WizardOutline {
   title: string;
@@ -34,11 +37,17 @@ export function GenWizardModal({ open, initialPrompt = '', genre, audience, leng
 
   // Step1 表单
   const [prompt, setPrompt] = useState(initialPrompt);
+  const [genre, setGenre] = useState(genre);
+  const [audience, setAudience] = useState(audience);
+  const [length, setLength] = useState(length);
   const [protagonist, setProtagonist] = useState('');
   const [opening, setOpening] = useState('');
   const [style, setStyle] = useState('');
   const [viewpoint, setViewpoint] = useState('');
   const [wordCount, setWordCount] = useState(0);
+
+  // 题材+读者+篇幅+输入框文字全部就绪，下一步才可点
+  const ready = !!prompt.trim() && !!genre && !!audience && !!length;
 
   // Step2 概要
   const [outline, setOutline] = useState<WizardOutline | null>(null);
@@ -86,7 +95,7 @@ export function GenWizardModal({ open, initialPrompt = '', genre, audience, leng
   };
 
   const onNext = () => {
-    if (!prompt.trim()) return;
+    if (!ready) return;
     void genOutline('');
   };
 
@@ -140,6 +149,21 @@ export function GenWizardModal({ open, initialPrompt = '', genre, audience, leng
                 />
               </div>
 
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-stone-400">题材<span className="text-red-400">*</span></span>
+                  {GENRES.slice(0, 6).map((g) => tag(g, genre === g, () => setGenre(genre === g ? '' : g)))}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-stone-400">读者<span className="text-red-400">*</span></span>
+                  {AUDIENCES.map((a) => tag(a, audience === a, () => setAudience(audience === a ? '' : a)))}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-stone-400">篇幅<span className="text-red-400">*</span></span>
+                  {LENGTHS.map((l) => tag(l, length === l, () => setLength(length === l ? '' : l)))}
+                </div>
+              </div>
+
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <div className="mb-1.5 text-xs font-medium text-stone-400">主角（可选）</div>
@@ -180,7 +204,7 @@ export function GenWizardModal({ open, initialPrompt = '', genre, audience, leng
             <div className="shrink-0 border-t border-stone-200 p-4">
               <button
                 onClick={onNext}
-                disabled={!prompt.trim() || generating}
+                disabled={!ready || generating}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-40"
               >
                 {generating ? <><Loader2 size={15} className="animate-spin" /> 正在生成概要…</> : <>下一步</>}

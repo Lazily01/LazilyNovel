@@ -19,9 +19,12 @@ export function HomeCreateCard({ onStart }: Props) {
   const [prompt, setPrompt] = useState('');
 
   const onGo = () => {
-    if (!prompt.trim()) return;
+    if (!prompt.trim() || !genre || !audience || !length) return;
     onStart({ prompt: prompt.trim(), genre, audience, length });
   };
+
+  // 题材+读者+篇幅+输入框文字全部就绪，按钮才可点
+  const ready = !!prompt.trim() && !!genre && !!audience && !!length;
 
   const tag = (label: string, on: boolean, onClick: () => void) => (
     <span
@@ -74,8 +77,8 @@ export function HomeCreateCard({ onStart }: Props) {
           <span className="text-[11px] text-stone-300">{prompt.length} / 300</span>
           <button
             onClick={onGo}
-            disabled={!prompt.trim()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-40"
+            disabled={!ready}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Sparkles size={14} />
             开始写
@@ -84,7 +87,7 @@ export function HomeCreateCard({ onStart }: Props) {
       </div>
       <div className="mt-2.5 flex items-center gap-1.5 text-[11px] text-stone-400">
         <span className="h-1 w-1 rounded-full bg-emerald-500" />
-        生成第一章初稿后进入改稿界面，满意再存为作品
+        {!ready ? '选好题材、读者、篇幅并填写想法后即可开始' : '生成第一章初稿后进入改稿界面，满意再存为作品'}
       </div>
     </div>
   );
