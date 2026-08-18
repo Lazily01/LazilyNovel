@@ -11,9 +11,9 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Sparkles } from 'lucide-react';
+import { Sparkles, Loader2 } from 'lucide-react';
 import { type EditorInstance } from 'novel';
-import { genChapterStream } from '../lib/api/chapters';
+import { genChapterStream, saveChapterContent } from '../lib/api/chapters';
 import { Panel, PanelGroup } from 'react-resizable-panels';
 import {
   createNextChapter,
@@ -93,6 +93,7 @@ export default function WritePage({
   const getEditor = useCallback(() => editorRef.current, []);
 
   // ── AI 向导待生成任务：进入写作页后流式撰写第一章 ──
+  const [pendingGenStatus, setPendingGenStatus] = useState<'' | 'writing' | 'done' | 'error'>('');
   const pendingGenRef = useRef(false);
   useEffect(() => {
     if (pendingGenRef.current || !editorInstance) return;
@@ -108,6 +109,7 @@ export default function WritePage({
     if (task.storyId !== story.id) return;
     pendingGenRef.current = true;
     localStorage.removeItem('lazilynovel.pendingGen');
+    setPendingGenStatus('writing');
 
     void (async () => {
       let acc = '';
@@ -129,8 +131,20 @@ export default function WritePage({
             : '<p></p>';
           editorInstance.commands.setContent(html, false);
         }
+        // 显式保存：流式 setContent 依赖 debouncedSave 不可靠
+        const finalHtml = acc
+          ? acc.replace(/^【标题】\s*[^\n【】]+\n*/m, '').trim()
+              .split(/\n{2,}/).map((p) => `<p>${p.trim().replace(/\n/g, '<br>')}</p>`).join('')
+          : '';
+        if (finalHtml && currentIdRef.current) {
+          try {
+            await saveChapterContent(currentIdRef.current, finalHtml, undefined, { keepalive: true });
+          } catch { /* 保存失败不阻塞 */ }
+        }
+        setPendingGenStatus('done');
         toast.success('第一章初稿已生成，可继续修改或让 AI 续写');
       } catch {
+        setPendingGenStatus('error');
         toast.error('第一章生成中断，可点击「续写正文」继续');
       }
     })();
@@ -334,10 +348,17 @@ export default function WritePage({
               saving={characterPanel.saving}
             />
           ) : (
-            <WritePageEditor
-              currentChapter={currentChapter}
-              chaptersCount={chapters.length}
-              aiBusy={aiCard.aiBusy}
+            <>
+              {pendingGenStatus === 'writing' && (
+                <div className="mb-2 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+                  <Loader2 size={13} className="animate-spin" />
+                  AI 正在撰写第一章初稿，文字会实时出现在下方…
+                </div>
+              )}
+              <WritePageEditor
+                currentChapter={currentChapter}
+                chaptersCount={chapters.length}
+                aiBusy={aiCard.aiBusy}
               aiCard={aiCard.aiCard}
               hasSelection={aiCard.hasSelection}
               inlineCompleteEnabled={inlineCompleteEnabled}
@@ -369,6 +390,7 @@ export default function WritePage({
               editorInstance={editorInstance}
               editorScrollRef={editorScrollRef}
             />
+            </>
           )}
         </Panel>
 
