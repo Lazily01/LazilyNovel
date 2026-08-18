@@ -43,6 +43,10 @@ _OVERVIEW_PROMPT = """你是一位资深网文编辑兼书评人。根据提供�
 - 钩子：本卷常见的章末悬念类型
 - 情绪：本卷整体情绪起伏走势
 - 伏笔：本卷埋下/回收的伏笔及章节位置
+
+严格规则：
+- volumes 的卷划分必须与「分卷大纲」完全一致（卷名、顺序、数量都不能变，不得自创卷划分）
+- range 为每卷覆盖的章节范围，从事件摘要的章号推断
 """
 
 
@@ -81,11 +85,22 @@ async def generate_overview(
     l2_outline: list[dict],
     batch_size: int = 80,
 ) -> dict:
-    """生成总概拆解报告。章节多时按批生成卷论述再拼接。"""
+    """生成总概拆解报告。
+
+    卷论述按 L2 卷的 range 精确对齐：每批=一个卷，prompt 只给该卷的
+    章节事件，输出该卷的论述（一对一，无重复无遗漏）。
+    L2 无 range 时退化为按固定章数分批。
+    """
     llm = get_llm_client()
     digest = _build_event_digest(facts)
     if not digest:
         return {"summary": "", "volumes": [], "skeleton": l2_outline, "style": {}}
+
+    def _range_of(vol: dict) -> tuple[int, int] | None:
+        m = re.search(r"第\s*(\d+)\s*[-~—]\s*(\d+)\s*章", vol.get("range", "") or "")
+        if m:
+            return int(m.group(1)), int(m.group(2))
+        return None
 
     # L2 骨架文本（帮 LLM 对齐卷划分）
     l2_lines = []
@@ -97,48 +112,70 @@ async def generate_overview(
 
     chapters = [row.get("chapter_id", 0) for row in facts]
     total_chapters = max(chapters) if chapters else 0
+    facts_by_ch: dict[int, dict] = {row.get("chapter_id", 0): row for row in facts}
 
-    if len(facts) <= batch_size:
-        result, _ = await llm.generate(
-            system=_OVERVIEW_PROMPT,
-            prompt=(
-                f"本书共 {total_chapters} 章。\n\n"
-                f"【分卷大纲】\n{l2_text}\n\n"
-                f"【章节事件摘要】\n{digest}\n\n请输出拆解报告 JSON。"
-            ),
-            format=None, temperature=0.1, max_tokens=12000, timeout=600, num_ctx=None,
-        )
-        report = _parse_json(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))
-    else:
-        # 分批：每批生成该批章节的卷论述；JSON 解析失败重试一次
+    # 按 L2 卷 range 分批
+    vol_batches: list[tuple[dict, list[dict]]] = []
+    for vol in l2_outline or []:
+        r = _range_of(vol)
+        if r is None:
+            continue
+        start, end = r
+        batch_facts = [
+            facts_by_ch[ch] for ch in range(start, end + 1) if ch in facts_by_ch
+        ]
+        vol_batches.append((vol, batch_facts))
+
+    if not vol_batches:
+        # L2 无 range：退化为固定章数分批
         batches = [facts[i:i + batch_size] for i in range(0, len(facts), batch_size)]
-        volumes: list[dict] = []
-        summary = ""
-        for bi, batch in enumerate(batches):
-            b_digest = _build_event_digest(batch)
-            first_ch = batch[0].get("chapter_id", 0)
-            last_ch = batch[-1].get("chapter_id", 0)
-            part = None
-            for attempt in range(2):
-                try:
-                    result, _ = await llm.generate(
-                        system=_OVERVIEW_PROMPT,
-                        prompt=(
-                            f"本书第 {first_ch}-{last_ch} 章（第 {bi + 1}/{len(batches)} 批）。\n\n"
-                            f"【分卷大纲（本批相关部分）】\n{l2_text}\n\n"
-                            f"【章节事件摘要】\n{b_digest}\n\n请输出拆解报告 JSON（summary 可留空）。"
-                        ),
-                        format=None, temperature=0.1, max_tokens=12000, timeout=600, num_ctx=None,
-                    )
-                    part = _parse_json(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))
-                    break
-                except Exception as e:
-                    logger.warning("总概批次 %d 第 %d 次失败: %s", bi + 1, attempt + 1, e)
-            if part:
-                if part.get("summary"):
-                    summary = part["summary"]
-                volumes.extend(part.get("volumes", []))
-        report = {"summary": summary, "volumes": volumes}
+        vol_batches = [(None, b) for b in batches]
+
+    volumes: list[dict] = []
+    summary = ""
+    total_batches = len(vol_batches)
+    for bi, (vol, batch_facts) in enumerate(vol_batches):
+        if not batch_facts:
+            continue
+        b_digest = _build_event_digest(batch_facts)
+        first_ch = batch_facts[0].get("chapter_id", 0)
+        last_ch = batch_facts[-1].get("chapter_id", 0)
+        vol_hint = ""
+        if vol is not None:
+            vol_hint = (
+                f"本批对应【{vol.get('text', '')}】（第{first_ch}-{last_ch}章）。"
+                f"只输出这一个卷的论述，卷名与大纲一致，range 为第{first_ch}-{last_ch}章。"
+            )
+        part = None
+        for attempt in range(2):
+            try:
+                result, _ = await llm.generate(
+                    system=_OVERVIEW_PROMPT,
+                    prompt=(
+                        f"本书共 {total_chapters} 章（第 {bi + 1}/{total_batches} 批）。\n\n"
+                        f"【分卷大纲】\n{l2_text}\n\n"
+                        f"【本批章节事件摘要】\n{b_digest}\n\n"
+                        f"{vol_hint}\nsummary 可留空。"
+                    ),
+                    format=None, temperature=0.1, max_tokens=12000, timeout=600, num_ctx=None,
+                )
+                part = _parse_json(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))
+                break
+            except Exception as e:
+                logger.warning("总概批次 %d 第 %d 次失败: %s", bi + 1, attempt + 1, e)
+        if part:
+            if part.get("summary"):
+                summary = part["summary"]
+            volumes.extend(part.get("volumes", []))
+
+    # 后处理：修复相邻卷 range 重叠（LLM 偶发），后者起点推到前者终点+1
+    for i in range(1, len(volumes)):
+        prev_r = _range_of(volumes[i - 1])
+        cur_r = _range_of(volumes[i])
+        if prev_r and cur_r and cur_r[0] <= prev_r[1]:
+            volumes[i]["range"] = f"第{prev_r[1] + 1}-{cur_r[1]}章"
+
+    report = {"summary": summary, "volumes": volumes}
 
     report["skeleton"] = l2_outline
     return report
