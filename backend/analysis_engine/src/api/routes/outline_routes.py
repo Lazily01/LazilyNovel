@@ -279,6 +279,9 @@ async def extract_overview(novel_id: str):
                 s, e = raw.find("{"), raw.rfind("}")
                 if s != -1 and e > s:
                     style = json.loads(raw[s:e + 1])
+                    # 归一化：taboos 可能是字符串（模型不守 schema），统一转列表
+                    if isinstance(style.get("taboos"), str):
+                        style["taboos"] = [style["taboos"]]
     except Exception as e:
         logger.warning("总概文风提取失败: %s", e)
 

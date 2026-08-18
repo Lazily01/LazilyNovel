@@ -181,8 +181,8 @@ export default function OverviewPage() {
               {style.pacing && <p><b className="font-semibold text-stone-800">节奏</b>：{style.pacing}</p>}
               {style.sentence_rhythm && <p><b className="font-semibold text-stone-800">句式</b>：{style.sentence_rhythm}</p>}
               {style.dialogue_style && <p><b className="font-semibold text-stone-800">对话</b>：{style.dialogue_style}</p>}
-              {style.taboos && style.taboos.length > 0 && (
-                <p><b className="font-semibold text-stone-800">避讳</b>：{style.taboos.join("；")}</p>
+              {normalizeTaboos(style.taboos).length > 0 && (
+                <p><b className="font-semibold text-stone-800">避讳</b>：{normalizeTaboos(style.taboos).join("；")}</p>
               )}
             </div>
           </div>
@@ -198,6 +198,13 @@ export default function OverviewPage() {
       )}
     </div>
   )
+}
+
+// 防御：LLM 返回的 taboos 可能是字符串而非数组
+function normalizeTaboos(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.filter((t): t is string => typeof t === "string")
+  if (typeof raw === "string" && raw) return [raw]
+  return []
 }
 
 // ─── 卷论述卡片 ────────────────────────────────────────────────────────────
@@ -305,7 +312,8 @@ function StyleModal({ style, onClose }: { style: Record<string, unknown>; onClos
     ["描写密度", "description_density"],
     ["句式节奏", "sentence_rhythm"],
   ]
-  const taboos = (style.taboos as string[]) || []
+  // 防御：LLM 可能返回字符串而非数组
+  const taboos = normalizeTaboos(style.taboos)
   return (
     <ModalShell title="文风画像 — 完整" onClose={onClose}>
       <div className="space-y-3">
