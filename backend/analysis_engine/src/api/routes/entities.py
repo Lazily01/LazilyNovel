@@ -64,6 +64,10 @@ async def list_persons(
     relations: dict[str, set[str]] = defaultdict(set)
     foreshadow: dict[str, int] = defaultdict(int)
     aliases: dict[str, list[str]] = defaultdict(list)
+    # 事件主语统计：主角=行动中心（发起大部分事件），出场率只能量重要度
+    # （斗破实测：萧炎主语74%，药老出场45%但主语仅1%——药老是指导者非主角）
+    event_subject: dict[str, int] = defaultdict(int)
+    total_events = 0
 
     def canon(name: str) -> str:
         return alias_map.get(name, name)
@@ -86,6 +90,11 @@ async def list_persons(
         for fs in fact.foreshadowing:
             for r in fs.related:
                 foreshadow[canon(r)] += 1
+        for ev in fact.events:
+            total_events += 1
+            parts = ev.participants or []
+            if parts:
+                event_subject[canon(parts[0])] += 1
 
     # 保存全书出场数据用于统计（role/出场章数/首次最后出场都用全书口径，区间筛选只决定是否入选）
     all_chapters = dict(chapters)
@@ -105,9 +114,18 @@ async def list_persons(
         total_appearances = len(all_chapters[name])
         first = min(all_chapters[name])
         last = max(all_chapters[name])
-        # 角色分量：出场 >= 40% 已分析章节 = 主角；>= 15% = 重要配角
+        # 角色分量（双信号）：
+        # 主角 = 事件主语占比 ≥20%（行动中心，萧炎74%）；若无人达标，
+        # 退化为出场率最高的角色（防群像/心理小说无明确主语的情况）。
+        # 重要配角 = 出场 ≥15% 已分析章节；其余为配角。
+        subject_ratio = event_subject.get(name, 0) / max(total_events, 1)
         ratio = total_appearances / role_denominator
-        role = "main" if ratio >= 0.4 else ("major" if ratio >= 0.15 else "minor")
+        if subject_ratio >= 0.2:
+            role = "main"
+        elif ratio >= 0.15:
+            role = "major"
+        else:
+            role = "minor"
         persons.append({
             "name": name,
             "role": role,
@@ -119,6 +137,10 @@ async def list_persons(
             "description": first_desc.get(name, ""),
             "aliases": sorted(set(aliases[name]))[:5],
         })
+
+    # 兜底：若没有任何角色达到主角标准，出场率最高者记为主角
+    if persons and not any(p["role"] == "main" for p in persons):
+        persons[0]["role"] = "main"
 
     return {"persons": persons, "total_chapters": total_chapters}
 
