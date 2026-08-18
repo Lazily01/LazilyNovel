@@ -62,12 +62,14 @@ async def extract_outline(novel_id: str):
     if not novel:
         raise HTTPException(status_code=404, detail="小说不存在")
 
-    from src.db.chapter_fact_store import get_all_chapter_facts
+    # 用章号版加载（JOIN analyzer_chapters），否则 range 会写成事实表主键
+    from src.services.entity_aggregator import _load_chapter_facts
     from src.extraction.outline_extractor import generate_outline_from_facts
 
-    facts = await get_all_chapter_facts(novel_id)
-    if not facts:
+    chapter_facts = await _load_chapter_facts(novel_id)
+    if not chapter_facts:
         raise HTTPException(status_code=400, detail="尚未分析，无法提取大纲。请先同步记忆。")
+    facts = [f.model_dump() for f in chapter_facts]
 
     outline = await generate_outline_from_facts(facts)
     if not outline:
