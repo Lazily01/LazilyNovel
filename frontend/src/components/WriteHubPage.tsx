@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, BookOpen, Feather, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, BookOpen, Feather, Sparkles, type LucideIcon } from 'lucide-react';
 import Sidebar, { type SidebarKey } from './Sidebar';
 import NovelWritePage from './NovelWritePage';
 import ShortWritePage from './ShortWritePage';
@@ -10,12 +10,13 @@ interface Props {
   onOpenApiKey: () => void;
   onNavigate: (key: SidebarKey) => void;
   onOpenWorkflow?: (story: Story) => void;
+  onOpenGenWrite?: (params: { prompt: string; genre: string; audience: string; length: string }) => void;
 }
 
 type WriteMode = 'long' | 'short' | null;
 
 const ENTRIES: Array<{
-  mode: Exclude<WriteMode, null>;
+  mode: 'long' | 'short' | 'ai';
   title: string;
   desc: string;
   icon: LucideIcon;
@@ -35,9 +36,16 @@ const ENTRIES: Array<{
     icon: Feather,
     tone: { iconBg: 'bg-sky-50', iconColor: 'text-sky-600' },
   },
+  {
+    mode: 'ai',
+    title: 'AI 写作',
+    desc: '一句话需求，AI 直接成稿，改到你满意后存为作品',
+    icon: Sparkles,
+    tone: { iconBg: 'bg-amber-50', iconColor: 'text-amber-600' },
+  },
 ];
 
-export default function WriteHubPage({ onSelectStory, onOpenApiKey, onNavigate, onOpenWorkflow }: Props) {
+export default function WriteHubPage({ onSelectStory, onOpenApiKey, onNavigate, onOpenWorkflow, onOpenGenWrite }: Props) {
   const [mode, setMode] = useState<WriteMode>(null);
 
   const shell = (children: React.ReactNode) => (
@@ -61,7 +69,13 @@ export default function WriteHubPage({ onSelectStory, onOpenApiKey, onNavigate, 
             {ENTRIES.map(({ mode: m, title, desc, icon: Icon, tone }) => (
               <button
                 key={m}
-                onClick={() => setMode(m)}
+                onClick={() => {
+                  if (m === 'ai') {
+                    onOpenGenWrite?.({ prompt: '', genre: '', audience: '', length: '' });
+                  } else {
+                    setMode(m);
+                  }
+                }}
                 className="group surface px-5 py-5 text-left transition-all ring-1 ring-transparent hover:-translate-y-0.5 hover:ring-emerald-200"
               >
                 <div className="flex items-start gap-3">

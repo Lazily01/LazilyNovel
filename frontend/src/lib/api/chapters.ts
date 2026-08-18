@@ -215,3 +215,31 @@ export function getChapterRevision(chapterId: number, revisionId: number): Promi
 export function restoreChapterRevision(chapterId: number, revisionId: number): Promise<{ ok: boolean; restored_from: number }> {
   return request(`/api/chapters/${chapterId}/revisions/${revisionId}/restore`, { method: 'POST' });
 }
+
+// ─── AI 写作（一句话生成 / 改稿）──────────────────
+export interface GenDraftPayload {
+  prompt: string;
+  genre: string;
+  audience: string;
+  length: string;
+}
+
+export async function* genDraftStream(payload: GenDraftPayload & { signal?: AbortSignal }) {
+  const { signal, ...body } = payload;
+  for await (const ev of streamSse('/api/ai/gen-draft', { body, signal })) {
+    yield ev;
+  }
+}
+
+export async function* genReviseStream(payload: {
+  title: string;
+  content: string;
+  instruction: string;
+  history?: { role: string; content: string }[];
+  signal?: AbortSignal;
+}) {
+  const { signal, ...body } = payload;
+  for await (const ev of streamSse('/api/ai/gen-revise', { body, signal })) {
+    yield ev;
+  }
+}

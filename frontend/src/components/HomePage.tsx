@@ -29,14 +29,16 @@ import AppModal from './shared/AppModal';
 import { TrendChart, Heatmap, GoalRing } from './homePage/StatsCharts';
 import { Bookshelf, EditTitleModal } from './homePage/Bookshelf';
 import { HomeTopBar } from './homePage/HomeTopBar';
+import { HomeCreateCard } from './homePage/HomeCreateCard';
 
 interface Props {
   onSelectStory: (story: Story) => void;
   onOpenApiKey: () => void;
   onNavigate: (key: SidebarKey) => void;
+  onOpenGenWrite?: (params: { prompt: string; genre: string; audience: string; length: string }) => void;
 }
 
-export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate }: Props) {
+export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate, onOpenGenWrite }: Props) {
   const [stories, setStories] = useState<Story[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -339,6 +341,7 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate }: Pr
         />
 
         <main className="flex-1 overflow-y-auto px-4 sm:px-7 lg:px-10 py-5 sm:py-7 space-y-8">
+          {onOpenGenWrite && <HomeCreateCard onStart={onOpenGenWrite} />}
           <ContinueWritingHero
             story={stories[0] ?? null}
             memoryStatus={memoryStatus}
