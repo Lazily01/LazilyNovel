@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { BookOpenText } from 'lucide-react';
 import type { SidebarKey } from './components/Sidebar';
 import HomePage from './components/HomePage';
+import GenWritePage from './components/GenWritePage';
 import { GenWizardModal } from './components/homePage/GenWizardModal';
 import WritePage from './components/WritePage';
 import WriteHubPage from './components/WriteHubPage';
@@ -17,8 +18,6 @@ import UserMenu from './components/UserMenu';
 import ApiKeySettingsModal from './components/ApiKeySettingsModal';
 import WorkspaceHeader from './components/WorkspaceHeader';
 import { createNextChapter, listStories } from './api';
-import { applyOutline, genChapterStream, listChapters, saveChapterContent } from './lib/api/chapters';
-import { getStory } from './lib/api/stories';
 import { useSkin } from './useSkin';
 import { useIsMobile } from './hooks/useIsMobile';
 import { getGraphStatus } from './lib/api/stories';
@@ -172,8 +171,8 @@ function App() {
     const w = genWizard;
     setGenWizard(null);
     if (!w) return;
-    toast.info('正在创建作品并撰写第一章初稿…');
     try {
+      // 立即创建作品（快，~1秒），第一章生成交给写作页流式进行
       const { story_id } = await applyOutline({
         title: outline.title,
         style_note: outline.style_note,
@@ -183,26 +182,17 @@ function App() {
         length: w.length,
         outline: outline.outline,
       });
-      // 生成第一章初稿
-      let acc = '';
-      for await (const ev of genChapterStream({
+      const story = await getStory(story_id);
+      // 写入待生成任务：写作页挂载后自动流式生成第一章
+      localStorage.setItem('lazilynovel.pendingGen', JSON.stringify({
+        storyId: story_id,
         title: outline.title,
         style_note: outline.style_note,
         outline_json: JSON.stringify(outline.outline),
-        chapter_index: 0,
         audience: w.audience,
         genre: w.genre,
-      })) {
-        if (ev.event === 'delta' && ev.data) acc += ev.data;
-      }
-      const cleaned = acc.replace(/^【标题】\s*[^\n【】]+\n*/m, '').trim();
-      const chapters = await listChapters(story_id);
-      if (chapters[0] && cleaned) {
-        await saveChapterContent(chapters[0].id, cleaned, chapters[0].title ?? undefined);
-      }
-      const story = await getStory(story_id);
-      toast.success(`《${story.title}》已创建，第一章初稿就位`);
-      nav.enterStory(story);
+      }));
+      await nav.enterStory(story, 1);
     } catch {
       toast.error('创建失败，请重试');
     }
@@ -219,6 +209,21 @@ function App() {
           <span className="text-sm text-[#8a7059]">正在翻开你的手稿…</span>
         </div>
       </div>
+    );
+  }
+
+  // ─── AI 写作（向导弹窗 / 写稿页） ──
+  if (genState?.type === 'write') {
+    return (
+      <GenWritePage
+        initialParams={{ prompt: '', genre: genState.genre, audience: genState.audience, length: genState.length }}
+        initialOutline={genState.outline}
+        onBack={() => setGenState(null)}
+        onSavedLong={(story) => {
+          setGenState(null);
+          nav.enterStory(story);
+        }}
+      />
     );
   }
 
