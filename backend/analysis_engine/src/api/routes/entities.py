@@ -54,6 +54,10 @@ async def list_persons(
     facts = await _load_chapter_facts(novel_id)
     alias_map = await build_alias_map(novel_id)
     total_chapters = novel.get("total_chapters") or 1
+    # 角色分量分母用「已分析章数」：全书未分析完时，出场占比按已有事实算
+    # （萧炎出场298/300章应是主角；若用全书1724章做分母会被稀释成配角）
+    analyzed_chapters = max(len(facts), 1)
+    role_denominator = min(total_chapters, analyzed_chapters)
 
     chapters: dict[str, set[int]] = defaultdict(set)
     first_desc: dict[str, str] = {}
@@ -101,8 +105,8 @@ async def list_persons(
         total_appearances = len(all_chapters[name])
         first = min(all_chapters[name])
         last = max(all_chapters[name])
-        # 角色分量：出场 >= 40% 章节 = 主角；>= 15% = 重要配角（基于全书出场，不受区间筛选影响）
-        ratio = total_appearances / total_chapters
+        # 角色分量：出场 >= 40% 已分析章节 = 主角；>= 15% = 重要配角
+        ratio = total_appearances / role_denominator
         role = "main" if ratio >= 0.4 else ("major" if ratio >= 0.15 else "minor")
         persons.append({
             "name": name,
