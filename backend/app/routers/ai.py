@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
@@ -312,31 +311,41 @@ async def import_novel(
     return chapter
 
 
-# ─── /api/ai/gen-draft ────────────────────────────
-class GenDraftIn(BaseModel):
+# ─── /api/ai/gen-outline ──────────────────────────
+class GenOutlineIn(BaseModel):
     prompt: str = ""
     genre: str = ""
     audience: str = ""   # 男频/女频/全频
     length: str = ""     # 短篇/长篇
+    style: str = ""      # 文风（热血爽文/细腻文艺/…）
 
 
-_GEN_DRAFT_SYSTEM = """你是一位网文作者。根据用户的创作需求，直接写出作品的开篇第一章正文。
+_GEN_OUTLINE_SYSTEM = """你是一位网文策划编辑。根据用户的创作需求，先产出作品大纲，不要写正文。
 
-要求：
-- 先输出一行标题（格式：【标题】xxx）
-- 然后输出第一章正文（2000-3500字），分段落，段落间空一行
-- 不写大纲、不写设定说明，直接写正文
-- 文风符合题材与目标读者（男频重爽感打脸、女频重情感拉扯）
-- 正文用纯文本，不要 markdown 标记
+输出严格 JSON（无 markdown 标记），格式：
+{
+  "title": "作品标题（4-10字）",
+  "style_note": "一句话说明本书文风（如：热血爽文，短句推进，打脸直接）",
+  "outline": [
+    {"volume": "卷名（如：第一卷 废柴的逆袭）", "chapters": [
+      {"name": "章节名（4-10字）", "summary": "本章一句话剧情（15-30字）"}
+    ]}
+  ]
+}
+
+规则：
+- 短篇：1卷3-6章；长篇：2-4卷，每卷4-8章
+- 章节名和剧情要具体（谁做了什么、发生了什么），不要空泛
+- 首章必须是黄金开局（冲突/钩子直接给足）
 """
 
 
-@router.post("/ai/gen-draft")
-async def gen_draft(
-    payload: GenDraftIn,
+@router.post("/ai/gen-outline")
+async def gen_outline(
+    payload: GenOutlineIn,
     cfg: TextModelConfig = Depends(get_text_config),
 ):
-    """一句话生成第一章初稿（SSE 流式：title 事件→delta 流→done）。"""
+    """一句话 → 书名+大纲+文风（SSE 流式返回 JSON）。"""
     prompt = payload.prompt.strip()
     if not prompt:
         raise BadRequest("需求不能为空")
@@ -348,25 +357,71 @@ async def gen_draft(
         dims.append(f"目标读者：{payload.audience}")
     if payload.length:
         dims.append(f"篇幅：{payload.length}")
+    if payload.style:
+        dims.append(f"文风：{payload.style}")
     dim_text = "；".join(dims)
     user_content = f"创作需求：{prompt}"
     if dim_text:
         user_content += f"\n{dim_text}"
 
     async def gen():
-        title_sent = False
         async for delta in stream_with_system(
             [{"role": "user", "content": user_content}],
             cfg,
-            system_prompt=_GEN_DRAFT_SYSTEM,
+            system_prompt=_GEN_OUTLINE_SYSTEM,
             max_tokens=4096,
         ):
-            if not title_sent:
-                # 标题事件：第一个 delta 若含【标题】，先发 title
-                m = re.search(r"【标题】\s*([^\n【】]+)", delta)
-                if m:
-                    yield sse_event("title", m.group(1).strip())
-                    title_sent = True
+            yield sse_event("delta", delta)
+        yield sse_event("done", "")
+
+    return sse_response(gen())
+
+
+# ─── /api/ai/gen-chapter ──────────────────────────
+class GenChapterIn(BaseModel):
+    title: str = ""
+    style_note: str = ""
+    outline_json: str = ""      # 大纲 JSON 字符串
+    chapter_index: int = 0      # 写第几卷/第几章（扁平索引）
+    audience: str = ""
+    genre: str = ""
+
+
+_GEN_CHAPTER_SYSTEM = """你是网文作者。根据作品大纲，写指定章节的正文。
+
+规则：
+- 只写这一章正文（2000-3000字），分段落，段落间空一行
+- 严格按大纲给出的章节剧情写，不偏离
+- 章节开头可先输出一行【标题】xxx（该章章名）
+- 文风遵循 style_note
+- 纯文本，不要 markdown 标记
+"""
+
+
+@router.post("/ai/gen-chapter")
+async def gen_chapter(
+    payload: GenChapterIn,
+    cfg: TextModelConfig = Depends(get_text_config),
+):
+    """按大纲写指定章节正文（SSE 流式）。"""
+    if not payload.outline_json.strip():
+        raise BadRequest("大纲不能为空")
+
+    user_content = (
+        f"作品标题：{payload.title}\n"
+        f"文风：{payload.style_note or '未指定'}\n"
+        f"题材：{payload.genre}；目标读者：{payload.audience}\n"
+        f"【全书大纲】\n{payload.outline_json}\n\n"
+        f"请写第 {payload.chapter_index + 1} 章（按大纲顺序）。"
+    )
+
+    async def gen():
+        async for delta in stream_with_system(
+            [{"role": "user", "content": user_content}],
+            cfg,
+            system_prompt=_GEN_CHAPTER_SYSTEM,
+            max_tokens=4096,
+        ):
             yield sse_event("delta", delta)
         yield sse_event("done", "")
 
