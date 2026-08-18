@@ -110,6 +110,11 @@ export default function GenWritePage({ initialParams, initialOutline, onBack }: 
         audience: initialParams.audience,
         length: initialParams.length,
         style,
+        protagonist: '',
+        opening: '',
+        viewpoint: '',
+        word_count: 0,
+        adjust: '',
         signal: ctrl.signal,
       })) {
         if (ev.event === 'delta' && ev.data) {
