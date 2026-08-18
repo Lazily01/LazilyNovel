@@ -54,6 +54,7 @@ interface GenParams { prompt: string; genre: string; audience: string; length: s
 
 interface Props {
   initialParams: GenParams;
+  initialOutline?: { title: string; style_note: string; premise: string; outline: OutlineVolume[] } | null;
   onBack: () => void;
 }
 
@@ -62,9 +63,10 @@ type Stage = 'need' | 'outline' | 'writing';
 /**
  * AI 写作（三阶段）：
  * need=一句话+选文风 → 生成大纲；outline=确认/编辑大纲 → 开始写正文；writing=逐章写+改稿diff。
+ * 传入 initialOutline（向导已确认）时直接进入 outline 阶段。
  */
-export default function GenWritePage({ initialParams, onBack }: Props) {
-  const [stage, setStage] = useState<Stage>(initialParams.prompt ? 'need' : 'need');
+export default function GenWritePage({ initialParams, initialOutline, onBack }: Props) {
+  const [stage, setStage] = useState<Stage>(initialOutline ? 'outline' : 'need');
 
   // need 阶段
   const [prompt, setPrompt] = useState(initialParams.prompt);
@@ -73,7 +75,7 @@ export default function GenWritePage({ initialParams, onBack }: Props) {
   const outlineAccRef = useRef('');
 
   // outline 阶段
-  const [outline, setOutline] = useState<OutlineData | null>(null);
+  const [outline, setOutline] = useState<OutlineData | null>(initialOutline ?? null);
   const [expandedVol, setExpandedVol] = useState<Set<number>>(new Set([0]));
 
   // writing 阶段

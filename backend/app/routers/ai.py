@@ -318,14 +318,20 @@ class GenOutlineIn(BaseModel):
     audience: str = ""   # 男频/女频/全频
     length: str = ""     # 短篇/长篇
     style: str = ""      # 文风（热血爽文/细腻文艺/…）
+    protagonist: str = ""   # 主角极简信息（名字+当下处境+心情）
+    opening: str = ""       # 开头场景+结尾落点（本片段确切剧情）
+    viewpoint: str = ""     # 第一人称/第三人称
+    word_count: int = 0     # 每章字数
+    adjust: str = ""        # 用户对上一版概要的调整意见
 
 
-_GEN_OUTLINE_SYSTEM = """你是一位网文策划编辑。根据用户的创作需求，先产出作品大纲，不要写正文。
+_GEN_OUTLINE_SYSTEM = """你是一位网文策划编辑。根据用户的创作需求，先产出作品概要，不要写正文。
 
 输出严格 JSON（无 markdown 标记），格式：
 {
   "title": "作品标题（4-10字）",
   "style_note": "一句话说明本书文风（如：热血爽文，短句推进，打脸直接）",
+  "premise": "一段100-150字的开篇概要：主角是谁、什么处境、开篇发生什么、落在哪个点（给用户确认用）",
   "outline": [
     {"volume": "卷名（如：第一卷 废柴的逆袭）", "chapters": [
       {"name": "章节名（4-10字）", "summary": "本章一句话剧情（15-30字）"}
@@ -337,6 +343,7 @@ _GEN_OUTLINE_SYSTEM = """你是一位网文策划编辑。根据用户的创作�
 - 短篇：1卷3-6章；长篇：2-4卷，每卷4-8章
 - 章节名和剧情要具体（谁做了什么、发生了什么），不要空泛
 - 首章必须是黄金开局（冲突/钩子直接给足）
+- 用户给了主角/开头场景/视角/字数信息时，必须严格遵循，不得自创
 """
 
 
@@ -345,24 +352,31 @@ async def gen_outline(
     payload: GenOutlineIn,
     cfg: TextModelConfig = Depends(get_text_config),
 ):
-    """一句话 → 书名+大纲+文风（SSE 流式返回 JSON）。"""
+    """一句话+5要素 → 概要+大纲（SSE 流式返回 JSON）。"""
     prompt = payload.prompt.strip()
     if not prompt:
         raise BadRequest("需求不能为空")
 
-    dims = []
+    parts: list[str] = [f"创作需求：{prompt}"]
     if payload.genre:
-        dims.append(f"题材：{payload.genre}")
+        parts.append(f"题材基调：{payload.genre}")
     if payload.audience:
-        dims.append(f"目标读者：{payload.audience}")
+        parts.append(f"目标读者：{payload.audience}")
     if payload.length:
-        dims.append(f"篇幅：{payload.length}")
+        parts.append(f"篇幅：{payload.length}")
     if payload.style:
-        dims.append(f"文风：{payload.style}")
-    dim_text = "；".join(dims)
-    user_content = f"创作需求：{prompt}"
-    if dim_text:
-        user_content += f"\n{dim_text}"
+        parts.append(f"文风要求：{payload.style}")
+    if payload.protagonist.strip():
+        parts.append(f"主角（必须遵循）：{payload.protagonist.strip()}")
+    if payload.opening.strip():
+        parts.append(f"开篇剧情与结尾落点（必须遵循）：{payload.opening.strip()}")
+    if payload.viewpoint.strip():
+        parts.append(f"叙事视角：{payload.viewpoint.strip()}")
+    if payload.word_count > 0:
+        parts.append(f"每章字数：约{payload.word_count}字")
+    if payload.adjust.strip():
+        parts.append(f"用户调整意见（必须遵循）：{payload.adjust.strip()}")
+    user_content = "\n".join(parts)
 
     async def gen():
         async for delta in stream_with_system(
