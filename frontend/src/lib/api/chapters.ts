@@ -223,6 +223,11 @@ export interface GenOutlinePayload {
   audience: string;
   length: string;
   style: string;
+  protagonist: string;
+  opening: string;
+  viewpoint: string;
+  word_count: number;
+  adjust: string;
 }
 
 export async function* genOutlineStream(payload: GenOutlinePayload & { signal?: AbortSignal }) {

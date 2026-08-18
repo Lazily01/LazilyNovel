@@ -4,6 +4,7 @@ import { BookOpenText } from 'lucide-react';
 import type { SidebarKey } from './components/Sidebar';
 import HomePage from './components/HomePage';
 import GenWritePage from './components/GenWritePage';
+import { GenWizardModal } from './components/homePage/GenWizardModal';
 import WritePage from './components/WritePage';
 import WriteHubPage from './components/WriteHubPage';
 import LabPage from './components/LabPage';
@@ -162,8 +163,11 @@ function App() {
     else if (key === 'lab') nav.setView('lab');
   }, [nav]);
 
-  // AI 写作（一句话生成）：genParams 非 null 时打开 GenWritePage
-  const [genParams, setGenParams] = useState<{ prompt: string; genre: string; audience: string; length: string } | null>(null);
+  // AI 写作：向导弹窗（说需求→看概要→确认）→ GenWritePage（带已确认大纲）
+  type GenState =
+    | { type: 'wizard'; prompt: string; genre: string; audience: string; length: string }
+    | { type: 'write'; outline: import('./components/homePage/GenWizardModal').WizardOutline; genre: string; audience: string; length: string };
+  const [genState, setGenState] = useState<GenState | null>(null);
 
   // ─── Loading ──────────────────────────────────────
   if (nav.loading) {
@@ -179,9 +183,15 @@ function App() {
     );
   }
 
-  // ─── AI 写作（一句话生成） ──
-  if (genParams) {
-    return <GenWritePage initialParams={genParams} onBack={() => setGenParams(null)} />;
+  // ─── AI 写作（向导弹窗 / 写稿页） ──
+  if (genState?.type === 'write') {
+    return (
+      <GenWritePage
+        initialParams={{ prompt: '', genre: genState.genre, audience: genState.audience, length: genState.length }}
+        initialOutline={genState.outline}
+        onBack={() => setGenState(null)}
+      />
+    );
   }
 
   // ─── Home ─────────────────────────────────────────
@@ -192,11 +202,22 @@ function App() {
           onSelectStory={nav.enterStory}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
-          onOpenGenWrite={(p) => setGenParams(p)}
+          onOpenGenWrite={(p) => setGenState({ type: 'wizard', prompt: p.prompt, genre: p.genre, audience: p.audience, length: p.length })}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
         <UserMenu />
+        {genState?.type === 'wizard' && (
+          <GenWizardModal
+            open
+            initialPrompt={genState.prompt}
+            genre={genState.genre}
+            audience={genState.audience}
+            length={genState.length}
+            onClose={() => setGenState(null)}
+            onConfirm={(outline) => setGenState({ type: 'write', outline, genre: genState.genre, audience: genState.audience, length: genState.length })}
+          />
+        )}
       </>
     );
   }
@@ -210,11 +231,22 @@ function App() {
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
           onOpenWorkflow={nav.enterWorkflow}
-          onOpenGenWrite={(p) => setGenParams(p)}
+          onOpenGenWrite={(p) => setGenState({ type: 'wizard', prompt: p.prompt, genre: p.genre, audience: p.audience, length: p.length })}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
         <UserMenu />
+        {genState?.type === 'wizard' && (
+          <GenWizardModal
+            open
+            initialPrompt={genState.prompt}
+            genre={genState.genre}
+            audience={genState.audience}
+            length={genState.length}
+            onClose={() => setGenState(null)}
+            onConfirm={(outline) => setGenState({ type: 'write', outline, genre: genState.genre, audience: genState.audience, length: genState.length })}
+          />
+        )}
       </>
     );
   }
