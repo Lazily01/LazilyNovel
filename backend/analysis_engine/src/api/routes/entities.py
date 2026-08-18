@@ -99,6 +99,21 @@ async def list_persons(
     # 保存全书出场数据用于统计（role/出场章数/首次最后出场都用全书口径，区间筛选只决定是否入选）
     all_chapters = dict(chapters)
 
+    # 别名展示层过滤（通用，不依赖回灌存量数据）：
+    # 1) 描述性称呼（小女友/完美情人/表哥）2) 别名=其他人的正式名（云宗主不能是萧炎别名）
+    from src.extraction.post_validate import _DESCRIPTIVE_ALIAS_KEYWORDS
+
+    all_person_names = set(all_chapters.keys())
+    for name, al_list in aliases.items():
+        cleaned = []
+        for a in al_list:
+            if any(kw in a for kw in _DESCRIPTIVE_ALIAS_KEYWORDS):
+                continue
+            if a in all_person_names and a != name:
+                continue
+            cleaned.append(a)
+        aliases[name] = cleaned
+
     # 章节范围过滤：只保留在该范围内至少出场过一次的人物
     if chapter_start is not None or chapter_end is not None:
         lo = chapter_start if chapter_start is not None else 1
