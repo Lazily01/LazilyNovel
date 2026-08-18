@@ -112,6 +112,7 @@ export default function GenWritePage({ initialParams, initialOutline, onBack }: 
         style,
         protagonist: '',
         opening: '',
+        title: '',
         viewpoint: '',
         word_count: 0,
         adjust: '',
