@@ -3,7 +3,6 @@ import { toast } from 'sonner';
 import { BookOpenText } from 'lucide-react';
 import type { SidebarKey } from './components/Sidebar';
 import HomePage from './components/HomePage';
-import GenWritePage from './components/GenWritePage';
 import { GenWizardModal } from './components/homePage/GenWizardModal';
 import WritePage from './components/WritePage';
 import WriteHubPage from './components/WriteHubPage';
@@ -18,6 +17,8 @@ import UserMenu from './components/UserMenu';
 import ApiKeySettingsModal from './components/ApiKeySettingsModal';
 import WorkspaceHeader from './components/WorkspaceHeader';
 import { createNextChapter, listStories } from './api';
+import { applyOutline, genChapterStream, listChapters, saveChapterContent } from './lib/api/chapters';
+import { getStory } from './lib/api/stories';
 import { useSkin } from './useSkin';
 import { useIsMobile } from './hooks/useIsMobile';
 import { getGraphStatus } from './lib/api/stories';
@@ -163,11 +164,49 @@ function App() {
     else if (key === 'lab') nav.setView('lab');
   }, [nav]);
 
-  // AI 写作：向导弹窗（说需求→看概要→确认）→ GenWritePage（带已确认大纲）
-  type GenState =
-    | { type: 'wizard'; prompt: string; genre: string; audience: string; length: string }
-    | { type: 'write'; outline: import('./components/homePage/GenWizardModal').WizardOutline; genre: string; audience: string; length: string };
-  const [genState, setGenState] = useState<GenState | null>(null);
+  // AI 写作：向导弹窗（说需求→看概要→确认）→ 落地真实作品 → 进入写作页
+  type WizardOutline = import('./components/homePage/GenWizardModal').WizardOutline;
+  const [genWizard, setGenWizard] = useState<{ prompt: string; genre: string; audience: string; length: string } | null>(null);
+
+  const handleOutlineConfirm = async (outline: WizardOutline) => {
+    const w = genWizard;
+    setGenWizard(null);
+    if (!w) return;
+    toast.info('正在创建作品并撰写第一章初稿…');
+    try {
+      const { story_id } = await applyOutline({
+        title: outline.title,
+        style_note: outline.style_note,
+        premise: outline.premise,
+        genre: w.genre,
+        audience: w.audience,
+        length: w.length,
+        outline: outline.outline,
+      });
+      // 生成第一章初稿
+      let acc = '';
+      for await (const ev of genChapterStream({
+        title: outline.title,
+        style_note: outline.style_note,
+        outline_json: JSON.stringify(outline.outline),
+        chapter_index: 0,
+        audience: w.audience,
+        genre: w.genre,
+      })) {
+        if (ev.event === 'delta' && ev.data) acc += ev.data;
+      }
+      const cleaned = acc.replace(/^【标题】\s*[^\n【】]+\n*/m, '').trim();
+      const chapters = await listChapters(story_id);
+      if (chapters[0] && cleaned) {
+        await saveChapterContent(chapters[0].id, cleaned, chapters[0].title ?? undefined);
+      }
+      const story = await getStory(story_id);
+      toast.success(`《${story.title}》已创建，第一章初稿就位`);
+      nav.enterStory(story);
+    } catch {
+      toast.error('创建失败，请重试');
+    }
+  };
 
   // ─── Loading ──────────────────────────────────────
   if (nav.loading) {
@@ -183,17 +222,6 @@ function App() {
     );
   }
 
-  // ─── AI 写作（向导弹窗 / 写稿页） ──
-  if (genState?.type === 'write') {
-    return (
-      <GenWritePage
-        initialParams={{ prompt: '', genre: genState.genre, audience: genState.audience, length: genState.length }}
-        initialOutline={genState.outline}
-        onBack={() => setGenState(null)}
-      />
-    );
-  }
-
   // ─── Home ─────────────────────────────────────────
   if (nav.view === 'home') {
     return (
@@ -202,20 +230,20 @@ function App() {
           onSelectStory={nav.enterStory}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
-          onOpenGenWrite={(p) => setGenState({ type: 'wizard', prompt: p.prompt, genre: p.genre, audience: p.audience, length: p.length })}
+          onOpenGenWrite={(p) => setGenWizard(p)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
         <UserMenu />
-        {genState?.type === 'wizard' && (
+        {genWizard && (
           <GenWizardModal
             open
-            initialPrompt={genState.prompt}
-            genre={genState.genre}
-            audience={genState.audience}
-            length={genState.length}
-            onClose={() => setGenState(null)}
-            onConfirm={(outline) => setGenState({ type: 'write', outline, genre: genState.genre, audience: genState.audience, length: genState.length })}
+            initialPrompt={genWizard.prompt}
+            genre={genWizard.genre}
+            audience={genWizard.audience}
+            length={genWizard.length}
+            onClose={() => setGenWizard(null)}
+            onConfirm={handleOutlineConfirm}
           />
         )}
       </>
@@ -231,20 +259,20 @@ function App() {
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
           onOpenWorkflow={nav.enterWorkflow}
-          onOpenGenWrite={(p) => setGenState({ type: 'wizard', prompt: p.prompt, genre: p.genre, audience: p.audience, length: p.length })}
+          onOpenGenWrite={(p) => setGenWizard(p)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
         <UserMenu />
-        {genState?.type === 'wizard' && (
+        {genWizard && (
           <GenWizardModal
             open
-            initialPrompt={genState.prompt}
-            genre={genState.genre}
-            audience={genState.audience}
-            length={genState.length}
-            onClose={() => setGenState(null)}
-            onConfirm={(outline) => setGenState({ type: 'write', outline, genre: genState.genre, audience: genState.audience, length: genState.length })}
+            initialPrompt={genWizard.prompt}
+            genre={genWizard.genre}
+            audience={genWizard.audience}
+            length={genWizard.length}
+            onClose={() => setGenWizard(null)}
+            onConfirm={handleOutlineConfirm}
           />
         )}
       </>

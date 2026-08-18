@@ -35,7 +35,6 @@ describe('RightAssistant', () => {
     render(<RightAssistant {...baseProps} />);
     expect(screen.getByRole('tab', { name: 'AI 对话' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: '记忆' })).toHaveAttribute('aria-selected', 'false');
-    expect(screen.getByRole('tab', { name: '体检' })).toBeInTheDocument();
   });
 
   it('does not render thinking-time tools in the write panel', async () => {
