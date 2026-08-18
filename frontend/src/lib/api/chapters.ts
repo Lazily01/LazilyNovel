@@ -216,17 +216,33 @@ export function restoreChapterRevision(chapterId: number, revisionId: number): P
   return request(`/api/chapters/${chapterId}/revisions/${revisionId}/restore`, { method: 'POST' });
 }
 
-// ─── AI 写作（一句话生成 / 改稿）──────────────────
-export interface GenDraftPayload {
+// ─── AI 写作（大纲生成 / 逐章写 / 改稿）──────────────────
+export interface GenOutlinePayload {
   prompt: string;
   genre: string;
   audience: string;
   length: string;
+  style: string;
 }
 
-export async function* genDraftStream(payload: GenDraftPayload & { signal?: AbortSignal }) {
+export async function* genOutlineStream(payload: GenOutlinePayload & { signal?: AbortSignal }) {
   const { signal, ...body } = payload;
-  for await (const ev of streamSse('/api/ai/gen-draft', { body, signal })) {
+  for await (const ev of streamSse('/api/ai/gen-outline', { body, signal })) {
+    yield ev;
+  }
+}
+
+export async function* genChapterStream(payload: {
+  title: string;
+  style_note: string;
+  outline_json: string;
+  chapter_index: number;
+  audience: string;
+  genre: string;
+  signal?: AbortSignal;
+}) {
+  const { signal, ...body } = payload;
+  for await (const ev of streamSse('/api/ai/gen-chapter', { body, signal })) {
     yield ev;
   }
 }
