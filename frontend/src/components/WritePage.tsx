@@ -129,7 +129,9 @@ export default function WritePage({
           const html = cleaned
             ? cleaned.split(/\n{2,}/).map((p) => `<p>${p.trim().replace(/\n/g, '<br>')}</p>`).join('')
             : '<p></p>';
-          editorInstance.commands.setContent(html, false);
+          // 用 editorRef 取最新实例：流式期间编辑器可能重挂载，闭包实例会失效
+          const ed = editorRef.current;
+          if (ed) ed.commands.setContent(html, false);
         }
         // 显式保存：流式 setContent 依赖 debouncedSave 不可靠
         const finalHtml = acc

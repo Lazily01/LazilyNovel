@@ -815,17 +815,3 @@ h1, h2, h3, h4 {
 :root[data-skin='dark'] .chat-bubble-ai {
   background-color: rgba(255, 255, 255, 0.07);
 }
-
-/* ─────────────────────────────────────────────
-   全局键盘焦点环：品牌色细环，替代浏览器默认蓝框
-   （Chrome 默认 outline 是系统蓝，与全站绿色调冲突）
-───────────────────────────────────────────── */
-:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--c-brand) 65%, transparent);
-  outline-offset: 2px;
-}
-/* 输入类控件已有 focus-within/border 反馈，避免双重描边 */
-input:focus-visible,
-textarea:focus-visible {
-  outline: none;
-}
