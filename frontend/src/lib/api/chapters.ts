@@ -264,3 +264,16 @@ export async function* genReviseStream(payload: {
     yield ev;
   }
 }
+
+/** 向导确认后：按大纲创建真实作品（卷章结构），返回 story_id。 */
+export function applyOutline(payload: {
+  title: string;
+  style_note: string;
+  premise: string;
+  genre: string;
+  audience: string;
+  length: string;
+  outline: { volume: string; chapters: { name: string; summary: string }[] }[];
+}): Promise<{ story_id: number; chapter_count: number }> {
+  return request('/api/ai/apply-outline', { method: 'POST', body: payload });
+}

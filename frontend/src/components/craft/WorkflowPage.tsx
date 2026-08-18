@@ -570,7 +570,6 @@ function DraftStage({ story, onOpenWriter }: { story: Story; onOpenWriter: () =>
             '锁定视角人物，不写其感知不到的信息',
             '每个剧情节点改变行动 / 信息 / 关系 / 情绪至少一项',
             '威胁带现实后果，证据本身就是反击',
-            '每章保存后跑机械检查（编辑器右侧「体检」Tab）',
             '超字数时删环境、重复心理、解释性旁白，不删核心冲突',
           ]} />
         </>
@@ -607,7 +606,7 @@ function DraftStage({ story, onOpenWriter }: { story: Story; onOpenWriter: () =>
           </ul>
         )}
         <p className="text-[11px] text-stone-400 mt-3 pt-3 border-t border-stone-100 leading-5">
-          每章写完在写作页右侧「体检」跑机械检查（字数 / 感知密度 / AI 味模具句 / 视角），通过后再人工通读。
+          每章写完后人工通读：视角、因果、数字常识、对话声音与动作复用。
         </p>
       </div>
     </StageShell>

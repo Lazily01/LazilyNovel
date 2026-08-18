@@ -1,5 +1,5 @@
 /**
- * 市场扫榜 + 章节体检 API。
+ * 市场扫榜 API。
  */
 import { request } from './client';
 import type { Story } from './stories';
@@ -70,28 +70,6 @@ export interface CandidatesResponse {
   reasoning: string;
 }
 
-export interface CheckupRule {
-  label: string;
-  value: number;
-  limit: string;
-  passed: boolean;
-}
-
-export interface CheckupResponse {
-  passed: boolean;
-  metrics: {
-    word_count: number;
-    hero_perception: number | null;
-    repeated_units: string[];
-    opening_800_has_body: boolean;
-    template_hits: { text: string; snippet: string }[];
-    posture_hits: { text: string; snippet: string }[];
-    [key: string]: unknown;
-  };
-  rules: CheckupRule[];
-  failures: string[];
-}
-
 // ─── 接口 ──────────────────────────────────────────────
 
 export function fetchMarketRank(params: {
@@ -141,12 +119,4 @@ export function createStoryFromCandidate(payload: {
   outline: string;
 }): Promise<Story> {
   return request('/api/market/create-story', { method: 'POST', body: payload });
-}
-
-export function runChapterCheckup(payload: {
-  html: string;
-  target?: number | null;
-  hero?: string;
-}): Promise<CheckupResponse> {
-  return request('/api/checkup', { method: 'POST', body: payload, timeoutMs: 60_000 });
 }

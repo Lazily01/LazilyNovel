@@ -490,3 +490,68 @@ async def gen_revise(
         yield sse_event("done", "")
 
     return sse_response(gen())
+
+
+# ─── /api/ai/apply-outline ────────────────────────
+class ApplyOutlineIn(BaseModel):
+    title: str = ""
+    style_note: str = ""
+    premise: str = ""
+    genre: str = ""
+    audience: str = ""
+    length: str = ""
+    outline: list[dict] = []  # [{volume, chapters:[{name, summary}]}]
+
+
+@router.post("/ai/apply-outline")
+async def apply_outline(
+    payload: ApplyOutlineIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """向导确认后：按大纲创建真实作品（Story+卷+章），返回 story_id。"""
+    if not payload.outline:
+        raise BadRequest("大纲不能为空")
+
+    from app.models.story import Volume as VolumeModel
+
+    story = Story(
+        user_id=user.id,
+        title=(payload.title or "未命名故事").strip(),
+        description=(payload.premise or "").strip()[:500],
+        genre=(payload.genre or "其他").strip(),
+        audience=(payload.audience or "").strip(),
+        length_type=(payload.length or "长篇").strip(),
+        style_constraint=(
+            '{"tone":"' + (payload.style_note or "") + '"}'
+        ) if payload.style_note else None,
+    )
+    db.add(story)
+    db.flush()
+
+    # 创建卷与章（大纲结构）
+    chapter_index = 0
+    for vi, vol in enumerate(payload.outline, 1):
+        v = VolumeModel(
+            story_id=story.id,
+            title=(vol.get("volume") or f"第{vi}卷").strip(),
+            volume_number=vi,
+        )
+        db.add(v)
+        db.flush()
+        for ch in vol.get("chapters", []):
+            chapter_index += 1
+            from app.models.chapter import Chapter as ChapterModel
+            c = ChapterModel(
+                user_id=user.id,
+                story_id=story.id,
+                volume_id=v.id,
+                chapter_number=chapter_index,
+                title=(ch.get("name") or f"第{chapter_index}章").strip(),
+                novel_content="",
+                content_source="manual",
+            )
+            db.add(c)
+
+    db.commit()
+    return {"story_id": story.id, "chapter_count": chapter_index}

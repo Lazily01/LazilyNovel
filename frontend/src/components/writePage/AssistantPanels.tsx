@@ -10,7 +10,6 @@ import { useEffect, useState } from 'react';
 import {
   BrainCircuit,
   CheckCircle2,
-  ClipboardCheck,
   Loader2,
   MessageCircle,
   PanelRightClose,
@@ -24,11 +23,10 @@ import type { SaveState } from './types';
 import AppModal from '../shared/AppModal';
 import ForeshadowingPanel from './ForeshadowingPanel';
 import AssistantChatPanel, { type ChatQuote } from './AssistantChatPanel';
-import CheckupPanel from './CheckupPanel';
 import MemoryDashboard from './MemoryDashboard';
 import type { RecallResult } from './useWritingRecall';
 
-type AssistantTab = 'analysis' | 'chat' | 'checkup';
+type AssistantTab = 'analysis' | 'chat';
 
 // ─── TopBar ──────────────────────────────────────
 interface TopBarProps {
@@ -185,15 +183,12 @@ export function RightAssistant({
         </button>
       </div>
 
-      <div className="grid h-12 shrink-0 grid-cols-3 gap-1 border-b border-stone-200 px-3 py-1.5" role="tablist" aria-label="助手页面">
+      <div className="grid h-12 shrink-0 grid-cols-2 gap-1 border-b border-stone-200 px-3 py-1.5" role="tablist" aria-label="助手页面">
         <TabBtn active={activeTab === 'chat'} onClick={() => { setActiveTab('chat'); setActivePanel(null); }}>
           <MessageCircle size={14} /> AI 对话
         </TabBtn>
         <TabBtn active={activeTab === 'analysis' && !activePanel} onClick={() => { setActiveTab('analysis'); setActivePanel(null); }}>
           <BrainCircuit size={14} /> 记忆
-        </TabBtn>
-        <TabBtn active={activeTab === 'checkup'} onClick={() => { setActiveTab('checkup'); setActivePanel(null); }}>
-          <ClipboardCheck size={14} /> 体检
         </TabBtn>
       </div>
 
@@ -221,11 +216,6 @@ export function RightAssistant({
             onQuoteConsumed={onAskQuoteConsumed}
             getChapterContent={getChapterContent}
           />
-        </div>
-
-        {/* 体检 Tab：章节机械检查（无需 LLM） */}
-        <div hidden={activeTab !== 'checkup'} className="h-full">
-          <CheckupPanel getChapterContent={getChapterContent} />
         </div>
       </div>
 
