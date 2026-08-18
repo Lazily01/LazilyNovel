@@ -212,21 +212,6 @@ function App() {
     );
   }
 
-  // ─── AI 写作（向导弹窗 / 写稿页） ──
-  if (genState?.type === 'write') {
-    return (
-      <GenWritePage
-        initialParams={{ prompt: '', genre: genState.genre, audience: genState.audience, length: genState.length }}
-        initialOutline={genState.outline}
-        onBack={() => setGenState(null)}
-        onSavedLong={(story) => {
-          setGenState(null);
-          nav.enterStory(story);
-        }}
-      />
-    );
-  }
-
   // ─── Home ─────────────────────────────────────────
   if (nav.view === 'home') {
     return (
