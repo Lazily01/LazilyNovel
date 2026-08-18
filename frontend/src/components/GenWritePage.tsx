@@ -252,8 +252,8 @@ export default function GenWritePage({ initialParams, initialOutline, onBack }: 
   // ── 渲染：need 阶段 ──
   if (stage === 'need') {
     return (
-      <div className="flex h-screen items-center justify-center bg-[var(--c-bg,#f6f2e9)] p-3">
-        <div className="w-full max-w-xl rounded-2xl border border-stone-200 bg-[var(--c-surface,#fdfcf7)] p-8 shadow-sm">
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 p-4" onClick={onBack}>
+        <div className="w-full max-w-xl rounded-2xl border border-stone-200 bg-[var(--c-surface,#fdfcf7)] p-8 shadow-2xl" onClick={(e) => e.stopPropagation()}>
           <div className="mb-6 flex items-center justify-between">
             <h1 className="font-display text-lg font-bold text-stone-900">AI 写作</h1>
             <button onClick={onBack} className="text-stone-400 transition hover:text-stone-700"><ArrowLeft size={16} /></button>
@@ -299,8 +299,8 @@ export default function GenWritePage({ initialParams, initialOutline, onBack }: 
   // ── 渲染：outline 阶段 ──
   if (stage === 'outline' && outline) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[var(--c-bg,#f6f2e9)] p-3">
-        <div className="flex h-full w-full max-w-3xl flex-col rounded-2xl border border-stone-200 bg-[var(--c-surface,#fdfcf7)] shadow-sm">
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 p-4" onClick={onBack}>
+        <div className="flex h-[88vh] w-full max-w-3xl flex-col rounded-2xl border border-stone-200 bg-[var(--c-surface,#fdfcf7)] shadow-2xl" onClick={(e) => e.stopPropagation()}>
           <div className="flex h-14 shrink-0 items-center gap-3 border-b border-stone-200 px-5">
             <button onClick={() => setStage('need')} className="text-stone-400 transition hover:text-stone-700"><ArrowLeft size={15} /></button>
             <span className="text-sm font-semibold text-stone-900">确认大纲</span>
@@ -357,9 +357,10 @@ export default function GenWritePage({ initialParams, initialOutline, onBack }: 
     );
   }
 
-  // ── 渲染：writing 阶段 ──
+  // ── 渲染：writing 阶段（大弹窗） ──
   return (
-    <div className="flex h-screen gap-3 bg-[var(--c-bg,#f6f2e9)] p-3 text-stone-800">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 p-4" onClick={onBack}>
+      <div className="flex h-[92vh] w-full max-w-7xl gap-3 rounded-2xl bg-[var(--c-bg,#f6f2e9)] p-3 text-stone-800" onClick={(e) => e.stopPropagation()}>
       {/* 左：对话+章导航 */}
       <div className="flex w-[360px] shrink-0 flex-col rounded-xl border border-stone-200 bg-[var(--c-surface-soft,#f4efe4)] shadow-sm">
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-stone-200 bg-white px-4">
@@ -457,6 +458,7 @@ export default function GenWritePage({ initialParams, initialOutline, onBack }: 
             </div>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

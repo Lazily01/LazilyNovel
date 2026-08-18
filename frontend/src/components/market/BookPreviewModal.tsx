@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { BookOpen, Flame, X } from 'lucide-react';
+import { Flame, X } from 'lucide-react';
 import { fetchMarketBook, type BookDetail, type RankBook } from '../../lib/api/market';
 import { Spinner } from './loading';
 
@@ -78,12 +78,24 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
       }}
     >
       <div className="w-full max-w-3xl max-h-[86vh] flex flex-col rounded-2xl bg-[var(--c-surface)] border border-stone-200 shadow-2xl overflow-hidden">
-        {/* 头部 */}
+        {/* 头部：书封面卡 + 信息 */}
         <div className="px-6 pt-5 pb-4 border-b border-stone-100 shrink-0">
-          <div className="flex items-start gap-3">
-            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500 text-white">
-              <BookOpen size={17} />
-            </span>
+          <div className="flex items-stretch gap-4">
+            {/* 书封面（首页感） */}
+            <div className="relative w-[92px] h-[124px] shrink-0 rounded-lg overflow-hidden shadow-md bg-gradient-to-br from-emerald-600 via-emerald-700 to-stone-800 flex flex-col justify-between p-3 ring-1 ring-white/10">
+              <div className="flex items-center gap-1">
+                <span className="px-1.5 py-0.5 rounded bg-white/20 text-[9px] text-white font-medium backdrop-blur-sm">
+                  {(meta?.category1 || book?.title ? '小说' : '').slice(0, 4)}
+                </span>
+              </div>
+              <div>
+                <div className="font-display text-[13px] font-bold text-white leading-snug line-clamp-3">
+                  {book?.title ?? meta?.title ?? '书籍预览'}
+                </div>
+                <div className="text-[10px] text-white/70 mt-1 truncate">{book?.author ?? meta?.author ?? ''}</div>
+              </div>
+            </div>
+            {/* 信息 */}
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-lg font-bold text-stone-900 leading-snug">
                 {book?.title ?? meta?.title ?? '书籍预览'}
@@ -158,14 +170,34 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
             )}
 
             {book && (
-              <div className={`space-y-4 ${switching ? 'opacity-50 pointer-events-none transition-opacity' : ''}`}>
-                {book.chapters.map((c) => (
-                  <div key={c.n}>
-                    <div className="font-display text-[13px] font-bold text-stone-800 mb-1.5">
-                      第{c.n}章 {c.title.replace(/^第\d+章\s*/, '')}
+              <div className={`space-y-5 ${switching ? 'opacity-50 pointer-events-none transition-opacity' : ''}`}>
+                {book.chapters.map((c, i) => (
+                  <section
+                    key={c.n}
+                    className="rounded-xl border border-stone-200/60 bg-[#fdfbf7] px-5 sm:px-7 py-5 shadow-[0_1px_3px_rgba(28,25,23,0.03)]"
+                  >
+                    {/* 章头（书页感） */}
+                    <div className="text-center mb-4">
+                      <span className="inline-block text-[10px] font-bold tracking-[0.15em] text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">
+                        第 {c.n} 章
+                      </span>
+                      <h3 className="font-display mt-2 text-[17px] font-bold text-stone-900">
+                        {c.title.replace(/^第\d+章\s*/, '')}
+                      </h3>
                     </div>
-                    <p className="text-[12.5px] text-stone-500 leading-6 whitespace-pre-wrap">{c.text}</p>
-                  </div>
+                    {/* 正文（书页质感：宋体 + 首行缩进 + 宽松行距） */}
+                    <p
+                      className="text-[14px] text-stone-700 leading-8 whitespace-pre-wrap"
+                      style={{ textIndent: '2em', fontFamily: 'var(--font-display)' }}
+                    >
+                      {c.text}
+                    </p>
+                    {i < book.chapters.length - 1 && (
+                      <div className="text-center text-stone-300 mt-5 tracking-[0.6em] select-none" aria-hidden>
+                        · · ·
+                      </div>
+                    )}
+                  </section>
                 ))}
               </div>
             )}
