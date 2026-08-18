@@ -32,14 +32,22 @@ interface Props {
  * Step1 说需求：一句话 + 5要素（主角/开头落点/文风/视角/字数，全部可选）
  * Step2 看概要：AI 先给开篇概要+大纲，用户确认或提调整意见重新生成
  */
-export function GenWizardModal({ open, initialPrompt = '', genre, audience, length, onClose, onConfirm }: Props) {
+export function GenWizardModal({
+  open,
+  initialPrompt = '',
+  genre: initialGenre,
+  audience: initialAudience,
+  length: initialLength,
+  onClose,
+  onConfirm,
+}: Props) {
   const [step, setStep] = useState<1 | 2>(1);
 
   // Step1 表单
   const [prompt, setPrompt] = useState(initialPrompt);
-  const [genre, setGenre] = useState(genre);
-  const [audience, setAudience] = useState(audience);
-  const [length, setLength] = useState(length);
+  const [genre, setGenre] = useState(initialGenre);
+  const [audience, setAudience] = useState(initialAudience);
+  const [length, setLength] = useState(initialLength);
   const [protagonist, setProtagonist] = useState('');
   const [opening, setOpening] = useState('');
   const [style, setStyle] = useState('');
