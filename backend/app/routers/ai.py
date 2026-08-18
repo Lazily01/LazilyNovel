@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
@@ -526,8 +527,9 @@ async def apply_outline(
         audience=(payload.audience or "").strip(),
         length_type=(payload.length or "长篇").strip(),
         style_constraint=(
-            '{"tone":"' + (payload.style_note or "") + '"}'
-        ) if payload.style_note else None,
+            json.dumps({"tone": (payload.style_note or "").strip()}, ensure_ascii=False)
+            if payload.style_note else None
+        ),
     )
     db.add(story)
     db.flush()
