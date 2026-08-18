@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Sparkles } from 'lucide-react';
 import { type EditorInstance } from 'novel';
+import { genChapterStream } from '../lib/api/chapters';
 import { Panel, PanelGroup } from 'react-resizable-panels';
 import {
   createNextChapter,
@@ -90,6 +91,51 @@ export default function WritePage({
   const [editorInstance, setEditorInstance] = useState<EditorInstance | null>(null);
   const lastPMSelectionRef = useRef<{ from: number; to: number } | null>(null);
   const getEditor = useCallback(() => editorRef.current, []);
+
+  // ── AI 向导待生成任务：进入写作页后流式撰写第一章 ──
+  const pendingGenRef = useRef(false);
+  useEffect(() => {
+    if (pendingGenRef.current || !editorInstance) return;
+    const raw = localStorage.getItem('lazilynovel.pendingGen');
+    if (!raw) return;
+    let task: { storyId: number; title: string; style_note: string; outline_json: string; audience: string; genre: string };
+    try {
+      task = JSON.parse(raw);
+    } catch {
+      localStorage.removeItem('lazilynovel.pendingGen');
+      return;
+    }
+    if (task.storyId !== story.id) return;
+    pendingGenRef.current = true;
+    localStorage.removeItem('lazilynovel.pendingGen');
+
+    void (async () => {
+      let acc = '';
+      try {
+        for await (const ev of genChapterStream({
+          title: task.title,
+          style_note: task.style_note,
+          outline_json: task.outline_json,
+          chapter_index: 0,
+          audience: task.audience,
+          genre: task.genre,
+        })) {
+          if (ev.event !== 'delta' || !ev.data) continue;
+          acc += ev.data;
+          // 段落空行 → <p>，保持分行分段
+          const cleaned = acc.replace(/^【标题】\s*[^\n【】]+\n*/m, '').trim();
+          const html = cleaned
+            ? cleaned.split(/\n{2,}/).map((p) => `<p>${p.trim().replace(/\n/g, '<br>')}</p>`).join('')
+            : '<p></p>';
+          editorInstance.commands.setContent(html, false);
+        }
+        toast.success('第一章初稿已生成，可继续修改或让 AI 续写');
+      } catch {
+        toast.error('第一章生成中断，可点击「续写正文」继续');
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editorInstance, story.id]);
   const aiWriter = useAIWriter(getEditor);
   const editorScrollRef = useRef<HTMLElement>(null);
 
