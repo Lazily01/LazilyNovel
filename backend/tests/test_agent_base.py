@@ -12,7 +12,12 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.capabilities import Capability
 
-from app.services.agent_base import AGENT_ERROR_MESSAGE, run_agent, stream_agent
+from app.services.agent_base import (
+    AGENT_ERROR_MESSAGE,
+    merge_event_streams,
+    run_agent,
+    stream_agent,
+)
 
 
 class _Out(BaseModel):
@@ -195,3 +200,98 @@ async def test_stream_agent_hides_upstream_error_details():
 
     assert output == [{"type": "error", "message": AGENT_ERROR_MESSAGE}]
     assert "secret-value" not in output[0]["message"]
+
+
+# ─── merge_event_streams（双事件流合并：竞态回归测试） ──
+
+async def _collect_streams(primary, secondary, timeout: float = 2.0) -> list[dict]:
+    items: list[dict] = []
+    async for item in merge_event_streams(primary(), secondary()):
+        items.append(item)
+    return items
+
+
+@pytest.mark.asyncio
+async def test_merge_interleaves_events():
+    """secondary 的事件在 primary 存续期间正常插入。"""
+    release = asyncio.Event()
+
+    async def primary():
+        yield {"event": "a", "data": "1"}
+        release.set()
+        await asyncio.sleep(0.02)
+        yield {"event": "a", "data": "2"}
+
+    async def secondary():
+        yield {"event": "prog", "data": "p1"}
+        await release.wait()
+        yield {"event": "prog", "data": "p2"}
+        await asyncio.Event().wait()
+
+    items = await asyncio.wait_for(_collect_streams(primary, secondary), timeout=2)
+    a_events = [i["data"] for i in items if i["event"] == "a"]
+    prog_events = [i["data"] for i in items if i["event"] == "prog"]
+    assert a_events == ["1", "2"]
+    assert prog_events == ["p1", "p2"]
+
+
+@pytest.mark.asyncio
+async def test_merge_no_hang_when_primary_ends_race():
+    """回归：primary 终止与 secondary 最后一块同轮到达时，不得重建任务挂死。"""
+    async def primary():
+        yield {"event": "a", "data": "1"}
+        await asyncio.sleep(0.02)
+        yield {"event": "a", "data": "last"}
+
+    async def secondary():
+        yield {"event": "prog", "data": "p"}
+        await asyncio.Event().wait()
+
+    items = await asyncio.wait_for(_collect_streams(primary, secondary), timeout=2)
+    assert items[-1] == {"event": "a", "data": "last"}
+    assert any(i["event"] == "prog" for i in items)
+
+
+@pytest.mark.asyncio
+async def test_merge_abort_forwarded_and_secondary_cancelled():
+    """primary 输出 abort：转发后立即结束，secondary 的阻塞任务被取消不泄漏。"""
+    async def primary():
+        yield {"event": "a", "data": "1"}
+        yield {"abort": True}
+
+    async def secondary():
+        yield {"event": "prog", "data": "p"}
+        await asyncio.Event().wait()
+
+    items = await asyncio.wait_for(_collect_streams(primary, secondary), timeout=2)
+    assert items[-1] == {"abort": True}
+    assert {"event": "a", "data": "1"} in items
+
+
+# ─── 卷级节拍提取 + 正文尾注清洗（终审缺陷修复的回归测试） ──
+
+from app.services.conversation_tools import _extract_volume_beats
+from app.services.chapter_writer import _strip_code_fence
+
+
+def test_extract_volume_beats_supports_chinese_numerals():
+    """生成格式「## 第一卷」也能提取卷级节拍（修复仅匹配阿拉伯数字的缺陷）。"""
+    beats = (
+        "## 第一卷\n- 卷目标：洗脱冤屈\n- 卷末高潮：决战\n\n"
+        "## 第1章《初入》\n- 核心事件：…\n- 章末钩子：…\n\n"
+        "## 第2章《埋伏》\n- 核心事件：…"
+    )
+    vol = _extract_volume_beats(beats, 1)
+    assert "卷目标" in vol
+    assert "决战" in vol
+
+
+def test_strip_code_fence_keeps_legit_prose_with_shuoming():
+    """正文里合法出现「看说明：…」不被误截；真尾注正常剥离。"""
+    prose = "第一句。\n第二句，他低头看说明：第三行，写的是你欠的债。\n第三句。"
+    assert _strip_code_fence(prose) == prose
+
+    meta = "第一句。\n第二句。\n（全文约1859字，修正说明：1.拆分长句；2.补感知）"
+    cleaned = _strip_code_fence(meta)
+    assert "修正说明" not in cleaned
+    assert cleaned.startswith("第一句。")

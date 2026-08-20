@@ -28,7 +28,6 @@ export default function ChapterTitleBar({
 }: Props) {
   const [titleDraft, setTitleDraft] = useState(title);
   const [numDraft, setNumDraft] = useState(String(chapterNumber));
-  const [titleFocused, setTitleFocused] = useState(false);
 
   useEffect(() => {
     setTitleDraft(title);
@@ -39,7 +38,6 @@ export default function ChapterTitleBar({
   }, [chapterNumber]);
 
   const commitTitle = () => {
-    setTitleFocused(false);
     const next = titleDraft.trim();
     if (next !== (title ?? '').trim()) onTitleCommit(next);
     else if (next !== titleDraft) setTitleDraft(next);
@@ -62,8 +60,8 @@ export default function ChapterTitleBar({
   };
 
   return (
-    <div className="flex items-baseline gap-2 mb-8 select-none">
-      <span className="text-2xl font-bold text-stone-800 shrink-0">第</span>
+    <div className="wp2-chap-line mb-8">
+      <span className="wp2-chap-no">第</span>
       <input
         value={numDraft}
         onChange={(e) => setNumDraft(e.target.value.replace(/[^\d]/g, ''))}
@@ -79,13 +77,12 @@ export default function ChapterTitleBar({
         }}
         inputMode="numeric"
         title="修改章节序号会重排其它章节"
-        className="w-16 text-center text-2xl font-bold text-stone-800 border-b-2 border-stone-300 pb-0.5 tabular-nums bg-transparent outline-none focus:border-emerald-400"
+        className="wp2-chap-no-input"
       />
-      <span className="text-2xl font-bold text-stone-800 shrink-0">章</span>
+      <span className="wp2-chap-no">章</span>
       <input
         value={titleDraft}
         onChange={(e) => handleTitleChange(e.target.value)}
-        onFocus={() => setTitleFocused(true)}
         onBlur={commitTitle}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
@@ -94,9 +91,7 @@ export default function ChapterTitleBar({
           }
         }}
         placeholder="请输入标题…"
-        className={`ml-3 flex-1 min-w-0 bg-transparent text-2xl font-bold text-stone-800 placeholder:text-stone-400 placeholder:font-normal outline-none border-b-2 pb-0.5 transition-colors ${
-          titleFocused ? 'border-emerald-400' : 'border-stone-200'
-        }`}
+        className="wp2-chap-title-input"
       />
     </div>
   );

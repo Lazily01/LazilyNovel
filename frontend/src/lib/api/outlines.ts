@@ -45,3 +45,32 @@ export function generateOutline(storyId: number, info: OutlineGenerateRequest): 
     body: info,
   });
 }
+
+/** AI 按作者意见修订大纲（不落库，返回新节点） */
+export function reviseOutline(storyId: number, instruction: string): Promise<OutlineGenerateResponse> {
+  return request(`/api/stories/${storyId}/outline/revise`, {
+    method: 'POST',
+    body: { instruction },
+    timeoutMs: 180_000,
+  });
+}
+
+export interface OutlineCheckIssue {
+  outline_node: string;
+  chapter_number: number | null;
+  issue: string;
+}
+
+export interface OutlineCheckResponse {
+  summary: string;
+  issues: OutlineCheckIssue[];
+}
+
+/** 比对大纲计划与已写章节，报告偏差 */
+export function checkOutline(storyId: number): Promise<OutlineCheckResponse> {
+  return request(`/api/stories/${storyId}/outline/check`, {
+    method: 'POST',
+    body: {},
+    timeoutMs: 180_000,
+  });
+}

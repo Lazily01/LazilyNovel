@@ -15,15 +15,21 @@ import {
   ArrowUpRight,
   AudioLines,
   BrainCircuit,
+  Check,
   ChevronDown,
+  FilePlus,
   History,
+  ListTree,
   Loader2,
   Plus,
   Quote,
+  ShieldCheck,
   Sparkles,
   Square,
   Target,
   Trash2,
+  Undo2,
+  Wrench,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -36,6 +42,23 @@ import {
   type ConversationSummary,
   type ConversationMessage,
 } from '../../lib/api/conversations';
+import {
+  createNextChapter,
+  deleteChapter,
+  listChapterRevisions,
+  listChapters,
+  restoreChapterRevision,
+  saveChapterContent,
+  type Chapter,
+} from '../../lib/api/chapters';
+import { getOutline, type OutlineNode } from '../../lib/api/outlines';
+
+/** AI 通过工具写入章节的信息（前端用于刷新目录/编辑器与撤销） */
+export interface AiWriteInfo {
+  action: 'create' | 'append' | 'rewrite' | 'fill';
+  chapterId: number;
+  chapterNumber: number;
+}
 
 export interface ChatQuote {
   /** 选中的原文（用作引用气泡显示）。 */
@@ -58,6 +81,77 @@ interface Props {
    * 取当前正文（章节内容）。AI 调用时把它作为 context 传给后端。
    */
   getChapterContent?: () => string;
+  /** 当前正在编辑的章节 id / 章节号（「追加到当前章节」与编辑器重载用） */
+  currentChapterId?: number | null;
+  currentChapterNumber?: number | null;
+  /**
+   * AI 通过工具写入章节后（create_chapter / append_to_chapter / rewrite_chapter）通知父级。
+   */
+  onChaptersChanged?: (info?: AiWriteInfo) => void;
+  /**
+   * 面板加载完成后自动发送的首条消息（AI 向导落地后驱动对话撰写第一章）。
+   * 自动发送会新建会话（不混入旧对话），发送一次后即消费。
+   */
+  autoSend?: string | null;
+  /**
+   * 写引擎（write_chapter）流式事件 → 父级把正文实时流入编辑器：
+   * onWriteStart：开始写第 N 章（切到该章准备接收）；
+   * onWriteDelta：正文增量；
+   * onWriteEnd(reload?)：写完收起；reload=true 表示写入失败，编辑器需回滚重载。
+   */
+  onWriteStart?: (chapterNumber: number | null) => void;
+  onWriteDelta?: (text: string) => void;
+  onWriteEnd?: (reload?: boolean) => void;
+  /** 跳转到创作工作流（大纲弹窗里的「去工作流编辑」按钮） */
+  onOpenWorkflow?: () => void;
+}
+
+/** 纯文本转编辑器可识别的 HTML（每行一个 <p>，网文一句一行；转义特殊字符） */
+export function textToHtml(text: string): string {
+  const lines = text
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (!lines.length) return '<p></p>';
+  return lines
+    .map((p) => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`)
+    .join('');
+}
+
+/** 兑底保存前轻度清洗：去掉 Markdown 标题行（正文里出现概率极低） */
+function stripMarkdownHeadings(text: string): string {
+  return text
+    .split('\n')
+    .filter((line) => !/^#{1,6}\s/.test(line.trim()))
+    .join('\n')
+    .trim();
+}
+
+/** 工具名 → 中文标签（工作过程卡片展示） */
+function toolLabel(name: string): string {
+  const map: Record<string, string> = {
+    search_character: '查询角色',
+    search_world_state: '查询世界状态',
+    search_chapter_content: '阅读章节正文',
+    get_story_outline: '阅读大纲',
+    plan_chapter: '规划本章节拍',
+    write_chapter: '撰写章节正文',
+    create_chapter: '创建新章节',
+    append_to_chapter: '续写章节',
+    rewrite_chapter: '重写章节',
+    check_chapter: '一致性自检',
+    check_appeal: '商业验收',
+    update_progress: '更新创作进度',
+  };
+  return map[name] ?? '调用工具';
+}
+
+/** 单条工具调用记录（工作过程卡片） */
+interface ToolStep {
+  id: number;
+  name: string;
+  status: 'running' | 'done' | 'failed';
+  message: string;
 }
 
 const QUOTE_PREVIEW_MAX = 80;
@@ -69,7 +163,20 @@ function shortTitle(title: string, max = 6): string {
   return t.length > max ? `${t.slice(0, max)}…` : t;
 }
 
-export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsumed, getChapterContent }: Props) {
+export default function AssistantChatPanel({
+  storyId,
+  pendingQuote,
+  onQuoteConsumed,
+  getChapterContent,
+  currentChapterId,
+  currentChapterNumber,
+  onChaptersChanged,
+  autoSend,
+  onWriteStart,
+  onWriteDelta,
+  onWriteEnd,
+  onOpenWorkflow,
+}: Props) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
@@ -78,6 +185,24 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [convListOpen, setConvListOpen] = useState(false);
+  // 工具执行进度文案（流式气泡内展示，如「正在写新章节…」「已写入第3章」）
+  const [toolStatus, setToolStatus] = useState('');
+  // 本轮 AI 调用工具的完整过程（工作过程卡片：用户能看到 AI 在干什么）
+  const [toolSteps, setToolSteps] = useState<ToolStep[]>([]);
+  // 本轮 AI 通过工具写入的章节信息（用于显示「已写入 + 撤销」）
+  const [lastWrite, setLastWrite] = useState<AiWriteInfo | null>(null);
+  // 兑底：疑似写了正文但未落库（suggest_save），待用户确认保存的正文
+  const [pendingSave, setPendingSave] = useState<string | null>(null);
+  // 大纲弹窗
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [outlineData, setOutlineData] = useState<{
+    nodes: OutlineNode[];
+    chapters: Chapter[];
+  } | null>(null);
+  // 检测报告（check_chapter / check_appeal 的完整结果，不依赖 agent 转述）
+  const [checkReports, setCheckReports] = useState<{ id: number; name: string; report: string }[]>([]);
+  // 发送状态 ref：防止并发发送（自动发送/手动发送竞态时 state 闭包来不及更新）
+  const sendingRef = useRef(false);
   const lastQuoteRef = useRef<number | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -87,6 +212,13 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
   const stickToBottomRef = useRef(true);
   const storyIdRef = useRef(storyId);
   storyIdRef.current = storyId;
+  // 自动发送（AI 向导落地）：渲染期同步入 ref，保证 storyId effect 里
+  // loadConversations 能读到（不打开旧会话），发送一次后 doneRef 防重。
+  const autoSendRef = useRef<string | null>(null);
+  const autoSendDoneRef = useRef(false);
+  if (autoSend && !autoSendDoneRef.current) {
+    autoSendRef.current = autoSend;
+  }
 
   const activeTitle = conversations.find((c) => c.id === activeConvId)?.title ?? '新对话';
 
@@ -97,6 +229,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
       if (storyIdRef.current !== requestedStoryId) return;
       setActiveConvId(detail.id);
       setMessages(detail.messages);
+      setToolSteps([]);
       setConvListOpen(false);
     } catch (err: any) {
       toast.error(err?.message || '加载对话失败');
@@ -133,7 +266,7 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
     setActiveQuote(null);
     setSending(false);
     lastQuoteRef.current = null;
-    void loadConversations(true);
+    void loadConversations(!autoSendRef.current);
   }, [storyId, loadConversations]);
 
   const handleNewConversation = useCallback(async () => {
@@ -188,9 +321,20 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
     return () => streamCtrlRef.current?.abort();
   }, []);
 
-  const send = async () => {
-    const trimmed = input.trim();
-    if (!trimmed || sending) return;
+  // AI 向导落地：会话列表加载完成后自动发送首条消息（新建会话 + 驱动对话写第1章）
+  // 之后的章节由作者在对话里手动指挥（“生成第二章”“继续写”等），不自动接力。
+  useEffect(() => {
+    if (loading || autoSendDoneRef.current) return;
+    const msg = autoSendRef.current;
+    if (!msg) return;
+    autoSendDoneRef.current = true;
+    autoSendRef.current = null;
+    void send(msg);
+  }, [loading]);
+
+  const send = async (override?: string) => {
+    const trimmed = (override ?? input).trim();
+    if (!trimmed || sendingRef.current) return;
     const requestToken = ++requestTokenRef.current;
     const requestStoryId = storyId;
     const isCurrentRequest = () =>
@@ -229,6 +373,12 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
     setInput('');
     setActiveQuote(null);
     setSending(true);
+    sendingRef.current = true;
+    setToolStatus('');
+    setToolSteps([]);
+    setLastWrite(null);
+    setPendingSave(null);
+    setCheckReports([]);
 
     const ctrl = new AbortController();
     streamCtrlRef.current = ctrl;
@@ -259,27 +409,103 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
           // 首包：清空占位，MessageBubble 显示三点动画（豆包风格）
           updatePlaceholder('');
         } else if (ev.event === 'tool') {
-          // 工具调用过程：轻量小字提示（agent 特有信息）
-          let payload: { status?: string; message?: string } = {};
+          // 工具调用过程：轻量状态行（检索中/写入中/已写入）
+          let payload: {
+            status?: string;
+            name?: string;
+            message?: string;
+            action?: AiWriteInfo['action'];
+            chapter_id?: number;
+            chapter_number?: number;
+          } = {};
           try {
             payload = JSON.parse(ev.data);
           } catch {
             /* 忽略解析失败 */
           }
-          if (payload.status === 'start' && payload.message) {
-            updatePlaceholder('');
+          if (payload.status === 'start') {
+            setToolStatus(payload.message || '');
+            // 工作过程卡片：新增一行「进行中」
+            setToolSteps((prev) => [
+              ...prev,
+              {
+                id: Date.now() + Math.random(),
+                name: payload.name || '',
+                status: 'running',
+                message: payload.message || '',
+              },
+            ]);
+            // write_chapter 开始：通知父级切到目标章节，准备接收正文流
+            if (payload.name === 'write_chapter') {
+              onWriteStart?.(payload.chapter_number ?? null);
+            }
           } else if (payload.status === 'done') {
-            updatePlaceholder('');
+            // 工作过程卡片：标记完成 + 结果摘要
+            setToolSteps((prev) =>
+              prev.map((s) =>
+                s.status === 'running'
+                  ? { ...s, status: 'done', message: payload.message || '' }
+                  : s,
+              ),
+            );
+            // 检测报告（自检/爽感验收）：完整结果直接展示，不依赖 agent 转述
+            const report = (payload as { report?: string }).report;
+            if (report && payload.name) {
+              setCheckReports((prev) => [
+                ...prev,
+                { id: Date.now() + Math.random(), name: payload.name || '', report },
+              ]);
+            }
+            // write_chapter 完成：先收流（编辑器停在完整正文上），再走落库通知
+            if (payload.name === 'write_chapter') {
+              onWriteEnd?.();
+            }
+            // 写作工具落库成功：记录写入信息（撤销入口）并通知父级刷新
+            if (
+              payload.action &&
+              payload.chapter_id != null &&
+              payload.chapter_number != null
+            ) {
+              const info: AiWriteInfo = {
+                action: payload.action,
+                chapterId: payload.chapter_id,
+                chapterNumber: payload.chapter_number,
+              };
+              setLastWrite(info);
+              onChaptersChanged?.(info);
+            }
+            setToolStatus(payload.message || '');
           } else if (payload.status === 'failed') {
+            // 工作过程卡片：标记失败 + 错误信息
+            setToolSteps((prev) =>
+              prev.map((s) =>
+                s.status === 'running'
+                  ? { ...s, status: 'failed', message: payload.message || '工具执行失败' }
+                  : s,
+              ),
+            );
             // 工具检索失败：提示用户，AI 会基于现有信息回答
-            updatePlaceholder('');
+            setToolStatus(payload.message || '');
+            // 写引擎异常：编辑器里有半截流式正文，回滚重载
+            if (payload.name === 'write_chapter') {
+              onWriteEnd?.(true);
+            }
           }
+        } else if (ev.event === 'chapter_delta') {
+          // 写引擎流式增量 → 父级把正文实时流入编辑器
+          onWriteDelta?.(ev.data);
         } else if (ev.event === 'delta') {
+          setToolStatus('');
           collected += ev.data;
           updatePlaceholder(collected);
         } else if (ev.event === 'done') {
+          setToolStatus('');
           collected = ev.data || collected;
+          if (ev.suggestSave && collected.trim()) {
+            setPendingSave(collected.trim());
+          }
         } else if (ev.event === 'error') {
+          setToolStatus('');
           failed = true;
           toast.error(ev.data || 'AI 回复失败');
         }
@@ -320,6 +546,8 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
       ),
     );
     setSending(false);
+    sendingRef.current = false;
+    setToolStatus('');
 
     // 刷新会话列表（首条消息后后端异步生成标题，重拉以显示）
     try {
@@ -333,6 +561,83 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
   const stop = () => {
     streamCtrlRef.current?.abort();
     streamCtrlRef.current = null;
+  };
+
+  // ── 撤销最近一次 AI 写入 ──
+  // create=删除新建章节；append/rewrite=恢复该章最新版本快照（写入前自动存的旧内容）
+  const handleUndoWrite = async () => {
+    if (!lastWrite) return;
+    const info = lastWrite;
+    setLastWrite(null);
+    try {
+      if (info.action === 'create') {
+        await deleteChapter(info.chapterId);
+      } else {
+        const revs = await listChapterRevisions(info.chapterId);
+        if (revs.length > 0) {
+          await restoreChapterRevision(info.chapterId, revs[0].id);
+        } else {
+          toast.warning('该章没有历史版本可恢复');
+        }
+      }
+      toast.success(`已撤销第${info.chapterNumber}章的写入`);
+    } catch (err: any) {
+      setLastWrite(info);
+      toast.error(err?.message || '撤销失败');
+    }
+    // 带 info 通知父级：若撤销的目标正是当前打开的章节，需重载编辑器，
+    // 否则本地旧缓冲会在自动保存时把已撤销的内容写回服务器。
+    onChaptersChanged?.(info);
+  };
+
+  // ── 兜底保存：保存为新章节 ──
+  const handleSaveNew = async () => {
+    if (!pendingSave) return;
+    const reply = stripMarkdownHeadings(pendingSave);
+    setPendingSave(null);
+    let createdId: number | null = null;
+    try {
+      const ch = await createNextChapter(storyId);
+      createdId = ch.id;
+      await saveChapterContent(ch.id, textToHtml(reply));
+      toast.success(`已保存为第${ch.chapter_number}章`);
+    } catch (err: any) {
+      // 建章成功但写入正文失败：清理孤儿章，避免空章节残留
+      if (createdId != null) {
+        deleteChapter(createdId).catch(() => {});
+      }
+      toast.error(err?.message || '保存失败');
+    }
+    onChaptersChanged?.();
+  };
+
+  // ── 兜底保存：追加到当前章节 ──
+  const handleAppendToCurrent = async () => {
+    if (!pendingSave) return;
+    if (!currentChapterId) {
+      toast.error('当前没有打开的章节');
+      return;
+    }
+    const reply = pendingSave;
+    setPendingSave(null);
+    try {
+      const existing = (getChapterContent?.() ?? '').trim();
+      const merged = existing ? `${existing}\n\n${reply}` : reply;
+      await saveChapterContent(currentChapterId, textToHtml(stripMarkdownHeadings(merged)));
+      toast.success('已追加到当前章节');
+      if (currentChapterNumber != null) {
+        // 当前章节内容已变：通知父级刷新编辑器（避免旧缓冲覆盖）
+        onChaptersChanged?.({
+          action: 'append',
+          chapterId: currentChapterId,
+          chapterNumber: currentChapterNumber,
+        });
+        return;
+      }
+    } catch (err: any) {
+      toast.error(err?.message || '追加失败');
+    }
+    onChaptersChanged?.();
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -353,15 +658,103 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
   };
 
+  // 打开大纲弹窗（大纲树 + 每章已写/未写状态）
+  const openOutline = async () => {
+    try {
+      const [o, chs] = await Promise.all([getOutline(storyId), listChapters(storyId)]);
+      setOutlineData({ nodes: o.nodes, chapters: chs });
+      setOutlineOpen(true);
+    } catch {
+      toast.error('大纲加载失败');
+    }
+  };
+
+  /** 大纲树渲染：卷分组 + 章节号 + 已写/未写状态（叶子顺序=章节号） */
+  const renderOutlineTree = () => {
+    const data = outlineData;
+    if (!data) return null;
+    const { nodes, chapters } = data;
+    const byNum = new Map(chapters.map((c) => [c.chapter_number, c]));
+    if (nodes.length === 0) {
+      if (chapters.length === 0) {
+        return <p className="py-6 text-center text-xs text-stone-400">还没有大纲和章节</p>;
+      }
+      return (
+        <ul className="space-y-1">
+          {chapters.map((c) => {
+            const written = !!(c.novel_content || '').trim();
+            return (
+              <li key={c.id} className="flex items-center gap-2 text-xs">
+                <span className="text-stone-400 tabular-nums">第{c.chapter_number}章</span>
+                <span className="font-medium text-stone-800">《{c.title}》</span>
+                <span className={`ml-auto shrink-0 ${written ? 'text-emerald-600' : 'text-amber-500'}`}>
+                  {written ? '已写' : '未写'}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      );
+    }
+    const children = new Map<string | null, OutlineNode[]>();
+    for (const n of nodes) {
+      const key = n.parentId;
+      if (!children.has(key)) children.set(key, []);
+      children.get(key)!.push(n);
+    }
+    for (const group of children.values()) {
+      group.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    }
+    let idx = 0;
+    const rows: React.ReactNode[] = [];
+    const walk = (pid: string | null, depth: number) => {
+      for (const n of children.get(pid) ?? []) {
+        const text = (n.text || '').trim();
+        if (!text) continue;
+        if (children.has(n.id)) {
+          rows.push(
+            <div key={n.id} className={`flex items-center gap-1.5 font-semibold text-stone-800 ${depth ? 'mt-2' : ''}`} style={{ paddingLeft: depth * 14 }}>
+              <span className="text-stone-400">▍</span>{text.slice(0, 60)}
+            </div>,
+          );
+          walk(n.id, depth + 1);
+        } else {
+          idx += 1;
+          const ch = byNum.get(idx);
+          const rawName = text.split(/[:：]/)[0] || '';
+          // 去掉大纲文本里的「第N章」前缀，避免与左侧章号重复显示
+          const cleanName = rawName.replace(/^第\s*[一二三四五六七八九十百千0-9０-９]+\s*章\s*/, '').trim() || rawName;
+          const summary = text.split(/[:：]/).slice(1).join('：') || '';
+          const title = ch?.title || cleanName || `第${idx}章`;
+          const written = !!(ch?.novel_content || '').trim();
+          rows.push(
+            <div key={n.id} className="flex items-start gap-2 py-0.5" style={{ paddingLeft: depth * 14 }}>
+              <span className="mt-0.5 w-12 shrink-0 text-right text-[10px] tabular-nums text-stone-400">第{idx}章</span>
+              <span className="min-w-0 flex-1">
+                <span className="text-xs font-medium text-stone-800">《{title}》</span>
+                {summary && <span className="ml-1.5 text-[11px] text-stone-400">{summary.slice(0, 40)}</span>}
+              </span>
+              <span className={`mt-0.5 shrink-0 text-[10px] ${written ? 'text-emerald-600' : 'text-amber-500'}`}>
+                {written ? '已写' : '未写'}
+              </span>
+            </div>,
+          );
+        }
+      }
+    };
+    walk(null, 0);
+    return <div className="text-[13px] leading-6">{rows}</div>;
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-stone-200 px-3">
+      <div className="wp2-chat-bar">
         <div className="relative flex-1 min-w-0">
           <button
             onClick={() => setConvListOpen((v) => !v)}
             aria-haspopup="menu"
             aria-expanded={convListOpen}
-            className="flex h-8 max-w-full items-center gap-1.5 truncate rounded-md border border-transparent px-2 text-stone-600 transition hover:border-stone-200 hover:bg-stone-50 hover:text-stone-900"
+            className="wp2-chat-bar-btn max-w-full"
             title="切换对话"
           >
             <History size={14} className="shrink-0 text-[var(--c-brand)]" />
@@ -398,14 +791,24 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
             </div>
           )}
         </div>
-        <button
-          onClick={handleNewConversation}
-          title="新对话"
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] font-semibold text-[var(--c-brand)] transition hover:bg-[var(--c-brand-faint)]"
-        >
-          <Plus size={14} />
-          新对话
-        </button>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <button
+            onClick={() => void openOutline()}
+            title="查看大纲"
+            className="wp2-chat-bar-btn"
+          >
+            <ListTree size={14} />
+            大纲
+          </button>
+          <button
+            onClick={handleNewConversation}
+            title="新对话"
+            className="wp2-chat-bar-btn new"
+          >
+            <Plus size={14} />
+            新对话
+          </button>
+        </div>
       </div>
 
       {/* 消息列表 */}
@@ -434,21 +837,116 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
                   type="button"
                   onClick={() => fillPrompt(text)}
                   style={{ animationDelay: delay }}
-                  className="animate-prompt-in group grid min-h-12 w-full grid-cols-[28px_minmax(0,1fr)_16px] items-center gap-2.5 rounded-md border border-transparent px-2.5 py-1.5 text-left text-[11px] text-stone-600 transition hover:border-stone-200 hover:bg-stone-50 hover:text-stone-900"
+                  className="wp2-sug group animate-prompt-in"
                 >
                   <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${iconBg}`}>
                     <Icon size={13} className={iconColor} />
                   </span>
-                  <span className="min-w-0">{text}</span>
-                  <ArrowUpRight size={13} className="shrink-0 text-stone-300 transition group-hover:text-[var(--c-brand)]" />
+                  <span className="min-w-0 flex-1">{text}</span>
+                  <ArrowUpRight size={13} className="shrink-0 text-stone-300 transition group-hover:text-[var(--wp2-verm)]" />
                 </button>
               ))}
             </div>
           </div>
         ) : (
-          messages.map((m) => (
-            <MessageBubble key={m.id} msg={m} sending={sending} />
-          ))
+          <>
+            {messages.map((m) => (
+              <MessageBubble
+                key={m.id}
+                msg={m}
+                sending={sending}
+                toolStatus={sending && m.role === 'assistant' && m.id < 0 ? toolStatus : undefined}
+              />
+            ))}
+            {/* 检测报告：自检/爽感验收的完整结果，直接可见（不依赖 AI 转述） */}
+            {checkReports.map((r) => (
+              <div key={r.id} className="animate-message-in rounded-lg border border-sky-200 bg-sky-50/60 px-3 py-2.5">
+                <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold text-sky-700">
+                  <ShieldCheck size={11} />
+                  {r.name === 'check_appeal' ? '朱批 · 爽感验收' : '朱批 · 一致性自检'}
+                </div>
+                <div className="whitespace-pre-wrap text-[11px] leading-5 text-stone-600">{r.report}</div>
+              </div>
+            ))}
+            {/* 工作过程卡片：AI 调用了哪些工具、结果如何（常驻可见） */}
+            {toolSteps.length > 0 && (
+              <div className="animate-message-in rounded-lg border border-stone-200 bg-stone-50/70 px-3 py-2">
+                <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-stone-400">
+                  <Wrench size={10} />
+                  工作过程
+                </div>
+                {toolSteps.map((s) => (
+                  <div key={s.id} className="flex items-start gap-2 py-0.5 text-[11px] leading-5">
+                    {s.status === 'running' ? (
+                      <Loader2 size={11} className="mt-1 shrink-0 animate-spin text-[var(--c-brand)]" />
+                    ) : s.status === 'done' ? (
+                      <Check size={11} className="mt-1 shrink-0 text-emerald-500" />
+                    ) : (
+                      <X size={11} className="mt-1 shrink-0 text-rose-500" />
+                    )}
+                    <span className="shrink-0 text-stone-600">{toolLabel(s.name)}</span>
+                    {s.message && (
+                      <span className="min-w-0 flex-1 truncate text-stone-400">{s.message}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {/* 本轮 AI 写入确认 + 撤销入口 */}
+            {!sending && lastWrite && (
+              <div className="animate-message-in flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-700">
+                <FilePlus size={12} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate">
+                  {lastWrite.action === 'create' && `已写入第${lastWrite.chapterNumber}章`}
+                  {lastWrite.action === 'append' && `已追加到第${lastWrite.chapterNumber}章`}
+                  {lastWrite.action === 'rewrite' && `已重写第${lastWrite.chapterNumber}章`}
+                  {lastWrite.action === 'fill' && `已写完第${lastWrite.chapterNumber}章`}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleUndoWrite}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold text-emerald-600 transition hover:bg-emerald-100"
+                >
+                  <Undo2 size={11} />
+                  撤销
+                </button>
+              </div>
+            )}
+            {/* 兜底保存：疑似写了正文但未落库 */}
+            {!sending && pendingSave && (
+              <div className="animate-message-in rounded-lg border border-amber-200 bg-amber-50 p-3">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-700">
+                  <FilePlus size={12} />
+                  检测到本次生成了章节正文，还没有保存到作品库
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleSaveNew}
+                    className="rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-700"
+                  >
+                    保存为新章节
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAppendToCurrent}
+                    disabled={!currentChapterId}
+                    title={currentChapterId ? undefined : '当前没有打开的章节'}
+                    className="rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-700 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    追加到当前章节
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingSave(null)}
+                    className="rounded-md px-2.5 py-1 text-[11px] text-stone-500 transition hover:bg-amber-100/60"
+                  >
+                    仅当作草稿，暂不保存
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -476,8 +974,8 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
       )}
 
       {/* 输入栏 */}
-      <div className="shrink-0 border-t border-stone-200 bg-white px-3 pb-3 pt-2.5">
-        <div className="flex items-end gap-1.5 rounded-lg border border-stone-300 bg-white py-1.5 pl-3 pr-1.5 shadow-sm transition focus-within:border-[var(--c-brand)] focus-within:ring-2 focus-within:ring-[var(--c-brand-soft)]">
+      <div className="shrink-0 border-t border-[var(--c-border)] px-3 pb-3 pt-2.5">
+        <div className="wp2-chat-input">
           <textarea
             id="assistant-chat-input"
             ref={inputRef}
@@ -486,42 +984,85 @@ export default function AssistantChatPanel({ storyId, pendingQuote, onQuoteConsu
             onKeyDown={onKeyDown}
             placeholder={activeQuote ? '关于这段文字，你想问什么？' : '问 AI 任何关于这部作品的问题…'}
             rows={1}
-            className="min-h-[30px] max-h-32 flex-1 resize-none overflow-auto bg-transparent py-1 text-[12px] leading-6 text-stone-800 outline-none placeholder:text-stone-400 disabled:opacity-50"
+            className="min-h-[30px] max-h-32 flex-1 resize-none overflow-auto bg-transparent py-1 text-[12px] leading-6 text-[var(--c-text)] outline-none placeholder:text-[var(--c-text-mute)] disabled:opacity-50"
             disabled={sending}
           />
           <button
-            onClick={sending ? stop : send}
+            onClick={() => (sending ? stop() : send())}
             disabled={!sending && !input.trim()}
-            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-white transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 ${sending
-                ? 'bg-rose-500 hover:bg-rose-600 text-white'
-                : 'bg-[var(--c-brand)] hover:bg-[var(--c-brand-hover)]'
-            }`}
+            className={sending
+              ? 'flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-rose-500 text-white transition hover:bg-rose-600 active:scale-95'
+              : 'wp2-send shrink-0'}
             title={sending ? '停止生成' : '发送（Enter）'}
           >
             {sending ? <Square size={13} /> : <ArrowUp size={16} />}
           </button>
         </div>
       </div>
+
+      {/* 大纲弹窗：卷分组 + 章节号 + 已写/未写状态 */}
+      {outlineOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 p-4"
+          onClick={() => setOutlineOpen(false)}
+        >
+          <div
+            className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border border-stone-200 bg-[var(--c-surface,#fdfcf7)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex h-12 shrink-0 items-center gap-3 border-b border-stone-200 px-5">
+              <ListTree size={15} className="text-[var(--c-brand)]" />
+              <span className="text-sm font-semibold text-stone-900">作品大纲</span>
+              <span className="text-[11px] text-stone-400">
+                {outlineData ? `${outlineData.chapters.length} 章 · 已写 ${outlineData.chapters.filter((c) => (c.novel_content || '').trim()).length} 章` : ''}
+              </span>
+              <button onClick={() => setOutlineOpen(false)} className="ml-auto text-stone-400 transition hover:text-stone-700">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto px-5 py-4">
+              {outlineData === null ? (
+                <div className="flex h-32 items-center justify-center text-stone-400">
+                  <Loader2 size={16} className="animate-spin" />
+                </div>
+              ) : (
+                renderOutlineTree()
+              )}
+            </div>
+            {onOpenWorkflow && (
+              <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-stone-200 px-5">
+                <span className="mr-auto text-[10px] text-stone-400">大纲在创作工作流里可编辑、可让 AI 修改</span>
+                <button
+                  onClick={() => {
+                    setOutlineOpen(false);
+                    onOpenWorkflow();
+                  }}
+                  className="brand-button inline-flex items-center gap-1 px-3 py-1.5 text-xs"
+                >
+                  <ListTree size={12} /> 去工作流编辑
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function MessageBubble({ msg, sending }: {
+function MessageBubble({ msg, sending, toolStatus }: {
   msg: ConversationMessage;
   sending?: boolean;
+  /** 工具执行进度（仅流式中的占位气泡展示） */
+  toolStatus?: string;
 }) {
   const isUser = msg.role === 'user';
+  const streaming = Boolean(sending && msg.id < 0);
   return (
     <div className={`animate-message-in ${isUser ? 'flex justify-end' : 'block'}`}>
-      <div className={isUser ? 'max-w-[78%]' : 'max-w-[94%]'}>
-        {!isUser && (
-          <div className="mb-2 flex items-center gap-2 text-[10px] font-semibold text-stone-400">
-            <span className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--c-brand-faint)] text-[var(--c-brand)]">
-              <Sparkles size={11} strokeWidth={2} />
-            </span>
-            AI 助手
-          </div>
-        )}
+      {/* 用户：纸签；AI：朱批眉批 */}
+      <div className={isUser ? 'wp2-msg-user max-w-[86%]' : 'wp2-msg-ai'}>
+        {!isUser && <div className="wp2-msg-who">副笔 · 朱批</div>}
         {msg.quote && (
           <div className="mb-1.5 rounded-md border border-[var(--c-brand-soft)] bg-[var(--c-brand-faint)] px-2 py-1 text-[10px] leading-snug text-stone-600">
             <div className="mb-0.5 flex items-center gap-1 text-[var(--c-brand)]">
@@ -537,25 +1078,39 @@ function MessageBubble({ msg, sending }: {
             </div>
           </div>
         )}
-        <div
-          className={`${
-            isUser
-              ? 'whitespace-pre-wrap rounded-lg rounded-br-sm bg-[var(--c-brand)] px-3 py-2 text-[11px] leading-5 text-white shadow-sm'
-              : 'text-[12px] leading-6 text-stone-800'
-          }`}
-        >
-          {!isUser && sending && !msg.content.trim() ? (
-            /* Kimi 式：呼吸圆点 */
-            <span className="inline-flex h-5 min-w-[48px] items-center gap-1.5 text-stone-400">
-              <span className="kimi-dot" />
-              <span className="kimi-dot" style={{ animationDelay: '0.18s' }} />
-              <span className="kimi-dot" style={{ animationDelay: '0.36s' }} />
-            </span>
-          ) : (
+        <div className={isUser ? 'whitespace-pre-wrap text-[12px] leading-6' : undefined}>
+          {isUser ? (
+            msg.content
+          ) : !streaming || msg.content.trim() ? (
             <RichContent text={msg.content} />
+          ) : (
+            /* 工具执行中：状态文案；无状态则 Kimi 式呼吸圆点 */
+            toolStatus ? (
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-500">
+                <Loader2 size={11} className="animate-spin text-[var(--c-brand)]" />
+                {toolStatus}
+              </span>
+            ) : (
+              <span className="inline-flex h-5 min-w-[48px] items-center gap-1.5 text-stone-400">
+                <span className="kimi-dot" />
+                <span className="kimi-dot" style={{ animationDelay: '0.18s' }} />
+                <span className="kimi-dot" style={{ animationDelay: '0.36s' }} />
+              </span>
+            )
           )}
         </div>
+        {/* 正文落定后盖一枚「副笔」印；流式中不盖 */}
+        {!isUser && !streaming && msg.content.trim() && (
+          <span className="wp2-msg-stamp">副笔</span>
+        )}
       </div>
+      {/* 已有正文后又开始工具调用（如写完落库）：卡片下方追加状态行 */}
+      {!isUser && streaming && toolStatus && msg.content.trim() && (
+        <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-stone-400">
+          <Loader2 size={10} className="animate-spin text-[var(--c-brand)]" />
+          {toolStatus}
+        </div>
+      )}
     </div>
   );
 }

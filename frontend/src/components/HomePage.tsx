@@ -3,31 +3,19 @@ import { toast } from 'sonner';
 import { motion } from 'motion/react';
 import { AlertTriangle, ArrowRight, BookMarked, BookOpen, Clock3, FileText, Flame, Loader2, PenLine, Plus, Sparkles, Upload, type LucideIcon } from 'lucide-react';
 import {
-  listStories,
-  createStory,
-  updateStory,
-  deleteStory,
-  exportStory,
-  exportStoryAsMarkdown,
-  exportStoryAsTxt,
   importStoryPackage,
-  uploadStoryCover,
   mangaThumbUrl,
   getDashboardStats,
   type Story,
   type DashboardStats,
-  type CreateStoryPayload,
 } from '../api';
 import { getGoals, setGoals } from '../lib/api/goals';
 import { getGraphStatus, type GraphStatus } from '../lib/api/stories';
 import { authStore } from '../lib/auth/authStore';
+import { useStoryShelf } from '../hooks/useStoryShelf';
 import Sidebar, { type SidebarKey } from './Sidebar';
-import NewStoryDialog from './NewStoryDialog';
-import ImportNovelDialog from './ImportNovelDialog';
-import ConfirmDialog from './ConfirmDialog';
 import AppModal from './shared/AppModal';
 import { TrendChart, Heatmap, GoalRing } from './homePage/StatsCharts';
-import { Bookshelf, EditTitleModal } from './homePage/Bookshelf';
 import { HomeTopBar } from './homePage/HomeTopBar';
 import { HomeCreateCard } from './homePage/HomeCreateCard';
 
@@ -39,18 +27,11 @@ interface Props {
 }
 
 export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate, onOpenGenWrite }: Props) {
-  const [stories, setStories] = useState<Story[]>([]);
-  const [loading, setLoading] = useState(true);
+  const shelf = useStoryShelf(onSelectStory);
 
   const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [showNew, setShowNew] = useState(false);
-  const [showImportNovel, setShowImportNovel] = useState(false);
-  const [editing, setEditing] = useState<Story | null>(null);
-  const [exportingId, setExportingId] = useState<number | null>(null);
   const [importingStory, setImportingStory] = useState(false);
   const [importProgress, setImportProgress] = useState<{ message: string; percent?: number } | null>(null);
-  const [uploadingCover, setUploadingCover] = useState<number | null>(null);
-  const [pendingDeleteStoryId, setPendingDeleteStoryId] = useState<number | null>(null);
 
   const [memoryStatus, setMemoryStatus] = useState<GraphStatus | null>(null);
   const [dailyGoal, setDailyGoal] = useState(1000);
@@ -59,7 +40,6 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate, onOp
   const goalCelebrated = useRef(false);
 
   const importFileRef = useRef<HTMLInputElement>(null);
-  const coverFileRef = useRef<HTMLInputElement>(null);
   const todayChars = stats?.today_chars ?? 0;
 
   useEffect(() => {
@@ -74,26 +54,22 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate, onOp
     }
   }, [dailyGoal, todayChars]);
 
-  // ── Load data ────────────────────────────────────────
+  // ── Load stats/goals（书架列表由 useStoryShelf 加载） ──
   useEffect(() => {
     (async () => {
       try {
-        const [list, statsData, goalData] = await Promise.all([
-          listStories(),
+        const [statsData, goalData] = await Promise.all([
           getDashboardStats().catch(() => null),
           getGoals().catch(() => null),
         ]);
-        setStories(list);
         setStats(statsData);
         if (goalData) setDailyGoal(goalData.daily_chars_target);
-      } finally {
-        setLoading(false);
-      }
+      } catch { /* 统计加载失败不阻塞工作台 */ }
     })();
   }, []);
 
   useEffect(() => {
-    const storyId = stories[0]?.id;
+    const storyId = shelf.stories[0]?.id;
     if (!storyId) {
       setMemoryStatus(null);
       return;
@@ -109,79 +85,9 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate, onOp
     return () => {
       active = false;
     };
-  }, [stories]);
+  }, [shelf.stories]);
 
-  // ── Story actions ────────────────────────────────────
-  const handleCreate = async (payload: CreateStoryPayload) => {
-    const s = await createStory(payload);
-    setStories((prev) => [s, ...prev]);
-    onSelectStory(s);
-  };
-
-  const handleEdit = async (id: number, title: string, desc: string) => {
-    const updated = await updateStory(id, { title, description: desc });
-    setStories((prev) => prev.map((s) => (s.id === id ? updated : s)));
-  };
-
-  const handleDelete = (id: number) => {
-    setPendingDeleteStoryId(id);
-  };
-
-  const confirmDeleteStory = async () => {
-    if (!pendingDeleteStoryId) return;
-    const storyId = pendingDeleteStoryId;
-    setPendingDeleteStoryId(null);
-    // 乐观移除
-    setStories((prev) => prev.filter((s) => s.id !== storyId));
-    try {
-      const result = await deleteStory(storyId);
-      if (result.ok) {
-        toast.success('已删除作品');
-      } else {
-        throw new Error('删除未完成，请重试');
-      }
-    } catch (err: any) {
-      toast.error('删除失败', { description: err.message });
-      try {
-        const list = await listStories();
-        setStories(list);
-      } catch { /* ignore */ }
-    }
-  };
-
-  const handleExport = async (s: Story) => {
-    setExportingId(s.id);
-    try {
-      await exportStory(s);
-    } catch (err: any) {
-      toast.error('导出失败', { description: err.message });
-    } finally {
-      setExportingId(null);
-    }
-  };
-
-  const handleExportMd = async (s: Story) => {
-    setExportingId(s.id);
-    try {
-      await exportStoryAsMarkdown(s);
-    } catch (err: any) {
-      toast.error('导出 Markdown 失败', { description: err.message });
-    } finally {
-      setExportingId(null);
-    }
-  };
-
-  const handleExportTxt = async (s: Story) => {
-    setExportingId(s.id);
-    try {
-      await exportStoryAsTxt(s);
-    } catch (err: any) {
-      toast.error('导出纯文本失败', { description: err.message });
-    } finally {
-      setExportingId(null);
-    }
-  };
-
+  // ── 备份恢复（首页顶栏专用；书架操作统一在 useStoryShelf） ──
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -192,47 +98,15 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate, onOp
       const imported = await importStoryPackage(file, (progress) => {
         setImportProgress({ message: progress.message, percent: progress.percent });
       });
-      const list = await listStories();
-      setStories(list);
+      const list = await shelf.reload();
       const fullStory = list.find((s) => s.id === imported.id);
       onSelectStory(fullStory ?? (imported as Story));
-    } catch (err: any) {
-      toast.error('导入失败', { description: err.message });
+    } catch (err: unknown) {
+      toast.error('导入失败', { description: err instanceof Error ? err.message : '未知错误' });
     } finally {
       setImportingStory(false);
       setImportProgress(null);
     }
-  };
-
-  const handleCoverClick = (storyId: number) => {
-    setUploadingCover(storyId);
-    coverFileRef.current?.click();
-  };
-
-  const handleCoverFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || uploadingCover === null) return;
-    const storyId = uploadingCover;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const b64 = (reader.result as string).split(',')[1];
-        const coverPath = await uploadStoryCover(storyId, b64);
-        setStories((prev) =>
-          prev.map((s) => (s.id === storyId ? { ...s, cover_image: coverPath } : s)),
-        );
-      } catch (err: any) {
-        toast.error('上传封面失败', { description: err.message });
-      } finally {
-        setUploadingCover(null);
-      }
-    };
-    reader.onerror = () => {
-      toast.error('读取封面文件失败');
-      setUploadingCover(null);
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
   };
 
   const handleSaveGoal = async () => {
@@ -247,7 +121,7 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate, onOp
   };
 
   // ── Loading screen ────────────────────────────────────
-  if (loading) {
+  if (shelf.loading) {
     return (
       <div className="h-screen flex items-center justify-center text-stone-400">
         <div className="flex flex-col items-center gap-3">
@@ -263,7 +137,7 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate, onOp
   // ── Render ────────────────────────────────────────────
   const totalChars = stats?.total_chars ?? 0;
   const streak = stats?.streak_days ?? 0;
-  const storyCount = stats?.story_count ?? stories.length;
+  const storyCount = stats?.story_count ?? shelf.stories.length;
   const weeklyTrend = stats?.weekly_trend ?? [];
   const heatmap = stats?.heatmap ?? [];
 
@@ -296,13 +170,6 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate, onOp
         className="hidden"
         onChange={handleImportFile}
       />
-      <input
-        ref={coverFileRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={handleCoverFile}
-      />
 
       {importProgress && (
         <div className="fixed inset-x-0 top-4 z-[70] mx-auto w-[calc(100%-32px)] max-w-md rounded-xl bg-white border border-stone-200/80 shadow-lg px-4 py-3 animate-fade-in-up">
@@ -334,8 +201,8 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate, onOp
           totalChars={totalChars}
           todayChars={todayChars}
           dailyGoal={dailyGoal}
-          onCreateStory={() => setShowNew(true)}
-          onImportNovel={() => setShowImportNovel(true)}
+          onCreateStory={() => shelf.openNew()}
+          onImportNovel={shelf.openImport}
           onRestoreBackup={() => importFileRef.current?.click()}
           restoringBackup={importingStory}
         />
@@ -343,11 +210,11 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate, onOp
         <main className="flex-1 overflow-y-auto px-4 sm:px-7 lg:px-10 py-5 sm:py-7 space-y-8">
           {onOpenGenWrite && <HomeCreateCard onStart={onOpenGenWrite} />}
           <ContinueWritingHero
-            story={stories[0] ?? null}
+            story={shelf.stories[0] ?? null}
             memoryStatus={memoryStatus}
             onSelect={onSelectStory}
-            onCreate={() => setShowNew(true)}
-            onImport={() => setShowImportNovel(true)}
+            onCreate={() => shelf.openNew()}
+            onImport={shelf.openImport}
           />
 
           <section aria-labelledby="writing-overview-title">
@@ -376,19 +243,6 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate, onOp
             </div>
           </section>
 
-          <Bookshelf
-            stories={stories}
-            onSelect={onSelectStory}
-            onCreate={() => setShowNew(true)}
-            onEdit={setEditing}
-            onDelete={handleDelete}
-            onExport={handleExport}
-            onExportMd={handleExportMd}
-            onExportTxt={handleExportTxt}
-            onCover={handleCoverClick}
-            exportingId={exportingId}
-          />
-
           {(weeklyTrend.length > 0 || heatmap.length > 0) && (
             <section aria-labelledby="writing-rhythm-title">
               <div className="mb-3">
@@ -404,25 +258,7 @@ export default function HomePage({ onSelectStory, onOpenApiKey, onNavigate, onOp
         </main>
       </div>
 
-      <NewStoryDialog open={showNew} onClose={() => setShowNew(false)} onCreate={handleCreate} />
-      <ImportNovelDialog
-        open={showImportNovel}
-        onClose={() => setShowImportNovel(false)}
-        onImported={(story) => {
-          setStories((prev) => [story, ...prev.filter((item) => item.id !== story.id)]);
-          onSelectStory(story);
-        }}
-      />
-      <EditTitleModal story={editing} onClose={() => setEditing(null)} onSave={handleEdit} />
-      <ConfirmDialog
-        open={Boolean(pendingDeleteStoryId)}
-        title="删除作品"
-        message="确定要删除这部作品吗？所有章节和漫画都会被永久删除。"
-        confirmText="删除"
-        danger
-        onConfirm={confirmDeleteStory}
-        onCancel={() => setPendingDeleteStoryId(null)}
-      />
+      {shelf.dialogs}
 
       {/* 目标设置：统一使用 AppModal 弹窗体系 */}
       {showGoalModal && (

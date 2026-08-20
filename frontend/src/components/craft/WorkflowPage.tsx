@@ -1,40 +1,52 @@
 /**
- * 六阶段创作工作流页（借鉴 novel-writer 完整方法论）。
+ * 五阶段创作工作流页（借鉴 novel-writer 完整方法论）。
  *
- * 阶段：需求采集 → 角色 DNA → 故事大纲 → 情绪节拍 → 正文创作 → 分层润色。
+ * 阶段：需求采集 → 角色 DNA → 故事大纲 → 情绪节拍 → 正文创作。
  * 方法论 checklist 从 novel-writer 的 references（planning / commercial-mode /
  * shuanwen-tech / writing-and-revision）提炼，固化在页面上；创作材料存后端 craft_docs。
+ * 角色 DNA / 情绪节拍支持 AI 一键生成（基于确认表 + 大纲），生成后可直接编辑。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   Activity,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
+  BookOpenCheck,
   Check,
   ClipboardList,
   Globe,
   ListTree,
   Loader2,
   PenLine,
+  Plus,
+  Save,
+  ScanSearch,
   Sparkles,
+  Trash2,
+  Undo2,
   UserRound,
-  Wand2,
 } from 'lucide-react';
 import {
   listChapters,
-  updateChapterContent,
   type Chapter,
   type Story,
 } from '../../api';
-import { getOutline } from '../../lib/api/outlines';
+import {
+  checkOutline,
+  getOutline,
+  reviseOutline,
+  saveOutline,
+  type OutlineCheckResponse,
+} from '../../lib/api/outlines';
 import {
   fetchCraftDoc,
-  runLayeredRevision,
+  generateCraftDoc,
   saveCraftDoc,
   type CraftKind,
 } from '../../lib/api/craft';
-import { Spinner } from '../market/loading';
 
 interface Props {
   story: Story;
@@ -43,7 +55,6 @@ interface Props {
   onOpenWriter: () => void;
   /** 打开世界观（作品分析） */
   onOpenWorld: () => void;
-  onOpenApiKey: () => void;
 }
 
 const STAGES: { key: string; label: string; icon: React.ComponentType<{ size?: number }> }[] = [
@@ -52,7 +63,7 @@ const STAGES: { key: string; label: string; icon: React.ComponentType<{ size?: n
   { key: 'outline', label: '故事大纲', icon: ListTree },
   { key: 'beats', label: '情绪节拍', icon: Activity },
   { key: 'draft', label: '正文创作', icon: PenLine },
-  { key: 'revise', label: '分层润色', icon: Wand2 },
+  { key: 'progress', label: '进度账本', icon: BookOpenCheck },
 ];
 
 // ─── 方法论清单（从 novel-writer references 提炼） ────────
@@ -97,9 +108,19 @@ const DNA_TEMPLATE = `# 角色 DNA 档案
 const BEATS_TEMPLATE = `# 情绪节拍表
 
 > 商业网文：锯齿上行情绪曲线，首章强度 ≥7；章末钩子在「悬念揭示 / 危机逼近 / 选择两难 / 身份反转 / 目标升级 / 情绪决裂」间轮换，不连续两章同款，不用「他不知道的是」式悬念。
+> 角色出场纪律：角色按计划逐章登场，未登场角色（尤其大反派）不得提前出现名字。
+> 卷级结构：一卷 = 一个卷目标 + 一个卷级对手 + 一次卷末大高潮，对手层级逐卷升级。
+
+## 第1卷：{卷名}（卷级节拍）
+- 卷目标：
+- 卷级对手（层级与主角的差距）：
+- 卷末大高潮（具体事件）：
+- 本卷情绪走向 {值1~10} → {值1~10}：
+- 本卷章节节奏（哪几章推进 / 哪章打脸 / 哪章蓄势）：
 
 ## 第1章（目标 {字数} 字 · 视角：{视角}）
 - 核心事件：
+- 本章出场角色：
 - 起始情绪 {值1~10} → 结束情绪 {值1~10}
 - 价值转折：
 - 本章必须发生的选择 / 代价：
@@ -119,17 +140,9 @@ const GOLDEN_THREE_CHECKLIST = [
   { group: '第三章', items: ['抛出第一个中期目标 + 第一个强敌'] },
 ];
 
-const REVISION_LAYERS = [
-  { key: 'immersive', label: '1. 代入感润色', desc: '加法：补视角感知、即时情绪、身体感官、人味句', always: true },
-  { key: 'deai', label: '2. 去 AI 味润色', desc: '减法：删模具句、工整对照、机械排比、复述性心理', always: true },
-  { key: 'pace', label: '3. 节奏压缩', desc: '合并重复信息、缩短无效对话、删无功能环境', always: true },
-  { key: 'dialogue', label: '4. 对话优化', desc: '身份差异、潜台词、攻防，不用整齐一问一答', always: false },
-  { key: 'environment', label: '5. 环境与心理', desc: '环境参与剧情；心理承担判断与欲望', always: false },
-];
-
 // ─── 主组件 ────────────────────────────────────────────
 
-export default function WorkflowPage({ story, onBack, onOpenWriter, onOpenWorld, onOpenApiKey }: Props) {
+export default function WorkflowPage({ story, onBack, onOpenWriter, onOpenWorld }: Props) {
   const [stageIdx, setStageIdx] = useState(0);
 
   return (
@@ -186,7 +199,7 @@ export default function WorkflowPage({ story, onBack, onOpenWriter, onOpenWorld,
           {stageIdx === 2 && <OutlineStage story={story} />}
           {stageIdx === 3 && <BeatsStage story={story} />}
           {stageIdx === 4 && <DraftStage story={story} onOpenWriter={onOpenWriter} />}
-          {stageIdx === 5 && <ReviseStage story={story} onOpenApiKey={onOpenApiKey} />}
+          {stageIdx === 5 && <ProgressStage story={story} />}
         </div>
       </div>
     </div>
@@ -236,14 +249,18 @@ function DocEditor({
   kind,
   template,
   height = '420px',
+  onGenerate,
 }: {
   story: Story;
   kind: CraftKind;
   template: string;
   height?: string;
+  /** AI 一键生成：返回完整 Markdown 内容，生成后自动填入并保存 */
+  onGenerate?: () => Promise<string>;
 }) {
   const [content, setContent] = useState<string | null>(null);
   const [saving, setSaving] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [generating, setGenerating] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -284,6 +301,21 @@ function DocEditor({
     saveTimer.current = setTimeout(() => persist(value), 1200);
   };
 
+  const handleGenerate = async () => {
+    if (!onGenerate || generating) return;
+    setGenerating(true);
+    try {
+      const text = await onGenerate();
+      setContent(text);
+      persist(text);
+      toast.success('已生成，可继续修改');
+    } catch (err: unknown) {
+      toast.error('生成失败', { description: err instanceof Error ? err.message : '未知错误' });
+    } finally {
+      setGenerating(false);
+    }
+  };
+
   if (content === null) {
     return (
       <div className="rounded-xl border border-stone-200/80 bg-white p-6 flex items-center justify-center gap-2 text-[13px] text-stone-400">
@@ -298,15 +330,27 @@ function DocEditor({
         <span className="text-[11px] text-stone-400">
           {saving === 'saving' ? '保存中…' : saving === 'saved' ? '已自动保存' : '自动保存（1.2s 防抖）'}
         </span>
-        <button
-          onClick={() => {
-            if (saveTimer.current) clearTimeout(saveTimer.current);
-            persist(content);
-          }}
-          className="text-[11px] px-2.5 py-1 rounded-md border border-stone-200 text-stone-500 hover:border-emerald-300 hover:text-emerald-700 transition"
-        >
-          立即保存
-        </button>
+        <div className="flex items-center gap-2">
+          {onGenerate && (
+            <button
+              onClick={() => void handleGenerate()}
+              disabled={generating}
+              className="brand-button inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] disabled:opacity-50"
+            >
+              {generating ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+              {generating ? '生成中…' : 'AI 一键生成'}
+            </button>
+          )}
+          <button
+            onClick={() => {
+              if (saveTimer.current) clearTimeout(saveTimer.current);
+              persist(content);
+            }}
+            className="text-[11px] px-2.5 py-1 rounded-md border border-stone-200 text-stone-500 hover:border-emerald-300 hover:text-emerald-700 transition"
+          >
+            立即保存
+          </button>
+        </div>
       </div>
       <textarea
         value={content}
@@ -445,15 +489,109 @@ function DnaStage({ story }: { story: Story }) {
         </>
       }
     >
-      <DocEditor story={story} kind="dna" template={DNA_TEMPLATE} />
+      <DocEditor
+        story={story}
+        kind="dna"
+        template={DNA_TEMPLATE}
+        onGenerate={async () => (await generateCraftDoc(story.id, 'dna')).content}
+      />
     </StageShell>
   );
 }
 
-// ═══════════════ 阶段 3：故事大纲 ═══════════════
+// ═══════════════ 阶段 3：故事大纲（可编辑） ═══════════════
+
+type OutlineNodeLite = { id: string; text: string; parentId: string | null; order: number };
+
+/** 大纲树行：文本编辑 + 增删移操作 */
+function OutlineRow({
+  node,
+  isTop,
+  editing,
+  editText,
+  onStartEdit,
+  onEditText,
+  onCommitEdit,
+  onAddChild,
+  onAddSibling,
+  onMoveUp,
+  onMoveDown,
+  onRemove,
+}: {
+  node: OutlineNodeLite;
+  isTop: boolean;
+  editing: boolean;
+  editText: string;
+  onStartEdit: () => void;
+  onEditText: (v: string) => void;
+  onCommitEdit: () => void;
+  onAddChild: () => void;
+  onAddSibling: () => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <li className="group flex items-start gap-2 text-[12.5px]">
+      <span className={`mt-1.5 h-1.5 w-1.5 rounded-full shrink-0 ${isTop ? 'bg-emerald-600' : 'bg-emerald-400'}`} />
+      {editing ? (
+        <input
+          autoFocus
+          value={editText}
+          onChange={(e) => onEditText(e.target.value)}
+          onBlur={onCommitEdit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+            if (e.key === 'Escape') onCommitEdit();
+          }}
+          className="flex-1 min-w-0 rounded border border-emerald-300 px-1.5 py-0.5 text-[12.5px] focus:outline-none focus:ring-2 focus:ring-emerald-200"
+        />
+      ) : (
+        <span
+          onClick={onStartEdit}
+          title="点击编辑"
+          className={`flex-1 min-w-0 cursor-text rounded px-1 py-0.5 transition hover:bg-stone-50 ${isTop ? 'font-semibold text-stone-800' : 'text-stone-600'}`}
+        >
+          {node.text}
+        </span>
+      )}
+      <span className="hidden group-hover:inline-flex items-center gap-0.5 shrink-0">
+        <IconBtn title="添加子节点" onClick={onAddChild}><Plus size={11} /></IconBtn>
+        <IconBtn title="添加同级节点" onClick={onAddSibling}><ArrowDown size={11} /></IconBtn>
+        <IconBtn title="上移" onClick={onMoveUp}><ArrowUp size={11} /></IconBtn>
+        <IconBtn title="下移" onClick={onMoveDown}><ArrowDown size={11} /></IconBtn>
+        <IconBtn title="删除（含子节点）" danger onClick={onRemove}><Trash2 size={11} /></IconBtn>
+      </span>
+    </li>
+  );
+}
+
+function IconBtn({ title, onClick, danger, children }: {
+  title: string; onClick: () => void; danger?: boolean; children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      title={title}
+      className={`rounded p-1 transition ${danger ? 'text-stone-300 hover:bg-rose-50 hover:text-rose-500' : 'text-stone-300 hover:bg-stone-100 hover:text-stone-600'}`}
+    >
+      {children}
+    </button>
+  );
+}
 
 function OutlineStage({ story }: { story: Story }) {
-  const [nodes, setNodes] = useState<{ id: string; text: string; parentId: string | null; order: number }[] | null>(null);
+  const [nodes, setNodes] = useState<OutlineNodeLite[] | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [revising, setRevising] = useState(false);
+  const [reviseInput, setReviseInput] = useState('');
+  const [reviseOpen, setReviseOpen] = useState(false);
+  const [undoNodes, setUndoNodes] = useState<OutlineNodeLite[] | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkResult, setCheckResult] = useState<OutlineCheckResponse | null>(null);
+  const [checkError, setCheckError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -468,6 +606,127 @@ function OutlineStage({ story }: { story: Story }) {
       cancelled = true;
     };
   }, [story.id]);
+
+  const childrenOf = (parentId: string | null) =>
+    (nodes ?? [])
+      .filter((n) => n.parentId === parentId)
+      .sort((a, b) => a.order - b.order);
+
+  const updateNode = (id: string, text: string) => {
+    setNodes((prev) => (prev ?? []).map((n) => (n.id === id ? { ...n, text } : n)));
+  };
+
+  const commitEdit = () => {
+    if (editingId !== null && editText.trim()) updateNode(editingId, editText.trim());
+    setEditingId(null);
+  };
+
+  const newId = () => `n${Date.now().toString(36)}${Math.floor(Math.random() * 999)}`;
+
+  const addChild = (parentId: string) => {
+    const siblings = childrenOf(parentId);
+    const node: OutlineNodeLite = { id: newId(), text: '新节点', order: siblings.length, parentId };
+    setNodes((prev) => [...(prev ?? []), node]);
+  };
+
+  const addSibling = (id: string) => {
+    const me = (nodes ?? []).find((n) => n.id === id);
+    if (!me) return;
+    const siblings = childrenOf(me.parentId);
+    const idx = siblings.findIndex((s) => s.id === id);
+    const node: OutlineNodeLite = { id: newId(), text: '新节点', order: idx + 1, parentId: me.parentId };
+    const after = siblings.slice(idx + 1).map((s) => ({ ...s, order: s.order + 1 }));
+    setNodes((prev) => {
+      const others = (prev ?? []).filter((n) => n.id !== id && !after.some((a) => a.id === n.id));
+      return [...others, { ...me }, node, ...after];
+    });
+  };
+
+  const removeNode = (id: string) => {
+    const doomed = new Set<string>([id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const n of nodes ?? []) {
+        if (n.parentId && doomed.has(n.parentId) && !doomed.has(n.id)) {
+          doomed.add(n.id);
+          grew = true;
+        }
+      }
+    }
+    setNodes((prev) => (prev ?? []).filter((n) => !doomed.has(n.id)));
+  };
+
+  const move = (id: string, dir: -1 | 1) => {
+    setNodes((prev) => {
+      const me = (prev ?? []).find((n) => n.id === id);
+      if (!me) return prev;
+      const siblings = (prev ?? [])
+        .filter((n) => n.parentId === me.parentId)
+        .sort((a, b) => a.order - b.order);
+      const idx = siblings.findIndex((s) => s.id === id);
+      const swapWith = siblings[idx + dir];
+      if (!swapWith) return prev;
+      const map = new Map(prev?.map((n) => [n.id, n]));
+      map.set(me.id, { ...me, order: swapWith.order });
+      map.set(swapWith.id, { ...swapWith, order: me.order });
+      return prev?.map((n) => map.get(n.id) ?? n) ?? prev;
+    });
+  };
+
+  const handleSave = async () => {
+    if (!nodes) return;
+    setSaving(true);
+    try {
+      await saveOutline(story.id, nodes);
+      setUndoNodes(null);
+      toast.success('大纲已保存');
+    } catch (err: unknown) {
+      toast.error('保存失败', { description: err instanceof Error ? err.message : '未知错误' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRevise = async () => {
+    const instruction = reviseInput.trim();
+    if (!instruction || !nodes) return;
+    setRevising(true);
+    try {
+      const res = await reviseOutline(story.id, instruction);
+      setUndoNodes(nodes);
+      setNodes(res.nodes);
+      setReviseInput('');
+      setReviseOpen(false);
+      toast.success('大纲已按意见修订，可继续编辑或撤销');
+    } catch (err: unknown) {
+      toast.error('修订失败', { description: err instanceof Error ? err.message : '未知错误' });
+    } finally {
+      setRevising(false);
+    }
+  };
+
+  const handleUndo = () => {
+    if (!undoNodes) return;
+    setNodes(undoNodes);
+    setUndoNodes(null);
+    toast.info('已还原到修订前的大纲');
+  };
+
+  const handleCheck = async () => {
+    if (!nodes) return;
+    setChecking(true);
+    setCheckError('');
+    setCheckResult(null);
+    try {
+      const res = await checkOutline(story.id);
+      setCheckResult(res);
+    } catch (err: unknown) {
+      setCheckError(err instanceof Error ? err.message : '检查失败');
+    } finally {
+      setChecking(false);
+    }
+  };
 
   return (
     <StageShell
@@ -487,28 +746,144 @@ function OutlineStage({ story }: { story: Story }) {
       }
     >
       <div className="rounded-xl border border-stone-200/80 bg-white p-5">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-[13px] font-bold text-stone-800">当前大纲</h3>
-          <span className="text-[11px] text-stone-400">大纲树在「长篇写作 → 设定」中编辑，这里用于对照自检</span>
+        <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
+          <h3 className="text-[13px] font-bold text-stone-800">当前大纲（可直接编辑）</h3>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setReviseOpen((v) => !v)}
+              className="ghost-button inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px]"
+              title="告诉 AI 想怎么改大纲"
+            >
+              <Sparkles size={12} /> AI 帮我改大纲
+            </button>
+            <button
+              onClick={() => void handleCheck()}
+              disabled={checking}
+              className="ghost-button inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px]"
+              title="对比大纲计划与已写章节"
+            >
+              {checking ? <Loader2 size={12} className="animate-spin" /> : <ScanSearch size={12} />}
+              一致性检查
+            </button>
+            {undoNodes && (
+              <button onClick={handleUndo} className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] rounded-md bg-amber-50 border border-amber-200 text-amber-700 hover:bg-amber-100 transition">
+                <Undo2 size={12} /> 撤销修订
+              </button>
+            )}
+            <button
+              onClick={() => void handleSave()}
+              disabled={saving || nodes === null}
+              className="brand-button inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] disabled:opacity-50"
+            >
+              {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
+              保存大纲
+            </button>
+          </div>
         </div>
+
+        {reviseOpen && (
+          <div className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
+            <div className="text-[11px] font-semibold text-emerald-700 mb-1.5">告诉 AI 你想怎么改大纲</div>
+            <textarea
+              value={reviseInput}
+              onChange={(e) => setReviseInput(e.target.value)}
+              rows={2}
+              placeholder="如：把第5章改成女主主动退婚，后续冲突围绕家族产业展开；或：在第二卷增加一个神秘组织作为背后黑手"
+              className="w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-2 text-[12px] focus:outline-none focus:ring-2 focus:ring-emerald-300 resize-y"
+            />
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                onClick={() => void handleRevise()}
+                disabled={revising || !reviseInput.trim()}
+                className="brand-button inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] disabled:opacity-50"
+              >
+                {revising ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                {revising ? '修订中…' : '按意见修订'}
+              </button>
+              <button onClick={() => setReviseOpen(false)} className="ghost-button px-3 py-1.5 text-[11px]">取消</button>
+            </div>
+          </div>
+        )}
+
+        {checkResult && (
+          <div className="mb-3 rounded-lg border border-sky-200 bg-sky-50/60 p-3">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-[11px] font-semibold text-sky-700">大纲与正文一致性报告</span>
+              <button onClick={() => setCheckResult(null)} className="text-sky-400 hover:text-sky-700 text-[11px]">关闭</button>
+            </div>
+            <div className="text-[12px] text-sky-900 mb-1.5">{checkResult.summary}</div>
+            {checkResult.issues.length > 0 && (
+              <ul className="space-y-1">
+                {checkResult.issues.map((it, i) => (
+                  <li key={i} className="text-[11.5px] text-sky-800 leading-5 flex gap-1.5">
+                    <span className="shrink-0 text-sky-400">·</span>
+                    <span>
+                      {it.chapter_number != null && <b>第{it.chapter_number}章</b>}
+                      {it.outline_node ? `（大纲：${it.outline_node}）` : ''} {it.issue}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {checkResult.issues.length === 0 && (
+              <div className="text-[11.5px] text-sky-700">正文与大纲计划一致，没有发现偏差。</div>
+            )}
+          </div>
+        )}
+        {checkError && <div className="mb-3 text-[11.5px] text-rose-500">{checkError}</div>}
+
         {nodes === null ? (
           <div className="py-10 flex items-center justify-center gap-2 text-[13px] text-stone-400">
             <Loader2 size={14} className="animate-spin" /> 加载大纲…
           </div>
         ) : nodes.length === 0 ? (
           <div className="py-10 text-center text-[13px] text-stone-400">
-            还没有大纲。市场扫榜建书会自动生成前 3 章大纲，或在写作页手动编写。
+            还没有大纲。市场扫榜建书会自动生成前 3 章大纲，或用「AI 帮我改大纲」输入整体构思生成。
           </div>
         ) : (
-          <ul className="space-y-2">
-            {nodes.map((n) => (
-              <li key={n.id} className={`flex items-start gap-2 text-[12.5px] ${n.parentId ? 'pl-6 text-stone-600' : 'font-semibold text-stone-800'}`}>
-                <span className={`mt-1.5 h-1.5 w-1.5 rounded-full shrink-0 ${n.parentId ? 'bg-emerald-400' : 'bg-emerald-600'}`} />
-                {n.text}
-              </li>
+          <ul className="space-y-1.5">
+            {childrenOf(null).map((top) => (
+              <div key={top.id}>
+                <OutlineRow
+                  node={top}
+                  isTop
+                  editing={editingId === top.id}
+                  editText={editText}
+                  onStartEdit={() => { setEditingId(top.id); setEditText(top.text); }}
+                  onEditText={setEditText}
+                  onCommitEdit={commitEdit}
+                  onAddChild={() => addChild(top.id)}
+                  onAddSibling={() => addSibling(top.id)}
+                  onMoveUp={() => move(top.id, -1)}
+                  onMoveDown={() => move(top.id, 1)}
+                  onRemove={() => removeNode(top.id)}
+                />
+                <ul className="mt-1 space-y-1 pl-6">
+                  {childrenOf(top.id).map((child) => (
+                    <OutlineRow
+                      key={child.id}
+                      node={child}
+                      isTop={false}
+                      editing={editingId === child.id}
+                      editText={editText}
+                      onStartEdit={() => { setEditingId(child.id); setEditText(child.text); }}
+                      onEditText={setEditText}
+                      onCommitEdit={commitEdit}
+                      onAddChild={() => addChild(child.id)}
+                      onAddSibling={() => addSibling(child.id)}
+                      onMoveUp={() => move(child.id, -1)}
+                      onMoveDown={() => move(child.id, 1)}
+                      onRemove={() => removeNode(child.id)}
+                    />
+                  ))}
+                </ul>
+              </div>
             ))}
           </ul>
         )}
+        <p className="text-[11px] text-stone-400 mt-3 pt-3 border-t border-stone-100 leading-5">
+          顶层节点 = 卷；子节点 = 章节。点击文字直接编辑，悬停行出现增删移按钮。改动后记得保存。
+        </p>
       </div>
     </StageShell>
   );
@@ -537,13 +912,58 @@ function BeatsStage({ story }: { story: Story }) {
         </>
       }
     >
-      <DocEditor story={story} kind="beats" template={BEATS_TEMPLATE} height="460px" />
+      <DocEditor
+        story={story}
+        kind="beats"
+        template={BEATS_TEMPLATE}
+        height="460px"
+        onGenerate={async () => (await generateCraftDoc(story.id, 'beats')).content}
+      />
+    </StageShell>
+  );
+}
+
+// ═══════════════ 阶段 6：进度账本 ═══════════════
+
+const PROGRESS_TEMPLATE = `# 创作进度账本
+
+（每写完 5 章，AI 会在对话中自动追加一节进度更新；这里也可手动查看/编辑）
+
+## 进度更新
+- 已完成章数：
+- 最近剧情停点：
+- 人物状态（位置/伤势/资源/关系/已知信息）：
+- 能力状态（解锁/限制/代价）：
+- 伏笔账本（埋设/推进/回收）：
+- 续写入口（下一章标题/场景/必须承接的动作）：
+`;
+
+function ProgressStage({ story }: { story: Story }) {
+  return (
+    <StageShell
+      guide={
+        <>
+          <GuideTitle>进度账本规则（long-form-continuity）</GuideTitle>
+          <GuideList items={[
+            '每写完 5 章追加一节：人物状态、能力、伏笔账本、续写入口',
+            '记录可恢复创作的事实：站位、手中物件、最后一句话',
+            '写下一章前自动注入最新进度，照续写入口承接，不重复交代',
+            '长篇不崩的地基：账本随写作生长，不靠记忆补写',
+          ]} />
+        </>
+      }
+    >
+      <DocEditor
+        story={story}
+        kind="progress"
+        template={PROGRESS_TEMPLATE}
+        height="460px"
+      />
     </StageShell>
   );
 }
 
 // ═══════════════ 阶段 5：正文创作 ═══════════════
-
 function DraftStage({ story, onOpenWriter }: { story: Story; onOpenWriter: () => void }) {
   const [chapters, setChapters] = useState<Chapter[] | null>(null);
 
@@ -578,7 +998,17 @@ function DraftStage({ story, onOpenWriter }: { story: Story; onOpenWriter: () =>
       <div className="rounded-xl border border-stone-200/80 bg-white p-5">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-[13px] font-bold text-stone-800">章节进度</h3>
-          <button onClick={onOpenWriter} className="brand-button inline-flex items-center gap-1.5 px-3.5 py-2 text-xs">
+          <button
+            onClick={() => {
+              // 打开写作页后由 AI 对话自动撰写第一章（读大纲 + 创作材料）
+              localStorage.setItem('lazilynovel.pendingChatGen', JSON.stringify({
+                storyId: story.id,
+                message: '请根据创作材料（角色 DNA、情绪节拍表）和大纲，开始撰写第一章。',
+              }));
+              onOpenWriter();
+            }}
+            className="brand-button inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
+          >
             <PenLine size={13} /> 打开写作页
           </button>
         </div>
@@ -608,172 +1038,6 @@ function DraftStage({ story, onOpenWriter }: { story: Story; onOpenWriter: () =>
         <p className="text-[11px] text-stone-400 mt-3 pt-3 border-t border-stone-100 leading-5">
           每章写完后人工通读：视角、因果、数字常识、对话声音与动作复用。
         </p>
-      </div>
-    </StageShell>
-  );
-}
-
-// ═══════════════ 阶段 6：分层润色 ═══════════════
-
-function ReviseStage({ story, onOpenApiKey }: { story: Story; onOpenApiKey: () => void }) {
-  const [chapters, setChapters] = useState<Chapter[]>([]);
-  const [chapterId, setChapterId] = useState<number | null>(null);
-  const [checked, setChecked] = useState<string[]>(['immersive', 'deai', 'pace']);
-  const [running, setRunning] = useState(false);
-  const [revised, setRevised] = useState<string | null>(null);
-  const [applying, setApplying] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    void listChapters(story.id).then((chs) => {
-      if (cancelled) return;
-      setChapters(chs);
-      const lastWritten = [...chs].reverse().find((c) => (c.novel_content || '').trim());
-      setChapterId(lastWritten?.id ?? chs[0]?.id ?? null);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [story.id]);
-
-  const chapter = chapters.find((c) => c.id === chapterId) ?? null;
-  const original = chapter ? (chapter.novel_content || '').replace(/<[^>]+>/g, '') : '';
-
-  const run = useCallback(async () => {
-    if (!chapter) return;
-    setRunning(true);
-    setRevised(null);
-    try {
-      const layers = REVISION_LAYERS.filter((l) => checked.includes(l.key)).map((l) => l.key);
-      const res = await runLayeredRevision({ storyId: story.id, html: chapter.novel_content || '', layers });
-      setRevised(res.html);
-      toast.success('润色完成', { description: '对比原文与润色结果，确认后再应用' });
-    } catch (err) {
-      toast.error('润色失败', { description: err instanceof Error ? err.message : '未知错误' });
-      if (err instanceof Error && /文本模型|api key/i.test(err.message)) onOpenApiKey();
-    } finally {
-      setRunning(false);
-    }
-  }, [chapter, checked, story.id, onOpenApiKey]);
-
-  const apply = useCallback(async () => {
-    if (!chapter || !revised) return;
-    setApplying(true);
-    try {
-      await updateChapterContent(chapter.id, revised);
-      toast.success('已应用到章节');
-      setRevised(null);
-    } catch (err) {
-      toast.error('应用失败', { description: err instanceof Error ? err.message : '未知错误' });
-    } finally {
-      setApplying(false);
-    }
-  }, [chapter, revised]);
-
-  return (
-    <StageShell
-      guide={
-        <>
-          <GuideTitle>分层润色（顺序不可变）</GuideTitle>
-          <p className="text-[11px] text-stone-400 leading-5 mb-2">商业网文必须执行前三层；文学模式也做去 AI 味检查。</p>
-          <GuideList items={REVISION_LAYERS.map((l) => `${l.label}：${l.desc}`)} />
-          <p className="text-[11px] text-stone-400 leading-5 mt-3">
-            润色不改变剧情事实：人物、事件、因果、章末事件原样保留，字数变化 ±10%。
-          </p>
-        </>
-      }
-    >
-      <div className="rounded-xl border border-stone-200/80 bg-white p-5 space-y-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <select
-            value={chapterId ?? ''}
-            onChange={(e) => {
-              setChapterId(Number(e.target.value));
-              setRevised(null);
-            }}
-            className="h-9 rounded-lg border border-stone-200 bg-white px-3 text-[13px] text-stone-700 focus:outline-none focus:ring-2 focus:ring-emerald-200"
-          >
-            {chapters.map((c) => (
-              <option key={c.id} value={c.id}>
-                第{c.chapter_number}章 {c.title || ''}
-              </option>
-            ))}
-          </select>
-          <div className="flex flex-wrap gap-1.5">
-            {REVISION_LAYERS.map((l) => (
-              <button
-                key={l.key}
-                onClick={() =>
-                  setChecked((prev) => (prev.includes(l.key) ? prev.filter((k) => k !== l.key) : [...prev, l.key]))
-                }
-                className={`px-2.5 py-1 rounded-full text-[11px] transition border ${
-                  checked.includes(l.key)
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-700 font-semibold'
-                    : 'bg-white border-stone-200 text-stone-400'
-                }`}
-              >
-                {l.label}
-              </button>
-            ))}
-          </div>
-          <button
-            onClick={() => void run()}
-            disabled={running || !chapter}
-            className="brand-button inline-flex items-center gap-1.5 px-4 py-2 text-xs"
-          >
-            {running ? <Spinner size={12} /> : <Sparkles size={13} />}
-            {running ? '润色中…' : `执行 ${checked.length} 层润色`}
-          </button>
-        </div>
-
-        {!chapter && (
-          <p className="text-[12px] text-stone-400 py-6 text-center">还没有章节，先去正文创作阶段写一章</p>
-        )}
-
-        {chapter && (running || revised) && (
-          <div className="grid md:grid-cols-2 gap-4 animate-fade-in">
-            <div>
-              <div className="text-[11px] font-semibold text-stone-400 mb-1.5">原文（{original.length} 字）</div>
-              <div className="rounded-lg border border-stone-100 bg-stone-50 p-3 max-h-[420px] overflow-y-auto text-[12px] leading-6 text-stone-600 whitespace-pre-wrap">
-                {original}
-              </div>
-            </div>
-            <div>
-              <div className="text-[11px] font-semibold text-emerald-600 mb-1.5">润色后</div>
-              {running ? (
-                <div className="rounded-lg border border-emerald-100 bg-emerald-50/50 p-3 max-h-[420px] overflow-y-auto">
-                  <div className="flex flex-col items-center justify-center h-40 gap-3">
-                    <div className="relative w-8 h-8">
-                      <div className="absolute inset-0 rounded-full border-2 border-emerald-100" />
-                      <div className="absolute inset-0 rounded-full border-2 border-emerald-500 border-t-transparent animate-spin" />
-                    </div>
-                    <span className="text-[11.5px] text-emerald-700 animate-pulse">按层次顺序润色中…</span>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className="rounded-lg border border-emerald-100 bg-white p-3 max-h-[420px] overflow-y-auto text-[12px] leading-6 text-stone-700 whitespace-pre-wrap">
-                    {revised?.replace(/<[^>]+>/g, '')}
-                  </div>
-                  <button
-                    onClick={() => void apply()}
-                    disabled={applying}
-                    className="brand-button inline-flex items-center gap-1.5 px-3.5 py-2 text-xs mt-2.5"
-                  >
-                    {applying ? <Spinner size={12} /> : <Check size={13} />}
-                    {applying ? '应用中…' : '应用到章节'}
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
-        {chapter && !running && !revised && (
-          <p className="text-[12px] text-stone-400 leading-6 py-4">
-            选择章节与润色层次后点击执行。前三层（代入感 / 去 AI 味 / 节奏）是商业网文必做层；润色结果先预览、确认无误后再应用到章节。
-          </p>
-        )}
       </div>
     </StageShell>
   );

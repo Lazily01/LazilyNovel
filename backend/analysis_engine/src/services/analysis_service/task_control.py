@@ -1,0 +1,177 @@
+"""Task lifecycle control (start/resume/pause/cancel) and progress helpers."""
+
+import asyncio
+import logging
+import time
+import uuid
+
+from src.db import analysis_task_store, entity_dictionary_store
+
+from .connection import manager
+from .support import _active_endpoint
+
+logger = logging.getLogger(__name__)
+
+
+class TaskControlMixin:
+
+    def get_live_timing(self, novel_id: str) -> dict | None:
+        """Return live timing stats for a running analysis, or None."""
+        return self._live_timing.get(novel_id)
+
+    def get_retry_progress(self, novel_id: str) -> dict | None:
+        """Return retry progress for a novel, or None."""
+        return self._retry_progress.get(novel_id)
+
+    def get_retrying_novel_ids(self) -> list[str]:
+        """Return novel IDs with active retries."""
+        return list(self._retry_progress.keys())
+
+    @staticmethod
+
+    async def _broadcast_stage(novel_id: str, chapter: int, label: str) -> None:
+        """Broadcast a stage label for the current chapter processing step."""
+        ep = _active_endpoint()
+        await manager.broadcast(novel_id, {
+            "type": "stage",
+            "chapter": chapter,
+            "stage_label": label,
+            "llm_model": ep["model"] if ep else None,
+            "llm_provider": (ep or {}).get("protocol", "openai") if ep else "none",
+        })
+
+    async def start(
+        self,
+        novel_id: str,
+        chapter_start: int,
+        chapter_end: int,
+        force: bool = False,
+    ) -> str:
+        """Start analysis, returns task_id. The analysis loop runs as a background task.
+
+        If force=True, re-analyze even already-completed chapters.
+        If force=False (default), skip chapters with analysis_status='completed'.
+        """
+        # Check if there's already a running task
+        existing = await analysis_task_store.get_running_task(novel_id)
+        if existing:
+            raise ValueError(f"Novel {novel_id} already has an active task: {existing['id']}")
+
+        # Ensure pre-scan is done before analysis (skip on force re-analyze)
+        if not force:
+            await self._ensure_prescan(novel_id)
+
+        task_id = str(uuid.uuid4())
+        await analysis_task_store.create_task(task_id, novel_id, chapter_start, chapter_end)
+        self._task_signals[task_id] = "running"
+
+        # Launch background analysis loop
+        asyncio.create_task(self._run_loop(task_id, novel_id, chapter_start, chapter_end, force))
+
+        return task_id
+
+    async def resume(self, task_id: str) -> None:
+        """Resume a paused task."""
+        task = await analysis_task_store.get_task(task_id)
+        if not task:
+            raise ValueError(f"Task {task_id} not found")
+        if task["status"] != "paused":
+            raise ValueError(f"Task {task_id} is not paused (status={task['status']})")
+
+        await analysis_task_store.update_task_status(task_id, "running")
+        self._task_signals[task_id] = "running"
+
+        novel_id = task["novel_id"]
+        await manager.broadcast(novel_id, {"type": "task_status", "status": "running"})
+
+        # Only start a new loop if the old one has fully exited.
+        # If the old loop is still running (finishing its current chapter after
+        # pause was signalled), it will see the signal reset to "running" and
+        # continue on its own — no new loop needed.
+        if task_id not in self._active_loops:
+            # current_chapter 初始为 chapter_start（首章尚未完成时即为此值）。
+            # 不 +1，依赖主循环「跳过已完成章节」逻辑：首章未完成则重做，已完成则跳过。
+            resume_from = task["current_chapter"]
+            chapter_end = task["chapter_end"]
+            asyncio.create_task(self._run_loop(task_id, novel_id, resume_from, chapter_end))
+
+    async def pause(self, task_id: str) -> None:
+        """Signal a running task to pause after current chapter.
+
+        Updates DB and broadcasts immediately so the UI responds instantly.
+        The loop will finish the current chapter and then stop.
+        """
+        task = await analysis_task_store.get_task(task_id)
+        if not task:
+            raise ValueError(f"Task {task_id} not found")
+        if task["status"] != "running":
+            raise ValueError(f"Task {task_id} is {task['status']}, cannot pause")
+        self._task_signals[task_id] = "paused"
+        # Immediate DB + broadcast so frontend updates without waiting for the loop
+        await analysis_task_store.update_task_status(task_id, "paused")
+        await manager.broadcast(task["novel_id"], {"type": "task_status", "status": "paused"})
+
+    async def cancel(self, task_id: str) -> None:
+        """Signal a running task to cancel after current chapter.
+
+        Updates DB and broadcasts immediately so the UI responds instantly.
+        """
+        task = await analysis_task_store.get_task(task_id)
+        if not task:
+            raise ValueError(f"Task {task_id} not found")
+        if task["status"] != "running":
+            raise ValueError(f"Task {task_id} is {task['status']}, cannot cancel")
+        self._task_signals[task_id] = "cancelled"
+        # Immediate DB + broadcast so frontend updates without waiting for the loop
+        await analysis_task_store.update_task_status(task_id, "cancelled")
+        await manager.broadcast(task["novel_id"], {"type": "task_status", "status": "cancelled"})
+
+    async def _ensure_prescan(self, novel_id: str) -> None:
+        """Ensure pre-scan is done before analysis starts.
+
+        - pending: trigger synchronously
+        - running: wait up to 120s
+        - failed: log warning, continue without dictionary
+        - completed: no-op
+        """
+        status = await entity_dictionary_store.get_prescan_status(novel_id)
+
+        if status == "completed":
+            return
+
+        if status == "pending":
+            try:
+                from src.extraction.entity_pre_scanner import EntityPreScanner
+                scanner = EntityPreScanner()
+                await scanner.scan(novel_id)
+            except Exception:
+                logger.warning("分析启动前预扫描失败，将以无词典模式继续", exc_info=True)
+            return
+
+        if status == "running":
+            # Poll every 5s, up to 120s
+            for _ in range(24):
+                await asyncio.sleep(5)
+                status = await entity_dictionary_store.get_prescan_status(novel_id)
+                if status != "running":
+                    break
+            if status == "running":
+                logger.warning("预扫描超时(120s)，将以无词典模式继续")
+            return
+
+        # status == "failed"
+        logger.warning("预扫描状态为 failed，将以无词典模式继续")
+
+    def _update_live_timing(
+        self, novel_id: str, chapter_times: list[int],
+        analysis_start_ms: int, total: int, done_count: int,
+    ) -> None:
+        """Update in-memory live timing dict for REST polling."""
+        avg_ms = sum(chapter_times) // len(chapter_times)
+        remaining = total - done_count
+        self._live_timing[novel_id] = {
+            "last_chapter_ms": chapter_times[-1],
+            "avg_chapter_ms": avg_ms,
+            "elapsed_total_ms": int(time.time() * 1000) - analysis_start_ms,
+            "eta_ms": avg_ms * remaining,
+        }

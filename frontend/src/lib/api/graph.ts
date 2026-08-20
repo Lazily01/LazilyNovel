@@ -105,6 +105,46 @@ export function updateForeshadowingStatus(
   return request(`/api/stories/${storyId}/foreshadowing/${foreshadowingUuid}/status`, { method: 'PUT', body: { status } });
 }
 
+// ─── 记忆勘误 ──────────────────────────────────────
+
+export interface MemoryFact {
+  name: string;
+  summary: string;
+  corrected?: boolean;
+  correction_id?: number | null;
+}
+
+export interface MemoryFactCorrection {
+  id: number;
+  kind: string;
+  key: string;
+  corrected_text: string;
+}
+
+export function listMemoryFacts(storyId: number): Promise<{
+  characters: MemoryFact[];
+  foreshadowing: (MemoryFact & { uuid: string; status: string })[];
+  corrections: MemoryFactCorrection[];
+}> {
+  return request(`/api/stories/${storyId}/memory-facts`);
+}
+
+export function saveMemoryCorrection(
+  storyId: number,
+  kind: 'character' | 'foreshadowing',
+  key: string,
+  correctedText: string,
+): Promise<{ ok?: boolean; override_id?: number }> {
+  return request(`/api/stories/${storyId}/memory-corrections`, {
+    method: 'PUT',
+    body: { kind, key, corrected_text: correctedText },
+  });
+}
+
+export function deleteMemoryCorrection(storyId: number, overrideId: number): Promise<{ ok: boolean }> {
+  return request(`/api/stories/${storyId}/memory-corrections/${overrideId}`, { method: 'DELETE' });
+}
+
 // ─── 异步任务 ────────────────────────────────────────
 
 export function getTaskStatus(taskId: string): Promise<AsyncTask> {

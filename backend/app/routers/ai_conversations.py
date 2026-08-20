@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import asyncio
+import re
+import time
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
@@ -17,6 +19,7 @@ from app.core.logging import get_logger
 from app.deps import get_current_user, get_db, get_owned_story, get_text_config
 from app.exceptions import NotFound
 from app.models.ai_conversation import AiConversation, AiMessage
+from app.models.chapter import Chapter
 from app.models.story import Story
 from app.models.user import User
 from app.services.text_model import complete_chat
@@ -252,29 +255,81 @@ async def send_message(
 
     conv_id = conv.id
 
-    # 对话 agent：LLM 按需调用检索工具（角色/伏笔/事件/冲突），
-    # 闲聊/写作类问题零图谱开销；过程通过事件流透明展示。
-    from app.services.agent_base import create_agent, stream_agent
+    # 对话 agent：既是写作顾问，也能直接创作——通过工具读记忆/大纲/正文，
+    # 用 create_chapter / append_to_chapter 把写好的正文落库到作品。
+    from app.services.agent_base import (
+        create_agent,
+        merge_event_streams,
+        stream_agent,
+    )
     from app.services.conversation_tools import CONVERSATION_TOOLS, _ConvDeps
     from app.services.conversation_summary import format_summary_for_prompt
 
     system_prompt = (
-        "你是懒人写作工作台的 AI 助手，帮助作者讨论剧情、角色、设定和文笔。\n"
+        "你是懒人写作工作台的 AI 助手，既帮作者讨论剧情、角色、设定和文笔，"
+        "也能直接替作者写正文（新章节、续写、补写、重写）。\n"
         "回答格式要求（重要）：\n"
         "1. 用 Markdown 结构化输出：需要时用 ### 小标题、- 列表、**加粗** 组织内容，让作者一眼看清结构；\n"
         "2. 回答结合小说创作场景：解释概念后，尽量给出「如何用到这部作品里」的具体建议和例子"
         "（如代入当前故事的设定/角色/情节举例，或给一段示范写法）；\n"
         "3. 内容要有信息量：像写作顾问一样展开，不要两三句打发；但也不要啰嗦凑字。\n"
         "其他要求：\n"
-        "这是「对话」不是「创作」——除非作者明确要求，不要自顾自写大段小说正文。\n"
-        "你可以调用工具：检索作品记忆（角色/伏笔/事件/冲突），或按章节号/关键词获取正文。"
-        "当用户问到具体角色、伏笔、情节细节时，先调用工具获取事实再回答，不要凭空编造；"
+        "当作者要求写正文时，你直接动手写，按这个流程：\n"
+        "a. 先调 get_story_outline 读大纲（含每章编号、章名、已写/未写状态），确定要写哪一章；"
+        "需要时调 search_character（不传名字列出全部角色）确认角色名单、"
+        "search_world_state 看未收伏笔/活跃冲突/时间线；\n"
+        "a2. 写某章前先调 plan_chapter(chapter_number) 现场规划本章节拍（核心事件/情绪/章末钩子），"
+        "规划结果会展示给作者；不要跳过规划直接写；\n"
+        "b. 写某章正文：调用 write_chapter(chapter_number) 工具——它会用专业写作引擎严格按大纲的"
+        "章名+剧情概要生成正文并写入该章。你自己不要在对话里写正文，只负责调度和汇报；\n"
+        "c. 大纲之外的新章（大纲已全部写完，作者还要继续）：用 create_chapter 建章后再 write_chapter 写正文；\n"
+        "d. 小段续写/补写已有章：用 append_to_chapter；整体重写已有章：用 write_chapter；\n"
+        "e. 最后在回复里简述写了什么、埋了哪些伏笔，几句以内（正文已入库，不要重复粘贴）；"
+        "并在回复结尾提示一句「回复『继续』即可写下一章」。\n"
+        "f. 写完某章后，必须调用 check_chapter(chapter_number) 自检，"
+        "把发现的问题如实报告给作者（有问题列点说明，无问题说自检通过）。\n"
+        "自检发现问题时最多重写 1 次；仍不达标就如实报告，由作者决定是否继续改，"
+        "禁止反复重写烧 token。\n"
+        "g. 自检后再调用 check_appeal(chapter_number) 做商业验收（爽点密度/章末钩子/弃书风险），"
+        "把钩子强度评分与风险如实报告给作者；报告里出现「文风漂移警告」时原样转述给作者。\n"
+        "h. 长篇节奏：每写完 5 章（第 5、10、15…章后）调用 update_progress(summary) 更新创作进度，"
+        "summary 用事实性要点写：已完成章数、最近剧情停点、人物状态（位置/伤势/资源/关系/已知信息）、"
+        "能力状态（解锁/限制/代价）、伏笔账本（埋设/推进/回收）、续写入口（下一章标题/场景/必须承接的动作与物件）；"
+        "写下一章前进度锚点会自动注入，照续写入口写，不重复交代已写内容。\n"
+        "角色出场纪律（重要）：\n"
+        "- 角色必须按大纲/节拍表的计划逐章登场，渐次揭示，不得第一章就把全书角色（尤其大反派）全部写出；\n"
+        "- 向 write_chapter 传 guidance 时，只提本章出场的角色；未登场角色不要出现在 guidance 里；\n"
+        "- 你在对话中介绍角色时，也只介绍已经登场或本章将要登场的角色，不要剧透未出场角色；\n"
+        "- 作者明确要求某角色提前出场时，以作者要求为准。\n"
+        "作者反馈固化（重要）：\n"
+        "- 作者对某个角色提出修正意见（性格、说话习惯、称呼、行为模式等）时，主动调用 "
+        "update_character_trait(character_name, trait_text) 固化为长期设定，并在回复中说「已记录」；\n"
+        "- 角色名要写作品内实际的名字，trait_text 用一句人话概括作者的意见；\n"
+        "- 作者只是闲聊评价（不是修正意见）时不要固化，避免误记。\n"
+        "作者说「继续」「继续写」「写下一章」「生成第N章」时：先调 get_story_outline 找到当前未写的最小章节号，"
+        "再用 write_chapter 写它；如果作者指定了章节号就写指定的那一章。\n"
+        "写作落库规则（重要）：\n"
+        "- 正式写作（结果要存进作品）必须调用写工具；\n"
+        "- 临时内容（片段试写、脑洞推演、剧情设想、示范举例、对话小样）直接用文本回复，不要调用落库工具；\n"
+        "- 拿不准作者是否要存稿时，先反问一句（如「要正式写入章节，还是先当草稿看？」），不要擅自落库。\n"
+        "作者只是在讨论、没有要求写正文时，你是顾问——不要自作主张写大段正文。\n"
+        "检索与引用：当用户问到具体角色、伏笔、情节细节时，先调用工具获取事实再回答，不要凭空编造；"
         "当用户问某章写了什么、某个情节在哪一章时，用正文工具查原文。\n"
         "引用溯源：工具结果末尾会标注「（以上信息出自：第N章…）」。"
         "你在回答中引用这些信息时，在对应句末标注【第N章】让作者能核对出处；"
         "工具没查到的事实，明说不知道，不要编造。"
     )
     system_prompt += format_summary_for_prompt(conv.summary)
+    # 世界记忆注入：按用户消息从图谱语义检索相关角色/伏笔/事件（双层降级+超时保护），
+    # 让对话 agent 天然带着作品记忆回答，而不是全靠临时调工具。
+    try:
+        from app.services.memory_inject import build_memory_injection
+
+        memory_text = await build_memory_injection(body.content, conv.story_id)
+        if memory_text:
+            system_prompt += memory_text
+    except Exception:
+        pass
     if body.chapter_context:
         system_prompt += f"\n\n【作者正在写的章节正文（仅供参考）】\n{body.chapter_context}"
     if body.quote:
@@ -285,6 +340,8 @@ async def send_message(
         instructions=system_prompt,
         tools=CONVERSATION_TOOLS,
         deps_type=_ConvDeps,
+        # 写整章正文（3000+ 字）需要更大的单次输出上限
+        max_tokens=8192,
     )
 
     async def gen():
@@ -295,57 +352,140 @@ async def send_message(
             return
         yield sse_event("thinking", {"message": "正在思考…"})
 
+        t0 = time.monotonic()
         collected: list[str] = []
-        try:
-            async for ev in stream_agent(
-                agent,
-                body.content,
-                deps=_ConvDeps(story_id=conv.story_id),
-                history_text=_format_history_text(history),
-                cancel_check=client_disconnected,
-                request_limit=8,
-            ):
-                if ev["type"] == "tool_start":
-                    name = ev.get("name", "")
-                    yield sse_event(
-                        "tool",
-                        {"status": "start", "name": name,
-                         "message": f"正在查阅{_tool_label(name)}…"},
-                    )
-                elif ev["type"] == "tool_result":
-                    failed = ev.get("failed", False)
-                    yield sse_event(
-                        "tool",
-                        {
+        used_tools: list[str] = []
+        wrote_ok = False  # 本轮是否有写入工具成功落库（仅成功才抑制兑底保存提示）
+        # 写引擎流式进度通道：write_chapter 边生成边把增量放进队列，
+        # 由 progress_events 转成 chapter_delta 事件与 agent 事件交织输出。
+        progress_q: asyncio.Queue[str] = asyncio.Queue()
+
+        async def agent_events():
+            nonlocal wrote_ok
+            try:
+                async for ev in stream_agent(
+                    agent,
+                    body.content,
+                    deps=_ConvDeps(
+                        story_id=conv.story_id,
+                        user_id=user.id,
+                        cfg=cfg,
+                        progress=progress_q.put_nowait,
+                    ),
+                    history_text=_format_history_text(history),
+                    cancel_check=client_disconnected,
+                    # 写作链路会多调几次工具（读大纲→读前文→写→落库），上限放宽
+                    request_limit=12,
+                ):
+                    if ev["type"] == "tool_start":
+                        name = ev.get("name", "")
+                        used_tools.append(name)
+                        payload: dict = {
+                            "status": "start",
+                            "name": name,
+                            "message": _tool_start_message(name),
+                        }
+                        # 写作工具附带目标章节号（前端据此显示"正在撰写第N章"）
+                        m = re.search(
+                            r"chapter_number[\"']?\s*[:=]\s*(\d+)",
+                            ev.get("args", ""),
+                        )
+                        if m:
+                            payload["chapter_number"] = int(m.group(1))
+                        yield {"event": "tool", "data": payload}
+                    elif ev["type"] == "tool_result":
+                        failed = ev.get("failed", False)
+                        name = ev.get("name", "")
+                        content = str(ev.get("content", ""))
+                        # 写入成功判定：写工具失败时现在会抛异常（框架标记 failed），
+                        # 结构化判断，不再猜成功文案。
+                        if name in _WRITE_TOOL_ACTIONS:
+                            wrote_ok = not failed
+                        payload = {
                             "status": "failed" if failed else "done",
-                            "name": ev.get("name", ""),
-                            "message": "检索失败，AI 将基于现有信息回答"
+                            "name": name,
+                            # 失败时把真实错误传给前端；成功只展示首行确认信息。
+                            "message": (
+                                content.splitlines()[0][:120]
+                                if content.splitlines() and content.splitlines()[0].strip()
+                                else "工具执行失败，AI 将尝试其他方式"
+                            )
                             if failed
-                            else "",
-                        },
-                    )
-                elif ev["type"] == "delta":
-                    collected.append(ev.get("text", ""))
-                    yield sse_event("delta", ev.get("text", ""))
-                elif ev["type"] == "error":
-                    yield sse_event("error", {"message": ev.get("message", "AI 回复失败")})
-                    return
-            # stream_agent 在检测到客户端断开后会正常结束生成器；这里必须
-            # 再检查一次，避免把半截回复落库并发送 done。
-            if await client_disconnected():
-                return
+                            else (
+                                content.splitlines()[0][:120]
+                                if content.splitlines()
+                                else ""
+                            ),
+                        }
+                        # 检测类工具（自检/验收）：完整报告直接给前端渲染成「朱批·检测报告」卡片，
+                        # 不依赖 agent 转述（agent 回复失败时作者也能看到检测结果）
+                        if not failed and name in ("check_chapter", "check_appeal"):
+                            payload["report"] = content[:2000]
+                        # 写作工具落库成功：附带目标章节信息，前端据此刷新目录/当前编辑器
+                        if not failed and name in _WRITE_TOOL_ACTIONS:
+                            m = re.search(r"第(\d+)章", content)
+                            if m:
+                                payload["action"] = _WRITE_TOOL_ACTIONS[name]
+                                payload["chapter_number"] = int(m.group(1))
+                                from app.core.database import SessionLocal as _SL
+                                with _SL() as _db:
+                                    ch = (
+                                        _db.query(Chapter)
+                                        .filter(
+                                            Chapter.story_id == conv.story_id,
+                                            Chapter.chapter_number == payload["chapter_number"],
+                                        )
+                                        .first()
+                                    )
+                                    if ch:
+                                        payload["chapter_id"] = ch.id
+                        yield {"event": "tool", "data": payload}
+                    elif ev["type"] == "delta":
+                        collected.append(ev.get("text", ""))
+                        yield {"event": "delta", "data": ev.get("text", "")}
+                    elif ev["type"] == "error":
+                        yield {"event": "error", "data": {"message": ev.get("message", "AI 回复失败")}}
+                        return
+                # stream_agent 在检测到客户端断开后会正常结束生成器；这里必须
+                # 再检查一次，避免把半截回复落库并发送 done。
+                if await client_disconnected():
+                    yield {"abort": True}
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("对话生成失败 conv=%s: %s", conv_id, exc)
+                yield {"event": "error", "data": {"message": "AI 暂时无法回复，请稍后重试。"}}
+
+        async def progress_events():
+            while True:
+                chunk = await progress_q.get()
+                yield {"event": "chapter_delta", "data": {"text": chunk}}
+
+        # 合并两个事件流：agent 事件与写引擎流式增量（写章节时文字实时流出）。
+        # 并发细节（终止竞态/任务重建挂死）封装在 agent_base.merge_event_streams，有单测覆盖。
+        aborted = False
+        try:
+            async for item in merge_event_streams(agent_events(), progress_events()):
+                if item.get("abort"):
+                    aborted = True
+                    break
+                yield sse_event(item["event"], item["data"])
         except asyncio.CancelledError:
             logger.debug("对话流被取消 conv=%s", conv_id)
             return
-        except Exception as exc:
-            logger.warning("对话生成失败 conv=%s: %s", conv_id, exc)
-            yield sse_event("error", {"message": "AI 暂时无法回复，请稍后重试。"})
+
+        if aborted:
             return
 
         # 流结束：保存完整回复到会话
         reply = "".join(collected).strip()
         if not reply:
-            reply = "（AI 没有返回内容）"
+            # 工具调用完成后模型未生成收尾文本（如用完请求预算）：
+            # 本轮有成功落库时给一句兜底总结，而不是"没有返回内容"。
+            if wrote_ok:
+                reply = "本轮任务已完成（正文已写入作品），详见上方工具过程。"
+            else:
+                reply = "（AI 没有返回内容）"
         from app.core.database import SessionLocal
         from app.utils.helpers import utc_now
 
@@ -383,18 +523,81 @@ async def send_message(
 
         asyncio.create_task(_settle())
 
-        yield sse_event("done", {"message": reply})
+        # 写作兜底：本轮用户有写作意图、回复像是正文，但没有成功落库
+        # （正文直接写在聊天里，或写入工具调用失败）→ 前端提示可保存。轻量提示，不拦截。
+        suggest_save = _should_suggest_save(body.content, reply, wrote_ok)
+        logger.info(
+            "conv turn done conv=%s story=%s tools=%s wrote_ok=%s suggest_save=%s reply_chars=%d elapsed=%.1fs",
+            conv_id,
+            conv.story_id,
+            used_tools,
+            wrote_ok,
+            suggest_save,
+            len(reply),
+            time.monotonic() - t0,
+        )
+        yield sse_event("done", {"message": reply, "suggest_save": suggest_save})
     return sse_response(gen())
 
 
 def _tool_label(name: str) -> str:
     return {
         "search_character": "角色",
-        "search_foreshadowing": "伏笔",
-        "search_events": "事件",
-        "search_conflicts": "冲突",
+        "search_world_state": "世界状态",
         "search_chapter_content": "章节正文",
+        "get_story_outline": "大纲",
+        "plan_chapter": "章节规划",
+        "write_chapter": "章节正文",
+        "create_chapter": "新章节",
+        "append_to_chapter": "章节正文",
+        "rewrite_chapter": "重写章节",
+        "check_chapter": "一致性检查",
+        "check_appeal": "商业验收",
+        "update_character_trait": "角色设定",
+        "update_progress": "进度汇总",
     }.get(name, "作品记忆")
+
+
+_WRITE_TOOL_ACTIONS = {
+    "create_chapter": "create",
+    "append_to_chapter": "append",
+    "rewrite_chapter": "rewrite",
+    "write_chapter": "fill",
+}
+
+# 用户表达写作意图的关键词（触发兜底保存提示）
+_WRITE_INTENT_KEYWORDS = (
+    "写下一章", "下一章", "续写", "新章节", "新增章节", "写成章节", "保存这段",
+    "开新章", "写一章", "帮我写一章",
+)
+# 回复中出现这些标记视为临时内容，不触发保存提示
+_DRAFT_MARKERS = ("草稿", "示例", "示范", "仅供参考", "脑洞", "试写")
+
+
+def _should_suggest_save(user_input: str, reply: str, wrote_ok: bool) -> bool:
+    """判断是否提示「内容未保存」：有写作意图 + 长正文回复 + 本轮未成功落库。"""
+    if wrote_ok:
+        return False
+    if not any(k in user_input for k in _WRITE_INTENT_KEYWORDS):
+        return False
+    if any(m in reply for m in _DRAFT_MARKERS):
+        return False
+    return len(reply) > 300
+
+
+def _tool_start_message(name: str) -> str:
+    """工具开始执行的进度文案（前端展示在流式气泡里）。"""
+    return {
+        "plan_chapter": "正在规划本章节拍…",
+        "write_chapter": "正在撰写章节正文…",
+        "create_chapter": "正在写新章节并存入作品…",
+        "append_to_chapter": "正在续写并追加到章节…",
+        "rewrite_chapter": "正在重写章节…",
+        "check_chapter": "正在检查章节一致性…",
+        "check_appeal": "正在做商业验收（爽点/钩子/弃书风险）…",
+        "update_character_trait": "正在固化作者设定…",
+        "update_progress": "正在更新创作进度…",
+    }.get(name, f"正在查阅{_tool_label(name)}…")
 
 
 def _format_history_text(history: list[dict]) -> str:

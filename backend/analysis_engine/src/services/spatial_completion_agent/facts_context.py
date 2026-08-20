@@ -1,0 +1,87 @@
+"""事实加载与地点上下文构建(由原 spatial_completion_agent.py 拆分,行为不变)。"""
+from ._context import *  # noqa: F401,F403
+
+class FactsContextMixin:
+    async def _load_all_facts(self) -> list[ChapterFact]:
+        """Load all chapter facts for this novel."""
+        from sqlalchemy import text
+
+        conn = await get_connection()
+        try:
+            cursor = await conn.execute(
+                text(
+                    """
+                    SELECT cf.fact_json, c.chapter_num
+                    FROM analyzer_chapter_facts cf
+                    JOIN analyzer_chapters c ON cf.chapter_id = c.id AND cf.novel_id = c.novel_id
+                    WHERE cf.novel_id = :novel_id
+                    ORDER BY c.chapter_num
+                    """
+                ),
+                {"novel_id": self.novel_id},
+            )
+            rows = cursor.fetchall()
+            facts = []
+            for row in rows:
+                data = dict(row[0])  # JSONB 直接是对象
+                data["chapter_id"] = row[1]
+                data["novel_id"] = self.novel_id
+                facts.append(ChapterFact.model_validate(data))
+            return facts
+        finally:
+            await conn.close()
+
+    def _build_location_context(self, facts: list[ChapterFact], ws) -> dict:
+        """Build location metadata for gap detection and LLM prompt."""
+        loc_chapters: dict[str, set[int]] = defaultdict(set)
+        loc_descriptions: dict[str, list[str]] = defaultdict(list)
+        loc_cooccurrence: Counter = Counter()
+        trajectories: dict[str, list[dict]] = defaultdict(list)
+
+        for fact in facts:
+            ch = fact.chapter_id
+            chapter_locs = set()
+            for loc in fact.locations:
+                loc_chapters[loc.name].add(ch)
+                if loc.description:
+                    loc_descriptions[loc.name].append(loc.description)
+                chapter_locs.add(loc.name)
+
+            # Co-occurrence counting
+            loc_list = sorted(chapter_locs)
+            for i in range(len(loc_list)):
+                for j in range(i + 1, len(loc_list)):
+                    loc_cooccurrence[(loc_list[i], loc_list[j])] += 1
+
+            # Trajectories
+            for char in fact.characters:
+                for loc_name in char.locations_in_chapter:
+                    trajectories[char.name].append({
+                        "location": loc_name,
+                        "chapter": ch,
+                    })
+
+        return {
+            "locations": set(loc_chapters.keys()),
+            "loc_chapters": dict(loc_chapters),
+            "loc_descriptions": dict(loc_descriptions),
+            "loc_cooccurrence": loc_cooccurrence,
+            "trajectories": dict(trajectories),
+            "tiers": getattr(ws, "location_tiers", {}),
+            "parents": getattr(ws, "location_parents", {}),
+        }
+
+    def _collect_existing_relations(self, facts: list[ChapterFact]) -> dict[tuple[str, str, str], dict]:
+        """Collect all existing spatial relations from chapter facts."""
+        existing: dict[tuple[str, str, str], dict] = {}
+        for fact in facts:
+            for sr in fact.spatial_relationships:
+                key = (sr.source, sr.target, sr.relation_type)
+                existing[key] = {
+                    "source": sr.source,
+                    "target": sr.target,
+                    "relation_type": sr.relation_type,
+                    "value": sr.value,
+                    "confidence": sr.confidence,
+                }
+        return existing

@@ -203,7 +203,7 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk, onCheckCharac
   const bubble = (
     <div
       className={
-        'fixed z-[70] flex w-max max-w-[calc(100vw-24px)] flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full border border-amber-900/10 bg-white/95 px-1.5 py-1 shadow-lg backdrop-blur-sm ' +
+        'wp2-brush fixed z-[70] w-max max-w-[calc(100vw-24px)] flex-nowrap overflow-x-auto ' +
         (pos.placement === 'above' ? '-translate-x-1/2 -translate-y-full' : '-translate-x-1/2')
       }
       style={{ top: pos.top, left: pos.left }}
@@ -213,9 +213,9 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk, onCheckCharac
         e.stopPropagation();
       }}
     >
-      <div className="flex items-center gap-1 pl-1.5 pr-2 text-xs text-emerald-500">
+      <div className="wp2-br-ai">
         <Sparkles size={12} />
-        <span className="select-none font-medium">AI</span>
+        <span className="select-none">AI</span>
       </div>
       {ACTIONS.map(({ action, label, icon: Icon, minLen, shortHint }) => {
         const disabled = selLen < minLen;
@@ -225,12 +225,7 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk, onCheckCharac
             type="button"
             onClick={() => handleClick(action, minLen, shortHint)}
             title={disabled ? shortHint : label}
-            className={
-              'flex items-center gap-1 rounded-full px-2.5 py-1 text-xs transition ' +
-              (disabled
-                ? 'text-stone-300 cursor-not-allowed'
-                : 'text-stone-600 hover:bg-amber-50 hover:text-amber-700')
-            }
+            className={`wp2-br-btn ${disabled ? 'off' : ''}`}
           >
             <Icon size={12} />
             <span>{label}</span>
@@ -240,7 +235,7 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk, onCheckCharac
       {onAsk && (
         <>
           {/* 视觉降级的细分割线：一次性变换 vs 多轮对话 */}
-          <div className="mx-1 h-4 w-px bg-stone-200" aria-hidden />
+          <div className="wp2-br-div" aria-hidden />
           <button
             type="button"
             onClick={() => {
@@ -251,7 +246,7 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk, onCheckCharac
               onAsk(selection);
             }}
             title="把选中文字作为引用，送到右侧 AI 对话 Tab"
-            className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-stone-500 hover:bg-emerald-50 hover:text-emerald-700 transition"
+            className="wp2-br-btn ask"
           >
             <MessageCircle size={12} />
             <span>询问</span>
@@ -260,12 +255,12 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk, onCheckCharac
       )}
       {looksLikeCharacterName && onCheckCharacter && selection && (
         <>
-          <div className="mx-1 h-4 w-px bg-stone-200" aria-hidden />
+          <div className="wp2-br-div" aria-hidden />
           <button
             type="button"
             onClick={() => onCheckCharacter(selection.text.trim())}
             title="查看这个角色的现状快照（上次出场 / 关系 / 伏笔）"
-            className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-emerald-600 hover:bg-emerald-50 hover:text-emerald-800 transition"
+            className="wp2-br-btn role"
           >
             <UserRound size={12} />
             <span>查状态</span>

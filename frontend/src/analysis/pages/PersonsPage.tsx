@@ -14,6 +14,8 @@ import { fetchPersons, type PersonSummary } from "@/api/client"
 import { useEntityCardStore } from "@/stores/entityCardStore"
 import { cn } from "@/lib/utils"
 import { recordTabVisit } from "@/lib/tabTracking"
+import { PlanningSection, usePlanningAssets } from "../lib/planningAssets"
+import { renderMd } from "../../components/homePage/mdRender"
 
 // 头像配色（按名字稳定 hash，同一人物永远同色）
 const AVATAR_COLORS = [
@@ -54,6 +56,11 @@ export default function PersonsPage() {
   // 章节范围筛选（仅展示该范围内出场过的人物）
   const [chapterStart, setChapterStart] = useState<number | null>(null)
   const [chapterEnd, setChapterEnd] = useState<number | null>(null)
+  // 规划资产：圣经主角卡/配角/情绪代理人 + 角色DNA文档（建书时设定）
+  const { bible, docs } = usePlanningAssets(novelId)
+  const protagonist = bible?.protagonist
+  const cast = bible?.supporting_cast ?? []
+  const agents = bible?.emotion_agents ?? []
 
   // 记录 tab 访问（仅挂载时上报一次）
   useEffect(() => {
@@ -88,7 +95,7 @@ export default function PersonsPage() {
     if (filter === "missing") {
       // 消失预警：距末章超过总章数 20% 未出场，且非主角
       const gap = Math.max(Math.floor(totalChapters * 0.2), 5)
-      rows = rows.filter((p) => p.role !== "main" && totalChapters - p.last_chapter >= gap)
+      rows = rows.filter((p) => p.role !== "main" && p.last_chapter > 0 && totalChapters - p.last_chapter >= gap)
     }
     if (search.trim()) {
       const q = search.trim().toLowerCase()
@@ -102,7 +109,8 @@ export default function PersonsPage() {
   const missingCount = useMemo(() => {
     if (!totalChapters) return 0
     const gap = Math.max(Math.floor(totalChapters * 0.2), 5)
-    return persons.filter((p) => p.role !== "main" && totalChapters - p.last_chapter >= gap).length
+    // last_chapter===0 = 设定人物（建书种子，尚未出场），不参与消失预警
+    return persons.filter((p) => p.role !== "main" && p.last_chapter > 0 && totalChapters - p.last_chapter >= gap).length
   }, [persons, totalChapters])
 
   const mainCount = persons.filter((p) => p.role === "main").length
@@ -129,6 +137,64 @@ export default function PersonsPage() {
             <div className="text-[10px] uppercase tracking-wider text-stone-400">位人物</div>
           </div>
         </div>
+
+        {/* 规划人设（故事圣经 + 角色DNA）：与下方抽取事实对照 */}
+        {(protagonist || cast.length > 0 || docs.dna) && (
+          <div className="mt-5">
+            <PlanningSection title="规划人设（建书时设定）">
+              {protagonist?.name && (
+                <div className="rounded-md border border-amber-200/60 bg-[var(--c-surface)] px-3.5 py-3">
+                  <div className="flex items-center gap-2">
+                    <span className="font-display text-[15px] font-bold text-stone-900">{protagonist.name}</span>
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">主角</span>
+                    {bible?.platform && <span className="text-[10px] text-stone-400">{bible.platform}</span>}
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+                    {[
+                      ['personality', '性格'],
+                      ['motivation', '动机'],
+                      ['fear', '核心恐惧'],
+                      ['desire', '内心渴望'],
+                      ['speech', '说话节奏'],
+                      ['senses', '感知清单'],
+                    ].map(([k, label]) =>
+                      protagonist[k] ? (
+                        <p key={k} className="text-[11.5px] leading-relaxed text-stone-600">
+                          <b className="font-semibold text-stone-800">{label}</b>：{String(protagonist[k])}
+                        </p>
+                      ) : null,
+                    )}
+                  </div>
+                </div>
+              )}
+              {cast.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {cast.map((c, i) => (
+                    <span key={i} className="rounded-full border border-stone-200 bg-[var(--c-surface)] px-2.5 py-1 text-[11px] text-stone-600">
+                      <b className="font-semibold text-stone-800">{c.name}</b>
+                      {c.role && <span>（{c.role}）</span>}
+                    </span>
+                  ))}
+                  {agents.map((a, i) => (
+                    <span key={`a${i}`} className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] text-amber-700">
+                      {a.name} · 情绪代理人
+                    </span>
+                  ))}
+                </div>
+              )}
+              {docs.dna && (
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-[11px] font-semibold text-stone-500 transition hover:text-stone-800">
+                    角色DNA档案（完整）
+                  </summary>
+                  <div className="pm-md mt-2 max-h-80 overflow-y-auto rounded-md border border-stone-200 bg-[var(--c-surface)] p-3.5"
+                    dangerouslySetInnerHTML={{ __html: renderMd(docs.dna) }}
+                  />
+                </details>
+              )}
+            </PlanningSection>
+          </div>
+        )}
 
         {/* 筛选胶囊 */}
         <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -251,6 +317,7 @@ export default function PersonsPage() {
               const role = ROLE_LABEL[p.role]
               const missing =
                 p.role !== "main" &&
+                p.last_chapter > 0 &&
                 totalChapters - p.last_chapter >= Math.max(Math.floor(totalChapters * 0.2), 5)
               return (
                 <button

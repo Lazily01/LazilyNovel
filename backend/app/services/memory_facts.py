@@ -73,6 +73,100 @@ def _person_summary(profile: dict) -> str:
     return "；".join(b for b in bits if b)
 
 
+# ─── 记忆勘误（fact_correction override 层） ─────────────────
+# 作者对自动抽取事实的修正，复用 analyzer_entity_overrides 覆盖层，
+# 在读取函数内应用——下游写作注入（conversation_tools 锚点）立即生效。
+
+
+async def _load_fact_corrections(novel_id: str) -> list[dict]:
+    """加载该作品的全部勘误（override_type='fact_correction'，只保留有内容的）。"""
+    from src.db import entity_override_store
+
+    overrides = await entity_override_store.load_overrides(novel_id)
+    return [
+        o for o in overrides
+        if o.get("override_type") == "fact_correction"
+        and ((o.get("override_json") or {}).get("corrected_text") or "").strip()
+    ]
+
+
+async def list_fact_corrections(story_id: int) -> list[dict]:
+    """勘误列表（前端展示用）。"""
+    rows = await _load_fact_corrections(str(story_id))
+    out = []
+    for r in rows:
+        key = r.get("override_key") or ""
+        kind = "character" if key.startswith("char:") else "foreshadowing"
+        out.append({
+            "id": r.get("id"),
+            "kind": kind,
+            "key": key[5:] if key.startswith(("char:", "fs:")) else key,
+            "corrected_text": (r.get("override_json") or {}).get("corrected_text", ""),
+        })
+    return out
+
+
+async def save_fact_correction(story_id: int, kind: str, key: str, corrected_text: str) -> dict:
+    """保存一条勘误：character → char:{name}，foreshadowing → fs:{uuid}（同 key upsert）。"""
+    if kind not in ("character", "foreshadowing"):
+        raise ValueError(f"不支持的勘误类型：{kind}")
+    from src.db import entity_override_store
+    from src.services.entity_aggregator import invalidate_cache
+
+    prefix = "char:" if kind == "character" else "fs:"
+    override_key = f"{prefix}{key.strip()}"
+    if not key.strip():
+        raise ValueError("勘误对象不能为空")
+    await entity_override_store.save_override(
+        novel_id=str(story_id),
+        override_type="fact_correction",
+        override_key=override_key,
+        override_json={"kind": kind, "corrected_text": corrected_text.strip()},
+    )
+    invalidate_cache(str(story_id))
+    return {"ok": True}
+
+
+async def delete_fact_correction(story_id: int, override_id: int) -> bool:
+    """删除一条勘误（恢复自动抽取的事实）。"""
+    from src.db import entity_override_store
+    from src.services.entity_aggregator import invalidate_cache
+
+    ok = await entity_override_store.delete_override(str(story_id), override_id)
+    invalidate_cache(str(story_id))
+    return ok
+
+
+def _apply_corrections_to_world(world: dict, corrections: list[dict]) -> dict:
+    """把勘误覆盖应用到世界状态（纯函数：读取路径复用 + 单测直测）。
+
+    character 勘误覆盖角色 summary；foreshadowing 勘误覆盖伏笔 summary。
+    被覆盖的条目附加 corrected / correction_id 标记（前端展示修正态）。
+    """
+    for cor in corrections:
+        key = cor.get("override_key") or ""
+        corrected = (cor.get("override_json") or {}).get("corrected_text", "").strip()
+        if not corrected:
+            continue
+        if key.startswith("char:"):
+            name = key[5:]
+            for ch in world.get("characters") or []:
+                if ch.get("name") == name:
+                    ch["summary"] = corrected
+                    ch["corrected"] = True
+                    ch["correction_id"] = cor.get("id")
+                    break
+        elif key.startswith("fs:"):
+            fs_uuid = key[3:]
+            for f in world.get("foreshadowing") or []:
+                if f.get("uuid") == fs_uuid:
+                    f["summary"] = corrected
+                    f["corrected"] = True
+                    f["correction_id"] = cor.get("id")
+                    break
+    return world
+
+
 # ─── 世界状态 ────────────────────────────────────────
 
 
@@ -164,6 +258,13 @@ async def get_story_world_state(story_id: int) -> dict:
             })
 
     recent_events.reverse()  # 最新在前
+
+    # 记忆勘误：应用 fact_correction 覆盖层（作者修正优先于自动抽取）
+    corrections = await _load_fact_corrections(novel_id)
+    _apply_corrections_to_world(
+        {"characters": characters, "foreshadowing": foreshadowing}, corrections
+    )
+
     return {
         "characters": characters,
         "foreshadowing": foreshadowing,
@@ -246,9 +347,19 @@ async def get_character_profile(story_id: int, name: str) -> dict | None:
                     + (f"（{latest.get('evidence', '')[:80]}）" if latest.get("evidence") else ""),
         })
 
+    # 记忆勘误：作者修正优先于自动聚合的现状（写作锚点走此路径消费）
+    summary = _person_summary(d)
+    for cor in await _load_fact_corrections(novel_id):
+        if (cor.get("override_key") or "") == f"char:{resolved}":
+            corrected = (cor.get("override_json") or {}).get("corrected_text", "").strip()
+            if corrected:
+                props["current_state"] = corrected
+                summary = corrected
+            break
+
     return {
         "name": resolved,
-        "summary": _person_summary(d),
+        "summary": summary,
         "properties": props,
         "attributes": props,
         "relationships": relationships,

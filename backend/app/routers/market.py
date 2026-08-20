@@ -9,8 +9,10 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import threading
 from typing import Any
 
 from fastapi import APIRouter, Depends
@@ -208,7 +210,42 @@ def create_story_from_candidate(
     db.commit()
     db.refresh(story)
     logger.info("market: created story %s (id=%s) for user %s", title, story.id, user.id)
+
+    # 图谱种子（世界观闭环）：扫榜书的简介/题材/大纲设定种入图谱，
+    # 世界观从一开始就有内容；人物/伏笔等写章后抽取追加。
+    _schedule_candidate_seed(str(story.id), title, body.description or "", genre, body.outline or "")
+
     return serialize_story(story)
+
+
+def _schedule_candidate_seed(
+    novel_id: str, title: str, description: str, genre: str, outline_text: str
+) -> None:
+    """后台线程跑图谱种子（sync 端点内不能用 asyncio.create_task）。"""
+
+    def _run() -> None:
+        try:
+            import sys
+            from pathlib import Path
+
+            root = Path(__file__).resolve().parent.parent.parent / "analysis_engine"
+            if str(root) not in sys.path:
+                sys.path.insert(0, str(root))
+            from src.services.graph_seed import seed_candidate_to_graph
+
+            asyncio.run(
+                seed_candidate_to_graph(
+                    novel_id,
+                    title=title,
+                    description=description,
+                    genre=genre,
+                    outline_text=outline_text,
+                )
+            )
+        except Exception as exc:
+            logger.warning("扫榜建书图谱种子失败 story=%s: %s", novel_id, exc)
+
+    threading.Thread(target=_run, daemon=True).start()
 
 
 def _build_outline_nodes(outline: str) -> str:

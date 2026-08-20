@@ -11,9 +11,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Sparkles, Loader2 } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { type EditorInstance } from 'novel';
-import { genChapterStream, saveChapterContent } from '../lib/api/chapters';
 import { Panel, PanelGroup } from 'react-resizable-panels';
 import {
   createNextChapter,
@@ -25,6 +24,7 @@ import {
 import ResizeBar from '../components/ResizeBar';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { RightAssistant } from './writePage/AssistantPanels';
+import { textToHtml } from './writePage/AssistantChatPanel';
 import { useWritingRecall } from './writePage/useWritingRecall';
 import CharacterSnapshotPopover from './writePage/CharacterSnapshotPopover';
 import { CharacterListEditorPanel, CharacterEditPanel } from './writePage/CharacterPanels';
@@ -39,6 +39,8 @@ import { useAICard } from './writePage/useAICard';
 import { useCharacterCRUD } from './writePage/useCharacterCRUD';
 import { useInlineCompleteToggle } from '../hooks/useInlineCompleteToggle';
 import { useAIWriter } from '../hooks/useAIWriter';
+import './home/v2/home-v2.css';
+import './write-page-v2.css';
 
 interface Props {
   story: Story;
@@ -53,6 +55,10 @@ interface Props {
   onOpenApiKeySettings?: () => void;
   /** 跳转到独立「设定」页（走向预测的同步记忆引导用） */
   onGoToSettingsPage?: () => void;
+  /** 跳转到创作工作流（大纲弹窗「去工作流编辑」） */
+  onOpenWorkflow?: () => void;
+  /** AI 对话通过工具写入章节后刷新章节树（附写入信息） */
+  onChaptersChanged?: (info?: import('./writePage/AssistantChatPanel').AiWriteInfo) => void;
 }
 
 export default function WritePage({
@@ -67,6 +73,8 @@ export default function WritePage({
   onReorderChapters,
   onOpenApiKeySettings,
   onGoToSettingsPage,
+  onOpenWorkflow,
+  onChaptersChanged,
 }: Props) {
   // ── Chapter state ──
   const [chaptersFallback, setChaptersFallback] = useState<Chapter[]>([]);
@@ -92,66 +100,28 @@ export default function WritePage({
   const lastPMSelectionRef = useRef<{ from: number; to: number } | null>(null);
   const getEditor = useCallback(() => editorRef.current, []);
 
-  // ── AI 向导待生成任务：进入写作页后流式撰写第一章 ──
-  const [pendingGenStatus, setPendingGenStatus] = useState<'' | 'writing' | 'done' | 'error'>('');
-  const pendingGenRef = useRef(false);
+  // ── AI 向导落地任务：进入写作页后自动打开 AI 对话，由对话 agent 撰写第一章 ──
+  // （对话 agent 自带读大纲/读角色工具，写章节走 create/append/rewrite 工具落库，
+  //   完成后通过 onChaptersChanged 刷新目录与编辑器，无需这里直接流式写编辑器）
+  const [chatAutoSend, setChatAutoSend] = useState<string | null>(null);
+  const chatAutoSendRef = useRef(false);
   useEffect(() => {
-    if (pendingGenRef.current || !editorInstance) return;
-    const raw = localStorage.getItem('lazilynovel.pendingGen');
+    if (chatAutoSendRef.current) return;
+    const raw = localStorage.getItem('lazilynovel.pendingChatGen');
     if (!raw) return;
-    let task: { storyId: number; title: string; style_note: string; outline_json: string; audience: string; genre: string };
+    let task: { storyId: number; message: string };
     try {
       task = JSON.parse(raw);
     } catch {
-      localStorage.removeItem('lazilynovel.pendingGen');
+      localStorage.removeItem('lazilynovel.pendingChatGen');
       return;
     }
     if (task.storyId !== story.id) return;
-    pendingGenRef.current = true;
-    localStorage.removeItem('lazilynovel.pendingGen');
-    setPendingGenStatus('writing');
-
-    void (async () => {
-      let acc = '';
-      try {
-        for await (const ev of genChapterStream({
-          title: task.title,
-          style_note: task.style_note,
-          outline_json: task.outline_json,
-          chapter_index: 0,
-          audience: task.audience,
-          genre: task.genre,
-        })) {
-          if (ev.event !== 'delta' || !ev.data) continue;
-          acc += ev.data;
-          // 段落空行 → <p>，保持分行分段
-          const cleaned = acc.replace(/^【标题】\s*[^\n【】]+\n*/m, '').trim();
-          const html = cleaned
-            ? cleaned.split(/\n{2,}/).map((p) => `<p>${p.trim().replace(/\n/g, '<br>')}</p>`).join('')
-            : '<p></p>';
-          // 用 editorRef 取最新实例：流式期间编辑器可能重挂载，闭包实例会失效
-          const ed = editorRef.current;
-          if (ed) ed.commands.setContent(html, false);
-        }
-        // 显式保存：流式 setContent 依赖 debouncedSave 不可靠
-        const finalHtml = acc
-          ? acc.replace(/^【标题】\s*[^\n【】]+\n*/m, '').trim()
-              .split(/\n{2,}/).map((p) => `<p>${p.trim().replace(/\n/g, '<br>')}</p>`).join('')
-          : '';
-        if (finalHtml && currentIdRef.current) {
-          try {
-            await saveChapterContent(currentIdRef.current, finalHtml, undefined, { keepalive: true });
-          } catch { /* 保存失败不阻塞 */ }
-        }
-        setPendingGenStatus('done');
-        toast.success('第一章初稿已生成，可继续修改或让 AI 续写');
-      } catch {
-        setPendingGenStatus('error');
-        toast.error('第一章生成中断，可点击「续写正文」继续');
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editorInstance, story.id]);
+    chatAutoSendRef.current = true;
+    localStorage.removeItem('lazilynovel.pendingChatGen');
+    setChatAutoSend(task.message || '请按作品大纲撰写第1章正文。');
+    setAiAssistantOpen(true);
+  }, [story.id]);
   const aiWriter = useAIWriter(getEditor);
   const editorScrollRef = useRef<HTMLElement>(null);
 
@@ -214,6 +184,74 @@ export default function WritePage({
   // （切章瞬间 ref 还是旧章节，会把新内容存进旧章节）。
   const activeChapterId = currentChapter?.id ?? initialChapter.id;
 
+  // ── AI 对话写入当前章节后的编辑器重载 ──
+  const [editorReloadKey, setEditorReloadKey] = useState(0);
+  const chaptersRef = useRef(chapters);
+  useEffect(() => {
+    chaptersRef.current = chapters;
+  }, [chapters]);
+
+  const handleChaptersChanged = useCallback(async (info?: import('./writePage/AssistantChatPanel').AiWriteInfo) => {
+    await onChaptersChanged?.(info);
+    // AI 写入的目标正是当前正在编辑的章节：编辑器缓冲区已过期（继续编辑/保存
+    // 会把 AI 刚写的内容覆盖掉），丢弃本地缓冲并重挂载编辑器加载服务器最新内容。
+    if (info?.chapterNumber == null) return;
+    const cur = chaptersRef.current.find((c) => c.id === currentIdRef.current);
+    if (cur && cur.chapter_number === info.chapterNumber) {
+      debouncedSave.cancel();
+      setEditorReloadKey((k) => k + 1);
+      toast.info(`第 ${info.chapterNumber} 章已被 AI 更新，编辑器已重新加载`);
+    }
+  }, [onChaptersChanged, debouncedSave]);
+
+  // ── 写引擎流式：正文实时流入编辑器（write_chapter 的 SSE 增量） ──
+  // 节流 150ms 整段写入，避免每个 chunk 都重渲染编辑器；
+  // 流入期间抑制自动保存，最终内容由工具落库 + 完成后重载接管。
+  const liveWriteRef = useRef<{ active: boolean; buffer: string; timer: number }>({
+    active: false,
+    buffer: '',
+    timer: 0,
+  });
+
+  const handleWriteStart = useCallback((chapterNumber: number | null) => {
+    if (chapterNumber == null) return;
+    const target = chaptersRef.current.find((c) => c.chapter_number === chapterNumber);
+    liveWriteRef.current = { active: true, buffer: '', timer: 0 };
+    // 切到目标章节，让作者在编辑器里看着正文流出来
+    if (target && target.id !== currentIdRef.current) {
+      switchChapter(target.id);
+    }
+  }, [switchChapter]);
+
+  const handleWriteDelta = useCallback((text: string) => {
+    const s = liveWriteRef.current;
+    if (!s.active) return;
+    s.buffer += text;
+    if (s.timer) return;
+    s.timer = window.setTimeout(() => {
+      s.timer = 0;
+      const ed = editorRef.current;
+      if (ed && !ed.isDestroyed) {
+        ed.commands.setContent(textToHtml(s.buffer), false);
+      }
+    }, 150);
+  }, []);
+
+  const handleWriteEnd = useCallback((reload = false) => {
+    const s = liveWriteRef.current;
+    s.active = false;
+    if (s.timer) {
+      clearTimeout(s.timer);
+      s.timer = 0;
+    }
+    s.buffer = '';
+    // 写入失败：编辑器里是半截流式正文（未落库），重载回滚
+    if (reload) {
+      debouncedSave.cancel();
+      setEditorReloadKey((k) => k + 1);
+    }
+  }, [debouncedSave]);
+
   // ── Editor callbacks ──
   const handleEditorUpdate = useCallback(({ editor }: { editor: EditorInstance }) => {
     // 重挂载窗口内旧编辑器可能迟发 update，其内容已由 performSwitch 显式保存；
@@ -221,10 +259,13 @@ export default function WritePage({
     if (editor !== editorRef.current) return;
     editorRef.current = editor;
     const html = editor.getHTML();
-    setSaveState('saving');
-    debouncedSave(activeChapterId, html);
     const plainText = editor.getText();
     setWordCount(plainText.replace(/\s+/g, '').length);
+    // 写引擎实时流入中：不触发自动保存（半截内容不能入库，落库由工具完成后的
+    // 重载接管），也不触发内联补全。
+    if (liveWriteRef.current.active) return;
+    setSaveState('saving');
+    debouncedSave(activeChapterId, html);
     if (aiCard.aiBusy) return;  // L7：AI 续写插入 chunk 时不触发内联补全，避免并发请求
     triggerInlineComplete(editor);
   }, [debouncedSave, triggerInlineComplete, aiCard.aiBusy, activeChapterId]);
@@ -314,6 +355,12 @@ export default function WritePage({
     recall: writingRecall,
     recallLoading,
     onRecallCharacter: (name: string) => setSnapshotName(name),
+    onChaptersChanged: handleChaptersChanged,
+    autoSendChat: chatAutoSend,
+    onWriteStart: handleWriteStart,
+    onWriteDelta: handleWriteDelta,
+    onWriteEnd: handleWriteEnd,
+    onOpenWorkflow,
   };
 
   return (
@@ -351,12 +398,6 @@ export default function WritePage({
             />
           ) : (
             <>
-              {pendingGenStatus === 'writing' && (
-                <div className="mb-2 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
-                  <Loader2 size={13} className="animate-spin" />
-                  AI 正在撰写第一章初稿，文字会实时出现在下方…
-                </div>
-              )}
               <WritePageEditor
                 currentChapter={currentChapter}
                 chaptersCount={chapters.length}
@@ -391,6 +432,7 @@ export default function WritePage({
               onCheckCharacter={(name) => setSnapshotName(name)}
               editorInstance={editorInstance}
               editorScrollRef={editorScrollRef}
+              reloadKey={editorReloadKey}
             />
             </>
           )}

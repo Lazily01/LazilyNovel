@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils"
 // 「分析」页不再占 Tab：仅当作品未分析时作为引导页显示（见 AnalysisWorkspace）。
 const NAV_TABS = [
   { key: "overview", label: "总概", path: "/overview" },
+  { key: "outline", label: "大纲", path: "/outline" },
   { key: "persons", label: "人物", path: "/persons" },
   { key: "encyclopedia", label: "百科", path: "/encyclopedia" },
   { key: "foreshadowing", label: "伏笔", path: "/foreshadowing" },

@@ -1,0 +1,190 @@
+from __future__ import annotations
+import json
+from dataclasses import dataclass, field
+from src.models.chapter_fact import ChapterFact, CharacterFact
+_SEGMENT_THRESHOLD_2 = 7000   # >7000 chars -> split into 2 segments
+_SEGMENT_THRESHOLD_3 = 12000  # >12000 chars -> split into 3 segments
+def _split_chapter_text(text: str) -> list[str]:
+    """Split long chapter text into segments at paragraph boundaries.
+
+    Returns a list of 1-3 segments depending on text length.
+    """
+    text_len = len(text)
+    if text_len <= _SEGMENT_THRESHOLD_2:
+        return [text]
+
+    num_parts = 3 if text_len > _SEGMENT_THRESHOLD_3 else 2
+
+    # Find paragraph break points (double newline or single newline)
+    breaks: list[int] = []
+    for i, ch in enumerate(text):
+        if ch == "\n" and i > 0:
+            breaks.append(i)
+
+    if not breaks:
+        # No paragraph breaks — split by character count
+        seg_len = text_len // num_parts
+        return [text[i * seg_len: (i + 1) * seg_len if i < num_parts - 1 else text_len]
+                for i in range(num_parts)]
+
+    # Pick break points closest to ideal split positions
+    segments: list[str] = []
+    prev = 0
+    for part_idx in range(1, num_parts):
+        ideal = text_len * part_idx // num_parts
+        # Find the paragraph break closest to ideal position
+        best = min(breaks, key=lambda b: abs(b - ideal))
+        segments.append(text[prev:best].strip())
+        prev = best
+    segments.append(text[prev:].strip())
+
+    return [s for s in segments if s]  # remove empty segments
+
+
+def _merge_chapter_facts(
+    facts: list[ChapterFact],
+    novel_id: str,
+    chapter_id: int,
+) -> ChapterFact:
+    """Merge multiple segment ChapterFacts into one, deduplicating entries."""
+    if len(facts) == 1:
+        return facts[0]
+
+    # Characters: merge by name, combine aliases/locations/abilities
+    char_map: dict[str, CharacterFact] = {}
+    for fact in facts:
+        for ch in fact.characters:
+            if ch.name in char_map:
+                existing = char_map[ch.name]
+                char_map[ch.name] = CharacterFact(
+                    name=ch.name,
+                    new_aliases=list(dict.fromkeys(existing.new_aliases + ch.new_aliases)),
+                    appearance=existing.appearance or ch.appearance,
+                    abilities_gained=existing.abilities_gained + ch.abilities_gained,
+                    locations_in_chapter=list(dict.fromkeys(
+                        existing.locations_in_chapter + ch.locations_in_chapter
+                    )),
+                )
+            else:
+                char_map[ch.name] = ch
+
+    # Relationships: deduplicate by (person_a, person_b, relation_type)
+    rel_seen: set[tuple[str, str, str]] = set()
+    relationships = []
+    for fact in facts:
+        for rel in fact.relationships:
+            key = (rel.person_a, rel.person_b, rel.relation_type)
+            if key not in rel_seen:
+                rel_seen.add(key)
+                relationships.append(rel)
+
+    # Locations: deduplicate by name, prefer entry with more info
+    loc_map: dict[str, object] = {}
+    for fact in facts:
+        for loc in fact.locations:
+            if loc.name not in loc_map:
+                loc_map[loc.name] = loc
+            elif loc.description and not loc_map[loc.name].description:
+                loc_map[loc.name] = loc
+
+    # Spatial relationships: deduplicate by (source, target, relation_type)
+    sp_seen: set[tuple[str, str, str]] = set()
+    spatial_relationships = []
+    for fact in facts:
+        for sr in fact.spatial_relationships:
+            key = (sr.source, sr.target, sr.relation_type)
+            if key not in sp_seen:
+                sp_seen.add(key)
+                spatial_relationships.append(sr)
+
+    # Events: deduplicate by summary similarity (exact match)
+    event_seen: set[str] = set()
+    events = []
+    for fact in facts:
+        for ev in fact.events:
+            if ev.summary not in event_seen:
+                event_seen.add(ev.summary)
+                events.append(ev)
+
+    # Simple concatenation for item_events, org_events (rare duplicates)
+    item_events = []
+    for fact in facts:
+        item_events.extend(fact.item_events)
+    org_events = []
+    for fact in facts:
+        org_events.extend(fact.org_events)
+
+    # New concepts: deduplicate by name
+    concept_map: dict[str, object] = {}
+    for fact in facts:
+        for c in fact.new_concepts:
+            if c.name not in concept_map or (c.definition and len(c.definition) > len(concept_map[c.name].definition)):
+                concept_map[c.name] = c
+
+    # Foreshadowing: deduplicate by name, resolved states win over pending
+    fs_map: dict[str, object] = {}
+    status_rank = {"pending": 0, "paid_off": 1, "dropped": 1}
+    for fact in facts:
+        for fs in fact.foreshadowing:
+            existing = fs_map.get(fs.name)
+            if existing is None or status_rank.get(fs.status, 0) > status_rank.get(existing.status, 0):
+                fs_map[fs.name] = fs
+    foreshadowing = list(fs_map.values())
+
+    # World declarations: deduplicate by (type, key content)
+    wd_seen: set[str] = set()
+    world_declarations = []
+    for fact in facts:
+        for wd in fact.world_declarations:
+            key = f"{wd.declaration_type}:{json.dumps(wd.content, sort_keys=True, ensure_ascii=False)}"
+            if key not in wd_seen:
+                wd_seen.add(key)
+                world_declarations.append(wd)
+
+    return ChapterFact(
+        chapter_id=chapter_id,
+        novel_id=novel_id,
+        characters=list(char_map.values()),
+        relationships=relationships,
+        locations=list(loc_map.values()),
+        spatial_relationships=spatial_relationships,
+        item_events=item_events,
+        org_events=org_events,
+        events=events,
+        new_concepts=list(concept_map.values()),
+        foreshadowing=foreshadowing,
+        world_declarations=world_declarations,
+    )
+
+
+# Genre-specific context injected into the extraction system prompt.
+# Helps the LLM understand domain-specific naming patterns.
+def _normalize_field_names(data: dict) -> None:
+    """Fix common LLM field name variants in-place before Pydantic validation.
+
+    LLMs sometimes use shorter field names (e.g. 'name' instead of 'item_name')
+    or return non-dict items in array fields. This normalizes them.
+    """
+    # Array fields that must contain dicts
+    array_fields = (
+        "characters", "relationships", "locations", "item_events",
+        "org_events", "events", "spatial_relationships", "new_concepts",
+    )
+    for field in array_fields:
+        if field in data and isinstance(data[field], list):
+            # Filter out non-dict items (strings, nulls, etc.)
+            data[field] = [item for item in data[field] if isinstance(item, dict)]
+
+    # item_events: LLM may use 'name'/'type' instead of 'item_name'/'item_type'
+    for item in data.get("item_events", []):
+        if "item_name" not in item and "name" in item:
+            item["item_name"] = item.pop("name")
+        if "item_type" not in item and "type" in item:
+            item["item_type"] = item.pop("type")
+
+    # org_events: LLM may use 'name'/'type' instead of 'org_name'/'org_type'
+    for item in data.get("org_events", []):
+        if "org_name" not in item and "name" in item:
+            item["org_name"] = item.pop("name")
+        if "org_type" not in item and "type" in item:
+            item["org_type"] = item.pop("type")

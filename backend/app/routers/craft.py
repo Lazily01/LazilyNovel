@@ -1,7 +1,7 @@
-"""六阶段创作工作流（借鉴 novel-writer 方法论）。
+"""五阶段创作工作流（借鉴 novel-writer 方法论）。
 
 - 创作材料：故事级 Markdown 文档（确认表 / 角色DNA / 情绪节拍表 / 进度汇总），upsert。
-- 分层润色：按 writing-and-revision.md 的固定顺序执行五层润色（LLM）。
+- AI 生成：基于确认表 + 大纲 + 故事信息，一键生成角色 DNA / 情绪节拍表。
 """
 from __future__ import annotations
 
@@ -13,12 +13,13 @@ from app.deps import get_current_user, get_db, get_owned_story, get_text_config
 from app.models.craft_doc import CraftDoc
 from app.models.story import Story
 from app.models.user import User
-from app.services.prompts import REVISION_LAYERS_PROMPT
+from app.services.prompts import CRAFT_BEATS_PROMPT, CRAFT_DNA_PROMPT
 from app.services.text_model import TextModelConfig, complete_chat
 
 router = APIRouter(prefix="/api/stories", tags=["craft"], dependencies=[Depends(get_current_user)])
 
 KINDS = ("confirmation", "dna", "beats", "progress")
+GENERATABLE_KINDS = ("dna", "beats")
 KIND_TITLES = {
     "confirmation": "故事规划确认表",
     "dna": "角色 DNA 档案",
@@ -38,12 +39,6 @@ class CraftDocOut(BaseModel):
     title: str
     content: str
     updated_at: str
-
-
-class RevisionIn(BaseModel):
-    html: str
-    layers: list[str] = Field(default_factory=lambda: ["immersive", "deai", "pace", "dialogue", "environment"])
-    target: int | None = None
 
 
 def _serialize(doc: CraftDoc | None, story_id: int, kind: str) -> CraftDocOut:
@@ -102,25 +97,47 @@ def save_craft_doc(
     return _serialize(doc, story.id, kind)
 
 
-@router.post("/{story_id}/craft/revision")
-async def run_layered_revision(
-    body: RevisionIn,
+@router.post("/{story_id}/craft/{kind}/generate")
+async def generate_craft_doc(
+    kind: str,
     story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
     cfg: TextModelConfig = Depends(get_text_config),
 ):
-    """五层润色（借鉴 novel-writer 分层润色，顺序不可变）。"""
-    if not body.html or len(body.html) < 50:
-        from app.exceptions import BadRequest
-        raise BadRequest("正文太短，不足以润色")
-    layer_names = " → ".join(body.layers)
-    prompt = REVISION_LAYERS_PROMPT.format(layers=layer_names)
+    """AI 一键生成创作材料（角色 DNA / 情绪节拍表），返回 Markdown，不落库（前端确认后保存）。"""
+    from app.exceptions import BadRequest
+    if kind not in GENERATABLE_KINDS:
+        raise BadRequest(f"该类型不支持 AI 生成：{kind}")
+
+    from app.services.outline_service import parse_outline
+
+    outline_lines: list[str] = []
+    for n in parse_outline(story.plots or []):
+        text = str(n.get("text") or "").strip()
+        if text:
+            outline_lines.append(f"{'  ' * (1 if n.get('parentId') else 0)}- {text[:120]}")
+    outline_text = "\n".join(outline_lines)[:4000] or "（这部作品还没有大纲）"
+
+    conf_doc = db.query(CraftDoc).filter(
+        CraftDoc.story_id == story.id, CraftDoc.user_id == user.id, CraftDoc.kind == "confirmation"
+    ).first()
+
+    context = (
+        f"作品：《{story.title}》\n"
+        f"类型：{story.genre or '（未定）'}\n"
+        f"简介：{(story.description or '')[:600]}\n\n"
+        f"【故事规划确认表】\n{(conf_doc.content or '（还没有确认表）')[:1500]}\n\n"
+        f"【大纲】\n{outline_text}"
+    )
+    prompt = CRAFT_DNA_PROMPT if kind == "dna" else CRAFT_BEATS_PROMPT
     raw = await complete_chat(
         [
             {"role": "system", "content": prompt},
-            {"role": "user", "content": f"请按上述层次顺序润色以下章节正文，只输出润色后的正文（HTML 格式，保留段落结构）：\n\n{body.html}"},
+            {"role": "user", "content": f"请基于以下作品材料生成完整文档：\n\n{context}"},
         ],
         cfg,
         max_tokens=8192,
         timeout=300,
     )
-    return {"html": raw.strip()}
+    return {"content": raw.strip()}

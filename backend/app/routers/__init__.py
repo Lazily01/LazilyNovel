@@ -8,6 +8,7 @@ from app.routers.auth import router as auth_router
 from app.routers.chapters import router as chapters_router
 from app.routers.craft import router as craft_router
 from app.routers.market import router as market_router
+from app.routers.memory_corrections import router as memory_corrections_router
 from app.routers.general_drafts import router as general_drafts_router
 from app.routers.graph import router as graph_router
 from app.routers.import_export import router as import_export_router
@@ -16,7 +17,9 @@ from app.routers.manga import router as manga_router
 from app.routers.outlines import router as outlines_router
 from app.routers.refs import router as refs_router
 from app.routers.script import chapter_router as script_chapter_router, story_router as script_story_router
+from app.routers.script_writing import router as script_writing_router
 from app.routers.stories import router as stories_router
+from app.routers.style import router as style_router
 from app.routers.system import router as system_router
 from app.routers.tasks import router as tasks_router
 from app.routers.thumbnails import router as thumbnails_router
@@ -43,11 +46,14 @@ ALL_ROUTERS = [
     script_chapter_router,    # /api/chapters/{id}/storyboard-script
     audio_router,              # /api/tts + /api/audio + /api/stories/{id}/audiobook
     graph_router,
+    memory_corrections_router,  # /api/stories/{id}/memory-facts + /memory-corrections（记忆勘误）
     ai_router,
     ai_conversations_router,  # /api/stories/{id}/conversations + /api/conversations/{id}
     market_router,           # /api/market 扫榜 / 拆解 / 新书设定（独立前缀，顺序无关）
-    craft_router,            # /api/stories/{id}/craft/* 六阶段创作材料（先于 /api/stories/{id}）
+    craft_router,            # /api/stories/{id}/craft/* 五阶段创作材料（先于 /api/stories/{id}）
+    style_router,            # /api/stories/{id}/style-extract 文风样章提取（先于 /api/stories/{id}）
     volumes_router,
     chapters_router,
+    script_writing_router,   # /api/scripts 剧本写作（新建/大纲/逐集流式）
     stories_router,
 ]

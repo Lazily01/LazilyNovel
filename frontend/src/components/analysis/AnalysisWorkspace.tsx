@@ -36,6 +36,7 @@ const GraphPage = lazy(() => import('@/pages/GraphPage'));
 const MapPage = lazy(() => import('@/pages/MapPage'));
 const FactionsPage = lazy(() => import('@/pages/FactionsPage'));
 const ScenesPage = lazy(() => import('@/pages/ScenesPage'));
+const ChapterMapPage = lazy(() => import('@/pages/ChapterMapPage'));
 // OutlinePage/StylePage 已并入总概页（OverviewPage），保留文件供写作页 L1/L3 复用
 
 function Loading() {
@@ -83,6 +84,7 @@ export default function AnalysisWorkspace({ novelId, onBack, onOpenChapter }: Pr
           <Route path="/map/:novelId" element={<SuspenseWrapper><MapPage /></SuspenseWrapper>} />
           <Route path="/factions/:novelId" element={<SuspenseWrapper><FactionsPage /></SuspenseWrapper>} />
           <Route path="/scenes/:novelId" element={<SuspenseWrapper><ScenesPage /></SuspenseWrapper>} />
+          <Route path="/outline/:novelId" element={<SuspenseWrapper><ChapterMapPage /></SuspenseWrapper>} />
         </Route>
         {/* 通配路由：捕获 read/reading 等主应用路径，桥接到写作页章节跳转 */}
         <Route path="*" element={<ChapterJumpBridge onOpenChapter={onOpenChapter} />} />

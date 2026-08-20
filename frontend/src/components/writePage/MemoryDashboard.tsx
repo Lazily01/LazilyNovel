@@ -12,10 +12,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Loader2,
+  Pencil,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   UserX,
   Users,
+  Wrench,
   Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -24,7 +27,11 @@ import RecallPanel from './RecallPanel';
 import type { RecallResult } from './useWritingRecall';
 import {
   buildChapterGraph,
+  deleteMemoryCorrection,
   getTaskStatus,
+  listMemoryFacts,
+  saveMemoryCorrection,
+  type MemoryFact,
 } from '../../lib/api/graph';
 import {
   getCharacterPresence,
@@ -353,10 +360,168 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
         </div>
       )}
 
+      {(memoryReady || foreshadowing.length > 0 || characterPresence.length > 0) && (
+        <MemoryCorrectionSection storyId={storyId} />
+      )}
+
       {snapName && (
         <CharacterSnapshotPopover storyId={storyId} name={snapName} onClose={() => setSnapName(null)} />
       )}
     </div>
+  );
+}
+
+/** 记忆勘误：作者查看并纠正 AI 抽取错的事实，勘误立即影响后续写作注入 */
+function MemoryCorrectionSection({ storyId }: { storyId: number }) {
+  const [facts, setFacts] = useState<{
+    characters: MemoryFact[];
+    foreshadowing: (MemoryFact & { uuid: string })[];
+  } | null>(null);
+  const [collapsed, setCollapsed] = useState(true);
+  const [editing, setEditing] = useState<{ kind: 'character' | 'foreshadowing'; key: string; label: string; text: string; correctionId?: number | null } | null>(null);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await listMemoryFacts(storyId);
+      setFacts({ characters: res.characters, foreshadowing: res.foreshadowing });
+    } catch { /* 静默 */ }
+  }, [storyId]);
+
+  useEffect(() => {
+    if (!collapsed) void load();
+  }, [collapsed, load]);
+
+  const total = (facts?.characters.length ?? 0) + (facts?.foreshadowing.length ?? 0);
+
+  const handleSave = async () => {
+    if (!editing || saving) return;
+    setSaving(true);
+    try {
+      await saveMemoryCorrection(storyId, editing.kind, editing.key, draft);
+      toast.success('已勘误', { description: '后续写作将按修正后的记忆执行' });
+      setEditing(null);
+      void load();
+    } catch (err: unknown) {
+      toast.error('勘误失败', { description: err instanceof Error ? err.message : '请稍后重试' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRestore = async (item: { correctionId?: number | null }) => {
+    if (item.correctionId == null) return;
+    try {
+      await deleteMemoryCorrection(storyId, item.correctionId);
+      toast.success('已恢复自动记忆');
+      void load();
+    } catch (err: unknown) {
+      toast.error('恢复失败', { description: err instanceof Error ? err.message : '请稍后重试' });
+    }
+  };
+
+  const row = (
+    kind: 'character' | 'foreshadowing',
+    item: MemoryFact & { uuid?: string; correctionId?: number | null },
+  ) => {
+    const key = kind === 'character' ? item.name : (item.uuid ?? item.name);
+    return (
+      <div key={`${kind}-${key}`} className="group flex min-h-11 items-start gap-2 border-t border-stone-50 py-2 first:border-t-0">
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5">
+            <span className="truncate text-[11px] font-semibold text-stone-800">{item.name}</span>
+            {item.corrected && (
+              <span className="shrink-0 rounded-full bg-emerald-50 px-1.5 py-px text-[9px] font-bold text-emerald-600">已勘误</span>
+            )}
+          </span>
+          {item.summary && <span className="mt-0.5 block line-clamp-2 text-[9px] leading-4 text-stone-400">{item.summary}</span>}
+        </span>
+        <span className="flex shrink-0 items-center gap-0.5 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100">
+          {item.corrected && (
+            <button
+              type="button"
+              onClick={() => void handleRestore(item)}
+              title="恢复自动抽取的记忆"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-stone-300 transition hover:bg-stone-50 hover:text-stone-600"
+            >
+              <RotateCcw size={11} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setEditing({ kind, key, label: item.name, text: item.summary, correctionId: item.correctionId });
+              setDraft(item.summary || '');
+            }}
+            title="纠正这条记忆"
+            className="flex h-6 w-6 items-center justify-center rounded-md text-stone-300 transition hover:bg-stone-50 hover:text-stone-600"
+          >
+            <Pencil size={11} />
+          </button>
+        </span>
+      </div>
+    );
+  };
+
+  return (
+    <section className="border-b border-stone-200 py-5">
+      <button
+        type="button"
+        onClick={() => setCollapsed((v) => !v)}
+        className="flex w-full items-center gap-2 text-left"
+      >
+        <Wrench size={14} className="shrink-0 text-stone-400" />
+        <h3 className="m-0 text-[11px] font-bold text-stone-800">记忆勘误</h3>
+        <span className="ml-auto text-[10px] tabular-nums text-stone-400">{total} 条</span>
+        <ArrowRight size={12} className={`shrink-0 text-stone-300 transition-transform ${collapsed ? '' : 'rotate-90'}`} />
+      </button>
+      <p className="mt-1 text-[9px] leading-4 text-stone-400">
+        AI 抽取的记忆可能出错，纠正后立即影响后续写作
+      </p>
+      {!collapsed && (
+        <div className="mt-2">
+          {facts === null ? (
+            <div className="flex items-center justify-center py-4 text-stone-300">
+              <Loader2 size={14} className="animate-spin" />
+            </div>
+          ) : total === 0 ? (
+            <p className="py-3 text-center text-[10px] text-stone-400">还没有记忆事实，先同步作品</p>
+          ) : (
+            <>
+              {facts.foreshadowing.map((f) => row('foreshadowing', f))}
+              {facts.characters.map((c) => row('character', c))}
+            </>
+          )}
+        </div>
+      )}
+
+      {editing && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/30 backdrop-blur-[2px]" onMouseDown={(e) => { if (e.target === e.currentTarget) setEditing(null); }}>
+          <div className="animate-message-in w-full max-w-md rounded-xl border border-stone-200 bg-white p-4 shadow-2xl">
+            <div className="text-xs font-bold text-stone-800">纠正记忆 · {editing.label}</div>
+            <textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              rows={4}
+              autoFocus
+              placeholder="写下正确的事实，例如：林墨左手受伤，三周未愈"
+              className="mt-3 w-full resize-none rounded-lg border border-stone-200 px-3 py-2 text-[12px] leading-5 text-stone-700 focus:outline-none focus:ring-2 focus:ring-emerald-200"
+            />
+            <div className="mt-3 flex justify-end gap-2">
+              <button onClick={() => setEditing(null)} className="ghost-button px-3 py-1.5 text-xs">取消</button>
+              <button
+                onClick={() => void handleSave()}
+                disabled={saving || !draft.trim()}
+                className="brand-button px-3.5 py-1.5 text-xs disabled:opacity-50"
+              >
+                {saving ? '保存中…' : '保存勘误'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 

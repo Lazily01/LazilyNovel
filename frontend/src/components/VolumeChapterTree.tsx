@@ -144,7 +144,7 @@ export default function VolumeChapterTree(props: Props) {
 
   if (collapsed) {
     return (
-      <aside className="hidden md:flex w-10 shrink-0 h-full rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col items-center py-2 gap-1.5">
+      <aside className="hidden md:flex w-10 shrink-0 h-full rounded-xl bg-[var(--c-surface)] border border-[var(--c-border)] shadow-sm flex-col items-center py-2 gap-1.5">
         <button
           onClick={onToggleCollapse}
           title="展开章节目录"
@@ -161,10 +161,10 @@ export default function VolumeChapterTree(props: Props) {
                 key={chapter.id}
                 onClick={() => onPickChapter(chapter)}
                 title={`第 ${chapter.chapter_number} 章`}
-                className={`w-8 h-8 rounded-lg text-[11px] font-bold tabular-nums flex items-center justify-center transition shrink-0 ${
+                className={`w-8 h-8 rounded-lg text-[11px] font-bold tabular-nums flex items-center justify-center transition shrink-0 border ${
                   active
-                    ? 'bg-emerald-500 text-white shadow-sm'
-                    : 'text-stone-500 hover:bg-stone-100 hover:text-stone-900'
+                    ? 'bg-[var(--c-brand)] text-white shadow-sm border-transparent'
+                    : 'text-stone-500 hover:bg-[var(--c-surface-soft)] hover:text-stone-900 border-transparent'
                 }`}
               >
                 {chapter.chapter_number}
@@ -177,13 +177,16 @@ export default function VolumeChapterTree(props: Props) {
   }
 
   return (
-    <aside className="hidden md:flex w-full h-full rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden">
-      <div className="px-4 h-12 flex items-center justify-between border-b border-stone-100 shrink-0">
-        <div className="flex items-baseline gap-2 min-w-0">
-          <span className="text-sm font-semibold text-stone-900">章节目录</span>
-          <span className="text-[11px] text-stone-400 tabular-nums">{chapters.length}</span>
+    <aside className="hidden md:flex w-full h-full rounded-xl bg-[var(--c-surface)] border border-[var(--c-border)] shadow-[var(--hv2-shadow-2)] flex-col overflow-hidden">
+      <div className="wp2-p-head">
+        <div className="min-w-0">
+          <div className="wp2-kicker">签架 · RACK</div>
+          <div className="flex items-baseline gap-2">
+            <span className="wp2-p-title">章节目录</span>
+            <span className="wp2-p-count">{chapters.length} 章</span>
+          </div>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="sp">
           <button
             onClick={() => {
               setSearchOpen((v) => !v);
@@ -194,9 +197,7 @@ export default function VolumeChapterTree(props: Props) {
               }
             }}
             title="搜索章节（角色 / 事件 / 设定出处）"
-            className={`p-1.5 rounded-lg transition shrink-0 ${
-              searchOpen ? 'bg-emerald-50 text-emerald-600' : 'text-stone-400 hover:bg-stone-100 hover:text-stone-700'
-            }`}
+            className={`wp2-icon-btn ${searchOpen ? 'on' : ''}`}
           >
             <Search size={14} />
           </button>
@@ -204,7 +205,7 @@ export default function VolumeChapterTree(props: Props) {
             <button
               onClick={onToggleCollapse}
               title="收起章节目录"
-              className="p-1 rounded text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition shrink-0"
+              className="wp2-icon-btn"
             >
               <PanelLeftClose size={14} />
             </button>
@@ -213,7 +214,7 @@ export default function VolumeChapterTree(props: Props) {
       </div>
 
       {searchOpen && (
-        <div className="px-3 pt-2 pb-1 border-b border-stone-100 shrink-0">
+        <div className="px-3 pt-2 pb-1 border-b border-[var(--c-border)] shrink-0">
           <div className="relative">
             <input
               autoFocus
@@ -287,7 +288,7 @@ export default function VolumeChapterTree(props: Props) {
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto px-2 py-2">
+      <div className="wp2-rack">
         {volumes.length === 0 ? (
           <div className="px-2 py-6 text-xs text-stone-400 text-center">还没有卷，点下方新建</div>
         ) : (
@@ -308,11 +309,11 @@ export default function VolumeChapterTree(props: Props) {
         )}
       </div>
 
-      <div className="px-3 py-2 border-t border-stone-100 shrink-0 flex gap-2">
+      <div className="wp2-rack-foot flex gap-2">
         <button
           onClick={onCreateVolume}
           disabled={creating}
-          className="flex-1 flex items-center justify-center gap-1 px-2 py-2 rounded-xl text-xs text-stone-600 hover:bg-emerald-50 hover:text-emerald-700 transition disabled:opacity-40"
+          className="wp2-rack-foot-btn"
         >
           <BookOpen size={12} /> 新建卷
         </button>
@@ -513,7 +514,7 @@ function VolumeNode({
 
   return (
     <motion.div ref={setNodeRef} style={volumeStyle} layout className={isDragging ? 'opacity-60' : undefined}>
-      <div className="group flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-stone-50">
+      <div className="group wp2-vol">
         <button
           onClick={() => setOpen((value) => !value)}
           className="p-0.5 rounded text-stone-400 hover:text-stone-700 shrink-0"
@@ -543,7 +544,7 @@ function VolumeNode({
               setTmpTitle(volume.title);
               setRenaming(true);
             }}
-            className="flex-1 text-left text-sm font-semibold text-stone-800 truncate"
+            className="wp2-vol-title flex-1"
             title="双击重命名"
           >
             {volume.title}
@@ -561,7 +562,7 @@ function VolumeNode({
           <GripVertical size={12} />
         </button>
 
-        <span className="text-[10px] text-stone-400 tabular-nums shrink-0">{sortedChapters.length}</span>
+        <span className="wp2-vol-n tabular-nums shrink-0">{sortedChapters.length}</span>
 
         <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 shrink-0">
           <button
@@ -671,8 +672,8 @@ function ChapterRow({
       ref={setNodeRef}
       style={chapterStyle}
       layout
-      className={`group flex items-center gap-1 rounded-xl px-2 py-1.5 ${
-        isDragging ? 'bg-white shadow-md ring-1 ring-emerald-200' : active ? 'bg-emerald-50 text-emerald-900 font-semibold' : 'text-stone-600 hover:bg-stone-50'
+      className={`group wp2-slip-item ${
+        isDragging ? 'is-drag' : active ? 'on' : ''
       }`}
     >
       <button
@@ -716,7 +717,7 @@ function ChapterRow({
           </button>
         </div>
       ) : (
-        <button onClick={() => onPick(chapter)} className="flex-1 text-left text-sm truncate">
+        <button onClick={() => onPick(chapter)} className="wp2-slip-title text-sm">
           {display}
         </button>
       )}

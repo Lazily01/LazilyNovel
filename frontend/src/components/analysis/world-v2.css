@@ -1,0 +1,78 @@
+/* ─────────────────────────────────────────────
+   世界观 · 「藏书阁」v2（ws2-）
+   设计概念：设定集是一排立在书架上的书——
+   竖排书名书脊（宽度随章节数、高度略参差）、鎏金进度带；
+   点一下把书抽出来，下方展开阅读案台（ synopsis + 进度 + 进入）。
+   token 沿用首页 v2（--c-* / --hv2-*）。
+───────────────────────────────────────────── */
+
+/* ── 页头 ── */
+.ws2-head { position: relative; z-index: 1; flex-shrink: 0; border-bottom: 1px solid var(--c-border); padding: 26px 32px 22px; display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; }
+.ws2-eyebrow { font-size: 10.5px; letter-spacing: 0.3em; color: var(--hv2-amber); font-weight: 700; display: flex; align-items: center; gap: 10px; }
+.ws2-eyebrow::before { content: ''; width: 22px; height: 1px; background: currentColor; opacity: 0.7; }
+.ws2-h1 { font-family: var(--font-display); font-size: 26px; font-weight: 900; color: var(--c-text); margin-top: 10px; }
+.ws2-sub { margin-top: 8px; max-width: 460px; font-size: 12.5px; line-height: 1.8; color: var(--c-text-mute); }
+.ws2-counts { display: flex; align-items: center; gap: 12px; font-size: 11.5px; color: var(--c-text-mute); white-space: nowrap; padding-bottom: 3px; }
+.ws2-counts b { font-family: var(--font-display); font-size: 17px; font-weight: 900; color: var(--c-text); }
+.ws2-counts .done b { color: var(--c-brand-hover); }
+.ws2-counts .sep { opacity: 0.5; }
+.ws2-refresh { width: 32px; height: 32px; border-radius: 10px; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-mute); display: grid; place-items: center; cursor: pointer; transition: all 0.2s var(--hv2-ease); }
+.ws2-refresh:hover { color: var(--c-text); border-color: var(--c-border-strong); transform: translateY(-1px); }
+.ws2-refresh:disabled { opacity: 0.5; pointer-events: none; }
+
+/* ── 内容区 ── */
+.ws2-body { position: relative; z-index: 1; flex: 1; min-height: 0; overflow-y: auto; padding: 26px 32px 34px; }
+
+/* ── 书架：书脊站成一排，底部投影落地 ── */
+.ws2-shelf { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 12px; padding: 6px 6px 0; }
+.ws2-slot { display: flex; flex-direction: column; align-items: center; animation: ws2-in 0.55s var(--hv2-ease) both; }
+@keyframes ws2-in { from { opacity: 0; transform: translateY(18px); } }
+.ws2-shadow { width: 78%; height: 9px; margin-top: 7px; border-radius: 50%; background: radial-gradient(ellipse at center, rgb(35 33 29 / 0.3), transparent 70%); transition: all 0.25s var(--hv2-ease); }
+.ws2-slot:hover .ws2-shadow { width: 88%; opacity: 0.85; }
+
+/* ── 书脊本体 ── */
+.ws2-spine { position: relative; border: none; cursor: pointer; border-radius: 4px 7px 7px 4px; display: flex; flex-direction: column; align-items: center; padding: 12px 4px 10px; overflow: hidden; box-shadow: inset -3px 0 6px rgb(0 0 0 / 0.22), inset 2px 0 3px rgb(255 255 255 / 0.12), var(--hv2-shadow-2); transition: transform 0.25s var(--hv2-ease), box-shadow 0.25s var(--hv2-ease); }
+.ws2-spine::before { content: ''; position: absolute; left: 4px; top: 0; bottom: 0; width: 1px; background: rgb(255 255 255 / 0.22); }
+.ws2-spine::after { content: ''; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 34%, rgb(255 255 255 / 0.16) 48%, transparent 60%); transform: translateX(-130%); transition: transform 0.7s var(--hv2-ease); pointer-events: none; }
+.ws2-slot:hover .ws2-spine { transform: translateY(-8px); box-shadow: inset -3px 0 6px rgb(0 0 0 / 0.22), inset 2px 0 3px rgb(255 255 255 / 0.12), var(--hv2-shadow-3); }
+.ws2-slot:hover .ws2-spine::after { transform: translateX(130%); }
+.ws2-slot.on .ws2-spine { transform: translateY(-14px); box-shadow: inset -3px 0 6px rgb(0 0 0 / 0.22), inset 2px 0 3px rgb(255 255 255 / 0.12), 0 0 0 2px var(--c-surface), 0 0 0 3.5px var(--c-brand), var(--hv2-shadow-3); }
+
+.ws2-spine-eb { writing-mode: vertical-rl; font-size: 8px; letter-spacing: 0.34em; color: rgb(240 253 244 / 0.5); flex-shrink: 0; }
+.ws2-spine-t { writing-mode: vertical-rl; text-orientation: upright; flex: 1; min-height: 0; margin: 8px 0; font-family: var(--font-display); font-size: 14.5px; font-weight: 900; letter-spacing: 0.14em; color: #ecfdf5; overflow: hidden; }
+.ws2-spine-pct { flex-shrink: 0; font-size: 9.5px; font-weight: 700; color: rgb(240 253 244 / 0.72); font-variant-numeric: tabular-nums; }
+/* 鎏金进度带：宽度 = 分析进度 */
+/* 进度带宽度随分析进度静态取值（挂载后不变），不做 width 过渡以免布局抖动 */
+.ws2-spine-band { position: absolute; left: 0; bottom: 0; height: 3.5px; background: linear-gradient(90deg, #d9c58c, #f3e3b2, #d9c58c); box-shadow: 0 0 6px rgb(243 227 178 / 0.5); }
+.ws2-spine-band.full { background: linear-gradient(90deg, #6ee7b7, #d1fae5, #6ee7b7); box-shadow: 0 0 7px rgb(110 231 183 / 0.55); }
+
+/* 空书架占位 */
+.ws2-ghost { width: 58px; height: 190px; border: 1.5px dashed var(--c-border-strong); border-radius: 4px 7px 7px 4px; display: grid; place-items: center; color: var(--c-text-mute); font-size: 10px; letter-spacing: 0.2em; writing-mode: vertical-rl; }
+
+/* ── 阅读案台（抽出来的那本书） ── */
+.ws2-desk { margin-top: 26px; border: 1px solid var(--c-border); border-radius: 18px; background: var(--c-surface); box-shadow: var(--hv2-shadow-2); padding: 24px 28px; display: flex; gap: 26px; align-items: center; animation: ws2-desk 0.45s var(--hv2-ease) both; }
+@keyframes ws2-desk { from { opacity: 0; transform: translateY(14px); } }
+.ws2-desk-eb { font-size: 10.5px; letter-spacing: 0.28em; color: var(--hv2-amber); font-weight: 700; }
+.ws2-desk-info { flex: 1; min-width: 0; }
+.ws2-desk-trow { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.ws2-desk-title { font-family: var(--font-display); font-size: 20px; font-weight: 900; color: var(--c-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws2-pill { flex-shrink: 0; font-size: 10px; font-weight: 600; padding: 2px 9px; border-radius: 999px; }
+.ws2-pill.done { background: var(--c-brand-faint); color: var(--c-brand-hover); }
+.ws2-pill.part { background: var(--hv2-amber-faint); color: var(--hv2-amber); }
+.ws2-desk-syn { margin-top: 10px; font-size: 13px; line-height: 1.9; color: var(--c-text-soft); font-family: var(--font-display); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ws2-desk-syn.empty { font-style: italic; color: var(--c-text-mute); -webkit-line-clamp: 1; }
+.ws2-desk-meta { margin-top: 10px; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--c-text-mute); }
+.ws2-desk-meta .sep { opacity: 0.5; }
+.ws2-desk-meta .err { color: #dc2626; }
+.ws2-desk-side { flex-shrink: 0; width: 118px; display: flex; flex-direction: column; align-items: center; gap: 9px; }
+.ws2-pct { font-size: 10.5px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
+.ws2-ring circle { transition: stroke-dashoffset 0.6s var(--hv2-ease); }
+.ws2-go { border: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; padding: 8px 18px; border-radius: 999px; background: linear-gradient(150deg, var(--c-brand-hover), var(--c-brand)); color: #f0fdf4; box-shadow: 0 6px 14px -6px rgb(5 150 105 / 0.5); transition: transform 0.2s var(--hv2-ease), box-shadow 0.2s var(--hv2-ease); }
+.ws2-go:hover { transform: translateY(-2px); box-shadow: 0 10px 20px -8px rgb(5 150 105 / 0.55); }
+
+/* ── 空态 / 加载 / 错误 ── */
+.ws2-state { min-height: 320px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--c-text-mute); font-size: 13px; }
+.ws2-state .ic { width: 54px; height: 54px; border-radius: 16px; background: var(--c-surface); border: 1px solid var(--c-border); display: grid; place-items: center; color: var(--c-text-mute); box-shadow: 0 1px 2px rgb(35 33 29 / 0.04); }
+.ws2-state .retry { border: none; background: none; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--c-brand-hover); }
+.ws2-state .retry:hover { text-decoration: underline; }
+.ws2-state .err-txt { color: #dc2626; }

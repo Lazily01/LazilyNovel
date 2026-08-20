@@ -1,5 +1,5 @@
 /**
- * 六阶段创作工作流 API（创作材料 + 分层润色）。
+ * 五阶段创作工作流 API（创作材料 + AI 生成）。
  */
 import { request } from './client';
 
@@ -13,10 +13,6 @@ export interface CraftDoc {
   updated_at: string;
 }
 
-export interface RevisionResult {
-  html: string;
-}
-
 export function fetchCraftDoc(storyId: number, kind: CraftKind): Promise<CraftDoc> {
   return request(`/api/stories/${storyId}/craft/${kind}`);
 }
@@ -28,14 +24,11 @@ export function saveCraftDoc(storyId: number, kind: CraftKind, content: string):
   });
 }
 
-export function runLayeredRevision(payload: {
-  storyId: number;
-  html: string;
-  layers: string[];
-}): Promise<RevisionResult> {
-  return request(`/api/stories/${payload.storyId}/craft/revision`, {
+/** AI 一键生成创作材料（角色 DNA / 情绪节拍表），返回 Markdown 文本（不落库） */
+export function generateCraftDoc(storyId: number, kind: 'dna' | 'beats'): Promise<{ content: string }> {
+  return request(`/api/stories/${storyId}/craft/${kind}/generate`, {
     method: 'POST',
-    body: { html: payload.html, layers: payload.layers },
+    body: {},
     timeoutMs: 300_000,
   });
 }

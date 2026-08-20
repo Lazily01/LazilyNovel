@@ -5,6 +5,7 @@ import { fetchForeshadowing, fetchNovel, type ForeshadowingItem } from "@/api/cl
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { trackEvent } from "@/lib/tracker"
+import { PlanningSection, usePlanningAssets } from "../lib/planningAssets"
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
   pending: { label: "待回收", color: "text-amber-700", bg: "bg-amber-50 dark:bg-amber-950/30" },
@@ -24,6 +25,9 @@ export default function ForeshadowingPage() {
   // 章节范围筛选（只显示埋设/回收章节落在范围内的伏笔）
   const [chapterStart, setChapterStart] = useState<number | null>(null)
   const [chapterEnd, setChapterEnd] = useState<number | null>(null)
+  // 规划资产：故事圣经伏笔计划（建书时设定）与抽取事实对照
+  const { bible } = usePlanningAssets(novelId)
+  const planList = bible?.foreshadowing_plan ?? []
 
   useEffect(() => {
     if (!novelId) return
@@ -116,6 +120,22 @@ export default function ForeshadowingPage() {
           ))}
         </div>
 
+        {/* 规划伏笔（故事圣经计划）：与下方抽取状态对照 */}
+        {planList.length > 0 && (
+          <PlanningSection title="规划伏笔（故事圣经计划）">
+            <div className="space-y-2">
+              {planList.map((f, i) => (
+                <div key={i} className="rounded-md border border-amber-200/60 bg-[var(--c-surface)] px-3 py-2">
+                  <div className="text-xs font-medium text-stone-800">{f.seed}</div>
+                  <div className="mt-0.5 text-[11px] text-stone-500">
+                    第{f.setup_chapter}章埋 → 第{f.payoff_chapter}章回收：{f.payoff}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </PlanningSection>
+        )}
+
         {/* Filter + 章节范围筛选（warm-editorial） */}
         <div className="flex items-center gap-1.5">
           <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-stone-400">筛选</span>
@@ -204,8 +224,14 @@ export default function ForeshadowingPage() {
                         </span>
                         <span className="font-display text-[15px] font-bold text-stone-900">{f.name}</span>
                         <span className="ml-auto flex-shrink-0 text-[10px] text-stone-400">
-                          第{f.first_chapter}章{f.last_chapter !== f.first_chapter ? ` - ${f.last_chapter}章` : ""}
-                          {ageText(f.last_chapter) && <span className="ml-1">· {ageText(f.last_chapter)}</span>}
+                          {f.first_chapter === 0 ? (
+                            <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-amber-700">设定</span>
+                          ) : (
+                            <>
+                              第{f.first_chapter}章{f.last_chapter !== f.first_chapter ? ` - ${f.last_chapter}章` : ""}
+                              {ageText(f.last_chapter) && <span className="ml-1">· {ageText(f.last_chapter)}</span>}
+                            </>
+                          )}
                         </span>
                       </div>
                       {f.content && <p className="mt-2 text-[13px] leading-relaxed text-stone-600">{f.content}</p>}
