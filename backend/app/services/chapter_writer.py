@@ -1,0 +1,384 @@
+"""章节写作引擎：专注的网文正文生成提示词。
+
+两段式写作（先锁事实，再写正文）：
+1. generate_chapter_beats —— 短输出生成「节拍卡」（时间线/人物信息权限/道具状态/
+   因果链/结尾落点）。3000 字正文一口气流式生成时模型记不住自己埋的细节，
+   先立短字据再照着写，是治"章内自相矛盾"的结构性方案，不是提示词打补丁。
+2. stream_chapter_body —— 按节拍卡 + 世界观锚点流式生成正文。
+
+质量保证：
+- 章名 + 本章剧情概要严格遵循大纲；
+- 上一章结尾注入，保证衔接（人物状态/时间地点连续）；
+- 文风约束注入（Story.style_constraint）。
+"""
+from __future__ import annotations
+
+import json
+import re
+
+from app.core.logging import get_logger
+
+logger = get_logger("services.chapter_writer")
+
+# 每章目标字数
+CHAPTER_WORD_MIN = 1500
+CHAPTER_WORD_MAX = 3000
+
+_WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指定章节的正文。
+
+硬约束（必须遵守）：
+- 只写这一章正文（{min_words}-{max_words}字），目标字数见本章要求
+- 严格按「本章剧情」的核心事件写，不偏离、不提前上演后续章节的核心事件
+- 「节拍卡」与「世界观锚点」是事实依据：时间、物品状态、人物关系、信息权限必须一致
+- 锁定主角视角：只写主角看得见听得到推断得出的；角色只说其知道的事
+- 角色出场纪律：只写节拍卡与大纲中本章出场的角色
+- 每句一行；纯文本，不用 markdown；不写章名标题行
+
+结构与节奏：
+- 按「动作、人物反应、必要解释、新冲突」组织内容；每 250-300 字完成一次信息、动作或情绪变化
+- 每个剧情节点至少改变行动、信息、关系、情绪中的一项
+- 超字数时依次删纯环境、重复心理、重复情绪、解释性旁白；不删核心冲突与对话
+
+对话：
+- 职业、阶层、年龄、利益决定用词与句长；不同角色不同腔调
+- 让人物隐瞒、误解、抢话、改口、拒绝；威胁带现实后果，证据即反击，不写空泛狠话
+
+去 AI 味：
+- 避开网文模具句（眼神冰冷、嘴角勾起、身躯一震、倒吸一口凉气、惊涛骇浪、全场死寂、殊不知、旋即、就在这时等）
+- 控制工整模板（不是A是B、连…都/也、没有A没有B），不连续用相同量词，不凡事列三项
+- 不用「你自己想/我不解释」代替有效回应；不让配角轮流递信息；不让反派无理由放过主角；不让能力一次给全答案
+- 不机械复用角色的标志动作
+
+打脸与爽点：
+- 打脸四步：对方先轻蔑表态 → 主角短促反击 → 对方具体失态 → 主角一句话收账
+- 危险先写身体反应，再写解释；保留主角的判断、欲望和情绪
+
+逻辑核算：
+- 距离、时间、重量、价格、能力边界必须前后一致；角色来不及核实信息时，写足时间、地形、监视或风险条件"""
+
+_BEATS_SYSTEM = """你是网文策划。在动笔前，为本章立一份「节拍卡」——把本章的事实与情绪弧提前锁定，供正文写作严格遵循。
+
+输出严格 JSON（无 markdown 标记），格式：
+{
+  "timeline": "本章发生的时间点，及与上一章/已知事件的先后关系（20-40字）",
+  "emotion": {"start": "起始情绪与强度1-10，如：窘迫/紧张（5）", "end": "结束情绪与强度1-10，如：扬眉吐气（7）"},
+  "value_shift": "价值转折：主角处境从什么变成什么（20-40字）",
+  "must_choice": "主角必须做出的选择及代价（20-40字）",
+  "info_change": "本章信息变化：谁知道了什么（20-40字）",
+  "characters": [
+    {"name": "出场人物名", "relation": "与其他人物/主角的关系（必须明确）", "knows": "该人物在本章开始前已知道的信息；不知道的不要写进 knows"}
+  ],
+  "items": [
+    {"name": "关键道具/物件名", "state": "本章中该物件的真实状态（如：两张未使用的戏票；一封已收到的信）"}
+  ],
+  "key_senses": "本章关键感官：2-3处具体身体感（如：寒毒发作时冰凉的手腕、主角手心冒汗）",
+  "causality": "本章事件的因果链：因什么发生→导致了什么（30-60字）",
+  "foreshadow": "本章要埋或要回收的伏笔（没有写空字符串）",
+  "ending_hook": "章末钩子的具体事件（20-40字，如：苏晚晴递来一张泛黄照片），不要写'他不知道的是'式廉价悬念"
+}
+
+规则：
+- characters 必须覆盖本章所有戏份人物；首次见面的角色 knows 只能写"与主角初次见面，对主角一无所知"
+- items 必须列出会影响剧情的关键物件及其准确状态，避免"未使用的票写成票根"这类自相矛盾
+- 情绪强度曲线商业网文锯齿上行；ending_hook 类型不得与上一章相同
+- 所有内容必须与给定的章名/剧情概要/前文/锚点一致
+"""
+
+
+def _strip_code_fence(text: str) -> str:
+    """剥离 markdown 代码块包裹与模型元输出尾注（如「（全文约N字，修正说明：…）」）。
+
+    只按元输出特征截断：文末出现「（全文约N字…修正说明」或末 25% 内行首
+    「修正说明/修改说明」——正文里角色讨论"说明"之类的合法内容不会被误伤。
+    """
+    body = (text or "").strip()
+    if body.startswith("```"):
+        lines = body.splitlines()
+        if lines and lines[0].strip().startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        body = "\n".join(lines).strip()
+    cut = None
+    m = re.search(r"[（(]全文约\s*\d+\s*字[^）)]*修正说明", body)
+    if m:
+        cut = m.start()
+    else:
+        for m in re.finditer(r"^[（(]?(?:修正|修改)说明[：:]", body, re.MULTILINE):
+            if m.start() > len(body) * 0.75:
+                cut = m.start()
+                break
+    if cut is not None and body[:cut].strip():
+        body = body[:cut].rstrip()
+    return body
+
+
+_REVISE_SYSTEM = """你是网文编辑。按检查意见修订一章正文。只改与问题相关的句子，不改动剧情、人物、事件顺序和章末落点。
+
+按以下五层顺序修订（逐层过一遍，每层只做它该做的事）：
+
+第一层·代入感：把场外报道改成视角人物的所见所闻所感；为核心事件补即时情绪和必要身体感；补少量符合人物经历的人味句。不改变剧情、人物关系和章末事件。
+
+第二层·去AI味：删模具句、工整对照（不是A是B、连…都/也、没有A没有B）、机械排比、重复数字、档案式人物介绍、复述刚发生之事的心理活动。保留上一层补入的感知与情绪。
+
+第三层·节奏：合并重复信息，缩短不改变局势的来回对话，删除无功能环境和解释。每个场景保留进入理由、冲突变化和离开后的新局面。
+
+第四层·对话：让每个角色的用词句长符合其职业、阶层与利益；重要对话要有攻防与潜台词，不用整齐的一问一答。
+
+第五层·环境与心理：让环境参与线索、阻碍、身份或情绪；让心理承担判断、欲望或即时反应；删纯装饰环境和已被动作表达过的重复解释。
+
+硬规则：只输出修订后的正文本身，不要输出任何说明、注释、修正清单或括号备注。"""
+
+
+async def revise_chapter_body(
+    cfg,
+    body: str,
+    failures: list[str],
+    *,
+    chapter_title: str,
+) -> str:
+    """按机械检查意见修订正文（去模具句/补感知/调字数），失败返回原稿。"""
+    from app.services.text_model import complete_chat
+
+    try:
+        raw = await complete_chat(
+            [
+                {"role": "system", "content": _REVISE_SYSTEM},
+                {
+                    "role": "user",
+                    "content": (
+                        f"章名：《{chapter_title}》\n\n"
+                        "检查意见：\n"
+                        + "\n".join(f"- {f}" for f in failures[:8])
+                        + f"\n\n正文：\n{body}"
+                    ),
+                },
+            ],
+            cfg,
+            timeout=180,
+            max_tokens=8192,
+        )
+        revised = _strip_code_fence(raw)
+        return revised if len(revised) >= 200 else body
+    except Exception as exc:
+        logger.warning("章节修订失败，保留原稿: %s", exc)
+        return body
+
+
+def _parse_beats_json(raw: str) -> dict:
+    """宽松解析节拍卡 JSON：提取首尾大括号之间的内容。"""
+    text = _strip_code_fence(raw)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end <= start:
+        return {}
+    try:
+        data = json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _render_beats(data: dict) -> str:
+    """节拍卡 dict → 注入正文的硬约束文本。"""
+    lines: list[str] = []
+    if data.get("timeline"):
+        lines.append(f"时间：{str(data['timeline'])[:80]}")
+    emotion = data.get("emotion") or {}
+    if emotion.get("start") or emotion.get("end"):
+        parts = []
+        if emotion.get("start"):
+            parts.append(f"起始：{str(emotion['start'])[:40]}")
+        if emotion.get("end"):
+            parts.append(f"结束：{str(emotion['end'])[:40]}")
+        lines.append("情绪·" + "，".join(parts))
+    if data.get("value_shift"):
+        lines.append(f"价值转折：{str(data['value_shift'])[:60]}")
+    if data.get("must_choice"):
+        lines.append(f"必须的选择与代价：{str(data['must_choice'])[:60]}")
+    if data.get("info_change"):
+        lines.append(f"信息变化：{str(data['info_change'])[:60]}")
+    for c in (data.get("characters") or [])[:8]:
+        name = (c or {}).get("name")
+        if not name:
+            continue
+        bits = [str(name)]
+        if c.get("relation"):
+            bits.append(f"关系：{str(c['relation'])[:40]}")
+        if c.get("knows"):
+            bits.append(f"已知信息：{str(c['knows'])[:60]}")
+        lines.append("人物·" + "，".join(bits))
+    for it in (data.get("items") or [])[:6]:
+        name = (it or {}).get("name")
+        if not name:
+            continue
+        bits = [str(name)]
+        if it.get("state"):
+            bits.append(f"状态：{str(it['state'])[:60]}")
+        lines.append("道具·" + "，".join(bits))
+    if data.get("key_senses"):
+        lines.append(f"关键感官：{str(data['key_senses'])[:80]}")
+    if data.get("causality"):
+        lines.append(f"因果链：{str(data['causality'])[:100]}")
+    if data.get("foreshadow"):
+        lines.append(f"伏笔：{str(data['foreshadow'])[:80]}")
+    if data.get("ending_hook"):
+        lines.append(f"章末钩子：{str(data['ending_hook'])[:60]}")
+    if not lines:
+        return ""
+    return "\n".join(f"- {ln}" for ln in lines)
+
+
+async def generate_chapter_beats(
+    cfg,
+    *,
+    chapter_title: str,
+    chapter_summary: str,
+    style_note: str = "",
+    prev_ending: str = "",
+    guidance: str = "",
+    genre: str = "",
+    audience: str = "",
+    anchors: str = "",
+    style_profile: str = "",
+) -> str:
+    """生成本章节拍卡（硬约束文本，失败返回空串降级直写）。
+
+    短输出（几百字）先把事实锁定，解决长正文流式生成时
+    "记不住自己埋的细节"导致的章内自相矛盾。
+    style_profile 为接口预留：节拍卡锁定的是事实（时间/人物/道具/因果），
+    与文风无关，接收但不注入（文风约束在正文生成时生效）。
+    """
+    from app.services.text_model import complete_chat
+
+    parts: list[str] = [f"本章章名：《{chapter_title}》"]
+    if chapter_summary:
+        parts.append(f"本章剧情：{chapter_summary}")
+    if anchors:
+        parts.append(f"世界观锚点：\n{anchors[:1500]}")
+    if prev_ending:
+        parts.append(f"上一章结尾：\n{prev_ending[-800:]}")
+    if style_note:
+        parts.append(f"文风：{style_note}")
+    if genre:
+        parts.append(f"题材：{genre}")
+    if audience:
+        parts.append(f"读者：{audience}")
+    if guidance:
+        parts.append(f"作者额外要求：{guidance}")
+
+    user_content = "\n\n".join(parts)
+    try:
+        raw = await complete_chat(
+            [
+                {"role": "system", "content": _BEATS_SYSTEM},
+                {"role": "user", "content": user_content},
+            ],
+            cfg,
+            timeout=120,
+            max_tokens=1500,
+        )
+    except Exception as exc:
+        logger.warning("节拍卡生成失败: %s", exc)
+        return ""
+    data = _parse_beats_json(raw)
+    return _render_beats(data)
+
+
+async def stream_chapter_body(
+    cfg,
+    *,
+    chapter_title: str,
+    chapter_summary: str,
+    style_note: str = "",
+    prev_ending: str = "",
+    guidance: str = "",
+    genre: str = "",
+    audience: str = "",
+    anchors: str = "",
+    beats: str = "",
+    style_profile: str = "",
+    is_first_chapter: bool = False,
+    mode_rules: str = "",
+    target_words: int | None = None,
+    on_chunk=None,
+) -> str:
+    """流式生成一章正文，返回完整纯文本。
+
+    anchors：世界观锚点（角色卡/未收伏笔/活跃冲突/近期事件），由调用方从
+    记忆图谱聚合后传入——写前锚定，防止长文越写越飘。
+    beats：节拍卡（时间/情绪/人物信息权限/道具状态/因果链），先锁事实再写正文。
+    style_profile：作者样章提取的文风配方（自然语言），非空时注入为硬约束。
+    is_first_chapter：首章注入黄金开局硬规则（文学模式下替换为文学开局）。
+    mode_rules：模式规则（商业/文学，来自 mode_rules.get_mode_rules），
+    决定爽点/黄金三章等规则是否适用。
+    target_words：每章目标字数（向导选择），注入为±200字硬目标。
+    on_chunk：可选回调，每收到一个增量文本调用一次（供 SSE 实时预览）。
+    落库由调用方在生成完整后执行，保证不产生半截章节。
+    """
+    from app.services.text_model import stream_with_system
+
+    literary = "文学模式" in mode_rules
+    parts: list[str] = [f"本章章名：《{chapter_title}》"]
+    if chapter_summary:
+        parts.append(f"本章剧情（大纲要求，必须严格按此写）：{chapter_summary}")
+    if mode_rules:
+        parts.append(mode_rules)
+    if target_words and target_words > 0:
+        parts.append(
+            f"【本章目标字数：{target_words} 字（允许 {max(target_words - 200, 1)}~{target_words + 200} 字）】\n"
+            "剧情量不足就借入下一拍的事件写满，不要用环境描写、回忆、设定解释或重复心理活动注水；不要写不足。"
+        )
+    if is_first_chapter:
+        if literary:
+            # 文学模式不用黄金三章：改用建置与激励事件的文学开局要求
+            parts.append(
+                "【首章文学开局】\n"
+                "- 用具体生活状态展示主角的旧平衡、欲望与缺口，不堆设定\n"
+                "- 本章内发生一件打破旧平衡且无法轻易撤回的事\n"
+                "- 首章情绪强度 4-5，落点是人物选择而非强悬念"
+            )
+        else:
+            parts.append(
+                "【首章黄金开局】\n"
+                "- 开篇 300 字从正在发生的冲突切入，不用天气/回忆/世界观说明开篇\n"
+                "- 500 字内落地核心悬念/金手指/异变；开篇 500 字内人名不超过 3 个、地名不超过 1 个\n"
+                "- 章末让主角已经做成一件具体的事"
+            )
+    if beats:
+        parts.append(f"【本章节拍卡（硬约束：以下事实已锁定，正文不得违背）】\n{beats}")
+    if anchors:
+        parts.append(
+            "【世界观锚点（硬设定必须一致：人设/关系/世界观规则/时间线不得矛盾；"
+            "锚点之外可自由发挥：新配角可加入、伏笔可提前/延后回收，但不可遗忘）】\n"
+            f"{anchors}"
+        )
+    if prev_ending:
+        parts.append(f"上一章结尾（务必无缝衔接）：\n{prev_ending[-1500:]}")
+    if style_note:
+        parts.append(f"文风要求：{style_note}")
+    if style_profile:
+        parts.append(f"【文风要求（作者样章提取，必须遵守）】\n{style_profile}")
+    if genre:
+        parts.append(f"题材基调：{genre}")
+    if audience:
+        parts.append(f"目标读者：{audience}")
+    if guidance:
+        parts.append(f"作者对本章的额外要求：{guidance}")
+
+    user_content = "\n\n".join(parts)
+    system = _WRITER_SYSTEM.format(min_words=CHAPTER_WORD_MIN, max_words=CHAPTER_WORD_MAX)
+
+    collected: list[str] = []
+    async for delta in stream_with_system(
+        [{"role": "user", "content": user_content}],
+        cfg,
+        system_prompt=system,
+        timeout=300,
+        max_tokens=8192,
+    ):
+        collected.append(delta)
+        if on_chunk:
+            on_chunk(delta)
+
+    return _strip_code_fence("".join(collected))

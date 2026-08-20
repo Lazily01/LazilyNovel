@@ -229,6 +229,22 @@ export interface GenOutlinePayload {
   viewpoint: string;
   word_count: number;
   adjust: string;
+  platform: string;
+  golden_finger: string;
+  reference_work: string;
+  total_chapters: number;
+}
+
+/** 从圣经+大纲生成创作材料（角色DNA档案+情绪节拍表），供向导预览确认 */
+/** 生成创作材料（SSE）：progress(done/total/label) → done({dna, beats})，真实进度 */
+export async function* genMaterialsStream(payload: {
+  title: string;
+  bible: object;
+  outline: { volume: string; chapters: { name: string; summary: string }[] }[];
+}): AsyncGenerator<{ event: string; data: string }> {
+  for await (const ev of streamSse('/api/ai/gen-materials', { body: payload })) {
+    yield ev;
+  }
 }
 
 export async function* genOutlineStream(payload: GenOutlinePayload & { signal?: AbortSignal }) {
@@ -266,7 +282,7 @@ export async function* genReviseStream(payload: {
   }
 }
 
-/** 向导确认后：按大纲创建真实作品（卷章结构），返回 story_id。 */
+/** 向导确认后：按大纲创建真实作品（卷章结构 + 故事圣经落库），返回 story_id。 */
 export function applyOutline(payload: {
   title: string;
   style_note: string;
@@ -275,6 +291,9 @@ export function applyOutline(payload: {
   audience: string;
   length: string;
   outline: { volume: string; chapters: { name: string; summary: string }[] }[];
+  bible?: object;
+  dna?: string;
+  beats?: string;
 }): Promise<{ story_id: number; chapter_count: number }> {
   return request('/api/ai/apply-outline', { method: 'POST', body: payload });
 }

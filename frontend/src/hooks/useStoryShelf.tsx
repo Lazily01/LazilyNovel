@@ -1,0 +1,204 @@
+/**
+ * 作品书架逻辑 hook：故事列表 + 新建/编辑/删除/导出/封面等全部操作与弹窗。
+ *
+ * 首页（HomePage）与写作页（WriteHubPage）共用同一套书架：
+ * 所有状态、handler、弹窗（新建/导入/改名/删除确认/封面上传）都在这里，
+ * 调用方只负责布局和 onSelectStory 跳转。
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
+import {
+  listStories,
+  createStory,
+  updateStory,
+  deleteStory,
+  exportStory,
+  exportStoryAsMarkdown,
+  exportStoryAsTxt,
+  uploadStoryCover,
+  type Story,
+  type CreateStoryPayload,
+} from '../api';
+import NewStoryDialog from '../components/NewStoryDialog';
+import ImportNovelDialog from '../components/ImportNovelDialog';
+import ConfirmDialog from '../components/ConfirmDialog';
+import { EditTitleModal } from '../components/homePage/Bookshelf';
+
+export function useStoryShelf(onSelectStory: (s: Story) => void) {
+  const [stories, setStories] = useState<Story[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showNew, setShowNew] = useState<'long' | 'short' | null>(null);
+  const [showImportNovel, setShowImportNovel] = useState(false);
+  const [editing, setEditing] = useState<Story | null>(null);
+  const [exportingId, setExportingId] = useState<number | null>(null);
+  const [uploadingCover, setUploadingCover] = useState<number | null>(null);
+  const [pendingDeleteStoryId, setPendingDeleteStoryId] = useState<number | null>(null);
+  const coverFileRef = useRef<HTMLInputElement>(null);
+
+  const reload = useCallback(async () => {
+    const list = await listStories();
+    setStories(list);
+    return list;
+  }, []);
+
+  useEffect(() => {
+    reload()
+      .catch(() => {
+        toast.error('作品列表加载失败', { description: '请检查后端服务是否在运行' });
+      })
+      .finally(() => setLoading(false));
+  }, [reload]);
+
+  const handleCreate = useCallback(
+    async (payload: CreateStoryPayload) => {
+      const s = await createStory(payload);
+      setStories((prev) => [s, ...prev]);
+      onSelectStory(s);
+    },
+    [onSelectStory],
+  );
+
+  const handleEdit = useCallback(async (id: number, title: string, desc: string) => {
+    const updated = await updateStory(id, { title, description: desc });
+    setStories((prev) => prev.map((s) => (s.id === id ? updated : s)));
+  }, []);
+
+  const confirmDeleteStory = useCallback(async () => {
+    if (!pendingDeleteStoryId) return;
+    const storyId = pendingDeleteStoryId;
+    setPendingDeleteStoryId(null);
+    // 乐观移除
+    setStories((prev) => prev.filter((s) => s.id !== storyId));
+    try {
+      const result = await deleteStory(storyId);
+      if (result.ok) {
+        toast.success('已删除作品');
+      } else {
+        throw new Error('删除未完成，请重试');
+      }
+    } catch (err: unknown) {
+      toast.error('删除失败', { description: err instanceof Error ? err.message : '未知错误' });
+      try {
+        const list = await listStories();
+        setStories(list);
+      } catch { /* ignore */ }
+    }
+  }, [pendingDeleteStoryId]);
+
+  const handleExport = useCallback(async (s: Story) => {
+    setExportingId(s.id);
+    try {
+      await exportStory(s);
+    } catch (err: unknown) {
+      toast.error('导出失败', { description: err instanceof Error ? err.message : '未知错误' });
+    } finally {
+      setExportingId(null);
+    }
+  }, []);
+
+  const handleExportMd = useCallback(async (s: Story) => {
+    setExportingId(s.id);
+    try {
+      await exportStoryAsMarkdown(s);
+    } catch (err: unknown) {
+      toast.error('导出 Markdown 失败', { description: err instanceof Error ? err.message : '未知错误' });
+    } finally {
+      setExportingId(null);
+    }
+  }, []);
+
+  const handleExportTxt = useCallback(async (s: Story) => {
+    setExportingId(s.id);
+    try {
+      await exportStoryAsTxt(s);
+    } catch (err: unknown) {
+      toast.error('导出纯文本失败', { description: err instanceof Error ? err.message : '未知错误' });
+    } finally {
+      setExportingId(null);
+    }
+  }, []);
+
+  const handleCoverFile = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file || uploadingCover === null) return;
+      const storyId = uploadingCover;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const b64 = (reader.result as string).split(',')[1];
+          const coverPath = await uploadStoryCover(storyId, b64);
+          setStories((prev) =>
+            prev.map((s) => (s.id === storyId ? { ...s, cover_image: coverPath } : s)),
+          );
+        } catch (err: unknown) {
+          toast.error('上传封面失败', { description: err instanceof Error ? err.message : '未知错误' });
+        } finally {
+          setUploadingCover(null);
+        }
+      };
+      reader.onerror = () => {
+        toast.error('读取封面文件失败');
+        setUploadingCover(null);
+      };
+      reader.readAsDataURL(file);
+    },
+    [uploadingCover],
+  );
+
+  const dialogs = (
+    <>
+      <input
+        ref={coverFileRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleCoverFile}
+      />
+      <NewStoryDialog
+        open={showNew !== null}
+        lengthType={showNew === 'short' ? 'short' : 'long'}
+        onClose={() => setShowNew(null)}
+        onCreate={handleCreate}
+      />
+      <ImportNovelDialog
+        open={showImportNovel}
+        onClose={() => setShowImportNovel(false)}
+        onImported={(story) => {
+          setStories((prev) => [story, ...prev.filter((item) => item.id !== story.id)]);
+          onSelectStory(story);
+        }}
+      />
+      <EditTitleModal story={editing} onClose={() => setEditing(null)} onSave={handleEdit} />
+      <ConfirmDialog
+        open={Boolean(pendingDeleteStoryId)}
+        title="删除作品"
+        message="确定要删除这部作品吗？所有章节和漫画都会被永久删除。"
+        confirmText="删除"
+        danger
+        onConfirm={confirmDeleteStory}
+        onCancel={() => setPendingDeleteStoryId(null)}
+      />
+    </>
+  );
+
+  return {
+    stories,
+    loading,
+    reload,
+    exportingId,
+    dialogs,
+    openNew: (lengthType: 'long' | 'short' = 'long') => setShowNew(lengthType),
+    openImport: () => setShowImportNovel(true),
+    onEdit: setEditing,
+    onDelete: (id: number) => setPendingDeleteStoryId(id),
+    onExport: handleExport,
+    onExportMd: handleExportMd,
+    onExportTxt: handleExportTxt,
+    onCover: (id: number) => {
+      setUploadingCover(id);
+      coverFileRef.current?.click();
+    },
+  };
+}

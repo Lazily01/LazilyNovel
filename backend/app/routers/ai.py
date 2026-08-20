@@ -325,26 +325,72 @@ class GenOutlineIn(BaseModel):
     viewpoint: str = ""     # 第一人称/第三人称
     word_count: int = 0     # 每章字数
     adjust: str = ""        # 用户对上一版概要的调整意见
+    platform: str = ""      # 目标平台/赛道：番茄/七猫/起点/掌阅/纯文学/征文
+    golden_finger: str = ""  # 金手指机制/限制/代价（商业网文必问）
+    reference_work: str = ""  # 参考作品（写法/气质参照）
+    total_chapters: int = 0   # 总章数规格（长篇规划用，可选）
 
 
-_GEN_OUTLINE_SYSTEM = """你是一位网文策划编辑。根据用户的创作需求，先产出作品概要，不要写正文。
+_GEN_OUTLINE_SYSTEM = """你是一位资深网文策划编辑。根据用户的创作需求，先产出作品策划案（故事圣经+大纲），不要写正文。
 
 输出严格 JSON（无 markdown 标记），格式：
 {
   "title": "作品标题（4-10字）",
   "style_note": "一句话说明本书文风（如：热血爽文，短句推进，打脸直接）",
   "premise": "一段100-150字的开篇概要：主角是谁、什么处境、开篇发生什么、落在哪个点（给用户确认用）",
+  "bible": {
+    "platform": "目标平台/赛道：番茄、七猫（免费快节奏）；起点、掌阅（付费订阅）；纯文学、征文（文学模式）",
+    "golden_finger": "金手指：机制、限制、代价（商业网文必填，30-60字；文学模式写无）",
+    "protagonist": {
+      "name": "主角名",
+      "personality": "性格（20-40字，含一个致命弱点）",
+      "motivation": "核心动机（20-40字）",
+      "starting_state": "开篇处境（20-40字）",
+      "arc": "成长弧线（起点→终点，20-40字）",
+      "fear": "核心恐惧（10-30字）",
+      "desire": "内心渴望（10-30字）",
+      "drive": "行为驱动：恐惧与渴望如何驱动行为（20-40字）",
+      "speech": "说话节奏与口头禅（10-30字）",
+      "mannerism": "标志性小动作：放松/紧绷/失控三种状态各一句话",
+      "senses": "固定感知清单：紧张/饿/疼时的身体反应（2-3种，后续章节复用不重造）"
+    },
+    "core_conflict": "主线核心矛盾（谁vs谁、为什么、赌注是什么，30-60字）",
+    "mainline": {
+      "opening": "开局方向：前几章要达成的钩子（20-40字）",
+      "midpoint": "中期转折：故事中段的大变化（20-40字）",
+      "ending": "结局方向：主角最终要抵达哪里（20-40字）"
+    },
+    "world_rules": ["世界观关键规则1（必须是影响剧情的硬规则）", "规则2", "规则3"],
+    "supporting_cast": [
+      {"name": "关键配角名", "role": "身份/与主角关系（关系性质必须明确，如宿敌/暗恋对象/旧识，不得含糊）", "function": "在主线中的作用（20-40字）", "contempt": "轻蔑台词习惯（反派角色填写，如'就你？'）"}
+    ],
+    "emotion_agents": [
+      {"name": "情绪代理人名", "feedback": "负责的反馈功能（震惊传播/迪化认可/后悔等）", "habit": "激动时的口头禅或动作"}
+    ],
+    "foreshadowing_plan": [
+      {"seed": "伏笔内容（20-30字）", "setup_chapter": 1, "payoff": "回收方式（20-30字）", "payoff_chapter": 5}
+    ]
+  },
   "outline": [
     {"volume": "卷名（如：第一卷 废柴的逆袭）", "chapters": [
-      {"name": "章节名（4-10字）", "summary": "本章一句话剧情（15-30字）"}
+      {"name": "章节名（4-10字）", "summary": "本章阶段定位（如：铺垫/冲突爆发/高潮/反转），可为空；不要编具体剧情——具体剧情写每章前结合前文现场规划"}
     ]}
   ]
 }
 
 规则：
 - 短篇：1卷3-6章；长篇：2-4卷，每卷4-8章
+- 大纲只定方向和节奏：章节名+阶段定位即可，禁止编造具体剧情细节（建书时还没有前文，
+  拍脑袋写的剧情必然空洞重复；具体剧情由写作时结合前文现场规划）
+- 故事圣经是全书的地基：主角卡（含恐惧/渴望/行为驱动/说话节奏/小动作/固定感知清单）、
+  核心冲突、主线三段式、世界观规则、配角、情绪代理人、伏笔计划必须具体、相互咬合，不得空泛套话
+- 商业网文（番茄/七猫/起点/掌阅）必须指定 1-2 名有名有姓的情绪代理人；反派配角必须写明轻蔑台词习惯
+- 世界观规则只写「影响剧情的硬规则」，不写无关摆设
+- 伏笔计划 3-5 条，setup/payoff 章节号必须在大纲范围内
 - 章节名和剧情要具体（谁做了什么、发生了什么），不要空泛
 - 首章必须是黄金开局（冲突/钩子直接给足）
+- 角色出场纪律：大纲各章只安排该章场景实际出场的人物；关键配角/大反派必须安排
+  到合理的登场章（如中后期），前几章剧情不得提前出现未登场角色的名字或暗示身份
 - 用户给了主角/开头场景/视角/字数信息时，必须严格遵循，不得自创
 """
 
@@ -378,6 +424,17 @@ async def gen_outline(
         parts.append(f"叙事视角：{payload.viewpoint.strip()}")
     if payload.word_count > 0:
         parts.append(f"每章字数：约{payload.word_count}字")
+    if payload.platform.strip():
+        parts.append(
+            f"目标平台/赛道：{payload.platform.strip()}"
+            "（据此决定结构与节奏规则：番茄/七猫为免费阅读快节奏，起点/掌阅为付费订阅，纯文学/征文为文学模式）"
+        )
+    if payload.golden_finger.strip():
+        parts.append(f"金手指机制/限制/代价（必须遵循）：{payload.golden_finger.strip()}")
+    if payload.reference_work.strip():
+        parts.append(f"参考作品（写法与气质参照，必须遵循）：{payload.reference_work.strip()}")
+    if payload.total_chapters > 0:
+        parts.append(f"总章数规格：约{payload.total_chapters}章（大纲的卷章数必须与此对齐）")
     if payload.adjust.strip():
         parts.append(f"用户调整意见（必须遵循）：{payload.adjust.strip()}")
     user_content = "\n".join(parts)
@@ -496,6 +553,88 @@ async def gen_revise(
     return sse_response(gen())
 
 
+# ─── /api/ai/gen-materials ───────────────────────
+class GenMaterialsIn(BaseModel):
+    title: str = ""
+    bible: dict = {}
+    outline: list[dict] = []
+
+
+class GenMaterialsOut(BaseModel):
+    dna: str = ""
+    beats: str = ""
+
+
+@router.post("/ai/gen-materials")
+async def gen_materials(
+    payload: GenMaterialsIn,
+    cfg: TextModelConfig = Depends(get_text_config),
+):
+    """从圣经+大纲生成创作材料（角色DNA档案+情绪节拍表），SSE 流式返回。
+
+    事件：progress（done/total/label，每完成一份材料推进一次）→ done（{dna, beats}）。
+    与 apply-outline 分离：向导里先看、可重新生成，确认后把材料原文随
+    apply-outline 一起提交，避免双重生成。
+    """
+    import asyncio
+
+    from app.services.craft_material_generator import (
+        _BEATS_SYSTEM,
+        _DNA_SYSTEM,
+        _outline_text,
+    )
+    from app.services.text_model import complete_chat
+
+    base = (
+        f"书名：《{payload.title}》\n\n"
+        f"故事圣经：\n{str(payload.bible)[:3000]}\n\n"
+        f"大纲：\n{_outline_text(payload.outline)}"
+    )
+
+    async def gen():
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def _gen(system: str, label: str) -> str:
+            try:
+                raw = await complete_chat(
+                    [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": base},
+                    ],
+                    cfg,
+                    timeout=600,
+                    max_tokens=4000,
+                )
+                await queue.put(("progress", {"done": 1, "total": 2, "label": f"{label}已生成"}))
+                return (raw or "").strip()
+            except Exception as exc:
+                logger.warning("gen-materials %s 失败: %s", label, exc)
+                return ""
+
+        async def _runner():
+            dna, beats = await asyncio.gather(
+                _gen(_DNA_SYSTEM, "角色DNA"),
+                _gen(_BEATS_SYSTEM, "情绪节拍表"),
+            )
+            await queue.put((
+                "done",
+                {"dna": dna if len(dna) > 100 else "", "beats": beats if len(beats) > 100 else ""},
+            ))
+            await queue.put(None)
+
+        task = asyncio.create_task(_runner())
+        yield sse_event("progress", {"done": 0, "total": 2, "label": "开始生成创作材料"})
+        while True:
+            item = await queue.get()
+            if item is None:
+                break
+            kind, data = item
+            yield sse_event(kind, data)
+        await task
+
+    return sse_response(gen())
+
+
 # ─── /api/ai/apply-outline ────────────────────────
 class ApplyOutlineIn(BaseModel):
     title: str = ""
@@ -505,15 +644,23 @@ class ApplyOutlineIn(BaseModel):
     audience: str = ""
     length: str = ""
     outline: list[dict] = []  # [{volume, chapters:[{name, summary}]}]
+    bible: dict = {}  # 故事圣经（主角卡/核心冲突/世界观规则/配角/伏笔计划）
+    dna: str = ""    # 向导已生成的角色DNA档案（原文）；空则服务端生成
+    beats: str = ""  # 向导已生成的情绪节拍表（原文）；空则服务端生成
 
 
 @router.post("/ai/apply-outline")
 async def apply_outline(
     payload: ApplyOutlineIn,
+    cfg: TextModelConfig = Depends(get_text_config),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """向导确认后：按大纲创建真实作品（Story+卷+章），返回 story_id。"""
+    """向导确认后：按大纲创建真实作品（Story+卷+章+圣经+创作材料），返回 story_id。
+
+    创作材料（角色DNA档案/情绪节拍表/确认表）按 novel-writer 规范生成存入
+    craft_docs——一句话建书就得到完整规划文件，写章时由创作材料锚点注入。
+    """
     if not payload.outline:
         raise BadRequest("大纲不能为空")
 
@@ -525,7 +672,8 @@ async def apply_outline(
         description=(payload.premise or "").strip()[:500],
         genre=(payload.genre or "其他").strip(),
         audience=(payload.audience or "").strip(),
-        length_type=(payload.length or "长篇").strip(),
+        # 向导传的是中文「长篇/短篇」，归一化为标准枚举值
+        length_type=("short" if "短" in (payload.length or "") else "long"),
         style_constraint=(
             json.dumps({"tone": (payload.style_note or "").strip()}, ensure_ascii=False)
             if payload.style_note else None
@@ -534,29 +682,132 @@ async def apply_outline(
     db.add(story)
     db.flush()
 
-    # 创建卷与章（大纲结构）
+    # 创建卷与章（大纲结构），同时把大纲序列化为大纲树存入 story.plots，
+    # 供 AI 对话的 get_story_outline 工具读取（撰写新章节前对齐情节计划）。
+    from app.services.outline_service import serialize_outline
+    outline_nodes: list[dict] = []
+    node_order = 0
     chapter_index = 0
     for vi, vol in enumerate(payload.outline, 1):
+        volume_title = (vol.get("volume") or f"第{vi}卷").strip()
         v = VolumeModel(
             story_id=story.id,
-            title=(vol.get("volume") or f"第{vi}卷").strip(),
+            title=volume_title,
             volume_number=vi,
         )
         db.add(v)
         db.flush()
+        vid = f"n_v{vi}"
+        outline_nodes.append({"id": vid, "text": volume_title, "order": node_order, "parentId": None})
+        node_order += 1
         for ch in vol.get("chapters", []):
             chapter_index += 1
             from app.models.chapter import Chapter as ChapterModel
+            ch_name = (ch.get("name") or f"第{chapter_index}章").strip()
+            ch_summary = (ch.get("summary") or "").strip()
             c = ChapterModel(
                 user_id=user.id,
                 story_id=story.id,
                 volume_id=v.id,
                 chapter_number=chapter_index,
-                title=(ch.get("name") or f"第{chapter_index}章").strip(),
+                title=ch_name,
                 novel_content="",
                 content_source="manual",
             )
             db.add(c)
+            outline_nodes.append({
+                "id": f"n_v{vi}_c{chapter_index}",
+                "text": f"{ch_name}：{ch_summary}" if ch_summary else ch_name,
+                "order": node_order,
+                "parentId": vid,
+            })
+            node_order += 1
+    if outline_nodes:
+        story.plots = serialize_outline(outline_nodes)
+
+    # 故事圣经落库：AnalysisResult(story_bible)——写引擎每章写作时读取注入，
+    # 是全书的设定地基（图谱事实层随章节累积，圣经保证起点质量）。
+    if payload.bible:
+        from app.models.analysis_result import AnalysisResult
+
+        bible_text = json.dumps(payload.bible, ensure_ascii=False)
+        summary = (payload.bible.get("core_conflict") or "故事设定")[:80]
+        db.add(AnalysisResult(
+            story_id=story.id,
+            chapter_id=None,
+            analysis_type="story_bible",
+            summary=summary,
+            payload=bible_text,
+            findings_count=0,
+        ))
+
+    # 创作材料生成（novel-writer 规范）：角色DNA档案 + 情绪节拍表 + 确认表。
+    # 失败静默降级（材料可之后在工作流页手动补），不阻断建书。
+    from app.models.craft_doc import CraftDoc
+    from app.services.craft_material_generator import (
+        build_confirmation_doc,
+        generate_craft_materials,
+    )
+
+    word_count = int(payload.bible.get("word_count") or 0)
+    db.add(CraftDoc(
+        user_id=user.id,
+        story_id=story.id,
+        kind="confirmation",
+        title="故事规划确认表",
+        content=build_confirmation_doc(
+            title=story.title, bible=payload.bible, word_count=word_count
+        ),
+    ))
+    materials = {
+        "dna": payload.dna.strip(),
+        "beats": payload.beats.strip(),
+    }
+    # 向导没传（旧流程/直接调用）：服务端生成
+    if not materials["dna"] or not materials["beats"]:
+        gen = await generate_craft_materials(
+            cfg,
+            title=story.title,
+            bible=payload.bible,
+            outline=payload.outline,
+        )
+        if not materials["dna"]:
+            materials["dna"] = gen.get("dna", "")
+        if not materials["beats"]:
+            materials["beats"] = gen.get("beats", "")
+    for kind, title in (("dna", "角色DNA档案"), ("beats", "情绪节拍表")):
+        content = materials.get(kind)
+        if content:
+            db.add(CraftDoc(
+                user_id=user.id,
+                story_id=story.id,
+                kind=kind,
+                title=title,
+                content=content,
+            ))
 
     db.commit()
+
+    # 图谱种子（世界观即圣经）：把故事圣经直接写入分析引擎图谱（第0章设定事实），
+    # 世界观页立刻有内容，AI 写章从图谱读设定——单一事实源。
+    # 失败静默降级（圣经仍落库可兜底），不阻断建书。
+    if payload.bible:
+        asyncio.create_task(_seed_bible_to_graph(str(story.id), payload.bible))
+
     return {"story_id": story.id, "chapter_count": chapter_index}
+
+
+async def _seed_bible_to_graph(novel_id: str, bible: dict) -> None:
+    """调用分析引擎的图谱种子（后台执行，不阻塞建书响应）。"""
+    try:
+        import sys as _sys
+        from pathlib import Path as _Path
+
+        _root = _Path(__file__).resolve().parent.parent.parent / "analysis_engine"
+        if str(_root) not in _sys.path:
+            _sys.path.insert(0, str(_root))
+        from src.services.graph_seed import seed_bible_to_graph
+
+        await seed_bible_to_graph(novel_id, bible)
+    except Exception as exc:
+        logger.warning("图谱种子执行失败 story=%s: %s", novel_id, exc)

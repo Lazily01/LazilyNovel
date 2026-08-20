@@ -3,6 +3,9 @@
  *
  * 单组件内部状态机（rank → benchmark → candidates），不依赖路由。
  * 流程对齐 qimao-novel-scraper skill：扫榜看简介 → 挑标杆 → 拆解 → 候选拍板 → 建书。
+ *
+ * v2 设计概念「快报编辑部」：榜单是报纸——刊头双细线、前三名是头版头条（podium）、
+ * 其余走内页账本（ledger）、右栏是一张编辑手记横线稿纸、标杆推荐是主编按 + 红章。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -12,11 +15,9 @@ import {
   Check,
   CheckCircle2,
   Flame,
-  Info,
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  TrendingUp,
   TriangleAlert,
   X,
 } from 'lucide-react';
@@ -37,6 +38,8 @@ import {
 } from '../../lib/api/market';
 import { LLMProgress, ScanProgress, SkeletonCandidates, Spinner } from './loading';
 import BookPreviewModal from './BookPreviewModal';
+import '../home/v2/home-v2.css';
+import './market-v2.css';
 
 interface Props {
   onOpenApiKey: () => void;
@@ -67,6 +70,9 @@ const POLICY_NOTES = [
   '首页政策动态随榜单更新，扫榜时留意最新征稿方向',
 ];
 
+/** 题材色带的六色油墨（与封面渐变同族） */
+const GENRE_INK = ['#0a7a4d', '#b45309', '#3d537e', '#8a3a44', '#5a4a80', '#20706c'];
+
 function parseHeat(heat: string): number {
   const m = heat.replace(/,/g, '').match(/^([\d.]+)/);
   return m ? Number(m[1]) : 0;
@@ -89,21 +95,32 @@ function Seg<T extends string>({
   options: { value: T; label: string }[];
 }) {
   return (
-    <div className="inline-flex bg-stone-100/80 rounded-lg p-0.5 gap-0.5">
+    <div className="mk2-seg">
       {options.map((o) => (
         <button
           key={o.value}
           onClick={() => onChange(o.value)}
-          className={`px-3 py-1.5 rounded-[6px] text-xs transition-all ${
-            value === o.value
-              ? 'bg-white text-stone-900 font-semibold shadow-sm'
-              : 'text-stone-500 hover:text-stone-800'
-          }`}
+          className={value === o.value ? 'on' : ''}
         >
           {o.label}
         </button>
       ))}
     </div>
+  );
+}
+
+/** 刊头上的流程刻度：扫榜 → 拆解 → 拍板 */
+function StepMarks({ now }: { now: 0 | 1 | 2 }) {
+  const names = ['扫榜', '拆解', '拍板'];
+  return (
+    <span className="mk2-steps">
+      {names.map((n, i) => (
+        <span key={n}>
+          {i > 0 && <span style={{ opacity: 0.5 }}> → </span>}
+          <i className={i === now ? 'now' : ''}>{n}</i>
+        </span>
+      ))}
+    </span>
   );
 }
 
@@ -131,31 +148,36 @@ export default function MarketFlow({ onOpenApiKey, onNavigate, onStoryCreated }:
   return (
     <div className="flex h-screen p-4 gap-4 text-stone-800 bg-[var(--c-bg)]">
       <Sidebar active="market" onChange={handleSidebarChange} onOpenApiKey={onOpenApiKey} />
-      <main className="flex-1 flex flex-col min-w-0 rounded-xl bg-[var(--c-surface)] border border-stone-200/80 shadow-sm overflow-hidden">
-        {step.name === 'rank' && (
-          <RankStep
-            onBenchmark={(book) => setStep({ name: 'benchmark', book })}
-          />
-        )}
-        {step.name === 'benchmark' && (
-          <BenchmarkStep
-            book={step.book}
-            ensureTextApiKey={ensureTextApiKey}
-            onBack={() => setStep({ name: 'rank' })}
-            onCandidates={(dissection, initial) =>
-              setStep({ name: 'candidates', book: step.book, dissection, initial })
-            }
-          />
-        )}
-        {step.name === 'candidates' && (
-          <CandidatesStep
-            book={step.book}
-            dissection={step.dissection}
-            initial={step.initial}
-            onBack={() => setStep({ name: 'benchmark', book: step.book })}
-            onStoryCreated={onStoryCreated}
-          />
-        )}
+      <main className="hv2-shell flex-1 flex flex-col min-w-0 rounded-2xl border border-[var(--c-border)] shadow-sm overflow-hidden">
+        <div className="hv2-noise" />
+        <div className="hv2-orb hv2-orb-a" />
+        <div className="hv2-orb hv2-orb-b" />
+        <div className="mk2-inner">
+          {step.name === 'rank' && (
+            <RankStep
+              onBenchmark={(book) => setStep({ name: 'benchmark', book })}
+            />
+          )}
+          {step.name === 'benchmark' && (
+            <BenchmarkStep
+              book={step.book}
+              ensureTextApiKey={ensureTextApiKey}
+              onBack={() => setStep({ name: 'rank' })}
+              onCandidates={(dissection, initial) =>
+                setStep({ name: 'candidates', book: step.book, dissection, initial })
+              }
+            />
+          )}
+          {step.name === 'candidates' && (
+            <CandidatesStep
+              book={step.book}
+              dissection={step.dissection}
+              initial={step.initial}
+              onBack={() => setStep({ name: 'benchmark', book: step.book })}
+              onStoryCreated={onStoryCreated}
+            />
+          )}
+        </div>
       </main>
     </div>
   );
@@ -215,190 +237,193 @@ function RankStep({ onBenchmark }: { onBenchmark: (book: BookDetail) => void }) 
     };
   }, [data, genreDist]);
 
-  const topBook = data?.books[0];
+  const books = data?.books ?? [];
+  const podium = books.slice(0, 3);
+  const ledger = books.slice(3);
+  const topBook = books[0];
+  const total = books.length || 1;
 
   return (
     <>
-      <div className="px-6 pt-5 pb-4 border-b border-stone-100 shrink-0">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500 text-white">
-            <TrendingUp size={16} />
-          </span>
-          <div className="min-w-0">
-            <h1 className="font-display text-lg font-bold text-stone-900">市场扫榜</h1>
-            <p className="text-xs text-stone-500 mt-0.5">扫榜看简介 → 挑热门赛道里最能打的标杆 → 拆解前 3 章 → 生成新书设定</p>
-          </div>
-          <div className="ml-auto flex items-center gap-2 shrink-0">
-            {data && (
-              <span className="text-[11px] text-stone-400 hidden xl:inline">
-                {data.label} · {data.date}（缓存一天内更新）
-              </span>
-            )}
-            <button
-              onClick={() => void runScan(true)}
-              disabled={loading}
-              className="ghost-button inline-flex items-center gap-1.5 px-3 py-2 text-xs"
-            >
-              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-              重新扫榜
-            </button>
-            <button
-              onClick={() => topBook && setPreview(topBook)}
-              disabled={!topBook}
-              className="brand-button inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
-            >
-              <Flame size={13} />
-              挑标杆并拆解
-            </button>
-          </div>
+      {/* 刊头 */}
+      <div className="mk2-mast">
+        <div className="min-w-0">
+          <div className="mk2-mast-kicker">七猫实时榜单 · 选题情报</div>
+          <h1 className="mk2-mast-title">市场扫榜</h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 mt-3.5">
-          <Seg value={sex} onChange={setSex} options={[{ value: 'boy', label: '男频' }, { value: 'girl', label: '女频' }]} />
-          <Seg value={type} onChange={setType} options={[{ value: 'new', label: '新书榜' }, { value: 'hot', label: '热销榜' }]} />
-          <Seg value={time} onChange={setTime} options={[{ value: 'date', label: '日榜' }, { value: 'month', label: '月榜' }]} />
-          <select
-            value={top}
-            onChange={(e) => setTop(Number(e.target.value))}
-            className="h-[30px] rounded-lg border border-stone-200 bg-white px-2 text-xs text-stone-600 focus:outline-none focus:ring-2 focus:ring-emerald-200"
+        <div className="mk2-mast-r">
+          {data && (
+            <div className="mk2-issue">
+              <b>{data.label}</b>
+              <span>{data.date} · 缓存一天内更新</span>
+            </div>
+          )}
+          <button
+            onClick={() => void runScan(true)}
+            disabled={loading}
+            className="hv2-ghost mk2-sm"
           >
-            {[10, 20, 30, 50].map((n) => (
-              <option key={n} value={n}>TOP {n}</option>
-            ))}
-          </select>
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            重新扫榜
+          </button>
+          <button
+            onClick={() => topBook && setPreview(topBook)}
+            disabled={!topBook}
+            className="hv2-cta mk2-sm"
+          >
+            <Flame size={13} />
+            挑标杆并拆解
+          </button>
         </div>
       </div>
+      <div className="mk2-rule" />
 
-      <div className="flex-1 min-h-0 overflow-y-auto p-5">
+      {/* 版次筛选 + 流程刻度 */}
+      <div className="mk2-filters">
+        <Seg value={sex} onChange={setSex} options={[{ value: 'boy', label: '男频' }, { value: 'girl', label: '女频' }]} />
+        <Seg value={type} onChange={setType} options={[{ value: 'new', label: '新书榜' }, { value: 'hot', label: '热销榜' }]} />
+        <Seg value={time} onChange={setTime} options={[{ value: 'date', label: '日榜' }, { value: 'month', label: '月榜' }]} />
+        <select
+          value={top}
+          onChange={(e) => setTop(Number(e.target.value))}
+          className="mk2-select"
+        >
+          {[10, 20, 30, 50].map((n) => (
+            <option key={n} value={n}>TOP {n}</option>
+          ))}
+        </select>
+        <StepMarks now={0} />
+      </div>
+
+      <div className="mk2-body">
         {loading && <ScanProgress steps={SCAN_STEPS} />}
 
         {!loading && data && (
-          <div className="grid lg:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start animate-fade-in">
-            {/* 榜单表格：点击行打开书籍预览弹窗 */}
-            <div className="rounded-xl border border-stone-200/80 bg-white overflow-hidden">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-[11px] text-stone-400 border-b border-stone-100">
-                    <th className="py-2.5 pl-4 pr-2 font-medium">#</th>
-                    <th className="py-2.5 px-2 font-medium">书名</th>
-                    <th className="py-2.5 px-2 font-medium">类别</th>
-                    <th className="py-2.5 px-2 font-medium">字数</th>
-                    <th className="py-2.5 px-2 font-medium">热度</th>
-                    <th className="py-2.5 px-2 font-medium">状态</th>
-                    <th className="py-2.5 pl-2 pr-4 font-medium"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.books.map((b) => (
-                    <tr
+          <div className="mk2-layout">
+            <div className="min-w-0">
+              {/* 头版头条：前三名 */}
+              {podium.length > 0 && (
+                <section className="mk2-podium">
+                  {podium.map((b, i) => (
+                    <button
                       key={b.book_id}
+                      className={`mk2-pod ${i === 0 ? 'lead' : ''}`}
+                      style={{ animationDelay: `${i * 90}ms` }}
                       onClick={() => setPreview(b)}
-                      className="border-b border-stone-50 hover:bg-emerald-50/40 transition-colors cursor-pointer group"
                     >
-                      <td className={`py-2.5 pl-4 pr-2 font-display font-bold ${b.rank <= 3 ? 'text-emerald-600 text-[15px]' : 'text-stone-400'}`}>
-                        {b.rank}
-                      </td>
-                      <td className="py-2.5 px-2 min-w-0 max-w-[280px]">
-                        <div className="font-semibold text-stone-800 truncate" title={b.title}>{b.title}</div>
-                        <div className="text-[11px] text-stone-400 truncate">{b.author}</div>
-                      </td>
-                      <td className="py-2.5 px-2">
-                        <span className="inline-flex px-1.5 py-0.5 rounded-full bg-stone-100 text-[11px] text-stone-500 whitespace-nowrap">
-                          {b.category1}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-2 text-[12px] text-stone-500 whitespace-nowrap">{b.words}</td>
-                      <td className="py-2.5 px-2 text-[13px] font-semibold text-orange-600 tabular-nums whitespace-nowrap">{b.heat}</td>
-                      <td className="py-2.5 px-2">
-                        <span className={`text-[11px] ${b.status === '连载' ? 'text-emerald-600' : 'text-stone-400'}`}>{b.status}</span>
-                      </td>
-                      <td className="py-2.5 pl-2 pr-4 text-right">
-                        <span className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-stone-200 text-stone-500 opacity-0 group-hover:opacity-100 group-hover:border-emerald-300 group-hover:text-emerald-700 group-hover:bg-emerald-50 transition-all">
-                          <BookOpen size={11} /> 预览
-                        </span>
-                      </td>
-                    </tr>
+                      <span className="mk2-pod-rank">{b.rank}</span>
+                      <span className="mk2-stamp">{b.category1}</span>
+                      <h3 className="mk2-pod-t" title={b.title}>{b.title}</h3>
+                      <div className="mk2-pod-by">{b.author} · {b.words} · {b.status}</div>
+                      <div className="mk2-pod-heat">
+                        <span className="v">{b.heat}</span>
+                        <span className="l">热度</span>
+                      </div>
+                    </button>
                   ))}
-                </tbody>
-              </table>
-              <div className="px-4 py-2.5 border-t border-stone-100 text-[11px] text-stone-400">
-                点击任意一本书查看简介与前几章原文预览
-              </div>
+                </section>
+              )}
+
+              {/* 内页账本：第 4 名起 */}
+              <section className="mk2-ledger">
+                <div className="mk2-row head">
+                  <span>#</span>
+                  <span>书名</span>
+                  <span>类别</span>
+                  <span>字数</span>
+                  <span>热度</span>
+                  <span>状态</span>
+                </div>
+                {ledger.map((b) => (
+                  <button key={b.book_id} className="mk2-row" onClick={() => setPreview(b)}>
+                    <span className="rk">{b.rank}</span>
+                    <span className="tt">
+                      <b>{b.title}</b>
+                      <em>{b.author}</em>
+                    </span>
+                    <span className="cat">{b.category1}</span>
+                    <span className="wd">{b.words}</span>
+                    <span className="ht">{b.heat}</span>
+                    <span className={`st ${b.status === '连载' ? 'on' : ''}`}>{b.status}</span>
+                  </button>
+                ))}
+                <div className="mk2-ledger-note">
+                  点击任意一本书查看简介与前几章原文预览
+                </div>
+              </section>
             </div>
 
-            {/* 右栏：情报提炼 */}
-            <div className="flex flex-col gap-4">
-              <div className="rounded-xl border border-stone-200/80 bg-white p-4">
-                <h3 className="text-[13px] font-bold text-stone-800 mb-3">题材分布（TOP{top}）</h3>
-                {genreDist.map(([name, count]) => (
-                  <div key={name} className="flex items-center gap-2.5 mb-2.5">
-                    <span className="w-11 text-right text-[11px] text-stone-500 shrink-0">{name}</span>
-                    <div className="flex-1 h-2 rounded-full bg-stone-100 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-emerald-600 transition-all duration-700"
-                        style={{ width: `${(count / (data?.books.length ?? 1)) * 100}%` }}
-                      />
-                    </div>
-                    <span className="w-7 text-[11px] text-stone-400 tabular-nums">{count}本</span>
-                  </div>
-                ))}
-                {stats && (
-                  <div className="mt-3 pt-3 border-t border-stone-100 grid grid-cols-2 gap-x-3 gap-y-2">
-                    <div className="flex flex-col">
-                      <span className="text-[10.5px] text-stone-400">热度断层（第1/第2）</span>
-                      <span className="text-[13px] font-bold text-orange-600 tabular-nums">
-                        {stats.gap ? `${stats.gap}×` : '—'}
-                      </span>
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-[10.5px] text-stone-400">字数窗口</span>
-                      <span className="text-[13px] font-bold text-stone-700 tabular-nums">
-                        {stats.wordsMin != null ? `${stats.wordsMin}–${stats.wordsMax}万` : '—'}
-                      </span>
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-[10.5px] text-stone-400">榜首题材</span>
-                      <span className="text-[13px] font-bold text-emerald-700">{stats.topCategory?.[0] ?? '—'}</span>
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-[10.5px] text-stone-400">当日更新中</span>
-                      <span className="text-[13px] font-bold text-stone-700 tabular-nums">{stats.dailyCount} 本</span>
-                    </div>
-                  </div>
-                )}
-              </div>
+            {/* 编辑手记 */}
+            <aside className="mk2-rail">
+              <div className="mk2-notes">
+                <div className="mk2-notes-h">编辑手记</div>
 
-              <div className="rounded-xl border border-stone-200/80 bg-white p-4">
-                <h3 className="text-[13px] font-bold text-stone-800 mb-2.5 flex items-center gap-1.5">
-                  <Info size={13} className="text-emerald-600" /> 平台政策动态
-                </h3>
-                <ul className="space-y-1.5">
-                  {POLICY_NOTES.map((n) => (
-                    <li key={n} className="text-[11.5px] text-stone-500 leading-5 flex gap-1.5">
-                      <span className="text-emerald-500 mt-0.5">·</span>
-                      {n}
+                <div className="mk2-notes-sec">题材版图 · TOP{top}</div>
+                <div className="mk2-band">
+                  {genreDist.map(([name, count], i) => (
+                    <span
+                      key={name}
+                      style={{ width: `${(count / total) * 100}%`, background: GENRE_INK[i % GENRE_INK.length] }}
+                      title={`${name} ${count} 本`}
+                    />
+                  ))}
+                </div>
+                <ul className="mk2-legend">
+                  {genreDist.map(([name, count], i) => (
+                    <li key={name}>
+                      <i style={{ background: GENRE_INK[i % GENRE_INK.length] }} />
+                      {name} <b>{count}</b>
                     </li>
+                  ))}
+                </ul>
+
+                {stats && (
+                  <>
+                    <div className="mk2-notes-sec">关键情报</div>
+                    <div className="mk2-intel-hero">
+                      <span className="v">{stats.gap ? `${stats.gap}×` : '—'}</span>
+                      <span className="l">热度断层<br />第 1 名 / 第 2 名</span>
+                    </div>
+                    <div className="mk2-intel-grid">
+                      <div>
+                        <b>{stats.wordsMin != null ? `${stats.wordsMin}–${stats.wordsMax}万` : '—'}</b>
+                        <span>字数窗口</span>
+                      </div>
+                      <div>
+                        <b>{stats.topCategory?.[0] ?? '—'}</b>
+                        <span>榜首题材</span>
+                      </div>
+                      <div>
+                        <b>{stats.dailyCount} 本</b>
+                        <span>当日更新中</span>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <div className="mk2-notes-sec">政策动态</div>
+                <ul className="mk2-policy">
+                  {POLICY_NOTES.map((n) => (
+                    <li key={n}>{n}</li>
                   ))}
                 </ul>
               </div>
 
+              {/* 主编按：本期标杆 */}
               {topBook && (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
-                  <h3 className="text-[13px] font-bold text-emerald-800 mb-2 flex items-center gap-1.5">
-                    <Flame size={13} /> 本次标杆推荐
-                  </h3>
-                  <div className="text-[13px] font-semibold text-stone-800">{topBook.title}</div>
-                  <p className="text-[11.5px] text-stone-500 leading-5 mt-1.5">
-                    赛道占比第一 + 排名第一 + 热度断层领先（{topBook.heat}）+ 标题本身就是完整钩子。
+                <div className="mk2-editor">
+                  <span className="mk2-seal">荐</span>
+                  <div className="l">主编按 · 本期标杆</div>
+                  <div className="t">《{topBook.title}》</div>
+                  <p>
+                    赛道占比第一 + 排名第一 + 热度断层领先（{topBook.heat}），标题本身就是完整钩子。
                   </p>
-                  <button
-                    onClick={() => setPreview(topBook)}
-                    className="mt-3 inline-flex items-center gap-1 text-[11.5px] font-semibold text-emerald-700 hover:text-emerald-800"
-                  >
-                    查看简介并预览前几章 →
+                  <button onClick={() => setPreview(topBook)}>
+                    翻阅简介与前几章 →
                   </button>
                 </div>
               )}
-            </div>
+            </aside>
           </div>
         )}
       </div>
@@ -477,98 +502,103 @@ function BenchmarkStep({
 
   return (
     <>
-      <div className="px-6 pt-5 pb-4 border-b border-stone-100 shrink-0">
-        <div className="flex items-center gap-3">
-          <button onClick={onBack} className="ghost-button inline-flex items-center gap-1.5 px-3 py-2 text-xs">
+      {/* 刊头（解剖台） */}
+      <div className="mk2-mast">
+        <div className="min-w-0">
+          <div className="mk2-mast-kicker">解剖台 · 换皮不换骨</div>
+          <h1 className="mk2-mast-title">标杆拆解</h1>
+        </div>
+        <div className="mk2-mast-r">
+          <button onClick={onBack} className="hv2-ghost mk2-sm">
             <ArrowLeft size={13} /> 返回扫榜
           </button>
-          <h1 className="font-display text-lg font-bold text-stone-900">标杆拆解</h1>
-          <span className="text-xs text-stone-400 truncate max-w-[280px]">《{book.title}》· 前 {book.chapters.length} 章</span>
-          <div className="ml-auto flex items-center gap-2 shrink-0">
-            <span className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-medium">
-              <ShieldCheck size={12} /> 换皮不换骨 · 防抄袭边界
-            </span>
-            {!dissection && !dissecting && (
-              <button onClick={() => void runDissect()} className="brand-button inline-flex items-center gap-1.5 px-3.5 py-2 text-xs">
-                <Sparkles size={13} /> 开始拆解
-              </button>
-            )}
-            {dissection && (
-              <button
-                onClick={() => setShowGenOptions(true)}
-                disabled={generating}
-                className="brand-button inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
-              >
-                {generating ? <Spinner /> : <Sparkles size={13} />}
-                {generating ? '生成中…' : '生成新书设定候选'}
-              </button>
-            )}
-          </div>
+          <span className="mk2-shield">
+            <ShieldCheck size={12} /> 防抄袭边界
+          </span>
+          {!dissection && !dissecting && (
+            <button onClick={() => void runDissect()} className="hv2-cta mk2-sm">
+              <Sparkles size={13} /> 开始拆解
+            </button>
+          )}
+          {dissection && (
+            <button
+              onClick={() => setShowGenOptions(true)}
+              disabled={generating}
+              className="hv2-cta mk2-sm"
+            >
+              {generating ? <Spinner /> : <Sparkles size={13} />}
+              {generating ? '生成中…' : '生成新书设定候选'}
+            </button>
+          )}
         </div>
       </div>
+      <div className="mk2-rule" />
+      <div className="mk2-filters">
+        <span style={{ fontSize: 12, color: 'var(--c-text-soft)' }}>
+          案卷：《{book.title}》· {book.author} · 前 {book.chapters.length} 章
+        </span>
+        <StepMarks now={1} />
+      </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto p-5">
-        <div className="grid lg:grid-cols-[300px_minmax(0,1fr)] gap-5 items-start">
-          {/* 书信息 + 原文入口 */}
-          <div className="flex flex-col gap-4">
-            <div className="rounded-xl border border-stone-200/80 bg-white p-4">
-              <h3 className="text-[13px] font-bold text-stone-800 mb-2">标杆书信息</h3>
-              <div className="font-display text-[15px] font-bold text-stone-900 leading-snug">{book.title}</div>
-              <div className="text-[11px] text-stone-400 mt-1 mb-3">{book.author}</div>
-              <p className="text-[12px] text-stone-500 leading-6 whitespace-pre-wrap">{book.intro || '（无简介）'}</p>
-              <div className="mt-3 pt-3 border-t border-stone-100 text-[11px] text-stone-400 leading-5">
+      <div className="mk2-body">
+        <div className="mk2-bm-grid">
+          {/* 案卷：书信息 + 原文入口 */}
+          <div className="mk2-aside">
+            <div className="mk2-card">
+              <h3 className="mk2-h3">标杆案卷</h3>
+              <div className="mk2-book-t">{book.title}</div>
+              <div className="mk2-book-a">{book.author}</div>
+              <p className="mk2-book-i">{book.intro || '（无简介）'}</p>
+              <div className="mk2-book-note">
                 对标原则：保留「爽感骨架」（身份反差、金手指快速兑现、每章爽点+钩子），世界观、身份、金手指机制全部换掉。
               </div>
             </div>
 
             <button
               onClick={() => setShowPreview(true)}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-stone-200 bg-white text-[12px] text-stone-600 hover:border-emerald-300 hover:text-emerald-700 hover:bg-emerald-50 transition"
+              className="hv2-ghost mk2-sm mk2-srcbtn"
             >
               <BookOpen size={13} />
               查看前 {book.chapters.length} 章原文
             </button>
           </div>
 
-          {/* 拆解 checklist */}
-          <div className="rounded-xl border border-stone-200/80 bg-white p-4">
-            <h3 className="text-[13px] font-bold text-stone-800 mb-2">爽感骨架拆解（6 项 checklist）</h3>
+          {/* 批注单：爽感骨架 checklist */}
+          <div className="mk2-card">
+            <h3 className="mk2-h3">爽感骨架批注单（6 项）</h3>
             {dissecting && <LLMProgress steps={DISSECT_STEPS} />}
             {!dissecting && !dissection && (
-              <div className="py-16 text-center">
-                <p className="text-[13px] text-stone-400">点击「开始拆解」，AI 将逐项分析前 {book.chapters.length} 章的爽感骨架</p>
+              <div className="mk2-empty">
+                点击「开始拆解」，AI 将逐项批注前 {book.chapters.length} 章的爽感骨架
               </div>
             )}
             {!dissecting && dissection && (
-              <div className="animate-fade-in">
-                {dissection.items.map((item) => (
-                  <div key={item.key} className="flex gap-2.5 py-3 border-b border-stone-50 last:border-0">
-                    <span
-                      className={`mt-0.5 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full ${
-                        item.passed ? 'bg-emerald-100 text-emerald-600' : 'bg-amber-100 text-amber-600'
-                      }`}
-                    >
-                      {item.passed ? <Check size={12} strokeWidth={3} /> : <TriangleAlert size={12} />}
+              <div className="mk2-items">
+                {dissection.items.map((item, i) => (
+                  <div key={item.key} className="mk2-item" style={{ animationDelay: `${i * 70}ms` }}>
+                    <span className="mk2-num">{String(i + 1).padStart(2, '0')}</span>
+                    <span className={`mk2-dot ${item.passed ? 'ok' : 'warn'}`}>
+                      {item.passed ? <Check size={13} strokeWidth={3} /> : <TriangleAlert size={13} />}
                     </span>
                     <div className="min-w-0">
-                      <div className="text-[13px] font-semibold text-stone-800">
+                      <div className="mk2-item-t">
                         {item.label}
-                        <span className={`ml-1.5 text-[11px] font-medium ${item.passed ? 'text-emerald-600' : 'text-amber-600'}`}>
+                        <span className={`c ${item.passed ? 'ok' : 'warn'}`}>
                           {item.conclusion}
                         </span>
                       </div>
-                      <div className="text-[12px] text-stone-500 leading-5 mt-0.5">{item.detail}</div>
+                      <div className="mk2-item-d">{item.detail}</div>
                     </div>
                   </div>
                 ))}
-                <div className="mt-3 rounded-lg bg-stone-50 p-3">
-                  <div className="text-[11px] font-semibold text-stone-400 mb-1">可迁移的爽感骨架</div>
-                  <p className="text-[12.5px] text-stone-700 leading-6">{dissection.skeleton}</p>
+                <div className="mk2-note">
+                  <div className="l">可迁移的爽感骨架</div>
+                  <p>{dissection.skeleton}</p>
                 </div>
                 {dissection.avoid && (
-                  <div className="mt-2 rounded-lg bg-amber-50 p-3">
-                    <div className="text-[11px] font-semibold text-amber-600 mb-1">写的时候要避开</div>
-                    <p className="text-[12.5px] text-stone-700 leading-6">{dissection.avoid}</p>
+                  <div className="mk2-warn">
+                    <div className="l">写的时候要避开</div>
+                    <p>{dissection.avoid}</p>
                   </div>
                 )}
               </div>
@@ -614,41 +644,36 @@ function GenOptionsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 backdrop-blur-[2px] p-4 animate-fade-in"
+      className="hwz-overlay"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md rounded-2xl bg-[var(--c-surface)] border border-stone-200 shadow-2xl overflow-hidden">
-        <div className="px-6 pt-5 pb-4 border-b border-stone-100 flex items-center justify-between">
-          <div>
-            <h2 className="font-display text-[15px] font-bold text-stone-900">生成新书设定候选</h2>
-            <p className="text-[11.5px] text-stone-400 mt-0.5">基于标杆书的爽感骨架，换皮不换骨</p>
-          </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition">
-            <X size={16} />
+      <div className="hwz-panel" style={{ maxWidth: 460 }} role="dialog" aria-modal="true">
+        <div className="hwz-head">
+          <span className="hwz-step">付印前拍板</span>
+          <span className="t">生成新书设定候选</span>
+          <button onClick={onClose} className="hwz-x" title="关闭">
+            <X size={15} />
           </button>
         </div>
-        <div className="px-6 py-4 space-y-4">
+        <div className="hwz-body">
           <div>
-            <div className="text-[12px] font-semibold text-stone-600 mb-2">生成几个候选？</div>
+            <div className="hwz-label">出几份清样？</div>
             <Seg
               value={count === 2 ? '2' : '3'}
               onChange={(v) => setCount(Number(v))}
-              options={[{ value: '2', label: '2 个候选' }, { value: '3', label: '3 个候选' }]}
+              options={[{ value: '2', label: '2 份清样' }, { value: '3', label: '3 份清样' }]}
             />
-            <p className="text-[11px] text-stone-400 mt-2 leading-5">
-              每个候选包含：题材、书名、一句话钩子、主角反差、金手指、关键人物、前 3 章钩子。生成后由你拍板选一个建书。
+            <p className="hwz-note" style={{ marginTop: 10, lineHeight: 1.7 }}>
+              每份清样包含：题材、书名、一句话钩子、主角反差、金手指、关键人物、前 3 章钩子。出稿后由你拍板选一份建书。
             </p>
           </div>
         </div>
-        <div className="px-6 py-4 border-t border-stone-100 flex items-center justify-end gap-2">
-          <button onClick={onClose} className="ghost-button inline-flex items-center px-3.5 py-2 text-xs">取消</button>
-          <button
-            onClick={() => onConfirm(count)}
-            className="brand-button inline-flex items-center gap-1.5 px-4 py-2 text-xs"
-          >
-            <Sparkles size={13} /> 生成 {count} 个候选
+        <div className="hwz-foot mk2-foot-r">
+          <button onClick={onClose} className="hv2-ghost mk2-sm">取消</button>
+          <button onClick={() => onConfirm(count)} className="hv2-cta mk2-sm">
+            <Sparkles size={13} /> 出 {count} 份清样
           </button>
         </div>
       </div>
@@ -723,55 +748,62 @@ function CandidatesStep({
 
   return (
     <>
-      <div className="px-6 pt-5 pb-4 border-b border-stone-100 shrink-0">
-        <div className="flex items-center gap-3">
-          <button onClick={onBack} className="ghost-button inline-flex items-center gap-1.5 px-3 py-2 text-xs">
+      {/* 刊头（清样台） */}
+      <div className="mk2-mast">
+        <div className="min-w-0">
+          <div className="mk2-mast-kicker">清样台 · 付印前最后一眼</div>
+          <h1 className="mk2-mast-title">新书设定候选</h1>
+        </div>
+        <div className="mk2-mast-r">
+          <button onClick={onBack} className="hv2-ghost mk2-sm">
             <ArrowLeft size={13} /> 返回拆解
           </button>
-          <h1 className="font-display text-lg font-bold text-stone-900">新书设定候选</h1>
-          <span className="text-xs text-stone-400 truncate">对标《{book.title}》· 爽感骨架已提炼，世界观 / 身份 / 金手指全部换掉</span>
         </div>
       </div>
+      <div className="mk2-rule" />
+      <div className="mk2-filters">
+        <span style={{ fontSize: 12, color: 'var(--c-text-soft)' }}>
+          对标《{book.title}》· 爽感骨架保留，世界观 / 身份 / 金手指全部换掉
+        </span>
+        <StepMarks now={2} />
+      </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto p-5">
+      <div className="mk2-body">
         {loading && <SkeletonCandidates />}
 
         {!loading && candidates && candidates.length === 0 && (
-          <div className="py-16 text-center text-[13px] text-stone-400">生成失败，请返回拆解页重试</div>
+          <div className="mk2-empty">生成失败，请返回拆解页重试</div>
         )}
 
         {!loading && candidates && candidates.length > 0 && (
-          <div className="animate-fade-in">
-            <div className={`grid gap-5 ${candidates.length === 2 ? 'lg:grid-cols-2 max-w-4xl' : 'lg:grid-cols-3'}`}>
+          <>
+            <div className={`mk2-cands ${candidates.length === 2 ? 'two' : ''}`}>
               {candidates.map((cand, i) => (
                 <button
                   key={cand.title}
                   onClick={() => setSelected(i)}
-                  className={`relative text-left rounded-xl border bg-white p-5 transition-all duration-200 ${
-                    selected === i
-                      ? 'border-emerald-400 shadow-[0_0_0_3px_rgba(16,185,129,0.12)]'
-                      : 'border-stone-200 hover:border-emerald-200 hover:shadow-md'
-                  }`}
+                  className={`mk2-cand ${selected === i ? 'on' : ''}`}
+                  style={{ animationDelay: `${i * 80}ms` }}
                 >
-                  <span className="absolute -top-2.5 left-4 px-2.5 py-0.5 rounded-full bg-emerald-500 text-white text-[10.5px] font-bold">
-                    候选 {['A', 'B', 'C'][i] ?? i + 1} · {cand.genre}
+                  <span className="mk2-badge">
+                    清样 {['A', 'B', 'C'][i] ?? i + 1} · {cand.genre}
                   </span>
                   {selected === i && (
-                    <span className="absolute top-3 right-3 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-white">
+                    <span className="mk2-check">
                       <CheckCircle2 size={13} />
                     </span>
                   )}
-                  <div className="font-display text-[16px] font-bold text-stone-900 mt-1 leading-snug">{cand.title}</div>
-                  <div className="text-[12.5px] text-emerald-700 font-semibold mt-1.5 leading-5">{cand.hook}</div>
-                  <div className="mt-3.5 space-y-1.5 text-[12px] text-stone-500 leading-5">
-                    <div className="flex gap-2"><span className="w-14 shrink-0 text-stone-400">主角反差</span><span>{cand.hero}</span></div>
-                    <div className="flex gap-2"><span className="w-14 shrink-0 text-stone-400">金手指</span><span>{cand.golden_finger}</span></div>
-                    <div className="flex gap-2"><span className="w-14 shrink-0 text-stone-400">关键人物</span><span>{cand.supporting}</span></div>
+                  <div className="tt">{cand.title}</div>
+                  <div className="hook">{cand.hook}</div>
+                  <div className="mk2-kvs">
+                    <div className="mk2-kv"><span className="k">主角反差</span><span>{cand.hero}</span></div>
+                    <div className="mk2-kv"><span className="k">金手指</span><span>{cand.golden_finger}</span></div>
+                    <div className="mk2-kv"><span className="k">关键人物</span><span>{cand.supporting}</span></div>
                   </div>
-                  <div className="mt-3.5 pt-3 border-t border-dashed border-stone-200 space-y-1">
+                  <div className="mk2-chs">
                     {cand.chapters.map((ch, j) => (
-                      <div key={j} className="flex gap-2 text-[11.5px] text-stone-400 leading-5">
-                        <span className="w-10 shrink-0 text-stone-500 font-medium">第{j + 1}章</span>
+                      <div key={j} className="mk2-ch">
+                        <span className="n">第{j + 1}章</span>
                         <span>{ch}</span>
                       </div>
                     ))}
@@ -780,20 +812,20 @@ function CandidatesStep({
               ))}
             </div>
 
-            <div className="mt-6 flex items-center gap-3">
+            <div className="mk2-foot-create">
               <button
                 onClick={() => void handleCreate()}
                 disabled={creating}
-                className="brand-button inline-flex items-center gap-1.5 px-4 py-2.5 text-[13px]"
+                className="hv2-cta mk2-sm"
               >
                 {creating ? <Spinner /> : <Sparkles size={14} />}
-                {creating ? '正在创建新书…' : `选定候选 ${['A', 'B', 'C'][selected] ?? ''} · 以此创建新书`}
+                {creating ? '正在付印建书…' : `选定清样 ${['A', 'B', 'C'][selected] ?? ''} · 以此建书`}
               </button>
-              <span className="text-[11.5px] text-stone-400">
-                创建后直接进入「创作工作流」：六阶段（需求 → 角色 DNA → 大纲 → 节拍 → 正文 → 润色），前 3 章大纲已自动写入。
+              <span className="hint">
+                建书后直接进入「创作工作流」：六阶段（需求 → 角色 DNA → 大纲 → 节拍 → 正文 → 润色），前 3 章大纲已自动写入。
               </span>
             </div>
-          </div>
+          </>
         )}
       </div>
     </>

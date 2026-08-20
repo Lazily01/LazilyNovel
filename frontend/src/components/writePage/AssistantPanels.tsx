@@ -22,7 +22,7 @@ import { AI_BUTTONS } from './types';
 import type { SaveState } from './types';
 import AppModal from '../shared/AppModal';
 import ForeshadowingPanel from './ForeshadowingPanel';
-import AssistantChatPanel, { type ChatQuote } from './AssistantChatPanel';
+import AssistantChatPanel, { type AiWriteInfo, type ChatQuote } from './AssistantChatPanel';
 import MemoryDashboard from './MemoryDashboard';
 import type { RecallResult } from './useWritingRecall';
 
@@ -58,10 +58,11 @@ export function TopBar({
   };
   const saveLabel = saveMeta[saveState];
   return (
-    <header className="h-12 border-b border-stone-200/70 px-3 flex items-center justify-between gap-2 shrink-0">
-      <div className="flex items-center gap-2 overflow-x-auto">
-        {AI_BUTTONS.map(({ action, label, icon: Icon, hint, needSelection, primary }) => {
+    <header className="wp2-mid-tools">
+      <div className="wp2-tools">
+        {AI_BUTTONS.map(({ action, label, icon: Icon, hint, needSelection }) => {
           const disabled = Boolean(aiBusy) || (needSelection && !hasSelection);
+          const wait = needSelection && !hasSelection;
           return (
             <button
               key={action}
@@ -69,14 +70,11 @@ export function TopBar({
               onClick={() => onAI(action)}
               disabled={disabled}
               title={hint}
-              className={`inline-flex h-8 items-center gap-1 rounded-md px-3 text-xs font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                primary
-                  ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                  : 'bg-stone-50 text-stone-600 hover:bg-stone-100'
-              }`}
+              className={`wp2-tool ${wait ? 'wait' : 'ready'}`}
             >
-              {aiBusy === action ? <Loader2 size={13} className="animate-spin" /> : <Icon size={13} />}
+              {aiBusy === action ? <Loader2 size={12} className="animate-spin" /> : <Icon size={12} />}
               {label}
+              <span className="st">{needSelection ? '需选中' : '光标即可'}</span>
             </button>
           );
         })}
@@ -84,31 +82,25 @@ export function TopBar({
           <button
             onClick={onAbortAI}
             title="停止 AI 生成"
-            className="inline-flex h-8 items-center gap-1 rounded-md bg-rose-50 px-2.5 text-xs font-medium text-rose-600 hover:bg-rose-100 whitespace-nowrap"
+            className="wp2-stop"
           >
-            <StopCircle size={13} /> 停止
+            <StopCircle size={12} /> 停止
           </button>
         )}
       </div>
-      <div className="flex items-center gap-2.5 shrink-0">
-        <span className="text-xs text-stone-400 tabular-nums" title="正文字数">{wordCount} 字</span>
-        <span className={`inline-flex items-center gap-1 text-[11px] whitespace-nowrap ${saveLabel.className}`} aria-live="polite">
+      <div className="wp2-mid-meta">
+        <span title="正文字数">{wordCount} 字</span>
+        <span className={`inline-flex items-center gap-1 whitespace-nowrap ${saveLabel.className}`} aria-live="polite">
           {saveState === 'saving' ? <Loader2 size={11} className="animate-spin" /> : <CheckCircle2 size={11} />}
           {saveLabel.label}
         </span>
-        <div className="w-px h-4 bg-stone-200" />
         <button
           onClick={onToggleInlineComplete}
           title={inlineCompleteEnabled ? '关闭智能补全' : '开启智能补全'}
-          className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition ${
-            inlineCompleteEnabled ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100' : 'bg-stone-50 text-stone-500 hover:bg-stone-100'
-          }`}
+          className={`wp2-switch ${inlineCompleteEnabled ? 'on' : ''}`}
         >
-          <Sparkles size={13} />
           智能补全
-          <span className={`ml-1 inline-flex h-3.5 w-6 items-center rounded-full transition ${inlineCompleteEnabled ? 'bg-emerald-500 justify-end' : 'bg-stone-300 justify-start'}`}>
-            <span className="h-2.5 w-2.5 rounded-full bg-white shadow mx-0.5" />
-          </span>
+          <i />
         </button>
       </div>
     </header>
@@ -130,6 +122,16 @@ interface RightAssistantProps {
   recall?: RecallResult | null;
   recallLoading?: boolean;
   onRecallCharacter?: (name: string) => void;
+  /** AI 对话通过工具写入章节后通知外部刷新章节树（附写入信息） */
+  onChaptersChanged?: (info?: AiWriteInfo) => void;
+  /** AI 向导落地：自动发送首条消息驱动对话撰写第一章 */
+  autoSendChat?: string | null;
+  /** 写引擎流式事件 → 外部把正文实时流入编辑器 */
+  onWriteStart?: (chapterNumber: number | null) => void;
+  onWriteDelta?: (text: string) => void;
+  onWriteEnd?: (reload?: boolean) => void;
+  /** 跳转创作工作流（大纲弹窗「去工作流编辑」） */
+  onOpenWorkflow?: () => void;
 }
 
 export function RightAssistant({
@@ -146,6 +148,12 @@ export function RightAssistant({
   recall,
   recallLoading,
   onRecallCharacter,
+  autoSendChat,
+  onChaptersChanged,
+  onWriteStart,
+  onWriteDelta,
+  onWriteEnd,
+  onOpenWorkflow,
 }: RightAssistantProps) {
   const [activeTab, setActiveTab] = useState<AssistantTab>('chat');
   const [activePanel, setActivePanel] = useState<string | null>(null);
@@ -160,8 +168,8 @@ export function RightAssistant({
 
   if (collapsed) {
     return (
-      <aside className="assistant-shell hidden h-full w-10 shrink-0 flex-col items-center gap-1.5 border-l border-stone-200 bg-white py-2 lg:flex">
-        <button onClick={onToggle} title="展开 AI 助手" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-stone-500 transition hover:bg-stone-50 hover:text-stone-900">
+      <aside className="assistant-shell hidden h-full w-10 shrink-0 flex-col items-center gap-1.5 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] py-2 lg:flex">
+        <button onClick={onToggle} title="展开 AI 助手" className="wp2-icon-btn">
           <PanelRightOpen size={15} />
         </button>
       </aside>
@@ -169,21 +177,23 @@ export function RightAssistant({
   }
 
   return (
-    <aside className={`assistant-shell ${mobile ? 'flex' : 'hidden lg:flex'} h-full w-full flex-col overflow-hidden rounded-lg border-l border-stone-200 bg-white`}>
-      <div className="flex h-16 shrink-0 items-center gap-3 border-b border-stone-200 px-4">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--c-brand)] text-white">
+    <aside className={`assistant-shell ${mobile ? 'flex' : 'hidden lg:flex'} h-full w-full flex-col overflow-hidden rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] shadow-[var(--hv2-shadow-2)]`}>
+      <div className="wp2-p-head">
+        <span className="wp2-seal-ai">
           <Sparkles size={16} strokeWidth={1.8} />
         </span>
         <span className="min-w-0">
-          <span className="block font-display text-[15px] font-bold leading-tight text-stone-900">AI 助手</span>
-          <span className="mt-1 block truncate text-[10px] text-stone-400">理解当前作品与章节</span>
+          <span className="wp2-p-title block leading-tight">AI 副笔</span>
+          <span className="wp2-ai-sub block truncate">理解当前作品与章节 · 朱批待命</span>
         </span>
-        <button onClick={onToggle} title="收起助手" className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-stone-400 transition hover:bg-stone-50 hover:text-stone-700">
-          <PanelRightClose size={16} strokeWidth={1.8} />
-        </button>
+        <div className="sp">
+          <button onClick={onToggle} title="收起助手" className="wp2-icon-btn">
+            <PanelRightClose size={16} strokeWidth={1.8} />
+          </button>
+        </div>
       </div>
 
-      <div className="grid h-12 shrink-0 grid-cols-2 gap-1 border-b border-stone-200 px-3 py-1.5" role="tablist" aria-label="助手页面">
+      <div className="wp2-tabs" role="tablist" aria-label="助手页面">
         <TabBtn active={activeTab === 'chat'} onClick={() => { setActiveTab('chat'); setActivePanel(null); }}>
           <MessageCircle size={14} /> AI 对话
         </TabBtn>
@@ -215,6 +225,14 @@ export function RightAssistant({
             pendingQuote={pendingAskQuote ?? null}
             onQuoteConsumed={onAskQuoteConsumed}
             getChapterContent={getChapterContent}
+            currentChapterId={currentChapterId}
+            currentChapterNumber={currentChapterNumber}
+            onChaptersChanged={onChaptersChanged}
+            autoSend={autoSendChat}
+            onWriteStart={onWriteStart}
+            onWriteDelta={onWriteDelta}
+            onWriteEnd={onWriteEnd}
+            onOpenWorkflow={onOpenWorkflow}
           />
         </div>
       </div>
@@ -242,14 +260,9 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
       onClick={onClick}
       role="tab"
       aria-selected={active}
-      className={`relative flex min-w-0 items-center justify-center gap-1.5 rounded-md px-1 text-[11px] transition-colors ${
-        active
-          ? 'bg-[var(--c-brand-faint)] font-semibold text-[var(--c-brand)]'
-          : 'text-stone-500 hover:bg-stone-50 hover:text-stone-800'
-      }`}
+      className={`wp2-tab ${active ? 'on' : ''}`}
     >
       {children}
-      {active && <span aria-hidden="true" className="absolute inset-x-4 bottom-0 h-0.5 rounded-full bg-[var(--c-brand)]" />}
     </button>
   );
 }

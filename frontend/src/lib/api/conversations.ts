@@ -53,14 +53,19 @@ export function deleteConversation(conversationId: number): Promise<{ ok: true }
 
 /**
  * 发消息（SSE 流式返回 AI 回复）。
- * 事件：delta（增量文本）/ done（含完整回复）/ error。
+ * 事件：delta（增量文本）/ done（含完整回复 + suggest_save 兜底保存标记）/ error。
  */
 export async function* streamConversationMessage(
   conversationId: number,
   content: string,
   options: { quote?: string; chapterContext?: string } = {},
   signal?: AbortSignal,
-): AsyncGenerator<{ event: 'thinking' | 'tool' | 'delta' | 'done' | 'error'; data: string }> {
+): AsyncGenerator<{
+  event: 'thinking' | 'tool' | 'delta' | 'chapter_delta' | 'done' | 'error';
+  data: string;
+  /** done 事件：本轮疑似写了正文但未落库，前端应提示保存 */
+  suggestSave?: boolean;
+}> {
   for await (const ev of streamSse(`/api/conversations/${conversationId}/messages`, {
     method: 'POST',
     body: {
@@ -72,20 +77,32 @@ export async function* streamConversationMessage(
   })) {
     if (ev.event === 'delta') {
       yield { event: 'delta', data: ev.data };
+    } else if (ev.event === 'chapter_delta') {
+      // 写引擎流式增量：正文实时预览（写入 DB 前），不进对话回复
+      let text = ev.data;
+      try {
+        text = JSON.parse(ev.data).text ?? ev.data;
+      } catch {
+        /* 兼容纯文本 */
+      }
+      yield { event: 'chapter_delta', data: text };
     } else if (ev.event === 'thinking') {
       // 首包提示（如"正在思考…"），前端可显示在占位气泡里
       yield { event: 'thinking', data: ev.data };
     } else if (ev.event === 'tool') {
-      // 工具调用过程：{status:'start'|'done', name, message}
+      // 工具调用过程：{status:'start'|'done', name, message, action?, chapter_id?, chapter_number?}
       yield { event: 'tool', data: ev.data };
     } else if (ev.event === 'done') {
       let message = ev.data;
+      let suggestSave = false;
       try {
-        message = JSON.parse(ev.data).message ?? ev.data;
+        const obj = JSON.parse(ev.data);
+        message = obj.message ?? ev.data;
+        suggestSave = Boolean(obj.suggest_save);
       } catch {
         /* 兼容纯文本 */
       }
-      yield { event: 'done', data: message };
+      yield { event: 'done', data: message, suggestSave };
     } else if (ev.event === 'error') {
       let msg = ev.data;
       try {

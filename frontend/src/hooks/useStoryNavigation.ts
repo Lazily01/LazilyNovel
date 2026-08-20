@@ -1,33 +1,25 @@
 /**
- * 故事导航 hook。封装故事/章节的加载、进入、退出逻辑。
+ * 故事导航 hook：URL 驱动的路由式导航。
  *
- * 职责：
- * - session 恢复（localStorage + URL hash）
- * - enterStory / goHome
- * - 章节导航（currentIdx + hash 同步）
+ * URL 即状态（可分享/刷新不丢/前进后退可用）：
+ *   /                   首页（书架 + 一句话建书）
+ *   /write              写作中枢
+ *   /story/:id?chapter=N  写作页（定位章节）
+ *   /market             市场扫榜
+ *   /world              世界观书架
+ *   /world/:id          世界观详情
+ *   /workflow/:id       五阶段创作工作流
+ *   /lab                实验室
+ *
+ * 兼容旧版分享链接：#chapter-N 会被识别并升级为 ?chapter=N。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { listChapters, listStories, listVolumes, type Story, type Chapter, type Volume } from '../api';
 
 const LS_STORY_ID = 'lazilynovel.currentStoryId';
 const LS_CHAPTER_ID = 'lazilynovel.currentChapterId';
 const LS_CHAPTER_IDX = 'lazilynovel.currentChapterIdx';
-
-function chapterHash(chapterNumber: number) {
-  return `chapter-${chapterNumber}`;
-}
-
-function parseChapterNumberHash(): number | null {
-  const raw = window.location.hash.replace(/^#/, '');
-  const match = raw.match(/^chapter-(\d+)$/);
-  return match ? Number(match[1]) : null;
-}
-
-export function replaceHash(hash: string) {
-  const next = `${window.location.pathname}${window.location.search}${hash ? `#${hash}` : ''}`;
-  const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  if (next !== current) window.history.replaceState(null, '', next);
-}
 
 export type View =
   | 'home'
@@ -38,6 +30,44 @@ export type View =
   | 'market'
   | 'workflow'
   | 'lab';
+
+function viewFromPath(pathname: string): View {
+  if (pathname === '/') return 'home';
+  if (pathname === '/write') return 'write-hub';
+  if (pathname === '/lab') return 'lab';
+  if (pathname === '/market') return 'market';
+  if (pathname === '/world') return 'analysis';
+  if (pathname.startsWith('/world/')) return 'analysis-detail';
+  if (pathname.startsWith('/workflow/')) return 'workflow';
+  if (pathname.startsWith('/story/')) return 'write';
+  return 'home';
+}
+
+const VIEW_TO_PATH: Record<View, string> = {
+  home: '/',
+  'write-hub': '/write',
+  write: '/story',
+  analysis: '/world',
+  'analysis-detail': '/world',
+  market: '/market',
+  workflow: '/workflow',
+  lab: '/lab',
+};
+
+/** 旧版分享链接：#chapter-N（兼容，升级为 ?chapter=N） */
+export function parseChapterNumberHash(): number | null {
+  const raw = window.location.hash.replace(/^#/, '');
+  const match = raw.match(/^chapter-(\d+)$/);
+  return match ? Number(match[1]) : null;
+}
+
+/** 用户发起的页面切换走 View Transitions API，消灭硬切（不支持/减弱动效时直接执行） */
+function withViewTransition(fn: () => void) {
+  const d = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (typeof d.startViewTransition === 'function' && !reduced) d.startViewTransition(fn);
+  else fn();
+}
 
 export interface StoryNavigation {
   view: View;
@@ -68,24 +98,45 @@ export interface StoryNavigation {
 }
 
 export function useStoryNavigation(): StoryNavigation {
-  const [view, setView] = useState<View>('home');
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const view = viewFromPath(location.pathname);
+  const routeStoryId = (() => {
+    const m = location.pathname.match(/^\/story\/(\d+)/);
+    return m ? Number(m[1]) : null;
+  })();
+  const analysisStoryId = (() => {
+    const m = location.pathname.match(/^\/world\/(\d+)/);
+    return m ? Number(m[1]) : null;
+  })();
+  const workflowStoryId = (() => {
+    const m = location.pathname.match(/^\/workflow\/(\d+)/);
+    return m ? Number(m[1]) : null;
+  })();
+
   const [story, setStory] = useState<Story | null>(null);
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [volumes, setVolumes] = useState<Volume[]>([]);
   const [currentIdx, _setCurrentIdx] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [analysisStoryId, setAnalysisStoryId] = useState<number | null>(null);
 
   // 用 ref 存储最新 chapters，避免 setCurrentIdx 闭包陈旧导致竞态
   const chaptersRef = useRef(chapters);
   chaptersRef.current = chapters;
 
+  // 章节号同步到 URL 查询参数（可分享）；旧 hash 链接升级后清掉 hash
   const persistSelectedChapter = useCallback((chapter: Chapter | null | undefined) => {
     if (!chapter) return;
-    replaceHash(chapterHash(chapter.chapter_number));
+    setSearchParams({ chapter: String(chapter.chapter_number) }, { replace: true });
+    if (window.location.hash) {
+      const clean = `${window.location.pathname}${window.location.search}`;
+      window.history.replaceState(null, '', clean);
+    }
     localStorage.setItem(LS_CHAPTER_ID, String(chapter.id));
     localStorage.removeItem(LS_CHAPTER_IDX);
-  }, []);
+  }, [setSearchParams]);
 
   const setCurrentIdx = useCallback((idx: number | ((prev: number) => number)) => {
     _setCurrentIdx((prev) => {
@@ -120,11 +171,12 @@ export function useStoryNavigation(): StoryNavigation {
     if (idx >= 0) setCurrentIdx(idx);
   }, [chapters, setCurrentIdx]);
 
-  const currentChapter = chapters[currentIdx] ?? null;
-
-  // ── session 恢复 ──
-  // 在 App 中通过 useEffect 调用 restoreSession，此处不自动调用
-  // 提供 enterStory / goHome 即可
+  const setView = useCallback((v: View) => {
+    // 带参数的路由由 enterStory / enterAnalysisDetail / enterWorkflow 负责跳转
+    if (v === 'write' || v === 'analysis-detail' || v === 'workflow') return;
+    const target = VIEW_TO_PATH[v];
+    if (location.pathname !== target) withViewTransition(() => navigate(target));
+  }, [location.pathname, navigate]);
 
   const enterStory = useCallback(async (s: Story, chapterNumber?: number) => {
     setLoading(true);
@@ -140,29 +192,32 @@ export function useStoryNavigation(): StoryNavigation {
       const targetIdx = requestedIdx >= 0 ? requestedIdx : Math.max(0, chs.length - 1);
       _setCurrentIdx(targetIdx);
       persistSelectedChapter(chs[targetIdx]);
-      setView('write');
+      // 已在同一作品路由（刷新/直达恢复）时 replace，避免历史堆积
+      const sameStoryRoute = location.pathname === `/story/${s.id}`;
+      withViewTransition(() => navigate(
+        `/story/${s.id}${chs[targetIdx] ? `?chapter=${chs[targetIdx].chapter_number}` : ''}`,
+        { replace: sameStoryRoute },
+      ));
     } finally {
       setLoading(false);
     }
-  }, [persistSelectedChapter]);
+  }, [location.pathname, navigate, persistSelectedChapter]);
 
   const finishLoading = useCallback(() => setLoading(false), []);
 
   const goHome = useCallback(() => {
-    setView('home');
     setStory(null);
     setChapters([]);
     _setCurrentIdx(0);
-    replaceHash('');
     localStorage.removeItem(LS_STORY_ID);
     localStorage.removeItem(LS_CHAPTER_ID);
     localStorage.removeItem(LS_CHAPTER_IDX);
-  }, []);
+    withViewTransition(() => navigate('/'));
+  }, [navigate]);
 
   const enterAnalysisDetail = useCallback((storyId: number) => {
-    setAnalysisStoryId(storyId);
-    setView('analysis-detail');
-  }, []);
+    withViewTransition(() => navigate(`/world/${storyId}`));
+  }, [navigate]);
 
   /** 从分析详情页跳转到写作页指定章节（"前往原文"）。 */
   const enterStoryFromAnalysis = useCallback(async (storyId: number, chapterNumber?: number) => {
@@ -178,19 +233,92 @@ export function useStoryNavigation(): StoryNavigation {
   }, [enterStory]);
 
   const backToAnalysisList = useCallback(() => {
-    setAnalysisStoryId(null);
-    setView('analysis');
-  }, []);
+    withViewTransition(() => navigate('/world'));
+  }, [navigate]);
 
   const enterWorkflow = useCallback((s: Story) => {
     setStory(s);
-    setView('workflow');
-  }, []);
+    withViewTransition(() => navigate(`/workflow/${s.id}`));
+  }, [navigate]);
 
   const backToNovelWrite = useCallback(() => {
     setStory(null);
-    setView('write-hub');
-  }, []);
+    withViewTransition(() => navigate('/write'));
+  }, [navigate]);
+
+  // ── /story/:id 直达恢复（刷新/分享链接/旧 hash 链接） ──
+  useEffect(() => {
+    if (view !== 'write') return;
+    if (routeStoryId == null) {
+      navigate('/', { replace: true });
+      return;
+    }
+    const paramChapter = searchParams.get('chapter')
+      ? Number(searchParams.get('chapter'))
+      : parseChapterNumberHash();
+
+    // 已在看这本书：仅按 URL 参数切换章节
+    if (story && story.id === routeStoryId) {
+      if (paramChapter != null && chapters.length > 0) {
+        const idx = chapters.findIndex((c) => c.chapter_number === paramChapter);
+        if (idx >= 0 && idx !== currentIdx) _setCurrentIdx(idx);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const stories = await listStories();
+        const target = stories.find((s) => s.id === routeStoryId);
+        if (!target || cancelled) {
+          navigate('/', { replace: true });
+          return;
+        }
+        await enterStory(target, paramChapter ?? undefined);
+      } catch {
+        if (!cancelled) navigate('/', { replace: true });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [view, routeStoryId, searchParams]);
+
+  // ── /workflow/:id 直达恢复 ──
+  useEffect(() => {
+    if (view !== 'workflow') return;
+    if (workflowStoryId == null) {
+      navigate('/write', { replace: true });
+      return;
+    }
+    if (story && story.id === workflowStoryId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const stories = await listStories();
+        const target = stories.find((s) => s.id === workflowStoryId);
+        if (!target || cancelled) {
+          navigate('/write', { replace: true });
+          return;
+        }
+        setStory(target);
+        setLoading(false);
+      } catch {
+        if (!cancelled) navigate('/write', { replace: true });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [view, workflowStoryId, story, navigate]);
+
+  // 非写作路由：结束 loading（写作路由由 enterStory 管理）
+  useEffect(() => {
+    if (view !== 'write' && view !== 'workflow') setLoading(false);
+  }, [view]);
+
+  const currentChapter = chapters[currentIdx] ?? null;
 
   return {
     view, setView,
@@ -206,4 +334,4 @@ export function useStoryNavigation(): StoryNavigation {
   };
 }
 
-export { LS_STORY_ID, LS_CHAPTER_ID, parseChapterNumberHash };
+export { LS_STORY_ID, LS_CHAPTER_ID };

@@ -1,28 +1,17 @@
 /**
- * 作品分析 · 设定书架（主应用壳内）。
+ * 作品分析 · 「藏书阁」（主应用壳内）。
  *
- * 设计语言：warm-editorial——暖纸背景、衬线标题、克制描边、无重阴影。
- * 与旧版"工具卡片"不同，这里是杂志式通栏大卡：封面在左、简介居中、进度在右。
- * 简介（synopsis）是卡片的核心，展示 3 行。
+ * v2 设计概念：每部作品的设定集是书架上一本立着的书——
+ * 竖排书名书脊（宽度随章节数、高度略参差）、底部鎏金带显示分析进度；
+ * 点击书脊把它「抽出来」，下方展开阅读案台：简介、进度环、进入设定集。
+ * 再次点击已抽出的书脊 = 直接进入。
  */
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, BookOpen, Loader2, RefreshCw } from 'lucide-react';
 import Sidebar, { type SidebarKey } from '../Sidebar';
 import { listNovels, type AnalysisNovel } from '../../lib/api/storyAnalysis';
-
-// 与首页书架同款封面配色（视觉语言统一）
-const BOOK_PALETTES = [
-  { cover: '#24342d', accent: '#86efac' },
-  { cover: '#5b3026', accent: '#fcd34d' },
-  { cover: '#263a5a', accent: '#93c5fd' },
-  { cover: '#3f4c24', accent: '#d9f99d' },
-  { cover: '#463257', accent: '#e9d5ff' },
-  { cover: '#5b2930', accent: '#fecaca' },
-];
-
-function pickPalette(seed: number) {
-  return BOOK_PALETTES[Math.abs(seed) % BOOK_PALETTES.length];
-}
+import '../home/v2/home-v2.css';
+import './world-v2.css';
 
 function formatUpdated(iso: string | null): string {
   if (!iso) return '—';
@@ -35,6 +24,21 @@ function formatUpdated(iso: string | null): string {
   return d.toLocaleDateString('zh-CN');
 }
 
+/** 书脊尺寸：厚度随章节数，高度按 id 略参差（真实书架感） */
+function spineSize(novel: AnalysisNovel): { width: number; height: number } {
+  const seed = Math.abs(Number(novel.id) || 0);
+  const total = novel.total_chapters || 0;
+  return {
+    width: Math.min(92, Math.max(54, 44 + Math.round(total * 0.9))),
+    height: 176 + (seed % 4) * 14,
+  };
+}
+
+/** 封面渐变：与首页精装书同一组（hv2-c0..c5），按 id 稳定取色 */
+function coverClass(seed: number): string {
+  return `hv2-c${Math.abs(seed) % 6}`;
+}
+
 interface Props {
   onNavigate: (key: SidebarKey) => void;
   onOpenStory: (storyId: number) => void;
@@ -45,6 +49,8 @@ export default function AnalysisBookshelf({ onNavigate, onOpenStory, onOpenApiKe
   const [novels, setNovels] = useState<AnalysisNovel[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** 当前抽出来的那本书（案台上展示） */
+  const [sel, setSel] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -63,38 +69,50 @@ export default function AnalysisBookshelf({ onNavigate, onOpenStory, onOpenApiKe
     void load();
   }, [load]);
 
+  // 默认抽出第一本，让案台不空着
+  useEffect(() => {
+    if (!sel && novels.length > 0) setSel(String(novels[0].id));
+  }, [novels, sel]);
+
   const analyzedCount = novels.filter((n) => (n.analysis_progress || 0) >= 1).length;
+  const current = novels.find((n) => String(n.id) === sel) ?? null;
+
+  const handleSpineClick = (novel: AnalysisNovel) => {
+    const id = String(novel.id);
+    if (sel === id) onOpenStory(Number(novel.id));
+    else setSel(id);
+  };
 
   return (
     <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
       <Sidebar active="world" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
-      <main className="flex-1 min-w-0 rounded-xl bg-[var(--c-surface)] border border-stone-200/80 shadow-sm flex flex-col overflow-hidden">
-        {/* 页头：eyebrow + 衬线大标题 + 统计（warm-editorial 排版节奏） */}
-        <header className="shrink-0 border-b border-stone-100 px-6 sm:px-8 py-5 flex items-end justify-between gap-4">
+      <main className="hv2-shell flex-1 min-w-0 rounded-2xl border border-[var(--c-border)] shadow-sm flex flex-col overflow-hidden">
+        <div className="hv2-noise" />
+        <div className="hv2-orb hv2-orb-a" />
+        <div className="hv2-orb hv2-orb-b" />
+
+        {/* 页头 */}
+        <header className="ws2-head">
           <div className="min-w-0">
-            <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
-              设定书架
-            </div>
-            <h1 className="font-display mt-1 text-2xl font-bold text-stone-900">
-              你的作品设定集
-            </h1>
-            <p className="mt-1.5 max-w-md text-xs leading-relaxed text-stone-500">
-              每部作品都是一本设定集：人物、关系、地图、时间线、伏笔，由 AI 逐章整理。
+            <div className="ws2-eyebrow">世界观 · 藏书阁</div>
+            <h1 className="ws2-h1">你的设定藏书阁</h1>
+            <p className="ws2-sub">
+              每部作品都是一本设定集：人物、关系、地图、时间线、伏笔，由 AI 逐章整理。点一下书脊，把它抽出来翻翻。
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-3 text-[11px] text-stone-500">
+          <div className="ws2-counts">
             <span>
-              <b className="font-display text-base text-stone-900">{novels.length}</b> 部作品
+              <b>{novels.length}</b> 部藏书
             </span>
-            <span className="text-stone-200">·</span>
-            <span>
-              <b className="font-display text-base text-emerald-700">{analyzedCount}</b> 部已分析
+            <span className="sep">·</span>
+            <span className="done">
+              <b>{analyzedCount}</b> 部已整理
             </span>
             <button
               onClick={() => void load()}
               disabled={loading}
               title="刷新"
-              className="ml-1 flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 transition hover:bg-stone-100 hover:text-stone-700 disabled:opacity-50"
+              className="ws2-refresh"
             >
               <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
             </button>
@@ -102,32 +120,55 @@ export default function AnalysisBookshelf({ onNavigate, onOpenStory, onOpenApiKe
         </header>
 
         {/* 内容 */}
-        <div className="flex-1 overflow-y-auto px-6 sm:px-8 py-5">
+        <div className="ws2-body">
           {loading ? (
-            <div className="h-full flex flex-col items-center justify-center gap-3 text-stone-400">
-              <Loader2 size={24} className="animate-spin text-emerald-500" />
-              <span className="text-sm">正在整理你的设定集…</span>
+            <div className="ws2-state">
+              <Loader2 size={24} className="animate-spin" style={{ color: 'var(--c-brand-hover)' }} />
+              <span>正在整理你的藏书…</span>
             </div>
           ) : error ? (
-            <div className="h-full flex flex-col items-center justify-center gap-2 text-stone-500">
-              <span className="text-sm text-red-500">{error}</span>
-              <button onClick={() => void load()} className="text-xs text-emerald-600 hover:underline">
+            <div className="ws2-state">
+              <span className="err-txt">{error}</span>
+              <button onClick={() => void load()} className="retry">
                 重试
               </button>
             </div>
           ) : novels.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center gap-3 text-stone-400">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-stone-100">
+            <div className="ws2-state">
+              <div className="ic">
                 <BookOpen size={24} strokeWidth={1.5} />
               </div>
-              <span className="text-sm">还没有作品。先在「长篇写作」里导入一本。</span>
+              <span>书架还空着。先在「长篇写作」里导入一本。</span>
             </div>
           ) : (
-            <ul className="space-y-3">
-              {novels.map((n) => (
-                <NovelCard key={n.id} novel={n} onOpen={() => onOpenStory(Number(n.id))} />
-              ))}
-            </ul>
+            <>
+              {/* 书架 */}
+              <div className="ws2-shelf">
+                {novels.map((n, i) => (
+                  <Spine
+                    key={n.id}
+                    novel={n}
+                    delay={i * 60}
+                    active={String(n.id) === sel}
+                    onClick={() => handleSpineClick(n)}
+                  />
+                ))}
+                {/* 虚位以待：暗示书架还能添新书 */}
+                <div className="ws2-slot" style={{ animationDelay: `${novels.length * 60}ms` }}>
+                  <div className="ws2-ghost">虚位以待</div>
+                  <div className="ws2-shadow" />
+                </div>
+              </div>
+
+              {/* 阅读案台：抽出来的那本书 */}
+              {current && (
+                <ReadingDesk
+                  key={String(current.id)}
+                  novel={current}
+                  onOpen={() => onOpenStory(Number(current.id))}
+                />
+              )}
+            </>
           )}
         </div>
       </main>
@@ -135,109 +176,103 @@ export default function AnalysisBookshelf({ onNavigate, onOpenStory, onOpenApiKe
   );
 }
 
-/**
- * 杂志式通栏大卡：封面在左、简介居中、进度在右。
- * warm-editorial 规格：大圆角、1px 描边、无重阴影，hover 才轻抬升。
- */
-function NovelCard({ novel, onOpen }: { novel: AnalysisNovel; onOpen: () => void }) {
+/** 一本立着的书：竖排书名 + 鎏金进度带 + 落地投影 */
+function Spine({
+  novel,
+  delay,
+  active,
+  onClick,
+}: {
+  novel: AnalysisNovel;
+  delay: number;
+  active: boolean;
+  onClick: () => void;
+}) {
   const progress = Math.round((novel.analysis_progress || 0) * 100);
-  const total = novel.total_chapters || 0;
-  const palette = pickPalette(Number(novel.id) || 0);
+  const { width, height } = spineSize(novel);
 
   return (
-    <li>
+    <div className={`ws2-slot ${active ? 'on' : ''}`} style={{ animationDelay: `${delay}ms` }}>
       <button
-        onClick={onOpen}
-        className="group flex w-full items-stretch gap-4 sm:gap-5 rounded-2xl border border-stone-200/80 bg-[var(--c-surface)] p-4 sm:p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-[0_12px_28px_-12px_rgba(24,39,32,0.15)] focus:outline-none focus:ring-2 focus:ring-emerald-200"
+        onClick={onClick}
+        className={`ws2-spine ${coverClass(Number(novel.id) || 0)}`}
+        style={{ width, height }}
+        title={active ? `进入《${novel.title}》` : `抽出《${novel.title}》看看`}
       >
-        {/* 左：封面块 */}
-        <div
-          className="relative w-[72px] sm:w-[88px] shrink-0 self-stretch min-h-[128px] overflow-hidden rounded-xl"
-          style={{ background: palette.cover }}
-        >
-          <div className="absolute inset-x-2.5 top-3.5 h-px opacity-60" style={{ background: palette.accent }} />
-          <div className="absolute inset-x-2.5 top-6 h-px opacity-30" style={{ background: palette.accent }} />
-          <div
-            className="flex h-full items-center justify-center p-3 text-center text-3xl font-black"
-            style={{ color: palette.accent }}
-          >
-            {novel.title.slice(0, 1)}
-          </div>
-          <div className="absolute inset-x-0 bottom-0 h-1" style={{ background: palette.accent }} />
-        </div>
-
-        {/* 中：标题 + 简介（核心） */}
-        <div className="min-w-0 flex-1 self-center">
-          <div className="flex items-center gap-2.5">
-            <h3 className="font-display truncate text-base sm:text-lg font-bold text-stone-900">
-              {novel.title}
-            </h3>
-            {progress >= 100 && (
-              <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
-                已整理
-              </span>
-            )}
-            {progress > 0 && progress < 100 && (
-              <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700">
-                整理中
-              </span>
-            )}
-          </div>
-          {novel.synopsis ? (
-            <p className="mt-2 text-[13px] leading-relaxed text-stone-600 line-clamp-3">
-              {novel.synopsis}
-            </p>
-          ) : (
-            <p className="mt-2 text-[13px] italic leading-relaxed text-stone-400 line-clamp-1">
-              分析完成后可生成作品简介
-            </p>
-          )}
-          <div className="mt-2.5 flex items-center gap-2.5 text-[11px] text-stone-400">
-            <span>{total} 章</span>
-            <span className="text-stone-200">·</span>
-            <span>{formatUpdated(novel.updated_at)}</span>
-            {novel.failed_count > 0 && (
-              <>
-                <span className="text-stone-200">·</span>
-                <span className="text-red-500">{novel.failed_count} 章失败</span>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* 右：进度环 + 进入 */}
-        <div className="flex w-[92px] shrink-0 flex-col items-center justify-center gap-2 self-center">
-          <ProgressRing progress={progress} />
-          <span className="text-[10px] text-stone-400">{progress}%</span>
-          <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 transition-colors group-hover:bg-emerald-500 group-hover:text-white">
-            进入
-            <ArrowRight size={11} />
-          </span>
-        </div>
+        <span className="ws2-spine-eb">设定集</span>
+        <span className="ws2-spine-t">{novel.title}</span>
+        <span className="ws2-spine-pct">{progress}%</span>
+        <span
+          className={`ws2-spine-band ${progress >= 100 ? 'full' : ''}`}
+          style={{ width: `${Math.max(progress, 4)}%` }}
+        />
       </button>
-    </li>
+      <div className="ws2-shadow" />
+    </div>
   );
 }
 
-/** 进度环（SVG，warm-editorial 克制的装饰） */
+/** 阅读案台： synopsis + 进度环 + 进入设定集 */
+function ReadingDesk({ novel, onOpen }: { novel: AnalysisNovel; onOpen: () => void }) {
+  const progress = Math.round((novel.analysis_progress || 0) * 100);
+  const total = novel.total_chapters || 0;
+
+  return (
+    <div className="ws2-desk">
+      <div className="ws2-desk-info">
+        <div className="ws2-desk-eb">正在案头 · 抽出翻阅</div>
+        <div className="ws2-desk-trow">
+          <h3 className="ws2-desk-title">{novel.title}</h3>
+          {progress >= 100 && <span className="ws2-pill done">已整理</span>}
+          {progress > 0 && progress < 100 && <span className="ws2-pill part">整理中</span>}
+        </div>
+        {novel.synopsis ? (
+          <p className="ws2-desk-syn">{novel.synopsis}</p>
+        ) : (
+          <p className="ws2-desk-syn empty">分析完成后可生成作品简介</p>
+        )}
+        <div className="ws2-desk-meta">
+          <span>{total} 章</span>
+          <span className="sep">·</span>
+          <span>{formatUpdated(novel.updated_at)}</span>
+          {novel.failed_count > 0 && (
+            <>
+              <span className="sep">·</span>
+              <span className="err">{novel.failed_count} 章失败</span>
+            </>
+          )}
+        </div>
+      </div>
+      <div className="ws2-desk-side">
+        <ProgressRing progress={progress} />
+        <span className="ws2-pct">整理进度 {progress}%</span>
+        <button onClick={onOpen} className="ws2-go">
+          进入设定集
+          <ArrowRight size={12} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** 进度环（SVG）：整理中为琥珀，整理完转品牌绿 */
 function ProgressRing({ progress }: { progress: number }) {
   const R = 20;
   const CIRC = 2 * Math.PI * R;
   const offset = CIRC * (1 - progress / 100);
   return (
-    <svg viewBox="0 0 48 48" className="h-12 w-12 -rotate-90">
-      <circle cx="24" cy="24" r={R} fill="none" stroke="#f0ece2" strokeWidth="4" />
+    <svg viewBox="0 0 48 48" className="ws2-ring h-12 w-12 -rotate-90">
+      <circle cx="24" cy="24" r={R} fill="none" style={{ stroke: '#ece5d4' }} strokeWidth="4" />
       <circle
         cx="24"
         cy="24"
         r={R}
         fill="none"
-        stroke={progress >= 100 ? '#10b981' : '#34d399'}
+        style={{ stroke: progress >= 100 ? 'var(--c-brand)' : 'var(--hv2-amber)' }}
         strokeWidth="4"
         strokeLinecap="round"
         strokeDasharray={CIRC}
         strokeDashoffset={offset}
-        className="transition-all duration-500"
       />
     </svg>
   );

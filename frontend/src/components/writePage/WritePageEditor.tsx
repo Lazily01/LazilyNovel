@@ -57,6 +57,8 @@ export interface WritePageEditorProps {
   onCheckCharacter?: (name: string) => void;
   editorInstance: EditorInstance | null;
   editorScrollRef: React.MutableRefObject<HTMLElement | null>;
+  /** AI 写入当前章节后，外层 +1 强制重挂载编辑器（加载服务器最新内容） */
+  reloadKey?: number;
 }
 
 export default function WritePageEditor({
@@ -87,11 +89,12 @@ export default function WritePageEditor({
   onCheckCharacter,
   editorInstance,
   editorScrollRef,
+  reloadKey = 0,
 }: WritePageEditorProps) {
   const [showHistory, setShowHistory] = useState(false);
 
   return (
-    <div className="h-full flex flex-col min-w-0 rounded-xl border border-stone-200/80 shadow-sm overflow-hidden skin-surface">
+    <div className="h-full flex flex-col min-w-0 rounded-xl border border-[var(--c-border)] shadow-[var(--hv2-shadow-2)] overflow-hidden skin-surface">
       <TopBar
         onAI={onAI}
         aiBusy={aiBusy}
@@ -102,7 +105,7 @@ export default function WritePageEditor({
         wordCount={wordCount}
         saveState={saveState}
       />
-      <main ref={editorScrollRef} className="flex-1 overflow-y-auto flex flex-col">
+      <main ref={editorScrollRef} className="wp2-paper flex-1 overflow-y-auto flex flex-col">
         <div className="w-full max-w-[760px] mx-auto px-6 md:px-12 pt-10 pb-6 flex-1">
           <ChapterTitleBar
             chapterNumber={currentChapter.chapter_number}
@@ -115,12 +118,12 @@ export default function WritePageEditor({
           <div className="flex items-center justify-end mb-4">
             <button
               onClick={() => setShowHistory(true)}
-              className="inline-flex items-center gap-1.5 text-[11px] text-stone-400 hover:text-stone-600 transition"
+              className="wp2-hist"
             >
               <Clock size={13} /> 历史版本
             </button>
           </div>
-          <EditorRoot key={currentChapter.id}>
+          <EditorRoot key={`${currentChapter.id}:${reloadKey}`}>
             <EditorContent
               extensions={editorExtensions}
               initialContent={(currentChapter.novel_content ?? '<p></p>') as unknown as JSONContent}
@@ -156,21 +159,21 @@ export default function WritePageEditor({
         </div>
 
         {/* 翻页栏 */}
-        <div className="w-full max-w-[760px] mx-auto px-6 md:px-12 pb-8 pt-4 mt-auto flex items-center justify-between text-xs text-stone-400 border-t border-stone-100">
-          <button
-            onClick={() => prevChapter && onSwitchChapter(prevChapter.id)}
-            disabled={!prevChapter}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg hover:bg-stone-50 hover:text-stone-700 disabled:opacity-30 disabled:cursor-not-allowed transition"
-          >
-            <ChevronLeft size={13} /> {prevChapter ? `第 ${prevChapter.chapter_number} 章` : '已是第一章'}
-          </button>
-          <button
-            onClick={() => (nextChapter ? onSwitchChapter(nextChapter.id) : onCreateChapter())}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg hover:bg-stone-50 hover:text-emerald-600 transition"
-          >
-            {nextChapter ? `第 ${nextChapter.chapter_number} 章` : '新建下一章'} <ChevronRight size={13} />
-          </button>
-        </div>
+        <div className="wp2-pagebar w-full max-w-[760px] mx-auto px-6 md:px-12 pb-8 pt-4 mt-auto flex items-center justify-between text-xs">
+            <button
+              onClick={() => prevChapter && onSwitchChapter(prevChapter.id)}
+              disabled={!prevChapter}
+              className="wp2-page-btn"
+            >
+              <ChevronLeft size={13} /> {prevChapter ? `第 ${prevChapter.chapter_number} 章` : '已是第一章'}
+            </button>
+            <button
+              onClick={() => (nextChapter ? onSwitchChapter(nextChapter.id) : onCreateChapter())}
+              className="wp2-page-btn go"
+            >
+              {nextChapter ? `第 ${nextChapter.chapter_number} 章` : '新建下一章'} <ChevronRight size={13} />
+            </button>
+          </div>
       </main>
       {showHistory && (
         <RevisionHistoryPanel

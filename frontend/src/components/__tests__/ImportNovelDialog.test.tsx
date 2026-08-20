@@ -47,7 +47,7 @@ describe('ImportNovelDialog', () => {
     await waitFor(() => expect(uploadStoryCover).toHaveBeenCalledOnce());
     expect(importNovelFile).toHaveBeenCalledWith(
       ebook,
-      expect.objectContaining({ title: undefined }),
+      expect.objectContaining({ title: '星河旅人' }),
     );
     expect(uploadStoryCover).toHaveBeenCalledWith(
       7,

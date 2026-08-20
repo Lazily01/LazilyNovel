@@ -18,6 +18,7 @@ from typing import Any, TypeVar
 from pydantic import BaseModel
 from pydantic_ai import Agent
 from pydantic_ai.capabilities import Capability
+from pydantic_ai.messages import RetryPromptPart
 from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.anthropic import AnthropicProvider
@@ -78,6 +79,7 @@ def create_agent(
     deps_type: type | None = None,
     retries: int = 1,
     enable_tool_guard: bool = True,
+    max_tokens: int = 4096,
 ) -> Agent:
     """构造 agent。
 
@@ -85,6 +87,7 @@ def create_agent(
     通过 capabilities 打包传入。
     enable_tool_guard：启用 FailureTracker（连续失败跳过）+ 失败文案，
     防烧 token 且失败对用户可见。
+    max_tokens：单次回复输出上限。写长正文（整章）的场景需要调大。
 
     循环步数上限通过 run_agent / stream_agent 的 request_limit 控制
     （每次 model request 算一步）。
@@ -104,7 +107,7 @@ def create_agent(
         deps_type=deps_type or object,
         retries=retries,
         model_settings={
-            "max_tokens": 4096,
+            "max_tokens": max_tokens,
         },
         capabilities=caps or None,
     )
@@ -204,10 +207,19 @@ async def stream_agent(
                     args = getattr(part, "args", "") if part else ""
                     yield {"type": "tool_start", "name": tool_name, "args": str(args)[:200]}
                 elif name == "FunctionToolResultEvent":
-                    content = getattr(ev, "content", "") or ""
-                    tool_name = getattr(getattr(ev, "part", None), "tool_name", "")
-                    # 工具防护失败/降级文案 → 标记 failed，前端可明确提示
-                    failed = "⚠" in content and ("失败" in content or "不可用" in content)
+                    # pydantic-ai 2.22+：工具返回值在 ev.part.content；
+                    # ev.content 是发给模型的后续内容（通常为空）。以 part 为准，旧字段兜底。
+                    part = getattr(ev, "part", None)
+                    tool_name = getattr(part, "tool_name", "") if part else ""
+                    raw = getattr(part, "content", None) if part else None
+                    if raw is None:
+                        raw = getattr(ev, "content", "") or ""
+                    content = str(raw)
+                    # 失败判定用结构化信号：工具抛异常 → RetryPromptPart（框架语义，
+                    # 不猜文案）；tool_guard 跳过时附加 ⚠ 标记作兜底。
+                    failed = isinstance(part, RetryPromptPart) or (
+                        "⚠" in content and ("失败" in content or "不可用" in content)
+                    )
                     yield {
                         "type": "tool_result",
                         "name": tool_name,
@@ -262,6 +274,60 @@ async def stream_agent(
     if await is_cancelled():
         return
     yield {"type": "done", "answer": "".join(collected)}
+
+
+async def merge_event_streams(primary, secondary):
+    """并行消费两个异步生成器并合并输出（写引擎流式进度与 agent 事件交织）。
+
+    primary 为主流：其输出原样转发；它输出 {"abort": True} 时转发该条后立即结束；
+    它正常终止（StopAsyncIteration）时取消 secondary 后结束——此时丢弃同轮到达的
+    secondary 事件，不重建任务（重建会在空队列上永久阻塞）。
+    secondary 的输出在 primary 未终止期间原样转发。
+    """
+    _END = object()
+
+    async def _next(agen):
+        try:
+            return await agen.__anext__()
+        except StopAsyncIteration:
+            return _END
+
+    p_iter = primary.__aiter__()
+    s_iter = secondary.__aiter__()
+    p_task = asyncio.create_task(_next(p_iter))
+    s_task = asyncio.create_task(_next(s_iter))
+    try:
+        while p_task is not None:
+            done, _ = await asyncio.wait(
+                {p_task, s_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if p_task in done:
+                item = p_task.result()
+                if item is _END:
+                    s_task.cancel()
+                    p_task = None
+                    continue
+                if item.get("abort"):
+                    s_task.cancel()
+                    p_task = None
+                    yield item
+                    break
+                yield item
+                p_task = asyncio.create_task(_next(p_iter))
+            if s_task in done:
+                item = s_task.result()
+                if item is not _END:
+                    yield item
+                    s_task = asyncio.create_task(_next(s_iter))
+    except asyncio.CancelledError:
+        p_task.cancel()
+        s_task.cancel()
+        raise
+    finally:
+        await asyncio.gather(
+            *[t for t in (p_task, s_task) if t is not None],
+            return_exceptions=True,
+        )
 
 
 def _collect_trace(result) -> list[ReactStep]:

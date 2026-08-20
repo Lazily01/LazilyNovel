@@ -77,3 +77,7 @@ generate_image.py
 # 之前用了 `*.md` + `!README.md` 的全局忽略，导致 ARCHITECTURE/CHANGELOG 永远进不了仓库，现在不再忽略 md 文件。
 # 如需忽略某个具体的 md，请在此显式列出：
 # /some-private-notes.md
+
+# ─── 工具残留 ───
+skills/
+.superpowers/

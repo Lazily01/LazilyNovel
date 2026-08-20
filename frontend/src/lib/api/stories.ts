@@ -19,7 +19,7 @@ export type { GraphCharacter } from './types';
 
 export type StoryPerspective = 'first' | 'third';
 export type StoryAudience = 'female' | 'male' | 'all';
-export type StoryLength = 'long' | 'short';
+export type StoryLength = 'long' | 'short' | 'script';
 
 export interface StoryMeta {
   length_type?: StoryLength;

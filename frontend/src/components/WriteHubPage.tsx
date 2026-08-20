@@ -1,120 +1,168 @@
-import { useState } from 'react';
-import { ArrowLeft, BookOpen, Feather, Sparkles, type LucideIcon } from 'lucide-react';
+/**
+ * 写作页 v2「原稿房」：进行中的稿子都收在这里。
+ * 概念：新建入口 = 三种稿纸（长篇卷宗 / 短篇单页 / 剧本脚本册）；
+ * 作品库 = 桌上一叠插着书签的案卷（见 homePage/Bookshelf）。
+ * 样式层：write-hub-v2.css（token 依赖 home-v2.css）。
+ */
+import { useMemo, useState } from 'react';
+import { ArrowRight, Loader2, Plus, Upload } from 'lucide-react';
 import Sidebar, { type SidebarKey } from './Sidebar';
-import NovelWritePage from './NovelWritePage';
-import ShortWritePage from './ShortWritePage';
-import type { Story } from '../api';
+import { Bookshelf } from './homePage/Bookshelf';
+import { useStoryShelf } from '../hooks/useStoryShelf';
+import NewScriptDialog from './NewScriptDialog';
+import { type Story } from '../api';
+import './write-hub-v2.css';
 
 interface Props {
   onSelectStory: (story: Story) => void;
   onOpenApiKey: () => void;
   onNavigate: (key: SidebarKey) => void;
-  onOpenWorkflow?: (story: Story) => void;
-  onOpenGenWrite?: (params: { prompt: string; genre: string; audience: string; length: string }) => void;
 }
 
-type WriteMode = 'long' | 'short' | null;
-
-const ENTRIES: Array<{
-  mode: 'long' | 'short' | 'ai';
+const SHEETS: Array<{
+  mode: 'long' | 'short' | 'script';
+  glyph: string;
   title: string;
   desc: string;
-  icon: LucideIcon;
-  tone: { iconBg: string; iconColor: string };
+  go: string;
 }> = [
   {
     mode: 'long',
+    glyph: '長',
     title: '长篇写作',
     desc: '带卷章结构与作品记忆，适合连载长篇',
-    icon: BookOpen,
-    tone: { iconBg: 'bg-emerald-50', iconColor: 'text-emerald-600' },
+    go: '开一份长篇稿',
   },
   {
     mode: 'short',
+    glyph: '短',
     title: '短篇写作',
     desc: '轻量写作，一次成稿，适合短篇与随笔',
-    icon: Feather,
-    tone: { iconBg: 'bg-sky-50', iconColor: 'text-sky-600' },
+    go: '开一份短篇稿',
   },
   {
-    mode: 'ai',
-    title: 'AI 写作',
-    desc: '一句话需求，AI 直接成稿，改到你满意后存为作品',
-    icon: Sparkles,
-    tone: { iconBg: 'bg-amber-50', iconColor: 'text-amber-600' },
+    mode: 'script',
+    glyph: '劇',
+    title: '剧本写作',
+    desc: '从点子到成剧：骨架五件套 + 逐集写剧本，爽点节奏有质量门把关',
+    go: '立一个新剧本',
   },
 ];
 
-export default function WriteHubPage({ onSelectStory, onOpenApiKey, onNavigate, onOpenWorkflow, onOpenGenWrite }: Props) {
-  const [mode, setMode] = useState<WriteMode>(null);
+function formatWords(n: number): string {
+  if (!n) return '0 字';
+  if (n >= 10000) return `${(n / 10000).toFixed(1)} 万字`;
+  return `${n.toLocaleString()} 字`;
+}
 
-  const shell = (children: React.ReactNode) => (
-    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-3 p-3">
-      <Sidebar active="write" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
-      <div className="flex-1 flex flex-col min-w-0 rounded-xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
-        {children}
-      </div>
-    </div>
+export default function WriteHubPage({ onSelectStory, onOpenApiKey, onNavigate }: Props) {
+  const shelf = useStoryShelf(onSelectStory);
+  const [showNewScript, setShowNewScript] = useState(false);
+
+  const totalWords = useMemo(
+    () => shelf.stories.reduce((sum, s) => sum + (s.total_words ?? 0), 0),
+    [shelf.stories],
   );
 
-  if (mode === null) {
-    return shell(
-      <>
-        <header className="h-16 px-6 flex items-center shrink-0 border-b border-stone-200">
-          <h1 className="text-xl font-black text-stone-900">写作</h1>
-          <span className="ml-3 text-xs text-stone-400">选一种方式开始</span>
-        </header>
-        <main className="flex-1 overflow-y-auto px-6 py-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-3xl">
-            {ENTRIES.map(({ mode: m, title, desc, icon: Icon, tone }) => (
-              <button
-                key={m}
-                onClick={() => {
-                  if (m === 'ai') {
-                    onOpenGenWrite?.({ prompt: '', genre: '', audience: '', length: '' });
-                  } else {
-                    setMode(m);
-                  }
-                }}
-                className="group surface px-5 py-5 text-left transition-all ring-1 ring-transparent hover:-translate-y-0.5 hover:ring-emerald-200"
-              >
-                <div className="flex items-start gap-3">
-                  <div className={`w-11 h-11 rounded-lg ${tone.iconBg} flex items-center justify-center shrink-0`}>
-                    <Icon size={20} className={tone.iconColor} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h3 className="text-base font-bold text-stone-900">{title}</h3>
-                    <p className="mt-1 text-xs text-stone-500 leading-relaxed">{desc}</p>
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
-        </main>
-      </>,
-    );
-  }
+  return (
+    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-3 p-3">
+      <Sidebar active="write" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
 
-  return shell(
-    <>
-      <div className="h-14 px-4 flex items-center gap-3 shrink-0 border-b border-stone-200">
-        <button
-          onClick={() => setMode(null)}
-          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-stone-500 hover:bg-stone-100 hover:text-stone-900 transition"
-        >
-          <ArrowLeft size={13} /> 返回
-        </button>
-        <span className="text-sm font-bold text-stone-900">
-          {mode === 'long' ? '长篇写作' : '短篇写作'}
-        </span>
-      </div>
-      <div className="flex-1 min-h-0">
-        {mode === 'long' ? (
-          <NovelWritePage onSelectStory={onSelectStory} onOpenWorkflow={onOpenWorkflow} />
-        ) : (
-          <ShortWritePage />
-        )}
-      </div>
-    </>,
+      <main className="hv2-shell flex-1 flex flex-col min-w-0 rounded-2xl border border-[var(--c-border)] shadow-sm overflow-hidden">
+        <div className="hv2-noise" />
+        <div className="hv2-orb hv2-orb-a" />
+        <div className="hv2-orb hv2-orb-b" />
+
+        <div className="wr2-inner">
+          {/* 刊头 */}
+          <header className="wr2-mast">
+            <div>
+              <div className="wr2-mast-kicker">原稿房 · MANUSCRIPTS</div>
+              <h1 className="wr2-mast-title">原稿房</h1>
+              <p className="wr2-mast-sub">每一部没写完的作品，稿子都收在这里。随时抽出来，接着写。</p>
+            </div>
+            <div className="wr2-mast-r">
+              <div className="wr2-tally">
+                <div className="v">{shelf.stories.length}</div>
+                <div className="k">案卷在桌</div>
+              </div>
+              <div className="wr2-tally">
+                <div className="v">{formatWords(totalWords)}</div>
+                <div className="k">累计墨迹</div>
+              </div>
+              <button onClick={shelf.openImport} className="hv2-ghost text-xs">
+                <Upload size={13} /> 导入长篇
+              </button>
+            </div>
+          </header>
+          <div className="wr2-rule" />
+
+          <div className="wr2-scroll">
+            {/* 第一节 · 三种稿纸 */}
+            <div className="wr2-cap">
+              <span className="no">壹</span>
+              <span className="t">开新稿</span>
+              <span className="ln" />
+            </div>
+            <div className="wr2-sheets">
+              {SHEETS.map(({ mode, glyph, title, desc, go }) => (
+                <button
+                  key={mode}
+                  className="wr2-sheet"
+                  onClick={() => (mode === 'script' ? setShowNewScript(true) : shelf.openNew(mode))}
+                >
+                  <span className="wr2-sheet-glyph">{glyph}</span>
+                  <div className="wr2-sheet-lines" />
+                  <h3 className="wr2-sheet-t">{title}</h3>
+                  <p className="wr2-sheet-d">{desc}</p>
+                  <span className="wr2-sheet-go">
+                    {go} <ArrowRight size={12} />
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* 第二节 · 桌上案卷 */}
+            <div className="wr2-cap">
+              <span className="no">贰</span>
+              <span className="t">案头稿</span>
+              <span className="meta">{shelf.stories.length} 部作品</span>
+              <span className="ln" />
+              <button onClick={() => shelf.openNew()} className="hv2-ghost text-xs">
+                <Plus size={13} /> 新建作品
+              </button>
+            </div>
+
+            {shelf.loading ? (
+              <div className="wr2-loading">
+                <Loader2 size={14} className="animate-spin" />
+                正在整理桌上的稿子…
+              </div>
+            ) : (
+              <Bookshelf
+                stories={shelf.stories}
+                onSelect={onSelectStory}
+                onCreate={shelf.openNew}
+                onEdit={shelf.onEdit}
+                onDelete={shelf.onDelete}
+                onExport={shelf.onExport}
+                onExportMd={shelf.onExportMd}
+                onExportTxt={shelf.onExportTxt}
+                onCover={shelf.onCover}
+                exportingId={shelf.exportingId}
+              />
+            )}
+          </div>
+        </div>
+
+        {shelf.dialogs}
+
+        <NewScriptDialog
+          open={showNewScript}
+          onClose={() => setShowNewScript(false)}
+          onCreated={(story) => onSelectStory(story)}
+        />
+      </main>
+    </div>
   );
 }

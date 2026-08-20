@@ -48,7 +48,8 @@ beautifulsoup4==4.12.3
 
 # ─── Agent 框架（ReACT 工具循环 / 结构化输出，替代手写文本协议） ─
 # pydantic-ai V2（2026-06 GA）：capabilities/harness 原语，支持 OpenAI 兼容端点 + Anthropic
-pydantic-ai>=2.0,<3.0
+# 锁版本：2.x 小版本会改事件形状（如 FunctionToolResultEvent 字段），升级需跑 e2e 契约测试
+pydantic-ai==2.22.0
 
 # ─── 本地 Embedding（LLM 端点连通性测试用，中文 BGE-M3）────────
 # 仅在 embedding_provider=local 时需要（~2GB，含 torch），已移出主依赖以加速 CI/部署：

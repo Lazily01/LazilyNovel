@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { cn } from "@/lib/utils"
 import { trackEvent } from "@/lib/tracker"
 import { recordTabVisit } from "@/lib/tabTracking"
+import { PlanningSection, usePlanningAssets } from "../lib/planningAssets"
 
 interface CategoryStats {
   total: number
@@ -96,6 +97,8 @@ export default function EncyclopediaPage() {
   const { novelId } = useParams<{ novelId: string }>()
   const navigate = useNavigate()
   const openEntityCard = useEntityCardStore((s) => s.openCard)
+  // 规划资产：圣经世界规则（建书时设定）
+  const { bible } = usePlanningAssets(novelId)
   const [stats, setStats] = useState<CategoryStats | null>(null)
   const [entries, setEntries] = useState<EncEntry[]>([])
   const [loading, setLoading] = useState(true)
@@ -398,6 +401,22 @@ export default function EncyclopediaPage() {
           </div>
         </div>
       </div>
+
+      {/* 世界规则（故事圣经）：建书时设定的硬规则 */}
+      {bible?.world_rules && bible.world_rules.length > 0 && (
+        <div className="shrink-0 px-6 sm:px-8 pt-3">
+          <PlanningSection title="世界规则（故事圣经）">
+            <ul className="space-y-1">
+              {bible.world_rules.map((r, i) => (
+                <li key={i} className="flex items-start gap-2 text-xs leading-relaxed text-stone-600">
+                  <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-amber-500" />
+                  {r}
+                </li>
+              ))}
+            </ul>
+          </PlanningSection>
+        </div>
+      )}
 
       {/* 分类胶囊横排：主分类常驻，概念子分类收纳进「更多分类」 */}
       <div className="shrink-0 px-6 sm:px-8 py-3 border-b border-stone-100">

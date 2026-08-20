@@ -16,6 +16,8 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onCreate: (payload: CreateStoryPayload) => Promise<void>;
+  /** 作品篇幅：长/短篇（默认长篇） */
+  lengthType?: 'long' | 'short';
 }
 
 type Step = 1 | 2;
@@ -40,7 +42,7 @@ const INITIAL_DRAFT: Draft = {
   era: '',
 };
 
-export default function NewStoryDialog({ open, onClose, onCreate }: Props) {
+export default function NewStoryDialog({ open, onClose, onCreate, lengthType = 'long' }: Props) {
   const [step, setStep] = useState<Step>(1);
   const [draft, setDraft] = useState<Draft>(INITIAL_DRAFT);
   const [busy, setBusy] = useState(false);
@@ -84,7 +86,7 @@ export default function NewStoryDialog({ open, onClose, onCreate }: Props) {
         plots: draft.plots,
         moods: draft.moods,
         era: draft.era,
-        length_type: 'long',
+        length_type: lengthType,
       });
       onClose();
     } catch (err: unknown) {

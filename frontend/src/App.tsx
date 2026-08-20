@@ -3,6 +3,10 @@ import { toast } from 'sonner';
 import { BookOpenText } from 'lucide-react';
 import type { SidebarKey } from './components/Sidebar';
 import HomePage from './components/HomePage';
+import HomeV2 from './components/home/v2/HomeV2';
+
+/** 首页 v2（编辑工坊）开关：置 false 即回退旧版 HomePage */
+const HOME_V2 = true;
 import { GenWizardModal } from './components/homePage/GenWizardModal';
 import WritePage from './components/WritePage';
 import WriteHubPage from './components/WriteHubPage';
@@ -16,15 +20,13 @@ import ConfirmDialog from './components/ConfirmDialog';
 import UserMenu from './components/UserMenu';
 import ApiKeySettingsModal from './components/ApiKeySettingsModal';
 import WorkspaceHeader from './components/WorkspaceHeader';
-import { createNextChapter, listStories } from './api';
+import { createNextChapter, listChapters } from './api';
 import { applyOutline } from './lib/api/chapters';
 import { getStory } from './lib/api/stories';
 import { useSkin } from './useSkin';
 import { useIsMobile } from './hooks/useIsMobile';
 import { getGraphStatus } from './lib/api/stories';
 import {
-  LS_STORY_ID,
-  parseChapterNumberHash,
   useStoryNavigation,
 } from './hooks/useStoryNavigation';
 import { useChapterCRUD } from './hooks/useChapterCRUD';
@@ -82,41 +84,6 @@ function App() {
     setConfirm,
   });
 
-  // 章节 hash 是可分享的入口：保留当前作品并恢复对应章节。
-  // 没有 hash 时仍然进入首页，避免改变原有的打开习惯。
-  useEffect(() => {
-    const chapterNumber = parseChapterNumberHash();
-    if (chapterNumber == null) {
-      nav.setView('home');
-      nav.finishLoading();
-      return;
-    }
-
-    let cancelled = false;
-    const restoreDeepLink = async () => {
-      try {
-        const stories = await listStories();
-        const savedStoryId = Number(localStorage.getItem(LS_STORY_ID));
-        const targetStory = stories.find((story) => story.id === savedStoryId) ?? stories[0];
-        if (!targetStory || cancelled) {
-          nav.setView('home');
-          nav.finishLoading();
-          return;
-        }
-        await nav.enterStory(targetStory, chapterNumber);
-      } catch {
-        if (!cancelled) {
-          nav.setView('home');
-          nav.finishLoading();
-        }
-      }
-    };
-    void restoreDeepLink();
-    return () => {
-      cancelled = true;
-    };
-  }, [nav.enterStory, nav.finishLoading, nav.setView]);
-
   // ─── 章节导航 UI 组件 ───────────────────────────
   const chapterNav = (
     <VolumeChapterTree
@@ -168,12 +135,16 @@ function App() {
   type WizardOutline = import('./components/homePage/GenWizardModal').WizardOutline;
   const [genWizard, setGenWizard] = useState<{ prompt: string; genre: string; audience: string; length: string } | null>(null);
 
-  const handleOutlineConfirm = async (outline: WizardOutline) => {
+  const handleOutlineConfirm = async (
+    outline: WizardOutline,
+    materials: { dna: string; beats: string } | null,
+  ) => {
     const w = genWizard;
     setGenWizard(null);
     if (!w) return;
+    // 创建作品（创作材料已在向导里生成预览过，直接提交，不重复生成）
+    const loadingId = toast.loading('正在创建作品…');
     try {
-      // 立即创建作品（快，~1秒），第一章生成交给写作页流式进行
       const { story_id } = await applyOutline({
         title: outline.title,
         style_note: outline.style_note,
@@ -182,19 +153,21 @@ function App() {
         audience: w.audience,
         length: w.length,
         outline: outline.outline,
+        bible: outline.bible ?? {},
+        dna: materials?.dna ?? '',
+        beats: materials?.beats ?? '',
       });
       const story = await getStory(story_id);
-      // 写入待生成任务：写作页挂载后自动流式生成第一章
-      localStorage.setItem('lazilynovel.pendingGen', JSON.stringify({
+      toast.dismiss(loadingId);
+      // 写入待生成任务：进入写作页后自动打开 AI 对话，由对话 agent 调度
+      // write_chapter 写作引擎写第1章；之后章节由作者在对话里手动指挥
+      localStorage.setItem('lazilynovel.pendingChatGen', JSON.stringify({
         storyId: story_id,
-        title: outline.title,
-        style_note: outline.style_note,
-        outline_json: JSON.stringify(outline.outline),
-        audience: w.audience,
-        genre: w.genre,
+        message: '请按作品大纲撰写第1章正文：先调 get_story_outline 查看大纲，然后调 plan_chapter 规划本章节拍，再调 write_chapter 工具写第1章。',
       }));
       await nav.enterStory(story, 1);
     } catch {
+      toast.dismiss(loadingId);
       toast.error('创建失败，请重试');
     }
   };
@@ -217,12 +190,21 @@ function App() {
   if (nav.view === 'home') {
     return (
       <>
-        <HomePage
-          onSelectStory={nav.enterStory}
-          onOpenApiKey={() => setApiKeyModalOpen(true)}
-          onNavigate={navigate}
-          onOpenGenWrite={(p) => setGenWizard(p)}
-        />
+        {HOME_V2 ? (
+          <HomeV2
+            onSelectStory={nav.enterStory}
+            onOpenApiKey={() => setApiKeyModalOpen(true)}
+            onNavigate={navigate}
+            onOpenGenWrite={(p) => setGenWizard(p)}
+          />
+        ) : (
+          <HomePage
+            onSelectStory={nav.enterStory}
+            onOpenApiKey={() => setApiKeyModalOpen(true)}
+            onNavigate={navigate}
+            onOpenGenWrite={(p) => setGenWizard(p)}
+          />
+        )}
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
         <UserMenu />
@@ -249,8 +231,6 @@ function App() {
           onSelectStory={nav.enterStory}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
-          onOpenWorkflow={nav.enterWorkflow}
-          onOpenGenWrite={(p) => setGenWizard(p)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -303,7 +283,7 @@ function App() {
     );
   }
 
-  // ─── Workflow：六阶段创作工作流（故事级） ──
+  // ─── Workflow：五阶段创作工作流（故事级） ──
   if (nav.view === 'workflow' && nav.story) {
     return (
       <>
@@ -315,7 +295,6 @@ function App() {
             if (s) void nav.enterStory(s);
           }}
           onOpenWorld={() => nav.story && nav.enterAnalysisDetail(nav.story.id)}
-          onOpenApiKey={() => setApiKeyModalOpen(true)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -349,15 +328,6 @@ function App() {
           onNavigate={navigate}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onOpenChapter={(storyId, chapter) => nav.enterStoryFromAnalysis(storyId, chapter)}
-          onOpenWorkflow={async (storyId) => {
-            try {
-              const stories = await listStories();
-              const target = stories.find((s) => s.id === storyId);
-              if (target) nav.enterWorkflow(target);
-            } catch {
-              /* 找不到故事则留在世界观页 */
-            }
-          }}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -419,6 +389,19 @@ function App() {
             onReorderChapters={ch.handleReorderChapters}
             onOpenApiKeySettings={() => setApiKeyModalOpen(true)}
             onGoToSettingsPage={() => nav.story && nav.enterAnalysisDetail(nav.story.id)}
+            onOpenWorkflow={() => {
+              if (nav.story) nav.enterWorkflow(nav.story);
+            }}
+            onChaptersChanged={async () => {
+              // AI 对话通过工具写入新章节后，重新拉取章节列表刷新目录
+              if (!nav.story) return;
+              try {
+                const chs = await listChapters(nav.story.id);
+                nav.setChapters(chs);
+              } catch {
+                /* 刷新失败不阻塞对话主流程 */
+              }
+            }}
           />
         </main>
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
