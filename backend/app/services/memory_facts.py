@@ -244,6 +244,8 @@ async def get_story_world_state(story_id: int) -> dict:
 
     conflicts: list[dict] = []
     recent_events: list[dict] = []
+    concepts: list[dict] = []
+    seen_concepts: set[str] = set()
     for fact in facts:
         for rel in fact.relationships:
             if (rel.relation_type or "").strip() and "敌" in rel.relation_type or "冲突" in (rel.relation_type or ""):
@@ -255,6 +257,16 @@ async def get_story_world_state(story_id: int) -> dict:
             recent_events.append({
                 "fact": f"第{fact.chapter_id}章：{ev.summary}"
                         + (f"（{ev.location}）" if ev.location else ""),
+            })
+        for c in fact.new_concepts:
+            name = (c.name or "").strip()
+            if not name or name in seen_concepts:
+                continue
+            seen_concepts.add(name)
+            concepts.append({
+                "name": name,
+                "category": c.category or "",
+                "definition": c.definition or "",
             })
 
     recent_events.reverse()  # 最新在前
@@ -270,6 +282,7 @@ async def get_story_world_state(story_id: int) -> dict:
         "foreshadowing": foreshadowing,
         "conflicts": conflicts[:10],
         "recent_events": recent_events[:10],
+        "concepts": concepts[:12],
     }
 
 

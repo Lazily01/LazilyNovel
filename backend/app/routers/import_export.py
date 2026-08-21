@@ -4,7 +4,6 @@ from __future__ import annotations
 import datetime
 import io
 import json
-import re
 import uuid
 import zipfile
 from pathlib import Path
@@ -394,17 +393,10 @@ async def import_story(
 
 
 def _html_to_text(html: str) -> str:
-    """HTML 转纯文本：去标签、保留段落换行。"""
-    # 块级元素换行
-    text = re.sub(r"</(?:p|div|h[1-6]|li|blockquote)>", "\n", html)
-    text = re.sub(r"<br\s*/?>", "\n", text)
-    # 去除所有标签
-    text = re.sub(r"<[^>]+>", "", text)
-    # 解码常见 HTML 实体
-    text = text.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-    # 压缩多余空行
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text.strip()
+    """HTML 转纯文本（统一实现，见 chapter_text.html_to_text）。"""
+    from app.services.chapter_text import html_to_text
+
+    return html_to_text(html)
 
 
 @router.get("/{story_id}/export/markdown")

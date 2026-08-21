@@ -56,7 +56,6 @@ BASE_RULES = (
     Rule("身体感官", "body_feeling", "ge", 3),
     Rule("无名反馈", "anonymous_feedback", "le", 0),
     Rule("破折号", "dash", "le", 5),
-    Rule("三字", "three", "le", 8),
     Rule("不是A是B", "not_is", "le", 1),
     Rule("连…都/也", "even", "le", 1),
     # 来源：writing-and-revision.md 去AI味——工整模板「没有A，没有B」
@@ -76,23 +75,10 @@ BASE_RULES = (
 
 
 def html_to_plain(html: str) -> str:
-    """章节 HTML → 纯文本（每 <p> 一行）。"""
-    if not html:
-        return ""
-    text = re.sub(r"</(?:p|div|h[1-6]|li|blockquote)>", "\n", html)
-    text = re.sub(r"<br\s*/?>", "\n", text)
-    text = re.sub(r"<[^>]+>", "", text)
-    text = text.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-    return re.sub(r"\n{3,}", "\n\n", text).strip()
+    """章节 HTML → 纯文本（统一实现，见 chapter_text.html_to_text）。"""
+    from app.services.chapter_text import html_to_text
 
-
-def _longest_short_run(lengths) -> int:
-    current = 0
-    longest = 0
-    for length in lengths:
-        current = current + 1 if length <= 15 else 0
-        longest = max(longest, current)
-    return longest
+    return html_to_text(html)
 
 
 def _hero_repeat_clusters(lines: list[str], hero: str) -> int:
@@ -122,19 +108,13 @@ def inspect_text(text: str, hero: str = "") -> dict:
     perception = len(PERC_PATTERN.findall(text))
     number_units = NUMBER_UNIT_PATTERN.findall(text)
     repeated_units = sorted({item for item in number_units if number_units.count(item) > 1})
-    hero_pattern = (
-        re.compile(re.escape(hero) + r"[^。！？\n]{0,12}(?:" + PERC_PATTERN.pattern + r")")
-        if hero else None
-    )
     return {
         "word_count": word_count,
         "perception": perception,
-        "hero_perception": len(hero_pattern.findall(text)) if hero_pattern else None,
         "per_500": round(perception / max(word_count / 500, 1), 1),
         "body_feeling": len(BODY_PATTERN.findall(text)),
         "anonymous_feedback": len(ANON_PATTERN.findall(text)),
         "dash": text.count("——"),
-        "three": text.count("三"),
         "not_is": len(NOT_IS_PATTERN.findall(text)),
         "even": len(EVEN_PATTERN.findall(text)),
         "no_a_no_b": len(NO_NO_PATTERN.findall(text)),
@@ -148,8 +128,6 @@ def inspect_text(text: str, hero: str = "") -> dict:
         "avg_paragraph": round(sum(lengths) / len(lengths), 1) if lengths else 0,
         "longest_paragraph": max(lengths) if lengths else 0,
         "repeated_units": repeated_units,
-        "opening_800_has_body": bool(BODY_PATTERN.search(compact[:800])),
-        "_unused_short_run": _longest_short_run(lengths),
     }
 
 

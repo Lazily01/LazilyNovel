@@ -2,11 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { BookOpenText } from 'lucide-react';
 import type { SidebarKey } from './components/Sidebar';
-import HomePage from './components/HomePage';
 import HomeV2 from './components/home/v2/HomeV2';
-
-/** 首页 v2（编辑工坊）开关：置 false 即回退旧版 HomePage */
-const HOME_V2 = true;
 import { GenWizardModal } from './components/homePage/GenWizardModal';
 import WritePage from './components/WritePage';
 import WriteHubPage from './components/WriteHubPage';
@@ -14,7 +10,6 @@ import LabPage from './components/LabPage';
 import MarketFlow from './components/market/MarketFlow';
 import WorkflowPage from './components/craft/WorkflowPage';
 import AnalysisBookshelf from './components/analysis/AnalysisBookshelf';
-import AnalysisDetail from './components/analysis/AnalysisDetail';
 import VolumeChapterTree from './components/VolumeChapterTree';
 import ConfirmDialog from './components/ConfirmDialog';
 import UserMenu from './components/UserMenu';
@@ -190,21 +185,12 @@ function App() {
   if (nav.view === 'home') {
     return (
       <>
-        {HOME_V2 ? (
-          <HomeV2
-            onSelectStory={nav.enterStory}
-            onOpenApiKey={() => setApiKeyModalOpen(true)}
-            onNavigate={navigate}
-            onOpenGenWrite={(p) => setGenWizard(p)}
-          />
-        ) : (
-          <HomePage
-            onSelectStory={nav.enterStory}
-            onOpenApiKey={() => setApiKeyModalOpen(true)}
-            onNavigate={navigate}
-            onOpenGenWrite={(p) => setGenWizard(p)}
-          />
-        )}
+        <HomeV2
+          onSelectStory={nav.enterStory}
+          onOpenApiKey={() => setApiKeyModalOpen(true)}
+          onNavigate={navigate}
+          onOpenGenWrite={(p) => setGenWizard(p)}
+        />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
         <UserMenu />
@@ -311,23 +297,6 @@ function App() {
           onNavigate={navigate}
           onOpenStory={(storyId) => nav.enterAnalysisDetail(storyId)}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
-        />
-        <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
-        {confirmDialogNode}
-        <UserMenu />
-      </>
-    );
-  }
-
-  if (nav.view === 'analysis-detail' && nav.analysisStoryId != null) {
-    return (
-      <>
-        <AnalysisDetail
-          storyId={nav.analysisStoryId}
-          onBack={nav.backToAnalysisList}
-          onNavigate={navigate}
-          onOpenApiKey={() => setApiKeyModalOpen(true)}
-          onOpenChapter={(storyId, chapter) => nav.enterStoryFromAnalysis(storyId, chapter)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}

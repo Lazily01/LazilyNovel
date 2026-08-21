@@ -16,6 +16,9 @@
 """
 from __future__ import annotations
 
+import logging
+import re
+
 from sqlalchemy import text
 
 from src.db.chapter_fact_store import insert_chapter_fact
@@ -39,7 +42,9 @@ _PERSONA_FIELDS = (
     ("开篇处境", "starting_state"),
     ("核心恐惧", "fear"),
     ("内心渴望", "desire"),
+    ("行为驱动", "drive"),
     ("说话节奏", "speech"),
+    ("小动作", "mannerism"),
     ("感知清单", "senses"),
     ("成长弧线", "arc"),
 )
@@ -203,22 +208,24 @@ async def _ensure_setting_chapter_row(novel_id: str) -> int:
         await conn.close()
 
 
-async def seed_bible_to_graph(novel_id: str, bible: dict) -> bool:
-    """把故事圣经写入图谱（第0章设定事实，幂等）。返回是否成功。"""
-    if not bible or not (bible.get("protagonist") or bible.get("world_rules")
-                        or bible.get("foreshadowing_plan")):
-        return False
+_logger = logging.getLogger("analysis_engine.graph_seed")
+
+
+async def _seed_fact(novel_id: str, fact: ChapterFact, model_label: str) -> bool:
+    """把一条第0章设定事实写入图谱（幂等）：ensure novel → ensure 设定章 → insert。
+
+    两个 seed 函数（圣经 / 扫榜）共用此样板，零成本参数集中在一处。
+    """
     try:
         await ensure_novel_row(novel_id)
         pk = await _ensure_setting_chapter_row(novel_id)
         if not pk:
             return False
-        fact = _build_fact(novel_id, bible)
         await insert_chapter_fact(
             novel_id,
             pk,
             fact,
-            llm_model="bible-seed",
+            llm_model=model_label,
             extraction_ms=0,
             input_tokens=0,
             output_tokens=0,
@@ -229,12 +236,16 @@ async def seed_bible_to_graph(novel_id: str, bible: dict) -> bool:
         )
         return True
     except Exception:
-        import logging
-
-        logging.getLogger("analysis_engine.graph_seed").exception(
-            "bible→图谱种子失败 novel=%s", novel_id
-        )
+        _logger.exception("%s→图谱种子失败 novel=%s", model_label, novel_id)
         return False
+
+
+async def seed_bible_to_graph(novel_id: str, bible: dict) -> bool:
+    """把故事圣经写入图谱（第0章设定事实，幂等）。返回是否成功。"""
+    if not bible or not (bible.get("protagonist") or bible.get("world_rules")
+                        or bible.get("foreshadowing_plan")):
+        return False
+    return await _seed_fact(novel_id, _build_fact(novel_id, bible), "bible-seed")
 
 
 async def seed_candidate_to_graph(
@@ -256,74 +267,47 @@ async def seed_candidate_to_graph(
     """
     if not (description or outline_text):
         return False
-    try:
-        await ensure_novel_row(novel_id)
-        pk = await _ensure_setting_chapter_row(novel_id)
-        if not pk:
-            return False
 
-        concepts: list[ConceptFact] = []
-        if description:
-            concepts.append(ConceptFact(
-                name="作品简介",
-                category="主线",
-                definition=description[:400],
-            ))
-        if genre:
-            concepts.append(ConceptFact(name="题材", category="主线", definition=genre[:80]))
+    concepts: list[ConceptFact] = []
+    if description:
+        concepts.append(ConceptFact(
+            name="作品简介",
+            category="主线",
+            definition=description[:400],
+        ))
+    if genre:
+        concepts.append(ConceptFact(name="题材", category="主线", definition=genre[:80]))
 
-        events: list[EventFact] = []
-        if title:
+    events: list[EventFact] = []
+    if title:
+        events.append(EventFact(
+            summary=f"【设定】《{title}》",
+            type="规划",
+            importance="high",
+        ))
+    for line in (outline_text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        m = re.match(r"^第([一二三四五六七八九十\d]+)章[:：]\s*(.+)$", line)
+        if m:
             events.append(EventFact(
-                summary=f"【设定】《{title}》",
+                summary=f"【规划·第{m.group(1)}章】{m.group(2)[:100]}",
                 type="规划",
-                importance="high",
+                importance="medium",
             ))
-        import re as _re
 
-        for line in (outline_text or "").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            m = _re.match(r"^第([一二三四五六七八九十\d]+)章[:：]\s*(.+)$", line)
-            if m:
-                events.append(EventFact(
-                    summary=f"【规划·第{m.group(1)}章】{m.group(2)[:100]}",
-                    type="规划",
-                    importance="medium",
-                ))
-
-        fact = ChapterFact(
-            chapter_id=0,
-            novel_id=novel_id,
-            characters=[],
-            relationships=[],
-            locations=[],
-            item_events=[],
-            org_events=[],
-            events=events,
-            new_concepts=concepts,
-            foreshadowing=[],
-            world_declarations=[],
-        )
-        await insert_chapter_fact(
-            novel_id,
-            pk,
-            fact,
-            llm_model="candidate-seed",
-            extraction_ms=0,
-            input_tokens=0,
-            output_tokens=0,
-            cost_usd=0.0,
-            cost_cny=0.0,
-            is_truncated=False,
-            segment_count=0,
-        )
-        return True
-    except Exception:
-        import logging
-
-        logging.getLogger("analysis_engine.graph_seed").exception(
-            "candidate→图谱种子失败 novel=%s", novel_id
-        )
-        return False
+    fact = ChapterFact(
+        chapter_id=SETTING_CHAPTER,
+        novel_id=novel_id,
+        characters=[],
+        relationships=[],
+        locations=[],
+        item_events=[],
+        org_events=[],
+        events=events,
+        new_concepts=concepts,
+        foreshadowing=[],
+        world_declarations=[],
+    )
+    return await _seed_fact(novel_id, fact, "candidate-seed")

@@ -189,7 +189,11 @@ async def test_write_chapter_cold_start_seed(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_bible_anchor_injected(monkeypatch):
-    """故事圣经存在：写引擎每章注入主角卡/核心冲突/世界观规则/伏笔计划。"""
+    """故事圣经存在：圣经锚点只注入「本章要埋/回收的伏笔计划」。
+
+    主角人设/核心冲突/世界观规则已下沉（图谱概念 + 角色DNA档案，单一事实源），
+    测试环境无图谱数据，故此处只断言圣经锚点的伏笔职责 + 出场纪律。
+    """
     import json as _json
 
     from app.models.analysis_result import AnalysisResult
@@ -228,9 +232,6 @@ async def test_bible_anchor_injected(monkeypatch):
     await write_chapter(_ctx_with_cfg(story_id), chapter_number=1)
 
     anchors = captured.get("anchors") or ""
-    assert "主角·林墨" in anchors
-    assert "核心冲突" in anchors
-    assert "玄脉分九品" in anchors
     assert "本章要埋的伏笔" in anchors
     assert "墨玉" in anchors
     # 角色出场纪律：未登场的反派/配角不得注入本章锚点

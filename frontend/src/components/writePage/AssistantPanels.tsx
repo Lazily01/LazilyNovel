@@ -132,6 +132,8 @@ interface RightAssistantProps {
   onWriteEnd?: (reload?: boolean) => void;
   /** 跳转创作工作流（大纲弹窗「去工作流编辑」） */
   onOpenWorkflow?: () => void;
+  /** 写完章后递增，记忆Tab收到后轮询图谱状态并自动刷新 */
+  graphRefreshKey?: number;
 }
 
 export function RightAssistant({
@@ -154,6 +156,7 @@ export function RightAssistant({
   onWriteDelta,
   onWriteEnd,
   onOpenWorkflow,
+  graphRefreshKey,
 }: RightAssistantProps) {
   const [activeTab, setActiveTab] = useState<AssistantTab>('chat');
   const [activePanel, setActivePanel] = useState<string | null>(null);
@@ -215,6 +218,7 @@ export function RightAssistant({
             recall={recall}
             recallLoading={recallLoading}
             onRecallCharacter={onRecallCharacter}
+            refreshKey={graphRefreshKey}
           />
         </div>
 
