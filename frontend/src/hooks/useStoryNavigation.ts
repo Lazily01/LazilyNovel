@@ -86,12 +86,7 @@ export interface StoryNavigation {
   finishLoading: () => void;
   enterStory: (s: Story, chapterNumber?: number) => Promise<void>;
   goHome: () => void;
-  /** analysis 详情页当前小说 id（view='analysis-detail' 时有效） */
-  analysisStoryId: number | null;
   enterAnalysisDetail: (storyId: number) => void;
-  backToAnalysisList: () => void;
-  /** 从分析详情页跳转到写作页指定章节 */
-  enterStoryFromAnalysis: (storyId: number, chapterNumber?: number) => Promise<void>;
   /** 六阶段创作工作流（故事级） */
   enterWorkflow: (s: Story) => void;
   backToNovelWrite: () => void;
@@ -105,10 +100,6 @@ export function useStoryNavigation(): StoryNavigation {
   const view = viewFromPath(location.pathname);
   const routeStoryId = (() => {
     const m = location.pathname.match(/^\/story\/(\d+)/);
-    return m ? Number(m[1]) : null;
-  })();
-  const analysisStoryId = (() => {
-    const m = location.pathname.match(/^\/world\/(\d+)/);
     return m ? Number(m[1]) : null;
   })();
   const workflowStoryId = (() => {
@@ -219,23 +210,6 @@ export function useStoryNavigation(): StoryNavigation {
     withViewTransition(() => navigate(`/world/${storyId}`));
   }, [navigate]);
 
-  /** 从分析详情页跳转到写作页指定章节（"前往原文"）。 */
-  const enterStoryFromAnalysis = useCallback(async (storyId: number, chapterNumber?: number) => {
-    try {
-      const stories = await listStories();
-      const target = stories.find((s) => s.id === storyId);
-      if (target) {
-        await enterStory(target, chapterNumber);
-      }
-    } catch {
-      // 找不到故事则留在分析页
-    }
-  }, [enterStory]);
-
-  const backToAnalysisList = useCallback(() => {
-    withViewTransition(() => navigate('/world'));
-  }, [navigate]);
-
   const enterWorkflow = useCallback((s: Story) => {
     setStory(s);
     withViewTransition(() => navigate(`/workflow/${s.id}`));
@@ -328,8 +302,7 @@ export function useStoryNavigation(): StoryNavigation {
     loading,
     finishLoading,
     enterStory, goHome,
-    analysisStoryId, enterAnalysisDetail, backToAnalysisList,
-    enterStoryFromAnalysis,
+    enterAnalysisDetail,
     enterWorkflow, backToNovelWrite,
   };
 }

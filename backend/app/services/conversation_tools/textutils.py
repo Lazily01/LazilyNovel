@@ -1,0 +1,132 @@
+"""纯文本 / HTML / Markdown 辅助函数（无 DB 依赖）。"""
+from __future__ import annotations
+
+import re
+def _fit_budget(parts: list[str], budget: int) -> str:
+    """锚点预算总控：按优先级顺序拼接，超预算截断当前段并丢弃后续。
+
+    调用方按「重要性从高到低」传入 parts；总上下文有上限，防止提示词
+    随作品增长无限膨胀、稀释模型注意力。
+    """
+    out: list[str] = []
+    used = 0
+    for part in parts:
+        remaining = budget - used
+        if remaining <= 0:
+            break
+        if len(part) <= remaining:
+            out.append(part)
+            used += len(part)
+        else:
+            out.append(part[:remaining])
+            used = budget
+            break
+    return "\n".join(out)
+
+
+# 写前锚点总预算（字符）：四层按优先级竞争，防上下文膨胀
+def _split_chapter_node(text: str) -> tuple[str, str]:
+    """「章名：概要」→ (章名, 概要)；无冒号时概要为空。"""
+    for sep in ("：", ":"):
+        if sep in text:
+            name, summary = text.split(sep, 1)
+            return name.strip(), summary.strip()
+    return text.strip(), ""
+def _snippet_around(text: str, keyword: str, max_chars: int) -> str:
+    """返回关键词命中处前后文（关键词居中，前后各取一半）。"""
+    pos = text.find(keyword)
+    if pos < 0:
+        return text[:max_chars]
+    half = max_chars // 2
+    start = max(0, pos - half)
+    end = min(len(text), pos + len(keyword) + half)
+    snippet = text[start:end]
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(text) else ""
+    return f"{prefix}{snippet}{suffix}"
+def _leaf_texts(nodes: list[dict]) -> list[str]:
+    """大纲树的叶子节点文本（按顺序）。叶子=章节节点（apply_outline 保证两级结构）。"""
+    children = _sorted_children(nodes)
+    out: list[str] = []
+
+    def walk(pid: str | None) -> None:
+        for n in children.get(pid, []):
+            if children.get(n.get("id")):
+                walk(n.get("id"))
+            else:
+                text = str(n.get("text") or "").strip()
+                if text:
+                    out.append(text)
+
+    walk(None)
+    return out
+def _extract_volume_beats(beats: str, chapter_number: int) -> str:
+    """从节拍表提取本章所属卷的卷级节拍（「## 第N卷/第一卷」section）。
+
+    卷归属判定：本章 heading 之前最近的卷 heading。没有卷级结构时返回空串。
+    """
+    try:
+        chapter_m = re.search(rf"^##\s*第\s*{chapter_number}\s*章", beats, re.MULTILINE)
+        if not chapter_m:
+            return ""
+        vol_heads = list(_VOL_HEAD_RE.finditer(beats))
+        vol = None
+        for vm in vol_heads:
+            if vm.start() < chapter_m.start():
+                vol = vm
+            else:
+                break
+        if vol is None:
+            return ""
+        end = None
+        for vm in vol_heads:
+            if vm.start() > vol.start():
+                end = vm.start()
+                break
+        return beats[vol.start():end or len(beats)].strip()
+    except Exception:
+        return ""
+def _content_to_html(content: str) -> str:
+    """把 AI 生成的纯文本正文转成编辑器可识别的 HTML。
+
+    全系统 novel_content 约定为 HTML（ProseMirror 渲染），编辑器段落样式为
+    「首行缩进 2em」：每行（一句）一个 <p>，网文一句一行的排版，
+    每行都有缩进；空行忽略。
+    """
+    import html as _html_lib
+
+    lines = [ln.strip() for ln in content.split("\n") if ln.strip()]
+    if not lines:
+        return "<p></p>"
+    return "".join(f"<p>{_html_lib.escape(ln)}</p>" for ln in lines)
+def _html_to_text(html: str) -> str:
+    """去掉 HTML 标签，转成纯文本（统一实现，见 chapter_text.html_to_text）。"""
+    from app.services.chapter_text import html_to_text
+
+    return html_to_text(html)
+
+
+# ─── 大纲 ────────────────────────────────────────────
+def _extract_md_section(md: str, heading: str) -> str:
+    """提取 Markdown 中某个「## 标题」段落（到下一个 ## 为止）。"""
+    pattern = re.compile(rf"^##\s*{re.escape(heading)}.*$", re.MULTILINE)
+    m = pattern.search(md)
+    if not m:
+        return ""
+    start = m.start()
+    next_m = re.compile(r"^##\s", re.MULTILINE).search(md, m.end())
+    end = next_m.start() if next_m else len(md)
+    return md[start:end].strip()
+
+
+# 卷/章标题里的数字（阿拉伯 + 中文），生成材料时模型两种都会用
+ANCHOR_BUDGET = 3600
+def _sorted_children(nodes: list[dict]) -> dict[str | None, list[dict]]:
+    """大纲节点按 parentId 分组并排序。"""
+    children: dict[str | None, list[dict]] = {}
+    for n in nodes:
+        children.setdefault(n.get("parentId"), []).append(n)
+    for group in children.values():
+        group.sort(key=lambda n: (n.get("order") or 0, str(n.get("id"))))
+    return children
+_VOL_HEAD_RE = re.compile(r"^##\s*第\s*[0-9一二三四五六七八九十百]+\s*卷", re.MULTILINE)

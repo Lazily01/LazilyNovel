@@ -53,6 +53,8 @@ interface Props {
   recall?: RecallResult | null;
   recallLoading?: boolean;
   onRecallCharacter?: (name: string) => void;
+  /** 写完章后递增：轮询图谱状态直到新章同步完成，自动刷新记忆 */
+  refreshKey?: number;
 }
 
 function formatAge(age: number | null | undefined): string {
@@ -61,7 +63,7 @@ function formatAge(age: number | null | undefined): string {
   return `${age} 章前`;
 }
 
-export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onOpenAnalysis, onGoSettings, recall, recallLoading, onRecallCharacter }: Props) {
+export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onOpenAnalysis, onGoSettings, recall, recallLoading, onRecallCharacter, refreshKey }: Props) {
   const [graphStatus, setGraphStatus] = useState<GraphStatus | null>(null);
   const [writingContext, setWritingContext] = useState<WritingContext | null>(null);
   const [foreshadowing, setForeshadowing] = useState<ForeshadowingItem[]>([]);
@@ -107,6 +109,43 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 写完章后自动刷新：后端抽取是异步的，轮询图谱状态直到实体数/同步章数增长，
+  // 然后重拉记忆数据。有上限（20 次 × 2.5s ≈ 50s），超时静默放弃。
+  const baselineRef = useRef<{ entities: number; synced: number } | null>(null);
+  useEffect(() => {
+    if (!refreshKey) return;
+    let polls = 0;
+    const timer = setInterval(async () => {
+      polls += 1;
+      if (polls > 20) {
+        clearInterval(timer);
+        return;
+      }
+      try {
+        const status = await getGraphStatus(storyId).catch(() => null);
+        if (!status) return;
+        const syncedCount = status.synced_chapter_numbers?.length ?? 0;
+        const entities = status.total_entities ?? 0;
+        const base = baselineRef.current;
+        if (base === null) {
+          baselineRef.current = { entities, synced: syncedCount };
+          return;
+        }
+        if (entities !== base.entities || syncedCount !== base.synced) {
+          baselineRef.current = null;
+          clearInterval(timer);
+          void load();
+        }
+      } catch {
+        // 忽略单次失败
+      }
+    }, 2500);
+    return () => {
+      clearInterval(timer);
+      baselineRef.current = null;
+    };
+  }, [refreshKey, storyId, load]);
 
   // 卸载时清轮询
   useEffect(() => {

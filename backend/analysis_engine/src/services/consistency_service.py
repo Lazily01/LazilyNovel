@@ -186,6 +186,6 @@ async def check_chapter_consistency(
         prompt=prompt,
         temperature=0.1,
         max_tokens=2048,
-        timeout=120,
+        timeout=300,
     )
     return _parse_findings(result, text)

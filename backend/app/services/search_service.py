@@ -15,13 +15,10 @@ SNIPPETS_PER_CHAPTER = 3
 
 
 def _html_to_text(html: str) -> str:
-    """HTML → 纯文本（与 import_export.py 中的实现一致）。"""
-    text = re.sub(r"</(?:p|div|h[1-6]|li|blockquote)>", "\n", html)
-    text = re.sub(r"<br\s*/?>", "\n", text)
-    text = re.sub(r"<[^>]+>", "", text)
-    text = text.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text.strip()
+    """HTML → 纯文本（统一实现，见 chapter_text.html_to_text）。"""
+    from app.services.chapter_text import html_to_text
+
+    return html_to_text(html)
 
 
 def _find_all(haystack: str, needle: str) -> list[int]:

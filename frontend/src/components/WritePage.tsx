@@ -186,6 +186,8 @@ export default function WritePage({
 
   // ── AI 对话写入当前章节后的编辑器重载 ──
   const [editorReloadKey, setEditorReloadKey] = useState(0);
+  // 图谱刷新信号：写完章后递增，记忆Tab收到后轮询图谱状态并自动刷新
+  const [graphRefreshKey, setGraphRefreshKey] = useState(0);
   const chaptersRef = useRef(chapters);
   useEffect(() => {
     chaptersRef.current = chapters;
@@ -196,6 +198,8 @@ export default function WritePage({
     // AI 写入的目标正是当前正在编辑的章节：编辑器缓冲区已过期（继续编辑/保存
     // 会把 AI 刚写的内容覆盖掉），丢弃本地缓冲并重挂载编辑器加载服务器最新内容。
     if (info?.chapterNumber == null) return;
+    // 写完章 → 通知记忆Tab：图谱抽取是后台异步的，收到信号后轮询直到同步完成再刷新
+    setGraphRefreshKey((k) => k + 1);
     const cur = chaptersRef.current.find((c) => c.id === currentIdRef.current);
     if (cur && cur.chapter_number === info.chapterNumber) {
       debouncedSave.cancel();
@@ -361,6 +365,7 @@ export default function WritePage({
     onWriteDelta: handleWriteDelta,
     onWriteEnd: handleWriteEnd,
     onOpenWorkflow,
+    graphRefreshKey,
   };
 
   return (

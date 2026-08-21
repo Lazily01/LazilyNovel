@@ -236,14 +236,18 @@ async def send_message(
 
         asyncio.create_task(_summarize_title())
 
-    # 构造 AI 对话历史：取更多（如 100 条）再压缩，保证长会话不丢关键信息
-    raw_history = [
-        {"role": m.role, "content": m.content}
-        for m in db.query(AiMessage)
+    # 构造 AI 对话历史：取最近 100 条再压缩，保证长会话不丢关键信息。
+    # 注意：必须按时间倒序取（最近的在最后），否则 limit(100) 拿到的是最旧 100 条。
+    rows = (
+        db.query(AiMessage)
         .filter(AiMessage.conversation_id == conv.id)
-        .order_by(AiMessage.created_at)
+        .order_by(AiMessage.created_at.desc())
         .limit(100)
         .all()
+    )
+    raw_history = [
+        {"role": m.role, "content": m.content}
+        for m in reversed(rows)
     ]
     # 上下文压缩（三级降级：tool截断 → 轮次超限丢一半 → token超限压缩/丢一半）
     from app.services.context_compressor import compress_context
@@ -374,8 +378,8 @@ async def send_message(
                     ),
                     history_text=_format_history_text(history),
                     cancel_check=client_disconnected,
-                    # 写作链路会多调几次工具（读大纲→读前文→写→落库），上限放宽
-                    request_limit=12,
+                    # 写作链路会多调几次工具（读大纲→读前文→写→落库→重写），上限放宽到 16
+                    request_limit=16,
                 ):
                     if ev["type"] == "tool_start":
                         name = ev.get("name", "")

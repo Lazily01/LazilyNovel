@@ -15,7 +15,7 @@ import { useEntityCardStore } from "@/stores/entityCardStore"
 import { cn } from "@/lib/utils"
 import { recordTabVisit } from "@/lib/tabTracking"
 import { PlanningSection, usePlanningAssets } from "../lib/planningAssets"
-import { renderMd } from "../../components/homePage/mdRender"
+import { renderMd } from "../../lib/mdRender"
 
 // 头像配色（按名字稳定 hash，同一人物永远同色）
 const AVATAR_COLORS = [

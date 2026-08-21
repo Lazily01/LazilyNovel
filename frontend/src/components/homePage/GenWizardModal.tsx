@@ -8,52 +8,13 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Sparkles, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { genMaterialsStream, genOutlineStream } from '../../lib/api/chapters';
-import { renderMd } from './mdRender';
+import { renderMd } from '../../lib/mdRender';
 import '../home/v2/home-v2.css';
+import { AUDIENCES, GENRES, LENGTHS, PLATFORMS, STYLES, VIEWPOINTS, WORD_COUNTS } from './genWizard/constants';
+import { ProgressBlock } from './genWizard/ProgressBlock';
+import type { WizardBible, WizardOutline } from './genWizard/types';
 
-const STYLES = ['热血爽文', '细腻文艺', '冷峻克制', '轻松幽默', '古风雅致', '悬疑惊悚'];
-const VIEWPOINTS = ['第一人称', '第三人称'];
-const WORD_COUNTS = [1500, 2000, 3000];
-const GENRES = ['玄幻', '都市', '言情', '悬疑', '科幻', '仙侠', '历史', '游戏'];
-const AUDIENCES = ['男频', '女频', '全频'];
-const LENGTHS = ['短篇', '长篇'];
-const PLATFORMS = ['番茄', '七猫', '起点', '掌阅', '纯文学'];
-
-export interface WizardBible {
-  platform?: string;
-  word_count?: number;
-  protagonist?: {
-    name?: string;
-    personality?: string;
-    motivation?: string;
-    starting_state?: string;
-    arc?: string;
-    fear?: string;
-    desire?: string;
-    drive?: string;
-    speech?: string;
-    mannerism?: string;
-    senses?: string;
-  };
-  core_conflict?: string;
-  world_rules?: string[];
-  supporting_cast?: { name?: string; role?: string; function?: string; contempt?: string }[];
-  emotion_agents?: { name?: string; feedback?: string; habit?: string }[];
-  foreshadowing_plan?: {
-    seed?: string;
-    setup_chapter?: number;
-    payoff?: string;
-    payoff_chapter?: number;
-  }[];
-}
-
-export interface WizardOutline {
-  title: string;
-  style_note: string;
-  premise: string;
-  bible?: WizardBible;
-  outline: { volume: string; chapters: { name: string; summary: string }[] }[];
-}
+export type { WizardBible, WizardOutline };
 
 interface Props {
   open: boolean;
@@ -434,36 +395,15 @@ export function GenWizardModal({
               {resultTab === 'plan' && (
                 <>
               {!outline ? (
-                <div className="flex flex-col items-center justify-center py-20 text-center">
-                  <Loader2 size={28} className="mb-4 animate-spin text-emerald-500" />
-                  <div className="font-display text-base font-bold text-stone-800">
-                    AI 正在创作你的全书规划
-                  </div>
-                  <p className="mt-2 text-xs text-stone-400">
-                    概要、故事圣经、大纲生成中，完成后自动接着生成创作材料（首次约 1-3 分钟）
-                  </p>
-                  <div className="mt-6 w-full max-w-sm">
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-stone-100">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-emerald-500 transition-all duration-700"
-                        style={{ width: `${Math.min(shownProgress, 100)}%` }}
-                      />
-                    </div>
-                    <div className="mt-1.5 text-[11px] font-medium text-stone-400">
-                      正在构思中… {Math.round(shownProgress)}%
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="hv2-ghost mt-6"
-                    onClick={() => {
-                      abortRef.current?.abort();
-                      setGenerating(false);
-                    }}
-                  >
-                    返回修改需求
-                  </button>
-                </div>
+                <ProgressBlock
+                  title="AI 正在创作你的全书规划"
+                  hint="概要、故事圣经、大纲生成中，完成后自动接着生成创作材料（首次约 1-3 分钟）"
+                  progress={shownProgress}
+                  onAbort={() => {
+                    abortRef.current?.abort();
+                    setGenerating(false);
+                  }}
+                />
               ) : (
               <div className="hwz-two-col">
                 {/* 左：概要 + 故事圣经 */}
@@ -616,21 +556,11 @@ export function GenWizardModal({
               {resultTab === 'mats' && (
                 <div ref={matsRef}>
                   {genMats && !materials && (
-                    <div className="flex flex-col items-center justify-center py-20 text-center">
-                      <Loader2 size={24} className="mb-3 animate-spin text-emerald-500" />
-                      <div className="text-xs text-stone-400">正在生成创作材料（角色DNA + 节拍表）…</div>
-                      <div className="mt-5 w-full max-w-sm">
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-stone-100">
-                          <div
-                            className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-emerald-500 transition-all duration-700"
-                            style={{ width: `${Math.min(shownProgress, 100)}%` }}
-                          />
-                        </div>
-                        <div className="mt-1.5 text-[11px] font-medium text-stone-400">
-                          {Math.round(shownProgress)}%
-                        </div>
-                      </div>
-                    </div>
+                    <ProgressBlock
+                      title=""
+                      hint="正在生成创作材料（角色DNA + 节拍表）…"
+                      progress={shownProgress}
+                    />
                   )}
                   {materials && (
                     <div className="hwz-two-col">

@@ -32,6 +32,7 @@ _WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指
 - 「节拍卡」与「世界观锚点」是事实依据：时间、物品状态、人物关系、信息权限必须一致
 - 锁定主角视角：只写主角看得见听得到推断得出的；角色只说其知道的事
 - 角色出场纪律：只写节拍卡与大纲中本章出场的角色
+- 角色命名：已命名角色只能用规范名（见世界观锚点的「角色规范名」清单），禁止用「女孩/男人/老人/年轻人」等泛称替代；要引入新角色必须给出明确的新名字
 - 每句一行；纯文本，不用 markdown；不写章名标题行
 
 结构与节奏：
@@ -50,7 +51,6 @@ _WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指
 - 不机械复用角色的标志动作
 
 打脸与爽点：
-- 打脸四步：对方先轻蔑表态 → 主角短促反击 → 对方具体失态 → 主角一句话收账
 - 危险先写身体反应，再写解释；保留主角的判断、欲望和情绪
 
 逻辑核算：
@@ -99,6 +99,16 @@ def _strip_code_fence(text: str) -> str:
         if lines and lines[-1].strip().startswith("```"):
             lines = lines[:-1]
         body = "\n".join(lines).strip()
+    # 剥离开头的章名标题行：重写/修订时模型常把「## 第N章 章名」或
+    # 「第N章 章名」作为标题吐在正文最前，统一去掉（模型无关的清洗）。
+    for _ in range(3):
+        first = body.split("\n", 1)[0].strip()
+        stripped = re.sub(r"^#{1,6}\s*", "", first)
+        if re.match(r"^第\s*[一二三四五六七八九十百千\d]+\s*章", stripped):
+            body = body.split("\n", 1)[1].lstrip("\n") if "\n" in body else ""
+        else:
+            break
+    body = body.strip()
     cut = None
     m = re.search(r"[（(]全文约\s*\d+\s*字[^）)]*修正说明", body)
     if m:
@@ -155,7 +165,7 @@ async def revise_chapter_body(
                 },
             ],
             cfg,
-            timeout=180,
+            timeout=300,
             max_tokens=8192,
         )
         revised = _strip_code_fence(raw)
@@ -240,16 +250,14 @@ async def generate_chapter_beats(
     genre: str = "",
     audience: str = "",
     anchors: str = "",
-    style_profile: str = "",
 ) -> str:
     """生成本章节拍卡（硬约束文本，失败返回空串降级直写）。
 
     短输出（几百字）先把事实锁定，解决长正文流式生成时
     "记不住自己埋的细节"导致的章内自相矛盾。
-    style_profile 为接口预留：节拍卡锁定的是事实（时间/人物/道具/因果），
-    与文风无关，接收但不注入（文风约束在正文生成时生效）。
+    节拍卡锁定的是事实（时间/人物/道具/因果），与文风无关（文风约束在正文生成时生效）。
     """
-    from app.services.text_model import complete_chat
+    from app.services.text_model import stream_with_system
 
     parts: list[str] = [f"本章章名：《{chapter_title}》"]
     if chapter_summary:
@@ -269,15 +277,18 @@ async def generate_chapter_beats(
 
     user_content = "\n\n".join(parts)
     try:
-        raw = await complete_chat(
-            [
-                {"role": "system", "content": _BEATS_SYSTEM},
-                {"role": "user", "content": user_content},
-            ],
+        # 流式生成（模型无关）：慢模型/思考型模型也能吐完，不受单次超时限制；
+        # 与写正文同接口，不依赖任何模型专属参数（如「关思考」）。
+        chunks: list[str] = []
+        async for delta in stream_with_system(
+            [{"role": "user", "content": user_content}],
             cfg,
-            timeout=120,
+            system_prompt=_BEATS_SYSTEM,
+            timeout=300,
             max_tokens=1500,
-        )
+        ):
+            chunks.append(delta)
+        raw = "".join(chunks)
     except Exception as exc:
         logger.warning("节拍卡生成失败: %s", exc)
         return ""
@@ -300,6 +311,7 @@ async def stream_chapter_body(
     style_profile: str = "",
     is_first_chapter: bool = False,
     mode_rules: str = "",
+    literary: bool = False,
     target_words: int | None = None,
     on_chunk=None,
 ) -> str:
@@ -318,7 +330,6 @@ async def stream_chapter_body(
     """
     from app.services.text_model import stream_with_system
 
-    literary = "文学模式" in mode_rules
     parts: list[str] = [f"本章章名：《{chapter_title}》"]
     if chapter_summary:
         parts.append(f"本章剧情（大纲要求，必须严格按此写）：{chapter_summary}")

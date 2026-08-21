@@ -20,7 +20,7 @@ import {
   type VolumeOverview,
 } from "../api/client"
 import { PlanningSection, usePlanningAssets } from "../lib/planningAssets"
-import { renderMd } from "../../components/homePage/mdRender"
+import { renderMd } from "../../lib/mdRender"
 
 /**
  * 总概页——一本书的拆解报告：
