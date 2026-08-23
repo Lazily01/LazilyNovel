@@ -8,13 +8,36 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Sparkles, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { genMaterialsStream, genOutlineStream } from '../../lib/api/chapters';
+import { createScript, getScriptOutline, streamScriptOutline } from '../../lib/api/scriptWriting';
 import { renderMd } from '../../lib/mdRender';
 import '../home/v2/home-v2.css';
-import { AUDIENCES, GENRES, LENGTHS, PLATFORMS, STYLES, VIEWPOINTS, WORD_COUNTS } from './genWizard/constants';
+import {
+  AUDIENCES,
+  GENRES,
+  LENGTHS,
+  PLATFORMS,
+  SCRIPT_DURATIONS,
+  SCRIPT_EPISODE_COUNTS,
+  SCRIPT_PLATFORMS,
+  STYLES,
+  VIEWPOINTS,
+  WORD_COUNTS,
+} from './genWizard/constants';
 import { ProgressBlock } from './genWizard/ProgressBlock';
 import type { WizardBible, WizardOutline } from './genWizard/types';
 
 export type { WizardBible, WizardOutline };
+
+/** 短剧五件套预览结构（后端 /api/scripts 的 outline JSON） */
+export interface WizardScriptOutline {
+  source?: string;
+  params?: Record<string, unknown>;
+  adaptation?: { core?: string };
+  characters?: { id?: string; name?: string; role?: string; tier?: string; arc?: string }[];
+  scenes?: { id?: string; name?: string; primary?: boolean }[];
+  beats?: { id?: string; type?: string; weight?: string; episode?: number; setup?: string; payoff?: string }[];
+  episodes?: { ep?: number; synopsis?: string; hook?: string; suspense?: string; sceneIds?: string[]; characterIds?: string[] }[];
+}
 
 interface Props {
   open: boolean;
@@ -23,7 +46,13 @@ interface Props {
   audience: string;
   length: string;
   onClose: () => void;
-  onConfirm: (outline: WizardOutline, materials: { dna: string; beats: string } | null) => void;
+  /** 小说：outline+materials；短剧：scriptOutline+scriptStoryId（第三个/第四个参数） */
+  onConfirm: (
+    outline: WizardOutline,
+    materials: { dna: string; beats: string } | null,
+    scriptOutline?: WizardScriptOutline,
+    scriptStoryId?: number,
+  ) => void;
 }
 
 export function GenWizardModal({
@@ -51,6 +80,17 @@ export function GenWizardModal({
   const [totalChapters, setTotalChapters] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
+  const isScript = length === '短剧';
+  // 短剧专属：单集时长（分钟）/ 总集数
+  const [scriptDuration, setScriptDuration] = useState(3);
+  const [scriptEpisodes, setScriptEpisodes] = useState(60);
+  // 短剧：作品先秒建（骨架挂在作品下），生成后预览确认
+  const [scriptStoryId, setScriptStoryId] = useState<number | null>(null);
+  const [scriptOutline, setScriptOutline] = useState<WizardScriptOutline | null>(null);
+  const [scriptGates, setScriptGates] = useState<{ name: string; ok: boolean; detail: string }[]>([]);
+  // 生成中已输出字符数（进度封顶时展示真实进展）
+  const [scriptChars, setScriptChars] = useState(0);
+
   const ready = !!prompt.trim() && !!platform && !!genre && !!audience && !!length;
 
   // ── 结果：概要+圣经+大纲 ──
@@ -58,6 +98,8 @@ export function GenWizardModal({
   const [adjust, setAdjust] = useState('');
   const [generating, setGenerating] = useState(false);
   const [expandedVol, setExpandedVol] = useState<Set<number>>(new Set());
+  // 短剧分集梗概折叠
+  const [expandedEp, setExpandedEp] = useState<Set<number>>(new Set());
   const abortRef = useRef<AbortController | null>(null);
 
   // ── 结果：创作材料 ──
@@ -87,7 +129,62 @@ export function GenWizardModal({
   if (!open) return null;
 
   // 视图：点击生成后立刻进入结果页（转圈在结果页内，完成即填充）
-  const view = outline || generating ? 'result' : 'form';
+  const view = outline || scriptOutline || generating ? 'result' : 'form';
+
+  // ── 短剧：秒建作品 → 流式生成骨架五件套 → 填充预览 ──
+  const genScriptOutline = async () => {
+    setGenerating(true);
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    try {
+      let storyId = scriptStoryId;
+      if (!storyId) {
+        toast.info('正在创建短剧作品…');
+        const res = await createScript({
+          title: bookTitle.trim() || undefined,
+          prompt: prompt.trim(),
+          genre: genre || '',
+          episodes: scriptEpisodes,
+          minutes_per_episode: scriptDuration,
+        });
+        storyId = res.story.id;
+        setScriptStoryId(storyId);
+      }
+      let acc = '';
+      let deltaCount = 0;
+      for await (const ev of streamScriptOutline(storyId, ctrl.signal)) {
+        if (ev.event === 'delta' && ev.data) {
+          acc += String(ev.data);
+          // 阶段驱动进度：生成期缓慢涨到 75% 封顶（不猜总量，避免早触顶假卡）
+          deltaCount++;
+          setScriptChars(acc.length);
+          setProgress(Math.min(75, 10 + deltaCount / 8));
+        } else if (ev.event === 'gates') {
+          setScriptGates(Array.isArray(ev.data) ? (ev.data as { name: string; ok: boolean; detail: string }[]) : []);
+        }
+      }
+      // 流结束：正文已生成完，进入质量门+落盘阶段
+      setProgress(85);
+      // 流结束 ≠ 生成完成：后端是后台任务模式（断连/页面热更都会继续跑），轮询等落盘
+      for (let i = 0; i < 40; i++) {
+        const so = await getScriptOutline(storyId);
+        if (!so.pending) {
+          setScriptOutline(so.outline as unknown as WizardScriptOutline);
+          setProgress(100);
+          setAdjust('');
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+      throw new Error('骨架生成较慢（60 集约 3-8 分钟），请稍后再试');
+    } catch (err) {
+      toast.error('短剧骨架生成失败', {
+        description: err instanceof Error ? err.message : '请重试',
+      });
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   const genOutline = async (adjustText: string) => {
     setGenerating(true);
@@ -140,11 +237,17 @@ export function GenWizardModal({
 
   const onNext = () => {
     if (!ready) return;
-    void genOutline('');
+    if (isScript) void genScriptOutline();
+    else void genOutline('');
   };
 
   const onAdjust = () => {
     if (!adjust.trim()) return;
+    if (isScript && scriptOutline) {
+      // 短剧：重新生成骨架
+      void genScriptOutline();
+      return;
+    }
     void genOutline(adjust.trim());
   };
 
@@ -211,7 +314,11 @@ export function GenWizardModal({
             {view === 'form' ? '第一步 · 说需求' : '第二步 · 全书规划'}
           </span>
           <span className="t">
-            {view === 'form' ? '说说你的想法' : outline?.title ?? '正在创作…'}
+            {view === 'form'
+              ? '说说你的想法'
+              : isScript
+                ? (scriptOutline?.source ?? '正在创作短剧…')
+                : (outline?.title ?? '正在创作…')}
           </span>
           <button className="hwz-x" onClick={onClose} aria-label="关闭">
             <X size={15} />
@@ -235,11 +342,26 @@ export function GenWizardModal({
                 />
               </div>
 
+              {/* 作品类型优先：决定下面的选项结构 */}
+              <div className="hwz-row">
+                <div className="hwz-group">
+                  <span className="gl">作品类型*</span>
+                  {LENGTHS.map((l) =>
+                    tag(l, length === l, () => {
+                      setLength(length === l ? '' : l);
+                      if (length !== l) setPlatform('');
+                    }),
+                  )}
+                  <span className="hwz-note" style={{ marginLeft: 8 }}>
+                    {isScript ? '短剧赛道：平台/时长/集数按短剧规则' : '小说赛道：卷章/字数为小说规则'}
+                  </span>
+                </div>
+              </div>
+
               <div className="hwz-row">
                 <div className="hwz-group">
                   <span className="gl">平台/赛道*</span>
-                  {PLATFORMS.map((p) => tag(p, platform === p, () => setPlatform(platform === p ? '' : p)))}
-                  <span className="hwz-note" style={{ marginLeft: 8 }}>决定结构与节奏规则</span>
+                  {(isScript ? SCRIPT_PLATFORMS : PLATFORMS).map((p) => tag(p, platform === p, () => setPlatform(platform === p ? '' : p)))}
                 </div>
               </div>
 
@@ -251,10 +373,6 @@ export function GenWizardModal({
                 <div className="hwz-group">
                   <span className="gl">读者*</span>
                   {AUDIENCES.map((a) => tag(a, audience === a, () => setAudience(audience === a ? '' : a)))}
-                </div>
-                <div className="hwz-group">
-                  <span className="gl">篇幅*</span>
-                  {LENGTHS.map((l) => tag(l, length === l, () => setLength(length === l ? '' : l)))}
                 </div>
               </div>
 
@@ -321,32 +439,47 @@ export function GenWizardModal({
                       </div>
                     </div>
                     <div className="hwz-row">
-                      <div className="hwz-group">
-                        <span className="gl">每章字数</span>
-                        {WORD_COUNTS.map((w) => tag(w, wordCount === w, () => setWordCount(wordCount === w ? 0 : w)))}
-                        <input
-                          type="number"
-                          min={500}
-                          max={20000}
-                          value={wordCount && !WORD_COUNTS.includes(wordCount) ? wordCount : ''}
-                          onChange={(e) => setWordCount(Number(e.target.value) || 0)}
-                          placeholder="自定义"
-                          className="h-7 w-20 rounded-lg border border-stone-200 bg-white px-2 text-xs outline-none transition focus:border-emerald-400"
-                        />
-                      </div>
-                      {length === '长篇' && (
-                        <div className="hwz-group">
-                          <span className="gl">总章数（可选）</span>
-                          <input
-                            type="number"
-                            min={1}
-                            max={3000}
-                            value={totalChapters || ''}
-                            onChange={(e) => setTotalChapters(Number(e.target.value) || 0)}
-                            placeholder="如：1000"
-                            className="h-7 w-20 rounded-lg border border-stone-200 bg-white px-2 text-xs outline-none transition focus:border-emerald-400"
-                          />
-                        </div>
+                      {isScript ? (
+                        <>
+                          <div className="hwz-group">
+                            <span className="gl">单集时长</span>
+                            {SCRIPT_DURATIONS.map((d) => tag(`${d}分钟`, scriptDuration === d, () => setScriptDuration(d)))}
+                          </div>
+                          <div className="hwz-group">
+                            <span className="gl">总集数</span>
+                            {SCRIPT_EPISODE_COUNTS.map((n) => tag(`${n}集`, scriptEpisodes === n, () => setScriptEpisodes(n)))}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="hwz-group">
+                            <span className="gl">每章字数</span>
+                            {WORD_COUNTS.map((w) => tag(w, wordCount === w, () => setWordCount(wordCount === w ? 0 : w)))}
+                            <input
+                              type="number"
+                              min={500}
+                              max={20000}
+                              value={wordCount && !WORD_COUNTS.includes(wordCount) ? wordCount : ''}
+                              onChange={(e) => setWordCount(Number(e.target.value) || 0)}
+                              placeholder="自定义"
+                              className="h-7 w-20 rounded-lg border border-stone-200 bg-white px-2 text-xs outline-none transition focus:border-emerald-400"
+                            />
+                          </div>
+                          {length === '长篇' && (
+                            <div className="hwz-group">
+                              <span className="gl">总章数（可选）</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={3000}
+                                value={totalChapters || ''}
+                                onChange={(e) => setTotalChapters(Number(e.target.value) || 0)}
+                                placeholder="如：1000"
+                                className="h-7 w-20 rounded-lg border border-stone-200 bg-white px-2 text-xs outline-none transition focus:border-emerald-400"
+                              />
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -359,7 +492,8 @@ export function GenWizardModal({
           {/* ═══ 结果页：点击后立刻进入，转圈在页内，完成即填充 ═══ */}
           {view === 'result' && (
             <>
-              {/* Tab 栏 */}
+              {/* Tab 栏（短剧只有规划，无创作材料 Tab） */}
+              {!isScript && (
               <div className="flex items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 p-1">
                 <button
                   type="button"
@@ -390,9 +524,127 @@ export function GenWizardModal({
                   )}
                 </button>
               </div>
+              )}
 
               {/* Tab 1：规划（生成中转圈，完成即填充） */}
               {resultTab === 'plan' && (
+                <>
+              {isScript ? (
+                !scriptOutline ? (
+                  <ProgressBlock
+                    title="AI 正在生成你的短剧骨架"
+                    hint={`已生成 ${scriptChars.toLocaleString()} 字 · 人物表 / 场景表 / 爽点表 / 分集梗概生成中（约 2-8 分钟）`}
+                    progress={shownProgress}
+                    onAbort={() => {
+                      abortRef.current?.abort();
+                      setGenerating(false);
+                    }}
+                  />
+                ) : (
+                  <div className="hwz-two-col">
+                    {/* 左：剧眼 + 人物 / 场景 / 爽点 */}
+                    <div className="hwz-col">
+                      <h3 className="hwz-title">{scriptOutline.source || '未命名短剧'}</h3>
+                      <p className="hwz-stylenote">
+                        {String(scriptOutline.params?.episodes ?? '')}集 ×{String(scriptOutline.params?.minutesPerEpisode ?? '')}分钟
+                        {String(scriptOutline.params?.genre ?? '') ? ` · ${String(scriptOutline.params?.genre)}` : ''}
+                      </p>
+                      {scriptGates.length > 0 && (
+                        <p className="hwz-note text-emerald-700">
+                          质量门 {scriptGates.filter((g) => g.ok).length}/{scriptGates.length} 通过
+                          {scriptGates.filter((g) => !g.ok).map((g) => (
+                            <span key={g.name} className="text-amber-700"> · {g.name}</span>
+                          ))}
+                        </p>
+                      )}
+                      {scriptOutline.adaptation?.core && (
+                        <div className="hwz-premise">
+                          <div className="pl">剧眼</div>
+                          <p>{scriptOutline.adaptation.core}</p>
+                        </div>
+                      )}
+                      <div className="mt-3 hwz-sec">人物表</div>
+                      <div className="hwz-cards">
+                        {(scriptOutline.characters ?? []).map((c, i) => (
+                          <div key={i} className="hwz-card">
+                            <div className="cl">
+                              {c.name}
+                              {c.tier && <span className="hwz-note"> · {c.tier}</span>}
+                            </div>
+                            {c.role && <p>{c.role}</p>}
+                            {c.arc && <p className="hwz-note">弧：{c.arc}</p>}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-3 hwz-sec">场景表</div>
+                      <div className="hwz-cards">
+                        {(scriptOutline.scenes ?? []).map((s, i) => (
+                          <div key={i} className="hwz-card">
+                            <div className="cl">{s.name}{s.primary ? '（主）' : ''}</div>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-3 hwz-sec">爽点表</div>
+                      <div className="hwz-cards">
+                        {(scriptOutline.beats ?? []).map((b, i) => (
+                          <div key={i} className="hwz-card">
+                            <div className="cl">第{b.episode}集 [{b.type}] {b.weight === 'major' ? '大' : '小'}</div>
+                            <p>{b.setup} → {b.payoff}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 右：分集梗概（三栏，可折叠） */}
+                    <div className="hwz-col">
+                      <div className="hwz-sec">分集梗概（三栏：梗概 / 钩子 / 悬念）</div>
+                      <div className="hwz-cards">
+                        {(scriptOutline.episodes ?? []).map((e, ei) => {
+                          const epOpen = expandedEp.has(ei);
+                          return (
+                            <div key={ei} className="hwz-vol">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedEp((prev) => {
+                                    const n = new Set(prev);
+                                    if (n.has(ei)) n.delete(ei);
+                                    else n.add(ei);
+                                    return n;
+                                  })
+                                }
+                              >
+                                {epOpen ? <ChevronDown size={14} className="text-stone-400" /> : <ChevronRight size={14} className="text-stone-400" />}
+                                <span className="vn">第{e.ep}集</span>
+                                <span className="vc">{e.hook ? '有钩子' : ''}</span>
+                              </button>
+                              {epOpen && (
+                                <div className="px-3 pb-2 text-xs leading-5 text-stone-600 space-y-1">
+                                  <p>{e.synopsis}</p>
+                                  <p className="text-emerald-700">钩子：{e.hook}</p>
+                                  <p className="text-stone-500">悬念：{e.suspense}</p>
+                                  <p className="text-[10px] text-stone-400">场景 {e.sceneIds?.join('、')} · 角色 {e.characterIds?.join('、')}</p>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="hwz-adjust mt-3">
+                        <input
+                          value={adjust}
+                          onChange={(e) => setAdjust(e.target.value)}
+                          placeholder="想调整的地方，如：男主角改成女主，开头改成雨夜退婚"
+                          className="hwz-input"
+                        />
+                        <button className="hv2-ghost" onClick={onAdjust} disabled={!adjust.trim() || generating}>
+                          {generating ? <Loader2 size={13} className="animate-spin" /> : '重新生成骨架'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )
+              ) : (
                 <>
               {!outline ? (
                 <ProgressBlock
@@ -551,6 +803,8 @@ export function GenWizardModal({
               )}
                 </>
               )}
+                </>
+              )}
 
               {/* Tab 2：创作材料（DNA + 节拍表，单独一页） */}
               {resultTab === 'mats' && (
@@ -601,10 +855,24 @@ export function GenWizardModal({
         <div className="hwz-foot">
           {view === 'form' && (
             <button className="hv2-cta hwz-cta" onClick={onNext} disabled={!ready}>
-              生成全书规划（概要+圣经+大纲）
+              {isScript ? '生成短剧骨架（五件套）' : '生成全书规划（概要+圣经+大纲）'}
             </button>
           )}
-          {view === 'result' && outline && (
+          {view === 'result' && isScript && scriptOutline && (
+            <button
+              className="hv2-cta hwz-cta"
+              onClick={() => {
+                if (scriptStoryId == null) {
+                  toast.error('短剧作品尚未创建');
+                  return;
+                }
+                onConfirm(undefined as unknown as WizardOutline, null, scriptOutline, scriptStoryId);
+              }}
+            >
+              <Sparkles size={15} /> 没问题，开始写短剧
+            </button>
+          )}
+          {view === 'result' && !isScript && outline && (
             !materials ? (
               <button
                 className="hv2-cta hwz-cta"

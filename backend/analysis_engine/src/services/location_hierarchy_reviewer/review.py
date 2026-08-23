@@ -1,17 +1,14 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
-from collections import Counter, defaultdict
-from pathlib import Path
+from collections import Counter
 
 from src.infra.context_budget import get_budget
-from src.infra.llm_client import get_llm_client
 
 logger = logging.getLogger("src.services.location_hierarchy_reviewer")
 
-from .prompts import _CONFIDENCE_WEIGHT, _REVIEW_SCHEMA
+from .prompts import _CONFIDENCE_WEIGHT, _REVIEW_SCHEMA, _load_review_prompt_template
 
 class ReviewMixin:
     _BATCH_SIZE = 70
@@ -136,7 +133,7 @@ class ReviewMixin:
                 line for line in hierarchy_lines
                 if any(loc in line for loc in priority_locs)
             ]
-            remaining_lines = [l for l in hierarchy_lines if l not in priority_lines]
+            remaining_lines = [ln for ln in hierarchy_lines if ln not in priority_lines]
             max_remaining = 200 - len(priority_lines)
             all_entries = priority_lines + remaining_lines[:max(0, max_remaining)]
 

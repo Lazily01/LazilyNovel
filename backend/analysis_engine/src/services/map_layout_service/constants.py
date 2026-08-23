@@ -15,10 +15,6 @@ from src.infra.config import DATA_DIR
 
 logger = logging.getLogger(__name__)
 
-from src.infra.config import DATA_DIR
-
-logger = logging.getLogger(__name__)
-
 # Canvas coordinate range (16:9 aspect ratio)
 CANVAS_WIDTH = 1600
 CANVAS_HEIGHT = 900

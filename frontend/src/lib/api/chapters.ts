@@ -39,6 +39,34 @@ export function searchChapters(storyId: number, q: string): Promise<{ results: C
   return request(`/api/stories/${storyId}/search`, { query: { q } });
 }
 
+// ─── 查找替换 ────────────────────────────────────────
+
+export type ReplaceMode = 'next' | 'all';
+
+export interface ReplaceChapterResult {
+  done: boolean;
+  total_replaced: number;
+  /** next 模式：被替换的章节与全书剩余命中数 */
+  chapter_id?: number;
+  chapter_number?: number;
+  title?: string;
+  remaining?: number;
+  chapters: { chapter_id: number; chapter_number: number; replaced: number }[];
+}
+
+/** 作品章节查找替换：next=逐条替换第一处命中，all=一键全部替换 */
+export function replaceInChapters(
+  storyId: number,
+  q: string,
+  replacement: string,
+  mode: ReplaceMode,
+): Promise<ReplaceChapterResult> {
+  return request(`/api/stories/${storyId}/replace`, {
+    method: 'POST',
+    body: { q, replacement, mode },
+  });
+}
+
 export function getChapter(chapterId: number): Promise<Chapter> {
   return request(`/api/chapters/${chapterId}`);
 }

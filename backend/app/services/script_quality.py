@@ -206,27 +206,41 @@ def validate_outline(outline: dict) -> dict:
 
 
 def normalize_outline(outline: dict) -> dict:
-    """生成后结构归一化：episodes 截断到 params.episodes，清掉未用场景/角色与越界爽点。
+    """生成后结构归一化 + 确定性自愈（能不用 LLM 修的都在这里修好）。
 
-    LLM 常不按集数写（让写 12 集出 30 集），确定性层负责把结构拉回正轨；
-    集数不足不做补写（那是生成失败，留给重试）。"""
+    1. episodes 截断到 params.episodes 并重编号；集数不足不补写（留给 LLM 重试）；
+    2. 每集 sceneIds/characterIds 只保留已登记 id（引用越界直接过滤）；
+    3. 清理未被任何集引用的角色/场景（失业角色、空转场景）；
+    4. 生成难点漏报自动补进该集 warnings（与 validate_episodes 同套正则，宁可多报）；
+    5. 爽点只保留 1..总集数 范围内的。
+    """
     params = outline.get("params") or {}
     n = int(params.get("episodes") or 0)
     eps = outline.get("episodes") or []
-    if n <= 0 or len(eps) <= n:
-        return outline
-
-    eps = eps[:n]
+    if n > 0 and len(eps) > n:
+        eps = eps[:n]
     for i, e in enumerate(eps, 1):
         e["ep"] = i
+
+    scene_ids = {s.get("id") for s in (outline.get("scenes") or [])}
+    char_ids = {c.get("id") for c in (outline.get("characters") or [])}
     used_scenes: set[str] = set()
     used_chars: set[str] = set()
     for e in eps:
-        used_scenes.update(e.get("sceneIds") or [])
-        used_chars.update(e.get("characterIds") or [])
+        e["sceneIds"] = [sid for sid in (e.get("sceneIds") or []) if sid in scene_ids]
+        e["characterIds"] = [cid for cid in (e.get("characterIds") or []) if cid in char_ids]
+        used_scenes.update(e["sceneIds"])
+        used_chars.update(e["characterIds"])
+        synopsis = str(e.get("synopsis") or "")
+        found = {k for k, rx in WARNING_KEYWORDS.items() if rx.search(synopsis)}
+        declared = set(e.get("warnings") or [])
+        if found - declared:
+            e["warnings"] = sorted(declared | found)
+
     outline["scenes"] = [s for s in (outline.get("scenes") or []) if s.get("id") in used_scenes]
     outline["characters"] = [c for c in (outline.get("characters") or []) if c.get("id") in used_chars]
-    outline["beats"] = [b for b in (outline.get("beats") or []) if 1 <= int(b.get("episode") or 0) <= n]
+    if n > 0:
+        outline["beats"] = [b for b in (outline.get("beats") or []) if 1 <= int(b.get("episode") or 0) <= n]
     outline["episodes"] = eps
     return outline
 

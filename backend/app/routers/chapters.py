@@ -28,6 +28,7 @@ from app.models.chapter_revision import ChapterRevision
 from app.schemas.chapter import (
     ChapterOut,
     ChapterReorderItem,
+    ChapterReplaceIn,
     ChapterUpdate,
 )
 from app.services import story_service
@@ -127,6 +128,43 @@ def search_story_chapters(
     from app.services.search_service import search_chapters
 
     return {"results": search_chapters(db, story.id, q, limit=20)}
+
+
+@router.post("/stories/{story_id}/replace")
+def replace_story_chapters(
+    payload: ChapterReplaceIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """作品章节查找替换。
+
+    mode='next'：替换第一处命中（逐条，配合前端「替换」按钮连点）；
+    mode='all'：一键替换全书所有命中。替换前自动做版本快照，可回滚。
+    """
+    from app.services.search_service import replace_chapters
+
+    if payload.mode not in ("next", "all"):
+        raise BadRequest("mode must be 'next' or 'all'")
+
+    result = replace_chapters(db, story.id, payload.q, payload.replacement, mode=payload.mode)
+
+    changed = result.pop("changed", [])
+    for item in changed:
+        chapter = db.get(Chapter, item["chapter_id"])
+        if chapter is None:
+            continue
+        old_content = chapter.novel_content
+        old_text = re.sub(r"<[^>]+>", "", old_content or "")
+        new_text = re.sub(r"<[^>]+>", "", item["novel_content"])
+        if old_text.strip() and old_text != new_text:
+            _snapshot_chapter_revision(db, chapter.id, old_content, old_text)
+        chapter.novel_content = item["novel_content"]
+        if not chapter.content_source:
+            chapter.content_source = "manual"
+    if changed:
+        db.commit()
+
+    return result
 
 
 @router.post("/stories/{story_id}/chapters", response_model=ChapterOut)

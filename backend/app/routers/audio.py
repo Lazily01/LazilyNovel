@@ -11,6 +11,7 @@ from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.background import spawn
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.deps import get_current_user, get_db, get_owned_story, get_text_config
@@ -159,9 +160,9 @@ async def start_audiobook(
             _tasks[task_id] = {"status": "failed", "message": str(exc), "audio_url": None}
         finally:
             # L4：终态后延迟清理任务状态，避免 _tasks 无限增长
-            asyncio.create_task(_delayed_cleanup(task_id))
+            spawn(_delayed_cleanup(task_id), name="audiobook-cleanup")
 
-    asyncio.create_task(_run())
+    spawn(_run(), name="audiobook-run")
     return AudiobookTaskResponse(task_id=task_id, status="processing", message="任务已启动")
 
 

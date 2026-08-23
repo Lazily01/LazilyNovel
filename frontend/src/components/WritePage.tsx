@@ -29,6 +29,7 @@ import { useWritingRecall } from './writePage/useWritingRecall';
 import CharacterSnapshotPopover from './writePage/CharacterSnapshotPopover';
 import { CharacterListEditorPanel, CharacterEditPanel } from './writePage/CharacterPanels';
 import WritePageEditor from './writePage/WritePageEditor';
+import FindReplaceDialog from './writePage/FindReplaceDialog';
 import { type WriteMode } from './writePage/types';
 import type { SaveState } from './writePage/types';
 import { useAssistantUIState } from './writePage/useAssistantUIState';
@@ -47,6 +48,8 @@ interface Props {
   initialChapter: Chapter;
   chapterNav?: React.ReactNode;
   chapters?: Chapter[];
+  /** 计数单位：小说「章」，剧本作品「集」 */
+  unit?: string;
   onCreateNextChapter?: () => Promise<Chapter | null>;
   onCurrentChapterChange?: (chapterId: number) => void;
   onDraftChange?: (chapterId: number, html: string) => void;
@@ -59,6 +62,8 @@ interface Props {
   onOpenWorkflow?: () => void;
   /** AI 对话通过工具写入章节后刷新章节树（附写入信息） */
   onChaptersChanged?: (info?: import('./writePage/AssistantChatPanel').AiWriteInfo) => void;
+  /** 目录面板查找替换改到了当前章节：递增后重载编辑器（丢弃本地缓冲） */
+  reloadSignal?: number;
 }
 
 export default function WritePage({
@@ -66,6 +71,7 @@ export default function WritePage({
   initialChapter,
   chapterNav,
   chapters: chaptersProp,
+  unit = '章',
   onCreateNextChapter,
   onCurrentChapterChange,
   onDraftChange,
@@ -75,6 +81,7 @@ export default function WritePage({
   onGoToSettingsPage,
   onOpenWorkflow,
   onChaptersChanged,
+  reloadSignal,
 }: Props) {
   // ── Chapter state ──
   const [chaptersFallback, setChaptersFallback] = useState<Chapter[]>([]);
@@ -92,6 +99,8 @@ export default function WritePage({
   const [saveState, setSaveState] = useState<SaveState>('saved');
   const [inlineCompleteEnabled, setInlineCompleteEnabled] = useInlineCompleteToggle();
   const [missingKeyDialog, setMissingKeyDialog] = useState<boolean>(false);
+  // 章节内查找替换弹窗（顶部「替换」按钮打开）
+  const [findReplaceOpen, setFindReplaceOpen] = useState(false);
 
   // ── Editor refs ──
   const editorRef = useRef<EditorInstance | null>(null);
@@ -186,6 +195,18 @@ export default function WritePage({
 
   // ── AI 对话写入当前章节后的编辑器重载 ──
   const [editorReloadKey, setEditorReloadKey] = useState(0);
+  // 外部替换信号（目录面板查找替换改到了当前章）：重载编辑器加载服务器最新内容
+  const debouncedSaveRef = useRef(debouncedSave);
+  useEffect(() => { debouncedSaveRef.current = debouncedSave; }, [debouncedSave]);
+  const firstReloadSignal = useRef(true);
+  useEffect(() => {
+    if (firstReloadSignal.current) {
+      firstReloadSignal.current = false;
+      return;
+    }
+    debouncedSaveRef.current.cancel();
+    setEditorReloadKey((k) => k + 1);
+  }, [reloadSignal]);
   // 图谱刷新信号：写完章后递增，记忆Tab收到后轮询图谱状态并自动刷新
   const [graphRefreshKey, setGraphRefreshKey] = useState(0);
   const chaptersRef = useRef(chapters);
@@ -406,6 +427,7 @@ export default function WritePage({
               <WritePageEditor
                 currentChapter={currentChapter}
                 chaptersCount={chapters.length}
+                unit={unit}
                 aiBusy={aiCard.aiBusy}
               aiCard={aiCard.aiCard}
               hasSelection={aiCard.hasSelection}
@@ -413,6 +435,7 @@ export default function WritePage({
               wordCount={wordCount}
               saveState={saveState}
               onAI={aiCard.handleAI}
+              onOpenReplace={() => setFindReplaceOpen(true)}
               onAbortAI={aiCard.handleAbortAI}
               onToggleInlineComplete={() => {
                 if (!inlineCompleteEnabled && !aiCard.ensureTextApiKey()) return;
@@ -508,6 +531,13 @@ export default function WritePage({
           onClose={() => setSnapshotName(null)}
         />
       )}
+
+      {/* 章节内查找替换弹窗（顶部「替换」按钮打开） */}
+      <FindReplaceDialog
+        editor={editorInstance}
+        open={findReplaceOpen}
+        onClose={() => setFindReplaceOpen(false)}
+      />
     </div>
   );
 }

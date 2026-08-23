@@ -71,6 +71,21 @@ function App() {
     setConfirm,
   });
 
+  // 目录面板查找替换落库后：刷新章节列表；若改到了正在编辑的章，重载编辑器
+  const [editorReloadSignal, setEditorReloadSignal] = useState(0);
+  const handleReplaceApplied = useCallback(async (touchedChapterIds: number[]) => {
+    if (!nav.story) return;
+    try {
+      const chs = await listChapters(nav.story.id);
+      nav.setChapters(chs);
+    } catch {
+      /* 刷新失败不阻塞替换主流程 */
+    }
+    if (touchedChapterIds.includes(nav.currentChapter?.id ?? -1)) {
+      setEditorReloadSignal((k) => k + 1);
+    }
+  }, [nav]);
+
   const vol = useVolumeCRUD({
     story: nav.story,
     volumes: nav.volumes,
@@ -85,6 +100,7 @@ function App() {
       storyId={nav.story?.id ?? 0}
       volumes={nav.volumes}
       chapters={nav.chapters}
+      unit={nav.story?.length_type === 'script' ? '集' : '章'}
       currentChapterId={nav.currentChapter?.id ?? null}
       collapsed={!chapterNavOpen}
       onToggleCollapse={() => setChapterNavOpen((v) => !v)}
@@ -101,6 +117,7 @@ function App() {
       onCreateChapter={ch.handleCreateChapterInVolume}
       onRenameChapter={ch.handleRenameChapter}
       onDeleteChapter={ch.handleDeleteChapterFromTree}
+      onReplaceApplied={handleReplaceApplied}
       creating={ch.creatingChapter}
     />
   );
@@ -128,15 +145,29 @@ function App() {
 
   // AI 写作：向导弹窗（说需求→看概要→确认）→ 落地真实作品 → 进入写作页
   type WizardOutline = import('./components/homePage/GenWizardModal').WizardOutline;
+  type WizardScriptOutline = import('./components/homePage/GenWizardModal').WizardScriptOutline;
   const [genWizard, setGenWizard] = useState<{ prompt: string; genre: string; audience: string; length: string } | null>(null);
 
   const handleOutlineConfirm = async (
     outline: WizardOutline,
     materials: { dna: string; beats: string } | null,
+    scriptOutline?: WizardScriptOutline,
+    scriptStoryId?: number,
   ) => {
     const w = genWizard;
     setGenWizard(null);
     if (!w) return;
+    // 短剧：作品在向导里已秒建（createScript），骨架已落盘——直接进入写作页并驱动写第1集
+    if (w.length === '短剧' || scriptOutline) {
+      if (scriptStoryId == null) return;
+      const story = await getStory(scriptStoryId);
+      localStorage.setItem('lazilynovel.pendingChatGen', JSON.stringify({
+        storyId: scriptStoryId,
+        message: '请撰写第1集剧本正文：直接调 write_chapter(1) 写第1集。',
+      }));
+      await nav.enterStory(story, 1);
+      return;
+    }
     // 创建作品（创作材料已在向导里生成预览过，直接提交，不重复生成）
     const loadingId = toast.loading('正在创建作品…');
     try {
@@ -217,6 +248,7 @@ function App() {
           onSelectStory={nav.enterStory}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
+          onOpenGenWrite={(p) => setGenWizard(p)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -328,6 +360,7 @@ function App() {
             initialChapter={nav.currentChapter}
             chapterNav={chapterNav}
             chapters={nav.chapters}
+            unit={nav.story?.length_type === 'script' ? '集' : '章'}
             onCreateNextChapter={async () => {
               if (!nav.story) return null;
               try {
@@ -358,6 +391,7 @@ function App() {
             onReorderChapters={ch.handleReorderChapters}
             onOpenApiKeySettings={() => setApiKeyModalOpen(true)}
             onGoToSettingsPage={() => nav.story && nav.enterAnalysisDetail(nav.story.id)}
+            reloadSignal={editorReloadSignal}
             onOpenWorkflow={() => {
               if (nav.story) nav.enterWorkflow(nav.story);
             }}

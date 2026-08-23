@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import {
   DndContext,
   DragOverlay,
@@ -34,7 +35,12 @@ import {
   Loader2,
 } from 'lucide-react';
 import type { Chapter, Volume } from '../api';
-import { searchChapters, type ChapterSearchResult } from '../lib/api/chapters';
+import {
+  replaceInChapters,
+  searchChapters,
+  type ChapterSearchResult,
+  type ReplaceMode,
+} from '../lib/api/chapters';
 
 interface Props {
   storyId: number;
@@ -43,6 +49,9 @@ interface Props {
   currentChapterId: number | null;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+
+  /** 计数单位：小说「章」，剧本作品「集」 */
+  unit?: string;
 
   /** 已同步到知识图谱的章节号（Set<第N章>），已同步的章节显示标识 */
   syncedChapters?: Set<number>;
@@ -59,11 +68,14 @@ interface Props {
   onReorderVolumes: (volumes: Volume[]) => void;
   onReorderChapters: (chapters: Chapter[]) => void;
 
+  /** 查找替换已落库：通知上层刷新章节列表（被改的章节 id，编辑器据此重载） */
+  onReplaceApplied?: (touchedChapterIds: number[]) => void;
+
   creating?: boolean;
 }
 
-function chapterDisplayTitle(chapter: Chapter): string {
-  const base = `第${chapter.chapter_number}章`;
+function chapterDisplayTitle(chapter: Chapter, unit = '章'): string {
+  const base = `第${chapter.chapter_number}${unit}`;
   const raw = (chapter.title ?? '').trim();
   if (!raw) return base;
 
@@ -120,6 +132,7 @@ export default function VolumeChapterTree(props: Props) {
     currentChapterId,
     collapsed = false,
     onToggleCollapse,
+    unit = '章',
     syncedChapters,
     onPickChapter,
     onCreateVolume,
@@ -130,6 +143,7 @@ export default function VolumeChapterTree(props: Props) {
     onDeleteChapter,
     onReorderVolumes,
     onReorderChapters,
+    onReplaceApplied,
     creating,
   } = props;
 
@@ -138,9 +152,66 @@ export default function VolumeChapterTree(props: Props) {
   const [searchResults, setSearchResults] = useState<ChapterSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchDone, setSearchDone] = useState(false);
+  // 替换：replaceText 留空 = 删除命中词
+  const [replaceText, setReplaceText] = useState('');
+  const [replacing, setReplacing] = useState<ReplaceMode | null>(null);
   // M20：搜索防抖 + 请求 ID，避免快输时旧结果覆盖新结果
   const searchReqId = useRef(0);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // 搜索中（有关键词）时结果区覆盖目录树，清空关键词后目录恢复
+  const searchActive = searchOpen && searchQuery.trim().length > 0;
+
+  const runSearch = useCallback((query: string) => {
+    setSearching(true);
+    const myId = ++searchReqId.current;
+    searchChapters(storyId, query.trim())
+      .then((res) => { if (searchReqId.current === myId) setSearchResults(res.results); })
+      .catch(() => { if (searchReqId.current === myId) setSearchResults([]); })
+      .finally(() => {
+        if (searchReqId.current === myId) { setSearching(false); setSearchDone(true); }
+      });
+  }, [storyId]);
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false);
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchDone(false);
+    setReplaceText('');
+  }, []);
+
+  const doReplace = useCallback(async (mode: ReplaceMode) => {
+    const q = searchQuery.trim();
+    if (!q || replacing) return;
+    setReplacing(mode);
+    try {
+      const res = await replaceInChapters(storyId, q, replaceText, mode);
+      if (!res.done) {
+        toast.info(`正文中没有找到「${q}」可替换的内容`);
+        return;
+      }
+      if (mode === 'all') {
+        toast.success(`已全部替换 ${res.total_replaced} 处`);
+      } else if (res.chapter_id != null) {
+        const chapter = chapters.find((c) => c.id === res.chapter_id);
+        if (chapter) onPickChapter(chapter);
+        if ((res.remaining ?? 0) > 0) {
+          toast.info(`第 ${res.chapter_number} 章已替换 1 处，还剩 ${res.remaining} 处`);
+        } else {
+          toast.success(`第 ${res.chapter_number} 章已替换 1 处，全部完成`);
+        }
+      }
+      onReplaceApplied?.(res.chapters.map((c) => c.chapter_id));
+      // 正文变了，刷新搜索结果让命中数/片段保持准确
+      if (searchTimer.current) clearTimeout(searchTimer.current);
+      runSearch(q);
+    } catch (err) {
+      toast.error('替换失败', { description: err instanceof Error ? err.message : '未知错误' });
+    } finally {
+      setReplacing(null);
+    }
+  }, [searchQuery, replaceText, replacing, storyId, chapters, onPickChapter, onReplaceApplied, runSearch]);
 
   if (collapsed) {
     return (
@@ -160,7 +231,7 @@ export default function VolumeChapterTree(props: Props) {
               <button
                 key={chapter.id}
                 onClick={() => onPickChapter(chapter)}
-                title={`第 ${chapter.chapter_number} 章`}
+                title={`第 ${chapter.chapter_number} ${unit}`}
                 className={`w-8 h-8 rounded-lg text-[11px] font-bold tabular-nums flex items-center justify-center transition shrink-0 border ${
                   active
                     ? 'bg-[var(--c-brand)] text-white shadow-sm border-transparent'
@@ -182,19 +253,15 @@ export default function VolumeChapterTree(props: Props) {
         <div className="min-w-0">
           <div className="wp2-kicker">签架 · RACK</div>
           <div className="flex items-baseline gap-2">
-            <span className="wp2-p-title">章节目录</span>
-            <span className="wp2-p-count">{chapters.length} 章</span>
+            <span className="wp2-p-title">{unit === '集' ? '剧集目录' : '章节目录'}</span>
+            <span className="wp2-p-count">{chapters.length} {unit}</span>
           </div>
         </div>
         <div className="sp">
           <button
             onClick={() => {
-              setSearchOpen((v) => !v);
-              if (searchOpen) {
-                setSearchQuery('');
-                setSearchResults([]);
-                setSearchDone(false);
-              }
+              if (searchOpen) closeSearch();
+              else setSearchOpen(true);
             }}
             title="搜索章节（角色 / 事件 / 设定出处）"
             className={`wp2-icon-btn ${searchOpen ? 'on' : ''}`}
@@ -214,7 +281,7 @@ export default function VolumeChapterTree(props: Props) {
       </div>
 
       {searchOpen && (
-        <div className="px-3 pt-2 pb-1 border-b border-[var(--c-border)] shrink-0">
+        <div className={`px-3 pt-2 pb-1 border-b border-[var(--c-border)] ${searchActive ? 'flex-1 min-h-0 flex flex-col' : 'shrink-0'}`}>
           <div className="relative">
             <input
               autoFocus
@@ -229,31 +296,58 @@ export default function VolumeChapterTree(props: Props) {
                 }
                 // M20：300ms 防抖 + 请求 ID 只接受最新响应，避免快输时旧结果覆盖新结果
                 if (searchTimer.current) clearTimeout(searchTimer.current);
-                searchTimer.current = setTimeout(() => {
-                  setSearching(true);
-                  const myId = ++searchReqId.current;
-                  searchChapters(storyId, v.trim())
-                    .then((res) => { if (searchReqId.current === myId) setSearchResults(res.results); })
-                    .catch(() => { if (searchReqId.current === myId) setSearchResults([]); })
-                    .finally(() => {
-                      if (searchReqId.current === myId) { setSearching(false); setSearchDone(true); }
-                    });
-                }, 300);
+                searchTimer.current = setTimeout(() => runSearch(v.trim()), 300);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setSearchOpen(false);
-                  setSearchQuery('');
-                  setSearchResults([]);
-                  setSearchDone(false);
-                }
+                if (e.key === 'Escape') closeSearch();
               }}
               placeholder="搜角色、事件、设定出处…"
               className="w-full px-3 py-2 pr-8 rounded-xl text-xs bg-stone-50 border border-stone-200/80 text-stone-800 placeholder:text-stone-400 outline-none focus:border-emerald-400 focus:bg-white transition"
             />
             {searching && <Loader2 size={13} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-emerald-500 animate-spin" />}
           </div>
-          <div className="mt-1 max-h-56 overflow-y-auto">
+          {searchActive && (
+            <div className="mt-1.5">
+              <input
+                value={replaceText}
+                onChange={(e) => setReplaceText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void doReplace('next');
+                  if (e.key === 'Escape') closeSearch();
+                }}
+                placeholder="替换为…（留空即删除）"
+                className="w-full px-3 py-2 pr-8 rounded-xl text-xs bg-stone-50 border border-stone-200/80 text-stone-800 placeholder:text-stone-400 outline-none focus:border-emerald-400 focus:bg-white transition"
+              />
+              <div className="mt-1.5 flex items-center justify-between gap-1">
+                <span className="text-[10px] text-stone-400 tabular-nums">
+                  {searchResults.length > 0
+                    ? `共 ${searchResults.reduce((sum, r) => sum + r.hit_count, 0)} 处命中`
+                    : '\u00a0'}
+                </span>
+                <div className="flex gap-1 shrink-0">
+                  <button
+                    onClick={() => void doReplace('next')}
+                    disabled={replacing !== null}
+                    title="替换第一处命中并跳到该章（连点逐条替换）"
+                    className="px-2 py-1 rounded-lg text-[11px] font-medium bg-emerald-500 text-white hover:bg-emerald-600 active:bg-emerald-700 transition inline-flex items-center gap-1"
+                  >
+                    {replacing === 'next' ? <Loader2 size={11} className="animate-spin" /> : null}
+                    替换
+                  </button>
+                  <button
+                    onClick={() => void doReplace('all')}
+                    disabled={replacing !== null}
+                    title="把全书命中的关键词全部替换"
+                    className="px-2 py-1 rounded-lg text-[11px] font-medium bg-emerald-500 text-white hover:bg-emerald-600 active:bg-emerald-700 transition inline-flex items-center gap-1"
+                  >
+                    {replacing === 'all' ? <Loader2 size={11} className="animate-spin" /> : null}
+                    全部替换
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          <div className={`mt-1 ${searchActive ? 'flex-1 min-h-0 overflow-y-auto' : 'max-h-56 overflow-y-auto'}`}>
             {searchQuery.trim() && !searching && searchDone && searchResults.length === 0 && (
               <div className="px-2 py-3 text-xs text-stone-400 text-center">没有找到「{searchQuery.trim()}」相关章节</div>
             )}
@@ -288,13 +382,15 @@ export default function VolumeChapterTree(props: Props) {
         </div>
       )}
 
-      <div className="wp2-rack">
-        {volumes.length === 0 ? (
+      {!searchActive && (
+        <div className="wp2-rack">
+          {volumes.length === 0 ? (
           <div className="px-2 py-6 text-xs text-stone-400 text-center">还没有卷，点下方新建</div>
         ) : (
           <SortableVolumeTree
             volumes={volumes}
             chapters={chapters}
+            unit={unit}
             currentChapterId={currentChapterId}
             syncedChapters={syncedChapters}
             onPickChapter={onPickChapter}
@@ -307,17 +403,20 @@ export default function VolumeChapterTree(props: Props) {
             onReorderChapters={onReorderChapters}
           />
         )}
-      </div>
+        </div>
+      )}
 
-      <div className="wp2-rack-foot flex gap-2">
-        <button
-          onClick={onCreateVolume}
-          disabled={creating}
-          className="wp2-rack-foot-btn"
-        >
-          <BookOpen size={12} /> 新建卷
-        </button>
-      </div>
+      {!searchActive && (
+        <div className="wp2-rack-foot flex gap-2">
+          <button
+            onClick={onCreateVolume}
+            disabled={creating}
+            className="wp2-rack-foot-btn"
+          >
+            <BookOpen size={12} /> 新建卷
+          </button>
+        </div>
+      )}
     </aside>
   );
 }
@@ -325,6 +424,7 @@ export default function VolumeChapterTree(props: Props) {
 function SortableVolumeTree({
   volumes,
   chapters,
+  unit = '章',
   currentChapterId,
   syncedChapters,
   onPickChapter,
@@ -351,7 +451,7 @@ function SortableVolumeTree({
       return;
     }
     const chapter = chapters.find((item) => chapterDndId(item.id) === id);
-    if (chapter) setActiveDrag({ type: 'chapter', label: chapterDisplayTitle(chapter) });
+    if (chapter) setActiveDrag({ type: 'chapter', label: chapterDisplayTitle(chapter, unit) });
   };
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
@@ -409,6 +509,7 @@ function SortableVolumeTree({
         <VolumeList
           volumes={volumes}
           chapters={chapters}
+          unit={unit}
           currentChapterId={currentChapterId}
           syncedChapters={syncedChapters}
           onPickChapter={onPickChapter}
@@ -434,6 +535,7 @@ function SortableVolumeTree({
 function VolumeList({
   volumes,
   chapters,
+  unit = '章',
   currentChapterId,
   syncedChapters,
   onPickChapter,
@@ -450,6 +552,7 @@ function VolumeList({
           key={volume.id}
           volume={volume}
           chapters={chapters.filter((chapter) => (chapter.volume_id ?? volumes[0]?.id) === volume.id)}
+          unit={unit}
           currentChapterId={currentChapterId}
           syncedChapters={syncedChapters}
           onPickChapter={onPickChapter}
@@ -467,6 +570,7 @@ function VolumeList({
 function VolumeNode({
   volume,
   chapters,
+  unit = '章',
   currentChapterId,
   syncedChapters,
   onPickChapter,
@@ -478,6 +582,7 @@ function VolumeNode({
 }: {
   volume: Volume;
   chapters: Chapter[];
+  unit?: string;
   currentChapterId: number | null;
   syncedChapters?: Set<number>;
   onPickChapter: (chapter: Chapter) => void;
@@ -608,7 +713,7 @@ function VolumeNode({
                   onClick={() => onCreateChapter(volume.id)}
                   className="w-full text-left text-xs text-stone-400 hover:text-emerald-600 px-2 py-1.5 rounded transition"
                 >
-                  + 新建第一章
+                  + 新建第一{unit}
                 </button>
               ) : (
                 <div className="space-y-0.5">
@@ -616,6 +721,7 @@ function VolumeNode({
                     <ChapterRow
                       key={chapter.id}
                       chapter={chapter}
+                      unit={unit}
                       active={chapter.id === currentChapterId}
                       synced={syncedChapters?.has(chapter.chapter_number) ?? false}
                       onPick={onPickChapter}
@@ -635,6 +741,7 @@ function VolumeNode({
 
 function ChapterRow({
   chapter,
+  unit = '章',
   active,
   synced,
   onPick,
@@ -642,6 +749,7 @@ function ChapterRow({
   onDelete,
 }: {
   chapter: Chapter;
+  unit?: string;
   active: boolean;
   synced: boolean;
   onPick: (chapter: Chapter) => void;
@@ -650,7 +758,7 @@ function ChapterRow({
 }) {
   const [renaming, setRenaming] = useState(false);
   const [tmp, setTmp] = useState(chapter.title ?? '');
-  const display = chapterDisplayTitle(chapter);
+  const display = chapterDisplayTitle(chapter, unit);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: chapterDndId(chapter.id),
     data: { type: 'chapter' },
@@ -680,7 +788,7 @@ function ChapterRow({
         type="button"
         {...attributes}
         {...listeners}
-        aria-label={`拖动章节：${display}`}
+        aria-label={`拖动${unit}：${display}`}
         title="拖动排序或移动到其它卷"
         className="shrink-0 p-1 rounded text-stone-300 opacity-0 group-hover:opacity-100 hover:text-stone-600 touch-none cursor-grab active:cursor-grabbing"
       >

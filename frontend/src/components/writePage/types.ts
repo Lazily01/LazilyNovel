@@ -51,7 +51,7 @@ export const LS_INLINE_COMPLETE = 'lazilynovel.inlineComplete';
 export const AI_BUTTONS: AIButton[] = [
   { action: 'continue', label: '续写正文', icon: Feather, hint: '基于当前正文继续写下一段', needSelection: false, primary: true },
   { action: 'longer', label: '续写情节', icon: PenLine, hint: '选中一段剧情后扩写情节细节', needSelection: true, primary: true },
-  { action: 'rewrite', label: '替换', icon: Replace, hint: '用新的表达替换选中文字', needSelection: true },
+  { action: 'rewrite', label: '替换', icon: Replace, hint: '在章节中查找并替换文字', needSelection: false },
 ];
 
 export const ASSISTANT_TABS: { key: AssistantTab; label: string }[] = [

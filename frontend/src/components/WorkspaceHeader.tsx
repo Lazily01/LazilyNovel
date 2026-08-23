@@ -36,7 +36,8 @@ function buildMetaPills(story: Story | null): { label: string; kind: PillKind }[
     pills.push({ label: metaLabel('perspective', story.perspective), kind: 'perspective' });
   }
   if (story.audience) {
-    pills.push({ label: metaLabel('audience', story.audience), kind: 'audience' });
+    const label = metaLabel('audience', story.audience);
+    if (label) pills.push({ label, kind: 'audience' });
   }
   if (story.genre) pills.push({ label: story.genre, kind: 'genre' });
   if (story.era) pills.push({ label: story.era, kind: 'era' });

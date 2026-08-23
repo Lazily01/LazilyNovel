@@ -52,6 +52,18 @@ class ChapterReorderItem(BaseModel):
     chapter_number: int
 
 
+class ChapterReplaceIn(BaseModel):
+    """全书章节查找替换请求。
+
+    q 作为字面字符串匹配（大小写不敏感），不做搜索的 AND 词拆分。
+    mode: next=逐条替换第一处命中，all=一键全部替换。
+    """
+
+    q: str
+    replacement: str
+    mode: str = "all"
+
+
 def _resolve_forward_refs() -> None:
     """ChapterOut 引用了 MangaImageOut，必须在 import 后 rebuild。"""
     from app.schemas.manga import MangaImageOut  # noqa: F401

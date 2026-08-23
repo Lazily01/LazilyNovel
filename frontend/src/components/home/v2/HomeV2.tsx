@@ -5,7 +5,7 @@
  * 数据与弹窗全部复用 useStoryShelf / 现有 API，不新增后端。
  */
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowRight, BookMarked, Plus, Upload } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ChevronLeft, ChevronRight, Plus, Upload } from 'lucide-react';
 import {
   getDashboardStats,
   mangaThumbUrl,
@@ -108,13 +108,13 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
         )}
 
         <div className="hv2-top">
-          <span className="hv2-crumb">懒人写作 / 工作台</span>
           <span className="hv2-date">{todayLabel()}</span>
         </div>
 
         <main className="hv2-main">
           <Hero
             story={latest}
+            stories={shelf.stories}
             memoryStatus={memoryStatus}
             onSelect={onSelectStory}
             onCreate={() => shelf.openNew()}
@@ -130,36 +130,40 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
   );
 }
 
-// ─── Hero：时段问候 + 继续写 + 3D 精装书 ─────────────────
+// ─── Hero：问候 + 继续写 + 3D 精装书（可切换作品） ────
 
 function Hero({
-  story,
+  story: initialStory,
+  stories,
   memoryStatus,
   onSelect,
   onCreate,
   onImport,
 }: {
   story: Story | null;
+  stories: Story[];
   memoryStatus: GraphStatus | null;
   onSelect: (s: Story) => void;
   onCreate: () => void;
   onImport: () => void;
 }) {
+  // 可切换的作品（点封面旁箭头轮换 Hero 主导作品）
+  const [idx, setIdx] = useState(0);
+  const story = stories.length > 0 ? stories[Math.min(idx, stories.length - 1)] : initialStory;
+
   return (
     <section className="hv2-hero" aria-label="继续写作">
       <div className="hv2-hero-l">
         {story ? (
           <>
-            <div className="hv2-eyebrow">继续写</div>
+            <div className="hv2-eyebrow">笔还热着</div>
+            <div className="hv2-greet">{greeting()}，继续写</div>
             <h1 className="hv2-h1">
-              <MaskLine>{greeting()}，笔还热着——</MaskLine>
-              <MaskLine delay={120}>
-                继续写 <em>《{story.title}》</em>
-              </MaskLine>
+              <MaskLine>《{story.title}》</MaskLine>
             </h1>
             <p className="hv2-sub">{story.description || '从最近一次停下的地方继续，把故事写下去。'}</p>
             <div className="hv2-hero-actions">
-              <button className="hv2-cta" onClick={() => onSelect(story)}>
+              <button className="hv2-cta beam" onClick={() => onSelect(story)}>
                 进入作品 <ArrowRight size={15} />
               </button>
               <button className="hv2-ghost" onClick={onCreate}>
@@ -167,8 +171,7 @@ function Hero({
               </button>
             </div>
             <div className="hv2-hero-meta">
-              <span>
-                <BookMarked size={13} />
+              <span className={`hv2-chip ${memoryStatus?.built ? '' : 'wait'}`}>
                 {memoryStatus?.built
                   ? `${memoryStatus.character_count} 位角色 · ${memoryStatus.foreshadowing_count} 条伏笔`
                   : '作品记忆待同步'}
@@ -204,7 +207,34 @@ function Hero({
         )}
       </div>
 
-      {story && <Book3D story={story} onSelect={onSelect} />}
+      {story && (
+        <div className="hv2-hero-r">
+          <Book3D story={story} onSelect={onSelect} />
+          {stories.length > 1 && (
+            <div className="hv2-book-nav">
+              <button
+                className="hv2-book-nav-btn"
+                onClick={() => setIdx((i) => Math.max(0, i - 1))}
+                disabled={idx === 0}
+                title="上一本"
+              >
+                <ChevronLeft size={13} /> 上一本
+              </button>
+              <span className="hv2-book-nav-mid">
+                <span className="hv2-book-pos">{idx + 1}/{stories.length}</span>
+              </span>
+              <button
+                className="hv2-book-nav-btn"
+                onClick={() => setIdx((i) => Math.min(stories.length - 1, i + 1))}
+                disabled={idx === stories.length - 1}
+                title="下一本"
+              >
+                下一本 <ChevronRight size={13} />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

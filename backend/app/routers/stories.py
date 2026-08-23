@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel as _BM
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.background import spawn
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.storage import storage
@@ -510,7 +511,7 @@ async def _import_chapters(
         else:
             logger.info("导入后事实抽取跳过 story_id=%s: %s", bg_story_id, err)
 
-    _asyncio.create_task(_build_graph_background())
+    spawn(_build_graph_background())
 
     return {
         **story_service.serialize_story(story),

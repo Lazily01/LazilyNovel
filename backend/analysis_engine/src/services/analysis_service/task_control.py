@@ -6,6 +6,7 @@ import time
 import uuid
 
 from src.db import analysis_task_store, entity_dictionary_store
+from src.infra.background import spawn
 
 from .connection import manager
 from .support import _active_endpoint
@@ -66,7 +67,8 @@ class TaskControlMixin:
         self._task_signals[task_id] = "running"
 
         # Launch background analysis loop
-        asyncio.create_task(self._run_loop(task_id, novel_id, chapter_start, chapter_end, force))
+        spawn(self._run_loop(task_id, novel_id, chapter_start, chapter_end, force),
+              name=f"analysis-loop-{task_id[:8]}")
 
         return task_id
 
@@ -93,7 +95,8 @@ class TaskControlMixin:
             # 不 +1，依赖主循环「跳过已完成章节」逻辑：首章未完成则重做，已完成则跳过。
             resume_from = task["current_chapter"]
             chapter_end = task["chapter_end"]
-            asyncio.create_task(self._run_loop(task_id, novel_id, resume_from, chapter_end))
+            spawn(self._run_loop(task_id, novel_id, resume_from, chapter_end),
+                  name=f"analysis-resume-{task_id[:8]}")
 
     async def pause(self, task_id: str) -> None:
         """Signal a running task to pause after current chapter.

@@ -31,6 +31,8 @@ type AssistantTab = 'analysis' | 'chat';
 // ─── TopBar ──────────────────────────────────────
 interface TopBarProps {
   onAI: (action: AIAction) => void;
+  /** 「替换」按钮改为打开章节内查找替换弹窗 */
+  onOpenReplace?: () => void;
   aiBusy: AIAction | null;
   hasSelection: boolean;
   onAbortAI: () => void;
@@ -42,6 +44,7 @@ interface TopBarProps {
 
 export function TopBar({
   onAI,
+  onOpenReplace,
   aiBusy,
   hasSelection,
   onAbortAI,
@@ -67,14 +70,19 @@ export function TopBar({
             <button
               key={action}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onAI(action)}
+              onClick={() => {
+                if (action === 'rewrite' && onOpenReplace) {
+                  onOpenReplace();
+                  return;
+                }
+                onAI(action);
+              }}
               disabled={disabled}
-              title={hint}
+              title={wait ? '先选中正文后可用' : hint}
               className={`wp2-tool ${wait ? 'wait' : 'ready'}`}
             >
               {aiBusy === action ? <Loader2 size={12} className="animate-spin" /> : <Icon size={12} />}
               {label}
-              <span className="st">{needSelection ? '需选中' : '光标即可'}</span>
             </button>
           );
         })}

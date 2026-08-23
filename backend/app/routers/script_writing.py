@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import json
 import re
 
@@ -16,6 +18,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
+from app.core.background import spawn
 from app.deps import get_current_user, get_db, get_text_config
 from app.exceptions import BadRequest
 from app.models.chapter import Chapter
@@ -32,6 +35,24 @@ logger = get_logger("routers.script_writing")
 router = APIRouter(prefix="/api/scripts", tags=["script-writing"], dependencies=[Depends(get_current_user)])
 
 MAX_EPISODES = 120
+
+# 五件套 JSON 输出上限：30 集三栏全量可达 1.2 万 token，留足余量防截断
+OUTLINE_MAX_TOKENS = 16000
+
+
+async def _extract_episode_facts(story_id: int, ep: int) -> None:
+    """写后抽取本集事实进世界观图谱（后台，静默失败不阻塞写作）。"""
+    from app.services import memory_facts
+
+    try:
+        await memory_facts.start_fact_extraction(
+            story_id,
+            chapter_start=ep,
+            chapter_end=ep,
+            force=False,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("episode 抽取跳过 story=%s ep=%s: %s", story_id, ep, exc)
 
 # ── 大纲生成 prompt（五件套，与 shuohao outline.json 同构） ──
 
@@ -121,7 +142,7 @@ async def create_script(
 
     story = Story(
         user_id=user.id,
-        title=(payload.title or "未命名剧本").strip(),
+        title=(payload.title or "未命名短剧").strip(),
         description=payload.prompt.strip()[:500],
         length_type="script",
         genre=(payload.genre or "").strip(),
@@ -168,10 +189,10 @@ async def create_script(
 def _load_script_outline(story_id: int, db: Session, user: User) -> tuple[Story, dict]:
     story = db.query(Story).filter(Story.id == story_id, Story.user_id == user.id).first()
     if story is None:
-        raise BadRequest("剧本作品不存在")
+        raise BadRequest("短剧作品不存在")
     row = db.query(ScriptOutline).filter(ScriptOutline.story_id == story_id).first()
     if row is None:
-        raise BadRequest("该作品没有大纲，请先新建剧本")
+        raise BadRequest("该作品没有大纲，请先新建短剧")
     try:
         outline = json.loads(row.outline)
     except json.JSONDecodeError as exc:
@@ -195,6 +216,100 @@ def validate_outline(story_id: int, db: Session = Depends(get_db), user: User = 
     return script_quality.validate_outline(outline)
 
 
+async def _run_outline_generation(
+    cfg: TextModelConfig,
+    *,
+    story_id: int,
+    prompt: str,
+    genre: str,
+    episodes: int,
+    minutes: int,
+    title_hint: str,
+    emit,
+) -> None:
+    """后台任务：生成骨架五件套 → 质量门 → 落盘。
+
+    独立于 SSE 响应运行（客户端断开也不中断），事件经 emit(event, data) 输出。
+    落盘用独立 Session：请求断开后请求级 db 已关闭。
+    """
+
+    async def run_once(user_content: str) -> str:
+        acc = ""
+        async for delta in stream_with_system(
+            messages=[{"role": "user", "content": user_content}],
+            cfg=cfg,
+            system_prompt=OUTLINE_SYSTEM_PROMPT,
+            max_tokens=OUTLINE_MAX_TOKENS,
+            disable_reasoning=True,
+        ):
+            acc += delta
+            emit("delta", delta)
+        return acc
+
+    def finalize(raw: dict) -> tuple[dict, dict]:
+        """补 params/剧名 → 确定性自愈 → 质量门校验。"""
+        raw.setdefault("params", {})
+        raw["params"].update({
+            "episodes": episodes,
+            "minutesPerEpisode": minutes,
+            "genre": genre,
+            "adaptMode": "原创",
+        })
+        if not raw.get("source"):
+            raw["source"] = title_hint or prompt[:20]
+        healed = script_quality.normalize_outline(raw)
+        return healed, script_quality.validate_outline(healed)
+
+    emit("stage", {"stage": "generating", "text": "正在生成骨架五件套（人物表 / 场景表 / 爽点表 / 分集梗概）…"})
+
+    # 第一次生成；上游连接中断（长输出常见）就完整重试一次
+    first_prompt = _user_prompt(prompt, genre, episodes, minutes, title_hint)
+    try:
+        acc = await run_once(first_prompt)
+    except Exception as exc:
+        logger.warning("outline first generation interrupted story=%s: %s", story_id, exc)
+        emit("stage", {"stage": "retrying", "text": "生成连接中断，正在完整重试…"})
+        acc = await run_once(first_prompt)
+
+    # JSON 损坏（多为输出截断）就紧凑重试一次
+    try:
+        data, report = finalize(_extract_json(acc))
+    except BadRequest:
+        emit("stage", {"stage": "retrying", "text": "输出 JSON 损坏或截断，正在紧凑重试…"})
+        acc = await run_once(
+            "上一版输出的 JSON 损坏或被截断。请重新输出完整五件套 JSON："
+            "内容紧凑、所有字段齐全，一个字段都不要省略。",
+        )
+        data, report = finalize(_extract_json(acc))
+
+    # 自愈层没修掉的违规才交给 LLM 逐条修复（一次）
+    if not report["passed"]:
+        emit("stage", {"stage": "retrying", "text": "质量门未过，按违规逐条修复重试…"})
+        acc = await run_once(
+            f"上一版大纲未过质量门，违规如下：{_violations_text(report)}。"
+            "请只修复这些问题并重新输出完整 JSON。",
+        )
+        data, report = finalize(_extract_json(acc))
+
+    if not report["passed"]:
+        raise BadRequest(f"大纲未过质量门：{_violations_text(report)}")
+
+    emit("stage", {"stage": "saving", "text": "质量门通过，正在写入作品…"})
+    from app.core.database import SessionLocal
+
+    with SessionLocal() as sdb:
+        story_row = sdb.get(Story, story_id)
+        if story_row is not None and story_row.title == "未命名短剧" and data.get("source"):
+            story_row.title = str(data["source"])[:255]
+        row = sdb.query(ScriptOutline).filter(ScriptOutline.story_id == story_id).first()
+        if row is not None:
+            row.outline = json.dumps(data, ensure_ascii=False)
+            sdb.commit()
+    emit("outline", data)
+    emit("gates", report)
+    emit("done", "")
+
+
 @router.post("/{story_id}/outline/stream")
 async def stream_outline(
     story_id: int,
@@ -202,94 +317,52 @@ async def stream_outline(
     user: User = Depends(get_current_user),
     cfg: TextModelConfig = Depends(get_text_config),
 ):
-    """流式生成骨架五件套：stage 进度事件 → delta 原文 → 质量门 → 落盘 → outline/gates/done。"""
+    """流式生成骨架五件套：stage 进度事件 → delta 原文 → 质量门 → 落盘 → outline/gates/done。
+
+    后台任务模式：客户端断开不会中断生成与落盘（不白花 LLM 费用）。
+    """
     story, outline = _load_script_outline(story_id, db, user)
     params = outline.get("params") or {}
     episodes = int(params.get("episodes") or 30)
     minutes = int(params.get("minutesPerEpisode") or 3)
     genre = params.get("genre") or ""
     prompt = params.get("prompt") or (story.description or "")
-    title_hint = "" if story.title == "未命名剧本" else story.title
+    title_hint = "" if story.title == "未命名短剧" else story.title
 
     async def gen():
-        yield sse_event("stage", {"stage": "generating", "text": "正在生成骨架五件套（人物表 / 场景表 / 爽点表 / 分集梗概）…"})
+        queue: asyncio.Queue = asyncio.Queue()
 
-        acc = ""
-        async for delta in stream_with_system(
-            messages=[{"role": "user", "content": _user_prompt(prompt, genre, episodes, minutes, title_hint)}],
-            cfg=cfg,
-            system_prompt=OUTLINE_SYSTEM_PROMPT,
-            max_tokens=12000,
-            disable_reasoning=True,
-        ):
-            acc += delta
-            yield sse_event("delta", delta)
+        def emit(event: str, data) -> None:
+            queue.put_nowait((event, data))
 
-        try:
-            data = _extract_json(acc)
-        except BadRequest as exc:
-            yield sse_event("error", str(exc))
-            return
-
-        data.setdefault("params", {})
-        data["params"].update({
-            "episodes": episodes,
-            "minutesPerEpisode": minutes,
-            "genre": genre,
-            "adaptMode": "原创",
-        })
-        if not data.get("source"):
-            data["source"] = title_hint or prompt[:20]
-        data = script_quality.normalize_outline(data)
-        report = script_quality.validate_outline(data)
-
-        if not report["passed"]:
-            yield sse_event("stage", {"stage": "retrying", "text": "质量门未过，按违规逐条修复重试…"})
-            fix_prompt = (
-                f"上一版大纲未过质量门，违规如下：{_violations_text(report)}。"
-                "请只修复这些问题并重新输出完整 JSON。"
-            )
-            acc2 = ""
-            async for delta in stream_with_system(
-                messages=[{"role": "user", "content": fix_prompt}],
-                cfg=cfg,
-                system_prompt=OUTLINE_SYSTEM_PROMPT,
-                max_tokens=12000,
-                disable_reasoning=True,
-            ):
-                acc2 += delta
-                yield sse_event("delta", delta)
+        async def run():
             try:
-                data = _extract_json(acc2)
+                await _run_outline_generation(
+                    cfg,
+                    story_id=story_id,
+                    prompt=prompt,
+                    genre=genre,
+                    episodes=episodes,
+                    minutes=minutes,
+                    title_hint=title_hint,
+                    emit=emit,
+                )
             except BadRequest as exc:
-                yield sse_event("error", str(exc))
-                return
-            data.setdefault("params", {})
-            data["params"].update({
-                "episodes": episodes,
-                "minutesPerEpisode": minutes,
-                "genre": genre,
-                "adaptMode": "原创",
-            })
-            if not data.get("source"):
-                data["source"] = title_hint or prompt[:20]
-            data = script_quality.normalize_outline(data)
-            report = script_quality.validate_outline(data)
+                emit("error", str(exc))
+            except Exception as exc:
+                logger.warning("outline stream failed story=%s: %s", story_id, exc)
+                emit("error", f"大纲生成失败：{exc}")
+            finally:
+                queue.put_nowait(None)
 
-        if not report["passed"]:
-            yield sse_event("error", f"大纲未过质量门：{_violations_text(report)}")
-            return
-
-        yield sse_event("stage", {"stage": "saving", "text": "质量门通过，正在写入作品…"})
-        if story.title == "未命名剧本" and data.get("source"):
-            story.title = str(data["source"])[:255]
-        row = db.query(ScriptOutline).filter(ScriptOutline.story_id == story_id).first()
-        if row is not None:
-            row.outline = json.dumps(data, ensure_ascii=False)
-            db.commit()
-        yield sse_event("outline", data)
-        yield sse_event("gates", report)
-        yield sse_event("done", "")
+        task = asyncio.create_task(run(), context=contextvars.Context())
+        while True:
+            item = await queue.get()
+            if item is None:
+                break
+            event, data = item
+            yield sse_event(event, data)
+        await task
 
     return sse_response(gen())
 
@@ -307,77 +380,65 @@ async def stream_episode(
     user: User = Depends(get_current_user),
     cfg: TextModelConfig = Depends(get_text_config),
 ):
-    """写某一集剧本：按大纲该集三栏 + 爽点流式生成节拍流正文，落盘到对应章。"""
+    """写某一集剧本：按大纲该集三栏 + 爽点流式生成节拍流正文，落盘到对应章。
+
+    后台任务模式：生成 + 质量门 + 落盘在独立任务里跑，SSE 只订阅进度——
+    客户端断开不会中断生成与落盘（不白花 LLM 费用）。
+    """
     _, outline = _load_script_outline(story_id, db, user)
     if outline.get("pending"):
         raise BadRequest("骨架尚未生成")
-    episodes = outline.get("episodes") or []
-    if ep < 1 or ep > len(episodes):
-        raise BadRequest(f"集数越界：共 {len(episodes)} 集")
-    ep_data = episodes[ep - 1]
 
-    params = outline.get("params") or {}
-    minutes = int(params.get("minutesPerEpisode") or 3)
-    beats_here = [b for b in (outline.get("beats") or []) if int(b.get("episode") or 0) == ep]
-    characters = outline.get("characters") or []
-    scenes = outline.get("scenes") or []
-    scene_names = {s["id"]: s.get("name", "") for s in scenes}
-
-    char_lines = "、".join(
-        f"{c.get('name')}（{c.get('role', '')}）" for c in characters
-        if c.get("tier") in ("lead", "support")
-    )
-    beat_lines = "；".join(
-        f"第{b.get('episode')}集[{b.get('type')}] {b.get('setup')} → {b.get('payoff')}"
-        for b in beats_here
-    ) or "本集无登记爽点"
-    scene_ids = ep_data.get("sceneIds") or []
-    scene_text = "、".join(scene_names.get(sid, sid) for sid in scene_ids)
-
-    system_prompt = (
-        "你是短剧剧本写手。按给定的本集梗概写一集剧本正文，格式必须严格遵循：\n"
-        "1. 场次行：「场 N · 地点 · 时段 · 内/外」\n"
-        "2. 动作节拍行：以「△」开头，一句画面动作\n"
-        "3. 台词行：「角色名（语气）：台词」，单句不超过 35 字\n"
-        "4. 动作与台词交替（节拍流），每场至少一个△动作节拍\n"
-        "5. 开场 3 个节拍内必须落下第一句台词（钩子要冷开场）\n"
-        "6. 只输出剧本正文，不要解释、不要 markdown。"
-    )
-    user_prompt = (
-        f"剧名：{outline.get('source', '')}\n"
-        f"本集：第 {ep} 集（全剧 {len(episodes)} 集，单集 {minutes} 分钟预算）\n"
-        f"梗概：{ep_data.get('synopsis', '')}\n"
-        f"钩子：{ep_data.get('hook', '')}\n"
-        f"悬念：{ep_data.get('suspense', '')}\n"
-        f"本集爽点：{beat_lines}\n"
-        f"可用场景：{scene_text}\n"
-        f"出场角色：{char_lines}\n"
-        f"写作要求：{payload.instruction or '节奏紧，钩子压前3拍，结尾留悬念'}"
-    )
-
-    chapter = (
-        db.query(Chapter)
-        .filter(Chapter.story_id == story_id, Chapter.chapter_number == ep)
-        .first()
-    )
+    from app.core.database import SessionLocal
+    from app.services.conversation_tools.textutils import _content_to_html
+    from app.services.script_writer import generate_episode_with_quality
 
     async def gen():
-        acc = ""
-        async for delta in stream_with_system(
-            messages=[{"role": "user", "content": user_prompt}],
-            cfg=cfg,
-            system_prompt=system_prompt,
-            max_tokens=6000,
-            disable_reasoning=True,
-        ):
-            acc += delta
+        holder: dict = {}
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def run():
+            try:
+                body, report, revised = await generate_episode_with_quality(
+                    cfg, outline, ep, payload.instruction, on_delta=queue.put_nowait,
+                )
+                holder["body"], holder["report"], holder["revised"] = body, report, revised
+                # 落盘用独立 Session：客户端断开后请求级 db 已关闭
+                if body.strip():
+                    with SessionLocal() as sdb:
+                        ch = (
+                            sdb.query(Chapter)
+                            .filter(Chapter.story_id == story_id, Chapter.chapter_number == ep)
+                            .first()
+                        )
+                        if ch is not None:
+                            ch.novel_content = _content_to_html(body.strip())
+                            ch.title = f"第{ep}集"
+                            sdb.commit()
+                    # 写后联动世界记忆：后台抽取本集事实进图谱（与 agent 写集一致）
+                    spawn(
+                        _extract_episode_facts(story_id, ep),
+                        name=f"sync-episode-{story_id}-{ep}",
+                    )
+            except ValueError as exc:
+                holder["error"] = str(exc)
+            except Exception as exc:
+                logger.warning("episode stream failed story=%s ep=%s: %s", story_id, ep, exc)
+                holder["error"] = f"剧本生成失败：{exc}"
+            finally:
+                await queue.put(None)
+
+        task = asyncio.create_task(run(), context=contextvars.Context())
+        while True:
+            delta = await queue.get()
+            if delta is None:
+                break
             yield sse_event("delta", delta)
-        if chapter is not None and acc.strip():
-            chapter.novel_content = acc.strip()
-            chapter.title = f"第{ep}集"
-            db.commit()
-        report = script_quality.validate_episode_text(acc, minutes_per_episode=minutes)
-        yield sse_event("gates", report)
+        await task
+        if holder.get("error"):
+            yield sse_event("error", holder["error"])
+            return
+        yield sse_event("gates", holder["report"])
         yield sse_event("done", "")
 
     return sse_response(gen())

@@ -25,6 +25,8 @@ import type { SaveState } from './types';
 export interface WritePageEditorProps {
   currentChapter: Chapter;
   chaptersCount: number;
+  /** 计数单位：小说「章」，剧本「集」 */
+  unit?: string;
   aiBusy: AIAction | null;
   aiCard: {
     action: AIAction;
@@ -38,6 +40,7 @@ export interface WritePageEditorProps {
   wordCount: number;
   saveState: SaveState;
   onAI: (action: AIAction, selectionSnapshot?: SelectionSnapshot) => void;
+  onOpenReplace?: () => void;
   onAbortAI: () => void;
   onToggleInlineComplete: () => void;
   onEditorReady: (editor: EditorInstance | null) => void;
@@ -64,6 +67,7 @@ export interface WritePageEditorProps {
 export default function WritePageEditor({
   currentChapter,
   chaptersCount,
+  unit = '章',
   aiBusy,
   aiCard,
   hasSelection,
@@ -71,6 +75,7 @@ export default function WritePageEditor({
   wordCount,
   saveState,
   onAI,
+  onOpenReplace,
   onAbortAI,
   onToggleInlineComplete,
   onEditorReady,
@@ -97,6 +102,7 @@ export default function WritePageEditor({
     <div className="h-full flex flex-col min-w-0 rounded-xl border border-[var(--c-border)] shadow-[var(--hv2-shadow-2)] overflow-hidden skin-surface">
       <TopBar
         onAI={onAI}
+        onOpenReplace={onOpenReplace}
         aiBusy={aiBusy}
         hasSelection={hasSelection}
         onAbortAI={onAbortAI}
@@ -111,6 +117,7 @@ export default function WritePageEditor({
             chapterNumber={currentChapter.chapter_number}
             title={currentChapter.title ?? ''}
             maxNumber={chaptersCount}
+            unit={unit}
             onTitleCommit={onTitleCommit}
             onTitleInput={onTitleInput}
             onChapterNumberCommit={onChapterNumberCommit}
@@ -165,13 +172,13 @@ export default function WritePageEditor({
               disabled={!prevChapter}
               className="wp2-page-btn"
             >
-              <ChevronLeft size={13} /> {prevChapter ? `第 ${prevChapter.chapter_number} 章` : '已是第一章'}
+              <ChevronLeft size={13} /> {prevChapter ? `第 ${prevChapter.chapter_number} ${unit}` : `已是第一${unit}`}
             </button>
             <button
               onClick={() => (nextChapter ? onSwitchChapter(nextChapter.id) : onCreateChapter())}
               className="wp2-page-btn go"
             >
-              {nextChapter ? `第 ${nextChapter.chapter_number} 章` : '新建下一章'} <ChevronRight size={13} />
+              {nextChapter ? `第 ${nextChapter.chapter_number} ${unit}` : `新建下一${unit}`} <ChevronRight size={13} />
             </button>
           </div>
       </main>

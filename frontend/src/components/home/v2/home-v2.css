@@ -49,7 +49,7 @@
 
 .hv2-top {
   position: relative; z-index: 1; height: 54px; flex-shrink: 0;
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; justify-content: flex-end;
   padding: 0 28px; border-bottom: 1px solid var(--c-border);
 }
 .hv2-crumb { font-size: 12.5px; color: var(--c-text-mute); letter-spacing: 0.06em; }
@@ -103,6 +103,93 @@
 .hv2-hero-meta { margin-top: 20px; display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--c-text-mute); }
 .hv2-hero-meta span { display: inline-flex; align-items: center; gap: 6px; }
 .hv2-hero-meta svg { color: var(--c-brand-hover); }
+
+/* 问候层级：kicker → 小字问候 → 书名为视觉中心 */
+.hv2-greet { margin: 2px 0 10px; font-size: 15px; color: var(--c-text-soft); }
+.hv2-h1 em { font-style: normal; color: var(--c-brand-hover); position: relative; }
+.hv2-h1 em::after { content: ''; position: absolute; left: 0; right: 0; bottom: 4px; height: 7px; background: var(--c-brand-faint); z-index: -1; border-radius: 2px; }
+
+/* 主按钮光效（border beam）：扫过的高光带 */
+.hv2-cta.beam { position: relative; overflow: hidden; }
+.hv2-cta.beam::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .38) 50%, transparent 70%);
+  transform: translateX(-100%);
+  animation: hv2-beam 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes hv2-beam {
+  0%, 55% { transform: translateX(-100%); }
+  95%, 100% { transform: translateX(100%); }
+}
+
+/* 记忆状态徽标：built=角色数；待同步=呼吸点 */
+.hv2-chip { padding: 4px 10px; border-radius: 99px; background: rgba(15, 157, 88, .08); color: var(--c-brand-hover); }
+.hv2-chip.wait { background: rgba(201, 168, 106, .14); color: #8a6d3b; }
+.hv2-chip.wait::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: hv2-pulse 1.6s ease-in-out infinite;
+}
+@keyframes hv2-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .3; }
+}
+
+/* 封面区：可切换作品 */
+.hv2-hero-r { position: relative; }
+.hv2-book-switch {
+  position: absolute;
+  right: -12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  color: var(--c-text-soft);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: var(--hv2-shadow-2);
+  transition: .15s;
+}
+.hv2-book-switch:hover { color: var(--c-brand-hover); border-color: var(--c-brand); }
+
+/* 封面下切换导航：上一本 / 上次正在写·x/N / 下一本 */
+.hv2-book-nav {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 220px;
+}
+.hv2-book-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  color: var(--c-text-soft);
+  font-size: 12px;
+  border-radius: 99px;
+  padding: 5px 12px;
+  cursor: pointer;
+  transition: .15s;
+  white-space: nowrap;
+}
+.hv2-book-nav-btn:hover:not(:disabled) { color: var(--c-brand-hover); border-color: var(--c-brand); }
+.hv2-book-nav-btn:disabled { opacity: .4; cursor: default; }
+.hv2-book-nav-mid { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--c-text-mute); white-space: nowrap; }
+.hv2-book-last { color: var(--c-brand-hover); font-weight: 600; }
+.hv2-book-pos { font-variant-numeric: tabular-nums; }
 
 /* 3D 精装书 */
 .hv2-stage { perspective: 1100px; flex-shrink: 0; }
@@ -221,32 +308,28 @@
 .hv2-veil-quote { position: relative; z-index: 2; margin-top: 22px; font-size: 14px; color: var(--c-text-soft); font-style: italic; opacity: 0; animation: hv2-vtin 0.8s var(--hv2-ease) 0.9s forwards; }
 
 
-/* ── 写作年历 ── */
+/* ── 写作年历（柱状版） ── */
 .hv2-almanac {
   background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 16px;
-  padding: 18px 24px; display: flex; align-items: center; gap: 26px; flex-wrap: wrap;
+  padding: 18px 24px; display: flex; align-items: center; gap: 24px; flex-wrap: wrap;
   row-gap: 16px; box-shadow: 0 1px 2px rgb(35 33 29 / 0.05);
 }
-.hv2-stat { display: flex; align-items: center; gap: 12px; }
-.hv2-stat .ic { width: 34px; height: 34px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.hv2-stat { display: flex; flex-direction: column; gap: 6px; }
 .hv2-stat .lb { font-size: 11px; color: var(--c-text-soft); white-space: nowrap; }
-.hv2-stat .vl { font-size: 17px; font-weight: 800; line-height: 1.25; white-space: nowrap; color: var(--c-text); }
-.hv2-g1 { background: var(--c-brand-faint); color: var(--c-brand-hover); }
-.hv2-g2 { background: var(--hv2-amber-faint); color: var(--hv2-amber); }
-.hv2-g3 { background: #eef2ff; color: #4f46e5; }
-.hv2-g4 { background: #f5f0e6; color: #78716c; }
-.hv2-divider { width: 1px; height: 34px; background: var(--c-border); }
-.hv2-heat { display: flex; gap: 3.5px; align-items: center; }
-.hv2-heat i { width: 11px; height: 11px; border-radius: 3px; background: var(--c-surface-soft); display: block; transform: scale(0); animation: hv2-pop 0.5s var(--hv2-ease) forwards; }
-@keyframes hv2-pop { to { transform: scale(1); } }
-.hv2-heat .l1 { background: #cdeedd; }
-.hv2-heat .l2 { background: #8fdcb2; }
-.hv2-heat .l3 { background: #34b178; }
-.hv2-heat .l4 { background: #0a7a4d; }
-.hv2-trend { margin-left: auto; display: flex; align-items: center; gap: 12px; }
-.hv2-trend .tl { font-size: 11px; color: var(--c-text-mute); white-space: nowrap; }
-.hv2-trend svg path { stroke-dasharray: 320; stroke-dashoffset: 320; transition: stroke-dashoffset 1.6s var(--hv2-ease) 0.4s; }
-.hv2-trend.in svg path { stroke-dashoffset: 0; }
+.hv2-stat .vl { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 700; line-height: 1.15; white-space: nowrap; color: var(--c-text); font-variant-numeric: tabular-nums; }
+.hv2-stat .vl svg { color: var(--c-text-soft); }
+.hv2-stat .vl small { font-size: 12px; font-weight: 600; color: var(--c-text-soft); }
+.hv2-divider { width: 1px; height: 36px; background: var(--c-border); }
+.hv2-bars { margin-left: auto; display: flex; align-items: flex-end; gap: 12px; height: 52px; }
+.hv2-bars .tl { font-size: 11px; color: var(--c-text-mute); white-space: nowrap; align-self: flex-end; padding-bottom: 2px; }
+.hv2-bars-plot { display: flex; align-items: flex-end; gap: 6px; height: 100%; }
+.hv2-bars-plot i {
+  width: 22px; border-radius: 5px 5px 2px 2px; background: #cdeedd;
+  transform: scaleY(0); transform-origin: bottom;
+  animation: hv2-rise 0.55s var(--hv2-ease) forwards;
+}
+.hv2-bars-plot i.hi { background: var(--c-brand); }
+@keyframes hv2-rise { to { transform: scaleY(1); } }
 
 /* ─────────────────────────────────────────────
    创作向导弹窗（hwz-）：浮在首页之上的纸面对话
