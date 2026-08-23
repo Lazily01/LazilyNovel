@@ -528,8 +528,16 @@ async def start_fact_extraction(
 ) -> tuple[str | None, str]:
     """启动事实抽取分析任务，返回 (task_id, error)。task_id 为 None 表示失败。"""
     novel_id = str(story_id)
-    from src.db import chapter_store
+    from src.db import chapter_store, novel_store
     from src.services.analysis_service import get_analysis_service
+
+    # 主应用作品 → 确保 analyzer 镜像行（analyzer_novels 外键依赖），成功与否都要注册
+    try:
+        registered = await novel_store.ensure_novel_row(novel_id)
+    except Exception as exc:
+        return None, f"作品注册失败：{exc}"
+    if not registered:
+        return None, "作品未注册到分析引擎（未知作品）"
 
     chapters = await chapter_store.list_chapters(novel_id)
     if not chapters:

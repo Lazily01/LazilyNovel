@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.background import spawn
 from app.deps import get_current_user, get_db
 from app.exceptions import BadRequest
 from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
@@ -177,7 +178,7 @@ def _invalidate_analyzer_llm() -> None:
 
         try:
             asyncio.get_running_loop()
-            asyncio.create_task(_redetect())
+            spawn(_redetect(), name="redetect-context-window")
         except RuntimeError:
             pass  # 无事件循环（测试环境），跳过重探测
     except ImportError:

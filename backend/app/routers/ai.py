@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.core.background import spawn
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.deps import (
@@ -666,12 +667,16 @@ async def apply_outline(
 
     from app.models.story import Volume as VolumeModel
 
+    # 向导传中文枚举，归一化为标准枚举值（与 length_type 同策略）
+    audience_raw = (payload.audience or "").strip()
+    audience = {"男频": "male", "女频": "female", "全频": "all"}.get(audience_raw, audience_raw)
+
     story = Story(
         user_id=user.id,
         title=(payload.title or "未命名故事").strip(),
         description=(payload.premise or "").strip()[:500],
         genre=(payload.genre or "其他").strip(),
-        audience=(payload.audience or "").strip(),
+        audience=audience,
         # 向导传的是中文「长篇/短篇」，归一化为标准枚举值
         length_type=("short" if "短" in (payload.length or "") else "long"),
         style_constraint=(
@@ -792,7 +797,7 @@ async def apply_outline(
     # 世界观页立刻有内容，AI 写章从图谱读设定——单一事实源。
     # 失败静默降级（圣经仍落库可兜底），不阻断建书。
     if payload.bible:
-        asyncio.create_task(_seed_bible_to_graph(str(story.id), payload.bible))
+        spawn(_seed_bible_to_graph(str(story.id), payload.bible), name="seed-bible-graph")
 
     return {"story_id": story.id, "chapter_count": chapter_index}
 

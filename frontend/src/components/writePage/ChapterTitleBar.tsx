@@ -13,6 +13,8 @@ interface Props {
   chapterNumber: number;
   title: string;
   maxNumber: number;
+  /** 计数单位：小说用「章」，剧本作品用「集」 */
+  unit?: string;
   onTitleCommit: (title: string) => void;
   onTitleInput?: (title: string) => void;
   onChapterNumberCommit: (next: number) => void;
@@ -22,6 +24,7 @@ export default function ChapterTitleBar({
   chapterNumber,
   title,
   maxNumber,
+  unit = '章',
   onTitleCommit,
   onTitleInput,
   onChapterNumberCommit,
@@ -76,10 +79,10 @@ export default function ChapterTitleBar({
           }
         }}
         inputMode="numeric"
-        title="修改章节序号会重排其它章节"
+        title={`修改${unit}序号会重排其它${unit}`}
         className="wp2-chap-no-input"
       />
-      <span className="wp2-chap-no">章</span>
+      <span className="wp2-chap-no">{unit}</span>
       <input
         value={titleDraft}
         onChange={(e) => handleTitleChange(e.target.value)}

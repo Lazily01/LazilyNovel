@@ -1,6 +1,8 @@
 """用户覆盖的编辑/冲突标记（自 entity_aggregator 拆分）。"""
 from __future__ import annotations
 
+from typing import Any
+
 
 async def _apply_edit_markers(profile: Any, novel_id: str) -> Any:
     """Stamp edit_status/conflict (and per-alias `edited`) from user overrides.

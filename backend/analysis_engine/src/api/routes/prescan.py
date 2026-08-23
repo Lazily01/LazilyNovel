@@ -1,12 +1,12 @@
 """Pre-scan and entity dictionary endpoints."""
 
-import asyncio
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from src.db import entity_dictionary_store, novel_store
+from src.infra.background import spawn
 
 router = APIRouter(prefix="", tags=["prescan"])
 
@@ -61,7 +61,7 @@ async def trigger_prescan(novel_id: str):
         scanner = EntityPreScanner()
         await scanner.scan(novel_id)
 
-    asyncio.create_task(_run())
+    spawn(_run(), name=f"prescan-{novel_id}")
 
     return {"status": "running"}
 

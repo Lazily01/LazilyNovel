@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.background import spawn
 from app.core.logging import get_logger
 from app.deps import get_current_user, get_db, get_owned_story, get_text_config
 from app.exceptions import NotFound
@@ -234,7 +235,7 @@ async def send_message(
                         c.title = title[:100]
                         bg_db.commit()
 
-        asyncio.create_task(_summarize_title())
+        spawn(_summarize_title(), name="summarize-title")
 
     # 构造 AI 对话历史：取最近 100 条再压缩，保证长会话不丢关键信息。
     # 注意：必须按时间倒序取（最近的在最后），否则 limit(100) 拿到的是最旧 100 条。
@@ -334,6 +335,36 @@ async def send_message(
             system_prompt += memory_text
     except Exception:
         pass
+    # 文体感知：把作品类型作为最核心的元信息注入——AI 回答（节奏/篇幅/写法建议）
+    # 与写作工具行为都基于它。短剧额外注入剧本写作约定。
+    is_script_story = False
+    try:
+        from app.models.story import Story as _StoryModel
+
+        _story_row = db.get(_StoryModel, conv.story_id)
+        if _story_row is not None:
+            length_type = _story_row.length_type or "long"
+            is_script_story = length_type == "script"
+            type_label = {
+                "long": "长篇小说", "short": "短篇小说", "script": "短剧（竖屏微短剧）",
+            }.get(length_type, "长篇小说")
+            unit = "集" if is_script_story else "章"
+            system_prompt += (
+                f"\n\n【作品类型（最重要）】本作品是{type_label}，章节单位是「{unit}」。"
+                f"所有写作建议、节奏规划、篇幅控制都要按{type_label}的规律来："
+                f"回答时用「第N{unit}」表述。"
+            )
+    except Exception:
+        pass
+    if is_script_story:
+        system_prompt += (
+            "\n【短剧写作约定】\n"
+            "a. 作者说「写第N集/继续」时，直接调 write_chapter(N)——它会用剧本引擎"
+            "按大纲该集三栏+爽点写出节拍流剧本（场次行/△动作/台词），并自动过剧本质量门；\n"
+            "b. 不要调 plan_chapter：短剧大纲五件套已有每集梗概/钩子/悬念与爽点表，无需现场规划节拍卡；\n"
+            "c. 不要调 check_chapter/check_appeal（那是小说自检）：写完后如实转述剧本质量门结果即可；\n"
+            "d. 汇报时说「第N集」而非「第N章」；结尾提示「回复『继续』即可写下一集」。\n"
+        )
     if body.chapter_context:
         system_prompt += f"\n\n【作者正在写的章节正文（仅供参考）】\n{body.chapter_context}"
     if body.quote:
@@ -387,7 +418,7 @@ async def send_message(
                         payload: dict = {
                             "status": "start",
                             "name": name,
-                            "message": _tool_start_message(name),
+                            "message": _tool_start_message(name, script=is_script_story),
                         }
                         # 写作工具附带目标章节号（前端据此显示"正在撰写第N章"）
                         m = re.search(
@@ -426,8 +457,9 @@ async def send_message(
                         if not failed and name in ("check_chapter", "check_appeal"):
                             payload["report"] = content[:2000]
                         # 写作工具落库成功：附带目标章节信息，前端据此刷新目录/当前编辑器
+                        # （小说工具回报「第N章」，剧本工具回报「第N集」，都要能解析）
                         if not failed and name in _WRITE_TOOL_ACTIONS:
-                            m = re.search(r"第(\d+)章", content)
+                            m = re.search(r"第(\d+)[章节集]", content)
                             if m:
                                 payload["action"] = _WRITE_TOOL_ACTIONS[name]
                                 payload["chapter_number"] = int(m.group(1))
@@ -525,7 +557,7 @@ async def send_message(
                 cfg=cfg,
             )
 
-        asyncio.create_task(_settle())
+        spawn(_settle(), name="conversation-settle")
 
         # 写作兜底：本轮用户有写作意图、回复像是正文，但没有成功落库
         # （正文直接写在聊天里，或写入工具调用失败）→ 前端提示可保存。轻量提示，不拦截。
@@ -589,8 +621,17 @@ def _should_suggest_save(user_input: str, reply: str, wrote_ok: bool) -> bool:
     return len(reply) > 300
 
 
-def _tool_start_message(name: str) -> str:
-    """工具开始执行的进度文案（前端展示在流式气泡里）。"""
+def _tool_start_message(name: str, script: bool = False) -> str:
+    """工具开始执行的进度文案（前端展示在流式气泡里）。script=True 用剧本措辞。"""
+    if script:
+        script_messages = {
+            "write_chapter": "正在撰写本集剧本…",
+            "create_chapter": "正在新建下一集…",
+            "append_to_chapter": "正在续写并追加到本集…",
+            "rewrite_chapter": "正在重写本集剧本…",
+        }
+        if name in script_messages:
+            return script_messages[name]
     return {
         "plan_chapter": "正在规划本章节拍…",
         "write_chapter": "正在撰写章节正文…",

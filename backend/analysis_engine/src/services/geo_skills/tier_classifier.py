@@ -231,7 +231,6 @@ class TierClassifier(GeoSkill):
                 "两浙": "region", "两广": "region",
                 # v0.71.2 水浒传/三国演义历史地名
                 "辽国": "kingdom",  # 北方辽国
-                "京师": "city",     # 京师 = 京城
                 "汴京": "city",     # 北宋首都(开封别名)
                 "东京": "city",     # 北宋东京 = 开封
                 "西京": "city",     # 北宋西京 = 洛阳

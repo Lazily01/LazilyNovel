@@ -4,12 +4,11 @@
  * 作品库 = 桌上一叠插着书签的案卷（见 homePage/Bookshelf）。
  * 样式层：write-hub-v2.css（token 依赖 home-v2.css）。
  */
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { ArrowRight, Loader2, Plus, Upload } from 'lucide-react';
 import Sidebar, { type SidebarKey } from './Sidebar';
 import { Bookshelf } from './homePage/Bookshelf';
 import { useStoryShelf } from '../hooks/useStoryShelf';
-import NewScriptDialog from './NewScriptDialog';
 import { type Story } from '../api';
 import './write-hub-v2.css';
 
@@ -17,6 +16,8 @@ interface Props {
   onSelectStory: (story: Story) => void;
   onOpenApiKey: () => void;
   onNavigate: (key: SidebarKey) => void;
+  /** 打开 AI 一句话建书向导（短剧入口复用，预选短剧） */
+  onOpenGenWrite: (p: { prompt: string; genre: string; audience: string; length: string }) => void;
 }
 
 const SHEETS: Array<{
@@ -43,9 +44,9 @@ const SHEETS: Array<{
   {
     mode: 'script',
     glyph: '劇',
-    title: '剧本写作',
-    desc: '从点子到成剧：骨架五件套 + 逐集写剧本，爽点节奏有质量门把关',
-    go: '立一个新剧本',
+    title: '短剧写作',
+    desc: '从点子到成剧：骨架五件套 + 逐集写短剧，爽点节奏有质量门把关',
+    go: '立一部新短剧',
   },
 ];
 
@@ -55,9 +56,8 @@ function formatWords(n: number): string {
   return `${n.toLocaleString()} 字`;
 }
 
-export default function WriteHubPage({ onSelectStory, onOpenApiKey, onNavigate }: Props) {
+export default function WriteHubPage({ onSelectStory, onOpenApiKey, onNavigate, onOpenGenWrite }: Props) {
   const shelf = useStoryShelf(onSelectStory);
-  const [showNewScript, setShowNewScript] = useState(false);
 
   const totalWords = useMemo(
     () => shelf.stories.reduce((sum, s) => sum + (s.total_words ?? 0), 0),
@@ -109,7 +109,11 @@ export default function WriteHubPage({ onSelectStory, onOpenApiKey, onNavigate }
                 <button
                   key={mode}
                   className="wr2-sheet"
-                  onClick={() => (mode === 'script' ? setShowNewScript(true) : shelf.openNew(mode))}
+                  onClick={() =>
+                    mode === 'script'
+                      ? onOpenGenWrite({ prompt: '', genre: '', audience: '', length: '短剧' })
+                      : shelf.openNew(mode)
+                  }
                 >
                   <span className="wr2-sheet-glyph">{glyph}</span>
                   <div className="wr2-sheet-lines" />
@@ -156,12 +160,6 @@ export default function WriteHubPage({ onSelectStory, onOpenApiKey, onNavigate }
         </div>
 
         {shelf.dialogs}
-
-        <NewScriptDialog
-          open={showNewScript}
-          onClose={() => setShowNewScript(false)}
-          onCreated={(story) => onSelectStory(story)}
-        />
       </main>
     </div>
   );

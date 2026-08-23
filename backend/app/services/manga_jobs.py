@@ -23,6 +23,7 @@ from pathlib import Path
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from app.core.background import spawn
 from app.core.database import SessionLocal
 from app.core.logging import get_logger
 from app.models.manga import MangaImage, MangaJob, MangaJobStatus
@@ -122,7 +123,7 @@ async def start_or_attach_job(payload: MangaJobInput, db: Session) -> MangaJob:
         broker = _JobBroker(chapter_id=payload.chapter_id)
         _BROKERS[payload.chapter_id] = broker
 
-        asyncio.create_task(_run_job(job.id, payload, broker))
+        spawn(_run_job(job.id, payload, broker), name=f"manga-job-{job.id}")
         return job
 
 

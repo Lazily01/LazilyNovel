@@ -9,9 +9,9 @@ from app.core.logging import get_logger
 
 logger = get_logger("services.search")
 
-SNIPPET_CONTEXT_BEFORE = 40
-SNIPPET_CONTEXT_AFTER = 120
-SNIPPETS_PER_CHAPTER = 3
+SNIPPET_CONTEXT_BEFORE = 30
+SNIPPET_CONTEXT_AFTER = 70
+SNIPPETS_PER_CHAPTER = 12
 
 
 def _html_to_text(html: str) -> str:
@@ -107,3 +107,116 @@ def search_chapters(
 
     results.sort(key=lambda r: (-r["hit_count"], r["chapter_number"]))
     return results[:limit]
+
+
+def _replace_in_text_nodes(html: str, needle: str, replacement: str, max_count: int = 0) -> tuple[str, int]:
+    """只在 HTML 文本节点内做大小写不敏感替换，不动标签与属性。
+
+    max_count=0 表示不限制。返回 (新 HTML, 实际替换数)。
+    不用正则做替换（replacement 里的 \\1 等会被解释成反向引用），
+    逐处 find 替换；替换后指针前移，replacement 含 needle 也不会死循环。
+    """
+    if not html or not needle:
+        return html, 0
+    parts = re.split(r"(<[^>]*>)", html)
+    low_needle = needle.lower()
+    replaced = 0
+    out: list[str] = []
+    for part in parts:
+        if not part or part.startswith("<"):
+            out.append(part)
+            continue
+        text = part
+        low = text.lower()
+        pos = 0
+        while True:
+            idx = low.find(low_needle, pos)
+            if idx == -1 or (max_count and replaced >= max_count):
+                break
+            text = text[:idx] + replacement + text[idx + len(needle):]
+            low = text.lower()
+            pos = idx + len(replacement)
+            replaced += 1
+        out.append(text)
+    return "".join(out), replaced
+
+
+def _count_in_html(html: str, needle: str) -> int:
+    return _html_to_text(html).lower().count(needle.lower())
+
+
+def replace_chapters(
+    db: Session,
+    story_id: int,
+    query: str,
+    replacement: str,
+    *,
+    mode: str = "all",
+) -> dict:
+    """在作品章节正文里查找替换（大小写不敏感，只在文本节点内动刀）。
+
+    mode='next'：按章节号升序替换第一处命中（逐条替换，配合前端「替换」按钮连点）；
+    mode='all'：一键替换全书所有命中。
+
+    服务层只计算，不写库；返回 changed 明细由路由层落地（版本快照 + commit）。
+    """
+    from app.models.chapter import Chapter
+
+    needle = query.strip()
+    if not needle:
+        return {"done": False, "total_replaced": 0, "chapters": [], "changed": []}
+    if any(ch in needle for ch in "<>&"):
+        # 这些字符会把 HTML 实体/标签替换坏（如 &amp; 中的 &），不支持
+        return {"done": False, "total_replaced": 0, "chapters": [], "changed": []}
+
+    chapters = (
+        db.query(Chapter)
+        .filter(Chapter.story_id == story_id)
+        .order_by(Chapter.chapter_number)
+        .all()
+    )
+
+    changed: list[dict] = []
+    for ch in chapters:
+        new_html, n = _replace_in_text_nodes(
+            ch.novel_content or "",
+            needle,
+            replacement,
+            max_count=1 if mode == "next" else 0,
+        )
+        if not n:
+            continue
+        changed.append({
+            "chapter_id": ch.id,
+            "chapter_number": ch.chapter_number,
+            "title": (ch.title or "").strip(),
+            "replaced": n,
+            "novel_content": new_html,
+        })
+        if mode == "next":
+            break
+
+    if not changed:
+        return {"done": False, "total_replaced": 0, "chapters": [], "changed": []}
+
+    total = sum(item["replaced"] for item in changed)
+    result: dict = {
+        "done": True,
+        "total_replaced": total,
+        "chapters": [
+            {"chapter_id": item["chapter_id"], "chapter_number": item["chapter_number"], "replaced": item["replaced"]}
+            for item in changed
+        ],
+        "changed": changed,
+    }
+
+    if mode == "next":
+        first = changed[0]
+        by_id = {ch.id: ch.novel_content or "" for ch in chapters}
+        by_id[first["chapter_id"]] = first["novel_content"]
+        result["chapter_id"] = first["chapter_id"]
+        result["chapter_number"] = first["chapter_number"]
+        result["title"] = first["title"]
+        result["remaining"] = sum(_count_in_html(html, needle) for html in by_id.values())
+
+    return result
