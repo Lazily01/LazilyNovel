@@ -609,6 +609,16 @@ function VolumeNode({
     () => [...chapters].sort((a, b) => a.chapter_number - b.chapter_number),
     [chapters],
   );
+  // 已写 / 待写分组：建书会预建空章占位，待写章折叠为一条，防刷屏
+  const writtenChapters = useMemo(
+    () => sortedChapters.filter((c) => (c.novel_content ?? '').trim().length > 0),
+    [sortedChapters],
+  );
+  const pendingChapters = useMemo(
+    () => sortedChapters.filter((c) => !(c.novel_content ?? '').trim()),
+    [sortedChapters],
+  );
+  const [showPending, setShowPending] = useState(false);
 
   const commitRename = () => {
     const title = tmpTitle.trim();
@@ -717,7 +727,7 @@ function VolumeNode({
                 </button>
               ) : (
                 <div className="space-y-0.5">
-                  {sortedChapters.map((chapter) => (
+                  {writtenChapters.map((chapter) => (
                     <ChapterRow
                       key={chapter.id}
                       chapter={chapter}
@@ -729,6 +739,33 @@ function VolumeNode({
                       onDelete={onDeleteChapter}
                     />
                   ))}
+                  {pendingChapters.length > 0 && (
+                    <>
+                      <button
+                        onClick={() => setShowPending((v) => !v)}
+                        className="w-full text-left text-[11px] text-stone-400 hover:text-emerald-600 px-2 py-1 rounded transition"
+                      >
+                        {showPending ? '▾' : '▸'} 待写 {pendingChapters.length} {unit}
+                        （第{pendingChapters[0].chapter_number}~{pendingChapters[pendingChapters.length - 1].chapter_number}章）
+                      </button>
+                      {showPending && (
+                        <div className="space-y-0.5 opacity-50 hover:opacity-100">
+                          {pendingChapters.map((chapter) => (
+                            <ChapterRow
+                              key={chapter.id}
+                              chapter={chapter}
+                              unit={unit}
+                              active={chapter.id === currentChapterId}
+                              synced={syncedChapters?.has(chapter.chapter_number) ?? false}
+                              onPick={onPickChapter}
+                              onRename={onRenameChapter}
+                              onDelete={onDeleteChapter}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
               )}
             </motion.div>

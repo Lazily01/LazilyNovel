@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { BookOpenText } from 'lucide-react';
 import type { SidebarKey } from './components/Sidebar';
@@ -32,6 +33,7 @@ function App() {
   const isMobile = useIsMobile();
   const [skin, setSkin] = useSkin();
   const [skinMenuOpen, setSkinMenuOpen] = useState(false);
+  const routerNavigate = useNavigate();
 
   const nav = useStoryNavigation();
   const { confirm, setConfirm, clearConfirm } = useConfirmDialog();
@@ -268,13 +270,24 @@ function App() {
     );
   }
 
-  // ─── Lab：实验室（漫画 / TTS / 短剧 等实验功能） ──
+  // ─── Lab：实验室（漫画 / 有声书 / 短剧 + 世界观实验） ──
   if (nav.view === 'lab') {
     return (
       <>
         <LabPage
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
+          onOpenWorldExp={(storyId, tab) => routerNavigate(`/world/${storyId}?tab=${tab}`)}
+          onOpenScriptStory={(storyId) => {
+            void (async () => {
+              try {
+                const story = await getStory(storyId);
+                await nav.enterStory(story, 1);
+              } catch {
+                toast.error('打开剧本作品失败');
+              }
+            })();
+          }}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -349,6 +362,10 @@ function App() {
           view={nav.view}
           onGoHome={nav.goHome}
           onOpenWorld={() => nav.story && nav.enterAnalysisDetail(nav.story.id)}
+          onGoChapter={(num) => {
+            const ch = nav.chapters.find((c) => c.chapter_number === num);
+            if (ch) nav.selectChapterById(ch.id);
+          }}
           skin={skin}
           onSkinChange={setSkin}
           skinMenuOpen={skinMenuOpen}

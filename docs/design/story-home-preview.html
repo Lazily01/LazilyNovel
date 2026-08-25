@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>作品主页 · 设计预览（人物→规划→状态）</title>
+<style>
+  :root {
+    --c-bg:#f6f2e9; --c-surface:#fdfcf7; --c-surface-soft:#f4efe4;
+    --c-border:#e6dfcf; --c-border-strong:#d5ccb6;
+    --c-text:#23211d; --c-text-soft:#6b6557; --c-text-mute:#a49d8c;
+    --c-brand:#10b981; --c-brand-hover:#059669; --c-brand-soft:#d1fae5; --c-brand-faint:#ecfdf5;
+    --c-warning:#f59e0b; --c-danger:#ef4444;
+    --font-display:'Source Han Serif SC','Noto Serif SC','Songti SC','STSong',serif;
+    --font-sans:-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#e9e4d7;font-family:var(--font-sans);color:var(--c-text);padding:36px 20px;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:980px;margin:0 auto}
+  .hint{position:sticky;top:10px;z-index:50;background:var(--c-text);color:var(--c-surface);font-size:12px;padding:10px 16px;border-radius:10px;margin-bottom:18px;box-shadow:0 8px 24px rgb(35 33 29/.18)}
+  .hint b{font-weight:700}
+
+  /* ── 书页头 ── */
+  .masthead{background:var(--c-surface);border:1px solid var(--c-border);border-radius:16px;padding:22px 26px;margin-bottom:16px;display:flex;align-items:center;gap:16px}
+  .cover{width:72px;height:96px;border-radius:6px;background:linear-gradient(160deg,var(--c-brand-hover),#0b5e46);display:grid;place-items:center;color:#fff;font-family:var(--font-display);font-size:24px;font-weight:700;box-shadow:0 6px 16px rgb(11 94 70/.3);flex-shrink:0}
+  .mast-info{flex:1;min-width:0}
+  .mast-title{font-family:var(--font-display);font-size:22px;font-weight:700;letter-spacing:.03em}
+  .mast-sub{font-size:12px;color:var(--c-text-mute);margin-top:4px}
+  .mast-chips{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+  .mchip{font-size:10.5px;padding:3px 10px;border-radius:999px;border:1px solid var(--c-border);background:var(--c-surface-soft);color:var(--c-text-soft)}
+  .mast-ops{display:flex;gap:8px;flex-direction:column;align-items:flex-end}
+  .mbtn{display:inline-flex;align-items:center;gap:5px;padding:6px 14px;border-radius:9px;font-size:12px;border:1px solid var(--c-border);background:var(--c-surface);color:var(--c-text-soft);cursor:pointer}
+  .mbtn.solid{background:var(--c-text);color:var(--c-surface);border-color:var(--c-text);font-weight:600}
+
+  /* ── 区块 ── */
+  section{margin-bottom:22px}
+  .sec-head{display:flex;align-items:baseline;gap:10px;margin-bottom:12px}
+  .sec-no{font-family:var(--font-display);font-size:13px;font-weight:700;color:var(--c-text-mute);letter-spacing:.1em}
+  .sec-title{font-family:var(--font-display);font-size:18px;font-weight:700;letter-spacing:.05em}
+  .sec-note{font-size:11.5px;color:var(--c-text-mute)}
+
+  /* 人物卡 */
+  .cast-grid{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:12px}
+  .pcard{border:1px solid var(--c-border);border-radius:13px;background:var(--c-surface);padding:14px 16px;display:flex;flex-direction:column;gap:6px}
+  .pcard.lead{grid-row:span 2;background:var(--c-surface-soft)}
+  .p-top{display:flex;align-items:center;gap:9px}
+  .avatar{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-family:var(--font-display);font-size:15px;font-weight:700;flex-shrink:0}
+  .pname{font-family:var(--font-display);font-size:15px;font-weight:700}
+  .prole{font-size:10.5px;color:var(--c-text-mute);letter-spacing:.04em}
+  .ptag{margin-left:auto;font-size:10px;padding:2px 8px;border-radius:999px;border:1px solid var(--c-border);color:var(--c-text-mute)}
+  .ptag.main{background:var(--c-brand-faint);border-color:var(--c-brand-soft);color:var(--c-brand-hover);font-weight:600}
+  .pline{font-size:12px;line-height:1.75;color:var(--c-text-soft)}
+  .pline b{color:var(--c-text);font-weight:600}
+  .pmeta{display:flex;flex-wrap:wrap;gap:10px;font-size:10.5px;color:var(--c-text-mute);margin-top:2px}
+  .pmeta b{color:var(--c-text-soft);font-weight:600}
+
+  /* 篇纲卡（可点生成） */
+  .acts{display:flex;flex-direction:column;gap:10px}
+  .act{border:1px solid var(--c-border);border-radius:13px;background:var(--c-surface);overflow:hidden}
+  .act-head{display:flex;align-items:center;gap:12px;padding:13px 18px;background:var(--c-surface-soft);cursor:pointer}
+  .act-no{flex-shrink:0;width:32px;height:32px;border-radius:9px;background:var(--c-surface);border:1px solid var(--c-border-strong);display:grid;place-items:center;font-family:var(--font-display);font-size:14px;font-weight:700;color:var(--c-text-soft)}
+  .act-t{flex:1;min-width:0}
+  .act-name{font-family:var(--font-display);font-size:15px;font-weight:700}
+  .act-range{font-size:10.5px;color:var(--c-text-mute);margin-left:8px}
+  .act-line{font-size:11.5px;color:var(--c-text-soft);margin-top:3px}
+  .act-climax{font-size:11px;color:#92600a;margin-top:4px;line-height:1.6}
+  .write-btn{flex-shrink:0;display:inline-flex;align-items:center;gap:5px;padding:6px 14px;border-radius:9px;border:1px solid var(--c-brand);background:var(--c-brand-faint);color:var(--c-brand-hover);font-size:12px;font-weight:600;cursor:pointer}
+  .write-btn:hover{background:var(--c-brand);color:#fff}
+  .ch-list{padding:6px 18px 12px;border-top:1px solid var(--c-border)}
+  .ch-row{display:flex;align-items:center;gap:10px;padding:6px 0;font-size:12px;color:var(--c-text-soft)}
+  .ch-row .no{width:20px;text-align:right;color:var(--c-text-mute);font-family:var(--font-display);flex-shrink:0}
+  .ch-row .sum{color:var(--c-text-mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ch-row .gen{margin-left:auto;font-size:10.5px;padding:3px 9px;border-radius:7px;border:1px solid var(--c-border);background:var(--c-surface);color:var(--c-text-soft);cursor:pointer;flex-shrink:0}
+  .ch-row .gen:hover{border-color:var(--c-brand);color:var(--c-brand-hover)}
+  .ch-row.done .gen{color:var(--c-brand-hover);border-color:var(--c-brand-soft);background:var(--c-brand-faint)}
+
+  /* 状态 */
+  .status-grid{display:grid;grid-template-columns:1.2fr 1fr;gap:12px}
+  .scard{border:1px solid var(--c-border);border-radius:13px;background:var(--c-surface);padding:14px 16px}
+  .s-label{font-size:10.5px;color:var(--c-text-mute);letter-spacing:.08em;margin-bottom:8px}
+  .bar{height:8px;border-radius:999px;background:var(--c-border);overflow:hidden}
+  .bar-fill{height:100%;background:var(--c-brand);border-radius:999px;width:2.5%}
+  .s-num{display:flex;align-items:baseline;gap:6px;margin-top:6px}
+  .s-num .n{font-family:var(--font-display);font-size:24px;font-weight:700}
+  .s-num .u{font-size:11px;color:var(--c-text-mute)}
+  .fs-row{display:flex;align-items:center;gap:8px;padding:6px 0;font-size:12px;border-top:1px solid var(--c-border)}
+  .fs-row:first-child{border-top:none}
+  .fs-st{font-size:10px;padding:2px 8px;border-radius:999px;font-weight:600}
+  .fs-live{color:var(--c-brand-hover);background:var(--c-brand-faint)}
+  .fs-plan{color:var(--c-warning);background:rgb(245 158 11/.08)}
+  .fs-seed{color:var(--c-text);flex:1}
+  .fs-ch{color:var(--c-text-mute);font-size:11px}
+
+  /* 生成中浮层 */
+  .gen-pop{position:fixed;left:50%;top:46%;transform:translate(-50%,-50%);background:var(--c-surface);border:1px solid var(--c-border-strong);border-radius:13px;box-shadow:0 20px 50px rgb(35 33 29/.25);padding:16px 26px;display:flex;align-items:center;gap:12px;font-size:13px;z-index:99}
+  .spin{width:16px;height:16px;border:2px solid var(--c-brand-soft);border-top-color:var(--c-brand);border-radius:50%;animation:r 1s linear infinite}
+  @keyframes r{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hint">设计预览 · <b>作品主页</b>：建书完成后你看到的第一屏 = ①人物（先立人）→ ②规划（点篇纲卡直接生成章节）→ ③状态（进度/伏笔/滚动）。试试点「写本章」。</div>
+
+  <!-- 书页头 -->
+  <div class="masthead">
+    <div class="cover">上</div>
+    <div class="mast-info">
+      <div class="mast-title">《上门顶包，冰山总裁求我别走》</div>
+      <div class="mast-sub">外卖骑手林渊被误认成豪门上门女婿顶包入洞房，一夜觉醒医武传承…</div>
+      <div class="mast-chips">
+        <span class="mchip">长篇</span><span class="mchip">都市医武</span><span class="mchip">男频</span><span class="mchip">番茄</span><span class="mchip">1200章 × 2500字</span><span class="mchip">已写 30 章</span>
+      </div>
+    </div>
+    <div class="mast-ops">
+      <button class="mbtn solid">打开创作蓝图</button>
+      <button class="mbtn">进入世界观</button>
+    </div>
+  </div>
+
+  <!-- ① 人物 -->
+  <section>
+    <div class="sec-head"><span class="sec-no">01</span><span class="sec-title">人物</span><span class="sec-note">先立人 · 6 个角色 · 点卡片看全量DNA（动机/恐惧/弧线/习惯）</span></div>
+    <div class="cast-grid">
+      <div class="pcard lead">
+        <div class="p-top"><span class="avatar" style="background:var(--c-brand-faint);color:var(--c-brand-hover)">渊</span><span class="pname">林渊</span><span class="prole">主角 · 29岁事故重建师/外卖骑手</span><span class="ptag main">主角</span></div>
+        <div class="pline"><b>动机：</b>还清20万债务；查清父母"意外死亡"真相；让看不起他的人闭嘴</div>
+        <div class="pline"><b>恐惧：</b>自己做出的判断会把无辜者送进错误结论</div>
+        <div class="pline"><b>弧线：</b>从"只相信可验证事实"走向承认人的选择与承诺也是事实</div>
+        <div class="pline"><b>说话节奏：</b>短句、结论靠证据落地；压力越大越不解释完整过程</div>
+        <div class="pline"><b>标志动作：</b>放松时摸表冠；失控时会摘下手表却忘了自己已摘</div>
+        <div class="pmeta"><span>能力 <b>医武双修·内气外放</b></span><span>立场 <b>中立偏苏</b></span></div>
+      </div>
+      <div class="pcard">
+        <div class="p-top"><span class="avatar" style="background:rgb(245 158 11/.1);color:#92600a">晴</span><span class="pname">苏晚晴</span><span class="prole">正宫 · 豪门千金</span><span class="ptag main">正宫</span></div>
+        <div class="pline">冰山总裁，寒毒缠身；对林渊交易→信任→依赖→患得患失</div>
+        <div class="pmeta"><span>小动作 <b>折纸边</b></span><span>口头禅 <b>"你确定"</b></span></div>
+      </div>
+      <div class="pcard">
+        <div class="p-top"><span class="avatar" style="background:rgb(239 68 68/.08);color:var(--c-danger)">承</span><span class="pname">苏承业</span><span class="prole">第二篇对手</span><span class="ptag">反派</span></div>
+        <div class="pline">全知姿态摊牌邀约；下毒者+压报告者（未坐实，第二篇末才揭）</div>
+        <div class="pmeta"><span>习惯 <b>递名片式收买</b></span></div>
+      </div>
+      <div class="pcard">
+        <div class="p-top"><span class="avatar" style="background:var(--c-surface-soft);color:var(--c-text-soft)">敏</span><span class="pname">赵敏</span><span class="prole">亲信</span></div>
+        <div class="pline">隐忍暗恋 · 全书长线；"您到底是？"式迪化 + 克制心动</div>
+      </div>
+      <div class="pcard">
+        <div class="p-top"><span class="avatar" style="background:var(--c-surface-soft);color:var(--c-text-soft)">曼</span><span class="pname">林小曼</span><span class="prole">前女友</span></div>
+        <div class="pline">悔意→自我救赎→放下；不复合不洗白（第26章离场留信）</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ② 规划 -->
+  <section>
+    <div class="sec-head"><span class="sec-no">02</span><span class="sec-title">规划</span><span class="sec-note">再立事 · 点篇纲/章节直接生成正文 · 节拍伏笔自动注入</span></div>
+    <div class="acts">
+      <div class="act">
+        <div class="act-head">
+          <span class="act-no">一</span>
+          <div class="act-t">
+            <div><span class="act-name">都市初鸣</span><span class="act-range">1~30章 · 已写完</span></div>
+            <div class="act-line">得金手指、救总裁、打脸前女友、站稳脚跟</div>
+            <div class="act-climax">卷末爆点：顶包救总裁，苏晚晴一句"你……是谁"</div>
+          </div>
+          <button class="write-btn">✎ 续写本章</button>
+        </div>
+        <div class="ch-list">
+          <div class="ch-row done"><span class="no">1</span><span>送餐顶包</span><span class="sum">玉坠激活《长生医武诀》救寒毒…</span><span class="gen">已生成 ✓</span></div>
+          <div class="ch-row done"><span class="no">2</span><span>总裁查我</span><span class="sum">私人医生断言无救，林渊打脸…</span><span class="gen">已生成 ✓</span></div>
+          <div class="ch-row"><span class="no">31</span><span>大厦之约</span><span class="sum">应苏承业之约前往苏氏大厦…</span><span class="gen">写这章</span></div>
+        </div>
+      </div>
+      <div class="act">
+        <div class="act-head">
+          <span class="act-no">二</span>
+          <div class="act-t">
+            <div><span class="act-name">豪门漩涡</span><span class="act-range">31~100章 · 进行中</span></div>
+            <div class="act-line">卷入苏家内斗、对抗苏承业摊牌</div>
+            <div class="act-climax">卷末爆点：苏承业摊牌"看看你父亲当年掉下来的地方"</div>
+          </div>
+          <button class="write-btn">✎ 写本章</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ③ 状态 -->
+  <section>
+    <div class="sec-head"><span class="sec-no">03</span><span class="sec-title">状态</span><span class="sec-note">写一章滚一格 · 伏笔账本 · 创作纪律（写前注入）</span></div>
+    <div class="status-grid">
+      <div class="scard">
+        <div class="s-label">总体进度</div>
+        <div class="bar"><div class="bar-fill"></div></div>
+        <div class="s-num"><span class="n">30</span><span class="u">/ 1200 章 · 2.5% · 当前第2篇《豪门漩涡》</span></div>
+        <div style="margin-top:12px" class="s-label">续写入口 · 下一章</div>
+        <div style="font-size:12.5px;color:var(--c-text-soft);line-height:1.7">第31章《大厦之约》：应苏承业之约前往苏氏大厦，父亲坠楼处；内气外放巩固</div>
+        <div style="margin-top:12px" class="s-label">禁止提前</div>
+        <div style="font-size:11.5px;color:#92600a;line-height:1.7">不得提前坐实苏承业=下毒者（第二篇末才坐实）· 不得提前揭示第三势力身份</div>
+      </div>
+      <div class="scard">
+        <div class="s-label">伏笔账本</div>
+        <div class="fs-row"><span class="fs-st fs-live">已埋</span><span class="fs-seed">父母"意外身亡"真相</span><span class="fs-ch">第1章</span></div>
+        <div class="fs-row"><span class="fs-st fs-live">已埋</span><span class="fs-seed">玉坠=医武世家信物</span><span class="fs-ch">第1章</span></div>
+        <div class="fs-row"><span class="fs-st fs-plan">计划</span><span class="fs-seed">寒毒是人为</span><span class="fs-ch">第4章埋·第二篇收</span></div>
+        <div class="fs-row"><span class="fs-st fs-plan">计划</span><span class="fs-seed">苏承业=下毒者</span><span class="fs-ch">第3章埋·第二篇收</span></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="gen-pop" id="genpop" style="display:none"><span class="spin"></span><span id="gentext">正在生成《第31章 大厦之约》…</span></div>
+<script>
+  document.querySelectorAll('.write-btn,.gen').forEach(btn=>{
+    btn.addEventListener('click',e=>{
+      e.stopPropagation();
+      const pop=document.getElementById('genpop');
+      pop.style.display='flex';
+      document.getElementById('gentext').textContent='正在生成章节正文（蓝图锚点注入中）…';
+      setTimeout(()=>{ pop.style.display='none'; },2200);
+    });
+  });
+</script>
+</body>
+</html>

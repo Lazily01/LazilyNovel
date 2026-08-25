@@ -5,7 +5,7 @@ import asyncio
 import json
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.background import spawn
@@ -636,6 +636,87 @@ async def gen_materials(
     return sse_response(gen())
 
 
+# ─── /api/ai/parse-outline ────────────────────────
+class ParseOutlineIn(BaseModel):
+    raw_text: str = Field(min_length=1, max_length=50_000)
+
+
+@router.post("/ai/parse-outline")
+async def parse_outline(
+    payload: ParseOutlineIn,
+    cfg: TextModelConfig = Depends(get_text_config),
+):
+    """把任意格式的大纲文本解析成卷章结构（LLM 结构化，无正则猜格式）。
+
+    返回 {volumes: [{volume, chapters: [{name, summary}]}]}，供导入落库或预览。
+    """
+    from app.services.outline_service import parse_outline_text
+
+    volumes = await parse_outline_text(payload.raw_text, cfg)
+    return {
+        "volumes": volumes,
+        "volume_count": len(volumes),
+        "chapter_count": sum(len(v.get("chapters") or []) for v in volumes),
+    }
+
+
+# ─── /api/ai/parse-bible ─────────────────────────
+class ParseBibleIn(BaseModel):
+    raw_text: str = Field(min_length=1, max_length=50_000)
+
+
+@router.post("/ai/parse-bible")
+async def parse_bible(
+    payload: ParseBibleIn,
+    cfg: TextModelConfig = Depends(get_text_config),
+):
+    """把任意格式的设定材料（宪章/角色/伏笔/世界观）整理成故事圣经 JSON。"""
+    from app.services.outline_service import parse_bible_text
+
+    bible = await parse_bible_text(payload.raw_text, cfg)
+    return {
+        "bible": bible,
+        "protagonist": bool(bible.get("protagonist")),
+        "world_rules_count": len(bible.get("world_rules") or []),
+        "cast_count": len(bible.get("supporting_cast") or []),
+        "foreshadowing_count": len(bible.get("foreshadowing_plan") or []),
+    }
+
+
+# ─── /api/ai/parse-blueprint ─────────────────────
+class ParseBlueprintIn(BaseModel):
+    materials: dict[str, str] = Field(default_factory=dict)
+    length_type: str = "long"
+
+
+@router.post("/ai/parse-blueprint")
+async def parse_blueprint(
+    payload: ParseBlueprintIn,
+    cfg: TextModelConfig = Depends(get_text_config),
+):
+    """把多份创作材料（总体结构/卷章大纲/节拍表/角色DNA/进度汇总）解析为完整蓝图 JSON。
+
+    materials 键名自定义（如「总体结构」「第一卷50章大纲」），值粘贴对应材料；
+    返回 {blueprint, stats}，前端预览后 PUT /api/stories/{id}/blueprint 落库。
+    """
+    from app.services.blueprint_service import parse_blueprint_materials
+
+    blueprint = await parse_blueprint_materials(
+        payload.materials or {}, cfg, payload.length_type
+    )
+    return {
+        "blueprint": blueprint,
+        "stats": {
+            "acts": len(blueprint.get("acts") or []),
+            "beats": len(blueprint.get("beats") or []),
+            "foreshadowing": len(blueprint.get("foreshadowing") or []),
+            "characters": len(blueprint.get("characters_state") or []),
+            "rules": len(blueprint.get("rules") or []),
+            "discipline": len(blueprint.get("discipline") or []),
+        },
+    }
+
+
 # ─── /api/ai/apply-outline ────────────────────────
 class ApplyOutlineIn(BaseModel):
     title: str = ""
@@ -693,6 +774,7 @@ async def apply_outline(
     outline_nodes: list[dict] = []
     node_order = 0
     chapter_index = 0
+    bp_volumes: list[dict] = []
     for vi, vol in enumerate(payload.outline, 1):
         volume_title = (vol.get("volume") or f"第{vi}卷").strip()
         v = VolumeModel(
@@ -705,6 +787,8 @@ async def apply_outline(
         vid = f"n_v{vi}"
         outline_nodes.append({"id": vid, "text": volume_title, "order": node_order, "parentId": None})
         node_order += 1
+        bp_vol = {"volume": volume_title, "chapters": []}
+        bp_volumes.append(bp_vol)
         for ch in vol.get("chapters", []):
             chapter_index += 1
             from app.models.chapter import Chapter as ChapterModel
@@ -727,6 +811,7 @@ async def apply_outline(
                 "parentId": vid,
             })
             node_order += 1
+            bp_vol["chapters"].append({"number": chapter_index, "name": ch_name, "summary": ch_summary})
     if outline_nodes:
         story.plots = serialize_outline(outline_nodes)
 
@@ -745,6 +830,60 @@ async def apply_outline(
             payload=bible_text,
             findings_count=0,
         ))
+
+    # 创作蓝图：向导素材（圣经+大纲）零 LLM 落库——一句话建书就有蓝图
+    from app.services.blueprint_service import blueprint_from_materials
+    from app.services import story_service as _bp_svc
+
+    _bp_wc = None
+    if isinstance(payload.bible, dict):
+        _wc = payload.bible.get("word_count")
+        if isinstance(_wc, (int, float)) and _wc > 0:
+            _bp_wc = int(_wc)
+    _bp = blueprint_from_materials(
+        payload.bible or None,
+        bp_volumes,
+        [],
+        length_type=story.length_type or "long",
+        target_words=_bp_wc,
+    )
+    _bp["spec"]["total_chapters"] = chapter_index
+    _bp["progress"]["written_chapters"] = 0
+    _bp["progress"]["next_entry"] = "第1章"
+    if bp_volumes and bp_volumes[0]["chapters"]:
+        _bp["progress"]["current_volume"] = bp_volumes[0]["volume"]
+    _bp_svc.save_story_blueprint(db, story.id, _bp)
+
+    # 一句话建书 → 完整蓝图：后台 AI 整理（圣经+大纲 → 10区块全量），失败静默保留骨架
+    async def _spawn_full_blueprint():
+        from app.core.database import SessionLocal as _SL
+        from app.services.blueprint_service import parse_blueprint_materials
+
+        try:
+            bible_txt = json.dumps(payload.bible, ensure_ascii=False) if payload.bible else ""
+            outline_txt = "\n\n".join(
+                f"### {v.get('volume', '')}\n" + "\n".join(
+                    f"- {c.get('name', '')}：{c.get('summary', '')}"
+                    for c in (v.get("chapters") or []) if isinstance(c, dict)
+                )
+                for v in bp_volumes if isinstance(v, dict)
+            )
+            mats: dict[str, str] = {}
+            if bible_txt:
+                mats["总体结构"] = bible_txt
+            if outline_txt:
+                mats["卷章大纲"] = outline_txt
+            if not mats:
+                return
+            full = await parse_blueprint_materials(mats, cfg, story.length_type or "long")
+            with _SL() as _db:
+                _bp_svc.save_story_blueprint(_db, story.id, full)
+                _db.commit()
+            logger.info("建书后完整蓝图已生成 story=%s", story.id)
+        except Exception as _exc:  # noqa: BLE001 失败保留骨架，不阻塞建书
+            logger.warning("建书完整蓝图生成失败 story=%s: %s", story.id, _exc)
+
+    spawn(_spawn_full_blueprint(), name=f"blueprint-full-{story.id}")
 
     # 创作材料生成（novel-writer 规范）：角色DNA档案 + 情绪节拍表 + 确认表。
     # 失败静默降级（材料可之后在工作流页手动补），不阻断建书。

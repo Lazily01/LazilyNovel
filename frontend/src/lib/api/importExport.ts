@@ -89,6 +89,7 @@ export function importNovelText(payload: {
   description?: string;
   build_graph?: boolean;
   outline?: string;
+  bible?: Record<string, unknown>;
 }): Promise<ImportNovelResult> {
   return request('/api/stories/import-novel', { method: 'POST', body: payload, timeoutMs: 120_000 });
 }
@@ -102,6 +103,7 @@ export function importNovelFile(
     description?: string;
     build_graph?: boolean;
     outline?: string;
+    bible?: Record<string, unknown>;
   },
 ): Promise<ImportNovelResult> {
   const form = new FormData();
@@ -111,6 +113,8 @@ export function importNovelFile(
   if (payload.era) form.append('era', payload.era);
   if (payload.description) form.append('description', payload.description);
   if (payload.build_graph) form.append('build_graph', 'true');
+  if (payload.outline) form.append('outline', payload.outline);
+  if (payload.bible) form.append('bible', JSON.stringify(payload.bible));
   return request('/api/stories/import-novel-file', { method: 'POST', body: form, timeoutMs: 180_000 });
 }
 

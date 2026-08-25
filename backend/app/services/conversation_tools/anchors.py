@@ -8,23 +8,51 @@ from app.core.logging import get_logger
 from .textutils import _extract_md_section, _extract_volume_beats, _split_chapter_node
 
 logger = get_logger("services.conversation_tools.anchors")
+
+
+def _alias_match_keys(name: str, aliases: dict) -> set[str]:
+    """角色名 + 别名展开（匹配用：苏承业 → {苏承业, 苏总, 苏董}）。"""
+    keys = {name}
+    for a in (aliases or {}).get(name, []) or []:
+        if isinstance(a, str) and a.strip() and len(a.strip()) >= 2:
+            keys.add(a.strip())
+    return keys
+
+
 async def _build_writing_anchors(
     story_id: int,
     summary: str,
     prev_ending: str,
     protagonist_name: str = "",
+    chapter_number: int | None = None,
 ) -> str:
-    """从世界观图谱聚合写作锚点（写前注入，防人设/设定越写越飘）。
+    """聚合写作锚点（写前注入，防人设/设定越写越飘）。
 
-    零 LLM 成本：全部是本地事实层读取（角色档案/未收伏笔/活跃冲突/近期事件）。
-    角色出场纪律：只注入「本章概要/上一章结尾实际出现」的角色 + 主角；
-    不再退化注入全角色名单——未登场角色（尤其大反派）不得提前出场。
-    图谱为空或读取失败时静默返回空串，绝不阻塞写作。
+    权重：创作蓝图为主菜（作者意图+状态），图谱事实为配菜（最小集：规范名/概念/角色现状）。
+    零 LLM 成本：全部本地读取；失败静默降级，绝不阻塞写作。
     """
+    blueprint_lines: list[str] = []
+    # 上章实际在场名单（事实层 participants）：出场纪律第一优先级，蓝图/图谱共用
+    participants: set[str] = set()
+    if chapter_number:
+        try:
+            from app.services import memory_facts as _mf
+
+            participants = await _mf.get_chapter_participants(story_id, chapter_number - 1)
+        except Exception:
+            participants = set()
+    try:
+        blueprint_lines = await _build_blueprint_anchor(
+            story_id, chapter_number, protagonist_name, f"{summary}\n{prev_ending}", participants
+        )
+    except Exception as exc:
+        logger.warning("蓝图锚点构建失败 story=%s: %s", story_id, exc)
+
     try:
         from app.services import memory_facts
 
-        world = await memory_facts.get_story_world_state(story_id)
+        # 图谱配菜：只取近 100 章事实（窗口化，防 1200 章全量膨胀）
+        world = await memory_facts.get_story_world_state(story_id, last_n=100)
         characters = world.get("characters") or []
         if not any([
             characters,
@@ -33,7 +61,9 @@ async def _build_writing_anchors(
             world.get("recent_events"),
             world.get("concepts"),
         ]):
-            return ""
+            if not blueprint_lines:
+                return ""
+            return "\n".join(f"- {ln}" for ln in blueprint_lines)[:1800]
 
         lines: list[str] = []
         # 0. 世界观规则/核心冲突（建书种子 + 正文抽取的概念，图谱单一来源）
@@ -45,18 +75,26 @@ async def _build_writing_anchors(
         ]
         if rule_bits:
             lines.append("世界观设定：" + "；".join(rule_bits[:5]))
-        # 1. 角色规范名清单（全书）：只给名字、不给剧情/关系，锁死名字防漂移。
-        #    出场纪律仍由「本章在场角色」控制，这里只约束命名一致性。
-        all_names = [
+        # 在场名单：主角 + 上章 participants + 概要/上章结尾文本匹配（出场纪律三源合一）
+        source = f"{summary}\n{prev_ending}"
+        present_set: set[str] = set(participants)
+        if protagonist_name:
+            present_set.add(protagonist_name)
+        for c in characters:
+            nm = str(c.get("name", "")).strip()
+            if len(nm) >= 2 and nm in source:
+                present_set.add(nm)
+        # 1. 角色规范名清单：只约束「在场角色」的命名一致性（全书名单会让 AI 提前用未来角色）
+        present_names = [
             str(c.get("name", "")).strip()
             for c in characters
-            if len(str(c.get("name", "")).strip()) >= 2
-        ][:20]
-        if all_names:
+            if str(c.get("name", "")).strip() in present_set
+        ][:10]
+        if present_names:
             lines.append(
-                "角色规范名（全书已有角色，正文出现时必须用规范名，"
+                "角色规范名（本章在场角色，正文必须用规范名，"
                 "禁止用「女孩/男人/老人」等泛称替代已命名角色；要引入新角色必须给出明确的新名字）："
-                + "、".join(all_names)
+                + "、".join(present_names)
             )
         # 作者固化设定（update_character_trait 写入）：注入对应角色，作者反馈不丢失
         trait_map: dict[str, str] = {}
@@ -76,13 +114,9 @@ async def _build_writing_anchors(
                         trait_map[k] = t
         except Exception:
             pass
-        # 1. 角色锚：主角 + 本章概要/上一章结尾中实际出现的角色（最多 4 个）
-        source = f"{summary}\n{prev_ending}"
-        present = [
-            c.get("name", "") for c in characters
-            if len(c.get("name", "")) >= 2 and c.get("name") in source
-        ][:4]
-        # 主角不在匹配名单里时补到最前（每章都在场）
+        # 2. 角色锚：主角 + 在场名单中的角色（最多 4 个），带现状与关系
+        present = [nm for nm in present_names][:4]
+        # 主角不在名单里时补到最前（每章都在场）
         if protagonist_name and protagonist_name not in present:
             present = [protagonist_name, *present][:4]
         for name in present:
@@ -126,11 +160,132 @@ async def _build_writing_anchors(
                 "近期事件：" + "；".join((e.get("fact") or "")[:60] for e in events)
             )
         if not lines:
-            return ""
-        return "\n".join(f"- {ln}" for ln in lines)[:1500]
+            if not blueprint_lines:
+                return ""
+            return "\n".join(f"- {ln}" for ln in blueprint_lines)[:1800]
+        # 蓝图主菜放在最前：作者意图优先于图谱事实
+        if blueprint_lines:
+            lines = blueprint_lines + lines
+        return "\n".join(f"- {ln}" for ln in lines)[:1800]
     except Exception as exc:
         logger.warning("写作锚点构建失败 story=%s: %s", story_id, exc)
         return ""
+
+
+def _append_beat_lines(lines: list[str], chapters: list[dict], chapter_number: int) -> None:
+    """章节节拍：相邻章名+概要（放锚点注入）。"""
+    near = [
+        c for c in chapters
+        if c.get("number") and abs(c["number"] - chapter_number) <= 2
+    ][:3]
+    for c in near:
+        text = str(c.get("name") or "")
+        if c.get("summary"):
+            text += f"：{str(c['summary'])[:60]}"
+        lines.append(f"章节节拍：{text}")
+
+
+async def _build_blueprint_anchor(
+    story_id: int,
+    chapter_number: int | None,
+    protagonist_name: str = "",
+    source_text: str = "",
+    participants: set[str] | None = None,
+) -> list[str]:
+    """蓝图主菜：作者规划 + 写作状态（当前卷/本章节拍/伏笔埋收/禁止提前/纪律）。
+
+    人物出场纪律：只注入「主角 + 本章概要/上一章结尾实际出现」的角色——
+    蓝图人物状态是全书全集（含未来人物），全量注入会让 AI 提前写出未登场角色
+    （孙姨/陈四海等），漫画生图也会被带偏。零 LLM 成本；蓝图不存在返回空列表。
+    """
+    from app.core.database import SessionLocal
+    from app.services import story_service
+
+    with SessionLocal() as db:
+        bp = story_service.get_story_blueprint(db, story_id)
+    if not bp:
+        return []
+
+    lines: list[str] = []
+    progress = bp.get("progress") or {}
+
+    if progress.get("current_act"):
+        lines.append(f"当前篇：{progress['current_act']}")
+    if progress.get("current_volume"):
+        lines.append(f"当前卷：{progress['current_volume']}")
+    if progress.get("next_entry"):
+        lines.append(f"下一章方向：{str(progress['next_entry'])[:120]}")
+    for g in (progress.get("next_goals") or [])[:3]:
+        lines.append(f"近期目标：{str(g)[:80]}")
+
+    # 本章要讲什么故事 + 章节节拍（契约形态：long 篇→卷→章；short/script 单 act 平铺）
+    if chapter_number:
+        is_long = (bp.get("length_type") or "long") == "long"
+        for act in bp.get("acts") or []:
+            if is_long:
+                for vol in act.get("volumes") or []:
+                    rng = vol.get("range") or [0, 0]
+                    if not (rng[0] <= chapter_number <= rng[1]):
+                        continue
+                    for c in (vol.get("chapters") or []):
+                        if c.get("number") == chapter_number and c.get("story"):
+                            lines.append(f"本章要讲的故事：{str(c['story'])[:200]}")
+                            break
+                    if vol.get("goal"):
+                        lines.append(f"本卷目标：{str(vol['goal'])[:100]}")
+                    _append_beat_lines(lines, vol.get("chapters") or [], chapter_number)
+                    break
+                break
+            act_range = act.get("range") or [0, 0]
+            if not (act_range[0] <= chapter_number <= act_range[1]):
+                continue
+            for c in (act.get("chapters") or []):
+                if c.get("number") == chapter_number and c.get("story"):
+                    lines.append(f"本章要讲的故事：{str(c['story'])[:200]}")
+                    break
+            _append_beat_lines(lines, act.get("chapters") or [], chapter_number)
+            break
+
+    # 本章伏笔埋收 + 回收预警窗口（payoff 临近 5 章内提前铺垫，防"到点才想起来"）
+    for f in bp.get("foreshadowing") or []:
+        seed = str(f.get("seed") or "")
+        setup = f.get("setup_chapter")
+        payoff = f.get("payoff_chapter")
+        resolved = str(f.get("status") or "") == "resolved"
+        if chapter_number and setup == chapter_number:
+            lines.append(f"本章要埋的伏笔：{seed[:60]}")
+        if chapter_number and payoff == chapter_number and not resolved:
+            lines.append(f"本章要回收的伏笔：{seed[:60]} → {str(f.get('payoff') or '')[:60]}")
+        elif chapter_number and payoff and not resolved:
+            gap = int(payoff) - chapter_number
+            if 0 < gap <= 5:
+                lines.append(f"即将回收的伏笔（还有 {gap} 章，注意铺垫）：{seed[:60]}")
+
+    # 人物状态：只注入「主角 + 上章实际在场」的角色（出场纪律，防提前登场/漏带）
+    # 在场判定优先级：事实层 participants > 概要/上章结尾文本匹配（含别名归一）
+    aliases = bp.get("aliases") or {}
+    present_names = {protagonist_name} if protagonist_name else set()
+    present_names |= participants or set()
+    for c in bp.get("characters_state") or []:
+        nm = str(c.get("name") or "")
+        if any(k in source_text for k in _alias_match_keys(nm, aliases)):
+            present_names.add(nm)
+    for c in (bp.get("characters_state") or [])[:8]:
+        nm = str(c.get("name") or "")
+        if nm in present_names:
+            lines.append(f"人物状态：{nm}——{str(c.get('state') or '')[:60]}")
+
+    # 禁止提前（最高优先级约束）
+    for f in (progress.get("forbidden") or [])[:4]:
+        lines.append(f"禁止提前：{str(f)[:100]}")
+
+    # 创作纪律（前3条）
+    for d in (bp.get("discipline") or [])[:3]:
+        lines.append(f"创作纪律：{str(d)[:100]}")
+
+    return lines
+
+
 def _build_cold_start_seed(story, chapter_number: int, leaf_texts: list[str]) -> str:
     """冷启动世界观种子：图谱还未建（新书首章）时，用向导确认过的
     开篇概要 + 后续章节大纲锚定首章——概要就是第一份世界观。

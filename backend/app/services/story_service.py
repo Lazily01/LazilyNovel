@@ -219,3 +219,261 @@ def parse_asset_group_name(body: dict, fallback: str = "设定组") -> str:
     if not isinstance(raw, str):
         raise BadRequest("name must be a string")
     return (raw.strip() or fallback)[:120]
+
+
+# ─── 每章目标字数：单一事实源 = 故事圣经 word_count ──────────────
+# 向导建书时固化进 bible；导入书时按拆章结果测算中位数写入；
+# 写章链路（conversation_tools/anchors._bible_word_count）统一从这里读。
+CHAPTER_WORD_MIN = 500
+CHAPTER_WORD_MAX = 20_000
+
+
+def get_bible_word_count(db: Session, story_id: int) -> int | None:
+    """读最新故事圣经的每章目标字数，无则 None。"""
+    bible = get_story_bible(db, story_id)
+    if not bible:
+        return None
+    wc = bible.get("word_count")
+    return int(wc) if isinstance(wc, (int, float)) and wc > 0 else None
+
+
+def get_story_bible(db: Session, story_id: int) -> dict | None:
+    """读最新故事圣经全文，无则 None。"""
+    import json
+
+    from app.models.analysis_result import AnalysisResult
+
+    row = (
+        db.query(AnalysisResult)
+        .filter(
+            AnalysisResult.story_id == story_id,
+            AnalysisResult.analysis_type == "story_bible",
+        )
+        .order_by(AnalysisResult.id.desc())
+        .first()
+    )
+    if not row or not row.payload:
+        return None
+    try:
+        data = json.loads(row.payload)
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def set_bible_word_count(db: Session, story_id: int, word_count: int) -> None:
+    """把每章目标字数写入最新故事圣经（无圣经则建一条仅含 word_count 的）。"""
+    import json
+
+    from app.models.analysis_result import AnalysisResult
+
+    wc = max(CHAPTER_WORD_MIN, min(CHAPTER_WORD_MAX, int(word_count)))
+    row = (
+        db.query(AnalysisResult)
+        .filter(
+            AnalysisResult.story_id == story_id,
+            AnalysisResult.analysis_type == "story_bible",
+        )
+        .order_by(AnalysisResult.id.desc())
+        .first()
+    )
+    if row and row.payload:
+        try:
+            bible = json.loads(row.payload)
+        except Exception:
+            bible = {}
+        bible["word_count"] = wc
+        row.payload = json.dumps(bible, ensure_ascii=False)
+        return
+    db.add(
+        AnalysisResult(
+            story_id=story_id,
+            analysis_type="story_bible",
+            summary="故事圣经",
+            payload=json.dumps({"word_count": wc}, ensure_ascii=False),
+        )
+    )
+
+
+def save_story_bible(db: Session, story_id: int, bible: dict) -> None:
+    """全量保存故事圣经（设定宪章/角色/伏笔计划等）。
+
+    保留已有 word_count：每章字数与设定材料共用同一行 story_bible，
+    保存时把现值回填，避免覆盖字数配置。
+    """
+    import json
+
+    from app.models.analysis_result import AnalysisResult
+
+    merged = {k: v for k, v in (bible or {}).items() if v not in (None, "", [], {})}
+    existing_wc = get_bible_word_count(db, story_id)
+    if existing_wc:
+        merged["word_count"] = existing_wc
+    row = (
+        db.query(AnalysisResult)
+        .filter(
+            AnalysisResult.story_id == story_id,
+            AnalysisResult.analysis_type == "story_bible",
+        )
+        .order_by(AnalysisResult.id.desc())
+        .first()
+    )
+    if row and row.payload:
+        try:
+            old = json.loads(row.payload)
+        except Exception:
+            old = {}
+        # 旧字段与新字段并集：圣经随写作进度会逐步补全，覆盖式保存会丢增量
+        merged = {**old, **merged}
+        row.payload = json.dumps(merged, ensure_ascii=False)
+        return
+    db.add(
+        AnalysisResult(
+            story_id=story_id,
+            analysis_type="story_bible",
+            summary="故事圣经",
+            payload=json.dumps(merged, ensure_ascii=False),
+        )
+    )
+
+
+def estimate_chapter_word_target(chapter_lengths: list[int]) -> int | None:
+    """按各章字数中位数估算每章目标字数：四舍五入到整百，clamp 到合法范围。
+
+    中位数抗极端值（网文首尾章常异常短），比均值更能代表"这本书每章多长"。
+    章节不足 2 个时样本太少，不估算（返回 None，沿用默认）。
+    """
+    if len(chapter_lengths) < 2:
+        return None
+    ordered = sorted(chapter_lengths)
+    mid = len(ordered) // 2
+    median = ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
+    rounded = int(round(median / 100.0) * 100)
+    return max(CHAPTER_WORD_MIN, min(CHAPTER_WORD_MAX, rounded))
+
+
+# ─── 创作蓝图：作品级「写作操作系统」 ─────────────────────────
+# 蓝图 = 作者意图 + 写作状态（篇纲/卷纲/节拍/伏笔账本/人物状态/进度/纪律）。
+# 单一事实源存 analysis_results(analysis_type="story_blueprint")，
+# 写作锚点优先读蓝图、图谱事实做最小集配菜；卷末抽取回填蓝图进度。
+BLUEPRINT_TYPE = "story_blueprint"
+
+
+def get_story_blueprint(db: Session, story_id: int) -> dict | None:
+    """读最新创作蓝图，无则 None。"""
+    import json
+
+    from app.models.analysis_result import AnalysisResult
+
+    row = (
+        db.query(AnalysisResult)
+        .filter(
+            AnalysisResult.story_id == story_id,
+            AnalysisResult.analysis_type == BLUEPRINT_TYPE,
+        )
+        .order_by(AnalysisResult.id.desc())
+        .first()
+    )
+    if not row or not row.payload:
+        return None
+    try:
+        data = json.loads(row.payload)
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    # 读取时归一契约形态（long 旧数据 acts[].chapters -> volumes，DB 不迁移）
+    from app.services.blueprint_service import normalize_blueprint
+
+    return normalize_blueprint(data)
+
+
+def save_story_blueprint(db: Session, story_id: int, blueprint: dict) -> None:
+    """全量保存创作蓝图（新版本覆盖旧版本，保留历史可回溯）。"""
+    import json
+
+    from app.models.analysis_result import AnalysisResult
+
+    db.add(
+        AnalysisResult(
+            story_id=story_id,
+            analysis_type=BLUEPRINT_TYPE,
+            summary=str(blueprint.get("premise") or "创作蓝图")[:80],
+            payload=json.dumps(blueprint, ensure_ascii=False),
+        )
+    )
+
+
+def update_story_blueprint_inplace(db: Session, story_id: int, blueprint: dict) -> None:
+    """原地更新最新蓝图版本（roll 等高频滚动用，不堆版本历史）。"""
+    import json
+
+    from app.models.analysis_result import AnalysisResult
+
+    row = (
+        db.query(AnalysisResult)
+        .filter(
+            AnalysisResult.story_id == story_id,
+            AnalysisResult.analysis_type == BLUEPRINT_TYPE,
+        )
+        .order_by(AnalysisResult.id.desc())
+        .first()
+    )
+    if row is None:
+        save_story_blueprint(db, story_id, blueprint)
+        return
+    row.payload = json.dumps(blueprint, ensure_ascii=False)
+    row.summary = str(blueprint.get("premise") or "创作蓝图")[:80]
+
+
+def empty_blueprint(length_type: str = "long") -> dict:
+    """空蓝图骨架（三形态共用，acts 层级可伸缩：长篇篇→卷→章；短剧阶段→集；短篇直章）。"""
+    return {
+        "version": 1,
+        "length_type": length_type,
+        "spec": {
+            "genre": "",
+            "total_chapters": 0,
+            "target_words": 0,
+            "pov": "",
+            "core_experience": "",
+        },
+        "premise": "",
+        "mysteries": [],
+        "rules": [],
+        "acts": [],
+        "beats": [],
+        "foreshadowing": [],
+        "characters_state": [],
+        "aliases": {},
+        "ability_state": [],
+        "progress": {
+            "written_chapters": 0,
+            "current_act": "",
+            "current_volume": "",
+            "next_entry": "",
+            "next_goals": [],
+            "forbidden": [],
+        },
+        "discipline": [],
+    }
+
+
+# ─── 长短篇软阈值：结构建议，不拦截写作 ────────────────────────
+def detect_length_type(total_chars: int, chapter_count: int) -> str:
+    """按字数/章数判定长短篇（导入时自动用；超限只提示不拦截）。"""
+    from app.core.config import settings
+
+    if total_chars <= settings.short_story_max_chars and chapter_count <= settings.short_story_max_chapters:
+        return "short"
+    return "long"
+
+
+def story_total_chars(chapters: list) -> int:
+    """章节纯文本总字数（chapters 需带 novel_content）。"""
+    import re
+
+    total = 0
+    for ch in chapters:
+        total += len(re.sub(r"<[^>]+>", "", ch.novel_content or ""))
+    return total

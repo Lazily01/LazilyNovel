@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, BookOpen, ImagePlus, Loader2, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { importNovelFile, importNovelText, uploadStoryCover } from '../lib/api/stories';
-import { generateOutline } from '../lib/api/outlines';
+import { generateOutline, parseOutlineText, parseBibleText } from '../lib/api/outlines';
 import type { Story } from '../api';
 
 interface Props {
@@ -79,6 +79,15 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
   const [buildGraph, setBuildGraph] = useState(true);
   const [outline, setOutline] = useState('');
   const [autoGenOutline, setAutoGenOutline] = useState(false);
+  /** AI 解析任意格式大纲的产物（JSON），优先于原始文本提交 */
+  const [parsedOutlineJson, setParsedOutlineJson] = useState<string | null>(null);
+  const [parsedOutlineSummary, setParsedOutlineSummary] = useState('');
+  const [parsingOutline, setParsingOutline] = useState(false);
+  /** 设定材料（宪章/角色/伏笔）→ 故事圣经 */
+  const [bibleMaterials, setBibleMaterials] = useState('');
+  const [parsedBible, setParsedBible] = useState<Record<string, unknown> | null>(null);
+  const [parsedBibleSummary, setParsedBibleSummary] = useState('');
+  const [parsingBible, setParsingBible] = useState(false);
   const [titleTouched, setTitleTouched] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const coverRef = useRef<HTMLInputElement>(null);
@@ -114,6 +123,43 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
       setTitle(detectedMeta.title);
     }
   }, [detectedMeta.title, titleTouched]);
+
+  const handleParseOutline = async () => {
+    if (!outline.trim() || parsingOutline) return;
+    setParsingOutline(true);
+    try {
+      const res = await parseOutlineText(outline);
+      setParsedOutlineJson(JSON.stringify(res.volumes));
+      setParsedOutlineSummary(`${res.volume_count} 卷 · ${res.chapter_count} 章`);
+      toast.success('大纲解析完成', { description: `识别出 ${res.volume_count} 卷 ${res.chapter_count} 章，将以结构化大纲导入` });
+    } catch (err: any) {
+      toast.error('大纲解析失败', { description: err?.message ?? '请重试，或直接导入（按行存储）' });
+    } finally {
+      setParsingOutline(false);
+    }
+  };
+
+  const handleParseBible = async () => {
+    if (!bibleMaterials.trim() || parsingBible) return;
+    setParsingBible(true);
+    try {
+      const res = await parseBibleText(bibleMaterials);
+      setParsedBible(res.bible);
+      setParsedBibleSummary(
+        [
+          res.protagonist ? '主角卡' : '',
+          res.world_rules_count ? `${res.world_rules_count} 条铁律` : '',
+          res.cast_count ? `${res.cast_count} 个配角` : '',
+          res.foreshadowing_count ? `${res.foreshadowing_count} 条伏笔` : '',
+        ].filter(Boolean).join(' · ') || '已整理',
+      );
+      toast.success('设定材料整理完成', { description: '导入后写入故事圣经，续写时自动注入' });
+    } catch (err: any) {
+      toast.error('设定材料整理失败', { description: err?.message ?? '请重试' });
+    } finally {
+      setParsingBible(false);
+    }
+  };
 
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -207,7 +253,8 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
         era: era || undefined,
         description: description || undefined,
         build_graph: buildGraph,
-        outline: outline.trim() || undefined,
+        outline: (parsedOutlineJson ?? outline.trim()) || undefined,
+        bible: parsedBible ?? undefined,
       };
       const result = ebookFile
         ? await importNovelFile(ebookFile, common)
@@ -271,7 +318,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
     } finally {
       setSubmitting(false);
     }
-  }, [text, title, titleTouched, genre, era, description, ebookFile, buildGraph, outline, autoGenOutline, coverDataUrl, onImported, onClose]);
+  }, [text, title, titleTouched, genre, era, description, ebookFile, buildGraph, outline, parsedOutlineJson, parsedBible, autoGenOutline, coverDataUrl, onImported, onClose]);
 
   if (!open) return null;
 
@@ -406,17 +453,38 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
 
           {/* 大纲 */}
           <div>
-            <label htmlFor="import-novel-outline" className="block text-sm font-medium text-stone-600 mb-1">
-              大纲（可选）
-              <span className="font-normal ml-2 text-stone-400">每行一个情节点，导入后可直接用「大纲偏离」检测</span>
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label htmlFor="import-novel-outline" className="block text-sm font-medium text-stone-600">
+                大纲（可选）
+                <span className="font-normal ml-2 text-stone-400">粘贴任意格式，AI 解析成卷章结构</span>
+              </label>
+              <button
+                onClick={() => void handleParseOutline()}
+                disabled={!outline.trim() || parsingOutline}
+                className="inline-flex items-center gap-1 text-xs text-rose-600 hover:text-rose-700 disabled:opacity-40"
+                title="用 AI 把任意格式大纲解析成结构化卷章（导入后「大纲偏离」检测更准）"
+              >
+                {parsingOutline ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                {parsingOutline ? '解析中…' : 'AI 解析'}
+              </button>
+            </div>
             <textarea
               id="import-novel-outline"
               value={outline}
-              onChange={(e) => setOutline(e.target.value)}
-              placeholder={'可选，粘贴大纲文本…\n如：\n主角发现身世秘密\n与反派初次交锋\n获得关键道具\n最终决战'}
+              onChange={(e) => {
+                setOutline(e.target.value);
+                setParsedOutlineJson(null);
+                setParsedOutlineSummary('');
+              }}
+              placeholder={'可选，粘贴大纲文本（任意格式）…\n如：\n第一卷 觉醒\n  第1章 主角发现身世秘密\n  第2章 与反派初次交锋\n第二卷 风云\n  …\n\n点击「AI 解析」识别为卷章结构；不解析则按行导入'}
               className="w-full h-24 px-3 py-2.5 text-sm border border-stone-200 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-rose-200 focus:border-rose-400 placeholder:text-stone-300"
             />
+            {parsedOutlineSummary && (
+              <div className="mt-2 flex items-center gap-1.5 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800">
+                <Sparkles size={13} className="shrink-0 text-emerald-500" />
+                已解析为结构化大纲：<b>{parsedOutlineSummary}</b>，导入后写入作品大纲树
+              </div>
+            )}
             <label className="flex items-start gap-2 mt-2 cursor-pointer">
               <input
                 type="checkbox"
@@ -430,6 +498,42 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
                 {outline.trim() && <span className="ml-1 text-stone-300">（已手动输入大纲，无需生成）</span>}
               </span>
             </label>
+          </div>
+
+          {/* 设定材料（故事圣经） */}
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label htmlFor="import-novel-bible" className="block text-sm font-medium text-stone-600">
+                设定材料（可选）
+                <span className="font-normal ml-2 text-stone-400">设定宪章 / 角色档案 / 伏笔账本，任意格式</span>
+              </label>
+              <button
+                onClick={() => void handleParseBible()}
+                disabled={!bibleMaterials.trim() || parsingBible}
+                className="inline-flex items-center gap-1 text-xs text-rose-600 hover:text-rose-700 disabled:opacity-40"
+                title="用 AI 把设定材料整理成故事圣经（续写时自动注入防跑偏）"
+              >
+                {parsingBible ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                {parsingBible ? '整理中…' : 'AI 整理'}
+              </button>
+            </div>
+            <textarea
+              id="import-novel-bible"
+              value={bibleMaterials}
+              onChange={(e) => {
+                setBibleMaterials(e.target.value);
+                setParsedBible(null);
+                setParsedBibleSummary('');
+              }}
+              placeholder={'可选，粘贴设定材料（任意格式）…\n如：设定宪章、角色DNA档案、伏笔账本、世界观规则。\n点击「AI 整理」结构化后随书导入，续写时自动注入'}
+              className="w-full h-20 px-3 py-2.5 text-sm border border-stone-200 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-rose-200 focus:border-rose-400 placeholder:text-stone-300"
+            />
+            {parsedBibleSummary && (
+              <div className="mt-2 flex items-center gap-1.5 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800">
+                <Sparkles size={13} className="shrink-0 text-emerald-500" />
+                已整理为故事圣经：<b>{parsedBibleSummary}</b>
+              </div>
+            )}
           </div>
 
           {/* 封面 */}

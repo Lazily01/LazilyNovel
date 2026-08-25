@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>实验室 · 实验台 — 预览</title>
+<style>
+  /* ============ tokens（对齐项目 index.css） ============ */
+  :root {
+    --paper: #f6f2e9;
+    --surface: #fdfbf5;
+    --ink: #23211d;
+    --ink-2: #524d3f;
+    --ink-3: #877d66;
+    --line: #e7dfcc;
+    --line-2: #d6cbb2;
+    --accent: #b45309;          /* 项目琥珀 */
+    --accent-ink: #92400e;
+    --seal: #c2410c;            /* 朱砂印章 */
+    --seal-ink: #9a3412;
+    --ok: #4d7c0f;
+    --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
+    --font-sans: 'PingFang SC', 'HarmonyOS Sans', 'Inter', system-ui, sans-serif;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --shadow-2: 0 2px 4px rgb(35 33 29 / 0.05), 0 10px 24px -12px rgb(35 33 29 / 0.18);
+    --shadow-3: 0 4px 8px rgb(35 33 29 / 0.06), 0 24px 48px -16px rgb(35 33 29 / 0.28);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: var(--font-sans);
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.75;
+    -webkit-font-smoothing: antialiased;
+  }
+  svg { display: block; }
+
+  /* ============ 应用壳：侧栏 + 主区 ============ */
+  .shell { display: flex; height: 100vh; gap: 12px; padding: 12px; }
+  .sidebar {
+    width: 172px; flex-shrink: 0; display: flex; flex-direction: column; gap: 4px;
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 14px; padding: 14px 10px;
+  }
+  .side-brand {
+    display: flex; align-items: center; gap: 8px;
+    padding: 2px 8px 12px; margin-bottom: 6px;
+    border-bottom: 1px solid var(--line);
+  }
+  .side-brand .mark {
+    width: 26px; height: 26px; border-radius: 7px; flex-shrink: 0;
+    background: var(--ink); color: var(--surface);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .side-brand .name { font-family: var(--font-display); font-weight: 700; font-size: 14px; letter-spacing: 0.04em; }
+  .side-item {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 10px; border-radius: 9px;
+    font-size: 13px; color: var(--ink-2);
+    cursor: pointer; transition: background 0.2s;
+    border: 1px solid transparent;
+  }
+  .side-item:hover { background: rgb(35 33 29 / 0.04); }
+  .side-item.active {
+    background: rgb(180 83 9 / 0.07); color: var(--accent-ink);
+    border-color: rgb(180 83 9 / 0.18); font-weight: 600;
+  }
+  .side-item svg { color: var(--ink-3); }
+  .side-item.active svg { color: var(--accent); }
+  .side-foot { margin-top: auto; font-size: 11px; letter-spacing: 0.02em; color: var(--ink-3); padding: 8px 10px 2px; }
+
+  .main {
+    flex: 1; min-width: 0; position: relative; overflow: hidden;
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 14px; box-shadow: var(--shadow-2);
+  }
+  .main-scroll { height: 100%; overflow-y: auto; padding: 30px 42px 60px; }
+
+  /* ============ 实验室 · 刊头 ============ */
+  .mast { max-width: 960px; margin: 0 auto; }
+  .kicker {
+    font-size: 10.5px; font-weight: 700; letter-spacing: 0.3em;
+    color: var(--accent-ink); text-transform: uppercase;
+  }
+  .title {
+    margin-top: 8px; font-family: var(--font-display);
+    font-size: 30px; font-weight: 900; letter-spacing: 0.06em;
+    line-height: 1.35; color: var(--ink);
+  }
+  .sub {
+    margin-top: 10px; font-size: 13px; line-height: 1.8;
+    color: var(--ink-3); max-width: 42em;
+  }
+  .sub b { color: var(--ink-2); font-weight: 600; }
+  .rule { margin: 22px 0 26px; border-top: 1px solid var(--line); }
+
+  /* ============ 分组 ============ */
+  .group { max-width: 960px; margin: 0 auto 30px; }
+  .group-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
+  .group-name { font-family: var(--font-display); font-size: 16px; font-weight: 900; letter-spacing: 0.04em; }
+  .group-note { font-size: 12px; letter-spacing: 0.02em; color: var(--ink-3); }
+
+  .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 900px) { .cards { grid-template-columns: 1fr; } }
+
+  .card {
+    position: relative; text-align: left; cursor: pointer;
+    background: var(--surface);
+    border: 1px solid var(--line); border-radius: 12px;
+    padding: 18px 18px 16px;
+    transition: transform 0.3s var(--ease), border-color 0.3s, box-shadow 0.3s;
+  }
+  .card:hover {
+    transform: translateY(-3px);
+    border-color: var(--line-2);
+    box-shadow: var(--shadow-3);
+  }
+  .card-top { display: flex; align-items: center; gap: 10px; }
+  .card-icon {
+    width: 34px; height: 34px; flex-shrink: 0; border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    background: rgb(180 83 9 / 0.08); border: 1px solid rgb(180 83 9 / 0.2);
+    color: var(--accent-ink);
+  }
+  .card-name { font-family: var(--font-display); font-size: 15.5px; font-weight: 900; letter-spacing: 0.03em; }
+
+  /* 状态章 */
+  .tag {
+    margin-left: auto; flex-shrink: 0;
+    font-size: 10.5px; letter-spacing: 0.08em; padding: 2.5px 7px;
+    border-radius: 4px; border: 1px solid;
+  }
+  .tag-ready { color: var(--ok); border-color: rgb(77 124 15 / 0.4); background: rgb(77 124 15 / 0.05); }
+  .tag-exp {
+    color: var(--seal-ink); border-color: rgb(194 65 12 / 0.45); background: rgb(194 65 12 / 0.05);
+    transform: rotate(-1.5deg);
+  }
+  .card-desc { margin-top: 11px; font-size: 12.5px; line-height: 1.8; color: var(--ink-2); min-height: 3.6em; }
+  .card-meta {
+    margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line-2);
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 10.5px; letter-spacing: 0.05em; color: var(--ink-3);
+  }
+  .card-meta .go { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-ink); font-weight: 600; }
+  .card-meta .go svg { transition: transform 0.25s var(--ease); }
+  .card:hover .card-meta .go svg { transform: translateX(3px); }
+
+  /* 空槽 */
+  .slot {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    min-height: 118px; border: 1.5px dashed var(--line-2); border-radius: 12px;
+    color: var(--ink-3); font-size: 12px; letter-spacing: 0.03em; text-align: center;
+  }
+  .slot svg { color: var(--line-2); }
+
+  /* 守则 */
+  .code { max-width: 960px; margin: 0 auto; padding: 14px 18px; border-radius: 10px;
+    background: rgb(35 33 29 / 0.03); border: 1px solid var(--line);
+    font-size: 12px; letter-spacing: 0.02em; color: var(--ink-3); }
+  .code b { color: var(--ink-2); font-weight: 600; }
+
+  /* ============ 漫画工坊内页（第二视图） ============ */
+  .view { display: none; }
+  .view.on { display: block; }
+  .workshop-head { max-width: 960px; margin: 0 auto 18px; display: flex; align-items: center; gap: 12px; }
+  .back {
+    display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+    font-size: 12.5px; letter-spacing: 0.04em; color: var(--ink-2);
+    padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--surface); transition: border-color 0.2s;
+  }
+  .back:hover { border-color: var(--line-2); }
+  .workshop-title { font-family: var(--font-display); font-size: 22px; font-weight: 900; letter-spacing: 0.03em; }
+  .workshop-sub { margin-left: 2px; font-size: 12px; color: var(--ink-3); }
+
+  .panel { max-width: 960px; margin: 0 auto; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .panel-bar {
+    display: flex; align-items: center; gap: 12px; padding: 12px 16px;
+    border-bottom: 1px solid var(--line); background: rgb(35 33 29 / 0.02);
+  }
+  .panel-bar .step { font-size: 11px; letter-spacing: 0.08em; color: var(--ink-3); }
+  .panel-bar .step b { color: var(--accent-ink); font-weight: 700; }
+  .panel-bar select {
+    font-family: var(--font-sans); font-size: 12.5px; color: var(--ink);
+    border: 1px solid var(--line-2); border-radius: 7px; padding: 5px 10px;
+    background: var(--surface);
+  }
+  .cta {
+    margin-left: auto; display: inline-flex; align-items: center; gap: 6px;
+    background: var(--ink); color: var(--surface);
+    font-size: 12.5px; letter-spacing: 0.04em; font-weight: 600;
+    padding: 7px 16px; border: none; border-radius: 9px; cursor: pointer;
+    transition: transform 0.15s var(--ease), opacity 0.15s;
+  }
+  .cta:hover { transform: translateY(-1px); }
+  .cta:active { transform: translateY(1px); }
+  .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; padding: 16px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: repeat(3, 1fr); } }
+  .cell { border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--paper); }
+  .cell .ph {
+    aspect-ratio: 3/4; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    color: var(--ink-3);
+  }
+  .cell .ph .n { font-family: var(--font-display); font-size: 18px; font-weight: 700; color: var(--line-2); }
+  .cell .ph .t { font-size: 9.5px; letter-spacing: 0.1em; }
+  .cell.done .ph { background: repeating-linear-gradient(45deg, rgb(35 33 29 / 0.02) 0 6px, transparent 6px 12px); }
+  .cell .cap { padding: 6px 8px; font-size: 10px; line-height: 1.6; color: var(--ink-3);
+    border-top: 1px solid var(--line); background: var(--surface);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .cell.done .cap { color: var(--ink-2); }
+  .foot-note { max-width: 960px; margin: 14px auto 0; font-size: 11.5px; letter-spacing: 0.02em; color: var(--ink-3); }
+  .foot-note b { color: var(--ink-2); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <!-- 侧栏 -->
+  <aside class="sidebar">
+    <div class="side-brand">
+      <span class="mark">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      </span>
+      <span class="name">懒人写作</span>
+    </div>
+    <div class="side-item">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>
+      作品
+    </div>
+    <div class="side-item">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+      长篇写作
+    </div>
+    <div class="side-item">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+      设定
+    </div>
+    <div class="side-item active">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v7.5L4.5 20.5a2 2 0 0 0 1.8 3h11.4a2 2 0 0 0 1.8-3L13.5 9.5V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></svg>
+      实验室
+    </div>
+    <div class="side-foot">v0.9 · 本地版</div>
+  </aside>
+
+  <!-- 主区 -->
+  <main class="main">
+    <div class="main-scroll">
+
+      <!-- ===== 视图一：实验室入口 ===== -->
+      <section class="view on" id="view-lab">
+        <header class="mast">
+          <div class="kicker">Lab · 实验台</div>
+          <h1 class="title">实验室</h1>
+          <p class="sub">
+            新想法在这里试，<b>活下来的毕业进主馆，死掉的撤下</b>。所有实验都吃同一份故事记忆——角色、伏笔、时间线，不是孤岛工具。
+          </p>
+        </header>
+        <div class="rule"></div>
+
+        <section class="group">
+          <div class="group-head">
+            <h2 class="group-name">创作实验</h2>
+            <span class="group-note">故事记忆的内容出口</span>
+          </div>
+          <div class="cards">
+            <div class="card" data-open="manga">
+              <div class="card-top">
+                <span class="card-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21.17 8H12M3.95 6.06 8.54 14M10.88 21.94 15.46 14M22 13v-1c0-1.1-.9-2-2-2s-2 .9-2 2v1m-16-3v-1c0-1.1.9-2 2-2s2 .9 2 2v1"/><rect width="18" height="18" x="3" y="3" rx="2"/></svg>
+                </span>
+                <span class="card-name">漫画工坊</span>
+                <span class="tag tag-ready">可用</span>
+              </div>
+              <p class="card-desc">把章节变成漫画分镜。角色外貌由故事记忆里的角色卡与参考图保持一致。</p>
+              <div class="card-meta">
+                <span>分镜提取 → 流式出图 → 单张重绘</span>
+                <span class="go">进入 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+              </div>
+            </div>
+
+            <div class="card" data-open="audio">
+              <div class="card-top">
+                <span class="card-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5Z"/><path d="M21 14h-3a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-5Z"/><path d="M8 11v-1a4 4 0 0 1 8 0v1"/></svg>
+                </span>
+                <span class="card-name">有声书</span>
+                <span class="tag tag-ready">可用</span>
+              </div>
+              <p class="card-desc">正文转朗读音频。每个角色分派一个音色，旁白一个音色，各说各话。</p>
+              <div class="card-meta">
+                <span>角色音色映射 · 逐段合成拼接</span>
+                <span class="go">进入 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+              </div>
+            </div>
+
+            <div class="card" data-open="script">
+              <div class="card-top">
+                <span class="card-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m16 13 5.2 3-5.2 3V13Z"/><path d="M16 7l5.2 3L16 13"/><path d="M4 5h9v14H4z"/><path d="M4 10h9"/></svg>
+                </span>
+                <span class="card-name">短剧改编</span>
+                <span class="tag tag-ready">可用</span>
+              </div>
+              <p class="card-desc">把小说改成短剧剧本。伏笔与时间线直接进剧本，人物不走样。</p>
+              <div class="card-meta">
+                <span>骨架五件套 → 逐集剧本题</span>
+                <span class="go">进入 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="group">
+          <div class="group-head">
+            <h2 class="group-name">世界观实验</h2>
+            <span class="group-note">分析引擎的试验场</span>
+          </div>
+          <div class="cards">
+            <div class="card" data-open="chapmap">
+              <div class="card-top">
+                <span class="card-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3H5a2 2 0 0 0-2 2v4h6V3Z"/><path d="M15 3h4a2 2 0 0 1 2 2v4h-6V3Z"/><path d="M9 15H3v4a2 2 0 0 0 2 2h4v-6Z"/><path d="M15 15h6v4a2 2 0 0 1-2 2h-4v-6Z"/></svg>
+                </span>
+                <span class="card-name">章节地图</span>
+                <span class="tag tag-exp">实验</span>
+              </div>
+              <p class="card-desc">每章发生在哪，铺成一张热度图。找「某地戏份」不再翻原文。</p>
+              <div class="card-meta">
+                <span>章节 × 地点 可视化</span>
+                <span class="go">进入 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+              </div>
+            </div>
+
+            <div class="card" data-open="storyline">
+              <div class="card-top">
+                <span class="card-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h7M9 11h7M9 15h4"/></svg>
+                </span>
+                <span class="card-name">故事线</span>
+                <span class="tag tag-exp">实验</span>
+              </div>
+              <p class="card-desc">多条叙事线怎样交织推进，一眼看清结构起伏与断线。</p>
+              <div class="card-meta">
+                <span>叙事结构分析</span>
+                <span class="go">进入 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+              </div>
+            </div>
+
+            <div class="card" data-open="style">
+              <div class="card-top">
+                <span class="card-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v3H6a3 3 0 0 0 0 6h3v3a3 3 0 0 0 6 0v-3h3a3 3 0 0 0 0-6h-3V5a3 3 0 0 0-3-3Z"/></svg>
+                </span>
+                <span class="card-name">文风指纹</span>
+                <span class="tag tag-exp">实验</span>
+              </div>
+              <p class="card-desc">提取这本书的用词节奏习惯，生成文风报告，续写不跑味。</p>
+              <div class="card-meta">
+                <span>文风分析 · 续写约束</span>
+                <span class="go">进入 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="code">
+          <b>实验守则</b> · 验证成功的实验「毕业」进主馆（作品 / 写作 / 设定），失败的撤下。实验室不保证长期存在，出图与生成会消耗你的模型额度。
+        </div>
+      </section>
+
+      <!-- ===== 视图二：漫画工坊 ===== -->
+      <section class="view" id="view-manga">
+        <div class="workshop-head">
+          <button class="back" id="back-btn">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+            实验室
+          </button>
+          <h2 class="workshop-title">漫画工坊</h2>
+          <span class="workshop-sub">角色外貌由故事记忆保持一致</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-bar">
+            <span class="step">第 1 步 · <b>分镜</b>：从正文提取分镜，可逐格修改</span>
+            <select>
+              <option>黑白</option>
+              <option>彩色</option>
+            </select>
+            <select>
+              <option>10 格（默认）</option>
+              <option>8 格</option>
+              <option>12 格</option>
+            </select>
+            <button class="cta">生成漫画</button>
+          </div>
+          <div class="grid">
+            <div class="cell">
+              <div class="ph"><span class="n">01</span><span class="t">分镜</span></div>
+              <div class="cap">雨夜，林晚站在旧宅门前，灯影里回头。</div>
+            </div>
+            <div class="cell done">
+              <div class="ph"><span class="n">02</span><span class="t">已出图</span></div>
+              <div class="cap">推开门，灰尘在光柱里翻飞。</div>
+            </div>
+            <div class="cell">
+              <div class="ph"><span class="n">03</span><span class="t">分镜</span></div>
+              <div class="cap">桌上的旧照片，边角已经发黄。</div>
+            </div>
+            <div class="cell">
+              <div class="ph"><span class="n">04</span><span class="t">分镜</span></div>
+              <div class="cap">她伸手拿起照片，指尖微颤。</div>
+            </div>
+            <div class="cell">
+              <div class="ph"><span class="n">05</span><span class="t">分镜</span></div>
+              <div class="cap">门外传来脚步声，越来越近。</div>
+            </div>
+          </div>
+        </div>
+        <p class="foot-note">
+          <b>记忆驱动</b>：出图前自动带上「林晚」的角色卡与参考图，全部分镜共用同一外貌；不满意可单格重绘。出图消耗图像模型额度。
+        </p>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script>
+  // 预览交互：卡片点击切到漫画工坊视图，返回键切回
+  const lab = document.getElementById('view-lab');
+  const manga = document.getElementById('view-manga');
+  document.querySelectorAll('[data-open]').forEach(c => {
+    c.addEventListener('click', () => {
+      if (c.dataset.open === 'manga') { lab.classList.remove('on'); manga.classList.add('on'); }
+      else {
+        // 其他实验：轻提示（预览阶段只演示漫画工坊）
+        const tip = document.createElement('div');
+        tip.style.cssText = 'position:fixed;left:50%;top:20px;transform:translateX(-50%);background:#23211d;color:#fdfbf5;padding:8px 18px;border-radius:9px;font-size:12.5px;letter-spacing:0.03em;box-shadow:0 8px 24px rgb(0 0 0 / 0.25);z-index:99;';
+        tip.textContent = '预览版只演示「漫画工坊」内页，其余实验待接入';
+        document.body.appendChild(tip);
+        setTimeout(() => tip.remove(), 1800);
+      }
+    });
+  });
+  document.getElementById('back-btn').addEventListener('click', () => {
+    manga.classList.remove('on'); lab.classList.add('on');
+  });
+</script>
+</body>
+</html>

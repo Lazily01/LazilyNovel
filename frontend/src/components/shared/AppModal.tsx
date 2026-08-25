@@ -13,6 +13,8 @@ interface AppModalProps {
   size?: 'lg' | 'xl' | '2xl' | '3xl';
   /** 头部右侧额外操作（如刷新按钮） */
   actions?: React.ReactNode;
+  /** 追加到卡片容器的类（用于主题化，如暖纸蓝图弹窗） */
+  className?: string;
 }
 
 const SIZE_CLASS: Record<NonNullable<AppModalProps['size']>, string> = {
@@ -22,7 +24,7 @@ const SIZE_CLASS: Record<NonNullable<AppModalProps['size']>, string> = {
   '3xl': 'max-w-3xl',
 };
 
-export default function AppModal({ title, onClose, children, size = '2xl', actions }: AppModalProps) {
+export default function AppModal({ title, onClose, children, size = '2xl', actions, className }: AppModalProps) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-[2px] p-4"
@@ -32,7 +34,7 @@ export default function AppModal({ title, onClose, children, size = '2xl', actio
       }}
     >
       <div
-        className={`animate-message-in flex max-h-[85vh] w-full ${SIZE_CLASS[size]} flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl`}
+        className={`animate-message-in flex max-h-[85vh] w-full ${SIZE_CLASS[size]} flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl ${className ?? ''}`}
       >
         {(title || actions) && (
           <div className="flex shrink-0 items-center gap-2 border-b border-stone-100 px-4 py-3">

@@ -8,11 +8,11 @@ import { cn } from "@/lib/utils"
 
 // ── 顶部导航 ──
 // 主应用已有左侧栏，设定模块用顶部 tab 导航（overflow-x-auto 支持横向滚动）。
-// 页面：总概 / 人物 / 百科 / 伏笔 / 冲突 / 时间线 / 关系图 / 地图 / 势力 / 场景
+// 页面：总概 / 人物 / 百科 / 伏笔 / 冲突 / 时间线 / 关系图 / 地图 / 势力
 // 「分析」页不再占 Tab：仅当作品未分析时作为引导页显示（见 AnalysisWorkspace）。
+// 大纲（/chapmap）、文风（/style）、场景（/scenes）已迁入实验室，不再占用主导航。
 const NAV_TABS = [
   { key: "overview", label: "总概", path: "/overview" },
-  { key: "outline", label: "大纲", path: "/outline" },
   { key: "persons", label: "人物", path: "/persons" },
   { key: "encyclopedia", label: "百科", path: "/encyclopedia" },
   { key: "foreshadowing", label: "伏笔", path: "/foreshadowing" },
@@ -21,7 +21,6 @@ const NAV_TABS = [
   { key: "graph", label: "关系图", path: "/graph" },
   { key: "map", label: "地图", path: "/map" },
   { key: "factions", label: "势力", path: "/factions" },
-  { key: "scenes", label: "场景", path: "/scenes" },
 ] as const
 
 /**

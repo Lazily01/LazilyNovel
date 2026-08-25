@@ -677,7 +677,7 @@ export default function AssistantChatPanel({
     const byNum = new Map(chapters.map((c) => [c.chapter_number, c]));
     if (nodes.length === 0) {
       if (chapters.length === 0) {
-        return <p className="py-6 text-center text-xs text-stone-400">还没有大纲和章节</p>;
+        return <p className="py-6 text-center text-xs text-[var(--c-text-mute)]">还没有大纲和章节</p>;
       }
       return (
         <ul className="space-y-1">
@@ -685,9 +685,9 @@ export default function AssistantChatPanel({
             const written = !!(c.novel_content || '').trim();
             return (
               <li key={c.id} className="flex items-center gap-2 text-xs">
-                <span className="text-stone-400 tabular-nums">第{c.chapter_number}章</span>
-                <span className="font-medium text-stone-800">《{c.title}》</span>
-                <span className={`ml-auto shrink-0 ${written ? 'text-emerald-600' : 'text-amber-500'}`}>
+                <span className="text-[var(--c-text-mute)] tabular-nums">第{c.chapter_number}章</span>
+                <span className="font-medium text-[var(--c-text)]">《{c.title}》</span>
+                <span className={`ml-auto shrink-0 ${written ? 'text-[var(--c-brand-hover)]' : 'text-[var(--c-warning)]'}`}>
                   {written ? '已写' : '未写'}
                 </span>
               </li>
@@ -713,8 +713,8 @@ export default function AssistantChatPanel({
         if (!text) continue;
         if (children.has(n.id)) {
           rows.push(
-            <div key={n.id} className={`flex items-center gap-1.5 font-semibold text-stone-800 ${depth ? 'mt-2' : ''}`} style={{ paddingLeft: depth * 14 }}>
-              <span className="text-stone-400">▍</span>{text.slice(0, 60)}
+            <div key={n.id} className={`flex items-center gap-1.5 font-semibold text-[var(--c-text)] ${depth ? 'mt-2' : ''}`} style={{ paddingLeft: depth * 14 }}>
+              <span className="text-[var(--c-text-mute)]">▍</span>{text.slice(0, 60)}
             </div>,
           );
           walk(n.id, depth + 1);
@@ -729,12 +729,12 @@ export default function AssistantChatPanel({
           const written = !!(ch?.novel_content || '').trim();
           rows.push(
             <div key={n.id} className="flex items-start gap-2 py-0.5" style={{ paddingLeft: depth * 14 }}>
-              <span className="mt-0.5 w-12 shrink-0 text-right text-[10px] tabular-nums text-stone-400">第{idx}章</span>
+              <span className="mt-0.5 w-12 shrink-0 text-right text-[10px] tabular-nums text-[var(--c-text-mute)]">第{idx}章</span>
               <span className="min-w-0 flex-1">
-                <span className="text-xs font-medium text-stone-800">《{title}》</span>
-                {summary && <span className="ml-1.5 text-[11px] text-stone-400">{summary.slice(0, 40)}</span>}
+                <span className="text-xs font-medium text-[var(--c-text)]">《{title}》</span>
+                {summary && <span className="ml-1.5 text-[11px] text-[var(--c-text-mute)]">{summary.slice(0, 40)}</span>}
               </span>
-              <span className={`mt-0.5 shrink-0 text-[10px] ${written ? 'text-emerald-600' : 'text-amber-500'}`}>
+              <span className={`mt-0.5 shrink-0 text-[10px] ${written ? 'text-[var(--c-brand-hover)]' : 'text-[var(--c-warning)]'}`}>
                 {written ? '已写' : '未写'}
               </span>
             </div>,
@@ -762,26 +762,26 @@ export default function AssistantChatPanel({
             <ChevronDown size={13} className={`shrink-0 opacity-50 transition-transform ${convListOpen ? 'rotate-180' : ''}`} />
           </button>
           {convListOpen && (
-            <div className="absolute left-0 top-full z-20 mt-1 max-h-64 w-full min-w-56 overflow-y-auto rounded-lg border border-stone-200 bg-white py-1 shadow-lg" role="menu">
+            <div className="absolute left-0 top-full z-20 mt-1 max-h-64 w-full min-w-56 overflow-y-auto rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] py-1 shadow-lg" role="menu">
               {conversations.length === 0 && (
-                <div className="px-3 py-2 text-[11px] text-stone-400">还没有对话</div>
+                <div className="px-3 py-2 text-[11px] text-[var(--c-text-mute)]">还没有对话</div>
               )}
               {conversations.map((c) => (
                 <div
                   key={c.id}
                   className={`group flex cursor-pointer items-center gap-1 px-3 py-2 transition ${
-                    c.id === activeConvId ? 'bg-[var(--c-brand-faint)]' : 'hover:bg-stone-50'
+                    c.id === activeConvId ? 'bg-[var(--c-brand-faint)]' : 'hover:bg-[var(--c-surface-soft)]'
                   }`}
                   onClick={() => openConversation(c.id)}
                 >
-                  <span className="flex-1 min-w-0 truncate text-xs text-stone-700">{shortTitle(c.title, 20)}</span>
-                  <span className="text-[10px] text-stone-400 tabular-nums shrink-0">{c.message_count}</span>
+                  <span className="flex-1 min-w-0 truncate text-xs text-[var(--c-text-soft)]">{shortTitle(c.title, 20)}</span>
+                  <span className="text-[10px] text-[var(--c-text-mute)] tabular-nums shrink-0">{c.message_count}</span>
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       handleDeleteConversation(c.id);
                     }}
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-stone-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-500 group-hover:opacity-100"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--c-text-mute)] opacity-0 transition hover:bg-[color-mix(in_srgb,var(--c-danger)_8%,var(--c-surface))] hover:text-[var(--c-danger)] group-hover:opacity-100"
                     title="删除对话"
                   >
                     <Trash2 size={11} />
@@ -814,7 +814,7 @@ export default function AssistantChatPanel({
       {/* 消息列表 */}
       <div ref={scrollerRef} onScroll={handleScrollerScroll} className="flex-1 space-y-6 overflow-y-auto px-4 py-5">
         {loading ? (
-          <div className="h-full min-h-[200px] flex items-center justify-center text-stone-400">
+          <div className="h-full min-h-[200px] flex items-center justify-center text-[var(--c-text-mute)]">
             <Loader2 size={16} className="animate-spin" />
           </div>
         ) : messages.length === 0 ? (
@@ -823,14 +823,14 @@ export default function AssistantChatPanel({
               <span className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--c-brand-faint)] text-[var(--c-brand)]">
                 <Sparkles size={18} strokeWidth={1.8} />
               </span>
-              <div className="font-display text-[18px] font-bold text-stone-900">聊聊你的故事</div>
-              <div className="mt-1.5 text-[11px] leading-5 text-stone-400">基于当前章节和作品记忆，继续梳理创作思路。</div>
+              <div className="font-display text-[18px] font-bold text-[var(--c-text)]">聊聊你的故事</div>
+              <div className="mt-1.5 text-[11px] leading-5 text-[var(--c-text-mute)]">基于当前章节和作品记忆，继续梳理创作思路。</div>
             </div>
             <div className="space-y-1">
               {[
                 { icon: Target, text: '这个章节的核心冲突是什么？', delay: '0.06s', iconBg: 'bg-sky-50', iconColor: 'text-sky-600' },
                 { icon: BrainCircuit, text: '主要角色现在的动机是什么？', delay: '0.16s', iconBg: 'bg-[var(--c-brand-faint)]', iconColor: 'text-[var(--c-brand)]' },
-                { icon: AudioLines, text: '这段对话的节奏怎么样？', delay: '0.26s', iconBg: 'bg-amber-50', iconColor: 'text-amber-600' },
+                { icon: AudioLines, text: '这段对话的节奏怎么样？', delay: '0.26s', iconBg: 'bg-[color-mix(in_srgb,var(--c-warning)_8%,var(--c-surface))]', iconColor: 'text-amber-600' },
               ].map(({ icon: Icon, text, delay, iconBg, iconColor }) => (
                 <button
                   key={text}
@@ -843,7 +843,7 @@ export default function AssistantChatPanel({
                     <Icon size={13} className={iconColor} />
                   </span>
                   <span className="min-w-0 flex-1">{text}</span>
-                  <ArrowUpRight size={13} className="shrink-0 text-stone-300 transition group-hover:text-[var(--wp2-verm)]" />
+                  <ArrowUpRight size={13} className="shrink-0 text-[var(--c-text-mute)] transition group-hover:text-[var(--wp2-verm)]" />
                 </button>
               ))}
             </div>
@@ -865,13 +865,13 @@ export default function AssistantChatPanel({
                   <ShieldCheck size={11} />
                   {r.name === 'check_appeal' ? '朱批 · 爽感验收' : '朱批 · 一致性自检'}
                 </div>
-                <div className="whitespace-pre-wrap text-[11px] leading-5 text-stone-600">{r.report}</div>
+                <div className="whitespace-pre-wrap text-[11px] leading-5 text-[var(--c-text-soft)]">{r.report}</div>
               </div>
             ))}
             {/* 工作过程卡片：AI 调用了哪些工具、结果如何（常驻可见） */}
             {toolSteps.length > 0 && (
-              <div className="animate-message-in rounded-lg border border-stone-200 bg-stone-50/70 px-3 py-2">
-                <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-stone-400">
+              <div className="animate-message-in rounded-lg border border-[var(--c-border)] bg-[var(--c-surface-soft)] px-3 py-2">
+                <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-[var(--c-text-mute)]">
                   <Wrench size={10} />
                   工作过程
                 </div>
@@ -880,13 +880,13 @@ export default function AssistantChatPanel({
                     {s.status === 'running' ? (
                       <Loader2 size={11} className="mt-1 shrink-0 animate-spin text-[var(--c-brand)]" />
                     ) : s.status === 'done' ? (
-                      <Check size={11} className="mt-1 shrink-0 text-emerald-500" />
+                      <Check size={11} className="mt-1 shrink-0 text-[var(--c-brand)]" />
                     ) : (
-                      <X size={11} className="mt-1 shrink-0 text-rose-500" />
+                      <X size={11} className="mt-1 shrink-0 text-[var(--c-danger)]" />
                     )}
-                    <span className="shrink-0 text-stone-600">{toolLabel(s.name)}</span>
+                    <span className="shrink-0 text-[var(--c-text-soft)]">{toolLabel(s.name)}</span>
                     {s.message && (
-                      <span className="min-w-0 flex-1 truncate text-stone-400">{s.message}</span>
+                      <span className="min-w-0 flex-1 truncate text-[var(--c-text-mute)]">{s.message}</span>
                     )}
                   </div>
                 ))}
@@ -894,7 +894,7 @@ export default function AssistantChatPanel({
             )}
             {/* 本轮 AI 写入确认 + 撤销入口 */}
             {!sending && lastWrite && (
-              <div className="animate-message-in flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-700">
+              <div className="animate-message-in flex items-center gap-2 rounded-lg border border-[var(--c-brand-soft)] bg-[var(--c-brand-faint)] px-3 py-2 text-[11px] text-[var(--c-brand-hover)]">
                 <FilePlus size={12} className="shrink-0" />
                 <span className="min-w-0 flex-1 truncate">
                   {lastWrite.action === 'create' && `已写入第${lastWrite.chapterNumber}章`}
@@ -905,7 +905,7 @@ export default function AssistantChatPanel({
                 <button
                   type="button"
                   onClick={handleUndoWrite}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold text-emerald-600 transition hover:bg-emerald-100"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold text-[var(--c-brand-hover)] transition hover:bg-[var(--c-brand-faint)]"
                 >
                   <Undo2 size={11} />
                   撤销
@@ -914,8 +914,8 @@ export default function AssistantChatPanel({
             )}
             {/* 兜底保存：疑似写了正文但未落库 */}
             {!sending && pendingSave && (
-              <div className="animate-message-in rounded-lg border border-amber-200 bg-amber-50 p-3">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-700">
+              <div className="animate-message-in rounded-lg border border-amber-200 bg-[color-mix(in_srgb,var(--c-warning)_8%,var(--c-surface))] p-3">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[color-mix(in_srgb,var(--c-warning)_70%,var(--c-text))]">
                   <FilePlus size={12} />
                   检测到本次生成了章节正文，还没有保存到作品库
                 </div>
@@ -932,14 +932,14 @@ export default function AssistantChatPanel({
                     onClick={handleAppendToCurrent}
                     disabled={!currentChapterId}
                     title={currentChapterId ? undefined : '当前没有打开的章节'}
-                    className="rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-700 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="rounded-md border border-amber-300 bg-[var(--c-surface)] px-2.5 py-1 text-[11px] font-semibold text-[color-mix(in_srgb,var(--c-warning)_70%,var(--c-text))] transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     追加到当前章节
                   </button>
                   <button
                     type="button"
                     onClick={() => setPendingSave(null)}
-                    className="rounded-md px-2.5 py-1 text-[11px] text-stone-500 transition hover:bg-amber-100/60"
+                    className="rounded-md px-2.5 py-1 text-[11px] text-[var(--c-text-soft)] transition hover:bg-amber-100/60"
                   >
                     仅当作草稿，暂不保存
                   </button>
@@ -954,9 +954,9 @@ export default function AssistantChatPanel({
       {activeQuote && (
         <div className="animate-message-in mx-3 mb-2 flex shrink-0 items-start gap-2 rounded-lg border border-[var(--c-brand-soft)] bg-[var(--c-brand-faint)] px-3 py-2">
           <Quote size={12} className="mt-0.5 shrink-0 text-[var(--c-brand)]" />
-          <div className="min-w-0 flex-1 text-[11px] leading-relaxed text-stone-700">
+          <div className="min-w-0 flex-1 text-[11px] leading-relaxed text-[var(--c-text-soft)]">
             <div className="font-semibold mb-0.5">将引用 {activeQuote.text.length} 字：</div>
-            <div className="line-clamp-2 text-stone-500">
+            <div className="line-clamp-2 text-[var(--c-text-soft)]">
               {activeQuote.text.length > QUOTE_PREVIEW_MAX
                 ? activeQuote.text.slice(0, QUOTE_PREVIEW_MAX) + '…'
                 : activeQuote.text}
@@ -965,7 +965,7 @@ export default function AssistantChatPanel({
           <button
             type="button"
             onClick={() => setActiveQuote(null)}
-            className="shrink-0 text-stone-400 transition hover:text-stone-800"
+            className="shrink-0 text-[var(--c-text-mute)] transition hover:text-[var(--c-text)]"
             title="移除引用"
           >
             <X size={12} />
@@ -991,7 +991,7 @@ export default function AssistantChatPanel({
             onClick={() => (sending ? stop() : send())}
             disabled={!sending && !input.trim()}
             className={sending
-              ? 'flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-rose-500 text-white transition hover:bg-rose-600 active:scale-95'
+              ? 'flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--c-danger)_8%,var(--c-surface))]0 text-white transition hover:bg-rose-600 active:scale-95'
               : 'wp2-send shrink-0'}
             title={sending ? '停止生成' : '发送（Enter）'}
           >
@@ -1007,22 +1007,22 @@ export default function AssistantChatPanel({
           onClick={() => setOutlineOpen(false)}
         >
           <div
-            className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border border-stone-200 bg-[var(--c-surface,#fdfcf7)] shadow-2xl"
+            className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border border-[var(--c-border)] bg-[var(--c-surface,#fdfcf7)] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex h-12 shrink-0 items-center gap-3 border-b border-stone-200 px-5">
+            <div className="flex h-12 shrink-0 items-center gap-3 border-b border-[var(--c-border)] px-5">
               <ListTree size={15} className="text-[var(--c-brand)]" />
-              <span className="text-sm font-semibold text-stone-900">作品大纲</span>
-              <span className="text-[11px] text-stone-400">
+              <span className="text-sm font-semibold text-[var(--c-text)]">作品大纲</span>
+              <span className="text-[11px] text-[var(--c-text-mute)]">
                 {outlineData ? `${outlineData.chapters.length} 章 · 已写 ${outlineData.chapters.filter((c) => (c.novel_content || '').trim()).length} 章` : ''}
               </span>
-              <button onClick={() => setOutlineOpen(false)} className="ml-auto text-stone-400 transition hover:text-stone-700">
+              <button onClick={() => setOutlineOpen(false)} className="ml-auto text-[var(--c-text-mute)] transition hover:text-[var(--c-text-soft)]">
                 <X size={16} />
               </button>
             </div>
             <div className="flex-1 overflow-y-auto px-5 py-4">
               {outlineData === null ? (
-                <div className="flex h-32 items-center justify-center text-stone-400">
+                <div className="flex h-32 items-center justify-center text-[var(--c-text-mute)]">
                   <Loader2 size={16} className="animate-spin" />
                 </div>
               ) : (
@@ -1030,8 +1030,8 @@ export default function AssistantChatPanel({
               )}
             </div>
             {onOpenWorkflow && (
-              <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-stone-200 px-5">
-                <span className="mr-auto text-[10px] text-stone-400">大纲在创作工作流里可编辑、可让 AI 修改</span>
+              <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-[var(--c-border)] px-5">
+                <span className="mr-auto text-[10px] text-[var(--c-text-mute)]">大纲在创作工作流里可编辑、可让 AI 修改</span>
                 <button
                   onClick={() => {
                     setOutlineOpen(false);
@@ -1064,11 +1064,11 @@ function MessageBubble({ msg, sending, toolStatus }: {
       <div className={isUser ? 'wp2-msg-user max-w-[86%]' : 'wp2-msg-ai'}>
         {!isUser && <div className="wp2-msg-who">副笔 · 朱批</div>}
         {msg.quote && (
-          <div className="mb-1.5 rounded-md border border-[var(--c-brand-soft)] bg-[var(--c-brand-faint)] px-2 py-1 text-[10px] leading-snug text-stone-600">
+          <div className="mb-1.5 rounded-md border border-[var(--c-brand-soft)] bg-[var(--c-brand-faint)] px-2 py-1 text-[10px] leading-snug text-[var(--c-text-soft)]">
             <div className="mb-0.5 flex items-center gap-1 text-[var(--c-brand)]">
               <Quote size={9} />
               <span className="font-semibold">引用</span>
-              <span className="text-emerald-600/60">·</span>
+              <span className="text-[var(--c-brand-hover)]/60">·</span>
               <span>{msg.quote.length} 字</span>
             </div>
             <div className="line-clamp-2">
@@ -1086,12 +1086,12 @@ function MessageBubble({ msg, sending, toolStatus }: {
           ) : (
             /* 工具执行中：状态文案；无状态则 Kimi 式呼吸圆点 */
             toolStatus ? (
-              <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-500">
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--c-text-soft)]">
                 <Loader2 size={11} className="animate-spin text-[var(--c-brand)]" />
                 {toolStatus}
               </span>
             ) : (
-              <span className="inline-flex h-5 min-w-[48px] items-center gap-1.5 text-stone-400">
+              <span className="inline-flex h-5 min-w-[48px] items-center gap-1.5 text-[var(--c-text-mute)]">
                 <span className="kimi-dot" />
                 <span className="kimi-dot" style={{ animationDelay: '0.18s' }} />
                 <span className="kimi-dot" style={{ animationDelay: '0.36s' }} />
@@ -1106,7 +1106,7 @@ function MessageBubble({ msg, sending, toolStatus }: {
       </div>
       {/* 已有正文后又开始工具调用（如写完落库）：卡片下方追加状态行 */}
       {!isUser && streaming && toolStatus && msg.content.trim() && (
-        <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-stone-400">
+        <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-[var(--c-text-mute)]">
           <Loader2 size={10} className="animate-spin text-[var(--c-brand)]" />
           {toolStatus}
         </div>

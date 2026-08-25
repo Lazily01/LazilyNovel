@@ -251,13 +251,13 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
         onOpenForeshadowing={() => onOpenAnalysis?.('foreshadowing')}
       />
 
-      <div className="flex items-start gap-3 border-b border-stone-200 pb-5">
+      <div className="flex items-start gap-3 border-b border-[var(--c-border)] pb-5">
         <div className="min-w-0 flex-1">
           <p className="mb-1 text-[10px] font-bold text-[var(--c-brand)]">作品记忆</p>
-          <h2 className="m-0 font-display text-[17px] font-bold leading-6 text-stone-900">
+          <h2 className="m-0 font-display text-[17px] font-bold leading-6 text-[var(--c-text)]">
             {chapterNumber != null ? `第 ${chapterNumber} 章` : '全书记忆'}
           </h2>
-          <p className="mt-1 text-[10px] leading-4 text-stone-400">
+          <p className="mt-1 text-[10px] leading-4 text-[var(--c-text-mute)]">
             {syncState === 'syncing'
               ? `正在同步本章，当前 ${syncProgress}%`
               : memoryReady
@@ -276,7 +276,7 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
         )}
       </div>
 
-      <div className="grid grid-cols-3 border-b border-stone-200 py-4" aria-label="作品记忆数据">
+      <div className="grid grid-cols-3 border-b border-[var(--c-border)] py-4" aria-label="作品记忆数据">
         <MemoryMetric value={charCount} label="人物" />
         <MemoryMetric value={totalFs} label="伏笔" bordered />
         <MemoryMetric value={paidOffFs.length} label="已回收" />
@@ -294,25 +294,25 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
       )}
 
       {pendingFs.length > 0 && (
-        <section className="border-b border-stone-200 py-5">
+        <section className="border-b border-[var(--c-border)] py-5">
           <div className="mb-2 flex items-center gap-2">
             <Zap size={14} className="shrink-0 text-amber-600" />
-            <h3 className="m-0 text-[11px] font-bold text-stone-800">待回收伏笔</h3>
-            <span className="ml-auto text-[10px] tabular-nums text-stone-400">{pendingFs.length} 条</span>
+            <h3 className="m-0 text-[11px] font-bold text-[var(--c-text)]">待回收伏笔</h3>
+            <span className="ml-auto text-[10px] tabular-nums text-[var(--c-text-mute)]">{pendingFs.length} 条</span>
           </div>
           <div>
             {pendingFs.slice(0, 3).map((f) => {
               const age = f.age_chapters ?? 0;
               const ageClass = age >= 20
-                ? 'bg-rose-50 text-rose-500'
+                ? 'bg-[color-mix(in_srgb,var(--c-danger)_8%,var(--c-surface))] text-[var(--c-danger)]'
                 : age >= 10
-                  ? 'bg-amber-50 text-amber-700'
+                  ? 'bg-[color-mix(in_srgb,var(--c-warning)_8%,var(--c-surface))] text-[color-mix(in_srgb,var(--c-warning)_70%,var(--c-text))]'
                   : 'bg-[var(--c-brand-faint)] text-[var(--c-brand)]';
               return (
-                <div key={f.uuid} className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t border-stone-50 py-2 first:border-t-0">
+                <div key={f.uuid} className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t border-[var(--c-border)] py-2 first:border-t-0">
                   <span className="min-w-0">
-                    <span className="block truncate text-[11px] font-semibold text-stone-800">{f.name}</span>
-                    {f.summary && <span className="mt-0.5 block truncate text-[9px] text-stone-400">{f.summary}</span>}
+                    <span className="block truncate text-[11px] font-semibold text-[var(--c-text)]">{f.name}</span>
+                    {f.summary && <span className="mt-0.5 block truncate text-[9px] text-[var(--c-text-mute)]">{f.summary}</span>}
                   </span>
                   <span className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-bold ${ageClass}`}>{formatAge(age)}</span>
                 </div>
@@ -324,11 +324,11 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
       )}
 
       {writingContext && writingContext.current_characters.length > 0 && (
-        <section className="border-b border-stone-200 py-5">
+        <section className="border-b border-[var(--c-border)] py-5">
           <div className="mb-3 flex items-center gap-2">
             <Users size={14} className="shrink-0 text-sky-600" />
-            <h3 className="m-0 text-[11px] font-bold text-stone-800">本章在场</h3>
-            <span className="ml-auto text-[10px] tabular-nums text-stone-400">{writingContext.current_characters.length} 人</span>
+            <h3 className="m-0 text-[11px] font-bold text-[var(--c-text)]">本章在场</h3>
+            <span className="ml-auto text-[10px] tabular-nums text-[var(--c-text-mute)]">{writingContext.current_characters.length} 人</span>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {writingContext.current_characters.map((c, i) => (
@@ -336,7 +336,7 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
                 key={`${c.name}-${i}`}
                 type="button"
                 onClick={() => setSnapName(c.name)}
-                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-stone-200 bg-white py-0.5 pl-1 pr-2 text-[10px] font-semibold text-stone-700 transition hover:border-[var(--c-brand-soft)] hover:text-[var(--c-brand)]"
+                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] py-0.5 pl-1 pr-2 text-[10px] font-semibold text-[var(--c-text-soft)] transition hover:border-[var(--c-brand-soft)] hover:text-[var(--c-brand)]"
                 title={`查看「${c.name}」现状`}
               >
                 <span className="flex h-5 w-5 items-center justify-center rounded-full font-display text-[9px] text-white" style={{ background: AVATAR_COLORS[i % AVATAR_COLORS.length] }}>
@@ -350,11 +350,11 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
       )}
 
       {absentCharacters.length > 0 && (
-        <section className="border-b border-stone-200 py-5">
+        <section className="border-b border-[var(--c-border)] py-5">
           <div className="mb-2 flex items-center gap-2">
-            <UserX size={14} className="shrink-0 text-rose-500" />
-            <h3 className="m-0 text-[11px] font-bold text-stone-800">角色消失预警</h3>
-            <span className="ml-auto text-[10px] tabular-nums text-stone-400">{absentCharacters.length} 人</span>
+            <UserX size={14} className="shrink-0 text-[var(--c-danger)]" />
+            <h3 className="m-0 text-[11px] font-bold text-[var(--c-text)]">角色消失预警</h3>
+            <span className="ml-auto text-[10px] tabular-nums text-[var(--c-text-mute)]">{absentCharacters.length} 人</span>
           </div>
           <div>
             {absentCharacters.slice(0, 3).map((c, i) => {
@@ -365,11 +365,11 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
                   key={`${c.name}-${i}`}
                   type="button"
                   onClick={() => setSnapName(c.name)}
-                  className="flex min-h-11 w-full items-center gap-2 border-t border-stone-50 py-2 text-left transition-colors first:border-t-0 hover:bg-stone-50"
+                  className="flex min-h-11 w-full items-center gap-2 border-t border-[var(--c-border)] py-2 text-left transition-colors first:border-t-0 hover:bg-[var(--c-surface-soft)]"
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isUrgent ? 'bg-rose-400' : 'bg-stone-300'}`} />
-                  <span className="text-[11px] font-semibold text-stone-800 truncate flex-1">{c.name}</span>
-                  <span className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-bold ${isUrgent ? 'bg-rose-50 text-rose-500' : 'bg-stone-50 text-stone-500'}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isUrgent ? 'bg-[var(--c-danger)]' : 'bg-stone-300'}`} />
+                  <span className="text-[11px] font-semibold text-[var(--c-text)] truncate flex-1">{c.name}</span>
+                  <span className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-bold ${isUrgent ? 'bg-[color-mix(in_srgb,var(--c-danger)_8%,var(--c-surface))] text-[var(--c-danger)]' : 'bg-[var(--c-surface-soft)] text-[var(--c-text-soft)]'}`}>
                     {ago} 章未出场
                   </span>
                 </button>
@@ -381,10 +381,10 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
 
       {!memoryReady && !hasMemoryDetails && (
         <div className="py-10 text-center">
-          <span className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-stone-50 text-stone-300">
+          <span className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--c-surface-soft)] text-[var(--c-text-mute)]">
             <Sparkles size={18} />
           </span>
-          <p className="text-[10px] leading-5 text-stone-400">
+          <p className="text-[10px] leading-5 text-[var(--c-text-mute)]">
             同步作品记忆后，这里会显示<br />伏笔、在场角色和消失预警
           </p>
           <button onClick={onGoSettings} className="mt-3 inline-flex h-8 items-center rounded-md bg-[var(--c-brand-faint)] px-3 text-[10px] font-semibold text-[var(--c-brand)] transition hover:bg-[var(--c-brand-soft)]">
@@ -466,15 +466,15 @@ function MemoryCorrectionSection({ storyId }: { storyId: number }) {
   ) => {
     const key = kind === 'character' ? item.name : (item.uuid ?? item.name);
     return (
-      <div key={`${kind}-${key}`} className="group flex min-h-11 items-start gap-2 border-t border-stone-50 py-2 first:border-t-0">
+      <div key={`${kind}-${key}`} className="group flex min-h-11 items-start gap-2 border-t border-[var(--c-border)] py-2 first:border-t-0">
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
-            <span className="truncate text-[11px] font-semibold text-stone-800">{item.name}</span>
+            <span className="truncate text-[11px] font-semibold text-[var(--c-text)]">{item.name}</span>
             {item.corrected && (
-              <span className="shrink-0 rounded-full bg-emerald-50 px-1.5 py-px text-[9px] font-bold text-emerald-600">已勘误</span>
+              <span className="shrink-0 rounded-full bg-[var(--c-brand-faint)] px-1.5 py-px text-[9px] font-bold text-[var(--c-brand-hover)]">已勘误</span>
             )}
           </span>
-          {item.summary && <span className="mt-0.5 block line-clamp-2 text-[9px] leading-4 text-stone-400">{item.summary}</span>}
+          {item.summary && <span className="mt-0.5 block line-clamp-2 text-[9px] leading-4 text-[var(--c-text-mute)]">{item.summary}</span>}
         </span>
         <span className="flex shrink-0 items-center gap-0.5 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100">
           {item.corrected && (
@@ -482,7 +482,7 @@ function MemoryCorrectionSection({ storyId }: { storyId: number }) {
               type="button"
               onClick={() => void handleRestore(item)}
               title="恢复自动抽取的记忆"
-              className="flex h-6 w-6 items-center justify-center rounded-md text-stone-300 transition hover:bg-stone-50 hover:text-stone-600"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--c-text-mute)] transition hover:bg-[var(--c-surface-soft)] hover:text-[var(--c-text-soft)]"
             >
               <RotateCcw size={11} />
             </button>
@@ -494,7 +494,7 @@ function MemoryCorrectionSection({ storyId }: { storyId: number }) {
               setDraft(item.summary || '');
             }}
             title="纠正这条记忆"
-            className="flex h-6 w-6 items-center justify-center rounded-md text-stone-300 transition hover:bg-stone-50 hover:text-stone-600"
+            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--c-text-mute)] transition hover:bg-[var(--c-surface-soft)] hover:text-[var(--c-text-soft)]"
           >
             <Pencil size={11} />
           </button>
@@ -504,28 +504,28 @@ function MemoryCorrectionSection({ storyId }: { storyId: number }) {
   };
 
   return (
-    <section className="border-b border-stone-200 py-5">
+    <section className="border-b border-[var(--c-border)] py-5">
       <button
         type="button"
         onClick={() => setCollapsed((v) => !v)}
         className="flex w-full items-center gap-2 text-left"
       >
-        <Wrench size={14} className="shrink-0 text-stone-400" />
-        <h3 className="m-0 text-[11px] font-bold text-stone-800">记忆勘误</h3>
-        <span className="ml-auto text-[10px] tabular-nums text-stone-400">{total} 条</span>
-        <ArrowRight size={12} className={`shrink-0 text-stone-300 transition-transform ${collapsed ? '' : 'rotate-90'}`} />
+        <Wrench size={14} className="shrink-0 text-[var(--c-text-mute)]" />
+        <h3 className="m-0 text-[11px] font-bold text-[var(--c-text)]">记忆勘误</h3>
+        <span className="ml-auto text-[10px] tabular-nums text-[var(--c-text-mute)]">{total} 条</span>
+        <ArrowRight size={12} className={`shrink-0 text-[var(--c-text-mute)] transition-transform ${collapsed ? '' : 'rotate-90'}`} />
       </button>
-      <p className="mt-1 text-[9px] leading-4 text-stone-400">
+      <p className="mt-1 text-[9px] leading-4 text-[var(--c-text-mute)]">
         AI 抽取的记忆可能出错，纠正后立即影响后续写作
       </p>
       {!collapsed && (
         <div className="mt-2">
           {facts === null ? (
-            <div className="flex items-center justify-center py-4 text-stone-300">
+            <div className="flex items-center justify-center py-4 text-[var(--c-text-mute)]">
               <Loader2 size={14} className="animate-spin" />
             </div>
           ) : total === 0 ? (
-            <p className="py-3 text-center text-[10px] text-stone-400">还没有记忆事实，先同步作品</p>
+            <p className="py-3 text-center text-[10px] text-[var(--c-text-mute)]">还没有记忆事实，先同步作品</p>
           ) : (
             <>
               {facts.foreshadowing.map((f) => row('foreshadowing', f))}
@@ -537,15 +537,15 @@ function MemoryCorrectionSection({ storyId }: { storyId: number }) {
 
       {editing && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/30 backdrop-blur-[2px]" onMouseDown={(e) => { if (e.target === e.currentTarget) setEditing(null); }}>
-          <div className="animate-message-in w-full max-w-md rounded-xl border border-stone-200 bg-white p-4 shadow-2xl">
-            <div className="text-xs font-bold text-stone-800">纠正记忆 · {editing.label}</div>
+          <div className="animate-message-in w-full max-w-md rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] p-4 shadow-2xl">
+            <div className="text-xs font-bold text-[var(--c-text)]">纠正记忆 · {editing.label}</div>
             <textarea
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               rows={4}
               autoFocus
               placeholder="写下正确的事实，例如：林墨左手受伤，三周未愈"
-              className="mt-3 w-full resize-none rounded-lg border border-stone-200 px-3 py-2 text-[12px] leading-5 text-stone-700 focus:outline-none focus:ring-2 focus:ring-emerald-200"
+              className="mt-3 w-full resize-none rounded-lg border border-[var(--c-border)] px-3 py-2 text-[12px] leading-5 text-[var(--c-text-soft)] focus:outline-none focus:ring-2 focus:ring-emerald-200"
             />
             <div className="mt-3 flex justify-end gap-2">
               <button onClick={() => setEditing(null)} className="ghost-button px-3 py-1.5 text-xs">取消</button>
@@ -566,9 +566,9 @@ function MemoryCorrectionSection({ storyId }: { storyId: number }) {
 
 function MemoryMetric({ value, label, bordered = false }: { value: number; label: string; bordered?: boolean }) {
   return (
-    <div className={`min-w-0 px-3 first:pl-0 last:pr-0 ${bordered ? 'border-x border-stone-200' : ''}`}>
-      <strong className="block text-[16px] leading-5 text-stone-900">{value}</strong>
-      <span className="mt-1 block truncate text-[9px] text-stone-400">{label}</span>
+    <div className={`min-w-0 px-3 first:pl-0 last:pr-0 ${bordered ? 'border-x border-[var(--c-border)]' : ''}`}>
+      <strong className="block text-[16px] leading-5 text-[var(--c-text)]">{value}</strong>
+      <span className="mt-1 block truncate text-[9px] text-[var(--c-text-mute)]">{label}</span>
     </div>
   );
 }

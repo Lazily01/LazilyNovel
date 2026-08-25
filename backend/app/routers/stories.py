@@ -15,13 +15,13 @@ from app.core.background import spawn
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.storage import storage
-from app.deps import get_current_user, get_db, get_owned_story
+from app.deps import get_current_user, get_db, get_owned_story, get_text_config
 from app.models.chapter import Chapter
 from app.models.story import Story, Volume
 from app.models.user import User
 from app.schemas.ai import CharacterProfilesFreeFormIn
 from app.schemas.refs import Base64ImageIn
-from app.schemas.story import StoryCreate, StoryUpdate
+from app.schemas.story import StoryCreate, StoryUpdate, ChapterWordCountIn, ChapterStoryIn, ChapterStorySaveIn
 from app.services import story_service
 from app.services.paths import (
     cover_relpath,
@@ -45,6 +45,7 @@ class ImportNovelIn(_BM):
     description: str = ""
     build_graph: bool = False
     outline: str = ""
+    bible: dict = {}  # 故事圣经（AI 整理的设定材料产物），存入 story_bible
 
 
 @router.post("/import-novel")
@@ -75,6 +76,7 @@ async def import_novel_endpoint(
         description=body.description,
         build_graph=body.build_graph,
         outline=body.outline,
+        bible=body.bible or None,
     )
 
 
@@ -87,6 +89,7 @@ async def import_novel_file_endpoint(
     description: str = Form(""),
     build_graph: bool = Form(False),
     outline: str = Form(""),
+    bible: str = Form(""),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -114,6 +117,7 @@ async def import_novel_file_endpoint(
             fallback_title=_Path(file.filename or "").stem.strip(),
             build_graph=build_graph,
             outline=outline,
+            bible=_parse_bible_form(bible),
         )
     return await _do_import_ebook(
         db, user, data, suffix,
@@ -121,6 +125,7 @@ async def import_novel_file_endpoint(
         fallback_title=_Path(file.filename or "").stem.strip(),
         build_graph=build_graph,
         outline=outline,
+        bible=_parse_bible_form(bible),
     )
 
 
@@ -208,6 +213,271 @@ def update_story(
     db.commit()
     db.refresh(story)
     return story_service.serialize_story(story)
+
+
+@router.get("/{story_id}/chapter-word-count")
+def get_chapter_word_count(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """每章目标字数：单一事实源在故事圣经 word_count（无则 None，写章用默认 1500-3000）。"""
+    return {"word_count": story_service.get_bible_word_count(db, story.id)}
+
+
+# ─── 创作蓝图（作品级写作操作系统） ─────────────────────────
+class BlueprintIn(_BM):
+    blueprint: dict
+
+
+@router.get("/{story_id}/blueprint")
+def get_blueprint(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """读最新创作蓝图；无则返回空骨架。附带 total_words（面板超限检测用）。"""
+    blueprint = story_service.get_story_blueprint(db, story.id)
+    if blueprint is None:
+        blueprint = story_service.empty_blueprint(story.length_type or "long")
+    total_words = story_service.story_total_chars(story.chapters)
+    return {
+        "blueprint": blueprint,
+        "total_words": total_words,
+        "length_type": story.length_type or "long",
+    }
+
+
+@router.post("/{story_id}/length-upgrade")
+def upgrade_story_length(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """短篇 → 长篇：蓝图平铺章自动分卷，启用篇→卷→章；章节正文零改动。"""
+    from app.exceptions import BadRequest
+
+    if story.length_type == "long":
+        raise BadRequest("当前已是长篇")
+    from app.services.blueprint_service import upgrade_blueprint_to_long
+
+    story.length_type = "long"
+    blueprint = story_service.get_story_blueprint(db, story.id)
+    if blueprint is not None:
+        story_service.save_story_blueprint(db, story.id, upgrade_blueprint_to_long(blueprint))
+    db.commit()
+    return {"length_type": "long", "ok": True}
+
+
+@router.post("/{story_id}/length-downgrade")
+def downgrade_story_length(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """长篇 → 短篇：卷章结构折叠回平铺；章节正文零改动。"""
+    from app.exceptions import BadRequest
+
+    if story.length_type == "short":
+        raise BadRequest("当前已是短篇")
+    from app.services.blueprint_service import downgrade_blueprint_to_short
+
+    story.length_type = "short"
+    blueprint = story_service.get_story_blueprint(db, story.id)
+    if blueprint is not None:
+        story_service.save_story_blueprint(db, story.id, downgrade_blueprint_to_short(blueprint))
+    db.commit()
+    return {"length_type": "short", "ok": True}
+
+
+@router.post("/{story_id}/blueprint/roll")
+def roll_blueprint_progress(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """确定性滚动（零 LLM）：已写章数/当前卷/下一章入口/伏笔状态/人物状态随章节推进。
+
+    写完一章后由前端调用；蓝图不存在时静默跳过（不报错、不阻塞）。
+    """
+    from app.services.blueprint_service import roll_blueprint
+
+    blueprint = story_service.get_story_blueprint(db, story.id)
+    if blueprint is None:
+        return {"ok": True, "skipped": True}
+    rolled = roll_blueprint(db, story.id, blueprint)
+    # 高频滚动：原地更新（不堆版本历史，历史由 absorb/generate/导入 保留）
+    story_service.update_story_blueprint_inplace(db, story.id, rolled)
+    db.commit()
+    return {"ok": True, "blueprint": rolled}
+
+
+@router.post("/{story_id}/blueprint/absorb")
+async def absorb_volume_to_blueprint(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+    cfg=Depends(get_text_config),
+):
+    """卷末 AI 回填：抽取本卷事实 → 生成蓝图草案 + 漂移检测（不落库）。
+
+    蓝图是作者意图，AI 不能静默改写：返回草案由前端给作者过目，
+    确认后走 PUT /blueprint 落库（保留版本历史）。
+    """
+    from app.exceptions import BadRequest
+    from app.services.blueprint_service import absorb_volume_facts
+
+    blueprint = story_service.get_story_blueprint(db, story.id)
+    if blueprint is None:
+        raise BadRequest("还没有创作蓝图，请先生成或导入材料")
+    draft = await absorb_volume_facts(db, story.id, blueprint, cfg)
+    return {
+        "ok": True,
+        "draft": draft,
+        "drifts": draft.get("drifts") or [],
+    }
+
+
+@router.get("/{story_id}/anchors-preview")
+async def preview_anchors(
+    story: Story = Depends(get_owned_story),
+    chapter: int = 1,
+    db: Session = Depends(get_db),
+):
+    """写章前「本场戏」预览：返回写第N章将注入的锚点全文（零LLM）。
+
+    让作者在写前确认「AI这次记得什么」——可解释的注入，而非黑盒。
+    """
+    from app.exceptions import BadRequest
+
+    from app.services.conversation_tools.anchors import _build_writing_anchors
+    from app.services.conversation_tools.textutils import ANCHOR_BUDGET, _fit_budget_weighted, _html_to_text
+    from app.services.conversation_tools.writing import (
+        _build_bible_anchor,
+        _build_craft_anchor,
+        _leaf_texts,
+        _split_chapter_node,
+    )
+    from app.services.outline_service import parse_outline
+
+    if chapter < 1:
+        raise BadRequest("章节号必须 ≥1")
+
+    leaf_texts = _leaf_texts(parse_outline(story.plots)) if story else []
+    node_text = leaf_texts[chapter - 1] if len(leaf_texts) >= chapter else ""
+    _, summary = _split_chapter_node(node_text)
+    prev = (
+        db.query(Chapter)
+        .filter(Chapter.story_id == story.id, Chapter.chapter_number == chapter - 1)
+        .first()
+    )
+    prev_ending = _html_to_text(prev.novel_content or "")[-1500:] if prev else ""
+
+    protagonist_name, bible_anchor = await _build_bible_anchor(story.id, chapter)
+    craft_anchor = await _build_craft_anchor(story.id, chapter)
+    graph_anchor = await _build_writing_anchors(
+        story.id, summary, prev_ending, protagonist_name, chapter
+    )
+    parts: list[tuple[str, float]] = []
+    if graph_anchor:
+        parts.append((graph_anchor, 0.65))
+    if bible_anchor:
+        parts.append((bible_anchor, 0.20))
+    if craft_anchor:
+        parts.append((craft_anchor, 0.15))
+    anchors = _fit_budget_weighted(parts, ANCHOR_BUDGET) if parts else "（暂无记忆，冷启动写作）"
+    return {"chapter": chapter, "summary": summary, "anchors": anchors}
+
+
+@router.put("/{story_id}/blueprint")
+def save_blueprint(
+    body: BlueprintIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """全量保存创作蓝图（作者在规划页编辑后提交）。"""
+    from app.exceptions import BadRequest
+
+    if not isinstance(body.blueprint, dict):
+        raise BadRequest("blueprint 必须是对象")
+    story_service.save_story_blueprint(db, story.id, body.blueprint)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/{story_id}/blueprint/generate")
+async def generate_blueprint_endpoint(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+    cfg=Depends(get_text_config),
+):
+    """三源合一生成蓝图（圣经+大纲+已写事实），落库并返回。"""
+    from app.services.blueprint_service import backfill_chapter_stories, generate_blueprint
+
+    blueprint = await generate_blueprint(db, story.id, cfg, story.length_type or "long")
+    story_service.save_story_blueprint(db, story.id, blueprint)
+    db.commit()
+    # 为每章补齐「这章要讲什么故事」（防跑偏核心；失败不阻塞，锚点会跳过缺 story 的章）
+    try:
+        await backfill_chapter_stories(db, story.id, cfg)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("章故事补齐失败 story=%s: %s", story.id, exc)
+    db.commit()
+    return {"blueprint": story_service.get_story_blueprint(db, story.id)}
+
+
+@router.post("/{story_id}/blueprint/backfill-stories")
+async def backfill_stories_endpoint(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+    cfg=Depends(get_text_config),
+):
+    """为蓝图中所有缺 story 的章节批量生成「这章要讲什么故事」。"""
+    from app.services.blueprint_service import backfill_chapter_stories
+
+    done = await backfill_chapter_stories(db, story.id, cfg)
+    db.commit()
+    return {"ok": True, "filled": done}
+
+
+@router.post("/{story_id}/blueprint/chapter-story")
+async def generate_chapter_story(
+    body: ChapterStoryIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+    cfg=Depends(get_text_config),
+):
+    """生成「第N章要讲什么故事」：LLM 写出 2~4 句剧情概要并缓存进蓝图。
+
+    点击进度图方框时调用；生成一次后蓝图里就有 story，后续零成本读取。
+    """
+    from app.services.blueprint_service import generate_chapter_story
+
+    story_text = await generate_chapter_story(db, story.id, body.chapter, cfg, story.length_type or "long")
+    db.commit()
+    return {"chapter": body.chapter, "story": story_text}
+
+
+@router.put("/{story_id}/blueprint/chapter-story")
+def save_chapter_story(
+    body: ChapterStorySaveIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """保存作者编辑的单章故事到蓝图（chapter.story[:600]，契约形态定位）。"""
+    from app.exceptions import BadRequest
+    from app.services.blueprint_service import save_chapter_story
+
+    if not save_chapter_story(db, story.id, body.chapter, body.story):
+        raise BadRequest("蓝图未找到该章节")
+    db.commit()
+    return {"ok": True}
+
+
+@router.put("/{story_id}/chapter-word-count")
+def update_chapter_word_count(
+    body: ChapterWordCountIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """修改每章目标字数（500-20000，写作链路下一章起生效）。"""
+    story_service.set_bible_word_count(db, story.id, body.word_count)
+    db.commit()
+    return {"word_count": story_service.get_bible_word_count(db, story.id)}
 
 
 @router.delete("/{story_id}")
@@ -324,9 +594,21 @@ from app.services.novel_split_service import (
 )
 
 
+def _parse_bible_form(raw: str) -> dict | None:
+    """file 端点 bible 字段是 JSON 字符串 → dict。"""
+    if not raw or not raw.strip():
+        return None
+    try:
+        data = _json.loads(raw)
+    except Exception:
+        return None
+    return data if isinstance(data, dict) and data else None
+
+
 async def _do_import_novel(
     db, user, text: str, title: str, genre: str, era: str, description: str,
     *, fallback_title: str = "", build_graph: bool = False, outline: str = "",
+    bible: dict | None = None,
 ):
     """小说导入核心逻辑（txt 文本版）：拆章 → 建库 → 可选后台同步记忆。"""
     # 拆章是纯 CPU 密集（680万字逐行正则），放线程池避免阻塞事件循环。
@@ -340,6 +622,7 @@ async def _do_import_novel(
         fallback_title=fallback_title,
         build_graph=build_graph,
         outline=outline,
+        bible=bible,
     )
 
 
@@ -347,6 +630,7 @@ async def _do_import_ebook(
     db, user, data: bytes, suffix: str,
     title: str, genre: str, era: str, description: str,
     *, fallback_title: str = "", build_graph: bool = False, outline: str = "",
+    bible: dict | None = None,
 ):
     """小说导入核心逻辑（电子书版）：结构拆章（无正则）→ 建库 → 可选后台同步记忆。"""
     from app.exceptions import BadRequest
@@ -369,6 +653,7 @@ async def _do_import_ebook(
         fallback_title=fallback_title,
         build_graph=build_graph,
         outline=outline,
+        bible=bible,
     )
 
 
@@ -394,6 +679,7 @@ async def _import_chapters(
     db, user, chapters_raw: list[dict], metadata: dict,
     *, title: str, genre: str, era: str, description: str,
     fallback_title: str = "", build_graph: bool = False, outline: str = "",
+    bible: dict | None = None,
 ):
     """建库核心：章节列表 + 元信息 → Story/Volume/Chapters → 可选后台同步记忆。
 
@@ -420,26 +706,59 @@ async def _import_chapters(
             desc_parts.append(extracted_desc)
         description = "\n".join(desc_parts)[:2000]
 
-    # 创建 Story
+    # 创建 Story（长短篇按拆章结果自动判定：软阈值，结构建议）
+    _total_chars = sum(len(str(ch.get("content") or "")) for ch in chapters_raw)
+    _detected_lt = story_service.detect_length_type(_total_chars, len(chapters_raw))
     story = Story(
         user_id=user.id,
         title=title,
         description=description,
-        length_type="long",
+        length_type=_detected_lt,
         genre=genre,
         era=era,
     )
     db.add(story)
     db.flush()
 
-    # 导入时直接写入大纲（每行一个节点）
+    # 每章目标字数：按拆章结果测算中位数写入故事圣经（续写统一从这里读）
+    from app.services import story_service as _ss
+
+    lengths = [len(str(ch.get("content") or "")) for ch in chapters_raw]
+    target = _ss.estimate_chapter_word_target(lengths)
+    if target:
+        _ss.set_bible_word_count(db, story.id, target)
+
+    # 设定材料（AI 整理的圣经产物）：完整落库。在字数测算之后写，
+    # save_story_bible 会保留已有 word_count 不被覆盖。
+    if bible:
+        _ss.save_story_bible(db, story.id, bible)
+
+    # 导入时写入大纲：优先结构化 JSON（AI 解析产物），否则按行兜底。
     if outline and outline.strip():
-        from app.services.outline_service import serialize_outline
-        outline_nodes = [
-            {"id": f"n{i}", "text": line.strip(), "order": i, "parentId": None}
-            for i, line in enumerate(outline.strip().splitlines())
-            if line.strip()
-        ]
+        import json as _json_parse
+
+        from app.services.outline_service import serialize_outline, volumes_to_nodes
+
+        outline_nodes = None
+        stripped = outline.strip()
+        if stripped.startswith("["):
+            try:
+                data = _json_parse.loads(stripped)
+                if (
+                    isinstance(data, list)
+                    and data
+                    and isinstance(data[0], dict)
+                    and ("volume" in data[0] or "chapters" in data[0])
+                ):
+                    outline_nodes = volumes_to_nodes(data)
+            except Exception:
+                outline_nodes = None
+        if outline_nodes is None:
+            outline_nodes = [
+                {"id": f"n{i}", "text": line.strip(), "order": i, "parentId": None}
+                for i, line in enumerate(stripped.splitlines())
+                if line.strip()
+            ]
         if outline_nodes:
             story.plots = serialize_outline(outline_nodes)
 
@@ -461,6 +780,7 @@ async def _import_chapters(
     # 解析失败的章节用顺序号兜底，保证不重复
     used_numbers: set[int] = set()
     next_seq = 1
+    chapter_meta: list[dict] = []
     for ch in chapters_raw:
         raw_volume_title = ch.get("volume_title")
         volume_title = raw_volume_title.strip()[:255] if isinstance(raw_volume_title, str) else ""
@@ -487,6 +807,38 @@ async def _import_chapters(
             content_source="import",
         )
         db.add(chapter)
+        chapter_meta.append({
+            "number": num,
+            "name": ch["title"],
+            "summary": "",
+            "content": ch["content"],
+            "volume_title": volume_title,
+        })
+
+    # 创作蓝图骨架：零 LLM 确定性同步（圣经+大纲卷章+章节字数 → 蓝图）
+    from app.services.blueprint_service import blueprint_from_materials
+
+    _bp_volumes = []
+    for _vt, _vch in volume_groups:
+        _bp_volumes.append({
+            "volume": _vt,
+            "chapters": [
+                m for m in chapter_meta
+                if m["volume_title"] == _vt or (_vt == "第一卷" and not m["volume_title"])
+            ],
+        })
+    # 卷分组与章节对不上时兜底：全部章节归入第一卷，避免丢章
+    if sum(len(v["chapters"]) for v in _bp_volumes) != len(chapter_meta):
+        _bp_volumes = [{"volume": "第一卷", "chapters": chapter_meta}]
+    _bp_target = story_service.get_bible_word_count(db, story.id)
+    _bp = blueprint_from_materials(
+        bible,
+        _bp_volumes,
+        [len(str(m["content"] or "")) for m in chapter_meta],
+        length_type=story.length_type or "long",
+        target_words=_bp_target,
+    )
+    story_service.save_story_blueprint(db, story.id, _bp)
 
     db.commit()
     db.refresh(story)

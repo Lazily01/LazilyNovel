@@ -57,43 +57,6 @@ export function createStarfieldCanvas(width: number, height: number): HTMLCanvas
 }
 
 /** Draw a glowing node (space style) */
-export function drawSpaceNode(
-  ctx: CanvasRenderingContext2D,
-  x: number, y: number,
-  radius: number,
-  tier: string,
-  _name: string,
-) {
-  const color = SPACE_THEME.typeColors[tier] || SPACE_THEME.nodeFill
-
-  // Glow intensity by tier
-  const glowTiers: Record<string, number> = {
-    world: 20, continent: 15, kingdom: 10, region: 8, city: 6, site: 4, building: 0,
-  }
-  const glowRadius = glowTiers[tier] ?? 4
-
-  if (glowRadius > 0) {
-    // Outer glow
-    const gradient = ctx.createRadialGradient(x, y, radius * 0.3, x, y, radius + glowRadius)
-    gradient.addColorStop(0, color)
-    gradient.addColorStop(0.6, color.replace(')', ', 0.3)').replace('rgb(', 'rgba('))
-    gradient.addColorStop(1, 'transparent')
-    ctx.beginPath()
-    ctx.arc(x, y, radius + glowRadius, 0, Math.PI * 2)
-    ctx.fillStyle = gradient
-    ctx.fill()
-  }
-
-  // Core circle
-  ctx.beginPath()
-  ctx.arc(x, y, radius, 0, Math.PI * 2)
-  ctx.fillStyle = color
-  ctx.fill()
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)'
-  ctx.lineWidth = 0.5
-  ctx.stroke()
-}
-
 /** Draw a space-style route/edge (dashed glow line) */
 export function drawSpaceRoute(
   ctx: CanvasRenderingContext2D,

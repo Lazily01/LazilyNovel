@@ -270,6 +270,20 @@ async def import_story(
             db.add(story)
             db.flush()
 
+            # 每章目标字数：按导入章节测算中位数写入故事圣经
+            import re as _re
+
+            from app.services import story_service as _ss
+
+            _zip_lengths = [
+                len(_re.sub(r"<[^>]+>", "", str(c.get("novel_content") or "")))
+                for c in chapters_data
+                if isinstance(c, dict)
+            ]
+            _zip_target = _ss.estimate_chapter_word_target(_zip_lengths)
+            if _zip_target:
+                _ss.set_bible_word_count(db, story.id, _zip_target)
+
             cover_member = _require_zip_member(zf, story_data.get("cover_image"))
             if cover_member:
                 ext = Path(cover_member).suffix.lower() or ".png"

@@ -77,6 +77,19 @@ export function updateStory(id: number, payload: Partial<StoryMeta & { title: st
   return request(`/api/stories/${id}`, { method: 'PUT', body: payload });
 }
 
+// ─── 每章目标字数（单一事实源：故事圣经 word_count） ──
+
+export function getChapterWordCount(storyId: number): Promise<{ word_count: number | null }> {
+  return request(`/api/stories/${storyId}/chapter-word-count`);
+}
+
+export function updateChapterWordCount(storyId: number, wordCount: number): Promise<{ word_count: number }> {
+  return request(`/api/stories/${storyId}/chapter-word-count`, {
+    method: 'PUT',
+    body: { word_count: wordCount },
+  });
+}
+
 export function deleteStory(
   id: number,
 ): Promise<{ ok: boolean; deleted_story_id: number; cleaned_chapter_files: number }> {

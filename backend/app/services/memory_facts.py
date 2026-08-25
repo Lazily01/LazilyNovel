@@ -44,6 +44,26 @@ async def _load_chapter_facts(novel_id: str):
     return await load(novel_id)
 
 
+async def get_chapter_participants(story_id: int, chapter_number: int) -> set[str]:
+    """某章实际在场的人物名单（事实抽取结果，零 LLM）。
+
+    出场纪律用：比"上章结尾1500字子串匹配"准——上章中段出场、结尾没点名
+    的角色也会被覆盖。抽取未覆盖该章时返回空集（调用方回退文本匹配）。
+    """
+    try:
+        facts = await _load_chapter_facts(str(story_id))
+    except Exception:
+        return set()
+    names: set[str] = set()
+    for fact in facts:
+        if getattr(fact, "chapter_id", None) == chapter_number:
+            for c in getattr(fact, "characters", None) or []:
+                nm = (getattr(c, "name", "") or "").strip()
+                if len(nm) >= 2:
+                    names.add(nm)
+    return names
+
+
 def _split_query_terms(query: str) -> list[str]:
     """查询串 → 关键词列表（中文按标点/空白切，保留 2 字以上片段）。"""
     parts = [p for p in _PUNCT_RE.split(query or "") if len(p) >= 2]
@@ -170,16 +190,21 @@ def _apply_corrections_to_world(world: dict, corrections: list[dict]) -> dict:
 # ─── 世界状态 ────────────────────────────────────────
 
 
-async def get_story_world_state(story_id: int) -> dict:
+async def get_story_world_state(story_id: int, last_n: int | None = None) -> dict:
     """聚合全书事实，返回写作侧消费的形状。
 
     characters: [{name, summary, attributes, properties}]
     foreshadowing: [{uuid, name, summary, attributes, properties, latest_status}]
     conflicts: [{fact}]
     recent_events: [{fact}]
+
+    last_n：只取最近 N 章的事实（写章锚点用，防 1200 章全量膨胀；
+    老章节的人物/事件由蓝图伏笔与卷末归档承接，不靠全量扫描兜底）。
     """
     novel_id = str(story_id)
     facts = await _load_chapter_facts(novel_id)
+    if last_n:
+        facts = facts[-last_n:]
 
     people: dict[str, dict] = {}
     for fact in facts:
@@ -539,6 +564,9 @@ async def start_fact_extraction(
     if not registered:
         return None, "作品未注册到分析引擎（未知作品）"
 
+    # 作者规划回归世界观：圣经 → L1 总纲，大纲树 → L2 分卷（零 LLM 成本）
+    await sync_author_plan_to_analyzer(story_id)
+
     chapters = await chapter_store.list_chapters(novel_id)
     if not chapters:
         return None, "没有可分析的章节"
@@ -553,6 +581,81 @@ async def start_fact_extraction(
     except ValueError as exc:
         return None, str(exc)
     return task_id, ""
+
+
+async def sync_author_plan_to_analyzer(story_id: int) -> None:
+    """把作者上传的规划回归世界观（分析引擎四层大纲体系）。
+
+    - 故事圣经 → L1 总纲：核心冲突/主角恐惧/世界观红线
+    - 大纲树（story.plots）→ L2 分卷：卷级事件清单
+    纯 KV 写入、零 LLM 成本；失败静默降级，不阻塞事实抽取。
+    """
+    novel_id = str(story_id)
+    try:
+        from app.core.database import SessionLocal
+        from app.models.story import Story
+        from app.services import story_service
+        from app.services.outline_service import parse_outline
+
+        with SessionLocal() as db:
+            bible = story_service.get_story_bible(db, story_id)
+            story_row = db.get(Story, story_id)
+            nodes = parse_outline(story_row.plots) if story_row else []
+
+        # L1 总纲（只在圣经存在时写入）
+        if bible:
+            protagonist = bible.get("protagonist") or {}
+            l1 = {
+                "theme": "",
+                "goal": str(protagonist.get("motivation") or protagonist.get("desire") or "")[:200],
+                "fear": str(protagonist.get("fear") or "")[:200],
+                "ending": "",
+                "redlines": [str(r)[:300] for r in (bible.get("world_rules") or [])][:20],
+                "conflict": str(bible.get("core_conflict") or "")[:300],
+            }
+            await _analyzer_kv_put(f"outline_l1_{novel_id}", l1)
+
+        # L2 分卷（大纲树：卷节点 + 章子节点）
+        volumes: list[dict] = []
+        current: dict | None = None
+        for n in nodes:
+            if n.get("parentId") is None:
+                current = {"text": str(n.get("text") or "").strip(), "description": "", "children": []}
+                if current["text"]:
+                    volumes.append(current)
+            elif current is not None:
+                name, _, summary = str(n.get("text") or "").partition("：")
+                current["children"].append({
+                    "text": name.strip() or str(n.get("text") or "").strip(),
+                    "description": summary.strip()[:200],
+                    "children": [],
+                })
+        if volumes:
+            await _analyzer_kv_put(f"outline_l2_{novel_id}", volumes)
+    except Exception as exc:
+        logger.warning("作者规划同步到世界观失败 story=%s: %s", story_id, exc)
+
+
+async def _analyzer_kv_put(key: str, value: object) -> None:
+    """写分析引擎 KV（analyzer_app_settings），与 outline_routes._kv_put 同构。"""
+    import json as _json
+
+    from sqlalchemy import text
+
+    from src.db.database import get_connection
+
+    conn = await get_connection()
+    try:
+        await conn.execute(
+            text(
+                "INSERT INTO analyzer_app_settings (key, value) VALUES (:k, :v) "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+            ),
+            {"k": key, "v": _json.dumps(value, ensure_ascii=False)},
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
 
 
 async def get_active_extraction(story_id: int) -> dict | None:
@@ -584,3 +687,21 @@ async def cancel_fact_extraction(task_id: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+def spawn_single_chapter_extraction(story_id: int, chapter_number: int) -> None:
+    """写完一章后后台自动抽取该章事实（便宜模型，异步，不阻塞保存）。
+
+    供保存/生成章节后调用；幂等：任务冲突时静默跳过。
+    """
+    async def _run() -> None:
+        try:
+            await start_fact_extraction(
+                story_id, chapter_start=chapter_number, chapter_end=chapter_number, force=True
+            )
+        except Exception as exc:  # noqa: BLE001 抽取失败不阻塞主流程
+            logger.warning("章节 %s 事实抽取失败 story=%s: %s", chapter_number, story_id, exc)
+
+    from app.core.background import spawn
+
+    spawn(_run())
