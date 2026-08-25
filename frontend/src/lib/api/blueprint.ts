@@ -1,0 +1,171 @@
+/** 创作蓝图 API：作品级「写作操作系统」。*/
+import { request } from './client';
+
+// ─── 蓝图结构（与后端 empty_blueprint 对齐） ──
+export interface BlueprintSpec {
+  genre?: string;
+  total_chapters?: number;
+  target_words?: number;
+  pov?: string;
+  core_experience?: string;
+}
+
+export interface BlueprintChapter {
+  number?: number;
+  name?: string;
+  summary?: string;
+  /** 「这章要讲什么故事」LLM 生成后缓存 */
+  story?: string;
+}
+
+export interface BlueprintVolume {
+  name?: string;
+  range?: [number, number];
+  goal?: string;
+  climax?: string;
+  next_entry?: string;
+  chapters?: BlueprintChapter[];
+}
+
+export interface BlueprintAct {
+  name?: string;
+  range?: [number, number];
+  line?: string;
+  theme?: string;
+  opponents?: string;
+  cost?: string;
+  climax?: string;
+  volumes?: BlueprintVolume[];
+  chapters?: BlueprintChapter[];
+}
+
+export interface BlueprintForeshadowing {
+  seed?: string;
+  setup_chapter?: number | null;
+  payoff?: string;
+  payoff_chapter?: number | null;
+  status?: 'unset' | 'pending' | 'live' | 'active' | 'resolved';
+}
+
+export interface BlueprintProgress {
+  written_chapters?: number;
+  current_act?: string;
+  current_volume?: string;
+  next_entry?: string;
+  next_goals?: string[];
+  forbidden?: string[];
+}
+
+export interface BlueprintBeatSegment {
+  range?: string;
+  start?: number;
+  end?: number;
+  emotion?: string;
+  turn?: string;
+  cost?: string;
+}
+
+export interface BlueprintBeat {
+  volume?: string;
+  segments?: BlueprintBeatSegment[];
+}
+
+export interface Blueprint {
+  version?: number;
+  length_type?: 'long' | 'short' | 'script';
+  spec?: BlueprintSpec;
+  premise?: string;
+  mysteries?: string[];
+  rules?: string[];
+  acts?: BlueprintAct[];
+  beats?: BlueprintBeat[];
+  foreshadowing?: BlueprintForeshadowing[];
+  characters_state?: { name?: string; state?: string }[];
+  aliases?: Record<string, string[]>;
+  ability_state?: { ability?: string; limit?: string; cost?: string; status?: string }[];
+  progress?: BlueprintProgress;
+  discipline?: string[];
+  drifts?: { rule?: string; actual?: string; chapter?: number; severity?: string }[];
+}
+
+export interface BlueprintResponse {
+  blueprint: Blueprint;
+  total_words: number;
+  length_type: 'long' | 'short' | 'script';
+}
+
+export function getBlueprint(storyId: number): Promise<BlueprintResponse> {
+  return request(`/api/stories/${storyId}/blueprint`);
+}
+
+/** 短篇 → 长篇：蓝图自动分卷（章节正文零改动） */
+export function upgradeLength(storyId: number): Promise<{ ok: true; length_type: string }> {
+  return request(`/api/stories/${storyId}/length-upgrade`, { method: 'POST' });
+}
+
+/** 长篇 → 短篇：卷章折叠回平铺（章节正文零改动） */
+export function downgradeLength(storyId: number): Promise<{ ok: true; length_type: string }> {
+  return request(`/api/stories/${storyId}/length-downgrade`, { method: 'POST' });
+}
+
+export function saveBlueprint(storyId: number, blueprint: Blueprint): Promise<{ ok: true }> {
+  return request(`/api/stories/${storyId}/blueprint`, {
+    method: 'PUT',
+    body: { blueprint },
+  });
+}
+
+/** AI 三源合一生成蓝图（圣经+大纲+已写事实），一次 LLM 调用 */
+export function generateBlueprint(storyId: number): Promise<{ blueprint: Blueprint }> {
+  return request(`/api/stories/${storyId}/blueprint/generate`, {
+    method: 'POST',
+    timeoutMs: 300_000,
+  });
+}
+
+/** 多份创作材料 → 完整蓝图 JSON（零正则，AI 解析） */
+export function parseBlueprintMaterials(
+  materials: Record<string, string>,
+  lengthType?: string,
+): Promise<{ blueprint: Blueprint; stats: Record<string, number> }> {
+  return request(`/api/ai/parse-blueprint`, {
+    method: 'POST',
+    body: { materials, length_type: lengthType ?? 'long' },
+    timeoutMs: 300_000,
+  });
+}
+
+/** 确定性滚动（零 LLM）：写完章后刷新进度/当前卷/伏笔状态 */
+export function rollBlueprint(storyId: number): Promise<{ ok: true; blueprint?: Blueprint; skipped?: boolean }> {
+  return request(`/api/stories/${storyId}/blueprint/roll`, { method: 'POST' });
+}
+
+/** 写章前「本场戏」预览：写第N章将注入的锚点全文（零LLM，可解释注入） */
+export function previewAnchors(storyId: number, chapter: number): Promise<{ chapter: number; summary: string; anchors: string }> {
+  return request(`/api/stories/${storyId}/anchors-preview?chapter=${chapter}`);
+}
+
+/** 生成第N章「要讲什么故事」（LLM 2~4句，缓存进蓝图） */
+export function generateChapterStory(storyId: number, chapter: number): Promise<{ chapter: number; story: string }> {
+  return request(`/api/stories/${storyId}/blueprint/chapter-story`, {
+    method: 'POST',
+    body: JSON.stringify({ chapter }),
+    timeoutMs: 120_000,
+  });
+}
+
+/** 保存作者编辑的单章故事（蓝图 chapter.story，服务端截断 600 字） */
+export function saveChapterStory(storyId: number, chapter: number, story: string): Promise<{ ok: true }> {
+  return request(`/api/stories/${storyId}/blueprint/chapter-story`, {
+    method: 'PUT',
+    body: { chapter, story },
+  });
+}
+
+/** 卷末 AI 回填：生成草案 + 漂移检测（不落库，作者过目后 PUT 落库） */
+export function absorbBlueprint(storyId: number): Promise<{ ok: true; draft: Blueprint; drifts: Blueprint['drifts'] }> {
+  return request(`/api/stories/${storyId}/blueprint/absorb`, {
+    method: 'POST',
+    timeoutMs: 300_000,
+  });
+}

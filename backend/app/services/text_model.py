@@ -606,7 +606,7 @@ async def generate_novel(
 
 
 async def split_scenes(
-    chat_messages: list[dict],
+    chapter_text: str,
     cfg: TextModelConfig,
     *,
     character_profiles: str = "",
@@ -616,7 +616,6 @@ async def split_scenes(
     prompt = scene_split_prompt(page_count)
     if character_profiles:
         prompt += f"\n\n以下是角色外貌设定，分镜描述中必须严格匹配这些外貌特征：\n{character_profiles}"
-    user_messages = chat_messages + [{"role": "user", "content": prompt}]
     payload = {
         "model": cfg.model,
         "messages": [
@@ -627,9 +626,12 @@ async def split_scenes(
                     "每个元素是一页漫画（包含4-6个分镜格，最少4格），不是单个格子。"
                     "绝对不要把一个格子作为一个数组元素，也不要每页只给3个或更少的格子。"
                 ),
-            }
-        ]
-        + user_messages,
+            },
+            {
+                "role": "user",
+                "content": f"【小说章节正文】\n{chapter_text}\n\n【分镜要求】\n{prompt}",
+            },
+        ],
         "stream": False,
     }
     raw = await _complete_with_payload(payload, cfg, timeout=timeout)

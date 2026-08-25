@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>一句话建书 · 向导预览 v2（卷章横向滑动）</title>
+<style>
+  :root {
+    --c-bg:#f6f2e9; --c-surface:#fdfcf7; --c-surface-soft:#f4efe4;
+    --c-border:#e6dfcf; --c-border-strong:#d5ccb6;
+    --c-text:#23211d; --c-text-soft:#6b6557; --c-text-mute:#a49d8c;
+    --c-brand:#10b981; --c-brand-hover:#059669; --c-brand-soft:#d1fae5; --c-brand-faint:#ecfdf5;
+    --c-warning:#f59e0b;
+    --font-display:'Source Han Serif SC','Noto Serif SC','Songti SC','STSong',serif;
+    --font-sans:-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#e9e4d7;font-family:var(--font-sans);color:var(--c-text);padding:36px 20px;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1020px;margin:0 auto}
+  .hint{position:sticky;top:10px;z-index:50;background:var(--c-text);color:var(--c-surface);font-size:12px;padding:10px 16px;border-radius:10px;margin-bottom:18px;box-shadow:0 8px 24px rgb(35 33 29/.18)}
+
+  .panel{background:var(--c-surface);border:1px solid var(--c-border);border-radius:16px;box-shadow:0 24px 64px rgb(35 33 29/.14);overflow:hidden}
+  .panel-head{display:flex;align-items:center;gap:10px;padding:13px 20px;border-bottom:1px solid var(--c-border)}
+  .step-tag{font-size:10.5px;font-weight:700;letter-spacing:.1em;color:var(--c-brand-hover);border:1px solid var(--c-brand-soft);background:var(--c-brand-faint);padding:2px 8px;border-radius:999px}
+  .panel-title{font-family:var(--font-display);font-size:15px;font-weight:600}
+  .x{margin-left:auto;width:26px;height:26px;display:grid;place-items:center;border:none;background:transparent;color:var(--c-text-mute);border-radius:6px;cursor:pointer}
+  .panel-body{padding:20px 22px}
+
+  .sec-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .sec-no{font-family:var(--font-display);font-size:12px;font-weight:700;color:var(--c-brand-hover);letter-spacing:.06em}
+  .sec-title{font-family:var(--font-display);font-size:14.5px;font-weight:700;letter-spacing:.04em}
+  .sec-note{font-size:11px;color:var(--c-text-mute)}
+
+  /* ── 卷章：横向滑动书架 ── */
+  .shelf-wrap{position:relative}
+  .shelf{
+    display:flex;gap:10px;overflow-x:auto;padding:4px 2px 10px;
+    scroll-behavior:smooth;scrollbar-width:thin;scrollbar-color:var(--c-border-strong) transparent;
+  }
+  .shelf::-webkit-scrollbar{height:8px}
+  .shelf::-webkit-scrollbar-thumb{background:var(--c-border-strong);border-radius:99px}
+  .vol-card{
+    flex:0 0 300px;border:1px solid var(--c-border);border-radius:12px;background:var(--c-surface);
+    overflow:hidden;display:flex;flex-direction:column;max-height:340px;
+  }
+  .vol-card.on{border-color:var(--c-brand);box-shadow:0 6px 18px rgb(16 185 129/.12)}
+  .vol-h{
+    display:flex;align-items:center;gap:8px;padding:11px 14px;background:var(--c-surface-soft);
+    font-family:var(--font-display);font-size:13px;font-weight:700;cursor:pointer;user-select:none;
+  }
+  .vol-card.on .vol-h{background:var(--c-brand-faint)}
+  .vol-h .vc{margin-left:auto;font-size:10.5px;color:var(--c-text-mute);font-family:var(--font-sans);font-weight:400}
+  .vol-body{padding:8px 14px 12px;overflow-y:auto;flex:1}
+  .vol-body ol{list-style:none}
+  .vol-body li{display:flex;gap:8px;padding:4px 0;font-size:11.5px;color:var(--c-text-soft);line-height:1.7}
+  .vol-body li .cn{flex-shrink:0;width:16px;text-align:right;color:var(--c-text-mute);font-family:var(--font-display)}
+  .vol-body li b{color:var(--c-text)}
+  .vol-body .empty{padding:20px 0;text-align:center;font-size:11.5px;color:var(--c-text-mute)}
+
+  /* 箭头 */
+  .arrows{display:flex;gap:6px;margin-left:auto}
+  .arrow{width:26px;height:26px;border-radius:8px;border:1px solid var(--c-border);background:var(--c-surface);color:var(--c-text-soft);cursor:pointer;display:grid;place-items:center}
+  .arrow:hover{border-color:var(--c-brand);color:var(--c-brand-hover)}
+
+  .foot{display:flex;align-items:center;gap:10px;padding:14px 20px;border-top:1px solid var(--c-border);background:var(--c-surface-soft)}
+  .adjust{flex:1;display:flex;gap:8px}
+  .adjust input{flex:1;border:1px solid var(--c-border-strong);border-radius:9px;padding:8px 12px;font-size:12px;color:var(--c-text);background:var(--c-surface);outline:none}
+  .btn{padding:8px 18px;border-radius:10px;border:1px solid var(--c-border-strong);background:var(--c-surface);font-size:13px;color:var(--c-text-soft);cursor:pointer;white-space:nowrap}
+  .btn.primary{background:var(--c-text);color:var(--c-surface);border-color:var(--c-text);font-weight:600;display:inline-flex;align-items:center;gap:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hint">预览 v2 · 卷章大纲改为<b>横向书架</b>：20卷时左右滑动（可拖可点箭头），选中卷高亮、章节卡内滚动——弹窗永远不会变成超长页面。滚轮/触控板横向滑动即换卷。</div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <span class="step-tag">第二步 · 全书规划</span>
+      <span class="panel-title">《上门顶包，冰山总裁求我别走》</span>
+      <button class="x">✕</button>
+    </div>
+    <div class="panel-body">
+      <div class="sec-head" style="margin-bottom:10px">
+        <span class="sec-no">03</span><span class="sec-title">卷章大纲</span>
+        <span class="sec-note">20卷 · 左右滑动换卷 · 点卷头展开/收起</span>
+        <div class="arrows">
+          <button class="arrow" onclick="scrollShelf(-1)" title="上一屏">‹</button>
+          <button class="arrow" onclick="scrollShelf(1)" title="下一屏">›</button>
+        </div>
+      </div>
+
+      <div class="shelf-wrap">
+        <div class="shelf" id="shelf">
+          <!-- 卷1（选中展开） -->
+          <div class="vol-card on" onclick="only(this)">
+            <div class="vol-h" onclick="toggle(this)">▾ 第一卷 都市初鸣<span class="vc">5章</span></div>
+            <div class="vol-body">
+              <ol>
+                <li><span class="cn">1</span><span><b>送餐顶包</b>——玉坠激活《长生医武诀》，救寒毒发作的苏晚晴</span></li>
+                <li><span class="cn">2</span><span><b>总裁查我</b>——医生断言无救，林渊续命打脸</span></li>
+                <li><span class="cn">3</span><span><b>势利前女友</b>——林小曼带周天豪羞辱，打脸反转</span></li>
+                <li><span class="cn">4</span><span><b>寒毒</b>——查出毒是人为慢性下毒</span></li>
+                <li><span class="cn">5</span><span><b>巷战</b>——挨打激活武技反杀，苏晚晴递来林父坠楼照片</span></li>
+              </ol>
+            </div>
+          </div>
+          <!-- 折叠的卷2~20（重复生成） -->
+          <div class="vol-card" onclick="only(this)">
+            <div class="vol-h" onclick="toggle(this)">▸ 第二卷 顾问合同<span class="vc">5章</span></div>
+            <div class="vol-body"><div class="empty">点击展开本章节</div></div>
+          </div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第三卷 别院里的毒手<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第四卷 构陷与反转<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第五卷 狗急跳墙<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第六卷 新对手<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第七卷 大厦<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第八卷 监控<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第九卷 中间人<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第十卷 福伯<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第十一卷 周家旧账<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第十二卷 第三势力<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第十三卷 老宅<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第十四卷 图纸<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第十五卷 摊牌前奏<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第十六卷 后台<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第十七卷 清算<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第十八卷 真相<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第十九卷 世家<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+          <div class="vol-card"><div class="vol-h" onclick="toggle(this)">▸ 第二十卷 收线<span class="vc">5章</span></div><div class="vol-body"><div class="empty">点击展开本章节</div></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <div class="adjust">
+        <input placeholder="想调整的地方，如：主角换成女的，开头改成雨夜退婚" />
+        <button class="btn">重新生成概要</button>
+      </div>
+      <button class="btn primary">✨ 没问题，开始写正文</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const shelf = document.getElementById('shelf');
+  function only(card){
+    document.querySelectorAll('.vol-card').forEach(c=>c.classList.remove('on'));
+    card.classList.add('on');
+  }
+  function toggle(head){
+    const card = head.closest('.vol-card');
+    const body = card.querySelector('.vol-body');
+    const empty = body.querySelector('.empty');
+    if (empty) { empty.textContent = '（第N章 章名——概要…）'; }
+    const opened = head.textContent.trim().startsWith('▾');
+    head.textContent = head.textContent.trim().replace(/^[▸▾]/, opened ? '▸' : '▾');
+  }
+  function scrollShelf(dir){
+    shelf.scrollBy({left: dir * 620, behavior: 'smooth'});
+  }
+</script>
+</body>
+</html>

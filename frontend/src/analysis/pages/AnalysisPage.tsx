@@ -518,7 +518,7 @@ export default function AnalysisPage() {
       </div>
 
       {/* 简介 + 实体统计（synopsis 前端化：选书后在此展示/生成简介） */}
-      <NovelOverviewCard novel={novel} novelId={novelId ?? ""} />
+      <NovelOverviewCard novelId={novelId ?? ""} />
 
       {/* Prescan card */}
       <PrescanCard

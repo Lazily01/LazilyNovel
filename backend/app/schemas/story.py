@@ -30,6 +30,25 @@ class StoryUpdate(BaseModel):
     era: str | None = None
 
 
+class ChapterWordCountIn(BaseModel):
+    """每章目标字数（500-20000），写入故事圣经 word_count。"""
+
+    word_count: int = Field(ge=500, le=20_000)
+
+
+class ChapterStoryIn(BaseModel):
+    """生成第N章「要讲什么故事」。"""
+
+    chapter: int = Field(ge=1)
+
+
+class ChapterStorySaveIn(BaseModel):
+    """保存作者编辑的单章故事。"""
+
+    chapter: int = Field(ge=1)
+    story: str
+
+
 class StoryOut(BaseModel):
     """
     Story 输出 schema。

@@ -54,7 +54,7 @@ export default function OutlinePage() {
       toast.success(`拆解完成：${res.beats.length} 章节拍`)
       setL3RefreshKey((k) => k + 1)
       setL3ForcedOpen(true)
-    } catch (e: any) {
+    } catch {
       toast.error("拆解失败：请先保存 L2 分卷大纲")
     } finally {
       setGeneratingL3(false)
@@ -104,7 +104,7 @@ function L1Section({ novelId }: { novelId: string }) {
     try {
       await putL1(novelId, l1)
       toast.success("L1 总纲已保存")
-    } catch (e: any) {
+    } catch {
       toast.error("保存失败")
     } finally {
       setSaving(false)
@@ -188,7 +188,7 @@ function L2Section({ novelId }: { novelId: string }) {
       const res = await extractL2(novelId)
       setOutline(res.outline)
       toast.success("L2 分卷大纲提取完成")
-    } catch (e: any) {
+    } catch {
       toast.error("提取失败：请先同步记忆")
     } finally {
       setExtracting(false)
@@ -360,7 +360,7 @@ function L3Section({
       const res = await generateL3(novelId)
       setBeats(res.beats)
       toast.success(`拆解完成：${res.beats.length} 章节拍`)
-    } catch (e: any) {
+    } catch {
       toast.error("拆解失败：请先保存 L2 分卷大纲")
     } finally {
       setGenerating(false)

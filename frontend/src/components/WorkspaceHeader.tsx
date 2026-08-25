@@ -8,12 +8,13 @@
  * 状态全部由父组件传入（本组件只渲染、不持久化任何 state）。
  */
 import { useState } from 'react';
-import { Check, Download, Globe, LogOut, Palette, Lock, X } from 'lucide-react';
+import { Check, Download, LogOut, Palette, Lock, X, Map } from 'lucide-react';
 import { toast } from 'sonner';
 import { exportStory, type Chapter, type Story } from '../api';
 import { metaLabel } from '../storyMeta';
 import { SKIN_OPTIONS, type Skin } from '../useSkin';
 import { getStoryStyle, type StyleConstraint } from '../lib/api/styleSample';
+import BlueprintModal from './writePage/BlueprintModal';
 
 type PillKind = 'length' | 'perspective' | 'audience' | 'genre' | 'era';
 
@@ -53,6 +54,8 @@ interface Props {
   onGoHome: () => void;
   /** 打开世界观（作品分析） */
   onOpenWorld: () => void;
+  /** 跳转到指定章号（蓝图时间线用） */
+  onGoChapter?: (chapterNumber: number) => void;
   // 皮肤
   skin: Skin;
   onSkinChange: (skin: Skin) => void;
@@ -68,6 +71,7 @@ export default function WorkspaceHeader({
   view,
   onGoHome,
   onOpenWorld,
+  onGoChapter,
   skin,
   onSkinChange,
   skinMenuOpen,
@@ -78,6 +82,9 @@ export default function WorkspaceHeader({
   const [styleOpen, setStyleOpen] = useState(false);
   const [styleDetail, setStyleDetail] = useState<StyleConstraint | null>(null);
   const [styleLoading, setStyleLoading] = useState(false);
+
+  // 创作蓝图弹窗（顶栏「蓝图」入口：完整蓝图 + 字数调整 + 进世界观）
+  const [blueprintOpen, setBlueprintOpen] = useState(false);
 
   const openStyleDetail = async () => {
     if (!story) return;
@@ -143,12 +150,12 @@ export default function WorkspaceHeader({
       <div className="wp2-topbar-r">
         {view === 'write' && (
           <button
-            onClick={onOpenWorld}
+            onClick={() => setBlueprintOpen(true)}
             className="wp2-ghost"
-            title="打开世界观（人物、伏笔、关系、时间线）"
+            title="创作蓝图：篇纲/伏笔账本/进度/纪律"
           >
-            <Globe size={13} />
-            {!isMobile && '世界观'}
+            <Map size={13} />
+            {!isMobile && '蓝图'}
           </button>
         )}
         {view === 'write' && (
@@ -256,6 +263,18 @@ export default function WorkspaceHeader({
             </div>
           </div>
         </div>
+      )}
+
+      {/* 创作蓝图弹窗 */}
+      {blueprintOpen && story && (
+        <BlueprintModal
+          open={blueprintOpen}
+          storyId={story.id}
+          chapterNumber={currentChapter?.chapter_number ?? null}
+          onClose={() => setBlueprintOpen(false)}
+          onOpenWorld={onOpenWorld}
+          onGoChapter={onGoChapter}
+        />
       )}
     </header>
   );

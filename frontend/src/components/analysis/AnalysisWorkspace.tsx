@@ -11,7 +11,10 @@
  *   /graph/:novelId         关系图
  *   /map/:novelId           地图
  *   /factions/:novelId      势力
- *   /scenes/:novelId        场景
+ * 实验室专属（不在顶部导航，由 /world/:id?tab=xxx 直达）：
+ *   /chapmap/:novelId       大纲规划（原「大纲」Tab）
+ *   /style/:novelId         文风指纹
+ *   /scenes/:novelId        场景库
  * 由 AnalysisLayout（顶部导航：作品身份条 + tab）包裹。
  *
  * 这里用 MemoryRouter 注入 novelId 路径，AnalysisLayout 从 pathname 提取 novelId。
@@ -37,7 +40,8 @@ const MapPage = lazy(() => import('@/pages/MapPage'));
 const FactionsPage = lazy(() => import('@/pages/FactionsPage'));
 const ScenesPage = lazy(() => import('@/pages/ScenesPage'));
 const ChapterMapPage = lazy(() => import('@/pages/ChapterMapPage'));
-// OutlinePage/StylePage 已并入总概页（OverviewPage），保留文件供写作页 L1/L3 复用
+const StylePage = lazy(() => import('@/pages/StylePage'));
+// OutlinePage/StorylineView 已并入总概页/时间线页，保留文件供复用
 
 function Loading() {
   return (
@@ -65,11 +69,14 @@ interface Props {
   onBack: () => void;
   /** 跳转到写作页指定章节（"前往原文"） */
   onOpenChapter?: (storyId: number, chapter: number) => void;
+  /** 实验室直达的实验页（/world/:id?tab=xxx），无则默认 /analysis */
+  initialTab?: string | null;
 }
 
-export default function AnalysisWorkspace({ novelId, onBack, onOpenChapter }: Props) {
+export default function AnalysisWorkspace({ novelId, onBack, onOpenChapter, initialTab }: Props) {
+  const initialPath = (TAB_PATHS[initialTab ?? ''] ?? ((id: string) => `/analysis/${id}`))(novelId);
   return (
-    <MemoryRouter initialEntries={[`/analysis/${novelId}`]}>
+    <MemoryRouter initialEntries={[initialPath]}>
       <Routes>
         <Route path="/" element={<BackToShelf onBack={onBack} />} />
         <Route element={<SuspenseWrapper><AnalysisLayout /></SuspenseWrapper>}>
@@ -83,8 +90,10 @@ export default function AnalysisWorkspace({ novelId, onBack, onOpenChapter }: Pr
           <Route path="/graph/:novelId" element={<SuspenseWrapper><GraphPage /></SuspenseWrapper>} />
           <Route path="/map/:novelId" element={<SuspenseWrapper><MapPage /></SuspenseWrapper>} />
           <Route path="/factions/:novelId" element={<SuspenseWrapper><FactionsPage /></SuspenseWrapper>} />
+          {/* 实验室专属：不在顶部导航出现，由 /world/:id?tab= 直达 */}
+          <Route path="/chapmap/:novelId" element={<SuspenseWrapper><ChapterMapPage /></SuspenseWrapper>} />
+          <Route path="/style/:novelId" element={<SuspenseWrapper><StylePage /></SuspenseWrapper>} />
           <Route path="/scenes/:novelId" element={<SuspenseWrapper><ScenesPage /></SuspenseWrapper>} />
-          <Route path="/outline/:novelId" element={<SuspenseWrapper><ChapterMapPage /></SuspenseWrapper>} />
         </Route>
         {/* 通配路由：捕获 read/reading 等主应用路径，桥接到写作页章节跳转 */}
         <Route path="*" element={<ChapterJumpBridge onOpenChapter={onOpenChapter} />} />
@@ -92,6 +101,13 @@ export default function AnalysisWorkspace({ novelId, onBack, onOpenChapter }: Pr
     </MemoryRouter>
   );
 }
+
+/** 实验室 tab → 世界观内路由 */
+const TAB_PATHS: Record<string, (id: string) => string> = {
+  chapmap: (id) => `/chapmap/${id}`,
+  style: (id) => `/style/${id}`,
+  scenes: (id) => `/scenes/${id}`,
+};
 
 /** 解析"前往原文"的 read 路径（如 /read/{novelId}?chapter=N），触发主应用跳转。 */
 function ChapterJumpBridge({ onOpenChapter }: { onOpenChapter?: (storyId: number, chapter: number) => void }) {

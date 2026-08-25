@@ -76,3 +76,20 @@
 .ws2-state .retry { border: none; background: none; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--c-brand-hover); }
 .ws2-state .retry:hover { text-decoration: underline; }
 .ws2-state .err-txt { color: #dc2626; }
+
+/* 事实抽取全局横幅（页面顶部常驻） */
+.fe-banner {
+  position: sticky; top: 0; z-index: 40;
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 16px;
+  background: var(--c-brand-faint);
+  border-bottom: 1px solid var(--c-brand-soft);
+  font-size: 12px; color: var(--c-brand-hover);
+}
+.fe-spin { display: inline-flex; }
+.fe-icon { display: inline-flex; color: var(--c-brand); }
+.fe-text { font-weight: 600; letter-spacing: .02em; white-space: nowrap; }
+.fe-track { flex: 1; max-width: 320px; height: 5px; border-radius: 999px; background: var(--c-brand-soft); overflow: hidden; }
+.fe-fill { display: block; height: 100%; background: var(--c-brand); border-radius: 999px; transition: width .6s ease; }
+.fe-x { margin-left: auto; width: 22px; height: 22px; display: grid; place-items: center; border: none; background: transparent; color: var(--c-brand-hover); cursor: pointer; border-radius: 6px; }
+.fe-x:hover { background: var(--c-brand-soft); }

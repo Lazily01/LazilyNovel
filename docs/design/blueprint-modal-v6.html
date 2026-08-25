@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>创作蓝图 · v6 设计预览（设定浮层）</title>
+<style>
+  :root {
+    --c-bg: #f6f2e9; --c-surface: #fdfcf7; --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf; --c-border-strong: #d5ccb6;
+    --c-text: #23211d; --c-text-soft: #6b6557; --c-text-mute: #a49d8c;
+    --c-brand: #10b981; --c-brand-hover: #059669; --c-brand-soft: #d1fae5; --c-brand-faint: #ecfdf5;
+    --c-warning: #f59e0b;
+    --font-display: 'Source Han Serif SC','Noto Serif SC','Songti SC','STSong',serif;
+    --font-sans: -apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #e9e4d7; font-family: var(--font-sans); color: var(--c-text); padding: 40px 24px; -webkit-font-smoothing: antialiased; }
+  .page-wrap { max-width: 960px; margin: 0 auto; }
+  .hint { position: sticky; top: 12px; z-index: 20; background: var(--c-text); color: var(--c-surface); font-size: 12px; letter-spacing: .02em; padding: 10px 16px; border-radius: 10px; margin-bottom: 20px; box-shadow: 0 8px 24px rgb(35 33 29/.18); }
+
+  .modal { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 16px; box-shadow: 0 24px 64px rgb(35 33 29/.22), 0 2px 8px rgb(35 33 29/.08); overflow: visible; }
+  .modal-bar { display: flex; align-items: center; gap: 12px; padding: 13px 20px; border-bottom: 1px solid var(--c-border); }
+  .modal-bar .title { font-family: var(--font-display); font-size: 15px; font-weight: 600; letter-spacing: .04em; }
+  .modal-bar .sub { font-size: 11px; color: var(--c-text-mute); letter-spacing: .03em; }
+
+  .split { display: grid; grid-template-columns: 178px 1fr; min-height: 500px; }
+  .side { border-right: 1px solid var(--c-border); background: var(--c-surface-soft); padding: 10px 8px; }
+  .group-label { font-size: 10px; font-weight: 600; letter-spacing: .12em; color: var(--c-text-mute); padding: 6px 12px 8px; }
+  .nav-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 12px; border: none; background: transparent; border-radius: 9px; font-size: 12.5px; color: var(--c-text-soft); cursor: pointer; letter-spacing: .02em; text-align: left; }
+  .nav-item svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--c-text-mute); }
+  .nav-item.on { background: var(--c-surface); color: var(--c-text); font-weight: 600; box-shadow: 0 1px 3px rgb(35 33 29/.08); }
+  .nav-item.on .count { color: var(--c-brand); font-weight: 700; }
+  .nav-item .count { margin-left: auto; font-size: 10px; color: var(--c-text-mute); }
+
+  .content { padding: 22px 26px 26px; position: relative; }
+  .card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--c-border); position: relative; }
+  .card-title { font-family: var(--font-display); font-size: 17px; font-weight: 600; letter-spacing: .05em; }
+  .card-note { font-size: 11px; color: var(--c-text-mute); letter-spacing: .04em; }
+  .ghost-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border: none; background: transparent; font-size: 11.5px; color: var(--c-text-mute); cursor: pointer; border-radius: 7px; }
+  .ghost-btn:hover { background: var(--c-surface-soft); color: var(--c-text); }
+  .card-actions { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; }
+
+  /* 设定弹出浮层：锚在卡头右下方 */
+  .settings-pop {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
+    width: 560px; max-width: calc(100% - 8px);
+    background: var(--c-surface); border: 1px solid var(--c-border-strong); border-radius: 12px;
+    box-shadow: 0 16px 40px rgb(35 33 29/.16), 0 2px 8px rgb(35 33 29/.08);
+    padding: 14px 16px;
+  }
+  .settings-pop .pop-head { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--c-border); }
+  .settings-pop .pop-head svg { width: 14px; height: 14px; color: var(--c-text-mute); }
+  .settings-pop .pop-title { font-family: var(--font-display); font-size: 13px; font-weight: 600; letter-spacing: .04em; }
+  .settings-pop .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .settings-pop .row + .row { margin-top: 10px; }
+  .settings-pop .label { font-size: 12px; color: var(--c-text-soft); margin-right: 4px; }
+  .word-btn { padding: 4px 10px; border-radius: 8px; border: 1px solid var(--c-border); background: var(--c-surface); font-size: 11.5px; color: var(--c-text-soft); cursor: pointer; }
+  .word-btn.on { background: var(--c-text); color: var(--c-surface); border-color: var(--c-text); font-weight: 600; }
+  .word-input { width: 72px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--c-border-strong); background: var(--c-surface); font-size: 11.5px; color: var(--c-text); outline: none; }
+  .btn { display: inline-flex; align-items: center; gap: 5px; padding: 6px 13px; border-radius: 9px; font-size: 12px; cursor: pointer; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-soft); }
+  .btn:hover { border-color: var(--c-border-strong); color: var(--c-text); }
+  .btn svg { width: 13px; height: 13px; }
+
+  .rm-track { position: relative; display: flex; margin-top: 16px; }
+  .rm-track::before { content: ''; position: absolute; left: 0; right: 0; top: 9px; height: 2px; background: var(--c-border-strong); }
+  .rm-track::after { content: ''; position: absolute; left: 0; top: 9px; height: 2px; width: 22%; background: var(--c-brand); }
+  .rm-node { position: relative; flex: 1; text-align: center; }
+  .rm-node .dot { width: 20px; height: 20px; border-radius: 50%; margin: 0 auto; background: var(--c-surface); border: 2px solid var(--c-border-strong); position: relative; z-index: 1; }
+  .rm-node.done .dot { background: var(--c-brand); border-color: var(--c-brand); }
+  .rm-node.cur .dot { background: var(--c-text); border-color: var(--c-text); box-shadow: 0 0 0 4px var(--c-border); }
+  .rm-node .label { margin-top: 8px; font-size: 11px; color: var(--c-text-mute); text-align: center; line-height: 1.5; }
+  .rm-node.cur .label { color: var(--c-text); font-weight: 700; }
+
+  .progress-card { display: flex; gap: 16px; align-items: flex-start; margin-top: 20px; }
+  .progress-num { flex-shrink: 0; text-align: center; padding: 14px 20px; border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface-soft); }
+  .progress-num .n { font-family: var(--font-display); font-size: 30px; font-weight: 600; line-height: 1.3; }
+  .progress-num .u { font-size: 10.5px; color: var(--c-text-mute); letter-spacing: .06em; }
+  .progress-info { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+  .p-label { font-size: 11px; color: var(--c-text-mute); letter-spacing: .06em; }
+  .p-value { font-size: 13px; color: var(--c-text); line-height: 1.75; }
+  .p-value b { font-weight: 600; color: var(--c-brand-hover); }
+</style>
+</head>
+<body>
+<div class="page-wrap">
+  <div class="hint">v6 预览 · 「设定」改为卡头右下**浮层**（点卡头⚙设定在此展开），不再掉到底部。点卡头右上「设定」/「世界观」示意操作位置；这一版确认后再上真实代码。</div>
+
+  <div class="modal">
+    <div class="modal-bar">
+      <span class="title">创作蓝图</span>
+      <span class="sub">未来规划 · 写作时注入 · 卷末自动滚动</span>
+    </div>
+    <div class="split">
+      <div class="side">
+        <div class="group-label">规划</div>
+        <button class="nav-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16z"/><path d="M12 8v4l2.5 2.5"/></svg>进度<span class="count">10/1000</span></button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>篇纲<span class="count">20卷</span></button>
+        <div class="group-label" style="margin-top:12px">设定</div>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/><path d="M18.4 2.6a2.1 2.1 0 0 1 3 3L13 14l-4 1 1-4 8.4-8.4z"/></svg>主线</button>
+        <div class="group-label" style="margin-top:12px">约束</div>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>禁止提前</button>
+      </div>
+
+      <div class="content" style="position:relative">
+        <!-- 卡头：进度 + 目标可改 + 设定/世界观 -->
+        <div class="card-head">
+          <span class="card-title">进度</span>
+          <span class="card-note">已写 10 章 · <span style="border-bottom:1px dashed var(--c-border-strong)">目标 1000 章 ✎</span> · 第1卷进行中</span>
+          <span class="card-actions">
+            <button class="ghost-btn"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>设定</button>
+            <button class="ghost-btn"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg>世界观</button>
+          </span>
+
+          <!-- 设定浮层（展开态） -->
+          <div class="settings-pop">
+            <div class="pop-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+              <span class="pop-title">蓝图设定</span>
+            </div>
+            <div class="row">
+              <span class="label">每章字数</span>
+              <button class="word-btn">1500</button><button class="word-btn on">2500</button><button class="word-btn">3000</button><button class="word-btn">4000</button>
+              <input class="word-input" placeholder="自定义"><button class="btn">应用</button>
+            </div>
+            <div class="row">
+              <button class="btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>导入材料</button>
+              <button class="btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg>AI 生成蓝图</button>
+              <button class="btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 2v7.5L4.5 20a2 2 0 0 0 1.8 3h11.4a2 2 0 0 0 1.8-3L14 9.5V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></svg>卷末回填</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 进度内容 -->
+        <div class="rm-track">
+          <div class="rm-node"><div class="dot"></div><div class="label">第1卷<br>无时车站</div></div>
+          <div class="rm-node"><div class="dot"></div><div class="label">第2卷<br>逆行街区</div></div>
+          <div class="rm-node"><div class="dot"></div><div class="label">第3卷<br>借来的昨天</div></div>
+          <div class="rm-node"><div class="label" style="margin-top:22px">……</div></div>
+          <div class="rm-node"><div class="dot"></div><div class="label">第20卷<br>第十一次钟响</div></div>
+        </div>
+        <div class="progress-card">
+          <div class="progress-num"><div class="n">10</div><div class="u">已写章 / 1000</div></div>
+          <div class="progress-info">
+            <div><div class="p-label">当前卷</div><div class="p-value">第一卷 无时车站（第1~50章）· 已完成 1/10 小篇</div></div>
+            <div><div class="p-label">续写入口 · 下一章</div><div class="p-value"><b>第11章《不能验证的过去》</b> —— 顾槐要求每人说出进入前的最后物件，陆沉发现规则禁止的不是谎言，而是无法验证的时间归属</div></div>
+            <div><div class="p-label">近期目标</div><div class="p-value">推进「不能验证的过去」；第12章白脸孩子正式现身</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

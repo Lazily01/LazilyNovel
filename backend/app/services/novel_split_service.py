@@ -220,6 +220,7 @@ def _resegment_long_paragraph(para: str) -> list[str]:
     - 引号内的句号不分段（保持一句完整对话不被拆碎）
     - 逗号、顿号不分段
     - 对话（「……」）+ 紧跟的说话动作（他说道）算作一段
+    - 半角双引号 " 按交替规则视为开/关引号（与中文弯引号同权）
     """
     if not para:
         return []
@@ -241,12 +242,22 @@ def _resegment_long_paragraph(para: str) -> list[str]:
         if ch in quote_chars_open:
             in_quote = True
         elif ch in quote_chars_close:
+            # 中文右引号必为闭合
             in_quote = False
             # 引号闭合后，如果后面紧跟另一个开引号 → 当前句结束
             nxt = chars[i + 1] if i + 1 < n else ""
             if nxt in quote_chars_open:
                 segments.append("".join(buf).strip())
                 buf = []
+        elif ch == '"':
+            # 半角双引号：开/关交替（中文语境下 " 总是成对出现）
+            in_quote = not in_quote
+            if not in_quote:
+                # 闭合后紧跟另一个 " → 当前句结束（与中文闭合同规则）
+                nxt = chars[i + 1] if i + 1 < n else ""
+                if nxt == '"':
+                    segments.append("".join(buf).strip())
+                    buf = []
         elif ch in sentence_ends and not in_quote:
             # 句末标点（不在引号内）→ 结束当前句
             # 但要处理「……」这种连续省略号，合并为一个边界
@@ -300,6 +311,8 @@ def normalize_novel_text(text: str) -> str:
     # 网文 txt 常混入 NUL 字节（\x00，编码残留/防盗水印）——Postgres 拒绝
     # NUL 字符串字面量，入库会直接报错。此处统一清洗（所有导入路径共用）。
     text = _strip_nuls(text)
+    # 半角引号/逗号规范化为中文全角（复制自英文排版工具的原稿常见）
+    text = _quote_comma_normalize(text)
 
     paragraphs: list[str] = []
     current: list[str] = []
@@ -488,3 +501,25 @@ def _strip_nuls(text: str) -> str:
         return text
     return text.translate({c: None for c in range(0, 32) if c not in (9, 10, 13)}
                           | {127: None})
+
+
+def _quote_comma_normalize(text: str) -> str:
+    """半角引号/逗号规范化为中文全角（原稿常来自英文排版工具）。
+
+    - 半角双引号 " 按交替规则转 "（开）“”（关）——与分段算法的状态机一致
+    - 半角逗号 , 转 ，
+    - 不碰数字/英文（避免 URL、代码等被误改）
+    """
+    if '"' not in text and "," not in text:
+        return text
+    out: list[str] = []
+    open_quote = True
+    for ch in text:
+        if ch == '"':
+            out.append("“" if open_quote else "”")
+            open_quote = not open_quote
+        elif ch == ",":
+            out.append("，")
+        else:
+            out.append(ch)
+    return "".join(out)

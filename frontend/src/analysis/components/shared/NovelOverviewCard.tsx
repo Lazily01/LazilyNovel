@@ -10,7 +10,6 @@ import {
   updateSynopsis,
   type NovelStats,
 } from "@/api/client"
-import type { Novel } from "@/api/types"
 import { novelPath } from "@/lib/novelPaths"
 
 const ENTITY_STAT_ITEMS = [
@@ -22,10 +21,8 @@ const ENTITY_STAT_ITEMS = [
 ] as const
 
 export function NovelOverviewCard({
-  novel: _novel,
   novelId,
 }: {
-  novel: Novel
   novelId: string
 }) {
   const navigate = useNavigate()

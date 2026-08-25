@@ -54,9 +54,9 @@ export function TopBar({
   saveState,
 }: TopBarProps) {
   const saveMeta: Record<SaveState, { label: string; className: string }> = {
-    idle: { label: '未保存', className: 'text-stone-400' },
+    idle: { label: '未保存', className: 'text-[var(--c-text-mute)]' },
     saving: { label: '保存中…', className: 'text-amber-600' },
-    saved: { label: '已保存', className: 'text-emerald-600' },
+    saved: { label: '已保存', className: 'text-[var(--c-brand-hover)]' },
     error: { label: '保存失败', className: 'text-rose-600' },
   };
   const saveLabel = saveMeta[saveState];

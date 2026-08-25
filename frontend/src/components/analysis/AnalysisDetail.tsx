@@ -17,15 +17,17 @@ interface Props {
   onOpenApiKey: () => void;
   /** 跳转到写作页指定章节（"前往原文"） */
   onOpenChapter: (storyId: number, chapter: number) => void;
+  /** 实验室直达的实验页（/world/:id?tab=xxx） */
+  initialTab?: string | null;
 }
 
-export default function AnalysisDetail({ storyId, onBack, onNavigate, onOpenApiKey, onOpenChapter }: Props) {
+export default function AnalysisDetail({ storyId, onBack, onNavigate, onOpenApiKey, onOpenChapter, initialTab }: Props) {
   return (
     <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
       <Sidebar active="world" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
       <div className="flex-1 min-w-0 relative">
         <main className="h-full rounded-xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
-          <AnalysisWorkspace novelId={String(storyId)} onBack={onBack} onOpenChapter={onOpenChapter} />
+          <AnalysisWorkspace novelId={String(storyId)} onBack={onBack} onOpenChapter={onOpenChapter} initialTab={initialTab} />
         </main>
       </div>
     </div>

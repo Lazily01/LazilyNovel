@@ -7,9 +7,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Sparkles, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { genMaterialsStream, genOutlineStream } from '../../lib/api/chapters';
+import { genOutlineStream } from '../../lib/api/chapters';
 import { createScript, getScriptOutline, streamScriptOutline } from '../../lib/api/scriptWriting';
-import { renderMd } from '../../lib/mdRender';
 import '../home/v2/home-v2.css';
 import {
   AUDIENCES,
@@ -97,18 +96,13 @@ export function GenWizardModal({
   const [outline, setOutline] = useState<WizardOutline | null>(null);
   const [adjust, setAdjust] = useState('');
   const [generating, setGenerating] = useState(false);
-  const [expandedVol, setExpandedVol] = useState<Set<number>>(new Set());
+  const [openVol, setOpenVol] = useState(0);
   // 短剧分集梗概折叠
   const [expandedEp, setExpandedEp] = useState<Set<number>>(new Set());
   const abortRef = useRef<AbortController | null>(null);
+  const shelfRef = useRef<HTMLDivElement | null>(null);
 
-  // ── 结果：创作材料 ──
-  const [materials, setMaterials] = useState<{ dna: string; beats: string } | null>(null);
-  const [genMats, setGenMats] = useState(false);
-  // 结果页 Tab：规划（②）｜创作材料（③）
-  const [resultTab, setResultTab] = useState<'plan' | 'mats'>('plan');
-
-  // 生成进度：真实信号（概要按字数推进 / 材料按完成份数推进）
+  // 生成进度：真实信号（概要按字数推进）
   const [progress, setProgress] = useState(0);
   // 首token前的地板进度（缓慢爬到25%，避免卡在0%）
   const [floor, setFloor] = useState(0);
@@ -122,9 +116,6 @@ export function GenWizardModal({
     return () => clearInterval(timer);
   }, [generating]);
   const shownProgress = Math.max(progress, floor);
-
-  // 自动滚动：材料出来滚到材料区（Tab 视图下不再需要，保留空实现）
-  const matsRef = useRef<HTMLDivElement | null>(null);
 
   if (!open) return null;
 
@@ -222,12 +213,9 @@ export function GenWizardModal({
       const data = JSON.parse(acc.slice(start, end + 1)) as WizardOutline;
       setOutline(data);
       setProgress(100);
-      setMaterials(null);  // 概要变了，旧创作材料作废
-      setResultTab('plan');
-      setExpandedVol(new Set([0]));
       setAdjust('');
-      // 自动接着生成创作材料（DNA+节拍表）
-      await onGenMaterials(data);
+      setOpenVol(0);
+      // 创作材料已并入「人物/节拍」区块（蓝图后台生成完整版），不再单独链式生成
     } catch {
       toast.error('概要生成失败，请重试');
     } finally {
@@ -249,51 +237,6 @@ export function GenWizardModal({
       return;
     }
     void genOutline(adjust.trim());
-  };
-
-  const onGenMaterials = async (o: WizardOutline) => {
-    if (genMats) return;
-    setGenMats(true);
-    setProgress(0);
-    setFloor(0);
-    try {
-      let dna = '';
-      let beats = '';
-      for await (const ev of genMaterialsStream({
-        title: o.title,
-        bible: o.bible ?? {},
-        outline: o.outline,
-      })) {
-        if (ev.event === 'progress') {
-          try {
-            const p = JSON.parse(ev.data) as { done: number; total: number; label: string };
-            // 真实进度：每完成一份材料推进一段（0/2=10% → 1/2=55% → 2/2=95%）
-            setProgress(10 + (p.done / Math.max(p.total, 1)) * 85);
-          } catch {
-            // 忽略解析失败
-          }
-        } else if (ev.event === 'done') {
-          try {
-            const d = JSON.parse(ev.data) as { dna: string; beats: string };
-            dna = d.dna;
-            beats = d.beats;
-          } catch {
-            // 忽略
-          }
-        }
-      }
-      setProgress(100);
-      if (!dna && !beats) {
-        // 两端都为空 = 生成失败（如请求被中断），不落空材料
-        throw new Error('材料为空');
-      }
-      setMaterials({ dna, beats });
-      setResultTab('mats');
-    } catch {
-      toast.error('创作材料生成失败，可点按钮重试');
-    } finally {
-      setGenMats(false);
-    }
   };
 
   const tag = (label: string | number, on: boolean, onClick: () => void) => (
@@ -489,46 +432,9 @@ export function GenWizardModal({
             </>
           )}
 
-          {/* ═══ 结果页：点击后立刻进入，转圈在页内，完成即填充 ═══ */}
+          {/* ═══ 结果页：三区块（概要 / 人物与设定 / 卷章大纲）═ ═ */}
           {view === 'result' && (
             <>
-              {/* Tab 栏（短剧只有规划，无创作材料 Tab） */}
-              {!isScript && (
-              <div className="flex items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 p-1">
-                <button
-                  type="button"
-                  onClick={() => setResultTab('plan')}
-                  className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
-                    resultTab === 'plan'
-                      ? 'bg-white text-stone-800 shadow-sm'
-                      : 'text-stone-400 hover:text-stone-600'
-                  }`}
-                >
-                  ② 规划 · 概要 + 故事圣经 + 大纲
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setResultTab('mats')}
-                  className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
-                    resultTab === 'mats'
-                      ? 'bg-white text-stone-800 shadow-sm'
-                      : 'text-stone-400 hover:text-stone-600'
-                  }`}
-                >
-                  ③ 创作材料 · DNA + 节拍表
-                  {genMats && !materials && (
-                    <Loader2 size={11} className="ml-1.5 inline animate-spin text-emerald-500" />
-                  )}
-                  {materials && !genMats && (
-                    <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-emerald-500 align-middle" />
-                  )}
-                </button>
-              </div>
-              )}
-
-              {/* Tab 1：规划（生成中转圈，完成即填充） */}
-              {resultTab === 'plan' && (
-                <>
               {isScript ? (
                 !scriptOutline ? (
                   <ProgressBlock
@@ -658,18 +564,19 @@ export function GenWizardModal({
                 />
               ) : (
               <div className="hwz-two-col">
-                {/* 左：概要 + 故事圣经 */}
+                {/* 左：①开篇概要 + ②人物与设定 */}
                 <div className="hwz-col">
                   <h3 className="hwz-title">{outline.title}</h3>
                   <p className="hwz-stylenote">文风：{outline.style_note || '未指定'}</p>
+                  <div className="hwz-sec">① 开篇概要</div>
                   <div className="hwz-premise">
-                    <div className="pl">开篇概要</div>
+                    <div className="pl">一句话主线</div>
                     <p>{outline.premise}</p>
                   </div>
                   {outline.bible && (
                     <div className="mt-3">
-                      <div className="hwz-sec">故事设定（全书地基）</div>
-                      <div className="hwz-cards">
+                      <div className="hwz-sec">② 人物与设定（全书地基）</div>
+                      <div className="hwz-cards-grid">
                         {outline.bible.protagonist?.name && (
                           <div className="hwz-card">
                             <div className="cl">主角 · {outline.bible.protagonist.name}</div>
@@ -747,47 +654,43 @@ export function GenWizardModal({
                   )}
                 </div>
 
-                {/* 右：大纲 */}
+                {/* 右：③卷章大纲（横向书架，卷多左右滑动） */}
                 <div className="hwz-col">
-                  <div className="hwz-sec">大纲（卷 / 章）</div>
-                  <div className="hwz-cards">
-                    {outline.outline.map((vol, vi) => {
-                      const volOpen = expandedVol.has(vi);
-                      return (
-                        <div key={vi} className="hwz-vol">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedVol((prev) => {
-                                const n = new Set(prev);
-                                if (n.has(vi)) n.delete(vi);
-                                else n.add(vi);
-                                return n;
-                              })
-                            }
+                  <div className="hwz-sec">③ 卷章大纲</div>
+                  <div className="hwz-shelf-wrap">
+                    <div className="hwz-shelf" ref={shelfRef}>
+                      {outline.outline.map((vol, vi) => {
+                        const volOpen = openVol === vi;
+                        return (
+                          <div
+                            key={vi}
+                            className={`hwz-vol-card ${volOpen ? 'on' : ''}`}
+                            onClick={() => setOpenVol(volOpen ? -1 : vi)}
                           >
-                            {volOpen ? <ChevronDown size={14} className="text-stone-400" /> : <ChevronRight size={14} className="text-stone-400" />}
-                            <span className="vn">{vol.volume}</span>
-                            <span className="vc">{vol.chapters.length} 章</span>
-                          </button>
-                          {volOpen && (
-                            <ol>
-                              {vol.chapters.map((ch, ci) => (
-                                <li key={ci}>
-                                  <span className="cn">{ci + 1}</span>
-                                  <span className="ct">
-                                    <b>{ch.name}</b>
-                                    {ch.summary}
-                                  </span>
-                                </li>
-                              ))}
-                            </ol>
-                          )}
-                        </div>
-                      );
-                    })}
+                            <div className="hwz-vol-h">
+                              <span className="hwz-caret">{volOpen ? '▾' : '▸'}</span>
+                              <span className="vn">{vol.volume}</span>
+                              <span className="vc">{vol.chapters.length} 章</span>
+                            </div>
+                            {volOpen && (
+                              <ol className="hwz-vol-ol">
+                                {vol.chapters.map((ch, ci) => (
+                                  <li key={ci}>
+                                    <span className="cn">{ci + 1}</span>
+                                    <span className="ct">
+                                      <b>{ch.name}</b>
+                                      {ch.summary}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ol>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="hwz-adjust mt-3">
+                <div className="hwz-adjust mt-3">
                     <input
                       value={adjust}
                       onChange={(e) => setAdjust(e.target.value)}
@@ -802,50 +705,6 @@ export function GenWizardModal({
               </div>
               )}
                 </>
-              )}
-                </>
-              )}
-
-              {/* Tab 2：创作材料（DNA + 节拍表，单独一页） */}
-              {resultTab === 'mats' && (
-                <div ref={matsRef}>
-                  {genMats && !materials && (
-                    <ProgressBlock
-                      title=""
-                      hint="正在生成创作材料（角色DNA + 节拍表）…"
-                      progress={shownProgress}
-                    />
-                  )}
-                  {materials && (
-                    <div className="hwz-two-col">
-                      <div className="hwz-col">
-                        <div className="hwz-sec">角色DNA档案</div>
-                        <div
-                          className="hwz-doc md"
-                          dangerouslySetInnerHTML={{ __html: renderMd(materials.dna) }}
-                        />
-                      </div>
-                      <div className="hwz-col">
-                        <div className="hwz-sec">情绪节拍表</div>
-                        <div
-                          className="hwz-doc md"
-                          dangerouslySetInnerHTML={{ __html: renderMd(materials.beats) }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                  {materials && (
-                    <div className="hwz-adjust mt-3">
-                      <button
-                        className="hv2-ghost"
-                        onClick={() => outline && void onGenMaterials(outline)}
-                        disabled={genMats}
-                      >
-                        {genMats ? <Loader2 size={13} className="animate-spin" /> : '重新生成材料'}
-                      </button>
-                    </div>
-                  )}
-                </div>
               )}
             </>
           )}
@@ -873,28 +732,12 @@ export function GenWizardModal({
             </button>
           )}
           {view === 'result' && !isScript && outline && (
-            !materials ? (
-              <button
-                className="hv2-cta hwz-cta"
-                onClick={() => void onGenMaterials(outline)}
-                disabled={genMats}
-              >
-                {genMats ? (
-                  <>
-                    <Loader2 size={15} className="animate-spin" /> 正在生成创作材料…
-                  </>
-                ) : (
-                  '生成创作材料（DNA+节拍表）'
-                )}
-              </button>
-            ) : (
-              <button
-                className="hv2-cta hwz-cta"
-                onClick={() => onConfirm(finalizeWordCount(outline), materials)}
-              >
-                <Sparkles size={15} /> 没问题，开始写正文
-              </button>
-            )
+            <button
+              className="hv2-cta hwz-cta"
+              onClick={() => onConfirm(finalizeWordCount(outline), null)}
+            >
+              <Sparkles size={15} /> 没问题，开始写正文
+            </button>
           )}
         </div>
       </div>

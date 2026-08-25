@@ -19,7 +19,7 @@ from .anchors import (
 from .cache import _BEATS_CACHE, _BEATS_TTL, _invalidate_story_cache
 from .deps import _ConvDeps
 from .retrieval import _render_outline_tree
-from .textutils import ANCHOR_BUDGET, _content_to_html, _fit_budget, _html_to_text, _leaf_texts, _split_chapter_node
+from .textutils import ANCHOR_BUDGET, _content_to_html, _fit_budget_weighted, _html_to_text, _leaf_texts, _split_chapter_node
 
 logger = get_logger("services.conversation_tools.writing")
 async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int) -> dict:
@@ -69,24 +69,25 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         )
         prev_ending = _html_to_text(prev.novel_content or "")[-1500:] if prev else ""
 
-    # 写前锚点（四层地基）：圣经 → 创作材料 → 图谱 → 冷启动种子；按预算裁剪
-    anchor_parts: list[str] = []
+    # 写前锚点：蓝图主菜 → 图谱配菜 → 圣经基线 → 材料 → 冷启动种子。
+    # 配额化（互不挤占）：蓝图+图谱 65%（其中蓝图在前）、圣经 20%、材料 15%。
+    anchor_parts: list[tuple[str, float]] = []
     protagonist_name, bible_anchor = await _build_bible_anchor(ctx.deps.story_id, chapter_number)
-    if bible_anchor:
-        anchor_parts.append(bible_anchor)
     craft_anchor = await _build_craft_anchor(ctx.deps.story_id, chapter_number)
-    if craft_anchor:
-        anchor_parts.append(craft_anchor)
     graph_anchor = await _build_writing_anchors(
-        ctx.deps.story_id, summary, prev_ending, protagonist_name
+        ctx.deps.story_id, summary, prev_ending, protagonist_name, chapter_number
     )
     if graph_anchor:
-        anchor_parts.append(graph_anchor)
+        anchor_parts.append((graph_anchor, 0.65))
+    if bible_anchor:
+        anchor_parts.append((bible_anchor, 0.20))
+    if craft_anchor:
+        anchor_parts.append((craft_anchor, 0.15))
     if not anchor_parts:
         cold = _build_cold_start_seed(story, chapter_number, leaf_texts)
         if cold:
-            anchor_parts.append(cold)
-    anchors = _fit_budget(anchor_parts, ANCHOR_BUDGET)
+            anchor_parts.append((cold, 1.0))
+    anchors = _fit_budget_weighted(anchor_parts, ANCHOR_BUDGET)
 
     return {
         "story": story,
@@ -808,6 +809,23 @@ class _ProseMode:
             else:
                 quality_note = f"；机械自检发现 {len(failures1)} 处问题（超出定向修订上限，未自动修）"
 
+        # 连续性自检（零 LLM）：对照蓝图，本章该埋/该收的伏笔是否真的写了
+        consistency_warnings: list[str] = []
+        try:
+            from app.core.database import SessionLocal
+            from app.services import story_service
+            from app.services.blueprint_service import check_chapter_consistency, check_chapter_story_adherence
+
+            with SessionLocal() as _db:
+                _bp = story_service.get_story_blueprint(_db, ctx.deps.story_id)
+            if _bp:
+                consistency_warnings = check_chapter_consistency(body, _bp, chapter_number)
+                consistency_warnings += check_chapter_story_adherence(body, _bp, chapter_number)
+        except Exception as exc:  # noqa: BLE001 自检失败不阻塞写作
+            logger.debug("连续性自检跳过: %s", exc)
+        if consistency_warnings:
+            quality_note += f"；蓝图对照：{'；'.join(consistency_warnings[:3])}"
+
         _commit_chapter_html(ctx, chapter_number, _content_to_html(body), unit=self.unit)
         _after_write_sync(ctx, chapter_number, kind="chapter")
         return f"已写完第{chapter_number}{self.unit}《{title}》（{len(body)} 字{quality_note}）。"
@@ -875,6 +893,7 @@ class _ScriptMode:
             str(ep_current.get("synopsis") or ""),
             prev_ending,
             lead_names[0] if lead_names else "",
+            chapter_number,
         )
 
         def on_delta(delta: str) -> None:

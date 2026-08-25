@@ -46,6 +46,47 @@ export function generateOutline(storyId: number, info: OutlineGenerateRequest): 
   });
 }
 
+// ─── 任意格式大纲解析（LLM 结构化，无正则） ──
+
+export interface ParsedOutlineVolume {
+  volume: string;
+  chapters: { name: string; summary: string }[];
+}
+
+export interface ParsedOutlineResult {
+  volumes: ParsedOutlineVolume[];
+  volume_count: number;
+  chapter_count: number;
+}
+
+/** 把任意格式的大纲文本解析成卷章结构（导入落库用 JSON 序列化传 outline 字段） */
+export function parseOutlineText(rawText: string): Promise<ParsedOutlineResult> {
+  return request('/api/ai/parse-outline', {
+    method: 'POST',
+    body: { raw_text: rawText },
+    timeoutMs: 180_000,
+  });
+}
+
+// ─── 设定材料 → 故事圣经（LLM 结构化） ──
+
+export interface ParsedBibleResult {
+  bible: Record<string, unknown>;
+  protagonist: boolean;
+  world_rules_count: number;
+  cast_count: number;
+  foreshadowing_count: number;
+}
+
+/** 把任意格式的设定材料（宪章/角色/伏笔）整理成故事圣经 */
+export function parseBibleText(rawText: string): Promise<ParsedBibleResult> {
+  return request('/api/ai/parse-bible', {
+    method: 'POST',
+    body: { raw_text: rawText },
+    timeoutMs: 180_000,
+  });
+}
+
 /** AI 按作者意见修订大纲（不落库，返回新节点） */
 export function reviseOutline(storyId: number, instruction: string): Promise<OutlineGenerateResponse> {
   return request(`/api/stories/${storyId}/outline/revise`, {

@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>一句话建书 → 完整蓝图 · 预览 v2</title>
+<style>
+  :root {
+    --c-bg:#f6f2e9; --c-surface:#fdfcf7; --c-surface-soft:#f4efe4;
+    --c-border:#e6dfcf; --c-border-strong:#d5ccb6;
+    --c-text:#23211d; --c-text-soft:#6b6557; --c-text-mute:#a49d8c;
+    --c-brand:#10b981; --c-brand-hover:#059669; --c-brand-soft:#d1fae5; --c-brand-faint:#ecfdf5;
+    --c-warning:#f59e0b;
+    --font-display:'Source Han Serif SC','Noto Serif SC','Songti SC','STSong',serif;
+    --font-sans:-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#e9e4d7;font-family:var(--font-sans);color:var(--c-text);padding:36px 20px;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:960px;margin:0 auto}
+  .hint{position:sticky;top:10px;z-index:20;background:var(--c-text);color:var(--c-surface);font-size:12px;padding:10px 16px;border-radius:10px;margin-bottom:18px;box-shadow:0 8px 24px rgb(35 33 29/.18)}
+  .switcher{display:flex;gap:8px;margin-bottom:18px}
+  .switcher button{padding:7px 16px;border-radius:999px;border:1px solid var(--c-border-strong);background:var(--c-surface);font-size:12px;color:var(--c-text-soft);cursor:pointer}
+  .switcher button.on{background:var(--c-text);color:var(--c-surface);border-color:var(--c-text);font-weight:600}
+
+  .panel{background:var(--c-surface);border:1px solid var(--c-border);border-radius:16px;box-shadow:0 24px 64px rgb(35 33 29/.14);overflow:hidden}
+  .panel-head{display:flex;align-items:center;gap:10px;padding:13px 20px;border-bottom:1px solid var(--c-border)}
+  .step-tag{font-size:10.5px;font-weight:700;letter-spacing:.1em;color:var(--c-brand-hover);border:1px solid var(--c-brand-soft);background:var(--c-brand-faint);padding:2px 8px;border-radius:999px}
+  .panel-title{font-family:var(--font-display);font-size:15px;font-weight:600}
+  .x{margin-left:auto;width:26px;height:26px;display:grid;place-items:center;border:none;background:transparent;color:var(--c-text-mute);border-radius:6px;cursor:pointer}
+  .panel-body{padding:20px 22px}
+  .field-label{font-size:12px;font-weight:600;color:var(--c-text-soft);margin-bottom:6px}
+  .req{color:#ef4444}
+  .ta{width:100%;border:1px solid var(--c-border-strong);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.8;color:var(--c-text);background:var(--c-surface);resize:vertical;outline:none;font-family:var(--font-sans)}
+  .ta:focus{border-color:var(--c-brand)}
+  .rows{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+  .tag-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+  .chip{font-size:11.5px;padding:4px 11px;border-radius:999px;border:1px solid var(--c-border);background:var(--c-surface);color:var(--c-text-soft)}
+  .chip.on{background:var(--c-text);color:var(--c-surface);border-color:var(--c-text);font-weight:600}
+
+  /* 向导步骤2：Tab */
+  .wiz-tabs{display:flex;gap:4px;border-bottom:1px solid var(--c-border);margin-bottom:16px}
+  .wiz-tab{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 0;font-size:12.5px;font-weight:600;color:var(--c-text-mute);border-bottom:2px solid transparent}
+  .wiz-tab.on{color:var(--c-brand);border-bottom-color:var(--c-brand);background:linear-gradient(180deg,var(--c-brand-faint),transparent)}
+
+  /* 蓝图就绪提示行 */
+  .bp-ready{display:flex;align-items:center;gap:8px;padding:9px 14px;border-radius:10px;background:var(--c-brand-faint);border:1px solid var(--c-brand-soft);font-size:12px;color:var(--c-brand-hover);margin-bottom:16px}
+  .bp-ready b{font-weight:700}
+  .bp-ready .sp{flex:1}
+
+  /* 六大篇卡片 */
+  .act-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .act{border:1px solid var(--c-border);border-radius:13px;background:var(--c-surface);overflow:hidden}
+  .act-body{padding:14px 16px}
+  .act-top{display:flex;align-items:center;gap:10px}
+  .act-no{flex-shrink:0;width:30px;height:30px;border-radius:9px;background:var(--c-surface-soft);border:1px solid var(--c-border);display:grid;place-items:center;font-family:var(--font-display);font-size:14px;font-weight:700;color:var(--c-text-soft)}
+  .act-name{font-family:var(--font-display);font-size:15px;font-weight:700;letter-spacing:.03em}
+  .act-range{margin-left:auto;font-size:10.5px;color:var(--c-text-mute);letter-spacing:.05em;white-space:nowrap}
+  .act-line{margin-top:8px;font-size:12px;line-height:1.75;color:var(--c-text-soft)}
+  .act-meta{display:flex;gap:14px;margin-top:8px;font-size:11px;color:var(--c-text-mute)}
+  .act-meta b{color:var(--c-text-soft);font-weight:600}
+  .act-climax{margin-top:8px;font-size:11.5px;color:#92600a;line-height:1.6;padding:7px 10px;border-radius:8px;background:rgb(245 158 11/.06);border:1px solid rgb(245 158 11/.25)}
+  .act-climax .lb{font-size:10px;color:var(--c-text-mute);margin-right:6px}
+  .act-foot{border-top:1px solid var(--c-border);padding:9px 16px;display:flex;align-items:center;gap:8px;font-size:11px;color:var(--c-text-mute);cursor:pointer}
+  .act-foot:hover{color:var(--c-text)}
+  .ch-list{padding:2px 16px 10px;border-top:1px solid var(--c-border)}
+  .ch{display:flex;gap:10px;padding:5px 0;font-size:12px;color:var(--c-text-soft)}
+  .ch .no{width:18px;text-align:right;color:var(--c-text-mute);font-family:var(--font-display);flex-shrink:0}
+
+  /* 底部操作 */
+  .wiz-foot{display:flex;align-items:center;gap:10px;padding:14px 20px;border-top:1px solid var(--c-border);background:var(--c-surface-soft)}
+  .foot-note{font-size:11px;color:var(--c-text-mute)}
+  .btn{margin-left:auto;padding:8px 20px;border-radius:10px;border:1px solid var(--c-border-strong);background:var(--c-surface);font-size:13px;color:var(--c-text-soft);cursor:pointer}
+  .btn.primary{background:var(--c-text);color:var(--c-surface);border-color:var(--c-text);font-weight:600}
+
+  /* 屏B 复用 */
+  .modal-bar{display:flex;align-items:center;gap:12px;padding:13px 20px;border-bottom:1px solid var(--c-border)}
+  .modal-bar .title{font-family:var(--font-display);font-size:15px;font-weight:600}
+  .modal-bar .sub{font-size:11px;color:var(--c-text-mute)}
+  .split{display:grid;grid-template-columns:178px 1fr;min-height:430px}
+  .side{border-right:1px solid var(--c-border);background:var(--c-surface-soft);padding:10px 8px}
+  .group-label{font-size:10px;font-weight:600;letter-spacing:.12em;color:var(--c-text-mute);padding:6px 12px 8px}
+  .nav-item{display:flex;align-items:center;gap:9px;width:100%;padding:9px 12px;border:none;background:transparent;border-radius:9px;font-size:12.5px;color:var(--c-text-soft);text-align:left}
+  .nav-item.on{background:var(--c-surface);color:var(--c-text);font-weight:600;box-shadow:0 1px 3px rgb(35 33 29/.08)}
+  .nav-item .count{margin-left:auto;font-size:10px;color:var(--c-text-mute)}
+  .content{padding:20px 24px;max-height:520px;overflow-y:auto}
+  .card-head{display:flex;align-items:baseline;gap:10px;margin-bottom:12px;padding-bottom:9px;border-bottom:1px solid var(--c-border)}
+  .card-title{font-family:var(--font-display);font-size:16px;font-weight:600;letter-spacing:.05em}
+  .card-note{font-size:11px;color:var(--c-text-mute)}
+  .fs-table{border:1px solid var(--c-border);border-radius:12px;overflow:hidden}
+  .fs-row{display:grid;grid-template-columns:44px 1fr 56px 56px;align-items:center;gap:8px;padding:9px 14px;border-bottom:1px solid var(--c-border);font-size:12px}
+  .fs-row.head{background:var(--c-surface-soft);font-size:10.5px;letter-spacing:.1em;color:var(--c-text-mute);font-weight:600}
+  .fs-live{color:var(--c-brand)} .fs-pending{color:var(--c-warning)}
+  .fs-seed{color:var(--c-text)} .fs-ch{color:var(--c-text-mute)}
+  .disc{display:flex;flex-direction:column;gap:7px}
+  .disc .item{display:flex;gap:10px;font-size:12.5px;line-height:1.75;color:var(--c-text-soft)}
+  .disc .item::before{content:'';flex-shrink:0;width:5px;height:5px;margin-top:9px;border-radius:50%;background:var(--c-border-strong)}
+  .beat-table{width:100%;border-collapse:collapse}
+  .beat-table th{text-align:left;font-size:10.5px;letter-spacing:.1em;color:var(--c-text-mute);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--c-border)}
+  .beat-table td{padding:9px 10px;font-size:12px;border-bottom:1px solid var(--c-border);line-height:1.7;color:var(--c-text-soft)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hint">设计预览 v2 · 步骤2规划页重做：<b>六大篇蓝图卡片</b>（篇名/区间/主线/对手/卷末爆点/可展开章节），不再是简陋文本。切换看 A(向导两步) / B(建书后完整蓝图)。</div>
+  <div class="switcher">
+    <button class="on" onclick="show('a')">A · 向导弹窗（规划页重做）</button>
+    <button onclick="show('b')">B · 建书后完整蓝图</button>
+  </div>
+
+  <!-- 屏A -->
+  <div id="screen-a">
+    <div class="panel">
+      <div class="panel-head">
+        <span class="step-tag">第二步 · 全书规划</span>
+        <span class="panel-title">《上门顶包，冰山总裁求我别走》</span>
+        <button class="x">✕</button>
+      </div>
+      <div class="panel-body">
+        <div class="wiz-tabs">
+          <div class="wiz-tab on">① 规划</div>
+          <div class="wiz-tab">② 创作材料</div>
+        </div>
+
+        <div class="bp-ready">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6L9 17l-5-5"/></svg>
+          <span><b>创作蓝图已生成</b> · 节拍 5 段 · 伏笔 5 条 · 纪律 6 条 · 人物 4</span>
+          <span class="sp"></span>
+          <span style="font-weight:700">写作时自动注入</span>
+        </div>
+
+        <div class="act-grid">
+          <!-- 一 -->
+          <div class="act">
+            <div class="act-body">
+              <div class="act-top">
+                <span class="act-no">一</span><span class="act-name">都市初鸣</span><span class="act-range">1~30章</span>
+              </div>
+              <div class="act-line">得金手指、救总裁、打脸前女友、站稳脚跟</div>
+              <div class="act-meta"><span>对手 <b>周天豪</b></span><span>代价 <b>救人耗元气</b></span></div>
+              <div class="act-climax"><span class="lb">卷末爆点</span>顶包救总裁，苏晚晴一句"你……是谁"</div>
+            </div>
+            <div class="act-foot">▾ 展开 5 章</div>
+          </div>
+          <!-- 二 -->
+          <div class="act">
+            <div class="act-body">
+              <div class="act-top">
+                <span class="act-no">二</span><span class="act-name">豪门漩涡</span><span class="act-range">31~100章</span>
+              </div>
+              <div class="act-line">卷入苏家内斗、对抗苏承业摊牌</div>
+              <div class="act-meta"><span>对手 <b>苏承业</b></span><span>代价 <b>暴露引追杀</b></span></div>
+              <div class="act-climax"><span class="lb">卷末爆点</span>苏承业摊牌："看看你父亲当年掉下来的地方"</div>
+            </div>
+            <div class="act-foot">▾ 方向性规划</div>
+          </div>
+          <!-- 三 -->
+          <div class="act">
+            <div class="act-body">
+              <div class="act-top">
+                <span class="act-no">三</span><span class="act-name">身世浮出</span><span class="act-range">101~200章</span>
+              </div>
+              <div class="act-line">父母死因线索、医武世家旧事</div>
+              <div class="act-meta"><span>对手 <b>苏承业背后势力</b></span></div>
+              <div class="act-climax"><span class="lb">卷末爆点</span>医武世家身份揭晓</div>
+            </div>
+            <div class="act-foot">▾ 方向性规划</div>
+          </div>
+          <!-- 四 -->
+          <div class="act">
+            <div class="act-body">
+              <div class="act-top">
+                <span class="act-no">四</span><span class="act-name">隐世恩怨</span><span class="act-range">201~500章</span>
+              </div>
+              <div class="act-line">医武世家仇家、江湖门阀</div>
+              <div class="act-meta"><span>对手 <b>隐世家族</b></span></div>
+              <div class="act-climax"><span class="lb">卷末爆点</span>"引龙入海"故人坠楼死——与林父死法相同</div>
+            </div>
+            <div class="act-foot">▾ 方向性规划</div>
+          </div>
+        </div>
+      </div>
+      <div class="wiz-foot">
+        <span class="foot-note">蓝图后续随写作自动滚动</span>
+        <button class="btn">重新生成</button>
+        <button class="btn primary">确认建书</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 屏B -->
+  <div id="screen-b" style="display:none">
+    <div class="panel">
+      <div class="modal-bar">
+        <span class="title">创作蓝图</span>
+        <span class="sub">一句话生成 · 已自动完整</span>
+      </div>
+      <div class="split">
+        <div class="side">
+          <div class="group-label">规划</div>
+          <div class="nav-item on">◉ 进度<span class="count">0/1200</span></div>
+          <div class="nav-item">📖 篇纲<span class="count">6篇</span></div>
+          <div class="nav-item">◷ 节拍<span class="count">5段</span></div>
+          <div class="nav-item">⚡ 伏笔<span class="count">5</span></div>
+          <div class="group-label" style="margin-top:12px">设定</div>
+          <div class="nav-item">✎ 主线</div>
+          <div class="nav-item">🛡 规则<span class="count">6</span></div>
+          <div class="group-label" style="margin-top:12px">状态</div>
+          <div class="nav-item">👥 人物<span class="count">4</span></div>
+          <div class="group-label" style="margin-top:12px">约束</div>
+          <div class="nav-item">⚠ 禁止提前</div>
+          <div class="nav-item">📑 纪律<span class="count">6</span></div>
+        </div>
+        <div class="content">
+          <div class="card-head"><span class="card-title">伏笔账本</span><span class="card-note">建书时自动落地 · 埋设→回收</span></div>
+          <div class="fs-table">
+            <div class="fs-row head"><span>状态</span><span>伏笔</span><span>埋设</span><span>回收</span></div>
+            <div class="fs-row"><span class="fs-live">已埋</span><span class="fs-seed">父母"意外身亡"真相</span><span class="fs-ch">第1章</span><span class="fs-ch">第三篇</span></div>
+            <div class="fs-row"><span class="fs-live">已埋</span><span class="fs-seed">玉坠=医武世家信物</span><span class="fs-ch">第1章</span><span class="fs-ch">第三篇</span></div>
+            <div class="fs-row"><span class="fs-pending">计划</span><span class="fs-seed">寒毒是人为</span><span class="fs-ch">第4章</span><span class="fs-ch">第二篇</span></div>
+            <div class="fs-row"><span class="fs-pending">计划</span><span class="fs-seed">苏承业=下毒者</span><span class="fs-ch">第3章</span><span class="fs-ch">第二篇</span></div>
+          </div>
+          <div style="height:14px"></div>
+          <div class="card-head"><span class="card-title">节拍</span><span class="card-note">第一卷情绪节拍（建书材料自动生成）</span></div>
+          <table class="beat-table">
+            <tr><th>章节段</th><th>强度</th><th>主情绪</th><th>价值转折</th></tr>
+            <tr><td>1-5</td><td>8→8</td><td>受辱、求生</td><td>被指认者→问题重定义者</td></tr>
+            <tr><td>6-10</td><td>6→8</td><td>追索、怀疑</td><td>无车列车证明车站能制造诱导</td></tr>
+          </table>
+          <div style="height:14px"></div>
+          <div class="card-head"><span class="card-title">创作纪律</span><span class="card-note">建书即注入写章锚点</span></div>
+          <div class="disc">
+            <div class="item">每章至少改变行动/信息/关系/资源/情绪中的一项</div>
+            <div class="item">每5章一次小反转；每10章一次局势重排</div>
+            <div class="item">推理必须给读者可回看的证据，不临场宣布答案</div>
+            <div class="item">黑暗来自选择的代价，不堆砌尸体</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  function show(k){
+    document.getElementById('screen-a').style.display = k==='a'?'':'none';
+    document.getElementById('screen-b').style.display = k==='b'?'':'none';
+    document.querySelectorAll('.switcher button').forEach((b,i)=>b.classList.toggle('on',(i===0)===(k==='a')));
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>创作蓝图 · 设计预览 v4（未来规划版）</title>
+<style>
+  :root {
+    --c-bg: #f6f2e9;
+    --c-surface: #fdfcf7;
+    --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf;
+    --c-border-strong: #d5ccb6;
+    --c-text: #23211d;
+    --c-text-soft: #6b6557;
+    --c-text-mute: #a49d8c;
+    --c-brand: #10b981;
+    --c-brand-hover: #059669;
+    --c-brand-soft: #d1fae5;
+    --c-brand-faint: #ecfdf5;
+    --c-warning: #f59e0b;
+    --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+    --font-sans: -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #e9e4d7; font-family: var(--font-sans); color: var(--c-text); padding: 40px 24px; -webkit-font-smoothing: antialiased; }
+  .page-wrap { max-width: 920px; margin: 0 auto; }
+  .hint { position: sticky; top: 12px; z-index: 20; background: var(--c-text); color: var(--c-surface); font-size: 12px; letter-spacing: .02em; padding: 10px 16px; border-radius: 10px; margin-bottom: 20px; box-shadow: 0 8px 24px rgb(35 33 29/.18); }
+
+  .modal { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 16px; box-shadow: 0 24px 64px rgb(35 33 29/.22), 0 2px 8px rgb(35 33 29/.08); overflow: hidden; }
+  .modal-bar { display: flex; align-items: center; gap: 12px; padding: 13px 20px; border-bottom: 1px solid var(--c-border); }
+  .modal-bar .title { font-family: var(--font-display); font-size: 15px; font-weight: 600; letter-spacing: .04em; }
+  .modal-bar .sub { font-size: 11px; color: var(--c-text-mute); letter-spacing: .03em; }
+  .modal-bar .close { margin-left: auto; width: 28px; height: 28px; display: grid; place-items: center; border: none; background: transparent; color: var(--c-text-mute); cursor: pointer; border-radius: 6px; }
+
+  .split { display: grid; grid-template-columns: 176px 1fr; min-height: 500px; }
+  .side { border-right: 1px solid var(--c-border); background: var(--c-surface-soft); padding: 10px 8px; }
+  .group-label { font-size: 10px; font-weight: 600; letter-spacing: .12em; color: var(--c-text-mute); padding: 6px 12px 8px; }
+  .nav-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 12px; border: none; background: transparent; border-radius: 9px; font-size: 12.5px; color: var(--c-text-soft); cursor: pointer; letter-spacing: .02em; text-align: left; }
+  .nav-item svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--c-text-mute); }
+  .nav-item:hover { background: rgb(35 33 29/.05); color: var(--c-text); }
+  .nav-item.on { background: var(--c-surface); color: var(--c-text); font-weight: 600; box-shadow: 0 1px 3px rgb(35 33 29/.08); }
+  .nav-item.on svg { color: var(--c-text); }
+  .nav-item .count { margin-left: auto; font-size: 10px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
+  .nav-item.on .count { color: var(--c-brand); font-weight: 700; }
+
+  .content { padding: 22px 26px 26px; overflow-y: auto; max-height: 580px; }
+
+  .card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--c-border); }
+  .card-title { font-family: var(--font-display); font-size: 17px; font-weight: 600; letter-spacing: .05em; }
+  .card-note { font-size: 11px; color: var(--c-text-mute); letter-spacing: .04em; }
+  .legend { display: inline-flex; gap: 14px; margin-left: auto; font-size: 10.5px; color: var(--c-text-mute); }
+  .legend .lg { display: inline-flex; align-items: center; gap: 5px; }
+  .lg-dot { width: 8px; height: 8px; border-radius: 2px; }
+  .lg-dot.done { background: var(--c-brand); }
+  .lg-dot.future { background: var(--c-surface); border: 1px solid var(--c-border-strong); }
+
+  /* 篇纲 · 未来规划 */
+  .plan-table { width: 100%; border-collapse: collapse; }
+  .plan-table th { text-align: left; font-size: 10.5px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--c-border); }
+  .plan-table td { padding: 11px 10px; font-size: 12.5px; border-bottom: 1px solid var(--c-border); vertical-align: top; line-height: 1.7; color: var(--c-text-soft); }
+  .plan-table tr:last-child td { border-bottom: none; }
+  .vol-name { font-family: var(--font-display); font-size: 13.5px; font-weight: 600; color: var(--c-text); letter-spacing: .03em; white-space: nowrap; }
+  .vol-range { font-size: 10.5px; color: var(--c-text-mute); display: block; margin-top: 2px; }
+  .row-done .vol-name { color: var(--c-text-soft); }
+  .row-done .vol-range { color: var(--c-brand); }
+  .row-cur td { background: var(--c-brand-faint); }
+  .badge { display: inline-block; font-size: 10px; padding: 1px 7px; border-radius: 999px; letter-spacing: .05em; vertical-align: middle; }
+  .badge-done { background: var(--c-brand-soft); color: var(--c-brand-hover); }
+  .badge-cur { background: var(--c-text); color: var(--c-surface); }
+  .badge-future { border: 1px solid var(--c-border-strong); color: var(--c-text-mute); }
+  .field-label { font-size: 10px; color: var(--c-text-mute); letter-spacing: .08em; }
+  .field-value { font-size: 12px; }
+  .climax { color: #92600a; }
+  .next-entry { display: block; margin-top: 3px; font-size: 11px; color: var(--c-text-mute); }
+  .next-entry b { color: var(--c-brand-hover); font-weight: 600; }
+
+  /* 主图：进度 = 现在到未来 */
+  .roadmap { margin-top: 4px; }
+  .rm-track { position: relative; display: flex; margin-top: 14px; }
+  .rm-track::before { content: ''; position: absolute; left: 0; right: 0; top: 8px; height: 2px; background: var(--c-border-strong); }
+  .rm-track::after { content: ''; position: absolute; left: 0; top: 8px; height: 2px; width: 42%; background: var(--c-brand); }
+  .rm-node { position: relative; flex: 1; text-align: center; }
+  .rm-node .dot { width: 18px; height: 18px; border-radius: 50%; margin: 0 auto; background: var(--c-surface); border: 2px solid var(--c-border-strong); position: relative; z-index: 1; }
+  .rm-node.done .dot { background: var(--c-brand); border-color: var(--c-brand); }
+  .rm-node.cur .dot { background: var(--c-text); border-color: var(--c-text); box-shadow: 0 0 0 4px var(--c-border); }
+  .rm-node .label { margin-top: 8px; font-size: 11px; color: var(--c-text-mute); letter-spacing: .04em; }
+  .rm-node.done .label { color: var(--c-brand-hover); font-weight: 600; }
+  .rm-node.cur .label { color: var(--c-text); font-weight: 700; }
+
+  .progress-card { display: flex; gap: 16px; align-items: flex-start; }
+  .progress-num { flex-shrink: 0; text-align: center; padding: 14px 18px; border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface-soft); }
+  .progress-num .n { font-family: var(--font-display); font-size: 30px; font-weight: 600; line-height: 1.3; }
+  .progress-num .u { font-size: 10.5px; color: var(--c-text-mute); letter-spacing: .06em; }
+  .progress-info { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+  .p-label { font-size: 11px; color: var(--c-text-mute); letter-spacing: .06em; }
+  .p-value { font-size: 13px; color: var(--c-text); line-height: 1.75; }
+  .p-value b { font-weight: 600; color: var(--c-brand-hover); }
+
+  /* 节拍表 */
+  .beat-table { width: 100%; border-collapse: collapse; }
+  .beat-table th { text-align: left; font-size: 10.5px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--c-border); }
+  .beat-table td { padding: 10px; font-size: 12.5px; border-bottom: 1px solid var(--c-border); line-height: 1.7; color: var(--c-text-soft); }
+  .beat-table tr:last-child td { border-bottom: none; }
+  .beat-stage { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; letter-spacing: .06em; border: 1px solid var(--c-border-strong); color: var(--c-text-soft); }
+  .beat-stage.cur { background: var(--c-text); color: var(--c-surface); border-color: var(--c-text); }
+
+  /* 伏笔计划 */
+  .fs-table { border: 1px solid var(--c-border); border-radius: 12px; overflow: hidden; }
+  .fs-row { display: grid; grid-template-columns: 44px 1fr 60px 60px 1fr; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--c-border); font-size: 12.5px; }
+  .fs-row:last-child { border-bottom: none; }
+  .fs-row.head { background: var(--c-surface-soft); font-size: 10.5px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; }
+  .fs-status { font-size: 10.5px; text-align: center; font-weight: 600; letter-spacing: .05em; }
+  .fs-pending { color: var(--c-warning); } .fs-resolved { color: var(--c-brand); }
+  .fs-seed { color: var(--c-text); } .fs-ch { color: var(--c-text-mute); }
+  .fs-plan { font-size: 11.5px; color: var(--c-text-mute); line-height: 1.6; }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .char { padding: 12px 14px; border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-surface); }
+  .char .name { font-family: var(--font-display); font-size: 13.5px; font-weight: 600; }
+  .char .state { margin-top: 3px; font-size: 12px; line-height: 1.7; color: var(--c-text-soft); }
+  .char .meta-row { margin-top: 6px; display: flex; gap: 14px; font-size: 11.5px; color: var(--c-text-mute); }
+  .char .meta-row b { color: var(--c-text-soft); font-weight: 600; }
+  .evolve { display: flex; gap: 8px; align-items: center; margin-top: 7px; font-size: 11px; }
+  .evolve .step { padding: 2px 8px; border-radius: 999px; background: var(--c-surface-soft); border: 1px solid var(--c-border); color: var(--c-text-mute); }
+  .evolve .step.cur { border-color: var(--c-brand-soft); background: var(--c-brand-faint); color: var(--c-brand-hover); font-weight: 600; }
+  .evolve .arrow { color: var(--c-text-mute); font-size: 10px; }
+
+  .forbidden { border: 1px solid rgb(245 158 11/.5); background: rgb(245 158 11/.06); border-radius: 12px; padding: 12px 16px; }
+  .forbidden .list { display: flex; flex-direction: column; gap: 7px; margin-top: 4px; }
+  .forbidden .item { display: flex; gap: 9px; font-size: 12.5px; line-height: 1.75; color: #92600a; }
+  .forbidden .item::before { content: ''; flex-shrink: 0; width: 6px; height: 6px; margin-top: 8px; border-radius: 50%; background: var(--c-warning); }
+  .disc { display: flex; flex-direction: column; gap: 7px; }
+  .disc .item { display: flex; gap: 10px; font-size: 12.5px; line-height: 1.75; color: var(--c-text-soft); }
+  .disc .item::before { content: ''; flex-shrink: 0; width: 5px; height: 5px; margin-top: 9px; border-radius: 50%; background: var(--c-border-strong); }
+
+  .premise { padding: 16px 18px; border-radius: 12px; background: var(--c-surface-soft); border: 1px solid var(--c-border); font-family: var(--font-display); font-size: 14.5px; line-height: 1.9; letter-spacing: .02em; }
+  .mysteries { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .mystery { display: flex; gap: 10px; font-size: 13px; line-height: 1.8; color: var(--c-text-soft); }
+  .mystery .idx { flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--c-border-strong); color: var(--c-text-mute); font-size: 10px; display: grid; place-items: center; margin-top: 2px; }
+  .mystery .plan { color: var(--c-text-mute); font-size: 11.5px; }
+  .rules { display: flex; flex-direction: column; gap: 6px; }
+  .rule { display: flex; gap: 10px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--c-border); background: var(--c-surface); font-size: 13px; line-height: 1.75; color: var(--c-text-soft); }
+  .rule .no { flex-shrink: 0; font-family: var(--font-display); font-size: 11px; font-weight: 600; color: var(--c-text-mute); margin-top: 2px; }
+  .cell { padding: 12px 14px; border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-surface); }
+  .cell .label { font-size: 11px; color: var(--c-text-mute); letter-spacing: .04em; margin-bottom: 3px; }
+  .cell .value { font-size: 13.5px; color: var(--c-text); line-height: 1.7; }
+  .cell .value b { font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="page-wrap">
+  <div class="hint">v4 · 这才是蓝图：**未来的规划**。已写=绿、当前章=黑、未规划=虚线框；篇纲是"未来20卷计划表"（场域/对手/代价/卷末爆点/下一卷入品）；进度卡是"30→未来"路线图。数据为示例（长生医武诀风格），最终由AI生成+导入大纲填充，左侧可点切换。</div>
+
+  <div class="modal">
+    <div class="modal-bar">
+      <span class="title">创作蓝图</span>
+      <span class="sub">未来规划 · 写作时注入</span>
+      <span class="close">✕</span>
+    </div>
+    <div class="split">
+      <div class="side">
+        <div class="group-label">规划</div>
+        <button class="nav-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16z"/><path d="M12 8v4l2.5 2.5"/></svg>进度<span class="count">30/60</span></button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>篇纲<span class="count">20卷</span></button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z"/><path d="M9 4v14M15 6v14"/></svg>节拍<span class="count">2卷</span></button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg>伏笔<span class="count">8</span></button>
+        <div class="group-label" style="margin-top:12px">设定</div>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/><path d="M18.4 2.6a2.1 2.1 0 0 1 3 3L13 14l-4 1 1-4 8.4-8.4z"/></svg>主线</button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>规则</button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>人物<span class="count">4</span></button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>能力</button>
+        <div class="group-label" style="margin-top:12px">约束</div>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>禁止提前</button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z"/><path d="M9 4v14M15 6v14"/></svg>纪律</button>
+        <div class="group-label" style="margin-top:12px">项目</div>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 1 1-9-9"/><path d="M9 11a3 3 0 1 1 6 0c0 2-3 2-3 4"/><path d="M12 18h.01"/></svg>规格</button>
+      </div>
+
+      <div class="content" id="content">
+        <!-- 默认：进度（已写·当前卷·路线图·续写入口） -->
+        <div class="card-head">
+          <span class="card-title">进度</span>
+          <span class="card-note">已写 30 章 · 目标 60 章 · 已完成 50%</span>
+        </div>
+        <div class="roadmap">
+          <div class="rm-track">
+            <div class="rm-node done"><div class="dot"></div><div class="label">第1卷 · 入世</div></div>
+            <div class="rm-node done"><div class="dot"></div><div class="label">第2卷 · 立足</div></div>
+            <div class="rm-node cur"><div class="dot"></div><div class="label">第3卷 · 摊牌（当前）</div></div>
+            <div class="rm-node"><div class="dot"></div><div class="label">第4卷 · 抉择</div></div>
+            <div class="rm-node"><div class="dot"></div><div class="label">第5卷 · 真相</div></div>
+          </div>
+        </div>
+        <div class="progress-card" style="margin-top: 22px">
+          <div class="progress-num"><div class="n">30</div><div class="u">已写章</div></div>
+          <div class="progress-info">
+            <div><div class="p-label">当前卷</div><div class="p-value">第3卷 · 摊牌（第25~36章）</div></div>
+            <div><div class="p-label">续写入口 · 下一章</div><div class="p-value"><b>第31章 夜访</b> —— 林渊夜探药园，发现毒源与父亲失踪线索交汇</div></div>
+            <div><div class="p-label">本章要埋的伏笔</div><div class="p-value">哑人的身份（第31章埋）</div></div>
+            <div><div class="p-label">本卷末爆点（第36章）</div><div class="p-value">老太君亲口承认与林远山有过约定</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const CONTENT = {
+  '进度': `<div class="card-head"><span class="card-title">进度</span><span class="card-note">已写 30 章 · 目标 60 章 · 完成 50%</span></div>
+    <div class="roadmap"><div class="rm-track">
+      <div class="rm-node done"><div class="dot"></div><div class="label">第1卷·入世</div></div>
+      <div class="rm-node done"><div class="dot"></div><div class="label">第2卷·立足</div></div>
+      <div class="rm-node cur"><div class="dot"></div><div class="label">第3卷·摊牌(当前)</div></div>
+      <div class="rm-node"><div class="dot"></div><div class="label">第4卷·抉择</div></div>
+      <div class="rm-node"><div class="dot"></div><div class="label">第5卷·真相</div></div>
+    </div></div>
+    <div class="progress-card" style="margin-top:22px">
+      <div class="progress-num"><div class="n">30</div><div class="u">已写章</div></div>
+      <div class="progress-info">
+        <div><div class="p-label">当前卷</div><div class="p-value">第3卷 · 摊牌（第25~36章）</div></div>
+        <div><div class="p-label">续写入口 · 下一章</div><div class="p-value"><b>第31章 夜访</b> —— 林渊夜探药园，发现毒源与父亲失踪线索交汇</div></div>
+        <div><div class="p-label">本章要埋的伏笔</div><div class="p-value">哑人的身份（第31章埋）</div></div>
+        <div><div class="p-label">本卷末爆点（第36章）</div><div class="p-value">老太君亲口承认与林远山有过约定</div></div>
+      </div></div>`,
+  '篇纲': `<div class="card-head"><span class="card-title">篇纲 · 20卷长线规划</span>
+    <span class="legend"><span class="lg"><span class="lg-dot done"></span>已写</span><span class="lg"><span class="lg-dot future"></span>未来</span></span></div>
+    <table class="plan-table">
+      <tr><th>卷</th><th>场域</th><th>对手</th><th>代价</th><th>卷末爆点</th><th>下一卷入品</th></tr>
+      <tr class="row-done"><td><span class="vol-name">第1卷·入世</span><span class="vol-range">第1~12章</span><span class="badge badge-done">已写</span></td><td>山村→苏家别院</td><td>山匪</td><td>师父殒命</td><td>救下苏家小姐</td><td>林渊入苏家</td></tr>
+      <tr class="row-done"><td><span class="vol-name">第2卷·立足</span><span class="vol-range">第13~24章</span><span class="badge badge-done">已写</span></td><td>苏家内宅</td><td>二房</td><td>断一指</td><td>夺嫡头阵告捷</td><td>老太君侧目</td></tr>
+      <tr class="row-cur"><td><span class="vol-name">第3卷·摊牌</span><span class="vol-range">第25~36章</span><span class="badge badge-cur">当前</span></td><td>苏家×药园</td><td>管家·暗卫</td><td>赵敏中毒</td><td><span class="climax">老太君承认与林远山有约</span></td><td>身世疑云起</td></tr>
+      <tr><td><span class="vol-name">第4卷·抉择</span><span class="vol-range">第37~48章</span><span class="badge badge-future">未来</span></td><td>江湖</td><td>宗门余孽</td><td>自废一境</td><td>残图拼出半幅</td><td>锁定父亲失踪地</td></tr>
+      <tr><td><span class="vol-name">第5卷·真相</span><span class="vol-range">第49~60章</span><span class="badge badge-future">未来</span></td><td>宗门旧址</td><td>幕后黑手</td><td>至亲陨落</td><td><span class="climax">父亲之死真相大白</span></td><td>大结局</td></tr>
+    </table>`,
+  '节拍': `<div class="card-head"><span class="card-title">节拍 · 第3卷</span><span class="card-note">情绪曲线 · 卷级生成 · 写章锚点</span></div>
+    <table class="beat-table">
+      <tr><th>阶段</th><th>章节</th><th>情绪</th><th>要完成</th></tr>
+      <tr><td><span class="beat-stage">铺垫</span></td><td>25~27</td><td>压抑</td><td>毒发前兆 + 府内暗涌</td></tr>
+      <tr><td><span class="beat-stage">爆发</span></td><td>28~30</td><td>紧张</td><td>名单出现 + 哑人现身 + 毒发（当前）</td></tr>
+      <tr><td><span class="beat-stage">追查</span></td><td>31~33</td><td>解谜</td><td>夜访药园 · 毒源 · 线索交汇</td></tr>
+      <tr><td><span class="beat-stage">摊牌</span></td><td>34~36</td><td>决绝</td><td>老太君摊牌 · 身世疑云 · 卷末爆点</td></tr>
+    </table>`,
+  '伏笔': `<div class="card-head"><span class="card-title">伏笔账本</span><span class="card-note">埋设 → 回收 · 未来计划</span></div>
+    <div class="fs-table">
+      <div class="fs-row head"><span>状态</span><span>伏笔</span><span>埋设</span><span>回收</span><span>计划</span></div>
+      <div class="fs-row"><span class="fs-status fs-resolved">已收</span><span class="fs-seed">玉佩铭文</span><span class="fs-ch">第3章</span><span class="fs-ch">第25章</span><span class="fs-plan">确认林渊生母身份</span></div>
+      <div class="fs-row"><span class="fs-status fs-pending">未收</span><span class="fs-seed">半张残图</span><span class="fs-ch">第1章</span><span class="fs-ch">第48章</span><span class="fs-plan">第4卷卷末拼出另半幅</span></div>
+      <div class="fs-row"><span class="fs-status fs-pending">未收</span><span class="fs-seed">哑人的眼神</span><span class="fs-ch">第29章</span><span class="fs-ch">第40章</span><span class="fs-plan">第4卷揭露：父亲旧部</span></div>
+      <div class="fs-row"><span class="fs-status fs-pending">计划中</span><span class="fs-seed">老太君的约定</span><span class="fs-ch">第34章</span><span class="fs-ch">第58章</span><span class="fs-plan">将埋：卷末爆点引出，大结局回收</span></div>
+    </div>`,
+  '主线': `<div class="card-head"><span class="card-title">主线</span><span class="card-note">一句话主线 · 长线谜团</span></div>
+    <p class="premise">下山少年林渊以医武双修入世，卷入苏家夺嫡漩涡，步步揭开父亲失踪与宗门灭门背后的惊天棋局。</p>
+    <div class="mysteries">
+      <div class="mystery"><span class="idx">1</span><span>父亲林远山为何失踪？<span class="plan">→ 第5卷收官揭晓</span></span></div>
+      <div class="mystery"><span class="idx">2</span><span>老太君与林远山的约定？<span class="plan">→ 第34章引爆，第58章回收</span></span></div>
+      <div class="mystery"><span class="idx">3</span><span>宗门灭门谁主使？<span class="plan">→ 第4~5卷对手线</span></span></div>
+    </div>`,
+  '规则': `<div class="card-head"><span class="card-title">规则</span><span class="card-note">世界核心规则 · 铁律 · 写章注入</span></div>
+    <div class="rules">
+      <div class="rule"><span class="no">01</span>续命之术必须以寿数为代价，不可打破生死铁律</div>
+      <div class="rule"><span class="no">02</span>武道境界不可越级挑战，越级必遭反噬</div>
+      <div class="rule"><span class="no">03</span>苏家祖训：嫡庶不同席，夺嫡者除名</div>
+    </div>`,
+  '人物': `<div class="card-head"><span class="card-title">人物状态</span><span class="card-note">初始 → 当前 → 卷末预期</span></div>
+    <div class="grid2">
+      <div class="char"><div class="name">林渊</div>
+        <div class="evolve"><span class="step">初始</span><span class="arrow">→</span><span class="step cur">当前：苏家幕僚</span><span class="arrow">→</span><span class="step">卷末：疑心身世</span></div>
+        <div class="state">掌握半张残图；对老太君起疑；赵敏中毒待救</div>
+        <div class="meta-row"><span>修为<b>淬体九层</b></span><span>立场<b>中立偏苏</b></span></div></div>
+      <div class="char"><div class="name">赵敏</div>
+        <div class="evolve"><span class="step">初始</span><span class="arrow">→</span><span class="step cur">当前：中毒昏迷</span><span class="arrow">→</span><span class="step">卷末：醒来知晓内情</span></div>
+        <div class="state">林渊全力施救；毒源指向苏家内部</div>
+        <div class="meta-row"><span>关系<b>盟友</b></span><span>信任度<b>高</b></span></div></div>
+    </div>`,
+  '能力': `<div class="card-head"><span class="card-title">能力状态</span><span class="card-note">能力 · 限制 · 代价</span></div>
+    <div class="grid2">
+      <div class="char"><div class="name">续命针法</div><div class="state">以寿数为代价换回将死之人，每次施针折寿三月</div><div class="meta-row"><span>解锁<b>第7章</b></span><span>尚缺<b>第4卷药引</b></span></div></div>
+      <div class="char"><div class="name">医武同修</div><div class="state">医术与武道共用一套气机，需找平衡；突破需「生死关」</div><div class="meta-row"><span>限制<b>受情绪影响</b></span></div></div>
+    </div>`,
+  '禁止提前': `<div class="card-head"><span class="card-title">禁止提前</span><span class="card-note">写章锚点 · 最高约束</span></div>
+    <div class="forbidden"><div class="list">
+      <div class="item">不让林渊无理由放过对手——每次放人必须给出可信代价</div>
+      <div class="item">第40章之前不得暴露父亲的真实死因</div>
+      <div class="item">老太君不可提前退场——她是第3卷后的主线锚</div>
+    </div></div>`,
+  '纪律': `<div class="card-head"><span class="card-title">创作纪律</span><span class="card-note">写章锚点注入</span></div>
+    <div class="disc">
+      <div class="item">悬念前置：每章结尾留一个钩子</div>
+      <div class="item">节奏：每三章一次小高潮，每卷一次大高潮</div>
+      <div class="item">对话克制：单段对话不超过三句</div>
+    </div>`,
+  '规格': `<div class="card-head"><span class="card-title">规格</span><span class="card-note">项目规格 · 目标</span></div>
+    <div class="grid2">
+      <div class="cell"><div class="label">总章数</div><div class="value">60 章（已写 30）</div></div>
+      <div class="cell"><div class="label">每章字数</div><div class="value"><b>2500</b> 字/章</div></div>
+      <div class="cell"><div class="label">视角</div><div class="value">第三人称</div></div>
+      <div class="cell"><div class="label">核心体验</div><div class="value">少年逆袭长生的爽感</div></div>
+    </div>`
+};
+document.querySelectorAll('.nav-item').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.nav-item').forEach((b) => b.classList.remove('on'));
+    btn.classList.add('on');
+    const t = btn.textContent.trim();
+    const key = Object.keys(CONTENT).find((k) => t.includes(k)) || '进度';
+    document.getElementById('content').innerHTML = CONTENT[key];
+  });
+});
+</script>
+</body>
+</html>

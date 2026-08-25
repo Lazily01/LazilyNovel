@@ -27,9 +27,17 @@ export function parseWorldStoryId(): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/** 实验室直达：/world/:id?tab=chapmap|style|scenes */
+export function parseWorldTab(): string | null {
+  return new URLSearchParams(window.location.search).get('tab');
+}
+
+import FactExtractionBanner from '../shared/FactExtractionBanner';
+
 export default function WorldShell() {
   const [apiKeyOpen, setApiKeyOpen] = useState(false);
   const storyId = parseWorldStoryId();
+  const tab = parseWorldTab();
 
   if (storyId == null) {
     return (
@@ -41,8 +49,10 @@ export default function WorldShell() {
 
   return (
     <>
+      <FactExtractionBanner storyId={storyId} />
       <AnalysisDetail
         storyId={storyId}
+        initialTab={tab}
         onBack={() => goPath('/world')}
         onNavigate={(key: SidebarKey) => goPath(SIDEBAR_URLS[key] ?? '/')}
         onOpenApiKey={() => setApiKeyOpen(true)}

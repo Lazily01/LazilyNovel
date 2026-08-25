@@ -50,6 +50,25 @@ def _save_scenes(chapter: Chapter, scenes: list[str]) -> None:
     chapter.scenes_text = serialize_scenes(scenes)
 
 
+# 分镜提取的输入源：正文优先，chat 模式章节回退到对话记录。
+# 两轨数据模型（novel_content / messages）都来自历史形态，分镜必须兼容两轨。
+MAX_SCENE_SOURCE_CHARS = 12000
+
+
+def _chapter_source_text(chapter: Chapter) -> str:
+    from app.services.script_service import html_to_plain
+
+    text = html_to_plain(chapter.novel_content or "").strip()
+    if text:
+        return text
+    if chapter.messages:
+        text = "\n".join(
+            m.content for m in chapter.messages
+            if m.content and m.role != "system"
+        ).strip()
+    return text
+
+
 # ─── 生成分镜 ─────────────────────────────────────
 @router.post("/{chapter_id}/generate-scenes")
 async def generate_scenes(
@@ -58,15 +77,16 @@ async def generate_scenes(
     db: Session = Depends(get_db),
     cfg: TextModelConfig = Depends(get_text_config),
 ):
-    if not chapter.messages:
-        raise BadRequest("还没有对话记录，先聊聊再生成分镜")
+    source_text = _chapter_source_text(chapter)
+    if not source_text:
+        raise BadRequest("这一章还没有正文：先去写作页写内容，或导入章节后再来提取分镜")
 
     image_count = _effective_image_count(chapter)
-    chat_history = [{"role": m.role, "content": m.content} for m in chapter.messages]
+    chapter_text = source_text[:MAX_SCENE_SOURCE_CHARS]
 
     task = asyncio.create_task(
         split_scenes(
-            chat_history,
+            chapter_text,
             cfg,
             character_profiles=story_service.load_characters(chapter),
             page_count=image_count,

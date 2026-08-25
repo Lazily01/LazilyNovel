@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Sparkles } from 'lucide-react';
+import FactExtractionBanner from './shared/FactExtractionBanner';
 import { type EditorInstance } from 'novel';
 import { Panel, PanelGroup } from 'react-resizable-panels';
 import {
@@ -391,6 +392,7 @@ export default function WritePage({
 
   return (
     <div className="h-full text-stone-800 pr-3 pb-3 pl-3 pt-3">
+      <FactExtractionBanner storyId={story.id} />
       <PanelGroup direction="horizontal" autoSaveId="lazilynovel.write.layout.v2" className="h-full">
         {chapterNav ? (
           <>

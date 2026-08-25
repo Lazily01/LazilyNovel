@@ -24,6 +24,20 @@ def _fit_budget(parts: list[str], budget: int) -> str:
     return "\n".join(out)
 
 
+def _fit_budget_weighted(parts: list[tuple[str, float]], budget: int) -> str:
+    """配额化锚点预算：每层按权重占固定比例，互不挤占（顺序截断会让后排层整体消失）。
+
+    parts: [(text, ratio)]，ratio 和为 1。每层截断到 budget*ratio，
+    保证蓝图/图谱/圣经/材料各层都至少保底在场——顺序稳定 = 模型注意力稳定。
+    """
+    out: list[str] = []
+    for text, ratio in parts:
+        cap = int(budget * ratio)
+        if text and cap > 0:
+            out.append(text[:cap])
+    return "\n".join(out)
+
+
 # 写前锚点总预算（字符）：四层按优先级竞争，防上下文膨胀
 def _split_chapter_node(text: str) -> tuple[str, str]:
     """「章名：概要」→ (章名, 概要)；无冒号时概要为空。"""

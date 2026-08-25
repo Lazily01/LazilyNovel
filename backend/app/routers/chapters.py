@@ -250,8 +250,11 @@ async def update_chapter_content(
             db.add(WritingLog(user_id=user.id, date=today, chars_written=delta_chars))
         db.commit()
 
-    # 手动同步模式：保存章节不自动灌入图谱（避免每次保存都消耗 LLM 费用）。
-    # 用户需要时在「设定」页手动触发同步（当前章节/当前卷/整部作品）。
+    # 写完一章 → 后台单章事实抽取（便宜模型，异步不阻塞；与蓝图滚动并行）
+    if chapter.story_id and chapter.chapter_number:
+        from app.services import memory_facts
+
+        memory_facts.spawn_single_chapter_extraction(chapter.story_id, chapter.chapter_number)
 
     # utc_now() 返回 aware datetime，isoformat 自带 +00:00 后缀，无需手动拼 'Z'
     return {"ok": True, "saved_at": utc_now().isoformat()}
