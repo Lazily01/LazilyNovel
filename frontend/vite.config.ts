@@ -85,6 +85,26 @@ export default defineConfig({
               name: 'ui-kit',
               test: /[\\/]node_modules[\\/](lucide-react|sonner|react-resizable-panels)[\\/]/,
             },
+            {
+              name: 'graph-vendor',
+              test: /[\\/]node_modules[\\/](@antv[\\/]|react-force-graph|force-graph|roughjs)[\\/]/,
+            },
+            {
+              name: 'map-vendor',
+              test: /[\\/]node_modules[\\/](maplibre-gl|leaflet|react-leaflet|d3-delaunay)[\\/]/,
+            },
+            {
+              name: 'motion-vendor',
+              test: /[\\/]node_modules[\\/](motion|framer-motion)[\\/]/,
+            },
+            {
+              name: 'dnd-kit',
+              test: /[\\/]node_modules[\\/](@dnd-kit)[\\/]/,
+            },
+            {
+              name: 'radix-markdown',
+              test: /[\\/]node_modules[\\/](radix-ui|react-markdown|remark-gfm|dompurify)[\\/]/,
+            },
           ],
         },
       },
