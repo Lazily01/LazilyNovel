@@ -1,0 +1,181 @@
+"""作品体检报告测试：伏笔分类 / 角色消失 / 字数异常 / 章节缺口。"""
+from __future__ import annotations
+
+import sys
+import types
+from pathlib import Path
+
+_BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+if str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
+
+for stub_name in ("PIL", "PIL.Image", "sentence_transformers", "graphiti_core"):
+    if stub_name not in sys.modules:
+        try:
+            __import__(stub_name)
+        except Exception:
+            sys.modules[stub_name] = types.ModuleType("stub")  # type: ignore[arg-type]
+
+from app.services import health_check
+
+
+class _FakeChapter:
+    def __init__(self, number: int, title: str, content: str):
+        self.chapter_number = number
+        self.title = title
+        self.novel_content = content
+
+
+class _FakeQuery:
+    """极简 query mock：只支持 filter().order_by().all()。"""
+
+    def __init__(self, chapters: list[_FakeChapter]):
+        self._rows = chapters
+
+    def filter(self, *args, **kwargs):
+        return self
+
+    def order_by(self, *args):
+        return self
+
+    def all(self):
+        return self._rows
+
+    def first(self):
+        return self._rows[0] if self._rows else None
+
+
+class _FakeDb:
+    def __init__(self, chapters: list[_FakeChapter], blueprint: dict | None, word_count: int | None = None):
+        self._chapters = chapters
+        self._bp = blueprint
+        self._wc = word_count
+
+    def query(self, model):
+        return _FakeQuery(self._chapters)
+
+
+def _bp_with(story: str | None = None) -> dict:
+    bp = {
+        "length_type": "long",
+        "spec": {"target_words": 2000},
+        "foreshadowing": [
+            {"seed": "来电者的声音与主角一模一样", "setup_chapter": 1, "payoff_chapter": 25, "status": "live"},
+            {"seed": "十年前案卷里的未接来电", "setup_chapter": 5, "payoff_chapter": 10, "status": "live"},
+            {"seed": "平安符里的纸条", "setup_chapter": 30, "payoff_chapter": 50, "status": "pending"},
+            {"seed": "已回收的伏笔", "setup_chapter": 1, "payoff_chapter": 3, "status": "resolved"},
+        ],
+        "characters_state": [
+            {"name": "林晚", "state": "主角"},
+            {"name": "许闻声", "state": "刑警"},
+            {"name": "失踪角色", "state": "配角"},
+        ],
+        "acts": [],
+    }
+    return bp
+
+
+def test_foreshadowing_classification(monkeypatch):
+    """伏笔四态：已收/超期未收/已埋未收/未埋。"""
+    bp = _bp_with()
+    db = _FakeDb([
+        _FakeChapter(1, "第一章", "<p>" + "来电者的声音与主角一模一样" * 50 + "</p>"),
+        _FakeChapter(2, "第二章", "<p>" + "平安符" * 50 + "</p>"),
+        _FakeChapter(3, "第三章", "<p>" + "已回收" * 50 + "</p>"),
+    ], bp)
+    # written=3：伏笔1 setup=1<=3 已埋未收(payoff25>3)→green；伏笔2 setup5>3 未埋→blue；
+    # 伏笔3 setup30>3 未埋→blue；伏笔4 resolved→green
+    monkeypatch.setattr(health_check.story_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
+    report = health_check.build_health_report(db, 1)
+    fs = {f["seed"][:4]: f for f in report["foreshadowing"]}
+    assert fs["来电者的"]["level"] == "green"
+    assert "超期" not in fs["来电者的"]["label"]
+    assert fs["十年前案"]["level"] == "blue"
+    assert fs["平安符里"]["level"] == "blue"
+    assert fs["已回收的"]["level"] == "green"
+
+
+def test_overdue_foreshadowing_red(monkeypatch):
+    """payoff<=已写 且未收 → 红。"""
+    bp = _bp_with()
+    bp["foreshadowing"] = [
+        {"seed": "该收没收的伏笔", "setup_chapter": 1, "payoff_chapter": 2, "status": "live"},
+    ]
+    db = _FakeDb([
+        _FakeChapter(1, "第一章", "<p>" + "正文" * 100 + "</p>"),
+        _FakeChapter(2, "第二章", "<p>" + "正文" * 100 + "</p>"),
+        _FakeChapter(3, "第三章", "<p>" + "正文" * 100 + "</p>"),
+    ], bp)
+    monkeypatch.setattr(health_check.story_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
+    report = health_check.build_health_report(db, 1)
+    f = report["foreshadowing"][0]
+    assert f["level"] == "red"
+    assert "超期" in f["label"]
+
+
+def test_character_disappearance(monkeypatch):
+    """角色 gap：>=20 红、>=10 黄。"""
+    bp = _bp_with()
+    long_text = "正文" * 400  # 1600字 > 2000*0.5 不触发字数黄
+    chapters = [_FakeChapter(n, f"第{n}章", f"<p>{long_text}</p>") for n in range(1, 31)]
+    # 林晚每章都在；许闻声只在第1章；失踪角色从未出场
+    chapters[0].novel_content = f"<p>{long_text} 林晚 许闻声</p>"
+    for c in chapters[1:]:
+        c.novel_content = f"<p>{long_text} 林晚</p>"
+    db = _FakeDb(chapters, bp)
+    monkeypatch.setattr(health_check.story_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
+    report = health_check.build_health_report(db, 1)
+    cs = {c["name"]: c for c in report["characters"]}
+    assert cs["林晚"]["level"] == "green"
+    assert cs["许闻声"]["gap"] == 29
+    assert cs["许闻声"]["level"] == "red"
+    assert cs["失踪角色"]["level"] == "red"
+
+
+def test_word_count_anomalies(monkeypatch):
+    """字数 <50% 黄、>200% 红。"""
+    bp = _bp_with()
+    chapters = [
+        _FakeChapter(1, "正常", "<p>" + "字" * 2000 + "</p>"),
+        _FakeChapter(2, "太短", "<p>" + "字" * 500 + "</p>"),
+        _FakeChapter(3, "太长", "<p>" + "字" * 5000 + "</p>"),
+    ]
+    db = _FakeDb(chapters, bp)
+    monkeypatch.setattr(health_check.story_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
+    report = health_check.build_health_report(db, 1)
+    by_num = {c["number"]: c for c in report["chapters"]}
+    assert 1 not in by_num
+    assert by_num[2]["level"] == "yellow"
+    assert by_num[3]["level"] == "red"
+
+
+def test_chapter_gaps(monkeypatch):
+    """章节号不连续 → gaps。"""
+    bp = _bp_with()
+    chapters = [
+        _FakeChapter(1, "一", "<p>" + "字" * 2000 + "</p>"),
+        _FakeChapter(3, "三", "<p>" + "字" * 2000 + "</p>"),
+        _FakeChapter(5, "五", "<p>" + "字" * 2000 + "</p>"),
+    ]
+    db = _FakeDb(chapters, bp)
+    monkeypatch.setattr(health_check.story_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
+    report = health_check.build_health_report(db, 1)
+    assert report["gaps"] == [2, 4]
+    assert report["summary"]["red"] == 2  # 两个缺口红
+
+
+def test_no_blueprint_still_works(monkeypatch):
+    """无蓝图 → 不炸，返回空分区。"""
+    db = _FakeDb([_FakeChapter(1, "一", "<p>正文</p>")], None)
+    monkeypatch.setattr(health_check.story_service, "get_story_blueprint", lambda db, sid: None)
+    monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
+    report = health_check.build_health_report(db, 1)
+    assert report["foreshadowing"] == []
+    assert report["characters"] == []
+    assert report["summary"]["written"] == 1

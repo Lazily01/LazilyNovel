@@ -624,7 +624,7 @@ def check_chapter_story_adherence(body: str, bp: dict, chapter_number: int) -> l
         sentences = [story]
     hit = sum(1 for s in sentences if any(s[i:i + 3] in body for i in range(0, max(1, len(s) - 2))))
     if hit / len(sentences) < 0.6:
-        return [f"本章故事要点「{story[:40]}」在正文中未见体现，注意是否跑偏"]
+        return [f"本章故事「{story}」在正文中未见体现——若作者要补，请按此故事定向补写相关段落"]
     return []
 def upgrade_blueprint_to_long(bp: dict) -> dict:
     """短篇 → 长篇：平铺章按阈值自动分卷，启用篇→卷→章三层。"""

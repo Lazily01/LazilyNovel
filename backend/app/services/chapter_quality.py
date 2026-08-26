@@ -1,15 +1,95 @@
-"""章节机械质量检查（规则移植自 novel-writer 项目的 check_novel.py）。
+"""质量评估标尺：LLM 按固定五维给章节打分，防「写崩」。
 
-确定性、零 LLM 成本：感知密度、身体感官、AI 味模具句、句子长度。
-写完章节后由 check_chapter 工具一并运行——AI 味从"感觉"变成"数字"。
-
-格式适配说明：本项目正文为「一句一行」（每句一个 <p>），
-原脚本针对"流动段落"的段落节奏规则（单句段数量/连续单句串/开篇段长）
-不适用，已去除；保留内容规则与句长规则（每句=一行）。
+零副作用：纯函数调用 LLM，返回 dict 或 None（失败不抛错）。
+写作链路接入由主流程决定；本模块只提供标尺本身。
 """
 from __future__ import annotations
 
+import json
 import re
+
+from app.services.text_model import TextModelConfig, complete_chat
+
+DIMENSIONS = ("pace", "hook", "dialogue", "tension", "deviation")
+
+_QUALITY_SYSTEM = """你是网文质量评估专家。给一章正文按五个维度打分，每维 0-10 的整数。
+
+五维：
+- pace 节奏：信息密度与情节推进速度是否匹配本章目标（太快像大纲/太慢流水账都低分）
+- hook 钩子：章末是否留下悬念/转折/情绪悬念，读者是否想翻下一章
+- dialogue 对话密度：对话占比是否合理（全对话或全叙述都低分）
+- tension 情绪张力：情绪起伏是否明确、有无高低潮（平淡流水账低分）
+- deviation 偏离度：是否紧扣主线 premise（写无关支线/跑题低分；0=完全偏离，10=紧扣）
+
+严格输出 JSON，不要 markdown 代码块、不要解释：
+{"scores":{"pace":8,"hook":7,"dialogue":6,"tension":5,"deviation":9},"summary":"一句话总评","weakest":"最弱一维"}
+
+summary 不超过 40 字。weakest 必须是五维英文名之一。"""
+
+
+def _parse_rubric(raw: str) -> dict | None:
+    """容错解析：优先 JSON（含代码块），失败返回 None。"""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    cleaned = text
+    if cleaned.startswith("```"):
+        cleaned = cleaned.strip("`").removeprefix("json").strip()
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        match = re.search(r"\{[\s\S]*\}", cleaned)
+        if not match:
+            return None
+        try:
+            data = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(data, dict):
+        return None
+    scores = data.get("scores")
+    if not isinstance(scores, dict):
+        return None
+    normalized: dict[str, int] = {}
+    for dim in DIMENSIONS:
+        v = scores.get(dim)
+        if not isinstance(v, (int, float)):
+            return None
+        normalized[dim] = max(0, min(10, int(v)))
+    return {
+        "scores": normalized,
+        "summary": str(data.get("summary") or "")[:80],
+        "weakest": str(data.get("weakest") or "")[:20],
+    }
+
+
+async def build_quality_rubric(
+    chapter_title: str,
+    chapter_body: str,
+    story_premise: str,
+    target_words: int | None,
+    cfg: TextModelConfig,
+) -> dict | None:
+    """五维质量打分。任何失败返回 None（调用方决定是否提示）。"""
+    body = (chapter_body or "").strip()
+    if not body:
+        return None
+    user = (
+        f"【章节标题】{chapter_title or '（无）'}\n"
+        f"【目标字数】{target_words or '未设定'}\n"
+        f"【主线 premise】{story_premise or '（未提供）'}\n"
+        f"【正文】\n{body[:20_000]}"
+    )
+    try:
+        raw = await complete_chat(
+            [{"role": "system", "content": _QUALITY_SYSTEM}, {"role": "user", "content": user}],
+            cfg,
+            timeout=120,
+            max_tokens=600,
+        )
+    except Exception:
+        return None
+    return _parse_rubric(raw)
 from dataclasses import dataclass
 
 
