@@ -31,3 +31,11 @@ if os.environ.get("DATABASE_URL", "").startswith("sqlite:///:memory:"):
         poolclass=StaticPool,
     )
     database.SessionLocal.configure(bind=database.engine)
+
+    # analysis_engine 的 async engine 在 import 时创建（懒连接，不真连库）。
+    # sqlite 测试环境下把 settings.database_url 指向 asyncpg 测试 URL，
+    # 让 consistency_service 等模块可正常 import；测试内会自行
+    # monkeypatch 其函数（见 test_conversation_tools.py / test_extraction_quality.py）。
+    from app.core.config import settings as _settings
+
+    _settings.database_url = "postgresql+asyncpg://test:test@localhost:5432/test"

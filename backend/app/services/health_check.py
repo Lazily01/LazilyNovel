@@ -1,0 +1,144 @@
+"""作品体检报告：全书健康检查（零 LLM）。
+
+伏笔埋收 / 角色消失 / 字数异常 / 章节缺口 —— 全部确定性计算，
+红（问题）/ 黄（预警）/ 绿（正常）三色，写作 50 章后作为第一手健康仪表。
+"""
+from __future__ import annotations
+
+import re
+
+from sqlalchemy.orm import Session
+
+from app.models.chapter import Chapter
+from app.services import story_service
+
+
+def _html_to_text(html: str) -> str:
+    return re.sub(r"<[^>]+>", "", html or "")
+
+
+def _chapter_stats(db: Session, story_id: int) -> tuple[list[dict], int, dict[int, str]]:
+    """每章 {number, title, chars}、已写章数与章正文纯文本缓存。"""
+    rows = (
+        db.query(Chapter)
+        .filter(Chapter.story_id == story_id)
+        .order_by(Chapter.chapter_number)
+        .all()
+    )
+    stats: list[dict] = []
+    texts: dict[int, str] = {}
+    written = 0
+    for c in rows:
+        text = _html_to_text(c.novel_content or "").strip()
+        chars = len(text)
+        stats.append({"number": c.chapter_number, "title": c.title or "", "chars": chars})
+        texts[c.chapter_number] = text
+        if chars > 0:
+            written += 1
+    return stats, written, texts
+
+
+def build_health_report(db: Session, story_id: int) -> dict:
+    """全书体检：返回 {foreshadowing, characters, chapters, gaps, summary}。"""
+    bp = story_service.get_story_blueprint(db, story_id) or {}
+    stats, written, texts = _chapter_stats(db, story_id)
+
+    target_words = (bp.get("spec") or {}).get("target_words")
+    if not target_words:
+        target_words = story_service.get_bible_word_count(db, story_id)
+    target_words = int(target_words or 2000)
+
+    # ── 伏笔 ──
+    foreshadowing: list[dict] = []
+    for f in bp.get("foreshadowing") or []:
+        seed = str(f.get("seed") or "").strip()
+        if not seed:
+            continue
+        setup = f.get("setup_chapter")
+        payoff = f.get("payoff_chapter")
+        status = str(f.get("status") or "")
+        if status == "resolved":
+            level, label = "green", "已收"
+        elif payoff is not None and int(payoff) <= written:
+            level, label = "red", f"超期未收（第{payoff}章应回收）"
+        elif setup is not None and int(setup) <= written:
+            level, label = "green", f"已埋未收（第{payoff or '?'}章回收）"
+        else:
+            level, label = "blue", f"未埋（计划第{setup or '?'}章埋）"
+        foreshadowing.append({
+            "seed": seed[:80],
+            "setup": setup,
+            "payoff": payoff,
+            "level": level,
+            "label": label,
+        })
+
+    # ── 角色消失：蓝图人物名 × 章节正文文本匹配最近出场 ──
+    characters: list[dict] = []
+    names = [
+        str(c.get("name") or "").strip()
+        for c in (bp.get("characters_state") or [])
+        if str(c.get("name") or "").strip()
+    ]
+    for name in names:
+        last = 0
+        for s in stats:
+            if s["chars"] > 0 and name in texts.get(s["number"], ""):
+                last = s["number"]
+        gap = written - last
+        if gap >= 20:
+            level, label = "red", f"已消失 {gap} 章未出场"
+        elif gap >= 10:
+            level, label = "yellow", f"{gap} 章未出场"
+        else:
+            level, label = "green", f"最近第{last}章出场"
+        characters.append({"name": name, "last_chapter": last, "gap": gap, "level": level, "label": label})
+
+    # ── 字数异常 ──
+    chapters: list[dict] = []
+    for s in stats:
+        if s["chars"] <= 0:
+            continue
+        if s["chars"] < target_words * 0.5:
+            chapters.append({
+                "number": s["number"], "title": s["title"], "chars": s["chars"],
+                "target": target_words, "level": "yellow",
+                "label": f"字数 {s['chars']} 低于目标 50%（{target_words}）",
+            })
+        elif s["chars"] > target_words * 2:
+            chapters.append({
+                "number": s["number"], "title": s["title"], "chars": s["chars"],
+                "target": target_words, "level": "red",
+                "label": f"字数 {s['chars']} 超过目标 200%（{target_words}）",
+            })
+
+    # ── 章节缺口 ──
+    numbers = {s["number"] for s in stats}
+    gaps: list[int] = []
+    if numbers:
+        for n in range(1, max(numbers) + 1):
+            if n not in numbers:
+                gaps.append(n)
+
+    # ── 汇总 ──
+    levels = (
+        [i["level"] for i in foreshadowing]
+        + [i["level"] for i in characters]
+        + [i["level"] for i in chapters]
+        + (["red"] * len(gaps) if gaps else [])
+    )
+    summary = {
+        "red": sum(1 for lv in levels if lv == "red"),
+        "yellow": sum(1 for lv in levels if lv == "yellow"),
+        "green": sum(1 for lv in levels if lv == "green"),
+        "total": len(levels),
+        "written": written,
+        "target_words": target_words,
+    }
+    return {
+        "foreshadowing": foreshadowing,
+        "characters": characters,
+        "chapters": chapters,
+        "gaps": gaps,
+        "summary": summary,
+    }

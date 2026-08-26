@@ -8,13 +8,15 @@
  * 状态全部由父组件传入（本组件只渲染、不持久化任何 state）。
  */
 import { useState } from 'react';
-import { Check, Download, LogOut, Palette, Lock, X, Map } from 'lucide-react';
+import { Check, Download, LogOut, Palette, Lock, X, Map, Activity } from 'lucide-react';
 import { toast } from 'sonner';
 import { exportStory, type Chapter, type Story } from '../api';
 import { metaLabel } from '../storyMeta';
 import { SKIN_OPTIONS, type Skin } from '../useSkin';
 import { getStoryStyle, type StyleConstraint } from '../lib/api/styleSample';
 import BlueprintModal from './writePage/BlueprintModal';
+import HealthReportModal from './health/HealthReportModal';
+import './health/health.css';
 
 type PillKind = 'length' | 'perspective' | 'audience' | 'genre' | 'era';
 
@@ -85,6 +87,7 @@ export default function WorkspaceHeader({
 
   // 创作蓝图弹窗（顶栏「蓝图」入口：完整蓝图 + 字数调整 + 进世界观）
   const [blueprintOpen, setBlueprintOpen] = useState(false);
+  const [healthOpen, setHealthOpen] = useState(false);
 
   const openStyleDetail = async () => {
     if (!story) return;
@@ -156,6 +159,16 @@ export default function WorkspaceHeader({
           >
             <Map size={13} />
             {!isMobile && '蓝图'}
+          </button>
+        )}
+        {view === 'write' && (
+          <button
+            onClick={() => setHealthOpen(true)}
+            className="wp2-ghost"
+            title="作品体检：伏笔埋收/角色消失/字数异常/章节缺口"
+          >
+            <Activity size={13} />
+            {!isMobile && '体检'}
           </button>
         )}
         {view === 'write' && (
@@ -274,6 +287,15 @@ export default function WorkspaceHeader({
           onClose={() => setBlueprintOpen(false)}
           onOpenWorld={onOpenWorld}
           onGoChapter={onGoChapter}
+        />
+      )}
+
+      {/* 作品体检弹窗 */}
+      {healthOpen && story && (
+        <HealthReportModal
+          open={healthOpen}
+          storyId={story.id}
+          onClose={() => setHealthOpen(false)}
         />
       )}
     </header>

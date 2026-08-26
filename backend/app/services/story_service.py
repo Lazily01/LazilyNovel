@@ -389,10 +389,31 @@ def get_story_blueprint(db: Session, story_id: int) -> dict | None:
 
 
 def save_story_blueprint(db: Session, story_id: int, blueprint: dict) -> None:
-    """全量保存创作蓝图（新版本覆盖旧版本，保留历史可回溯）。"""
+    """全量保存创作蓝图（新版本覆盖旧版本，保留历史可回溯）。
+
+    保存前递增 version：每次作者编辑/AI生成/回填都算一个新版本，
+    写章锚点注入时带版本号，对话中 AI 可知蓝图已更新、旧信息作废。
+    """
     import json
 
     from app.models.analysis_result import AnalysisResult
+
+    latest = (
+        db.query(AnalysisResult)
+        .filter(
+            AnalysisResult.story_id == story_id,
+            AnalysisResult.analysis_type == BLUEPRINT_TYPE,
+        )
+        .order_by(AnalysisResult.id.desc())
+        .first()
+    )
+    prev_version = 0
+    if latest:
+        try:
+            prev_version = int((json.loads(latest.payload) or {}).get("version") or 0)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            prev_version = 0
+    blueprint["version"] = prev_version + 1
 
     db.add(
         AnalysisResult(

@@ -246,6 +246,17 @@ def get_blueprint(
     }
 
 
+@router.get("/{story_id}/health")
+def get_health_report(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """作品体检报告：伏笔埋收/角色消失/字数异常/章节缺口（零 LLM）。"""
+    from app.services.health_check import build_health_report
+
+    return build_health_report(db, story.id)
+
+
 @router.post("/{story_id}/length-upgrade")
 def upgrade_story_length(
     story: Story = Depends(get_owned_story),
@@ -466,6 +477,44 @@ def save_chapter_story(
         raise BadRequest("蓝图未找到该章节")
     db.commit()
     return {"ok": True}
+
+
+@router.post("/{story_id}/chapters/{chapter_number}/quality")
+async def assess_chapter_quality(
+    chapter_number: int,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+    cfg=Depends(get_text_config),
+):
+    """质量评估标尺：对第N章做五维打分（节奏/钩子/对话/张力/偏离）。"""
+    from app.exceptions import NotFound
+    from app.services.chapter_quality import build_quality_rubric
+    from app.services.conversation_tools.textutils import _html_to_text
+    from app.services import story_service
+
+    chapter = (
+        db.query(Chapter)
+        .filter(Chapter.story_id == story.id, Chapter.chapter_number == chapter_number)
+        .first()
+    )
+    if not chapter:
+        raise NotFound("章节不存在")
+    body = _html_to_text(chapter.novel_content or "")
+    if not body.strip():
+        return {"ok": False, "reason": "章节还没有正文"}
+
+    bible = story_service.get_story_bible(db, story.id)
+    premise = str((bible or {}).get("premise") or "")
+    rubric = await build_quality_rubric(
+        chapter_title=chapter.title or "",
+        chapter_body=body,
+        story_premise=premise,
+        target_words=story_service.get_bible_word_count(db, story.id),
+        cfg=cfg,
+    )
+    if rubric is None:
+        return {"ok": False, "reason": "评估失败，请重试"}
+    return {"ok": True, "chapter": chapter_number, **rubric}
 
 
 @router.put("/{story_id}/chapter-word-count")

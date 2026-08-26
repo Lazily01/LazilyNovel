@@ -209,6 +209,11 @@ async def _build_blueprint_anchor(
     lines: list[str] = []
     progress = bp.get("progress") or {}
 
+    # 蓝图版本标记：对话历史里旧蓝图信息可能残留，此标记告诉 AI 以当前版本为准
+    bp_version = bp.get("version")
+    if bp_version is not None:
+        lines.append(f"蓝图版本：v{bp_version}（以当前版本为准，历史对话中的旧蓝图信息作废）")
+
     if progress.get("current_act"):
         lines.append(f"当前篇：{progress['current_act']}")
     if progress.get("current_volume"):

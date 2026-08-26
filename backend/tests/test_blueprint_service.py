@@ -151,7 +151,7 @@ class TestChapterStoryAdherence:
         bp = self._bp_with_story("林晚在电台接到第十通来电，声音与自己一模一样")
         warns = blueprint_service.check_chapter_story_adherence("早上，林晚在菜市场买菜，遇到老同学聊起房价。", bp, 3)
         assert len(warns) == 1
-        assert "跑偏" in warns[0]
+        assert "未见体现" in warns[0]
 
     def test_no_story_skipped(self):
         bp = self._bp_with_story("")
