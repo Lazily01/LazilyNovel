@@ -183,7 +183,7 @@ def create_next_chapter(
 
 
 @router.put("/chapters/{chapter_id}/content")
-async def update_chapter_content(
+def update_chapter_content(
     payload: ChapterContentIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
@@ -313,7 +313,7 @@ def get_chapter_characters(chapter: Chapter = Depends(get_owned_chapter)):
 
 
 @router.put("/chapters/{chapter_id}/characters")
-async def save_chapter_characters(
+def save_chapter_characters(
     payload: CharacterProfilesFreeFormIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
@@ -345,7 +345,7 @@ def get_color_mode(chapter: Chapter = Depends(get_owned_chapter)):
 
 
 @router.put("/chapters/{chapter_id}/color-mode")
-async def set_color_mode(
+def set_color_mode(
     payload: ColorModeIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
@@ -370,7 +370,7 @@ def get_image_count(chapter: Chapter = Depends(get_owned_chapter)):
 
 
 @router.put("/chapters/{chapter_id}/image-count")
-async def set_image_count(
+def set_image_count(
     payload: ImageCountIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),

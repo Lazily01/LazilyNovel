@@ -182,7 +182,7 @@ async def get_audiobook_status(
 
 
 @router.get("/audio/{filename}")
-async def download_audio(filename: str):
+def download_audio(filename: str):
     """下载/播放生成的音频文件。"""
     # 安全检查：防止路径穿越
     if ".." in filename or "/" in filename:

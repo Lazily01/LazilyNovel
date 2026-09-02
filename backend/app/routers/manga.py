@@ -120,7 +120,7 @@ def get_scenes(chapter: Chapter = Depends(get_owned_chapter)):
 
 
 @router.put("/{chapter_id}/scenes")
-async def update_scenes(
+def update_scenes(
     payload: MangaScenesIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),

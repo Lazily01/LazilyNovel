@@ -642,7 +642,7 @@ def delete_story(
 
 
 @router.post("/{story_id}/upload-cover")
-async def upload_cover(
+def upload_cover(
     payload: Base64ImageIn,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
@@ -670,7 +670,7 @@ def get_story_characters(story: Story = Depends(get_owned_story)):
 
 
 @router.put("/{story_id}/characters")
-async def save_story_characters(
+def save_story_characters(
     payload: CharacterProfilesFreeFormIn,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),

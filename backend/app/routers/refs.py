@@ -171,7 +171,7 @@ def list_chapter_refs(chapter: Chapter = Depends(get_owned_chapter)):
 
 
 @router.post("/chapters/{chapter_id}/ref-images")
-async def add_chapter_ref(
+def add_chapter_ref(
     payload: Base64ImageIn,
     chapter: Chapter = Depends(get_owned_chapter),
 ):
@@ -348,7 +348,7 @@ def get_chapter_asset_group(chapter: Chapter = Depends(get_owned_chapter)):
 
 
 @router.put("/chapters/{chapter_id}/asset-group")
-async def set_chapter_asset_group(
+def set_chapter_asset_group(
     payload: AssetGroupChapterBindIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),

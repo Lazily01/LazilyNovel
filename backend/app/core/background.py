@@ -1,13 +1,19 @@
-"""后台任务派生：统一持强引用 + 异常日志。
+"""后台任务派生：统一持强引用 + 异常日志 + 线程安全。
 
 CPython 事件循环对 Task 只持弱引用——裸 `asyncio.create_task` 的返回值若不保存，
 任务可能在 await 间隙被 GC 中途回收（官方文档明确要求保存引用），且未观察的
 异常会被静默吞掉。所有 fire-and-forget 派生统一走 `spawn`；需要取消/等待的
 任务仍应自己持有返回的 Task。
+
+线程安全：主应用路由里 sync def 与 async def 并存——sync 路由跑在 Starlette
+线程池，线程内没有事件循环。spawn 在无循环线程里通过
+run_coroutine_threadsafe 把任务跨线程提交到主循环（lifespan 里 register_main_loop
+登记），两条路径行为一致。
 """
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Coroutine
 from typing import Any
 
@@ -16,11 +22,43 @@ from app.core.logging import get_logger
 logger = get_logger("core.background")
 
 _tasks: set[asyncio.Task] = set()
+_main_loop: asyncio.AbstractEventLoop | None = None
+_loop_lock = threading.Lock()
 
 
-def spawn(coro: Coroutine[Any, Any, Any], *, name: str | None = None) -> asyncio.Task:
-    """派生后台任务：持强引用防 GC 回收，结束时记录未捕获异常。"""
-    task = asyncio.create_task(coro, name=name)
+def register_main_loop(loop: asyncio.AbstractEventLoop) -> None:
+    """登记主事件循环（FastAPI lifespan 里调用一次）。"""
+    global _main_loop
+    with _loop_lock:
+        _main_loop = loop
+
+
+def _get_main_loop() -> asyncio.AbstractEventLoop:
+    with _loop_lock:
+        loop = _main_loop
+    if loop is None or loop.is_closed():
+        raise RuntimeError("主事件循环未注册，无法派生后台任务")
+    return loop
+
+
+async def _logged(coro: Coroutine[Any, Any, Any], name: str | None) -> None:
+    """包装协程：未捕获异常记录日志（跨线程路径没有 Task 回调可挂）。"""
+    try:
+        await coro
+    except Exception as exc:  # noqa: BLE001 后台任务异常只记日志
+        logger.error("后台任务 %s 异常退出: %r", name or coro.__qualname__, exc, exc_info=exc)
+
+
+def spawn(coro: Coroutine[Any, Any, Any], *, name: str | None = None) -> Any:
+    """派生后台任务。事件循环线程内返回 asyncio.Task，
+    线程池线程内返回 concurrent.futures.Future（同样已注册异常日志）。"""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        # sync 路由（线程池线程）：跨线程提交到主事件循环
+        return asyncio.run_coroutine_threadsafe(_logged(coro, name), _get_main_loop())
+
+    task = asyncio.create_task(_logged(coro, name), name=name)
     _tasks.add(task)
     task.add_done_callback(_reap)
     return task
@@ -28,8 +66,3 @@ def spawn(coro: Coroutine[Any, Any, Any], *, name: str | None = None) -> asyncio
 
 def _reap(task: asyncio.Task) -> None:
     _tasks.discard(task)
-    if task.cancelled():
-        return
-    exc = task.exception()
-    if exc is not None:
-        logger.error("后台任务 %s 异常退出: %r", task.get_name(), exc, exc_info=exc)

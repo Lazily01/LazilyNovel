@@ -145,7 +145,7 @@ def create_(
 
 
 @router.patch("/{endpoint_id}", response_model=LLMEndpointOut)
-async def patch_(
+def patch_(
     endpoint_id: int,
     body: LLMEndpointPatch,
     user: User = Depends(get_current_user),
@@ -207,7 +207,7 @@ def delete_(
 
 
 @router.post("/{endpoint_id}/activate", response_model=LLMEndpointOut)
-async def activate_(
+def activate_(
     endpoint_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

@@ -143,7 +143,7 @@ class ScriptCreateIn(BaseModel):
 
 
 @router.post("")
-async def create_script(
+def create_script(
     payload: ScriptCreateIn,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
