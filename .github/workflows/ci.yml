@@ -17,6 +17,11 @@ on:
 permissions:
   contents: read
 
+# 同分支新推送自动取消仍在跑的旧 CI，省配额也加快反馈
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -54,7 +59,9 @@ jobs:
         with:
           python-version: '3.12'
           cache: 'pip'
-          cache-dependency-path: 'backend/requirements.txt'
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
 
       - name: Install deps
         working-directory: backend
@@ -62,7 +69,8 @@ jobs:
           python -m venv .venv
           source .venv/bin/activate
           pip install --upgrade pip
-          pip install -r requirements.txt
+          # 运行时 + 开发/测试工具（requirements-dev.txt 已含 -r requirements.txt，重复列出便于独立安装）
+          pip install -r requirements.txt -r requirements-dev.txt
 
       # 语法 + 编译错误：python -m compileall 是最快的炸弹排查
       # （这次本来就是为了防止"中文双引号截断字符串"那种错误进 main）
@@ -72,12 +80,25 @@ jobs:
           source .venv/bin/activate
           python -m compileall -q app/
 
-      # ruff 静态检查：F 类规则能拦截未定义名（NameError）/ 未使用 import 等低级错误
+      # ruff 静态检查：直接用项目 ruff.toml 的规则集（E4/E7/E9/F，当前 0 违规）。
+      # 比--select F 多覆盖 E4/E7/E9；flake8-bugbear(B) 暂未启用——现有代码有
+      # 348 处 B 违规（343 B008 FastAPI 依赖注入默认参数 + 5 B904），待代码侧治理后再放开。
       - name: Ruff lint
         working-directory: backend
         run: |
           source .venv/bin/activate
-          ruff check app/ --select F
+          ruff check app/
+
+      # 依赖漏洞审计：起步阶段不阻塞流水线（continue-on-error），
+      # 报告当前漏洞数，治理到 0 后移除 continue-on-error 转为硬门禁
+      - name: Pip-audit (dependency vulnerabilities)
+        working-directory: backend
+        continue-on-error: true
+        run: |
+          source .venv/bin/activate
+          pip install --quiet pip-audit
+          pip-audit --strict
+          echo "NOTE: pip-audit is advisory only (continue-on-error). Fix findings, then make this step blocking."
 
       - name: Pytest
         working-directory: backend
@@ -108,14 +129,15 @@ jobs:
 
       - run: npm ci --no-audit --no-fund
 
-      - name: TypeScript build
-        run: npm run build
-
+      # 顺序：lint（最快）→ vitest → build，失败早停，最重的 build 放最后
       - name: Lint
         run: npm run lint
 
       - name: Vitest
         run: npx vitest run
+
+      - name: TypeScript build
+        run: npm run build
 
   # docker build 不 push，仅做 sanity（确保 Dockerfile 没语法/依赖错）
   docker:

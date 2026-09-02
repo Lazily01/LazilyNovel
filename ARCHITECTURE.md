@@ -7,7 +7,7 @@
 
 ## 一句话
 
-**FastAPI（21 router / 25 service）+ 作品分析引擎（analysis_engine，同进程挂载）+ React 19（70+ 组件）+ SQLAlchemy + Postgres + Chroma + Tiptap + zustand + Tailwind 4。**
+**FastAPI（30 router / 48 service）+ 作品分析引擎（analysis_engine，同进程挂载）+ React 19（120+ 组件）+ SQLAlchemy + Postgres（pgvector 向量）+ Tiptap + zustand + Tailwind 4。**
 
 ---
 
@@ -64,13 +64,12 @@
 └──────────────────────────────────────────────────────────────┘
         │                      │                      │
         ▼                      ▼                      ▼
-┌──────────────┐      ┌─────────────────┐    ┌──────────────────┐
-│  Postgres    │      │ Chroma（本地文件）│   │  外部 LLM 端点     │
-│ 业务数据      │      │ 向量库           │    │  (用户配置的)     │
-│ + analyzer_* │      │ 分析引擎检索用    │    │  via httpx + SSE │
-│ via SQLAlchemy     │                  │    │                  │
-│ + Alembic   │      │                  │    │                  │
-└──────────────┘      └─────────────────┘    └──────────────────┘
+┌──────────────────────────────┐      ┌──────────────────┐
+│  Postgres                   │      │  外部 LLM 端点     │
+│  业务数据 + analyzer_*       │      │  (用户配置的)     │
+│  + pgvector 向量（语义检索） │      │  via httpx + SSE │
+│  via SQLAlchemy + Alembic  │      │                  │
+└──────────────────────────────┘      └──────────────────┘
 ```
 
 ---
