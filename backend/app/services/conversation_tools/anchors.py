@@ -165,6 +165,7 @@ async def _build_writing_anchors(
                 story_id,
                 names=sorted(present_set),
                 per_person=3,
+                chapter_end=chapter_number,
             )
             hist_lines = [
                 f"人物·{h['name']}：" + "；".join(e[:50] for e in h["events"])
