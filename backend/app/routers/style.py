@@ -21,7 +21,7 @@ class StyleExtractIn(BaseModel):
     sample_text: str = Field(..., min_length=1, max_length=20000)
 
 @router.get("/{story_id}/style")
-async def get_story_style(story: Story = Depends(get_owned_story)):
+def get_story_style(story: Story = Depends(get_owned_story)):
     """返回作品当前文风约束（tone + style_profile），供顶栏「文风已锁定」查看详情。"""
     constraint: dict = {}
     if story.style_constraint:

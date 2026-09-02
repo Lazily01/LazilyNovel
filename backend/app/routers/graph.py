@@ -177,7 +177,7 @@ async def list_foreshadowing(story: Story = Depends(get_owned_story)):
 
 
 @router.get("/{story_id}/foreshadowing/transitions")
-async def list_foreshadowing_transitions(story: Story = Depends(get_owned_story)):
+def list_foreshadowing_transitions(story: Story = Depends(get_owned_story)):
     """伏笔状态转移日志（分析侧无此概念，返回空保持接口稳定）。"""
     return {"transitions": []}
 

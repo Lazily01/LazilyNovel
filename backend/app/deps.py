@@ -12,6 +12,7 @@ from collections.abc import Generator
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
+from app.core.constants import SINGLE_USER_ID
 from app.core.database import SessionLocal
 from app.exceptions import Forbidden, MissingApiKey, NotFound, Unauthorized
 from app.models.chapter import Chapter
@@ -23,8 +24,6 @@ from app.services import llm_endpoint_service
 from app.services.image_model import ImageModelConfig, build_image_config
 from app.services.text_model import TextModelConfig, build_text_config
 
-# 单用户模式：固定使用 ID=1 的用户，无需登录认证
-_SINGLE_USER_ID = 1
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -38,13 +37,13 @@ def get_db() -> Generator[Session, None, None]:
 def get_optional_user(
     db: Session = Depends(get_db),
 ) -> User | None:
-    return db.get(User, _SINGLE_USER_ID)
+    return db.get(User, SINGLE_USER_ID)
 
 
 def get_current_user(
     db: Session = Depends(get_db),
 ) -> User:
-    user = db.get(User, _SINGLE_USER_ID)
+    user = db.get(User, SINGLE_USER_ID)
     if not user:
         raise Unauthorized("用户不存在，请确保数据库已初始化")
     from app.core.logging import user_id_ctx

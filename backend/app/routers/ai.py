@@ -41,7 +41,7 @@ router = APIRouter(prefix="/api", tags=["ai"], dependencies=[Depends(get_current
 
 # ─── /api/ai/assist ───────────────────────────────
 @router.post("/ai/assist")
-async def ai_assist(
+def ai_assist(
     payload: AIAssistIn,
     cfg: TextModelConfig = Depends(get_text_config),
     db: Session = Depends(get_db),
@@ -73,7 +73,7 @@ async def ai_assist(
 
 # ─── /api/ai/inline-complete ──────────────────────
 @router.post("/ai/inline-complete")
-async def ai_inline_complete(payload: AIInlineCompleteIn, cfg: TextModelConfig = Depends(get_text_config)):
+def ai_inline_complete(payload: AIInlineCompleteIn, cfg: TextModelConfig = Depends(get_text_config)):
     before = payload.before.strip()
     after = payload.after.strip()
 
@@ -101,7 +101,7 @@ _CHAT_SYSTEM_PROMPT = """你是懒人写作工作台的 AI 助手，帮助作者
 
 
 @router.post("/ai/chat")
-async def ai_chat(
+def ai_chat(
     payload: AIChatIn,
     cfg: TextModelConfig = Depends(get_text_config),
     db: Session = Depends(get_db),
@@ -158,7 +158,7 @@ async def ai_chat(
 
 # ─── /api/chapters/{id}/chat ──────────────────────
 @router.post("/chapters/{chapter_id}/chat")
-async def chat(
+def chat(
     body: ChatMessageIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
@@ -284,7 +284,7 @@ async def generate_novel_endpoint(
 
 
 @router.post("/chapters/{chapter_id}/import-novel")
-async def import_novel(
+def import_novel(
     payload: ImportNovelToChapterIn,
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
@@ -400,7 +400,7 @@ _GEN_OUTLINE_SYSTEM = """你是一位资深网文策划编辑。根据用户的�
 
 
 @router.post("/ai/gen-outline")
-async def gen_outline(
+def gen_outline(
     payload: GenOutlineIn,
     cfg: TextModelConfig = Depends(get_text_config),
 ):
@@ -481,7 +481,7 @@ _GEN_CHAPTER_SYSTEM = """你是网文作者。根据作品大纲，写指定章�
 
 
 @router.post("/ai/gen-chapter")
-async def gen_chapter(
+def gen_chapter(
     payload: GenChapterIn,
     cfg: TextModelConfig = Depends(get_text_config),
 ):
@@ -528,7 +528,7 @@ _GEN_REVISE_SYSTEM = """你是网文改稿编辑。用户给你当前全文和�
 
 
 @router.post("/ai/gen-revise")
-async def gen_revise(
+def gen_revise(
     payload: GenReviseIn,
     cfg: TextModelConfig = Depends(get_text_config),
 ):

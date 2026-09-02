@@ -16,6 +16,7 @@ from pathlib import Path
 from threading import RLock
 
 from app.core.config import BACKEND_DIR
+from app.core.constants import SINGLE_USER_ID
 
 TASKS_DIR = BACKEND_DIR / ".tasks"
 
@@ -42,7 +43,7 @@ class AsyncTask:
     message: str = ""
     result: dict | None = None
     error: str | None = None
-    user_id: str = "1"         # 归属用户（单用户模式默认 "1"，多用户化地基）
+    user_id: str = str(SINGLE_USER_ID)  # 归属用户（单用户模式默认，多用户化时由路由注入）
     progress_detail: dict | None = None  # 分阶段详情
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
@@ -81,7 +82,7 @@ class TaskManager:
         self,
         task_type: str = "",
         metadata: dict | None = None,
-        user_id: str = "1",
+        user_id: str = str(SINGLE_USER_ID),
     ) -> str:
         task_id = f"task_{uuid.uuid4().hex[:12]}"
         task = AsyncTask(
@@ -98,7 +99,7 @@ class TaskManager:
         task_type: str,
         story_id: int,
         metadata: dict | None = None,
-        user_id: str = "1",
+        user_id: str = str(SINGLE_USER_ID),
     ) -> str | None:
         """原子创建任务：若同 story 已有活跃的同类型任务则不创建。
 
@@ -152,7 +153,7 @@ class TaskManager:
                 message=data.get("message", ""),
                 result=data.get("result"),
                 error=data.get("error"),
-                user_id=data.get("user_id", "1"),
+                user_id=data.get("user_id", str(SINGLE_USER_ID)),
                 progress_detail=data.get("progress_detail"),
                 created_at=data.get("created_at", time.time()),
                 updated_at=data.get("updated_at", time.time()),
@@ -237,7 +238,7 @@ class TaskManager:
                     message=data.get("message", ""),
                     result=data.get("result"),
                     error=data.get("error"),
-                    user_id=data.get("user_id", "1"),
+                    user_id=data.get("user_id", str(SINGLE_USER_ID)),
                     progress_detail=data.get("progress_detail"),
                     created_at=data.get("created_at", 0),
                     updated_at=data.get("updated_at", 0),

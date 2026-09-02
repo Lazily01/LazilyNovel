@@ -222,7 +222,7 @@ async def generate_candidates(
 # ─── 一键建书 ──────────────────────────────────────────
 
 @router.post("/create-story")
-async def create_story_from_candidate(
+def create_story_from_candidate(
     body: CreateStoryIn,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),

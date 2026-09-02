@@ -7,6 +7,7 @@ FastAPI 应用入口。
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from collections.abc import AsyncGenerator
 
@@ -49,6 +50,11 @@ def _validate_prod_settings() -> None:
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("starting up env=%s db=%s", settings.app_env, settings.database_url.split("@")[-1])
+
+    # 登记主事件循环：sync 路由（线程池）里的 spawn 跨线程提交到这里
+    from app.core.background import register_main_loop
+
+    register_main_loop(asyncio.get_running_loop())
 
     _validate_prod_settings()
 
@@ -144,7 +150,7 @@ async def request_id_middleware(request: Request, call_next):
 
 # ─── 异常处理器 ────────────────────────────────────
 @app.exception_handler(AppError)
-async def app_error_handler(request: Request, exc: AppError):
+def app_error_handler(request: Request, exc: AppError):
     return JSONResponse(
         status_code=exc.status_code,
         content={
@@ -158,7 +164,7 @@ async def app_error_handler(request: Request, exc: AppError):
 
 
 @app.exception_handler(IntegrityError)
-async def integrity_error_handler(request: Request, exc: IntegrityError):
+def integrity_error_handler(request: Request, exc: IntegrityError):
     logger.warning("IntegrityError: %s", exc)
     return JSONResponse(
         status_code=409,
@@ -167,7 +173,7 @@ async def integrity_error_handler(request: Request, exc: IntegrityError):
 
 
 @app.exception_handler(OperationalError)
-async def operational_error_handler(request: Request, exc: OperationalError):
+def operational_error_handler(request: Request, exc: OperationalError):
     logger.exception("DB OperationalError")
     return JSONResponse(
         status_code=503,
@@ -192,7 +198,7 @@ def _sanitize_validation_errors(errors: list[dict]) -> list[dict]:
 
 
 @app.exception_handler(RequestValidationError)
-async def validation_error_handler(request: Request, exc: RequestValidationError):
+def validation_error_handler(request: Request, exc: RequestValidationError):
     return JSONResponse(
         status_code=422,
         content={
@@ -206,7 +212,7 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
 
 @app.exception_handler(StarletteHTTPException)
-async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+def http_exception_handler(request: Request, exc: StarletteHTTPException):
     return JSONResponse(
         status_code=exc.status_code,
         content={
@@ -219,7 +225,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
 
 
 @app.exception_handler(Exception)
-async def unhandled_exception_handler(request: Request, exc: Exception):
+def unhandled_exception_handler(request: Request, exc: Exception):
     logger.exception("Unhandled exception")
     # prod 环境绝不暴露堆栈
     msg = "Internal server error" if settings.is_prod else f"{type(exc).__name__}: {exc}"

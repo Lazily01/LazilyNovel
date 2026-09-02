@@ -49,7 +49,7 @@ class AnalysisResultListResponse(BaseModel):
 
 # ─── 路由 ───────────────────────────────────────────
 @router.post("/{story_id}/analysis-results", response_model=AnalysisResultOut)
-async def save_analysis_result(
+def save_analysis_result(
     body: SaveAnalysisResultIn,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
@@ -92,7 +92,7 @@ async def save_analysis_result(
 
 
 @router.get("/{story_id}/analysis-results", response_model=AnalysisResultListResponse)
-async def list_analysis_results(
+def list_analysis_results(
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
     limit: int = Query(20, ge=1, le=100),
@@ -109,7 +109,7 @@ async def list_analysis_results(
 
 
 @router.get("/{story_id}/analysis-results/{result_id}", response_model=AnalysisResultDetailOut)
-async def get_analysis_result_detail(
+def get_analysis_result_detail(
     result_id: int,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),

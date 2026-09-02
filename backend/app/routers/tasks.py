@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api", tags=["tasks"], dependencies=[Depends(get_curr
 
 
 @router.get("/tasks/{task_id}")
-async def get_task_status(task_id: str, user: User = Depends(get_current_user)):
+def get_task_status(task_id: str, user: User = Depends(get_current_user)):
     """查询异步任务进度。"""
     from app.services.task_manager import TaskManager
 
@@ -28,7 +28,7 @@ async def get_task_status(task_id: str, user: User = Depends(get_current_user)):
 
 
 @router.get("/tasks")
-async def list_tasks(
+def list_tasks(
     task_type: str = "",
     limit: int = 50,
     user: User = Depends(get_current_user),
