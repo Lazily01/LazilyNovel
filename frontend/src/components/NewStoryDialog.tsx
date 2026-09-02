@@ -10,7 +10,7 @@ import {
   ERAS,
   META_LIMITS,
 } from '../storyMeta';
-import type { CreateStoryPayload, StoryAudience, StoryPerspective } from '../api';
+import type { CreateStoryPayload, StoryAudience, StoryPerspective } from '../lib/api';
 
 interface Props {
   open: boolean;

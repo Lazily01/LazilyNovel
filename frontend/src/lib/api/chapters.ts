@@ -104,6 +104,15 @@ export function saveChapterContent(
   });
 }
 
+/** 保存章节正文（不更新标题）。updateChapterContent 是 saveChapterContent 的单参便捷形态。 */
+export function updateChapterContent(
+  chapterId: number,
+  novelContent: string,
+  options: { keepalive?: boolean } = {},
+): Promise<{ ok: true; saved_at: string }> {
+  return saveChapterContent(chapterId, novelContent, undefined, options);
+}
+
 export function reorderChapters(
   storyId: number,
   items: { id: number; volume_id: number; chapter_number: number }[],
@@ -118,6 +127,9 @@ export interface ChapterCharacters {
   group_id?: number;
   group_name?: string;
 }
+
+/** 角色来源（ChapterCharacters.source 的具名别名）。 */
+export type CharacterSource = ChapterCharacters['source'];
 
 export function getChapterCharacters(chapterId: number): Promise<ChapterCharacters> {
   return request(`/api/chapters/${chapterId}/characters`);
@@ -152,6 +164,8 @@ export function setImageCount(chapterId: number, count: number): Promise<{ ok: t
 
 // AI 流式接口
 export type AiAssistAction = 'continue' | 'polish' | 'rewrite' | 'shorter' | 'longer';
+/** 简短别名（历史上前端一直叫 AIAction）。 */
+export type AIAction = AiAssistAction;
 
 export async function* aiAssistStream(payload: {
   action: AiAssistAction;

@@ -3,7 +3,7 @@
  * 结构照抄设计预览 v5：顶部条（modal-bar）+ 左右分栏（side 索引 / content 卡片）。
  * 操作（字数/导入材料/AI生成/卷末回填/世界观）收在底部轻量「设定」。
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookMarked, CircleDot, Compass, FileUp, FlaskConical, Gauge, Globe2, Loader2,
   Map, ScrollText, Settings, ShieldCheck, Sparkles, TriangleAlert, Users, X, Zap,
@@ -11,7 +11,7 @@ import {
 import { toast } from 'sonner';
 import AppModal from '../shared/AppModal';
 import {
-  absorbBlueprint, generateChapterStory, getBlueprint, generateBlueprint, parseBlueprintMaterials,
+  absorbBlueprint, completeChapters, generateChapterStory, getBlueprint, generateBlueprint, parseBlueprintMaterials,
   previewAnchors, rollBlueprint, saveBlueprint, saveChapterStory, upgradeLength,
   type Blueprint, type BlueprintChapter,
 } from '../../lib/api/blueprint';
@@ -105,6 +105,8 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
       setTotalWords(bpRes.total_words);
       setLengthType(bpRes.length_type);
       setWordCount(wcRes.word_count);
+      // 不做自动补全：加载完成后内容保持稳定（AI 补全会触发内容变化）。
+      // 缺章纲/卷纲时由用户点击「AI 补全章纲」手动触发。
     } catch {
       setBp(null);
     } finally {
@@ -114,7 +116,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
 
   useEffect(() => {
     if (open) void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [open, storyId]);
 
   const handleGenerate = async () => {
@@ -253,6 +255,9 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
   };
 
   const ch = chapterNumber ?? 0;
+  // 蓝图进度锚点 = 最新已写章节（不是用户当前浏览的章）。
+  // 用户回头看第5章时，蓝图应展示最新进度（当前卷/下一章），而不是第5章。
+  const anchorCh = Math.max(ch, bp?.progress?.latest_chapter ?? bp?.progress?.written_chapters ?? 0);
   const groups = useMemo(() => {
     const g: Record<string, TabKey[]> = {};
     for (const t of TABS) (g[t.group] ??= []).push(t.key);
@@ -384,13 +389,14 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
               <p className="bp5-empty-sub">卡头右上「设定」→ 导入创作材料一键解析，或 AI 生成</p>
             </div>
           ) : (
-            <TabContent tab={activeTab} bp={bp!} ch={ch} storyId={storyId}
+            <TabContent tab={activeTab} bp={bp!} ch={anchorCh} storyId={storyId}
               onOpenWorld={onOpenWorld}
               onToggleSettings={() => { setPreviewData(null); setShowSettings((s) => !s); }}
               showSettings={showSettings}
               onGoChapter={onGoChapter}
               onStorySaved={handleStorySaved}
-              onClose={onClose} />
+              onClose={onClose}
+              onBpChange={setBp} />
           )}
         </div>
       </div>
@@ -472,11 +478,11 @@ function CardOps({ showSettings, onOpenWorld, onToggleSettings }: Omit<CardActio
   );
 }
 
-function TabContent({ tab, bp, ch, storyId, showSettings, onOpenWorld, onToggleSettings, onGoChapter, onStorySaved, onClose }: { tab: TabKey; bp: Blueprint; ch: number; storyId: number; showSettings: boolean; onOpenWorld: () => void; onToggleSettings: () => void; onGoChapter?: (chapterNumber: number) => void; onStorySaved?: (chapter: number, story: string) => void; onClose?: () => void }) {
+function TabContent({ tab, bp, ch, storyId, showSettings, onOpenWorld, onToggleSettings, onGoChapter, onStorySaved, onClose, onBpChange }: { tab: TabKey; bp: Blueprint; ch: number; storyId: number; showSettings: boolean; onOpenWorld: () => void; onToggleSettings: () => void; onGoChapter?: (chapterNumber: number) => void; onStorySaved?: (chapter: number, story: string) => void; onClose?: () => void; onBpChange?: (bp: Blueprint) => void }) {
   const ops = <CardOps showSettings={showSettings} onOpenWorld={onOpenWorld} onToggleSettings={onToggleSettings} />;
   switch (tab) {
     case 'progress':
-      return <ProgressCard bp={bp} ch={ch} storyId={storyId} onOpenWorld={onOpenWorld} showSettings={showSettings} onToggleSettings={onToggleSettings} onGoChapter={onGoChapter} onStorySaved={onStorySaved} onClose={onClose} />;
+      return <ProgressCard bp={bp} ch={ch} storyId={storyId} onOpenWorld={onOpenWorld} showSettings={showSettings} onToggleSettings={onToggleSettings} onGoChapter={onGoChapter} onStorySaved={onStorySaved} onClose={onClose} onBpChange={onBpChange} />;
     case 'acts':
       return <ActsCard bp={bp} ch={ch} ops={ops} />;
     case 'beats':
@@ -580,7 +586,7 @@ function TabContent({ tab, bp, ch, storyId, showSettings, onOpenWorld, onToggleS
   }
 }
 
-function ProgressCard({ bp, ch, storyId, showSettings, onOpenWorld, onToggleSettings, onGoChapter, onStorySaved, onClose }: { bp: Blueprint; ch: number; storyId: number; showSettings: boolean; onOpenWorld: () => void; onToggleSettings: () => void; onGoChapter?: (chapterNumber: number) => void; onStorySaved?: (chapter: number, story: string) => void; onClose?: () => void }) {
+function ProgressCard({ bp, ch, storyId, showSettings, onOpenWorld, onToggleSettings, onGoChapter, onStorySaved, onClose, onBpChange }: { bp: Blueprint; ch: number; storyId: number; showSettings: boolean; onOpenWorld: () => void; onToggleSettings: () => void; onGoChapter?: (chapterNumber: number) => void; onStorySaved?: (chapter: number, story: string) => void; onClose?: () => void; onBpChange?: (bp: Blueprint) => void }) {
   const p = bp.progress ?? {};
   const written = p.written_chapters ?? 0;
   const target = bp.spec?.total_chapters ?? 0;
@@ -589,7 +595,7 @@ function ProgressCard({ bp, ch, storyId, showSettings, onOpenWorld, onToggleSett
     <div>
       <CardHead title="进度" note={`已写 ${written} 章${target > 0 ? ` · 目标 ${target} 章` : ''}${p.current_volume ? ` · ${p.current_volume}进行中` : ''}`}
         actions={<CardOps showSettings={showSettings} onOpenWorld={onOpenWorld} onToggleSettings={onToggleSettings} />} />
-      <ChapterTimeline bp={bp} ch={ch} storyId={storyId} onGoChapter={onGoChapter} onStorySaved={onStorySaved} onClose={onClose} />
+      <ChapterTimeline bp={bp} ch={ch} storyId={storyId} onGoChapter={onGoChapter} onStorySaved={onStorySaved} onClose={onClose} onBpChange={onBpChange} />
       {(bp.drifts?.length ?? 0) > 0 && (
         <div className="forbidden" style={{ marginTop: 12 }}>
           <div className="p-label" style={{ marginBottom: 6 }}>漂移检测（卷末回填发现）</div>
@@ -604,15 +610,15 @@ function ProgressCard({ bp, ch, storyId, showSettings, onOpenWorld, onToggleSett
   );
 }
 
-function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose }: { bp: Blueprint; ch: number; storyId: number; onGoChapter?: (n: number) => void; onStorySaved?: (chapter: number, story: string) => void; onClose?: () => void }) {
+function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose, onBpChange }: { bp: Blueprint; ch: number; storyId: number; onGoChapter?: (n: number) => void; onStorySaved?: (chapter: number, story: string) => void; onClose?: () => void; onBpChange?: (bp: Blueprint) => void }) {
   const [preview, setPreview] = useState<BlueprintChapter | null>(null);
   const [anchors, setAnchors] = useState<string | null>(null);
   const [loadingAnchor, setLoadingAnchor] = useState(false);
-  const [offset, setOffset] = useState(0);
   const [editing, setEditing] = useState(false);
   const [editText, setEditText] = useState('');
   const [savingStory, setSavingStory] = useState(false);
-  useEffect(() => { setOffset(0); }, [ch]);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const curRef = useRef<HTMLDivElement>(null);
   const isLong = bp.length_type === 'long';
   const chapters = useMemo(() => {
     const out: BlueprintChapter[] = [];
@@ -625,25 +631,40 @@ function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose }
     }
     return out.filter((c) => c.number != null);
   }, [bp, isLong]);
-  if (chapters.length === 0) return null;
-  // 优先取「包含当前章号」的连续章列表（同卷/同act的章级大纲），保证窗口在同段内
-  let list = chapters;
-  for (const act of bp.acts ?? []) {
-    const chs = (isLong
-      ? (act.volumes ?? []).flatMap((v) => v.chapters ?? [])
-      : act.chapters ?? []
-    ).filter((c) => c.number != null);
-    if (chs.length && ch >= chs[0].number! && ch <= chs[chs.length - 1].number!) { list = chs; break; }
-  }
-  const idx = list.findIndex((c) => c.number === ch);
-  const start = Math.max(0, idx >= 0 ? idx - 2 : 0);
+  // 每章所属卷名（跨卷渲染分隔标签用）
+  const volOf = (() => {
+    const m: Record<number, string> = {};
+    for (const act of bp.acts ?? []) {
+      if (isLong) {
+        for (const v of act.volumes ?? []) {
+          for (const c of v.chapters ?? []) {
+            if (c.number != null) m[c.number] = `${act.name ?? ''}${v.name ? ' · ' + v.name : ''}`;
+          }
+        }
+      } else {
+        for (const c of act.chapters ?? []) {
+          if (c.number != null) m[c.number] = act.name ?? '';
+        }
+      }
+    }
+    return m;
+  })();
   const curAct = bp.acts?.find((a) => {
     const r = a.range ?? [0, 0];
     return ch >= r[0] && ch <= r[1];
   });
-  const shown = list.slice(Math.max(0, offset), Math.max(0, offset) + 4);
-  const hasPrev = Math.max(0, offset) > 0 || (idx >= 0 && start > 0);
-  const hasNext = Math.max(0, offset) + 4 < list.length;
+  // 打开即滚动定位到当前章（整书横向滑动，不再翻页）
+  useEffect(() => {
+    const track = trackRef.current;
+    const cur = curRef.current;
+    if (!track || !cur) return;
+    const tRect = track.getBoundingClientRect();
+    const cRect = cur.getBoundingClientRect();
+    track.scrollTo({
+      left: track.scrollLeft + (cRect.left - tRect.left) - (tRect.width - cRect.width) / 2,
+      behavior: 'smooth',
+    });
+  }, [ch, chapters]);
   const pick = async (c: BlueprintChapter) => {
     const num = c.number ?? 0;
     setPreview(c);
@@ -651,13 +672,19 @@ function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose }
     setLoadingAnchor(!c.story);
     setEditing(false);
     if (!c.story) {
-      try {
-        const res = await generateChapterStory(storyId, num);
-        setAnchors(res.story);
-      } catch {
-        setAnchors('（本章故事生成失败，请重试）');
-      } finally {
+      // 已写章不需要 AI 构思（正文即章纲）；只有未写章才生成「这章要写什么」
+      if (num <= (bp.progress?.written_chapters ?? 0)) {
+        setAnchors('本章已写完，正文即章纲（卷末回填会更新本章概要）');
         setLoadingAnchor(false);
+      } else {
+        try {
+          const res = await generateChapterStory(storyId, num);
+          setAnchors(res.story);
+        } catch {
+          setAnchors('（本章故事生成失败，请重试）');
+        } finally {
+          setLoadingAnchor(false);
+        }
       }
     }
   };
@@ -679,6 +706,50 @@ function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose }
     }
   };
 
+  // 打开即自动展示当前章「这章要讲什么」：写作时无需手动点方框
+  useEffect(() => {
+    const cur = chapters.find((c) => c.number === ch);
+    if (cur) void pick(cur);
+     
+  }, [ch]);
+
+  const handleRegenerate = async () => {
+    if (!preview) return;
+    setLoadingAnchor(true);
+    try {
+      const res = await generateChapterStory(storyId, preview.number!, true);
+      setAnchors(res.story);
+      setPreview({ ...preview, story: res.story });
+      toast.success('已重新生成本章故事');
+    } catch {
+      toast.error('重新生成失败，请重试');
+    } finally {
+      setLoadingAnchor(false);
+    }
+  };
+
+  const curGoal = curAct?.volumes?.[0]?.goal || curAct?.goal || '';
+  const needChapters = (bp.acts ?? []).some((a) =>
+    (a.volumes ?? []).some((v) => !v.goal || !v.climax) ||
+    (a.chapters ?? []).some((c) => !c.name || !c.summary) ||
+    (a.volumes ?? []).some((v) => (v.chapters ?? []).some((c) => !c.name || !c.summary)),
+  );
+  const [completing, setCompleting] = useState(false);
+  const handleComplete = async () => {
+    setCompleting(true);
+    try {
+      const res = await completeChapters(storyId);
+      onBpChange?.(res.blueprint);
+      toast.success('卷纲/章纲已补全');
+    } catch {
+      toast.error('章纲补全失败');
+    } finally {
+      setCompleting(false);
+    }
+  };
+
+  if (chapters.length === 0) return null;
+
   return (
     <div className="bp-flow">
       <div className="bp-flow-head">
@@ -686,16 +757,25 @@ function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose }
         <span className="bp-flow-range">{curAct?.range ? `第 ${curAct.range[0]} ~ ${curAct.range[1]} 章` : ''}</span>
         <span className="bp-flow-hint">点方框看这章 AI 要写什么</span>
       </div>
-      <div className="bp-flow-row">
-        {shown.map((c, i) => {
+      {curGoal && <div className="bp-flow-goal">卷纲：{curGoal}</div>}
+      {needChapters && (
+        <button className="pn-btn" disabled={completing} onClick={() => void handleComplete()} style={{ marginTop: 8 }}>
+          {completing ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />} AI 补全章纲
+        </button>
+      )}
+      <div className="bp-flow-row" ref={trackRef}>
+        {chapters.map((c, i) => {
           const num = c.number ?? 0;
           const done = num < ch;
           const isCur = num === ch;
           const sel = preview?.number === num;
+          const volName = volOf[num];
+          const prevVol = i > 0 ? volOf[chapters[i - 1].number!] : undefined;
           return (
             <div className="bp-flow-step" key={num}>
+              {volName && volName !== prevVol && <div className="bp-flow-vol-divider">{volName}</div>}
               {i > 0 && <div className="bp-flow-arrow" />}
-              <div className={`bp-flow-box ${isCur ? 'cur' : done ? 'done' : 'future'}`} onClick={() => void pick(c)} title={`第${num}章 ${c.name}`}>
+              <div className={`bp-flow-box ${isCur ? 'cur' : done ? 'done' : 'future'}`} ref={isCur ? curRef : undefined} onClick={() => void pick(c)} title={`第${num}章 ${c.name}`}>
                 <div className="num">CHAPTER {String(num).padStart(2, '0')}</div>
                 <div className="name">{c.name}</div>
                 <div className="sum">{c.summary || '暂无本章概要'}</div>
@@ -707,8 +787,6 @@ function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose }
         })}
       </div>
       <div className="bp-flow-nav">
-        <button className="pn-btn" disabled={!hasPrev} onClick={() => setOffset(Math.max(0, offset - 4))}>← 上一组</button>
-        <button className="pn-btn" disabled={!hasNext} onClick={() => setOffset(Math.min(list.length - 4, offset + 4))}>下一组 →</button>
         {onGoChapter && <button className="pn-btn primary" onClick={() => { onGoChapter(ch + 1); onClose?.(); }}>去写作页写第 {ch + 1} 章</button>}
       </div>
       {preview && (
@@ -737,7 +815,10 @@ function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose }
             ) : (
               <>
                 <p className="bp-brief-story">{anchors ?? '暂无本章故事'}</p>
-                <button className="bp-brief-edit-btn" onClick={() => { setEditText(anchors ?? ''); setEditing(true); }}>✎ 改写</button>
+                <div className="bp-brief-actions">
+                  <button className="bp-brief-edit-btn" onClick={() => void handleRegenerate()}>↻ AI重新生成</button>
+                  <button className="bp-brief-edit-btn" onClick={() => { setEditText(anchors ?? ''); setEditing(true); }}>✎ 改写</button>
+                </div>
               </>
             )}
           </div>

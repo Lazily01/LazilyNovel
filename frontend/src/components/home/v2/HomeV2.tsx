@@ -6,12 +6,8 @@
  */
 import { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowRight, ChevronLeft, ChevronRight, Plus, Upload } from 'lucide-react';
-import {
-  getDashboardStats,
-  mangaThumbUrl,
-  type Story,
-  type DashboardStats,
-} from '../../../api';
+import { fetchDashboardStats, type Story, type DashboardStats } from '../../../lib/api';
+import { mangaThumbUrl } from '../../../lib/api/manga';
 import { getGraphStatus, type GraphStatus } from '../../../lib/api/stories';
 import { authStore } from '../../../lib/auth/authStore';
 import { useStoryShelf } from '../../../hooks/useStoryShelf';
@@ -19,6 +15,7 @@ import Sidebar, { type SidebarKey } from '../../Sidebar';
 import { MaskLine, Reveal, useTilt } from './fx';
 import CreateBar from './CreateBar';
 import Almanac from './Almanac';
+import TaskTray from './TaskTray';
 import './home-v2.css';
 
 interface Props {
@@ -48,7 +45,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
   const [memoryStatus, setMemoryStatus] = useState<GraphStatus | null>(null);
 
   useEffect(() => {
-    getDashboardStats()
+    fetchDashboardStats()
       .then(setStats)
       .catch(() => { /* 统计加载失败不阻塞工作台 */ });
   }, []);
@@ -121,6 +118,12 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
             onImport={shelf.openImport}
           />
           {onOpenGenWrite && <CreateBar onLaunch={onOpenGenWrite} />}
+          <TaskTray
+            stories={shelf.stories}
+            refreshKey={memoryStatus ? 1 : 0}
+            onOpenMarket={() => onNavigate('market')}
+            onOpenGenWrite={() => onOpenGenWrite?.({ prompt: '', genre: '', audience: '', length: '' })}
+          />
           <Almanac stats={stats} storyCount={stats?.story_count ?? shelf.stories.length} />
         </main>
       </div>
@@ -173,7 +176,7 @@ function Hero({
             <div className="hv2-hero-meta">
               <span className={`hv2-chip ${memoryStatus?.built ? '' : 'wait'}`}>
                 {memoryStatus?.built
-                  ? `${memoryStatus.character_count} 位角色 · ${memoryStatus.foreshadowing_count} 条伏笔`
+                  ? `已记住 ${memoryStatus.character_count} 位角色 · ${memoryStatus.foreshadowing_count} 条伏笔`
                   : '作品记忆待同步'}
               </span>
               {story.chapter_count !== undefined && (

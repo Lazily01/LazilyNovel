@@ -12,7 +12,7 @@ import type { RefObject } from 'react';
 import { toast } from 'sonner';
 import { useDebouncedCallback } from 'use-debounce';
 import type { EditorInstance } from 'novel';
-import { updateChapterContent, type Chapter } from '../../api';
+import { updateChapterContent, type Chapter } from '../../lib/api';
 import type { SaveState } from './types';
 
 interface Opts {

@@ -21,7 +21,7 @@ import {
   updateChapterMeta,
   type Chapter,
   type Story,
-} from '../api';
+} from '../lib/api';
 import ResizeBar from '../components/ResizeBar';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { RightAssistant } from './writePage/AssistantPanels';
@@ -41,6 +41,7 @@ import { useAICard } from './writePage/useAICard';
 import { useCharacterCRUD } from './writePage/useCharacterCRUD';
 import { useInlineCompleteToggle } from '../hooks/useInlineCompleteToggle';
 import { useAIWriter } from '../hooks/useAIWriter';
+import { LS_KEYS, lsGetString, lsRemove } from '../lib/persist';
 import './home/v2/home-v2.css';
 import './write-page-v2.css';
 
@@ -51,6 +52,9 @@ interface Props {
   chapters?: Chapter[];
   /** 计数单位：小说「章」，剧本作品「集」 */
   unit?: string;
+  /** 专注模式：只留纸面（状态由 App 顶栏共享） */
+  focusMode?: boolean;
+  onToggleFocus?: () => void;
   onCreateNextChapter?: () => Promise<Chapter | null>;
   onCurrentChapterChange?: (chapterId: number) => void;
   onDraftChange?: (chapterId: number, html: string) => void;
@@ -73,6 +77,8 @@ export default function WritePage({
   chapterNav,
   chapters: chaptersProp,
   unit = '章',
+  focusMode = false,
+  onToggleFocus,
   onCreateNextChapter,
   onCurrentChapterChange,
   onDraftChange,
@@ -117,18 +123,18 @@ export default function WritePage({
   const chatAutoSendRef = useRef(false);
   useEffect(() => {
     if (chatAutoSendRef.current) return;
-    const raw = localStorage.getItem('lazilynovel.pendingChatGen');
+    const raw = lsGetString(LS_KEYS.pendingChatGen);
     if (!raw) return;
     let task: { storyId: number; message: string };
     try {
       task = JSON.parse(raw);
     } catch {
-      localStorage.removeItem('lazilynovel.pendingChatGen');
+      lsRemove(LS_KEYS.pendingChatGen);
       return;
     }
     if (task.storyId !== story.id) return;
     chatAutoSendRef.current = true;
-    localStorage.removeItem('lazilynovel.pendingChatGen');
+    lsRemove(LS_KEYS.pendingChatGen);
     setChatAutoSend(task.message || '请按作品大纲撰写第1章正文。');
     setAiAssistantOpen(true);
   }, [story.id]);
@@ -364,6 +370,10 @@ export default function WritePage({
     const ed = editorRef.current;
     return ed ? ed.getText() : '';
   }, []);
+  // 风格模板：作品当前应用（由风格模板弹窗更改，写引擎注入用）
+  const [styleTemplateId, setStyleTemplateId] = useState<number | null>(
+    story.style_template_id ?? null,
+  );
   const rightPanelProps = {
     collapsed: false,
     onToggle: (() => {}) as () => void,
@@ -388,13 +398,15 @@ export default function WritePage({
     onWriteEnd: handleWriteEnd,
     onOpenWorkflow,
     graphRefreshKey,
+    currentStyleTemplateId: styleTemplateId,
+    onStyleTemplateChanged: (id: number | null) => setStyleTemplateId(id),
   };
 
   return (
     <div className="h-full text-stone-800 pr-3 pb-3 pl-3 pt-3">
       <FactExtractionBanner storyId={story.id} />
       <PanelGroup direction="horizontal" autoSaveId="lazilynovel.write.layout.v2" className="h-full">
-        {chapterNav ? (
+        {!focusMode && chapterNav ? (
           <>
             <Panel defaultSize={16} minSize={12} maxSize={28} className="hidden md:block">
               {chapterNav}
@@ -468,7 +480,7 @@ export default function WritePage({
           )}
         </Panel>
 
-        {aiAssistantOpen ? (
+        {focusMode ? null : aiAssistantOpen ? (
           <>
             <ResizeBar />
             <Panel defaultSize={24} minSize={18} maxSize={36} className="min-w-0">
@@ -479,6 +491,17 @@ export default function WritePage({
           <RightAssistant {...rightPanelProps} collapsed onToggle={() => setAiAssistantOpen(true)} />
         )}
       </PanelGroup>
+
+      {/* 专注模式：只留纸面，ESC / 右上按钮退出 */}
+      {focusMode && (
+        <button
+          onClick={onToggleFocus}
+          className="fixed top-4 right-4 z-40 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--c-surface)] border border-[var(--c-border)] text-xs text-stone-600 shadow-md hover:text-emerald-700 hover:border-emerald-300 transition"
+          title="退出专注模式 (Esc)"
+        >
+          退出专注 <kbd className="text-[10px] text-stone-400">ESC</kbd>
+        </button>
+      )}
 
       {/* Mobile AI overlay */}
       <div className="lg:hidden">

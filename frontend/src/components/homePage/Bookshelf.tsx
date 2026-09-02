@@ -6,7 +6,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Download, FileText, FileType, ImagePlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { mangaThumbUrl, type Story } from '../../api';
+import { type Story } from '../../lib/api';
+import { mangaThumbUrl } from '../../lib/api/manga';
 
 function formatWords(n: number | undefined): string {
   if (!n) return '0 字';
@@ -145,15 +146,15 @@ function ManuscriptFile({ story, index, onClick, onAction, exporting }: Manuscri
 
       {/* 案卷工具条：封面 / 重命名 / 导出 / 删除 */}
       <div className="wr2-tools">
-        <button className="wr2-tool" onClick={(e) => { e.stopPropagation(); onAction('cover'); }} title="上传封面" aria-label="上传封面">
-          <ImagePlus size={12} />
+        <button className="wr2-tool edit" onClick={(e) => { e.stopPropagation(); onAction('cover'); }} title="上传封面" aria-label="上传封面">
+          <ImagePlus size={13} />
         </button>
-        <button className="wr2-tool" onClick={(e) => { e.stopPropagation(); onAction('edit'); }} title="重命名" aria-label="重命名">
-          <Pencil size={12} />
+        <button className="wr2-tool edit" onClick={(e) => { e.stopPropagation(); onAction('edit'); }} title="重命名" aria-label="重命名">
+          <Pencil size={13} />
         </button>
         <div className="relative" ref={menuRef}>
           <button
-            className="wr2-tool"
+            className="wr2-tool export"
             onClick={(e) => {
               e.stopPropagation();
               setExportMenuOpen(!exportMenuOpen);
@@ -162,7 +163,7 @@ function ManuscriptFile({ story, index, onClick, onAction, exporting }: Manuscri
             title="导出"
             aria-label="导出"
           >
-            {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+            {exporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
           </button>
           {exportMenuOpen && (
             <div className="wr2-menu">

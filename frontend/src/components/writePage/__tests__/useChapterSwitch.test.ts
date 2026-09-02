@@ -2,10 +2,10 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EditorInstance } from 'novel';
 
-import { updateChapterContent } from '../../../api';
+import { updateChapterContent } from '../../../lib/api';
 import { useChapterSwitch } from '../useChapterSwitch';
 
-vi.mock('../../../api', () => ({
+vi.mock('../../../lib/api', () => ({
   updateChapterContent: vi.fn(() => Promise.resolve()),
 }));
 

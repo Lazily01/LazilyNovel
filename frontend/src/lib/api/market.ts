@@ -2,6 +2,7 @@
  * 市场扫榜 API。
  */
 import { request } from './client';
+import type { AsyncTask } from './graph';
 import type { Story } from './stories';
 
 // ─── 类型 ──────────────────────────────────────────────
@@ -86,7 +87,8 @@ export function fetchMarketBook(bookId: string, chapters = 3): Promise<BookDetai
   return request(`/api/market/book/${bookId}`, { query: { chapters }, timeoutMs: 120_000 });
 }
 
-export function dissectMarketBook(book: BookDetail): Promise<Dissection> {
+/** 提交标杆书拆解（后台任务）：立即返回 task_id，结果在任务 result.dissection。 */
+export function submitMarketDissect(book: BookDetail): Promise<{ task_id: string; status: string }> {
   return request('/api/market/dissect', {
     method: 'POST',
     body: {
@@ -95,21 +97,22 @@ export function dissectMarketBook(book: BookDetail): Promise<Dissection> {
       intro: book.intro,
       chapters: book.chapters,
     },
-    timeoutMs: 300_000,
   });
 }
 
-export function generateMarketCandidates(body: {
+/** 提交新书候选生成（后台任务）：立即返回 task_id，结果在任务 result.candidates。 */
+export function submitMarketCandidates(body: {
   book_title: string;
   book_author: string;
   dissection: Dissection;
   candidate_count?: number;
-}): Promise<CandidatesResponse> {
-  return request('/api/market/candidates', {
-    method: 'POST',
-    body,
-    timeoutMs: 300_000,
-  });
+}): Promise<{ task_id: string; status: string }> {
+  return request('/api/market/candidates', { method: 'POST', body });
+}
+
+/** 查询后台任务状态（拆解/候选共用）。 */
+export function getMarketTask(taskId: string): Promise<AsyncTask> {
+  return request(`/api/tasks/${taskId}`);
 }
 
 export function createStoryFromCandidate(payload: {

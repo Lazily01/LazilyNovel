@@ -4,10 +4,11 @@
  * - 点击生成 → 生成中视图（实时进度）
  * - 生成完 → 结果页（大弹窗）：② 概要+故事圣经+大纲（左右分栏）→ ③ DNA+节拍表（左右分栏）
  */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Sparkles, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { genOutlineStream } from '../../lib/api/chapters';
+import { extractJsonLoose } from '../../lib/jsonRepair';
 import { createScript, getScriptOutline, streamScriptOutline } from '../../lib/api/scriptWriting';
 import '../home/v2/home-v2.css';
 import {
@@ -37,6 +38,8 @@ export interface WizardScriptOutline {
   beats?: { id?: string; type?: string; weight?: string; episode?: number; setup?: string; payoff?: string }[];
   episodes?: { ep?: number; synopsis?: string; hook?: string; suspense?: string; sceneIds?: string[]; characterIds?: string[] }[];
 }
+
+const DRAFT_KEY = 'lazilynovel.genWizardDraft';
 
 interface Props {
   open: boolean;
@@ -72,23 +75,99 @@ export function GenWizardModal({
   const [bookTitle, setBookTitle] = useState('');
   const [style, setStyle] = useState('');
   const [viewpoint, setViewpoint] = useState('');
-  const [wordCount, setWordCount] = useState(0);
+  const [wordCount, setWordCount] = useState(2000);
   const [platform, setPlatform] = useState('');
   const [goldenFinger, setGoldenFinger] = useState('');
   const [referenceWork, setReferenceWork] = useState('');
   const [totalChapters, setTotalChapters] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  // 题材自定义：热门胶囊之外可自由输入
+  const [customGenreOpen, setCustomGenreOpen] = useState(false);
+  const [customGenreVal, setCustomGenreVal] = useState('');
+
+  // ── 草稿箱：X掉/刷新后可找回上次未确认的规划 ──
+  const [draftInfo, setDraftInfo] = useState<{
+    title: string;
+    outline?: WizardOutline;
+    scriptOutline?: WizardScriptOutline;
+    scriptStoryId?: number | null;
+  } | null>(null);
+
+  const clearDraft = useCallback(() => {
+    localStorage.removeItem(DRAFT_KEY);
+    setDraftInfo(null);
+  }, []);
+
+  const restoreDraft = useCallback(() => {
+    if (!draftInfo) return;
+    if (draftInfo.scriptOutline) {
+      setScriptOutline(draftInfo.scriptOutline);
+      if (draftInfo.scriptStoryId) setScriptStoryId(draftInfo.scriptStoryId);
+    } else if (draftInfo.outline) {
+      setOutline(draftInfo.outline);
+    }
+    setDraftInfo(null);
+  }, [draftInfo]);
+
+  // 打开时：有草稿则提示可恢复（结果态直接续看，表单值自动回填）
+  useEffect(() => {
+    if (!open) return;
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY);
+      if (!raw) return;
+      const d = JSON.parse(raw) as Record<string, unknown>;
+      // 回填表单（用户上次填过什么，这次找回来）
+      const str = (k: string) => typeof d[k] === 'string' ? (d[k] as string) : '';
+      const num = (k: string) => typeof d[k] === 'number' ? (d[k] as number) : 0;
+      if (str('prompt')) setPrompt(str('prompt'));
+      if (str('genre')) setGenre(str('genre'));
+      if (str('audience')) setAudience(str('audience'));
+      if (str('length')) setLength(str('length'));
+      if (str('platform')) setPlatform(str('platform'));
+      if (str('style')) setStyle(str('style'));
+      if (str('viewpoint')) setViewpoint(str('viewpoint'));
+      if (num('wordCount')) setWordCount(num('wordCount'));
+      if (str('protagonist')) setProtagonist(str('protagonist'));
+      if (str('bookTitle')) setBookTitle(str('bookTitle'));
+      if (str('goldenFinger')) setGoldenFinger(str('goldenFinger'));
+      if (str('referenceWork')) setReferenceWork(str('referenceWork'));
+      if (num('totalChapters')) setTotalChapters(num('totalChapters'));
+      if (num('scriptDuration')) setScriptDuration(num('scriptDuration'));
+      if (num('scriptEpisodes')) setScriptEpisodes(num('scriptEpisodes'));
+      // 短剧作品已秒建：恢复 storyId，继续生成时复用同一作品（不重复创建）
+      if (typeof d.scriptStoryId === 'number') setScriptStoryId(d.scriptStoryId);
+      // 有未确认的规划结果 → 自动恢复并直达结果页（不重复生成、不重复花钱）
+      const so = d.outline || d.scriptOutline;
+      if (so) {
+        if (d.scriptOutline) {
+          setScriptOutline(d.scriptOutline as WizardScriptOutline);
+          if (typeof d.scriptStoryId === 'number') setScriptStoryId(d.scriptStoryId);
+        } else {
+          setOutline(d.outline as WizardOutline);
+        }
+        setDraftInfo(null);
+        return;
+      }
+      // 上次生成到一半被关闭：标记可继续，不自动重新生成（避免重复花钱）
+      if (d.generating) {
+        setResumePartial(true);
+        setResumeChars(typeof d.chars === 'number' ? d.chars : 0);
+        return;
+      }
+    } catch { /* 草稿损坏直接忽略 */ }
+  }, [open]);
 
   const isScript = length === '短剧';
   // 短剧专属：单集时长（分钟）/ 总集数
   const [scriptDuration, setScriptDuration] = useState(3);
-  const [scriptEpisodes, setScriptEpisodes] = useState(60);
-  // 短剧：作品先秒建（骨架挂在作品下），生成后预览确认
+  const [scriptEpisodes, setScriptEpisodes] = useState(60);  // 短剧：作品先秒建（骨架挂在作品下），生成后预览确认
   const [scriptStoryId, setScriptStoryId] = useState<number | null>(null);
   const [scriptOutline, setScriptOutline] = useState<WizardScriptOutline | null>(null);
   const [scriptGates, setScriptGates] = useState<{ name: string; ok: boolean; detail: string }[]>([]);
   // 生成中已输出字符数（进度封顶时展示真实进展）
   const [scriptChars, setScriptChars] = useState(0);
+  // 小说概要已输出字符数（真实字数，副文本展示）
+  const [outlineChars, setOutlineChars] = useState(0);
 
   const ready = !!prompt.trim() && !!platform && !!genre && !!audience && !!length;
 
@@ -96,26 +175,54 @@ export function GenWizardModal({
   const [outline, setOutline] = useState<WizardOutline | null>(null);
   const [adjust, setAdjust] = useState('');
   const [generating, setGenerating] = useState(false);
-  const [openVol, setOpenVol] = useState(0);
+  const [openVols, setOpenVols] = useState<Set<number>>(new Set());
   // 短剧分集梗概折叠
   const [expandedEp, setExpandedEp] = useState<Set<number>>(new Set());
   const abortRef = useRef<AbortController | null>(null);
   const shelfRef = useRef<HTMLDivElement | null>(null);
 
-  // 生成进度：真实信号（概要按字数推进）
+  // 进度只走真实信号：首token / 组件完成 / 解析 / 落盘。不做假地板（不伪造百分比）。
   const [progress, setProgress] = useState(0);
-  // 首token前的地板进度（缓慢爬到25%，避免卡在0%）
-  const [floor, setFloor] = useState(0);
+
+  // 状态变化即存草稿（含表单值与结果），关闭/刷新不丢。
+  // 注意：必须放在上述所有 state 声明之后，依赖数组在渲染期求值，先于声明会触发 TDZ。
   useEffect(() => {
-    if (!generating) {
-      setFloor(0);
-      return;
-    }
-    setFloor(2);
-    const timer = setInterval(() => setFloor((f) => Math.min(25, f + 2)), 1200);
-    return () => clearInterval(timer);
-  }, [generating]);
-  const shownProgress = Math.max(progress, floor);
+    if (!open) return;
+    const draft = {
+      prompt, genre, audience, length, platform, style, viewpoint, wordCount,
+      protagonist, bookTitle, goldenFinger, referenceWork, totalChapters,
+      scriptDuration, scriptEpisodes, scriptStoryId,
+      outline, scriptOutline,
+      // 生成中途关闭也能找回：记录进行中标记与已生成字数
+      generating: generating || !!outlineChars || !!scriptChars,
+      chars: Math.max(outlineChars, scriptChars),
+    };
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+  }, [open, prompt, genre, audience, length, platform, style, viewpoint, wordCount,
+      protagonist, bookTitle, goldenFinger, referenceWork, totalChapters,
+      scriptDuration, scriptEpisodes, scriptStoryId, outline, scriptOutline,
+      generating, outlineChars, scriptChars]);
+
+  // 生成中点击 X / 遮罩：只关闭弹窗，不中止任务。
+  // 流与组件生命周期解耦，会继续在后台跑完并直接落盘草稿；
+  // 重开时自动恢复结果（后台仍在跑则提示可继续/可等待）。
+  const handleClose = useCallback(() => {
+    onClose();
+  }, [onClose]);
+
+  // 上次生成到一半被关闭 → 重开时给「继续生成」入口
+  const [resumePartial, setResumePartial] = useState(false);
+  const [resumeChars, setResumeChars] = useState(0);
+
+  // ESC 关闭（生成中不关，防误触丢失观看进度；生成任务后端继续跑+草稿可恢复）
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !generating) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, generating, onClose]);
 
   if (!open) return null;
 
@@ -125,6 +232,8 @@ export function GenWizardModal({
   // ── 短剧：秒建作品 → 流式生成骨架五件套 → 填充预览 ──
   const genScriptOutline = async () => {
     setGenerating(true);
+    // 取消可能仍在后台跑的旧流，避免双流互覆
+    abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     try {
@@ -142,14 +251,14 @@ export function GenWizardModal({
         setScriptStoryId(storyId);
       }
       let acc = '';
-      let deltaCount = 0;
       for await (const ev of streamScriptOutline(storyId, ctrl.signal)) {
         if (ev.event === 'delta' && ev.data) {
           acc += String(ev.data);
-          // 阶段驱动进度：生成期缓慢涨到 75% 封顶（不猜总量，避免早触顶假卡）
-          deltaCount++;
           setScriptChars(acc.length);
-          setProgress(Math.min(75, 10 + deltaCount / 8));
+        } else if (ev.event === 'progress') {
+          // 真实进度：后端按已输出的五件套组件推进（非估算）
+          const p = Number(ev.data);
+          if (Number.isFinite(p)) setProgress((prev) => Math.max(prev, Math.min(95, p)));
         } else if (ev.event === 'gates') {
           setScriptGates(Array.isArray(ev.data) ? (ev.data as { name: string; ok: boolean; detail: string }[]) : []);
         }
@@ -163,15 +272,26 @@ export function GenWizardModal({
           setScriptOutline(so.outline as unknown as WizardScriptOutline);
           setProgress(100);
           setAdjust('');
+          // 组件可能已被关闭（卸载）：直接落盘，保证后台跑完后重开可见
+          localStorage.setItem(DRAFT_KEY, JSON.stringify({
+            prompt, genre, audience, length, platform, style, viewpoint, wordCount,
+            protagonist, bookTitle, goldenFinger, referenceWork, totalChapters,
+            scriptDuration, scriptEpisodes, scriptStoryId: storyId,
+            scriptOutline: so.outline as unknown as WizardScriptOutline,
+          }));
+          // 后台跑完了：通知用户（toast 为全局，组件卸载后也能弹）
+          toast.success('短剧骨架已生成完成，重新打开向导即可查看');
           return;
         }
         await new Promise((r) => setTimeout(r, 3000));
       }
       throw new Error('骨架生成较慢（60 集约 3-8 分钟），请稍后再试');
     } catch (err) {
-      toast.error('短剧骨架生成失败', {
-        description: err instanceof Error ? err.message : '请重试',
-      });
+      if ((err as Error)?.name !== 'AbortError') {
+        toast.error('短剧骨架生成失败', {
+          description: err instanceof Error ? err.message : '请重试',
+        });
+      }
     } finally {
       setGenerating(false);
     }
@@ -179,6 +299,8 @@ export function GenWizardModal({
 
   const genOutline = async (adjustText: string) => {
     setGenerating(true);
+    // 取消可能仍在后台跑的旧流（用户重开后又点生成时），避免双流互覆
+    abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     try {
@@ -203,21 +325,33 @@ export function GenWizardModal({
       })) {
         if (ev.event === 'delta' && ev.data) {
           acc += ev.data;
-          // 真实进度：按已生成字数推进（预计约3200字，封顶95%等解析）
-          setProgress(Math.min(95, acc.length / 32));
+          setOutlineChars(acc.length);
+          // 真实信号：首token后停在 10%（无真实总量不瞎涨），解析/落盘再跳
+          setProgress((prev) => Math.max(prev, 10));
         }
       }
-      const start = acc.indexOf('{');
-      const end = acc.lastIndexOf('}');
-      if (start === -1 || end <= start) throw new Error('概要解析失败');
-      const data = JSON.parse(acc.slice(start, end + 1)) as WizardOutline;
+      // 模型偶发非法转义/截断会让严格 JSON.parse 失败逼用户重摇（重新花钱），
+      // 这里走容错提取：围栏/说明文字/截断/坏转义都能兜住
+      const data = extractJsonLoose(acc) as WizardOutline;
+      setProgress(95);
       setOutline(data);
       setProgress(100);
       setAdjust('');
-      setOpenVol(0);
+      // 确认预览：所有卷默认展开，卷可单独折叠
+      setOpenVols(new Set(data.outline.map((_, i) => i)));
+      // 组件可能已被关闭（卸载）：保存草稿的 effect 不会再触发，
+      // 这里直接落盘，保证后台跑完后重开弹窗能自动恢复结果。
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({
+        prompt, genre, audience, length, platform, style, viewpoint, wordCount,
+        protagonist, bookTitle, goldenFinger, referenceWork, totalChapters,
+        scriptDuration, scriptEpisodes, scriptStoryId,
+        outline: data, scriptOutline,
+      }));
+      // 后台跑完了：通知用户（toast 为全局，组件卸载后也能弹）
+      toast.success('《' + (data.title || '全书规划') + '》已生成完成，重新打开向导即可查看');
       // 创作材料已并入「人物/节拍」区块（蓝图后台生成完整版），不再单独链式生成
-    } catch {
-      toast.error('概要生成失败，请重试');
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') toast.error('概要生成失败，请重试');
     } finally {
       setGenerating(false);
     }
@@ -250,7 +384,7 @@ export function GenWizardModal({
     wordCount > 0 ? { ...o, bible: { ...(o.bible ?? {}), word_count: wordCount } } : o;
 
   return (
-    <div className="hwz-overlay" onClick={onClose}>
+    <div className="hwz-overlay" onClick={handleClose}>
       <div className="hwz-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
         <div className="hwz-head">
           <span className="hwz-step">
@@ -263,7 +397,7 @@ export function GenWizardModal({
                 ? (scriptOutline?.source ?? '正在创作短剧…')
                 : (outline?.title ?? '正在创作…')}
           </span>
-          <button className="hwz-x" onClick={onClose} aria-label="关闭">
+          <button className="hwz-x" onClick={handleClose} aria-label="关闭">
             <X size={15} />
           </button>
         </div>
@@ -272,6 +406,45 @@ export function GenWizardModal({
           {/* ═══ 步骤1：需求表单（单弹窗） ═══ */}
           {view === 'form' && (
             <>
+              {resumePartial && (
+                <div className="hwz-draftbar" role="status">
+                  <span>
+                    上次《{bookTitle || prompt.slice(0, 12) || '你的规划'}》的生成还在后台进行
+                    {resumeChars > 0 ? `，已输出 ${resumeChars.toLocaleString()} 字` : ''}，稍后重开即可看到结果
+                  </span>
+                  <button
+                    className="hwz-draft-btn"
+                    onClick={() => {
+                      setResumePartial(false);
+                      if (isScript) void genScriptOutline();
+                      else void genOutline('');
+                    }}
+                  >
+                    立即重新生成
+                  </button>
+                  <button
+                    className="hwz-draft-btn ghost"
+                    onClick={() => {
+                      setResumePartial(false);
+                      // 丢弃同时取消后台还在跑的流，否则完成后会重新落盘
+                      abortRef.current?.abort();
+                      clearDraft();
+                    }}
+                  >
+                    丢弃
+                  </button>
+                </div>
+              )}
+              {draftInfo && (
+                <div className="hwz-draftbar" role="status">
+                  <span>
+                    上次的规划《{draftInfo.title}》还没确认
+                    {draftInfo.scriptOutline ? '（作品已建，骨架已生成）' : '（生成结果已保留）'}
+                  </span>
+                  <button className="hwz-draft-btn" onClick={restoreDraft}>恢复</button>
+                  <button className="hwz-draft-btn ghost" onClick={clearDraft}>丢弃</button>
+                </div>
+              )}
               <div>
                 <div className="hwz-label">
                   一句话描述你想写的故事 <span className="req">*</span>
@@ -285,10 +458,10 @@ export function GenWizardModal({
                 />
               </div>
 
-              {/* 作品类型优先：决定下面的选项结构 */}
+              {/* 作品类型优先：决定下面的选项结构（默认长篇，非必填） */}
               <div className="hwz-row">
                 <div className="hwz-group">
-                  <span className="gl">作品类型*</span>
+                  <span className="gl">作品类型</span>
                   {LENGTHS.map((l) =>
                     tag(l, length === l, () => {
                       setLength(length === l ? '' : l);
@@ -312,7 +485,36 @@ export function GenWizardModal({
                 <div className="hwz-group">
                   <span className="gl">题材*</span>
                   {GENRES.map((g) => tag(g, genre === g, () => setGenre(genre === g ? '' : g)))}
+                  {tag(customGenreVal || '自定义…', genre === customGenreVal && customGenreVal !== '', () =>
+                    customGenreVal ? setGenre('') : setCustomGenreOpen(true),
+                  )}
                 </div>
+              </div>
+              {customGenreOpen && (
+                <div className="hwz-row" style={{ marginTop: -6 }}>
+                  <div className="hwz-group">
+                    <input
+                      autoFocus
+                      value={customGenreVal}
+                      onChange={(e) => {
+                        setCustomGenreVal(e.target.value);
+                        if (e.target.value.trim()) setGenre(e.target.value.trim());
+                      }}
+                      onBlur={() => setCustomGenreOpen(false)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          setGenre(customGenreVal.trim());
+                          setCustomGenreOpen(false);
+                        }
+                      }}
+                      placeholder="输入其他题材，如：灵异 / 宫廷 / 无限流…"
+                      className="hwz-input w-56 h-8 text-xs"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="hwz-row">
                 <div className="hwz-group">
                   <span className="gl">读者*</span>
                   {AUDIENCES.map((a) => tag(a, audience === a, () => setAudience(audience === a ? '' : a)))}
@@ -327,10 +529,16 @@ export function GenWizardModal({
                   className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-xs font-medium text-stone-500 transition hover:text-stone-800"
                 >
                   {advancedOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                  高级选项（金手指 / 参考作品 / 人设 / 字数，可选）
+                  高级选项（更多设定，全部可选）
                 </button>
                 {advancedOpen && (
-                  <div className="space-y-3 border-t border-stone-100 px-3 py-3">
+                  <div className="space-y-4 border-t border-stone-100 px-3 py-3">
+                    {/* 分组一：故事设定 */}
+                    <div>
+                      <div className="hwz-label" style={{ fontSize: 11, color: 'var(--c-text-mute, #a49d8c)', marginBottom: 8 }}>
+                        故事设定（可选）
+                      </div>
+                      <div className="space-y-3">
                     <div className="hwz-grid2">
                       <div>
                         <div className="hwz-label">金手指（商业网文建议填）</div>
@@ -371,6 +579,15 @@ export function GenWizardModal({
                         />
                       </div>
                     </div>
+                      </div>
+                    </div>
+
+                    {/* 分组二：写作偏好 */}
+                    <div>
+                      <div className="hwz-label" style={{ fontSize: 11, color: 'var(--c-text-mute, #a49d8c)', marginBottom: 8 }}>
+                        写作偏好（可后改）
+                      </div>
+                      <div className="space-y-3">
                     <div className="hwz-row">
                       <div className="hwz-group">
                         <span className="gl">文风</span>
@@ -407,6 +624,9 @@ export function GenWizardModal({
                               placeholder="自定义"
                               className="h-7 w-20 rounded-lg border border-stone-200 bg-white px-2 text-xs outline-none transition focus:border-emerald-400"
                             />
+                            <span className="hwz-note" style={{ marginLeft: 6 }}>
+                              AI 按每章 {wordCount || '未设'} 字 ±10% 执行（可后改）
+                            </span>
                           </div>
                           {length === '长篇' && (
                             <div className="hwz-group">
@@ -425,6 +645,8 @@ export function GenWizardModal({
                         </>
                       )}
                     </div>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -439,8 +661,8 @@ export function GenWizardModal({
                 !scriptOutline ? (
                   <ProgressBlock
                     title="AI 正在生成你的短剧骨架"
-                    hint={`已生成 ${scriptChars.toLocaleString()} 字 · 人物表 / 场景表 / 爽点表 / 分集梗概生成中（约 2-8 分钟）`}
-                    progress={shownProgress}
+                    hint={`已生成 ${scriptChars.toLocaleString()} 字 · 进度按已完成的五件套组件计算（约 2-8 分钟）`}
+                    progress={progress}
                     onAbort={() => {
                       abortRef.current?.abort();
                       setGenerating(false);
@@ -555,8 +777,8 @@ export function GenWizardModal({
               {!outline ? (
                 <ProgressBlock
                   title="AI 正在创作你的全书规划"
-                  hint="概要、故事圣经、大纲生成中，完成后自动接着生成创作材料（首次约 1-3 分钟）"
-                  progress={shownProgress}
+                  hint={`已生成 ${outlineChars.toLocaleString()} 字 · 首token/解析/落盘按真实阶段推进（首次约 1-3 分钟）`}
+                  progress={progress}
                   onAbort={() => {
                     abortRef.current?.abort();
                     setGenerating(false);
@@ -660,12 +882,19 @@ export function GenWizardModal({
                   <div className="hwz-shelf-wrap">
                     <div className="hwz-shelf" ref={shelfRef}>
                       {outline.outline.map((vol, vi) => {
-                        const volOpen = openVol === vi;
+                        const volOpen = openVols.has(vi);
                         return (
                           <div
                             key={vi}
                             className={`hwz-vol-card ${volOpen ? 'on' : ''}`}
-                            onClick={() => setOpenVol(volOpen ? -1 : vi)}
+                            onClick={() =>
+                              setOpenVols((prev) => {
+                                const n = new Set(prev);
+                                if (n.has(vi)) n.delete(vi);
+                                else n.add(vi);
+                                return n;
+                              })
+                            }
                           >
                             <div className="hwz-vol-h">
                               <span className="hwz-caret">{volOpen ? '▾' : '▸'}</span>
@@ -725,6 +954,7 @@ export function GenWizardModal({
                   toast.error('短剧作品尚未创建');
                   return;
                 }
+                clearDraft();
                 onConfirm(undefined as unknown as WizardOutline, null, scriptOutline, scriptStoryId);
               }}
             >
@@ -734,7 +964,10 @@ export function GenWizardModal({
           {view === 'result' && !isScript && outline && (
             <button
               className="hv2-cta hwz-cta"
-              onClick={() => onConfirm(finalizeWordCount(outline), null)}
+              onClick={() => {
+                clearDraft();
+                onConfirm(finalizeWordCount(outline), null);
+              }}
             >
               <Sparkles size={15} /> 没问题，开始写正文
             </button>

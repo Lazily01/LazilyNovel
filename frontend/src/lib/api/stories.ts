@@ -40,6 +40,8 @@ export interface Story extends StoryMeta {
   has_character_profiles?: boolean;
   has_ref_image?: boolean;
   has_style_constraint?: boolean;
+  /** 当前应用的风格层模板 id（prompt_templates） */
+  style_template_id?: number | null;
   created_at: string;
   /** 书架统计（serialize_story 计算）：章节数 / 总字数 / 最近更新时间 */
   chapter_count?: number;

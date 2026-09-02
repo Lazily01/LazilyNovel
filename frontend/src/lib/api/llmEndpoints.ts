@@ -94,6 +94,20 @@ export function testLLMEndpointInline(params: {
   });
 }
 
+/** 拉取服务商下的模型列表（GET /models），key 只走服务端 → 返回模型 id 数组 */
+export function listModels(params: {
+  base_url: string;
+  api_key?: string;
+  endpoint_id?: number;
+  protocol?: LLMProtocol;
+}): Promise<{ ok: boolean; models: string[]; count: number; message?: string }> {
+  return request(`/api/users/me/llm-endpoints/list-models`, {
+    method: 'POST',
+    body: params,
+    timeoutMs: 25_000,
+  });
+}
+
 // ─── 系统诊断 ────────────────────────────────────
 
 export interface DiagnosticsCheck {

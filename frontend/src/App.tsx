@@ -16,7 +16,9 @@ import ConfirmDialog from './components/ConfirmDialog';
 import UserMenu from './components/UserMenu';
 import ApiKeySettingsModal from './components/ApiKeySettingsModal';
 import WorkspaceHeader from './components/WorkspaceHeader';
-import { createNextChapter, listChapters } from './api';
+import { createNextChapter, listChapters } from './lib/api';
+import { errorMessage } from './lib/errors';
+import { LS_KEYS, lsGetString, lsSetJSON, lsSetString } from './lib/persist';
 import { applyOutline } from './lib/api/chapters';
 import { getStory } from './lib/api/stories';
 import { useSkin } from './useSkin';
@@ -72,6 +74,24 @@ function App() {
     setCurrentIdx: nav.setCurrentIdx,
     setConfirm,
   });
+
+  // 写作页专注模式（提升到此：顶栏按钮 + 写作页共用），偏好持久化
+  const [writeFocus, setWriteFocus] = useState(() => lsGetString(LS_KEYS.focusMode) === '1');
+  const toggleWriteFocus = useCallback(() => {
+    setWriteFocus((v) => {
+      const next = !v;
+      lsSetString(LS_KEYS.focusMode, next ? '1' : '0');
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    if (!writeFocus) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') toggleWriteFocus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [writeFocus, toggleWriteFocus]);
 
   // 目录面板查找替换落库后：刷新章节列表；若改到了正在编辑的章，重载编辑器
   const [editorReloadSignal, setEditorReloadSignal] = useState(0);
@@ -163,10 +183,10 @@ function App() {
     if (w.length === '短剧' || scriptOutline) {
       if (scriptStoryId == null) return;
       const story = await getStory(scriptStoryId);
-      localStorage.setItem('lazilynovel.pendingChatGen', JSON.stringify({
+      lsSetJSON(LS_KEYS.pendingChatGen, {
         storyId: scriptStoryId,
         message: '请撰写第1集剧本正文：直接调 write_chapter(1) 写第1集。',
-      }));
+      });
       await nav.enterStory(story, 1);
       return;
     }
@@ -189,10 +209,10 @@ function App() {
       toast.dismiss(loadingId);
       // 写入待生成任务：进入写作页后自动打开 AI 对话，由对话 agent 调度
       // write_chapter 写作引擎写第1章；之后章节由作者在对话里手动指挥
-      localStorage.setItem('lazilynovel.pendingChatGen', JSON.stringify({
+      lsSetJSON(LS_KEYS.pendingChatGen, {
         storyId: story_id,
         message: '请按作品大纲撰写第1章正文：先调 get_story_outline 查看大纲，然后调 plan_chapter 规划本章节拍，再调 write_chapter 工具写第1章。',
-      }));
+      });
       await nav.enterStory(story, 1);
     } catch {
       toast.dismiss(loadingId);
@@ -370,6 +390,8 @@ function App() {
           onSkinChange={setSkin}
           skinMenuOpen={skinMenuOpen}
           onToggleSkinMenu={setSkinMenuOpen}
+          focus={writeFocus}
+          onToggleFocus={toggleWriteFocus}
         />
         <main className="flex-1 min-h-0">
           <WritePage
@@ -378,16 +400,18 @@ function App() {
             chapterNav={chapterNav}
             chapters={nav.chapters}
             unit={nav.story?.length_type === 'script' ? '集' : '章'}
+            focusMode={writeFocus}
+            onToggleFocus={toggleWriteFocus}
             onCreateNextChapter={async () => {
               if (!nav.story) return null;
               try {
                 const lastVol = nav.volumes[nav.volumes.length - 1];
                 const newCh = await createNextChapter(nav.story.id, lastVol?.id);
                 nav.selectChapterById(newCh.id);
-                nav.setChapters((prev: any) => [...prev, newCh]);
+                nav.setChapters((prev) => [...prev, newCh]);
                 return newCh;
-              } catch (err: any) {
-                toast.error('新建章节失败', { description: err.message });
+              } catch (err) {
+                toast.error('新建章节失败', { description: errorMessage(err) });
                 return null;
               }
             }}
@@ -396,13 +420,13 @@ function App() {
               if (idx >= 0) nav.setCurrentIdx(idx);
             }}
             onDraftChange={(chapterId, html) => {
-              nav.setChapters((prev: any) =>
-                prev.map((c: any) => (c.id === chapterId ? { ...c, novel_content: html } : c)),
+              nav.setChapters((prev) =>
+                prev.map((c) => (c.id === chapterId ? { ...c, novel_content: html } : c)),
               );
             }}
             onTitleChange={(chapterId, title) => {
-              nav.setChapters((prev: any) =>
-                prev.map((c: any) => (c.id === chapterId ? { ...c, title } : c)),
+              nav.setChapters((prev) =>
+                prev.map((c) => (c.id === chapterId ? { ...c, title } : c)),
               );
             }}
             onReorderChapters={ch.handleReorderChapters}

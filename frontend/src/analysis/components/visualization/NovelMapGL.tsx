@@ -158,7 +158,7 @@ export function NovelMapGL({
         mapRef.current = null
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [locations, layout, canvasSize])
 
   // ── 轨迹数据更新 ──

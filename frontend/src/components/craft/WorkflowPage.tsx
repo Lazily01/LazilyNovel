@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { LS_KEYS, lsSetJSON } from '../../lib/persist';
 import {
   Activity,
   ArrowDown,
@@ -33,7 +34,7 @@ import {
   listChapters,
   type Chapter,
   type Story,
-} from '../../api';
+} from '../../lib/api';
 import {
   checkOutline,
   getOutline,
@@ -1001,10 +1002,10 @@ function DraftStage({ story, onOpenWriter }: { story: Story; onOpenWriter: () =>
           <button
             onClick={() => {
               // 打开写作页后由 AI 对话自动撰写第一章（读大纲 + 创作材料）
-              localStorage.setItem('lazilynovel.pendingChatGen', JSON.stringify({
+              lsSetJSON(LS_KEYS.pendingChatGen, {
                 storyId: story.id,
                 message: '请根据创作材料（角色 DNA、情绪节拍表）和大纲，开始撰写第一章。',
-              }));
+              });
               onOpenWriter();
             }}
             className="brand-button inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"

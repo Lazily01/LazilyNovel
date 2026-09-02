@@ -283,3 +283,23 @@
 .bp-modal-card .ch-flow-node.done .ch-flow-label { color: var(--c-text-soft); }
 .bp-modal-card .ch-flow-node.cur .ch-flow-label { color: var(--c-text); font-weight: 600; }
 .bp-modal-card .ch-tl-pop { top: auto; right: 18px; bottom: 60px; width: 380px; }
+
+/* 卷纲 + 重生成 */
+.bp-modal-card .bp-flow-goal {
+  font-size: 12px; line-height: 1.7; color: var(--c-text-soft);
+  padding: 6px 10px; margin: 2px 0 8px;
+  background: var(--c-surface-soft); border-radius: 8px;
+}
+.bp-modal-card .bp-brief-actions { display: flex; gap: 8px; margin-top: 10px; }
+.bp-modal-card .bp-brief-actions .bp-brief-edit-btn { margin-top: 0; }
+
+/* 整书横向滑动：卷分隔标签 + 滚动条 */
+.bp-modal-card .bp-flow-vol-divider {
+  flex: none; align-self: center; margin: 0 10px; padding: 4px 12px;
+  font-size: 11px; font-weight: 600; color: var(--c-text-soft); white-space: nowrap;
+  background: var(--c-surface-soft); border: 1px solid var(--c-border); border-radius: 999px;
+}
+.bp-modal-card .bp-flow-row { scrollbar-width: thin; scrollbar-color: var(--c-border-strong) transparent; }
+.bp-modal-card .bp-flow-row::-webkit-scrollbar { height: 6px; }
+.bp-modal-card .bp-flow-row::-webkit-scrollbar-thumb { background: var(--c-border-strong); border-radius: 999px; }
+.bp-modal-card .bp-flow-row::-webkit-scrollbar-track { background: transparent; }

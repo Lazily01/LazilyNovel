@@ -77,19 +77,26 @@
 .ws2-state .retry:hover { text-decoration: underline; }
 .ws2-state .err-txt { color: #dc2626; }
 
-/* 事实抽取全局横幅（页面顶部常驻） */
+/* 事实抽取状态胶囊（页面顶部悬浮叠加，不占文档流空位） */
 .fe-banner {
-  position: sticky; top: 0; z-index: 40;
+  position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 70;
   display: flex; align-items: center; gap: 8px;
-  padding: 8px 16px;
-  background: var(--c-brand-faint);
-  border-bottom: 1px solid var(--c-brand-soft);
-  font-size: 12px; color: var(--c-brand-hover);
+  width: fit-content; max-width: min(92vw, 560px);
+  padding: 6px 8px 6px 14px;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: 999px;
+  box-shadow: 0 1px 3px rgba(35, 33, 29, 0.06), 0 4px 14px rgba(35, 33, 29, 0.05);
+  font-size: 12px; color: var(--c-text-soft);
+  white-space: nowrap;
 }
-.fe-spin { display: inline-flex; }
-.fe-icon { display: inline-flex; color: var(--c-brand); }
-.fe-text { font-weight: 600; letter-spacing: .02em; white-space: nowrap; }
-.fe-track { flex: 1; max-width: 320px; height: 5px; border-radius: 999px; background: var(--c-brand-soft); overflow: hidden; }
+.fe-ic { display: inline-flex; flex-shrink: 0; color: var(--c-brand); }
+.fe-text { font-weight: 500; letter-spacing: .02em; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+.fe-text .num { color: var(--c-text); }
+.fe-track { width: 140px; height: 3px; border-radius: 999px; background: var(--c-surface-soft); overflow: hidden; flex-shrink: 0; }
 .fe-fill { display: block; height: 100%; background: var(--c-brand); border-radius: 999px; transition: width .6s ease; }
-.fe-x { margin-left: auto; width: 22px; height: 22px; display: grid; place-items: center; border: none; background: transparent; color: var(--c-brand-hover); cursor: pointer; border-radius: 6px; }
-.fe-x:hover { background: var(--c-brand-soft); }
+.fe-x { flex-shrink: 0; width: 20px; height: 20px; display: grid; place-items: center; border: none; background: transparent; color: var(--c-text-mute); cursor: pointer; border-radius: 999px; }
+.fe-x:hover { background: var(--c-surface-soft); color: var(--c-text-soft); }
+.fe-banner.fe-done { border-color: var(--c-brand-soft); color: var(--c-brand-hover); }
+.fe-banner.fe-done .fe-ic { color: var(--c-brand-hover); }
+.fe-banner.fe-done .fe-text { font-weight: 600; }

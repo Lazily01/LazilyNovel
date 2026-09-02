@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { mangaImageUrl, mangaThumbUrl } from '../../api';
+import { mangaImageUrl, mangaThumbUrl } from '../../lib/api/manga';
 
 describe('media URL helpers', () => {
   it('maps stored manga paths to the backend static mount', () => {

@@ -9,7 +9,7 @@ import { ArrowRight, Loader2, Plus, Upload } from 'lucide-react';
 import Sidebar, { type SidebarKey } from './Sidebar';
 import { Bookshelf } from './homePage/Bookshelf';
 import { useStoryShelf } from '../hooks/useStoryShelf';
-import { type Story } from '../api';
+import { type Story } from '../lib/api';
 import './write-hub-v2.css';
 
 interface Props {

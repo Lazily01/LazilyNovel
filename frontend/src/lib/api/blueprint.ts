@@ -35,6 +35,7 @@ export interface BlueprintAct {
   opponents?: string;
   cost?: string;
   climax?: string;
+  goal?: string;
   volumes?: BlueprintVolume[];
   chapters?: BlueprintChapter[];
 }
@@ -49,6 +50,7 @@ export interface BlueprintForeshadowing {
 
 export interface BlueprintProgress {
   written_chapters?: number;
+  latest_chapter?: number;
   current_act?: string;
   current_volume?: string;
   next_entry?: string;
@@ -123,6 +125,14 @@ export function generateBlueprint(storyId: number): Promise<{ blueprint: Bluepri
   });
 }
 
+/** 增量补全缺失章纲：只对无章级/空占位的卷生成章名+概要（不覆盖已有区块） */
+export function completeChapters(storyId: number): Promise<{ blueprint: Blueprint }> {
+  return request(`/api/stories/${storyId}/blueprint/complete-chapters`, {
+    method: 'POST',
+    timeoutMs: 300_000,
+  });
+}
+
 /** 多份创作材料 → 完整蓝图 JSON（零正则，AI 解析） */
 export function parseBlueprintMaterials(
   materials: Record<string, string>,
@@ -145,11 +155,11 @@ export function previewAnchors(storyId: number, chapter: number): Promise<{ chap
   return request(`/api/stories/${storyId}/anchors-preview?chapter=${chapter}`);
 }
 
-/** 生成第N章「要讲什么故事」（LLM 2~4句，缓存进蓝图） */
-export function generateChapterStory(storyId: number, chapter: number): Promise<{ chapter: number; story: string }> {
+/** 生成第N章「要讲什么故事」（LLM 2~4句，缓存进蓝图；force=重新生成覆盖缓存） */
+export function generateChapterStory(storyId: number, chapter: number, force = false): Promise<{ chapter: number; story: string }> {
   return request(`/api/stories/${storyId}/blueprint/chapter-story`, {
     method: 'POST',
-    body: JSON.stringify({ chapter }),
+    body: { chapter, force },
     timeoutMs: 120_000,
   });
 }

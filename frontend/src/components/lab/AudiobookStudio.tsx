@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Headphones, Loader2, Play, Square } from 'lucide-react';
 import { toast } from 'sonner';
+import { errorMessage } from '../../lib/errors';
 import { listStories, type Story } from '../../lib/api/stories';
 import { listChapters, type Chapter } from '../../lib/api/chapters';
 import {
@@ -97,14 +98,15 @@ export default function AudiobookStudio({ onBack }: Props) {
     setPreviewing(voiceId);
     try {
       const url = await previewTTS(PREVIEW_TEXT, voiceId);
+      // 先停掉上一次并回收其 blob URL（onended 里回收会导致再次播放失效）
       previewAudioRef.current?.pause();
+      const prevUrl = previewAudioRef.current?.src;
+      if (prevUrl?.startsWith('blob:')) URL.revokeObjectURL(prevUrl);
       const audio = new Audio(url);
       previewAudioRef.current = audio;
       await audio.play();
-      // blob URL 播放完回收
-      audio.onended = () => URL.revokeObjectURL(url);
-    } catch (err: any) {
-      toast.error(err?.message ?? '试听失败');
+    } catch (err) {
+      toast.error(errorMessage(err, '试听失败'));
     } finally {
       setPreviewing(null);
     }
@@ -141,8 +143,8 @@ export default function AudiobookStudio({ onBack }: Props) {
           setStatus('任务状态丢失（后端可能已重启），请重新生成');
         }
       }, 3000);
-    } catch (err: any) {
-      toast.error(err?.message ?? '启动失败');
+    } catch (err) {
+      toast.error(errorMessage(err, '启动失败'));
     }
   };
 

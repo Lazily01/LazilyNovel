@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef } from 'react';
 import type { EditorInstance } from 'novel';
-import { streamInlineComplete } from '../../api';
+import { streamInlineComplete } from '../../lib/api';
 
 interface Opts {
   editorRef: React.RefObject<EditorInstance | null>;

@@ -5,9 +5,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, BookOpen, ImagePlus, Loader2, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { errorMessage } from '../lib/errors';
 import { importNovelFile, importNovelText, uploadStoryCover } from '../lib/api/stories';
 import { generateOutline, parseOutlineText, parseBibleText } from '../lib/api/outlines';
-import type { Story } from '../api';
+import type { Story } from '../lib/api';
 
 interface Props {
   open: boolean;
@@ -132,8 +133,8 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
       setParsedOutlineJson(JSON.stringify(res.volumes));
       setParsedOutlineSummary(`${res.volume_count} 卷 · ${res.chapter_count} 章`);
       toast.success('大纲解析完成', { description: `识别出 ${res.volume_count} 卷 ${res.chapter_count} 章，将以结构化大纲导入` });
-    } catch (err: any) {
-      toast.error('大纲解析失败', { description: err?.message ?? '请重试，或直接导入（按行存储）' });
+    } catch (err) {
+      toast.error('大纲解析失败', { description: errorMessage(err, '请重试，或直接导入（按行存储）') });
     } finally {
       setParsingOutline(false);
     }
@@ -154,8 +155,8 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
         ].filter(Boolean).join(' · ') || '已整理',
       );
       toast.success('设定材料整理完成', { description: '导入后写入故事圣经，续写时自动注入' });
-    } catch (err: any) {
-      toast.error('设定材料整理失败', { description: err?.message ?? '请重试' });
+    } catch (err) {
+      toast.error('设定材料整理失败', { description: errorMessage(err, '请重试') });
     } finally {
       setParsingBible(false);
     }
@@ -279,8 +280,8 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
         try {
           const cover = await uploadStoryCover(result.id, coverDataUrl);
           coverImage = cover.cover_image;
-        } catch (err: any) {
-          toast.warning('小说已导入，但封面上传失败', { description: err?.message || '请稍后在书架重新上传' });
+        } catch (err) {
+          toast.warning('小说已导入，但封面上传失败', { description: errorMessage(err, '请稍后在书架重新上传') });
         }
       }
       const volumeSummary = result.volume_count && result.volume_count > 1
@@ -313,8 +314,8 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
       setCoverDataUrl(null);
       setCoverFilename('');
       onClose();
-    } catch (err: any) {
-      toast.error(err?.message || '导入失败');
+    } catch (err) {
+      toast.error(errorMessage(err, '导入失败'));
     } finally {
       setSubmitting(false);
     }

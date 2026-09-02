@@ -2169,8 +2169,7 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
       svg
         .transition()
         .duration(600)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .call(zoomRef.current.transform as any, transform)
+        .call(zoomRef.current.transform as unknown as (sel: unknown, t: unknown) => void, transform)
 
       // Counter-scaled focus group: constant screen size regardless of zoom
       const k = transformRef.current.k || focusScale
@@ -2265,7 +2264,7 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
         x: popup.x * t.k + t.x,
         y: popup.y * t.k + t.y,
       }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
     }, [popup, currentScale])
 
     return (

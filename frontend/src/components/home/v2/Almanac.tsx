@@ -3,7 +3,7 @@
  * 四项统计（数字滚动，标签在上）+ 近 7 天柱状趋势。
  */
 import { FileText, Flame, Library, PenLine } from 'lucide-react';
-import type { DashboardStats } from '../../../api';
+import type { DashboardStats } from '../../../lib/api';
 import { CountUp, Reveal } from './fx';
 
 interface Props {

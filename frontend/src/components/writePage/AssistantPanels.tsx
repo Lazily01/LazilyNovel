@@ -14,10 +14,10 @@ import {
   MessageCircle,
   PanelRightClose,
   PanelRightOpen,
-  Sparkles,
+
   StopCircle,
 } from 'lucide-react';
-import type { AIAction } from '../../api';
+import type { AIAction } from '../../lib/api';
 import { AI_BUTTONS } from './types';
 import type { SaveState } from './types';
 import AppModal from '../shared/AppModal';
@@ -142,6 +142,10 @@ interface RightAssistantProps {
   onOpenWorkflow?: () => void;
   /** 写完章后递增，记忆Tab收到后轮询图谱状态并自动刷新 */
   graphRefreshKey?: number;
+  /** 当前作品已应用的风格模板 id（null=默认规则） */
+  currentStyleTemplateId?: number | null;
+  /** 风格模板应用完成（选中/取消）后通知父级 */
+  onStyleTemplateChanged?: (templateId: number | null) => void;
 }
 
 export function RightAssistant({
@@ -165,6 +169,8 @@ export function RightAssistant({
   onWriteEnd,
   onOpenWorkflow,
   graphRefreshKey,
+  currentStyleTemplateId,
+  onStyleTemplateChanged,
 }: RightAssistantProps) {
   const [activeTab, setActiveTab] = useState<AssistantTab>('chat');
   const [activePanel, setActivePanel] = useState<string | null>(null);
@@ -191,7 +197,7 @@ export function RightAssistant({
     <aside className={`assistant-shell ${mobile ? 'flex' : 'hidden lg:flex'} h-full w-full flex-col overflow-hidden rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] shadow-[var(--hv2-shadow-2)]`}>
       <div className="wp2-p-head">
         <span className="wp2-seal-ai">
-          <Sparkles size={16} strokeWidth={1.8} />
+          <img src="/icons/lazily-logo-icon-brown.png" alt="" className="w-6 h-6 object-contain" />
         </span>
         <span className="min-w-0">
           <span className="wp2-p-title block leading-tight">AI 副笔</span>
@@ -245,6 +251,8 @@ export function RightAssistant({
             onWriteDelta={onWriteDelta}
             onWriteEnd={onWriteEnd}
             onOpenWorkflow={onOpenWorkflow}
+            currentStyleTemplateId={currentStyleTemplateId}
+            onStyleTemplateChanged={onStyleTemplateChanged}
           />
         </div>
       </div>

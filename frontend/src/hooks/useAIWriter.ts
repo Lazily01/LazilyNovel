@@ -13,7 +13,7 @@
  */
 import { useCallback, useRef } from 'react';
 import type { Editor as EditorInstance } from '@tiptap/core';
-import { streamAIAssist, type AIAction } from '../api';
+import { streamAIAssist, type AIAction } from '../lib/api';
 
 export interface StartArgs {
   action: AIAction;

@@ -66,7 +66,7 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
   useEffect(() => {
     if (!initialBook) void load(chapters);
     // 仅首次挂载抓取；章数切换由用户点击触发
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, []);
 
   const handleChaptersChange = (n: number) => {

@@ -26,8 +26,9 @@ import { authStore } from '../../lib/auth/authStore';
 import type { Story } from '../../lib/api/stories';
 import {
   createStoryFromCandidate,
-  dissectMarketBook,
-  generateMarketCandidates,
+  submitMarketDissect,
+  submitMarketCandidates,
+  getMarketTask,
   fetchMarketRank,
   type BookDetail,
   type Candidate,
@@ -36,7 +37,7 @@ import {
   type RankBook,
   type RankResponse,
 } from '../../lib/api/market';
-import { LLMProgress, ScanProgress, SkeletonCandidates, Spinner } from './loading';
+import { HonestProgress, SkeletonCandidates, Spinner } from './loading';
 import BookPreviewModal from './BookPreviewModal';
 import '../home/v2/home-v2.css';
 import './market-v2.css';
@@ -48,21 +49,24 @@ interface Props {
   onStoryCreated: (story: Story) => void;
 }
 
+/** 轮询后台任务直到完成/失败（组件卸载后闭包仍会继续：完成即写草稿+全局通知）。 */
+async function waitMarketTask(taskId: string, timeoutMs = 300_000): Promise<Record<string, unknown>> {
+  const start = Date.now();
+  for (;;) {
+    const t = await getMarketTask(taskId);
+    if (t.status === 'completed') return t.result ?? {};
+    if (t.status === 'failed') throw new Error(t.error || '任务失败');
+    if (Date.now() - start > timeoutMs) throw new Error('任务超时，请稍后重试');
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
+
 type Step =
   | { name: 'rank' }
   | { name: 'benchmark'; book: BookDetail }
   | { name: 'candidates'; book: BookDetail; dissection: Dissection; initial?: CandidatesResponse };
 
 // ─── 常量 ──────────────────────────────────────────────
-
-const SCAN_STEPS = ['连接七猫榜单接口…', '解析榜单数据…', '提炼题材分布与热度断层…'];
-
-const DISSECT_STEPS = [
-  '正在分析开局钩子…',
-  '正在对照金手指兑现节奏…',
-  '正在梳理每章爽点与章末钩子…',
-  '正在提炼可迁移的爽感骨架…',
-];
 
 const POLICY_NOTES = [
   '男频高保底签约向「都市脑洞 + 强钩子开头」倾斜',
@@ -128,6 +132,33 @@ function StepMarks({ now }: { now: 0 | 1 | 2 }) {
 
 export default function MarketFlow({ onOpenApiKey, onNavigate, onStoryCreated }: Props) {
   const [step, setStep] = useState<Step>({ name: 'rank' });
+
+  // 打开市场页时：有未拍板/未建书的草稿 → 直接进对应步骤（任务中心「继续」直达）
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('lazilynovel.marketDraft');
+      if (!raw) return;
+      const d = JSON.parse(raw) as {
+        status?: string;
+        book?: BookDetail;
+        dissection?: Dissection;
+        candidates?: Candidate[];
+      };
+      if (!d.book?.title) return;
+      if (d.status === 'candidates' && d.candidates) {
+        setStep({
+          name: 'candidates',
+          book: d.book,
+          dissection: d.dissection!,
+          initial: { candidates: d.candidates, reasoning: '' },
+        });
+        toast.info(`已恢复《${d.book.title}》的新书候选`);
+      } else {
+        setStep({ name: 'benchmark', book: d.book });
+        toast.info(`已进入上次拆解《${d.book.title}》`);
+      }
+    } catch { /* 草稿损坏略过 */ }
+  }, []);
 
   const ensureTextApiKey = useCallback((): boolean => {
     const user = authStore.getState().user;
@@ -296,7 +327,7 @@ function RankStep({ onBenchmark }: { onBenchmark: (book: BookDetail) => void }) 
       </div>
 
       <div className="mk2-body">
-        {loading && <ScanProgress steps={SCAN_STEPS} />}
+        {loading && <HonestProgress text="正在获取七猫榜单并解析，稍候…" />}
 
         {!loading && data && (
           <div className="mk2-layout">
@@ -462,14 +493,70 @@ function BenchmarkStep({
   const [generating, setGenerating] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [showGenOptions, setShowGenOptions] = useState(false);
+  // 拆解草稿：进行中/完成都本地持久化（刷新/返回/任务中心可恢复）
+  const MARKET_DRAFT_KEY = 'lazilynovel.marketDraft';
+  const [marketDraft, setMarketDraft] = useState<{
+    status: 'running' | 'done';
+    title: string;
+    book: BookDetail;
+    dissection?: Dissection;
+  } | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(MARKET_DRAFT_KEY);
+      if (!raw || dissection) return;
+      const d = JSON.parse(raw) as {
+        status?: string;
+        title: string;
+        book?: BookDetail;
+        dissection?: Dissection;
+        task_id?: string;
+      };
+      if (d.dissection?.items) {
+        setMarketDraft({ status: 'done', title: d.title, book: d.book!, dissection: d.dissection });
+      } else if (d.task_id) {
+        // 后台任务可能已跑完：进入时自动取回结果，避免重复花钱
+        setMarketDraft({ status: 'running', title: d.title, book: d.book! });
+        void (async () => {
+          try {
+            const t = await getMarketTask(d.task_id!);
+            if (t.status === 'completed' && t.result?.dissection) {
+              const dissection = t.result.dissection as Dissection;
+              localStorage.setItem(
+                MARKET_DRAFT_KEY,
+                JSON.stringify({ status: 'done', title: d.title, book: d.book, dissection }),
+              );
+              setMarketDraft({ status: 'done', title: d.title, book: d.book!, dissection });
+              setDissection(dissection);
+              toast.success(`《${d.title}》拆解已完成`);
+            } else if (t.status === 'failed') {
+              toast.error(`拆解失败：${t.error || '请重试'}`);
+            }
+          } catch { /* 任务文件已被清理 */ }
+        })();
+      }
+    } catch { /* 忽略损坏草稿 */ }
+  }, [dissection]);
 
   const runDissect = useCallback(async () => {
     if (!ensureTextApiKey()) return;
     setDissecting(true);
     setDissection(null);
     try {
-      const res = await dissectMarketBook(book);
-      setDissection(res);
+      const { task_id } = await submitMarketDissect(book);
+      // 后台任务已提交：切走/刷新后任务中心可见，任务继续跑
+      localStorage.setItem(
+        MARKET_DRAFT_KEY,
+        JSON.stringify({ status: 'running', task_id, title: book.title, book }),
+      );
+      const res = await waitMarketTask(task_id);
+      const dissection = res.dissection as Dissection;
+      localStorage.setItem(
+        MARKET_DRAFT_KEY,
+        JSON.stringify({ status: 'done', title: book.title, book, dissection }),
+      );
+      setDissection(dissection);
       toast.success('拆解完成', { description: '爽感骨架已提炼（换皮不换骨）' });
     } catch (err) {
       toast.error('拆解失败', { description: err instanceof Error ? err.message : '未知错误' });
@@ -484,12 +571,30 @@ function BenchmarkStep({
       if (!ensureTextApiKey()) return;
       setGenerating(true);
       try {
-        const res = await generateMarketCandidates({
+        const { task_id } = await submitMarketCandidates({
           book_title: book.title,
           book_author: book.author,
           dissection,
           candidate_count: count,
         });
+        // 后台任务已提交：切走/刷新后任务中心可见，任务继续跑
+        localStorage.setItem(
+          MARKET_DRAFT_KEY,
+          JSON.stringify({ status: 'running', task_id, kind: 'candidates', title: book.title, book, dissection }),
+        );
+        const data = await waitMarketTask(task_id);
+        const res = (data.candidates ?? {}) as CandidatesResponse;
+        // 候选已生成（花了钱）→ 草稿升级为候选态：关闭后可恢复，不重复生成
+        localStorage.setItem(
+          MARKET_DRAFT_KEY,
+          JSON.stringify({
+            status: 'candidates',
+            title: book.title,
+            book,
+            dissection,
+            candidates: res.candidates,
+          }),
+        );
         // 候选结果随步骤传下去，避免下一步重复调用 LLM（省 token）
         onCandidates(dissection, res);
       } catch (err) {
@@ -500,8 +605,43 @@ function BenchmarkStep({
     [dissection, book, ensureTextApiKey, onCandidates],
   );
 
+  const restoreDraft = () => {
+    if (!marketDraft) return;
+    setDissection(marketDraft.dissection ?? null);
+    setMarketDraft(null);
+    toast.info(`已恢复《${marketDraft.title}》的拆解结果`);
+  };
+  const discardDraft = () => {
+    localStorage.removeItem(MARKET_DRAFT_KEY);
+    setMarketDraft(null);
+  };
+
   return (
     <>
+      {/* 拆解草稿恢复条 */}
+      {marketDraft && (
+        <div className="mk2-mast" style={{ borderBottom: '1px solid var(--c-border)', paddingBottom: 10 }}>
+          <span className="mk2-mast-kicker" style={{ color: 'var(--c-brand-brown, #8a5a32)' }}>
+            {marketDraft.status === 'running'
+              ? `上次拆解《${marketDraft.title}》没跑完 — 重新开始即可`
+              : `上次拆解《${marketDraft.title}》还没拍板 — 已保留`}
+          </span>
+          <span className="mk2-mast-r" style={{ gap: 8 }}>
+            {marketDraft.status === 'done' ? (
+              <button onClick={restoreDraft} className="hv2-cta mk2-sm" style={{ padding: '6px 14px', fontSize: 12 }}>
+                恢复继续
+              </button>
+            ) : (
+              <button onClick={() => void runDissect()} className="hv2-cta mk2-sm" style={{ padding: '6px 14px', fontSize: 12 }}>
+                重新拆解
+              </button>
+            )}
+            <button onClick={discardDraft} className="hv2-ghost mk2-sm">
+              丢弃
+            </button>
+          </span>
+        </div>
+      )}
       {/* 刊头（解剖台） */}
       <div className="mk2-mast">
         <div className="min-w-0">
@@ -566,7 +706,11 @@ function BenchmarkStep({
           {/* 批注单：爽感骨架 checklist */}
           <div className="mk2-card">
             <h3 className="mk2-h3">爽感骨架批注单（6 项）</h3>
-            {dissecting && <LLMProgress steps={DISSECT_STEPS} />}
+            {dissecting && (
+            <HonestProgress
+              text={`正在拆解《${book.title}》——分析开局钩子、金手指节奏、章末钩子…`}
+            />
+          )}
             {!dissecting && !dissection && (
               <div className="mk2-empty">
                 点击「开始拆解」，AI 将逐项批注前 {book.chapters.length} 章的爽感骨架
@@ -709,11 +853,35 @@ function CandidatesStep({
     let cancelled = false;
     void (async () => {
       try {
-        const res = await generateMarketCandidates({
+        const { task_id } = await submitMarketCandidates({
           book_title: book.title,
           book_author: book.author,
           dissection,
         });
+        localStorage.setItem(
+          'lazilynovel.marketDraft',
+          JSON.stringify({
+            status: 'running',
+            task_id,
+            kind: 'candidates',
+            title: book.title,
+            book,
+            dissection,
+          }),
+        );
+        const data = await waitMarketTask(task_id);
+        const res = (data.candidates ?? {}) as CandidatesResponse;
+        // 候选已生成（花了钱）→ 立即落草稿：关闭/刷新后可从任务中心恢复，不重复生成
+        localStorage.setItem(
+          'lazilynovel.marketDraft',
+          JSON.stringify({
+            status: 'candidates',
+            title: book.title,
+            book,
+            dissection,
+            candidates: res.candidates,
+          }),
+        );
         if (!cancelled) setCandidates(res.candidates);
       } catch (err) {
         toast.error('生成候选失败', { description: err instanceof Error ? err.message : '未知错误' });
@@ -739,6 +907,8 @@ function CandidatesStep({
         outline: `前 3 章大纲：\n${cand.chapters.map((c, i) => `第${i + 1}章：${c}`).join('\n')}`,
       });
       toast.success('新书已创建', { description: `《${cand.title}》已创建，进入创作工作流` });
+      // 建书成功：市场草稿使命完成
+      localStorage.removeItem('lazilynovel.marketDraft');
       onStoryCreated(story);
     } catch (err) {
       toast.error('创建失败', { description: err instanceof Error ? err.message : '未知错误' });

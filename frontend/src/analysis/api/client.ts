@@ -320,7 +320,7 @@ export function fetchEntityProfile(
 
 // ── Entity alias overrides (manual merge/split) ──────
 
-/** POST/DELETE that surfaces the backend's Chinese `detail` message on failure. */
+/** POST/DELETE that surfaces the backend's Chinese error message on failure. */
 async function overrideRequest<T>(path: string, init: RequestInit): Promise<T> {
   const res = await fetch(`${getBase()}${path}`, {
     headers: { "Content-Type": "application/json" },
@@ -330,7 +330,9 @@ async function overrideRequest<T>(path: string, init: RequestInit): Promise<T> {
     let detail = `${res.status}`
     try {
       const body = await res.json()
-      if (body?.detail) detail = body.detail
+      // 后端已统一错误信封 {error:{code,message,detail}}；兼容旧 {"detail": ...} 格式
+      if (typeof body?.error?.message === "string") detail = body.error.message
+      else if (body?.detail) detail = body.detail
     } catch {
       /* keep status code */
     }
@@ -485,7 +487,7 @@ export function rebuildHierarchy(
         let buffer = ""
         let done_received = false
         let result: HierarchyRebuildResult | null = null
-        // eslint-disable-next-line no-constant-condition
+         
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
@@ -550,7 +552,7 @@ export function spatialCompletion(
         const decoder = new TextDecoder()
         let buffer = ""
         let result: { relations_added: number; layer_changes: number } | null = null
-        // eslint-disable-next-line no-constant-condition
+         
         while (true) {
           const { done, value } = await reader.read()
           if (done) break

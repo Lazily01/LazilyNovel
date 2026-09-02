@@ -9,7 +9,7 @@
  * 状态机：idle → streaming → done | error | aborted
  */
 import { useCallback, useRef, useState } from 'react';
-import { streamAIAssist, type AIAction } from '../api';
+import { streamAIAssist, type AIAction } from '../lib/api';
 
 export type AIStatus = 'idle' | 'streaming' | 'done' | 'error' | 'aborted';
 

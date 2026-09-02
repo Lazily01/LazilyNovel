@@ -30,6 +30,7 @@ import {
   deleteLLMEndpoint,
   fetchMe,
   listLLMEndpoints,
+  listModels,
   patchLLMEndpoint,
   testLLMEndpoint,
   runDiagnostics,
@@ -38,7 +39,7 @@ import {
   type LLMProtocol,
   type LLMTestResult,
   type DiagnosticsCheck,
-} from '../api';
+} from '../lib/api';
 import { authStore } from '../lib/auth/authStore';
 
 interface Props {
@@ -134,6 +135,10 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
   const [hint, setHint] = useState('');
   const [extractionMode, setExtractionMode] = useState('json_schema');
   const [protocol, setProtocol] = useState<LLMProtocol>('openai');
+
+  // 拉取模型列表
+  const [fetchedModels, setFetchedModels] = useState<string[] | null>(null);
+  const [fetchModelsLoading, setFetchModelsLoading] = useState(false);
 
   // 操作状态
   const [saving, setSaving] = useState(false);
@@ -316,6 +321,38 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
       setTestResult({ ok: false, message: err instanceof Error ? err.message : '请求失败' });
     } finally {
       setTestLoading(false);
+    }
+  };
+
+  // ─── 拉取模型列表 ──────────────────────────────
+  const handleFetchModels = async () => {
+    if (!baseUrl.trim()) {
+      toast.info('请先填写 Base URL');
+      return;
+    }
+    // 编辑已有端点且 key 留空时，用已存端点（后端用 endpoint_id 解出 key）
+    if (!selected && !apiKey.trim()) {
+      toast.info('请先填写 API Key');
+      return;
+    }
+    setFetchModelsLoading(true);
+    setFetchedModels(null);
+    try {
+      const r = await listModels({
+        base_url: baseUrl.trim(),
+        api_key: apiKey.trim() || undefined,
+        endpoint_id: selected?.id,
+        protocol,
+      });
+      if (r.ok && r.models.length > 0) {
+        setFetchedModels(r.models);
+      } else {
+        toast.error(r.message || '未能拉取到模型列表');
+      }
+    } catch (err: unknown) {
+      toast.error('拉取失败', { description: err instanceof Error ? err.message : '未知错误' });
+    } finally {
+      setFetchModelsLoading(false);
     }
   };
 
@@ -545,12 +582,28 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
                 </FormField>
 
                 <FormField label="Model（模型名 / Endpoint ID）" required>
-                  <input
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    placeholder={protocol === 'anthropic' ? 'claude-sonnet-4-20250514' : '例如：deepseek-chat / doubao-seed-1-6-250615'}
-                    className="form-input font-mono text-xs"
-                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={model}
+                      onChange={(e) => setModel(e.target.value)}
+                      placeholder={protocol === 'anthropic' ? 'claude-sonnet-4-20250514' : '例如：deepseek-chat / doubao-seed-1-6-250615'}
+                      className="form-input font-mono text-xs flex-1 min-w-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleFetchModels}
+                      disabled={fetchModelsLoading}
+                      title="从该服务商拉取模型列表（要求已填 Base URL + API Key）"
+                      className="px-3 py-2 rounded-lg shrink-0 bg-white border border-stone-200 text-stone-600 text-xs font-medium hover:border-violet-300 hover:text-violet-600 disabled:opacity-40 transition flex items-center gap-1.5"
+                    >
+                      {fetchModelsLoading ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <Sparkles size={12} />
+                      )}
+                      拉取模型
+                    </button>
+                  </div>
                 </FormField>
 
                 {(selected?.kind === 'text' || creatingKind === 'text') && (
@@ -627,6 +680,44 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
                 </div>
 
                 <TestResultRow loading={testLoading} result={testResult} />
+
+                {/* 拉取到的模型列表选择器 */}
+                {fetchedModels && fetchedModels.length > 0 && (
+                  <div className="border border-violet-100 bg-violet-50/40 rounded-lg p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-medium text-stone-600">
+                        从该服务商拉取到 {fetchedModels.length} 个模型，点击任一个即可选用：
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setFetchedModels(null)}
+                        className="text-[11px] text-stone-400 hover:text-stone-600"
+                      >
+                        收起
+                      </button>
+                    </div>
+                    <div className="max-h-40 overflow-y-auto flex flex-col gap-1">
+                      {fetchedModels.map((mid) => (
+                        <button
+                          key={mid}
+                          type="button"
+                          onClick={() => {
+                            setModel(mid);
+                            setFetchedModels(null);
+                          }}
+                          className={`text-left px-3 py-1.5 rounded-lg text-xs font-mono truncate border transition ${
+                            model === mid
+                              ? 'border-violet-300 bg-violet-100 text-violet-700'
+                              : 'border-stone-200 bg-white text-stone-600 hover:border-violet-300 hover:text-violet-700'
+                          }`}
+                          title={mid}
+                        >
+                          {mid}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </main>

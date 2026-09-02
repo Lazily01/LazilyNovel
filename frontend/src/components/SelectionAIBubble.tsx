@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { Editor as EditorInstance } from '@tiptap/core';
 import { Sparkles, Wand2, Maximize2, Minimize2, RefreshCw, MessageCircle, UserRound } from 'lucide-react';
 import { toast } from 'sonner';
-import type { AIAction } from '../api';
+import type { AIAction } from '../lib/api';
 
 export interface SelectionSnapshot {
   text: string;

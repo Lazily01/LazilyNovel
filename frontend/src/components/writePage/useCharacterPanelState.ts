@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
-import { getStoryCharacters, saveStoryCharacters } from '../../api';
+import { getStoryCharacters, saveStoryCharacters } from '../../lib/api';
 import { parseCharacterDocument, serializeCharacterDocument } from './characterDocument';
 import type { CharacterOption } from './types';
 

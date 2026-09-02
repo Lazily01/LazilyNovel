@@ -14,7 +14,7 @@ import {
   UserRound,
   UsersRound,
 } from 'lucide-react';
-import type { AIAction } from '../../api';
+import type { AIAction } from '../../lib/api';
 
 export type AssistantTab = 'analysis' | 'chat';
 export type WriteMode = 'chapter' | 'characters' | 'characterEdit';

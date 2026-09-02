@@ -8,7 +8,7 @@ import { useCallback, useState } from 'react';
 import type { RefObject } from 'react';
 import { toast } from 'sonner';
 import type { EditorInstance } from 'novel';
-import { type AIAction } from '../../api';
+import { type AIAction } from '../../lib/api';
 import { authStore } from '../../lib/auth/authStore';
 import { type SelectionSnapshot } from '../SelectionAIBubble';
 import { computeSelectionRect } from './editorConfig';
