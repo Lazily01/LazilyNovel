@@ -1,6 +1,5 @@
 from __future__ import annotations
-from dataclasses import dataclass, field
-from src.models.chapter_fact import ChapterFact, CharacterFact
+from src.models.chapter_fact import ChapterFact
 RELATION_TYPE_VOCABULARY = frozenset({
     # 血亲
     "父子", "父女", "母子", "母女", "兄弟", "兄妹", "姐弟", "姐妹",

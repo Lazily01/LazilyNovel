@@ -64,7 +64,7 @@ class EdmondsResolver(GeoSkill):
         all_locs.update(votes.keys())
         all_locs.add(uber_root)
 
-        from src.services.world_structure_agent import TIER_ORDER, _get_suffix_rank
+        from src.services.world_structure_agent import _get_suffix_rank
 
         for child, vote_counter in votes.items():
             for parent, weight in vote_counter.items():

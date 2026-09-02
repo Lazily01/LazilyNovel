@@ -2,15 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 
-from sqlalchemy import text
 
 from src.db import world_structure_store
-from src.db.database import get_connection, jsonb_bind
 from src.infra.config import DATA_DIR
-from src.models.chapter_fact import ChapterFact
 from src.models.world_structure import LayerType
 from src.services.alias_resolver import build_alias_map
 from src.services.conflict_detector import (
@@ -26,7 +23,6 @@ from src.services.map_layout_service import (
     CANVAS_HEIGHT,
     CANVAS_WIDTH,
     SPATIAL_SCALE_CANVAS,
-    ConstraintSolver,
     _layout_regions,
     compute_chapter_hash,
     compute_layered_layout,
@@ -35,10 +31,8 @@ from src.services.map_layout_service import (
     generate_roads,
     generate_terrain,
     generate_voronoi_boundaries,
-    layout_to_list,
     place_unresolved_near_neighbors,
 )
-from src.services.relation_utils import normalize_relation_type
 from src.services.world_structure_agent import WorldStructureAgent
 from src.extraction.fact_validator import _LOCATION_NAME_NORMALIZE
 

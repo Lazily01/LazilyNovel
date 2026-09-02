@@ -90,18 +90,26 @@ User ─┬─ Story ─┬─ Volume ── Chapter
 
 ### 分析引擎事实表（analyzer_* 前缀，同一 Postgres）
 
-作品记忆的数据层。Alembic 迁移 `a9e8f7c6b5d4` 引入，正文不重复存储——
-唯一来源是主应用 `chapters` 表（`analysis_engine/src/db/main_app_bridge.py` 桥接读取并剥 HTML）：
+作品记忆的数据层。Alembic 迁移 `a9e8f7c6b5d4`（事实表）+ `a7f3e9d2c1b5`（pgvector 向量表）
+引入，正文不重复存储——唯一来源是主应用 `chapters` 表
+（`analysis_engine/src/db/main_app_bridge.py` 桥接读取并剥 HTML）。
+
+**数据访问已统一**：21 张 analyzer_* 表全部 ORM 建模（`app/models/analyzer.py`，
+与主应用共享 `Base.metadata`），迁移冒烟测试把它们与主应用表一样纳入
+「迁移与模型零漂移」保障；引擎侧统一走 `async_session`（src/db/database.py），
+裸 SQL / 裸连接层（get_connection/jsonb_bind）已删除。主应用不直接读写
+analyzer_* 表，跨域访问统一走 `src/db.*_store` / bridge：
 
 - `analyzer_chapters`：章节分析状态（pending / completed / failed、is_excluded）
 - `analyzer_chapter_facts`：每章 `ChapterFact` JSON（事实抽取产出）
 - `analyzer_analysis_tasks`：抽取任务（running / paused / cancelled 等）
 - `analyzer_entity_overrides`：用户手动修正覆盖层（别名归并/拆分、伏笔状态）
 - `analyzer_world_structure[_overrides]`、`analyzer_entity_dictionary` 等世界设定结构
+- `analyzer_chapter_embeddings` / `analyzer_entity_embeddings`：pgvector 1024 维向量
 
 ### 关键字段
 
-- **User.id**：当前 `_SINGLE_USER_ID = 1` 硬编码（见 [SECURITY.md](SECURITY.md)）
+- **User.id**：当前 `SINGLE_USER_ID = 1` 硬编码（见 [SECURITY.md](SECURITY.md)）
 - **Story / Chapter / Volume**：典型的卷-章二级结构，按 `order_index` 排序
 - **Foreshadowing**：`status` 枚举追踪伏笔（待回收 / 已回收 / 已废弃）
 - **LlmEndpoint.api_key**：永远以 Fernet 加密形式存储，`SECRET_KEY` 是 Fernet 密钥

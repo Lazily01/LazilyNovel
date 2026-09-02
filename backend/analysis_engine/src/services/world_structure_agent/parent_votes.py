@@ -15,9 +15,10 @@ class ParentVotesMixin:
         Also populates ``self._chapter_primary_settings`` mapping chapter_id → primary
         setting location name (used for micro-location auto-mount).
         """
-        from sqlalchemy import text
+        from sqlalchemy import select
 
-        from src.db.database import get_connection
+        from app.models.analyzer import AnalyzerChapterFact
+        from src.db.database import async_session
 
         votes: dict[str, Counter] = {}
 
@@ -26,18 +27,13 @@ class ParentVotesMixin:
             self.structure.location_parents if self.structure else {}
         )
 
-        conn = await get_connection()
-        try:
-            cursor = await conn.execute(
-                text(
-                    "SELECT fact_json FROM analyzer_chapter_facts "
-                    "WHERE novel_id = :novel_id ORDER BY chapter_id"
-                ),
-                {"novel_id": self.novel_id},
+        async with async_session() as session:
+            cursor = await session.execute(
+                select(AnalyzerChapterFact.fact_json)
+                .where(AnalyzerChapterFact.novel_id == self.novel_id)
+                .order_by(AnalyzerChapterFact.chapter_id)
             )
             rows = cursor.fetchall()
-        finally:
-            await conn.close()
 
         # Pre-scan: build (child, parent) pairs from chapter facts for targeted
         # baseline filtering. Only skip baseline entries that CONTRADICT chapter

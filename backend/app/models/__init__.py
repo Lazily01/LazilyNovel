@@ -18,6 +18,29 @@ from app.models.analysis_result import AnalysisResult  # noqa: F401
 from app.models.script_outline import ScriptOutline  # noqa: F401
 from app.models.prompt_template import PromptTemplate, PromptTemplateFavorite  # noqa: F401
 from app.models.task_model import UserTaskModel  # noqa: F401
+from app.models.analyzer import (  # noqa: F401  分析引擎表（analyzer_*）
+    AnalyzerNovel,
+    AnalyzerChapter,
+    AnalyzerChapterFact,
+    AnalyzerConversation,
+    AnalyzerMessage,
+    AnalyzerUserState,
+    AnalyzerBookmark,
+    AnalyzerAnalysisTask,
+    AnalyzerMapLayout,
+    AnalyzerMapUserOverride,
+    AnalyzerWorldStructure,
+    AnalyzerLayerLayout,
+    AnalyzerWorldStructureOverride,
+    AnalyzerEntityOverride,
+    AnalyzerEntityDictionary,
+    AnalyzerAppSetting,
+    AnalyzerUsageEvent,
+    AnalyzerBenchmarkRecord,
+    AnalyzerHierarchySnapshot,
+    AnalyzerChapterEmbedding,
+    AnalyzerEntityEmbedding,
+)
 
 __all__ = [
     "Base",

@@ -1,46 +1,12 @@
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections import Counter, defaultdict
-from pathlib import Path
 
-from sqlalchemy import text
 
-from src.db import world_structure_store
-from src.db.database import get_connection, jsonb_bind
-from src.infra.config import DATA_DIR
 from src.models.chapter_fact import ChapterFact
-from src.models.world_structure import LayerType
 from src.services.alias_resolver import build_alias_map
-from src.services.conflict_detector import (
-    _detect_direction_conflicts,
-    _detect_distance_conflicts,
-    _detect_location_conflicts,
-)
-from src.services.geo_resolver import (
-    auto_resolve as geo_auto_resolve,
-    place_unresolved_geo_coords,
-)
-from src.services.map_layout_service import (
-    CANVAS_HEIGHT,
-    CANVAS_WIDTH,
-    SPATIAL_SCALE_CANVAS,
-    ConstraintSolver,
-    _layout_regions,
-    compute_chapter_hash,
-    compute_layered_layout,
-    generate_landmasses,
-    generate_rivers,
-    generate_roads,
-    generate_terrain,
-    generate_voronoi_boundaries,
-    layout_to_list,
-    place_unresolved_near_neighbors,
-)
 from src.services.relation_utils import normalize_relation_type
-from src.services.world_structure_agent import WorldStructureAgent
-from src.extraction.fact_validator import _LOCATION_NAME_NORMALIZE
 
 logger = logging.getLogger(__name__)
 
@@ -57,30 +23,35 @@ async def _load_facts_in_range(
     novel_id: str, chapter_start: int, chapter_end: int
 ) -> list[ChapterFact]:
     """Load ChapterFacts within the given chapter range."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT cf.fact_json, c.chapter_num
-                FROM analyzer_chapter_facts cf
-                JOIN analyzer_chapters c ON cf.chapter_id = c.id AND cf.novel_id = c.novel_id
-                WHERE cf.novel_id = :novel_id AND c.chapter_num >= :chapter_start AND c.chapter_num <= :chapter_end
-                ORDER BY c.chapter_num
-                """
-            ),
-            {"novel_id": novel_id, "chapter_start": chapter_start, "chapter_end": chapter_end},
-        )
-        rows = result.fetchall()
-        facts: list[ChapterFact] = []
-        for row in rows:
-            data = row[0]  # fact_json(JSONB,直接为 dict)
-            data["chapter_id"] = row[1]
-            data["novel_id"] = novel_id
-            facts.append(ChapterFact.model_validate(data))
-        return facts
-    finally:
-        await conn.close()
+    from sqlalchemy import select
+
+    from app.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
+    from src.db.database import async_session
+
+    async with async_session() as session:
+        rows = (
+            await session.execute(
+                select(AnalyzerChapterFact.fact_json, AnalyzerChapter.chapter_num)
+                .join(
+                    AnalyzerChapter,
+                    (AnalyzerChapterFact.chapter_id == AnalyzerChapter.id)
+                    & (AnalyzerChapterFact.novel_id == AnalyzerChapter.novel_id),
+                )
+                .where(
+                    AnalyzerChapterFact.novel_id == novel_id,
+                    AnalyzerChapter.chapter_num >= chapter_start,
+                    AnalyzerChapter.chapter_num <= chapter_end,
+                )
+                .order_by(AnalyzerChapter.chapter_num)
+            )
+        ).all()
+    facts: list[ChapterFact] = []
+    for fact_json, chapter_num in rows:
+        data = dict(fact_json)
+        data["chapter_id"] = chapter_num
+        data["novel_id"] = novel_id
+        facts.append(ChapterFact.model_validate(data))
+    return facts
 
 
 async def _get_earlier_location_names(
@@ -99,25 +70,30 @@ async def _get_earlier_location_names(
 
 async def get_analyzed_range(novel_id: str) -> tuple[int, int]:
     """Get the first and last analyzed chapter numbers."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT MIN(c.chapter_num) as first_ch, MAX(c.chapter_num) as last_ch
-                FROM analyzer_chapter_facts cf
-                JOIN analyzer_chapters c ON cf.chapter_id = c.id AND cf.novel_id = c.novel_id
-                WHERE cf.novel_id = :novel_id
-                """
-            ),
-            {"novel_id": novel_id},
-        )
-        row = result.fetchone()
-        if row and row[0] is not None:
-            return (row[0], row[1])
-        return (0, 0)
-    finally:
-        await conn.close()
+    from sqlalchemy import func, select
+
+    from app.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
+    from src.db.database import async_session
+
+    async with async_session() as session:
+        first_ch, last_ch = (
+            await session.execute(
+                select(
+                    func.min(AnalyzerChapter.chapter_num),
+                    func.max(AnalyzerChapter.chapter_num),
+                )
+                .select_from(AnalyzerChapterFact)
+                .join(
+                    AnalyzerChapter,
+                    (AnalyzerChapterFact.chapter_id == AnalyzerChapter.id)
+                    & (AnalyzerChapterFact.novel_id == AnalyzerChapter.novel_id),
+                )
+                .where(AnalyzerChapterFact.novel_id == novel_id)
+            )
+        ).one()
+    if first_ch is not None:
+        return (first_ch, last_ch)
+    return (0, 0)
 
 
 # ── Graph (Person Relationship Network) ──────────

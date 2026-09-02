@@ -43,31 +43,11 @@ def _reset_database(url: str) -> None:
         engine.dispose()
 
 
-def _op_table(op) -> str:
-    """提取 op 涉及的表名（op 可能是类实例 / tuple / 嵌套 list）。
-
-    - remove_table / add_table：op[1] 是 Table → .name
-    - remove_index / add_index：op[1] 是 Index → .table.name
-    - 嵌套列表（如 modify_comment）：首元素 tuple 的第 3 位是表名
-    """
-    if isinstance(op, tuple) and len(op) >= 2:
-        target = op[1]
-        if hasattr(target, "table"):
-            return getattr(target.table, "name", "") or ""
-        return getattr(target, "name", "") or ""
-    if isinstance(op, list) and op:
-        inner = op[0]
-        if isinstance(inner, tuple) and len(inner) > 2:
-            return inner[2] or ""
-        return ""
-    return getattr(op, "table_name", "") or ""
-
-
 def test_upgrade_head_matches_models(monkeypatch):
     """空库 upgrade head → 产物与 ORM 元数据逐项比对，零漂移。
 
-    analyzer_* 表由迁移管理、分析引擎用 asyncpg 裸 SQL 访问（不走 ORM），
-    不在 Base.metadata 中，比对时排除。
+    analyzer_* 表也已 ORM 建模（app/models/analyzer.py），与主应用表
+    一样纳入零漂移保障。
     """
     from alembic import command
     from alembic.autogenerate import compare_metadata
@@ -93,8 +73,7 @@ def test_upgrade_head_matches_models(monkeypatch):
     try:
         with engine.connect() as conn:
             migration_ctx = MigrationContext.configure(conn)
-            diff = [op for op in compare_metadata(migration_ctx, Base.metadata)
-                    if not _op_table(op).startswith("analyzer_")]
+            diff = compare_metadata(migration_ctx, Base.metadata)
         assert diff == [], (
             "迁移产物与 Base.metadata 漂移："
             + "; ".join(f"{repr(op)[:120]}" for op in diff)

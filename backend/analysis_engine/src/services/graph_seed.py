@@ -19,10 +19,10 @@ from __future__ import annotations
 import logging
 import re
 
-from sqlalchemy import text
+
 
 from src.db.chapter_fact_store import insert_chapter_fact
-from src.db.database import get_connection
+
 from src.db.novel_store import ensure_novel_row
 from src.models.chapter_fact import (
     AbilityGained,
@@ -181,31 +181,36 @@ async def _ensure_setting_chapter_row(novel_id: str) -> int:
     聚合层按 chapter_num 还原章节号——chapter_num=0 即「设定」语义，
     且 is_excluded=TRUE 保证不出现在正文章节列表。
     """
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                """
-                INSERT INTO analyzer_chapters
-                    (novel_id, chapter_num, volume_num, volume_title, title, content,
-                     word_count, analysis_status, is_excluded)
-                VALUES (:novel_id, 0, NULL, NULL, '设定', NULL, 0, 'done', TRUE)
-                ON CONFLICT (novel_id, chapter_num) DO NOTHING
-                """
-            ),
-            {"novel_id": novel_id},
+    from sqlalchemy import select
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from app.models.analyzer import AnalyzerChapter
+    from src.db.database import async_session
+
+    async with async_session() as session:
+        await session.execute(
+            pg_insert(AnalyzerChapter)
+            .values(
+                novel_id=novel_id,
+                chapter_num=0,
+                volume_num=None,
+                volume_title=None,
+                title="设定",
+                content=None,
+                word_count=0,
+                analysis_status="done",
+                is_excluded=True,
+            )
+            .on_conflict_do_nothing(constraint="uq_analyzer_chapters_novel_num")
         )
-        await conn.commit()
-        result = await conn.execute(
-            text(
-                "SELECT id FROM analyzer_chapters WHERE novel_id = :novel_id AND chapter_num = 0"
-            ),
-            {"novel_id": novel_id},
+        await session.commit()
+        row_id = await session.scalar(
+            select(AnalyzerChapter.id).where(
+                AnalyzerChapter.novel_id == novel_id,
+                AnalyzerChapter.chapter_num == 0,
+            )
         )
-        row = result.fetchone()
-        return int(row[0]) if row else 0
-    finally:
-        await conn.close()
+    return int(row_id) if row_id else 0
 
 
 _logger = logging.getLogger("analysis_engine.graph_seed")

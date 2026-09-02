@@ -4,9 +4,10 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 
-from sqlalchemy import text
+from sqlalchemy import select
 
-from src.db.database import get_connection
+from app.models.analyzer import AnalyzerChapterFact, AnalyzerEntityDictionary, AnalyzerNovel
+from src.db.database import async_session
 
 from .canonical import _groups_to_map
 from .ingest_dictionary import ingest_entity_dictionary
@@ -21,44 +22,36 @@ _MAX_GROUP_SIZE = 20  # absolute cap — no character should have 20+ aliases
 
 async def _load_alias_sources(novel_id: str):
     """Load entity_dictionary rows, chapter fact rows and novel title."""
-    conn = await get_connection()
-    try:
+    async with async_session() as session:
         # Source 1: entity_dictionary
-        result = await conn.execute(
-            text(
-                """
-                SELECT name, frequency, aliases, entity_type
-                FROM analyzer_entity_dictionary
-                WHERE novel_id = :novel_id
-                ORDER BY frequency DESC
-                """
-            ),
-            {"novel_id": novel_id},
+        dict_result = await session.execute(
+            select(
+                AnalyzerEntityDictionary.name,
+                AnalyzerEntityDictionary.frequency,
+                AnalyzerEntityDictionary.aliases,
+                AnalyzerEntityDictionary.entity_type,
+            )
+            .where(AnalyzerEntityDictionary.novel_id == novel_id)
+            .order_by(AnalyzerEntityDictionary.frequency.desc())
         )
-        dict_rows = [dict(r._mapping) for r in result.fetchall()]
+        dict_rows = [
+            {"name": name, "frequency": frequency, "aliases": aliases, "entity_type": entity_type}
+            for name, frequency, aliases, entity_type in dict_result.all()
+        ]
 
         # Source 2: chapter_facts
-        result = await conn.execute(
-            text(
-                """
-                SELECT cf.fact_json
-                FROM analyzer_chapter_facts cf
-                WHERE cf.novel_id = :novel_id
-                """
-            ),
-            {"novel_id": novel_id},
+        fact_result = await session.execute(
+            select(AnalyzerChapterFact.fact_json).where(
+                AnalyzerChapterFact.novel_id == novel_id
+            )
         )
-        fact_rows = [dict(r._mapping) for r in result.fetchall()]
+        fact_rows = [{"fact_json": fact_json} for (fact_json,) in fact_result.all()]
 
         # Source 3 (v0.71.1): novel title → knowledge prior lookup
-        result = await conn.execute(
-            text("SELECT title FROM analyzer_novels WHERE id = :novel_id"),
-            {"novel_id": novel_id},
+        title_row = await session.execute(
+            select(AnalyzerNovel.title).where(AnalyzerNovel.id == novel_id)
         )
-        title_row = result.fetchone()
-        novel_title = (dict(title_row._mapping)["title"] if title_row else "") or ""
-    finally:
-        await conn.close()
+        novel_title = title_row.scalar_one_or_none() or ""
     return dict_rows, fact_rows, novel_title
 
 

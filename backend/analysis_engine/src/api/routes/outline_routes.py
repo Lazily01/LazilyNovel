@@ -33,41 +33,40 @@ _L3_KEY = "outline_l3_{id}"
 
 
 async def _kv_get(key: str) -> Any | None:
-    from src.db.database import get_connection
-    from sqlalchemy import text
+    from sqlalchemy import select
 
-    conn = await get_connection()
-    try:
-        row = await conn.execute(
-            text("SELECT value FROM analyzer_app_settings WHERE key = :k"), {"k": key}
+    from app.models.analyzer import AnalyzerAppSetting
+    from src.db.database import async_session
+
+    async with async_session() as session:
+        result = await session.scalar(
+            select(AnalyzerAppSetting.value).where(AnalyzerAppSetting.key == key)
         )
-        result = row.fetchone()
-    finally:
-        await conn.close()
     if not result:
         return None
     try:
-        return json.loads(result[0])
+        return json.loads(result)
     except Exception:
         return None
 
 
 async def _kv_put(key: str, value: Any) -> None:
-    from src.db.database import get_connection
-    from sqlalchemy import text
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                "INSERT INTO analyzer_app_settings (key, value) VALUES (:k, :v) "
-                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
-            ),
-            {"k": key, "v": json.dumps(value, ensure_ascii=False)},
+    from app.models.analyzer import AnalyzerAppSetting
+    from src.db.database import async_session
+
+    raw = json.dumps(value, ensure_ascii=False)
+    async with async_session() as session:
+        await session.execute(
+            pg_insert(AnalyzerAppSetting)
+            .values(key=key, value=raw)
+            .on_conflict_do_update(
+                index_elements=[AnalyzerAppSetting.key],
+                set_={"value": raw},
+            )
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
 
 async def _novel_or_404(novel_id: str) -> dict:

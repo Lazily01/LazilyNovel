@@ -2,90 +2,65 @@
 
 import logging
 
-from sqlalchemy import text
+from sqlalchemy import cast, Date, delete, func, select
 
-from src.db.database import get_connection, jsonb_bind
+from app.models.analyzer import AnalyzerUsageEvent
+from src.db.database import async_session
 
 logger = logging.getLogger(__name__)
 
 
 async def record_event(event_type: str, metadata: dict | None = None) -> None:
     """Insert a usage event."""
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            jsonb_bind(
-                "INSERT INTO analyzer_usage_events (event_type, metadata) "
-                "VALUES (:event_type, :metadata)",
-                "metadata",
-            ),
-            {"event_type": event_type, "metadata": metadata or {}},
+    async with async_session() as session:
+        session.add(
+            AnalyzerUsageEvent(event_type=event_type, metadata_json=metadata or {})
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
 
 async def get_event_stats(days: int = 30) -> list[dict]:
     """Get event type frequency counts for the last N days."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT event_type, COUNT(*) as count
-                FROM analyzer_usage_events
-                WHERE created_at >= NOW() - make_interval(days => :days)
-                GROUP BY event_type
-                ORDER BY count DESC
-                """
-            ),
-            {"days": days},
+    async with async_session() as session:
+        result = await session.execute(
+            select(AnalyzerUsageEvent.event_type, func.count().label("count"))
+            .where(
+                AnalyzerUsageEvent.created_at
+                >= func.now() - func.make_interval(0, 0, 0, days)
+            )
+            .group_by(AnalyzerUsageEvent.event_type)
+            .order_by(func.count().desc())
         )
-        return [{"event_type": r[0], "count": r[1]} for r in result.fetchall()]
-    finally:
-        await conn.close()
+        return [{"event_type": r[0], "count": r[1]} for r in result]
 
 
 async def get_daily_trend(days: int = 30) -> list[dict]:
     """Get daily event counts for the last N days."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT created_at::date as day, COUNT(*) as count
-                FROM analyzer_usage_events
-                WHERE created_at >= NOW() - make_interval(days => :days)
-                GROUP BY day
-                ORDER BY day
-                """
-            ),
-            {"days": days},
+    day_expr = cast(AnalyzerUsageEvent.created_at, Date)
+    async with async_session() as session:
+        result = await session.execute(
+            select(day_expr.label("day"), func.count().label("count"))
+            .where(
+                AnalyzerUsageEvent.created_at
+                >= func.now() - func.make_interval(0, 0, 0, days)
+            )
+            .group_by(day_expr)
+            .order_by(day_expr)
         )
-        return [{"day": r[0], "count": r[1]} for r in result.fetchall()]
-    finally:
-        await conn.close()
+        return [{"day": r[0], "count": r[1]} for r in result]
 
 
 async def get_total_count() -> int:
     """Get total event count."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text("SELECT COUNT(*) FROM analyzer_usage_events")
-        )
-        return result.scalar_one()
-    finally:
-        await conn.close()
+    async with async_session() as session:
+        return (
+            await session.execute(select(func.count()).select_from(AnalyzerUsageEvent))
+        ).scalar_one()
 
 
 async def clear_all_events() -> int:
     """Delete all usage events. Returns number of deleted rows."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(text("DELETE FROM analyzer_usage_events"))
-        await conn.commit()
+    async with async_session() as session:
+        result = await session.execute(delete(AnalyzerUsageEvent))
+        await session.commit()
         return result.rowcount
-    finally:
-        await conn.close()

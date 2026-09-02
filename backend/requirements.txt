@@ -20,6 +20,8 @@ alembic==1.14.0
 psycopg2-binary==2.9.9
 # analyzer 异步数据层(async SQLAlchemy 驱动)
 asyncpg==0.29.0
+# pgvector ORM 类型（analyzer 向量表模型）
+pgvector==0.5.0
 
 # ─── 数据校验 / 配置 ─────────────────────────────────
 # [浮动] pydantic / pydantic-settings 仅锁下界（需 >=2.11.5 / >=2.6.1），小版本随 pip 解析

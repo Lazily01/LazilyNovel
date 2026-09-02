@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 from collections import Counter
 
-from sqlalchemy import text
 
 from src.extraction.fact_validator import _is_generic_location
 from src.services.geo_skills.base import GeoSkill
@@ -33,23 +32,14 @@ class VoteBuilder(GeoSkill):
         return "投票构建"
 
     async def execute(self, snapshot: HierarchySnapshot) -> SkillResult:
-        from src.db.database import get_connection
+        from src.db import chapter_fact_store
 
-        conn = await get_connection()
-        try:
-            result = await conn.execute(
-                text(
-                    "SELECT fact_json FROM analyzer_chapter_facts "
-                    "WHERE novel_id = :novel_id ORDER BY chapter_id"
-                ),
-                {"novel_id": self.novel_id},
-            )
-            rows = result.fetchall()
-        finally:
-            await conn.close()
+        fact_rows = await chapter_fact_store.get_all_chapter_facts(self.novel_id)
 
-        if not rows:
+        if not fact_rows:
             return SkillResult.empty(self.name, "No chapter facts")
+
+        rows = [r["fact"] for r in fact_rows]
 
         tiers = snapshot.location_tiers
         uber_root = self._find_uber_root(snapshot.location_parents)
@@ -60,7 +50,7 @@ class VoteBuilder(GeoSkill):
         location_chapters: dict[str, list[int]] = {}
 
         for row in rows:
-            data = row[0]  # fact_json(JSONB,直接为 dict)
+            data = row  # fact_json(JSONB,直接为 dict)
             ch_id = data.get("chapter_id", 0)
             locations = data.get("locations", [])
             for loc in locations:
@@ -100,7 +90,7 @@ class VoteBuilder(GeoSkill):
         cf_pairs: set[tuple[str, str]] = set()
         children_with_evidence: set[str] = set()
         for row in rows:
-            data = row[0]  # fact_json(JSONB,直接为 dict)
+            data = row  # fact_json(JSONB,直接为 dict)
             for loc in data.get("locations", []):
                 name = loc.get("name", "")
                 parent = loc.get("parent", "")
@@ -129,7 +119,7 @@ class VoteBuilder(GeoSkill):
         # Peer pairs
         peer_pairs: set[frozenset[str]] = set()
         for row in rows:
-            data = row[0]  # fact_json(JSONB,直接为 dict)
+            data = row  # fact_json(JSONB,直接为 dict)
             for loc in data.get("locations", []):
                 peers = loc.get("peers")
                 name = loc.get("name", "")
@@ -143,7 +133,7 @@ class VoteBuilder(GeoSkill):
         spatial_neighbors: list[tuple[str, str]] = []
 
         for chapter_idx, row in enumerate(rows):
-            data = row[0]  # fact_json(JSONB,直接为 dict)
+            data = row  # fact_json(JSONB,直接为 dict)
             chapter_weight = 1.0 + 0.5 * (chapter_idx / total_chapters)
 
             for loc in data.get("locations", []):

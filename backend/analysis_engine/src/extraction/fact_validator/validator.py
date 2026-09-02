@@ -1,12 +1,5 @@
 from src.models.chapter_fact import (
     ChapterFact,
-    CharacterFact,
-    EventFact,
-    ItemEventFact,
-    OrgEventFact,
-    RelationshipFact,
-    SpatialRelationship,
-    WorldDeclaration,
 )
 
 from .characters import CharacterMixin

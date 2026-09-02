@@ -3,10 +3,15 @@
 方向 A 后 analyzer 不再承担正文导入——正文唯一来源是主应用 Postgres
 （main_app_bridge）。EPUB 上传/章节切分等 reader 壳已删除。
 """
+import json as _json
 
 from fastapi import APIRouter, HTTPException
+from sqlalchemy import case, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from app.models.analyzer import AnalyzerAppSetting, AnalyzerChapter, AnalyzerChapterFact, AnalyzerNovel
 from src.db import novel_store
+from src.db.database import async_session
 
 router = APIRouter(prefix="/novels", tags=["novels"])
 
@@ -33,23 +38,13 @@ async def get_outline(novel_id: str):
     novel = await novel_store.get_novel(novel_id)
     if not novel:
         raise HTTPException(status_code=404, detail="小说不存在")
-    from src.db.database import get_connection
-    from sqlalchemy import text
-
-    conn = await get_connection()
-    try:
-        row = await conn.execute(
-            text("SELECT value FROM analyzer_app_settings WHERE key = :k"),
-            {"k": f"outline_{novel_id}"},
-        )
-        result = row.fetchone()
-    finally:
-        await conn.close()
-    if not result:
+    async with async_session() as session:
+        row = await session.get(AnalyzerAppSetting, f"outline_{novel_id}")
+        value = row.value if row else None
+    if not value:
         return {"outline": [], "generated": False}
-    import json as _json
     try:
-        outline = _json.loads(result[0])
+        outline = _json.loads(value)
     except Exception:
         outline = []
     return {"outline": outline, "generated": True}
@@ -76,22 +71,15 @@ async def extract_outline(novel_id: str):
         raise HTTPException(status_code=500, detail="大纲生成失败")
 
     # 存 KV（key=outline_l2_{novel_id}，四层大纲体系统一存储）
-    import json as _json
-    from src.db.database import get_connection
-    from sqlalchemy import text
-
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                "INSERT INTO analyzer_app_settings (key, value) VALUES (:k, :v) "
-                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
-            ),
-            {"k": f"outline_l2_{novel_id}", "v": _json.dumps(outline, ensure_ascii=False)},
-        )
-        await conn.commit()
-    finally:
-        await conn.close()
+    stmt = pg_insert(AnalyzerAppSetting).values(
+        key=f"outline_l2_{novel_id}", value=_json.dumps(outline, ensure_ascii=False)
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[AnalyzerAppSetting.key], set_={"value": stmt.excluded.value}
+    )
+    async with async_session() as session:
+        await session.execute(stmt)
+        await session.commit()
     return {"outline": outline}
 
 
@@ -118,6 +106,7 @@ async def extract_style(novel_id: str):
     sample_idx = sorted(set([0, total // 2, total - 1]))
     # 去 Tiptap HTML 标签，纯文本送文风分析
     import re as _re
+
     texts: list[str] = []
     for i in sample_idx:
         if 0 <= i < total:
@@ -160,22 +149,13 @@ async def update_synopsis(novel_id: str, body: dict):
         raise HTTPException(status_code=404, detail="小说不存在")
 
     synopsis = body.get("synopsis", "").strip() or None
-    from sqlalchemy import text
-
-    from src.db.database import get_connection
-
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                "UPDATE analyzer_novels SET synopsis = :synopsis, "
-                "updated_at = NOW() WHERE id = :id"
-            ),
-            {"synopsis": synopsis, "id": novel_id},
+    async with async_session() as session:
+        await session.execute(
+            update(AnalyzerNovel)
+            .where(AnalyzerNovel.id == novel_id)
+            .values(synopsis=synopsis, updated_at=func.now())
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
     return {"synopsis": synopsis}
 
 
@@ -190,31 +170,22 @@ async def generate_synopsis(novel_id: str):
     if not novel:
         raise HTTPException(status_code=404, detail="小说不存在")
 
-    from sqlalchemy import text
-
-    from src.db.database import get_connection
     from src.extraction.synopsis_generator import SynopsisGenerator
 
-    conn = await get_connection()
-    try:
+    async with async_session() as session:
         # Gather high-importance events
-        cur = await conn.execute(
-            text(
-                """SELECT cf.fact_json FROM analyzer_chapter_facts cf
-                   WHERE cf.novel_id = :novel_id ORDER BY cf.chapter_id"""
-            ),
-            {"novel_id": novel_id},
-        )
-        rows = await cur.fetchall()
+        fact_rows = (
+            await session.execute(
+                select(AnalyzerChapterFact.fact_json)
+                .where(AnalyzerChapterFact.novel_id == novel_id)
+                .order_by(AnalyzerChapterFact.chapter_id)
+            )
+        ).scalars().all()
 
         events = []
         characters = set()
         locations = set()
-        for row in rows:
-            try:
-                fact = row[0]
-            except Exception:
-                continue
+        for fact in fact_rows:
             for evt in fact.get("events", []):
                 if evt.get("importance") in ("high", "medium"):
                     events.append(evt.get("summary", ""))
@@ -229,7 +200,7 @@ async def generate_synopsis(novel_id: str):
 
         logger.info(
             "Synopsis generate: %d facts, %d events, %d characters, %d locations",
-            len(rows), len(events), len(characters), len(locations),
+            len(fact_rows), len(events), len(characters), len(locations),
         )
 
         if not events and not characters:
@@ -245,20 +216,16 @@ async def generate_synopsis(novel_id: str):
         )
 
         if synopsis:
-            await conn.execute(
-                text(
-                    "UPDATE analyzer_novels SET synopsis = :synopsis, "
-                    "updated_at = NOW() WHERE id = :id"
-                ),
-                {"synopsis": synopsis, "id": novel_id},
+            await session.execute(
+                update(AnalyzerNovel)
+                .where(AnalyzerNovel.id == novel_id)
+                .values(synopsis=synopsis, updated_at=func.now())
             )
-            await conn.commit()
+            await session.commit()
         else:
             raise HTTPException(status_code=502, detail="LLM 生成失败，请检查模型配置")
 
         return {"synopsis": synopsis}
-    finally:
-        await conn.close()
 
 
 @router.get("/{novel_id}/stats")
@@ -268,25 +235,29 @@ async def get_novel_stats(novel_id: str):
     if not novel:
         raise HTTPException(status_code=404, detail="小说不存在")
 
-    from sqlalchemy import text
-
-    from src.db.database import get_connection
     from src.services import entity_aggregator
 
-    conn = await get_connection()
-    try:
+    async with async_session() as session:
         # Chapter stats
-        cur = await conn.execute(
-            text(
-                """SELECT
-                    COUNT(*) AS total,
-                    SUM(CASE WHEN analysis_status = 'completed' THEN 1 ELSE 0 END) AS analyzed,
-                    SUM(CASE WHEN is_excluded THEN 1 ELSE 0 END) AS excluded
-                FROM analyzer_chapters WHERE novel_id = :novel_id"""
-            ),
-            {"novel_id": novel_id},
-        )
-        ch_row = cur.fetchone()
+        total, analyzed, excluded = (
+            await session.execute(
+                select(
+                    func.count(),
+                    func.sum(case((AnalyzerChapter.analysis_status == "completed", 1), else_=0)),
+                    func.sum(case((AnalyzerChapter.is_excluded.is_(True), 1), else_=0)),
+                ).where(AnalyzerChapter.novel_id == novel_id)
+            )
+        ).one()
+
+        # LLM model and extraction time
+        llm_models, total_ms = (
+            await session.execute(
+                select(
+                    func.string_agg(AnalyzerChapterFact.llm_model.distinct(), ","),
+                    func.sum(AnalyzerChapterFact.extraction_ms),
+                ).where(AnalyzerChapterFact.novel_id == novel_id)
+            )
+        ).one()
 
         # Entity counts from chapter_facts aggregation (not entity_dictionary)
         entities = await entity_aggregator.get_all_entities(novel_id)
@@ -295,35 +266,21 @@ async def get_novel_stats(novel_id: str):
             if e.type in counts:
                 counts[e.type] += 1
 
-        # LLM model and extraction time
-        cur = await conn.execute(
-            text(
-                """SELECT
-                    STRING_AGG(DISTINCT cf.llm_model, ',') AS llm_models,
-                    SUM(cf.extraction_ms) AS total_extraction_ms
-                FROM analyzer_chapter_facts cf WHERE cf.novel_id = :novel_id"""
-            ),
-            {"novel_id": novel_id},
-        )
-        fact_row = cur.fetchone()
-
         return {
             "novel_id": novel_id,
             "chapters": {
-                "total": ch_row[0] if ch_row else 0,
-                "analyzed": ch_row[1] if ch_row else 0,
-                "excluded": ch_row[2] if ch_row else 0,
+                "total": total,
+                "analyzed": analyzed,
+                "excluded": excluded,
             },
             "entities": {
                 **counts,
                 "total": sum(counts.values()),
             },
-            "llm_models": (fact_row[0] or "").split(",") if fact_row and fact_row[0] else [],
-            "total_extraction_ms": fact_row[1] if fact_row else 0,
+            "llm_models": (llm_models or "").split(",") if llm_models else [],
+            "total_extraction_ms": total_ms,
             "synopsis": novel.get("synopsis"),
         }
-    finally:
-        await conn.close()
 
 
 @router.delete("/{novel_id}")

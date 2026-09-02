@@ -3,8 +3,11 @@
 import asyncio
 import logging
 
+from sqlalchemy import select
+
+from app.models.analyzer import AnalyzerChapter
 from src.db import analysis_task_store, chapter_fact_store, world_structure_store
-from src.db.database import get_connection
+from src.db.database import async_session
 from src.extraction.fact_validator import FactValidator
 
 from .connection import manager
@@ -17,29 +20,23 @@ class RetryMixin:
 
     async def retry_failed_chapters(self, novel_id: str) -> dict:
         """Start retrying failed chapters in the background. Returns immediately."""
-        from sqlalchemy import text
-
         # 并发防护：已有重试任务进行中则拒绝，避免双重 LLM 调用/双写
         if novel_id in self._retry_progress:
             raise ValueError("已有重试任务进行中，请稍候")
 
         # Get failed chapters
-        conn = await get_connection()
-        try:
-            cursor = await conn.execute(
-                text(
-                    """
-                    SELECT id, chapter_num, content
-                    FROM analyzer_chapters
-                    WHERE novel_id = :novel_id AND analysis_status = 'failed'
-                    ORDER BY chapter_num
-                    """
-                ),
-                {"novel_id": novel_id},
+        async with async_session() as session:
+            result = await session.execute(
+                select(
+                    AnalyzerChapter.id, AnalyzerChapter.chapter_num, AnalyzerChapter.content
+                )
+                .where(
+                    AnalyzerChapter.novel_id == novel_id,
+                    AnalyzerChapter.analysis_status == "failed",
+                )
+                .order_by(AnalyzerChapter.chapter_num)
             )
-            rows = [dict(r._mapping) for r in cursor.fetchall()]
-        finally:
-            await conn.close()
+            rows = [dict(r._mapping) for r in result.fetchall()]
 
         if not rows:
             return {"retried": 0, "total": 0}

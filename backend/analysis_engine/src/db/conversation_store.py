@@ -2,9 +2,10 @@
 
 import uuid
 
-from sqlalchemy import text
+from sqlalchemy import delete, func, select, update
 
-from src.db.database import get_connection, jsonb_bind, row_to_dict
+from app.models.analyzer import AnalyzerConversation, AnalyzerMessage
+from src.db.database import async_session, model_to_dict
 
 
 async def create_conversation(
@@ -13,91 +14,65 @@ async def create_conversation(
 ) -> dict:
     """Create a new conversation and return it."""
     conv_id = str(uuid.uuid4())
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                """
-                INSERT INTO analyzer_conversations (id, novel_id, title)
-                VALUES (:id, :novel_id, :title)
-                """
-            ),
-            {"id": conv_id, "novel_id": novel_id, "title": title},
-        )
-        await conn.commit()
-    finally:
-        await conn.close()
+    async with async_session() as session:
+        session.add(AnalyzerConversation(id=conv_id, novel_id=novel_id, title=title))
+        await session.commit()
     return await get_conversation(conv_id)
 
 
 async def list_conversations(novel_id: str) -> list[dict]:
     """List all conversations for a novel, newest first."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT c.*, (
-                    SELECT COUNT(*) FROM analyzer_messages m
-                    WHERE m.conversation_id = c.id
-                ) as message_count
-                FROM analyzer_conversations c
-                WHERE c.novel_id = :novel_id
-                ORDER BY c.updated_at DESC
-                """
-            ),
-            {"novel_id": novel_id},
+    async with async_session() as session:
+        result = await session.execute(
+            select(AnalyzerConversation)
+            .where(AnalyzerConversation.novel_id == novel_id)
+            .order_by(AnalyzerConversation.updated_at.desc())
         )
-        return [row_to_dict(row) for row in result.fetchall()]
-    finally:
-        await conn.close()
+        convs = list(result.scalars())
+        ids = [c.id for c in convs]
+        counts: dict[str, int] = {}
+        if ids:
+            for conv_id, cnt in (
+                await session.execute(
+                    select(AnalyzerMessage.conversation_id, func.count())
+                    .where(AnalyzerMessage.conversation_id.in_(ids))
+                    .group_by(AnalyzerMessage.conversation_id)
+                )
+            ):
+                counts[conv_id] = cnt
+        return [
+            {**model_to_dict(c), "message_count": counts.get(c.id, 0)}
+            for c in convs
+        ]
 
 
 async def get_conversation(conversation_id: str) -> dict | None:
     """Get a single conversation by ID."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text("SELECT * FROM analyzer_conversations WHERE id = :id"),
-            {"id": conversation_id},
-        )
-        return row_to_dict(result.fetchone())
-    finally:
-        await conn.close()
+    async with async_session() as session:
+        conv = await session.get(AnalyzerConversation, conversation_id)
+        return model_to_dict(conv) if conv is not None else None
 
 
 async def update_conversation_title(
     conversation_id: str, title: str
 ) -> None:
     """Update conversation title."""
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                """
-                UPDATE analyzer_conversations
-                SET title = :title, updated_at = NOW()
-                WHERE id = :id
-                """
-            ),
-            {"title": title, "id": conversation_id},
+    async with async_session() as session:
+        await session.execute(
+            update(AnalyzerConversation)
+            .where(AnalyzerConversation.id == conversation_id)
+            .values(title=title, updated_at=func.now())
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
 
 async def delete_conversation(conversation_id: str) -> None:
     """Delete a conversation and all its messages (CASCADE)."""
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text("DELETE FROM analyzer_conversations WHERE id = :id"),
-            {"id": conversation_id},
+    async with async_session() as session:
+        await session.execute(
+            delete(AnalyzerConversation).where(AnalyzerConversation.id == conversation_id)
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
 
 async def add_message(
@@ -107,93 +82,55 @@ async def add_message(
     sources_json: list | None = None,
 ) -> dict:
     """Add a message to a conversation."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            jsonb_bind(
-                """
-                INSERT INTO analyzer_messages
-                    (conversation_id, role, content, sources_json)
-                VALUES (:conversation_id, :role, :content, :sources_json)
-                RETURNING id
-                """,
-                "sources_json",
-            ),
-            {
-                "conversation_id": conversation_id,
-                "role": role,
-                "content": content,
-                "sources_json": sources_json,
-            },
+    async with async_session() as session:
+        msg = AnalyzerMessage(
+            conversation_id=conversation_id,
+            role=role,
+            content=content,
+            sources_json=sources_json,
         )
-        msg_id = result.scalar_one()
+        session.add(msg)
         # Update conversation timestamp
-        await conn.execute(
-            text(
-                """
-                UPDATE analyzer_conversations SET updated_at = NOW()
-                WHERE id = :id
-                """
-            ),
-            {"id": conversation_id},
+        await session.execute(
+            update(AnalyzerConversation)
+            .where(AnalyzerConversation.id == conversation_id)
+            .values(updated_at=func.now())
         )
-        await conn.commit()
-        result2 = await conn.execute(
-            text("SELECT * FROM analyzer_messages WHERE id = :id"),
-            {"id": msg_id},
-        )
-        return row_to_dict(result2.fetchone())
-    finally:
-        await conn.close()
+        await session.commit()
+        await session.refresh(msg)
+        return model_to_dict(msg)
 
 
 async def list_messages(
     conversation_id: str, limit: int = 100
 ) -> list[dict]:
     """List messages in a conversation, oldest first."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT id, conversation_id, role, content, sources_json, created_at
-                FROM analyzer_messages
-                WHERE conversation_id = :conversation_id
-                ORDER BY id ASC
-                LIMIT :limit
-                """
-            ),
-            {"conversation_id": conversation_id, "limit": limit},
+    async with async_session() as session:
+        result = await session.execute(
+            select(AnalyzerMessage)
+            .where(AnalyzerMessage.conversation_id == conversation_id)
+            .order_by(AnalyzerMessage.id.asc())
+            .limit(limit)
         )
         results = []
-        for row in result.fetchall():
-            d = row_to_dict(row)
+        for msg in result.scalars():
+            d = model_to_dict(msg)
             d["sources"] = d.get("sources_json") or []
             del d["sources_json"]
             results.append(d)
         return results
-    finally:
-        await conn.close()
 
 
 async def get_recent_messages(
     conversation_id: str, limit: int = 10
 ) -> list[dict]:
     """Get the most recent messages for context building."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT role, content FROM analyzer_messages
-                WHERE conversation_id = :conversation_id
-                ORDER BY id DESC
-                LIMIT :limit
-                """
-            ),
-            {"conversation_id": conversation_id, "limit": limit},
+    async with async_session() as session:
+        result = await session.execute(
+            select(AnalyzerMessage.role, AnalyzerMessage.content)
+            .where(AnalyzerMessage.conversation_id == conversation_id)
+            .order_by(AnalyzerMessage.id.desc())
+            .limit(limit)
         )
-        rows = result.fetchall()
-        return [row_to_dict(row) for row in reversed(rows)]
-    finally:
-        await conn.close()
+        rows = result.all()
+        return [{"role": r[0], "content": r[1]} for r in reversed(rows)]

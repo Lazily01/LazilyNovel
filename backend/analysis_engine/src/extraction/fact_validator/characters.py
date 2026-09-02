@@ -1,12 +1,5 @@
 from src.models.chapter_fact import (
-    ChapterFact,
     CharacterFact,
-    EventFact,
-    ItemEventFact,
-    OrgEventFact,
-    RelationshipFact,
-    SpatialRelationship,
-    WorldDeclaration,
 )
 from ._data import _GENERIC_PERSON_CANDIDATES, _NAME_MIN_LEN
 from ._functions import _clamp_name, _is_generic_person

@@ -1,12 +1,24 @@
-"""CRUD operations for analyzer_analysis_tasks table."""
+"""CRUD operations for analyzer_analysis_tasks table (ORM)."""
 
 import logging
 
-from sqlalchemy import text
+from sqlalchemy import func, select, update
 
-from src.db.database import get_connection, jsonb_bind, row_to_dict
+from app.models.analyzer import AnalyzerAnalysisTask, AnalyzerChapter
+from src.db.database import async_session, model_to_dict
 
 logger = logging.getLogger(__name__)
+
+_TASK_COLUMNS_NO_TIMING = (
+    AnalyzerAnalysisTask.id,
+    AnalyzerAnalysisTask.novel_id,
+    AnalyzerAnalysisTask.status,
+    AnalyzerAnalysisTask.chapter_start,
+    AnalyzerAnalysisTask.chapter_end,
+    AnalyzerAnalysisTask.current_chapter,
+    AnalyzerAnalysisTask.created_at,
+    AnalyzerAnalysisTask.updated_at,
+)
 
 
 async def create_task(
@@ -16,99 +28,68 @@ async def create_task(
     chapter_end: int,
 ) -> None:
     """Create a new analysis task with status=running."""
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                """
-                INSERT INTO analyzer_analysis_tasks
-                    (id, novel_id, status, chapter_start, chapter_end, current_chapter)
-                VALUES (:id, :novel_id, 'running', :chapter_start, :chapter_end, :current_chapter)
-                """
-            ),
-            {
-                "id": task_id,
-                "novel_id": novel_id,
-                "chapter_start": chapter_start,
-                "chapter_end": chapter_end,
-                "current_chapter": chapter_start,
-            },
+    async with async_session() as session:
+        session.add(
+            AnalyzerAnalysisTask(
+                id=task_id,
+                novel_id=novel_id,
+                status="running",
+                chapter_start=chapter_start,
+                chapter_end=chapter_end,
+                current_chapter=chapter_start,
+            )
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
 
 async def get_task(task_id: str) -> dict | None:
     """Retrieve a task by ID."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT id, novel_id, status, chapter_start, chapter_end,
-                       current_chapter, created_at, updated_at
-                FROM analyzer_analysis_tasks WHERE id = :id
-                """
-            ),
-            {"id": task_id},
-        )
-        return row_to_dict(result.fetchone())
-    finally:
-        await conn.close()
+    async with async_session() as session:
+        row = (
+            await session.execute(
+                select(*_TASK_COLUMNS_NO_TIMING).where(AnalyzerAnalysisTask.id == task_id)
+            )
+        ).first()
+        return dict(row._mapping) if row else None
 
 
 async def get_running_task(novel_id: str) -> dict | None:
     """Get the currently running or paused task for a novel."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT id, novel_id, status, chapter_start, chapter_end,
-                       current_chapter, created_at, updated_at
-                FROM analyzer_analysis_tasks
-                WHERE novel_id = :novel_id AND status IN ('running', 'paused')
-                ORDER BY created_at DESC LIMIT 1
-                """
-            ),
-            {"novel_id": novel_id},
-        )
-        return row_to_dict(result.fetchone())
-    finally:
-        await conn.close()
+    async with async_session() as session:
+        row = (
+            await session.execute(
+                select(*_TASK_COLUMNS_NO_TIMING)
+                .where(
+                    AnalyzerAnalysisTask.novel_id == novel_id,
+                    AnalyzerAnalysisTask.status.in_(("running", "paused")),
+                )
+                .order_by(AnalyzerAnalysisTask.created_at.desc())
+                .limit(1)
+            )
+        ).first()
+        return dict(row._mapping) if row else None
 
 
 async def update_task_status(task_id: str, status: str) -> None:
     """Update task status (running/paused/cancelled/completed)."""
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                "UPDATE analyzer_analysis_tasks SET status = :status, "
-                "updated_at = NOW() WHERE id = :id"
-            ),
-            {"status": status, "id": task_id},
+    async with async_session() as session:
+        await session.execute(
+            update(AnalyzerAnalysisTask)
+            .where(AnalyzerAnalysisTask.id == task_id)
+            .values(status=status, updated_at=func.now())
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
 
 async def update_task_progress(task_id: str, current_chapter: int) -> None:
     """Update the current chapter being processed."""
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                "UPDATE analyzer_analysis_tasks SET current_chapter = :current_chapter, "
-                "updated_at = NOW() WHERE id = :id"
-            ),
-            {"current_chapter": current_chapter, "id": task_id},
+    async with async_session() as session:
+        await session.execute(
+            update(AnalyzerAnalysisTask)
+            .where(AnalyzerAnalysisTask.id == task_id)
+            .values(current_chapter=current_chapter, updated_at=func.now())
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
 
 async def update_chapter_analysis_status(
@@ -119,48 +100,42 @@ async def update_chapter_analysis_status(
     error_type: str | None = None,
 ) -> None:
     """Update chapters.analysis_status (and optionally error info) for a chapter."""
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                """
-                UPDATE analyzer_chapters
-                SET analysis_status = :status, analyzed_at = NOW(),
-                    analysis_error = :error_msg, error_type = :error_type
-                WHERE novel_id = :novel_id AND chapter_num = :chapter_num
-                """
-            ),
-            {
-                "status": status,
-                "error_msg": error_msg,
-                "error_type": error_type,
-                "novel_id": novel_id,
-                "chapter_num": chapter_num,
-            },
+    async with async_session() as session:
+        await session.execute(
+            update(AnalyzerChapter)
+            .where(
+                AnalyzerChapter.novel_id == novel_id,
+                AnalyzerChapter.chapter_num == chapter_num,
+            )
+            .values(
+                analysis_status=status,
+                analyzed_at=func.now(),
+                analysis_error=error_msg,
+                error_type=error_type,
+            )
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
 
 async def get_failed_chapters(novel_id: str) -> list[dict]:
     """Return chapters with analysis_status='failed', including error details."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT chapter_num, title, analysis_error, error_type
-                FROM analyzer_chapters
-                WHERE novel_id = :novel_id AND analysis_status = 'failed'
-                ORDER BY chapter_num
-                """
-            ),
-            {"novel_id": novel_id},
-        )
-        return [dict(row._mapping) for row in result.fetchall()]
-    finally:
-        await conn.close()
+    async with async_session() as session:
+        rows = (
+            await session.execute(
+                select(AnalyzerChapter.chapter_num, AnalyzerChapter.title,
+                       AnalyzerChapter.analysis_error, AnalyzerChapter.error_type)
+                .where(
+                    AnalyzerChapter.novel_id == novel_id,
+                    AnalyzerChapter.analysis_status == "failed",
+                )
+                .order_by(AnalyzerChapter.chapter_num)
+            )
+        ).all()
+        return [
+            {"chapter_num": r.chapter_num, "title": r.title,
+             "analysis_error": r.analysis_error, "error_type": r.error_type}
+            for r in rows
+        ]
 
 
 async def get_chapter_content(novel_id: str, chapter_num: int) -> dict | None:
@@ -176,44 +151,27 @@ async def get_chapter_content(novel_id: str, chapter_num: int) -> dict | None:
 
 async def save_timing_summary(task_id: str, timing: dict) -> None:
     """Persist timing_summary JSONB to analysis_tasks."""
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            jsonb_bind(
-                "UPDATE analyzer_analysis_tasks SET timing_summary = :timing_summary, "
-                "updated_at = NOW() WHERE id = :id",
-                "timing_summary",
-            ),
-            {"timing_summary": timing, "id": task_id},
+    async with async_session() as session:
+        await session.execute(
+            update(AnalyzerAnalysisTask)
+            .where(AnalyzerAnalysisTask.id == task_id)
+            .values(timing_summary=timing, updated_at=func.now())
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
 
 async def get_latest_task(novel_id: str) -> dict | None:
     """Get the most recent task for a novel (any status)."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT id, novel_id, status, chapter_start, chapter_end,
-                       current_chapter, timing_summary, created_at, updated_at
-                FROM analyzer_analysis_tasks
-                WHERE novel_id = :novel_id
-                ORDER BY created_at DESC LIMIT 1
-                """
-            ),
-            {"novel_id": novel_id},
-        )
-        row = result.fetchone()
-        if not row:
-            return None
-        # timing_summary 已是 JSONB 对象,无需再解析
-        return row_to_dict(row)
-    finally:
-        await conn.close()
+    async with async_session() as session:
+        task = (
+            await session.execute(
+                select(AnalyzerAnalysisTask)
+                .where(AnalyzerAnalysisTask.novel_id == novel_id)
+                .order_by(AnalyzerAnalysisTask.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        return model_to_dict(task) if task else None
 
 
 async def recover_stale_tasks() -> int:
@@ -225,21 +183,14 @@ async def recover_stale_tasks() -> int:
 
     Returns the number of tasks recovered.
     """
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                UPDATE analyzer_analysis_tasks
-                SET status = 'paused', updated_at = NOW()
-                WHERE status = 'running'
-                """
-            )
+    async with async_session() as session:
+        result = await session.execute(
+            update(AnalyzerAnalysisTask)
+            .where(AnalyzerAnalysisTask.status == "running")
+            .values(status="paused", updated_at=func.now())
         )
-        await conn.commit()
-        count = result.rowcount
+        await session.commit()
+        count = result.rowcount or 0
         if count > 0:
             logger.info("Recovered %d stale running task(s) → paused", count)
         return count
-    finally:
-        await conn.close()

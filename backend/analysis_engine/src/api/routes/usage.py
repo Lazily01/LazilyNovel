@@ -13,23 +13,21 @@ class TrackEventRequest(BaseModel):
 
 async def _is_tracking_enabled() -> bool:
     """Check if usage tracking is enabled (default: True)."""
-    from sqlalchemy import text
+    from sqlalchemy import select
 
-    from src.db.database import get_connection
+    from app.models.analyzer import AnalyzerAppSetting
+    from src.db.database import async_session
 
-    conn = await get_connection()
     try:
-        result = await conn.execute(
-            text("SELECT value FROM analyzer_app_settings WHERE key = 'tracking_enabled'")
-        )
-        rows = result.fetchall()
-        if rows and rows[0][0] == "false":
-            return False
-        return True
+        async with async_session() as session:
+            value = await session.scalar(
+                select(AnalyzerAppSetting.value).where(
+                    AnalyzerAppSetting.key == "tracking_enabled"
+                )
+            )
+        return value != "false"
     except Exception:
         return True
-    finally:
-        await conn.close()
 
 
 @router.post("/track")
@@ -80,24 +78,21 @@ async def get_tracking_status():
 @router.put("/tracking-enabled")
 async def set_tracking_status(body: dict):
     """Set tracking enabled/disabled."""
-    from sqlalchemy import text
+    from sqlalchemy import func
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    from src.db.database import get_connection
+    from app.models.analyzer import AnalyzerAppSetting
+    from src.db.database import async_session
 
     enabled = body.get("enabled", True)
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                """
-                INSERT INTO analyzer_app_settings (key, value, updated_at)
-                VALUES ('tracking_enabled', :value, NOW())
-                ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
-                """
-            ),
-            {"value": str(enabled).lower()},
+    async with async_session() as session:
+        await session.execute(
+            pg_insert(AnalyzerAppSetting)
+            .values(key="tracking_enabled", value=str(enabled).lower())
+            .on_conflict_do_update(
+                index_elements=[AnalyzerAppSetting.key],
+                set_={"value": str(enabled).lower(), "updated_at": func.now()},
+            )
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
     return {"ok": True, "enabled": enabled}

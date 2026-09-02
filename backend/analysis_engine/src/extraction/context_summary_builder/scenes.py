@@ -1,4 +1,3 @@
-from collections import Counter
 from src.models.chapter_fact import ChapterFact
 class ScenesMixin:
     def _build_scene_focus_section(

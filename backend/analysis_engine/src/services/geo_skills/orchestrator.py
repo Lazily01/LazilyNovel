@@ -20,7 +20,6 @@ from typing import AsyncGenerator
 from src.services.geo_skills.snapshot import (
     HierarchyMetrics,
     HierarchySnapshot,
-    SkillResult,
 )
 from src.services.geo_skills.snapshot_store import (
     SnapshotStore,

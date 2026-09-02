@@ -2,45 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections import Counter, defaultdict
-from pathlib import Path
 
-from sqlalchemy import text
 
 from src.db import world_structure_store
-from src.db.database import get_connection, jsonb_bind
-from src.infra.config import DATA_DIR
-from src.models.chapter_fact import ChapterFact
-from src.models.world_structure import LayerType
-from src.services.alias_resolver import build_alias_map
-from src.services.conflict_detector import (
-    _detect_direction_conflicts,
-    _detect_distance_conflicts,
-    _detect_location_conflicts,
-)
-from src.services.geo_resolver import (
-    auto_resolve as geo_auto_resolve,
-    place_unresolved_geo_coords,
-)
 from src.services.map_layout_service import (
-    CANVAS_HEIGHT,
-    CANVAS_WIDTH,
-    SPATIAL_SCALE_CANVAS,
     ConstraintSolver,
-    _layout_regions,
-    compute_chapter_hash,
-    compute_layered_layout,
-    generate_landmasses,
-    generate_rivers,
-    generate_roads,
     generate_terrain,
-    generate_voronoi_boundaries,
     layout_to_list,
-    place_unresolved_near_neighbors,
 )
-from src.services.relation_utils import normalize_relation_type
-from src.services.world_structure_agent import WorldStructureAgent
-from src.extraction.fact_validator import _LOCATION_NAME_NORMALIZE
 
 logger = logging.getLogger(__name__)
 
@@ -92,36 +61,45 @@ async def _save_cached_layer_layout(
 
 async def _load_user_overrides(novel_id: str) -> dict[str, tuple[float, float]]:
     """Load user-adjusted coordinates for a novel."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                "SELECT location_name, x, y FROM analyzer_map_user_overrides "
-                "WHERE novel_id = :novel_id"
-            ),
-            {"novel_id": novel_id},
-        )
-        rows = result.fetchall()
-        return {row[0]: (row[1], row[2]) for row in rows}
-    finally:
-        await conn.close()
+    from sqlalchemy import select
+
+    from app.models.analyzer import AnalyzerMapUserOverride
+    from src.db.database import async_session
+
+    async with async_session() as session:
+        rows = (
+            await session.execute(
+                select(
+                    AnalyzerMapUserOverride.location_name,
+                    AnalyzerMapUserOverride.x,
+                    AnalyzerMapUserOverride.y,
+                ).where(AnalyzerMapUserOverride.novel_id == novel_id)
+            )
+        ).all()
+    return {r.location_name: (r.x, r.y) for r in rows}
 
 
 async def _load_locked_parents(novel_id: str) -> dict[str, str]:
     """Load locked parent assignments from user overrides."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                "SELECT location_name, locked_parent FROM analyzer_map_user_overrides "
-                "WHERE novel_id = :novel_id AND constraint_type = 'locked' AND locked_parent IS NOT NULL"
-            ),
-            {"novel_id": novel_id},
-        )
-        rows = result.fetchall()
-        return {row[0]: row[1] for row in rows}
-    finally:
-        await conn.close()
+    from sqlalchemy import select
+
+    from app.models.analyzer import AnalyzerMapUserOverride
+    from src.db.database import async_session
+
+    async with async_session() as session:
+        rows = (
+            await session.execute(
+                select(
+                    AnalyzerMapUserOverride.location_name,
+                    AnalyzerMapUserOverride.locked_parent,
+                ).where(
+                    AnalyzerMapUserOverride.novel_id == novel_id,
+                    AnalyzerMapUserOverride.constraint_type == "locked",
+                    AnalyzerMapUserOverride.locked_parent.is_not(None),
+                )
+            )
+        ).all()
+    return {r.location_name: r.locked_parent for r in rows}
 
 
 async def save_user_override(
@@ -130,58 +108,67 @@ async def save_user_override(
     constraint_type: str = "position", locked_parent: str | None = None,
 ) -> None:
     """Save or update a user coordinate override and invalidate layout cache."""
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                """
-                INSERT INTO analyzer_map_user_overrides
-                   (novel_id, location_name, x, y, lat, lng, constraint_type, locked_parent, updated_at)
-                VALUES (:novel_id, :location_name, :x, :y, :lat, :lng, :constraint_type, :locked_parent, NOW())
-                ON CONFLICT (novel_id, location_name)
-                DO UPDATE SET x=EXCLUDED.x, y=EXCLUDED.y,
-                              lat=EXCLUDED.lat, lng=EXCLUDED.lng,
-                              constraint_type=EXCLUDED.constraint_type,
-                              locked_parent=EXCLUDED.locked_parent,
-                              updated_at=NOW()
-                """
-            ),
-            {
-                "novel_id": novel_id,
-                "location_name": location_name,
-                "x": x,
-                "y": y,
-                "lat": lat,
-                "lng": lng,
-                "constraint_type": constraint_type,
-                "locked_parent": locked_parent,
-            },
+    from sqlalchemy import delete as sa_delete, func
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from app.models.analyzer import AnalyzerMapLayout, AnalyzerMapUserOverride
+    from src.db.database import async_session
+
+    async with async_session() as session:
+        await session.execute(
+            pg_insert(AnalyzerMapUserOverride)
+            .values(
+                novel_id=novel_id,
+                location_name=location_name,
+                x=x,
+                y=y,
+                lat=lat,
+                lng=lng,
+                constraint_type=constraint_type,
+                locked_parent=locked_parent,
+            )
+            .on_conflict_do_update(
+                index_elements=["novel_id", "location_name"],
+                set_={
+                    "x": x,
+                    "y": y,
+                    "lat": lat,
+                    "lng": lng,
+                    "constraint_type": constraint_type,
+                    "locked_parent": locked_parent,
+                    "updated_at": func.now(),
+                },
+            )
         )
         # Invalidate all cached layouts for this novel
-        await conn.execute(
-            text("DELETE FROM analyzer_map_layouts WHERE novel_id = :novel_id"),
-            {"novel_id": novel_id},
+        await session.execute(
+            sa_delete(AnalyzerMapLayout).where(AnalyzerMapLayout.novel_id == novel_id)
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
 
 async def _load_geo_overrides(novel_id: str) -> dict[str, tuple[float, float]]:
     """Load user-adjusted geographic (lat/lng) overrides for a novel."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                "SELECT location_name, lat, lng FROM analyzer_map_user_overrides "
-                "WHERE novel_id = :novel_id AND lat IS NOT NULL AND lng IS NOT NULL"
-            ),
-            {"novel_id": novel_id},
-        )
-        rows = result.fetchall()
-        return {row[0]: (row[1], row[2]) for row in rows}
-    finally:
-        await conn.close()
+    from sqlalchemy import select
+
+    from app.models.analyzer import AnalyzerMapUserOverride
+    from src.db.database import async_session
+
+    async with async_session() as session:
+        rows = (
+            await session.execute(
+                select(
+                    AnalyzerMapUserOverride.location_name,
+                    AnalyzerMapUserOverride.lat,
+                    AnalyzerMapUserOverride.lng,
+                ).where(
+                    AnalyzerMapUserOverride.novel_id == novel_id,
+                    AnalyzerMapUserOverride.lat.is_not(None),
+                    AnalyzerMapUserOverride.lng.is_not(None),
+                )
+            )
+        ).all()
+    return {r.location_name: (r.lat, r.lng) for r in rows}
 
 
 async def invalidate_layout_cache(novel_id: str) -> None:
@@ -189,46 +176,43 @@ async def invalidate_layout_cache(novel_id: str) -> None:
 
     Preserves the satisfaction baseline for quality regression comparison.
     """
-    conn = await get_connection()
-    try:
-        # Save the old satisfaction as baseline before deleting the cache
-        result = await conn.execute(
-            text(
-                "SELECT satisfaction_json FROM analyzer_map_layouts "
-                "WHERE novel_id = :novel_id ORDER BY created_at DESC LIMIT 1"
-            ),
-            {"novel_id": novel_id},
-        )
-        row = result.fetchone()
-        old_satisfaction = row[0] if row and row[0] else None
+    from sqlalchemy import delete as sa_delete, select
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-        await conn.execute(
-            text("DELETE FROM analyzer_map_layouts WHERE novel_id = :novel_id"),
-            {"novel_id": novel_id},
+    from app.models.analyzer import AnalyzerMapLayout
+    from src.db.database import async_session
+
+    async with async_session() as session:
+        # Save the old satisfaction as baseline before deleting the cache
+        old_satisfaction = await session.scalar(
+            select(AnalyzerMapLayout.satisfaction_json)
+            .where(AnalyzerMapLayout.novel_id == novel_id)
+            .order_by(AnalyzerMapLayout.created_at.desc())
+            .limit(1)
+        )
+
+        await session.execute(
+            sa_delete(AnalyzerMapLayout).where(AnalyzerMapLayout.novel_id == novel_id)
         )
 
         # Store baseline in a sentinel row that will be overwritten on next compute
         if old_satisfaction:
-            await conn.execute(
-                jsonb_bind(
-                    """
-                    INSERT INTO analyzer_map_layouts
-                        (novel_id, chapter_hash, layout_json, layout_mode, satisfaction_json, created_at)
-                    VALUES (:novel_id, '__baseline__', :layout_json, 'baseline', :satisfaction_json, NOW())
-                    """,
-                    "layout_json",
-                    "satisfaction_json",
-                ),
-                {
-                    "novel_id": novel_id,
-                    "layout_json": [],
-                    "satisfaction_json": old_satisfaction,
-                },
+            await session.execute(
+                pg_insert(AnalyzerMapLayout)
+                .values(
+                    novel_id=novel_id,
+                    chapter_hash="__baseline__",
+                    layout_json=[],
+                    layout_mode="baseline",
+                    satisfaction_json=old_satisfaction,
+                )
+                .on_conflict_do_update(
+                    index_elements=["novel_id", "chapter_hash"],
+                    set_={"satisfaction_json": old_satisfaction},
+                )
             )
 
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
     # Also invalidate layer-level layout cache
     await world_structure_store.delete_layer_layouts(novel_id)
 
@@ -246,24 +230,27 @@ async def _compute_or_load_layout(
     Returns (layout_list, layout_mode, terrain_url, satisfaction_or_None).
     """
     # Try loading from cache
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                "SELECT layout_json, layout_mode, terrain_path, satisfaction_json "
-                "FROM analyzer_map_layouts WHERE novel_id = :novel_id AND chapter_hash = :chapter_hash"
-            ),
-            {"novel_id": novel_id, "chapter_hash": chapter_hash},
-        )
-        row = result.fetchone()
-        if row:
-            layout_data = row[0]  # JSONB,直接为 list
-            terrain_path = row[1]
-            terrain_url = f"/api/novels/{novel_id}/map/terrain" if terrain_path else None
-            cached_satisfaction = row[3] if row[3] else None
-            return layout_data, row[2], terrain_url, cached_satisfaction
-    finally:
-        await conn.close()
+    from sqlalchemy import select
+
+    from app.models.analyzer import AnalyzerMapLayout
+    from src.db.database import async_session
+
+    async with async_session() as session:
+        row = (
+            await session.execute(
+                select(AnalyzerMapLayout)
+                .where(
+                    AnalyzerMapLayout.novel_id == novel_id,
+                    AnalyzerMapLayout.chapter_hash == chapter_hash,
+                )
+            )
+        ).scalar_one_or_none()
+    if row:
+        layout_data = row.layout_json  # JSONB,直接为 list
+        terrain_path = row.terrain_path
+        terrain_url = f"/api/novels/{novel_id}/map/terrain" if terrain_path else None
+        cached_satisfaction = row.satisfaction_json or None
+        return layout_data, row.layout_mode, terrain_url, cached_satisfaction
 
     if not locations:
         return [], "hierarchy", None, None
@@ -290,19 +277,21 @@ async def _compute_or_load_layout(
     terrain_url = f"/api/novels/{novel_id}/map/terrain" if terrain_path else None
 
     # Load quality baseline (from previous analysis) and compute diff
-    conn = await get_connection()
-    try:
+    from sqlalchemy import delete as sa_delete, select
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from app.models.analyzer import AnalyzerMapLayout
+    from src.db.database import async_session
+
+    async with async_session() as session:
         # Check for baseline row saved during invalidation
-        result = await conn.execute(
-            text(
-                "SELECT satisfaction_json FROM analyzer_map_layouts "
-                "WHERE novel_id = :novel_id AND chapter_hash = '__baseline__'"
-            ),
-            {"novel_id": novel_id},
+        baseline = await session.scalar(
+            select(AnalyzerMapLayout.satisfaction_json).where(
+                AnalyzerMapLayout.novel_id == novel_id,
+                AnalyzerMapLayout.chapter_hash == "__baseline__",
+            )
         )
-        baseline_row = result.fetchone()
-        if baseline_row and baseline_row[0] and satisfaction:
-            baseline = baseline_row[0]  # JSONB,直接为 dict
+        if baseline and satisfaction:
             # Compute quality diff
             old_sat = baseline.get("total_satisfaction", 0)
             new_sat = satisfaction.get("total_satisfaction", 0)
@@ -314,42 +303,36 @@ async def _compute_or_load_layout(
                 "satisfaction_delta": round(new_sat - old_sat, 4),
                 "constraints_delta": new_cnt - old_cnt,
             }
-            # Clean up baseline row
-            await conn.execute(
-                text(
-                    "DELETE FROM analyzer_map_layouts "
-                    "WHERE novel_id = :novel_id AND chapter_hash = '__baseline__'"
-                ),
-                {"novel_id": novel_id},
+        # Clean up baseline row
+        await session.execute(
+            sa_delete(AnalyzerMapLayout).where(
+                AnalyzerMapLayout.novel_id == novel_id,
+                AnalyzerMapLayout.chapter_hash == "__baseline__",
             )
+        )
 
         # Cache the result (including satisfaction for quality baseline tracking)
-        await conn.execute(
-            jsonb_bind(
-                """
-                INSERT INTO analyzer_map_layouts
-                    (novel_id, chapter_hash, layout_json, layout_mode, terrain_path, satisfaction_json, created_at)
-                VALUES (:novel_id, :chapter_hash, :layout_json, :layout_mode, :terrain_path, :satisfaction_json, NOW())
-                ON CONFLICT (novel_id, chapter_hash)
-                DO UPDATE SET layout_json=EXCLUDED.layout_json, layout_mode=EXCLUDED.layout_mode,
-                              terrain_path=EXCLUDED.terrain_path, satisfaction_json=EXCLUDED.satisfaction_json,
-                              created_at=NOW()
-                """,
-                "layout_json",
-                "satisfaction_json",
-            ),
-            {
-                "novel_id": novel_id,
-                "chapter_hash": chapter_hash,
-                "layout_json": layout_data,
-                "layout_mode": layout_mode,
-                "terrain_path": terrain_path,
-                "satisfaction_json": satisfaction,
-            },
+        await session.execute(
+            pg_insert(AnalyzerMapLayout)
+            .values(
+                novel_id=novel_id,
+                chapter_hash=chapter_hash,
+                layout_json=layout_data,
+                layout_mode=layout_mode,
+                terrain_path=terrain_path,
+                satisfaction_json=satisfaction,
+            )
+            .on_conflict_do_update(
+                index_elements=["novel_id", "chapter_hash"],
+                set_={
+                    "layout_json": layout_data,
+                    "layout_mode": layout_mode,
+                    "terrain_path": terrain_path,
+                    "satisfaction_json": satisfaction,
+                },
+            )
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
     return layout_data, layout_mode, terrain_url, satisfaction
 

@@ -1,8 +1,10 @@
-"""CRUD operations for analyzer_chapter_facts table."""
+"""CRUD operations for analyzer_chapter_facts table (ORM)."""
 
-from sqlalchemy import text
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from src.db.database import get_connection, jsonb_bind
+from app.models.analyzer import AnalyzerChapterFact
+from src.db.database import async_session
 from src.models.chapter_fact import ChapterFact
 
 
@@ -20,67 +22,60 @@ async def insert_chapter_fact(
     segment_count: int = 1,
 ) -> None:
     """Insert or replace a chapter fact record."""
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            jsonb_bind(
-                """
-                INSERT INTO analyzer_chapter_facts
-                    (novel_id, chapter_id, fact_json, llm_model, extraction_ms,
-                     input_tokens, output_tokens, cost_usd, cost_cny,
-                     is_truncated, segment_count)
-                VALUES (:novel_id, :chapter_id, :fact_json, :llm_model, :extraction_ms,
-                        :input_tokens, :output_tokens, :cost_usd, :cost_cny,
-                        :is_truncated, :segment_count)
-                ON CONFLICT(novel_id, chapter_id) DO UPDATE SET
-                    fact_json = EXCLUDED.fact_json,
-                    llm_model = EXCLUDED.llm_model,
-                    extraction_ms = EXCLUDED.extraction_ms,
-                    input_tokens = EXCLUDED.input_tokens,
-                    output_tokens = EXCLUDED.output_tokens,
-                    cost_usd = EXCLUDED.cost_usd,
-                    cost_cny = EXCLUDED.cost_cny,
-                    is_truncated = EXCLUDED.is_truncated,
-                    segment_count = EXCLUDED.segment_count,
-                    extracted_at = NOW()
-                """,
-                "fact_json",
-            ),
-            {
-                "novel_id": novel_id,
-                "chapter_id": chapter_id,
-                "fact_json": fact.model_dump(),
-                "llm_model": llm_model,
-                "extraction_ms": extraction_ms,
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-                "cost_usd": cost_usd,
-                "cost_cny": cost_cny,
-                "is_truncated": is_truncated,
-                "segment_count": segment_count,
-            },
-        )
-        await conn.commit()
-    finally:
-        await conn.close()
+    values = {
+        "novel_id": novel_id,
+        "chapter_id": chapter_id,
+        "fact_json": fact.model_dump(),
+        "llm_model": llm_model,
+        "extraction_ms": extraction_ms,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cost_usd": cost_usd,
+        "cost_cny": cost_cny,
+        "is_truncated": is_truncated,
+        "segment_count": segment_count,
+    }
+    stmt = pg_insert(AnalyzerChapterFact).values(**values)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[AnalyzerChapterFact.novel_id, AnalyzerChapterFact.chapter_id],
+        set_={
+            "fact_json": stmt.excluded.fact_json,
+            "llm_model": stmt.excluded.llm_model,
+            "extraction_ms": stmt.excluded.extraction_ms,
+            "input_tokens": stmt.excluded.input_tokens,
+            "output_tokens": stmt.excluded.output_tokens,
+            "cost_usd": stmt.excluded.cost_usd,
+            "cost_cny": stmt.excluded.cost_cny,
+            "is_truncated": stmt.excluded.is_truncated,
+            "segment_count": stmt.excluded.segment_count,
+            "extracted_at": func.now(),
+        },
+    )
+    async with async_session() as session:
+        await session.execute(stmt)
+        await session.commit()
 
 
 async def get_chapter_fact(novel_id: str, chapter_id: int) -> dict | None:
     """Retrieve a single chapter fact. Returns parsed dict or None."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT fact_json, llm_model, extracted_at, extraction_ms,
-                       input_tokens, output_tokens, cost_usd, cost_cny
-                FROM analyzer_chapter_facts
-                WHERE novel_id = :novel_id AND chapter_id = :chapter_id
-                """
-            ),
-            {"novel_id": novel_id, "chapter_id": chapter_id},
-        )
-        row = result.fetchone()
+    async with async_session() as session:
+        row = (
+            await session.execute(
+                select(
+                    AnalyzerChapterFact.fact_json,
+                    AnalyzerChapterFact.llm_model,
+                    AnalyzerChapterFact.extracted_at,
+                    AnalyzerChapterFact.extraction_ms,
+                    AnalyzerChapterFact.input_tokens,
+                    AnalyzerChapterFact.output_tokens,
+                    AnalyzerChapterFact.cost_usd,
+                    AnalyzerChapterFact.cost_cny,
+                ).where(
+                    AnalyzerChapterFact.novel_id == novel_id,
+                    AnalyzerChapterFact.chapter_id == chapter_id,
+                )
+            )
+        ).first()
         if row is None:
             return None
         d = dict(row._mapping)
@@ -94,90 +89,66 @@ async def get_chapter_fact(novel_id: str, chapter_id: int) -> dict | None:
             "cost_usd": d["cost_usd"] or 0.0,
             "cost_cny": d["cost_cny"] or 0.0,
         }
-    finally:
-        await conn.close()
 
 
 async def get_all_chapter_facts(novel_id: str) -> list[dict]:
     """Retrieve all chapter facts for a novel, ordered by chapter_id."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT chapter_id, fact_json, llm_model, extracted_at, extraction_ms,
-                       input_tokens, output_tokens, cost_usd, cost_cny,
-                       is_truncated, segment_count
-                FROM analyzer_chapter_facts
-                WHERE novel_id = :novel_id
-                ORDER BY chapter_id
-                """
-            ),
-            {"novel_id": novel_id},
-        )
+    async with async_session() as session:
+        rows = (
+            await session.execute(
+                select(AnalyzerChapterFact)
+                .where(AnalyzerChapterFact.novel_id == novel_id)
+                .order_by(AnalyzerChapterFact.chapter_id)
+            )
+        ).scalars().all()
         out = []
-        for row in result.fetchall():
-            d = dict(row._mapping)
+        for f in rows:
             out.append(
                 {
-                    "chapter_id": d["chapter_id"],
-                    "fact": d["fact_json"],
-                    "llm_model": d["llm_model"],
-                    "extracted_at": d["extracted_at"],
-                    "extraction_ms": d["extraction_ms"],
-                    "input_tokens": d["input_tokens"] or 0,
-                    "output_tokens": d["output_tokens"] or 0,
-                    "cost_usd": d["cost_usd"] or 0.0,
-                    "cost_cny": d["cost_cny"] or 0.0,
-                    "is_truncated": bool(d["is_truncated"]) if d["is_truncated"] is not None else False,
-                    "segment_count": d["segment_count"] or 1,
+                    "chapter_id": f.chapter_id,
+                    "fact": f.fact_json,
+                    "llm_model": f.llm_model,
+                    "extracted_at": f.extracted_at,
+                    "extraction_ms": f.extraction_ms,
+                    "input_tokens": f.input_tokens or 0,
+                    "output_tokens": f.output_tokens or 0,
+                    "cost_usd": f.cost_usd or 0.0,
+                    "cost_cny": f.cost_cny or 0.0,
+                    "is_truncated": bool(f.is_truncated) if f.is_truncated is not None else False,
+                    "segment_count": f.segment_count or 1,
                 }
             )
         return out
-    finally:
-        await conn.close()
 
 
 async def update_scenes(
     novel_id: str, chapter_id: int, scenes: list[dict]
 ) -> None:
     """Store LLM-extracted scenes for a chapter."""
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            jsonb_bind(
-                """
-                UPDATE analyzer_chapter_facts SET scenes_json = :scenes_json
-                WHERE novel_id = :novel_id AND chapter_id = :chapter_id
-                """,
-                "scenes_json",
-            ),
-            {"scenes_json": scenes, "novel_id": novel_id, "chapter_id": chapter_id},
+    async with async_session() as session:
+        await session.execute(
+            update(AnalyzerChapterFact)
+            .where(
+                AnalyzerChapterFact.novel_id == novel_id,
+                AnalyzerChapterFact.chapter_id == chapter_id,
+            )
+            .values(scenes_json=scenes)
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
 
 async def get_chapter_scenes(novel_id: str, chapter_id: int) -> list[dict] | None:
     """Retrieve LLM-extracted scenes for a chapter. Returns list or None."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT scenes_json FROM analyzer_chapter_facts
-                WHERE novel_id = :novel_id AND chapter_id = :chapter_id
-                """
-            ),
-            {"novel_id": novel_id, "chapter_id": chapter_id},
-        )
-        row = result.fetchone()
-        if row is None or row[0] is None:
-            return None
-        return row[0]
-    finally:
-        await conn.close()
+    async with async_session() as session:
+        scenes = (
+            await session.execute(
+                select(AnalyzerChapterFact.scenes_json).where(
+                    AnalyzerChapterFact.novel_id == novel_id,
+                    AnalyzerChapterFact.chapter_id == chapter_id,
+                )
+            )
+        ).scalar_one_or_none()
+        return scenes
 
 
 async def get_all_scenes(novel_id: str) -> list[dict]:
@@ -188,51 +159,42 @@ async def get_all_scenes(novel_id: str) -> list[dict]:
     are included.  The list is ordered by chapter_id, then by the scene's
     original index within the chapter.
     """
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT chapter_id, scenes_json FROM analyzer_chapter_facts
-                WHERE novel_id = :novel_id AND scenes_json IS NOT NULL
-                ORDER BY chapter_id
-                """
-            ),
-            {"novel_id": novel_id},
-        )
+    async with async_session() as session:
+        rows = (
+            await session.execute(
+                select(AnalyzerChapterFact.chapter_id, AnalyzerChapterFact.scenes_json)
+                .where(
+                    AnalyzerChapterFact.novel_id == novel_id,
+                    AnalyzerChapterFact.scenes_json.is_not(None),
+                )
+                .order_by(AnalyzerChapterFact.chapter_id)
+            )
+        ).all()
         out: list[dict] = []
-        for row in result.fetchall():
-            scenes = row[1]
+        for chapter_id, scenes in rows:
             for idx, scene in enumerate(scenes):
-                scene["chapter"] = row[0]
+                scene["chapter"] = chapter_id
                 scene.setdefault("index", idx)
                 out.append(scene)
         return out
-    finally:
-        await conn.close()
 
 
 async def delete_chapter_facts(
     novel_id: str, chapter_ids: list[int] | None = None
 ) -> None:
     """Delete chapter facts. If chapter_ids is None, delete all for the novel."""
-    conn = await get_connection()
-    try:
+    async with async_session() as session:
         if chapter_ids is None:
-            await conn.execute(
-                text("DELETE FROM analyzer_chapter_facts WHERE novel_id = :novel_id"),
-                {"novel_id": novel_id},
+            await session.execute(
+                delete(AnalyzerChapterFact).where(
+                    AnalyzerChapterFact.novel_id == novel_id
+                )
             )
         else:
-            ids = {f"cid{i}": cid for i, cid in enumerate(chapter_ids)}
-            placeholders = ",".join(f":{k}" for k in ids)
-            await conn.execute(
-                text(
-                    f"DELETE FROM analyzer_chapter_facts "
-                    f"WHERE novel_id = :novel_id AND chapter_id IN ({placeholders})"
-                ),
-                {"novel_id": novel_id, **ids},
+            await session.execute(
+                delete(AnalyzerChapterFact).where(
+                    AnalyzerChapterFact.novel_id == novel_id,
+                    AnalyzerChapterFact.chapter_id.in_(chapter_ids),
+                )
             )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()

@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json
 from src.db import chapter_fact_store, chapter_store
-from ._patterns import _DIALOGUE_STARTERS, _count_dialogue, _is_dialogue, _scene_cache
+from ._patterns import _scene_cache
 from .segmentation import _split_into_scenes
 
 

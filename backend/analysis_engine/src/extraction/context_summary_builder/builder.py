@@ -1,7 +1,6 @@
 from src.db.chapter_fact_store import get_all_chapter_facts
 from src.infra.context_budget import get_budget
 from src.models.chapter_fact import ChapterFact
-from src.models.world_structure import WorldStructure
 import logging
 logger = logging.getLogger("src.extraction/context_summary_builder")
 _ACTIVE_WINDOW = 20

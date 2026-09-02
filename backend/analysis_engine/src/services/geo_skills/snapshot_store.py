@@ -18,8 +18,6 @@ import logging
 import time
 from collections import Counter
 
-from sqlalchemy import text
-
 from src.services.geo_skills.snapshot import (
     HierarchyMetrics,
     HierarchySnapshot,
@@ -74,7 +72,11 @@ class SnapshotStore:
         tag: str = "",
     ) -> None:
         """Save a snapshot version. Computes and stores metrics."""
-        from src.db.database import get_connection, jsonb_bind
+        from sqlalchemy import func
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        from app.models.analyzer import AnalyzerHierarchySnapshot
+        from src.db.database import async_session
 
         metrics = HierarchyMetrics.compute(snapshot)
         snap_data = _snapshot_data(snapshot)
@@ -88,130 +90,111 @@ class SnapshotStore:
             "depth_distribution": metrics.depth_distribution,
         }
 
-        conn = await get_connection()
-        try:
-            await conn.execute(
-                jsonb_bind(
-                    """
-                    INSERT INTO analyzer_hierarchy_snapshots
-                        (novel_id, version, tag, snapshot_json, metrics_json)
-                    VALUES (:novel_id, :version, :tag, :snapshot_json, :metrics_json)
-                    ON CONFLICT (novel_id, version) DO UPDATE SET
-                        tag = EXCLUDED.tag,
-                        snapshot_json = EXCLUDED.snapshot_json,
-                        metrics_json = EXCLUDED.metrics_json,
-                        created_at = NOW()
-                    """,
-                    "snapshot_json",
-                    "metrics_json",
-                ),
-                {
-                    "novel_id": novel_id,
-                    "version": snapshot.version,
-                    "tag": tag,
-                    "snapshot_json": snap_data,
-                    "metrics_json": metrics_data,
-                },
+        async with async_session() as session:
+            await session.execute(
+                pg_insert(AnalyzerHierarchySnapshot)
+                .values(
+                    novel_id=novel_id,
+                    version=snapshot.version,
+                    tag=tag,
+                    snapshot_json=snap_data,
+                    metrics_json=metrics_data,
+                )
+                .on_conflict_do_update(
+                    index_elements=["novel_id", "version"],
+                    set_={
+                        "tag": tag,
+                        "snapshot_json": snap_data,
+                        "metrics_json": metrics_data,
+                        "created_at": func.now(),
+                    },
+                )
             )
-            await conn.commit()
-            logger.info(
-                "Snapshot saved: novel=%s v%d tag=%s %s",
-                novel_id[:8], snapshot.version, tag, metrics.summary(),
-            )
-        finally:
-            await conn.close()
+            await session.commit()
+        logger.info(
+            "Snapshot saved: novel=%s v%d tag=%s %s",
+            novel_id[:8], snapshot.version, tag, metrics.summary(),
+        )
 
     async def load_latest(self, novel_id: str) -> HierarchySnapshot | None:
         """Load the latest snapshot version."""
-        from src.db.database import get_connection
+        from sqlalchemy import select
 
-        conn = await get_connection()
-        try:
-            result = await conn.execute(
-                text(
-                    "SELECT snapshot_json FROM analyzer_hierarchy_snapshots "
-                    "WHERE novel_id = :novel_id ORDER BY version DESC LIMIT 1"
-                ),
-                {"novel_id": novel_id},
+        from app.models.analyzer import AnalyzerHierarchySnapshot
+        from src.db.database import async_session
+
+        async with async_session() as session:
+            row = await session.scalar(
+                select(AnalyzerHierarchySnapshot.snapshot_json)
+                .where(AnalyzerHierarchySnapshot.novel_id == novel_id)
+                .order_by(AnalyzerHierarchySnapshot.version.desc())
+                .limit(1)
             )
-            row = result.fetchone()
-            if not row:
-                return None
-            return _deserialize_snapshot(row[0])
-        finally:
-            await conn.close()
+        return _deserialize_snapshot(row) if row else None
 
     async def load_version(
         self, novel_id: str, version: int,
     ) -> HierarchySnapshot | None:
         """Load a specific snapshot version."""
-        from src.db.database import get_connection
+        from sqlalchemy import select
 
-        conn = await get_connection()
-        try:
-            result = await conn.execute(
-                text(
-                    "SELECT snapshot_json FROM analyzer_hierarchy_snapshots "
-                    "WHERE novel_id = :novel_id AND version = :version"
-                ),
-                {"novel_id": novel_id, "version": version},
+        from app.models.analyzer import AnalyzerHierarchySnapshot
+        from src.db.database import async_session
+
+        async with async_session() as session:
+            row = await session.scalar(
+                select(AnalyzerHierarchySnapshot.snapshot_json).where(
+                    AnalyzerHierarchySnapshot.novel_id == novel_id,
+                    AnalyzerHierarchySnapshot.version == version,
+                )
             )
-            row = result.fetchone()
-            if not row:
-                return None
-            return _deserialize_snapshot(row[0])
-        finally:
-            await conn.close()
+        return _deserialize_snapshot(row) if row else None
 
     async def list_versions(self, novel_id: str) -> list[dict]:
         """List all snapshot versions with metrics (for paper tracking)."""
-        from src.db.database import get_connection
+        from sqlalchemy import select
 
-        conn = await get_connection()
-        try:
-            result = await conn.execute(
-                text(
-                    "SELECT version, tag, metrics_json, created_at "
-                    "FROM analyzer_hierarchy_snapshots "
-                    "WHERE novel_id = :novel_id ORDER BY version"
-                ),
-                {"novel_id": novel_id},
-            )
-            return [
-                {
-                    "version": r[0],
-                    "tag": r[1],
-                    "metrics": r[2],
-                    "created_at": r[3],
-                }
-                for r in result.fetchall()
-            ]
-        finally:
-            await conn.close()
+        from app.models.analyzer import AnalyzerHierarchySnapshot
+        from src.db.database import async_session
+
+        async with async_session() as session:
+            rows = (
+                await session.execute(
+                    select(
+                        AnalyzerHierarchySnapshot.version,
+                        AnalyzerHierarchySnapshot.tag,
+                        AnalyzerHierarchySnapshot.metrics_json,
+                        AnalyzerHierarchySnapshot.created_at,
+                    )
+                    .where(AnalyzerHierarchySnapshot.novel_id == novel_id)
+                    .order_by(AnalyzerHierarchySnapshot.version)
+                )
+            ).all()
+        return [
+            {"version": r.version, "tag": r.tag, "metrics": r.metrics_json, "created_at": r.created_at}
+            for r in rows
+        ]
 
     async def rollback(self, novel_id: str, version: int) -> HierarchySnapshot | None:
         """Rollback to a specific version by loading it and saving as new latest.
 
         Does NOT delete later versions — they remain for comparison.
         """
-        from src.db.database import get_connection
+        from sqlalchemy import func, select
+
+        from app.models.analyzer import AnalyzerHierarchySnapshot
+        from src.db.database import async_session
 
         snap = await self.load_version(novel_id, version)
         if not snap:
             return None
         # Get current max version
-        conn = await get_connection()
-        try:
-            result = await conn.execute(
-                text(
-                    "SELECT MAX(version) FROM analyzer_hierarchy_snapshots "
-                    "WHERE novel_id = :novel_id"
-                ),
-                {"novel_id": novel_id},
+        async with async_session() as session:
+            max_v = await session.scalar(
+                select(func.max(AnalyzerHierarchySnapshot.version)).where(
+                    AnalyzerHierarchySnapshot.novel_id == novel_id
+                )
             )
-            max_v = result.scalar_one()
-        finally:
-            await conn.close()
 
         # Save as new version with rollback tag
         new_snap = HierarchySnapshot(
@@ -239,8 +222,11 @@ async def snapshot_from_world_structure(novel_id: str) -> HierarchySnapshot:
 
     This is the bridge between old system and new snapshot system.
     """
+    from sqlalchemy import select
+
+    from app.models.analyzer import AnalyzerChapterFact
     from src.db import world_structure_store
-    from src.db.database import get_connection
+    from src.db.database import async_session
     from src.extraction.fact_validator import _is_generic_location
     from src.services.world_structure_agent import _get_suffix_rank, TIER_ORDER
 
@@ -254,26 +240,21 @@ async def snapshot_from_world_structure(novel_id: str) -> HierarchySnapshot:
         )
 
     # Build frequency and chapter data from chapter facts
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                "SELECT fact_json FROM analyzer_chapter_facts "
-                "WHERE novel_id = :novel_id ORDER BY chapter_id"
-            ),
-            {"novel_id": novel_id},
-        )
-        rows = result.fetchall()
-    finally:
-        await conn.close()
+    async with async_session() as session:
+        rows = (
+            await session.execute(
+                select(AnalyzerChapterFact.fact_json)
+                .where(AnalyzerChapterFact.novel_id == novel_id)
+                .order_by(AnalyzerChapterFact.chapter_id)
+            )
+        ).scalars().all()
 
     loc_freq: Counter = Counter()
     chapter_settings: dict[int, str] = {}
     location_chapters: dict[str, list[int]] = {}
     tiers = ws.location_tiers if ws.location_tiers else {}
 
-    for row in rows:
-        data = row[0]  # fact_json(JSONB,直接为 dict)
+    for data in rows:
         ch_id = data.get("chapter_id", 0)
         locations = data.get("locations", [])
         for loc in locations:

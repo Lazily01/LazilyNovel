@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import logging
 
-from sqlalchemy import text
+from sqlalchemy import delete as sa_delete, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from src.db.database import get_connection, jsonb_bind
+from app.models.analyzer import AnalyzerLayerLayout, AnalyzerWorldStructure
+from src.db.database import async_session
 from src.models.world_structure import Portal, WorldStructure
 
 logger = logging.getLogger(__name__)
@@ -42,55 +44,47 @@ async def save(novel_id: str, structure: WorldStructure) -> None:
             broken, novel_id,
         )
 
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            jsonb_bind(
-                """
-                INSERT INTO analyzer_world_structures (novel_id, structure_json, updated_at)
-                VALUES (:novel_id, :structure_json, NOW())
-                ON CONFLICT(novel_id) DO UPDATE SET
-                    structure_json = EXCLUDED.structure_json,
-                    updated_at = NOW()
-                """,
-                "structure_json",
-            ),
-            {"novel_id": novel_id, "structure_json": structure.model_dump()},
-        )
-        await conn.commit()
-    finally:
-        await conn.close()
+    stmt = pg_insert(AnalyzerWorldStructure).values(
+        novel_id=novel_id,
+        structure_json=structure.model_dump(),
+        updated_at=func.now(),
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["novel_id"],
+        set_={
+            "structure_json": stmt.excluded.structure_json,
+            "updated_at": func.now(),
+        },
+    )
+    async with async_session() as session:
+        await session.execute(stmt)
+        await session.commit()
 
 
 async def load(novel_id: str) -> WorldStructure | None:
     """Load the world structure for a novel. Returns Pydantic model or None."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                "SELECT structure_json FROM analyzer_world_structures WHERE novel_id = :novel_id"
-            ),
-            {"novel_id": novel_id},
-        )
-        row = result.fetchone()
+    async with async_session() as session:
+        row = (
+            await session.execute(
+                select(AnalyzerWorldStructure.structure_json).where(
+                    AnalyzerWorldStructure.novel_id == novel_id
+                )
+            )
+        ).fetchone()
         if row is None:
             return None
         return WorldStructure.model_validate(row[0])
-    finally:
-        await conn.close()
 
 
 async def delete(novel_id: str) -> None:
     """Delete the world structure for a novel."""
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text("DELETE FROM analyzer_world_structures WHERE novel_id = :novel_id"),
-            {"novel_id": novel_id},
+    async with async_session() as session:
+        await session.execute(
+            sa_delete(AnalyzerWorldStructure).where(
+                AnalyzerWorldStructure.novel_id == novel_id
+            )
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
 
 async def save_layer_layout(
@@ -102,53 +96,47 @@ async def save_layer_layout(
     terrain_path: str | None = None,
 ) -> None:
     """Insert or update a cached layer layout."""
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            jsonb_bind(
-                """
-                INSERT INTO analyzer_layer_layouts
-                    (novel_id, layer_id, chapter_hash, layout_json, layout_mode, terrain_path)
-                VALUES (:novel_id, :layer_id, :chapter_hash, :layout_json, :layout_mode, :terrain_path)
-                ON CONFLICT(novel_id, layer_id, chapter_hash) DO UPDATE SET
-                    layout_json = EXCLUDED.layout_json,
-                    layout_mode = EXCLUDED.layout_mode,
-                    terrain_path = EXCLUDED.terrain_path,
-                    created_at = NOW()
-                """,
-                "layout_json",
-            ),
-            {
-                "novel_id": novel_id,
-                "layer_id": layer_id,
-                "chapter_hash": chapter_hash,
-                "layout_json": layout_json,
-                "layout_mode": layout_mode,
-                "terrain_path": terrain_path,
-            },
-        )
-        await conn.commit()
-    finally:
-        await conn.close()
+    stmt = pg_insert(AnalyzerLayerLayout).values(
+        novel_id=novel_id,
+        layer_id=layer_id,
+        chapter_hash=chapter_hash,
+        layout_json=layout_json,
+        layout_mode=layout_mode,
+        terrain_path=terrain_path,
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["novel_id", "layer_id", "chapter_hash"],
+        set_={
+            "layout_json": stmt.excluded.layout_json,
+            "layout_mode": stmt.excluded.layout_mode,
+            "terrain_path": stmt.excluded.terrain_path,
+            "created_at": func.now(),
+        },
+    )
+    async with async_session() as session:
+        await session.execute(stmt)
+        await session.commit()
 
 
 async def load_layer_layout(
     novel_id: str, layer_id: str, chapter_hash: str
 ) -> dict | None:
     """Load a cached layer layout. Returns parsed dict or None."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT layout_json, layout_mode, terrain_path, created_at
-                FROM analyzer_layer_layouts
-                WHERE novel_id = :novel_id AND layer_id = :layer_id AND chapter_hash = :chapter_hash
-                """
-            ),
-            {"novel_id": novel_id, "layer_id": layer_id, "chapter_hash": chapter_hash},
-        )
-        row = result.fetchone()
+    async with async_session() as session:
+        row = (
+            await session.execute(
+                select(
+                    AnalyzerLayerLayout.layout_json,
+                    AnalyzerLayerLayout.layout_mode,
+                    AnalyzerLayerLayout.terrain_path,
+                    AnalyzerLayerLayout.created_at,
+                ).where(
+                    AnalyzerLayerLayout.novel_id == novel_id,
+                    AnalyzerLayerLayout.layer_id == layer_id,
+                    AnalyzerLayerLayout.chapter_hash == chapter_hash,
+                )
+            )
+        ).fetchone()
         if row is None:
             return None
         d = dict(row._mapping)
@@ -158,21 +146,15 @@ async def load_layer_layout(
             "terrain_path": d["terrain_path"],
             "created_at": d["created_at"],
         }
-    finally:
-        await conn.close()
 
 
 async def delete_layer_layouts(novel_id: str) -> None:
     """Delete all cached layer layouts for a novel (cache invalidation)."""
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text("DELETE FROM analyzer_layer_layouts WHERE novel_id = :novel_id"),
-            {"novel_id": novel_id},
+    async with async_session() as session:
+        await session.execute(
+            sa_delete(AnalyzerLayerLayout).where(AnalyzerLayerLayout.novel_id == novel_id)
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
 
 def _apply_overrides(ws: WorldStructure, overrides: list[dict]) -> WorldStructure:

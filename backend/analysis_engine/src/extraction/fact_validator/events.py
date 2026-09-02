@@ -1,11 +1,8 @@
 from src.models.chapter_fact import (
-    ChapterFact,
     CharacterFact,
     EventFact,
     ItemEventFact,
     OrgEventFact,
-    RelationshipFact,
-    SpatialRelationship,
     WorldDeclaration,
 )
 from ._data import _NAME_MIN_LEN, _NAME_MIN_LEN_OTHER, _VALID_CONFIDENCE, _VALID_EVENT_TYPES, _VALID_IMPORTANCE, _VALID_ITEM_ACTIONS, _VALID_ORG_ACTIONS

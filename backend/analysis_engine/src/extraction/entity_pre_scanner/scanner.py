@@ -1,8 +1,9 @@
 from __future__ import annotations
 import asyncio
-from sqlalchemy import text
+from sqlalchemy import select
+from app.models.analyzer import AnalyzerChapter
 from src.db import entity_dictionary_store
-from src.db.database import get_connection
+from src.db.database import async_session
 from src.models.entity_dict import EntityDictEntry
 import logging
 logger = logging.getLogger("src.extraction/entity_pre_scanner")
@@ -100,24 +101,16 @@ class EntityPreScanner(Phase1Mixin, LlmMixin, MergeMixin):
             titles = [c.get("title") or "" for c in pg_chapters]
             return chapters, titles
 
-        conn = await get_connection()
-        try:
-            result = await conn.execute(
-                text(
-                    """
-                    SELECT title, content FROM analyzer_chapters
-                    WHERE novel_id = :novel_id
-                    ORDER BY chapter_num
-                    """
-                ),
-                {"novel_id": novel_id},
+        async with async_session() as session:
+            result = await session.execute(
+                select(AnalyzerChapter.title, AnalyzerChapter.content)
+                .where(AnalyzerChapter.novel_id == novel_id)
+                .order_by(AnalyzerChapter.chapter_num)
             )
             rows = result.fetchall()
             chapters = [row._mapping["content"] for row in rows]
             titles = [row._mapping["title"] for row in rows]
             return chapters, titles
-        finally:
-            await conn.close()
 
     # ------------------------------------------------------------------
     # Phase 1: Statistical scan (all sync, run via to_thread)

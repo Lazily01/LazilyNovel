@@ -1,6 +1,5 @@
 from __future__ import annotations
 import json
-from dataclasses import dataclass, field
 from src.models.chapter_fact import ChapterFact, CharacterFact
 _SEGMENT_THRESHOLD_2 = 7000   # >7000 chars -> split into 2 segments
 _SEGMENT_THRESHOLD_3 = 12000  # >12000 chars -> split into 3 segments

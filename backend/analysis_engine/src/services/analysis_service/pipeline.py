@@ -6,7 +6,7 @@ import time
 
 from src.db import analysis_task_store, chapter_fact_store, entity_dictionary_store
 from src.db import novel_store, world_structure_store
-from src.db.database import get_connection
+from src.db.database import async_session
 from src.extraction.chapter_fact_extractor import ExtractionError
 from src.extraction.fact_validator import FactValidator
 from src.extraction.name_resolver import NameResolver
@@ -478,10 +478,10 @@ class PipelineMixin:
                 try:
                     fact_data = fact.model_dump()
                     fact_summary = embedding_service.build_fact_summary(fact_data)
-                    embedding_service.index_chapter(
+                    await embedding_service.index_chapter(
                         novel_id, chapter_num, chapter["content"], fact_summary
                     )
-                    embedding_service.index_entities_from_fact(
+                    await embedding_service.index_entities_from_fact(
                         novel_id, chapter_num, fact_data
                     )
                 except embedding_service.EmbeddingDimensionError:
@@ -718,16 +718,15 @@ class PipelineMixin:
             if novel_row and not novel_row.get("synopsis"):
                 from src.extraction.synopsis_generator import SynopsisGenerator
 
-                from sqlalchemy import text
+                from sqlalchemy import select
 
-                conn_syn = await get_connection()
-                try:
-                    cur = await conn_syn.execute(
-                        text(
-                            "SELECT fact_json FROM analyzer_chapter_facts "
-                            "WHERE novel_id = :novel_id"
-                        ),
-                        {"novel_id": novel_id},
+                from app.models.analyzer import AnalyzerChapterFact, AnalyzerNovel
+
+                async with async_session() as session:
+                    cur = await session.execute(
+                        select(AnalyzerChapterFact.fact_json).where(
+                            AnalyzerChapterFact.novel_id == novel_id
+                        )
                     )
                     fact_rows = cur.fetchall()
                     events, characters, locations = [], set(), set()
@@ -756,14 +755,11 @@ class PipelineMixin:
                         main_locations=sorted(locations)[:15],
                     ), timeout=120)
                     if synopsis:
-                        await conn_syn.execute(
-                            text("UPDATE analyzer_novels SET synopsis = :synopsis WHERE id = :id"),
-                            {"synopsis": synopsis, "id": novel_id},
-                        )
-                        await conn_syn.commit()
-                        logger.info("Synopsis auto-generated for novel %s", novel_id)
-                finally:
-                    await conn_syn.close()
+                        novel = await session.get(AnalyzerNovel, novel_id)
+                        if novel:
+                            novel.synopsis = synopsis
+                            await session.commit()
+                            logger.info("Synopsis auto-generated for novel %s", novel_id)
         except asyncio.TimeoutError:
             logger.warning("Synopsis auto-generation timed out (>120s), skipping")
         except Exception as e:
