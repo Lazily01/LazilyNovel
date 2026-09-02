@@ -13,37 +13,8 @@ from src.db.database import async_session
 
 _DEFAULT_MONTHLY_BUDGET_CNY = 50.0
 
-# ── Pricing per 1M tokens (USD) ─────────────────────
-
-_PRICING: dict[str, tuple[float, float]] = {
-    # (input_per_1m, output_per_1m) in USD
-    "deepseek-chat": (0.27, 1.10),
-    "deepseek-reasoner": (0.55, 2.19),
-    "gpt-4o-mini": (0.15, 0.60),
-    "gpt-4o": (2.50, 10.00),
-    "gpt-4.1-mini": (0.40, 1.60),
-    "gpt-4.1-nano": (0.10, 0.40),
-    "MiniMax-M2.7": (0.14, 1.10),
-    "MiniMax-M2.5": (0.14, 1.10),
-    "qwen-plus": (0.28, 0.83),
-    "moonshot-v1-auto": (0.69, 0.69),
-    "glm-4-flash": (0.0, 0.0),
-}
-
-_DEFAULT_PRICING = (0.50, 1.50)  # conservative fallback
-
-
-def get_pricing(model: str) -> tuple[float, float]:
-    """Get (input_per_1m, output_per_1m) pricing for a model."""
-    # Try exact match first
-    if model in _PRICING:
-        return _PRICING[model]
-    # Try prefix match (e.g., "deepseek-chat-v2" → "deepseek-chat")
-    for key, pricing in _PRICING.items():
-        if model.startswith(key.split("-")[0]):
-            return pricing
-    return _DEFAULT_PRICING
-
+# 定价表单一来源：主应用 app.services.pricing（与写作侧成本可视化共享）
+from app.services.pricing import get_pricing
 
 # ── Monthly budget & usage tracking ──────────────────
 

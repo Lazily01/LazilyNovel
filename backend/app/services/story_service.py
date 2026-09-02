@@ -15,6 +15,7 @@ from app.core.storage import ALLOWED_IMAGE_SUFFIXES, storage
 from app.exceptions import BadRequest, NotFound
 from app.models.chapter import Chapter
 from app.models.story import Story, StoryAssetGroup, Volume
+from app.models.usage import UsageLog
 from app.services.chapter_text import count_content_words
 from app.services.paths import (
     asset_group_ref_dir,
@@ -121,11 +122,24 @@ def get_shelf_stats(db: Session, story_ids: list[int] | tuple[int, ...]) -> dict
         .group_by(Chapter.story_id)
         .all()
     )
+    # 成本估算聚合：usage_logs join 章节归属到书（写作成本可视化）
+    cost_rows = (
+        db.query(
+            Chapter.story_id,
+            func.coalesce(func.sum(UsageLog.cost_estimate_cents), 0),
+        )
+        .join(UsageLog, UsageLog.chapter_id == Chapter.id)
+        .filter(Chapter.story_id.in_(ids))
+        .group_by(Chapter.story_id)
+        .all()
+    )
+    cost_map = {story_id: int(cost or 0) for story_id, cost in cost_rows}
     return {
         story_id: {
             "chapter_count": int(count),
             "total_words": int(total or 0),
             "last_updated": last_updated,
+            "cost_estimate_cents": cost_map.get(story_id, 0),
         }
         for story_id, count, total, last_updated in rows
     }
@@ -144,6 +158,7 @@ def serialize_story(
         chapter_count = int(stats.get("chapter_count") or 0)
         total_words = int(stats.get("total_words") or 0)
         last_updated = stats.get("last_updated") or story.updated_at
+        cost_estimate_cents = int(stats.get("cost_estimate_cents") or 0)
     else:
         if total_words is None:
             total_words = 0
@@ -153,6 +168,7 @@ def serialize_story(
                 else:
                     total_words += count_content_words(ch.novel_content)
         chapter_count = len(story.chapters)
+        cost_estimate_cents = 0
         last_updated = max(
             (ch.updated_at for ch in story.chapters),
             default=story.updated_at,
@@ -175,10 +191,11 @@ def serialize_story(
         "moods": parse_str_list(story.moods),
         "era": story.era or "",
         "created_at": story.created_at,
-        # 书架统计（企业级信息密度：章节/字数/最近更新）
+        # 书架统计（企业级信息密度：章节/字数/最近更新/估算成本）
         "chapter_count": chapter_count,
         "total_words": total_words,
         "last_updated": last_updated,
+        "cost_estimate_cents": cost_estimate_cents,
     }
 
 

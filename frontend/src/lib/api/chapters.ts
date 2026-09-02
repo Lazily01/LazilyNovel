@@ -67,6 +67,17 @@ export function replaceInChapters(
   });
 }
 
+export interface ChapterUsage {
+  chapter_id: number;
+  total_tokens: number;
+  cost_estimate_cents: number;
+  calls: number;
+}
+
+export function getChapterUsage(chapterId: number): Promise<ChapterUsage> {
+  return request(`/chapters/${chapterId}/usage`);
+}
+
 export function getChapter(chapterId: number): Promise<Chapter> {
   return request(`/api/chapters/${chapterId}`);
 }

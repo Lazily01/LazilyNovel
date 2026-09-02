@@ -30,15 +30,32 @@ async def _sync_written_chapter(story_id: int, chapter_number: int) -> None:
 
     一致性检查不在这里跑：由对话 agent 显式调 check_chapter 工具完成
     （结果对作者可见，且不会重复花钱）。
+
+    两个坑的根治：
+    - 重写章节 = force=True，否则已 completed 的章永不重抽（图谱记旧事实，越写越漂）
+    - 已有任务在跑时 start 会抛 ValueError（连写多章时自动同步会静默丢章）：
+      改为把该章标记回 pending，等当前任务结束后增量分析会重抽它，不丢。
     """
     try:
         from app.services import memory_facts
 
+        active = await memory_facts.get_active_extraction(story_id)
+        if active:
+            # 已有抽取任务在跑：不打断，标记待重抽（下次增量分析覆盖）
+            try:
+                from src.db import analysis_task_store
+
+                await analysis_task_store.update_chapter_analysis_status(
+                    str(story_id), chapter_number, "pending"
+                )
+            except Exception as exc:
+                logger.debug("mark chapter pending failed story=%s ch=%s: %s", story_id, chapter_number, exc)
+            return
         await memory_facts.start_fact_extraction(
             story_id,
             chapter_start=chapter_number,
             chapter_end=chapter_number,
-            force=False,
+            force=True,
         )
     except Exception as exc:
         logger.debug("写后事实同步跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)

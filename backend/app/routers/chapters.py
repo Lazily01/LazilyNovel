@@ -67,6 +67,75 @@ def get_chapter(chapter: Chapter = Depends(get_owned_chapter)):
     return chapter
 
 
+@router.get("/chapters/{chapter_id}/usage")
+def get_chapter_usage(
+    chapter: Chapter = Depends(get_owned_chapter),
+    db: Session = Depends(get_db),
+):
+    """本章的 LLM 用量汇总（写作成本可视化数据源）。"""
+    from sqlalchemy import func, select
+
+    from app.models.usage import UsageLog
+
+    total_tokens, cost_cents, calls = db.execute(
+        select(
+            func.coalesce(func.sum(UsageLog.tokens), 0),
+            func.coalesce(func.sum(UsageLog.cost_estimate_cents), 0),
+            func.count(UsageLog.id),
+        ).where(UsageLog.chapter_id == chapter.id)
+    ).one()
+    return {
+        "chapter_id": chapter.id,
+        "total_tokens": int(total_tokens),
+        "cost_estimate_cents": int(cost_cents),
+        "calls": int(calls),
+    }
+
+
+@story_router.get("/{story_id}/usage")
+def get_story_usage(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """全书 LLM 用量汇总：总计 + 按章明细 + 按天趋势（作品健康数据源）。"""
+    from sqlalchemy import func, select
+
+    from app.models.usage import UsageLog
+
+    totals, cost, calls = db.execute(
+        select(
+            func.coalesce(func.sum(UsageLog.tokens), 0),
+            func.coalesce(func.sum(UsageLog.cost_estimate_cents), 0),
+            func.count(UsageLog.id),
+        ).where(UsageLog.chapter_id.in_(select(Chapter.id).where(Chapter.story_id == story.id)))
+    ).one()
+
+    per_chapter = [
+        {"chapter_id": cid, "tokens": int(t), "cost_estimate_cents": int(c)}
+        for cid, t, c in db.execute(
+            select(
+                UsageLog.chapter_id,
+                func.sum(UsageLog.tokens),
+                func.sum(UsageLog.cost_estimate_cents),
+            )
+            .where(
+                UsageLog.chapter_id.in_(
+                    select(Chapter.id).where(Chapter.story_id == story.id)
+                )
+            )
+            .group_by(UsageLog.chapter_id)
+            .order_by(UsageLog.chapter_id)
+        ).all()
+    ]
+    return {
+        "story_id": story.id,
+        "total_tokens": int(totals),
+        "cost_estimate_cents": int(cost),
+        "calls": int(calls),
+        "per_chapter": per_chapter,
+    }
+
+
 @story_router.get("/{story_id}/search")
 def search_story_chapters(
     q: str,
