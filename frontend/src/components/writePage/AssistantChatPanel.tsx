@@ -40,7 +40,7 @@ import {
   type ConversationSummary,
   type ConversationMessage,
 } from '../../lib/api/conversations';
-import { getChapterUsage, listChapters, type Chapter } from '../../lib/api/chapters';
+import { listChapters, type Chapter } from '../../lib/api/chapters';
 import { getOutline, type OutlineNode } from '../../lib/api/outlines';
 import StyleTemplateModal from './StyleTemplateModal';
 import ComposerBar from './assistant/ComposerBar';
@@ -176,16 +176,6 @@ export default function AssistantChatPanel({
     onQuoteSent: () => setActiveQuote(null),
   });
   const { sending, toolStatus, toolSteps, lastWrite, pendingSave, checkReports } = chat;
-  // 本轮写入的成本估算（usage_logs 聚合，写完拉一次）
-  const [lastWriteCost, setLastWriteCost] = useState<number | null>(null);
-  useEffect(() => {
-    if (!lastWrite) return;
-    let cancelled = false;
-    getChapterUsage(lastWrite.chapterId)
-      .then((u) => { if (!cancelled) setLastWriteCost(u.cost_estimate_cents); })
-      .catch(() => { if (!cancelled) setLastWriteCost(null); });
-    return () => { cancelled = true; };
-  }, [lastWrite]);
 
   const activeTitle = conversations.find((c) => c.id === activeConvId)?.title ?? '新对话';
 
@@ -475,7 +465,6 @@ export default function AssistantChatPanel({
                   {lastWrite.action === 'rewrite' && `已重写第${lastWrite.chapterNumber}章`}
                   {lastWrite.action === 'revise' && `已修订第${lastWrite.chapterNumber}章`}
                   {lastWrite.action === 'fill' && `已写完第${lastWrite.chapterNumber}章`}
-                  {(lastWriteCost ?? 0) > 0 && ` · ≈¥${(lastWriteCost! / 100).toFixed(2)}`}
                 </span>
                 <button
                   type="button"
