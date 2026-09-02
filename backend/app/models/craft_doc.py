@@ -28,14 +28,17 @@ class CraftDoc(Base):
     __tablename__ = "craft_docs"
     __table_args__ = (
         UniqueConstraint("story_id", "kind", name="uq_craft_docs_story_kind"),
+        # 索引名与迁移 c8a1b2c3d4e5 保持一致（不走 ix_<table>_<col> 自动命名）
+        Index("ix_craft_docs_story", "story_id"),
+        Index("ix_craft_docs_user_story_updated", "user_id", "story_id", "updated_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     story_id: Mapped[int] = mapped_column(
-        ForeignKey("stories.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("stories.id", ondelete="CASCADE"), nullable=False
     )
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False, default="创作材料")
@@ -47,6 +50,3 @@ class CraftDoc(Base):
     updated_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
     )
-
-
-Index("ix_craft_docs_user_story_updated", CraftDoc.user_id, CraftDoc.story_id, CraftDoc.updated_at.desc())
