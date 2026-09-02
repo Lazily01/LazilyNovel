@@ -9,8 +9,6 @@ import {
 } from "react"
 import * as d3Selection from "d3-selection"
 import * as d3Zoom from "d3-zoom"
-import * as d3Drag from "d3-drag"
-import * as d3Shape from "d3-shape"
 import "d3-transition"
 import type {
   Landmass,
@@ -23,27 +21,12 @@ import type {
 } from "@/api/types"
 import type { RoughSVG } from "roughjs/bin/svg"
 import { generateHullTerritories } from "@/lib/hullTerritoryGenerator"
-import { SPACE_THEME, getSpaceNodeColor, getSpaceGlowRadius } from "@/lib/mapRenderer/spaceTheme"
+import { SPACE_THEME } from "@/lib/mapRenderer/spaceTheme"
 import { generateTerrainHints } from "@/lib/terrainHints"
-import type { Point } from "@/lib/edgeDistortion"
-import {
-  convexHull,
-  expandHull,
-  distortCoastline,
-  coastlineToPath,
-  type Point as CoastPoint,
-} from "@/lib/coastlineGenerator"
-import {
-  polygonToPath,
-  polygonCentroid,
-  hashString,
-} from "./novelMap/atmosphere"
 import {
   DEFAULT_CANVAS,
   getMapBgColor,
   isDarkBackground,
-  locationColor,
-  PORTAL_COLORS,
   ICON_NAMES,
 } from "./novelMap/style"
 import {
@@ -51,8 +34,6 @@ import {
   TIER_WEIGHT,
   TIER_TEXT_SIZE,
   TIER_ICON_SIZE,
-  TIER_DOT_RADIUS,
-  TIER_FONT_WEIGHT,
   TIERS,
   getVisibleTiers,
 } from "./novelMap/tiers"
@@ -67,6 +48,12 @@ import {
   renderRivers,
   renderRoads,
 } from "./novelMap/renderLayers"
+import { renderCoastline } from "./novelMap/renderCoastline"
+import { renderRegions, renderTerritories } from "./novelMap/renderRegionLabels"
+import { renderTrajectory, autoPanToPlayback, renderOverviewDots } from "./novelMap/renderTrajectory"
+import { renderLocations } from "./novelMap/renderLocations"
+import { setupLocationDrag } from "./novelMap/locationDrag"
+import { renderPortals, buildConflictIndex, renderConflictMarkers } from "./novelMap/renderMarkers"
 
 
 // ── Props ───────────────────────────────────────────
@@ -305,859 +292,92 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
     // ── Render coastline + ocean fill (rough.js) ──────────
     useEffect(() => {
       if (!svgRef.current || !mapReady || !roughCanvasRef.current || spaceThemeProp) return
-      const svg = d3Selection.select(svgRef.current)
-      const oceanG = svg.select("#coastline-ocean")
-      const shelfG = svg.select("#shelf")
-      const coastG = svg.select("#coastline")
-      oceanG.selectAll("*").remove()
-      shelfG.selectAll("*").remove()
-      coastG.selectAll("*").remove()
-
-      const rc = roughCanvasRef.current
-
-      if (landmasses && landmasses.length > 0) {
-        // ── New: multi-island landmass rendering ──
-
-        // Helper: build SVG path from coordinate array
-        const toPathD = (pts: [number, number][], reverse = false) => {
-          const ordered = reverse ? [...pts].reverse() : pts
-          return ordered.map((p, i) => `${i === 0 ? "M" : "L"} ${p[0]},${p[1]}`).join(" ") + " Z"
-        }
-
-        // Build ocean fill path (canvas rect + all coastlines as holes, evenodd)
-        let oceanPathD = `M 0 0 L ${canvasW} 0 L ${canvasW} ${canvasH} L 0 ${canvasH} Z`
-        for (const lm of landmasses) {
-          oceanPathD += " " + toPathD(lm.coastline)
-          // Add holes as "un-holes" in the ocean (they should be ocean)
-          for (const hole of lm.holes) {
-            oceanPathD += " " + toPathD(hole, true)
-          }
-        }
-
-        oceanG
-          .append("path")
-          .attr("d", oceanPathD)
-          .attr("fill", darkBg ? "rgba(30,50,80,0.35)" : "rgba(140,170,195,0.30)")
-          .attr("fill-rule", "evenodd")
-          .style("pointer-events", "none")
-
-        // Render shelf contours (dashed, subtle)
-        if (shelves) {
-          for (const shelfPts of shelves) {
-            // Only render shelf for larger areas
-            const shelfPathD = toPathD(shelfPts as [number, number][])
-            const shelfNode = rc.path(shelfPathD, {
-              roughness: 2.0,
-              bowing: 0.5,
-              seed: 42,
-              stroke: darkBg ? "rgba(80,110,140,0.12)" : "rgba(107,91,62,0.12)",
-              strokeWidth: 0.5,
-              fill: "none",
-            })
-            shelfNode.style.pointerEvents = "none"
-            ;(shelfG.node() as Element).appendChild(shelfNode)
-          }
-        }
-
-        // Render coastline borders per landmass
-        for (const lm of landmasses) {
-          const coastPathD = toPathD(lm.coastline)
-          const coastNode = rc.path(coastPathD, {
-            roughness: 1.5,
-            bowing: 1.0,
-            seed: 42,
-            stroke: darkBg ? "rgba(100,130,160,0.4)" : "#6B5B3E",
-            strokeWidth: 1.2,
-            fill: "none",
-          })
-          coastNode.style.pointerEvents = "none"
-          // Non-scaling stroke: constant width regardless of zoom level
-          coastNode.querySelectorAll("path").forEach((p) => {
-            p.setAttribute("vector-effect", "non-scaling-stroke")
-          })
-          ;(coastG.node() as Element).appendChild(coastNode)
-
-          // Render hole borders (inner seas/lakes)
-          for (const hole of lm.holes) {
-            const holePathD = toPathD(hole)
-            const holeNode = rc.path(holePathD, {
-              roughness: 1.5,
-              bowing: 1.0,
-              seed: 43,
-              stroke: darkBg ? "rgba(80,110,140,0.35)" : "rgba(107,91,62,0.6)",
-              strokeWidth: 1,
-              fill: "none",
-            })
-            holeNode.style.pointerEvents = "none"
-            holeNode.querySelectorAll("path").forEach((p) => {
-              p.setAttribute("vector-effect", "non-scaling-stroke")
-            })
-            ;(coastG.node() as Element).appendChild(holeNode)
-          }
-        }
-      } else {
-        // ── Fallback: convex hull coastline (backward compat) ──
-        const stableLayout = allLayout ?? layout
-        const allPoints: CoastPoint[] = stableLayout
-          .filter((item) => !item.is_portal)
-          .map((item) => [item.x, item.y] as CoastPoint)
-        if (allPoints.length < 3) return
-
-        const hull = convexHull(allPoints)
-        const expanded = expandHull(hull, Math.min(canvasW, canvasH) * 0.08)
-        const noisy = distortCoastline(expanded, 42)
-        const pathD = coastlineToPath(noisy)
-
-        const oceanPath = `M 0 0 L ${canvasW} 0 L ${canvasW} ${canvasH} L 0 ${canvasH} Z ${pathD}`
-        oceanG
-          .append("path")
-          .attr("d", oceanPath)
-          .attr("fill", darkBg ? "rgba(30,50,80,0.35)" : "rgba(140,170,195,0.30)")
-          .attr("fill-rule", "evenodd")
-          .style("pointer-events", "none")
-
-        const coastNode = rc.path(pathD, {
-          roughness: 1.5,
-          bowing: 1.0,
-          seed: 42,
-          stroke: darkBg ? "rgba(100,130,160,0.4)" : "#6B5B3E",
-          strokeWidth: 2,
-          fill: "none",
-        })
-        coastNode.style.pointerEvents = "none"
-        ;(coastG.node() as Element).appendChild(coastNode)
-      }
+      renderCoastline(d3Selection.select(svgRef.current), {
+        canvasW,
+        canvasH,
+        darkBg,
+        rough: roughCanvasRef.current,
+        landmasses,
+        shelves,
+        layout,
+        allLayout,
+      })
     }, [mapReady, landmasses, shelves, allLayout, layout, canvasW, canvasH, darkBg])
 
     // ── Render regions (text-only labels, no polygon boundaries) ───
     useEffect(() => {
       if (!svgRef.current || !mapReady) return
-      const svg = d3Selection.select(svgRef.current)
-      const regionsG = svg.select("#regions")
-      const labelsG = svg.select("#region-labels")
-      regionsG.selectAll("*").remove()
-      labelsG.selectAll("*").remove()
-
-      // Access <defs> for arc path definitions; clean up old arcs
-      const defs = svg.select("defs")
-      defs.selectAll("path[id^='region-arc-']").remove()
-
-      if (!regionBoundaries || regionBoundaries.length === 0) return
-
-      for (const rb of regionBoundaries) {
-        const [cx, cy] = rb.center
-
-        // 1. Compute horizontal span from polygon
-        let minX = Infinity, maxX = -Infinity
-        for (const [px] of rb.polygon) {
-          if (px < minX) minX = px
-          if (px > maxX) maxX = px
-        }
-        const span = maxX - minX
-
-        // 2. Arc sizing — wide enough for text with generous spacing
-        const fontSize = 26
-        const letterSpacing = 14 // wider spacing for map feel
-        const nameLen = rb.region_name.length
-        const charWidth = fontSize + letterSpacing
-        const textWidth = nameLen * charWidth
-        const arcWidth = Math.max(textWidth * 1.5, Math.min(span * 0.75, 500))
-        const halfArc = arcWidth / 2
-
-        // 3. Bend direction: top half bends down, bottom half bends up
-        //    15% sagitta for clearly visible curvature
-        const bendDown = cy < canvasH / 2
-        const sagitta = arcWidth * 0.15 * (bendDown ? 1 : -1)
-
-        // 4. Quadratic Bezier arc path
-        const pathId = `region-arc-${hashString(rb.region_name)}`
-        const startX = cx - halfArc
-        const endX = cx + halfArc
-        const controlY = cy + sagitta
-
-        defs.append("path")
-          .attr("id", pathId)
-          .attr("d", `M${startX},${cy} Q${cx},${controlY} ${endX},${cy}`)
-
-        // 5. Text along arc
-        const text = labelsG
-          .append("text")
-          .attr("fill", darkBg ? "#ffffff" : "#8b7355")
-          .attr("opacity", darkBg ? 0.55 : 0.45)
-          .attr("font-size", `${fontSize}px`)
-          .attr("font-weight", "300")
-          .attr("letter-spacing", `${letterSpacing}px`)
-          .attr("filter", "url(#hand-drawn)")
-          .style("pointer-events", "none")
-
-        text
-          .append("textPath")
-          .attr("startOffset", "50%")
-          .attr("text-anchor", "middle")
-          .text(rb.region_name)
-          .each(function () {
-            this.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", `#${pathId}`)
-            this.setAttribute("href", `#${pathId}`)
-          })
-      }
+      renderRegions(
+        d3Selection.select(svgRef.current),
+        { canvasW, canvasH, darkBg, rough: roughCanvasRef.current },
+        regionBoundaries ?? [],
+      )
     }, [mapReady, regionBoundaries, canvasW, canvasH, darkBg])
 
     // ── Render territories (rough.js hand-drawn hulls) ──────
     useEffect(() => {
       if (!svgRef.current || !mapReady || spaceThemeProp) return
-      const svg = d3Selection.select(svgRef.current)
-      const terrG = svg.select("#territories")
-      const terrLabelsG = svg.select("#territory-labels")
-      terrG.selectAll("*").remove()
-      terrLabelsG.selectAll("*").remove()
-
-      // Access <defs> for arc paths; clean up old territory arcs
-      const defs = svg.select("defs")
-      defs.selectAll("path[id^='terr-arc-']").remove()
-
-      if (territories.length === 0) return
-
-      const rc = roughCanvasRef.current
-      const isDense = territories.length > 15
-
-      // Per-level rendering parameters
-      const STROKE_WIDTH = [3.0, 2.2, 1.5, 1.0]
-      const FILL_OP = darkBg
-        ? [0.22, 0.15, 0.10, 0.06]
-        : [0.15, 0.10, 0.07, 0.04]
-      const LABEL_SIZE = [16, 13, 11, 10]
-      const LABEL_OP = isDense
-        ? [0.20, 0.12, 0.08, 0.06]
-        : [0.35, 0.25, 0.20, 0.15]
-      const LABEL_SPACING = ["3px", "1px", "0", "0"]
-
-      const clamp = (level: number) => Math.min(level, 3)
-
-      const canvasArea = canvasW * canvasH
-
-      for (const terr of territories) {
-        const li = clamp(terr.level)
-        const pathData = polygonToPath(terr.polygon)
-
-        const strokeColor = darkBg ? terr.color : "#8b7355"
-        const fillColor = darkBg ? terr.color : "#c4a97d"
-
-        // Detect large territories: hachure fill on big hulls creates
-        // long diagonal lines that dominate the map. Stroke-only for those.
-        let bMinX = Infinity, bMaxX = -Infinity, bMinY = Infinity, bMaxY = -Infinity
-        for (const [px, py] of terr.polygon) {
-          if (px < bMinX) bMinX = px
-          if (px > bMaxX) bMaxX = px
-          if (py < bMinY) bMinY = py
-          if (py > bMaxY) bMaxY = py
-        }
-        const isLarge = (bMaxX - bMinX) * (bMaxY - bMinY) > canvasArea * 0.15
-
-        if (rc) {
-          // Rough.js hand-drawn territory
-          const node = rc.path(pathData, {
-            roughness: 1.2,
-            bowing: 1.0,
-            seed: hashString(terr.name) % 100,
-            stroke: strokeColor,
-            strokeWidth: STROKE_WIDTH[li],
-            fill: isLarge ? "none" : fillColor,
-            fillStyle: "hachure",
-            fillWeight: 0.6,
-            hachureAngle: -41 + li * 30,
-            hachureGap: isLarge ? 14 : 6 + li * 2,
-          })
-          node.style.opacity = String(isLarge ? FILL_OP[li] * 2 : FILL_OP[li] * 3)
-          ;(terrG.node() as Element).appendChild(node)
-        } else {
-          // Fallback: plain path (no rough.js)
-          terrG
-            .append("path")
-            .attr("d", pathData)
-            .attr("fill", isLarge ? "none" : fillColor)
-            .attr("fill-opacity", FILL_OP[li])
-            .attr("stroke", strokeColor)
-            .attr("stroke-width", STROKE_WIDTH[li])
-            .attr("stroke-linejoin", "round")
-        }
-
-        // Label at centroid — curved arc for level 0-1, flat for deeper levels
-        const centroid = polygonCentroid(terr.polygon)
-        const [tcx, tcy] = centroid
-
-        if (li <= 1 && terr.name.length >= 2) {
-          // Compute territory horizontal span
-          let tMinX = Infinity, tMaxX = -Infinity
-          for (const [px] of terr.polygon) {
-            if (px < tMinX) tMinX = px
-            if (px > tMaxX) tMaxX = px
-          }
-          const tSpan = tMaxX - tMinX
-
-          const tFontSize = LABEL_SIZE[li]
-          const tLetterSpacing = li === 0 ? 10 : 4
-          const tCharWidth = tFontSize + tLetterSpacing
-          const tTextWidth = terr.name.length * tCharWidth
-          const tArcWidth = Math.max(tTextWidth * 1.5, Math.min(tSpan * 0.7, 400))
-          const tHalfArc = tArcWidth / 2
-
-          const tBendDown = tcy < canvasH / 2
-          const tSagitta = tArcWidth * 0.12 * (tBendDown ? 1 : -1)
-
-          const tPathId = `terr-arc-${hashString(terr.name)}`
-          const tStartX = tcx - tHalfArc
-          const tEndX = tcx + tHalfArc
-          const tControlY = tcy + tSagitta
-
-          defs.append("path")
-            .attr("id", tPathId)
-            .attr("d", `M${tStartX},${tcy} Q${tcx},${tControlY} ${tEndX},${tcy}`)
-
-          const tText = terrLabelsG
-            .append("text")
-            .attr("fill", darkBg ? terr.color : "#6b5c4a")
-            .attr("opacity", LABEL_OP[li])
-            .attr("font-size", `${tFontSize}px`)
-            .attr("font-weight", "300")
-            .attr("letter-spacing", `${tLetterSpacing}px`)
-            .attr("filter", "url(#hand-drawn)")
-            .style("pointer-events", "none")
-
-          tText
-            .append("textPath")
-            .attr("startOffset", "50%")
-            .attr("text-anchor", "middle")
-            .text(terr.name)
-            .each(function () {
-              this.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", `#${tPathId}`)
-              this.setAttribute("href", `#${tPathId}`)
-            })
-        } else {
-          terrLabelsG
-            .append("text")
-            .attr("x", tcx)
-            .attr("y", tcy)
-            .attr("text-anchor", "middle")
-            .attr("dominant-baseline", "central")
-            .attr("fill", darkBg ? terr.color : "#6b5c4a")
-            .attr("opacity", LABEL_OP[li])
-            .attr("font-size", `${LABEL_SIZE[li]}px`)
-            .attr("font-weight", "300")
-            .attr("letter-spacing", LABEL_SPACING[li])
-            .attr("filter", "url(#hand-drawn)")
-            .style("pointer-events", "none")
-            .text(terr.name)
-        }
-      }
+      renderTerritories(
+        d3Selection.select(svgRef.current),
+        { canvasW, canvasH, darkBg, rough: roughCanvasRef.current },
+        territories,
+      )
     }, [mapReady, territories, canvasW, canvasH, darkBg])
 
     // ── Render trajectory (progressive drawing + pulse marker) ──
     useEffect(() => {
       if (!svgRef.current || !mapReady) return
-      const svg = d3Selection.select(svgRef.current)
-      const trajG = svg.select("#trajectory")
-      trajG.selectAll("*").remove()
-
-      // Use full trajectory for background, visible slice for foreground
-      const allPts = allTrajectoryPoints ?? trajectoryPoints
-      if (!allPts || allPts.length === 0) return
-
-      // Resolve all trajectory point coordinates
-      const allCoords: Point[] = []
-      const allChapters: number[] = []
-      for (const pt of allPts) {
-        const item = layoutMap.get(pt.location)
-        if (item) {
-          allCoords.push([item.x, item.y])
-          allChapters.push(pt.chapter)
-        }
-      }
-
-      // Resolve visible trajectory point coordinates
-      const visPts = trajectoryPoints ?? []
-      const visCoords: Point[] = []
-      for (const pt of visPts) {
-        const item = layoutMap.get(pt.location)
-        if (item) visCoords.push([item.x, item.y])
-      }
-
-      if (allCoords.length < 2) return
-
-      const lineGen = d3Shape
-        .line<Point>()
-        .x((d) => d[0])
-        .y((d) => d[1])
-        .curve(d3Shape.curveCardinal.tension(0.5))
-
-      // Background path: full trajectory, dashed, low opacity
-      trajG
-        .append("path")
-        .attr("class", "traj-bg")
-        .attr("d", lineGen(allCoords)!)
-        .attr("fill", "none")
-        .attr("stroke", "#f59e0b")
-        .attr("stroke-width", 3)
-        .attr("stroke-opacity", 0.2)
-        .attr("stroke-dasharray", "8,6")
-        .attr("stroke-linecap", "round")
-        .attr("stroke-linejoin", "round")
-
-      // Foreground path: visible trajectory, solid, high opacity
-      if (visCoords.length >= 2) {
-        trajG
-          .append("path")
-          .attr("class", "traj-fg")
-          .attr("d", lineGen(visCoords)!)
-          .attr("fill", "none")
-          .attr("stroke", "#f59e0b")
-          .attr("stroke-width", 3)
-          .attr("stroke-opacity", 0.85)
-          .attr("stroke-linecap", "round")
-          .attr("stroke-linejoin", "round")
-      }
-
-      // Draw waypoint circles + chapter labels
-      // Track which locations have been labeled to avoid duplicate labels at same location
-      const labeledLocs = new Set<string>()
-      for (let i = 0; i < allCoords.length; i++) {
-        const coord = allCoords[i]
-        const pt = allPts[i]
-        const isVisible = i < visPts.length
-        const isCurrent = isPlaying && i === (currentPlayIndex ?? 0)
-        const isWaypoint = !!(pt as TrajectoryPoint & { waypoint?: boolean }).waypoint
-        const stay = stayDurations?.get(pt.location) ?? 0
-        const baseR = isWaypoint ? 3 : Math.min(4 + stay * 1.5, 12)
-
-        if (isWaypoint) {
-          // Waypoint: small diamond (rotated square) to distinguish from chapter stops
-          const s = baseR * 1.4
-          trajG
-            .append("rect")
-            .attr("class", "traj-dot")
-            .attr("x", coord[0] - s)
-            .attr("y", coord[1] - s)
-            .attr("width", s * 2)
-            .attr("height", s * 2)
-            .attr("data-base-r", baseR)
-            .attr("transform", `rotate(45 ${coord[0]} ${coord[1]})`)
-            .attr("fill", isVisible ? "#fb923c" : "#fdba74")
-            .attr("fill-opacity", isVisible ? 0.8 : 0.2)
-            .attr("stroke", isVisible ? "#fff" : "#fdba74")
-            .attr("stroke-width", 1)
-            .attr("stroke-opacity", isVisible ? 0.8 : 0.2)
-            .append("title")
-            .text(`${pt.location}（途经）`)
-        } else {
-          // Regular chapter stop: circle
-          trajG
-            .append("circle")
-            .attr("class", "traj-dot")
-            .attr("cx", coord[0])
-            .attr("cy", coord[1])
-            .attr("r", baseR)
-            .attr("data-base-r", baseR)
-            .attr("fill", isVisible ? "#d97706" : "#f59e0b")
-            .attr("fill-opacity", isVisible ? 1 : 0.25)
-            .attr("stroke", isVisible ? "#fff" : "#f59e0b")
-            .attr("stroke-width", 1.5)
-            .attr("stroke-opacity", isVisible ? 1 : 0.3)
-            .append("title")
-            .text(stay > 1 ? `${pt.location} — 停留 ${stay} 章` : pt.location)
-        }
-
-        // Chapter label (only first occurrence at each location)
-        if (!labeledLocs.has(pt.location)) {
-          labeledLocs.add(pt.location)
-          trajG
-            .append("text")
-            .attr("class", "traj-label")
-            .attr("x", coord[0])
-            .attr("y", coord[1] - baseR - 3)
-            .attr("text-anchor", "middle")
-            .attr("font-size", 9)
-            .attr("fill", darkBg ? "#fbbf24" : "#92400e")
-            .attr("fill-opacity", isVisible ? 0.7 : 0.2)
-            .style("pointer-events", "none")
-            .text(`Ch.${allChapters[i]}`)
-        }
-
-        // Pulse marker at current playback position
-        if (isCurrent) {
-          // Inner glow circle
-          trajG
-            .append("circle")
-            .attr("class", "traj-pulse-inner")
-            .attr("cx", coord[0])
-            .attr("cy", coord[1])
-            .attr("r", 6)
-            .attr("data-base-r", 6)
-            .attr("fill", "#f59e0b")
-            .attr("stroke", "#fff")
-            .attr("stroke-width", 2)
-
-          // Outer pulsing ring
-          const pulseOuter = trajG
-            .append("circle")
-            .attr("class", "traj-pulse-outer")
-            .attr("cx", coord[0])
-            .attr("cy", coord[1])
-            .attr("r", 14)
-            .attr("data-base-r", 14)
-            .attr("fill", "none")
-            .attr("stroke", "#f59e0b")
-            .attr("stroke-width", 2)
-
-          // SVG animate for radius pulse
-          pulseOuter
-            .append("animate")
-            .attr("attributeName", "r")
-            .attr("values", "10;18;10")
-            .attr("dur", "1.5s")
-            .attr("repeatCount", "indefinite")
-
-          // SVG animate for opacity pulse
-          pulseOuter
-            .append("animate")
-            .attr("attributeName", "opacity")
-            .attr("values", "0.6;0.1;0.6")
-            .attr("dur", "1.5s")
-            .attr("repeatCount", "indefinite")
-        }
-      }
+      renderTrajectory(d3Selection.select(svgRef.current), {
+        darkBg,
+        layoutMap,
+        allTrajectoryPoints,
+        trajectoryPoints,
+        stayDurations,
+        isPlaying,
+        currentPlayIndex,
+      })
     }, [mapReady, trajectoryPoints, allTrajectoryPoints, layoutMap, darkBg, stayDurations, isPlaying, currentPlayIndex])
 
     // ── Auto-pan to follow playback ────────────────────
     useEffect(() => {
       if (!isPlaying || !svgRef.current || !zoomRef.current) return
-      if (!trajectoryPoints || trajectoryPoints.length === 0) return
-      const idx = currentPlayIndex ?? 0
-      if (idx >= trajectoryPoints.length) return
-
-      const pt = trajectoryPoints[idx]
-      const item = layoutMap.get(pt.location)
-      if (!item) return
-
-      const svgNode = svgRef.current
-      const svgW = svgNode.clientWidth || 800
-      const svgH = svgNode.clientHeight || 600
-      const t = transformRef.current
-
-      // Current screen position of the trajectory point
-      const screenX = item.x * t.k + t.x
-      const screenY = item.y * t.k + t.y
-
-      // If the point is within 20% of viewport edge, pan to center it
-      const marginX = svgW * 0.2
-      const marginY = svgH * 0.2
-      if (
-        screenX < marginX || screenX > svgW - marginX ||
-        screenY < marginY || screenY > svgH - marginY
-      ) {
-        const svg = d3Selection.select(svgNode)
-        svg
-          .transition()
-          .duration(300)
-          .call(
-            zoomRef.current.transform,
-            d3Zoom.zoomIdentity
-              .translate(svgW / 2 - item.x * t.k, svgH / 2 - item.y * t.k)
-              .scale(t.k),
-          )
-      }
+      autoPanToPlayback(
+        svgRef.current,
+        { zoomRef, transformRef },
+        { trajectoryPoints, currentPlayIndex, layoutMap },
+      )
     }, [isPlaying, currentPlayIndex, trajectoryPoints, layoutMap])
 
     // ── Render overview dots ─────────────────────────
     useEffect(() => {
       if (!svgRef.current || !mapReady) return
-      const svg = d3Selection.select(svgRef.current)
-      const dotsG = svg.select("#overview-dots")
-      dotsG.selectAll("*").remove()
-
-      const revealed = revealedLocationNames ?? new Set<string>()
-      const locationItems = layout.filter((item) => !item.is_portal)
-
-      for (const item of locationItems) {
-        const loc = locMap.get(item.name)
-        const isActive = visibleLocationNames.has(item.name)
-        const isRevealed = !isActive && revealed.has(item.name)
-        const isCurrent = currentLocation === item.name
-        const locRole = loc?.role
-
-        const typeColor = locationColor(loc?.type ?? "", item.name)
-        let color: string
-        let opacity: number
-
-        if (isCurrent) {
-          color = "#f59e0b"
-          opacity = 1
-        } else if (isActive) {
-          color = typeColor
-          opacity = 0.8
-        } else if (isRevealed) {
-          color = "#9ca3af"
-          opacity = 0.3
-        } else {
-          color = typeColor
-          opacity = 0.2
-        }
-
-        // Role-based adjustments for active locations
-        const tier = loc?.tier ?? "city"
-        let dotRadius = TIER_DOT_RADIUS[tier] ?? 3
-        if (isActive && locRole === "referenced") {
-          opacity *= 0.5
-          dotRadius *= 0.7
-        } else if (isActive && locRole === "boundary") {
-          opacity *= 0.6
-          dotRadius *= 0.7
-        }
-
-        const dot = dotsG
-          .append("circle")
-          .attr("cx", item.x)
-          .attr("cy", item.y)
-          .attr("r", dotRadius)
-          .attr("fill", color)
-          .attr("opacity", opacity)
-
-        if (isCurrent) {
-          dot
-            .attr("stroke", "#92400e")
-            .attr("stroke-width", 1.5)
-        }
-      }
+      renderOverviewDots(d3Selection.select(svgRef.current), {
+        layout,
+        locMap,
+        visibleLocationNames,
+        revealedLocationNames,
+        currentLocation,
+      })
     }, [mapReady, layout, locMap, visibleLocationNames, revealedLocationNames, currentLocation])
 
     // ── Render location icons + labels (counter-scaled) ──
     useEffect(() => {
       if (!svgRef.current || !mapReady || iconDefs.size === 0) return
       const svg = d3Selection.select(svgRef.current)
-      const revealed = revealedLocationNames ?? new Set<string>()
-      const locationItems = layout.filter((item) => !item.is_portal)
-
-      // Clear all tier groups
-      for (const tier of TIERS) {
-        svg.select(`#locations-${tier}`).selectAll("*").remove()
-      }
-
-      for (const item of locationItems) {
-        const loc = locMap.get(item.name)
-        const tier = (loc?.tier ?? "city") as typeof TIERS[number]
-        const tierG = svg.select(`#locations-${tier}`)
-        if (tierG.empty()) continue
-
-        const isActive = visibleLocationNames.has(item.name)
-        const isRevealed = !isActive && revealed.has(item.name)
-        const isCurrent = currentLocation === item.name
-        const mention = loc?.mention_count ?? 0
-        const locRole = loc?.role
-
-        let color: string
-        let opacity: number
-        if (isCurrent) {
-          color = "#f59e0b"
-          opacity = 1
-        } else if (isActive) {
-          color = locationColor(loc?.type ?? "", item.name)
-          opacity = 1
-        } else if (isRevealed) {
-          color = "#9ca3af"
-          opacity = 0.35
-        } else {
-          color = locationColor(loc?.type ?? "", item.name)
-          opacity = 0.2
-        }
-
-        // Role-based adjustments for active locations
-        let iconScale = 1.0
-        let strokeDasharray: string | null = null
-        if (isActive && locRole === "referenced") {
-          opacity *= 0.5
-          iconScale = 0.7
-        } else if (isActive && locRole === "boundary") {
-          opacity *= 0.6
-          strokeDasharray = "3 2"
-        }
-
-        // Confidence-based styling: unconstrained locations get dashed ring (constraint mode only)
-        const isUnconstrained = layoutMode === "constraint" && isActive && loc?.placement_confidence === "unconstrained"
-        if (isUnconstrained && !strokeDasharray) {
-          strokeDasharray = "4 3"
-          opacity *= 0.85
-        }
-
-        const iconName = loc?.icon ?? "generic"
-        const baseIconSize = TIER_ICON_SIZE[tier] ?? 20
-        const iconSize = baseIconSize * iconScale
-
-        // Location group — counter-scaled at position
-        // The group translates to the location point; icon/label use local coords
-        const locG = tierG
-          .append("g")
-          .attr("class", "location-item")
-          .attr("data-name", item.name)
-          .attr("data-tier", tier)
-          .attr("data-x", item.x)
-          .attr("data-y", item.y)
-          .style("cursor", "pointer")
-
-        // Transparent hit-area circle for reliable click/hover detection
-        const hitCircle = locG
-          .append("circle")
-          .attr("class", "loc-hitarea")
-          .attr("cx", item.x)
-          .attr("cy", item.y)
-          .attr("r", Math.max(iconSize / 2 + 6, 14))
-          .attr("fill", "transparent")
-
-        // Tooltip for unconstrained (speculative) placements
-        if (isUnconstrained) {
-          hitCircle.append("title").text("推测放置（无空间约束）")
-        }
-
-        // Icon — render as inner SVG group (local coords centered at origin)
-        if (spaceThemeProp) {
-          // Space theme: glowing circle node
-          const spaceColor = getSpaceNodeColor(tier)
-          const glowR = getSpaceGlowRadius(tier)
-          const nodeRadius = iconSize / 2
-          if (glowR > 0) {
-            locG
-              .append("circle")
-              .attr("class", "loc-glow")
-              .attr("cx", item.x)
-              .attr("cy", item.y)
-              .attr("r", nodeRadius + glowR)
-              .attr("fill", spaceColor)
-              .attr("opacity", opacity * 0.15)
-              .style("pointer-events", "none")
-              .style("filter", `blur(${glowR * 0.6}px)`)
-          }
-          locG
-            .append("circle")
-            .attr("class", "loc-icon")
-            .attr("cx", item.x)
-            .attr("cy", item.y)
-            .attr("r", nodeRadius)
-            .attr("fill", spaceColor)
-            .attr("opacity", opacity)
-            .attr("stroke", "rgba(255,255,255,0.3)")
-            .attr("stroke-width", 0.5)
-        } else {
-          const iconContent = iconDefs.get(iconName)
-          if (iconContent) {
-            const iconG = locG
-              .append("g")
-              .attr("class", "loc-icon")
-              .attr(
-                "transform",
-                `translate(${item.x - iconSize / 2}, ${item.y - iconSize / 2}) scale(${iconSize / 48})`,
-              )
-              .attr("fill", color)
-              .attr("opacity", opacity)
-            iconG.html(iconContent)
-          }
-        }
-
-        // Lock indicator for locked locations
-        if (loc?.locked) {
-          locG
-            .append("text")
-            .attr("x", item.x + iconSize / 2 + 2)
-            .attr("y", item.y - iconSize / 2)
-            .attr("font-size", "10px")
-            .attr("fill", darkBg ? "#fbbf24" : "#b45309")
-            .attr("opacity", opacity)
-            .style("pointer-events", "none")
-            .text("\uD83D\uDD12")  // lock emoji
-        }
-
-        // Dashed border ring (boundary-role or unconstrained confidence)
-        if (strokeDasharray && isActive) {
-          locG
-            .append("circle")
-            .attr("cx", item.x)
-            .attr("cy", item.y)
-            .attr("r", iconSize / 2 + 3)
-            .attr("fill", "none")
-            .attr("stroke", color)
-            .attr("stroke-width", 1)
-            .attr("stroke-dasharray", strokeDasharray)
-            .attr("opacity", opacity)
-        }
-
-        // Label (hidden by default — collision detection will show visible ones)
-        const textColor = spaceThemeProp
-          ? SPACE_THEME.labelColor
-          : isRevealed
-            ? "#9ca3af"
-            : mention >= 3
-              ? darkBg ? "#e5e7eb" : "#374151"
-              : "#9ca3af"
-        const fontSize = TIER_TEXT_SIZE[tier] ?? 12
-
-        const labelEl = locG
-          .append("text")
-          .attr("class", "loc-label")
-          .attr("x", item.x)
-          .attr("y", item.y + iconSize / 2 + fontSize * 0.9)
-          .attr("text-anchor", "middle")
-          .attr("font-size", `${fontSize}px`)
-          .attr("font-weight", TIER_FONT_WEIGHT[tier] ?? 400)
-          .attr("fill", textColor)
-          .attr("opacity", opacity)
-          .attr("stroke", darkBg ? "rgba(0,0,0,0.6)" : "#ffffff")
-          .attr("stroke-width", (TIER_FONT_WEIGHT[tier] ?? 400) >= 600 ? 2.5 : 1.5)
-          .attr("paint-order", "stroke")
-          .style("pointer-events", "none")
-          .text(item.name)
-        if (spaceThemeProp) {
-          labelEl.style("filter", `drop-shadow(0 0 3px ${SPACE_THEME.labelGlow})`)
-        }
-
-        // Click handler (single-click → entity card)
-        locG.on("click", (event: MouseEvent) => {
-          event.stopPropagation()
-          onClickRef.current?.(item.name)
-        })
-
-        // Double-click → toggle expand/collapse children
-        locG.on("dblclick", (event: MouseEvent) => {
-          event.stopPropagation()
-          event.preventDefault()
-          onToggleExpandRef.current?.(item.name)
-        })
-
-        // Collapsed-children badge ("+N")
-        const childN = collapsedChildCount?.get(item.name)
-        if (childN && childN > 0) {
-          const badgeR = 7
-          const bx = item.x + iconSize / 2 + 2
-          const by = item.y - iconSize / 2 - 2
-          locG
-            .append("circle")
-            .attr("class", "collapse-badge")
-            .attr("cx", bx)
-            .attr("cy", by)
-            .attr("r", badgeR)
-            .attr("fill", "#3b82f6")
-            .attr("stroke", darkBg ? "#1e293b" : "#ffffff")
-            .attr("stroke-width", 1.5)
-            .style("cursor", "pointer")
-          locG
-            .append("text")
-            .attr("class", "collapse-badge-text")
-            .attr("x", bx)
-            .attr("y", by + 3.5)
-            .attr("text-anchor", "middle")
-            .attr("font-size", "8px")
-            .attr("font-weight", 700)
-            .attr("fill", "#ffffff")
-            .style("pointer-events", "none")
-            .text(`+${childN}`)
-        }
-      }
-
+      renderLocations(svg, {
+        darkBg,
+        spaceThemeProp: spaceThemeProp ?? false,
+        layoutMode,
+        iconDefs,
+        locMap,
+        layout,
+        visibleLocationNames,
+        revealedLocationNames,
+        currentLocation,
+        collapsedChildCount,
+        onClick: onClickRef.current,
+        onToggleExpand: onToggleExpandRef.current,
+      })
       // Setup drag on location groups
       setupDrag(svg)
     }, [
@@ -1169,82 +389,13 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
     // ── Setup drag behavior (only in edit mode) ──────
     const setupDrag = useCallback(
       (svg: d3Selection.Selection<SVGSVGElement, unknown, null, undefined>) => {
-        const locationItems = svg.selectAll<SVGGElement, unknown>(".location-item")
-
-        // Remove existing drag handlers first
-        locationItems.on(".drag", null)
-
-        // Only enable drag in edit mode
-        if (!editMode) {
-          locationItems.style("cursor", "pointer")
-          return
-        }
-
-        let hasDragged = false
-
-        const drag = d3Drag
-          .drag<SVGGElement, unknown>()
-          .clickDistance(5)
-          .on("start", function (event: d3Drag.D3DragEvent<SVGGElement, unknown, unknown>) {
-            // Prevent zoom during drag
-            event.sourceEvent.stopPropagation()
-            hasDragged = false
-            d3Selection.select(this).raise().style("cursor", "grabbing")
-          })
-          .on("drag", function (event: d3Drag.D3DragEvent<SVGGElement, unknown, unknown>) {
-            hasDragged = true
-            const g = d3Selection.select(this)
-            const name = g.attr("data-name")
-            if (!name) return
-            const tier = g.attr("data-tier") as string
-            const iconSize = TIER_ICON_SIZE[tier] ?? 20
-            const fontSize = TIER_TEXT_SIZE[tier] ?? 12
-            const iconName = locMap.get(name)?.icon ?? "generic"
-
-            // Convert screen dx/dy to canvas coords by dividing by current scale
-            const t = transformRef.current
-            const canvasX = (event.sourceEvent.offsetX - t.x) / t.k
-            const canvasY = (event.sourceEvent.offsetY - t.y) / t.k
-
-            // Update data attributes for counter-scale
-            g.attr("data-x", canvasX).attr("data-y", canvasY)
-            g.attr("transform",
-              `translate(${canvasX},${canvasY}) scale(${1 / t.k}) translate(${-canvasX},${-canvasY})`)
-
-            // Update icon position
-            const iconG = g.select(".loc-icon")
-            if (!iconG.empty() && iconDefs.has(iconName)) {
-              iconG.attr(
-                "transform",
-                `translate(${canvasX - iconSize / 2}, ${canvasY - iconSize / 2}) scale(${iconSize / 48})`,
-              )
-            }
-
-            // Update text position
-            g.select(".loc-label")
-              .attr("x", canvasX)
-              .attr("y", canvasY + iconSize / 2 + fontSize * 0.9)
-
-            // Update hit-area circle position
-            g.select(".loc-hitarea")
-              .attr("cx", canvasX)
-              .attr("cy", canvasY)
-          })
-          .on("end", function (event: d3Drag.D3DragEvent<SVGGElement, unknown, unknown>) {
-            d3Selection.select(this).style("cursor", "pointer")
-            if (!hasDragged) return // Click, not drag — let the click handler fire
-
-            const name = d3Selection.select(this).attr("data-name")
-            if (!name) return
-
-            const t = transformRef.current
-            const canvasX = (event.sourceEvent.offsetX - t.x) / t.k
-            const canvasY = (event.sourceEvent.offsetY - t.y) / t.k
-
-            onDragEndRef.current?.(name, canvasX, canvasY)
-          })
-
-        locationItems.call(drag)
+        setupLocationDrag(svg, {
+          editMode: editMode ?? false,
+          locMap,
+          iconDefs,
+          transformRef,
+          onDragEnd: (...args) => onDragEndRef.current?.(...args),
+        })
       },
       [locMap, iconDefs, editMode],
     )
@@ -1252,172 +403,47 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
     // ── Render portals ───────────────────────────────
     useEffect(() => {
       if (!svgRef.current || !mapReady) return
-      const svg = d3Selection.select(svgRef.current)
-      const portalsG = svg.select("#portals")
-      portalsG.selectAll("*").remove()
-
-      // Portal items from layout
-      const portalItems = layout.filter((item) => item.is_portal)
-      const portalInfoMap = new Map<string, PortalInfo>()
-      if (portals) {
-        for (const p of portals) portalInfoMap.set(p.name, p)
-      }
-
-      const allPortals: {
-        name: string
-        x: number
-        y: number
-        targetLayer: string
-        targetLayerName: string
-        color: string
-      }[] = []
-
-      for (const item of portalItems) {
-        const info = portalInfoMap.get(item.name)
-        const targetLayer = info?.target_layer ?? item.target_layer ?? ""
-        const color = PORTAL_COLORS[targetLayer] ?? PORTAL_COLORS.overworld
-        allPortals.push({
-          name: item.name,
-          x: item.x,
-          y: item.y,
-          targetLayer,
-          targetLayerName: info?.target_layer_name ?? targetLayer,
-          color,
-        })
-      }
-
-      // Also add portals from props not in layout
-      if (portals) {
-        const layoutNames = new Set(portalItems.map((p) => p.name))
-        for (const p of portals) {
-          if (layoutNames.has(p.name)) continue
-          const srcItem = layoutMap.get(p.source_location)
-          if (!srcItem) continue
-          const color = PORTAL_COLORS[p.target_layer] ?? PORTAL_COLORS.overworld
-          allPortals.push({
-            name: p.name,
-            x: srcItem.x,
-            y: srcItem.y,
-            targetLayer: p.target_layer,
-            targetLayerName: p.target_layer_name,
-            color,
-          })
-        }
-      }
-
-      for (const portal of allPortals) {
-        const portalG = portalsG
-          .append("g")
-          .style("cursor", "pointer")
-
-        portalG
-          .append("text")
-          .attr("x", portal.x)
-          .attr("y", portal.y)
-          .attr("text-anchor", "middle")
-          .attr("dominant-baseline", "central")
-          .attr("font-size", "20px")
-          .attr("fill", portal.color)
-          .attr("stroke", darkBg ? "rgba(0,0,0,0.6)" : "rgba(255,255,255,0.8)")
-          .attr("stroke-width", 2)
-          .attr("paint-order", "stroke")
-          .text("⊙")
-
-        portalG.on("click", (event: MouseEvent) => {
-          event.stopPropagation()
+      renderPortals(d3Selection.select(svgRef.current), {
+        darkBg,
+        layout,
+        layoutMap,
+        locMap,
+        portals,
+        onPortalClick: (p) =>
           setPopup({
-            x: portal.x,
-            y: portal.y,
+            x: p.x,
+            y: p.y,
             content: "portal",
-            name: portal.name,
-            targetLayer: portal.targetLayer,
-            targetLayerName: portal.targetLayerName,
-          })
-        })
-      }
+            name: p.name,
+            targetLayer: p.targetLayer,
+            targetLayerName: p.targetLayerName,
+          }),
+      })
     }, [mapReady, layout, portals, layoutMap, darkBg])
 
     // ── Render conflict markers ─────────────────────────
     // Build conflict index: location name -> conflict descriptions
-    const conflictIndex = useMemo(() => {
-      const idx = new Map<string, string[]>()
-      if (!locationConflicts?.length) return idx
-      for (const c of locationConflicts) {
-        if (!c.entity) continue
-        const existing = idx.get(c.entity) ?? []
-        existing.push(c.description)
-        idx.set(c.entity, existing)
-        // Direction/distance conflicts involve a pair — mark the other location too
-        const other = c.details?.other as string | undefined
-        if (other && (c.type === "direction" || c.type === "distance")) {
-          const otherList = idx.get(other) ?? []
-          otherList.push(c.description)
-          idx.set(other, otherList)
-        }
-      }
-      return idx
-    }, [locationConflicts])
+    const conflictIndex = useMemo(() => buildConflictIndex(locationConflicts), [locationConflicts])
 
     useEffect(() => {
       if (!svgRef.current || !mapReady) return
-      const svg = d3Selection.select(svgRef.current)
-      const conflictG = svg.select("#conflict-markers")
-      conflictG.selectAll("*").remove()
-
-      if (conflictIndex.size === 0) return
-
-      for (const item of layout) {
-        if (item.is_portal) continue
-        const descriptions = conflictIndex.get(item.name)
-        if (!descriptions) continue
-
-        // Red dashed pulse ring
-        const ring = conflictG
-          .append("circle")
-          .attr("cx", item.x)
-          .attr("cy", item.y)
-          .attr("r", 18)
-          .attr("fill", "none")
-          .attr("stroke", "#ef4444")
-          .attr("stroke-width", 1.5)
-          .attr("stroke-dasharray", "4 3")
-          .attr("opacity", 0.8)
-
-        // Pulse animation: scale the ring
-        const animateScale = () => {
-          ring
-            .attr("r", 18)
-            .attr("opacity", 0.8)
-            .transition()
-            .duration(1200)
-            .attr("r", 26)
-            .attr("opacity", 0.2)
-            .on("end", animateScale)
-        }
-        animateScale()
-
-        // Click handler: show conflict details in popup
-        conflictG
-          .append("circle")
-          .attr("cx", item.x)
-          .attr("cy", item.y)
-          .attr("r", 20)
-          .attr("fill", "transparent")
-          .style("cursor", "pointer")
-          .on("click", (event: MouseEvent) => {
-            event.stopPropagation()
-            const loc = locMap.get(item.name)
-            setPopup({
-              x: item.x,
-              y: item.y,
-              content: "location",
-              name: item.name,
-              locType: loc?.type ?? "",
-              parent: loc?.parent ?? "",
-              mentionCount: loc?.mention_count ?? 0,
-            })
-          })
-      }
+      renderConflictMarkers(d3Selection.select(svgRef.current), {
+        darkBg,
+        layout,
+        layoutMap,
+        locMap,
+        portals,
+        onConflictClick: (p) =>
+          setPopup({
+            x: p.x,
+            y: p.y,
+            content: "location",
+            name: p.name,
+            locType: p.locType,
+            parent: p.parent,
+            mentionCount: p.mentionCount,
+          }),
+      }, conflictIndex)
     }, [mapReady, layout, conflictIndex, locMap])
 
     // ── Zoom-based visibility + counter-scale + collision detection ──
@@ -1735,7 +761,7 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
         x: popup.x * t.k + t.x,
         y: popup.y * t.k + t.y,
       }
-     
+
     }, [popup, currentScale])
 
     return (
