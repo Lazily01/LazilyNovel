@@ -36,11 +36,20 @@ _PUNCT_RE = re.compile(r"[，。！？、；：\s\n,.!?;:'\"(){}\[\]【】《》
 # ─── 内部工具 ────────────────────────────────────────
 
 
-async def _load_chapter_facts(novel_id: str):
-    """加载某作品的全部 ChapterFact（按章节号排序）。"""
+async def _load_chapter_facts(
+    novel_id: str,
+    *,
+    chapter_end: int | None = None,
+    last_n: int | None = None,
+):
+    """加载作品 ChapterFact（按章节号排序；可按章号上限/最近 N 章裁剪）。
+
+    chapter_end / last_n 下沉到 SQL：长书（数百章）全量加载 JSONB 事实
+    每次写作都要跑，纯浪费（见 entity_aggregator._load_chapter_facts）。
+    """
     from src.services.entity_aggregator import _load_chapter_facts as load
 
-    return await load(novel_id)
+    return await load(novel_id, chapter_end=chapter_end, last_n=last_n)
 
 
 async def get_chapter_participants(story_id: int, chapter_number: int) -> set[str]:
@@ -50,7 +59,8 @@ async def get_chapter_participants(story_id: int, chapter_number: int) -> set[st
     的角色也会被覆盖。抽取未覆盖该章时返回空集（调用方回退文本匹配）。
     """
     try:
-        facts = await _load_chapter_facts(str(story_id))
+        # 只取本章事实：长书全量加载是纯浪费（事实按章入库，本章即是全集）
+        facts = await _load_chapter_facts(str(story_id), chapter_end=chapter_number)
     except Exception as exc:
         logger.warning("章节出场角色读取失败（回退文本匹配）story=%s: %s", story_id, exc)
         return set()
@@ -68,6 +78,7 @@ async def get_character_event_history(
     story_id: int,
     names: list[str] | None = None,
     per_person: int = 3,
+    chapter_end: int | None = None,
 ) -> list[dict]:
     """人物关键事件史（全作品通用，零 LLM）。
 
@@ -77,7 +88,9 @@ async def get_character_event_history(
     names：只关心这些角色（None = 全部角色）；失败返回 []。
     """
     try:
-        facts = await _load_chapter_facts(str(story_id))
+        # chapter_end 下沉 SQL：写前锚点只允许用已写章的事实（未来章无事实，
+        # 但早期写作时长书全量加载是纯浪费）
+        facts = await _load_chapter_facts(str(story_id), chapter_end=chapter_end)
     except Exception as exc:
         logger.warning("写前锚点事实读取失败 story=%s: %s", story_id, exc)
         return []
@@ -244,9 +257,7 @@ async def get_story_world_state(story_id: int, last_n: int | None = None) -> dic
     老章节的人物/事件由蓝图伏笔与卷末归档承接，不靠全量扫描兜底）。
     """
     novel_id = str(story_id)
-    facts = await _load_chapter_facts(novel_id)
-    if last_n:
-        facts = facts[-last_n:]
+    facts = await _load_chapter_facts(novel_id, last_n=last_n)
 
     people: dict[str, dict] = {}
     for fact in facts:

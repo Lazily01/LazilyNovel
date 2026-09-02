@@ -88,7 +88,7 @@ def save_analysis_result(
         )
         db.commit()
     db.refresh(record)
-    return _to_out(record, db)
+    return _to_out(record)
 
 
 @router.get("/{story_id}/analysis-results", response_model=AnalysisResultListResponse)
@@ -105,7 +105,17 @@ def list_analysis_results(
         .limit(limit)
         .all()
     )
-    return AnalysisResultListResponse(results=[_to_out(r, db) for r in records])
+    # 章节标题一次 IN 查询拿齐，避免每条结果一次 db.get 的 N+1
+    chapter_ids = [r.chapter_id for r in records if r.chapter_id]
+    title_map: dict[int, str] = {}
+    if chapter_ids:
+        title_map = {
+            ch.id: ch.title or f"第{ch.chapter_number}章"
+            for ch in db.query(Chapter).filter(Chapter.id.in_(chapter_ids)).all()
+        }
+    return AnalysisResultListResponse(
+        results=[_to_out(r, title_map.get(r.chapter_id, "")) for r in records]
+    )
 
 
 @router.get("/{story_id}/analysis-results/{result_id}", response_model=AnalysisResultDetailOut)
@@ -152,12 +162,7 @@ def _parse_payload(raw: str | None) -> dict | list | None:
 
 
 # ─── 序列化辅助 ─────────────────────────────────────
-def _to_out(record: AnalysisResult, db: Session) -> AnalysisResultOut:
-    chapter_title = ""
-    if record.chapter_id:
-        chapter = db.get(Chapter, record.chapter_id)
-        if chapter:
-            chapter_title = chapter.title or f"第{chapter.chapter_number}章"
+def _to_out(record: AnalysisResult, chapter_title: str = "") -> AnalysisResultOut:
     return AnalysisResultOut(
         id=record.id,
         analysis_type=record.analysis_type,

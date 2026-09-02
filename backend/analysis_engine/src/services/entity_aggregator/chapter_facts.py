@@ -11,8 +11,19 @@ from src.models.chapter_fact import ChapterFact
 # ── Load ChapterFacts ─────────────────────────────
 
 
-async def _load_chapter_facts(novel_id: str) -> list[ChapterFact]:
-    """Load all ChapterFacts for a novel, ordered by chapter_num."""
+async def _load_chapter_facts(
+    novel_id: str,
+    *,
+    chapter_end: int | None = None,
+    last_n: int | None = None,
+) -> list[ChapterFact]:
+    """Load ChapterFacts for a novel, ordered by chapter_num.
+
+    - chapter_end：只取 chapter_num <= 该值的章（写前锚点/出场纪律用，
+      未来章没有事实，长书全量加载是纯浪费）
+    - last_n：只取最近 N 章（世界状态锚点用，防 1200 章全量膨胀），
+      返回仍按章号升序。
+    """
     stmt = (
         select(AnalyzerChapterFact.fact_json, AnalyzerChapter.chapter_num)
         .join(
@@ -21,10 +32,19 @@ async def _load_chapter_facts(novel_id: str) -> list[ChapterFact]:
             & (AnalyzerChapterFact.novel_id == AnalyzerChapter.novel_id),
         )
         .where(AnalyzerChapterFact.novel_id == novel_id)
-        .order_by(AnalyzerChapter.chapter_num)
     )
+    if chapter_end is not None:
+        stmt = stmt.where(AnalyzerChapter.chapter_num <= chapter_end)
+    if last_n is not None:
+        stmt = stmt.order_by(AnalyzerChapter.chapter_num.desc()).limit(last_n)
+    else:
+        stmt = stmt.order_by(AnalyzerChapter.chapter_num)
+
     async with async_session() as session:
         rows = (await session.execute(stmt)).all()
+
+    if last_n is not None:
+        rows = list(reversed(rows))
 
     facts: list[ChapterFact] = []
     for fact_json, chapter_num in rows:
