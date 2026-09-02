@@ -1,0 +1,107 @@
+/**
+ * 消息气泡：用户纸签 / AI 朱批眉批。
+ * 从 AssistantChatPanel 拆出：纯渲染组件，不含业务状态。
+ */
+import { Loader2, Quote } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import type { ConversationMessage } from '../../../lib/api/conversations';
+import { QUOTE_PREVIEW_MAX } from './utils';
+
+interface MessageBubbleProps {
+  msg: ConversationMessage;
+  sending?: boolean;
+  /** 工具执行进度（仅流式中的占位气泡展示） */
+  toolStatus?: string;
+}
+
+export default function MessageBubble({ msg, sending, toolStatus }: MessageBubbleProps) {
+  const isUser = msg.role === 'user';
+  const streaming = Boolean(sending && msg.id < 0);
+  return (
+    <div className={`animate-message-in ${isUser ? 'flex justify-end' : 'block'}`}>
+      {/* 用户：纸签；AI：朱批眉批 */}
+      <div className={isUser ? 'wp2-msg-user max-w-[86%]' : 'wp2-msg-ai'}>
+        {!isUser && <div className="wp2-msg-who">副笔 · 朱批</div>}
+        {msg.quote && (
+          <div className="mb-1.5 rounded-md border border-[var(--c-brand-soft)] bg-[var(--c-brand-faint)] px-2 py-1 text-[10px] leading-snug text-[var(--c-text-soft)]">
+            <div className="mb-0.5 flex items-center gap-1 text-[var(--c-brand)]">
+              <Quote size={9} />
+              <span className="font-semibold">引用</span>
+              <span className="text-[var(--c-brand-hover)]/60">·</span>
+              <span>{msg.quote.length} 字</span>
+            </div>
+            <div className="line-clamp-2">
+              {msg.quote.length > QUOTE_PREVIEW_MAX
+                ? msg.quote.slice(0, QUOTE_PREVIEW_MAX) + '…'
+                : msg.quote}
+            </div>
+          </div>
+        )}
+        <div className={isUser ? 'whitespace-pre-wrap text-[12px] leading-6' : undefined}>
+          {isUser ? (
+            msg.content
+          ) : !streaming || msg.content.trim() ? (
+            <RichContent text={msg.content} />
+          ) : (
+            /* 工具执行中：状态文案；无状态则 Kimi 式呼吸圆点 */
+            toolStatus ? (
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--c-text-soft)]">
+                <Loader2 size={11} className="animate-spin text-[var(--c-brand)]" />
+                {toolStatus}
+              </span>
+            ) : (
+              <span className="inline-flex h-5 min-w-[48px] items-center gap-1.5 text-[var(--c-text-mute)]">
+                <span className="kimi-dot" />
+                <span className="kimi-dot" style={{ animationDelay: '0.18s' }} />
+                <span className="kimi-dot" style={{ animationDelay: '0.36s' }} />
+              </span>
+            )
+          )}
+        </div>
+        {/* 正文落定后盖一枚「副笔」印；流式中不盖 */}
+        {!isUser && !streaming && msg.content.trim() && (
+          <span className="wp2-msg-stamp">副笔</span>
+        )}
+      </div>
+      {/* 已有正文后又开始工具调用（如写完落库）：卡片下方追加状态行 */}
+      {!isUser && streaming && toolStatus && msg.content.trim() && (
+        <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-[var(--c-text-mute)]">
+          <Loader2 size={10} className="animate-spin text-[var(--c-brand)]" />
+          {toolStatus}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 把 AI 回复渲染为 Markdown，其中「【第N章】」出处标记渲染成高亮标签（引用溯源）。
+ * remark-gfm：启用 GFM 扩展（表格 / 删除线 / 任务列表 / 自动链接），
+ * 否则 AI 输出的 Markdown 表格会原样显示为管道符文本。 */
+function RichContent({ text }: { text: string }) {
+  const parts = text.split(/(【第\d+章[^】]*】)/g);
+  if (parts.length === 1) {
+    return (
+      <div className="chat-markdown">
+        <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+      </div>
+    );
+  }
+  return (
+    <div className="chat-markdown">
+      {parts.map((p, i) =>
+        /^【第\d+章[^】]*】$/.test(p) ? (
+          <span
+            key={i}
+            className="mx-0.5 inline-flex cursor-help items-center rounded bg-[var(--c-brand-faint)] px-1 py-px align-middle text-[10px] font-semibold text-[var(--c-brand)]"
+            title="AI 回答引用的作品出处（引用溯源）"
+          >
+            {p.slice(1, -1)}
+          </span>
+        ) : (
+          <ReactMarkdown key={i} remarkPlugins={[remarkGfm]}>{p}</ReactMarkdown>
+        ),
+      )}
+    </div>
+  );
+}

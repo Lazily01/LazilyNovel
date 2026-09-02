@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ConfirmDialog from '../ConfirmDialog';
 
@@ -51,13 +51,14 @@ describe('ConfirmDialog', () => {
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
-  it('calls onCancel on Escape key', () => {
+  it('calls onCancel on Escape key', async () => {
     const onCancel = vi.fn();
     render(
       <ConfirmDialog open message="test" onConfirm={vi.fn()} onCancel={onCancel} />,
     );
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(onCancel).toHaveBeenCalledOnce();
+    // AppModal 带 180ms 退场动画，实际 onCancel 在动画触发后调用
+    await waitFor(() => expect(onCancel).toHaveBeenCalledOnce());
   });
 
   it('calls onConfirm on Enter key', () => {

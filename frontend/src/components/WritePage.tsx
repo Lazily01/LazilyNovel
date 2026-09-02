@@ -25,6 +25,7 @@ import {
 import ResizeBar from '../components/ResizeBar';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { RightAssistant } from './writePage/AssistantPanels';
+import { useAssistantStore } from './writePage/assistantStore';
 import { textToHtml } from './writePage/AssistantChatPanel';
 import { useWritingRecall } from './writePage/useWritingRecall';
 import CharacterSnapshotPopover from './writePage/CharacterSnapshotPopover';
@@ -119,7 +120,7 @@ export default function WritePage({
   // ── AI 向导落地任务：进入写作页后自动打开 AI 对话，由对话 agent 撰写第一章 ──
   // （对话 agent 自带读大纲/读角色工具，写章节走 create/append/rewrite 工具落库，
   //   完成后通过 onChaptersChanged 刷新目录与编辑器，无需这里直接流式写编辑器）
-  const [chatAutoSend, setChatAutoSend] = useState<string | null>(null);
+  const setAutoSendChat = useAssistantStore((s) => s.setAutoSendChat);
   const chatAutoSendRef = useRef(false);
   useEffect(() => {
     if (chatAutoSendRef.current) return;
@@ -135,16 +136,14 @@ export default function WritePage({
     if (task.storyId !== story.id) return;
     chatAutoSendRef.current = true;
     lsRemove(LS_KEYS.pendingChatGen);
-    setChatAutoSend(task.message || '请按作品大纲撰写第1章正文。');
+    setAutoSendChat(task.message || '请按作品大纲撰写第1章正文。');
     setAiAssistantOpen(true);
-  }, [story.id]);
+  }, [story.id, setAutoSendChat]);
   const aiWriter = useAIWriter(getEditor);
   const editorScrollRef = useRef<HTMLElement>(null);
 
-  // ── Ask quote ──
-  const [pendingAskQuote, setPendingAskQuote] = useState<{
-    text: string; from: number; to: number; capturedAt: number;
-  } | null>(null);
+  // ── Ask quote（写时询问引用）：WritePage 写入 store，面板订阅 ──
+  const setPendingAskQuote = useAssistantStore((s) => s.setPendingAskQuote);
 
   // ── 角色现状快照（编辑器选中角色名 → 查状态） ──
   const [snapshotName, setSnapshotName] = useState<string | null>(null);
@@ -374,33 +373,50 @@ export default function WritePage({
   const [styleTemplateId, setStyleTemplateId] = useState<number | null>(
     story.style_template_id ?? null,
   );
-  const rightPanelProps = {
-    collapsed: false,
-    onToggle: (() => {}) as () => void,
-    storyId: story.id,
-    getChapterContent,
-  };
-
-  const fullRightPanelProps = {
-    ...rightPanelProps,
-    onGoToSettings: onGoToSettingsPage,
-    currentChapterId: currentChapter?.id ?? null,
-    currentChapterNumber: currentChapter?.chapter_number ?? null,
-    pendingAskQuote,
-    onAskQuoteConsumed: () => setPendingAskQuote(null),
-    recall: writingRecall,
-    recallLoading,
-    onRecallCharacter: (name: string) => setSnapshotName(name),
-    onChaptersChanged: handleChaptersChanged,
-    autoSendChat: chatAutoSend,
-    onWriteStart: handleWriteStart,
-    onWriteDelta: handleWriteDelta,
-    onWriteEnd: handleWriteEnd,
+  // 右面板信号统一走 assistantStore（session 下行 / actions 上行），
+  // 不再向 RightAssistant 拼装 20+ props
+  const setSession = useAssistantStore((s) => s.setSession);
+  const bindActions = useAssistantStore((s) => s.bindActions);
+  useEffect(() => {
+    setSession({ storyId: story.id, getChapterContent });
+  }, [story.id, getChapterContent, setSession]);
+  useEffect(() => {
+    setSession({
+      currentChapterId: currentChapter?.id ?? null,
+      currentChapterNumber: currentChapter?.chapter_number ?? null,
+    });
+  }, [currentChapter?.id, currentChapter?.chapter_number, setSession]);
+  useEffect(() => {
+    setSession({ recall: writingRecall, recallLoading });
+  }, [writingRecall, recallLoading, setSession]);
+  useEffect(() => {
+    setSession({ graphRefreshKey });
+  }, [graphRefreshKey, setSession]);
+  useEffect(() => {
+    setSession({ currentStyleTemplateId: styleTemplateId });
+  }, [styleTemplateId, setSession]);
+  useEffect(() => {
+    bindActions({
+      onGoToSettings: onGoToSettingsPage,
+      onOpenWorkflow,
+      onRecallCharacter: (name: string) => setSnapshotName(name),
+      onChaptersChanged: handleChaptersChanged,
+      onAskQuoteConsumed: () => setPendingAskQuote(null),
+      onWriteStart: handleWriteStart,
+      onWriteDelta: handleWriteDelta,
+      onWriteEnd: handleWriteEnd,
+      onStyleTemplateChanged: (id: number | null) => setStyleTemplateId(id),
+    });
+  }, [
+    bindActions,
+    onGoToSettingsPage,
     onOpenWorkflow,
-    graphRefreshKey,
-    currentStyleTemplateId: styleTemplateId,
-    onStyleTemplateChanged: (id: number | null) => setStyleTemplateId(id),
-  };
+    handleChaptersChanged,
+    handleWriteStart,
+    handleWriteDelta,
+    handleWriteEnd,
+    setPendingAskQuote,
+  ]);
 
   return (
     <div className="h-full text-stone-800 pr-3 pb-3 pl-3 pt-3">
@@ -484,11 +500,11 @@ export default function WritePage({
           <>
             <ResizeBar />
             <Panel defaultSize={24} minSize={18} maxSize={36} className="min-w-0">
-              <RightAssistant {...fullRightPanelProps} collapsed={false} onToggle={() => setAiAssistantOpen(false)} />
+              <RightAssistant collapsed={false} onToggle={() => setAiAssistantOpen(false)} />
             </Panel>
           </>
         ) : (
-          <RightAssistant {...rightPanelProps} collapsed onToggle={() => setAiAssistantOpen(true)} />
+          <RightAssistant collapsed onToggle={() => setAiAssistantOpen(true)} />
         )}
       </PanelGroup>
 
@@ -516,7 +532,7 @@ export default function WritePage({
         )}
         {mobileAIOpen && (
           <div className="fixed inset-0 z-50 bg-white">
-            <RightAssistant {...fullRightPanelProps} collapsed={false} mobile onToggle={() => setMobileAIOpen(false)} />
+            <RightAssistant collapsed={false} mobile onToggle={() => setMobileAIOpen(false)} />
           </div>
         )}
       </div>

@@ -17,21 +17,25 @@ interface AppModalProps {
   onClose: () => void;
   children: React.ReactNode;
   /** 卡片最大宽度（Tailwind 类），默认 2xl */
-  size?: 'lg' | 'xl' | '2xl' | '3xl';
+  size?: 'sm' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl';
   /** 头部右侧额外操作（如刷新按钮） */
   actions?: React.ReactNode;
+  /** 底部固定操作条（不受内容滚动影响，如 取消/确定 按钮组） */
+  footer?: React.ReactNode;
   /** 追加到卡片容器的类（用于主题化，如暖纸蓝图弹窗） */
   className?: string;
 }
 
 const SIZE_CLASS: Record<NonNullable<AppModalProps['size']>, string> = {
+  sm: 'max-w-sm',
   lg: 'max-w-lg',
   xl: 'max-w-xl',
   '2xl': 'max-w-2xl',
   '3xl': 'max-w-3xl',
+  '4xl': 'max-w-4xl',
 };
 
-export default function AppModal({ title, onClose, children, size = '2xl', actions, className }: AppModalProps) {
+export default function AppModal({ title, onClose, children, size = '2xl', actions, footer, className }: AppModalProps) {
   // 出场动画：先标记 closing，播完动画再真正卸载
   const [closing, setClosing] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -100,6 +104,11 @@ export default function AppModal({ title, onClose, children, size = '2xl', actio
           </div>
         )}
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+        {footer && (
+          <div className="shrink-0 border-t border-stone-100 bg-stone-50/60 px-4 py-3">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );

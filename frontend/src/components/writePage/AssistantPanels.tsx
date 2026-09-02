@@ -6,7 +6,7 @@
  * V3：记忆 Tab 改为扁平信息流（MemoryDashboard），不再点卡片进子面板。
  * 子面板（大纲偏离/时间线/脑图）保留为「更多分析」入口。
  */
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import {
   BrainCircuit,
   CheckCircle2,
@@ -22,11 +22,9 @@ import { AI_BUTTONS } from './types';
 import type { SaveState } from './types';
 import AppModal from '../shared/AppModal';
 import ForeshadowingPanel from './ForeshadowingPanel';
-import AssistantChatPanel, { type AiWriteInfo, type ChatQuote } from './AssistantChatPanel';
+import AssistantChatPanel from './AssistantChatPanel';
 import MemoryDashboard from './MemoryDashboard';
-import type { RecallResult } from './useWritingRecall';
-
-type AssistantTab = 'analysis' | 'chat';
+import { useAssistantStore } from './assistantStore';
 
 // ─── TopBar ──────────────────────────────────────
 interface TopBarProps {
@@ -116,64 +114,27 @@ export function TopBar({
 }
 
 // ─── RightAssistant ──────────────────────────────
+// 会话数据与上行事件全部走 assistantStore（zustand），组件只保留布局壳 props：
+// collapsed（折叠态渲染窄条）/ mobile（移动端 overlay 布局）/ onToggle（收起展开）。
 interface RightAssistantProps {
   collapsed: boolean;
   mobile?: boolean;
   onToggle: () => void;
-  onGoToSettings?: () => void;
-  storyId: number;
-  getChapterContent: () => string;
-  currentChapterId?: number | null;
-  currentChapterNumber?: number | null;
-  pendingAskQuote?: ChatQuote | null;
-  onAskQuoteConsumed?: () => void;
-  recall?: RecallResult | null;
-  recallLoading?: boolean;
-  onRecallCharacter?: (name: string) => void;
-  /** AI 对话通过工具写入章节后通知外部刷新章节树（附写入信息） */
-  onChaptersChanged?: (info?: AiWriteInfo) => void;
-  /** AI 向导落地：自动发送首条消息驱动对话撰写第一章 */
-  autoSendChat?: string | null;
-  /** 写引擎流式事件 → 外部把正文实时流入编辑器 */
-  onWriteStart?: (chapterNumber: number | null) => void;
-  onWriteDelta?: (text: string) => void;
-  onWriteEnd?: (reload?: boolean) => void;
-  /** 跳转创作工作流（大纲弹窗「去工作流编辑」） */
-  onOpenWorkflow?: () => void;
-  /** 写完章后递增，记忆Tab收到后轮询图谱状态并自动刷新 */
-  graphRefreshKey?: number;
-  /** 当前作品已应用的风格模板 id（null=默认规则） */
-  currentStyleTemplateId?: number | null;
-  /** 风格模板应用完成（选中/取消）后通知父级 */
-  onStyleTemplateChanged?: (templateId: number | null) => void;
 }
 
 export function RightAssistant({
   collapsed,
   mobile = false,
   onToggle,
-  onGoToSettings,
-  storyId,
-  getChapterContent,
-  currentChapterId,
-  currentChapterNumber,
-  pendingAskQuote,
-  onAskQuoteConsumed,
-  recall,
-  recallLoading,
-  onRecallCharacter,
-  autoSendChat,
-  onChaptersChanged,
-  onWriteStart,
-  onWriteDelta,
-  onWriteEnd,
-  onOpenWorkflow,
-  graphRefreshKey,
-  currentStyleTemplateId,
-  onStyleTemplateChanged,
 }: RightAssistantProps) {
-  const [activeTab, setActiveTab] = useState<AssistantTab>('chat');
-  const [activePanel, setActivePanel] = useState<string | null>(null);
+  const session = useAssistantStore((s) => s.session);
+  const actions = useAssistantStore((s) => s.actions);
+  const activeTab = useAssistantStore((s) => s.activeTab);
+  const setActiveTab = useAssistantStore((s) => s.setActiveTab);
+  const activePanel = useAssistantStore((s) => s.activePanel);
+  const setActivePanel = useAssistantStore((s) => s.setActivePanel);
+  const pendingAskQuote = useAssistantStore((s) => s.pendingAskQuote);
+  const autoSendChat = useAssistantStore((s) => s.autoSendChat);
 
   // pendingAskQuote -> 切对话 Tab
   useEffect(() => {
@@ -224,35 +185,35 @@ export function RightAssistant({
         {/* 记忆 Tab：扁平信息流 */}
         <div hidden={activeTab !== 'analysis'} className="h-full">
           <MemoryDashboard
-            storyId={storyId}
-            chapterId={currentChapterId ?? null}
-            chapterNumber={currentChapterNumber ?? null}
+            storyId={session.storyId}
+            chapterId={session.currentChapterId ?? null}
+            chapterNumber={session.currentChapterNumber ?? null}
             onOpenAnalysis={(key) => setActivePanel(key)}
-            onGoSettings={onGoToSettings}
-            recall={recall}
-            recallLoading={recallLoading}
-            onRecallCharacter={onRecallCharacter}
-            refreshKey={graphRefreshKey}
+            onGoSettings={actions.onGoToSettings}
+            recall={session.recall}
+            recallLoading={session.recallLoading}
+            onRecallCharacter={actions.onRecallCharacter}
+            refreshKey={session.graphRefreshKey}
           />
         </div>
 
         {/* 对话 Tab：始终挂载，不中断流式 */}
         <div hidden={activeTab !== 'chat'} className="h-full">
           <AssistantChatPanel
-            storyId={storyId}
+            storyId={session.storyId}
             pendingQuote={pendingAskQuote ?? null}
-            onQuoteConsumed={onAskQuoteConsumed}
-            getChapterContent={getChapterContent}
-            currentChapterId={currentChapterId}
-            currentChapterNumber={currentChapterNumber}
-            onChaptersChanged={onChaptersChanged}
+            onQuoteConsumed={actions.onAskQuoteConsumed}
+            getChapterContent={session.getChapterContent}
+            currentChapterId={session.currentChapterId}
+            currentChapterNumber={session.currentChapterNumber}
+            onChaptersChanged={actions.onChaptersChanged}
             autoSend={autoSendChat}
-            onWriteStart={onWriteStart}
-            onWriteDelta={onWriteDelta}
-            onWriteEnd={onWriteEnd}
-            onOpenWorkflow={onOpenWorkflow}
-            currentStyleTemplateId={currentStyleTemplateId}
-            onStyleTemplateChanged={onStyleTemplateChanged}
+            onWriteStart={actions.onWriteStart}
+            onWriteDelta={actions.onWriteDelta}
+            onWriteEnd={actions.onWriteEnd}
+            onOpenWorkflow={actions.onOpenWorkflow}
+            currentStyleTemplateId={session.currentStyleTemplateId}
+            onStyleTemplateChanged={actions.onStyleTemplateChanged}
           />
         </div>
       </div>
@@ -266,7 +227,7 @@ export function RightAssistant({
         >
           <SubPanelRenderer
             activePanel={activePanel}
-            storyId={storyId}
+            storyId={session.storyId}
           />
         </AppModal>
       )}

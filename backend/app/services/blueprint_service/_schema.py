@@ -1,0 +1,89 @@
+"""蓝图契约骨架与归一：empty_blueprint / normalize_blueprint / 契约章读取 / 深合并。"""
+
+
+def empty_blueprint(length_type: str = "long") -> dict:
+    """空蓝图骨架（三形态共用，acts 层级可伸缩：长篇篇→卷→章；短剧阶段→集；短篇直章）。"""
+    return {
+        "version": 1,
+        "length_type": length_type,
+        "spec": {
+            "genre": "",
+            "total_chapters": 0,
+            "target_words": 0,
+            "pov": "",
+            "core_experience": "",
+        },
+        "premise": "",
+        "mysteries": [],
+        "rules": [],
+        "acts": [],
+        "beats": [],
+        "foreshadowing": [],
+        "characters_state": [],
+        "aliases": {},
+        "ability_state": [],
+        "progress": {
+            "written_chapters": 0,
+            "current_act": "",
+            "current_volume": "",
+            "next_entry": "",
+            "next_goals": [],
+            "forbidden": [],
+        },
+        "discipline": [],
+    }
+
+
+def normalize_blueprint(blueprint: dict) -> dict:
+    """契约形态归一：long 的旧数据 acts[].chapters 迁移为 acts[].volumes[].chapters。
+
+    读取时调用（不落库）：唯一形态 long → 篇→卷→章；short/script → 单 act 平铺。
+    已有 volumes 时旧 chapters 按章号去重并入首个卷，不丢数据。
+    """
+    if blueprint.get("length_type") != "long":
+        return blueprint
+    for act in blueprint.get("acts") or []:
+        flat = act.get("chapters") or []
+        if not flat:
+            continue
+        volumes = act.get("volumes") or []
+        if not volumes:
+            act["volumes"] = [{
+                "name": act.get("name") or "",
+                "range": act.get("range") or [0, 0],
+                "goal": "",
+                "climax": act.get("climax") or "",
+                "next_entry": "",
+                "chapters": flat,
+            }]
+        else:
+            first = volumes[0]
+            current = first.get("chapters") or []
+            existing = {c.get("number") for c in current}
+            first["chapters"] = current + [c for c in flat if c.get("number") not in existing]
+        del act["chapters"]
+    return blueprint
+
+
+def _contract_chapters(act: dict, length_type: str) -> list[dict]:
+    """契约形态的章级大纲：long 取 acts[].volumes[].chapters，其余取 acts[].chapters。"""
+    if length_type == "long":
+        chapters: list[dict] = []
+        for vol in act.get("volumes") or []:
+            chapters.extend(vol.get("chapters") or [])
+        return chapters
+    return act.get("chapters") or []
+
+
+def _merge_blueprint(blueprint: dict, data: dict) -> None:
+    """归一化合并：progress 深合并（逐字段保底非空），其余顶层字段过滤 None/空。"""
+    for k, v in data.items():
+        if k not in blueprint:
+            continue
+        if k == "progress" and isinstance(v, dict):
+            base = blueprint["progress"]
+            for kk, vv in v.items():
+                if vv not in (None, ""):
+                    base[kk] = vv
+        elif v not in (None, ""):
+            blueprint[k] = v

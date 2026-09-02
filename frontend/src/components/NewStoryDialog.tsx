@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { X, ChevronRight, ChevronLeft } from 'lucide-react';
+import { ChevronRight, ChevronLeft } from 'lucide-react';
 import { toast } from 'sonner';
+import AppModal from './shared/AppModal';
 import {
   PERSPECTIVE_OPTIONS,
   AUDIENCE_OPTIONS,
@@ -98,29 +99,13 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-stone-900/30 backdrop-blur-sm p-4 animate-fade-in-up"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-3xl surface overflow-hidden flex flex-col max-h-[90vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-5 py-4 soft-divider flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <h3 className="text-sm font-bold text-stone-900">创建小说</h3>
-            <span className="text-xs text-stone-400">第 {step} / 2 步</span>
-          </div>
-          <button onClick={onClose} className="p-1 rounded text-stone-400 hover:text-stone-700 hover:bg-stone-100">
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-6">
-          {step === 1 ? <StepBasic draft={draft} setDraft={setDraft} /> : <StepTags draft={draft} setDraft={setDraft} togglePick={togglePick} />}
-        </div>
-
-        <div className="px-5 py-3 soft-divider bg-stone-50 flex justify-between items-center gap-2 shrink-0">
+    <AppModal
+      title="创建小说"
+      size="3xl"
+      onClose={onClose}
+      actions={<span className="text-xs text-stone-400">第 {step} / 2 步</span>}
+      footer={
+        <div className="flex justify-between items-center gap-2">
           <div className="text-xs text-stone-400">
             {step === 2 && (
               <>
@@ -154,8 +139,12 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
             )}
           </div>
         </div>
+      }
+    >
+      <div className="p-6">
+        {step === 1 ? <StepBasic draft={draft} setDraft={setDraft} /> : <StepTags draft={draft} setDraft={setDraft} togglePick={togglePick} />}
       </div>
-    </div>
+    </AppModal>
   );
 }
 

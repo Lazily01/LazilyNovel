@@ -14,7 +14,6 @@ import * as d3Shape from "d3-shape"
 import "d3-transition"
 import type {
   Landmass,
-  LayerType,
   LocationConflict,
   MapLayoutItem,
   MapLocation,
@@ -22,10 +21,9 @@ import type {
   RegionBoundary,
   TrajectoryPoint,
 } from "@/api/types"
-import rough from "roughjs"
 import type { RoughSVG } from "roughjs/bin/svg"
 import { generateHullTerritories } from "@/lib/hullTerritoryGenerator"
-import { SPACE_THEME, getSpaceNodeColor, getSpaceGlowRadius, generateStarfield } from "@/lib/mapRenderer/spaceTheme"
+import { SPACE_THEME, getSpaceNodeColor, getSpaceGlowRadius } from "@/lib/mapRenderer/spaceTheme"
 import { generateTerrainHints } from "@/lib/terrainHints"
 import type { Point } from "@/lib/edgeDistortion"
 import {
@@ -39,273 +37,37 @@ import {
   polygonToPath,
   polygonCentroid,
   hashString,
-  renderLayerAtmosphere,
 } from "./novelMap/atmosphere"
+import {
+  DEFAULT_CANVAS,
+  getMapBgColor,
+  isDarkBackground,
+  locationColor,
+  PORTAL_COLORS,
+  ICON_NAMES,
+} from "./novelMap/style"
+import {
+  TIER_MIN_SCALE,
+  TIER_WEIGHT,
+  TIER_TEXT_SIZE,
+  TIER_ICON_SIZE,
+  TIER_DOT_RADIUS,
+  TIER_FONT_WEIGHT,
+  TIERS,
+  getVisibleTiers,
+} from "./novelMap/tiers"
+import {
+  type LabelRect,
+  computeLabelLayout,
+} from "./novelMap/labelLayout"
+import { initMapSvg } from "./novelMap/svgSetup"
+import {
+  renderTerrainImage,
+  renderTerrainHints,
+  renderRivers,
+  renderRoads,
+} from "./novelMap/renderLayers"
 
-// ── Canvas defaults ────────────────────────────────
-const DEFAULT_CANVAS = { width: 1600, height: 900 }
-
-// ── Tier zoom mapping (D3 scale thresholds) ────────
-const TIER_MIN_SCALE: Record<string, number> = {
-  continent: 0.3,
-  kingdom: 0.5,
-  region: 0.8,
-  city: 1.2,
-  site: 2.0,
-  building: 3.0,
-}
-
-// ── Tier priority weights (higher = more important) ──
-const TIER_WEIGHT: Record<string, number> = {
-  continent: 6,
-  kingdom: 5,
-  region: 4,
-  city: 3,
-  site: 2,
-  building: 1,
-}
-
-// ── Label collision detection (AABB) ─────────────────
-interface LabelRect {
-  x: number; y: number; w: number; h: number
-  name: string; priority: number
-  iconScreenX: number; iconScreenY: number
-  labelW: number; labelH: number
-  iconSize: number; fontSize: number
-}
-
-interface LabelPlacement {
-  anchor: string
-  offsetX: number   // screen-space dx from icon center
-  offsetY: number   // screen-space dy from icon center
-  textAnchor: string // "middle" | "start" | "end"
-}
-
-const ANCHOR_CANDIDATES: {
-  name: string
-  textAnchor: string
-  getOffset: (iconH: number, fh: number) => { dx: number; dy: number }
-}[] = [
-  { name: "bottom",       textAnchor: "middle", getOffset: (iconH, fh) => ({ dx: 0, dy: iconH / 2 + fh * 0.9 }) },
-  { name: "right",        textAnchor: "start",  getOffset: (iconH) => ({ dx: iconH / 2 + 4, dy: 0 }) },
-  { name: "top-right",    textAnchor: "start",  getOffset: (iconH, fh) => ({ dx: iconH / 2 + 2, dy: -(fh * 0.5 + 2) }) },
-  { name: "top",          textAnchor: "middle", getOffset: (iconH, fh) => ({ dx: 0, dy: -(iconH / 2 + fh * 0.3 + 4) }) },
-  { name: "top-left",     textAnchor: "end",    getOffset: (iconH, fh) => ({ dx: -(iconH / 2 + 2), dy: -(fh * 0.5 + 2) }) },
-  { name: "left",         textAnchor: "end",    getOffset: (iconH) => ({ dx: -(iconH / 2 + 4), dy: 0 }) },
-  { name: "bottom-left",  textAnchor: "end",    getOffset: (iconH, fh) => ({ dx: -(iconH / 2 + 2), dy: fh * 0.5 + 2 }) },
-  { name: "bottom-right", textAnchor: "start",  getOffset: (iconH, fh) => ({ dx: iconH / 2 + 2, dy: fh * 0.5 + 2 }) },
-]
-
-/** Compute AABB in screen-space for a label at a given anchor offset */
-function computeAnchorRect(
-  iconSX: number, iconSY: number,
-  dx: number, dy: number,
-  labelW: number, labelH: number,
-  textAnchor: string,
-): { x: number; y: number; w: number; h: number } {
-  const cx = iconSX + dx
-  const cy = iconSY + dy
-  let x: number
-  if (textAnchor === "middle") {
-    x = cx - labelW / 2
-  } else if (textAnchor === "start") {
-    x = cx
-  } else {
-    // "end"
-    x = cx - labelW
-  }
-  return { x, y: cy - labelH / 2, w: labelW, h: labelH }
-}
-
-function computeLabelLayout(rects: LabelRect[]): Map<string, LabelPlacement> {
-  const sorted = [...rects].sort((a, b) => b.priority - a.priority)
-  const result = new Map<string, LabelPlacement>()
-
-  const cellSize = 60
-  const grid = new Map<number, { x: number; y: number; w: number; h: number }[]>()
-
-  const cellKeyAt = (cx: number, cy: number) => cx * 100003 + cy
-
-  const getCellRange = (r: { x: number; y: number; w: number; h: number }) => ({
-    x0: Math.floor(r.x / cellSize),
-    x1: Math.floor((r.x + r.w) / cellSize),
-    y0: Math.floor(r.y / cellSize),
-    y1: Math.floor((r.y + r.h) / cellSize),
-  })
-
-  const checkCollision = (rect: { x: number; y: number; w: number; h: number }): boolean => {
-    const { x0, x1, y0, y1 } = getCellRange(rect)
-    for (let cx = x0; cx <= x1; cx++) {
-      for (let cy = y0; cy <= y1; cy++) {
-        const cell = grid.get(cellKeyAt(cx, cy))
-        if (!cell) continue
-        for (const p of cell) {
-          if (
-            rect.x < p.x + p.w && rect.x + rect.w > p.x &&
-            rect.y < p.y + p.h && rect.y + rect.h > p.y
-          ) return true
-        }
-      }
-    }
-    return false
-  }
-
-  const registerRect = (rect: { x: number; y: number; w: number; h: number }) => {
-    const { x0, x1, y0, y1 } = getCellRange(rect)
-    for (let cx = x0; cx <= x1; cx++) {
-      for (let cy = y0; cy <= y1; cy++) {
-        const key = cellKeyAt(cx, cy)
-        let cell = grid.get(key)
-        if (!cell) { cell = []; grid.set(key, cell) }
-        cell.push(rect)
-      }
-    }
-  }
-
-  for (const r of sorted) {
-    let placed = false
-    for (const anchor of ANCHOR_CANDIDATES) {
-      const { dx, dy } = anchor.getOffset(r.iconSize, r.fontSize)
-      const rect = computeAnchorRect(
-        r.iconScreenX, r.iconScreenY,
-        dx, dy,
-        r.labelW, r.labelH,
-        anchor.textAnchor,
-      )
-      if (!checkCollision(rect)) {
-        registerRect(rect)
-        result.set(r.name, {
-          anchor: anchor.name,
-          offsetX: dx,
-          offsetY: dy,
-          textAnchor: anchor.textAnchor,
-        })
-        placed = true
-        break
-      }
-    }
-    if (!placed) {
-      // All 8 anchors collide — label stays hidden
-    }
-  }
-  return result
-}
-
-const TIER_TEXT_SIZE: Record<string, number> = {
-  continent: 26,
-  kingdom: 20,
-  region: 14,
-  city: 11,
-  site: 9,
-  building: 8,
-}
-
-const TIER_ICON_SIZE: Record<string, number> = {
-  continent: 40,
-  kingdom: 30,
-  region: 24,
-  city: 18,
-  site: 14,
-  building: 10,
-}
-
-const TIER_DOT_RADIUS: Record<string, number> = {
-  continent: 5,
-  kingdom: 4.5,
-  region: 4,
-  city: 3,
-  site: 2.5,
-  building: 2,
-}
-
-const TIER_FONT_WEIGHT: Record<string, number> = {
-  continent: 700,
-  kingdom: 600,
-  region: 400,
-  city: 400,
-  site: 400,
-  building: 400,
-}
-
-const TIERS = ["continent", "kingdom", "region", "city", "site", "building"] as const
-
-const TIER_LABELS: Record<string, string> = {
-  continent: "大洲",
-  kingdom: "国",
-  region: "区域",
-  city: "城镇",
-  site: "地点",
-  building: "建筑",
-}
-
-function getVisibleTiers(scale: number, scaleDivisor = 1): string {
-  const visible = TIERS.filter((t) => scale >= (TIER_MIN_SCALE[t] ?? 99) / scaleDivisor)
-  if (visible.length === 0) return ""
-  return visible.map((t) => TIER_LABELS[t] ?? t).join("/")
-}
-
-// ── Type colors ─────────────────────────────────
-const CELESTIAL_KW = [
-  "天宫", "天庭", "天门", "天界", "三十三天", "大罗天", "离恨天",
-  "兜率宫", "凌霄殿", "蟠桃园", "瑶池", "灵霄宝殿", "九天应元府",
-]
-const UNDERWORLD_KW = [
-  "地府", "冥界", "幽冥", "阴司", "阴曹", "黄泉",
-  "奈何桥", "阎罗殿", "森罗殿", "枉死城",
-]
-
-function locationColor(type: string, name?: string): string {
-  if (name) {
-    if (CELESTIAL_KW.some((kw) => name.includes(kw))) return "#f59e0b"
-    if (UNDERWORLD_KW.some((kw) => name.includes(kw))) return "#7c3aed"
-  }
-  const t = type.toLowerCase()
-  if (t.includes("国") || t.includes("域") || t.includes("界")) return "#3b82f6"
-  if (t.includes("城") || t.includes("镇") || t.includes("都") || t.includes("村"))
-    return "#10b981"
-  if (t.includes("山") || t.includes("洞") || t.includes("谷") || t.includes("林"))
-    return "#84cc16"
-  if (t.includes("宗") || t.includes("派") || t.includes("门")) return "#8b5cf6"
-  if (t.includes("海") || t.includes("河") || t.includes("湖")) return "#06b6d4"
-  return "#6b7280"
-}
-
-// ── Layer background colors ─────────────────────────
-const LAYER_BG_COLORS: Record<LayerType, string> = {
-  overworld: "#eee5d0",
-  sky: "#0f172a",
-  underground: "#1a0a2e",
-  sea: "#0a2540",
-  pocket: "#1c1917",
-  spirit: "#1a0a2e",
-}
-
-function getMapBgColor(layoutMode: string, layerType?: string): string {
-  if (layoutMode === "hierarchy") return "#1a1a2e"
-  return LAYER_BG_COLORS[(layerType ?? "overworld") as LayerType] ?? "#f0ead6"
-}
-
-function isDarkBackground(layoutMode: string, layerType?: string): boolean {
-  return layoutMode === "hierarchy" || (layerType != null && layerType !== "overworld")
-}
-
-// ── Portal colors ──────────────────────────────────
-const PORTAL_COLORS: Record<string, string> = {
-  sky: "#f59e0b",
-  underground: "#7c3aed",
-  sea: "#06b6d4",
-  pocket: "#a0845c",
-  spirit: "#7c3aed",
-  overworld: "#3b82f6",
-}
-
-// ── Icon names ──────────────────────────────────────
-const ICON_NAMES = [
-  "capital", "city", "town", "village", "camp",
-  "mountain", "forest", "water", "desert", "island",
-  "temple", "palace", "cave", "tower", "gate",
-  "portal", "ruins", "sacred", "generic",
-] as const
 
 // ── Props ───────────────────────────────────────────
 export interface NovelMapProps {
@@ -486,349 +248,58 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
     // ── Initialize SVG + d3-zoom ────────────────────
     useEffect(() => {
       if (!containerRef.current) return
-
-      // Create SVG element
-      const container = d3Selection.select(containerRef.current)
-      container.selectAll("svg").remove()
-
-      const svg = container
-        .append("svg")
-        .attr("class", "h-full w-full")
-        .style("cursor", "grab")
-        .style("user-select", "none")
-
-      svgRef.current = svg.node()!
-
-      // Defs for filters
-      const defs = svg.append("defs")
-
-      // Parchment noise filter
-      const parchmentFilter = defs.append("filter").attr("id", "parchment-noise")
-      parchmentFilter
-        .append("feTurbulence")
-        .attr("type", "fractalNoise")
-        .attr("baseFrequency", "0.65")
-        .attr("numOctaves", "4")
-        .attr("stitchTiles", "stitch")
-      parchmentFilter
-        .append("feColorMatrix")
-        .attr("type", "saturate")
-        .attr("values", "0")
-      parchmentFilter
-        .append("feBlend")
-        .attr("in", "SourceGraphic")
-        .attr("mode", "multiply")
-
-      // Parchment stain filter (low-frequency large-scale color variation)
-      const stainFilter = defs.append("filter").attr("id", "parchment-stain")
-      stainFilter
-        .append("feTurbulence")
-        .attr("type", "fractalNoise")
-        .attr("baseFrequency", "0.003")
-        .attr("numOctaves", "2")
-        .attr("stitchTiles", "stitch")
-      stainFilter
-        .append("feColorMatrix")
-        .attr("type", "saturate")
-        .attr("values", "0")
-      stainFilter
-        .append("feBlend")
-        .attr("in", "SourceGraphic")
-        .attr("mode", "multiply")
-
-      // Hand-drawn line filter (subtle roughness)
-      const handDrawnFilter = defs.append("filter").attr("id", "hand-drawn")
-      handDrawnFilter
-        .append("feTurbulence")
-        .attr("type", "turbulence")
-        .attr("baseFrequency", "0.02")
-        .attr("numOctaves", "3")
-        .attr("result", "noise")
-      handDrawnFilter
-        .append("feDisplacementMap")
-        .attr("in", "SourceGraphic")
-        .attr("in2", "noise")
-        .attr("scale", "6")
-        .attr("xChannelSelector", "R")
-        .attr("yChannelSelector", "G")
-
-      // Vignette radial gradient
-      const vignetteGrad = defs.append("radialGradient")
-        .attr("id", "vignette")
-        .attr("cx", "50%").attr("cy", "50%").attr("r", "65%")
-      vignetteGrad.append("stop").attr("offset", "0%").attr("stop-color", "transparent")
-      vignetteGrad.append("stop").attr("offset", "75%").attr("stop-color", "transparent")
-      vignetteGrad.append("stop").attr("offset", "100%")
-        .attr("stop-color", darkBg ? "rgba(0,0,0,0.7)" : "rgba(10,8,5,0.55)")
-
-      // Viewport group (transformed by zoom)
-      const viewport = svg.append("g").attr("id", "viewport")
-
-      // Background
-      viewport
-        .append("rect")
-        .attr("id", "bg")
-        .attr("width", canvasW)
-        .attr("height", canvasH)
-        .attr("fill", bgColor)
-
-      // Parchment texture overlay (only for light backgrounds)
-      if (spaceThemeProp) {
-        // Space theme: render starfield dots on dark background
-        const starfieldG = viewport.append("g").attr("id", "starfield").style("pointer-events", "none")
-        const stars = generateStarfield(canvasW, canvasH)
-        for (const star of stars) {
-          starfieldG.append("circle")
-            .attr("cx", star.x)
-            .attr("cy", star.y)
-            .attr("r", star.r)
-            .attr("fill", `rgba(255, 255, 255, ${star.alpha})`)
-        }
-      } else if (!darkBg) {
-        viewport
-          .append("rect")
-          .attr("id", "bg-texture")
-          .attr("width", canvasW)
-          .attr("height", canvasH)
-          .attr("filter", "url(#parchment-noise)")
-          .attr("opacity", 0.10)
-          .attr("fill", "#8b7355")
-
-        // Large-scale parchment variation
-        viewport
-          .append("rect")
-          .attr("id", "bg-stain")
-          .attr("width", canvasW)
-          .attr("height", canvasH)
-          .attr("filter", "url(#parchment-stain)")
-          .attr("opacity", 0.06)
-          .attr("fill", "#6b5c4a")
-      } else {
-        // Layer-specific atmospheric textures for dark backgrounds
-        const effectiveLayer = layoutMode === "hierarchy"
-          ? "underground"
-          : (layerType ?? "underground")
-        renderLayerAtmosphere(viewport, defs, effectiveLayer, canvasW, canvasH)
-      }
-
-      // Terrain image placeholder
-      viewport.append("g").attr("id", "terrain")
-      viewport.append("g").attr("id", "coastline-ocean")
-      viewport.append("g").attr("id", "shelf")
-      viewport.append("g").attr("id", "coastline")
-      viewport.append("g").attr("id", "rivers")
-      viewport.append("g").attr("id", "roads")
-
-      // Layer groups (Z-order)
-      viewport.append("g").attr("id", "regions")
-      viewport.append("g").attr("id", "region-labels")
-      viewport.append("g").attr("id", "territories")
-      viewport.append("g").attr("id", "territory-labels")
-      viewport.append("g").attr("id", "trajectory")
-      viewport.append("g").attr("id", "overview-dots")
-
-      for (const tier of TIERS) {
-        viewport.append("g").attr("id", `locations-${tier}`).attr("class", `tier-${tier}`)
-      }
-
-      viewport.append("g").attr("id", "portals")
-      viewport.append("g").attr("id", "conflict-markers")
-      viewport.append("g").attr("id", "focus-overlay")
-
-      // Setup d3-zoom
-      const zoom = d3Zoom
-        .zoom<SVGSVGElement, unknown>()
-        .scaleExtent([0.2, 10])
-        .on("zoom", (event: d3Zoom.D3ZoomEvent<SVGSVGElement, unknown>) => {
-          viewport.attr("transform", event.transform.toString())
-          transformRef.current = event.transform
-          setCurrentScale(event.transform.k)
-        })
-
-      svg.call(zoom)
-      svg.on("dblclick.zoom", null) // disable double-click zoom
-      zoomRef.current = zoom
-
-      // Initialize rough.js canvas
-      roughCanvasRef.current = rough.svg(svg.node()!)
-
-      // Vignette overlay (outside viewport, fixed position — not affected by zoom)
-      svg.append("rect")
-        .attr("id", "vignette-overlay")
-        .attr("width", "100%")
-        .attr("height", "100%")
-        .attr("fill", "url(#vignette)")
-        .style("pointer-events", "none")
-        .style("opacity", darkBg ? "0.3" : "0.5")
-
-      setMapReady(true)
-
-      return () => {
-        container.selectAll("svg").remove()
-        svgRef.current = null
-        roughCanvasRef.current = null
-        zoomRef.current = null
-        setMapReady(false)
-        setPopup(null)
-      }
+      return initMapSvg(
+        containerRef.current,
+        { svgRef, roughCanvasRef, zoomRef, transformRef },
+        {
+          canvasW,
+          canvasH,
+          bgColor,
+          darkBg,
+          spaceThemeProp: spaceThemeProp ?? false,
+          layoutMode,
+          layerType,
+          setCurrentScale,
+          setMapReady,
+          clearPopup: () => setPopup(null),
+        },
+      )
     }, [canvasW, canvasH, layoutMode, layerType, bgColor, darkBg, spaceThemeProp])
 
     // ── Terrain image (Whittaker biome bottom layer) ──────────────
     useEffect(() => {
       if (!svgRef.current || !mapReady || !terrainUrl || spaceThemeProp) return
-      const svg = d3Selection.select(svgRef.current)
-      const terrainG = svg.select("#terrain")
-      // Remove previous terrain image if any (keep hint symbols via class check)
-      terrainG.selectAll("image.terrain-img").remove()
-
-      // Higher opacity on dark backgrounds where colors get washed out
-      const terrainOpacity = darkBg ? 0.55 : 0.40
-
-      // Insert terrain PNG as first child (below terrain hint symbols)
-      terrainG
-        .insert("image", ":first-child")
-        .attr("class", "terrain-img")
-        .attr("href", terrainUrl)
-        .attr("x", 0)
-        .attr("y", 0)
-        .attr("width", canvasW)
-        .attr("height", canvasH)
-        .attr("opacity", terrainOpacity)
-        .attr("preserveAspectRatio", "none")
-        .style("pointer-events", "none")
+      renderTerrainImage(
+        d3Selection.select(svgRef.current),
+        { canvasW, canvasH, darkBg, spaceTheme: spaceThemeProp ?? false, rough: roughCanvasRef.current },
+        terrainUrl,
+      )
     }, [mapReady, terrainUrl, canvasW, canvasH, darkBg])
 
     // ── Render terrain texture hints ─────────────────
     useEffect(() => {
       if (!svgRef.current || !mapReady || spaceThemeProp) return
-      const svg = d3Selection.select(svgRef.current)
-      const terrainG = svg.select("#terrain")
-      terrainG.selectAll("use").remove()
-
-      const { symbolDefs, hints } = terrainHints
-      if (hints.length === 0) return
-
-      // Add symbol definitions to <defs>
-      const defs = svg.select("defs")
-      // Remove old terrain symbols before adding new ones
-      defs.selectAll("symbol[id^='terrain-']").remove()
-
-      for (const def of symbolDefs) {
-        const sym = defs
-          .append("symbol")
-          .attr("id", def.id)
-          .attr("viewBox", def.viewBox)
-        sym.html(def.pathData)
-      }
-
-      // Render <use> elements into #terrain group
-      for (const hint of hints) {
-        const def = symbolDefs.find((d) => d.id === hint.symbolId)
-        const sz = hint.size
-        const useEl = terrainG
-          .append("use")
-          .attr("href", `#${hint.symbolId}`)
-          .attr("x", hint.x - sz / 2)
-          .attr("y", hint.y - sz / 2)
-          .attr("width", sz)
-          .attr("height", sz)
-          .attr("opacity", hint.opacity)
-          .attr(
-            "transform",
-            `rotate(${hint.rotation}, ${hint.x}, ${hint.y})`,
-          )
-          .style("pointer-events", "none")
-
-        if (def?.strokeOnly) {
-          useEl
-            .attr("fill", "none")
-            .attr("stroke", hint.color)
-            .attr("stroke-width", 1.2 + sz / 20)
-        } else {
-          useEl.attr("fill", hint.color)
-        }
-      }
+      renderTerrainHints(d3Selection.select(svgRef.current), terrainHints)
     }, [mapReady, terrainHints])
 
     // ── Render rivers (rough.js hand-drawn) ──────────────
     useEffect(() => {
       if (!svgRef.current || !mapReady || spaceThemeProp) return
-      const svg = d3Selection.select(svgRef.current)
-      const riversG = svg.select("#rivers")
-      riversG.selectAll("*").remove()
-
-      if (!rivers || rivers.length === 0) return
-      const rc = roughCanvasRef.current
-      if (!rc) return
-
-      const riverColor = darkBg
-        ? "rgba(126,184,216,0.65)"
-        : "rgba(80,120,155,0.65)"
-
-      for (const river of rivers) {
-        if (river.points.length < 2) continue
-        const pts = river.points
-        // Build smooth quadratic bezier path (matching demo)
-        let d = `M ${pts[0][0]} ${pts[0][1]}`
-        for (let i = 1; i < pts.length - 1; i++) {
-          const xc = (pts[i][0] + pts[i + 1][0]) / 2
-          const yc = (pts[i][1] + pts[i + 1][1]) / 2
-          d += ` Q ${pts[i][0]} ${pts[i][1]} ${xc} ${yc}`
-        }
-        d += ` L ${pts[pts.length - 1][0]} ${pts[pts.length - 1][1]}`
-
-        const node = rc.path(d, {
-          roughness: 0.8,
-          bowing: 2.0,
-          seed: 42,
-          stroke: riverColor,
-          strokeWidth: river.width * 1.5,
-          fill: "none",
-        })
-        node.style.pointerEvents = "none"
-        ;(riversG.node() as Element).appendChild(node)
-      }
+      renderRivers(
+        d3Selection.select(svgRef.current),
+        { canvasW, canvasH, darkBg, spaceTheme: spaceThemeProp ?? false, rough: roughCanvasRef.current },
+        rivers ?? [],
+      )
     }, [mapReady, rivers, darkBg])
 
     // ── Render road network (rough.js dashed lines) ──────────
     useEffect(() => {
       if (!svgRef.current || !mapReady) return
-      const svg = d3Selection.select(svgRef.current)
-      const roadsG = svg.select("#roads")
-      roadsG.selectAll("*").remove()
-
-      if (!roads || roads.length === 0) return
-
-      const roadColor = spaceThemeProp
-        ? SPACE_THEME.routeColor
-        : darkBg
-          ? "rgba(160,140,100,0.30)"
-          : "rgba(120,100,60,0.30)"
-      const roadDash = spaceThemeProp ? "6,8" : "4,3"
-      const roadWidth = spaceThemeProp ? 1.5 : 1
-
-      // Use simple SVG paths instead of roughjs for performance
-      // (roughjs creates multiple DOM elements per road, causing zoom lag)
-      for (const road of roads) {
-        if (road.points.length < 2) continue
-        const [x0, y0] = road.points[0]
-        const [x1, y1] = road.points[road.points.length - 1]
-        const line = roadsG
-          .append("line")
-          .attr("x1", x0)
-          .attr("y1", y0)
-          .attr("x2", x1)
-          .attr("y2", y1)
-          .attr("stroke", roadColor)
-          .attr("stroke-width", roadWidth)
-          .attr("stroke-dasharray", roadDash)
-          .attr("vector-effect", "non-scaling-stroke")
-          .style("pointer-events", "none")
-        // Space theme glow effect via SVG filter
-        if (spaceThemeProp) {
-          line.style("filter", "drop-shadow(0 0 4px rgba(100, 181, 246, 0.5))")
-        }
-      }
+      renderRoads(
+        d3Selection.select(svgRef.current),
+        { canvasW, canvasH, darkBg, spaceTheme: spaceThemeProp ?? false, rough: roughCanvasRef.current },
+        roads ?? [],
+      )
     }, [mapReady, roads, darkBg, spaceThemeProp])
 
     // ── Render coastline + ocean fill (rough.js) ──────────

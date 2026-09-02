@@ -10,9 +10,9 @@
  */
 import { useState } from 'react';
 import AnalysisDetail from './AnalysisDetail';
-import ApiKeySettingsModal from '../ApiKeySettingsModal';
+import ApiKeySettingsModal from '../../components/ApiKeySettingsModal';
 import { goPath } from '../../analysis/lib/mainBridge';
-import type { SidebarKey } from '../Sidebar';
+import type { SidebarKey } from '../../components/Sidebar';
 
 const SIDEBAR_URLS: Record<string, string> = {
   home: '/',
@@ -32,7 +32,7 @@ export function parseWorldTab(): string | null {
   return new URLSearchParams(window.location.search).get('tab');
 }
 
-import FactExtractionBanner from '../shared/FactExtractionBanner';
+import FactExtractionBanner from '../../components/shared/FactExtractionBanner';
 
 export default function WorldShell() {
   const [apiKeyOpen, setApiKeyOpen] = useState(false);

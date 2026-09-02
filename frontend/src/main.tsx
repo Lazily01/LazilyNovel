@@ -8,7 +8,7 @@ import { authStore } from './lib/auth/authStore';
 import { subscribeApiError } from './lib/api';
 
 const App = lazy(() => import('./App'));
-const WorldShell = lazy(() => import('./components/analysis/WorldShell'));
+const WorldShell = lazy(() => import('./analysis/pages/WorldShell'));
 
 function RouteFallback() {
   return (

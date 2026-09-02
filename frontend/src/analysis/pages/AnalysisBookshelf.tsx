@@ -8,10 +8,10 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, BookOpen, Loader2, RefreshCw } from 'lucide-react';
-import Sidebar, { type SidebarKey } from '../Sidebar';
+import Sidebar, { type SidebarKey } from '../../components/Sidebar';
 import { listNovels, type AnalysisNovel } from '../../lib/api/storyAnalysis';
-import '../home/v2/home-v2.css';
-import './world-v2.css';
+import '../../components/home/v2/home-v2.css';
+import '../world-v2.css';
 
 function formatUpdated(iso: string | null): string {
   if (!iso) return '—';
