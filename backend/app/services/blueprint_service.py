@@ -20,6 +20,7 @@ from app.core.logging import get_logger
 from app.exceptions import BadRequest, UpstreamError
 from app.services.story_service import empty_blueprint, get_story_bible
 from app.services.text_model import TextModelConfig, complete_chat
+from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
 logger = get_logger("services.blueprint")
 
@@ -241,26 +242,10 @@ async def generate_blueprint(
     if not raw:
         raise UpstreamError("蓝图生成返回空内容，请稍后重试")
 
-    cleaned = raw.strip()
-    if cleaned.startswith("```"):
-        lines = cleaned.split("\n")
-        lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        cleaned = "\n".join(lines).strip()
     try:
-        data = json.loads(cleaned)
-    except json.JSONDecodeError:
-        match = re.search(r"\{[\s\S]*\}", cleaned)
-        if not match:
-            raise UpstreamError("蓝图生成返回的不是有效 JSON，请重试")
-        try:
-            data = json.loads(match.group(0))
-        except json.JSONDecodeError:
-            raise UpstreamError("蓝图生成返回的不是有效 JSON，请重试")
-
-    if not isinstance(data, dict):
-        raise UpstreamError("蓝图生成结果必须是 JSON 对象")
+        data = parse_llm_json(raw, expect=dict)
+    except LLMJSONParseError as exc:
+        raise UpstreamError("蓝图生成返回的不是有效 JSON，请重试") from exc
 
     # 归一化：深合并（progress 逐字段保底），length_type 以作品为准
     blueprint = empty_blueprint(length_type)
@@ -473,8 +458,12 @@ async def generate_chapter_story(
     chapter: int,
     cfg: TextModelConfig,
     length_type: str = "long",
+    force: bool = False,
 ) -> str:
-    """生成并缓存第N章的故事概要（契约形态：long 写入 acts[].volumes[].chapters[].story）。"""
+    """生成并缓存第N章的故事概要（契约形态：long 写入 acts[].volumes[].chapters[].story）。
+
+    force=True 跳过缓存直接重新生成（「重新生成」按钮用）。
+    """
     import json
 
     # 已缓存直接返回
@@ -482,10 +471,11 @@ async def generate_chapter_story(
 
     bp = get_story_blueprint(db, story_id) or {}
     length_type = bp.get("length_type") or length_type
-    for act in bp.get("acts") or []:
-        for c in _contract_chapters(act, length_type):
-            if c.get("number") == chapter and c.get("story"):
-                return str(c["story"])
+    if not force:
+        for act in bp.get("acts") or []:
+            for c in _contract_chapters(act, length_type):
+                if c.get("number") == chapter and c.get("story"):
+                    return str(c["story"])
 
     outline_text = _collect_outline_text(story_id, db)
     # 该章所在卷的上下文：卷名/目标/高潮 + 相邻章名 让故事更连贯
@@ -745,7 +735,6 @@ async def parse_blueprint_materials(
     materials 形如 {"总体结构": "...", "第一卷50章大纲": "...", "节拍表": "...", "角色DNA": "...", "进度汇总": "..."}
     单一 LLM 调用；失败抛 UpstreamError。
     """
-    import json
 
     sections: list[str] = []
     for key, value in materials.items():
@@ -771,26 +760,10 @@ async def parse_blueprint_materials(
     if not raw:
         raise UpstreamError("蓝图解析返回空内容，请稍后重试")
 
-    cleaned = raw.strip()
-    if cleaned.startswith("```"):
-        lines = cleaned.split("\n")
-        lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        cleaned = "\n".join(lines).strip()
     try:
-        data = json.loads(cleaned)
-    except json.JSONDecodeError:
-        match = re.search(r"\{[\s\S]*\}", cleaned)
-        if not match:
-            raise UpstreamError("蓝图解析返回的不是有效 JSON，请重试")
-        try:
-            data = json.loads(match.group(0))
-        except json.JSONDecodeError:
-            raise UpstreamError("蓝图解析返回的不是有效 JSON，请重试")
-
-    if not isinstance(data, dict):
-        raise UpstreamError("蓝图解析结果必须是 JSON 对象")
+        data = parse_llm_json(raw, expect=dict)
+    except LLMJSONParseError as exc:
+        raise UpstreamError("蓝图解析返回的不是有效 JSON，请重试") from exc
 
     blueprint = empty_blueprint(length_type)
     _merge_blueprint(blueprint, data)
@@ -857,6 +830,46 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
 
     # 当前章号：最近一个有内容的章
     cur_ch = written_chs[-1].chapter_number if written_chs else 0
+    progress["latest_chapter"] = cur_ch
+
+    # 缺失章级数据补全：蓝图必须展示整本书章纲——卷级只有 range 没有章级
+    # 时，按 range 生成占位章；已写章的真实标题从 chapters 表带出（零 LLM）。
+    chapters_by_num = {c.chapter_number: c for c in chapters}
+    for act in bp.get("acts") or []:
+        rng = act.get("range") or [0, 0]
+        vols = act.get("volumes") or []
+        if not vols and rng and rng[1] >= rng[0] > 0:
+            act["volumes"] = [{
+                "name": str(act.get("name") or ""),
+                "range": rng,
+                "goal": "",
+                "climax": str(act.get("climax") or ""),
+                "next_entry": "",
+                "chapters": [],
+            }]
+            vols = act["volumes"]
+        for vol in vols:
+            if not vol.get("chapters") and rng and rng[1] >= rng[0] > 0:
+                chs = []
+                for n in range(rng[0], rng[1] + 1):
+                    ch = chapters_by_num.get(n)
+                    chs.append({
+                        "number": n,
+                        "name": (ch.title or "") if ch else "",
+                        "summary": "",
+                    })
+                vol["chapters"] = chs
+
+    # spec.total_chapters 与蓝图实际规划章数对齐（蓝图章纲是唯一事实源，
+    # 目录/目标显示不应出现与章纲不符的数字）
+    planned = sum(
+        len((vol.get("chapters") or []))
+        for act in bp.get("acts") or []
+        for vol in (act.get("volumes") or [])
+    )
+    spec = bp.setdefault("spec", {})
+    if planned and spec.get("total_chapters") != planned:
+        spec["total_chapters"] = planned
 
     # 定位当前 act / volume（acts 三层：act.volumes[].chapters；两层：act.chapters）
     current_act_name = ""
@@ -981,26 +994,10 @@ async def absorb_volume_facts(
     if not raw:
         return bp  # 回填失败不阻塞，保持原蓝图
 
-    cleaned = raw.strip()
-    if cleaned.startswith("```"):
-        lines = cleaned.split("\n")
-        lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        cleaned = "\n".join(lines).strip()
     try:
-        data = json.loads(cleaned)
-    except json.JSONDecodeError:
-        match = re.search(r"\{[\s\S]*\}", cleaned)
-        if not match:
-            return bp
-        try:
-            data = json.loads(match.group(0))
-        except json.JSONDecodeError:
-            return bp
-
-    if not isinstance(data, dict):
-        return bp
+        data = parse_llm_json(raw, expect=dict)
+    except LLMJSONParseError:
+        return bp  # 解析失败不阻塞，保持原蓝图
     # 合并：只接受蓝图已知顶层字段
     for k in ("progress", "characters_state", "ability_state", "foreshadowing"):
         if k in data and isinstance(data[k], list if k != "progress" else dict):

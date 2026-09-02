@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 import datetime
-import re
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.exc import IntegrityError, OperationalError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -32,78 +31,31 @@ from app.schemas.chapter import (
     ChapterUpdate,
 )
 from app.services import story_service
+from app.services.chapter_text import (
+    count_content_words,
+    snapshot_chapter_revision,
+    strip_html_tags,
+)
 
 logger = get_logger("routers.chapters")
 
+# 子资源前缀纪律：/api/stories 下的章节子资源挂 story_router；
+# 章条目级（/api/chapters/{id}）留在 router。URL 形状不变。
+story_router = APIRouter(prefix="/api/stories", tags=["chapters"], dependencies=[Depends(get_current_user)])
 router = APIRouter(prefix="/api", tags=["chapters"], dependencies=[Depends(get_current_user)])
 
-# 版本历史策略：同一章相邻快照内容相同则跳过；同一章两次快照间隔小于该秒数则跳过；
-# 每章最多保留 REVISION_KEEP_PER_CHAPTER 条，超出裁剪最旧的。
-REVISION_MIN_INTERVAL_SECONDS = 30
-REVISION_KEEP_PER_CHAPTER = 100
+# 版本历史策略常量与规范实现已收敛到 services.chapter_text.snapshot_chapter_revision
+# （REVISION_MIN_INTERVAL_SECONDS / REVISION_KEEP_PER_CHAPTER 从那里 re-export，兼容旧引用）。
 
 
-def _as_naive_utc(dt: datetime.datetime | None) -> datetime.datetime | None:
-    """统一成 naive UTC：DateTime 列（无时区）读回的是 naive 时间，utc_now() 是 aware，
-    直接相减会 TypeError；PostgreSQL/SQLite 两边的列类型也不一致，统一转换最稳。"""
-    if dt is None:
-        return None
-    if dt.tzinfo is not None:
-        return dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
-    return dt
-
-
-def _snapshot_chapter_revision(
-    db: Session,
-    chapter_id: int,
-    novel_content: str | None,
-    plain_text: str,
-) -> None:
-    """为章节内容创建历史快照（保存旧内容用）。"""
-    latest = (
-        db.query(ChapterRevision)
-        .filter(ChapterRevision.chapter_id == chapter_id)
-        .order_by(ChapterRevision.id.desc())
-        .first()
-    )
-    # 去重：与最新一条快照内容完全相同 → 不重复记录
-    if latest is not None and latest.novel_content == novel_content:
-        return
-    # 限频：距上一条快照不足 REVISION_MIN_INTERVAL_SECONDS → 跳过，避免自动保存噪音刷屏
-    if latest is not None and latest.created_at is not None:
-        elapsed = (_as_naive_utc(utc_now()) - _as_naive_utc(latest.created_at)).total_seconds()
-        if 0 <= elapsed < REVISION_MIN_INTERVAL_SECONDS:
-            return
-
-    db.add(ChapterRevision(
-        chapter_id=chapter_id,
-        novel_content=novel_content,
-        word_count=len(plain_text.replace(" ", "").replace("\n", "")),
-    ))
-    db.flush()
-
-    # 保留上限：超出部分删除最旧的
-    stale_ids = [
-        row[0]
-        for row in db.query(ChapterRevision.id)
-        .filter(ChapterRevision.chapter_id == chapter_id)
-        .order_by(ChapterRevision.id.desc())
-        .offset(REVISION_KEEP_PER_CHAPTER)
-        .all()
-    ]
-    if stale_ids:
-        db.query(ChapterRevision).filter(ChapterRevision.id.in_(stale_ids)).delete(
-            synchronize_session=False
-        )
-
-
-@router.get("/stories/{story_id}/chapters", response_model=list[ChapterOut])
+@story_router.get("/{story_id}/chapters", response_model=list[ChapterOut])
 def list_chapters(
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
 ):
     return (
         db.query(Chapter)
+        .options(selectinload(Chapter.messages), selectinload(Chapter.images))
         .filter(Chapter.story_id == story.id)
         .order_by(Chapter.chapter_number)
         .all()
@@ -115,7 +67,7 @@ def get_chapter(chapter: Chapter = Depends(get_owned_chapter)):
     return chapter
 
 
-@router.get("/stories/{story_id}/search")
+@story_router.get("/{story_id}/search")
 def search_story_chapters(
     q: str,
     story: Story = Depends(get_owned_story),
@@ -130,7 +82,7 @@ def search_story_chapters(
     return {"results": search_chapters(db, story.id, q, limit=20)}
 
 
-@router.post("/stories/{story_id}/replace")
+@story_router.post("/{story_id}/replace")
 def replace_story_chapters(
     payload: ChapterReplaceIn,
     story: Story = Depends(get_owned_story),
@@ -154,11 +106,12 @@ def replace_story_chapters(
         if chapter is None:
             continue
         old_content = chapter.novel_content
-        old_text = re.sub(r"<[^>]+>", "", old_content or "")
-        new_text = re.sub(r"<[^>]+>", "", item["novel_content"])
+        old_text = strip_html_tags(old_content)
+        new_text = strip_html_tags(item["novel_content"])
         if old_text.strip() and old_text != new_text:
-            _snapshot_chapter_revision(db, chapter.id, old_content, old_text)
+            snapshot_chapter_revision(db, chapter, old_content)
         chapter.novel_content = item["novel_content"]
+        chapter.word_count = count_content_words(item["novel_content"])
         if not chapter.content_source:
             chapter.content_source = "manual"
     if changed:
@@ -167,7 +120,7 @@ def replace_story_chapters(
     return result
 
 
-@router.post("/stories/{story_id}/chapters", response_model=ChapterOut)
+@story_router.post("/{story_id}/chapters", response_model=ChapterOut)
 def create_next_chapter(
     volume_id: int | None = None,
     story: Story = Depends(get_owned_story),
@@ -190,12 +143,32 @@ def create_next_chapter(
             .first()
         )
         next_num = (max_num[0] + 1) if max_num else 1
+
+        # 规划与实体分离：新章是「真实出现」的起点，标题从蓝图篇纲取
+        # （计划里没有的章号走空白标题，作者自由写；概要由蓝图锚点注入）。
+        next_title = ""
+        blueprint = story_service.get_story_blueprint(db, story.id)
+        for act in (blueprint or {}).get("acts") or []:
+            for vol in act.get("volumes") or []:
+                for ch in vol.get("chapters") or []:
+                    if ch.get("number") == next_num:
+                        next_title = str(ch.get("name") or "").strip()
+                        break
+            for ch in act.get("chapters") or []:
+                if ch.get("number") == next_num:
+                    next_title = str(ch.get("name") or "").strip()
+                    break
+
         chapter = Chapter(
             user_id=story.user_id,
             story_id=story.id,
             volume_id=target_volume.id,
             chapter_number=next_num,
+            title=next_title,
+            novel_content="",
+            content_source="manual",
         )
+        # 章概要由蓝图篇纲持有（写作锚点读蓝图节拍），不复制进章内
         db.add(chapter)
         try:
             db.commit()
@@ -219,13 +192,15 @@ async def update_chapter_content(
     novel_content = payload.novel_content
 
     # 计算新增字符数（用于写作统计）
-    old_text = re.sub(r"<[^>]+>", "", chapter.novel_content or "")
-    new_text = re.sub(r"<[^>]+>", "", novel_content or "")
+    old_text = strip_html_tags(chapter.novel_content)
+    new_text = strip_html_tags(novel_content)
     delta_chars = max(0, len(new_text) - len(old_text))
 
     # 保存旧内容（用于版本历史快照）--必须在赋新值之前捕获
     old_novel_content = chapter.novel_content
     chapter.novel_content = novel_content
+    # 字数缓存列同步维护（书架聚合 SUM 此列，不再逐章拉全文剥 HTML）
+    chapter.word_count = count_content_words(novel_content)
     if payload.title is not None:
         chapter.title = payload.title
     if not chapter.content_source:
@@ -233,7 +208,7 @@ async def update_chapter_content(
 
     # 版本历史：每次保存前自动创建一个快照（保存旧版本）
     if old_text.strip() and old_text != new_text:
-        _snapshot_chapter_revision(db, chapter.id, old_novel_content, old_text)
+        snapshot_chapter_revision(db, chapter, old_novel_content)
     db.commit()
 
     # 写作日志：记录当日新增字符数
@@ -283,14 +258,19 @@ def delete_chapter(
     chapter: Chapter = Depends(get_owned_chapter),
     db: Session = Depends(get_db),
 ):
+    """删除章节：先删库行并提交成功，再清磁盘文件。
+
+    顺序不能反：若先删文件后 commit 失败，会留下指向已删文件的章节（悬空引用）；
+    反过来 commit 成功后清文件失败只会留下孤儿文件，可被清扫，代价小得多。
+    """
     chapter_id = chapter.id
-    storage.delete_tree(f"chapter_{chapter_id}")
     db.delete(chapter)
     db.commit()
+    storage.delete_tree(f"chapter_{chapter_id}")
     return {"ok": True}
 
 
-@router.post("/stories/{story_id}/chapters/reorder", response_model=list[ChapterOut])
+@story_router.post("/{story_id}/chapters/reorder", response_model=list[ChapterOut])
 def reorder_chapters(
     items: list[ChapterReorderItem],
     story: Story = Depends(get_owned_story),
@@ -306,6 +286,7 @@ def reorder_chapters(
     )
     return (
         db.query(Chapter)
+        .options(selectinload(Chapter.messages), selectinload(Chapter.images))
         .filter(Chapter.story_id == story.id)
         .order_by(Chapter.chapter_number)
         .all()
@@ -471,10 +452,11 @@ def restore_revision(
     old_content = chapter.novel_content
     # 当前内容与目标版本相同 → 无需恢复，也不产生多余快照
     if old_content != rev.novel_content:
-        if old_content and old_content.strip():
-            old_text = re.sub(r"<[^>]+>", "", old_content)
-            _snapshot_chapter_revision(db, chapter.id, old_content, old_text)
+        if strip_html_tags(old_content).strip():
+            # 恢复是显式重要写入：throttle=False 保证当前内容一定先入快照（去重仍生效）
+            snapshot_chapter_revision(db, chapter, old_content, throttle=False)
         chapter.novel_content = rev.novel_content
+        chapter.word_count = count_content_words(rev.novel_content)
         db.commit()
 
     return {"ok": True, "restored_from": rev.id}

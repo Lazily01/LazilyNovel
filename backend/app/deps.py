@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.database import SessionLocal
 from app.exceptions import Forbidden, MissingApiKey, NotFound, Unauthorized
 from app.models.chapter import Chapter
+from app.models.general_draft import GeneralDraft
 from app.models.llm_endpoint import LLMEndpointKind
 from app.models.story import Story, StoryAssetGroup, Volume
 from app.models.user import User
@@ -113,13 +114,49 @@ def get_owned_asset_group(
     return g
 
 
-# ─── LLM 端点依赖：从 llm_endpoints 表读激活端点 ──
-def get_text_config(
+def get_owned_general_draft(
+    draft_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+) -> GeneralDraft:
+    """获取属于当前用户的通用草稿。admin 可访问任何草稿。"""
+    draft = db.get(GeneralDraft, draft_id)
+    if not draft:
+        raise NotFound("Draft not found")
+    if not user.is_admin and draft.user_id != user.id:
+        raise NotFound("Draft not found")
+    return draft
+
+
+# ─── LLM 端点依赖：从 llm_endpoints 表读激活端点 ──
+def get_text_config_for_task(
+    user: User,
+    db: Session,
+    task: str | None = None,
 ) -> TextModelConfig:
-    """构建文本模型配置。从 llm_endpoints 表读 kind=text 的激活端点。"""
+    """按任务槽位构建文本模型配置。
+
+    task 指定时优先取用户为该任务路由的端点（user_task_models），
+    未配置或端点已失效时回退到激活端点。
+    """
     endpoint = llm_endpoint_service.get_active(db, user.id, LLMEndpointKind.text)
+    if task:
+        from app.models.llm_endpoint import LLMEndpoint
+        from app.models.task_model import UserTaskModel
+
+        row = (
+            db.query(UserTaskModel)
+            .filter(UserTaskModel.user_id == user.id, UserTaskModel.task == task)
+            .first()
+        )
+        if row is not None:
+            routed = db.get(LLMEndpoint, row.endpoint_id)
+            if (
+                routed is not None
+                and routed.user_id == user.id
+                and routed.kind == LLMEndpointKind.text
+            ):
+                endpoint = routed
     if not endpoint:
         raise MissingApiKey("文本模型")
     return build_text_config(
@@ -129,6 +166,21 @@ def get_text_config(
         display_name=endpoint.name,
         protocol=getattr(endpoint, "protocol", "openai"),
     )
+
+
+def get_text_config(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TextModelConfig:
+    """构建文本模型配置（默认：激活端点）。"""
+    return get_text_config_for_task(user, db)
+
+
+def build_task_config_map(user: User, db: Session) -> dict[str, TextModelConfig]:
+    """一次性构建全部写作任务槽位的模型配置（对话 Agent 调用工具时按槽位分发）。"""
+    from app.models.task_model import WRITING_TASKS
+
+    return {task: get_text_config_for_task(user, db, task=task) for task in WRITING_TASKS}
 
 
 def get_image_config(

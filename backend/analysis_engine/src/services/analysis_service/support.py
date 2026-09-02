@@ -3,6 +3,7 @@
 import logging
 
 from src.infra.llm_client import LLMError, LLMParseError, LLMTimeoutError
+from src.services.embedding_service import EmbeddingDimensionError
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,8 @@ _CONTENT_POLICY_SIGNALS = [
 def _classify_error(exc: Exception) -> tuple[str, str]:
     """Return (error_type, error_message) for a failed chapter exception.
 
-    error_type values: timeout | content_policy | http_error | parse_error | unknown
+    error_type values: timeout | content_policy | http_error | parse_error
+                       | embedding_dimension | unknown
     """
     msg = str(exc)
     if isinstance(exc, LLMTimeoutError):
@@ -68,6 +70,9 @@ def _classify_error(exc: Exception) -> tuple[str, str]:
         if any(kw in lower for kw in _CONTENT_POLICY_SIGNALS):
             return "content_policy", msg[:500]
         return "http_error", msg[:500]
+    # pgvector 维度不匹配：配置级错误，重试无意义（见 pipeline 重试跳过逻辑）
+    if isinstance(exc, EmbeddingDimensionError):
+        return "embedding_dimension", msg[:500]
     return "unknown", msg[:500]
 
 

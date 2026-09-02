@@ -126,6 +126,8 @@ async def generate_craft_materials(
                 cfg,
                 timeout=600,
                 max_tokens=4000,
+                # 材料是结构化 Markdown 任务，禁用推理：建书响应可秒回，不阻塞向导
+                disable_reasoning=True,
             )
             done_count += 1
             if on_progress:

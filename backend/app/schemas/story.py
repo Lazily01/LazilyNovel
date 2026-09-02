@@ -37,9 +37,10 @@ class ChapterWordCountIn(BaseModel):
 
 
 class ChapterStoryIn(BaseModel):
-    """生成第N章「要讲什么故事」。"""
+    """生成第N章「要讲什么故事」。force=True 时强制重新生成（跳过缓存）。"""
 
     chapter: int = Field(ge=1)
+    force: bool = False
 
 
 class ChapterStorySaveIn(BaseModel):

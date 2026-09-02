@@ -7,6 +7,7 @@ DELETE /api/users/me/llm-endpoints/{id}            删除
 POST   /api/users/me/llm-endpoints/{id}/activate   切换激活
 POST   /api/users/me/llm-endpoints/{id}/test       测试连接（已保存端点）
 POST   /api/users/me/llm-endpoints/test-connection  测试连接（未保存，直接传参数）
+POST   /api/users/me/llm-endpoints/list-models     拉取服务商模型列表（辅助填 model 名）
 """
 from __future__ import annotations
 
@@ -43,6 +44,15 @@ class TestConnectionRequest(BaseModel):
     model: str = Field(min_length=1, max_length=200)
     api_key: str = Field(min_length=1)
     protocol: str = "openai"  # openai | anthropic
+
+
+class ListModelsRequest(BaseModel):
+    """用 base_url + api_key 拉取该服务商下的可用模型列表。"""
+    base_url: str = Field(min_length=1, max_length=500)
+    api_key: str | None = Field(default=None, min_length=1, max_length=500)
+    endpoint_id: int | None = None
+    protocol: str = "openai"  # openai | anthropic
+
 
 class LLMEndpointOut(BaseModel):
     id: int
@@ -206,6 +216,27 @@ async def activate_(
     # 联动：分析引擎按 endpoint_id 缓存 client，切换激活端点后立即失效重建
     _invalidate_analyzer_llm()
     return LLMEndpointOut.from_orm_safe(e)
+
+
+@router.post("/list-models")
+async def list_models(
+    body: ListModelsRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """用 base_url + api_key 拉取该服务商下的可用模型列表（GET /models）。
+
+    供前端「拉取模型」按钮使用：填一次 base_url + key，就能看到服务商全部模型，
+    不用手写 model 名。key 只在后端使用，不回传给浏览器。
+    编辑已有端点且前端没传 key 时，可用 endpoint_id 从库中解出已保存的 key。
+    """
+    key = body.api_key
+    if not key and body.endpoint_id:
+        e = llm_endpoint_service.get_owned(db, user.id, body.endpoint_id)
+        key = llm_endpoint_service.decode_api_key(e)
+    if not key:
+        return {"ok": False, "message": "缺少 API Key，请填写或选择已保存的端点"}
+    return await _list_models(body.base_url, key, body.protocol)
 
 
 @router.post("/test-connection")
@@ -431,5 +462,77 @@ async def _test_image(base_url: str, api_key: str) -> dict:
         return {"ok": False, "message": f"HTTP {resp.status_code}: {resp.text[:200]}"}
     except httpx.TimeoutException:
         return {"ok": False, "message": "请求超时（15s）"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"连接异常（{type(exc).__name__}）: {exc!r}"}
+
+
+async def _list_models(base_url: str, api_key: str, protocol: str = "openai") -> dict:
+    """拉取服务商下的模型列表（GET /models）。
+
+    返回 {"ok": True, "models": [str, ...]}，兼容 OpenAI / Anthropic / Ollama 常见格式。
+    key 仅用于服务端鉴权，不会返回给前端。
+    """
+    base_url = base_url.rstrip("/")
+    try:
+        protocol = normalize_text_protocol(protocol)
+    except BadRequest as exc:
+        return {"ok": False, "message": str(exc)}
+
+    # Anthropic 模型列表在 /v1/models（base_url 通常不带 /v1）
+    url = f"{base_url}/v1/models" if protocol == "anthropic" else f"{base_url}/models"
+    if protocol == "anthropic":
+        headers = {
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+        }
+    else:
+        headers = {"Authorization": f"Bearer {api_key}"}
+
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            resp = await client.get(url, headers=headers)
+        if resp.status_code in (401, 403):
+            return {"ok": False, "message": f"API Key 无效（HTTP {resp.status_code}）"}
+        if resp.status_code == 404:
+            # 有些服务商不开 /models；退回 base_url 再试一次
+            try:
+                async with httpx.AsyncClient(timeout=15) as client:
+                    fallback = await client.get(f"{base_url}/models", headers=headers)
+                if fallback.status_code == 200:
+                    resp = fallback
+                else:
+                    return {"ok": False, "message": "该服务商不支持模型列表接口（/models 返回 404），请手动填写模型名"}
+            except Exception:
+                return {"ok": False, "message": "该服务商不支持模型列表接口（/models 返回 404），请手动填写模型名"}
+        if resp.status_code != 200:
+            return {"ok": False, "message": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+
+        data = resp.json()
+        # OpenAI 兼容：{"data": [{"id": "..."}]}；Anthropic：{"data": [{"id": "..."}]}
+        items = data.get("data", []) if isinstance(data, dict) else []
+        if not isinstance(items, list):
+            return {"ok": False, "message": "返回格式异常：缺少 data 列表"}
+
+        ids: list[str] = []
+        for it in items:
+            if isinstance(it, str):
+                ids.append(it)
+            elif isinstance(it, dict):
+                mid = it.get("id")
+                if isinstance(mid, str):
+                    ids.append(mid)
+        # 去重保序
+        seen: set[str] = set()
+        unique: list[str] = []
+        for mid in ids:
+            if mid not in seen:
+                seen.add(mid)
+                unique.append(mid)
+
+        if not unique:
+            return {"ok": False, "message": "接口返回的模型列表为空，请手动填写模型名"}
+        return {"ok": True, "models": unique, "count": len(unique)}
+    except httpx.TimeoutException:
+        return {"ok": False, "message": "请求超时（20s）"}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": f"连接异常（{type(exc).__name__}）: {exc!r}"}

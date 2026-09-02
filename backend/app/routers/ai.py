@@ -147,6 +147,8 @@ async def ai_chat(
             cfg,
             system_prompt=system_prompt,
             max_tokens=2048,
+            # 问答是短任务，推理思考纯属延迟（首字 90s+），直接禁用
+            disable_reasoning=True,
         ):
             yield sse_event("delta", delta)
         yield sse_event("done", "")
@@ -181,19 +183,20 @@ async def chat(
     story_id = chapter.story_id
     chapter_num = chapter.chapter_number
 
-    all_chapters = (
-        db.query(Chapter)
+    # 直接查 ChatMessage（join 章节过滤），不加载章节正文，也没有 ch.messages N+1
+    all_messages = (
+        db.query(ChatMessage)
+        .join(Chapter, ChatMessage.chapter_id == Chapter.id)
         .filter(
             Chapter.story_id == story_id,
             Chapter.chapter_number <= chapter_num,
         )
-        .order_by(Chapter.chapter_number)
+        .order_by(ChatMessage.id)
         .all()
     )
-    raw_history: list[dict] = []
-    for ch in all_chapters:
-        for m in ch.messages:
-            raw_history.append({"role": m.role, "content": m.content})
+    raw_history: list[dict] = [
+        {"role": m.role, "content": m.content} for m in all_messages
+    ]
     # 上下文压缩（M5）：长篇小说全量消息会超出模型上下文窗口导致请求失败。
     # 与 ai_conversations.py / prediction.py 一致走三级降级压缩。
     from app.services.context_compressor import compress_context
@@ -446,6 +449,9 @@ async def gen_outline(
             cfg,
             system_prompt=_GEN_OUTLINE_SYSTEM,
             max_tokens=4096,
+            # 全书规划是结构化 JSON 任务，禁用推理思考：
+            # 推理模型思考阶段长达 90-150s 且不吐字，前端只能干等；禁用后首字秒出。
+            disable_reasoning=True,
         ):
             yield sse_event("delta", delta)
         yield sse_event("done", "")
@@ -547,6 +553,8 @@ async def gen_revise(
             cfg,
             system_prompt=_GEN_REVISE_SYSTEM,
             max_tokens=4096,
+            # 改稿是执行类任务，禁令已写清，无需推理思考
+            disable_reasoning=True,
         ):
             yield sse_event("delta", delta)
         yield sse_event("done", "")
@@ -768,13 +776,17 @@ async def apply_outline(
     db.add(story)
     db.flush()
 
-    # 创建卷与章（大纲结构），同时把大纲序列化为大纲树存入 story.plots，
+    # 创建卷（组织结构全部保留），同时把大纲序列化为大纲树存入 story.plots，
     # 供 AI 对话的 get_story_outline 工具读取（撰写新章节前对齐情节计划）。
+    # 规划与实体分离：大纲/蓝图是「计划」（完整保留），chapters 表只落库
+    # 「真实出现的章」——仅第 1 章作为写作起点，其余章写完一章动态创建
+    # （create_next_chapter 按大纲/蓝图取标题与概要），目录不再刷预建空章。
     from app.services.outline_service import serialize_outline
     outline_nodes: list[dict] = []
     node_order = 0
     chapter_index = 0
     bp_volumes: list[dict] = []
+    first_chapter_created = False
     for vi, vol in enumerate(payload.outline, 1):
         volume_title = (vol.get("volume") or f"第{vi}卷").strip()
         v = VolumeModel(
@@ -794,16 +806,18 @@ async def apply_outline(
             from app.models.chapter import Chapter as ChapterModel
             ch_name = (ch.get("name") or f"第{chapter_index}章").strip()
             ch_summary = (ch.get("summary") or "").strip()
-            c = ChapterModel(
-                user_id=user.id,
-                story_id=story.id,
-                volume_id=v.id,
-                chapter_number=chapter_index,
-                title=ch_name,
-                novel_content="",
-                content_source="manual",
-            )
-            db.add(c)
+            if not first_chapter_created:
+                c = ChapterModel(
+                    user_id=user.id,
+                    story_id=story.id,
+                    volume_id=v.id,
+                    chapter_number=chapter_index,
+                    title=ch_name,
+                    novel_content="",
+                    content_source="manual",
+                )
+                db.add(c)
+                first_chapter_created = True
             outline_nodes.append({
                 "id": f"n_v{vi}_c{chapter_index}",
                 "text": f"{ch_name}：{ch_summary}" if ch_summary else ch_name,
@@ -938,18 +952,31 @@ async def apply_outline(
     if payload.bible:
         spawn(_seed_bible_to_graph(str(story.id), payload.bible), name="seed-bible-graph")
 
-    return {"story_id": story.id, "chapter_count": chapter_index}
+    # 卷纲/章纲补全：一句话建书的蓝图骨架卷级 goal/climax 为空——
+    # 建书时同步补全一次（LLM），保证新书蓝图完整（卷纲+未写章纲）；失败静默降级。
+    try:
+        from app.services.blueprint_service_addon import complete_missing_chapters
+
+        await complete_missing_chapters(db, story.id, cfg)
+    except Exception as exc:  # noqa: BLE001 补全失败不阻断建书
+        logger.warning("卷纲补全失败 story=%s: %s", story.id, exc)
+        db.rollback()
+
+    # chapter_count：实际落库章数（规划与实体分离——只建第 1 章，规划在大纲/蓝图）
+    from app.models.chapter import Chapter as ChapterModelCount
+
+    actual_chapters = (
+        db.query(ChapterModelCount).filter(ChapterModelCount.story_id == story.id).count()
+    )
+    return {"story_id": story.id, "chapter_count": actual_chapters}
 
 
 async def _seed_bible_to_graph(novel_id: str, bible: dict) -> None:
     """调用分析引擎的图谱种子（后台执行，不阻塞建书响应）。"""
     try:
-        import sys as _sys
-        from pathlib import Path as _Path
+        from app.core.analysis_engine import ensure_analysis_engine_importable
 
-        _root = _Path(__file__).resolve().parent.parent.parent / "analysis_engine"
-        if str(_root) not in _sys.path:
-            _sys.path.insert(0, str(_root))
+        ensure_analysis_engine_importable()
         from src.services.graph_seed import seed_bible_to_graph
 
         await seed_bible_to_graph(novel_id, bible)

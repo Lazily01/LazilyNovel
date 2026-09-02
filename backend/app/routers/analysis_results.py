@@ -15,6 +15,10 @@ from app.models.story import Story
 
 router = APIRouter(prefix="/api/stories", tags=["analysis-results"], dependencies=[Depends(get_current_user)])
 
+# 每类分析结果最多保留条数：payload 可能很大（图谱/大纲全量 JSON），
+# 不设上限会无限膨胀；超出后裁掉最旧，保留最近 N 条可回溯。
+MAX_RESULTS_PER_TYPE = 50
+
 
 # ─── Schema ─────────────────────────────────────────
 class SaveAnalysisResultIn(BaseModel):
@@ -63,6 +67,26 @@ async def save_analysis_result(
     )
     db.add(record)
     db.commit()
+    # 保留上限：同类结果超出 MAX_RESULTS_PER_TYPE 时裁掉最旧
+    excess_ids = [
+        row_id
+        for (row_id,) in (
+            db.query(AnalysisResult.id)
+            .filter(
+                AnalysisResult.story_id == story.id,
+                AnalysisResult.analysis_type == body.analysis_type,
+                AnalysisResult.id != record.id,
+            )
+            .order_by(AnalysisResult.created_at.desc(), AnalysisResult.id.desc())
+            .offset(MAX_RESULTS_PER_TYPE - 1)
+            .all()
+        )
+    ]
+    if excess_ids:
+        db.query(AnalysisResult).filter(AnalysisResult.id.in_(excess_ids)).delete(
+            synchronize_session=False
+        )
+        db.commit()
     db.refresh(record)
     return _to_out(record, db)
 

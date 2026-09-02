@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio as _asyncio
+import json as _json
 import re as _re
 import html as _html
 import zipfile as _zipfile
@@ -9,6 +10,7 @@ from pathlib import Path as _Path
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel as _BM
+from sqlalchemy import text as _sa_text
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.background import spawn
@@ -28,12 +30,33 @@ from app.services.paths import (
     from_db_image_path,
     story_dir,
 )
+from app.services.style_service import extract_style_constraint
+from app.services.text_model import TextModelConfig
 from app.utils.helpers import dump_str_list
 from app.utils.images import decode_base64_png, random_image_filename
 
 logger = get_logger("routers.stories")
 
 router = APIRouter(prefix="/api/stories", tags=["stories"], dependencies=[Depends(get_current_user)])
+
+
+class StyleExtractIn(_BM):
+    text: str
+
+
+# 静态路径必须声明在 /{story_id} 参数路由之前（FastAPI 按声明顺序匹配，
+# 否则 POST /api/stories/extract-style 会撞上 /{story_id} 返回 405）。
+@router.post("/extract-style")
+async def extract_style(
+    body: StyleExtractIn,
+    cfg: TextModelConfig = Depends(get_text_config),
+):
+    """纯文风提取，不写库（H13：拆书工具原来借 PUT style-constraint 做提取载体，
+    会把提取结果持久化到被借作品的 style_constraint，污染该作品）。"""
+    if not body.text.strip():
+        return {"ok": False, "error": "请提供文本"}
+    constraint = await extract_style_constraint(body.text, cfg)
+    return {"ok": True, "constraint": constraint}
 
 
 class ImportNovelIn(_BM):
@@ -174,11 +197,17 @@ def list_stories(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    q = db.query(Story).options(selectinload(Story.chapters))
+    # 书架快路径：绝不 selectinload chapters（每本书全部章节含 novel_content 全文），
+    # 统计走一次 GROUP BY 聚合（get_shelf_stats），只 eager load asset_groups
+    # 供 has_ref_image / has_character_profiles 计算。
+    q = db.query(Story).options(selectinload(Story.asset_groups))
     if not user.is_admin:
         q = q.filter(Story.user_id == user.id)
     stories = q.order_by(Story.created_at.desc()).all()
-    return [story_service.serialize_story(s) for s in stories]
+    stats_map = story_service.get_shelf_stats(db, [s.id for s in stories])
+    return [
+        story_service.serialize_story(s, stats=stats_map.get(s.id)) for s in stories
+    ]
 
 
 @router.get("/{story_id}")
@@ -445,6 +474,19 @@ async def backfill_stories_endpoint(
     return {"ok": True, "filled": done}
 
 
+@router.post("/{story_id}/blueprint/complete-chapters")
+async def complete_chapters_endpoint(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+    cfg=Depends(get_text_config),
+):
+    """增量补全缺失章级的卷（AI：只补空卷的章名+概要，不覆盖已有区块）。"""
+    from app.services.blueprint_service_addon import complete_missing_chapters
+
+    blueprint = await complete_missing_chapters(db, story.id, cfg)
+    return {"blueprint": blueprint}
+
+
 @router.post("/{story_id}/blueprint/chapter-story")
 async def generate_chapter_story(
     body: ChapterStoryIn,
@@ -455,10 +497,11 @@ async def generate_chapter_story(
     """生成「第N章要讲什么故事」：LLM 写出 2~4 句剧情概要并缓存进蓝图。
 
     点击进度图方框时调用；生成一次后蓝图里就有 story，后续零成本读取。
+    force=true 跳过缓存强制重新生成。
     """
     from app.services.blueprint_service import generate_chapter_story
 
-    story_text = await generate_chapter_story(db, story.id, body.chapter, cfg, story.length_type or "long")
+    story_text = await generate_chapter_story(db, story.id, body.chapter, cfg, story.length_type or "long", force=body.force)
     db.commit()
     return {"chapter": body.chapter, "story": story_text}
 
@@ -577,7 +620,19 @@ def delete_story(
     except Exception:
         pass
 
-    # 4. 验证：确认数据库中确实已无该作品
+    # 4. 清理分析引擎侧（世界记忆/图谱/实体库/分析任务）：作品删了就删记忆，
+    #    避免「作品没了但分析页还显示它的角色伏笔」的幽灵数据。失败静默不阻塞。
+    #    analyzer_* 表与主应用同库，全部 FK ON DELETE CASCADE（迁移 a9e8f7c6b5d4），
+    #    只删 analyzer_novels 行即可级联清理；同步 session 直删，
+    #    不再 asyncio.run 借用共享 async engine（跨事件循环偶发 500）。
+    try:
+        db.execute(_sa_text("DELETE FROM analyzer_novels WHERE id = :id"), {"id": str(sid)})
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.debug("删除故事时清理分析引擎数据失败 story=%s", sid, exc_info=True)
+
+    # 5. 验证：确认数据库中确实已无该作品
     remaining = db.query(Story).filter(Story.id == sid).first()
     return {
         "ok": remaining is None,
@@ -967,10 +1022,7 @@ def reformat_story_chapters(
 
 
 # ─── 文风约束 CRUD ─────────────────────────────────
-import json as _json
-from app.deps import get_text_config
-from app.services.text_model import TextModelConfig
-from app.services.style_service import extract_style_constraint
+# json / TextModelConfig / extract_style_constraint / get_text_config 已在文件顶部 import
 
 
 class StyleConstraintIn(_BM):
@@ -1014,20 +1066,3 @@ def delete_style_constraint(
     story.style_constraint = None
     db.commit()
     return {"ok": True}
-
-
-class StyleExtractIn(_BM):
-    text: str
-
-
-@router.post("/extract-style")
-async def extract_style(
-    body: StyleExtractIn,
-    cfg: TextModelConfig = Depends(get_text_config),
-):
-    """纯文风提取，不写库（H13：拆书工具原来借 PUT style-constraint 做提取载体，
-    会把提取结果持久化到被借作品的 style_constraint，污染该作品）。"""
-    if not body.text.strip():
-        return {"ok": False, "error": "请提供文本"}
-    constraint = await extract_style_constraint(body.text, cfg)
-    return {"ok": True, "constraint": constraint}

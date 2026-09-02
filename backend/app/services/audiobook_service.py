@@ -1,13 +1,12 @@
 """有声书生成服务 — 将章节正文拆分为角色对白段，逐段 TTS 合成后拼接。"""
 from __future__ import annotations
 
-import json
-import re
 from pathlib import Path
 
 from app.core.logging import get_logger
 from app.services.text_model import TextModelConfig, complete_chat
 from app.services.tts_service import TTSConfig, synthesize
+from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
 logger = get_logger("services.audiobook")
 
@@ -49,19 +48,10 @@ async def split_dialogue(
         max_tokens=8192,
     )
 
-    cleaned = raw.strip()
-    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
-    cleaned = re.sub(r"\s*```$", "", cleaned)
-    start = cleaned.find("[")
-    end = cleaned.rfind("]")
-    if start == -1 or end == -1:
-        # fallback：整段作为旁白
-        return [{"role": "旁白", "text": text[:500]}]
     try:
-        data = json.loads(cleaned[start:end + 1])
-    except Exception:
-        return [{"role": "旁白", "text": text[:500]}]
-    if not isinstance(data, list):
+        data = parse_llm_json(raw, expect=list)
+    except LLMJSONParseError:
+        # fallback：整段作为旁白
         return [{"role": "旁白", "text": text[:500]}]
     # 过滤无效项
     return [d for d in data if isinstance(d, dict) and d.get("text")]

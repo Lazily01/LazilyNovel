@@ -5,10 +5,11 @@
 """
 from __future__ import annotations
 
-import json
 import re
 
+from app.services.deai_rules import build_flavor_pattern, build_template_pattern
 from app.services.text_model import TextModelConfig, complete_chat
+from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
 DIMENSIONS = ("pace", "hook", "dialogue", "tension", "deviation")
 
@@ -32,20 +33,9 @@ def _parse_rubric(raw: str) -> dict | None:
     text = (raw or "").strip()
     if not text:
         return None
-    cleaned = text
-    if cleaned.startswith("```"):
-        cleaned = cleaned.strip("`").removeprefix("json").strip()
     try:
-        data = json.loads(cleaned)
-    except json.JSONDecodeError:
-        match = re.search(r"\{[\s\S]*\}", cleaned)
-        if not match:
-            return None
-        try:
-            data = json.loads(match.group(0))
-        except json.JSONDecodeError:
-            return None
-    if not isinstance(data, dict):
+        data = parse_llm_json(text, expect=dict)
+    except LLMJSONParseError:
         return None
     scores = data.get("scores")
     if not isinstance(scores, dict):
@@ -112,13 +102,23 @@ NO_NO_PATTERN = re.compile(r"没有[^。！？\n]{1,15}[，,]?没有")
 SILENCE_PATTERN = re.compile(r"没说话|沉默了|没有表情|没有回答|没吭声|不吭声")
 SIMILE_PATTERN = re.compile(r"像[一二]?[个台块只场道条把]")
 ENUM_PATTERN = re.compile(r"[^。！？\n]+、[^。！？\n]+、[^。！？\n]+")
-TEMPLATE_PATTERN = re.compile(
-    r"眼神冰冷|嘴角勾起|身躯一震|倒吸一口凉气|心中掀起|惊涛骇浪|"
-    r"前所未有|一字一顿|全场死寂|落针可闻|杀意弥漫|殊不知|旋即|就在这时"
-)
+TEMPLATE_PATTERN = build_template_pattern()
+FLAVOR_PATTERN = build_flavor_pattern()
+
+SIMILE_PATTERN = re.compile(r"像[一二]?[个台块只场道条把]")
+ENUM_PATTERN = re.compile(r"[^。！？\n]+、[^。！？\n]+、[^。！？\n]+")
 POSTURE_PATTERN = re.compile(r"你自己想|你会知道的|到时候你就明白|我不解释")
 MARKDOWN_PATTERN = re.compile(r"^\s*[>*|+-]\s|`|\*\*", re.MULTILINE)
 NUMBER_UNIT_PATTERN = re.compile(r"[一二两三四五六七八九十百千]+(?:秒|分钟|时辰|遍|次|步|口)")
+# 去AI味：禁止「那」字开头的句子（作者正文规范），全章 ≤1 允许一句自然口语
+THAT_START_PATTERN = re.compile(r"^那[^。！？\n]{0,6}", re.MULTILINE)
+# 架构层（sepia/StoryScope）：结尾「成长+和解+点题」三件套是最强 AI 指纹；
+# 高信号句只出现在结尾 400 字符内才计（剧情中「他终于明白真相」是合法动作）
+THESIS_ENDING_PATTERN = re.compile(
+    r"他终于(明白|懂得|知道|想通)|她终于(明白|懂得|知道|想通)|"
+    r"这就是(生活|人生|命运|爱情)|一切都会过去|都会好起来|"
+    r"学会了(放下|接受|原谅)|终于(释然|放下)|原来(爱|人生|命运|时间)才是"
+)
 
 
 @dataclass(frozen=True)
@@ -129,26 +129,34 @@ class Rule:
     limit: float | tuple[float, float]
 
 
-# 适配「一句一行」格式的规则集（去掉段落节奏类，保留内容与句长类）
-BASE_RULES = (
+# ─── 规则分层（架构原则：AI指纹=硬性，全风格通用；风格偏好=软性，只展示不判失败） ───
+# 硬性（出现即影响"合格"判定）：模板词、工整句式、金句收尾、破折号滥用、
+# 字数偏差、重复时间量词——这些是 AI 指纹，任何风格都不该有。
+# 软性（仅 metrics 展示，供风格模板/作者参考）：感知句密度、身体感官、比喻、
+# 沉默回应、主角名连用、句长分布——这些是风格偏好（古龙流/对话流/极简流
+# 都不会堆感知细节），不该由检测器强制，应交由「风格模板」决定。
+HARD_RULES = (
+    Rule("没有A没有B", "no_a_no_b", "le", 1),
+    Rule("不是A是B", "not_is", "le", 1),
+    Rule("连…都/也", "even", "le", 1),
+    Rule("那字开头句", "that_start", "le", 1),
+    Rule("装逼不解释", "posture", "le", 0),
+    Rule("结尾升华句", "thesis_tail", "le", 0),
+    Rule("Markdown残留", "markdown", "le", 0),
+    Rule("模板高频词", "template_phrase", "le", 0),
+    Rule("AI味词密度/500字", "flavor_per_500", "le", 1),
+    Rule("顿号三连", "triple_enum", "le", 1),
+    Rule("破折号", "dash", "le", 5),
+)
+
+SOFT_RULES = (
     Rule("感知句", "perception", "ge", 12),
     Rule("感知/500字", "per_500", "ge", 2),
     Rule("身体感官", "body_feeling", "ge", 3),
     Rule("无名反馈", "anonymous_feedback", "le", 0),
-    Rule("破折号", "dash", "le", 5),
-    Rule("不是A是B", "not_is", "le", 1),
-    Rule("连…都/也", "even", "le", 1),
-    # 来源：writing-and-revision.md 去AI味——工整模板「没有A，没有B」
-    Rule("没有A没有B", "no_a_no_b", "le", 1),
-    # 来源：人工通读清单「情绪通过重复动作机械表达」的代理指标：
-    # 主角名连续 3 句内出现≥2 次的簇全章≤3（动作复用/主语堆叠）
     Rule("主角名连用", "hero_repeat", "le", 3),
     Rule("沉默回应", "silence", "le", 3),
     Rule("比喻像…", "simile", "le", 3),
-    Rule("顿号三连", "triple_enum", "le", 1),
-    Rule("模板高频词", "template_phrase", "le", 0),
-    Rule("装逼不解释", "posture", "le", 0),
-    Rule("Markdown残留", "markdown", "le", 0),
     Rule("平均句长", "avg_paragraph", "range", (20, 45)),
     Rule("最长句", "longest_paragraph", "le", 60),
 )
@@ -182,12 +190,15 @@ def _hero_repeat_clusters(lines: list[str], hero: str) -> int:
 
 def inspect_text(text: str, hero: str = "") -> dict:
     lines = [part.strip() for part in text.splitlines() if part.strip()]
-    lengths = [len(re.sub(r"\s", "", part)) for part in lines]
     compact = re.sub(r"\s", "", text)
     word_count = len(compact)
+    # 句长按「句子」统计（标点切分；自然段下按行统计会把整段当一个超长句）
+    sentences = [s for s in re.split(r"[。！？…]+", compact) if s]
+    lengths = [len(s) for s in sentences]
     perception = len(PERC_PATTERN.findall(text))
     number_units = NUMBER_UNIT_PATTERN.findall(text)
     repeated_units = sorted({item for item in number_units if number_units.count(item) > 1})
+    flavor = len(FLAVOR_PATTERN.findall(text))
     return {
         "word_count": word_count,
         "perception": perception,
@@ -203,13 +214,16 @@ def inspect_text(text: str, hero: str = "") -> dict:
         "simile": len(SIMILE_PATTERN.findall(text)),
         "triple_enum": len(ENUM_PATTERN.findall(text)),
         "template_phrase": len(TEMPLATE_PATTERN.findall(text)),
+        "flavor": flavor,
+        "flavor_per_500": round(flavor / max(word_count / 500, 1), 1),
+        "that_start": len(THAT_START_PATTERN.findall(text)),
+        "thesis_tail": len(THESIS_ENDING_PATTERN.findall(text[-400:])),
         "posture": len(POSTURE_PATTERN.findall(text)),
         "markdown": len(MARKDOWN_PATTERN.findall(text)),
         "avg_paragraph": round(sum(lengths) / len(lengths), 1) if lengths else 0,
         "longest_paragraph": max(lengths) if lengths else 0,
         "repeated_units": repeated_units,
     }
-
 
 def _rule_passes(value: float, rule: Rule) -> bool:
     if rule.op == "le":
@@ -230,7 +244,12 @@ def _limit_text(rule: Rule) -> str:
 
 
 def check_chapter_quality(html: str, *, hero: str = "", target: int | None = None) -> tuple[dict, list[str]]:
-    """机械检查章节质量。返回 (metrics, failures)。failures 为空=全部通过。"""
+    """机械检查章节质量。返回 (metrics, failures)。
+
+    failures 只含**硬性 AI 指纹**（全风格通用：模板词/工整句式/破折号/字数）；
+    风格性指标（感知句密度/句长/比喻等）在 metrics 里展示但不判失败——
+    细节多少是风格模板的职责，检测器不越权。
+    """
     text = html_to_plain(html)
     metrics = inspect_text(text, hero)
     failures: list[str] = []
@@ -238,7 +257,7 @@ def check_chapter_quality(html: str, *, hero: str = "", target: int | None = Non
         count = int(metrics["word_count"])
         if not target - 200 <= count <= target + 200:
             failures.append(f"字数={count}，要求 {target - 200}~{target + 200}")
-    for rule in BASE_RULES:
+    for rule in HARD_RULES:
         value = float(metrics[rule.key])
         if not _rule_passes(value, rule):
             failures.append(f"{rule.label}={metrics[rule.key]}（要求 {_limit_text(rule)}）")
@@ -246,3 +265,13 @@ def check_chapter_quality(html: str, *, hero: str = "", target: int | None = Non
     if repeated:
         failures.append(f"重复时间量词={repeated}")
     return metrics, failures
+
+
+def soft_warnings(metrics: dict) -> list[str]:
+    """风格性指标的软性提示（不判失败，供作者/风格模板参考）。"""
+    warns: list[str] = []
+    for rule in SOFT_RULES:
+        value = float(metrics[rule.key])
+        if not _rule_passes(value, rule):
+            warns.append(f"{rule.label}={metrics[rule.key]}（参考 {_limit_text(rule)}）")
+    return warns

@@ -1,12 +1,11 @@
 """文风约束提取服务 — 从参考文本中提取结构化文风配方。"""
 from __future__ import annotations
 
-import json
-import re
 from typing import Any
 
 from app.core.logging import get_logger
 from app.services.text_model import TextModelConfig, complete_chat
+from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
 logger = get_logger("services.style")
 
@@ -43,19 +42,11 @@ async def extract_style_constraint(text: str, cfg: TextModelConfig) -> dict[str,
     )
 
     # 解析 JSON
-    cleaned = raw.strip()
-    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
-    cleaned = re.sub(r"\s*```$", "", cleaned)
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start == -1 or end == -1:
-        return {}
     try:
-        data = json.loads(cleaned[start:end + 1])
-    except Exception as exc:
+        data = parse_llm_json(raw, expect=dict)
+    except LLMJSONParseError as exc:
         logger.warning("文风提取 JSON 解析失败: %s", exc)
         return {}
-    if not isinstance(data, dict):
         return {}
     return data
 

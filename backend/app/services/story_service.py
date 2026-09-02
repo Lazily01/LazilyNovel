@@ -5,16 +5,17 @@ Story / Volume / Chapter / AssetGroup 业务逻辑。
 """
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.core.storage import ALLOWED_IMAGE_SUFFIXES, storage
 from app.exceptions import BadRequest, NotFound
 from app.models.chapter import Chapter
 from app.models.story import Story, StoryAssetGroup, Volume
+from app.services.chapter_text import count_content_words
 from app.services.paths import (
     asset_group_ref_dir,
     chapter_ref_dir,
@@ -82,17 +83,80 @@ def story_has_character_profiles(story: Story) -> bool:
 
 
 # ─── 序列化：ORM → dict（service 层填充计算字段） ──────
-def serialize_story(story: Story) -> dict[str, Any]:
-    # 书架统计：章节数 + 总字数 + 最近更新时间（chapters 由调用方 eager load）
-    total_words = 0
-    for ch in story.chapters:
-        # 字数 = novel_content 纯文本长度（去掉 HTML 标签）
-        content = ch.novel_content or ""
-        total_words += len(re.sub(r"<[^>]+>", "", content))
-    last_updated = max(
-        (ch.updated_at for ch in story.chapters),
-        default=story.updated_at,
+def get_word_count_aggregate(db: Session, story_ids: list[int] | tuple[int, ...]) -> dict[int, int]:
+    """按书聚合章节字数缓存：story_id -> sum(chapter.word_count)。
+
+    书架列表性能地基：一次 GROUP BY 拿全书总字数，替代 selectinload 全部章节
+    含正文再逐章剥 HTML。word_count 为 NULL 的章节按 0 计（新章未写正文）。
+    """
+    ids = [sid for sid in story_ids if sid is not None]
+    if not ids:
+        return {}
+    rows = (
+        db.query(Chapter.story_id, func.sum(Chapter.word_count))
+        .filter(Chapter.story_id.in_(ids))
+        .group_by(Chapter.story_id)
+        .all()
     )
+    return {story_id: int(total or 0) for story_id, total in rows}
+
+
+def get_shelf_stats(db: Session, story_ids: list[int] | tuple[int, ...]) -> dict[int, dict]:
+    """书架列表统计：一次 GROUP BY 返回每本书的章节数/总字数/最近更新时间。
+
+    替代 selectinload 全部章节含正文再逐章剥 HTML 的旧路径。
+    word_count 为 NULL 的章节按 0 计（新章未写正文）。
+    """
+    ids = [sid for sid in story_ids if sid is not None]
+    if not ids:
+        return {}
+    rows = (
+        db.query(
+            Chapter.story_id,
+            func.count(Chapter.id),
+            func.sum(Chapter.word_count),
+            func.max(Chapter.updated_at),
+        )
+        .filter(Chapter.story_id.in_(ids))
+        .group_by(Chapter.story_id)
+        .all()
+    )
+    return {
+        story_id: {
+            "chapter_count": int(count),
+            "total_words": int(total or 0),
+            "last_updated": last_updated,
+        }
+        for story_id, count, total, last_updated in rows
+    }
+
+
+def serialize_story(
+    story: Story,
+    total_words: int | None = None,
+    stats: dict | None = None,
+) -> dict[str, Any]:
+    # 书架统计：章节数 + 总字数 + 最近更新时间。
+    # stats：调用方已用 get_shelf_stats 聚合过则直接传入（书架快路径，不加载章节）；
+    # 未传则遍历 story.chapters（单本路径），word_count 为 NULL（旧数据未回填）
+    # 回退实时剥 HTML 计算。
+    if stats is not None:
+        chapter_count = int(stats.get("chapter_count") or 0)
+        total_words = int(stats.get("total_words") or 0)
+        last_updated = stats.get("last_updated") or story.updated_at
+    else:
+        if total_words is None:
+            total_words = 0
+            for ch in story.chapters:
+                if ch.word_count is not None:
+                    total_words += ch.word_count
+                else:
+                    total_words += count_content_words(ch.novel_content)
+        chapter_count = len(story.chapters)
+        last_updated = max(
+            (ch.updated_at for ch in story.chapters),
+            default=story.updated_at,
+        )
     return {
         "id": story.id,
         "title": story.title,
@@ -102,6 +166,7 @@ def serialize_story(story: Story) -> dict[str, Any]:
         "has_character_profiles": story_has_character_profiles(story),
         "has_ref_image": story_has_ref_image(story),
         "has_style_constraint": bool(story.style_constraint),
+        "style_template_id": story.style_template_id,
         "length_type": story.length_type or "long",
         "perspective": story.perspective or "third",
         "audience": story.audience or "all",
@@ -111,7 +176,7 @@ def serialize_story(story: Story) -> dict[str, Any]:
         "era": story.era or "",
         "created_at": story.created_at,
         # 书架统计（企业级信息密度：章节/字数/最近更新）
-        "chapter_count": len(story.chapters),
+        "chapter_count": chapter_count,
         "total_words": total_words,
         "last_updated": last_updated,
     }
@@ -135,8 +200,29 @@ def ensure_default_volume(db: Session, story_id: int, *, user_id: int | None = N
     return vol
 
 
+def _is_postgres(db: Session) -> bool:
+    return db.get_bind().dialect.name == "postgresql"
+
+
 def reorder_volumes(db: Session, story_id: int, items: list[dict[str, int]]) -> None:
-    """两阶段写：先临时大数避免唯一约束冲突，再写目标。"""
+    """重排卷序号（调用方给定目标编号，重排后编号连续 1..N）。
+
+    PostgreSQL：uq_volumes_story_number 已改为 DEFERRABLE INITIALLY DEFERRED
+    （见迁移 c9f4e2a7b1d8），单事务内瞬时重号合法——一次性赋目标值 + 一次 commit，
+    消除旧「两阶段写」在两次 commit 之间崩溃留下 100000+ 号段脏数据的窗口
+    （analyzer 桥接再也不会读到脏编号写进 pgvector 主键）。
+    SQLite：不支持 DEFERRABLE UNIQUE（DDL 直接语法错），无法延迟校验，
+    保留两阶段写作为兼容路径——SQLite 仅用于测试/离线环境，见 .env.example。
+    """
+    if _is_postgres(db):
+        # 兜底：约束若被重建为 INITIALLY IMMEDIATE，这里显式对本事务延迟
+        db.execute(text("SET CONSTRAINTS uq_volumes_story_number DEFERRED"))
+        for item in items:
+            vol = db.get(Volume, item["id"])
+            if vol and vol.story_id == story_id:
+                vol.volume_number = item["volume_number"]
+        db.commit()
+        return
     for idx, item in enumerate(items):
         vol = db.get(Volume, item["id"])
         if vol and vol.story_id == story_id:
@@ -150,6 +236,21 @@ def reorder_volumes(db: Session, story_id: int, items: list[dict[str, int]]) -> 
 
 
 def reorder_chapters(db: Session, story_id: int, items: list[dict[str, int]]) -> None:
+    """重排章节（编号 + 挂载卷），单事务语义同 reorder_volumes。
+
+    PG：uq_chapters_story_number 为 DEFERRABLE INITIALLY DEFERRED，先
+    SET CONSTRAINTS DEFERRED 再赋目标值，一次 commit。
+    SQLite：保留两阶段写（仅测试/离线环境），见 reorder_volumes 注释。
+    """
+    if _is_postgres(db):
+        db.execute(text("SET CONSTRAINTS uq_chapters_story_number DEFERRED"))
+        for item in items:
+            ch = db.get(Chapter, item["id"])
+            if ch and ch.story_id == story_id:
+                ch.volume_id = item["volume_id"]
+                ch.chapter_number = item["chapter_number"]
+        db.commit()
+        return
     for idx, item in enumerate(items):
         ch = db.get(Chapter, item["id"])
         if ch and ch.story_id == story_id:
@@ -389,10 +490,11 @@ def get_story_blueprint(db: Session, story_id: int) -> dict | None:
 
 
 def save_story_blueprint(db: Session, story_id: int, blueprint: dict) -> None:
-    """全量保存创作蓝图（新版本覆盖旧版本，保留历史可回溯）。
+    """保存创作蓝图：更新当前最新行（单行原地，version 递增）。
 
-    保存前递增 version：每次作者编辑/AI生成/回填都算一个新版本，
-    写章锚点注入时带版本号，对话中 AI 可知蓝图已更新、旧信息作废。
+    旧实现每次新增版本行——并发写（生成/补全/滚动）各请求基于不同旧基线
+    整行覆盖，会互相丢字段（实测：第32章 story 被并发保存清掉）。
+    单行更新 + 调用方事务内 get-latest，消除版本竞态；version 仍递增供锚点判断。
     """
     import json
 
@@ -415,14 +517,19 @@ def save_story_blueprint(db: Session, story_id: int, blueprint: dict) -> None:
             prev_version = 0
     blueprint["version"] = prev_version + 1
 
-    db.add(
-        AnalysisResult(
-            story_id=story_id,
-            analysis_type=BLUEPRINT_TYPE,
-            summary=str(blueprint.get("premise") or "创作蓝图")[:80],
-            payload=json.dumps(blueprint, ensure_ascii=False),
+    if latest:
+        latest.summary = str(blueprint.get("premise") or "创作蓝图")[:80]
+        latest.payload = json.dumps(blueprint, ensure_ascii=False)
+    else:
+        db.add(
+            AnalysisResult(
+                story_id=story_id,
+                analysis_type=BLUEPRINT_TYPE,
+                summary=str(blueprint.get("premise") or "创作蓝图")[:80],
+                payload=json.dumps(blueprint, ensure_ascii=False),
+            )
         )
-    )
+    db.flush()
 
 
 def update_story_blueprint_inplace(db: Session, story_id: int, blueprint: dict) -> None:
@@ -491,10 +598,14 @@ def detect_length_type(total_chars: int, chapter_count: int) -> str:
 
 
 def story_total_chars(chapters: list) -> int:
-    """章节纯文本总字数（chapters 需带 novel_content）。"""
-    import re
+    """章节纯文本总字数（chapters 需带 novel_content）。
 
+    优先用 word_count 缓存列；NULL（未回填旧数据）回退实时剥 HTML。
+    """
     total = 0
     for ch in chapters:
-        total += len(re.sub(r"<[^>]+>", "", ch.novel_content or ""))
+        if ch.word_count is not None:
+            total += ch.word_count
+        else:
+            total += count_content_words(ch.novel_content)
     return total

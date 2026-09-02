@@ -104,15 +104,41 @@ def _content_to_html(content: str) -> str:
     """把 AI 生成的纯文本正文转成编辑器可识别的 HTML。
 
     全系统 novel_content 约定为 HTML（ProseMirror 渲染），编辑器段落样式为
-    「首行缩进 2em」：每行（一句）一个 <p>，网文一句一行的排版，
-    每行都有缩进；空行忽略。
+    「首行缩进 2em」。正文按自然段组织（段间空行），一个自然段一个 <p>；
+    兼容旧格式（一行一句、无空行）：按句号每 3 句聚合成段。
     """
     import html as _html_lib
+    import re as _re
 
-    lines = [ln.strip() for ln in content.split("\n") if ln.strip()]
-    if not lines:
+    raw = content or ""
+    if not raw.strip():
         return "<p></p>"
-    return "".join(f"<p>{_html_lib.escape(ln)}</p>" for ln in lines)
+
+    # 旧格式兜底：无空行且每行很短（一行一句）→ 按句号每 3 句聚合
+    lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
+    if lines and not _re.search(r"\n\s*\n", raw) and all(len(ln) <= 40 for ln in lines):
+        all_sent = []
+        for ln in lines:
+            parts = _re.split(r"(?<=[。！？…；])", ln)
+            all_sent.extend(p for p in parts if p.strip())
+        if len(all_sent) > 3:
+            blocks = ["".join(all_sent[i:i + 3]) for i in range(0, len(all_sent), 3)]
+            return "".join(f"<p>{_html_lib.escape(b)}</p>" for b in blocks)
+
+    # 正常：按空行分段，段内多句合并
+    blocks: list[str] = []
+    current: list[str] = []
+    for ln in raw.split("\n"):
+        stripped = ln.strip()
+        if not stripped:
+            if current:
+                blocks.append("".join(current))
+                current = []
+            continue
+        current.append(stripped)
+    if current:
+        blocks.append("".join(current))
+    return "".join(f"<p>{_html_lib.escape(b)}</p>" for b in blocks)
 def _html_to_text(html: str) -> str:
     """去掉 HTML 标签，转成纯文本（统一实现，见 chapter_text.html_to_text）。"""
     from app.services.chapter_text import html_to_text

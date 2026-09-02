@@ -14,18 +14,17 @@ Graphiti 知识图谱栈已移除。本模块把 analysis_engine 的聚合结果
 - analyzer_entity_overrides（用户手动修正：别名归并、伏笔状态）
 - 聚合逻辑复用 src.services.entity_aggregator / foreshadowing_service
 
-运行环境：analysis_engine 与主应用同进程，这里把 analysis_engine 根目录
-挂到 sys.path 后直接 import src.*（与 src.db.main_app_bridge 反向 import app.* 对称）。
+运行环境：analysis_engine 与主应用同进程，src.* 导入路径统一由
+app.core.analysis_engine.ensure_analysis_engine_importable 维护
+（与 src.db.main_app_bridge 反向 import app.* 对称）。
 """
 from __future__ import annotations
 
 import re
-import sys
-from pathlib import Path
 
-_READER_ROOT = Path(__file__).resolve().parent.parent.parent / "analysis_engine"
-if str(_READER_ROOT) not in sys.path:
-    sys.path.insert(0, str(_READER_ROOT))
+from app.core.analysis_engine import ensure_analysis_engine_importable
+
+ensure_analysis_engine_importable()
 
 from app.core.logging import get_logger  # noqa: E402
 
@@ -52,7 +51,8 @@ async def get_chapter_participants(story_id: int, chapter_number: int) -> set[st
     """
     try:
         facts = await _load_chapter_facts(str(story_id))
-    except Exception:
+    except Exception as exc:
+        logger.warning("章节出场角色读取失败（回退文本匹配）story=%s: %s", story_id, exc)
         return set()
     names: set[str] = set()
     for fact in facts:
@@ -62,6 +62,48 @@ async def get_chapter_participants(story_id: int, chapter_number: int) -> set[st
                 if len(nm) >= 2:
                     names.add(nm)
     return names
+
+
+async def get_character_event_history(
+    story_id: int,
+    names: list[str] | None = None,
+    per_person: int = 3,
+) -> list[dict]:
+    """人物关键事件史（全作品通用，零 LLM）。
+
+    聚合全书 high 重要性事件，按人物归组（每人最近 per_person 条，带章号）。
+    写前锚点注入用：把「谁做过什么（死因/关键行动）」钉进上下文，
+    防止张冠李戴（如把「林建国坠楼」安到另一个角色的父亲头上）。
+    names：只关心这些角色（None = 全部角色）；失败返回 []。
+    """
+    try:
+        facts = await _load_chapter_facts(str(story_id))
+    except Exception as exc:
+        logger.warning("写前锚点事实读取失败 story=%s: %s", story_id, exc)
+        return []
+    name_set = {n.strip() for n in names if n and n.strip()} if names else None
+    by_person: dict[str, list[str]] = {}
+    for fact in facts:
+        for ev in getattr(fact, "events", None) or []:
+            if str(getattr(ev, "importance", "") or "") not in ("high", "major"):
+                continue
+            summary = (getattr(ev, "summary", "") or "").strip()
+            if not summary:
+                continue
+            for p in getattr(ev, "participants", None) or []:
+                p = str(p).strip()
+                if not p or p in ("未知", "旁白"):
+                    continue
+                if name_set is not None and p not in name_set:
+                    continue
+                by_person.setdefault(p, []).append(
+                    f"第{getattr(fact, 'chapter_id', '')}章 {summary}"
+                )
+    out = [
+        {"name": p, "events": evs[-per_person:]}
+        for p, evs in sorted(by_person.items())
+    ]
+    return out
 
 
 def _split_query_terms(query: str) -> list[str]:
@@ -515,6 +557,7 @@ async def get_memory_status(story_id: int) -> dict:
     """记忆同步状态：基于分析任务与 ChapterFact 统计。"""
     novel_id = str(story_id)
     from src.db import chapter_store
+    from src.db import analysis_task_store
     from src.services.entity_aggregator import get_all_entities
     from src.services.foreshadowing_service import get_foreshadowing_list
 
@@ -528,6 +571,10 @@ async def get_memory_status(story_id: int) -> dict:
     fs = await get_foreshadowing_list(novel_id)
     chars = sum(1 for e in entities if e.type == "person")
 
+    active_task = await _get_running_task(novel_id)
+    latest = await analysis_task_store.get_latest_task(novel_id)
+    latest_status = latest.get("status") if latest else None
+
     return {
         "built": bool(synced),
         "character_count": chars,
@@ -535,7 +582,10 @@ async def get_memory_status(story_id: int) -> dict:
         "total_entities": len(entities),
         "edge_count": 0,  # 关系走人物档案，不再单独计边
         "synced_chapter_numbers": synced,
-        "analyzing": bool(await _get_running_task(novel_id)),
+        # paused 不算“分析中”：那是被搁置/崩溃恢复的死任务，不代表正在跑
+        "analyzing": bool(active_task and active_task.get("status") == "running"),
+        "task_status": (active_task or {}).get("status"),
+        "last_status": latest_status,
     }
 
 
@@ -693,7 +743,23 @@ def spawn_single_chapter_extraction(story_id: int, chapter_number: int) -> None:
     """写完一章后后台自动抽取该章事实（便宜模型，异步，不阻塞保存）。
 
     供保存/生成章节后调用；幂等：任务冲突时静默跳过。
+    空章（预建占位/无正文）直接跳过——不产生无意义的记忆记录，也不浪费 LLM。
     """
+    from app.core.database import SessionLocal
+    from app.models.chapter import Chapter
+
+    with SessionLocal() as db:
+        chapter = (
+            db.query(Chapter)
+            .filter(
+                Chapter.story_id == story_id,
+                Chapter.chapter_number == chapter_number,
+            )
+            .first()
+        )
+        if not chapter or not (chapter.novel_content or "").strip():
+            return
+
     async def _run() -> None:
         try:
             await start_fact_extraction(

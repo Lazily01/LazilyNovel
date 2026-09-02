@@ -11,11 +11,25 @@ if TYPE_CHECKING:
 
 @dataclass
 class _ConvDeps:
-    """对话工具依赖：故事 ID + 作者 ID + 文本模型配置 + 写引擎流式进度回调。"""
+    """对话工具依赖：故事 ID + 作者 ID + 文本模型配置 + 写引擎流式进度回调。
+
+    cfg：默认文本配置（激活端点 / 对话槽位）；
+    cfg_map：任务槽位 → 模型配置（agent/beats/write/revise/check），
+    写作工具按各自槽位取用，未配置时回退 cfg。
+    """
 
     story_id: int
     user_id: int | None = None
     cfg: TextModelConfig | None = None
+    cfg_map: dict[str, TextModelConfig] | None = None
     progress: Callable[[str], None] | None = None
     # 写完后是否自动抽取该章事实进图谱（联动世界记忆，下一章锚点自动更新）
     auto_sync: bool = True
+
+    def cfg_for(self, task: str) -> TextModelConfig | None:
+        """取任务槽位的模型配置，未配置回退默认。"""
+        if self.cfg_map:
+            routed = self.cfg_map.get(task)
+            if routed is not None:
+                return routed
+        return self.cfg

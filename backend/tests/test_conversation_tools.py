@@ -138,8 +138,8 @@ async def test_write_chapter_fills_existing_chapter(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_write_chapter_sentence_per_line(monkeypatch):
-    """一句一行（网文排版）：每行一个 <p>，无 <br>，空行忽略。"""
-    body = "第一句。" * 40 + "\n" + "第二句。" * 40 + "\n\n" + "第三句。" * 40
+    """自然分段保存：段间空行切 <p>，段内多句合并，无 <br>。"""
+    body = ("第一句。" * 40) + "\n" + ("第二句。" * 40) + "\n\n" + ("第三句。" * 40)
     _mock_writer(monkeypatch, body=body)
     story_id = _mk_story()
     await create_chapter(_ctx(story_id), title="初识", content="旧内容")
@@ -149,7 +149,7 @@ async def test_write_chapter_sentence_per_line(monkeypatch):
     ch = _chapter_rows(story_id)[0]
     assert "<br>" not in (ch.novel_content or "")
     assert ch.novel_content == (
-        f"<p>{'第一句。' * 40}</p><p>{'第二句。' * 40}</p><p>{'第三句。' * 40}</p>"
+        f"<p>{'第一句。' * 40}{'第二句。' * 40}</p><p>{'第三句。' * 40}</p>"
     )
 
 
@@ -345,11 +345,16 @@ def _async_return(value):
 
 @pytest.mark.asyncio
 async def test_write_chapter_missing_chapter(monkeypatch):
-    """目标章节不存在：抛异常（框架标记失败可重试），不落库。"""
+    """目标章节不存在：自动创建（写第N章语义 = 没有就建出来），不报错。"""
     _mock_writer(monkeypatch)
     story_id = _mk_story()
-    with pytest.raises(RuntimeError, match="没有第 3 章"):
-        await write_chapter(_ctx_with_cfg(story_id), chapter_number=3)
+
+    result = await write_chapter(_ctx_with_cfg(story_id), chapter_number=3)
+
+    assert "已写完第3章" in result
+    rows = _chapter_rows(story_id)
+    assert len(rows) == 1
+    assert rows[0].chapter_number == 3
 
 
 # ─── 合并后的检索工具 ───────────────────────────────

@@ -141,10 +141,8 @@ class LocalStorage:
 
 
 def _build_storage() -> StorageBackend:
-    if settings.storage_backend == "local":
-        return LocalStorage(settings.storage_local_root)
-    # 未来 S3 实现接在这里
-    raise NotImplementedError(f"Storage backend not implemented: {settings.storage_backend}")
+    # 目前只有本地存储；对象存储（S3 等）待实际实现后在这里按需扩展
+    return LocalStorage(settings.storage_local_root)
 
 
 # 单例

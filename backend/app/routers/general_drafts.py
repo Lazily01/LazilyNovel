@@ -7,8 +7,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.deps import get_current_user, get_db
-from app.exceptions import NotFound
+from app.deps import get_current_user, get_db, get_owned_general_draft
 from app.models.general_draft import GeneralDraft
 from app.models.user import User
 
@@ -74,19 +73,8 @@ def list_drafts(
 
 
 @router.get("/{draft_id}")
-def get_draft(
-    draft_id: int,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
+def get_draft(draft: GeneralDraft = Depends(get_owned_general_draft)):
     """获取单条草稿。"""
-    draft = (
-        db.query(GeneralDraft)
-        .filter(GeneralDraft.id == draft_id, GeneralDraft.user_id == user.id)
-        .first()
-    )
-    if not draft:
-        raise NotFound("草稿不存在")
     return _serialize(draft)
 
 
@@ -127,18 +115,10 @@ def upsert_draft(
 
 @router.delete("/{draft_id}")
 def delete_draft(
-    draft_id: int,
+    draft: GeneralDraft = Depends(get_owned_general_draft),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
 ):
     """删除草稿。"""
-    draft = (
-        db.query(GeneralDraft)
-        .filter(GeneralDraft.id == draft_id, GeneralDraft.user_id == user.id)
-        .first()
-    )
-    if not draft:
-        raise NotFound("草稿不存在")
     db.delete(draft)
     db.commit()
     return {"ok": True}

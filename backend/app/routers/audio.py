@@ -25,6 +25,7 @@ from app.services.tts_service import TTSConfig, list_voices, synthesize
 
 logger = get_logger("routers.audio")
 
+story_router = APIRouter(prefix="/api/stories", tags=["audio"], dependencies=[Depends(get_current_user)])
 router = APIRouter(prefix="/api", tags=["audio"], dependencies=[Depends(get_current_user)])
 
 # 内存中追踪有声书任务状态（轻量方案，无需数据库）
@@ -71,7 +72,7 @@ async def preview_tts(body: PreviewRequest):
     """试听单段 TTS（返回 mp3 文件）。"""
     cfg = TTSConfig(
         engine=body.engine,
-        api_key=settings.minimax_api_key,
+        api_key=settings.minimax_api_key.get_secret_value(),
         base_url=settings.minimax_base_url,
     )
     audio_bytes = await synthesize(body.text, body.voice, cfg)
@@ -91,7 +92,7 @@ async def preview_tts(body: PreviewRequest):
     )
 
 
-@router.post("/stories/{story_id}/audiobook", response_model=AudiobookTaskResponse)
+@story_router.post("/{story_id}/audiobook", response_model=AudiobookTaskResponse)
 async def start_audiobook(
     body: AudiobookRequest,
     story: Story = Depends(get_owned_story),
@@ -130,7 +131,7 @@ async def start_audiobook(
 
     tts_cfg = TTSConfig(
         engine=body.engine,
-        api_key=settings.minimax_api_key,
+        api_key=settings.minimax_api_key.get_secret_value(),
         base_url=settings.minimax_base_url,
     )
     output_dir = Path(settings.audio_output_dir)
@@ -166,7 +167,7 @@ async def start_audiobook(
     return AudiobookTaskResponse(task_id=task_id, status="processing", message="任务已启动")
 
 
-@router.get("/stories/{story_id}/audiobook/{task_id}", response_model=AudiobookTaskResponse)
+@story_router.get("/{story_id}/audiobook/{task_id}", response_model=AudiobookTaskResponse)
 async def get_audiobook_status(
     story_id: int,
     task_id: str,

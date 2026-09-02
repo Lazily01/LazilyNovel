@@ -24,7 +24,7 @@ from app.services import memory_facts
 
 logger = get_logger("routers.graph")
 
-router = APIRouter(prefix="/api", tags=["graph"], dependencies=[Depends(get_current_user)])
+router = APIRouter(prefix="/api/stories", tags=["graph"], dependencies=[Depends(get_current_user)])
 
 
 def _started(task_id: str | None, err: str) -> dict:
@@ -37,14 +37,14 @@ def _started(task_id: str | None, err: str) -> dict:
 # ─── 记忆同步（事实抽取） ────────────────────────────
 
 
-@router.post("/stories/{story_id}/build-graph")
+@router.post("/{story_id}/build-graph")
 async def build_graph(story: Story = Depends(get_owned_story)):
     """全量同步：分析全部未完成章节（跳过已完成，省钱）。"""
     task_id, err = await memory_facts.start_fact_extraction(story.id, force=False)
     return _started(task_id, err)
 
 
-@router.post("/stories/{story_id}/chapters/{chapter_id}/build-graph")
+@router.post("/{story_id}/chapters/{chapter_id}/build-graph")
 async def build_graph_chapter(
     story: Story = Depends(get_owned_story),
     chapter_id: int = 0,
@@ -59,6 +59,9 @@ async def build_graph_chapter(
     if not chapter:
         from app.exceptions import BadRequest
         raise BadRequest("章节不存在")
+    # 空章（预建占位/无正文）无事实可抽，直接跳过——避免无意义记忆记录
+    if not (chapter.novel_content or "").strip():
+        return _started(None, "")
 
     task_id, err = await memory_facts.start_fact_extraction(
         story.id,
@@ -69,7 +72,7 @@ async def build_graph_chapter(
     return _started(task_id, err)
 
 
-@router.post("/stories/{story_id}/volumes/{volume_id}/build-graph")
+@router.post("/{story_id}/volumes/{volume_id}/build-graph")
 async def build_graph_volume(
     story: Story = Depends(get_owned_story),
     volume_id: int = 0,
@@ -96,25 +99,33 @@ async def build_graph_volume(
     return _started(task_id, err)
 
 
-@router.get("/stories/{story_id}/build-graph-active")
+@router.get("/{story_id}/build-graph-active")
 async def build_graph_active(story: Story = Depends(get_owned_story)):
-    """当前进行中的分析任务（供前端轮询）。"""
+    """当前进行中的分析任务（供前端轮询）。
+
+    paused 不算进行中：那是被暂停/服务重启恢复的死任务，返回 idle 避免
+    “正在分析 99%”永久卡死；分析页有自己的暂停态 UI（走任务详情+WS）。
+    """
     active = await memory_facts.get_active_extraction(story.id)
-    if not active:
+    if not active or active["status"] == "paused":
         return {"task_id": None, "status": "idle", "progress": 0, "message": ""}
 
     total = active["chapter_end"] - active["chapter_start"] + 1
     done = max(0, (active.get("current_chapter") or active["chapter_start"]) - active["chapter_start"] + 1)
     progress = int(done / total * 100) if total > 0 else 0
+    # 章节全部分析完（100%）≠ 任务完成：收尾（报告/回填）仍在跑，封顶 99，
+    # 避免前端“100% 还在分析”的错乱；真正完成后 active 返回 None（status=idle）。
+    if progress >= 100:
+        progress = 99
     return {
         "task_id": active["task_id"],
-        "status": "processing" if active["status"] in ("running", "paused") else active["status"],
+        "status": "processing",
         "progress": progress,
         "message": f"正在分析第 {active.get('current_chapter') or active['chapter_start']} 章",
     }
 
 
-@router.post("/stories/{story_id}/cancel-graph-build")
+@router.post("/{story_id}/cancel-graph-build")
 async def cancel_graph_build(story: Story = Depends(get_owned_story)):
     """中断进行中的分析任务（当前章节处理完后停止）。"""
     active = await memory_facts.get_active_extraction(story.id)
@@ -123,13 +134,13 @@ async def cancel_graph_build(story: Story = Depends(get_owned_story)):
     return {"ok": True, "message": "已发送取消信号，当前章节处理完后停止"}
 
 
-@router.get("/stories/{story_id}/graph-status")
+@router.get("/{story_id}/graph-status")
 async def graph_status(story: Story = Depends(get_owned_story)):
     """记忆同步状态：已同步章节数 + 实体/伏笔统计。"""
     return await memory_facts.get_memory_status(story.id)
 
 
-@router.get("/stories/{story_id}/graph-characters")
+@router.get("/{story_id}/graph-characters")
 async def graph_characters(story: Story = Depends(get_owned_story)):
     """作品记忆中发现的人物实体（设定面板「从记忆发现角色」用）。"""
     characters = await memory_facts.get_all_characters(story.id)
@@ -143,7 +154,7 @@ class RecallIn(BaseModel):
     context: str
 
 
-@router.post("/stories/{story_id}/recall")
+@router.post("/{story_id}/recall")
 async def recall_story(
     payload: RecallIn,
     story: Story = Depends(get_owned_story),
@@ -157,7 +168,7 @@ async def recall_story(
 # ─── 伏笔 ───────────────────────────────────────────
 
 
-@router.get("/stories/{story_id}/foreshadowing")
+@router.get("/{story_id}/foreshadowing")
 async def list_foreshadowing(story: Story = Depends(get_owned_story)):
     """伏笔列表（含手动状态覆盖）。"""
     items = await memory_facts.get_foreshadowing(story.id)
@@ -165,13 +176,13 @@ async def list_foreshadowing(story: Story = Depends(get_owned_story)):
     return {"foreshadowing": items, "transitions": transitions}
 
 
-@router.get("/stories/{story_id}/foreshadowing/transitions")
+@router.get("/{story_id}/foreshadowing/transitions")
 async def list_foreshadowing_transitions(story: Story = Depends(get_owned_story)):
     """伏笔状态转移日志（分析侧无此概念，返回空保持接口稳定）。"""
     return {"transitions": []}
 
 
-@router.put("/stories/{story_id}/foreshadowing/{foreshadowing_uuid}/status")
+@router.put("/{story_id}/foreshadowing/{foreshadowing_uuid}/status")
 async def update_foreshadowing_status(
     payload: ForeshadowingStatusIn,
     story: Story = Depends(get_owned_story),

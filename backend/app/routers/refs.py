@@ -34,6 +34,7 @@ from app.utils.images import (
     random_image_filename,
 )
 
+story_router = APIRouter(prefix="/api/stories", tags=["refs"], dependencies=[Depends(get_current_user)])
 router = APIRouter(prefix="/api", tags=["refs"], dependencies=[Depends(get_current_user)])
 
 
@@ -77,7 +78,7 @@ def _serialize_story_refs(story: Story) -> list[dict]:
 
 
 # ─── 故事级 ─────────────────────────────────────────
-@router.get("/stories/{story_id}/ref-images")
+@story_router.get("/{story_id}/ref-images")
 def list_story_refs(story: Story = Depends(get_owned_story)):
     return {
         "images": _serialize_story_refs(story),
@@ -85,7 +86,7 @@ def list_story_refs(story: Story = Depends(get_owned_story)):
     }
 
 
-@router.post("/stories/{story_id}/ref-images")
+@story_router.post("/{story_id}/ref-images")
 async def add_story_ref(
     payload: Base64ImageIn,
     story: Story = Depends(get_owned_story),
@@ -98,7 +99,7 @@ async def add_story_ref(
     }
 
 
-@router.delete("/stories/{story_id}/ref-images/{filename}")
+@story_router.delete("/{story_id}/ref-images/{filename}")
 def delete_story_ref(
     filename: str,
     story: Story = Depends(get_owned_story),
@@ -231,7 +232,7 @@ def _all_groups_payload(story: Story) -> list[dict]:
     return [_default_group_payload(story)] + [_group_payload(g) for g in story.asset_groups]
 
 
-@router.get("/stories/{story_id}/asset-groups")
+@story_router.get("/{story_id}/asset-groups")
 def list_asset_groups(story: Story = Depends(get_owned_story)):
     return {
         "groups": _all_groups_payload(story),
@@ -239,7 +240,7 @@ def list_asset_groups(story: Story = Depends(get_owned_story)):
     }
 
 
-@router.post("/stories/{story_id}/asset-groups")
+@story_router.post("/{story_id}/asset-groups")
 async def create_asset_group(
     payload: AssetGroupCreateIn,
     story: Story = Depends(get_owned_story),
@@ -264,7 +265,7 @@ async def create_asset_group(
     return {"group": _group_payload(group), "groups": _all_groups_payload(story)}
 
 
-@router.put("/stories/{story_id}/asset-groups/{group_id}")
+@story_router.put("/{story_id}/asset-groups/{group_id}")
 async def update_asset_group(
     payload: AssetGroupUpdateIn,
     group: StoryAssetGroup = Depends(get_owned_asset_group),
@@ -284,7 +285,7 @@ async def update_asset_group(
     return {"group": _group_payload(group), "groups": _all_groups_payload(story)}
 
 
-@router.delete("/stories/{story_id}/asset-groups/{group_id}")
+@story_router.delete("/{story_id}/asset-groups/{group_id}")
 def delete_asset_group(
     group: StoryAssetGroup = Depends(get_owned_asset_group),
     story: Story = Depends(get_owned_story),
@@ -301,7 +302,7 @@ def delete_asset_group(
     return {"groups": _all_groups_payload(story)}
 
 
-@router.get("/stories/{story_id}/asset-groups/{group_id}/ref-images")
+@story_router.get("/{story_id}/asset-groups/{group_id}/ref-images")
 def list_group_refs(group: StoryAssetGroup = Depends(get_owned_asset_group)):
     return {
         "images": _serialize(asset_group_ref_dir(group.id)),
@@ -309,7 +310,7 @@ def list_group_refs(group: StoryAssetGroup = Depends(get_owned_asset_group)):
     }
 
 
-@router.post("/stories/{story_id}/asset-groups/{group_id}/ref-images")
+@story_router.post("/{story_id}/asset-groups/{group_id}/ref-images")
 async def add_group_ref(
     payload: Base64ImageIn,
     group: StoryAssetGroup = Depends(get_owned_asset_group),
@@ -322,7 +323,7 @@ async def add_group_ref(
     }
 
 
-@router.delete("/stories/{story_id}/asset-groups/{group_id}/ref-images/{filename}")
+@story_router.delete("/{story_id}/asset-groups/{group_id}/ref-images/{filename}")
 def delete_group_ref(
     filename: str,
     group: StoryAssetGroup = Depends(get_owned_asset_group),

@@ -474,7 +474,7 @@ class PipelineMixin:
                 self._scene_tasks.add(_scene_task)
                 _scene_task.add_done_callback(self._scene_tasks.discard)
 
-                # Index embeddings in ChromaDB
+                # Index embeddings in pgvector
                 try:
                     fact_data = fact.model_dump()
                     fact_summary = embedding_service.build_fact_summary(fact_data)
@@ -484,6 +484,10 @@ class PipelineMixin:
                     embedding_service.index_entities_from_fact(
                         novel_id, chapter_num, fact_data
                     )
+                except embedding_service.EmbeddingDimensionError:
+                    # 维度不匹配是配置级错误（embedding 模型与 pgvector 列不兼容），
+                    # 静默跳过会让语义检索无数据且用户无感知；重新抛给章节失败路径。
+                    raise
                 except Exception as e:
                     logger.warning("Embedding indexing failed for chapter %d: %s", chapter_num, e)
 
@@ -580,8 +584,11 @@ class PipelineMixin:
                 # accept both key spellings to avoid KeyError crashing the run loop
                 retry_num = retry_ch.get("chapter_number") or retry_ch["chapter_num"]
                 # N28.3: content_policy chapters will always be rejected — skip retry
-                if retry_ch.get("error_type") == "content_policy":
-                    logger.info("Skipping retry for chapter %d: content_policy (will always be rejected)", retry_num)
+                if retry_ch.get("error_type") in ("content_policy", "embedding_dimension"):
+                    logger.info(
+                        "Skipping retry for chapter %d: %s (config-level, retry won't help)",
+                        retry_num, retry_ch.get("error_type"),
+                    )
                     continue
                 retry_start = int(time.time() * 1000)
                 try:
