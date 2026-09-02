@@ -183,7 +183,6 @@ function Hero({
                 <span>
                   {story.chapter_count} 章
                   {story.total_words !== undefined && ` · ${(story.total_words / 10000).toFixed(1)} 万字`}
-                  {(story.cost_estimate_cents ?? 0) > 0 && ` · ≈¥${(story.cost_estimate_cents! / 100).toFixed(2)}`}
                 </span>
               )}
               {story.genre && <span>{story.genre}</span>}
