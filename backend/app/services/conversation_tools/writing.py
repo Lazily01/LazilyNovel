@@ -1,12 +1,15 @@
 """写作工具：规划 / 写正文 / 落库 / 自检 / 验收 / 账本 + 写后同步。"""
 from __future__ import annotations
 
+import re
 import time as _time
 
 from pydantic_ai import RunContext
 
 from app.core.background import spawn
 from app.core.logging import get_logger
+from app.models.task_model import TASK_BEATS, TASK_CHECK, TASK_REVISE, TASK_WRITE
+from app.services.chapter_text import snapshot_chapter_revision
 
 from .anchors import (
     _build_bible_anchor,
@@ -23,9 +26,10 @@ from .textutils import ANCHOR_BUDGET, _content_to_html, _fit_budget_weighted, _h
 
 logger = get_logger("services.conversation_tools.writing")
 async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int) -> dict:
-    """加载写章/规划章所需的上下文：章名/概要/文风/前文结尾/四层锚点。"""
+    """加载写章/规划章所需的上下文：章名/概要/文风/前文结尾/四层锚点/风格模板。"""
     from app.core.database import SessionLocal
     from app.models.chapter import Chapter
+    from app.models.prompt_template import PromptTemplate
     from app.models.story import Story
     from app.services.outline_service import parse_outline
 
@@ -38,14 +42,21 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
             )
             .first()
         )
-        if not chapter:
-            raise RuntimeError(f"作品中没有第 {chapter_number} 章。")
         story = db.get(Story, ctx.deps.story_id)
+        if not story:
+            raise RuntimeError("作品不存在。")
+        # 风格层模板（prompt_templates）：作品选中的模板注入正文生成
+        style_layer = ""
+        if story.style_template_id:
+            tpl = db.get(PromptTemplate, story.style_template_id)
+            if tpl is not None:
+                style_layer = (tpl.content or "").strip()
         # 大纲中该章的节点文本（叶子顺序=章节号）→ 章名 + 概要（可为空）
-        leaf_texts = _leaf_texts(parse_outline(story.plots)) if story else []
+        leaf_texts = _leaf_texts(parse_outline(story.plots))
         node_text = leaf_texts[chapter_number - 1] if len(leaf_texts) >= chapter_number else ""
-        _, summary = _split_chapter_node(node_text)
-        title = chapter.title or f"第{chapter_number}章"
+        node_name, summary = _split_chapter_node(node_text)
+        # 大纲外新章（尚未创建）也允许规划：章名取自大纲节点，规划不依赖章节已存在
+        title = (chapter.title if chapter else None) or node_name or f"第{chapter_number}章"
         style_note = ""
         style_profile = ""
         genre = story.genre or ""
@@ -95,6 +106,7 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         "summary": summary,
         "style_note": style_note,
         "style_profile": style_profile,
+        "style_layer": style_layer,
         "genre": genre,
         "audience": audience,
         "prev_ending": prev_ending,
@@ -116,12 +128,9 @@ async def update_character_trait(
     trait_text：作者对该角色的设定描述（如"说话文绉绉，爱引经据典"）。
     """
     try:
-        import sys as _sys
-        from pathlib import Path as _Path
+        from app.core.analysis_engine import ensure_analysis_engine_importable
 
-        _root = _Path(__file__).resolve().parent.parent.parent / "analysis_engine"
-        if str(_root) not in _sys.path:
-            _sys.path.insert(0, str(_root))
+        ensure_analysis_engine_importable()
         from src.db.entity_override_store import load_overrides, save_override
 
         name = character_name.strip()[:40]
@@ -144,18 +153,6 @@ async def update_character_trait(
     except Exception as exc:
         logger.warning("update_character_trait 失败: %s", exc)
         raise RuntimeError("作者设定固化失败") from exc
-def _snapshot_revision(db, chapter_id: int, novel_content: str | None, plain_text: str) -> None:
-    """为覆盖/追加前的旧内容直接插入一条版本快照（不走自动保存的限频）。
-
-    旧内容为空也建快照：撤销后能恢复到空章节（否则撤销对空章追加会静默失效）。
-    """
-    from app.models.chapter_revision import ChapterRevision
-
-    db.add(ChapterRevision(
-        chapter_id=chapter_id,
-        novel_content=novel_content,
-        word_count=len((plain_text or "").replace(" ", "").replace("\n", "")),
-    ))
 async def _finish_write(ctx: RunContext[_ConvDeps], result: str) -> str:
     """写工具收尾：清缓存 + 附「作品状态速查」，三个落库工具共用。"""
     _invalidate_story_cache(ctx.deps.story_id)
@@ -163,6 +160,62 @@ async def _finish_write(ctx: RunContext[_ConvDeps], result: str) -> str:
     if precheck:
         result += "\n\n" + precheck[:1200]
     return result
+async def revise_chapter(
+    ctx: RunContext[_ConvDeps],
+    chapter_number: int,
+    feedback: str,
+) -> str:
+    """在上稿基础上做增量打磨（按作者意见局部修改，不推翻剧情结构）。
+
+    使用场景：作者对已写章节提出修改意见（「这版太素了，再狠一点」「节奏慢」），
+    或自检发现问题后需要局部修复——比整章重写便宜且不破坏已有好段落。
+    chapter_number：目标章节号（从 1 开始）。
+    feedback：作者的修改意见或检查结果要点（自然语言，可多条）。
+    """
+    if not _revise_allowed(ctx.deps.story_id, chapter_number):
+        raise RuntimeError(
+            "本章自动修订次数已达上限（防「修→检→再修」死循环）。"
+            "请停止打磨，把剩余问题如实报告给作者，由作者决定是否继续。"
+        )
+    cfg = ctx.deps.cfg_for(TASK_REVISE)
+    if cfg is None:
+        raise RuntimeError("写作引擎不可用：缺少模型配置")
+    feedback = (feedback or "").strip()
+    if not feedback:
+        raise RuntimeError("请提供修改意见")
+    try:
+        from app.core.database import SessionLocal
+        from app.models.chapter import Chapter
+        from app.services.chapter_writer import revise_with_feedback
+
+        with SessionLocal() as db:
+            chapter = (
+                db.query(Chapter)
+                .filter(
+                    Chapter.story_id == ctx.deps.story_id,
+                    Chapter.chapter_number == chapter_number,
+                )
+                .first()
+            )
+            if not chapter:
+                raise RuntimeError(f"作品中没有第 {chapter_number} 章。")
+            old = _html_to_text(chapter.novel_content or "")
+            if not old.strip():
+                raise RuntimeError(f"第{chapter_number}章还没有正文，无法修订。")
+            title = chapter.title or f"第{chapter_number}章"
+
+        revised = await revise_with_feedback(cfg, old, feedback, chapter_title=title)
+        if revised == old or len(revised) < 200:
+            raise RuntimeError("修订失败：生成内容无效")
+
+        _commit_chapter_html(ctx, chapter_number, _content_to_html(revised))
+        _after_write_sync(ctx, chapter_number, kind="revise")
+        return f"已基于上稿修订第{chapter_number}章《{title}》（{len(revised)} 字），剧情结构保留，针对意见做了局部打磨。"
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        logger.warning("revise_chapter 失败: %s", exc)
+        raise RuntimeError("章节修订失败") from exc
 async def append_to_chapter(
     ctx: RunContext[_ConvDeps],
     chapter_number: int,
@@ -193,8 +246,8 @@ async def append_to_chapter(
             if not chapter:
                 raise RuntimeError(f"作品中没有第 {chapter_number} 章。")
             existing = (chapter.novel_content or "").rstrip()
-            # 追加前快照旧内容（直接插入，不受自动保存限频过滤），支持撤销
-            _snapshot_revision(db, chapter.id, chapter.novel_content, _html_to_text(existing))
+            # 追加前快照旧内容（throttle=False：不受自动保存限频过滤），支持撤销
+            snapshot_chapter_revision(db, chapter, chapter.novel_content, throttle=False)
             addition = _content_to_html(content)
             chapter.novel_content = existing + addition if existing else addition
             if not chapter.content_source:
@@ -238,7 +291,7 @@ async def check_appeal(
         if not (chapter.novel_content or "").strip():
             return f"第{chapter_number}章还没有正文，无法验收。"
 
-        cfg = ctx.deps.cfg
+        cfg = ctx.deps.cfg_for(TASK_CHECK)
         if cfg is None:
             raise RuntimeError("写作引擎不可用：缺少模型配置")
         chapter_text = _html_to_text(chapter.novel_content or "")[:8000]
@@ -396,7 +449,7 @@ async def plan_chapter(
     chapter_number：章节号（从 1 开始）。
     guidance：作者对本章的额外要求（可选）。
     """
-    cfg = ctx.deps.cfg
+    cfg = ctx.deps.cfg_for(TASK_BEATS)
     if cfg is None:
         raise RuntimeError("写作引擎不可用：缺少模型配置")
     info = await _load_chapter_context(ctx, chapter_number)
@@ -476,8 +529,8 @@ async def rewrite_chapter(
             )
             if not chapter:
                 raise RuntimeError(f"作品中没有第 {chapter_number} 章。")
-            # 覆盖前快照旧内容，支持撤销
-            _snapshot_revision(db, chapter.id, chapter.novel_content, _html_to_text(chapter.novel_content or ""))
+            # 覆盖前快照旧内容（throttle=False：不受自动保存限频过滤），支持撤销
+            snapshot_chapter_revision(db, chapter, chapter.novel_content, throttle=False)
             chapter.novel_content = _content_to_html(content)
             if (title or "").strip():
                 chapter.title = title.strip()[:255]
@@ -523,12 +576,10 @@ async def check_chapter(
     """
     try:
         import json as _json
-        import sys as _sys
-        from pathlib import Path as _Path
 
-        _root = _Path(__file__).resolve().parent.parent.parent / "analysis_engine"
-        if str(_root) not in _sys.path:
-            _sys.path.insert(0, str(_root))
+        from app.core.analysis_engine import ensure_analysis_engine_importable
+
+        ensure_analysis_engine_importable()
         from src.services.consistency_service import (
             check_chapter_consistency,
             load_world_state,
@@ -626,6 +677,32 @@ def _next_chapter_number(db, story_id: int) -> int:
         .first()
     )
     return (row[0] + 1) if row else 1
+
+
+# ─── 修订次数硬顶（防「修→检→再修」死循环，代码级而非提示词级） ───
+_REVISE_WINDOW_SEC = 600          # 滑动窗口：10 分钟
+_REVISE_LIMIT_PER_CHAPTER = 3     # 同一章在窗口内最多自动修订 3 次
+_REVISE_COUNTER: dict[tuple[int, int], list[float]] = {}
+
+
+def _revise_allowed(story_id: int, chapter_number: int) -> bool:
+    """同一章在滑动窗口内的修订次数限制。达到上限返回 False（停止打磨交作者决定）。"""
+    key = (story_id, chapter_number)
+    now = _time.monotonic()
+    stamps = [t for t in _REVISE_COUNTER.get(key, []) if now - t < _REVISE_WINDOW_SEC]
+    if len(stamps) >= _REVISE_LIMIT_PER_CHAPTER:
+        return False
+    stamps.append(now)
+    _REVISE_COUNTER[key] = stamps
+    return True
+
+
+def _is_blank_chapter(content: str | None) -> bool:
+    """空章判定：去标签后为空或仅占位（如「（空）」）。"""
+    text = re.sub(r"<[^>]+>", "", content or "").strip()
+    return text in ("", "（空）", "-", "无") or len(text) <= 1
+
+
 async def create_chapter(
     ctx: RunContext[_ConvDeps],
     title: str,
@@ -635,7 +712,12 @@ async def create_chapter(
 
     使用场景：作者要求写新章节 / 开新章 / 继续往下写时，AI 生成完正文后调用本工具落库。
     title：章节标题（不含「第N章」前缀，如「夜访墓园」）。
-    content：完整章节正文（纯文本，可含换行分段）。
+    content：完整章节正文（纯文本，可含换行分段）。字数必须遵守系统提示中的
+    「每章字数」硬要求（本作品每章目标字数 ±10%），禁止超长。
+
+    重要：每个章节只创建一次。若本作品已有空白/占位章节（内容为空或「（空）」），
+    正文会直接写入该章节而不是新建；若章节已存在且有正文，请改用 append_to_chapter
+    追加，禁止为同一章再次调用本工具。
     """
     content = (content or "").strip()
     if not content:
@@ -652,51 +734,78 @@ async def create_chapter(
             story = db.get(Story, ctx.deps.story_id)
             if not story:
                 raise RuntimeError("作品不存在，无法创建章节。")
-            volume = (
-                db.query(Volume)
-                .filter(Volume.story_id == story.id)
-                .order_by(Volume.volume_number)
+
+            # 复用空章（AI 先建占位/用户留白后写入正文）：直接填充最近的空章节，
+            # 避免「先 create 占位、再 create 正文」产生空章+重复章名+正文错位。
+            bottom_blank = (
+                db.query(Chapter)
+                .filter(
+                    Chapter.story_id == story.id,
+                    Chapter.content_source == "chat",
+                )
+                .order_by(Chapter.chapter_number.desc())
                 .first()
             )
-            if not volume:
-                volume = story_service.ensure_default_volume(
-                    db, story.id, user_id=story.user_id
-                )
+            chapter = bottom_blank if bottom_blank and _is_blank_chapter(bottom_blank.novel_content) else None
 
-            chapter: Chapter | None = None
-            for _ in range(3):
-                next_num = _next_chapter_number(db, story.id)
-                chapter = Chapter(
-                    user_id=ctx.deps.user_id,
-                    story_id=story.id,
-                    volume_id=volume.id,
-                    chapter_number=next_num,
-                    title=(title or "").strip()[:255] or f"第{next_num}章",
-                    novel_content=_content_to_html(content),
-                    content_source="chat",
+            if chapter is None:
+                volume = (
+                    db.query(Volume)
+                    .filter(Volume.story_id == story.id)
+                    .order_by(Volume.volume_number)
+                    .first()
                 )
-                db.add(chapter)
-                try:
-                    db.commit()
-                    break
-                except (IntegrityError, OperationalError) as exc:
-                    db.rollback()
-                    logger.warning("create_chapter 并发冲突，重试: %s", exc)
+                if not volume:
+                    volume = story_service.ensure_default_volume(
+                        db, story.id, user_id=story.user_id
+                    )
+
+                for _ in range(3):
+                    next_num = _next_chapter_number(db, story.id)
+                    chapter = Chapter(
+                        user_id=ctx.deps.user_id,
+                        story_id=story.id,
+                        volume_id=volume.id,
+                        chapter_number=next_num,
+                        title=(title or "").strip()[:255] or f"第{next_num}章",
+                        novel_content=_content_to_html(content),
+                        content_source="chat",
+                    )
+                    db.add(chapter)
+                    try:
+                        db.commit()
+                        break
+                    except (IntegrityError, OperationalError) as exc:
+                        db.rollback()
+                        logger.warning("create_chapter 并发冲突，重试: %s", exc)
+                else:
+                    raise RuntimeError("章节创建失败（编号冲突），请稍后重试。")
+                db.refresh(chapter)
+                result = (
+                    f"已创建第{chapter.chapter_number}章《{chapter.title}"
+                    f"》（{len(content)} 字）。"
+                )
             else:
-                raise RuntimeError("章节创建失败（编号冲突），请稍后重试。")
-            db.refresh(chapter)
-            result = (
-                f"已创建第{chapter.chapter_number}章《{chapter.title}"
-                f"》（{len(content)} 字）。"
-            )
+                chapter.title = (title or "").strip()[:255] or chapter.title
+                chapter.novel_content = _content_to_html(content)
+                db.commit()
+                result = (
+                    f"已写入第{chapter.chapter_number}章《{chapter.title}"
+                    f"》（{len(content)} 字）。"
+                )
         return await _finish_write(ctx, result)
-    except RuntimeError:
+    except RuntimeError as exc:
+        logger.warning("create_chapter RuntimeError: %s", exc)
         raise
     except Exception as exc:
         logger.warning("create_chapter 失败: %s", exc)
         raise RuntimeError("章节写入失败") from exc
-def _commit_chapter_html(ctx: RunContext[_ConvDeps], chapter_number: int, html: str, unit: str = "章") -> None:
-    """统一落盘：快照旧内容（空章也快照，撤销可恢复空）→ 写入 HTML → commit。"""
+def _commit_chapter_html(ctx: RunContext[_ConvDeps], chapter_number: int, html: str, unit: str = "章", title: str = "") -> None:
+    """统一落盘：快照旧内容（空章也快照，撤销可恢复空）→ 写入 HTML → commit。
+
+    章节不存在时自动创建（大纲外新章：写第N章的语义 = 没有就建出来），
+    避免「必须先 create_chapter 才能 write_chapter」的鸡生蛋流程。
+    """
     from app.core.database import SessionLocal
     from app.models.chapter import Chapter
 
@@ -710,11 +819,39 @@ def _commit_chapter_html(ctx: RunContext[_ConvDeps], chapter_number: int, html: 
             .first()
         )
         if not chapter:
-            raise RuntimeError(f"作品中没有第 {chapter_number} {unit}。")
-        _snapshot_revision(
-            db, chapter.id, chapter.novel_content,
-            _html_to_text(chapter.novel_content or ""),
-        )
+            from app.models.story import Story, Volume
+            from app.services import story_service
+
+            story = db.get(Story, ctx.deps.story_id)
+            if not story:
+                raise RuntimeError("作品不存在。")
+            volume = (
+                db.query(Volume)
+                .filter(Volume.story_id == story.id)
+                .order_by(Volume.volume_number)
+                .first()
+            )
+            if not volume:
+                volume = story_service.ensure_default_volume(
+                    db, story.id, user_id=story.user_id
+                )
+            chapter = Chapter(
+                user_id=ctx.deps.user_id,
+                story_id=story.id,
+                volume_id=volume.id,
+                chapter_number=chapter_number,
+                title=(title or "").strip()[:255] or f"第{chapter_number}{unit}",
+                novel_content="",
+                content_source="chat",
+            )
+            db.add(chapter)
+            db.flush()
+        else:
+            if title and not chapter.title:
+                chapter.title = title[:255]
+            snapshot_chapter_revision(
+                db, chapter, chapter.novel_content, throttle=False,
+            )
         chapter.novel_content = html
         if not chapter.content_source:
             chapter.content_source = "chat"
@@ -770,6 +907,7 @@ class _ProseMode:
             chapter_summary=info["summary"],
             style_note=info["style_note"],
             style_profile=info["style_profile"],
+            style_layer=info["style_layer"],
             prev_ending=info["prev_ending"],
             guidance=guidance,
             genre=info["genre"],
@@ -786,9 +924,11 @@ class _ProseMode:
         if len(body) < 200:
             raise RuntimeError("章节写作失败：生成内容过短")
 
-        # 一稿机械自检（零成本）：软失败（模具句/感知不足/字数偏差）带意见修订一次，
-        # 修订后失败项减少才采用——检查→修复闭环，而不是把 20 条规则堆进一稿 prompt。
-        from app.services.chapter_quality import check_chapter_quality
+        # 一稿机械自检（零成本）→ best-of-N 定向修订闭环：
+        # 最多自动修订 2 轮（代码级硬顶，防「修→检→再修」死循环）；
+        # 每轮必须「失败项减少 且 未引入新硬模板」才推进，否则立即终止；
+        # 永远采纳失败项最少的那一稿（best-of-N，修坏了自动回退）。
+        from app.services.chapter_quality import TEMPLATE_PATTERN, check_chapter_quality
         from app.services.chapter_writer import revise_chapter_body
 
         target = await _bible_word_count(ctx.deps.story_id)
@@ -796,16 +936,45 @@ class _ProseMode:
         # 定向修订上限：问题太多时一次定向修订修不干净（反馈越杂越写坏），
         # 超过上限改为在结果中如实报告，交给对话 agent 决定要不要重写。
         _REVISE_MAX_FAILURES = 6
+        _REVISE_MAX_ROUNDS = 2
         _m1, failures1 = check_chapter_quality(body, hero=hero, target=target)
         quality_note = ""
         if failures1:
             if len(failures1) <= _REVISE_MAX_FAILURES:
-                revised = await revise_chapter_body(cfg, body, failures1, chapter_title=title)
-                if revised != body:
-                    _m2, failures2 = check_chapter_quality(revised, hero=hero, target=target)
-                    if len(failures2) < len(failures1):
-                        body = revised
-                        quality_note = f"；机械自检 {len(failures1)} 处问题，修订后剩 {len(failures2)} 处"
+                best_body, best_failures = body, failures1
+                current_body, current_failures = body, failures1
+                rounds = 0
+                while rounds < _REVISE_MAX_ROUNDS:
+                    revised = await revise_chapter_body(
+                        cfg, current_body, current_failures, chapter_title=title
+                    )
+                    rounds += 1
+                    if not revised or revised == current_body:
+                        break  # 修订无变化：终止（防死循环）
+                    _m2, failures2 = check_chapter_quality(
+                        revised, hero=hero, target=target
+                    )
+                    # 质量回归保护：失败项减少 且 未引入新硬模板 才推进；
+                    # 任一条件不满足 → 立即终止，采用当前最优稿
+                    if (
+                        len(failures2) < len(current_failures)
+                        and len(TEMPLATE_PATTERN.findall(revised))
+                        <= len(TEMPLATE_PATTERN.findall(current_body))
+                    ):
+                        current_body, current_failures = revised, failures2
+                        if len(current_failures) < len(best_failures):
+                            best_body, best_failures = current_body, current_failures
+                    else:
+                        break
+                if best_body != body:
+                    body = best_body
+                    quality_note = (
+                        f"；机械自检 {len(failures1)} 处问题，自动修订 {rounds} 轮后剩 {len(best_failures)} 处"
+                    )
+                else:
+                    quality_note = (
+                        f"；机械自检发现 {len(failures1)} 处问题（自动修订未改善，保留原稿，问题如实报告）"
+                    )
             else:
                 quality_note = f"；机械自检发现 {len(failures1)} 处问题（超出定向修订上限，未自动修）"
 
@@ -826,7 +995,7 @@ class _ProseMode:
         if consistency_warnings:
             quality_note += f"；蓝图对照：{'；'.join(consistency_warnings[:3])}"
 
-        _commit_chapter_html(ctx, chapter_number, _content_to_html(body), unit=self.unit)
+        _commit_chapter_html(ctx, chapter_number, _content_to_html(body), unit=self.unit, title=title)
         _after_write_sync(ctx, chapter_number, kind="chapter")
         return f"已写完第{chapter_number}{self.unit}《{title}》（{len(body)} 字{quality_note}）。"
 
@@ -951,7 +1120,7 @@ async def write_chapter(
     guidance：作者对本章的额外要求（可选，如"多写打斗场面""用男主视角"）。
     """
     try:
-        cfg = ctx.deps.cfg
+        cfg = ctx.deps.cfg_for(TASK_WRITE)
         if cfg is None:
             raise RuntimeError("写作引擎不可用：缺少模型配置")
 

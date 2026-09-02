@@ -10,6 +10,50 @@ from .deps import _ConvDeps
 from .textutils import _html_to_text, _snippet_around, _sorted_children, _split_chapter_node
 
 logger = get_logger("services.conversation_tools.retrieval")
+
+
+async def _semantic_entities(ctx: RunContext[_ConvDeps], query: str, entity_type: str | None = None) -> str:
+    """pgvector 语义检索实体（线程池执行，避免阻塞事件循环）。"""
+    import asyncio
+
+    try:
+        from src.services import embedding_service
+
+        matches = await asyncio.to_thread(
+            embedding_service.search_entities, str(ctx.deps.story_id), query, 3, entity_type
+        )
+        if not matches:
+            return ""
+        lines = [
+            f"- {m['name']}（{m['type']}）：{m['document'][:120]}"
+            for m in matches
+        ]
+        return "\n".join(lines)
+    except Exception:
+        return ""
+
+
+async def _semantic_chapters(ctx: RunContext[_ConvDeps], query: str, n: int = 3) -> str:
+    """pgvector 语义检索章节（线程池执行）。"""
+    import asyncio
+
+    try:
+        from src.services import embedding_service
+
+        matches = await asyncio.to_thread(
+            embedding_service.search_chapters, str(ctx.deps.story_id), query, n
+        )
+        if not matches:
+            return ""
+        lines = [
+            f"[第{m['chapter_num']}章] {m['document'][:180]}"
+            for m in matches
+        ]
+        return "\n".join(lines)
+    except Exception:
+        return ""
+
+
 async def search_character(ctx: RunContext[_ConvDeps], name: str = "") -> str:
     """查询角色：name 为空列出全部角色（名字+一句话简介）；传 name 返回该角色的性格、动机、当前状态和关系。
 
@@ -55,6 +99,10 @@ async def search_character(ctx: RunContext[_ConvDeps], name: str = "") -> str:
                 match = c
                 break
         if not match:
+            # 语义兜底（pgvector）：结构化名单没匹配到时按语义召回最近实体
+            sem = await _semantic_entities(ctx, name, "person")
+            if sem:
+                return f"角色「{name}」未在在册名单中，但记忆里检索到相近实体：\n" + sem
             return f"作品记忆中未找到角色「{name}」。"
         profile = await memory_facts.get_character_profile(ctx.deps.story_id, match.get("name", name))
         if not profile:
@@ -163,6 +211,10 @@ async def search_chapter_content(
                     if c.novel_content and kw in _html_to_text(c.novel_content)
                 ]
                 if not matches:
+                    # 语义兜底（pgvector）：关键词没命中时按语义召回相关章节
+                    sem = await _semantic_chapters(ctx, kw)
+                    if sem:
+                        return f"正文中没有包含「{kw}」的原文，但语义相近的章节如下：\n{sem}"
                     return f"正文中没有找到包含「{kw}」的章节。"
             elif tail:
                 # 未指定章节号但要看结尾：取最新一章（章节号最大）的结尾
@@ -283,13 +335,25 @@ async def get_story_outline(ctx: RunContext[_ConvDeps]) -> str:
                 .order_by(Chapter.chapter_number)
                 .all()
             )
-            tree = _render_outline_status(parse_outline(story.plots), chapters)
+            nodes = parse_outline(story.plots)
+            tree = _render_outline_status(nodes, chapters)
         if not tree:
             return "这部作品还没有大纲。"
         written = sum(1 for c in chapters if (c.novel_content or "").strip())
-        result = f"作品《{story.title}》的大纲（共 {len(chapters)} 章，已写 {written} 章）：\n{tree}"
+        # 总章数按大纲树的叶子（章）计，而不是 chapters 表行数——
+        # 规划与实体分离后，未写的章不会在 chapters 表里建行，
+        # 用行数会让 agent 误以为全书只有已写的几章。
+        planned = _count_outline_leaves(nodes)
+        total = planned or len(chapters)
+        result = f"作品《{story.title}》的大纲（全书共 {total} 章，已写 {written} 章）：\n{tree}"
         _cache_set(key, result)
         return result
     except Exception as exc:
         logger.warning("get_story_outline 失败: %s", exc)
         return "（大纲读取失败）"
+
+
+def _count_outline_leaves(nodes: list[dict]) -> int:
+    """大纲树叶子数 = 章数（与 _render_outline_status 的叶子定义一致）。"""
+    children = _sorted_children(nodes)
+    return sum(1 for n in nodes if not children.get(n.get("id")))

@@ -11,10 +11,11 @@ from app.models.story import Story, Volume
 from app.schemas.story import VolumeCreate, VolumeOut, VolumeReorderItem, VolumeUpdate
 from app.services import story_service
 
+story_router = APIRouter(prefix="/api/stories", tags=["volumes"], dependencies=[Depends(get_current_user)])
 router = APIRouter(prefix="/api", tags=["volumes"], dependencies=[Depends(get_current_user)])
 
 
-@router.get("/stories/{story_id}/volumes", response_model=list[VolumeOut])
+@story_router.get("/{story_id}/volumes", response_model=list[VolumeOut])
 def list_volumes(
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
@@ -28,7 +29,7 @@ def list_volumes(
     )
 
 
-@router.post("/stories/{story_id}/volumes", response_model=VolumeOut)
+@story_router.post("/{story_id}/volumes", response_model=VolumeOut)
 def create_volume(
     body: VolumeCreate,
     story: Story = Depends(get_owned_story),
@@ -89,7 +90,7 @@ def delete_volume(
     return {"ok": True, "moved_to_volume_id": target.id}
 
 
-@router.post("/stories/{story_id}/volumes/reorder", response_model=list[VolumeOut])
+@story_router.post("/{story_id}/volumes/reorder", response_model=list[VolumeOut])
 def reorder_volumes(
     items: list[VolumeReorderItem],
     story: Story = Depends(get_owned_story),

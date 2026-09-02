@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
 
@@ -17,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.core.background import spawn
 from app.core.logging import get_logger
-from app.deps import get_current_user, get_db, get_owned_story, get_text_config
+from app.deps import get_current_user, get_db, get_owned_story
 from app.exceptions import NotFound
 from app.models.ai_conversation import AiConversation, AiMessage
 from app.models.chapter import Chapter
@@ -166,7 +167,66 @@ def delete_conversation(
     return {"ok": True}
 
 
-# ─── 发消息（AI 回复 + 持久化） ──────────────────────
+# ─── 发消息（AI 回复 + 持久化） ────────────────────
+# 事件循环内所有 DB 调用统一走 asyncio.to_thread + 短生命周期 session：
+# SSE 生成器与后台任务中不得直接持有 Session（同步驱动会阻塞事件循环）。
+
+
+def _find_chapter_id(story_id: int, chapter_number: int) -> int | None:
+    """查章节 ID（线程池执行）。"""
+    from app.core.database import SessionLocal
+
+    with SessionLocal() as db:
+        ch = (
+            db.query(Chapter)
+            .filter(
+                Chapter.story_id == story_id,
+                Chapter.chapter_number == chapter_number,
+            )
+            .first()
+        )
+        return ch.id if ch else None
+
+
+def _save_assistant_message(conversation_id: int, reply: str) -> None:
+    """流结束后落库助手消息（线程池执行）。"""
+    from app.core.database import SessionLocal
+    from app.utils.helpers import utc_now
+
+    with SessionLocal() as db:
+        conv_row = db.get(AiConversation, conversation_id)
+        if conv_row:
+            db.add(AiMessage(conversation_id=conversation_id, role="assistant", content=reply))
+            conv_row.updated_at = utc_now()
+            db.commit()
+
+
+def _set_conversation_title(conversation_id: int, title: str) -> None:
+    """后台总结完标题后写回（线程池执行）。"""
+    from app.core.database import SessionLocal
+
+    with SessionLocal() as db:
+        c = db.get(AiConversation, conversation_id)
+        if c:
+            c.title = title[:100]
+            db.commit()
+
+
+def _fetch_recent_messages(conversation_id: int, limit: int = 4) -> list[dict]:
+    """取最近 N 条消息用于对话总结（线程池执行）。"""
+    from app.core.database import SessionLocal
+
+    with SessionLocal() as db:
+        return [
+            {"role": m.role, "content": m.content}
+            for m in db.query(AiMessage)
+            .filter(AiMessage.conversation_id == conversation_id)
+            .order_by(AiMessage.created_at.desc())
+            .limit(limit)
+            .all()
+        ][::-1]
+
+
 _TITLE_PROMPT = """请给下面这段对话起一个简短的标题（10 字以内，不要引号，不要标点结尾）。
 
 用户说：{first_message}
@@ -193,8 +253,13 @@ async def send_message(
     if not conv:
         raise NotFound("对话不存在")
 
-    # 会话存在后才解析 LLM 配置（404 优先于配置错误）
-    cfg = get_text_config(user=user, db=db)
+    # 会话存在后才解析 LLM 配置（404 优先于配置错误）。
+    # 任务路由：对话编排用 agent 槽位；写作工具按各自槽位分发（cfg_map）。
+    from app.deps import build_task_config_map, get_text_config_for_task
+    from app.models.task_model import TASK_AGENT
+
+    cfg = get_text_config_for_task(user, db, task=TASK_AGENT)
+    cfg_map = build_task_config_map(user, db)
 
     # 保存用户消息
     user_msg = AiMessage(
@@ -228,12 +293,7 @@ async def send_message(
                 # 兜底：取首条消息前几个字作标题，保证可辨识
                 title = body.content.strip().replace("\n", " ")[:8]
             if title:
-                from app.core.database import SessionLocal
-                with SessionLocal() as bg_db:
-                    c = bg_db.get(AiConversation, conv.id)
-                    if c:
-                        c.title = title[:100]
-                        bg_db.commit()
+                await asyncio.to_thread(_set_conversation_title, conv.id, title)
 
         spawn(_summarize_title(), name="summarize-title")
 
@@ -293,8 +353,14 @@ async def send_message(
         "并在回复结尾提示一句「回复『继续』即可写下一章」。\n"
         "f. 写完某章后，必须调用 check_chapter(chapter_number) 自检，"
         "把发现的问题如实报告给作者（有问题列点说明，无问题说自检通过）。\n"
-        "自检发现问题时最多重写 1 次；仍不达标就如实报告，由作者决定是否继续改，"
-        "禁止反复重写烧 token。\n"
+        "自检时额外核对该章架构（比用词更影响读者判断）："
+        "结尾不能是「主角成长→选择→和解」式收束；叙述不得点题/说教；"
+        "不能每处转折都被前文注定（允许一处留白）；情绪不能全是身体反应。\n"
+        "f2. 自检发现问题时，进入「打磨循环」（同一章最多 2 轮，禁止无限重写烧 token）：\n"
+        "- 问题少且偏风格/用词/局部逻辑：调 revise_chapter(chapter_number, feedback) 基于上稿增量打磨，"
+        "feedback 写具体问题清单（如「去掉模具句；第3段情绪不够狠」），不要整章重写；\n"
+        "- 问题多或结构性问题：调 write_chapter(chapter_number, guidance) 重写该章；\n"
+        "- 打磨/重写后再调 check_chapter 复检一次；复检仍有残留问题就如实报告，交作者决定。\n"
         "g. 自检后再调用 check_appeal(chapter_number) 做商业验收（爽点密度/章末钩子/弃书风险），"
         "把钩子强度评分与风险如实报告给作者；报告里出现「文风漂移警告」时原样转述给作者。\n"
         "h. 长篇节奏：每写完 5 章（第 5、10、15…章后）调用 update_progress(summary) 更新创作进度，"
@@ -311,6 +377,11 @@ async def send_message(
         "update_character_trait(character_name, trait_text) 固化为长期设定，并在回复中说「已记录」；\n"
         "- 角色名要写作品内实际的名字，trait_text 用一句人话概括作者的意见；\n"
         "- 作者只是闲聊评价（不是修正意见）时不要固化，避免误记。\n"
+        "作者改稿意见处理（重要）：\n"
+        "- 作者对已写章节提修改意见（「太素了」「再狠一点」「节奏慢」「这段删掉」）时，"
+        "优先调 revise_chapter(chapter_number, feedback) 基于上稿增量打磨，保留剧情结构；\n"
+        "- 只有作者明确要求「整体重写/重写这章」时才用 write_chapter 或 rewrite_chapter；\n"
+        "- 修改完成后简述改了什么，并如实说明是否过了自检。\n"
         "作者说「继续」「继续写」「写下一章」「生成第N章」时：先调 get_story_outline 找到当前未写的最小章节号，"
         "再用 write_chapter 写它；如果作者指定了章节号就写指定的那一章。\n"
         "写作落库规则（重要）：\n"
@@ -333,8 +404,9 @@ async def send_message(
         memory_text = await build_memory_injection(body.content, conv.story_id)
         if memory_text:
             system_prompt += memory_text
-    except Exception:
-        pass
+    except Exception as exc:
+        # 记忆注入是提示词增强，失败不阻塞回复
+        logger.warning("记忆注入失败 conv=%s: %s", conv.id, exc)
     # 文体感知：把作品类型作为最核心的元信息注入——AI 回答（节奏/篇幅/写法建议）
     # 与写作工具行为都基于它。短剧额外注入剧本写作约定。
     is_script_story = False
@@ -354,8 +426,71 @@ async def send_message(
                 f"所有写作建议、节奏规划、篇幅控制都要按{type_label}的规律来："
                 f"回答时用「第N{unit}」表述。"
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        # 文体感知是提示词增强，失败不阻塞回复
+        logger.warning("文体感知注入失败 conv=%s: %s", conv.id, exc)
+    # 每章目标字数（故事圣经 word_count）：AI 无论走写引擎还是直接落库都要遵守，
+    # 防止对话直写（create_chapter）绕开写引擎的字数约束写出超长章节。
+    # 短剧按分钟不按字数，跳过。
+    if not is_script_story:
+        try:
+            from app.models.analysis_result import AnalysisResult as _AR
+
+            _bible = (
+                db.query(_AR)
+                .filter(_AR.story_id == conv.story_id, _AR.analysis_type == "story_bible")
+                .order_by(_AR.id.desc())
+                .first()
+            )
+            if _bible is not None:
+                _b = json.loads(_bible.payload or "{}")
+                _wc = _b.get("word_count")
+                if isinstance(_wc, (int, float)) and _wc > 0:
+                    system_prompt += (
+                        f"\n\n【每章字数（硬要求）】本作品每章目标 {int(_wc)} 字（±10%）。"
+                        f"任何写入作品的正文章节——包括用 create_chapter 直接落库——"
+                        f"都必须控制在此范围内，禁止超长或过短。"
+                    )
+        except Exception as exc:
+            # 字数约束是提示词增强，失败不阻塞回复
+            logger.warning("每章字数注入失败 conv=%s: %s", conv.id, exc)
+    # 防编造注入（重要）：把作品在册角色全名单+未收伏笔钉进系统提示。
+    # 无论模型走不走检索工具，设定都在眼前——写正文时无法"不知道"已有设定，
+    # 从源头杜绝凭空编造新角色/新设定（如苏明远事件）。
+    try:
+        from app.services import memory_facts
+
+        roster_parts: list[str] = []
+        characters = await memory_facts.get_all_characters(conv.story_id)
+        if characters:
+            names = [
+                f"{str(c.get('name') or '').strip()}{('（' + str(c.get('summary') or '').strip()[:30] + '）') if c.get('summary') else ''}"
+                for c in characters[:30]
+                if str(c.get("name") or "").strip()
+            ]
+            if names:
+                roster_parts.append("在册角色：" + "、".join(names))
+        fs = await memory_facts.get_foreshadowing(conv.story_id)
+        if fs:
+            open_fs = [f for f in fs if str(f.get("latest_status") or "") not in ("已回收", "已废弃")]
+            if open_fs[:10]:
+                roster_parts.append(
+                    "未收伏笔：" + "；".join(
+                        f"{str(f.get('name') or '')}（{str(f.get('summary') or '')[:40]}）"
+                        for f in open_fs[:10]
+                    )
+                )
+        if roster_parts:
+            system_prompt += (
+                "\n\n【作品设定总览（防编造纪律）】\n" + "\n".join(roster_parts)
+                + "\n写作纪律：以上是作品的全部在册角色与未收伏笔。写正文时：\n"
+                "- 只允许使用在册角色；需要引入新角色时必须先在回复中向作者说明并征得同意，禁止自行创造；\n"
+                "- 已有角色的人名、身份、关系不得更改或另起别名；\n"
+                "- 未收伏笔不得遗忘：该回收时回收，不能凭空丢弃或另造设定。"
+            )
+    except Exception as exc:
+        # 角色名册是提示词增强，失败不阻塞回复
+        logger.warning("角色名册注入失败 conv=%s: %s", conv.id, exc)
     if is_script_story:
         system_prompt += (
             "\n【短剧写作约定】\n"
@@ -405,6 +540,7 @@ async def send_message(
                         story_id=conv.story_id,
                         user_id=user.id,
                         cfg=cfg,
+                        cfg_map=cfg_map,
                         progress=progress_q.put_nowait,
                     ),
                     history_text=_format_history_text(history),
@@ -463,18 +599,11 @@ async def send_message(
                             if m:
                                 payload["action"] = _WRITE_TOOL_ACTIONS[name]
                                 payload["chapter_number"] = int(m.group(1))
-                                from app.core.database import SessionLocal as _SL
-                                with _SL() as _db:
-                                    ch = (
-                                        _db.query(Chapter)
-                                        .filter(
-                                            Chapter.story_id == conv.story_id,
-                                            Chapter.chapter_number == payload["chapter_number"],
-                                        )
-                                        .first()
-                                    )
-                                    if ch:
-                                        payload["chapter_id"] = ch.id
+                                ch_id = await asyncio.to_thread(
+                                    _find_chapter_id, conv.story_id, payload["chapter_number"]
+                                )
+                                if ch_id is not None:
+                                    payload["chapter_id"] = ch_id
                         yield {"event": "tool", "data": payload}
                     elif ev["type"] == "delta":
                         collected.append(ev.get("text", ""))
@@ -522,35 +651,14 @@ async def send_message(
                 reply = "本轮任务已完成（正文已写入作品），详见上方工具过程。"
             else:
                 reply = "（AI 没有返回内容）"
-        from app.core.database import SessionLocal
-        from app.utils.helpers import utc_now
-
-        with SessionLocal() as save_db:
-            conv_row = save_db.get(AiConversation, conv_id)
-            if conv_row:
-                save_db.add(AiMessage(
-                    conversation_id=conv_id,
-                    role="assistant",
-                    content=reply,
-                ))
-                conv_row.updated_at = utc_now()
-                save_db.commit()
+        await asyncio.to_thread(_save_assistant_message, conv_id, reply)
         # 对话结论沉淀：后台把本轮「新确认的设定」追加到会话 summary（用户无感）
         # M29：必须在 yield done 之前 create_task，否则客户端收到 done 后断开连接，
         # 生成器被取消，_settle 永不执行，对话设定不会沉淀到 summary。
         async def _settle():
-            from app.core.database import SessionLocal as _SL
             from app.services.conversation_summary import append_conversation_summary
 
-            with _SL() as bg_db:
-                recent = [
-                    {"role": m.role, "content": m.content}
-                    for m in bg_db.query(AiMessage)
-                    .filter(AiMessage.conversation_id == conv_id)
-                    .order_by(AiMessage.created_at.desc())
-                    .limit(4)
-                    .all()
-                ][::-1]
+            recent = await asyncio.to_thread(_fetch_recent_messages, conv_id)
             await append_conversation_summary(
                 conversation_id=conv_id,
                 recent_messages=recent,
@@ -589,6 +697,7 @@ def _tool_label(name: str) -> str:
         "rewrite_chapter": "重写章节",
         "check_chapter": "一致性检查",
         "check_appeal": "商业验收",
+        "revise_chapter": "章节修订",
         "update_character_trait": "角色设定",
         "update_progress": "进度汇总",
     }.get(name, "作品记忆")
@@ -599,6 +708,7 @@ _WRITE_TOOL_ACTIONS = {
     "append_to_chapter": "append",
     "rewrite_chapter": "rewrite",
     "write_chapter": "fill",
+    "revise_chapter": "revise",
 }
 
 # 用户表达写作意图的关键词（触发兜底保存提示）
@@ -640,6 +750,7 @@ def _tool_start_message(name: str, script: bool = False) -> str:
         "rewrite_chapter": "正在重写章节…",
         "check_chapter": "正在检查章节一致性…",
         "check_appeal": "正在做商业验收（爽点/钩子/弃书风险）…",
+        "revise_chapter": "正在按意见增量打磨本章…",
         "update_character_trait": "正在固化作者设定…",
         "update_progress": "正在更新创作进度…",
     }.get(name, f"正在查阅{_tool_label(name)}…")

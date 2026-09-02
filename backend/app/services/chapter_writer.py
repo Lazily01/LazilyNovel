@@ -13,10 +13,12 @@
 """
 from __future__ import annotations
 
-import json
 import re
 
 from app.core.logging import get_logger
+from app.services.deai_rules import STYLE_RULES
+from app.services.narrative_rules import NARRATIVE_RULES
+from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
 logger = get_logger("services.chapter_writer")
 
@@ -33,7 +35,8 @@ _WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指
 - 锁定主角视角：只写主角看得见听得到推断得出的；角色只说其知道的事
 - 角色出场纪律：只写节拍卡与大纲中本章出场的角色
 - 角色命名：已命名角色只能用规范名（见世界观锚点的「角色规范名」清单），禁止用「女孩/男人/老人/年轻人」等泛称替代；要引入新角色必须给出明确的新名字
-- 每句一行；纯文本，不用 markdown；不写章名标题行
+- 正文按自然段组织：段落之间用空行分隔，每段 3-6 句，短句与长句交错，避免每句单独成行（一句一行是机器排版，真人写作用自然段）
+- 纯文本，不用 markdown；不写章名标题行
 
 结构与节奏：
 - 按「动作、人物反应、必要解释、新冲突」组织内容；每 250-300 字完成一次信息、动作或情绪变化
@@ -44,17 +47,16 @@ _WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指
 - 职业、阶层、年龄、利益决定用词与句长；不同角色不同腔调
 - 让人物隐瞒、误解、抢话、改口、拒绝；威胁带现实后果，证据即反击，不写空泛狠话
 
-去 AI 味：
-- 避开网文模具句（眼神冰冷、嘴角勾起、身躯一震、倒吸一口凉气、惊涛骇浪、全场死寂、殊不知、旋即、就在这时等）
-- 控制工整模板（不是A是B、连…都/也、没有A没有B），不连续用相同量词，不凡事列三项
-- 不用「你自己想/我不解释」代替有效回应；不让配角轮流递信息；不让反派无理由放过主角；不让能力一次给全答案
-- 不机械复用角色的标志动作
-
 打脸与爽点：
 - 危险先写身体反应，再写解释；保留主角的判断、欲望和情绪
 
 逻辑核算：
-- 距离、时间、重量、价格、能力边界必须前后一致；角色来不及核实信息时，写足时间、地形、监视或风险条件"""
+- 距离、时间、重量、价格、能力边界必须前后一致；角色来不及核实信息时，写足时间、地形、监视或风险条件
+
+{narrative}
+
+{deai_style}
+"""
 
 _BEATS_SYSTEM = """你是网文策划。在动笔前，为本章立一份「节拍卡」——把本章的事实与情绪弧提前锁定，供正文写作严格遵循。
 
@@ -83,6 +85,54 @@ _BEATS_SYSTEM = """你是网文策划。在动笔前，为本章立一份「节�
 - 情绪强度曲线商业网文锯齿上行；ending_hook 类型不得与上一章相同
 - 所有内容必须与给定的章名/剧情概要/前文/锚点一致
 """
+
+
+_REVISE_FEEDBACK_SYSTEM = """你是网文编辑。作者对一章已完成的正文提出了修改意见，你在上稿基础上做**增量打磨**。
+
+硬规则：
+- 保留上稿的剧情走向、人物关系、事件顺序与章末落点，只针对作者意见做局部修改；
+- 意见是风格/情绪类的（如「再狠一点」「太素了」「节奏慢」），用同剧情改写对应段落的强度与节奏，不新增剧情；
+- 意见是事实/设定类的（如「他这时候不该知道这件事」），按作品逻辑修正对应细节与信息权限；
+- 没提到的段落尽量保持原句，不要重写全章；
+- 同时顺手清除 AI 模具句（见检查意见里的禁用词）与比喻句；
+- 只输出修订后的完整正文本身，不要输出任何说明、注释、修改清单或括号备注。"""
+
+
+async def revise_with_feedback(
+    cfg,
+    body: str,
+    feedback: str,
+    *,
+    chapter_title: str,
+) -> str:
+    """按作者意见在上稿基础上增量打磨（不推翻剧情结构），失败返回原稿。"""
+    from app.services.text_model import complete_chat
+
+    fb = (feedback or "").strip()
+    if not fb:
+        return body
+    try:
+        raw = await complete_chat(
+            [
+                {"role": "system", "content": _REVISE_FEEDBACK_SYSTEM},
+                {
+                    "role": "user",
+                    "content": (
+                        f"章名：《{chapter_title}》\n\n"
+                        f"作者意见：\n{fb[:2000]}\n\n"
+                        f"上稿正文：\n{body}"
+                    ),
+                },
+            ],
+            cfg,
+            timeout=300,
+            max_tokens=8192,
+        )
+        revised = _strip_code_fence(raw)
+        return revised if len(revised) >= 200 else body
+    except Exception as exc:
+        logger.warning("意见修订失败，保留原稿: %s", exc)
+        return body
 
 
 def _strip_code_fence(text: str) -> str:
@@ -129,7 +179,7 @@ _REVISE_SYSTEM = """你是网文编辑。按检查意见修订一章正文。只
 
 第一层·代入感：把场外报道改成视角人物的所见所闻所感；为核心事件补即时情绪和必要身体感；补少量符合人物经历的人味句。不改变剧情、人物关系和章末事件。
 
-第二层·去AI味：删模具句、工整对照（不是A是B、连…都/也、没有A没有B）、机械排比、重复数字、档案式人物介绍、复述刚发生之事的心理活动。保留上一层补入的感知与情绪。
+第二层·去AI味：删模具句与AI模板词（嘴角勾起、眼中闪过一丝、眼神深邃、心中一凛、不可置信、瞳孔剧烈收缩、深吸一口气、缓缓地说、不动声色、沉吟片刻、身躯一震、倒吸一口凉气、全场死寂、空气凝滞如铁、惊涛骇浪、时间仿佛被按下暂停、杀意弥漫、行云流水、不卑不亢、话锋一转、取而代之的是、修长的手指、轮廓分明、指节泛白、喉结滚动等）、零比喻（删所有「像/仿佛/如同/好像」比喻句）、工整对照（不是A是B、连…都/也、没有A没有B）、机械排比、重复数字、档案式人物介绍、复述刚发生之事的心理活动、「那」字开头句和「他不禁/他意识到/他明白」式直白心理句；把书面腔改写为口语化大白话。保留上一层补入的感知与情绪。
 
 第三层·节奏：合并重复信息，缩短不改变局势的来回对话，删除无功能环境和解释。每个场景保留进入理由、冲突变化和离开后的新局面。
 
@@ -176,17 +226,11 @@ async def revise_chapter_body(
 
 
 def _parse_beats_json(raw: str) -> dict:
-    """宽松解析节拍卡 JSON：提取首尾大括号之间的内容。"""
-    text = _strip_code_fence(raw)
-    start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end <= start:
-        return {}
+    """宽松解析节拍卡 JSON：容错管线（围栏/杂text/截断/非法转义），失败返回空。"""
     try:
-        data = json.loads(text[start:end + 1])
-    except json.JSONDecodeError:
+        return parse_llm_json(raw, expect=dict)
+    except LLMJSONParseError:
         return {}
-    return data if isinstance(data, dict) else {}
 
 
 def _render_beats(data: dict) -> str:
@@ -286,6 +330,8 @@ async def generate_chapter_beats(
             system_prompt=_BEATS_SYSTEM,
             timeout=300,
             max_tokens=1500,
+            # 节拍卡是几百字的结构化 JSON，推理思考纯属浪费
+            disable_reasoning=True,
         ):
             chunks.append(delta)
         raw = "".join(chunks)
@@ -309,6 +355,7 @@ async def stream_chapter_body(
     anchors: str = "",
     beats: str = "",
     style_profile: str = "",
+    style_layer: str = "",
     is_first_chapter: bool = False,
     mode_rules: str = "",
     literary: bool = False,
@@ -321,6 +368,8 @@ async def stream_chapter_body(
     记忆图谱聚合后传入——写前锚定，防止长文越写越飘。
     beats：节拍卡（时间/情绪/人物信息权限/道具状态/因果链），先锁事实再写正文。
     style_profile：作者样章提取的文风配方（自然语言），非空时注入为硬约束。
+    style_layer：风格层模板（prompt_templates，作者选择/自定义），注入为风格指令；
+    叠加在系统硬约束与去AI味规则之上，不与节拍卡/锚点冲突。
     is_first_chapter：首章注入黄金开局硬规则（文学模式下替换为文学开局）。
     mode_rules：模式规则（商业/文学，来自 mode_rules.get_mode_rules），
     决定爽点/黄金三章等规则是否适用。
@@ -370,6 +419,8 @@ async def stream_chapter_body(
         parts.append(f"文风要求：{style_note}")
     if style_profile:
         parts.append(f"【文风要求（作者样章提取，必须遵守）】\n{style_profile}")
+    if style_layer:
+        parts.append(f"【风格模板（作者选择，必须遵守；与上文规则冲突时以本节拍卡/锚点的事实为准）】\n{style_layer}")
     if genre:
         parts.append(f"题材基调：{genre}")
     if audience:
@@ -378,7 +429,12 @@ async def stream_chapter_body(
         parts.append(f"作者对本章的额外要求：{guidance}")
 
     user_content = "\n\n".join(parts)
-    system = _WRITER_SYSTEM.format(min_words=CHAPTER_WORD_MIN, max_words=CHAPTER_WORD_MAX)
+    system = _WRITER_SYSTEM.format(
+        min_words=CHAPTER_WORD_MIN,
+        max_words=CHAPTER_WORD_MAX,
+        narrative=NARRATIVE_RULES,
+        deai_style=STYLE_RULES,
+    )
 
     collected: list[str] = []
     async for delta in stream_with_system(

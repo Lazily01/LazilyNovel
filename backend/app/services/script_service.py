@@ -81,6 +81,8 @@ async def convert_to_script_stream(
         cfg,
         system_prompt=system_prompt,
         max_tokens=8192,
+        # 改编是执行类任务：原文+规则都在 prompt 里，无需推理思考
+        disable_reasoning=True,
     ):
         yield delta
 

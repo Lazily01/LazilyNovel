@@ -10,11 +10,13 @@ from __future__ import annotations
 import contextlib
 from collections.abc import AsyncGenerator
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import settings
 from app.core.logging import get_logger, request_id_ctx, setup_logging
@@ -60,17 +62,24 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # 数据库还没迁移过（首次启动）时，会因为表不存在跳过
         logger.warning("cleanup_stale_jobs skipped: %s", exc)
 
+    # 官方提示词模板 seed（幂等 upsert；读接口不再写库）
+    try:
+        from app.core.database import SessionLocal
+        from app.services.prompt_presets import ensure_official_presets
+
+        with SessionLocal() as _seed_db:
+            ensure_official_presets(_seed_db)
+    except SQLAlchemyError as exc:
+        logger.warning("prompt preset seed skipped: %s", exc)
+
     # 初始 admin 由 Alembic 迁移期间创建（见 scripts/init_admin.py）
 
     # 初始化作品分析引擎子应用（结构化数据在主应用 Postgres 的 analyzer_* 表,
-    # 由 Alembic 管理;向量库 Chroma 仍为本地文件,不影响懒人写作数据）
+    # 由 Alembic 管理;向量在 Postgres pgvector,不再有独立向量库）
     try:
-        import sys as _sys
-        from pathlib import Path as _P
+        from app.core.analysis_engine import ensure_analysis_engine_importable
 
-        _reader_root = _P(__file__).resolve().parent.parent / "analysis_engine"
-        if str(_reader_root) not in _sys.path:
-            _sys.path.insert(0, str(_reader_root))
+        ensure_analysis_engine_importable()
 
         # LLM 模型统一读主应用 LLMEndpoint 激活端点（文本/embedding），
         # analyzer 不再有独立 LLM 配置域。
@@ -166,6 +175,49 @@ async def operational_error_handler(request: Request, exc: OperationalError):
     )
 
 
+def _sanitize_validation_errors(errors: list[dict]) -> list[dict]:
+    """pydantic errors() 的 ctx 可能含 bytes/ValueError 等不可 JSON 序列化对象，统一转 str。"""
+    clean: list[dict] = []
+    for e in errors:
+        item: dict = {}
+        for key, value in e.items():
+            if key == "ctx" and isinstance(value, dict):
+                item[key] = {ck: str(cv) for ck, cv in value.items()}
+            elif isinstance(value, (str, int, float, bool)) or value is None:
+                item[key] = value
+            else:
+                item[key] = str(value)
+        clean.append(item)
+    return clean
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "请求参数校验失败",
+                "detail": {"errors": _sanitize_validation_errors(exc.errors())},
+            }
+        },
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "error": {
+                "code": f"HTTP_{exc.status_code}",
+                "message": str(exc.detail) if exc.detail else "Request failed",
+            }
+        },
+    )
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     logger.exception("Unhandled exception")
@@ -177,7 +229,12 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     )
 
 
-# ─── 静态资源 ─────────────────────────────────────
+# ─── 注册所有 router ─────────────────────────────
+for router in ALL_ROUTERS:
+    app.include_router(router)
+
+
+# ─── 静态资源（放 router 之后：/static/manga/_thumb 动态缩略图优先于静态文件兜底） ──
 app.mount(
     "/static/manga",
     StaticFiles(directory=str(storage.root)),
@@ -185,22 +242,14 @@ app.mount(
 )
 
 
-# ─── 注册所有 router ─────────────────────────────
-for router in ALL_ROUTERS:
-    app.include_router(router)
-
-
 # ─── 挂载作品分析引擎路由 ─────────────────────
 # 方向 A：作品分析引擎（提取/关系图/地图/时间线/百科/问答/伏笔/一致性/场景）
 # 已从独立子应用并入主应用路由，统一前缀 /api/analysis。
-# 结构化数据在主应用 Postgres 的 analyzer_* 表，向量库 Chroma 为本地文件。
+# 结构化数据在主应用 Postgres 的 analyzer_* 表，向量在 Postgres pgvector。
 try:
-    import sys as _sys
-    from pathlib import Path as _P
+    from app.core.analysis_engine import ensure_analysis_engine_importable
 
-    _reader_root = _P(__file__).resolve().parent.parent / "analysis_engine"
-    if str(_reader_root) not in _sys.path:
-        _sys.path.insert(0, str(_reader_root))
+    ensure_analysis_engine_importable()
 
     from src.api.routes import (
         novels as _an_novels,
@@ -249,7 +298,11 @@ try:
         _an_analysis_ws.router,
         _an_chat_ws.router,
     ):
-        app.include_router(_r, prefix="/api/analysis")
+        # 分析引擎不实现自己的鉴权，统一走主应用 get_current_user（单用户模式下
+        # 直接返回固定用户，无 token 也能通过；多用户化后此处自动生效）。
+        from app.deps import get_current_user
+
+        app.include_router(_r, prefix="/api/analysis", dependencies=[Depends(get_current_user)])
     logger.info("作品分析引擎路由已并入 /api/analysis")
 except Exception as exc:
     logger.warning("作品分析引擎路由并入失败: %s", exc)

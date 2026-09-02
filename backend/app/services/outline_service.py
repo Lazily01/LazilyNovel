@@ -12,6 +12,7 @@ from app.core.logging import get_logger
 from app.exceptions import BadRequest, UpstreamError
 from app.services.prompts import OUTLINE_GENERATE_PROMPT
 from app.services.text_model import TextModelConfig, complete_chat
+from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
 logger = get_logger("services.outline_service")
 
@@ -56,29 +57,10 @@ def _build_generate_payload(story_info: str) -> dict:
 
 def _parse_generate_json(raw: str) -> list[OutlineNode]:
     """从 LLM 原始输出中提取大纲生成结果。"""
-    raw = raw.strip()
-    if raw.startswith("```"):
-        lines = raw.split("\n")
-        if lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        raw = "\n".join(lines).strip()
     try:
-        nodes = json.loads(raw)
-    except json.JSONDecodeError:
-        import re
-        match = re.search(r"\[[\s\S]*\]", raw)
-        if not match:
-            raise UpstreamError("大纲生成返回的不是有效 JSON 数组")
-        try:  # M6：正则提取后仍可能畸形，二次解析需捕获
-            nodes = json.loads(match.group(0))
-        except json.JSONDecodeError:
-            raise UpstreamError("大纲生成返回的不是有效 JSON 数组")
-
-    if not isinstance(nodes, list):
-        raise UpstreamError("大纲生成结果必须是数组")
-
+        nodes = parse_llm_json(raw, expect=list)
+    except LLMJSONParseError as exc:
+        raise UpstreamError("大纲生成返回的不是有效 JSON 数组") from exc
     return nodes
 
 
@@ -143,27 +125,12 @@ async def parse_outline_text(raw_text: str, cfg: TextModelConfig) -> list[dict]:
     if not raw:
         raise UpstreamError("大纲解析返回空内容，请稍后重试")
 
-    cleaned = raw.strip()
-    if cleaned.startswith("```"):
-        lines = cleaned.split("\n")
-        lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        cleaned = "\n".join(lines).strip()
     try:
-        data = json.loads(cleaned)
-    except json.JSONDecodeError:
-        import re
+        data = parse_llm_json(raw, expect=list)
+    except LLMJSONParseError as exc:
+        raise UpstreamError("大纲解析返回的不是有效 JSON，请重试") from exc
 
-        match = re.search(r"\[[\s\S]*\]", cleaned)
-        if not match:
-            raise UpstreamError("大纲解析返回的不是有效 JSON，请重试")
-        try:
-            data = json.loads(match.group(0))
-        except json.JSONDecodeError:
-            raise UpstreamError("大纲解析返回的不是有效 JSON，请重试")
-
-    if not isinstance(data, list) or not all(isinstance(v, dict) for v in data):
+    if not all(isinstance(v, dict) for v in data):
         raise UpstreamError("大纲解析结果必须是卷章数组")
     return data
 
@@ -248,26 +215,8 @@ async def parse_bible_text(raw_text: str, cfg: TextModelConfig) -> dict:
     if not raw:
         raise UpstreamError("设定材料整理返回空内容，请稍后重试")
 
-    cleaned = raw.strip()
-    if cleaned.startswith("```"):
-        lines = cleaned.split("\n")
-        lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        cleaned = "\n".join(lines).strip()
     try:
-        data = json.loads(cleaned)
-    except json.JSONDecodeError:
-        import re
-
-        match = re.search(r"\{[\s\S]*\}", cleaned)
-        if not match:
-            raise UpstreamError("设定材料整理返回的不是有效 JSON，请重试")
-        try:
-            data = json.loads(match.group(0))
-        except json.JSONDecodeError:
-            raise UpstreamError("设定材料整理返回的不是有效 JSON，请重试")
-
-    if not isinstance(data, dict):
-        raise UpstreamError("设定材料整理结果必须是 JSON 对象")
+        data = parse_llm_json(raw, expect=dict)
+    except LLMJSONParseError as exc:
+        raise UpstreamError("设定材料整理返回的不是有效 JSON，请重试") from exc
     return data

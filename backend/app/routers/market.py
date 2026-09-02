@@ -9,16 +9,14 @@
 """
 from __future__ import annotations
 
-import asyncio
-import json
 import re
-import threading
 from typing import Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.background import spawn
 from app.core.logging import get_logger
 from app.deps import get_current_user, get_db, get_text_config
 from app.exceptions import BadRequest, UpstreamError
@@ -33,7 +31,8 @@ from app.services.prompts import (
     MARKET_DISSECT_USER,
 )
 from app.services.story_service import serialize_story
-from app.services.text_model import TextModelConfig, _loads_json_lenient, complete_chat
+from app.services.text_model import TextModelConfig, complete_chat
+from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
 logger = get_logger("routers.market")
 
@@ -66,21 +65,13 @@ class CreateStoryIn(BaseModel):
     outline: str = ""
 
 
-# ─── LLM JSON 解析（兼容代码块包裹 / 前后缀文字） ──────
+# ─── LLM JSON 解析（容错管线：围栏 / 前后缀文字 / 截断 / 非法转义） ──
 
 def _parse_llm_json(raw: str, label: str) -> Any:
-    text = raw.strip()
-    fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
-    if fence:
-        text = fence.group(1).strip()
-    for opener, closer in (("{", "}"), ("[", "]")):
-        start, end = text.find(opener), text.rfind(closer)
-        if start >= 0 and end >= start:
-            try:
-                return _loads_json_lenient(text[start : end + 1])
-            except json.JSONDecodeError as exc:
-                raise UpstreamError(f"{label} 返回的不是合法 JSON") from exc
-    raise UpstreamError(f"{label} 响应中未找到 JSON")
+    try:
+        return parse_llm_json(raw)
+    except LLMJSONParseError as exc:
+        raise UpstreamError(f"{label} 返回的不是合法 JSON") from exc
 
 
 def _chapter_block(chapters: list[dict]) -> str:
@@ -126,57 +117,112 @@ async def get_book(book_id: str, chapters: int = 3, force: bool = False):
 async def dissect_book(
     body: DissectIn,
     cfg: TextModelConfig = Depends(get_text_config),
+    user: User = Depends(get_current_user),
 ):
+    """拆解标杆书（后台任务）：立即返回 task_id，完成后任务 result.dissection。"""
     if not body.chapters:
         raise BadRequest("缺少章节原文，请先抓取标杆书")
-    user_prompt = MARKET_DISSECT_USER.format(
-        count=len(body.chapters),
-        title=body.title,
-        author=body.author,
-        intro=body.intro or "（无）",
-        chapters=_chapter_block(body.chapters),
+    from app.services.task_manager import TaskManager, TaskStatus
+
+    tm = TaskManager()
+    # 章节原文不入任务 metadata（避免用户文本持久化膨胀）；run 闭包直接持有 body
+    task_id = tm.create_task(
+        "market_dissect",
+        metadata={
+            "title": body.title,
+            "author": body.author,
+            "intro": body.intro or "",
+            "chapter_count": len(body.chapters),
+        },
+        user_id=str(user.id),
     )
-    raw = await complete_chat(
-        [{"role": "system", "content": MARKET_DISSECT_SYSTEM},
-         {"role": "user", "content": user_prompt}],
-        cfg,
-        max_tokens=4096,
-    )
-    return _parse_llm_json(raw, "拆解")
+
+    async def run() -> None:
+        try:
+            user_prompt = MARKET_DISSECT_USER.format(
+                count=len(body.chapters),
+                title=body.title,
+                author=body.author,
+                intro=body.intro or "（无）",
+                chapters=_chapter_block(body.chapters),
+            )
+            tm.update_task(task_id, status=TaskStatus.PROCESSING, progress=25, message="正在拆解爽感骨架…")
+            raw = await complete_chat(
+                [{"role": "system", "content": MARKET_DISSECT_SYSTEM},
+                 {"role": "user", "content": user_prompt}],
+                cfg,
+                max_tokens=4096,
+                disable_reasoning=True,
+            )
+            data = _parse_llm_json(raw, "拆解")
+            tm.complete_task(task_id, result={"dissection": data})
+        except Exception as exc:
+            logger.warning("market dissect failed: %s", exc)
+            tm.fail_task(task_id, str(exc))
+
+    spawn(run(), name=f"market_dissect_{task_id}")
+    return {"task_id": task_id, "status": "processing"}
 
 
 @router.post("/candidates")
 async def generate_candidates(
     body: CandidatesIn,
     cfg: TextModelConfig = Depends(get_text_config),
+    user: User = Depends(get_current_user),
 ):
-    items = (body.dissection or {}).get("items") or []
-    items_summary = "\n".join(
-        f"- {i.get('label', '?')}：{'通过' if i.get('passed') else '未通过'}，{i.get('conclusion', '')}"
-        for i in items
-    ) or "（无拆解数据）"
-    skeleton = (body.dissection or {}).get("skeleton") or "（无）"
-    user_prompt = MARKET_CANDIDATES_USER.format(
-        count=body.candidate_count,
-        title=body.book_title,
-        author=body.book_author,
-        items_summary=items_summary,
-        skeleton=skeleton,
+    """生成新书设定候选（后台任务）：立即返回 task_id，完成后任务 result.candidates。"""
+    from app.services.task_manager import TaskManager, TaskStatus
+
+    tm = TaskManager()
+    # dissection 大块不进任务 metadata；run 闭包直接持有 body
+    task_id = tm.create_task(
+        "market_candidates",
+        metadata={
+            "book_title": body.book_title,
+            "book_author": body.book_author,
+            "candidate_count": body.candidate_count,
+        },
+        user_id=str(user.id),
     )
-    system_prompt = MARKET_CANDIDATES_SYSTEM.format(count=body.candidate_count)
-    raw = await complete_chat(
-        [{"role": "system", "content": system_prompt},
-         {"role": "user", "content": user_prompt}],
-        cfg,
-        max_tokens=4096,
-    )
-    return _parse_llm_json(raw, "新书设定候选")
+
+    async def run() -> None:
+        try:
+            items = (body.dissection or {}).get("items") or []
+            items_summary = "\n".join(
+                f"- {i.get('label', '?')}：{'通过' if i.get('passed') else '未通过'}，{i.get('conclusion', '')}"
+                for i in items
+            ) or "（无拆解数据）"
+            skeleton = (body.dissection or {}).get("skeleton") or "（无）"
+            user_prompt = MARKET_CANDIDATES_USER.format(
+                count=body.candidate_count,
+                title=body.book_title,
+                author=body.book_author,
+                items_summary=items_summary,
+                skeleton=skeleton,
+            )
+            system_prompt = MARKET_CANDIDATES_SYSTEM.format(count=body.candidate_count)
+            tm.update_task(task_id, status=TaskStatus.PROCESSING, progress=20, message="正在生成新书候选…")
+            raw = await complete_chat(
+                [{"role": "system", "content": system_prompt},
+                 {"role": "user", "content": user_prompt}],
+                cfg,
+                max_tokens=4096,
+                disable_reasoning=True,
+            )
+            data = _parse_llm_json(raw, "新书设定候选")
+            tm.complete_task(task_id, result={"candidates": data})
+        except Exception as exc:
+            logger.warning("market candidates failed: %s", exc)
+            tm.fail_task(task_id, str(exc))
+
+    spawn(run(), name=f"market_candidates_{task_id}")
+    return {"task_id": task_id, "status": "processing"}
 
 
 # ─── 一键建书 ──────────────────────────────────────────
 
 @router.post("/create-story")
-def create_story_from_candidate(
+async def create_story_from_candidate(
     body: CreateStoryIn,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -213,39 +259,30 @@ def create_story_from_candidate(
 
     # 图谱种子（世界观闭环）：扫榜书的简介/题材/大纲设定种入图谱，
     # 世界观从一开始就有内容；人物/伏笔等写章后抽取追加。
-    _schedule_candidate_seed(str(story.id), title, body.description or "", genre, body.outline or "")
+    spawn(_schedule_candidate_seed(str(story.id), title, body.description or "", genre, body.outline or ""), name=f"candidate-seed-{story.id}")
 
     return serialize_story(story)
 
 
-def _schedule_candidate_seed(
+async def _schedule_candidate_seed(
     novel_id: str, title: str, description: str, genre: str, outline_text: str
 ) -> None:
-    """后台线程跑图谱种子（sync 端点内不能用 asyncio.create_task）。"""
+    """后台图谱种子（主事件循环 spawn，与 apply-outline 的 seed 同 loop，避免 asyncpg 跨 loop 冲突）。"""
+    try:
+        from app.core.analysis_engine import ensure_analysis_engine_importable
 
-    def _run() -> None:
-        try:
-            import sys
-            from pathlib import Path
+        ensure_analysis_engine_importable()
+        from src.services.graph_seed import seed_candidate_to_graph
 
-            root = Path(__file__).resolve().parent.parent.parent / "analysis_engine"
-            if str(root) not in sys.path:
-                sys.path.insert(0, str(root))
-            from src.services.graph_seed import seed_candidate_to_graph
-
-            asyncio.run(
-                seed_candidate_to_graph(
-                    novel_id,
-                    title=title,
-                    description=description,
-                    genre=genre,
-                    outline_text=outline_text,
-                )
-            )
-        except Exception as exc:
-            logger.warning("扫榜建书图谱种子失败 story=%s: %s", novel_id, exc)
-
-    threading.Thread(target=_run, daemon=True).start()
+        await seed_candidate_to_graph(
+            novel_id,
+            title=title,
+            description=description,
+            genre=genre,
+            outline_text=outline_text,
+        )
+    except Exception as exc:
+        logger.warning("扫榜建书图谱种子失败 story=%s: %s", novel_id, exc)
 
 
 def _build_outline_nodes(outline: str) -> str:

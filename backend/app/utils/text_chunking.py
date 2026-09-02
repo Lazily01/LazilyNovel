@@ -8,8 +8,6 @@
 
 from __future__ import annotations
 
-import json
-import re
 
 
 def split_text_into_chunks(
@@ -104,48 +102,21 @@ def fix_truncated_json(content: str) -> str:
 
 
 def extract_and_parse_json(raw: str, *, fix_truncated: bool = True) -> dict:
-    """从 LLM 输出中提取并解析 JSON，带截断修复。
+    """从 LLM 输出中提取并解析 JSON。
 
-    这是现有各处 `_extract_json_object` / `_extract_json` 的统一替代。
-    整合了 markdown code block 去除、正则提取、截断修复三个步骤。
+    已委托给 `app.utils.llm_json.parse_llm_json`（围栏/杂text/截断/
+    非法转义/宽松语法全管线容错）。新代码请直接使用 parse_llm_json。
 
     Args:
         raw: LLM 返回的原始文本
-        fix_truncated: 是否尝试修复截断的 JSON
+        fix_truncated: 兼容旧签名，无实际作用（管线恒含截断修复）
 
     Returns:
         解析后的 dict
 
     Raises:
-        json.JSONDecodeError: 无法解析时抛出
+        LLMJSONParseError: 无法解析时抛出（ValueError 子类）
     """
-    if not raw:
-        raise json.JSONDecodeError("空内容", "", 0)
+    from app.utils.llm_json import parse_llm_json
 
-    raw = raw.strip()
-
-    # 去除 markdown code block 包裹
-    if raw.startswith("```"):
-        lines = raw.split("\n")
-        if lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        raw = "\n".join(lines).strip()
-
-    # 尝试直接解析
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        # 尝试正则提取
-        match = re.search(r"\{[\s\S]*\}", raw)
-        if not match:
-            raise
-
-        extracted = match.group(0)
-
-        # 尝试修复截断
-        if fix_truncated:
-            extracted = fix_truncated_json(extracted)
-
-        return json.loads(extracted)
+    return parse_llm_json(raw, expect=dict)

@@ -115,7 +115,6 @@ async def stream_script_episode(
         cfg=cfg,
         system_prompt=system_prompt,
         max_tokens=6000,
-        disable_reasoning=True,
     ):
         yield delta
 

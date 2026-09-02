@@ -21,6 +21,8 @@ from typing import Any
 from pydantic_ai import RunContext
 from pydantic_ai.capabilities import Capability
 
+from app.core.logging import get_logger
+
 # 连续失败多少次后降级跳过该工具（0 = 禁用降级）
 FAILURE_THRESHOLD = 3
 # 降级文案（给 LLM 看，它会转述给用户）
@@ -100,7 +102,12 @@ class ToolGuardCapability(Capability):
         error: Exception,
     ) -> Any:
         tool_name = getattr(tool_def, "name", "") or ""
-        self._tracker.record_failure(_story_id_of(ctx), tool_name)
+        story_id = _story_id_of(ctx)
+        self._tracker.record_failure(story_id, tool_name)
+        # 记录真实异常：否则所有工具失败只能看到泛泛的「检索失败」文案，无法定位
+        get_logger("tool_guard").warning(
+            "工具 %s 执行失败 story=%s: %r", tool_name, story_id, error, exc_info=error
+        )
         # 返回错误文案给 LLM：让它如实告知用户，而不是编造
         return ERROR_MSG
 

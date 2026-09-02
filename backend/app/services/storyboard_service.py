@@ -1,12 +1,11 @@
 """分镜脚本生成服务 — 从章节正文生成结构化分镜脚本。"""
 from __future__ import annotations
 
-import json
-import re
 from typing import Any
 
 from app.core.logging import get_logger
 from app.services.text_model import TextModelConfig, complete_chat
+from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
 logger = get_logger("services.storyboard")
 
@@ -77,23 +76,11 @@ async def generate_storyboard_script(
         max_tokens=8192,
     )
 
-    # 解析 JSON
-    cleaned = raw.strip()
-    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
-    cleaned = re.sub(r"\s*```$", "", cleaned)
-    start = cleaned.find("[")
-    end = cleaned.rfind("]")
-    if start == -1 or end == -1:
-        logger.warning("分镜脚本 JSON 解析失败：未找到数组")
-        return []
     try:
-        data = json.loads(cleaned[start:end + 1])
-    except Exception as exc:
+        return parse_llm_json(raw, expect=list)
+    except LLMJSONParseError as exc:
         logger.warning("分镜脚本 JSON 解析失败: %s", exc)
         return []
-    if not isinstance(data, list):
-        return []
-    return data
 
 
 def format_storyboard_markdown(shots: list[dict[str, Any]]) -> str:

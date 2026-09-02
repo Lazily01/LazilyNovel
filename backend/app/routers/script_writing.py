@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.core.background import spawn
-from app.deps import get_current_user, get_db, get_text_config
+from app.deps import get_current_user, get_db, get_owned_story, get_text_config
 from app.exceptions import BadRequest
 from app.models.chapter import Chapter
 from app.models.script_outline import ScriptOutline
@@ -28,6 +28,7 @@ from app.models.user import User
 from app.routers._sse import sse_event, sse_response
 from app.services import script_quality
 from app.services import story_service
+from app.services.script_service import html_to_plain  # noqa: F401  (源小说摘录用,与script.py同源)
 from app.services.text_model import TextModelConfig, stream_with_system
 
 logger = get_logger("routers.script_writing")
@@ -38,6 +39,9 @@ MAX_EPISODES = 120
 
 # 五件套 JSON 输出上限：30 集三栏全量可达 1.2 万 token，留足余量防截断
 OUTLINE_MAX_TOKENS = 16000
+
+# 五件套顶层组件 key：进度按「已实际输出几个」推进（真实信号，非估算）
+OUTLINE_SECTIONS = ("characters", "scenes", "beats", "episodes", "adaptation")
 
 
 async def _extract_episode_facts(story_id: int, ep: int) -> None:
@@ -107,15 +111,23 @@ def _violations_text(report: dict) -> str:
     return "；".join(lines) or "未知违规"
 
 
-def _user_prompt(prompt: str, genre: str, episodes: int, minutes: int, title: str = "") -> str:
-    return (
+def _user_prompt(prompt: str, genre: str, episodes: int, minutes: int, title: str = "", source_desc: str = "") -> str:
+    head = (
         f"剧名：{title or '由你起'}\n"
-        f"一句话点子：{prompt}\n"
+        f"{'原著的改编要求' if source_desc else '一句话点子'}：{prompt}\n"
         f"题材：{genre or '你来定'}\n"
         f"总集数：{episodes} 集 × 每集 {minutes} 分钟（episodes 数组必须正好 {episodes} 集）\n"
         f"爽点表：major 至少 3 个，均匀分布在 1..{episodes} 集的前 2/3，相邻爽点间隔 ≤ 3 集\n"
-        "请直接输出五件套 JSON。"
     )
+    if source_desc:
+        return head + (
+            f"【原著原料】\n{source_desc}\n\n"
+            "【改编规则】短剧只装一条主线加至多一条副线：能砍的线写进 adaptation.cut（每条带 why），"
+            "功能重复的人物合并进 adaptation.merge；保留的东西写进 adaptation.keep 并尽量附 evidence（原著片段）；"
+            "爽点表从原著抽（打脸/揭破/反转/隐忍爆发），仍是相邻间隔 ≤ 3 集。\n"
+            "请直接输出五件套 JSON。"
+        )
+    return head + "请直接输出五件套 JSON。"
 
 
 # ─── 路由 ─────────────────────────────────────────
@@ -126,6 +138,8 @@ class ScriptCreateIn(BaseModel):
     genre: str = ""
     episodes: int = 30
     minutes_per_episode: int = 3
+    # 改编模式：指定源长篇，骨架生成时注入原著原料（角色/章节/简介）
+    source_story_id: int | None = None
 
 
 @router.post("")
@@ -139,6 +153,15 @@ async def create_script(
         raise BadRequest("一句话点子不能为空")
     if not 1 <= payload.episodes <= MAX_EPISODES:
         raise BadRequest(f"集数需在 1–{MAX_EPISODES} 之间")
+
+    source_title = ""
+    if payload.source_story_id:
+        source = db.query(Story).filter(
+            Story.id == payload.source_story_id, Story.user_id == user.id
+        ).first()
+        if source is None:
+            raise BadRequest("源作品不存在或不属于你")
+        source_title = source.title
 
     story = Story(
         user_id=user.id,
@@ -174,6 +197,8 @@ async def create_script(
             "minutesPerEpisode": payload.minutes_per_episode,
             "genre": payload.genre.strip(),
             "prompt": payload.prompt.strip(),
+            "sourceStoryId": payload.source_story_id,
+            "sourceTitle": source_title,
         },
     }
     db.add(ScriptOutline(
@@ -186,10 +211,8 @@ async def create_script(
     return {"story": story_service.serialize_story(story), "outline": placeholder}
 
 
-def _load_script_outline(story_id: int, db: Session, user: User) -> tuple[Story, dict]:
-    story = db.query(Story).filter(Story.id == story_id, Story.user_id == user.id).first()
-    if story is None:
-        raise BadRequest("短剧作品不存在")
+def _load_script_outline(db: Session, story_id: int) -> dict:
+    """读剧本骨架大纲行。调用方必须已通过 get_owned_story 校验作品所有权。"""
     row = db.query(ScriptOutline).filter(ScriptOutline.story_id == story_id).first()
     if row is None:
         raise BadRequest("该作品没有大纲，请先新建短剧")
@@ -197,20 +220,25 @@ def _load_script_outline(story_id: int, db: Session, user: User) -> tuple[Story,
         outline = json.loads(row.outline)
     except json.JSONDecodeError as exc:
         raise BadRequest("大纲存储损坏") from exc
-    return story, outline
+    return outline
 
 
 @router.get("/{story_id}/outline")
-def get_outline(story_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    _, outline = _load_script_outline(story_id, db, user)
+def get_outline(story: Story = Depends(get_owned_story), db: Session = Depends(get_db)):
+    outline = _load_script_outline(db, story.id)
+    progress = (
+        db.query(ScriptOutline.progress)
+        .filter(ScriptOutline.story_id == story.id)
+        .scalar()
+    ) or 0
     if outline.get("pending"):
-        return {"outline": outline, "pending": True, "passed": False, "gates": [], "violations": []}
-    return {"outline": outline, "pending": False, **script_quality.validate_outline(outline)}
+        return {"outline": outline, "pending": True, "passed": False, "gates": [], "violations": [], "progress": progress}
+    return {"outline": outline, "pending": False, "progress": progress, **script_quality.validate_outline(outline)}
 
 
 @router.post("/{story_id}/validate")
-def validate_outline(story_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    _, outline = _load_script_outline(story_id, db, user)
+def validate_outline(story: Story = Depends(get_owned_story), db: Session = Depends(get_db)):
+    outline = _load_script_outline(db, story.id)
     if outline.get("pending"):
         raise BadRequest("骨架尚未生成，请先调用 /outline/stream")
     return script_quality.validate_outline(outline)
@@ -225,6 +253,7 @@ async def _run_outline_generation(
     episodes: int,
     minutes: int,
     title_hint: str,
+    source_desc: str = "",
     emit,
 ) -> None:
     """后台任务：生成骨架五件套 → 质量门 → 落盘。
@@ -232,8 +261,26 @@ async def _run_outline_generation(
     独立于 SSE 响应运行（客户端断开也不中断），事件经 emit(event, data) 输出。
     落盘用独立 Session：请求断开后请求级 db 已关闭。
     """
+    from app.core.database import SessionLocal
+
+    def set_progress(value: int) -> None:
+        """进度锚点落库（任务中心按此显示百分比）。失败不阻塞生成。"""
+        try:
+            with SessionLocal() as _db:
+                _row = _db.query(ScriptOutline).filter(ScriptOutline.story_id == story_id).first()
+                if _row is not None:
+                    _row.progress = max(_row.progress or 0, value)
+                    _db.commit()
+        except Exception:
+            logger.debug("update script outline progress failed story=%s", story_id, exc_info=True)
+        try:
+            emit("progress", value)
+        except Exception:
+            pass
 
     async def run_once(user_content: str) -> str:
+        # 真实进度信号：五件套顶层 key 已输出几个 → 5% + 每件 13%（全出现=70%）。
+        # 不按字数估算——只以 LLM 实际输出内容为准。
         acc = ""
         async for delta in stream_with_system(
             messages=[{"role": "user", "content": user_content}],
@@ -244,6 +291,10 @@ async def _run_outline_generation(
         ):
             acc += delta
             emit("delta", delta)
+            # 每 ~400 字检查一次已输出的五件套组件（避免高频扫描长串）
+            if len(acc) % 400 < len(delta):
+                done = sum(1 for k in OUTLINE_SECTIONS if f'"{k}"' in acc)
+                set_progress(min(70, 5 + done * 13))
         return acc
 
     def finalize(raw: dict) -> tuple[dict, dict]:
@@ -253,7 +304,7 @@ async def _run_outline_generation(
             "episodes": episodes,
             "minutesPerEpisode": minutes,
             "genre": genre,
-            "adaptMode": "原创",
+            "adaptMode": "改编" if source_desc else "原创",
         })
         if not raw.get("source"):
             raw["source"] = title_hint or prompt[:20]
@@ -261,9 +312,10 @@ async def _run_outline_generation(
         return healed, script_quality.validate_outline(healed)
 
     emit("stage", {"stage": "generating", "text": "正在生成骨架五件套（人物表 / 场景表 / 爽点表 / 分集梗概）…"})
+    set_progress(5)
 
     # 第一次生成；上游连接中断（长输出常见）就完整重试一次
-    first_prompt = _user_prompt(prompt, genre, episodes, minutes, title_hint)
+    first_prompt = _user_prompt(prompt, genre, episodes, minutes, title_hint, source_desc)
     try:
         acc = await run_once(first_prompt)
     except Exception as exc:
@@ -272,6 +324,7 @@ async def _run_outline_generation(
         acc = await run_once(first_prompt)
 
     # JSON 损坏（多为输出截断）就紧凑重试一次
+    set_progress(75)
     try:
         data, report = finalize(_extract_json(acc))
     except BadRequest:
@@ -283,6 +336,7 @@ async def _run_outline_generation(
         data, report = finalize(_extract_json(acc))
 
     # 自愈层没修掉的违规才交给 LLM 逐条修复（一次）
+    set_progress(80)
     if not report["passed"]:
         emit("stage", {"stage": "retrying", "text": "质量门未过，按违规逐条修复重试…"})
         acc = await run_once(
@@ -295,7 +349,7 @@ async def _run_outline_generation(
         raise BadRequest(f"大纲未过质量门：{_violations_text(report)}")
 
     emit("stage", {"stage": "saving", "text": "质量门通过，正在写入作品…"})
-    from app.core.database import SessionLocal
+    set_progress(95)
 
     with SessionLocal() as sdb:
         story_row = sdb.get(Story, story_id)
@@ -304,6 +358,7 @@ async def _run_outline_generation(
         row = sdb.query(ScriptOutline).filter(ScriptOutline.story_id == story_id).first()
         if row is not None:
             row.outline = json.dumps(data, ensure_ascii=False)
+            row.progress = 100
             sdb.commit()
     emit("outline", data)
     emit("gates", report)
@@ -312,7 +367,7 @@ async def _run_outline_generation(
 
 @router.post("/{story_id}/outline/stream")
 async def stream_outline(
-    story_id: int,
+    story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     cfg: TextModelConfig = Depends(get_text_config),
@@ -321,13 +376,44 @@ async def stream_outline(
 
     后台任务模式：客户端断开不会中断生成与落盘（不白花 LLM 费用）。
     """
-    story, outline = _load_script_outline(story_id, db, user)
+    story_id = story.id
+    outline = _load_script_outline(db, story_id)
     params = outline.get("params") or {}
     episodes = int(params.get("episodes") or 30)
     minutes = int(params.get("minutesPerEpisode") or 3)
     genre = params.get("genre") or ""
     prompt = params.get("prompt") or (story.description or "")
     title_hint = "" if story.title == "未命名短剧" else story.title
+
+    # 改编模式：从源长篇收集原料（简介 / 角色设定 / 前若干章摘录）
+    source_desc = ""
+    source_id = params.get("sourceStoryId")
+    if source_id:
+        # 引用校验（body 参数驱动，无法走路径依赖）：只允许读自己的源作品
+        src = db.query(Story).filter(Story.id == source_id, Story.user_id == user.id).first()
+        if src is not None:
+            parts = [f"书名：《{src.title}》"]
+            if (src.description or "").strip():
+                parts.append((src.description or "").strip())
+            profiles = (src.character_profiles or "").strip()
+            if profiles:
+                parts.append("【角色设定】\n" + profiles[:1200])
+            src_chapters = (
+                db.query(Chapter)
+                .filter(Chapter.story_id == src.id)
+                .order_by(Chapter.chapter_number)
+                .limit(10)
+                .all()
+            )
+            excerpts = []
+            for ch in src_chapters:
+                plain = html_to_plain(ch.novel_content or "") or ""
+                if not plain.strip():
+                    continue
+                excerpts.append(f"【{ch.title or f'第{ch.chapter_number}章'}】\n{plain[:400]}")
+            if excerpts:
+                parts.append("【前若干章摘录】\n" + "\n\n".join(excerpts))
+            source_desc = "\n\n".join(p for p in parts if p)
 
     async def gen():
         queue: asyncio.Queue = asyncio.Queue()
@@ -345,6 +431,7 @@ async def stream_outline(
                     episodes=episodes,
                     minutes=minutes,
                     title_hint=title_hint,
+                    source_desc=source_desc,
                     emit=emit,
                 )
             except BadRequest as exc:
@@ -373,11 +460,10 @@ class ScriptEpisodeIn(BaseModel):
 
 @router.post("/{story_id}/episodes/{ep}/stream")
 async def stream_episode(
-    story_id: int,
     ep: int,
     payload: ScriptEpisodeIn,
+    story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
     cfg: TextModelConfig = Depends(get_text_config),
 ):
     """写某一集剧本：按大纲该集三栏 + 爽点流式生成节拍流正文，落盘到对应章。
@@ -385,7 +471,8 @@ async def stream_episode(
     后台任务模式：生成 + 质量门 + 落盘在独立任务里跑，SSE 只订阅进度——
     客户端断开不会中断生成与落盘（不白花 LLM 费用）。
     """
-    _, outline = _load_script_outline(story_id, db, user)
+    story_id = story.id
+    outline = _load_script_outline(db, story_id)
     if outline.get("pending"):
         raise BadRequest("骨架尚未生成")
 

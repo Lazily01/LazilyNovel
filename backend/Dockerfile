@@ -5,7 +5,7 @@
 #
 # 设计权衡：
 # - 用 python 3.12-slim（不是 alpine：Python 在 alpine 上 wheels 兼容性差）
-# - 不在镜像里跑 alembic upgrade — 起容器时由入口脚本判断或 sidecar 跑
+# - 起容器时 CMD 先跑 alembic upgrade head 再起 uvicorn（单实例部署约定）
 # - sentence-transformers ~2GB 模型不打包到镜像里，运行时按 EMBEDDING_PROVIDER 选择
 # - manga_outputs/ 通过 volume 挂载到宿主机 / S3，不写镜像层
 # ─────────────────────────────────────────────────────
@@ -50,15 +50,35 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /opt/venv /opt/venv
 
 WORKDIR /app
-COPY --chown=lazily:lazily . .
+# 显式列出运行所需源码（配合 .dockerignore 双保险，开发残渣不进镜像）：
+# - app/            主应用包
+# - alembic/ + alembic.ini   启动期迁移（CMD 里 alembic upgrade head）
+# - main.py         兼容入口（docker run 覆盖 CMD 直接跑 python main.py 时用）
+# - analysis_engine/ 作品分析引擎（app 通过 sys.path 把它作为 `src` 包父目录导入，
+#                     见 app/main.py 的 sys.path.insert，必须整目录保留）
+# - scripts/qimao_scrape.mjs  市场抓取的运行时子进程脚本（market_service.py 按路径调用）
+COPY --chown=lazily:lazily app/ ./app/
+COPY --chown=lazily:lazily alembic/ ./alembic/
+COPY --chown=lazily:lazily alembic.ini ./alembic.ini
+COPY --chown=lazily:lazily main.py ./main.py
+COPY --chown=lazily:lazily analysis_engine/ ./analysis_engine/
+COPY --chown=lazily:lazily scripts/qimao_scrape.mjs ./scripts/qimao_scrape.mjs
+
+# 运行时可写目录（镜像内预建并归属 lazily 用户；compose 的 manga_outputs
+# 命名卷首次挂载也会继承这里的属主，避免 root 属主导致写失败）：
+# - var/            market 缓存等运行时文件（app/services/market_service.py）
+# - manga_outputs/  本地存储根（storage_local_root 默认 <backend>/manga_outputs）
+RUN mkdir -p /app/var /app/manga_outputs \
+    && chown -R lazily:lazily /app/var /app/manga_outputs
 
 USER lazily
 
 EXPOSE 8000
 
 # 容器内健康检查（docker-compose 那一层也有，但镜像自带一份更友好）
+# 用 /readyz（含 DB/storage 检查）；应用层 /healthz 仅表示进程存活
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:8000/healthz || exit 1
+    CMD curl -fsS http://127.0.0.1:8000/readyz || exit 1
 
 # 默认 entry：启动期跑 alembic upgrade，再起 uvicorn
 # 用 sh -c 而非 ENTRYPOINT，方便 docker run 时直接覆盖 CMD 跑别的（如 pytest）

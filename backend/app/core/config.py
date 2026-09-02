@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent  # backend/
@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     # ─── 服务监听 ──────────────────────────────────────────
     host: str = "127.0.0.1"
     port: int = 8000
+    # 热重载开关：dev 默认开，prod 由 _validate_prod 强制关
     reload: bool = True
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
@@ -92,21 +93,15 @@ class Settings(BaseSettings):
     redis_url: str = ""  # 留空则使用进程内存 storage
 
     # ─── 文件存储 ─────────────────────────────────────────
-    storage_backend: Literal["local", "s3"] = "local"
+    # 目前只有本地存储；S3 等对象存储待实际实现后再加字段（不预留空配置）
     storage_local_root: Path = BACKEND_DIR / "manga_outputs"
-    # S3 字段保留：未来切换不改业务代码
-    s3_bucket: str = ""
-    s3_region: str = ""
-    s3_endpoint_url: str = ""
-    s3_access_key: str = ""
-    s3_secret_key: SecretStr | None = None
 
     # ─── deprecated（PR2 之前用的全局共享 token） ─────────
     api_token: str = ""
 
     # ─── TTS / 有声书 ────────────────────────────────
     tts_default_engine: str = "edge"  # "edge" | "minimax"
-    minimax_api_key: str = ""
+    minimax_api_key: SecretStr = SecretStr("")
     minimax_base_url: str = "https://api.minimax.chat"
     audio_output_dir: str = "data/audio"
 
@@ -115,6 +110,28 @@ class Settings(BaseSettings):
     @classmethod
     def _strip_cors(cls, v: str) -> str:
         return v.strip() if isinstance(v, str) else v
+
+    # 生产环境硬约束：启动失败好过静默带病运行
+    @model_validator(mode="after")
+    def _validate_prod(self) -> "Settings":
+        if self.app_env == "prod":
+            if self.reload:
+                raise ValueError(
+                    "prod 环境不允许 reload=True：热重载会随日志写入死循环重启并杀死长任务，"
+                    "请设置 RELOAD=false"
+                )
+            weak_key = self.secret_key.get_secret_value().strip().lower()
+            if weak_key in {
+                "dev-secret-key-change-me-in-production-please",
+                "test-secret-key-do-not-use-in-real-deployments",
+                "change-me",
+                "changeme",
+                "__change_me_before_deploy__",
+            }:
+                raise ValueError(
+                    "prod 环境禁止使用默认/弱 SECRET_KEY：它是 Fernet 密钥，泄露即密钥泄露"
+                )
+        return self
 
     @property
     def cors_origins_list(self) -> list[str]:

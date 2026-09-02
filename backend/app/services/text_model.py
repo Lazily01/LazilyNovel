@@ -14,10 +14,8 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
-from typing import Any
 from urllib.parse import urlparse
 
 import asyncio
@@ -26,6 +24,7 @@ import httpx
 
 from app.core.logging import get_logger
 from app.exceptions import BadRequest, MissingApiKey, UpstreamError
+from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 from app.services.prompts import (
     AI_ASSIST_PROMPTS,
     INLINE_COMPLETE_SYSTEM_PROMPT,
@@ -303,11 +302,6 @@ async def _complete_anthropic_messages(
     raise UpstreamError(f"上游连接中断（已重试 {_STREAM_RETRIES} 次）: {last_exc}")
 
 
-# ─── JSON 容错解析 ────────────────────────────────────
-def _loads_json_lenient(text: str) -> Any:
-    return json.loads(text, strict=False)
-
-
 def _extract_content(delta: dict) -> str:
     """
     兼容推理模型（如 mimo / deepseek-r1）和普通模型：
@@ -322,22 +316,10 @@ def _extract_content(delta: dict) -> str:
 
 
 def _extract_json_array(raw: str) -> list:
-    raw = raw.strip()
-    if raw.startswith("```"):
-        raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
-        if raw.endswith("```"):
-            raw = raw[:-3]
-        raw = raw.strip()
     try:
-        return _loads_json_lenient(raw)
-    except json.JSONDecodeError as first:
-        match = re.search(r"\[[\s\S]*\]", raw)
-        if not match:
-            raise UpstreamError("Scene split response did not contain a JSON array") from first
-        try:
-            return _loads_json_lenient(match.group(0))
-        except json.JSONDecodeError as second:
-            raise UpstreamError("Scene split response was not valid JSON") from second
+        return parse_llm_json(raw, expect=list)
+    except LLMJSONParseError as exc:
+        raise UpstreamError("Scene split response did not contain a valid JSON array") from exc
 
 
 # ─── 流式重试 ────────────────────────────────────────
@@ -513,6 +495,7 @@ async def complete_chat(
     max_tokens: int = 4096,
     response_format: dict | None = None,
     extra_body: dict | None = None,
+    disable_reasoning: bool = False,
 ) -> str:
     """非流式调用，直接返回完整响应文本。
 
@@ -527,6 +510,8 @@ async def complete_chat(
     }
     if response_format is not None:
         payload["response_format"] = response_format
+    if disable_reasoning and not cfg.is_anthropic:
+        payload["thinking"] = {"type": "disabled"}
     if extra_body:
         payload.update(extra_body)
     return await _complete_with_payload(payload, cfg, timeout=timeout)
@@ -677,6 +662,15 @@ async def stream_ai_assist(
     system_prompt = AI_ASSIST_PROMPTS[action]
     if style_constraint:
         system_prompt = system_prompt + "\n\n" + style_constraint
+    # 去AI味硬规则（作者提示词大汇总提炼）：续写/润色/扩写/改写都必须遵守，
+    # 否则输出的正文 AI 味重（AI 检测率 100%）——与完整写章（_WRITER_SYSTEM）同源。
+    if action in ("continue", "expand", "rewrite", "polish", "summarize"):
+        try:
+            from app.services.deai_rules import STYLE_RULES
+
+            system_prompt = system_prompt + "\n\n" + STYLE_RULES
+        except Exception:
+            pass
     if action == "continue":
         user_content = f"已写好的正文：\n\n{text or context}\n\n请直接续写下一段："
     elif context:

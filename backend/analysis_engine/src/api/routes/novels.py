@@ -103,7 +103,7 @@ async def extract_style(novel_id: str):
         raise HTTPException(status_code=404, detail="小说不存在")
 
     from app.services.style_service import extract_style_constraint
-    from app.services.text_model import get_text_model_config
+    from app.services.text_model import build_text_config
     from src.db import main_app_bridge
 
     # 采样：前中后各取一段正文（每段≤4000字）
@@ -129,7 +129,16 @@ async def extract_style(novel_id: str):
     if not texts:
         raise HTTPException(status_code=400, detail="无正文可分析")
 
-    cfg = get_text_model_config()
+    # 文本模型配置统一从主应用激活端点构建（analyzer 无独立 LLM 配置域）
+    ep = await main_app_bridge.fetch_active_text_endpoint()
+    if not ep:
+        raise HTTPException(status_code=400, detail="未配置激活的文本模型端点")
+    cfg = build_text_config(
+        api_key=ep["api_key"],
+        base_url=ep["base_url"],
+        model=ep["model"],
+        protocol=ep.get("protocol") or "openai",
+    )
     style = await extract_style_constraint("\n\n".join(texts), cfg)
     return {"style": style}
 

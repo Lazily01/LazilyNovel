@@ -2,12 +2,8 @@
 from __future__ import annotations
 
 import datetime
-from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
-
-if TYPE_CHECKING:
-    from app.schemas.manga import MangaImageOut
 
 
 class ChatMessageIn(BaseModel):
@@ -25,6 +21,15 @@ class ChatMessageOut(BaseModel):
 
 
 class ChapterOut(BaseModel):
+    """章节出参。
+
+    刻意不含 messages / images 关系：章节列表每章懒加载这两个关系会产生
+    2N+1 查询（MUST-3 修复）。前端（frontend/src/lib/api/chapters.ts 的
+    Chapter 类型声明了 messages 但无任何消费点）与后端消费方都不读这两个
+    字段；聊天记录走 /api/chapters/{id}/messages 专属接口，漫画图走
+    /api/chapters/{id}/refs 专属接口。
+    """
+
     id: int
     story_id: int
     volume_id: int | None = None
@@ -34,8 +39,6 @@ class ChapterOut(BaseModel):
     content_source: str | None = None
     asset_group_id: int | None = None
     created_at: datetime.datetime
-    messages: list[ChatMessageOut] = []
-    images: list["MangaImageOut"] = []
 
     model_config = {"from_attributes": True}
 
@@ -62,13 +65,3 @@ class ChapterReplaceIn(BaseModel):
     q: str
     replacement: str
     mode: str = "all"
-
-
-def _resolve_forward_refs() -> None:
-    """ChapterOut 引用了 MangaImageOut，必须在 import 后 rebuild。"""
-    from app.schemas.manga import MangaImageOut  # noqa: F401
-
-    ChapterOut.model_rebuild()
-
-
-_resolve_forward_refs()

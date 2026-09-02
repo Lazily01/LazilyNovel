@@ -15,7 +15,7 @@ class CreateConversationRequest(BaseModel):
 
 # ── Conversations ────────────────────────────
 
-@router.get("/api/novels/{novel_id}/conversations")
+@router.get("/novels/{novel_id}/conversations")
 async def list_conversations(novel_id: str):
     novel = await novel_store.get_novel(novel_id)
     if not novel:
@@ -24,7 +24,7 @@ async def list_conversations(novel_id: str):
     return {"conversations": convs}
 
 
-@router.post("/api/novels/{novel_id}/conversations")
+@router.post("/novels/{novel_id}/conversations")
 async def create_conversation(novel_id: str, req: CreateConversationRequest):
     novel = await novel_store.get_novel(novel_id)
     if not novel:
@@ -33,7 +33,7 @@ async def create_conversation(novel_id: str, req: CreateConversationRequest):
     return conv
 
 
-@router.delete("/api/conversations/{conversation_id}")
+@router.delete("/conversations/{conversation_id}")
 async def delete_conversation(conversation_id: str):
     conv = await conversation_store.get_conversation(conversation_id)
     if not conv:
@@ -44,7 +44,7 @@ async def delete_conversation(conversation_id: str):
 
 # ── Messages ─────────────────────────────────
 
-@router.get("/api/conversations/{conversation_id}/messages")
+@router.get("/conversations/{conversation_id}/messages")
 async def list_messages(conversation_id: str, limit: int = Query(100)):
     conv = await conversation_store.get_conversation(conversation_id)
     if not conv:

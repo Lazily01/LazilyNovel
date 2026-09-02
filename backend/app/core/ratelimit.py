@@ -68,6 +68,8 @@ def _build_rules() -> list[_Rule]:
         # 图像类 AI
         _Rule(re.compile(r"^POST$"), re.compile(r"^/api/chapters/\d+/generate-manga-stream$"), "ai_image"),
         _Rule(re.compile(r"^POST$"), re.compile(r"^/api/chapters/\d+/regenerate-image/\d+$"), "ai_image"),
+        # 分析引擎 POST（抽取/一致性/百科生成等，均消耗 LLM token，按文本 AI 组限流）
+        _Rule(re.compile(r"^POST$"), re.compile(r"^/api/analysis/"), "ai_text"),
     ]
 
 

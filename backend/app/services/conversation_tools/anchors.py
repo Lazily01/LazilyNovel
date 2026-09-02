@@ -99,11 +99,9 @@ async def _build_writing_anchors(
         # 作者固化设定（update_character_trait 写入）：注入对应角色，作者反馈不丢失
         trait_map: dict[str, str] = {}
         try:
-            import sys as _sys
-            from pathlib import Path as _Path
-            _root = _Path(__file__).resolve().parent.parent.parent / "analysis_engine"
-            if str(_root) not in _sys.path:
-                _sys.path.insert(0, str(_root))
+            from app.core.analysis_engine import ensure_analysis_engine_importable
+
+            ensure_analysis_engine_importable()
             from src.db.entity_override_store import load_overrides
 
             for o in await load_overrides(str(story_id)):
@@ -159,6 +157,24 @@ async def _build_writing_anchors(
             lines.append(
                 "近期事件：" + "；".join((e.get("fact") or "")[:60] for e in events)
             )
+        # 5. 人物关键事件史（防张冠李戴）：全书 high 事件按角色钉死——
+        # 谁做过什么（死因/关键行动）直接进上下文，模型无法把「林建国坠楼」
+        # 安到另一个角色的父亲头上。只取本章在场角色，控制注入体积。
+        try:
+            history = await memory_facts.get_character_event_history(
+                story_id,
+                names=sorted(present_set),
+                per_person=3,
+            )
+            hist_lines = [
+                f"人物·{h['name']}：" + "；".join(e[:50] for e in h["events"])
+                for h in history[:8]
+            ]
+            if hist_lines:
+                lines.append("角色关键事实（写正文必须与之一致，禁止张冠李戴）：")
+                lines.extend(f"  - {ln}" for ln in hist_lines)
+        except Exception:
+            pass
         if not lines:
             if not blueprint_lines:
                 return ""

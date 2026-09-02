@@ -42,6 +42,7 @@ class AsyncTask:
     message: str = ""
     result: dict | None = None
     error: str | None = None
+    user_id: str = "1"         # 归属用户（单用户模式默认 "1"，多用户化地基）
     progress_detail: dict | None = None  # 分阶段详情
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
@@ -56,6 +57,7 @@ class AsyncTask:
             "message": self.message,
             "result": self.result,
             "error": self.error,
+            "user_id": self.user_id,
             "progress_detail": self.progress_detail,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
@@ -75,12 +77,18 @@ class TaskManager:
     def _task_path(task_id: str) -> Path:
         return TASKS_DIR / f"{task_id}.json"
 
-    def create_task(self, task_type: str = "", metadata: dict | None = None) -> str:
+    def create_task(
+        self,
+        task_type: str = "",
+        metadata: dict | None = None,
+        user_id: str = "1",
+    ) -> str:
         task_id = f"task_{uuid.uuid4().hex[:12]}"
         task = AsyncTask(
             task_id=task_id,
             task_type=task_type,
             metadata=metadata or {},
+            user_id=user_id,
         )
         self._save(task)
         return task_id
@@ -90,6 +98,7 @@ class TaskManager:
         task_type: str,
         story_id: int,
         metadata: dict | None = None,
+        user_id: str = "1",
     ) -> str | None:
         """原子创建任务：若同 story 已有活跃的同类型任务则不创建。
 
@@ -118,7 +127,11 @@ class TaskManager:
                     and not is_stale
                 ):
                     return None
-            return self.create_task(task_type=task_type, metadata=metadata or {"story_id": story_id})
+            return self.create_task(
+                task_type=task_type,
+                metadata=metadata or {"story_id": story_id},
+                user_id=user_id,
+            )
 
     def _read_task_raw(self, task_id: str) -> AsyncTask | None:
         """读取任务原始状态，不做 stale 副作用。
@@ -139,6 +152,7 @@ class TaskManager:
                 message=data.get("message", ""),
                 result=data.get("result"),
                 error=data.get("error"),
+                user_id=data.get("user_id", "1"),
                 progress_detail=data.get("progress_detail"),
                 created_at=data.get("created_at", time.time()),
                 updated_at=data.get("updated_at", time.time()),
@@ -205,7 +219,12 @@ class TaskManager:
         task.updated_at = time.time()
         self._save(task)
 
-    def list_tasks(self, task_type: str = "", limit: int = 50) -> list[AsyncTask]:
+    def list_tasks(
+        self,
+        task_type: str = "",
+        limit: int = 50,
+        user_id: str | None = None,
+    ) -> list[AsyncTask]:
         tasks: list[AsyncTask] = []
         for path in TASKS_DIR.glob("*.json"):
             try:
@@ -218,12 +237,15 @@ class TaskManager:
                     message=data.get("message", ""),
                     result=data.get("result"),
                     error=data.get("error"),
+                    user_id=data.get("user_id", "1"),
                     progress_detail=data.get("progress_detail"),
                     created_at=data.get("created_at", 0),
                     updated_at=data.get("updated_at", 0),
                     metadata=data.get("metadata", {}),
                 )
                 if task_type and task.task_type != task_type:
+                    continue
+                if user_id is not None and task.user_id != user_id:
                     continue
                 tasks.append(task)
             except Exception:
