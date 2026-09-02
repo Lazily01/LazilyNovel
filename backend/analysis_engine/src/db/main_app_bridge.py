@@ -1,28 +1,31 @@
 """主应用 Postgres 桥接：analyzer 通过本模块读主应用的 Story / Chapter / Volume。
 
 产品定位：analyzer 不再自己存小说正文，正文唯一来源是主应用 Postgres
-（Tiptap HTML，这里现剥为纯文本）。analyzer 的 sqlite 只保留"分析状态"
+（Tiptap HTML，这里现剥为纯文本）。analyzer 只保留"分析状态"
 （chapter_facts / analysis_status / world_structure 等提取结果）。
 
 运行环境：懒人写作主应用与 analyzer 子应用挂在同一进程，`app` 包在
 sys.path 上（uvicorn 以 `python -m app.main` 从 backend/ 启动）。因此本
-模块可直接 import 主应用的 models 与 SessionLocal。
+模块可直接 import 主应用的 models。
 
-异步模型：主应用是同步 SQLAlchemy，analyzer 是 async。用 asyncio.to_thread
-把同步查询丢到线程池，避免阻塞事件循环。
+数据访问：与引擎其他 store 一致走 async_session（async SQLAlchemy）；
+同步上下文（引擎启动探测、同步 LLM client）用 *_sync 变体（主应用
+SessionLocal，本就是 ORM 风格）。
 
 ID 对齐：analyzer 侧 `novel_id: str` = `str(Story.id)`（主应用 int）；
 `chapter_num` = `Chapter.chapter_number`。
 """
 from __future__ import annotations
 
-import asyncio
 import re
 from typing import Any
+
+from sqlalchemy import func, select
 
 from app.core.database import SessionLocal
 from app.models.chapter import Chapter
 from app.models.story import Story, Volume
+from src.db.database import async_session
 
 __all__ = [
     "fetch_chapters",
@@ -74,70 +77,60 @@ def story_id_of(novel_id: str) -> int:
     return sid
 
 
-# ─── 同步查询（在线程池里跑）────────────────────────────────
+def _chapter_dict(ch: Chapter, vol: Volume | None) -> dict[str, Any]:
+    return {
+        "chapter_number": ch.chapter_number,
+        "title": ch.title or "",
+        "novel_content": ch.novel_content or "",  # Tiptap HTML
+        "volume_id": ch.volume_id,
+        "volume_number": vol.volume_number if vol else None,
+        "volume_title": vol.title if vol else None,
+    }
 
 
-def _fetch_chapters_sync(story_id: int) -> list[dict[str, Any]]:
-    db = SessionLocal()
-    try:
-        rows = (
-            db.query(Chapter, Volume)
+# ─── 异步查询（async_session）───────────────────────────────
+
+
+async def fetch_chapters(story_id: int) -> list[dict[str, Any]]:
+    async with async_session() as session:
+        result = await session.execute(
+            select(Chapter, Volume)
             .outerjoin(Volume, Chapter.volume_id == Volume.id)
-            .filter(Chapter.story_id == story_id)
+            .where(Chapter.story_id == story_id)
             .order_by(Chapter.chapter_number.asc())
-            .all()
         )
-        out: list[dict[str, Any]] = []
-        for ch, vol in rows:
-            out.append(
-                {
-                    "chapter_number": ch.chapter_number,
-                    "title": ch.title or "",
-                    "novel_content": ch.novel_content or "",  # Tiptap HTML
-                    "volume_id": ch.volume_id,
-                    "volume_number": vol.volume_number if vol else None,
-                    "volume_title": vol.title if vol else None,
-                }
-            )
-        return out
-    finally:
-        db.close()
+        return [_chapter_dict(ch, vol) for ch, vol in result]
 
 
-def _fetch_chapter_sync(story_id: int, chapter_num: int) -> dict[str, Any] | None:
-    db = SessionLocal()
-    try:
+async def fetch_chapter(story_id: int, chapter_num: int) -> dict[str, Any] | None:
+    async with async_session() as session:
         row = (
-            db.query(Chapter, Volume)
-            .outerjoin(Volume, Chapter.volume_id == Volume.id)
-            .filter(Chapter.story_id == story_id, Chapter.chapter_number == chapter_num)
-            .first()
-        )
+            await session.execute(
+                select(Chapter, Volume)
+                .outerjoin(Volume, Chapter.volume_id == Volume.id)
+                .where(
+                    Chapter.story_id == story_id,
+                    Chapter.chapter_number == chapter_num,
+                )
+            )
+        ).first()
         if not row:
             return None
         ch, vol = row
-        return {
-            "chapter_number": ch.chapter_number,
-            "title": ch.title or "",
-            "novel_content": ch.novel_content or "",
-            "volume_id": ch.volume_id,
-            "volume_number": vol.volume_number if vol else None,
-            "volume_title": vol.title if vol else None,
-        }
-    finally:
-        db.close()
+        return _chapter_dict(ch, vol)
 
 
-def _fetch_story_sync(story_id: int) -> dict[str, Any] | None:
-    db = SessionLocal()
-    try:
-        s = db.query(Story).filter(Story.id == story_id).first()
+async def fetch_story(story_id: int) -> dict[str, Any] | None:
+    async with async_session() as session:
+        s = await session.get(Story, story_id)
         if not s:
             return None
         # 章节数与总字数随查随算，保证和主应用一致
         chapter_count = (
-            db.query(Chapter).filter(Chapter.story_id == story_id).count()
-        )
+            await session.execute(
+                select(func.count()).select_from(Chapter).where(Chapter.story_id == story_id)
+            )
+        ).scalar_one()
         return {
             "id": s.id,
             "title": s.title or "未命名故事",
@@ -150,127 +143,118 @@ def _fetch_story_sync(story_id: int) -> dict[str, Any] | None:
             "character_profiles": s.character_profiles or "",
             "total_chapters": chapter_count,
         }
-    finally:
-        db.close()
 
 
-def _fetch_all_stories_sync() -> list[dict[str, Any]]:
+async def fetch_all_stories() -> list[dict[str, Any]]:
     """主应用全部故事（书架用）。按 updated_at 倒序，带每本的章节数。"""
-    from sqlalchemy import func
-
-    db = SessionLocal()
-    try:
-        counts = (
-            db.query(Chapter.story_id, func.count(Chapter.id).label("cnt"))
-            .group_by(Chapter.story_id)
-            .all()
-        )
-        count_map: dict[int, int] = {sid: cnt for sid, cnt in counts}
-        rows = db.query(Story).order_by(Story.updated_at.desc()).all()
+    async with async_session() as session:
+        counts = {
+            sid: cnt
+            for sid, cnt in (
+                await session.execute(
+                    select(Chapter.story_id, func.count())
+                    .group_by(Chapter.story_id)
+                )
+            )
+        }
+        rows = (
+            await session.execute(select(Story).order_by(Story.updated_at.desc()))
+        ).scalars()
         return [
             {
                 "id": s.id,
                 "title": s.title or "未命名故事",
                 "created_at": s.created_at,
                 "updated_at": s.updated_at,
-                "total_chapters": count_map.get(s.id, 0),
+                "total_chapters": counts.get(s.id, 0),
             }
             for s in rows
         ]
-    finally:
-        db.close()
 
 
-# ─── 异步封装 ────────────────────────────────────────────
-
-
-async def fetch_chapters(story_id: int) -> list[dict[str, Any]]:
-    return await asyncio.to_thread(_fetch_chapters_sync, story_id)
-
-
-async def fetch_chapter(story_id: int, chapter_num: int) -> dict[str, Any] | None:
-    return await asyncio.to_thread(_fetch_chapter_sync, story_id, chapter_num)
-
-
-async def fetch_story(story_id: int) -> dict[str, Any] | None:
-    return await asyncio.to_thread(_fetch_story_sync, story_id)
-
-
-async def fetch_all_stories() -> list[dict[str, Any]]:
-    return await asyncio.to_thread(_fetch_all_stories_sync)
-
-
-def fetch_active_text_endpoint_sync() -> dict[str, Any] | None:
-    """读主应用激活的文本 LLM 端点（analyzer 提取用）。
-
-    单用户本地版，不按 user_id 过滤--取 is_active 的文本端点。
-    返回 {id, base_url, model, api_key(已解密), protocol, extraction_mode}；
-    无激活端点返回 None（调用方应给清晰错误）。
-    """
-    from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+def _endpoint_dict(ep, kind: str) -> dict[str, Any]:
     from app.services.llm_endpoint_service import decode_api_key
 
-    db = SessionLocal()
-    try:
-        ep = (
-            db.query(LLMEndpoint)
-            .filter(
-                LLMEndpoint.kind == LLMEndpointKind.text,
-                LLMEndpoint.is_active.is_(True),
-            )
-            .order_by(LLMEndpoint.sort_order)
-            .first()
-        )
-        if not ep:
-            return None
-        return {
-            "id": ep.id,
-            "base_url": ep.base_url,
-            "model": ep.model,
-            "api_key": decode_api_key(ep),
-            "protocol": (ep.protocol or "openai").strip().lower(),
-            "extraction_mode": (ep.extraction_mode or "json_schema").strip().lower(),
-        }
-    finally:
-        db.close()
+    result = {
+        "id": ep.id,
+        "base_url": ep.base_url,
+        "model": ep.model,
+        "api_key": decode_api_key(ep),
+        "protocol": (ep.protocol or "openai").strip().lower(),
+    }
+    if kind == "text":
+        result["extraction_mode"] = (ep.extraction_mode or "json_schema").strip().lower()
+    return result
 
 
 async def fetch_active_text_endpoint() -> dict[str, Any] | None:
-    return await asyncio.to_thread(fetch_active_text_endpoint_sync)
+    async with async_session() as session:
+        return await _active_endpoint_async(session, "text")
 
 
-def fetch_active_embedding_endpoint_sync() -> dict[str, Any] | None:
-    """读主应用激活的 embedding LLM 端点（analyzer 向量检索用）。
+async def fetch_active_embedding_endpoint() -> dict[str, Any] | None:
+    async with async_session() as session:
+        return await _active_endpoint_async(session, "embedding")
 
-    与文本端点同构：取 is_active 的 embedding 类型端点，Fernet 解密 api_key。
-    无激活 embedding 端点返回 None（调用方降级到本地 Ollama/本地模型）。
+
+async def _active_endpoint_async(session, kind: str) -> dict[str, Any] | None:
+    """async_session 版激活端点查询（引擎异步上下文用）。"""
+    from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+
+    kind_enum = LLMEndpointKind.text if kind == "text" else LLMEndpointKind.embedding
+    result = await session.execute(
+        select(LLMEndpoint)
+        .where(
+            LLMEndpoint.kind == kind_enum,
+            LLMEndpoint.is_active.is_(True),
+        )
+        .order_by(LLMEndpoint.sort_order)
+        .limit(1)
+    )
+    ep = result.scalars().first()
+    if not ep:
+        return None
+    return _endpoint_dict(ep, kind)
+
+
+# ─── 同步查询（主应用 SessionLocal；供引擎同步上下文使用）────────
+
+
+def _active_endpoint_sync(db, kind: str) -> dict[str, Any] | None:
+    """读主应用激活的 LLM 端点（kind: text | embedding，同步上下文）。
+
+    单用户本地版，不按 user_id 过滤——取 is_active 的对应类型端点。
     """
     from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
-    from app.services.llm_endpoint_service import decode_api_key
 
+    kind_enum = LLMEndpointKind.text if kind == "text" else LLMEndpointKind.embedding
+    ep = (
+        db.query(LLMEndpoint)
+        .filter(
+            LLMEndpoint.kind == kind_enum,
+            LLMEndpoint.is_active.is_(True),
+        )
+        .order_by(LLMEndpoint.sort_order)
+        .first()
+    )
+    if not ep:
+        return None
+    return _endpoint_dict(ep, kind)
+
+
+def fetch_active_text_endpoint_sync() -> dict[str, Any] | None:
+    """读主应用激活的文本 LLM 端点（analyzer 提取用，同步上下文）。"""
     db = SessionLocal()
     try:
-        ep = (
-            db.query(LLMEndpoint)
-            .filter(
-                LLMEndpoint.kind == LLMEndpointKind.embedding,
-                LLMEndpoint.is_active.is_(True),
-            )
-            .order_by(LLMEndpoint.sort_order)
-            .first()
-        )
-        if not ep:
-            return None
-        return {
-            "id": ep.id,
-            "base_url": ep.base_url,
-            "model": ep.model,
-            "api_key": decode_api_key(ep),
-            "protocol": (ep.protocol or "openai").strip().lower(),
-        }
+        return _active_endpoint_sync(db, "text")
     finally:
         db.close()
 
 
-async def fetch_active_embedding_endpoint() -> dict[str, Any] | None:
-    return await asyncio.to_thread(fetch_active_embedding_endpoint_sync)
+def fetch_active_embedding_endpoint_sync() -> dict[str, Any] | None:
+    """读主应用激活的 embedding LLM 端点（同步上下文）。"""
+    db = SessionLocal()
+    try:
+        return _active_endpoint_sync(db, "embedding")
+    finally:
+        db.close()

@@ -13,9 +13,11 @@ import logging
 from typing import Any
 
 import httpx
-from sqlalchemy import text
+from sqlalchemy import delete as sa_delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.core.database import SessionLocal
+from app.models.analyzer import AnalyzerChapterEmbedding, AnalyzerEntityEmbedding
+from src.db.database import async_session
 from src.infra.config import OLLAMA_BASE_URL
 
 logger = logging.getLogger(__name__)
@@ -170,11 +172,7 @@ def _guard_embedding_dims(vecs: list[list[float]]) -> None:
             )
 
 
-def _vec_str(v: list[float]) -> str:
-    return "[" + ",".join(f"{x:.6f}" for x in v) + "]"
-
-
-def index_chapter(
+async def index_chapter(
     novel_id: str,
     chapter_num: int,
     chapter_text: str,
@@ -188,22 +186,24 @@ def index_chapter(
     doc = "\n".join(doc_parts)
     vec = _embed_texts([doc])[0]
     _guard_embedding_dims([vec])
-    with SessionLocal() as db:
-        db.execute(
-            text(
-                """
-                INSERT INTO analyzer_chapter_embeddings (novel_id, chapter_num, doc, embedding)
-                VALUES (:n, :c, :d, CAST(:e AS vector))
-                ON CONFLICT (novel_id, chapter_num)
-                DO UPDATE SET doc = EXCLUDED.doc, embedding = EXCLUDED.embedding, updated_at = now()
-                """
-            ),
-            {"n": str(novel_id), "c": chapter_num, "d": doc, "e": _vec_str(vec)},
+    async with async_session() as session:
+        await session.execute(
+            pg_insert(AnalyzerChapterEmbedding)
+            .values(
+                novel_id=str(novel_id),
+                chapter_num=chapter_num,
+                doc=doc,
+                embedding=vec,
+            )
+            .on_conflict_do_update(
+                index_elements=["novel_id", "chapter_num"],
+                set_={"doc": doc, "embedding": vec},
+            )
         )
-        db.commit()
+        await session.commit()
 
 
-def index_entities_from_fact(novel_id: str, chapter_num: int, fact_data: dict) -> None:
+async def index_entities_from_fact(novel_id: str, chapter_num: int, fact_data: dict) -> None:
     """实体描述写入 pgvector（角色/地点/概念/组织，幂等 upsert）。"""
     rows: list[tuple[str, str, str, int, str]] = []
 
@@ -255,27 +255,28 @@ def index_entities_from_fact(novel_id: str, chapter_num: int, fact_data: dict) -
 
     vecs = _embed_texts([r[4] for r in rows])
     _guard_embedding_dims(vecs)
-    with SessionLocal() as db:
+    async with async_session() as session:
         for (eid, name, etype, first_ch, doc), vec in zip(rows, vecs):
-            db.execute(
-                text(
-                    """
-                    INSERT INTO analyzer_entity_embeddings
-                        (novel_id, eid, name, type, first_chapter, doc, embedding)
-                    VALUES (:n, :i, :nm, :t, :f, :d, CAST(:e AS vector))
-                    ON CONFLICT (novel_id, eid)
-                    DO UPDATE SET doc = EXCLUDED.doc, embedding = EXCLUDED.embedding, updated_at = now()
-                    """
-                ),
-                {
-                    "n": str(novel_id), "i": eid, "nm": name, "t": etype,
-                    "f": first_ch, "d": doc, "e": _vec_str(vec),
-                },
+            await session.execute(
+                pg_insert(AnalyzerEntityEmbedding)
+                .values(
+                    novel_id=str(novel_id),
+                    eid=eid,
+                    name=name,
+                    type=etype,
+                    first_chapter=first_ch,
+                    doc=doc,
+                    embedding=vec,
+                )
+                .on_conflict_do_update(
+                    index_elements=["novel_id", "eid"],
+                    set_={"doc": doc, "embedding": vec},
+                )
             )
-        db.commit()
+        await session.commit()
 
 
-def search_chapters(
+async def search_chapters(
     novel_id: str,
     query: str,
     n_results: int = 5,
@@ -285,26 +286,30 @@ def search_chapters(
         vec = _embed_texts([query])[0]
     except Exception:
         return []
-    with SessionLocal() as db:
-        rows = db.execute(
-            text(
-                """
-                SELECT chapter_num, doc, embedding <=> CAST(:q AS vector) AS distance
-                FROM analyzer_chapter_embeddings
-                WHERE novel_id = :n AND embedding IS NOT NULL
-                ORDER BY embedding <=> CAST(:q AS vector)
-                LIMIT :k
-                """
-            ),
-            {"n": str(novel_id), "q": _vec_str(vec), "k": n_results},
-        ).fetchall()
+    distance = AnalyzerChapterEmbedding.embedding.cosine_distance(vec)
+    async with async_session() as session:
+        rows = (
+            await session.execute(
+                select(
+                    AnalyzerChapterEmbedding.chapter_num,
+                    AnalyzerChapterEmbedding.doc,
+                    distance.label("distance"),
+                )
+                .where(
+                    AnalyzerChapterEmbedding.novel_id == str(novel_id),
+                    AnalyzerChapterEmbedding.embedding.is_not(None),
+                )
+                .order_by(distance)
+                .limit(n_results)
+            )
+        ).all()
     return [
-        {"chapter_num": r[0], "distance": round(float(r[2]), 4), "document": r[1]}
+        {"chapter_num": r.chapter_num, "distance": round(float(r.distance), 4), "document": r.doc}
         for r in rows
     ]
 
 
-def search_entities(
+async def search_entities(
     novel_id: str,
     query: str,
     n_results: int = 10,
@@ -315,42 +320,52 @@ def search_entities(
         vec = _embed_texts([query])[0]
     except Exception:
         return []
-    sql = (
-        "SELECT name, type, first_chapter, doc, embedding <=> CAST(:q AS vector) AS distance "
-        "FROM analyzer_entity_embeddings "
-        "WHERE novel_id = :n AND embedding IS NOT NULL"
+    distance = AnalyzerEntityEmbedding.embedding.cosine_distance(vec)
+    stmt = (
+        select(
+            AnalyzerEntityEmbedding.name,
+            AnalyzerEntityEmbedding.type,
+            AnalyzerEntityEmbedding.first_chapter,
+            AnalyzerEntityEmbedding.doc,
+            distance.label("distance"),
+        )
+        .where(
+            AnalyzerEntityEmbedding.novel_id == str(novel_id),
+            AnalyzerEntityEmbedding.embedding.is_not(None),
+        )
+        .order_by(distance)
+        .limit(n_results)
     )
-    params: dict = {"n": str(novel_id), "q": _vec_str(vec), "k": n_results}
     if entity_type:
-        sql += " AND type = :t"
-        params["t"] = entity_type
-    sql += " ORDER BY embedding <=> CAST(:q AS vector) LIMIT :k"
-    with SessionLocal() as db:
-        rows = db.execute(text(sql), params).fetchall()
+        stmt = stmt.where(AnalyzerEntityEmbedding.type == entity_type)
+    async with async_session() as session:
+        rows = (await session.execute(stmt)).all()
     return [
         {
-            "name": r[0],
-            "type": r[1],
-            "first_chapter": r[2],
-            "distance": round(float(r[4]), 4),
-            "document": r[3],
+            "name": r.name,
+            "type": r.type,
+            "first_chapter": r.first_chapter,
+            "distance": round(float(r.distance), 4),
+            "document": r.doc,
         }
         for r in rows
     ]
 
 
-def delete_novel_collections(novel_id: str) -> None:
+async def delete_novel_collections(novel_id: str) -> None:
     """删除该作品的全部向量（章节 + 实体）。"""
-    with SessionLocal() as db:
-        db.execute(
-            text("DELETE FROM analyzer_chapter_embeddings WHERE novel_id = :n"),
-            {"n": str(novel_id)},
+    async with async_session() as session:
+        await session.execute(
+            sa_delete(AnalyzerChapterEmbedding).where(
+                AnalyzerChapterEmbedding.novel_id == str(novel_id)
+            )
         )
-        db.execute(
-            text("DELETE FROM analyzer_entity_embeddings WHERE novel_id = :n"),
-            {"n": str(novel_id)},
+        await session.execute(
+            sa_delete(AnalyzerEntityEmbedding).where(
+                AnalyzerEntityEmbedding.novel_id == str(novel_id)
+            )
         )
-        db.commit()
+        await session.commit()
 
 
 def build_fact_summary(fact_data: dict) -> str:

@@ -14,16 +14,9 @@ Results stored in WorldStructure.completed_spatial_relations (top 500 cap).
 
 from __future__ import annotations
 
-import json
 import logging
-from collections import Counter, defaultdict
 from pathlib import Path
 
-from src.db import world_structure_store
-from src.db.database import get_connection
-from src.infra.context_budget import get_budget
-from src.infra.llm_client import get_llm_client
-from src.models.chapter_fact import ChapterFact
 
 logger = logging.getLogger("src.services.spatial_completion_agent")
 

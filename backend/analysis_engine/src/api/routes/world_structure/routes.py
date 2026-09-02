@@ -227,25 +227,21 @@ async def apply_hierarchy_changes(novel_id: str, body: HierarchyChangesRequest):
     # Skip locked overrides (constraint_type='locked') — those are user-pinned.
     affected_locs = {c.location for c in body.changes}
     if affected_locs:
-        from sqlalchemy import text
+        from sqlalchemy import delete as sa_delete
 
-        from src.db.database import get_connection
+        from app.models.analyzer import AnalyzerMapUserOverride
+        from src.db.database import async_session
 
-        conn = await get_connection()
-        try:
-            loc_params = {f"loc{i}": loc for i, loc in enumerate(sorted(affected_locs))}
-            placeholders = ",".join(f":{k}" for k in loc_params)
-            await conn.execute(
-                text(
-                    f"DELETE FROM analyzer_map_user_overrides WHERE novel_id = :novel_id "
-                    f"AND location_name IN ({placeholders}) "
-                    f"AND (constraint_type IS NULL OR constraint_type != 'locked')"
-                ),
-                {"novel_id": novel_id, **loc_params},
+        async with async_session() as session:
+            await session.execute(
+                sa_delete(AnalyzerMapUserOverride).where(
+                    AnalyzerMapUserOverride.novel_id == novel_id,
+                    AnalyzerMapUserOverride.location_name.in_(sorted(affected_locs)),
+                    (AnalyzerMapUserOverride.constraint_type.is_(None))
+                    | (AnalyzerMapUserOverride.constraint_type != "locked"),
+                )
             )
-            await conn.commit()
-        finally:
-            await conn.close()
+            await session.commit()
 
     logger.info(
         "Applied %d hierarchy changes for %s: %d → %d parents, %d roots",
@@ -406,10 +402,8 @@ async def rebuild_hierarchy_v2(novel_id: str):
             from src.services.geo_skills.vote_builder import VoteBuilder
             from src.services.geo_skills.edmonds_resolver import EdmondsResolver
             from src.services.geo_skills.knowledge_prior import KnowledgePrior
-            from src.services.geo_skills.reviewer_skill import ReviewerSkill
             from src.services.geo_skills.tier_classifier import TierClassifier
             from src.services.geo_skills.suffix_normalizer import SuffixNormalizer
-            from src.services.geo_skills.snapshot import HierarchyMetrics
 
             title = novel.get("title", "")
 

@@ -12,9 +12,10 @@ async def _redetect_genre(novel_id: str, agent) -> None:
     This fixes genre misdetection for novels analyzed with older keyword lists
     (e.g., Water Margin classified as 'fantasy' due to broad single-char keywords).
     """
-    from sqlalchemy import text
+    from sqlalchemy import select
 
-    from src.db.database import get_connection
+    from app.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
+    from src.db.database import async_session
     from src.models.chapter_fact import ChapterFact
 
     ws = agent.structure
@@ -26,26 +27,30 @@ async def _redetect_genre(novel_id: str, agent) -> None:
     if hasattr(agent, "_genre_scores"):
         del agent._genre_scores
 
-    conn = await get_connection()
-    try:
-        cursor = await conn.execute(
-            text(
-                """SELECT c.chapter_num, c.content, cf.fact_json
-                FROM analyzer_chapters c
-                JOIN analyzer_chapter_facts cf ON c.id = cf.chapter_id AND c.novel_id = cf.novel_id
-                WHERE c.novel_id = :novel_id AND c.chapter_num <= 10
-                ORDER BY c.chapter_num"""
-            ),
-            {"novel_id": novel_id},
-        )
-        rows = await cursor.fetchall()
-    finally:
-        await conn.close()
+    async with async_session() as session:
+        rows = (
+            await session.execute(
+                select(
+                    AnalyzerChapter.chapter_num,
+                    AnalyzerChapter.content,
+                    AnalyzerChapterFact.fact_json,
+                )
+                .join(
+                    AnalyzerChapterFact,
+                    (AnalyzerChapter.id == AnalyzerChapterFact.chapter_id)
+                    & (AnalyzerChapter.novel_id == AnalyzerChapterFact.novel_id),
+                )
+                .where(
+                    AnalyzerChapter.novel_id == novel_id,
+                    AnalyzerChapter.chapter_num <= 10,
+                )
+                .order_by(AnalyzerChapter.chapter_num)
+            )
+        ).all()
 
-    for row in rows:
-        chapter_text = row[1] or ""
-        data = row[2]
-        fact = ChapterFact.model_validate({**data, "chapter_id": row[0], "novel_id": novel_id})
+    for chapter_num, chapter_text, fact_json in rows:
+        chapter_text = chapter_text or ""
+        fact = ChapterFact.model_validate({**fact_json, "chapter_id": chapter_num, "novel_id": novel_id})
         agent._detect_genre(chapter_text, fact)
 
     # Also recalculate spatial scale

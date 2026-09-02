@@ -14,7 +14,6 @@ factory in llm_client.py can swap it in transparently.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator

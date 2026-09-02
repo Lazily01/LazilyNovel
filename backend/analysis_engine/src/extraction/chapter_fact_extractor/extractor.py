@@ -1,12 +1,11 @@
 from __future__ import annotations
 import asyncio
 import json
-from dataclasses import dataclass, field
 from src.infra.anthropic_client import AnthropicClient
 from src.infra.context_budget import get_budget
 from src.infra.llm_client import LLMError, LlmUsage, get_llm_client
 from src.infra.openai_client import OpenAICompatibleClient
-from src.models.chapter_fact import ChapterFact, CharacterFact
+from src.models.chapter_fact import ChapterFact
 from .chunking import _merge_chapter_facts, _normalize_field_names, _split_chapter_text
 from .prompts import _GENRE_CONTEXT, _load_examples, _load_system_prompt, _load_vot_guide
 from .schema import _build_extraction_schema
@@ -307,7 +306,7 @@ class ChapterFactExtractor:
                 raise  # permanent error or max retries exhausted
 
         if isinstance(result, str):
-            raise ExtractionError(f"Expected dict from structured output, got str")
+            raise ExtractionError("Expected dict from structured output, got str")
 
         # Handle LLM returning array [...] instead of object {...}
         if isinstance(result, list):
@@ -320,7 +319,7 @@ class ChapterFactExtractor:
                 result = dict_items[0]
             else:
                 raise ExtractionError(
-                    f"Expected dict from structured output, got list with no dict elements"
+                    "Expected dict from structured output, got list with no dict elements"
                 )
 
         # Normalize LLM field name variants before Pydantic validation

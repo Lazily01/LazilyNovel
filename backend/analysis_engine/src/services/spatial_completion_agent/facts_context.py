@@ -4,32 +4,31 @@ from ._context import *  # noqa: F401,F403
 class FactsContextMixin:
     async def _load_all_facts(self) -> list[ChapterFact]:
         """Load all chapter facts for this novel."""
-        from sqlalchemy import text
+        from sqlalchemy import select
 
-        conn = await get_connection()
-        try:
-            cursor = await conn.execute(
-                text(
-                    """
-                    SELECT cf.fact_json, c.chapter_num
-                    FROM analyzer_chapter_facts cf
-                    JOIN analyzer_chapters c ON cf.chapter_id = c.id AND cf.novel_id = c.novel_id
-                    WHERE cf.novel_id = :novel_id
-                    ORDER BY c.chapter_num
-                    """
-                ),
-                {"novel_id": self.novel_id},
-            )
-            rows = cursor.fetchall()
-            facts = []
-            for row in rows:
-                data = dict(row[0])  # JSONB 直接是对象
-                data["chapter_id"] = row[1]
-                data["novel_id"] = self.novel_id
-                facts.append(ChapterFact.model_validate(data))
-            return facts
-        finally:
-            await conn.close()
+        from app.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
+        from src.db.database import async_session
+
+        async with async_session() as session:
+            rows = (
+                await session.execute(
+                    select(AnalyzerChapterFact.fact_json, AnalyzerChapter.chapter_num)
+                    .join(
+                        AnalyzerChapter,
+                        (AnalyzerChapterFact.chapter_id == AnalyzerChapter.id)
+                        & (AnalyzerChapterFact.novel_id == AnalyzerChapter.novel_id),
+                    )
+                    .where(AnalyzerChapterFact.novel_id == self.novel_id)
+                    .order_by(AnalyzerChapter.chapter_num)
+                )
+            ).all()
+        facts = []
+        for fact_json, chapter_num in rows:
+            data = dict(fact_json)  # JSONB 直接是对象
+            data["chapter_id"] = chapter_num
+            data["novel_id"] = self.novel_id
+            facts.append(ChapterFact.model_validate(data))
+        return facts
 
     def _build_location_context(self, facts: list[ChapterFact], ws) -> dict:
         """Build location metadata for gap detection and LLM prompt."""

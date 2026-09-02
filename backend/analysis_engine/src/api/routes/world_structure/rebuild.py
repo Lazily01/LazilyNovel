@@ -54,7 +54,6 @@ async def _stage_init(ctx: _RebuildState) -> AsyncIterator[str]:
 
     # 0.5. Re-classify stale tiers using current (fixed) classification logic
     # Fixes locations that got "city" tier from old Layer 4 fallback
-    from src.services.world_structure_agent import _get_suffix_rank
     retier_count = 0
     for loc_name in list(ws.location_tiers.keys()):
         if ("location_tier", loc_name) in agent._overridden_keys:
@@ -73,9 +72,6 @@ async def _stage_init(ctx: _RebuildState) -> AsyncIterator[str]:
     # Clears stale instance_* layers and re-runs detection with current keywords
     yield _sse("init", "正在重新检测世界层级...")
     from src.services.world_structure_agent import (
-        _CELESTIAL_KEYWORDS as _ck,
-        _UNDERWORLD_KEYWORDS as _uk,
-        _REALM_LAYER_KEYWORDS,
         _INSTANCE_NAME_KEYWORDS,
         _INSTANCE_TYPE_KEYWORDS as _itk,
     )
@@ -97,7 +93,6 @@ async def _stage_init(ctx: _RebuildState) -> AsyncIterator[str]:
     loc_types: dict[str, str] = {}
     try:
         from src.db import chapter_fact_store as _cfs
-        import asyncio as _aio_layer
         all_facts = await _cfs.get_all_chapter_facts(novel_id)
         for _f in all_facts:
             for _loc in _f.get("locations", []):

@@ -1,7 +1,6 @@
 from __future__ import annotations
 import re
 from collections import Counter
-from sqlalchemy import text
 from src.models.entity_dict import EntityDictEntry
 from ._patterns import _BARE_SPEAKER_PATTERN, _DIALOGUE_PATTERN, _NAMING_PATTERN, _SPEAKER_BEFORE_PATTERN, _STOPWORDS, _SUFFIX_RULES
 class Phase1Mixin:

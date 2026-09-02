@@ -28,9 +28,8 @@ overridden per-call.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-from src.services.hallucination_filter import find_ungrounded_names
 
 logger = logging.getLogger(__name__)
 
@@ -194,9 +193,10 @@ async def extract_person_features(novel_id: str) -> dict[str, dict]:
     """
     from collections import defaultdict
 
-    from sqlalchemy import text
+    from sqlalchemy import func, select
 
-    from src.db.database import get_connection
+    from app.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
+    from src.db.database import async_session
     from src.services.alias_resolver import build_alias_map
     from src.services.hallucination_filter import get_ungrounded_persons
 
@@ -209,27 +209,20 @@ async def extract_person_features(novel_id: str) -> dict[str, dict]:
     # canonical -> set of other canonicals in relationships
     rel_map: dict[str, set[str]] = defaultdict(set)
 
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT cf.fact_json, c.chapter_num
-                FROM analyzer_chapter_facts cf
-                JOIN analyzer_chapters c ON cf.chapter_id = c.id AND cf.novel_id = c.novel_id
-                WHERE cf.novel_id = :novel_id
-                ORDER BY c.chapter_num
-                """
-            ),
-            {"novel_id": novel_id},
+    stmt = (
+        select(AnalyzerChapterFact.fact_json, AnalyzerChapter.chapter_num)
+        .join(
+            AnalyzerChapter,
+            (AnalyzerChapterFact.chapter_id == AnalyzerChapter.id)
+            & (AnalyzerChapterFact.novel_id == AnalyzerChapter.novel_id),
         )
-        rows = result.fetchall()
-    finally:
-        await conn.close()
+        .where(AnalyzerChapterFact.novel_id == novel_id)
+        .order_by(AnalyzerChapter.chapter_num)
+    )
+    async with async_session() as session:
+        rows = (await session.execute(stmt)).all()
 
-    for row in rows:
-        data = row[0]
-        ch = row[1]
+    for data, ch in rows:
 
         for char in data.get("characters", []):
             name = alias_map.get(char.get("name", ""), char.get("name", ""))
@@ -251,15 +244,12 @@ async def extract_person_features(novel_id: str) -> dict[str, dict]:
                 rel_map[b].add(a)
 
     # Total chapters for coverage normalization
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text("SELECT COUNT(*) FROM analyzer_chapters WHERE novel_id = :novel_id"),
-            {"novel_id": novel_id},
+    async with async_session() as session:
+        total_chapters = await session.scalar(
+            select(func.count())
+            .select_from(AnalyzerChapter)
+            .where(AnalyzerChapter.novel_id == novel_id)
         )
-        total_chapters = result.scalar_one()
-    finally:
-        await conn.close()
 
     # Grounding check — names/aliases never in the book text are hallucination
     ungrounded = await get_ungrounded_persons(novel_id, chapter_map.keys(), alias_map)

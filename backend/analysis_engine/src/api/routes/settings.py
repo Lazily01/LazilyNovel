@@ -19,6 +19,10 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from sqlalchemy import select
+
+from app.models.analyzer import AnalyzerBenchmarkRecord
+from src.db.database import async_session
 from src.infra.config import CONTEXT_WINDOW_SIZE, OLLAMA_BASE_URL
 
 router = APIRouter(prefix="/settings", tags=["settings"])
@@ -464,9 +468,6 @@ def _evaluate_quality(llm_output) -> dict:
 @router.post("/model-benchmark")
 async def run_model_benchmark():
     """Run a realistic benchmark using the full extraction pipeline."""
-    from sqlalchemy import text
-
-    from src.db.database import get_connection
     from src.extraction.chapter_fact_extractor import (
         _build_extraction_schema,
         _load_examples,
@@ -554,35 +555,23 @@ async def run_model_benchmark():
 
     # Auto-save to analyzer_benchmark_records
     try:
-        conn = await get_connection()
-        try:
-            await conn.execute(
-                text(
-                    """INSERT INTO analyzer_benchmark_records
-                       (model, provider, context_window, elapsed_ms, input_tokens, output_tokens,
-                        tokens_per_second, estimated_chapter_time_s, estimated_chapter_chars,
-                        quality_score, quality_detail)
-                       VALUES (:model, :provider, :context_window, :elapsed_ms, :input_tokens, :output_tokens,
-                               :tokens_per_second, :estimated_chapter_time_s, :estimated_chapter_chars,
-                               :quality_score, :quality_detail)"""
-                ),
-                {
-                    "model": model,
-                    "provider": provider,
-                    "context_window": CONTEXT_WINDOW_SIZE,
-                    "elapsed_ms": elapsed_ms,
-                    "input_tokens": usage.prompt_tokens,
-                    "output_tokens": output_tokens,
-                    "tokens_per_second": tokens_per_second,
-                    "estimated_chapter_time_s": estimated_chapter_s,
-                    "estimated_chapter_chars": _ESTIMATED_CHAPTER_CHARS,
-                    "quality_score": quality["overall_score"],
-                    "quality_detail": quality,
-                },
+        async with async_session() as session:
+            session.add(
+                AnalyzerBenchmarkRecord(
+                    model=model,
+                    provider=provider,
+                    context_window=CONTEXT_WINDOW_SIZE,
+                    elapsed_ms=elapsed_ms,
+                    input_tokens=usage.prompt_tokens,
+                    output_tokens=output_tokens,
+                    tokens_per_second=tokens_per_second,
+                    estimated_chapter_time_s=estimated_chapter_s,
+                    estimated_chapter_chars=_ESTIMATED_CHAPTER_CHARS,
+                    quality_score=quality["overall_score"],
+                    quality_detail=quality,
+                )
             )
-            await conn.commit()
-        finally:
-            await conn.close()
+            await session.commit()
     except Exception:
         pass  # Don't fail benchmark if save fails
 
@@ -605,59 +594,40 @@ async def run_model_benchmark():
 @router.get("/model-benchmark/history")
 async def get_benchmark_history():
     """Return recent benchmark records."""
-    from sqlalchemy import text
-
-    from src.db.database import get_connection
-
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """SELECT id, model, provider, context_window, elapsed_ms,
-                          tokens_per_second, estimated_chapter_time_s,
-                          quality_score, created_at
-                   FROM analyzer_benchmark_records
-                   ORDER BY created_at DESC
-                   LIMIT 50"""
+    async with async_session() as session:
+        rows = (
+            await session.execute(
+                select(AnalyzerBenchmarkRecord)
+                .order_by(AnalyzerBenchmarkRecord.created_at.desc())
+                .limit(50)
             )
-        )
-        rows = result.fetchall()
+        ).scalars().all()
         records = [
             {
-                "id": r[0],
-                "model": r[1],
-                "provider": r[2],
-                "context_window": r[3],
-                "elapsed_ms": r[4],
-                "tokens_per_second": r[5],
-                "estimated_chapter_time_s": r[6],
-                "quality_score": r[7],
-                "created_at": r[8],
+                "id": r.id,
+                "model": r.model,
+                "provider": r.provider,
+                "context_window": r.context_window,
+                "elapsed_ms": r.elapsed_ms,
+                "tokens_per_second": r.tokens_per_second,
+                "estimated_chapter_time_s": r.estimated_chapter_time_s,
+                "quality_score": r.quality_score,
+                "created_at": r.created_at,
             }
             for r in rows
         ]
         return records
-    finally:
-        await conn.close()
 
 
 @router.delete("/model-benchmark/history/{record_id}")
 async def delete_benchmark_record(record_id: int):
     """Delete a benchmark record."""
-    from sqlalchemy import text
-
-    from src.db.database import get_connection
-
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text("DELETE FROM analyzer_benchmark_records WHERE id = :id"),
-            {"id": record_id},
-        )
-        await conn.commit()
+    async with async_session() as session:
+        record = await session.get(AnalyzerBenchmarkRecord, record_id)
+        if record:
+            await session.delete(record)
+            await session.commit()
         return {"success": True}
-    finally:
-        await conn.close()
 
 
 async def _check_ollama() -> dict:

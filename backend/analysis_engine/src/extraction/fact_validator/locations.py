@@ -1,11 +1,7 @@
 from src.utils.location_names import is_homonym_prone
 from src.models.chapter_fact import (
-    ChapterFact,
     CharacterFact,
     EventFact,
-    ItemEventFact,
-    OrgEventFact,
-    RelationshipFact,
     SpatialRelationship,
     WorldDeclaration,
 )
@@ -22,7 +18,6 @@ class LocationMixin:
         """
         # Pre-processing: split compound location names joined by conjunctions
         # E.g., "新房与西院" → "新房" + "西院" as separate entries
-        from src.models.chapter_fact import LocationFact
         expanded_locs = []
         for loc in locs:
             split_parts = None

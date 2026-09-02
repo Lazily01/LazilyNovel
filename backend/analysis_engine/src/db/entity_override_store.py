@@ -15,9 +15,20 @@ override_type semantics:
 
 from __future__ import annotations
 
-from sqlalchemy import text
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from src.db.database import get_connection, jsonb_bind, row_to_dict
+from app.models.analyzer import AnalyzerEntityOverride
+from src.db.database import async_session
+
+
+_OVERRIDE_COLS = (
+    AnalyzerEntityOverride.id,
+    AnalyzerEntityOverride.override_type,
+    AnalyzerEntityOverride.override_key,
+    AnalyzerEntityOverride.override_json,
+    AnalyzerEntityOverride.created_at,
+)
 
 
 async def save_override(
@@ -27,80 +38,56 @@ async def save_override(
     override_json: dict,
 ) -> int:
     """Insert or update an entity override. Returns the override id."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            jsonb_bind(
-                """
-                INSERT INTO analyzer_entity_overrides
-                    (novel_id, override_type, override_key, override_json)
-                VALUES (:novel_id, :override_type, :override_key, :override_json)
-                ON CONFLICT(novel_id, override_type, override_key) DO UPDATE SET
-                    override_json = EXCLUDED.override_json,
-                    created_at = NOW()
-                RETURNING id
-                """,
-                "override_json",
-            ),
-            {
-                "novel_id": novel_id,
-                "override_type": override_type,
-                "override_key": override_key,
-                "override_json": override_json,
-            },
-        )
-        await conn.commit()
-        return result.scalar_one()
-    finally:
-        await conn.close()
+    stmt = pg_insert(AnalyzerEntityOverride).values(
+        novel_id=novel_id,
+        override_type=override_type,
+        override_key=override_key,
+        override_json=override_json,
+    )
+    stmt = stmt.on_conflict_do_update(
+        constraint="uq_analyzer_entity_overrides_novel_type_key",
+        set_={
+            "override_json": stmt.excluded.override_json,
+            "created_at": func.now(),
+        },
+    ).returning(AnalyzerEntityOverride.id)
+    async with async_session() as session:
+        override_id = (await session.execute(stmt)).scalar_one()
+        await session.commit()
+    return override_id
 
 
 async def load_overrides(novel_id: str) -> list[dict]:
     """Load all entity overrides for a novel, oldest first (apply order)."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT id, override_type, override_key, override_json, created_at
-                FROM analyzer_entity_overrides
-                WHERE novel_id = :novel_id
-                ORDER BY created_at, id
-                """
-            ),
-            {"novel_id": novel_id},
+    async with async_session() as session:
+        result = await session.execute(
+            select(*_OVERRIDE_COLS)
+            .where(AnalyzerEntityOverride.novel_id == novel_id)
+            .order_by(AnalyzerEntityOverride.created_at, AnalyzerEntityOverride.id)
         )
-        return [row_to_dict(row) for row in result.fetchall()]
-    finally:
-        await conn.close()
+        return [dict(row._mapping) for row in result]
 
 
 async def delete_override(novel_id: str, override_id: int) -> bool:
     """Delete a specific override. Returns True if a row was deleted."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                "DELETE FROM analyzer_entity_overrides "
-                "WHERE id = :id AND novel_id = :novel_id"
-            ),
-            {"id": override_id, "novel_id": novel_id},
+    async with async_session() as session:
+        result = await session.execute(
+            delete(AnalyzerEntityOverride).where(
+                AnalyzerEntityOverride.id == override_id,
+                AnalyzerEntityOverride.novel_id == novel_id,
+            )
         )
-        await conn.commit()
+        await session.commit()
         return result.rowcount > 0
-    finally:
-        await conn.close()
 
 
 async def delete_all_overrides(novel_id: str) -> int:
     """Delete all entity overrides for a novel. Returns count deleted."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text("DELETE FROM analyzer_entity_overrides WHERE novel_id = :novel_id"),
-            {"novel_id": novel_id},
+    async with async_session() as session:
+        result = await session.execute(
+            delete(AnalyzerEntityOverride).where(
+                AnalyzerEntityOverride.novel_id == novel_id
+            )
         )
-        await conn.commit()
+        await session.commit()
         return result.rowcount
-    finally:
-        await conn.close()

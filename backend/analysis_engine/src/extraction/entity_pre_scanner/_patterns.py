@@ -1,6 +1,5 @@
 from __future__ import annotations
 import re
-from sqlalchemy import text
 _SUFFIX_RULES: dict[str, list[str]] = {
     "location": [
         "山", "洞", "洲", "国", "城", "宫", "殿", "府", "寺", "庙", "观", "院",

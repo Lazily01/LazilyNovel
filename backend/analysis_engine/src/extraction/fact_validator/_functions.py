@@ -309,7 +309,7 @@ def _is_generic_person(name: str, genre: str | None = None) -> str | None:
     # P2: Numeric quantifier + group — "三十六员雷将", "十万天兵", "五百灵官"
     import re as _re
     if _re.match(r"^[一二三四五六七八九十百千万几数]+.{0,3}[员个名位只匹头条]", name):
-        return f"quantified group reference"
+        return "quantified group reference"
     # Also: pure numeric prefix + group suffix
     _GROUP_SUFFIXES = ("天兵", "灵官", "雷将", "雷神", "金刚", "菩萨",
                        "天王", "天将", "小妖", "妖精", "鬼卒", "阴兵")

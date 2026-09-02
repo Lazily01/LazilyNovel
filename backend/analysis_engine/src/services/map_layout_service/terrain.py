@@ -1,15 +1,10 @@
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 import math
-import re
-from pathlib import Path
 
 import numpy as np
-from scipy.optimize import differential_evolution
-from scipy.spatial import Delaunay, Voronoi
+from scipy.spatial import Voronoi
 
 from src.infra.config import DATA_DIR
 

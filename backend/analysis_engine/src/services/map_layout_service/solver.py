@@ -1,17 +1,11 @@
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 import math
-import re
-from pathlib import Path
 
 import numpy as np
 from scipy.optimize import differential_evolution
-from scipy.spatial import Delaunay, Voronoi
 
-from src.infra.config import DATA_DIR
 
 logger = logging.getLogger(__name__)
 from .constants import ADJACENT_DIST, CANVAS_MAX_X, CANVAS_MAX_Y, CANVAS_MIN_X, CANVAS_MIN_Y, CLUSTER_DIST, DIRECTION_MARGIN, MIN_SPACING, PARENT_RADIUS, PARENT_RADIUS_BY_TIER, SEPARATION_DIST, _CONF_RANK, _DIRECTION_VECTORS

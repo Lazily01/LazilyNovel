@@ -1,12 +1,11 @@
 """Encyclopedia service: category stats, concept details, entity list with definitions."""
 
-import json
-from collections import Counter
 
-from sqlalchemy import text
+from sqlalchemy import select
 
+from app.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
 from src.db import chapter_fact_store
-from src.db.database import get_connection
+from src.db.database import async_session
 from src.extraction.fact_validator import _is_generic_person
 
 
@@ -17,43 +16,49 @@ async def _load_facts_with_chapter_num(novel_id: str) -> list[dict]:
     而百科的 first_chapter / chapter_count / 章节范围筛选都需要章节号。
     这里 JOIN analyzer_chapters 拿到 chapter_num，其余字段保持不变。
     """
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT cf.fact_json, cf.llm_model, cf.extracted_at, cf.extraction_ms,
-                       cf.input_tokens, cf.output_tokens, cf.cost_usd, cf.cost_cny,
-                       cf.is_truncated, cf.segment_count, c.chapter_num
-                FROM analyzer_chapter_facts cf
-                JOIN analyzer_chapters c ON cf.chapter_id = c.id AND cf.novel_id = c.novel_id
-                WHERE cf.novel_id = :novel_id
-                ORDER BY c.chapter_num
-                """
-            ),
-            {"novel_id": novel_id},
+    stmt = (
+        select(
+            AnalyzerChapterFact.fact_json,
+            AnalyzerChapterFact.llm_model,
+            AnalyzerChapterFact.extracted_at,
+            AnalyzerChapterFact.extraction_ms,
+            AnalyzerChapterFact.input_tokens,
+            AnalyzerChapterFact.output_tokens,
+            AnalyzerChapterFact.cost_usd,
+            AnalyzerChapterFact.cost_cny,
+            AnalyzerChapterFact.is_truncated,
+            AnalyzerChapterFact.segment_count,
+            AnalyzerChapter.chapter_num,
         )
-        out = []
-        for row in result.fetchall():
-            d = dict(row._mapping)
-            out.append(
-                {
-                    "chapter_id": d["chapter_num"],
-                    "fact": d["fact_json"],
-                    "llm_model": d["llm_model"],
-                    "extracted_at": d["extracted_at"],
-                    "extraction_ms": d["extraction_ms"],
-                    "input_tokens": d["input_tokens"] or 0,
-                    "output_tokens": d["output_tokens"] or 0,
-                    "cost_usd": d["cost_usd"] or 0.0,
-                    "cost_cny": d["cost_cny"] or 0.0,
-                    "is_truncated": bool(d["is_truncated"]) if d["is_truncated"] is not None else False,
-                    "segment_count": d["segment_count"] or 1,
-                }
-            )
-        return out
-    finally:
-        await conn.close()
+        .join(
+            AnalyzerChapter,
+            (AnalyzerChapterFact.chapter_id == AnalyzerChapter.id)
+            & (AnalyzerChapterFact.novel_id == AnalyzerChapter.novel_id),
+        )
+        .where(AnalyzerChapterFact.novel_id == novel_id)
+        .order_by(AnalyzerChapter.chapter_num)
+    )
+    async with async_session() as session:
+        rows = (await session.execute(stmt)).all()
+
+    out = []
+    for d in rows:
+        out.append(
+            {
+                "chapter_id": d.chapter_num,
+                "fact": d.fact_json,
+                "llm_model": d.llm_model,
+                "extracted_at": d.extracted_at,
+                "extraction_ms": d.extraction_ms,
+                "input_tokens": d.input_tokens or 0,
+                "output_tokens": d.output_tokens or 0,
+                "cost_usd": d.cost_usd or 0.0,
+                "cost_cny": d.cost_cny or 0.0,
+                "is_truncated": bool(d.is_truncated) if d.is_truncated is not None else False,
+                "segment_count": d.segment_count or 1,
+            }
+        )
+    return out
 
 
 async def _load_concept_overrides(

@@ -435,7 +435,7 @@ async def query_stream(
 
     # Semantic search via ChromaDB embeddings
     try:
-        semantic_results = embedding_service.search_chapters(novel_id, question, n_results=5)
+        semantic_results = await embedding_service.search_chapters(novel_id, question, n_results=5)
         if semantic_results:
             sem_chunks = []
             for sr in semantic_results:

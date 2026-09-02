@@ -12,30 +12,14 @@ ASSIGN_LOCATION, UPDATE_REGION, NO_CHANGE).
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from pathlib import Path
-from typing import Any
 
-from src.db import world_structure_override_store, world_structure_store
-from src.extraction.fact_validator import _is_generic_location
-from src.infra.context_budget import get_budget
-from src.infra.llm_client import get_llm_client
-from src.models.chapter_fact import ChapterFact
-from src.services.location_hint_service import extract_direction_hint
-from src.services.hierarchy_consolidator import consolidate_hierarchy
 from collections import Counter
 
 from src.models.world_structure import (
     LayerType,
-    LocationIcon,
-    LocationTier,
-    MapLayer,
-    Portal,
-    WorldBuildingSignal,
-    WorldRegion,
-    WorldStructure,
 )
 
 logger = logging.getLogger("src.services.world_structure_agent")

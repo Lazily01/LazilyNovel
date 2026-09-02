@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from src.services.alias_resolver import build_alias_map
 from src.utils.location_names import is_homonym_prone
 
 

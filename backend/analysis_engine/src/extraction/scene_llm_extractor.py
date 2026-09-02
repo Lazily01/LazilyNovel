@@ -9,7 +9,7 @@ from pathlib import Path
 
 from src.infra.anthropic_client import AnthropicClient
 from src.infra.context_budget import get_budget
-from src.infra.llm_client import LlmUsage, get_llm_client
+from src.infra.llm_client import get_llm_client
 from src.infra.openai_client import OpenAICompatibleClient
 from src.models.chapter_fact import ChapterFact
 

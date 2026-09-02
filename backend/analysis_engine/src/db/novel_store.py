@@ -1,9 +1,11 @@
-"""Data access layer for novels and chapters."""
+"""Data access layer for novels and chapters (ORM)."""
 
-from sqlalchemy import text
+from sqlalchemy import case, delete, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from app.models.analyzer import AnalyzerChapter, AnalyzerNovel, AnalyzerUserState
 from src.db import main_app_bridge
-from src.db.database import get_connection, row_to_dict
+from src.db.database import async_session
 
 
 async def ensure_novel_row(novel_id: str) -> bool:
@@ -19,29 +21,23 @@ async def ensure_novel_row(novel_id: str) -> bool:
     story = await main_app_bridge.fetch_story(story_id)
     if not story:
         return False
-    conn = await get_connection()
-    try:
-        await conn.execute(
-            text(
-                """
-                INSERT INTO analyzer_novels (id, story_id, title, total_chapters)
-                VALUES (:id, :story_id, :title, :total_chapters)
-                ON CONFLICT (id) DO UPDATE SET
-                    story_id = EXCLUDED.story_id,
-                    title = EXCLUDED.title,
-                    total_chapters = EXCLUDED.total_chapters
-                """
-            ),
-            {
-                "id": novel_id,
-                "story_id": story_id,
-                "title": story["title"],
-                "total_chapters": story.get("total_chapters") or 0,
-            },
-        )
-        await conn.commit()
-    finally:
-        await conn.close()
+    stmt = pg_insert(AnalyzerNovel).values(
+        id=novel_id,
+        story_id=story_id,
+        title=story["title"],
+        total_chapters=story.get("total_chapters") or 0,
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[AnalyzerNovel.id],
+        set_={
+            "story_id": stmt.excluded.story_id,
+            "title": stmt.excluded.title,
+            "total_chapters": stmt.excluded.total_chapters,
+        },
+    )
+    async with async_session() as session:
+        await session.execute(stmt)
+        await session.commit()
     return True
 
 
@@ -56,40 +52,42 @@ async def list_novels() -> list[dict]:
         return []
 
     # 一次性按 novel_id 聚合 analyzer 侧状态
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                """
-                SELECT novel_id,
-                       SUM(CASE WHEN analysis_status = 'completed' THEN 1 ELSE 0 END) AS completed,
-                       SUM(CASE WHEN analysis_status = 'failed' THEN 1 ELSE 0 END) AS failed
-                FROM analyzer_chapters
-                GROUP BY novel_id
-                """
+    completed_expr = func.sum(
+        case((AnalyzerChapter.analysis_status == "completed", 1), else_=0)
+    )
+    failed_expr = func.sum(
+        case((AnalyzerChapter.analysis_status == "failed", 1), else_=0)
+    )
+    async with async_session() as session:
+        status_rows = (
+            await session.execute(
+                select(AnalyzerChapter.novel_id, completed_expr, failed_expr)
+                .group_by(AnalyzerChapter.novel_id)
             )
-        )
+        ).all()
         status_map = {
-            d["novel_id"]: d
-            for d in (dict(row._mapping) for row in result.fetchall())
+            r.novel_id: {"completed": r[1], "failed": r[2]} for r in status_rows
         }
-        result2 = await conn.execute(
-            text("SELECT novel_id, last_chapter, updated_at FROM analyzer_user_state")
-        )
+        us_rows = (
+            await session.execute(
+                select(AnalyzerUserState.novel_id, AnalyzerUserState.last_chapter,
+                       AnalyzerUserState.updated_at)
+            )
+        ).all()
         us_map = {
-            d["novel_id"]: d
-            for d in (dict(row._mapping) for row in result2.fetchall())
+            r.novel_id: {"last_chapter": r.last_chapter, "updated_at": r.updated_at}
+            for r in us_rows
         }
         # 简介：来自 analyzer_novels 镜像行的 synopsis
-        result3 = await conn.execute(
-            text("SELECT id, synopsis FROM analyzer_novels WHERE synopsis IS NOT NULL AND synopsis != ''")
-        )
-        synopsis_map = {
-            d["id"]: d["synopsis"]
-            for d in (dict(row._mapping) for row in result3.fetchall())
-        }
-    finally:
-        await conn.close()
+        syn_rows = (
+            await session.execute(
+                select(AnalyzerNovel.id, AnalyzerNovel.synopsis).where(
+                    AnalyzerNovel.synopsis.is_not(None),
+                    AnalyzerNovel.synopsis != "",
+                )
+            )
+        ).all()
+        synopsis_map = {r.id: r.synopsis for r in syn_rows}
 
     out: list[dict] = []
     for s in stories:
@@ -129,18 +127,22 @@ async def get_novel(novel_id: str) -> dict | None:
     """
     story_id = main_app_bridge.to_main_story_id(novel_id)
     if story_id is None:
-        conn = await get_connection()
-        try:
-            result = await conn.execute(
-                text(
-                    "SELECT id, title, author, file_hash, total_chapters, total_words, "
-                    "is_sample, synopsis, created_at, updated_at FROM analyzer_novels WHERE id = :id"
-                ),
-                {"id": novel_id},
-            )
-            return row_to_dict(result.fetchone())
-        finally:
-            await conn.close()
+        async with async_session() as session:
+            novel = await session.get(AnalyzerNovel, novel_id)
+        if novel is None:
+            return None
+        return {
+            "id": novel.id,
+            "title": novel.title,
+            "author": novel.author,
+            "file_hash": novel.file_hash,
+            "total_chapters": novel.total_chapters,
+            "total_words": novel.total_words,
+            "is_sample": 1 if novel.is_sample else 0,
+            "synopsis": novel.synopsis,
+            "created_at": novel.created_at,
+            "updated_at": novel.updated_at,
+        }
 
     story = await main_app_bridge.fetch_story(story_id)
     if not story:
@@ -148,35 +150,30 @@ async def get_novel(novel_id: str) -> dict | None:
 
     # 确保 analyzer novels 行存在(analysis_progress 等查询依赖它),再读状态
     await ensure_novel_row(novel_id)
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text(
-                "SELECT is_sample, synopsis, prescan_status, created_at, updated_at "
-                "FROM analyzer_novels WHERE id = :id"
-            ),
-            {"id": novel_id},
-        )
-        row = result.fetchone()
-        # 章节分析状态:completed/failed 计数(analyzer chapters 行由 ensure_chapter_row 创建)
-        result2 = await conn.execute(
-            text(
-                """
-                SELECT
-                  SUM(CASE WHEN analysis_status = 'completed' THEN 1 ELSE 0 END) AS completed,
-                  SUM(CASE WHEN analysis_status = 'failed' THEN 1 ELSE 0 END) AS failed
-                FROM analyzer_chapters WHERE novel_id = :novel_id
-                """
-            ),
-            {"novel_id": novel_id},
-        )
-        st2 = result2.fetchone()
-    finally:
-        await conn.close()
-    st = dict(row._mapping) if row else {}
-    ch_st = dict(st2._mapping) if st2 else {}
-    completed = ch_st.get("completed") or 0
-    failed = ch_st.get("failed") or 0
+    completed_expr = func.sum(
+        case((AnalyzerChapter.analysis_status == "completed", 1), else_=0)
+    )
+    failed_expr = func.sum(
+        case((AnalyzerChapter.analysis_status == "failed", 1), else_=0)
+    )
+    async with async_session() as session:
+        novel = await session.get(AnalyzerNovel, novel_id)
+        ch_row = (
+            await session.execute(
+                select(completed_expr, failed_expr).where(
+                    AnalyzerChapter.novel_id == novel_id
+                )
+            )
+        ).first()
+    st = {
+        "is_sample": novel.is_sample if novel else None,
+        "synopsis": novel.synopsis if novel else None,
+        "prescan_status": novel.prescan_status if novel else None,
+        "created_at": novel.created_at if novel else None,
+        "updated_at": novel.updated_at if novel else None,
+    }
+    completed = (ch_row[0] or 0) if ch_row else 0
+    failed = (ch_row[1] or 0) if ch_row else 0
     total = story.get("total_chapters") or 0
 
     return {
@@ -203,13 +200,9 @@ async def get_novel(novel_id: str) -> dict | None:
 
 async def delete_novel(novel_id: str) -> bool:
     """Delete a novel and all associated data. Returns True if a row was deleted."""
-    conn = await get_connection()
-    try:
-        result = await conn.execute(
-            text("DELETE FROM analyzer_novels WHERE id = :id"),
-            {"id": novel_id},
+    async with async_session() as session:
+        result = await session.execute(
+            delete(AnalyzerNovel).where(AnalyzerNovel.id == novel_id)
         )
-        await conn.commit()
-        return result.rowcount > 0
-    finally:
-        await conn.close()
+        await session.commit()
+        return (result.rowcount or 0) > 0
