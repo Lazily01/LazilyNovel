@@ -168,6 +168,13 @@ def chat(
     if chapter.content_source == "import":
         raise Conflict("This chapter was imported and cannot use AI chat")
 
+    # 成本可视化：对话里的 LLM 调用归属到当前章节
+    from app.services.usage_tracker import UsageScope, usage_scope_ctx
+
+    usage_scope_ctx.set(
+        UsageScope(story_id=chapter.story_id, chapter_number=chapter.chapter_number)
+    )
+
     # content_source='chat' 在流式成功后才设置（M4）：提前设置并 commit 后，
     # 一旦流式失败，已提交的 'chat' 状态无法被 rollback 撤销，会永久阻塞该章导入。
     user_msg = ChatMessage(

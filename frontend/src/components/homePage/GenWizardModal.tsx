@@ -328,6 +328,9 @@ export function GenWizardModal({
           setOutlineChars(acc.length);
           // 真实信号：首token后停在 10%（无真实总量不瞎涨），解析/落盘再跳
           setProgress((prev) => Math.max(prev, 10));
+        } else if (ev.event === 'error') {
+          // 上游错误（如端点欠费/订阅过期）原样透出，不静默吞掉
+          throw new Error(String(ev.data ?? '生成失败'));
         }
       }
       // 模型偶发非法转义/截断会让严格 JSON.parse 失败逼用户重摇（重新花钱），
@@ -351,7 +354,11 @@ export function GenWizardModal({
       toast.success('《' + (data.title || '全书规划') + '》已生成完成，重新打开向导即可查看');
       // 创作材料已并入「人物/节拍」区块（蓝图后台生成完整版），不再单独链式生成
     } catch (err) {
-      if ((err as Error)?.name !== 'AbortError') toast.error('概要生成失败，请重试');
+      if ((err as Error)?.name !== 'AbortError') {
+        toast.error('概要生成失败', {
+          description: (err as Error)?.message || undefined,
+        });
+      }
     } finally {
       setGenerating(false);
     }
@@ -379,9 +386,16 @@ export function GenWizardModal({
     </button>
   );
 
-  // 每章字数固化进圣经（写引擎按此目标±200执行，机械检查按此验收）
-  const finalizeWordCount = (o: WizardOutline): WizardOutline =>
-    wordCount > 0 ? { ...o, bible: { ...(o.bible ?? {}), word_count: wordCount } } : o;
+  // 每章字数 + 平台/金手指/参考作品固化进圣经（写引擎按此读规则与目标：
+  // 平台→商业/文学模式规则，字数→每章目标 ±200 验收，金手指/参考→写章资产）
+  const finalizeBible = (o: WizardOutline): WizardOutline => {
+    const bible = { ...(o.bible ?? {}) } as Record<string, unknown>;
+    if (wordCount > 0) bible.word_count = wordCount;
+    if (platform) bible.platform = platform;
+    if (goldenFinger.trim()) bible.golden_finger = goldenFinger.trim();
+    if (referenceWork.trim()) bible.reference_work = referenceWork.trim();
+    return { ...o, bible };
+  };
 
   return (
     <div className="hwz-overlay" onClick={handleClose}>
@@ -966,7 +980,7 @@ export function GenWizardModal({
               className="hv2-cta hwz-cta"
               onClick={() => {
                 clearDraft();
-                onConfirm(finalizeWordCount(outline), null);
+                onConfirm(finalizeBible(outline), null);
               }}
             >
               <Sparkles size={15} /> 没问题，开始写正文

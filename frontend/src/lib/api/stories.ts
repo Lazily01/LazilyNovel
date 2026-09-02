@@ -43,10 +43,12 @@ export interface Story extends StoryMeta {
   /** 当前应用的风格层模板 id（prompt_templates） */
   style_template_id?: number | null;
   created_at: string;
-  /** 书架统计（serialize_story 计算）：章节数 / 总字数 / 最近更新时间 */
+  /** 书架统计（serialize_story 计算）：章节数 / 总字数 / 最近更新时间 / 估算成本（分） */
   chapter_count?: number;
   total_words?: number;
   last_updated?: string;
+  /** 估算 LLM 成本（人民币分，usage_logs 聚合；0=无记录） */
+  cost_estimate_cents?: number;
 }
 
 export interface CreateStoryPayload extends StoryMeta {

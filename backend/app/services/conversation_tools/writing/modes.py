@@ -4,6 +4,7 @@ from __future__ import annotations
 from pydantic_ai import RunContext
 
 from app.core.logging import get_logger
+from app.services.usage_tracker import UsageScope, usage_scope_ctx
 
 from ..anchors import _bible_platform, _bible_word_count
 from ..deps import _ConvDeps
@@ -33,6 +34,8 @@ class _ProseMode:
         from app.services.chapter_writer import stream_chapter_body
         from app.services.mode_rules import get_mode_rules, is_literary_platform
 
+        # 成本可视化：标记后续所有 LLM 调用归属于本章
+        usage_scope_ctx.set(UsageScope(story_id=ctx.deps.story_id, chapter_number=chapter_number))
         platform = await _bible_platform(ctx.deps.story_id)
 
         # 两段式写作：先立节拍卡（时间/人物信息权限/道具状态/因果链锁定），
@@ -167,6 +170,8 @@ class _ScriptMode:
 
         from app.core.database import SessionLocal
 
+        # 成本可视化：标记后续所有 LLM 调用归属于本集
+        usage_scope_ctx.set(UsageScope(story_id=ctx.deps.story_id, chapter_number=chapter_number))
         with SessionLocal() as db:
             outline = load_script_outline(db, ctx.deps.story_id)
         if outline is None:

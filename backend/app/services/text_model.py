@@ -155,8 +155,9 @@ def _openai_payload_to_anthropic(payload: dict) -> dict:
 
     - system 角色的消息提取到顶层 system 参数（Anthropic 不允许 messages 里出现 system）
     - max_tokens 是 Anthropic 必填参数，缺失时给默认值
-    - 去掉 OpenAI 专属参数（stream 单独设置、thinking 禁用参数对 Anthropic 无意义——
-      Anthropic 的 extended thinking 默认关闭，不传即禁用）
+    - 保留 thinking 参数：部分网关（如火山 coding 网关的 deepseek-v4-pro）
+      默认开启 extended thinking，必须显式传 thinking={"type":"disabled"} 才能关闭，
+      否则思维链吃光 max_tokens、正文为空（实测：不传→只有 thinking_delta 无 content）。
     """
     messages = payload.get("messages", [])
     system_parts: list[str] = []
@@ -172,6 +173,8 @@ def _openai_payload_to_anthropic(payload: dict) -> dict:
         "messages": chat_messages,
         "max_tokens": payload.get("max_tokens") or _ANTHROPIC_DEFAULT_MAX_TOKENS,
     }
+    if payload.get("thinking"):
+        result["thinking"] = payload["thinking"]
     if system_parts:
         result["system"] = "\n\n".join(system_parts)
     return result
@@ -201,6 +204,8 @@ async def _stream_anthropic_messages(
     for attempt in range(1, _STREAM_RETRIES + 2):
         try:
             last_activity_time = time.monotonic()
+            _usage_in = 0
+            _usage_out = 0
             async with httpx.AsyncClient(timeout=timeout) as client:
                 async with client.stream(
                     "POST", url, json=body, headers=_anthropic_headers(cfg),
@@ -225,7 +230,12 @@ async def _stream_anthropic_messages(
                         except json.JSONDecodeError:
                             continue
                         event_type = data.get("type", "")
-                        if event_type == "content_block_delta":
+                        if event_type == "message_start":
+                            _usage_in = (data.get("message") or {}).get("usage") or {}
+                            _usage_in = _usage_in.get("input_tokens") or 0
+                        elif event_type == "message_delta":
+                            _usage_out = (data.get("usage") or {}).get("output_tokens") or 0
+                        elif event_type == "content_block_delta":
                             delta = data.get("delta", {})
                             if delta.get("type") == "text_delta":
                                 text = delta.get("text", "")
@@ -240,6 +250,7 @@ async def _stream_anthropic_messages(
                             return
                         elif event_type == "ping":
                             last_activity_time = now
+            _record_usage(cfg, _usage_in, _usage_out)
             return
         except httpx.RemoteProtocolError as exc:
             last_exc = exc
@@ -281,6 +292,8 @@ async def _complete_anthropic_messages(
                         f"Anthropic API 错误 HTTP {resp.status_code}: {resp.text[:300]}"
                     )
                 data = resp.json()
+                _record_usage(cfg, (data.get("usage") or {}).get("input_tokens") or 0,
+                              (data.get("usage") or {}).get("output_tokens") or 0)
                 # content 是 block 数组，拼接所有 text block
                 parts = [
                     block.get("text", "")
@@ -360,17 +373,24 @@ async def _stream_chat_completions(
     # OpenAI 兼容协议
     last_exc: Exception | None = None
     yielded_any = False  # H7：已下发内容后断连不重试，避免客户端收到重复内容
+    _stream_payload = {
+        **payload,
+        # include_usage：SSE 最后一帧带 token 用量（成本可视化数据源）；
+        # 不识别该参数的端点会静默忽略
+        "stream_options": {"include_usage": True},
+    }
     for attempt in range(1, _STREAM_RETRIES + 2):
         try:
             import time
 
             last_activity_time = time.monotonic()
             has_reasoning = False
+            _usage = {}
             async with httpx.AsyncClient(timeout=timeout) as client:
                 async with client.stream(
                     "POST",
                     f"{cfg.base_url}/chat/completions",
-                    json=payload,
+                    json=_stream_payload,
                     headers=_auth_headers(cfg),
                 ) as resp:
                     # 上游返回 400：可能是禁用推理的参数不被识别，
@@ -405,6 +425,9 @@ async def _stream_chat_completions(
                             return
                         try:
                             data = json.loads(data_str)
+                            if data.get("usage"):
+                                _usage = data["usage"]
+                                continue
                             delta = data["choices"][0].get("delta", {})
                         except (json.JSONDecodeError, KeyError, IndexError):
                             continue
@@ -419,6 +442,7 @@ async def _stream_chat_completions(
                             yield content
                             last_activity_time = now
             # 流正常结束（非重试循环退出）
+            _record_usage_from_openai(cfg, _usage)
             # 如果推理模型只有 reasoning 无 content，记录警告
             if has_reasoning:
                 logger.warning(
@@ -448,6 +472,30 @@ async def _stream_chat_completions(
     raise UpstreamError(f"上游连接中断（已重试 {_STREAM_RETRIES} 次）: {last_exc}")
 
 
+# ─── 用量记录（成本可视化数据源，失败静默） ──────────────
+def _record_usage(cfg: TextModelConfig, prompt_tokens: int, completion_tokens: int) -> None:
+    if prompt_tokens + completion_tokens <= 0:
+        return
+    from app.services.usage_tracker import record_usage
+
+    record_usage(
+        provider=cfg.display_name or cfg.protocol,
+        model=cfg.model,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+    )
+
+
+def _record_usage_from_openai(cfg: TextModelConfig, usage: dict | None) -> None:
+    if not usage:
+        return
+    _record_usage(
+        cfg,
+        usage.get("prompt_tokens") or 0,
+        usage.get("completion_tokens") or 0,
+    )
+
+
 # ─── 非流式调用（大纲分析等短任务） ──────────────────
 async def _complete_with_payload(
     payload: dict,
@@ -472,6 +520,7 @@ async def _complete_with_payload(
                 resp.raise_for_status()
                 data = resp.json()
                 msg = data["choices"][0]["message"]
+                _record_usage_from_openai(cfg, data.get("usage"))
                 return msg.get("content") or ""
         except httpx.RemoteProtocolError as exc:
             last_exc = exc
