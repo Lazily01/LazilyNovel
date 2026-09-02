@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import sys
 import types
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -34,11 +35,17 @@ def bind_test_sessions(monkeypatch, pg_url: str, modules: list[types.ModuleType]
 
     engine = create_async_engine(async_url(pg_url), pool_pre_ping=True, poolclass=NullPool)
     factory = async_sessionmaker(engine, expire_on_commit=False)
+    # 引擎各模块在导入期把 async_session 绑定到模块局部名（生产环境共享
+    # database.engine，测试里则全部重绑到测试库引擎）。运行时枚举所有
+    # src.* 模块，一次覆盖，不依赖调用方逐个列举。
+    patched: set[types.ModuleType] = set()
+    for name, mod in list(sys.modules.items()):
+        if name.startswith("src.") and hasattr(mod, "async_session"):
+            monkeypatch.setattr(mod, "async_session", factory, raising=False)
+            patched.add(mod)
     for mod in modules + [db_mod]:
-        # raising=False：部分模块没有模块级 async_session 名字（函数内导入），
-        # 注入后它们的函数内 `from src.db.database import async_session`
-        # 仍走 database 模块——db_mod 已重绑，两条路径都覆盖。
         monkeypatch.setattr(mod, "async_session", factory, raising=False)
+        patched.add(mod)
 
 
 def upgrade_head(monkeypatch, pg_url: str) -> None:

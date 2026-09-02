@@ -25,8 +25,9 @@ pytestmark = [
 TEST_PG_URL = os.environ.get("TEST_POSTGRES_URL", "")
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture()
 def pg_schema():
+    # function 级：每个测试自己的引擎/事件循环，避免跨循环复用连接
     from app.core.analysis_engine import ensure_analysis_engine_importable
 
     ensure_analysis_engine_importable()
