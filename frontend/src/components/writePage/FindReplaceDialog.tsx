@@ -133,9 +133,10 @@ export default function FindReplaceDialog({ editor, open, onClose }: Props) {
 
   return createPortal(
     <div
-      className="fixed z-[80] top-[16%] left-1/2 -translate-x-1/2 w-[430px] max-w-[calc(100vw-24px)] bg-white rounded-2xl shadow-2xl"
+      className="fixed z-[80] top-[16%] left-1/2 -translate-x-1/2 w-[430px] max-w-[calc(100vw-24px)]"
       onPointerDown={(e) => e.stopPropagation()}
     >
+      <div className="app-modal-panel bg-white rounded-2xl shadow-2xl">
       {/* 选项卡 + 关闭 */}
       <div className="relative flex items-center gap-6 px-6 pt-4 border-b border-stone-100">
         <button
@@ -216,6 +217,7 @@ export default function FindReplaceDialog({ editor, open, onClose }: Props) {
             <button onClick={replaceAll} className={btnCls}>全部替换</button>
           </>
         )}
+      </div>
       </div>
     </div>,
     document.body,

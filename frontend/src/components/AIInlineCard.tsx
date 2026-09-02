@@ -12,7 +12,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Sparkles, X, Check, Plus, RefreshCw, Loader2 } from 'lucide-react';
-import type { AIAction } from '../api';
+import type { AIAction } from '../lib/api';
 import { useAIStream } from '../hooks/useAIStream';
 
 const ACTION_LABELS: Record<AIAction, string> = {

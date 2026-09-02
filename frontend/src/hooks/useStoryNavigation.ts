@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { listChapters, listStories, listVolumes, type Story, type Chapter, type Volume } from '../api';
+import { listChapters, listStories, listVolumes, type Story, type Chapter, type Volume } from '../lib/api';
 
 const LS_STORY_ID = 'lazilynovel.currentStoryId';
 const LS_CHAPTER_ID = 'lazilynovel.currentChapterId';
@@ -95,7 +95,7 @@ export interface StoryNavigation {
 export function useStoryNavigation(): StoryNavigation {
   const navigate = useNavigate();
   const location = useLocation();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
 
   const view = viewFromPath(location.pathname);
   const routeStoryId = (() => {
@@ -116,29 +116,44 @@ export function useStoryNavigation(): StoryNavigation {
   // 用 ref 存储最新 chapters，避免 setCurrentIdx 闭包陈旧导致竞态
   const chaptersRef = useRef(chapters);
   chaptersRef.current = chapters;
+  // 最新 currentIdx（setCurrentIdx 同步计算 next 用，替代在 setState updater 内做副作用）
+  const currentIdxRef = useRef(currentIdx);
+  currentIdxRef.current = currentIdx;
 
   // 章节号同步到 URL 查询参数（可分享）；旧 hash 链接升级后清掉 hash
   const persistSelectedChapter = useCallback((chapter: Chapter | null | undefined) => {
     if (!chapter) return;
-    setSearchParams({ chapter: String(chapter.chapter_number) }, { replace: true });
-    if (window.location.hash) {
-      const clean = `${window.location.pathname}${window.location.search}`;
-      window.history.replaceState(null, '', clean);
-    }
+    // URL 作为展示/分享源（进入作品时恢复章节用），书内不再需要 router 感知：
+    // 同步 replaceState 即可，dispatch popstate 会让 React Router 全树重渲染，
+    // 连续切章时明显卡顿（且 URL→state 已解耦，popstate 无用途）。
+    const nextUrl = `${window.location.pathname}?chapter=${chapter.chapter_number}`;
+    window.history.replaceState(null, '', nextUrl);
     localStorage.setItem(LS_CHAPTER_ID, String(chapter.id));
     localStorage.removeItem(LS_CHAPTER_IDX);
-  }, [setSearchParams]);
+  }, []);
 
   const setCurrentIdx = useCallback((idx: number | ((prev: number) => number)) => {
-    _setCurrentIdx((prev) => {
-      const chs = chaptersRef.current;
-      if (chs.length === 0) return 0;
-      const rawNext = typeof idx === 'function' ? (idx as (prev: number) => number)(prev) : idx;
-      const next = Math.max(0, Math.min(rawNext, chs.length - 1));
-      persistSelectedChapter(chs[next]);
-      return next;
-    });
-  }, [persistSelectedChapter]);
+    const chs = chaptersRef.current;
+    if (chs.length === 0) return;
+    // 同步计算 next（用 ref 取最新值）。URL 写入不在点击处理器里做——
+    // state 先变 / URL 后变的窗口会被 URL 同步 effect 用旧 URL 回写（章节被弹回），
+    // 统一由下方 state→URL effect 在渲染后写 URL。
+    const rawNext = typeof idx === 'function' ? (idx as (prev: number) => number)(currentIdxRef.current) : idx;
+    const next = Math.max(0, Math.min(rawNext, chs.length - 1));
+    (window as unknown as { __t2?: unknown }).__t2 = { f: 'next', next, at: Date.now() };
+    _setCurrentIdx(next);
+  }, []);
+
+  // state→URL：当前章变化时在渲染后同步 URL（可分享/刷新不丢）。
+  // 幂等（同章不重复写），与 URL→state 的同步 effect 互不触发。
+  const lastPersistedIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    const ch = chapters[currentIdx];
+    if (!ch) return;
+    if (lastPersistedIdRef.current === ch.id) return;
+    lastPersistedIdRef.current = ch.id;
+    persistSelectedChapter(ch);
+  }, [chapters, currentIdx, persistSelectedChapter]);
 
   // 延迟选中：记录待选 chapter id，chapters 更新后在 effect 中选中
   // （H15：新建章节后立即 setCurrentIdx 会因 chaptersRef 未更新被 clamp 到旧最后一章）
@@ -182,11 +197,10 @@ export function useStoryNavigation(): StoryNavigation {
         : chs.findIndex((chapter) => chapter.chapter_number === chapterNumber);
       const targetIdx = requestedIdx >= 0 ? requestedIdx : Math.max(0, chs.length - 1);
       _setCurrentIdx(targetIdx);
-      persistSelectedChapter(chs[targetIdx]);
-      // 已在同一作品路由（刷新/直达恢复）时 replace，避免历史堆积
+      // URL 保持由 state→URL effect 同步，这里只导航到作品路由
       const sameStoryRoute = location.pathname === `/story/${s.id}`;
       withViewTransition(() => navigate(
-        `/story/${s.id}${chs[targetIdx] ? `?chapter=${chs[targetIdx].chapter_number}` : ''}`,
+        `/story/${s.id}`,
         { replace: sameStoryRoute },
       ));
     } finally {
@@ -221,6 +235,7 @@ export function useStoryNavigation(): StoryNavigation {
   }, [navigate]);
 
   // ── /story/:id 直达恢复（刷新/分享链接/旧 hash 链接） ──
+  const restoreStartedRef = useRef(false);
   useEffect(() => {
     if (view !== 'write') return;
     if (routeStoryId == null) {
@@ -231,33 +246,34 @@ export function useStoryNavigation(): StoryNavigation {
       ? Number(searchParams.get('chapter'))
       : parseChapterNumberHash();
 
-    // 已在看这本书：仅按 URL 参数切换章节
-    if (story && story.id === routeStoryId) {
-      if (paramChapter != null && chapters.length > 0) {
-        const idx = chapters.findIndex((c) => c.chapter_number === paramChapter);
-        if (idx >= 0 && idx !== currentIdx) _setCurrentIdx(idx);
-      }
-      return;
-    }
-
-    let cancelled = false;
+    // 已在看这本书：URL 参数不再回写 currentIdx。
+    // state→URL（点击写 URL）与 URL→state 双向下发会互相触发产生竞态
+    // （曾复现：点击章节被 URL 同步用旧值弹回原章，要点两次）。
+    // URL 参数只在「进入作品/刷新」时恢复一次（见下方 restoreStartedRef 分支）。
+    if (story && story.id === routeStoryId) return;
+    // 首次进入该书：只触发一次恢复加载（StrictMode 双执行 effect 会重复发起，
+    // 两个 enterStory 并发写 URL/状态会造成竞态——有的跑成首页、有的卡兜底）。
+    // 注意：不要用 cleanup 的 cancelled 标志做“取消跳首页”——StrictMode 模拟
+    // 卸载会把它置 true，导致恢复被误判为失败而被踢回首页（曾复现）。
+    if (restoreStartedRef.current) return;
+    restoreStartedRef.current = true;
     (async () => {
       try {
         const stories = await listStories();
         const target = stories.find((s) => s.id === routeStoryId);
-        if (!target || cancelled) {
+        if (!target) {
           navigate('/', { replace: true });
           return;
         }
         await enterStory(target, paramChapter ?? undefined);
-      } catch {
-        if (!cancelled) navigate('/', { replace: true });
+      } catch (err) {
+        console.error('直达恢复失败', err);
+        navigate('/', { replace: true });
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [view, routeStoryId, searchParams]);
+    // 依赖不含 currentIdx：URL→state 只在进入作品时执行一次（restoreStartedRef 守卫），
+    // 在书内 URL 参数变化不回写 currentIdx，与 state→URL（persistSelectedChapter）解耦。
+  }, [view, routeStoryId, searchParams, story, chapters]);
 
   // ── /workflow/:id 直达恢复 ──
   useEffect(() => {

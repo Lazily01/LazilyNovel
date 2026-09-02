@@ -17,6 +17,12 @@ export interface GraphStatus {
   total_entities: number;
   edge_count: number;
   synced_chapter_numbers: number[];
+  /** 分析引擎正在抽取（世界观/记忆同步进行中；仅真 running，暂停不算） */
+  analyzing: boolean;
+  /** 当前任务状态：running / paused / null */
+  task_status?: string | null;
+  /** 最近一次任务终态：completed / completed_with_errors / paused / cancelled */
+  last_status?: string | null;
 }
 
 export interface ForeshadowingItem {

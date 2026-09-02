@@ -15,6 +15,9 @@ export interface RefImagesResponse {
   max: number;
 }
 
+/** 参考图来源（RefImagesResponse.source 的具名别名）。 */
+export type RefSource = NonNullable<RefImagesResponse['source']>;
+
 // ─── 故事级 ───────────────────────────────
 export function listStoryRefs(storyId: number): Promise<RefImagesResponse> {
   return request(`/api/stories/${storyId}/ref-images`);

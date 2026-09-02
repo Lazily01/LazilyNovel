@@ -34,7 +34,7 @@ import {
   Search,
   Loader2,
 } from 'lucide-react';
-import type { Chapter, Volume } from '../api';
+import type { Chapter, Volume } from '../lib/api';
 import {
   replaceInChapters,
   searchChapters,
@@ -609,16 +609,6 @@ function VolumeNode({
     () => [...chapters].sort((a, b) => a.chapter_number - b.chapter_number),
     [chapters],
   );
-  // 已写 / 待写分组：建书会预建空章占位，待写章折叠为一条，防刷屏
-  const writtenChapters = useMemo(
-    () => sortedChapters.filter((c) => (c.novel_content ?? '').trim().length > 0),
-    [sortedChapters],
-  );
-  const pendingChapters = useMemo(
-    () => sortedChapters.filter((c) => !(c.novel_content ?? '').trim()),
-    [sortedChapters],
-  );
-  const [showPending, setShowPending] = useState(false);
 
   const commitRename = () => {
     const title = tmpTitle.trim();
@@ -727,7 +717,9 @@ function VolumeNode({
                 </button>
               ) : (
                 <div className="space-y-0.5">
-                  {writtenChapters.map((chapter) => (
+                  {/* 全部章节平铺：目录即现实（规划与实体分离，无预建空章），
+                      点击即切换，当前章高亮。 */}
+                  {sortedChapters.map((chapter) => (
                     <ChapterRow
                       key={chapter.id}
                       chapter={chapter}
@@ -739,33 +731,6 @@ function VolumeNode({
                       onDelete={onDeleteChapter}
                     />
                   ))}
-                  {pendingChapters.length > 0 && (
-                    <>
-                      <button
-                        onClick={() => setShowPending((v) => !v)}
-                        className="w-full text-left text-[11px] text-stone-400 hover:text-emerald-600 px-2 py-1 rounded transition"
-                      >
-                        {showPending ? '▾' : '▸'} 待写 {pendingChapters.length} {unit}
-                        （第{pendingChapters[0].chapter_number}~{pendingChapters[pendingChapters.length - 1].chapter_number}章）
-                      </button>
-                      {showPending && (
-                        <div className="space-y-0.5 opacity-50 hover:opacity-100">
-                          {pendingChapters.map((chapter) => (
-                            <ChapterRow
-                              key={chapter.id}
-                              chapter={chapter}
-                              unit={unit}
-                              active={chapter.id === currentChapterId}
-                              synced={syncedChapters?.has(chapter.chapter_number) ?? false}
-                              onPick={onPickChapter}
-                              onRename={onRenameChapter}
-                              onDelete={onDeleteChapter}
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </>
-                  )}
                 </div>
               )}
             </motion.div>
@@ -869,7 +834,7 @@ function ChapterRow({
 
       {synced && !renaming && (
         <span
-          className="shrink-0 text-[9px] leading-none px-1 py-0.5 rounded-full bg-emerald-50 text-emerald-600 font-medium"
+          className="wp2-slip-synced shrink-0 text-[9px] leading-none px-1 py-0.5 rounded-full bg-emerald-50 text-emerald-600 font-medium"
           title="已同步到作品记忆（AI 可检索此章节）"
         >
           已记忆
@@ -877,7 +842,7 @@ function ChapterRow({
       )}
 
       {!renaming && (
-        <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 shrink-0">
+        <div className="wp2-slip-ops opacity-0 group-hover:opacity-100 flex items-center gap-0.5 shrink-0">
           <button
             onClick={(event) => {
               event.stopPropagation();

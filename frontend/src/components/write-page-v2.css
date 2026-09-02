@@ -135,6 +135,15 @@
 .wp2-slip-item.on::before { background: var(--wp2-verm); box-shadow: 0 0 0 3px rgb(185 28 28 / 0.12); }
 .wp2-slip-item.is-drag { background: var(--c-surface); box-shadow: var(--hv2-shadow-3); }
 .wp2-slip-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+
+/* 章签自适应：面板宽度可拖拽，窄时收起次要元素（容器查询，不跟随视口） */
+.wp2-rack { container-type: inline-size; }
+@container (max-width: 250px) {
+  .wp2-slip-ops { display: none; }
+}
+@container (max-width: 210px) {
+  .wp2-slip-synced { display: none; }
+}
 .wp2-rack-foot { border-top: 1px solid var(--c-border); padding: 10px 14px; flex-shrink: 0; }
 .wp2-rack-foot-btn {
   width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
@@ -259,8 +268,7 @@
 .wp2-page-btn.go:hover { color: var(--c-brand); }
 .wp2-page-btn:disabled { opacity: 0.3; cursor: not-allowed; }
 
-/* ─── 右：朱批案（AI 助手） ──────────────────────── */
-.wp2-seal-ai {
+/* ─── 右：朱批案（AI 助手） ──────────────────────── */.wp2-seal-ai {
   width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex-shrink: 0;
   background: linear-gradient(160deg, var(--c-brand-hover), var(--c-brand)); color: #ecfdf5;
   box-shadow: 0 4px 12px rgb(10 122 77 / 0.3);
@@ -324,11 +332,11 @@
   border-color: rgb(185 28 28 / 0.35); color: var(--wp2-verm);
   background: var(--wp2-verm-faint); transform: translateX(3px);
 }
-/* 输入区 */
+/* 输入区（内部携带工具行：选择提示词/模型/发送） */
 .wp2-chat-input {
-  display: flex; align-items: flex-end; gap: 8px;
-  border: 1.5px solid var(--c-border); border-radius: 12px; background: var(--c-surface-soft);
-  padding: 9px 10px 9px 14px;
+  display: flex; flex-direction: column; gap: 7px;
+  border: 1.5px solid var(--c-border); border-radius: 14px; background: #fbfaf4;
+  padding: 10px 12px 7px 15px;
   transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
 }
 .wp2-chat-input:focus-within { border-color: var(--c-brand); background: var(--c-surface); box-shadow: 0 0 0 3px var(--c-brand-faint); }
@@ -647,3 +655,53 @@
 .bp-settings-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .bp-settings-label { font-size: 12px; color: var(--c-text-soft); margin-right: 4px; }
 .bp-settings-ops { gap: 8px; }
+
+/* ─── 输入框内工具行：选择提示词 + 模型切换器 + 发送 ─── */
+.wp2-chat-model-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding-right: 4px;
+}
+.wp2-chat-model-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--c-border); background: var(--c-surface); border-radius: 999px;
+  padding: 4px 12px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.02em;
+  color: var(--c-text-soft); cursor: pointer; font-family: inherit;
+  transition: color 0.16s var(--hv2-ease), border-color 0.16s var(--hv2-ease);
+}
+.wp2-chat-model-btn:hover { color: var(--c-text); border-color: var(--c-border-strong); }
+.wp2-chat-model-btn.model { background: var(--c-surface-soft); }
+.wp2-model-picker { position: relative; }
+.wp2-model-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-brand); flex: 0 0 auto; }
+.wp2-model-menu {
+  position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 30;
+  min-width: 230px; background: var(--c-surface); border: 1px solid var(--c-border-strong);
+  border-radius: 10px; box-shadow: var(--hv2-shadow-3);
+  overflow: hidden; padding: 5px 0; max-height: 260px; overflow-y: auto;
+}
+.wp2-model-menu-t {
+  padding: 6px 14px 4px; font-size: 10.5px; color: var(--c-text-mute); letter-spacing: 0.04em;
+}
+.wp2-model-menu button {
+  width: 100%; display: flex; align-items: center; gap: 9px;
+  padding: 8px 14px; font-size: 12px; color: var(--c-text-soft); background: none; border: none;
+  cursor: pointer; text-align: left; font-family: inherit;
+}
+.wp2-model-menu button:hover { background: var(--c-surface-soft); color: var(--c-text); }
+.wp2-model-menu button.on { color: var(--c-brand-hover); font-weight: 600; }
+.wp2-model-menu-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wp2-model-menu-model { font-size: 10.5px; color: var(--c-text-mute); }
+
+/* 圆形发送按钮 */
+.wp2-chat-send {
+  flex: 0 0 auto; width: 34px; height: 34px; border-radius: 50%; border: none;
+  background: var(--c-brand); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  transition: background 0.16s var(--hv2-ease), transform 0.16s var(--hv2-ease), opacity 0.16s;
+}
+.wp2-chat-send:hover { background: var(--c-brand-hover); transform: translateY(-1px); }
+.wp2-chat-send:active { transform: scale(0.95); }
+.wp2-chat-send:disabled { opacity: 0.35; cursor: not-allowed; transform: none; }
+.wp2-chat-send.stop {
+  background: rgb(239 68 68 / 0.85);
+}
+.wp2-chat-send.stop:hover { background: var(--c-danger); }

@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { errorMessage } from '../lib/errors';
 import {
   createNextChapter,
   deleteChapter,
@@ -17,8 +18,8 @@ import {
   listChapters,
   type Chapter,
   type Volume,
-} from '../api';
-import type { Story } from '../api';
+} from '../lib/api';
+import type { Story } from '../lib/api';
 
 interface ConfirmState {
   title?: string;
@@ -76,8 +77,8 @@ export function useChapterCRUD({
         const newCh = await createNextChapter(story.id);
         pendingSelectId.current = newCh.id;
         setChapters((prev) => [...prev, newCh]);
-      } catch (err: any) {
-        toast.error('创建下一章失败', { description: err.message });
+      } catch (err) {
+        toast.error('创建下一章失败', { description: errorMessage(err) });
       } finally {
         setCreatingChapter(false);
       }
@@ -104,8 +105,8 @@ export function useChapterCRUD({
             setChapters(remaining);
             setCurrentIdx(Math.min(currentIdx, remaining.length - 1));
           }
-        } catch (err: any) {
-          toast.error('删除失败', { description: err.message });
+        } catch (err) {
+          toast.error('删除失败', { description: errorMessage(err) });
         }
       },
     });
@@ -117,8 +118,8 @@ export function useChapterCRUD({
       const newCh = await createNextChapter(story.id, volumeId);
       pendingSelectId.current = newCh.id;
       setChapters((prev) => [...prev, newCh]);
-    } catch (err: any) {
-      toast.error('新建章节失败', { description: err.message });
+    } catch (err) {
+      toast.error('新建章节失败', { description: errorMessage(err) });
     }
   }, [story, setChapters, setCurrentIdx]);
 
@@ -126,8 +127,8 @@ export function useChapterCRUD({
     try {
       const updated = await updateChapterMeta(ch.id, { title });
       setChapters((prev) => prev.map((c) => (c.id === ch.id ? { ...c, title: updated.title } : c)));
-    } catch (err: any) {
-      toast.error('重命名失败', { description: err.message });
+    } catch (err) {
+      toast.error('重命名失败', { description: errorMessage(err) });
     }
   }, [setChapters]);
 
@@ -151,8 +152,8 @@ export function useChapterCRUD({
               setCurrentIdx(Math.min(currentIdx, remaining.length - 1));
             return remaining;
           });
-        } catch (err: any) {
-          toast.error('删除失败', { description: err.message });
+        } catch (err) {
+          toast.error('删除失败', { description: errorMessage(err) });
         }
       },
     });
@@ -172,8 +173,8 @@ export function useChapterCRUD({
       })));
       const map = new Map(updated.map((c) => [c.id, c]));
       setChapters((prev) => prev.map((c) => map.get(c.id) ?? c));
-    } catch (err: any) {
-      toast.error('排序失败', { description: err.message });
+    } catch (err) {
+      toast.error('排序失败', { description: errorMessage(err) });
       const chs = await listChapters(story.id);
       setChapters(chs);
     }

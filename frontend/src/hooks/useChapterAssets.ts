@@ -11,12 +11,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
-  getCharacters,
-  saveCharacters,
+  getChapterCharacters,
+  saveChapterCharacters,
   resetChapterCharacters,
-  getChapterRefImages,
-  addChapterRefImage,
-  deleteChapterRefImage,
+  listChapterRefs,
+  uploadChapterRef,
+  deleteChapterRef,
   getChapterAssetGroup,
   setChapterAssetGroup,
   type Chapter,
@@ -24,7 +24,7 @@ import {
   type RefSource,
   type RefImage,
   type AssetGroup,
-} from '../api';
+} from '../lib/api';
 
 interface UseChapterAssetsReturn {
   charText: string;
@@ -93,13 +93,13 @@ export function useChapterAssets(chapter: Chapter | null): UseChapterAssetsRetur
         setAssetGroups(r.groups);
         setSelectedAssetGroupId(r.selected_group_id ?? null);
       }).catch(() => {});
-      getChapterRefImages(chapter.id).then((r) => {
+      listChapterRefs(chapter.id).then((r) => {
         if (chapterLoadRequestRef.current !== requestId) return;
         setRefImages(r.images);
         setRefSource(r.source ?? (r.images.length ? 'chapter' : 'none'));
         setRefMax(r.max);
       }).catch(() => {});
-      getCharacters(chapter.id).then((r) => {
+      getChapterCharacters(chapter.id).then((r) => {
         if (chapterLoadRequestRef.current !== requestId) return;
         setCharText(r.characters || '');
         setCharSource(r.source);
@@ -110,8 +110,8 @@ export function useChapterAssets(chapter: Chapter | null): UseChapterAssetsRetur
   // 刷新角色和参考图（设定组切换后）
   const refreshAfterAssetChange = useCallback(async (chapterId: number) => {
     const [chars, refs] = await Promise.all([
-      getCharacters(chapterId),
-      getChapterRefImages(chapterId),
+      getChapterCharacters(chapterId),
+      listChapterRefs(chapterId),
     ]);
     setCharText(chars.characters || '');
     setCharSource(chars.source);
@@ -132,7 +132,7 @@ export function useChapterAssets(chapter: Chapter | null): UseChapterAssetsRetur
     if (!chapter) return;
     setCharSaving(true);
     try {
-      await saveCharacters(chapter.id, charDraft);
+      await saveChapterCharacters(chapter.id, charDraft);
       setCharText(charDraft);
       setCharSource('chapter');
       setCharEditing(false);
@@ -148,7 +148,7 @@ export function useChapterAssets(chapter: Chapter | null): UseChapterAssetsRetur
     if (!chapter) return;
     try {
       await resetChapterCharacters(chapter.id);
-      const r = await getCharacters(chapter.id);
+      const r = await getChapterCharacters(chapter.id);
       setCharText(r.characters || '');
       setCharSource(r.source);
     } catch { /* ignore */ }
@@ -157,7 +157,7 @@ export function useChapterAssets(chapter: Chapter | null): UseChapterAssetsRetur
   // ── 参考图管理 ──
   const uploadRef = useCallback(async (b64: string) => {
     if (!chapter) return;
-    const r = await addChapterRefImage(chapter.id, b64);
+    const r = await uploadChapterRef(chapter.id, b64);
     setRefImages(r.images);
     setRefSource(r.source ?? 'chapter');
     setRefMax(r.max);
@@ -165,7 +165,7 @@ export function useChapterAssets(chapter: Chapter | null): UseChapterAssetsRetur
 
   const removeRef = useCallback(async (filename: string) => {
     if (!chapter) return;
-    const r = await deleteChapterRefImage(chapter.id, filename);
+    const r = await deleteChapterRef(chapter.id, filename);
     setRefImages(r.images);
     setRefSource(r.source ?? (r.images.length ? 'chapter' : 'none'));
     setRefMax(r.max);

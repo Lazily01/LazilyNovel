@@ -11,6 +11,7 @@ interface Props {
 
 export function ProgressBlock({ title, hint, progress, onAbort, abortLabel }: Props) {
   const pct = Math.round(Math.min(progress, 100));
+  const starting = pct < 5;
   return (
     <div className="flex flex-col items-center justify-center py-20 text-center">
       <Loader2 size={28} className="mb-4 animate-spin text-emerald-500" />
@@ -20,11 +21,11 @@ export function ProgressBlock({ title, hint, progress, onAbort, abortLabel }: Pr
         <div className="h-2 w-full overflow-hidden rounded-full bg-stone-100">
           <div
             className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-emerald-500 transition-all duration-700"
-            style={{ width: `${pct}%` }}
+            style={{ width: `${starting ? 0 : Math.max(4, pct)}%` }}
           />
         </div>
         <div className="mt-1.5 text-[11px] font-medium text-stone-400">
-          正在构思中… {pct}%
+          {starting ? '正在构思中…' : `已完成 ${pct}%`}
         </div>
       </div>
       {onAbort && (

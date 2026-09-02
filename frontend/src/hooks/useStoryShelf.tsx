@@ -18,7 +18,7 @@ import {
   uploadStoryCover,
   type Story,
   type CreateStoryPayload,
-} from '../api';
+} from '../lib/api';
 import NewStoryDialog from '../components/NewStoryDialog';
 import ImportNovelDialog from '../components/ImportNovelDialog';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -128,7 +128,7 @@ export function useStoryShelf(onSelectStory: (s: Story) => void) {
       reader.onload = async () => {
         try {
           const b64 = (reader.result as string).split(',')[1];
-          const coverPath = await uploadStoryCover(storyId, b64);
+          const { cover_image: coverPath } = await uploadStoryCover(storyId, b64);
           setStories((prev) =>
             prev.map((s) => (s.id === storyId ? { ...s, cover_image: coverPath } : s)),
           );

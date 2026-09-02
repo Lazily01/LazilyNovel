@@ -8,6 +8,8 @@ export interface ScriptCreatePayload {
   genre?: string;
   episodes?: number;
   minutes_per_episode?: number;
+  /** 改编模式：源长篇作品 id，骨架生成时注入原著原料 */
+  source_story_id?: number | null;
 }
 
 export interface QualityGate {
@@ -32,6 +34,8 @@ export interface ScriptOutlineResult {
   passed: boolean;
   gates: QualityGate[];
   violations: QualityGate[];
+  /** 骨架生成进度 0-100（任务中心进度条用） */
+  progress: number;
 }
 
 export function getScriptOutline(storyId: number): Promise<ScriptOutlineResult> {

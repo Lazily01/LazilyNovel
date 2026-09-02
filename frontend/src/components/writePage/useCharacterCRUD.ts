@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { streamAIChat } from '../../api';
+import { streamAIChat } from '../../lib/api';
 import {
   getGraphStatus,
   listGraphCharacters,

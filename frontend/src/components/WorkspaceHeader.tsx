@@ -8,9 +8,8 @@
  * 状态全部由父组件传入（本组件只渲染、不持久化任何 state）。
  */
 import { useState } from 'react';
-import { Check, Download, LogOut, Palette, Lock, X, Map, Activity } from 'lucide-react';
-import { toast } from 'sonner';
-import { exportStory, type Chapter, type Story } from '../api';
+import { Check, Focus, LogOut, Palette, Lock, X, Map, Activity } from 'lucide-react';
+import { type Chapter, type Story } from '../lib/api';
 import { metaLabel } from '../storyMeta';
 import { SKIN_OPTIONS, type Skin } from '../useSkin';
 import { getStoryStyle, type StyleConstraint } from '../lib/api/styleSample';
@@ -63,6 +62,9 @@ interface Props {
   onSkinChange: (skin: Skin) => void;
   skinMenuOpen: boolean;
   onToggleSkinMenu: (open: boolean) => void;
+  /** 专注模式（顶栏按钮 + 写作页共用） */
+  focus?: boolean;
+  onToggleFocus?: () => void;
 }
 
 export default function WorkspaceHeader({
@@ -78,6 +80,8 @@ export default function WorkspaceHeader({
   onSkinChange,
   skinMenuOpen,
   onToggleSkinMenu,
+  focus = false,
+  onToggleFocus,
 }: Props) {
   const metaPills = buildMetaPills(story);
   // 文风详情弹窗（点击「文风已锁定」标签打开）
@@ -104,14 +108,8 @@ export default function WorkspaceHeader({
     }
   };
 
-  const handleExport = async () => {
-    if (!story) return;
-    try {
-      await exportStory(story);
-      toast.success('导出已开始下载');
-    } catch (err: unknown) {
-      toast.error('导出失败', { description: err instanceof Error ? err.message : '未知错误' });
-    }
+  const handleFocus = () => {
+    onToggleFocus?.();
   };
 
   return (
@@ -214,13 +212,13 @@ export default function WorkspaceHeader({
         )}
 
         <button
-          onClick={handleExport}
-          disabled={!story}
-          className="wp2-cta"
-          title="把当前作品打包导出 zip"
+          onClick={handleFocus}
+          disabled={!onToggleFocus}
+          className={`wp2-cta ${focus ? 'on' : ''}`}
+          title={focus ? '退出专注模式（只留纸面）' : '专注模式：隐藏目录与AI副笔，只留纸面'}
         >
-          <Download size={13} />
-          {!isMobile && '导出'}
+          <Focus size={13} />
+          {!isMobile && (focus ? '退出专注' : '专注')}
         </button>
 
         <span className="wp2-chap-pill">

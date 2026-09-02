@@ -254,7 +254,7 @@ export default function TimelinePage() {
         setScrollTop(timelineContainerRef.current.scrollTop)
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [])
 
   // Filtered swimlane persons (above min threshold)

@@ -2,6 +2,7 @@ import { useState } from "react"
 import { useParams } from "react-router-dom"
 import { BookOpen, Gauge, Loader2, MessageSquare, RefreshCw, ScanEye, User, Waves } from "lucide-react"
 import { toast } from "sonner"
+import { errorMessage } from "../../lib/errors"
 import { extractStyle, type StyleProfile } from "../api/client"
 
 /** 文风页：采样前中后章节，提取7维文风画像（语调/节奏/视角/对话/描写/句式/避讳）。 */
@@ -17,8 +18,8 @@ export default function StylePage() {
       const res = await extractStyle(novelId)
       setStyle(res.style)
       toast.success("文风分析完成")
-    } catch (e: any) {
-      toast.error(e?.message || "文风分析失败")
+    } catch (e) {
+      toast.error(errorMessage(e, "文风分析失败"))
     } finally {
       setExtracting(false)
     }

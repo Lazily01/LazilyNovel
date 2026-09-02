@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock } from 'lucide-react';
 import {
   EditorCommand,
@@ -9,7 +9,7 @@ import {
   type EditorInstance,
   type JSONContent,
 } from 'novel';
-import type { AIAction, Chapter } from '../../api';
+import type { AIAction, Chapter } from '../../lib/api';
 import { SelectionAIBubble, type SelectionSnapshot } from '../SelectionAIBubble';
 import { AIInlineCard } from '../AIInlineCard';
 import { TopBar } from './AssistantPanels';
@@ -98,6 +98,25 @@ export default function WritePageEditor({
 }: WritePageEditorProps) {
   const [showHistory, setShowHistory] = useState(false);
 
+  // 章节切换：EditorRoot 不再随章节 id 重挂载（tiptap 初始化 ~1s，会阻塞整个
+  // App commit——连续切章明显卡顿）。实例复用，内容用 setContent 切换：
+  // emitUpdate=false 不触发 onUpdate，避免以错误章节 id 保存。
+  const lastContentChapterIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    const editor = editorInstance;
+    if (!editor) return;
+    if (lastContentChapterIdRef.current === currentChapter.id) return;
+    lastContentChapterIdRef.current = currentChapter.id;
+    try {
+      editor.commands.setContent(
+        (currentChapter.novel_content ?? '<p></p>') as unknown as JSONContent,
+        false,
+      );
+    } catch {
+      /* setContent 失败不阻塞渲染（旧内容仍在，可手动切回） */
+    }
+  }, [editorInstance, currentChapter.id, currentChapter.novel_content]);
+
   return (
     <div className="h-full flex flex-col min-w-0 rounded-xl border border-[var(--c-border)] shadow-[var(--hv2-shadow-2)] overflow-hidden skin-surface">
       <TopBar
@@ -130,7 +149,7 @@ export default function WritePageEditor({
               <Clock size={13} /> 历史版本
             </button>
           </div>
-          <EditorRoot key={`${currentChapter.id}:${reloadKey}`}>
+          <EditorRoot key={`editor:${reloadKey}`}>
             <EditorContent
               extensions={editorExtensions}
               initialContent={(currentChapter.novel_content ?? '<p></p>') as unknown as JSONContent}

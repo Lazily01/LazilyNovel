@@ -40,13 +40,13 @@ export default function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/30 backdrop-blur-[2px] p-4"
+      className="app-modal-mask z-[100]"
       onClick={onCancel}
     >
       <div
         role="dialog"
         aria-modal="true"
-        className="w-full max-w-sm rounded-xl bg-white border border-stone-200 shadow-2xl overflow-hidden"
+        className="app-modal-panel w-full max-w-sm rounded-xl bg-white border border-stone-200 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 pt-5 pb-3 flex items-start gap-3">

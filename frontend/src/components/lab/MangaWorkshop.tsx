@@ -11,6 +11,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Download, ImageIcon, Loader2, Pencil, RefreshCw, Square, X, Check } from 'lucide-react';
 import { toast } from 'sonner';
+import { errorMessage } from '../../lib/errors';
 import { listStories, type Story } from '../../lib/api/stories';
 import { listChapters, getColorMode, setColorMode, getImageCount, setImageCount, type Chapter, type ColorMode } from '../../lib/api/chapters';
 import {
@@ -107,8 +108,8 @@ export default function MangaWorkshop({ onBack }: Props) {
       setScenes(s);
       toast.success(`已提取 ${s.length} 个分镜`);
       setPhase('scenes');
-    } catch (err: any) {
-      setError(err?.message ?? '分镜提取失败');
+    } catch (err) {
+      setError(errorMessage(err, '分镜提取失败'));
       setPhase('scenes');
     }
   };
@@ -134,8 +135,8 @@ export default function MangaWorkshop({ onBack }: Props) {
     try {
       await updateScenes(chapterId, list);
       toast.success('分镜已保存');
-    } catch (err: any) {
-      toast.error(err?.message ?? '分镜保存失败');
+    } catch (err) {
+      toast.error(errorMessage(err, '分镜保存失败'));
     } finally {
       setSavingScenes(false);
     }
@@ -149,9 +150,9 @@ export default function MangaWorkshop({ onBack }: Props) {
       await setImageCount(chapterId, count);
       setScenes([]);
       setImages([]);
-    } catch (err: any) {
+    } catch (err) {
       setImageCountState(prev);
-      toast.error(err?.message ?? '保存张数失败');
+      toast.error(errorMessage(err, '保存张数失败'));
     }
   };
 
@@ -160,8 +161,8 @@ export default function MangaWorkshop({ onBack }: Props) {
     setColorModeState(mode);
     try {
       await setColorMode(chapterId, mode);
-    } catch (err: any) {
-      toast.error(err?.message ?? '保存颜色模式失败');
+    } catch (err) {
+      toast.error(errorMessage(err, '保存颜色模式失败'));
     }
   };
 
@@ -176,27 +177,48 @@ export default function MangaWorkshop({ onBack }: Props) {
     setProgress(null);
     try {
       for await (const ev of generateMangaStream(chapterId, controller.signal)) {
-        let data: any;
+        // SSE 各事件共用的负载形状（progress/image/error 字段互斥）
+        interface MangaEventPayload {
+          current?: number;
+          total?: number;
+          prompt?: string | null;
+          id?: number;
+          image_number?: number;
+          image_path?: string;
+          error?: string;
+        }
+        let data: MangaEventPayload;
         try {
           data = JSON.parse(ev.data);
         } catch {
           continue;
         }
         switch (ev.event) {
-          case 'progress':
-            setProgress({ current: data.current, total: data.total, prompt: data.prompt });
+          case 'progress': {
+            if (typeof data.current !== 'number' || typeof data.total !== 'number') break;
+            setProgress({ current: data.current, total: data.total, prompt: data.prompt ?? undefined });
             break;
-          case 'image':
+          }
+          case 'image': {
+            if (
+              typeof data.id !== 'number' ||
+              typeof data.image_number !== 'number' ||
+              typeof data.image_path !== 'string'
+            ) {
+              break;
+            }
+            const { id, image_number, image_path } = data;
             setImages((prev) => {
-              const next = prev.filter((i) => i.image_number !== data.image_number);
+              const next = prev.filter((i) => i.image_number !== image_number);
               return [...next, {
-                id: data.id,
-                image_number: data.image_number,
-                image_path: data.image_path,
+                id,
+                image_number,
+                image_path,
                 prompt: data.prompt ?? null,
               }].sort((a, b) => a.image_number - b.image_number);
             });
             break;
+          }
           case 'done':
             toast.success('漫画生成完成');
             break;
@@ -205,8 +227,8 @@ export default function MangaWorkshop({ onBack }: Props) {
             break;
         }
       }
-    } catch (err: any) {
-      if (err?.name !== 'AbortError') setError(err?.message ?? '生成中断');
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) setError(errorMessage(err, '生成中断'));
     } finally {
       abortRef.current = null;
       setProgress(null);
@@ -239,8 +261,8 @@ export default function MangaWorkshop({ onBack }: Props) {
           .sort((a, b) => a.image_number - b.image_number),
       );
       toast.success(`第 ${imageNumber} 格已重绘`);
-    } catch (err: any) {
-      toast.error(err?.message ?? '重绘失败');
+    } catch (err) {
+      toast.error(errorMessage(err, '重绘失败'));
     } finally {
       setRegenerating(null);
     }

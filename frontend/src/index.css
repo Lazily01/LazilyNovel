@@ -171,10 +171,25 @@
   --c-brand-soft: #d1fae5;
   --c-brand-faint: #ecfdf5;
 
+  /* 品牌辅助（睡熊奶茶棕：logo/情感点缀，非功能操作色） */
+  --c-brand-brown: #8a5a32;
+  --c-brand-brown-hover: #74491f;
+  --c-brand-brown-soft: #f3e9dc;
+
   /* 状态色 */
   --c-danger: #ef4444;
   --c-warning: #f59e0b;
   --c-info: #3b82f6;
+}
+
+/* 无障碍：用户系统减弱动效时全站熄火（qiaomu 口动效兜底） */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 html, body, #root {
@@ -349,6 +364,34 @@ h1, h2, h3, h4 {
 }
 .animate-message-in {
   animation: message-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ─── 通用弹窗动效：遮罩淡入淡出 + 卡片上浮，支持出场动画与 reduced-motion ─── */
+.app-modal-mask {
+  position: fixed; inset: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: center;
+  background: rgb(0 0 0 / 0.3); backdrop-filter: blur(2px);
+  padding: 16px;
+  animation: modal-mask-in 0.18s ease both;
+}
+.app-modal-mask.closing { animation: modal-mask-out 0.18s ease both; }
+.app-modal-panel {
+  animation: modal-panel-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.app-modal-panel.closing { animation: modal-panel-out 0.18s ease both; }
+@keyframes modal-mask-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes modal-mask-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes modal-panel-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes modal-panel-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to   { opacity: 0; transform: translateY(8px) scale(0.99); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-modal-mask, .app-modal-mask.closing,
+  .app-modal-panel, .app-modal-panel.closing { animation: none; }
 }
 
 /* ─── 空状态示例问题：依次错峰淡入上移 ─── */

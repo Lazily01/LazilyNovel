@@ -20,20 +20,62 @@ export interface ImportNovelResult {
 }
 
 // ─── 导出 ────────────────────────────────────────────
+// 底层：取导出 Blob。下载触发版（exportStory 等）在下方。
 
-export async function exportStory(id: number): Promise<Blob> {
+export async function fetchStoryExportBlob(id: number): Promise<Blob> {
   const res = await requestRaw(`/api/stories/${id}/export`, { method: 'GET' });
   return res.blob();
 }
 
-export async function exportStoryMarkdown(id: number): Promise<Blob> {
+export async function fetchStoryMarkdownBlob(id: number): Promise<Blob> {
   const res = await requestRaw(`/api/stories/${id}/export/markdown`, { method: 'GET' });
   return res.blob();
 }
 
-export async function exportStoryTxt(id: number): Promise<Blob> {
+export async function fetchStoryTxtBlob(id: number): Promise<Blob> {
   const res = await requestRaw(`/api/stories/${id}/export/txt`, { method: 'GET' });
   return res.blob();
+}
+
+type StoryLike = number | { id: number; title?: string };
+
+function safeFileName(storyOrId: StoryLike): string {
+  const id = typeof storyOrId === 'number' ? storyOrId : storyOrId.id;
+  return typeof storyOrId === 'object' && storyOrId.title
+    ? storyOrId.title.replace(/[\\/:*?"<>|]/g, '_')
+    : `story_${id}`;
+}
+
+function triggerDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  // 延迟释放，避免部分浏览器下载尚未启动就撤销URL
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** 导出故事为 zip 并触发浏览器下载。 */
+export async function exportStory(storyOrId: StoryLike): Promise<void> {
+  const blob = await fetchStoryExportBlob(typeof storyOrId === 'number' ? storyOrId : storyOrId.id);
+  triggerDownload(blob, `${safeFileName(storyOrId)}_懒人写作.zip`);
+}
+
+/** 导出故事为 Markdown 并触发浏览器下载。 */
+export async function exportStoryAsMarkdown(storyOrId: StoryLike): Promise<void> {
+  const id = typeof storyOrId === 'number' ? storyOrId : storyOrId.id;
+  const blob = await fetchStoryMarkdownBlob(id);
+  triggerDownload(blob, `${safeFileName(storyOrId)}.md`);
+}
+
+/** 导出故事为纯文本并触发浏览器下载。 */
+export async function exportStoryAsTxt(storyOrId: StoryLike): Promise<void> {
+  const id = typeof storyOrId === 'number' ? storyOrId : storyOrId.id;
+  const blob = await fetchStoryTxtBlob(id);
+  triggerDownload(blob, `${safeFileName(storyOrId)}.txt`);
 }
 
 // ─── 导入 ────────────────────────────────────────────

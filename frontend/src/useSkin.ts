@@ -1,8 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
+import { LS_KEYS, lsGetString, lsSetString } from './lib/persist';
 
 export type Skin = 'light' | 'sepia' | 'dark';
-
-const STORAGE_KEY = 'lazilynovel.skin';
 
 export const SKIN_OPTIONS: { value: Skin; label: string; preview: string }[] = [
   { value: 'light', label: '原稿纸', preview: '#f6f2e9' },
@@ -11,7 +10,7 @@ export const SKIN_OPTIONS: { value: Skin; label: string; preview: string }[] = [
 ];
 
 function readSkin(): Skin {
-  const v = localStorage.getItem(STORAGE_KEY);
+  const v = lsGetString(LS_KEYS.skin);
   return v === 'sepia' || v === 'dark' ? v : 'light';
 }
 
@@ -29,7 +28,7 @@ export function useSkin(): [Skin, (next: Skin) => void] {
   });
 
   const setSkin = useCallback((next: Skin) => {
-    localStorage.setItem(STORAGE_KEY, next);
+    lsSetString(LS_KEYS.skin, next);
     applySkin(next);
     setSkinState(next);
   }, []);
@@ -37,7 +36,7 @@ export function useSkin(): [Skin, (next: Skin) => void] {
   // 跨标签页同步
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY) {
+      if (e.key === LS_KEYS.skin) {
         const next = readSkin();
         applySkin(next);
         setSkinState(next);

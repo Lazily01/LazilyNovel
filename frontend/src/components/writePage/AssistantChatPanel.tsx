@@ -24,7 +24,7 @@ import {
   Plus,
   Quote,
   ShieldCheck,
-  Sparkles,
+
   Square,
   Target,
   Trash2,
@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { errorMessage } from '../../lib/errors';
 import {
   listConversations,
   createConversation,
@@ -52,10 +53,13 @@ import {
   type Chapter,
 } from '../../lib/api/chapters';
 import { getOutline, type OutlineNode } from '../../lib/api/outlines';
+import { listTaskModels, setTaskModel } from '../../lib/api/taskModels';
+import { listLLMEndpoints, type LLMEndpoint } from '../../lib/api';
+import StyleTemplateModal from './StyleTemplateModal';
 
 /** AI 通过工具写入章节的信息（前端用于刷新目录/编辑器与撤销） */
 export interface AiWriteInfo {
-  action: 'create' | 'append' | 'rewrite' | 'fill';
+  action: 'create' | 'append' | 'rewrite' | 'fill' | 'revise';
   chapterId: number;
   chapterNumber: number;
 }
@@ -104,16 +108,20 @@ interface Props {
   onWriteEnd?: (reload?: boolean) => void;
   /** 跳转到创作工作流（大纲弹窗里的「去工作流编辑」按钮） */
   onOpenWorkflow?: () => void;
+  /** 当前作品已应用的风格模板 id（null=默认规则） */
+  currentStyleTemplateId?: number | null;
+  /** 风格模板应用完成（选中/取消）后通知父级 */
+  onStyleTemplateChanged?: (templateId: number | null) => void;
 }
 
-/** 纯文本转编辑器可识别的 HTML（每行一个 <p>，网文一句一行；转义特殊字符） */
+/** 纯文本转编辑器可识别的 HTML（按空行分段，一段一个 <p>，段内多句；转义特殊字符） */
 export function textToHtml(text: string): string {
-  const lines = text
-    .split(/\n+/)
-    .map((p) => p.trim())
+  const paras = text
+    .split(/\n\s*\n/)
+    .map((p) => p.replace(/\s*\n\s*/g, '').trim())
     .filter(Boolean);
-  if (!lines.length) return '<p></p>';
-  return lines
+  if (!paras.length) return '<p></p>';
+  return paras
     .map((p) => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`)
     .join('');
 }
@@ -139,6 +147,7 @@ function toolLabel(name: string): string {
     create_chapter: '创建新章节',
     append_to_chapter: '续写章节',
     rewrite_chapter: '重写章节',
+    revise_chapter: '修订章节',
     check_chapter: '一致性自检',
     check_appeal: '商业验收',
     update_progress: '更新创作进度',
@@ -176,6 +185,8 @@ export default function AssistantChatPanel({
   onWriteDelta,
   onWriteEnd,
   onOpenWorkflow,
+  currentStyleTemplateId,
+  onStyleTemplateChanged,
 }: Props) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
@@ -199,6 +210,75 @@ export default function AssistantChatPanel({
     nodes: OutlineNode[];
     chapters: Chapter[];
   } | null>(null);
+  // 风格模板弹窗
+  const [styleModalOpen, setStyleModalOpen] = useState(false);
+  // 当前风格模板名（选中后按钮展示）；挂载时若已有应用的模板，拉一次名字补上
+  const [styleTemplateName, setStyleTemplateName] = useState<string | null>(null);
+  useEffect(() => {
+    if (currentStyleTemplateId == null || styleTemplateName != null) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { listPromptTemplates } = await import('../../lib/api/promptTemplates');
+        const scopes = ['public', 'favorites', 'mine'] as const;
+        for (const s of scopes) {
+          const rows = await listPromptTemplates(s);
+          const found = rows.find((r) => r.id === currentStyleTemplateId);
+          if (found && !cancelled) { setStyleTemplateName(found.name); return; }
+        }
+      } catch { /* 取不到名字就保持默认文案 */ }
+    })();
+    return () => { cancelled = true; };
+  }, [currentStyleTemplateId, styleTemplateName]);
+  // 对话底部：模型切换器（agent 槽位）
+  const [textEndpoints, setTextEndpoints] = useState<LLMEndpoint[]>([]);
+  const [agentEndpointId, setAgentEndpointId] = useState<number | null>(null);
+  const [agentModelName, setAgentModelName] = useState('');
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+
+  // 加载端点与 agent 槽位路由（显示当前对话模型名）
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [tms, eps] = await Promise.all([listTaskModels(), listLLMEndpoints()]);
+        if (cancelled) return;
+        const text = eps.filter((e) => e.kind === 'text');
+        setTextEndpoints(text);
+        const agentId = tms.find((t) => t.task === 'agent')?.endpoint_id ?? null;
+        setAgentEndpointId(agentId);
+        const name =
+          agentId != null
+            ? text.find((e) => e.id === agentId)?.name
+            : text.find((e) => e.is_active)?.name;
+        setAgentModelName(name || '未配置');
+      } catch {
+        /* 静默 */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleSwitchModel = async (id: number | null) => {
+    const prevId = agentEndpointId;
+    const prevName = agentModelName;
+    const name =
+      id != null
+        ? textEndpoints.find((e) => e.id === id)?.name
+        : textEndpoints.find((e) => e.is_active)?.name;
+    setAgentEndpointId(id);
+    setAgentModelName(name || '未配置');
+    setModelMenuOpen(false);
+    try {
+      await setTaskModel('agent', id);
+    } catch (err) {
+      setAgentEndpointId(prevId);
+      setAgentModelName(prevName);
+      toast.error(errorMessage(err, '切换模型失败'));
+    }
+  };
   // 检测报告（check_chapter / check_appeal 的完整结果，不依赖 agent 转述）
   const [checkReports, setCheckReports] = useState<{ id: number; name: string; report: string }[]>([]);
   // 发送状态 ref：防止并发发送（自动发送/手动发送竞态时 state 闭包来不及更新）
@@ -231,8 +311,8 @@ export default function AssistantChatPanel({
       setMessages(detail.messages);
       setToolSteps([]);
       setConvListOpen(false);
-    } catch (err: any) {
-      toast.error(err?.message || '加载对话失败');
+    } catch (err) {
+      toast.error(errorMessage(err, '加载对话失败'));
     }
   }, []);
 
@@ -276,8 +356,8 @@ export default function AssistantChatPanel({
       setActiveConvId(conv.id);
       setMessages([]);
       setConvListOpen(false);
-    } catch (err: any) {
-      toast.error(err?.message || '新建对话失败');
+    } catch (err) {
+      toast.error(errorMessage(err, '新建对话失败'));
     }
   }, [storyId]);
 
@@ -293,8 +373,8 @@ export default function AssistantChatPanel({
           const rest = conversations.filter((c) => c.id !== convId);
           if (rest.length > 0) openConversation(rest[0].id);
         }
-      } catch (err: any) {
-        toast.error(err?.message || '删除对话失败');
+      } catch (err) {
+        toast.error(errorMessage(err, '删除对话失败'));
       }
     },
     [activeConvId, conversations, openConversation],
@@ -348,8 +428,8 @@ export default function AssistantChatPanel({
         setConversations((prev) => [conv, ...prev]);
         setActiveConvId(conv.id);
         convId = conv.id;
-      } catch (err: any) {
-        toast.error(err?.message || '新建对话失败');
+      } catch (err) {
+        toast.error(errorMessage(err, '新建对话失败'));
         return;
       }
     }
@@ -510,13 +590,13 @@ export default function AssistantChatPanel({
           toast.error(ev.data || 'AI 回复失败');
         }
       }
-    } catch (err: any) {
+    } catch (err) {
       if (ctrl.signal.aborted) {
         // 用户主动停止：保留已生成部分，并在没有正文时给出准确状态。
         cancelled = true;
       } else {
         failed = true;
-        toast.error(err?.message || '发送失败，请重试');
+        toast.error(errorMessage(err, '发送失败，请重试'));
       }
     } finally {
       if (isCurrentRequest()) streamCtrlRef.current = null;
@@ -581,9 +661,9 @@ export default function AssistantChatPanel({
         }
       }
       toast.success(`已撤销第${info.chapterNumber}章的写入`);
-    } catch (err: any) {
+    } catch (err) {
       setLastWrite(info);
-      toast.error(err?.message || '撤销失败');
+      toast.error(errorMessage(err, '撤销失败'));
     }
     // 带 info 通知父级：若撤销的目标正是当前打开的章节，需重载编辑器，
     // 否则本地旧缓冲会在自动保存时把已撤销的内容写回服务器。
@@ -601,12 +681,12 @@ export default function AssistantChatPanel({
       createdId = ch.id;
       await saveChapterContent(ch.id, textToHtml(reply));
       toast.success(`已保存为第${ch.chapter_number}章`);
-    } catch (err: any) {
+    } catch (err) {
       // 建章成功但写入正文失败：清理孤儿章，避免空章节残留
       if (createdId != null) {
         deleteChapter(createdId).catch(() => {});
       }
-      toast.error(err?.message || '保存失败');
+      toast.error(errorMessage(err, '保存失败'));
     }
     onChaptersChanged?.();
   };
@@ -634,8 +714,8 @@ export default function AssistantChatPanel({
         });
         return;
       }
-    } catch (err: any) {
-      toast.error(err?.message || '追加失败');
+    } catch (err) {
+      toast.error(errorMessage(err, '追加失败'));
     }
     onChaptersChanged?.();
   };
@@ -820,8 +900,8 @@ export default function AssistantChatPanel({
         ) : messages.length === 0 ? (
           <div className="flex h-full min-h-[280px] flex-col justify-center px-1">
             <div className="animate-prompt-in mb-5">
-              <span className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--c-brand-faint)] text-[var(--c-brand)]">
-                <Sparkles size={18} strokeWidth={1.8} />
+              <span className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--c-brand-faint)]">
+                <img src="/icons/lazily-logo-icon-brown.png" alt="" className="w-7 h-7 object-contain" />
               </span>
               <div className="font-display text-[18px] font-bold text-[var(--c-text)]">聊聊你的故事</div>
               <div className="mt-1.5 text-[11px] leading-5 text-[var(--c-text-mute)]">基于当前章节和作品记忆，继续梳理创作思路。</div>
@@ -900,6 +980,7 @@ export default function AssistantChatPanel({
                   {lastWrite.action === 'create' && `已写入第${lastWrite.chapterNumber}章`}
                   {lastWrite.action === 'append' && `已追加到第${lastWrite.chapterNumber}章`}
                   {lastWrite.action === 'rewrite' && `已重写第${lastWrite.chapterNumber}章`}
+                  {lastWrite.action === 'revise' && `已修订第${lastWrite.chapterNumber}章`}
                   {lastWrite.action === 'fill' && `已写完第${lastWrite.chapterNumber}章`}
                 </span>
                 <button
@@ -973,7 +1054,7 @@ export default function AssistantChatPanel({
         </div>
       )}
 
-      {/* 输入栏 */}
+      {/* 输入栏：输入框内部携带工具行（选择提示词/模型/发送） */}
       <div className="shrink-0 border-t border-[var(--c-border)] px-3 pb-3 pt-2.5">
         <div className="wp2-chat-input">
           <textarea
@@ -982,21 +1063,70 @@ export default function AssistantChatPanel({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder={activeQuote ? '关于这段文字，你想问什么？' : '问 AI 任何关于这部作品的问题…'}
+            placeholder={activeQuote ? '对话模式：关于这段文字，你想问什么？' : '对话模式：输入问题或指令，使用 @ 可关联正文…'}
             rows={1}
             className="min-h-[30px] max-h-32 flex-1 resize-none overflow-auto bg-transparent py-1 text-[12px] leading-6 text-[var(--c-text)] outline-none placeholder:text-[var(--c-text-mute)] disabled:opacity-50"
             disabled={sending}
           />
-          <button
-            onClick={() => (sending ? stop() : send())}
-            disabled={!sending && !input.trim()}
-            className={sending
-              ? 'flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--c-danger)_8%,var(--c-surface))]0 text-white transition hover:bg-rose-600 active:scale-95'
-              : 'wp2-send shrink-0'}
-            title={sending ? '停止生成' : '发送（Enter）'}
-          >
-            {sending ? <Square size={13} /> : <ArrowUp size={16} />}
-          </button>
+          {/* 工具行（输入框内部） */}
+          <div className="wp2-chat-model-row">
+            <button
+              onClick={() => setStyleModalOpen(true)}
+              title="选择提示词/风格模板：注入写作引擎的文风"
+              className="wp2-chat-model-btn"
+            >
+              {styleTemplateName || '选择提示词'}
+              <ChevronDown size={11} />
+            </button>
+            <div className="wp2-model-picker">
+              <button
+                className="wp2-chat-model-btn model"
+                onClick={() => setModelMenuOpen((v) => !v)}
+                aria-expanded={modelMenuOpen}
+                aria-haspopup="menu"
+                title="切换对话模型（AI 对话槽位）"
+              >
+                <span className="wp2-model-dot" />
+                {agentModelName || '模型'}
+                <ChevronDown size={10} className={`transition-transform ${modelMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+              {modelMenuOpen && (
+                <div className="wp2-model-menu" role="menu">
+                  <div className="wp2-model-menu-t">对话模型 · 只影响编排，写作走任务路由</div>
+                  <button
+                    role="menuitem"
+                    className={agentEndpointId == null ? 'on' : ''}
+                    onClick={() => void handleSwitchModel(null)}
+                  >
+                    <span className="wp2-model-menu-name">跟随默认</span>
+                    <span className="wp2-model-menu-model">
+                      {textEndpoints.find((e) => e.is_active)?.name ?? ''}
+                    </span>
+                  </button>
+                  {textEndpoints.map((ep) => (
+                    <button
+                      key={ep.id}
+                      role="menuitem"
+                      className={agentEndpointId === ep.id ? 'on' : ''}
+                      onClick={() => void handleSwitchModel(ep.id)}
+                    >
+                      <span className="wp2-model-menu-name">{ep.name}</span>
+                      <span className="wp2-model-menu-model">{ep.model}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <span className="flex-1" />
+            <button
+              onClick={() => (sending ? stop() : send())}
+              disabled={!sending && !input.trim()}
+              className={`wp2-chat-send ${sending ? 'stop' : ''}`}
+              title={sending ? '停止生成' : '发送（Enter）'}
+            >
+              {sending ? <Square size={13} /> : <ArrowUp size={15} />}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1045,6 +1175,19 @@ export default function AssistantChatPanel({
             )}
           </div>
         </div>
+      )}
+
+      {/* 风格模板选择器（三栏目：公开/收藏/自定义） */}
+      {styleModalOpen && (
+        <StyleTemplateModal
+          storyId={storyId}
+          currentTemplateId={currentStyleTemplateId ?? null}
+          onApplied={(id, name) => {
+            setStyleTemplateName(name ?? null);
+            onStyleTemplateChanged?.(id);
+          }}
+          onClose={() => setStyleModalOpen(false)}
+        />
       )}
     </div>
   );

@@ -7,8 +7,10 @@ import {
   createVolume, updateVolume, deleteVolume,
   listChapters, listVolumes, reorderVolumes,
   type Volume,
-} from '../api';
-import type { Story } from '../api';
+  type Chapter,
+  type Story,
+} from '../lib/api';
+import { errorMessage } from '../lib/errors';
 
 interface ConfirmState {
   title?: string;
@@ -22,7 +24,7 @@ interface UseVolumeCRUDProps {
   story: Story | null;
   volumes: Volume[];
   setVolumes: (vols: Volume[] | ((prev: Volume[]) => Volume[])) => void;
-  setChapters: (chs: any[] | ((prev: any[]) => any[])) => void;
+  setChapters: (chs: Chapter[] | ((prev: Chapter[]) => Chapter[])) => void;
   setConfirm: (state: ConfirmState | null) => void;
 }
 
@@ -32,8 +34,8 @@ export function useVolumeCRUD({ story, volumes, setVolumes, setChapters, setConf
     try {
       const v = await createVolume(story.id);
       setVolumes((prev) => [...prev, v]);
-    } catch (err: any) {
-      toast.error('新建卷失败', { description: err.message });
+    } catch (err) {
+      toast.error('新建卷失败', { description: errorMessage(err) });
     }
   }, [story, setVolumes]);
 
@@ -41,8 +43,8 @@ export function useVolumeCRUD({ story, volumes, setVolumes, setChapters, setConf
     try {
       const updated = await updateVolume(vol.id, title);
       setVolumes((prev) => prev.map((v) => (v.id === vol.id ? updated : v)));
-    } catch (err: any) {
-      toast.error('重命名失败', { description: err.message });
+    } catch (err) {
+      toast.error('重命名失败', { description: errorMessage(err) });
     }
   }, [setVolumes]);
 
@@ -63,8 +65,8 @@ export function useVolumeCRUD({ story, volumes, setVolumes, setChapters, setConf
           const [chs, vols] = await Promise.all([listChapters(story.id), listVolumes(story.id)]);
           setChapters(chs);
           setVolumes(vols);
-        } catch (err: any) {
-          toast.error('删除卷失败', { description: err.message });
+        } catch (err) {
+          toast.error('删除卷失败', { description: errorMessage(err) });
         }
       },
     });
@@ -80,9 +82,9 @@ export function useVolumeCRUD({ story, volumes, setVolumes, setChapters, setConf
         next.map((volume, index) => ({ id: volume.id, volume_number: index + 1 })),
       );
       setVolumes(updated);
-    } catch (err: any) {
+    } catch (err) {
       setVolumes(previous);
-      toast.error('卷排序失败', { description: err.message });
+      toast.error('卷排序失败', { description: errorMessage(err) });
     }
   }, [story, volumes, setVolumes]);
 

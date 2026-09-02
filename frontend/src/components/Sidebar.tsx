@@ -31,17 +31,17 @@ export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps
   return (
     <>
       <aside className="hidden md:flex w-56 shrink-0 rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden">
-        <div className="h-16 px-4 border-b border-stone-100 flex items-center shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500 flex items-center justify-center text-white font-black shrink-0">
-              L
-            </div>
-            <div className="min-w-0">
-              <div className="font-display text-sm font-bold text-stone-900 truncate">懒人写作</div>
-              <div className="text-[11px] text-stone-500 truncate">长篇小说记忆助手</div>
-            </div>
-          </div>
-        </div>
+        <button
+          onClick={() => onChange('home')}
+          title="回到工作台"
+          className="px-4 py-4 border-b border-stone-100 flex items-center shrink-0 w-full text-left hover:opacity-80 transition-opacity"
+        >
+          <img
+            src="/icons/lazily-logo-wordmark.png"
+            alt="懒人写作"
+            className="w-44 object-contain"
+          />
+        </button>
 
         <nav className="flex-1 px-2.5 py-4 space-y-0.5">
           {SIDEBAR_ITEMS.map((item) => {

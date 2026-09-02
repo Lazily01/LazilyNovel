@@ -103,23 +103,30 @@
 .wr2-inkrow b { font-weight: 700; color: var(--c-text-soft); }
 .wr2-inkrow .dot { color: var(--c-border-strong); }
 
-/* 案卷工具条（hover 浮现） */
+/* 案卷工具条（hover 浮现）：白底 pill，语义色 hover，微上浮 */
 .wr2-tools {
-  position: absolute; right: 10px; top: 10px; z-index: 6;
-  display: flex; gap: 2px; padding: 3px;
-  background: rgb(255 255 255 / 0.96); border: 1px solid var(--c-border); border-radius: 8px;
-  box-shadow: var(--hv2-shadow-2);
-  opacity: 0; pointer-events: none; transition: opacity 0.18s;
+  position: absolute; right: 12px; top: 12px; z-index: 6;
+  display: flex; gap: 2px; padding: 4px;
+  background: rgb(255 255 255 / 0.97); border: 1px solid var(--c-border); border-radius: 10px;
+  box-shadow: 0 2px 6px rgba(35, 33, 29, .05), 0 12px 26px -14px rgba(35, 33, 29, .28);
+  opacity: 0; transform: translateY(3px); pointer-events: none;
+  transition: opacity 0.15s var(--hv2-ease), transform 0.15s var(--hv2-ease);
 }
-.wr2-file:hover .wr2-tools, .wr2-file:focus-within .wr2-tools { opacity: 1; pointer-events: auto; }
-@media (hover: none) { .wr2-tools { opacity: 1; pointer-events: auto; } }
+.wr2-file:hover .wr2-tools, .wr2-file:focus-within .wr2-tools { opacity: 1; transform: none; pointer-events: auto; }
+@media (hover: none) { .wr2-tools { opacity: 1; transform: none; pointer-events: auto; } }
 .wr2-tool {
-  display: flex; align-items: center; justify-content: center; width: 24px; height: 24px;
-  border: none; border-radius: 6px; background: transparent; cursor: pointer;
-  color: var(--c-text-mute); transition: background-color 0.15s, color 0.15s;
+  display: flex; align-items: center; justify-content: center; width: 26px; height: 26px;
+  border: none; border-radius: 8px; background: transparent; cursor: pointer;
+  color: var(--c-text-mute);
+  transition: background-color 0.12s var(--hv2-ease), color 0.12s var(--hv2-ease), transform 0.12s var(--hv2-ease);
 }
 .wr2-tool:hover { background: var(--c-surface-soft); color: var(--c-text); }
+/* 语义色：封面/重命名=纸墨棕，导出=功能绿，删除=朱红 */
+.wr2-tool.edit:hover { background: var(--c-brand-brown-soft); color: var(--c-brand-brown); }
+.wr2-tool.export:hover { background: var(--c-brand-faint); color: var(--c-brand-hover); }
 .wr2-tool.danger:hover { background: #fef2f2; color: #b91c1c; }
+.wr2-tool:active { transform: scale(0.94); }
+.wr2-tool:focus-visible { outline: 2px solid var(--c-brand); outline-offset: 1px; }
 .wr2-tool:disabled { opacity: 0.4; cursor: default; }
 .wr2-menu {
   position: absolute; right: 0; top: calc(100% + 6px); z-index: 50; width: 158px; padding: 4px;

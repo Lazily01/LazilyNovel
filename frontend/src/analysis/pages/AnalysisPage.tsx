@@ -105,7 +105,7 @@ export default function AnalysisPage() {
 
   // LLM info: prefer real-time WS data, fallback to cached health-check
   const llmInfo = useLlmInfoStore()
-  useEffect(() => { llmInfo.fetch(true) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { llmInfo.fetch(true) }, [])  
   const llmLabel = formatLlmLabel(
     wsLlmModel || llmInfo.model,
     wsLlmProvider || llmInfo.provider,
