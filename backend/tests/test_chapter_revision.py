@@ -82,17 +82,18 @@ def test_snapshot_policy_dedup_interval_cap(client):
     """快照策略：与最新快照内容相同跳过；30 秒内限频；每章最多保留 100 条。"""
     import datetime as dt
 
-    from app.routers.chapters import _snapshot_chapter_revision
+    from app.services.chapter_text import snapshot_chapter_revision
     from app.utils.helpers import utc_now
 
     _c, chapter_id = client
     db = SessionLocal()
     try:
+        chapter = db.get(Chapter, chapter_id)
         # 第一条正常入快照
-        _snapshot_chapter_revision(db, chapter_id, "<p>A</p>", "A")
+        snapshot_chapter_revision(db, chapter, "<p>A</p>")
         db.commit()
         # 与最新快照内容相同 → 去重跳过
-        _snapshot_chapter_revision(db, chapter_id, "<p>A</p>", "A")
+        snapshot_chapter_revision(db, chapter, "<p>A</p>")
         db.commit()
         revs = db.query(ChapterRevision).filter(ChapterRevision.chapter_id == chapter_id).all()
         assert len(revs) == 1, "相同内容应去重"
@@ -100,18 +101,18 @@ def test_snapshot_policy_dedup_interval_cap(client):
         # 把最新快照时间拨回 1 小时 → 新内容可入快照
         revs[0].created_at = utc_now() - dt.timedelta(hours=1)
         db.commit()
-        _snapshot_chapter_revision(db, chapter_id, "<p>B</p>", "B")
+        snapshot_chapter_revision(db, chapter, "<p>B</p>")
         db.commit()
         assert db.query(ChapterRevision).filter(ChapterRevision.chapter_id == chapter_id).count() == 2
 
         # 立刻再存 C → 30 秒限频跳过
-        _snapshot_chapter_revision(db, chapter_id, "<p>C</p>", "C")
+        snapshot_chapter_revision(db, chapter, "<p>C</p>")
         db.commit()
         assert db.query(ChapterRevision).filter(ChapterRevision.chapter_id == chapter_id).count() == 2
 
         # 反复拨回时间塞满 → 超出 100 条时裁剪最旧
         for i in range(150):
-            _snapshot_chapter_revision(db, chapter_id, f"<p>{i}</p>", str(i))
+            snapshot_chapter_revision(db, chapter, f"<p>{i}</p>")
             db.commit()
             latest = (
                 db.query(ChapterRevision)

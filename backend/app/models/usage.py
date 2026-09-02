@@ -35,7 +35,7 @@ class UsageLog(Base):
     images: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     chapter_id: Mapped[int | None] = mapped_column(
-        ForeignKey("chapters.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("chapters.id", ondelete="SET NULL"), nullable=True, index=True
     )
     cost_estimate_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 

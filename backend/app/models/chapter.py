@@ -47,6 +47,9 @@ class Chapter(Base):
     novel_content: Mapped[str | None] = mapped_column(Text, nullable=True)
     content_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
     scenes_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 纯文本字数缓存（剥 HTML 后长度，口径见 services.chapter_text.count_content_words）。
+    # NULL=尚未回填（读侧回退实时计算）；保存正文时同步写入，书架聚合 SUM 此列，避免拉全文。
+    word_count: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
 
     character_profiles: Mapped[str | None] = mapped_column(Text, nullable=True)
     asset_group_id: Mapped[int | None] = mapped_column(

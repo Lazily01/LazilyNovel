@@ -50,6 +50,10 @@ class Story(Base):
 
     # 文风约束（JSON 字符串，拆书提取后存入）
     style_constraint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 风格层模板（prompt_templates）：写作引擎注入用，可切换
+    style_template_id: Mapped[int | None] = mapped_column(
+        ForeignKey("prompt_templates.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, server_default=func.now(), nullable=False, index=True

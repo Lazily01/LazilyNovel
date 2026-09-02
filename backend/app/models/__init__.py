@@ -16,6 +16,8 @@ from app.models.chapter_revision import ChapterRevision  # noqa: F401
 from app.models.ai_conversation import AiConversation, AiMessage  # noqa: F401
 from app.models.analysis_result import AnalysisResult  # noqa: F401
 from app.models.script_outline import ScriptOutline  # noqa: F401
+from app.models.prompt_template import PromptTemplate, PromptTemplateFavorite  # noqa: F401
+from app.models.task_model import UserTaskModel  # noqa: F401
 
 __all__ = [
     "Base",
@@ -42,5 +44,8 @@ __all__ = [
     "AiMessage",
     "AnalysisResult",
     "ScriptOutline",
+    "PromptTemplate",
+    "PromptTemplateFavorite",
+    "UserTaskModel",
 ]
 

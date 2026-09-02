@@ -27,6 +27,8 @@ class ScriptOutline(Base):
     )
     # 五件套 JSON 字符串（与 story.plots 一致，Text 存 JSON）
     outline: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    # 骨架生成进度 0-100（任务中心反馈用；生成完成=100）
+    progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, server_default=func.now(), nullable=False

@@ -1,0 +1,16 @@
+# ─── LazilyNovel 开发 / 测试 / CI 专用依赖 ───────────
+# 已通过 -r 包含全部运行时依赖，开发环境只需安装本文件：
+#   pip install -r requirements-dev.txt
+# CI（.github/workflows/ci.yml 的 backend job）安装 requirements.txt + requirements-dev.txt。
+# ─────────────────────────────────────────────────────
+-r requirements.txt
+
+# 测试（httpx 复用运行时依赖，TestClient 用同一份）
+pytest==8.3.3
+pytest-asyncio==0.24.0
+
+# 静态检查（规则集见 ruff.toml：E4/E7/E9/F）
+ruff==0.8.4
+
+# 依赖漏洞审计（CI 中以 continue-on-error 起步）
+pip-audit>=2.7
