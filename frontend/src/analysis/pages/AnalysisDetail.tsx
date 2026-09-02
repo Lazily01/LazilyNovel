@@ -7,7 +7,7 @@
  *
  * 返回书架：AnalysisLayout 顶部返回按钮触发 onBack（回到 AnalysisBookshelf）。
  */
-import Sidebar, { type SidebarKey } from '../Sidebar';
+import Sidebar, { type SidebarKey } from '../../components/Sidebar';
 import AnalysisWorkspace from './AnalysisWorkspace';
 
 interface Props {

@@ -1,0 +1,106 @@
+"""蓝图持久化：单一事实源 analysis_results(analysis_type="story_blueprint")。"""
+from __future__ import annotations
+
+import json
+
+from sqlalchemy.orm import Session
+
+from app.core.logging import get_logger
+
+from ._schema import normalize_blueprint
+
+logger = get_logger("services.blueprint.store")
+
+
+# ─── 蓝图持久化：单一事实源存 analysis_results(analysis_type="story_blueprint") ──
+# 写作锚点优先读蓝图、图谱事实做最小集配菜；卷末抽取回填蓝图进度。
+BLUEPRINT_TYPE = "story_blueprint"
+
+
+def get_story_blueprint(db: Session, story_id: int) -> dict | None:
+    """读最新创作蓝图，无则 None。"""
+
+    from app.models.analysis_result import AnalysisResult
+
+    row = (
+        db.query(AnalysisResult)
+        .filter(
+            AnalysisResult.story_id == story_id,
+            AnalysisResult.analysis_type == BLUEPRINT_TYPE,
+        )
+        .order_by(AnalysisResult.id.desc())
+        .first()
+    )
+    if not row or not row.payload:
+        return None
+    try:
+        data = json.loads(row.payload)
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    # 读取时归一契约形态（long 旧数据 acts[].chapters -> volumes，DB 不迁移）
+    return normalize_blueprint(data)
+
+
+def save_story_blueprint(db: Session, story_id: int, blueprint: dict) -> None:
+    """保存创作蓝图：更新当前最新行（单行原地，version 递增）。
+
+    旧实现每次新增版本行——并发写（生成/补全/滚动）各请求基于不同旧基线
+    整行覆盖，会互相丢字段（实测：第32章 story 被并发保存清掉）。
+    单行更新 + 调用方事务内 get-latest，消除版本竞态；version 仍递增供锚点判断。
+    """
+
+    from app.models.analysis_result import AnalysisResult
+
+    latest = (
+        db.query(AnalysisResult)
+        .filter(
+            AnalysisResult.story_id == story_id,
+            AnalysisResult.analysis_type == BLUEPRINT_TYPE,
+        )
+        .order_by(AnalysisResult.id.desc())
+        .first()
+    )
+    prev_version = 0
+    if latest:
+        try:
+            prev_version = int((json.loads(latest.payload) or {}).get("version") or 0)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            prev_version = 0
+    blueprint["version"] = prev_version + 1
+
+    if latest:
+        latest.summary = str(blueprint.get("premise") or "创作蓝图")[:80]
+        latest.payload = json.dumps(blueprint, ensure_ascii=False)
+    else:
+        db.add(
+            AnalysisResult(
+                story_id=story_id,
+                analysis_type=BLUEPRINT_TYPE,
+                summary=str(blueprint.get("premise") or "创作蓝图")[:80],
+                payload=json.dumps(blueprint, ensure_ascii=False),
+            )
+        )
+    db.flush()
+
+
+def update_story_blueprint_inplace(db: Session, story_id: int, blueprint: dict) -> None:
+    """原地更新最新蓝图版本（roll 等高频滚动用，不堆版本历史）。"""
+
+    from app.models.analysis_result import AnalysisResult
+
+    row = (
+        db.query(AnalysisResult)
+        .filter(
+            AnalysisResult.story_id == story_id,
+            AnalysisResult.analysis_type == BLUEPRINT_TYPE,
+        )
+        .order_by(AnalysisResult.id.desc())
+        .first()
+    )
+    if row is None:
+        save_story_blueprint(db, story_id, blueprint)
+        return
+    row.payload = json.dumps(blueprint, ensure_ascii=False)
+    row.summary = str(blueprint.get("premise") or "创作蓝图")[:80]

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RightAssistant } from '../AssistantPanels';
+import { resetAssistantStore, useAssistantStore } from '../assistantStore';
 
 vi.mock('../AssistantChatPanel', () => ({
   default: () => <div data-testid="chat-panel" />,
@@ -26,11 +27,14 @@ vi.mock('../../../lib/api/stories', async (importOriginal) => {
 const baseProps = {
   collapsed: false,
   onToggle: vi.fn(),
-  storyId: 1,
-  getChapterContent: () => '',
 };
 
 describe('RightAssistant', () => {
+  beforeEach(() => {
+    resetAssistantStore();
+    useAssistantStore.getState().setSession({ storyId: 1, getChapterContent: () => '' });
+  });
+
   it('renders all assistant tabs and opens chat by default', () => {
     render(<RightAssistant {...baseProps} />);
     expect(screen.getByRole('tab', { name: 'AI 对话' })).toHaveAttribute('aria-selected', 'true');

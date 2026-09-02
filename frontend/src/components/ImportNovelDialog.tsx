@@ -3,12 +3,13 @@
  * 用户粘贴/上传 txt 文本 → 填写基本信息 → 提交后自动拆章 + 后台构建图谱。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, BookOpen, ImagePlus, Loader2, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, BookOpen, ImagePlus, Loader2, Sparkles, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { errorMessage } from '../lib/errors';
 import { importNovelFile, importNovelText, uploadStoryCover } from '../lib/api/stories';
 import { generateOutline, parseOutlineText, parseBibleText } from '../lib/api/outlines';
 import type { Story } from '../lib/api';
+import AppModal from './shared/AppModal';
 
 interface Props {
   open: boolean;
@@ -327,21 +328,30 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
   const exceedsLimit = charCount > MAX_IMPORT_CHARS;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-      <div className="relative w-full max-w-2xl max-h-[85vh] bg-white rounded-xl shadow-2xl flex flex-col overflow-hidden">
-        {/* 头部 */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-stone-100">
-          <div className="flex items-center gap-2">
-            <BookOpen size={20} className="text-rose-600" />
-            <h2 className="text-lg font-semibold text-stone-800">导入长篇</h2>
-          </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-stone-100 text-stone-400">
-            <X size={18} />
+    <AppModal
+      title="导入长篇"
+      onClose={onClose}
+      size="2xl"
+      footer={
+        <div className="flex items-center justify-end gap-3">
+          <button
+            onClick={onClose}
+            className="px-4 py-2 text-sm text-stone-500 hover:text-stone-700 rounded-lg hover:bg-stone-50"
+          >
+            取消
+          </button>
+          <button
+            onClick={handleSubmit}
+            disabled={submitting || (!text.trim() && !ebookFile) || exceedsLimit}
+            className="inline-flex items-center gap-1.5 px-5 py-2 text-sm font-medium text-white bg-rose-600 rounded-lg hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed transition"
+          >
+            {submitting ? <Loader2 size={14} className="animate-spin" /> : <BookOpen size={14} />}
+            {submitting ? '导入中…' : '开始导入'}
           </button>
         </div>
-
-        {/* 内容 */}
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+      }
+    >
+      <div className="px-6 py-4 space-y-4">
           {/* 文本输入区 */}
           <div>
             <label htmlFor="import-novel-text" className="block text-sm font-medium text-stone-600 mb-1.5">
@@ -608,26 +618,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
               </span>
             </label>
           </div>
-        </div>
-
-        {/* 底部 */}
-        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-stone-100">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 text-sm text-stone-500 hover:text-stone-700 rounded-lg hover:bg-stone-50"
-          >
-            取消
-          </button>
-          <button
-            onClick={handleSubmit}
-            disabled={submitting || (!text.trim() && !ebookFile) || exceedsLimit}
-            className="inline-flex items-center gap-1.5 px-5 py-2 text-sm font-medium text-white bg-rose-600 rounded-lg hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed transition"
-          >
-            {submitting ? <Loader2 size={14} className="animate-spin" /> : <BookOpen size={14} />}
-            {submitting ? '导入中…' : '开始导入'}
-          </button>
-        </div>
       </div>
-    </div>
+    </AppModal>
   );
 }

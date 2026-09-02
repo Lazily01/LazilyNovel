@@ -10,7 +10,7 @@ import WriteHubPage from './components/WriteHubPage';
 import LabPage from './components/LabPage';
 import MarketFlow from './components/market/MarketFlow';
 import WorkflowPage from './components/craft/WorkflowPage';
-import AnalysisBookshelf from './components/analysis/AnalysisBookshelf';
+import AnalysisBookshelf from './analysis/pages/AnalysisBookshelf';
 import VolumeChapterTree from './components/VolumeChapterTree';
 import ConfirmDialog from './components/ConfirmDialog';
 import UserMenu from './components/UserMenu';
