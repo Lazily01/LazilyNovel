@@ -1,0 +1,113 @@
+"""新建章节（复用空章）并写入正文。"""
+from __future__ import annotations
+
+from app.core.database import SessionLocal
+from app.models.chapter import Chapter
+
+from pydantic_ai import RunContext
+
+from app.core.logging import get_logger
+
+from ..deps import _ConvDeps
+from ..textutils import _content_to_html
+from ._commit import _finish_write
+from ._guard import _is_blank_chapter, _next_chapter_number
+
+logger = get_logger("services.conversation_tools.writing")
+
+async def create_chapter(
+    ctx: RunContext[_ConvDeps],
+    title: str,
+    content: str,
+) -> str:
+    """新建一个章节并把正文写入作品。章节号自动接在现有章节之后。
+
+    使用场景：作者要求写新章节 / 开新章 / 继续往下写时，AI 生成完正文后调用本工具落库。
+    title：章节标题（不含「第N章」前缀，如「夜访墓园」）。
+    content：完整章节正文（纯文本，可含换行分段）。字数必须遵守系统提示中的
+    「每章字数」硬要求（本作品每章目标字数 ±10%），禁止超长。
+
+    重要：每个章节只创建一次。若本作品已有空白/占位章节（内容为空或「（空）」），
+    正文会直接写入该章节而不是新建；若章节已存在且有正文，请改用 append_to_chapter
+    追加，禁止为同一章再次调用本工具。
+    """
+    content = (content or "").strip()
+    if not content:
+        raise RuntimeError("正文为空，未创建章节。")
+    try:
+        from sqlalchemy.exc import IntegrityError, OperationalError
+
+        from app.models.story import Story, Volume
+        from app.services import story_service
+
+        with SessionLocal() as db:
+            story = db.get(Story, ctx.deps.story_id)
+            if not story:
+                raise RuntimeError("作品不存在，无法创建章节。")
+
+            # 复用空章（AI 先建占位/用户留白后写入正文）：直接填充最近的空章节，
+            # 避免「先 create 占位、再 create 正文」产生空章+重复章名+正文错位。
+            bottom_blank = (
+                db.query(Chapter)
+                .filter(
+                    Chapter.story_id == story.id,
+                    Chapter.content_source == "chat",
+                )
+                .order_by(Chapter.chapter_number.desc())
+                .first()
+            )
+            chapter = bottom_blank if bottom_blank and _is_blank_chapter(bottom_blank.novel_content) else None
+
+            if chapter is None:
+                volume = (
+                    db.query(Volume)
+                    .filter(Volume.story_id == story.id)
+                    .order_by(Volume.volume_number)
+                    .first()
+                )
+                if not volume:
+                    volume = story_service.ensure_default_volume(
+                        db, story.id, user_id=story.user_id
+                    )
+
+                for _ in range(3):
+                    next_num = _next_chapter_number(db, story.id)
+                    chapter = Chapter(
+                        user_id=ctx.deps.user_id,
+                        story_id=story.id,
+                        volume_id=volume.id,
+                        chapter_number=next_num,
+                        title=(title or "").strip()[:255] or f"第{next_num}章",
+                        novel_content=_content_to_html(content),
+                        content_source="chat",
+                    )
+                    db.add(chapter)
+                    try:
+                        db.commit()
+                        break
+                    except (IntegrityError, OperationalError) as exc:
+                        db.rollback()
+                        logger.warning("create_chapter 并发冲突，重试: %s", exc)
+                else:
+                    raise RuntimeError("章节创建失败（编号冲突），请稍后重试。")
+                db.refresh(chapter)
+                result = (
+                    f"已创建第{chapter.chapter_number}章《{chapter.title}"
+                    f"》（{len(content)} 字）。"
+                )
+            else:
+                chapter.title = (title or "").strip()[:255] or chapter.title
+                chapter.novel_content = _content_to_html(content)
+                db.commit()
+                result = (
+                    f"已写入第{chapter.chapter_number}章《{chapter.title}"
+                    f"》（{len(content)} 字）。"
+                )
+        return await _finish_write(ctx, result)
+    except RuntimeError as exc:
+        logger.warning("create_chapter RuntimeError: %s", exc)
+        raise
+    except Exception as exc:
+        logger.warning("create_chapter 失败: %s", exc)
+        raise RuntimeError("章节写入失败") from exc
+

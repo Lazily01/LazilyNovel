@@ -1,0 +1,60 @@
+"""正文追加到指定章节末尾。"""
+from __future__ import annotations
+
+from app.core.database import SessionLocal
+from app.models.chapter import Chapter
+
+from pydantic_ai import RunContext
+
+from app.core.logging import get_logger
+from app.services.chapter_text import snapshot_chapter_revision
+
+from ..deps import _ConvDeps
+from ..textutils import _content_to_html
+from ._commit import _finish_write
+
+logger = get_logger("services.conversation_tools.writing")
+
+async def append_to_chapter(
+    ctx: RunContext[_ConvDeps],
+    chapter_number: int,
+    content: str,
+) -> str:
+    """把正文追加到指定章节的末尾。
+
+    使用场景：作者要求续写/补写某一章（不是开新章）时。
+    chapter_number：目标章节号（从 1 开始）。
+    content：要追加的正文（纯文本）。
+    """
+    content = (content or "").strip()
+    if not content:
+        raise RuntimeError("正文为空，未写入。")
+    try:
+
+        with SessionLocal() as db:
+            chapter = (
+                db.query(Chapter)
+                .filter(
+                    Chapter.story_id == ctx.deps.story_id,
+                    Chapter.chapter_number == chapter_number,
+                )
+                .first()
+            )
+            if not chapter:
+                raise RuntimeError(f"作品中没有第 {chapter_number} 章。")
+            existing = (chapter.novel_content or "").rstrip()
+            # 追加前快照旧内容（throttle=False：不受自动保存限频过滤），支持撤销
+            snapshot_chapter_revision(db, chapter, chapter.novel_content, throttle=False)
+            addition = _content_to_html(content)
+            chapter.novel_content = existing + addition if existing else addition
+            if not chapter.content_source:
+                chapter.content_source = "chat"
+            db.commit()
+            result = f"已追加到第{chapter_number}章（本次新增 {len(content)} 字）。"
+        return await _finish_write(ctx, result)
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        logger.warning("append_to_chapter 失败: %s", exc)
+        raise RuntimeError("章节写入失败") from exc
+

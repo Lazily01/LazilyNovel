@@ -47,8 +47,12 @@ async def complete_missing_chapters(
 ) -> dict:
     """补全缺失卷纲+章纲（LLM，只补缺失卷；已写章不覆盖）。返回更新后的蓝图。"""
 
-    from app.services.blueprint_service import _collect_chapter_facts
-    from app.services.story_service import get_story_bible, get_story_blueprint, save_story_blueprint
+    from app.services.blueprint_service import (
+        _collect_chapter_facts,
+        get_story_blueprint,
+        save_story_blueprint,
+    )
+    from app.services.story_service import get_story_bible
 
     bp = get_story_blueprint(db, story_id)
     if not bp:

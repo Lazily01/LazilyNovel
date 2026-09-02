@@ -24,7 +24,7 @@ from app.models.user import User
 from app.schemas.ai import CharacterProfilesFreeFormIn
 from app.schemas.refs import Base64ImageIn
 from app.schemas.story import StoryCreate, StoryUpdate, ChapterWordCountIn, ChapterStoryIn, ChapterStorySaveIn
-from app.services import story_service
+from app.services import blueprint_service, story_service
 from app.services.paths import (
     cover_relpath,
     from_db_image_path,
@@ -264,9 +264,9 @@ def get_blueprint(
     db: Session = Depends(get_db),
 ):
     """读最新创作蓝图；无则返回空骨架。附带 total_words（面板超限检测用）。"""
-    blueprint = story_service.get_story_blueprint(db, story.id)
+    blueprint = blueprint_service.get_story_blueprint(db, story.id)
     if blueprint is None:
-        blueprint = story_service.empty_blueprint(story.length_type or "long")
+        blueprint = blueprint_service.empty_blueprint(story.length_type or "long")
     total_words = story_service.story_total_chars(story.chapters)
     return {
         "blueprint": blueprint,
@@ -299,9 +299,9 @@ def upgrade_story_length(
     from app.services.blueprint_service import upgrade_blueprint_to_long
 
     story.length_type = "long"
-    blueprint = story_service.get_story_blueprint(db, story.id)
+    blueprint = blueprint_service.get_story_blueprint(db, story.id)
     if blueprint is not None:
-        story_service.save_story_blueprint(db, story.id, upgrade_blueprint_to_long(blueprint))
+        blueprint_service.save_story_blueprint(db, story.id, upgrade_blueprint_to_long(blueprint))
     db.commit()
     return {"length_type": "long", "ok": True}
 
@@ -319,9 +319,9 @@ def downgrade_story_length(
     from app.services.blueprint_service import downgrade_blueprint_to_short
 
     story.length_type = "short"
-    blueprint = story_service.get_story_blueprint(db, story.id)
+    blueprint = blueprint_service.get_story_blueprint(db, story.id)
     if blueprint is not None:
-        story_service.save_story_blueprint(db, story.id, downgrade_blueprint_to_short(blueprint))
+        blueprint_service.save_story_blueprint(db, story.id, downgrade_blueprint_to_short(blueprint))
     db.commit()
     return {"length_type": "short", "ok": True}
 
@@ -337,12 +337,12 @@ def roll_blueprint_progress(
     """
     from app.services.blueprint_service import roll_blueprint
 
-    blueprint = story_service.get_story_blueprint(db, story.id)
+    blueprint = blueprint_service.get_story_blueprint(db, story.id)
     if blueprint is None:
         return {"ok": True, "skipped": True}
     rolled = roll_blueprint(db, story.id, blueprint)
     # 高频滚动：原地更新（不堆版本历史，历史由 absorb/generate/导入 保留）
-    story_service.update_story_blueprint_inplace(db, story.id, rolled)
+    blueprint_service.update_story_blueprint_inplace(db, story.id, rolled)
     db.commit()
     return {"ok": True, "blueprint": rolled}
 
@@ -361,7 +361,7 @@ async def absorb_volume_to_blueprint(
     from app.exceptions import BadRequest
     from app.services.blueprint_service import absorb_volume_facts
 
-    blueprint = story_service.get_story_blueprint(db, story.id)
+    blueprint = blueprint_service.get_story_blueprint(db, story.id)
     if blueprint is None:
         raise BadRequest("还没有创作蓝图，请先生成或导入材料")
     draft = await absorb_volume_facts(db, story.id, blueprint, cfg)
@@ -434,7 +434,7 @@ def save_blueprint(
 
     if not isinstance(body.blueprint, dict):
         raise BadRequest("blueprint 必须是对象")
-    story_service.save_story_blueprint(db, story.id, body.blueprint)
+    blueprint_service.save_story_blueprint(db, story.id, body.blueprint)
     db.commit()
     return {"ok": True}
 
@@ -449,7 +449,7 @@ async def generate_blueprint_endpoint(
     from app.services.blueprint_service import backfill_chapter_stories, generate_blueprint
 
     blueprint = await generate_blueprint(db, story.id, cfg, story.length_type or "long")
-    story_service.save_story_blueprint(db, story.id, blueprint)
+    blueprint_service.save_story_blueprint(db, story.id, blueprint)
     db.commit()
     # 为每章补齐「这章要讲什么故事」（防跑偏核心；失败不阻塞，锚点会跳过缺 story 的章）
     try:
@@ -457,7 +457,7 @@ async def generate_blueprint_endpoint(
     except Exception as exc:  # noqa: BLE001
         logger.warning("章故事补齐失败 story=%s: %s", story.id, exc)
     db.commit()
-    return {"blueprint": story_service.get_story_blueprint(db, story.id)}
+    return {"blueprint": blueprint_service.get_story_blueprint(db, story.id)}
 
 
 @router.post("/{story_id}/blueprint/backfill-stories")
@@ -942,7 +942,7 @@ async def _import_chapters(
         length_type=story.length_type or "long",
         target_words=_bp_target,
     )
-    story_service.save_story_blueprint(db, story.id, _bp)
+    blueprint_service.save_story_blueprint(db, story.id, _bp)
 
     db.commit()
     db.refresh(story)

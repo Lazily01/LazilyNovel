@@ -10,7 +10,7 @@ import re
 from sqlalchemy.orm import Session
 
 from app.models.chapter import Chapter
-from app.services import story_service
+from app.services import blueprint_service, story_service
 
 
 def _html_to_text(html: str) -> str:
@@ -40,7 +40,7 @@ def _chapter_stats(db: Session, story_id: int) -> tuple[list[dict], int, dict[in
 
 def build_health_report(db: Session, story_id: int) -> dict:
     """全书体检：返回 {foreshadowing, characters, chapters, gaps, summary}。"""
-    bp = story_service.get_story_blueprint(db, story_id) or {}
+    bp = blueprint_service.get_story_blueprint(db, story_id) or {}
     stats, written, texts = _chapter_stats(db, story_id)
 
     target_words = (bp.get("spec") or {}).get("target_words")

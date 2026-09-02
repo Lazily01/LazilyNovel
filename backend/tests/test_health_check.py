@@ -86,7 +86,7 @@ def test_foreshadowing_classification(monkeypatch):
     ], bp)
     # written=3：伏笔1 setup=1<=3 已埋未收(payoff25>3)→green；伏笔2 setup5>3 未埋→blue；
     # 伏笔3 setup30>3 未埋→blue；伏笔4 resolved→green
-    monkeypatch.setattr(health_check.story_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.blueprint_service, "get_story_blueprint", lambda db, sid: bp)
     monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
     report = health_check.build_health_report(db, 1)
     fs = {f["seed"][:4]: f for f in report["foreshadowing"]}
@@ -108,7 +108,7 @@ def test_overdue_foreshadowing_red(monkeypatch):
         _FakeChapter(2, "第二章", "<p>" + "正文" * 100 + "</p>"),
         _FakeChapter(3, "第三章", "<p>" + "正文" * 100 + "</p>"),
     ], bp)
-    monkeypatch.setattr(health_check.story_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.blueprint_service, "get_story_blueprint", lambda db, sid: bp)
     monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
     report = health_check.build_health_report(db, 1)
     f = report["foreshadowing"][0]
@@ -126,7 +126,7 @@ def test_character_disappearance(monkeypatch):
     for c in chapters[1:]:
         c.novel_content = f"<p>{long_text} 林晚</p>"
     db = _FakeDb(chapters, bp)
-    monkeypatch.setattr(health_check.story_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.blueprint_service, "get_story_blueprint", lambda db, sid: bp)
     monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
     report = health_check.build_health_report(db, 1)
     cs = {c["name"]: c for c in report["characters"]}
@@ -145,7 +145,7 @@ def test_word_count_anomalies(monkeypatch):
         _FakeChapter(3, "太长", "<p>" + "字" * 5000 + "</p>"),
     ]
     db = _FakeDb(chapters, bp)
-    monkeypatch.setattr(health_check.story_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.blueprint_service, "get_story_blueprint", lambda db, sid: bp)
     monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
     report = health_check.build_health_report(db, 1)
     by_num = {c["number"]: c for c in report["chapters"]}
@@ -163,7 +163,7 @@ def test_chapter_gaps(monkeypatch):
         _FakeChapter(5, "五", "<p>" + "字" * 2000 + "</p>"),
     ]
     db = _FakeDb(chapters, bp)
-    monkeypatch.setattr(health_check.story_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.blueprint_service, "get_story_blueprint", lambda db, sid: bp)
     monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
     report = health_check.build_health_report(db, 1)
     assert report["gaps"] == [2, 4]
@@ -173,7 +173,7 @@ def test_chapter_gaps(monkeypatch):
 def test_no_blueprint_still_works(monkeypatch):
     """无蓝图 → 不炸，返回空分区。"""
     db = _FakeDb([_FakeChapter(1, "一", "<p>正文</p>")], None)
-    monkeypatch.setattr(health_check.story_service, "get_story_blueprint", lambda db, sid: None)
+    monkeypatch.setattr(health_check.blueprint_service, "get_story_blueprint", lambda db, sid: None)
     monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
     report = health_check.build_health_report(db, 1)
     assert report["foreshadowing"] == []

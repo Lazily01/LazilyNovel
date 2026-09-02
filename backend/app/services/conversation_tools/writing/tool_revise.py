@@ -1,0 +1,73 @@
+"""增量修订：在上稿基础上按作者意见局部打磨。"""
+from __future__ import annotations
+
+from app.core.database import SessionLocal
+from app.models.chapter import Chapter
+
+from pydantic_ai import RunContext
+
+from app.core.logging import get_logger
+from app.models.task_model import TASK_REVISE
+
+from ..deps import _ConvDeps
+from ..textutils import _content_to_html, _html_to_text
+from ._commit import _after_write_sync, _commit_chapter_html
+from ._guard import _revise_allowed
+
+logger = get_logger("services.conversation_tools.writing")
+
+async def revise_chapter(
+    ctx: RunContext[_ConvDeps],
+    chapter_number: int,
+    feedback: str,
+) -> str:
+    """在上稿基础上做增量打磨（按作者意见局部修改，不推翻剧情结构）。
+
+    使用场景：作者对已写章节提出修改意见（「这版太素了，再狠一点」「节奏慢」），
+    或自检发现问题后需要局部修复——比整章重写便宜且不破坏已有好段落。
+    chapter_number：目标章节号（从 1 开始）。
+    feedback：作者的修改意见或检查结果要点（自然语言，可多条）。
+    """
+    if not _revise_allowed(ctx.deps.story_id, chapter_number):
+        raise RuntimeError(
+            "本章自动修订次数已达上限（防「修→检→再修」死循环）。"
+            "请停止打磨，把剩余问题如实报告给作者，由作者决定是否继续。"
+        )
+    cfg = ctx.deps.cfg_for(TASK_REVISE)
+    if cfg is None:
+        raise RuntimeError("写作引擎不可用：缺少模型配置")
+    feedback = (feedback or "").strip()
+    if not feedback:
+        raise RuntimeError("请提供修改意见")
+    try:
+        from app.services.chapter_writer import revise_with_feedback
+
+        with SessionLocal() as db:
+            chapter = (
+                db.query(Chapter)
+                .filter(
+                    Chapter.story_id == ctx.deps.story_id,
+                    Chapter.chapter_number == chapter_number,
+                )
+                .first()
+            )
+            if not chapter:
+                raise RuntimeError(f"作品中没有第 {chapter_number} 章。")
+            old = _html_to_text(chapter.novel_content or "")
+            if not old.strip():
+                raise RuntimeError(f"第{chapter_number}章还没有正文，无法修订。")
+            title = chapter.title or f"第{chapter_number}章"
+
+        revised = await revise_with_feedback(cfg, old, feedback, chapter_title=title)
+        if revised == old or len(revised) < 200:
+            raise RuntimeError("修订失败：生成内容无效")
+
+        _commit_chapter_html(ctx, chapter_number, _content_to_html(revised))
+        _after_write_sync(ctx, chapter_number, kind="revise")
+        return f"已基于上稿修订第{chapter_number}章《{title}》（{len(revised)} 字），剧情结构保留，针对意见做了局部打磨。"
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        logger.warning("revise_chapter 失败: %s", exc)
+        raise RuntimeError("章节修订失败") from exc
+
