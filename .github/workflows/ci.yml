@@ -111,6 +111,55 @@ jobs:
           source .venv/bin/activate
           pytest -ra
 
+  # PG 专属语义（DEFERRABLE 单事务重排、迁移链冒烟）：SQLite 测试覆盖不到
+  # 的路径在这里跑，防止「SQLite 全绿、生产 PG 炸了」
+  backend-pg:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg15
+        env:
+          POSTGRES_DB: lazilynovel_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install deps
+        working-directory: backend
+        run: |
+          python -m venv .venv
+          source .venv/bin/activate
+          pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Postgres integration tests
+        working-directory: backend
+        env:
+          APP_ENV: test
+          TEST_POSTGRES_URL: 'postgresql://postgres:postgres@127.0.0.1:5432/lazilynovel_test'
+          SECRET_KEY: 'ci-secret-key-do-not-deploy'
+        run: |
+          source .venv/bin/activate
+          pytest -m integration -q
+
   frontend:
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
