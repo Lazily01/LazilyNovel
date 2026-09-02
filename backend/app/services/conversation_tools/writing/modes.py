@@ -1,0 +1,250 @@
+"""文体策略：write_chapter 的编排骨架统一，差异只在「规划/生成/质检/修订」。"""
+from __future__ import annotations
+
+from pydantic_ai import RunContext
+
+from app.core.logging import get_logger
+
+from ..anchors import _bible_platform, _bible_word_count
+from ..deps import _ConvDeps
+from ..textutils import _content_to_html, _html_to_text
+from ._beats import _get_or_generate_beats
+from ._commit import _after_write_sync, _commit_chapter_html
+
+logger = get_logger("services.conversation_tools.writing")
+
+class _ProseMode:
+    """小说文体（长篇/短篇）：节拍卡两段式 → 小说机械质量门 → 定向修订一次。"""
+
+    unit = "章"
+
+    def matches(self, story) -> bool:
+        return story is None or (story.length_type or "long") != "script"
+
+    async def write(
+        self,
+        ctx: RunContext[_ConvDeps],
+        cfg,
+        chapter_number: int,
+        info: dict,
+        title: str,
+        guidance: str,
+    ) -> str:
+        from app.services.chapter_writer import stream_chapter_body
+        from app.services.mode_rules import get_mode_rules, is_literary_platform
+
+        platform = await _bible_platform(ctx.deps.story_id)
+
+        # 两段式写作：先立节拍卡（时间/人物信息权限/道具状态/因果链锁定），
+        # 再照着卡流式写正文——治"章内自相矛盾"的结构性方案。
+        beats = await _get_or_generate_beats(
+            ctx, cfg,
+            chapter_number=chapter_number,
+            info=info,
+            guidance=guidance,
+        )
+
+        body = await stream_chapter_body(
+            cfg,
+            chapter_title=title,
+            chapter_summary=info["summary"],
+            style_note=info["style_note"],
+            style_profile=info["style_profile"],
+            style_layer=info["style_layer"],
+            prev_ending=info["prev_ending"],
+            guidance=guidance,
+            genre=info["genre"],
+            audience=info["audience"],
+            anchors=info["anchors"],
+            beats=beats,
+            is_first_chapter=(chapter_number == 1),
+            mode_rules=get_mode_rules(platform),
+            literary=is_literary_platform(platform),
+            target_words=await _bible_word_count(ctx.deps.story_id),
+            on_chunk=ctx.deps.progress,
+        )
+        body = (body or "").strip()
+        if len(body) < 200:
+            raise RuntimeError("章节写作失败：生成内容过短")
+
+        # 一稿机械自检（零成本）→ best-of-N 定向修订闭环：
+        # 最多自动修订 2 轮（代码级硬顶，防「修→检→再修」死循环）；
+        # 每轮必须「失败项减少 且 未引入新硬模板」才推进，否则立即终止；
+        # 永远采纳失败项最少的那一稿（best-of-N，修坏了自动回退）。
+        from app.services.chapter_quality import TEMPLATE_PATTERN, check_chapter_quality
+        from app.services.chapter_writer import revise_chapter_body
+
+        target = await _bible_word_count(ctx.deps.story_id)
+        hero = info["protagonist_name"]
+        # 定向修订上限：问题太多时一次定向修订修不干净（反馈越杂越写坏），
+        # 超过上限改为在结果中如实报告，交给对话 agent 决定要不要重写。
+        _REVISE_MAX_FAILURES = 6
+        _REVISE_MAX_ROUNDS = 2
+        _m1, failures1 = check_chapter_quality(body, hero=hero, target=target)
+        quality_note = ""
+        if failures1:
+            if len(failures1) <= _REVISE_MAX_FAILURES:
+                best_body, best_failures = body, failures1
+                current_body, current_failures = body, failures1
+                rounds = 0
+                while rounds < _REVISE_MAX_ROUNDS:
+                    revised = await revise_chapter_body(
+                        cfg, current_body, current_failures, chapter_title=title
+                    )
+                    rounds += 1
+                    if not revised or revised == current_body:
+                        break  # 修订无变化：终止（防死循环）
+                    _m2, failures2 = check_chapter_quality(
+                        revised, hero=hero, target=target
+                    )
+                    # 质量回归保护：失败项减少 且 未引入新硬模板 才推进；
+                    # 任一条件不满足 → 立即终止，采用当前最优稿
+                    if (
+                        len(failures2) < len(current_failures)
+                        and len(TEMPLATE_PATTERN.findall(revised))
+                        <= len(TEMPLATE_PATTERN.findall(current_body))
+                    ):
+                        current_body, current_failures = revised, failures2
+                        if len(current_failures) < len(best_failures):
+                            best_body, best_failures = current_body, current_failures
+                    else:
+                        break
+                if best_body != body:
+                    body = best_body
+                    quality_note = (
+                        f"；机械自检 {len(failures1)} 处问题，自动修订 {rounds} 轮后剩 {len(best_failures)} 处"
+                    )
+                else:
+                    quality_note = (
+                        f"；机械自检发现 {len(failures1)} 处问题（自动修订未改善，保留原稿，问题如实报告）"
+                    )
+            else:
+                quality_note = f"；机械自检发现 {len(failures1)} 处问题（超出定向修订上限，未自动修）"
+
+        # 连续性自检（零 LLM）：对照蓝图，本章该埋/该收的伏笔是否真的写了
+        consistency_warnings: list[str] = []
+        try:
+            from app.core.database import SessionLocal
+            from app.services import blueprint_service
+            from app.services.blueprint_service import check_chapter_consistency, check_chapter_story_adherence
+
+            with SessionLocal() as _db:
+                _bp = blueprint_service.get_story_blueprint(_db, ctx.deps.story_id)
+            if _bp:
+                consistency_warnings = check_chapter_consistency(body, _bp, chapter_number)
+                consistency_warnings += check_chapter_story_adherence(body, _bp, chapter_number)
+        except Exception as exc:  # noqa: BLE001 自检失败不阻塞写作
+            logger.debug("连续性自检跳过: %s", exc)
+        if consistency_warnings:
+            quality_note += f"；蓝图对照：{'；'.join(consistency_warnings[:3])}"
+
+        _commit_chapter_html(ctx, chapter_number, _content_to_html(body), unit=self.unit, title=title)
+        _after_write_sync(ctx, chapter_number, kind="chapter")
+        return f"已写完第{chapter_number}{self.unit}《{title}》（{len(body)} 字{quality_note}）。"
+
+
+class _ScriptMode:
+    """短剧文体：五件套三栏 → 节拍流剧本题 → 剧本质量门 → 量化修复重试一次。"""
+
+    unit = "集"
+
+    def matches(self, story) -> bool:
+        return story is not None and story.length_type == "script"
+
+    async def write(
+        self,
+        ctx: RunContext[_ConvDeps],
+        cfg,
+        chapter_number: int,
+        info: dict,
+        title: str,
+        guidance: str,
+    ) -> str:
+        from app.services.script_writer import (
+            generate_episode_with_quality,
+            load_script_outline,
+        )
+
+        from app.core.database import SessionLocal
+
+        with SessionLocal() as db:
+            outline = load_script_outline(db, ctx.deps.story_id)
+        if outline is None:
+            raise RuntimeError("该短剧还没有骨架五件套，请先在「新建短剧」里生成大纲")
+        if outline.get("pending"):
+            raise RuntimeError("短剧骨架尚未生成完成，请先重新生成大纲")
+
+        # ── 写前记忆锚点（与小说同源）：图谱角色规范名/未收伏笔/活跃冲突 + 前集结尾，
+        #    防后集忘记前情（人设漂移/伏笔断线/细节对不上）。零 LLM 成本，空则静默。
+        from ..anchors import _build_writing_anchors
+
+        ep_items = outline.get("episodes") or []
+        ep_current = ep_items[chapter_number - 1] if 0 < chapter_number <= len(ep_items) else {}
+        lead_names = [
+            str(c.get("name") or "").strip()
+            for c in (outline.get("characters") or [])
+            if c.get("tier") == "lead" and str(c.get("name") or "").strip()
+        ]
+        prev_ending = ""
+        if chapter_number > 1:
+            from app.models.chapter import Chapter
+
+            with SessionLocal() as db:
+                prev = (
+                    db.query(Chapter)
+                    .filter(
+                        Chapter.story_id == ctx.deps.story_id,
+                        Chapter.chapter_number == chapter_number - 1,
+                    )
+                    .first()
+                )
+                if prev:
+                    prev_ending = _html_to_text(prev.novel_content or "")[-600:]
+        anchors = await _build_writing_anchors(
+            ctx.deps.story_id,
+            str(ep_current.get("synopsis") or ""),
+            prev_ending,
+            lead_names[0] if lead_names else "",
+            chapter_number,
+        )
+
+        def on_delta(delta: str) -> None:
+            if ctx.deps.progress:
+                ctx.deps.progress(delta)
+
+        try:
+            body, report, revised = await generate_episode_with_quality(
+                cfg, outline, chapter_number, guidance, on_delta=on_delta, anchors=anchors,
+            )
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+
+        body = (body or "").strip()
+        if len(body) < 60:
+            raise RuntimeError("短剧写作失败：生成内容过短")
+
+        gates = report.get("gates") or []
+        passed = [g for g in gates if g.get("ok")]
+        if len(passed) == len(gates) and gates:
+            gate_note = f"；剧本质量门 {len(gates)}/{len(gates)} 通过"
+        else:
+            fails = [g for g in gates if not g.get("ok")]
+            detail = "；".join(f"{g.get('name')}：{g.get('detail') or '不满足'}" for g in fails[:4])
+            gate_note = f"；剧本质量门 {len(passed)}/{len(gates)} 通过（未过：{detail}），需要可让我重写本集"
+        if revised:
+            gate_note = "；初稿未过质量门，已自动定向修订一次" + gate_note
+
+        _commit_chapter_html(ctx, chapter_number, _content_to_html(body), unit=self.unit)
+        _after_write_sync(ctx, chapter_number, kind="episode")
+        return f"已写完第{chapter_number}{self.unit}《{title}》（{len(body)} 字{gate_note}）。"
+
+
+_WRITE_MODES = (_ProseMode(), _ScriptMode())
+
+
+def _mode_for(story) -> _ProseMode | _ScriptMode:
+    for mode in _WRITE_MODES:
+        if mode.matches(story):
+            return mode
+    return _WRITE_MODES[0]
+

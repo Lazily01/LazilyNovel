@@ -30,7 +30,7 @@ from app.schemas.chapter import (
     ChapterReplaceIn,
     ChapterUpdate,
 )
-from app.services import story_service
+from app.services import blueprint_service, story_service
 from app.services.chapter_text import (
     count_content_words,
     snapshot_chapter_revision,
@@ -147,7 +147,7 @@ def create_next_chapter(
         # 规划与实体分离：新章是「真实出现」的起点，标题从蓝图篇纲取
         # （计划里没有的章号走空白标题，作者自由写；概要由蓝图锚点注入）。
         next_title = ""
-        blueprint = story_service.get_story_blueprint(db, story.id)
+        blueprint = blueprint_service.get_story_blueprint(db, story.id)
         for act in (blueprint or {}).get("acts") or []:
             for vol in act.get("volumes") or []:
                 for ch in vol.get("chapters") or []:

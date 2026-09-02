@@ -847,7 +847,7 @@ async def apply_outline(
 
     # 创作蓝图：向导素材（圣经+大纲）零 LLM 落库——一句话建书就有蓝图
     from app.services.blueprint_service import blueprint_from_materials
-    from app.services import story_service as _bp_svc
+    from app.services import blueprint_service as _bp_svc
 
     _bp_wc = None
     if isinstance(payload.bible, dict):

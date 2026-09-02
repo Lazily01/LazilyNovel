@@ -215,10 +215,10 @@ async def _build_blueprint_anchor(
     （孙姨/陈四海等），漫画生图也会被带偏。零 LLM 成本；蓝图不存在返回空列表。
     """
     from app.core.database import SessionLocal
-    from app.services import story_service
+    from app.services import blueprint_service
 
     with SessionLocal() as db:
-        bp = story_service.get_story_blueprint(db, story_id)
+        bp = blueprint_service.get_story_blueprint(db, story_id)
     if not bp:
         return []
 

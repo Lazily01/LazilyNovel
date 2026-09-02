@@ -1,0 +1,48 @@
+"""节拍卡获取：plan_chapter 规划过的复用缓存，否则现场生成。"""
+from __future__ import annotations
+
+import time as _time
+
+from pydantic_ai import RunContext
+
+from app.core.logging import get_logger
+
+from ..cache import _BEATS_CACHE, _BEATS_TTL
+from ..deps import _ConvDeps
+
+logger = get_logger("services.conversation_tools.writing")
+
+async def _get_or_generate_beats(
+    ctx: RunContext[_ConvDeps],
+    cfg,
+    *,
+    chapter_number: int,
+    info: dict,
+    guidance: str,
+) -> str:
+    """取节拍卡：plan_chapter 已规划过的直接复用缓存，否则现场生成。"""
+    from app.services.chapter_writer import generate_chapter_beats
+
+    key = (ctx.deps.story_id, chapter_number, (guidance or "").strip())
+    item = _BEATS_CACHE.get(key)
+    if item and _time.monotonic() - item[0] < _BEATS_TTL:
+        return item[1]
+    try:
+        beats = await generate_chapter_beats(
+            cfg,
+            chapter_title=info["title"],
+            chapter_summary=info["summary"],
+            style_note=info["style_note"],
+            prev_ending=info["prev_ending"],
+            guidance=guidance,
+            genre=info["genre"],
+            audience=info["audience"],
+            anchors=info["anchors"],
+        )
+    except Exception as exc:
+        logger.warning("节拍卡生成失败，降级直写: %s", exc)
+        return ""
+    if beats:
+        _BEATS_CACHE[key] = (_time.monotonic(), beats)
+    return beats
+

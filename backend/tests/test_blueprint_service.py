@@ -123,7 +123,7 @@ class TestParseBlueprintMaterialsKeepsStory:
         async def fake_complete(messages, cfg, **kwargs):
             return raw
 
-        monkeypatch.setattr(blueprint_service, "complete_chat", fake_complete)
+        monkeypatch.setattr(blueprint_service._materials, "complete_chat", fake_complete)
         bp = await parse_blueprint_materials({"第一卷50章大纲": "第1章 主角被裁员；第2章 面试新公司"}, CFG)
 
         # 契约形态：long 归一化后长篇章级大纲只在 acts[].volumes[].chapters（acts[].chapters 已迁移）
