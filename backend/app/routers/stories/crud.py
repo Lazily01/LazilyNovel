@@ -1,0 +1,233 @@
+"""作品 CRUD / 字数口径 / 删除 / 封面上传。
+
+从 app/routers/stories.py（1068 行）按业务域拆分（拆上帝模块）。
+对外 API 契约与路由声明顺序保持不变；router 实例在 _router.py。
+"""
+
+
+from fastapi import Depends
+from sqlalchemy import text as _sa_text
+from sqlalchemy.orm import Session, selectinload
+
+from app.core.storage import storage
+from app.deps import get_current_user, get_db, get_owned_story
+from shared.models.chapter import Chapter
+from shared.models.story import Story, Volume
+from shared.models.user import User
+from app.schemas.refs import Base64ImageIn
+from app.schemas.story import StoryCreate, StoryUpdate, ChapterWordCountIn
+from app.services import story_service
+from app.services.paths import (
+    cover_relpath,
+    from_db_image_path,
+    story_dir,
+)
+from app.utils.helpers import dump_str_list
+from app.utils.images import decode_base64_png, random_image_filename
+
+from app.routers.stories._router import logger, router  # noqa: F401  (router 供装饰器使用)
+
+
+
+@router.post("")
+def create_story(
+    body: StoryCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    story = Story(
+        user_id=user.id,
+        title=body.title,
+        description=body.description,
+        length_type=body.length_type or "long",
+        perspective=body.perspective or "third",
+        audience=body.audience or "all",
+        genre=body.genre or "",
+        plots=dump_str_list(body.plots),
+        moods=dump_str_list(body.moods),
+        era=body.era or "",
+    )
+    db.add(story)
+    db.flush()
+    volume = Volume(
+        user_id=user.id,
+        story_id=story.id,
+        volume_number=1,
+        title="第一卷",
+    )
+    db.add(volume)
+    db.flush()
+    chapter = Chapter(
+        user_id=user.id,
+        story_id=story.id,
+        volume_id=volume.id,
+        chapter_number=1,
+    )
+    db.add(chapter)
+    db.commit()
+    db.refresh(story)
+    return story_service.serialize_story(story)
+
+
+@router.get("")
+def list_stories(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    # 书架快路径：绝不 selectinload chapters（每本书全部章节含 novel_content 全文），
+    # 统计走一次 GROUP BY 聚合（get_shelf_stats），只 eager load asset_groups
+    # 供 has_ref_image / has_character_profiles 计算。
+    q = db.query(Story).options(selectinload(Story.asset_groups))
+    if not user.is_admin:
+        q = q.filter(Story.user_id == user.id)
+    stories = q.order_by(Story.created_at.desc()).all()
+    stats_map = story_service.get_shelf_stats(db, [s.id for s in stories])
+    return [
+        story_service.serialize_story(s, stats=stats_map.get(s.id)) for s in stories
+    ]
+
+
+@router.get("/{story_id}")
+def get_story(story: Story = Depends(get_owned_story)):
+    return story_service.serialize_story(story)
+
+
+@router.put("/{story_id}")
+def update_story(
+    body: StoryUpdate,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    if body.title is not None:
+        story.title = body.title
+    if body.description is not None:
+        story.description = body.description
+    if body.length_type is not None:
+        story.length_type = body.length_type
+    if body.perspective is not None:
+        story.perspective = body.perspective
+    if body.audience is not None:
+        story.audience = body.audience
+    if body.genre is not None:
+        story.genre = body.genre
+    if body.plots is not None:
+        story.plots = dump_str_list(body.plots)
+    if body.moods is not None:
+        story.moods = dump_str_list(body.moods)
+    if body.era is not None:
+        story.era = body.era
+    db.commit()
+    db.refresh(story)
+    return story_service.serialize_story(story)
+
+
+@router.get("/{story_id}/chapter-word-count")
+def get_chapter_word_count(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """每章目标字数：单一事实源在故事圣经 word_count（无则 None，写章用默认 1500-3000）。"""
+    return {"word_count": story_service.get_bible_word_count(db, story.id)}
+
+
+@router.put("/{story_id}/chapter-word-count")
+def update_chapter_word_count(
+    body: ChapterWordCountIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """修改每章目标字数（500-20000，写作链路下一章起生效）。"""
+    story_service.set_bible_word_count(db, story.id, body.word_count)
+    db.commit()
+    return {"word_count": story_service.get_bible_word_count(db, story.id)}
+
+
+@router.delete("/{story_id}")
+def delete_story(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    sid = story.id
+    from app.models.manga import MangaImage
+
+    # 1. 先收集需要清理的文件路径（删 DB 前，趁记录还在）
+    chapter_ids_with_images = [
+        cid for (cid,) in (
+            db.query(MangaImage.chapter_id)
+            .join(Chapter, Chapter.id == MangaImage.chapter_id)
+            .filter(Chapter.story_id == sid)
+            .distinct()
+            .all()
+        )
+    ]
+    cover_rel = from_db_image_path(story.cover_image) if story.cover_image else None
+
+    # 2. 先删数据库（事务保证：要么全删，要么回滚，不会半删）
+    try:
+        db.delete(story)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.warning("删除作品失败 story_id=%s", sid, exc_info=True)
+        from app.exceptions import StorageError
+        raise StorageError("删除作品失败，请重试")
+
+    # 3. DB 删成功后再清理文件（文件删失败不影响数据一致性，仅留孤儿文件）
+    for cid in chapter_ids_with_images:
+        try:
+            storage.delete_tree(f"chapter_{cid}")
+        except Exception:
+            logger.debug("删除故事时清理章节文件失败", exc_info=True)
+            pass
+    if cover_rel:
+        try:
+            storage.delete(cover_rel)
+        except Exception:
+            logger.debug("删除故事时清理封面失败", exc_info=True)
+            pass
+    try:
+        storage.delete_tree(story_dir(sid))
+    except Exception:
+        pass
+
+    # 4. 清理分析引擎侧（世界记忆/图谱/实体库/分析任务）：作品删了就删记忆，
+    #    避免「作品没了但分析页还显示它的角色伏笔」的幽灵数据。失败静默不阻塞。
+    #    analyzer_* 表与主应用同库，全部 FK ON DELETE CASCADE（迁移 a9e8f7c6b5d4），
+    #    只删 analyzer_novels 行即可级联清理；同步 session 直删，
+    #    不再 asyncio.run 借用共享 async engine（跨事件循环偶发 500）。
+    try:
+        db.execute(_sa_text("DELETE FROM analyzer_novels WHERE id = :id"), {"id": str(sid)})
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.debug("删除故事时清理分析引擎数据失败 story=%s", sid, exc_info=True)
+
+    # 5. 验证：确认数据库中确实已无该作品
+    remaining = db.query(Story).filter(Story.id == sid).first()
+    return {
+        "ok": remaining is None,
+        "deleted_story_id": sid,
+        "cleaned_chapter_files": len(chapter_ids_with_images),
+    }
+
+
+@router.post("/{story_id}/upload-cover")
+def upload_cover(
+    payload: Base64ImageIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    img_bytes = decode_base64_png(payload.image)
+
+    if story.cover_image:
+        old = from_db_image_path(story.cover_image)
+        if old:
+            storage.delete(old)
+
+    filename = random_image_filename(f"cover_{story.id}")
+    rel = cover_relpath(filename)
+    storage.write_bytes(rel, img_bytes)
+    story.cover_image = f"manga_outputs/{rel}"
+    db.commit()
+    db.refresh(story)
+    return {"cover_image": story.cover_image}

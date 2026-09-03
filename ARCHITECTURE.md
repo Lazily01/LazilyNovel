@@ -373,14 +373,15 @@ docker compose --profile prod up -d --build
 | `audio.py` / `tasks.py` 等 router 鉴权一致性 | `routers/*` | 已统一加 router 级依赖，但 `thumbnails.py` 是静态资源例外 |
 | **分析引擎 ↔ 主应用双向依赖** | `analysis_engine/src/**`（34 文件 / 56 处 `from app.*`，其中 31 处是函数内延迟 import） | 引擎无法独立 import / 独立测试。延迟 import 是撞 `ImportError` 后的打补丁痕迹，非设计。见 [ADR-0001](docs/adr/ADR-0001-decouple-analysis-engine.md) |
 | **分析引擎测试集中在数据层** | `backend/tests/` | 仅 `src.db/*_store`、`extraction` 纯函数、`entity_aggregator`、`alias_resolver` 有覆盖；`map_layout_service` / `geo_*` / `world_structure_agent` / `hierarchy_consolidator`（合计 16k 行）零覆盖。`data/review/` 的红楼 + 西游 golden set 未接进任何测试 |
-| 前端两套平行基建 | `lib/api/client.ts`（252 行）与 `analysis/api/client.ts`（960 行） | 各自实现 SSE 解析与错误处理，改鉴权 / 错误格式需改两遍 |
-| `stories.py` 上帝模块 | `routers/stories.py`（1068 行） | 后端最厚路由，待按业务域拆分 |
+| 前端两套平行基建 | `lib/api/client.ts`（252 行）与 `analysis/api/client.ts`（960 行） | HTTP/SSE 基建已收敛到 lib（analysis 侧 apiFetch 为 request 薄封装、3 处手写流式改 streamSse）；函数层仍未合并 |
 | PG 全文搜索无 GIN 索引 | `search_service.py` | 中文场景需 pg_trgm / zhparser 方案 |
 | `IntegrityError` 全转 409 | `main.py` | 拆开 unique / fk / not-null 区分（低优先） |
 | `memory_facts.search_graph` 是关键词匹配 | `memory_facts.py` | 原图谱语义检索（向量+rerank）随 Graphiti 移除，语义查询能力待补 |
 
 已解决（留档，避免重复踩坑）：`frontend/src/api.ts` 兼容层（470 行）与 `genStore.ts`
-均已随重构移除，全部收敛到 `lib/api/*` 与业务 hooks。
+均已随重构移除，全部收敛到 `lib/api/*` 与业务 hooks；`routers/stories.py`（1068 行）
+已按业务域拆为 `routers/stories/` 包（crud / blueprint / import_novel / style /
+characters，2026-09-03，路由契约与注册顺序不变）。
 
 ---
 

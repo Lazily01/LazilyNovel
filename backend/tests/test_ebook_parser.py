@@ -176,7 +176,7 @@ def test_parse_epub_chapter_heading_does_not_create_volume():
 
 def test_import_groups_explicit_volumes_and_txt_fallback():
     """EPUB 卷名按首次出现顺序分组，TXT 无卷信息仍归第一卷。"""
-    from app.routers.stories import _group_chapters_by_volume
+    from app.routers.stories.import_novel import _group_chapters_by_volume
 
     chapters = [
         {"title": "一", "content": "a", "volume_title": "黄金时代"},
