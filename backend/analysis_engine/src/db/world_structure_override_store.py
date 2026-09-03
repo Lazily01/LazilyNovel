@@ -1,7 +1,7 @@
 """CRUD operations for analyzer_world_structure_overrides table."""
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 

@@ -4,8 +4,8 @@
 await 间隙被 GC 中途回收，且未观察的异常会被静默吞掉。fire-and-forget 派生
 统一走 `spawn`；需要取消/等待的任务仍应自己持有返回的 Task。
 """
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import asyncio
 import logging
 from collections.abc import Coroutine

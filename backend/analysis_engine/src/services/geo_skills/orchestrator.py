@@ -10,8 +10,8 @@ Key guarantee: each skill failure is isolated — the pipeline continues
 with the previous snapshot, and no data is lost.
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 import time
 from collections import Counter

@@ -1,6 +1,6 @@
 """地点档案聚合（自 entity_aggregator 拆分）。"""
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from collections import defaultdict
 
 from src.models.entity_profiles import LocationDescription, LocationEvent, LocationProfile, LocationVisitor

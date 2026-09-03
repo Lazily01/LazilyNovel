@@ -1,6 +1,6 @@
 """知识先验合并 + 强证据延迟合并（自 _build_merged 拆出，逻辑未改）。"""
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 
 logger = logging.getLogger("src.services.alias_resolver")

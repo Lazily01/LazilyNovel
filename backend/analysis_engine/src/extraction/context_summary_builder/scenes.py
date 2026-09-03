@@ -1,3 +1,4 @@
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from src.models.chapter_fact import ChapterFact
 class ScenesMixin:
     def _build_scene_focus_section(

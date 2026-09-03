@@ -11,8 +11,8 @@ errors deterministically (based on real extraction data audits):
 Applied to every ChapterFact before persistence (single or segmented flow).
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 import re
 

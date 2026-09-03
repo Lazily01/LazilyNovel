@@ -12,8 +12,8 @@ Interface is intentionally identical to OpenAICompatibleClient so the
 factory in llm_client.py can swap it in transparently.
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -57,7 +57,7 @@ class AnthropicClient:
         prompt: str,
         format: dict | None = None,  # noqa: A002
         temperature: float = 0.1,
-        max_tokens: int = 4096,
+        max_tokens: int = 16384,
         timeout: int = 120,
         num_ctx: int | None = None,  # ignored — Anthropic manages context internally
     ) -> tuple[str | dict, LlmUsage]:
@@ -74,6 +74,8 @@ class AnthropicClient:
             "temperature": temperature,
             "system": system,
             "messages": [{"role": "user", "content": prompt}],
+            # 质量优先：默认启用思考、低强度预算(2048)；工具类小任务可显式传 disabled
+            "thinking": {"type": "enabled", "budget_tokens": 2048},
         }
 
         sem = _get_cloud_semaphore()
@@ -153,10 +155,11 @@ class AnthropicClient:
         """
         payload = {
             "model": self.model,
-            "max_tokens": 4096,
+            "max_tokens": 262144,
             "system": system,
             "messages": [{"role": "user", "content": prompt}],
             "stream": True,
+            "thinking": {"type": "enabled", "budget_tokens": 2048},
         }
 
         logger.debug("Anthropic generate_stream() sending request (no semaphore)")

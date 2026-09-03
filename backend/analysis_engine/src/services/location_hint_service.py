@@ -6,9 +6,9 @@ geographic-type locations to avoid false positives from person names or
 non-geographic terms.
 """
 
-from __future__ import annotations
 
 # Characters that imply cardinal direction
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 _DIRECTION_CHARS: dict[str, str] = {
     "东": "east",
     "西": "west",

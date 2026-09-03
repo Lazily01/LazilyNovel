@@ -14,8 +14,8 @@
   核心冲突/主线三段式 → events（type=规划，importance=high）
   伏笔计划 → foreshadowing（content 写明计划埋收章号，status=pending）
 """
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 import re
 

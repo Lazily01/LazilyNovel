@@ -3,6 +3,7 @@
 按章节 / 全书 / 区间三种范围，同一套 LLM 检查。
 """
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 

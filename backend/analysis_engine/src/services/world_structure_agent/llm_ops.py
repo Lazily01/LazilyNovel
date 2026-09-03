@@ -1,5 +1,7 @@
 """LLM 更新调用与操作应用(由原 world_structure_agent.py 拆分,行为不变)。"""
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from ._context import *  # noqa: F401,F403
+from src.models.chapter_fact import ChapterFact  # noqa: F401  (注解运行时求值,必须导入)
 
 class LlmOpsMixin:
     def _detect_genre(self, chapter_text: str, fact: ChapterFact) -> None:

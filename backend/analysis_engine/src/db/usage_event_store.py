@@ -1,5 +1,6 @@
 """CRUD operations for analyzer_usage_events table — anonymous local analytics."""
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 
 from sqlalchemy import cast, Date, delete, func, select

@@ -5,8 +5,8 @@ suggests parent assignments for orphan root nodes (locations without parents
 that are not top-level tiers like world/continent).
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from src.infra.llm_client import get_llm_client
 
 from .reflection import ReflectionMixin

@@ -1,6 +1,6 @@
 """实体词典两趟摄入（自 _build_merged 拆出，逻辑未改）。"""
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 
 from src.extraction.fact_validator import _normalize_char_variants

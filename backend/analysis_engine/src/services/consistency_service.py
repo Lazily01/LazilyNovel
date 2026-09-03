@@ -4,8 +4,8 @@
 替代旧的规则检测（conflict_detector.py 那 6 条玄幻专属硬编码规则）。
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import json
 import logging
 import re

@@ -8,8 +8,8 @@ classifies locations into their parent tier. This solves:
 - Quality (focused context → fewer mistakes)
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import json
 import logging
 from collections import Counter

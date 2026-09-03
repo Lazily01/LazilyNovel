@@ -1,5 +1,4 @@
 """人工校准的地理补充坐标数据（自 geo_resolver 拆分）。"""
-from __future__ import annotations
 
 
 # ── Supplementary geo data ──────────────────────────────
@@ -7,6 +6,7 @@ from __future__ import annotations
 # zh_geonames.tsv covers ~25K city-level Chinese names; these fill the gaps.
 # Categories: continents, oceans, countries, rivers, states (ADM1), landmarks,
 # ambiguous overrides, Taiwan transliterations, historical/literary names.
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 _SUPPLEMENT_GEO: dict[str, tuple[float, float]] = {
     # ── Continents (not in GeoNames city data) ──
     "亚洲": (34.05, 100.62), "欧洲": (48.69, 9.14), "非洲": (1.65, 17.70),

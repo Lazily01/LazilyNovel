@@ -12,8 +12,8 @@ Three-stage gap detection:
 Results stored in WorldStructure.completed_spatial_relations (top 500 cap).
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 from pathlib import Path
 

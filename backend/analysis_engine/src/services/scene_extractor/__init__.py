@@ -14,6 +14,7 @@ Boundary signals and weights:
   - Participant change (from ChapterFact events)      1
 """
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from ._patterns import _CHAPTER_ENDING, _DIALOGUE_STARTERS, _INTERNAL_TIME_JUMP, _NARRATOR_TRANSITION, _SCENE_CLOSURE, _SCENE_OPENING, _TIME_EVENING, _TIME_JUMP, _TIME_MORNING, _TIME_NIGHT, _TIME_NOON, _TIME_WEAK, _TONE_BATTLE, _TONE_HAPPY, _TONE_SAD, _TONE_TENSE, _scene_cache
 from .api import _count_dialogue, _is_dialogue, extract_scenes, get_chapter_scenes, invalidate_scene_cache
 from .scene_builder import _build_rich_scene, _classify_character_roles, _classify_event_type, _detect_emotional_tone, _detect_time_of_day, _extract_heading, _extract_key_dialogue, _get_events_in_range

@@ -7,6 +7,7 @@ and fact_validator (to disambiguate generic building names with parent prefixes)
 # Architectural suffixes — single chars representing building parts/rooms/passages.
 # Locations composed purely of these are inherently ambiguous (e.g. "夹道", "后门")
 # and can exist in multiple distinct buildings across a novel.
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 ARCH_SUFFIXES = frozenset(
     "门道廊厅堂殿阁楼房室间院墙窗"
     "阶梯井亭台榭轩斋"

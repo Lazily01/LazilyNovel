@@ -10,8 +10,8 @@ analysis and applies incremental operations (ADD_REGION, ADD_LAYER, ADD_PORTAL,
 ASSIGN_LOCATION, UPDATE_REGION, NO_CHANGE).
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 import re
 from pathlib import Path
@@ -20,7 +20,9 @@ from collections import Counter
 
 from src.models.world_structure import (
     LayerType,
+    WorldBuildingSignal,
 )
+from src.infra.llm_client import get_llm_client  # noqa: F401  (mixin 公共依赖池)
 
 logger = logging.getLogger("src.services.world_structure_agent")
 

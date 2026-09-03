@@ -1,6 +1,6 @@
 """规范名选择与组映射（自 alias_resolver 拆分）。"""
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from src.services import name_authority
 
 from .union_find import _UnionFind

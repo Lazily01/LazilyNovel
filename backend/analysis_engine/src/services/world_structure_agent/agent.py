@@ -1,4 +1,5 @@
 """世界结构 Agent:核心编排类,按职责组合各 Mixin(由原单文件拆分,行为不变)。"""
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from ._context import *  # noqa: F401,F403
 from .llm_ops import LlmOpsMixin
 from .scan_heuristic import ScanHeuristicMixin

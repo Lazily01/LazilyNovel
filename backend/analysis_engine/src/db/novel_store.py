@@ -1,5 +1,6 @@
 """Data access layer for novels and chapters (ORM)."""
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from sqlalchemy import case, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 

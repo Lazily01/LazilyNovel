@@ -10,8 +10,8 @@
 连接 URL 复用主应用 settings.database_url，把 postgresql:// 前缀换成
 postgresql+asyncpg:// 以走 asyncpg 驱动。
 """
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import settings

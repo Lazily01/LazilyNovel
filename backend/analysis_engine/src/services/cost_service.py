@@ -1,7 +1,7 @@
 """Cost estimation and budget tracking for cloud LLM analysis."""
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import json
 from datetime import datetime
 
@@ -37,10 +37,10 @@ async def _upsert_setting(key: str, value: str) -> None:
         stmt = (
             pg_insert(AnalyzerAppSetting)
             .values(key=key, value=value, updated_at=func.now())
-            .on_conflict_do_update(
-                index_elements=[AnalyzerAppSetting.key],
-                set_={"value": stmt.excluded.value, "updated_at": stmt.excluded.updated_at},
-            )
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[AnalyzerAppSetting.key],
+            set_={"value": stmt.excluded.value, "updated_at": stmt.excluded.updated_at},
         )
         await session.execute(stmt)
         await session.commit()

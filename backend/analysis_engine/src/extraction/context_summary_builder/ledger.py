@@ -1,3 +1,4 @@
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from collections import Counter
 from src.infra.context_budget import get_budget
 from src.models.chapter_fact import ChapterFact

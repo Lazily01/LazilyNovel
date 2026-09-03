@@ -4,8 +4,8 @@
 输出：大纲树（卷→章→要点），格式对齐主应用 Story.plots（id/text/order/parentId）
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import json
 import logging
 import re

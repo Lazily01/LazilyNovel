@@ -1,4 +1,5 @@
 """GeoResolver 包：自 geo_resolver.py 纯重构拆分，公共导入路径不变。"""
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from .constants import _ADMIN_CODES, _FANTASY_GENRES, _GEO_SUFFIXES, _NON_GEO_PATTERNS, _NOTABLE_FEATURE_CODES
 from .datasets import DATASET_CN, DATASET_REGISTRY, DATASET_WORLD, GeoDatasetConfig
 from .geo_entry import GeoEntry

@@ -1,6 +1,6 @@
 """用户覆盖的编辑/冲突标记（自 entity_aggregator 拆分）。"""
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from typing import Any
 
 

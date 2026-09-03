@@ -3,9 +3,9 @@
 Used by entity_aggregator and visualization_service.
 """
 
-from __future__ import annotations
 
 # ── Relation type normalization mapping ──
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 _RELATION_TYPE_NORM: dict[str, str] = {
     # Blood relations — parent-child
     "父子": "父子", "父女": "父女", "母子": "母子", "母女": "母女",

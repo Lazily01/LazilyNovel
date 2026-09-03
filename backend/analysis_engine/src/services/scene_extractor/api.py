@@ -1,7 +1,7 @@
-from __future__ import annotations
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import json
 from src.db import chapter_fact_store, chapter_store
-from ._patterns import _scene_cache
+from ._patterns import _scene_cache, _count_dialogue, _is_dialogue
 from .segmentation import _split_into_scenes
 
 

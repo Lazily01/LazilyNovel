@@ -15,8 +15,8 @@ Format: list of alias groups. First name is the preferred canonical display
 form when the normal canonical selection can't decide (rare).
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 
 logger = logging.getLogger(__name__)

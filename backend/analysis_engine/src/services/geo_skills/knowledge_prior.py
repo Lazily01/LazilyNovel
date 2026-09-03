@@ -9,8 +9,8 @@ This skill uses the LLM to generate priors for any novel, not just
 hardcoded ones. For well-known novels, the LLM has strong domain knowledge.
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import json
 import logging
 from collections import Counter

@@ -5,8 +5,8 @@ ordered scenes, then infers containment relationships and sibling groups
 to enhance location_parents voting.
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field

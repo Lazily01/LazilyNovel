@@ -1,5 +1,6 @@
 """Module-level service singleton."""
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from src.extraction.chapter_fact_extractor import ChapterFactExtractor
 from src.extraction.scene_llm_extractor import SceneLLMExtractor
 from src.infra.llm_client import get_llm_client

@@ -1,4 +1,4 @@
-from __future__ import annotations
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from pathlib import Path
 _PROMPTS_DIR = Path(__file__).parent.parent / "prompts"
 _GENRE_CONTEXT: dict[str, str] = {

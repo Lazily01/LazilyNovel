@@ -1,4 +1,5 @@
 """空间尺度与层级检测(由原 world_structure_agent.py 拆分,行为不变)。"""
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from ._context import *  # noqa: F401,F403
 
 class SpatialLayersMixin:
