@@ -147,3 +147,16 @@ docker compose config
 - 用户的既定偏好：**结构性修复，不缝缝补补；做事自主不要反复确认；cookie 泄露一项明确跳过**。
 - 修复工程全程未 commit；接手者完成一个批次后建议按主题分别 commit（数据层 / 后端 / 前端 / 文档）。
 - 迁移链当前 head：`a7f3e9d2c1b5_pgvector_embeddings`（新增迁移挂它后面，勿分叉）。
+
+---
+
+## 追记（2026-09-04）：类型收敛结论修正
+
+本文件早前建议「让 analysis 侧 re-export lib/api 的 Chapter/ChatMessage 类型」。
+**实测勘查后此建议作废**：两边同名类型是同一后端表（chapters / 分析问答消息）
+在不同 API 视图下的 DTO，字段完全不同（写作侧 story_id/chapter_number/novel_content，
+分析侧 novel_id/chapter_num/analysis_status），属于同名异义，不可合并。
+
+已实施（commit 21a6d18）：analysis 侧改名 `AnalysisChapter` / `AnalysisChatMessage`，
+`analysis/api/types.ts` 顶部有警示注释。`AnalysisTask` 同义不同精度（lib 宽 /
+analysis 严），有意保留双份。
