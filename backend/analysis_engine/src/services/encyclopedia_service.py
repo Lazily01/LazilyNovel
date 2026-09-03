@@ -4,7 +4,7 @@
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from sqlalchemy import select
 
-from app.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
+from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
 from src.db import chapter_fact_store
 from src.db.database import async_session
 from src.extraction.fact_validator import _is_generic_person

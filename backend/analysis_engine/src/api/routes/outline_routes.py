@@ -35,7 +35,7 @@ _L3_KEY = "outline_l3_{id}"
 async def _kv_get(key: str) -> Any | None:
     from sqlalchemy import select
 
-    from app.models.analyzer import AnalyzerAppSetting
+    from shared.models.analyzer import AnalyzerAppSetting
     from src.db.database import async_session
 
     async with async_session() as session:
@@ -53,7 +53,7 @@ async def _kv_get(key: str) -> Any | None:
 async def _kv_put(key: str, value: Any) -> None:
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    from app.models.analyzer import AnalyzerAppSetting
+    from shared.models.analyzer import AnalyzerAppSetting
     from src.db.database import async_session
 
     raw = json.dumps(value, ensure_ascii=False)

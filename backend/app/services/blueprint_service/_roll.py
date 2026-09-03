@@ -15,7 +15,7 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
     - 伏笔状态：setup ≤ 当前 → live；payoff ≤ 当前 → resolved
     - characters_state / ability_state：不在此滚动（属卷末 AI 回填），仅保持
     """
-    from app.models.chapter import Chapter
+    from shared.models.chapter import Chapter
 
     chapters = (
         db.query(Chapter)

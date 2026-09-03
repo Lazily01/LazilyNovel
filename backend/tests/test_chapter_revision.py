@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.core.database import Base, SessionLocal, engine
 from app.main import app
-from app.models.chapter import Chapter
+from shared.models.chapter import Chapter
 from app.models.chapter_revision import ChapterRevision
 
 
@@ -18,8 +18,8 @@ from app.models.chapter_revision import ChapterRevision
 def client():
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
-    from app.models.story import Story
-    from app.models.user import User, UserRole, UserStatus
+    from shared.models.story import Story
+    from shared.models.user import User, UserRole, UserStatus
 
     db.query(ChapterRevision).delete()
     db.query(Chapter).filter(Chapter.story_id == 1).delete()

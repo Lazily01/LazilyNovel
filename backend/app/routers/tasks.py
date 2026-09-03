@@ -9,7 +9,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from app.deps import get_current_user
-from app.models.user import User
+from shared.models.user import User
 
 router = APIRouter(prefix="/api", tags=["tasks"], dependencies=[Depends(get_current_user)])
 

@@ -195,7 +195,7 @@ async def extract_person_features(novel_id: str) -> dict[str, dict]:
 
     from sqlalchemy import func, select
 
-    from app.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
+    from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
     from src.db.database import async_session
     from src.services.alias_resolver import build_alias_map
     from src.services.hallucination_filter import get_ungrounded_persons

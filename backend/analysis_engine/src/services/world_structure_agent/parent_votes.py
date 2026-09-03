@@ -18,7 +18,7 @@ class ParentVotesMixin:
         """
         from sqlalchemy import select
 
-        from app.models.analyzer import AnalyzerChapterFact
+        from shared.models.analyzer import AnalyzerChapterFact
         from src.db.database import async_session
 
         votes: dict[str, Counter] = {}

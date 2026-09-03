@@ -230,7 +230,7 @@ async def apply_hierarchy_changes(novel_id: str, body: HierarchyChangesRequest):
     if affected_locs:
         from sqlalchemy import delete as sa_delete
 
-        from app.models.analyzer import AnalyzerMapUserOverride
+        from shared.models.analyzer import AnalyzerMapUserOverride
         from src.db.database import async_session
 
         async with async_session() as session:

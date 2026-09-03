@@ -48,7 +48,7 @@ def _load_get_current_user():
 
 
 from app.exceptions import Unauthorized
-from app.models.user import User
+from shared.models.user import User
 from app.models import Base
 
 

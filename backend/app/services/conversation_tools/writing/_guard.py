@@ -1,7 +1,7 @@
 """写作守卫：章节号分配、修订次数硬顶、空章判定（代码级而非提示词级）。"""
 from __future__ import annotations
 
-from app.models.chapter import Chapter
+from shared.models.chapter import Chapter
 
 import re
 import time as _time

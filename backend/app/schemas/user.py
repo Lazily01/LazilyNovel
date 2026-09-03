@@ -5,7 +5,7 @@ import datetime
 
 from pydantic import BaseModel, EmailStr, Field
 
-from app.models.user import UserRole, UserStatus
+from shared.models.user import UserRole, UserStatus
 
 
 class UserOut(BaseModel):

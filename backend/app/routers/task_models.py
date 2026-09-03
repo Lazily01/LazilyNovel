@@ -8,9 +8,9 @@ from sqlalchemy.orm import Session
 from app.core.logging import get_logger
 from app.deps import get_current_user, get_db
 from app.exceptions import BadRequest
-from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
 from app.models.task_model import TASK_LABELS, WRITING_TASKS, UserTaskModel
-from app.models.user import User
+from shared.models.user import User
 
 logger = get_logger("routers.task_models")
 

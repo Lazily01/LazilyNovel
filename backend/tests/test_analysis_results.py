@@ -12,8 +12,8 @@ from app.main import app
 def client():
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
-    from app.models.story import Story
-    from app.models.user import User, UserRole, UserStatus
+    from shared.models.story import Story
+    from shared.models.user import User, UserRole, UserStatus
     # 内存库跨测试文件共享（StaticPool），先清理可能存在的 id=1 数据避免主键冲突
     db.query(Story).filter(Story.user_id == 1).delete()
     db.query(User).filter(User.id == 1).delete()

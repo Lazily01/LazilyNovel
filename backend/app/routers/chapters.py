@@ -19,9 +19,9 @@ from app.deps import (
     get_owned_story,
 )
 from app.exceptions import BadRequest, Conflict
-from app.models.chapter import Chapter
-from app.models.story import Story, Volume
-from app.models.user import User
+from shared.models.chapter import Chapter
+from shared.models.story import Story, Volume
+from shared.models.user import User
 from app.models.writing_log import WritingLog
 from app.models.chapter_revision import ChapterRevision
 from app.schemas.chapter import (

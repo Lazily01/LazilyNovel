@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from app.core.database import SessionLocal
-from app.models.chapter import Chapter
+from shared.models.chapter import Chapter
 
 from pydantic_ai import RunContext
 
@@ -37,7 +37,7 @@ async def create_chapter(
     try:
         from sqlalchemy.exc import IntegrityError, OperationalError
 
-        from app.models.story import Story, Volume
+        from shared.models.story import Story, Volume
         from app.services import story_service
 
         with SessionLocal() as db:

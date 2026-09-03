@@ -6,7 +6,7 @@ import logging
 
 from sqlalchemy import select
 
-from app.models.analyzer import AnalyzerChapter
+from shared.models.analyzer import AnalyzerChapter
 from src.db import analysis_task_store, chapter_fact_store, world_structure_store
 from src.db.database import async_session
 from src.extraction.fact_validator import FactValidator

@@ -15,11 +15,11 @@ from sqlalchemy.orm import Session
 from app.core.constants import SINGLE_USER_ID
 from app.core.database import SessionLocal
 from app.exceptions import Forbidden, MissingApiKey, NotFound, Unauthorized
-from app.models.chapter import Chapter
+from shared.models.chapter import Chapter
 from app.models.general_draft import GeneralDraft
-from app.models.llm_endpoint import LLMEndpointKind
-from app.models.story import Story, StoryAssetGroup, Volume
-from app.models.user import User
+from shared.models.llm_endpoint import LLMEndpointKind
+from shared.models.story import Story, StoryAssetGroup, Volume
+from shared.models.user import User
 from app.services import llm_endpoint_service
 from app.services.image_model import ImageModelConfig, build_image_config
 from app.services.text_model import TextModelConfig, build_text_config
@@ -140,7 +140,7 @@ def get_text_config_for_task(
     """
     endpoint = llm_endpoint_service.get_active(db, user.id, LLMEndpointKind.text)
     if task:
-        from app.models.llm_endpoint import LLMEndpoint
+        from shared.models.llm_endpoint import LLMEndpoint
         from app.models.task_model import UserTaskModel
 
         row = (

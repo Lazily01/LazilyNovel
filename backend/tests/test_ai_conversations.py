@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.core.database import Base, SessionLocal, engine
 from app.main import app
-from app.models.user import User
+from shared.models.user import User
 
 
 @pytest.fixture(autouse=True)

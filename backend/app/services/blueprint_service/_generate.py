@@ -59,7 +59,7 @@ _BLUEPRINT_SYSTEM = """你是长篇小说创作蓝图整理专家。根据给定
 
 def _collect_chapter_facts(db: Session, story_id: int, length_type: str) -> str:
     """已写章节事实：标题+字数清单 + 最后几章正文摘要（当前状态）。"""
-    from app.models.chapter import Chapter
+    from shared.models.chapter import Chapter
 
     chapters = (
         db.query(Chapter)
@@ -89,7 +89,7 @@ def _collect_chapter_facts(db: Session, story_id: int, length_type: str) -> str:
 
 
 def _collect_outline_text(story_id: int, db: Session) -> str:
-    from app.models.story import Story
+    from shared.models.story import Story
     from app.services.outline_service import parse_outline
 
     story = db.get(Story, story_id)

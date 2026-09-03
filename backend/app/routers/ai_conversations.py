@@ -21,9 +21,9 @@ from app.core.logging import get_logger
 from app.deps import get_current_user, get_db, get_owned_story
 from app.exceptions import NotFound
 from app.models.ai_conversation import AiConversation, AiMessage
-from app.models.chapter import Chapter
-from app.models.story import Story
-from app.models.user import User
+from shared.models.chapter import Chapter
+from shared.models.story import Story
+from shared.models.user import User
 from app.services.text_model import complete_chat
 
 logger = get_logger("routers.ai_conversations")
@@ -411,7 +411,7 @@ async def send_message(
     # 与写作工具行为都基于它。短剧额外注入剧本写作约定。
     is_script_story = False
     try:
-        from app.models.story import Story as _StoryModel
+        from shared.models.story import Story as _StoryModel
 
         _story_row = db.get(_StoryModel, conv.story_id)
         if _story_row is not None:

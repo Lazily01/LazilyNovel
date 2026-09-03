@@ -15,7 +15,7 @@ async def _redetect_genre(novel_id: str, agent) -> None:
     """
     from sqlalchemy import select
 
-    from app.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
+    from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
     from src.db.database import async_session
     from src.models.chapter_fact import ChapterFact
 

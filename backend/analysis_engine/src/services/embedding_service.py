@@ -17,7 +17,7 @@ import httpx
 from sqlalchemy import delete as sa_delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.models.analyzer import AnalyzerChapterEmbedding, AnalyzerEntityEmbedding
+from shared.models.analyzer import AnalyzerChapterEmbedding, AnalyzerEntityEmbedding
 from src.db.database import async_session
 from src.infra.config import OLLAMA_BASE_URL
 

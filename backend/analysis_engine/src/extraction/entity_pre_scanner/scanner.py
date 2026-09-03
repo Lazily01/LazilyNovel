@@ -1,7 +1,7 @@
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import asyncio
 from sqlalchemy import select
-from app.models.analyzer import AnalyzerChapter
+from shared.models.analyzer import AnalyzerChapter
 from src.db import entity_dictionary_store
 from src.db.database import async_session
 from src.models.entity_dict import EntityDictEntry

@@ -14,9 +14,9 @@ from app.deps import (
     get_owned_story,
 )
 from app.exceptions import BadRequest, Conflict
-from app.models.chapter import Chapter
-from app.models.story import Story, StoryAssetGroup
-from app.models.user import User
+from shared.models.chapter import Chapter
+from shared.models.story import Story, StoryAssetGroup
+from shared.models.user import User
 from app.schemas.refs import AssetGroupChapterBindIn, AssetGroupCreateIn, AssetGroupUpdateIn, Base64ImageIn
 from app.services import story_service
 from app.services.paths import (

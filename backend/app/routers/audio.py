@@ -15,9 +15,9 @@ from app.core.background import spawn
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.deps import get_current_user, get_db, get_owned_story, get_text_config
-from app.models.chapter import Chapter
-from app.models.story import Story
-from app.models.user import User
+from shared.models.chapter import Chapter
+from shared.models.story import Story
+from shared.models.user import User
 from app.services.audiobook_service import generate_audiobook, split_dialogue
 from app.services.script_service import html_to_plain
 from app.services.text_model import TextModelConfig

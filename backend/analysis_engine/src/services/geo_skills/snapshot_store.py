@@ -75,7 +75,7 @@ class SnapshotStore:
         from sqlalchemy import func
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-        from app.models.analyzer import AnalyzerHierarchySnapshot
+        from shared.models.analyzer import AnalyzerHierarchySnapshot
         from src.db.database import async_session
 
         metrics = HierarchyMetrics.compute(snapshot)
@@ -120,7 +120,7 @@ class SnapshotStore:
         """Load the latest snapshot version."""
         from sqlalchemy import select
 
-        from app.models.analyzer import AnalyzerHierarchySnapshot
+        from shared.models.analyzer import AnalyzerHierarchySnapshot
         from src.db.database import async_session
 
         async with async_session() as session:
@@ -138,7 +138,7 @@ class SnapshotStore:
         """Load a specific snapshot version."""
         from sqlalchemy import select
 
-        from app.models.analyzer import AnalyzerHierarchySnapshot
+        from shared.models.analyzer import AnalyzerHierarchySnapshot
         from src.db.database import async_session
 
         async with async_session() as session:
@@ -154,7 +154,7 @@ class SnapshotStore:
         """List all snapshot versions with metrics (for paper tracking)."""
         from sqlalchemy import select
 
-        from app.models.analyzer import AnalyzerHierarchySnapshot
+        from shared.models.analyzer import AnalyzerHierarchySnapshot
         from src.db.database import async_session
 
         async with async_session() as session:
@@ -182,7 +182,7 @@ class SnapshotStore:
         """
         from sqlalchemy import func, select
 
-        from app.models.analyzer import AnalyzerHierarchySnapshot
+        from shared.models.analyzer import AnalyzerHierarchySnapshot
         from src.db.database import async_session
 
         snap = await self.load_version(novel_id, version)
@@ -224,7 +224,7 @@ async def snapshot_from_world_structure(novel_id: str) -> HierarchySnapshot:
     """
     from sqlalchemy import select
 
-    from app.models.analyzer import AnalyzerChapterFact
+    from shared.models.analyzer import AnalyzerChapterFact
     from src.db import world_structure_store
     from src.db.database import async_session
     from src.extraction.fact_validator import _is_generic_location

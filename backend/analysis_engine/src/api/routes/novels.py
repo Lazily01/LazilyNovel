@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from sqlalchemy import case, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.models.analyzer import AnalyzerAppSetting, AnalyzerChapter, AnalyzerChapterFact, AnalyzerNovel
+from shared.models.analyzer import AnalyzerAppSetting, AnalyzerChapter, AnalyzerChapterFact, AnalyzerNovel
 from src.db import novel_store
 from src.db.database import async_session
 
@@ -91,8 +91,8 @@ async def extract_style(novel_id: str):
     if not novel:
         raise HTTPException(status_code=404, detail="小说不存在")
 
-    from app.services.style_service import extract_style_constraint
-    from app.services.text_model import build_text_config
+    from shared.bridge import extract_style_constraint
+    from shared.bridge import build_text_config
     from src.db import main_app_bridge
 
     # 采样：前中后各取一段正文（每段≤4000字）

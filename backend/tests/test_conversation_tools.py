@@ -13,9 +13,9 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
 from app.core.database import Base, SessionLocal, engine
-from app.models.chapter import Chapter
+from shared.models.chapter import Chapter
 from app.models.chapter_revision import ChapterRevision
-from app.models.story import Story
+from shared.models.story import Story
 from app.services.conversation_tools import (
     _ConvDeps,
     append_to_chapter,

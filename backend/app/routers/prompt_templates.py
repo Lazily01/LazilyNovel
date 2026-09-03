@@ -20,8 +20,8 @@ from app.models.prompt_template import (
     PromptTemplate,
     PromptTemplateFavorite,
 )
-from app.models.story import Story
-from app.models.user import User
+from shared.models.story import Story
+from shared.models.user import User
 
 logger = get_logger("routers.prompt_templates")
 

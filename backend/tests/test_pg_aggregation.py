@@ -72,7 +72,7 @@ async def seeded(pg_schema) -> str:
     """建 AnalyzerNovel + 两章事实（角色/地点/关系/伏笔）。"""
     from sqlalchemy import delete as sa_delete
 
-    from app.models.analyzer import (
+    from shared.models.analyzer import (
         AnalyzerChapter,
         AnalyzerChapterFact,
         AnalyzerEntityDictionary,

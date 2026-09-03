@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from app.core.logging import get_logger
 from app.models.usage import UsageKind, UsageLog
-from app.services.pricing import estimate_cost_cny_cents
+from shared.pricing import estimate_cost_cny_cents
 
 logger = get_logger("services.usage_tracker")
 
@@ -36,7 +36,7 @@ def _resolve_chapter_id(story_id: int, chapter_number: int | None) -> int | None
     from sqlalchemy import select
 
     from app.core.database import SessionLocal
-    from app.models.chapter import Chapter
+    from shared.models.chapter import Chapter
 
     with SessionLocal() as db:
         return db.scalar(

@@ -29,10 +29,10 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.logging import get_logger, setup_logging
-from app.models.chapter import Chapter, ChatMessage
+from shared.models.chapter import Chapter, ChatMessage
 from app.models.manga import MangaImage
-from app.models.story import Story, StoryAssetGroup, Volume
-from app.models.user import User, UserRole, UserStatus
+from shared.models.story import Story, StoryAssetGroup, Volume
+from shared.models.user import User, UserRole, UserStatus
 
 setup_logging()
 logger = get_logger("scripts.migrate_legacy")

@@ -68,7 +68,7 @@ def pg_schema():
 @pytest.fixture()
 async def novel_id(pg_schema) -> str:
     """建一个 AnalyzerNovel 行，teardown 级联删除（含其下所有行）。"""
-    from app.models.analyzer import AnalyzerNovel
+    from shared.models.analyzer import AnalyzerNovel
     from src.db.database import async_session
 
     nid = f"aux-{uuid.uuid4().hex[:12]}"

@@ -14,8 +14,8 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.deps import get_current_user, get_db, get_owned_chapter, get_owned_story, get_text_config
-from app.models.chapter import Chapter
-from app.models.story import Story
+from shared.models.chapter import Chapter
+from shared.models.story import Story
 from app.services import memory_facts
 from app.services.text_model import TextModelConfig
 

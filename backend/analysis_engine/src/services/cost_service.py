@@ -8,13 +8,13 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.models.analyzer import AnalyzerAppSetting
+from shared.models.analyzer import AnalyzerAppSetting
 from src.db.database import async_session
 
 _DEFAULT_MONTHLY_BUDGET_CNY = 50.0
 
-# 定价表单一来源：主应用 app.services.pricing（与写作侧成本可视化共享）
-from app.services.pricing import get_pricing
+# 定价表单一来源：shared.pricing（主应用与引擎共用的数据底座）
+from shared.pricing import get_pricing
 
 # ── Monthly budget & usage tracking ──────────────────
 

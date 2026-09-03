@@ -16,7 +16,7 @@ async def _is_tracking_enabled() -> bool:
     """Check if usage tracking is enabled (default: True)."""
     from sqlalchemy import select
 
-    from app.models.analyzer import AnalyzerAppSetting
+    from shared.models.analyzer import AnalyzerAppSetting
     from src.db.database import async_session
 
     try:
@@ -82,7 +82,7 @@ async def set_tracking_status(body: dict):
     from sqlalchemy import func
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    from app.models.analyzer import AnalyzerAppSetting
+    from shared.models.analyzer import AnalyzerAppSetting
     from src.db.database import async_session
 
     enabled = body.get("enabled", True)

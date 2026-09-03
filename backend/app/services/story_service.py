@@ -13,8 +13,8 @@ from sqlalchemy.orm import Session
 
 from app.core.storage import ALLOWED_IMAGE_SUFFIXES, storage
 from app.exceptions import BadRequest, NotFound
-from app.models.chapter import Chapter
-from app.models.story import Story, StoryAssetGroup, Volume
+from shared.models.chapter import Chapter
+from shared.models.story import Story, StoryAssetGroup, Volume
 from app.models.usage import UsageLog
 from app.services.chapter_text import count_content_words
 from app.services.paths import (

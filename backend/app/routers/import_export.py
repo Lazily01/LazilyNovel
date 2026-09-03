@@ -18,10 +18,10 @@ from app.core.logging import get_logger
 from app.core.storage import ALLOWED_IMAGE_SUFFIXES, storage
 from app.deps import get_current_user, get_db, get_owned_story
 from app.exceptions import BadRequest, PayloadTooLarge
-from app.models.chapter import Chapter, ChatMessage
+from shared.models.chapter import Chapter, ChatMessage
 from app.models.manga import MangaImage
-from app.models.story import Story, StoryAssetGroup
-from app.models.user import User
+from shared.models.story import Story, StoryAssetGroup
+from shared.models.user import User
 from app.services import story_service
 from app.services.paths import (
     asset_group_ref_dir,

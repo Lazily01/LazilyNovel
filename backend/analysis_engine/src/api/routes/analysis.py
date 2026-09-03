@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from sqlalchemy import func, select, update
 
-from app.models.analyzer import (
+from shared.models.analyzer import (
     AnalyzerAnalysisTask,
     AnalyzerChapter,
     AnalyzerChapterFact,

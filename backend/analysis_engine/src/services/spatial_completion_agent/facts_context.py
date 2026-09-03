@@ -8,7 +8,7 @@ class FactsContextMixin:
         """Load all chapter facts for this novel."""
         from sqlalchemy import select
 
-        from app.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
+        from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
         from src.db.database import async_session
 
         async with async_session() as session:
