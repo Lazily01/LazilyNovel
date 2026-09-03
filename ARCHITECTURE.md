@@ -7,7 +7,11 @@
 
 ## 一句话
 
-**FastAPI（30 router / 48 service）+ 作品分析引擎（analysis_engine，同进程挂载）+ React 19（120+ 组件）+ SQLAlchemy + Postgres（pgvector 向量）+ Tiptap + zustand + Tailwind 4。**
+**FastAPI（29 个路由文件 / 43 个服务模块）+ 作品分析引擎（analysis_engine，同进程挂载）+ React 19（125 个 tsx）+ SQLAlchemy + Postgres（pgvector 向量）+ Tiptap + zustand + Tailwind 4。**
+
+> 规模口径（2026-09-03 实测）：后端主应用 2.63 万行、分析引擎 4.16 万行、前端 4.88 万行。
+> 路由数按 `app/routers/` 下非 `__init__`/`_sse` 的 `.py` 计（注册到应用的 router 对象是 35 个，
+> 部分文件导出多个）；服务数按 `app/services/` 下的模块计（含 `blueprint_service/`、`conversation_tools/` 两个包）。
 
 ---
 
@@ -15,60 +19,67 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│                         浏览器                                │
+│                         浏览器                               │
 │  ┌─────────────────────────────────────────────────────────┐ │
 │  │  React 19 + Vite                                        │ │
-│  │  ├─ 路由：App.tsx 根据顶层 Tab 切换                      │ │
-│  │  ├─ 全局 store：genStore.ts (zustand) ← AI 生成状态      │ │
-│  │  ├─ API 封装：api.ts + lib/api/*.ts                     │ │
-│  │  ├─ 超能编辑器：Novel + Tiptap + SelectionAIBubble       │ │
-│  │  └─ 皮肤系统：useSkin.ts → :root[data-skin]              │ │
-│  └─────────────────────────────────────────────────────────┘ │
+│  │  ├─ 路由：react-router-dom@7（useStoryNavigation 驱动） │ │
+│  │  ├─ 主状态：业务 hooks（无全局 store）                  │ │
+│  │  ├─ API 封装：lib/api/*.ts（client.ts 统一 request/SSE）│ │
+│  │  ├─ 超能编辑器：Novel + Tiptap + SelectionAIBubble      │ │
+│  │  ├─ 第二子系统：analysis/（自带 store 与地图引擎）      │ │
+│  │  └─ 皮肤系统：useSkin.ts → :root[data-skin]             │ │
 └──────────────────────────────────────────────────────────────┘
                                 │
                           fetch / SSE
                                 │
                                 ▼
 ┌──────────────────────────────────────────────────────────────┐
-│                     FastAPI（uvicorn）                        │
+│                     FastAPI（uvicorn）                       │
 │  ┌──────────────┐ ┌─────────────────────────────────────────┐│
-│  │ Middleware   │ │ Routers (21)                            ││
+│  │ Middleware   │ │ Routers (29)                            ││
 │  │ ─ CORS       │ │ ai / ai_conversations / analysis /      ││
 │  │ ─ RequestID  │ │ analysis_results / audio / auth /       ││
-│  │ ─ RateLimit  │ │ chapters / general_drafts / graph /     ││
-│  │              │ │ import_export / llm_endpoints / manga / ││
-│  │              │ │ outlines / refs / script / stories /    ││
-│  │              │ │ system / tasks / thumbnails / users /   ││
-│  │              │ │ volumes（含 _sse 工具模块）              ││
+│  │ ─ RateLimit  │ │ chapters / craft / general_drafts /     ││
+│  │              │ │ graph / import_export /                 ││
+│  │              │ │ llm_endpoints / market / manga /        ││
+│  │              │ │ memory_corrections / outlines /         ││
+│  │              │ │ prompt_templates / refs / script /      ││
+│  │              │ │ script_writing / story_drafts /         ││
+│  │              │ │ stories / style / system /              ││
+│  │              │ │ task_models / tasks / thumbnails /      ││
+│  │              │ │ users / volumes                         ││
 │  └──────────────┘ └─────────────────────────────────────────┘│
 │  ┌─────────────────────────────────────────────────────────┐ │
-│  │ Services (25)                                           │ │
-│  │ agent_base / audiobook / context_compressor /           │ │
-│  │ conversation_summary / conversation_tools /             │ │
-│  │ ebook_parser / image_model / llm_endpoint /             │ │
-│  │ manga_jobs / memory_facts / memory_inject /             │ │
-│  │ novel_split / outline / paths / prompts / script /      │ │
-│  │ search / story / storyboard / style / task_manager /    │ │
-│  │ text_model / tool_guard / tts / writing_context         │ │
+│  │ Services (43) — 按业务域                                │ │
+│  │ AI/LLM：text_model / agent_base / prompts /             │ │
+│  │     conversation_tools / tool_guard                     │ │
+│  │ 作品记忆：memory_facts / memory_inject /                │ │
+│  │     recall_service / writing_context                    │ │
+│  │ 写作生成：chapter_writer / blueprint_service            │ │
+│  │     / outline_service / craft_material                  │ │
+│  │ 导入：ebook_parser / novel_split_service                │ │
+│  │ 多媒体：manga_jobs / image_model / tts_service          │ │
+│  │ 其他：task_manager / market_service /                   │ │
+│  │     style_service / search_service                      │ │
 │  └─────────────────────────────────────────────────────────┘ │
 │  ┌─────────────────────────────────────────────────────────┐ │
-│  │ 作品分析引擎 analysis_engine（同进程挂载）               │ │
+│  │ 作品分析引擎 analysis_engine（同进程挂载）              │ │
 │  │ src/db/*_store：analyzer_* 事实表读写                   │ │
-│  │ src/services/analysis_service：逐章事实抽取任务          │ │
+│  │ src/services/analysis_service：逐章事实抽取任务         │ │
 │  │ src/services/entity_aggregator：实体档案聚合            │ │
 │  └─────────────────────────────────────────────────────────┘ │
 │  ┌──────────┐ ┌──────────┐ ┌────────────────────────────────┐│
-│  │ AppError │ │ deps.py  │ │ Lifespan: 启动校验 / 分析引擎   ││
-│  │ 统一异常 │ │ owner校验│ │ 初始化 / cleanup_stale_jobs     ││
+│  │ AppError │ │ deps.py  │ │ Lifespan: 启动校验 / 分析引擎  ││
+│  │ 统一异常 │ │ owner校验│ │ 初始化 / cleanup_stale_jobs    ││
 │  └──────────┘ └──────────┘ └────────────────────────────────┘│
 └──────────────────────────────────────────────────────────────┘
         │                      │                      │
         ▼                      ▼                      ▼
 ┌──────────────────────────────┐      ┌──────────────────┐
-│  Postgres                   │      │  外部 LLM 端点     │
-│  业务数据 + analyzer_*       │      │  (用户配置的)     │
+│  Postgres                    │      │  外部 LLM 端点   │
+│  业务数据 + analyzer_*       │      │  (用户配置的)    │
 │  + pgvector 向量（语义检索） │      │  via httpx + SSE │
-│  via SQLAlchemy + Alembic  │      │                  │
+│  via SQLAlchemy + Alembic    │      │                  │
 └──────────────────────────────┘      └──────────────────┘
 ```
 
@@ -235,7 +246,7 @@ AppError                          ← 业务异常基类
 
 `backend/app/routers/_sse.py` 提供统一的 SSE 工具。两类长任务用它：
 
-1. **文本生成**（续写 / 润色 / 内联生成）→ 前端 `genStore.ts` 接收 chunks
+1. **文本生成**（续写 / 润色 / 内联生成）→ 前端 `lib/api/streams.ts` 的 `streamAIAssist` / `streamAIChat` / `streamInlineComplete` 接收 chunks
 2. **漫画作业**（分镜 → 多图）→ 前端 `MangaProgressBar` 显示进度
 
 事件格式：
@@ -259,15 +270,22 @@ data: {"id": ..., ...}
 
 ### 顶层（App.tsx）
 
-按 `SidebarKey` 切顶层 Tab：
+**是真正的 URL 路由（`react-router-dom@7`），不是 Tab state。** 路由逻辑集中在
+`frontend/src/hooks/useStoryNavigation.ts`（用 `useLocation` / `useNavigate` 实现），
+侧边栏只负责调 `navigate()`。章节号以 `?chapter=N` 写在 URL 上，可分享、刷新可恢复。
 
-| key | label | 页面组件 |
+| 路径 | 说明 | 页面组件 |
 |---|---|---|
-| `home` | 首页 | `HomePage.tsx` |
-| `novel` | 小说写作 | `NovelWritePage.tsx` → `WritePage.tsx` |
-| `general` | 通用写作 | `GeneralWritePage.tsx`（建设中） |
-| `ai` | AI 工具 | `AIToolsPage.tsx`（建设中） |
-| `manga` | 漫画工坊 | `MangaPanel.tsx` 容器 |
+| `/` | 工作台 | `homePage/` + `home/v2/` |
+| `/write` | 写作中枢 | `WriteHubPage.tsx` |
+| `/story/:id?chapter=N` | 写作页 | `WritePage.tsx` |
+| `/market` | 扫榜 / 一句话建书 | `market/MarketFlow.tsx` |
+| `/world`、`/world/:id` | 世界观工作台 | `analysis/` 子系统（`WorldShell`，自带 `MemoryRouter`） |
+| `/workflow/:id` | 五阶段创作流 | `craft/WorkflowPage.tsx` |
+| `/lab` | 实验室 | `lab/` |
+
+> `/world/:id` 走独立分支：它在 `BrowserRouter` 之外、自带 `MemoryRouter`，
+> 规避 React Router v7 禁止 Router 嵌套的限制。见 `frontend/src/main.tsx`。
 
 ### 小说写作页结构
 
@@ -287,13 +305,22 @@ NovelWritePage
 
 ### 状态管理
 
-- **`genStore.ts`**：zustand store，AI 任务全局态（busy / 中断 / 当前流）
-- **`useStoryNavigation` / `useChapterCRUD` / `useVolumeCRUD`**：业务 hooks
+**主程序没有全局 store。** 早期文档提到的 `genStore.ts` 已随重构移除，AI 生成态改由 hook 局部持有：
+
+- **`useAIStream`**：AI 流式状态机（`idle → streaming → done / error`），内部包 `streamAIAssist`
+- **`useStoryNavigation`**：主状态中枢（story / chapters / volumes / currentIdx / loading）
+- **`useChapterCRUD` / `useVolumeCRUD` / `useConfirmDialog`**：业务 hooks
 - **`useSkin`**：写 `:root[data-skin]` 并持久化 localStorage
+- **全局 zustand 只存在于 `analysis/` 子系统**：`analysis/stores/` 下 9 个 store（带 `persist`）
 
 ### API 封装
 
-`frontend/src/lib/api/` 按业务分文件（stories / chapters / graph / ...）。`api.ts` 是入口，导出的 `request()` 处理 JSON / SSE / 错误统一。
+`frontend/src/lib/api/` 按业务分文件（stories / chapters / graph / ...），统一入口是
+`client.ts` 导出的 `request()`：处理 JSON、`ApiError`（后端 `{error:{code,message,detail}}`）、
+60s 超时与 `subscribeApiError` 全局错误分发。SSE 由同文件的 `streamSse()` 异步生成器手写解析
+（支持 `\n\n` / `\r\n\r\n` / `\r\r` 三种边界），`streams.ts` 再包成回调式 API 并返回 `AbortController`。
+
+> 历史遗留的 `frontend/src/api.ts` 兼容层（约 470 行）已删除，全部收敛到 `lib/api/*`。
 
 ---
 
@@ -344,11 +371,16 @@ docker compose --profile prod up -d --build
 |---|---|---|
 | `_SINGLE_USER_ID = 1` 硬编码鉴权 | `deps.py` | 单用户模式，多用户时需恢复 JWT（auth 路由只剩 /me） |
 | `audio.py` / `tasks.py` 等 router 鉴权一致性 | `routers/*` | 已统一加 router 级依赖，但 `thumbnails.py` 是静态资源例外 |
-| `api.ts` 兼容层（约 470 行） | `frontend/src/api.ts` | 双形态 API 并存，PR2 遗留，待收敛到 `lib/api/*` |
-| `genStore.ts` Map 生命周期 | `frontend/src/genStore.ts` | `clear()` 由调用方在完成后触发，长期会话需留意 |
+| **分析引擎 ↔ 主应用双向依赖** | `analysis_engine/src/**`（34 文件 / 56 处 `from app.*`，其中 31 处是函数内延迟 import） | 引擎无法独立 import / 独立测试。延迟 import 是撞 `ImportError` 后的打补丁痕迹，非设计。见 [ADR-0001](docs/adr/ADR-0001-decouple-analysis-engine.md) |
+| **分析引擎测试集中在数据层** | `backend/tests/` | 仅 `src.db/*_store`、`extraction` 纯函数、`entity_aggregator`、`alias_resolver` 有覆盖；`map_layout_service` / `geo_*` / `world_structure_agent` / `hierarchy_consolidator`（合计 16k 行）零覆盖。`data/review/` 的红楼 + 西游 golden set 未接进任何测试 |
+| 前端两套平行基建 | `lib/api/client.ts`（252 行）与 `analysis/api/client.ts`（960 行） | 各自实现 SSE 解析与错误处理，改鉴权 / 错误格式需改两遍 |
+| `stories.py` 上帝模块 | `routers/stories.py`（1068 行） | 后端最厚路由，待按业务域拆分 |
 | PG 全文搜索无 GIN 索引 | `search_service.py` | 中文场景需 pg_trgm / zhparser 方案 |
 | `IntegrityError` 全转 409 | `main.py` | 拆开 unique / fk / not-null 区分（低优先） |
 | `memory_facts.search_graph` 是关键词匹配 | `memory_facts.py` | 原图谱语义检索（向量+rerank）随 Graphiti 移除，语义查询能力待补 |
+
+已解决（留档，避免重复踩坑）：`frontend/src/api.ts` 兼容层（470 行）与 `genStore.ts`
+均已随重构移除，全部收敛到 `lib/api/*` 与业务 hooks。
 
 ---
 
@@ -359,7 +391,7 @@ docker compose --profile prod up -d --build
 3. `backend/app/routers/stories.py` → 最厚的路由，看典型的 CRUD + 业务调度
 4. `backend/app/services/memory_facts.py` → 作品记忆怎么从分析引擎事实层取数
 5. `backend/analysis_engine/src/db/main_app_bridge.py` → 分析引擎怎么读主应用正文
-6. `frontend/src/App.tsx` → 顶层 Tab + 路由
+6. `frontend/src/hooks/useStoryNavigation.ts` → **真正的路由在这**（不是 App.tsx）
 7. `frontend/src/components/WritePage.tsx` → 主战场
 8. `frontend/src/components/SelectionAIBubble.tsx` → 选区气泡（行业里少有的 ProseMirror 时序处理）
 
