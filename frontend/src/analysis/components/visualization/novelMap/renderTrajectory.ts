@@ -136,7 +136,7 @@ export function renderTrajectory(svg: SvgSel, ctx: TrajectoryCtx): void {
         .text(stay > 1 ? `${pt.location} — 停留 ${stay} 章` : pt.location)
     }
 
-    // Chapter label (only first occurrence at each location)
+    // AnalysisChapter label (only first occurrence at each location)
     if (!labeledLocs.has(pt.location)) {
       labeledLocs.add(pt.location)
       trajG

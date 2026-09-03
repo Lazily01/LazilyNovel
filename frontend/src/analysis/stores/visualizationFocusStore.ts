@@ -9,7 +9,7 @@ import { create } from "zustand"
 interface VisualizationFocusState {
   /** Location to highlight/fly-to on Map */
   focusLocation: string | null
-  /** Chapter to scroll-to on Timeline */
+  /** AnalysisChapter to scroll-to on Timeline */
   focusChapter: number | null
   /** Source page that triggered the focus (prevents feedback loops) */
   source: "map" | "timeline" | "reading" | null

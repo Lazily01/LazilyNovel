@@ -1,14 +1,14 @@
 /** 章节 / 搜索 / 书签 / 用户状态（自原 client.ts 拆分）。 */
 
 import type {
-  Chapter,
+  AnalysisChapter,
   ChapterContent,
   ChapterEntity,
   UserState,
 } from "../types"
 import { apiFetch } from "./_base"
 
-export function fetchChapters(novelId: string): Promise<{ chapters: Chapter[] }> {
+export function fetchChapters(novelId: string): Promise<{ chapters: AnalysisChapter[] }> {
   return apiFetch(`/novels/${novelId}/chapters`)
 }
 
@@ -36,7 +36,7 @@ export function excludeChapters(
   novelId: string,
   chapterNums: number[],
   excluded: boolean,
-): Promise<{ chapters: Chapter[] }> {
+): Promise<{ chapters: AnalysisChapter[] }> {
   return apiFetch(`/novels/${novelId}/chapters/exclude`, {
     method: "PATCH",
     body: JSON.stringify({ chapter_nums: chapterNums, excluded }),

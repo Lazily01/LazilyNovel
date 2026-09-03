@@ -1,8 +1,8 @@
 import { create } from "zustand"
-import type { Chapter, ChapterContent, ChapterEntity } from "@/api/types"
+import type { AnalysisChapter, ChapterContent, ChapterEntity } from "@/api/types"
 
 interface ReadingState {
-  chapters: Chapter[]
+  chapters: AnalysisChapter[]
   currentChapter: ChapterContent | null
   currentChapterNum: number
   entities: ChapterEntity[]
@@ -10,7 +10,7 @@ interface ReadingState {
   sidebarOpen: boolean
   tocSearch: string
 
-  setChapters: (chapters: Chapter[]) => void
+  setChapters: (chapters: AnalysisChapter[]) => void
   setCurrentChapter: (chapter: ChapterContent | null) => void
   setCurrentChapterNum: (num: number) => void
   setEntities: (entities: ChapterEntity[]) => void

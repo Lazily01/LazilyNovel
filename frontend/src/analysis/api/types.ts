@@ -1,3 +1,12 @@
+/**
+ * analysis 域类型（引擎 /api/analysis 视图）。
+ *
+ * ⚠️ AnalysisChapter / AnalysisChatMessage 与 lib/api/chapters.ts 的
+ * Chapter / ChatMessage 是**同名异义的两个 DTO**：同一后端表，但
+ * 写作侧（/api/stories/...）与分析侧（/api/analysis/...）返回的
+ * 字段完全不同，**不可互相 re-export 或合并**。
+ * AnalysisTask 则为同义不同精度（lib 侧宽松版），保留双份。
+ */
 export interface Novel {
   id: string
   title: string
@@ -13,7 +22,7 @@ export interface Novel {
   last_opened: string | null
 }
 
-export interface Chapter {
+export interface AnalysisChapter {
   id: number
   novel_id: string
   chapter_num: number
@@ -26,7 +35,7 @@ export interface Chapter {
   is_excluded?: number
 }
 
-export interface ChapterContent extends Chapter {
+export interface ChapterContent extends AnalysisChapter {
   content: string
 }
 
@@ -595,7 +604,7 @@ export interface Conversation {
   message_count?: number
 }
 
-export interface ChatMessage {
+export interface AnalysisChatMessage {
   id: number
   conversation_id: string
   role: "user" | "assistant"

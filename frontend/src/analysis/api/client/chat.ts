@@ -1,7 +1,7 @@
 /** 分析问答会话（自原 client.ts 拆分）。 */
 
 import type {
-  ChatMessage,
+  AnalysisChatMessage,
   Conversation,
 } from "../types"
 import { apiFetch } from "./_base"
@@ -30,7 +30,7 @@ export function deleteConversation(
 
 export function fetchMessages(
   conversationId: string,
-): Promise<{ messages: ChatMessage[]; conversation: Conversation }> {
+): Promise<{ messages: AnalysisChatMessage[]; conversation: Conversation }> {
   return apiFetch(`/conversations/${conversationId}/messages`)
 }
 

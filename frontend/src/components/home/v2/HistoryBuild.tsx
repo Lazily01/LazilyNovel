@@ -12,6 +12,7 @@ import type { Story } from '../../../lib/api';
 interface Props {
   onOpenStory: (story: Story) => void;
   onNavigate: (key: SidebarKey) => void;
+  onOpenGenWrite: () => void;
 }
 
 const KINDS: Array<{ key: '' | StoryDraftKind; label: string }> = [
@@ -35,7 +36,7 @@ function fmtTime(iso: string): string {
   }
 }
 
-export default function HistoryBuild({ onOpenStory, onNavigate }: Props) {
+export default function HistoryBuild({ onOpenStory, onNavigate, onOpenGenWrite }: Props) {
   const [items, setItems] = useState<StoryDraftItem[] | null>(null);
   const [kind, setKind] = useState<'' | StoryDraftKind>('');
   const [expanded, setExpanded] = useState(false);
@@ -96,6 +97,10 @@ export default function HistoryBuild({ onOpenStory, onNavigate }: Props) {
           {d.status === 'created' && d.story_id ? (
             <button className="hv2-tray-btn" onClick={() => void goStory(d.story_id!)}>
               去写作
+            </button>
+          ) : d.kind === 'gen_wizard' ? (
+            <button className="hv2-tray-btn" onClick={onOpenGenWrite}>
+              打开向导
             </button>
           ) : (
             <button className="hv2-tray-btn" onClick={() => onNavigate('market')}>

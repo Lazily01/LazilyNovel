@@ -17,6 +17,7 @@ import UserMenu from './components/UserMenu';
 import ApiKeySettingsModal from './components/ApiKeySettingsModal';
 import WorkspaceHeader from './components/WorkspaceHeader';
 import { createNextChapter, listChapters } from './lib/api';
+import { markStoryDraft } from './lib/api/storyDrafts';
 import { errorMessage } from './lib/errors';
 import { LS_KEYS, lsGetString, lsSetJSON, lsSetString } from './lib/persist';
 import { applyOutline } from './lib/api/chapters';
@@ -206,6 +207,16 @@ function App() {
         beats: materials?.beats ?? '',
       });
       const story = await getStory(story_id);
+      // 一句话规划云端快照：确认建书后标记 created
+      try {
+        const did = window.localStorage.getItem('lazilynovel.genWizardDraftId');
+        if (did) {
+          await markStoryDraft(Number(did), { status: 'created', story_id });
+          window.localStorage.removeItem('lazilynovel.genWizardDraftId');
+        }
+      } catch {
+        /* 标记失败不影响建书 */
+      }
       toast.dismiss(loadingId);
       // 写入待生成任务：进入写作页后自动打开 AI 对话，由对话 agent 调度
       // write_chapter 写作引擎写第1章；之后章节由作者在对话里手动指挥
