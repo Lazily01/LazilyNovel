@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { genOutlineStream } from '../../lib/api/chapters';
 import { extractJsonLoose } from '../../lib/jsonRepair';
 import { createScript, getScriptOutline, streamScriptOutline } from '../../lib/api/scriptWriting';
+import { saveStoryDraft } from '../../lib/api/storyDrafts';
 import '../home/v2/home-v2.css';
 import {
   AUDIENCES,
@@ -350,6 +351,19 @@ export function GenWizardModal({
         scriptDuration, scriptEpisodes, scriptStoryId,
         outline: data, scriptOutline,
       }));
+      // 云端存档(历史建书)：一句话规划留档，控制台可恢复；确认建书后标记 created
+      try {
+        const saved = await saveStoryDraft({
+          kind: 'gen_wizard',
+          title: data.title || prompt.slice(0, 12),
+          payload: {
+            outline: data,
+            prompt, genre, audience, length, platform, style, viewpoint, wordCount,
+            protagonist, bookTitle, goldenFinger, referenceWork, totalChapters,
+          },
+        });
+        window.localStorage.setItem('lazilynovel.genWizardDraftId', String(saved.id));
+      } catch { /* 存档失败不阻塞 */ }
       // 后台跑完了：通知用户（toast 为全局，组件卸载后也能弹）
       toast.success('《' + (data.title || '全书规划') + '》已生成完成，重新打开向导即可查看');
       // 创作材料已并入「人物/节拍」区块（蓝图后台生成完整版），不再单独链式生成

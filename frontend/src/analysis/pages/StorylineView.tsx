@@ -179,7 +179,7 @@ export default function StorylineView({
     return map
   }, [events, swimlanes, selectedChars, filterTypes])
 
-  // Chapter range
+  // AnalysisChapter range
   const chapterRange = useMemo(() => {
     if (events.length === 0) return { min: 1, max: 1 }
     let min = Infinity, max = -Infinity
@@ -513,7 +513,7 @@ export default function StorylineView({
                 {/* Background */}
                 <rect width="100%" height={svgHeight} className="fill-background" />
 
-                {/* Chapter axis ticks */}
+                {/* AnalysisChapter axis ticks */}
                 {ticks.map((ch) => {
                   const x = zoomedX(ch)
                   if (x < LABEL_WIDTH - 10 || x > (containerRef.current?.clientWidth ?? 2000) + 50) return null

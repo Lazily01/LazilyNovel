@@ -167,6 +167,19 @@ export default function MarketFlow({ onOpenApiKey, onNavigate, onStoryCreated }:
       };
       if (!d.book?.title) return;
       setResumeDraft(d);
+      // 断点续传：有未完成的拆解/候选，进市场直接回到那一步（可「丢弃」清除）
+      if (d.status === 'candidates' && d.candidates) {
+        setStep({
+          name: 'candidates',
+          book: d.book,
+          dissection: d.dissection!,
+          initial: { candidates: d.candidates, reasoning: '' },
+        });
+        toast.info(`已恢复《${d.book.title}》的新书候选`);
+      } else if (d.book) {
+        setStep({ name: 'benchmark', book: d.book });
+        toast.info(`已回到上次拆解《${d.book.title}》`);
+      }
     } catch { /* 草稿损坏略过 */ }
   }, []);
 

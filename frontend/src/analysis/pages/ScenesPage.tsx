@@ -14,13 +14,13 @@ import {
   fetchChapters,
   fetchNovel,
 } from "@/api/client"
-import type { Chapter, Novel, Scene } from "@/api/types"
+import type { AnalysisChapter, Novel, Scene } from "@/api/types"
 import { SceneCard, SCENE_BORDER_COLORS } from "@/components/shared/ScenePanel"
 
 export default function ScenesPage() {
   const { novelId } = useParams<{ novelId: string }>()
   const [novel, setNovel] = useState<Novel | null>(null)
-  const [chapters, setChapters] = useState<Chapter[]>([])
+  const [chapters, setChapters] = useState<AnalysisChapter[]>([])
   const [currentChapterNum, setCurrentChapterNum] = useState<number | null>(null)
   const [scenes, setScenes] = useState<Scene[]>([])
   const [loading, setLoading] = useState(true)
@@ -44,7 +44,7 @@ export default function ScenesPage() {
     }
     Promise.all([
       fetchNovel(novelId).catch(() => null),
-      fetchChapters(novelId).catch(() => ({ chapters: [] as Chapter[] })),
+      fetchChapters(novelId).catch(() => ({ chapters: [] as AnalysisChapter[] })),
     ]).then(([n, ch]) => {
       if (cancelled) return
       setNovel(n)

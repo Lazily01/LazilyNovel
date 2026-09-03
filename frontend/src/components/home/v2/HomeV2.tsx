@@ -125,7 +125,11 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
             onOpenMarket={() => onNavigate('market')}
             onOpenGenWrite={() => onOpenGenWrite?.({ prompt: '', genre: '', audience: '', length: '' })}
           />
-          <HistoryBuild onOpenStory={onSelectStory} onNavigate={onNavigate} />
+          <HistoryBuild
+            onOpenStory={onSelectStory}
+            onNavigate={onNavigate}
+            onOpenGenWrite={() => onOpenGenWrite?.({ prompt: '', genre: '', audience: '', length: '' })}
+          />
           <Almanac stats={stats} storyCount={stats?.story_count ?? shelf.stories.length} />
         </main>
       </div>

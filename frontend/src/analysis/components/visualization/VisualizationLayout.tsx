@@ -46,7 +46,7 @@ export function VisualizationLayout({ children }: VisualizationLayoutProps) {
 
   return (
     <div className="flex h-full flex-col">
-      {/* Chapter range slider */}
+      {/* AnalysisChapter range slider */}
       <div className="flex items-center gap-4 border-b bg-muted/30 px-4 py-1.5">
         <span className="text-muted-foreground text-xs whitespace-nowrap">章节范围</span>
 
