@@ -80,9 +80,8 @@ async def convert_to_script_stream(
         [{"role": "user", "content": user_content}],
         cfg,
         system_prompt=system_prompt,
-        max_tokens=8192,
-        # 改编是执行类任务：原文+规则都在 prompt 里，无需推理思考
-        disable_reasoning=True,
+        max_tokens=262144,
+        # 剧本改编含情节取舍判断(质量优先)：保留思考，默认低强度预算。
     ):
         yield delta
 

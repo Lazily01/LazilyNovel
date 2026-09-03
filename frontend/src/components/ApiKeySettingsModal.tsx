@@ -29,9 +29,11 @@ import {
   createLLMEndpoint,
   deleteLLMEndpoint,
   fetchMe,
+  getThinkingMode,
   listLLMEndpoints,
   listModels,
   patchLLMEndpoint,
+  setThinkingMode,
   testLLMEndpoint,
   runDiagnostics,
   type LLMEndpoint,
@@ -514,6 +516,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
                 加载中…
               </div>
             )}
+            <ThinkingModeCard />
           </aside>
 
           {/* 右侧编辑区 */}
@@ -849,6 +852,68 @@ function EndpointGroup({
           );
         })
       )}
+    </div>
+  );
+}
+
+
+// ─── 子组件：思考模式卡片 ───────────────────────
+
+const THINKING_OPTIONS: Array<{ budget: number; label: string; desc: string }> = [
+  { budget: 0, label: '关闭', desc: '最快最省，结构化任务推荐' },
+  { budget: 2048, label: '均衡', desc: '默认：质量与速度平衡' },
+  { budget: 4096, label: '深度', desc: '创作质量优先，慢约2-3倍' },
+  { budget: 8192, label: '最强', desc: '构思最充分，最慢最贵' },
+];
+
+function ThinkingModeCard() {
+  const [budget, setBudget] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    getThinkingMode().then((r) => setBudget(r.budget)).catch(() => setBudget(2048));
+  }, []);
+
+  if (budget === null) return null;
+
+  const save = async (b: number) => {
+    if (b === budget) return;
+    setSaving(true);
+    try {
+      await setThinkingMode(b);
+      setBudget(b);
+      toast.success('思考模式已更新', { description: '下一轮生成生效' });
+    } catch {
+      toast.error('设置失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-stone-200 bg-white p-3 flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-bold text-stone-700">思考模式</span>
+        <span className="text-[10px] text-stone-400">对概念/创作类任务生效</span>
+      </div>
+      <div className="grid grid-cols-2 gap-1.5">
+        {THINKING_OPTIONS.map((o) => (
+          <button
+            key={o.budget}
+            disabled={saving}
+            onClick={() => void save(o.budget)}
+            className={`rounded-lg border px-2 py-1.5 text-left transition ${
+              budget === o.budget
+                ? 'border-emerald-400 bg-emerald-50'
+                : 'border-stone-200 hover:border-emerald-300'
+            } ${saving ? 'opacity-60 cursor-not-allowed' : ''}`}
+            title={o.desc}
+          >
+            <div className="text-[11px] font-semibold text-stone-700">{o.label}</div>
+            <div className="text-[10px] text-stone-400 leading-snug">{o.desc}</div>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

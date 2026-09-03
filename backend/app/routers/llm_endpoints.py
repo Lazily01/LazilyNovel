@@ -536,3 +536,30 @@ async def _list_models(base_url: str, api_key: str, protocol: str = "openai") ->
         return {"ok": False, "message": "请求超时（20s）"}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": f"连接异常（{type(exc).__name__}）: {exc!r}"}
+
+
+# ─── 思考模式(用户级) ───────────────────────────
+
+class ThinkingModeIn(BaseModel):
+    budget: int = Field(2048, ge=0, le=16384)
+
+
+@router.get("/thinking-mode")
+def get_thinking_mode(user: User = Depends(get_current_user)):
+    """当前思考模式预算(0=关闭思考)。"""
+    return {"budget": user.thinking_budget}
+
+
+@router.put("/thinking-mode")
+def set_thinking_mode(
+    body: ThinkingModeIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """设置思考模式:budget=0 关闭, 1024~16384 为思考强度预算(越高思考越充分, 越慢越贵)。"""
+    if body.budget not in (0, 1024, 2048, 4096, 8192, 16384):
+        raise BadRequest("budget 仅支持 0/1024/2048/4096/8192/16384")
+    user.thinking_budget = body.budget
+    db.add(user)
+    db.commit()
+    return {"budget": body.budget}

@@ -125,9 +125,9 @@ async def generate_craft_materials(
                 ],
                 cfg,
                 timeout=600,
-                max_tokens=4000,
-                # 材料是结构化 Markdown 任务，禁用推理：建书响应可秒回，不阻塞向导
-                disable_reasoning=True,
+                max_tokens=262144,
+                # 创作材料(DNA/节拍表)是创作构思(质量优先)：保留思考低强度预算，
+                # 后台异步不阻塞用户(建书响应已过)。
             )
             done_count += 1
             if on_progress:
