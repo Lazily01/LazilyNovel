@@ -31,6 +31,8 @@ _WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指
 硬约束（必须遵守）：
 - 只写这一章正文（{min_words}-{max_words}字），目标字数见本章要求
 - 严格按「本章剧情」的核心事件写，不偏离、不提前上演后续章节的核心事件
+- 蓝图是最新权威：锚点里「下一章方向/章节节拍/近期目标」指明的场景、地点、
+  人物与事件，本章正文必须出现；与蓝图冲突时以蓝图为准，不得另起炉灶
 - 「节拍卡」与「世界观锚点」是事实依据：时间、物品状态、人物关系、信息权限必须一致
 - 锁定主角视角：只写主角看得见听得到推断得出的；角色只说其知道的事
 - 角色出场纪律：只写节拍卡与大纲中本章出场的角色
@@ -126,7 +128,7 @@ async def revise_with_feedback(
             ],
             cfg,
             timeout=300,
-            max_tokens=8192,
+            max_tokens=262144,
         )
         revised = _strip_code_fence(raw)
         return revised if len(revised) >= 200 else body
@@ -216,7 +218,7 @@ async def revise_chapter_body(
             ],
             cfg,
             timeout=300,
-            max_tokens=8192,
+            max_tokens=262144,
         )
         revised = _strip_code_fence(raw)
         return revised if len(revised) >= 200 else body
@@ -442,7 +444,7 @@ async def stream_chapter_body(
         cfg,
         system_prompt=system,
         timeout=300,
-        max_tokens=8192,
+        max_tokens=262144,
     ):
         collected.append(delta)
         if on_chunk:

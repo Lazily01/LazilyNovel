@@ -38,7 +38,7 @@ router = APIRouter(prefix="/api/scripts", tags=["script-writing"], dependencies=
 MAX_EPISODES = 120
 
 # 五件套 JSON 输出上限：30 集三栏全量可达 1.2 万 token，留足余量防截断
-OUTLINE_MAX_TOKENS = 16000
+OUTLINE_MAX_TOKENS = 262144
 
 # 五件套顶层组件 key：进度按「已实际输出几个」推进（真实信号，非估算）
 OUTLINE_SECTIONS = ("characters", "scenes", "beats", "episodes", "adaptation")
@@ -287,7 +287,7 @@ async def _run_outline_generation(
             cfg=cfg,
             system_prompt=OUTLINE_SYSTEM_PROMPT,
             max_tokens=OUTLINE_MAX_TOKENS,
-            disable_reasoning=True,
+            # 骨架五件套=创作构思(质量优先)：保留思考低强度；后台任务不阻塞用户。
         ):
             acc += delta
             emit("delta", delta)

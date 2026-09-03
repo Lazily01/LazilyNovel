@@ -62,6 +62,8 @@ class TextModelConfig:
     api_key: str
     display_name: str = ""
     protocol: str = "openai"
+    # 思考模式(用户设置)：>0=思考强度预算(如2048/4096/8192), 0=禁用
+    thinking_budget: int = 2048
 
     def __post_init__(self) -> None:
         if not self.api_key:
@@ -96,6 +98,7 @@ def build_text_config(
     model: str,
     display_name: str = "",
     protocol: str = "openai",
+    thinking_budget: int = 2048,
 ) -> TextModelConfig:
     """构造文本模型配置，做一次性的清洗 + URL 安全校验。"""
     url = (base_url or "").strip().rstrip("/")
@@ -115,6 +118,7 @@ def build_text_config(
     return TextModelConfig(
         base_url=url, model=m, api_key=key,
         display_name=display_name or "文本模型", protocol=proto,
+        thinking_budget=thinking_budget,
     )
 
 
@@ -156,8 +160,8 @@ def _openai_payload_to_anthropic(payload: dict) -> dict:
     - system 角色的消息提取到顶层 system 参数（Anthropic 不允许 messages 里出现 system）
     - max_tokens 是 Anthropic 必填参数，缺失时给默认值
     - 保留 thinking 参数：部分网关（如火山 coding 网关的 deepseek-v4-pro）
-      默认开启 extended thinking，必须显式传 thinking={"type":"disabled"} 才能关闭，
-      否则思维链吃光 max_tokens、正文为空（实测：不传→只有 thinking_delta 无 content）。
+      默认开启 extended thinking，必须显式声明意图（disable 或 enable+budget）。
+      thinking 值由调用侧（stream_with_system/complete_chat 依用户设置）注入。
     """
     messages = payload.get("messages", [])
     system_parts: list[str] = []
@@ -563,6 +567,12 @@ async def complete_chat(
         payload["thinking"] = {"type": "disabled"}
     if extra_body:
         payload.update(extra_body)
+    # 用户级思考设置：anthropic 协议按 cfg.thinking_budget 注入(0=关, 否则开启)
+    if payload.get("thinking") is None and cfg.protocol == "anthropic":
+        tb = getattr(cfg, "thinking_budget", 2048)
+        payload["thinking"] = (
+            {"type": "enabled", "budget_tokens": tb} if tb > 0 else {"type": "disabled"}
+        )
     return await _complete_with_payload(payload, cfg, timeout=timeout)
 
 
@@ -577,7 +587,7 @@ async def chat_stream(
         "model": cfg.model,
         "messages": [{"role": "system", "content": NOVEL_SYSTEM_PROMPT}] + messages,
         "stream": True,
-        "max_tokens": 16384,
+        "max_tokens": 262144,
     }
     async for token in _stream_chat_completions(payload, cfg, timeout=timeout):
         yield token
@@ -609,11 +619,18 @@ async def stream_with_system(
     }
     if max_tokens is not None:
         payload["max_tokens"] = max_tokens
+    # 思考策略：显式禁用 > 调用方指定 > 用户设置(thinking_budget, 0=关, 否则低强度开启)。
+    # anthropic 协议才注入(openai 兼容端点对 thinking 参数兼容性差, 已有 400→剥参数重试兜底)。
     if disable_reasoning:
         # 禁用推理模型的思考模式。
         # 实测 mimo-v2.5: thinking={type:disabled} 有效；enable_thinking=false 无效；reasoning_effort=none 报400
         # 不同推理模型 API 参数不同，只放经过验证的参数，避免触发上游 400 错误。
         payload["thinking"] = {"type": "disabled"}
+    elif payload.get("thinking") is None and cfg.protocol == "anthropic":
+        tb = getattr(cfg, "thinking_budget", 2048)
+        payload["thinking"] = (
+            {"type": "enabled", "budget_tokens": tb} if tb > 0 else {"type": "disabled"}
+        )
     async for token in _stream_chat_completions(payload, cfg, timeout=timeout):
         yield token
 
@@ -634,7 +651,7 @@ async def generate_novel(
         "model": cfg.model,
         "messages": full_messages,
         "stream": False,
-        "max_tokens": 16384,
+        "max_tokens": 262144,
     }
     return await _complete_with_payload(payload, cfg, timeout=timeout)
 

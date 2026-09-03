@@ -128,3 +128,19 @@ export function runDiagnostics(): Promise<DiagnosticsResult> {
     timeoutMs: 60_000,
   });
 }
+
+// ─── 思考模式(用户级) ───────────────────────────
+
+export interface ThinkingMode {
+  budget: number;
+}
+
+/** 当前思考模式预算(0=关闭思考)。 */
+export function getThinkingMode(): Promise<ThinkingMode> {
+  return request('/api/llm-endpoints/thinking-mode');
+}
+
+/** 设置思考模式预算:0/1024/2048/4096/8192/16384。 */
+export function setThinkingMode(budget: number): Promise<ThinkingMode> {
+  return request('/api/llm-endpoints/thinking-mode', { method: 'PUT', body: { budget } });
+}

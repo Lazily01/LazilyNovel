@@ -455,10 +455,9 @@ def gen_outline(
             [{"role": "user", "content": user_content}],
             cfg,
             system_prompt=_GEN_OUTLINE_SYSTEM,
-            max_tokens=4096,
-            # 全书规划是结构化 JSON 任务，禁用推理思考：
-            # 推理模型思考阶段长达 90-150s 且不吐字，前端只能干等；禁用后首字秒出。
-            disable_reasoning=True,
+            max_tokens=262144,
+            # 全书规划是构思核心(质量优先)：保留思考，默认低强度预算(2048)，
+            # 不再禁用——思考对故事结构/一致性有实际增益。
         ):
             yield sse_event("delta", delta)
         yield sse_event("done", "")
@@ -559,9 +558,8 @@ def gen_revise(
             messages,
             cfg,
             system_prompt=_GEN_REVISE_SYSTEM,
-            max_tokens=4096,
-            # 改稿是执行类任务，禁令已写清，无需推理思考
-            disable_reasoning=True,
+            max_tokens=262144,
+            # 改稿=编辑判断(质量优先)：保留思考，默认低强度预算。
         ):
             yield sse_event("delta", delta)
         yield sse_event("done", "")

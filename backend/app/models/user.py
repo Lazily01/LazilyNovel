@@ -44,6 +44,8 @@ class User(Base):
     status: Mapped[UserStatus] = mapped_column(
         Enum(UserStatus, name="user_status"), nullable=False, default=UserStatus.active, index=True
     )
+    # 思考模式(用户级)：>0=思考强度预算(2048/4096/8192), 0=禁用思考
+    thinking_budget: Mapped[int] = mapped_column(Integer, nullable=False, default=2048)
 
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, server_default=func.now(), nullable=False
