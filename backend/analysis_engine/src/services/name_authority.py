@@ -353,6 +353,20 @@ def alias_safety_level(alias: str) -> int:
     if n >= 3 and alias.endswith(("娘子", "之妻", "媳妇儿", "夫人")):
         return 0
 
+    # Level 1: 叠字/叙事状语结尾 — LLM 会从「尤氏悄悄地道」这类句子抽出
+    # 「姓名+状语」混合串当别名（golden set honglou wrong_aliases 实录：
+    # 「尤氏悄悄」被错并进尤氏组）。只拦 n>=4（≥2 字名+状语）：3 字的
+    # 「X浓浓/X圆圆」是真实姓名形态，必须放行。
+    # soft-block(1) 而非硬拦(0)：确有其名可经 entity_dictionary
+    # 显式 person 类型走 dict override 通道恢复。
+    if n >= 4 and alias[-1] == alias[-2]:
+        return 1
+    _NARRATIVE_ADVERB_TAILS = (
+        "忽然", "突然", "顿时", "连忙", "急忙", "赶紧", "随即", "当即", "缓缓",
+    )
+    if n >= 4 and alias[-2:] in _NARRATIVE_ADVERB_TAILS:
+        return 1
+
     # Level 0: narrative fragment
     _NARRATIVE_MARKERS = ("曾", "道", "说", "啊", "呀", "了", "吧", "呢", "吗", "过")
     if n >= 3 and any(m in alias for m in _NARRATIVE_MARKERS):
