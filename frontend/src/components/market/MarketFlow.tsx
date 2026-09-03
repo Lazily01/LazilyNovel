@@ -983,16 +983,48 @@ function CandidatesStep({
             </div>
 
             <div className="mk2-foot-create">
+              {candidates[selected] && (
+                <div className="mk2-confirm">
+                  <div className="mk2-confirm-head">
+                    <span className="mk2-confirm-t">清样确认单 · {candidates[selected].title}</span>
+                    <span className="mk2-confirm-sub">看一眼完整设定，确认后建书进写作页</span>
+                  </div>
+                  <div className="mk2-confirm-grid">
+                    <div className="mk2-confirm-item">
+                      <span className="k">一句话钩子</span>
+                      <p>{candidates[selected].hook}</p>
+                    </div>
+                    <div className="mk2-confirm-item">
+                      <span className="k">主角反差</span>
+                      <p>{candidates[selected].hero}</p>
+                    </div>
+                    <div className="mk2-confirm-item">
+                      <span className="k">金手指·机制 / 限制 / 代价</span>
+                      <p>{candidates[selected].golden_finger}</p>
+                    </div>
+                    <div className="mk2-confirm-item">
+                      <span className="k">关键人物</span>
+                      <p>{candidates[selected].supporting}</p>
+                    </div>
+                  </div>
+                  <div className="mk2-confirm-chs">
+                    <span className="k">前 3 章钩子</span>
+                    {candidates[selected].chapters.map((ch, j) => (
+                      <p key={j}><b>第{j + 1}章</b> {ch}</p>
+                    ))}
+                  </div>
+                </div>
+              )}
               <button
                 onClick={() => void handleCreate()}
                 disabled={creating}
                 className="hv2-cta mk2-sm"
               >
                 {creating ? <Spinner /> : <Sparkles size={14} />}
-                {creating ? '正在付印建书…' : `选定清样 ${['A', 'B', 'C'][selected] ?? ''} · 以此建书`}
+                {creating ? '正在付印建书…' : `确认清样 ${['A', 'B', 'C'][selected] ?? ''} · 建书并开始写作`}
               </button>
               <span className="hint">
-                建书后直接进入「创作工作流」：六阶段（需求 → 角色 DNA → 大纲 → 节拍 → 正文 → 润色），前 3 章大纲已自动写入。
+                建书后直接进入写作页；圣经 / 蓝图 / 创作材料已由后台自动补全，前 3 章大纲已写入。
               </span>
             </div>
           </>
