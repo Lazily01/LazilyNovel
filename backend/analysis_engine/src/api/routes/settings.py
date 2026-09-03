@@ -22,7 +22,7 @@ from pydantic import BaseModel
 
 from sqlalchemy import select
 
-from app.models.analyzer import AnalyzerBenchmarkRecord
+from shared.models.analyzer import AnalyzerBenchmarkRecord
 from src.db.database import async_session
 from src.infra.config import CONTEXT_WINDOW_SIZE, OLLAMA_BASE_URL
 

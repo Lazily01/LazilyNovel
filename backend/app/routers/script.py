@@ -12,8 +12,8 @@ from sqlalchemy.orm import Session
 
 from app.deps import get_current_user, get_db, get_owned_chapter, get_owned_story, get_text_config
 from app.exceptions import BadRequest
-from app.models.chapter import Chapter
-from app.models.story import Story
+from shared.models.chapter import Chapter
+from shared.models.story import Story
 from app.routers._sse import sse_event, sse_response
 from app.services.script_service import convert_to_script_stream, html_to_plain
 from app.services.storyboard_service import generate_storyboard_script, format_storyboard_markdown

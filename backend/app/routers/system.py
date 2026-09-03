@@ -14,9 +14,9 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.deps import get_current_user, get_db
-from app.models.chapter import Chapter
-from app.models.story import Story
-from app.models.user import User
+from shared.models.chapter import Chapter
+from shared.models.story import Story
+from shared.models.user import User
 from app.models.writing_log import WritingLog
 from app.models.writing_goal import WritingGoal
 
@@ -242,7 +242,7 @@ async def run_diagnostics(user: User = Depends(get_current_user)):
 async def _check_text_llm() -> CheckResult:
     """用闲聊请求测试文本 LLM 连通性。"""
     from app.core.database import SessionLocal
-    from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+    from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
     from app.services import llm_endpoint_service
 
     db = SessionLocal()

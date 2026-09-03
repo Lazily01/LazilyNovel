@@ -11,8 +11,8 @@ from sqlalchemy.orm import Session
 
 from app.deps import get_current_user, get_db, get_owned_story, get_text_config
 from app.models.craft_doc import CraftDoc
-from app.models.story import Story
-from app.models.user import User
+from shared.models.story import Story
+from shared.models.user import User
 from app.services.prompts import CRAFT_BEATS_PROMPT, CRAFT_DNA_PROMPT
 from app.services.text_model import TextModelConfig, complete_chat
 

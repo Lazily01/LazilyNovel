@@ -21,10 +21,10 @@ from app.core.logging import get_logger
 from app.core.background import spawn
 from app.deps import get_current_user, get_db, get_owned_story, get_text_config
 from app.exceptions import BadRequest
-from app.models.chapter import Chapter
+from shared.models.chapter import Chapter
 from app.models.script_outline import ScriptOutline
-from app.models.story import Story, Volume
-from app.models.user import User
+from shared.models.story import Story, Volume
+from shared.models.user import User
 from app.routers._sse import sse_event, sse_response
 from app.services import script_quality
 from app.services import story_service

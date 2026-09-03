@@ -5,7 +5,7 @@ import logging
 
 from sqlalchemy import func, select, update
 
-from app.models.analyzer import AnalyzerAnalysisTask, AnalyzerChapter
+from shared.models.analyzer import AnalyzerAnalysisTask, AnalyzerChapter
 from src.db.database import async_session, model_to_dict
 
 logger = logging.getLogger(__name__)

@@ -21,8 +21,8 @@ import pytest  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.security import encrypt_secret  # noqa: E402
-from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind  # noqa: E402
-from app.models.user import User  # noqa: E402
+from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind  # noqa: E402
+from shared.models.user import User  # noqa: E402
 
 pytestmark = pytest.mark.asyncio
 
@@ -108,7 +108,7 @@ def _db(mock_llm_server):
 async def _create_story_and_conv():
     """直接操作 DB 建 story + conversation（绕过 TestClient）。"""
     from app.models.ai_conversation import AiConversation
-    from app.models.story import Story
+    from shared.models.story import Story
 
     db = SessionLocal()
     try:

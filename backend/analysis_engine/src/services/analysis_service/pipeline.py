@@ -721,7 +721,7 @@ class PipelineMixin:
 
                 from sqlalchemy import select
 
-                from app.models.analyzer import AnalyzerChapterFact, AnalyzerNovel
+                from shared.models.analyzer import AnalyzerChapterFact, AnalyzerNovel
 
                 async with async_session() as session:
                     cur = await session.execute(

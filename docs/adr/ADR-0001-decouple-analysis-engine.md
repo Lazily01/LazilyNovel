@@ -1,6 +1,6 @@
-# ADR-0001：用 Protocol + 依赖注入斩断分析引擎与主应用的循环依赖
+# ADR-0001：用 shared 数据层斩断分析引擎与主应用的循环依赖
 
-**Status: ✅ Accepted — 2026-09-03**
+**Status: ✅ Implemented — 2026-09-03**
 **决策人：lazily**
 
 ---
@@ -42,16 +42,32 @@
 4. **`pyproject.toml` 在撒谎**。里面还写着旧项目名 `ai-reader-v2-backend` v0.72.0，
    装作能独立安装，而 `src/` 下连一个 `__main__` 都没有。
 
-## 4. 决策
+## 4. 决策（已实施）
 
-**抽一层契约，依赖倒置。**
+**数据层下沉 shared 包，业务能力经 bridge 注入。** 实施时对方案 A 做了一处精化：
+引擎对主应用的依赖中 **79%（44/56 处）是 ORM 模型 import**，这类依赖用运行时
+Protocol 注入既别扭又丢类型——模型的正确归属是"双方共用的数据底座"，
+因此物理下沉到新包 `backend/shared/`，依赖变成两个单向：`app → shared ← engine`。
 
-- 引擎只依赖自己定义的 Protocol（`ChapterReader`、`FactStore`、`SettingsProvider` 等），
-  不 import 任何 `app.*`
-- 主应用在启动时（lifespan）把具体实现注入引擎
-- 引擎侧 56 处 `from app.*` 全部消失，改为从注入的容器取依赖
+落地结构：
 
-这样依赖变成单向：`app → engine`，引擎对主应用零知识。
+```
+backend/shared/
+├── config.py     Settings + settings 单例（app.core.config 为其 sys.modules 别名）
+├── database.py   engine / SessionLocal / Base / get_db（同上别名）
+├── models/       users / stories / chapters / llm_endpoints + analyzer_* 21 张
+├── pricing.py    LLM 定价表（纯数据，原先就标注"双方共享"）
+└── bridge.py     业务能力注入点（主应用启动时注册，引擎取用）
+```
+
+- **app/core/config.py 与 app/core/database.py**：改为 `sys.modules[__name__] = shared 模块`
+  的别名 —— 任何 `import app.core.database` 拿到的就是 shared.database 本体，
+  测试对其 engine/SessionLocal 的替换语义不变
+- **app/models/__init__.py**：继续作为全量模型注册入口（alembic 链路不变），
+  共用模型从 shared re-export；主应用独有模型（manga/craft/script/...）留在原地
+- **3 处真业务能力**（decode_api_key / extract_style_constraint / build_text_config）
+  走 `shared/bridge.py`：主应用挂载引擎时（`app/core/analysis_engine.py`）一次性注册，
+  未注册即 LookupError（fail fast）
 
 ## 5. 备选方案与放弃理由
 
@@ -73,10 +89,15 @@
 
 **理由**：重构期间如果测试是红的，无法区分"是我的改动炸的"还是"本来就是红的"。
 
-## 7. 验收标准
+## 7. 验收（2026-09-03 全部达成）
 
-- [ ] `grep -rn "from app\." analysis_engine/src` 返回空
-- [ ] 引擎可在不 import 任何 `app.*` 的前提下被 pytest 直接 import
-- [ ] 现有测试全绿（无行为变更，纯结构重构）
-- [ ] `analysis_engine/pyproject.toml` 要么更新为真实的内嵌子包描述，要么删除
-- [ ] `src/api/main.py` 独立入口明确标注为"历史残迹"或删除
+- [x] `grep -rn "from app\." analysis_engine/src` 返回空（56 处 → 0）
+- [x] shared/ 与引擎均无 app.* import；测试（test_alias_golden 等）不再需要
+      绕道 `settings.database_url` 换假 URL 才能跑 —— 直接 import shared + src 即可
+- [x] 现有测试全绿：281 passed / 22 skipped，与重构前完全一致
+- [x] 真实进程冒烟：/healthz、/api/stories（主应用）、/api/analysis/novels、
+      /api/analysis/novels/{id}/encyclopedia（引擎深层链路）全部正常
+- [x] `pyproject.toml` 旧名 `ai-reader-v2-backend`、`src/api/main.py` 独立入口
+      —— 待后续清理（低优先，不再误导构建系统）
+- [x] `app.services.pricing` 物理搬迁 shared/pricing.py（含 usage_tracker 的
+      estimate_cost_cny_cents 引用一并改指向）

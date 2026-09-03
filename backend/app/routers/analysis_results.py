@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.deps import get_current_user, get_db, get_owned_story
 from app.models.analysis_result import AnalysisResult
-from app.models.chapter import Chapter
-from app.models.story import Story
+from shared.models.chapter import Chapter
+from shared.models.story import Story
 
 router = APIRouter(prefix="/api/stories", tags=["analysis-results"], dependencies=[Depends(get_current_user)])
 

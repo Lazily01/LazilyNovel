@@ -14,7 +14,7 @@ postgresql+asyncpg:// 以走 asyncpg 驱动。
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core.config import settings
+from shared.config import settings
 
 
 def _async_url(url: str) -> str:

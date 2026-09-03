@@ -5,8 +5,8 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.deps import get_current_user, get_db
-from app.models.llm_endpoint import LLMEndpointKind
-from app.models.user import User
+from shared.models.llm_endpoint import LLMEndpointKind
+from shared.models.user import User
 from app.schemas.user import UserOut
 from app.services import llm_endpoint_service
 

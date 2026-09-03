@@ -184,7 +184,7 @@ async def _ensure_setting_chapter_row(novel_id: str) -> int:
     from sqlalchemy import select
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    from app.models.analyzer import AnalyzerChapter
+    from shared.models.analyzer import AnalyzerChapter
     from src.db.database import async_session
 
     async with async_session() as session:

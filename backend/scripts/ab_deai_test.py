@@ -22,7 +22,7 @@ BACKEND = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND))
 
 from app.core.database import SessionLocal  # noqa: E402
-from app.models.llm_endpoint import LLMEndpointKind  # noqa: E402
+from shared.models.llm_endpoint import LLMEndpointKind  # noqa: E402
 from app.services.chapter_writer import (  # noqa: E402
     _strip_code_fence,
     generate_chapter_beats,
@@ -50,7 +50,7 @@ def build_cfg(user_id: int = USER_ID, endpoint_id: int | None = None) -> TextMod
         if endpoint_id is None:
             e = get_active(db, user_id, LLMEndpointKind.text)
         else:
-            from app.models.llm_endpoint import LLMEndpoint
+            from shared.models.llm_endpoint import LLMEndpoint
 
             e = db.get(LLMEndpoint, endpoint_id)
         if e is None:

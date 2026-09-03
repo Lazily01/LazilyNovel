@@ -192,7 +192,7 @@ class _ScriptMode:
         ]
         prev_ending = ""
         if chapter_number > 1:
-            from app.models.chapter import Chapter
+            from shared.models.chapter import Chapter
 
             with SessionLocal() as db:
                 prev = (

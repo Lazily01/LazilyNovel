@@ -131,7 +131,7 @@ def _render_outline_status(nodes: list[dict], chapters: list) -> str:
     chapters：按 chapter_number 升序的 Chapter 列表。大纲叶子顺序与章节号一一对应
     （apply_outline 创建顺序保证）；用户手动建章且无大纲时回退为平铺章节列表。
     """
-    from app.models.chapter import Chapter
+    from shared.models.chapter import Chapter
 
     by_num = {c.chapter_number: c for c in chapters}
     lines: list[str] = []
@@ -194,7 +194,7 @@ async def search_chapter_content(
     """
     try:
         from app.core.database import SessionLocal
-        from app.models.chapter import Chapter
+        from shared.models.chapter import Chapter
 
         kw = keyword.strip()
         with SessionLocal() as db:
@@ -321,8 +321,8 @@ async def get_story_outline(ctx: RunContext[_ConvDeps]) -> str:
         return hit
     try:
         from app.core.database import SessionLocal
-        from app.models.chapter import Chapter
-        from app.models.story import Story
+        from shared.models.chapter import Chapter
+        from shared.models.story import Story
         from app.services.outline_service import parse_outline
 
         with SessionLocal() as db:

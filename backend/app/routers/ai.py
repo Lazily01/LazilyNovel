@@ -18,9 +18,9 @@ from app.deps import (
     get_text_config,
 )
 from app.exceptions import BadRequest, Conflict, PayloadTooLarge
-from app.models.chapter import Chapter, ChatMessage
-from app.models.story import Story
-from app.models.user import User
+from shared.models.chapter import Chapter, ChatMessage
+from shared.models.story import Story
+from shared.models.user import User
 from app.routers._sse import sse_event, sse_response
 from app.schemas.ai import AIAssistIn, AIChatIn, AIInlineCompleteIn, ImportNovelToChapterIn
 from app.schemas.chapter import ChatMessageIn
@@ -759,7 +759,7 @@ async def apply_outline(
     if not payload.outline:
         raise BadRequest("大纲不能为空")
 
-    from app.models.story import Volume as VolumeModel
+    from shared.models.story import Volume as VolumeModel
 
     # 向导传中文枚举，归一化为标准枚举值（与 length_type 同策略）
     audience_raw = (payload.audience or "").strip()
@@ -808,7 +808,7 @@ async def apply_outline(
         bp_volumes.append(bp_vol)
         for ch in vol.get("chapters", []):
             chapter_index += 1
-            from app.models.chapter import Chapter as ChapterModel
+            from shared.models.chapter import Chapter as ChapterModel
             ch_name = (ch.get("name") or f"第{chapter_index}章").strip()
             ch_summary = (ch.get("summary") or "").strip()
             if not first_chapter_created:
@@ -968,7 +968,7 @@ async def apply_outline(
         db.rollback()
 
     # chapter_count：实际落库章数（规划与实体分离——只建第 1 章，规划在大纲/蓝图）
-    from app.models.chapter import Chapter as ChapterModelCount
+    from shared.models.chapter import Chapter as ChapterModelCount
 
     actual_chapters = (
         db.query(ChapterModelCount).filter(ChapterModelCount.story_id == story.id).count()

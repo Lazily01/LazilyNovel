@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.deps import get_owned_story
-from app.models.story import Story
+from shared.models.story import Story
 from app.services import memory_facts
 
 router = APIRouter(prefix="/api", tags=["memory-corrections"], dependencies=[Depends(get_owned_story)])

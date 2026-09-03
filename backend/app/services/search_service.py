@@ -73,7 +73,7 @@ def search_chapters(
     if not terms:
         return []
 
-    from app.models.chapter import Chapter
+    from shared.models.chapter import Chapter
 
     chapters = (
         db.query(Chapter)
@@ -160,7 +160,7 @@ def replace_chapters(
 
     服务层只计算，不写库；返回 changed 明细由路由层落地（版本快照 + commit）。
     """
-    from app.models.chapter import Chapter
+    from shared.models.chapter import Chapter
 
     needle = query.strip()
     if not needle:

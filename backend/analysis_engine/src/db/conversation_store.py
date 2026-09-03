@@ -5,7 +5,7 @@ import uuid
 
 from sqlalchemy import delete, func, select, update
 
-from app.models.analyzer import AnalyzerConversation, AnalyzerMessage
+from shared.models.analyzer import AnalyzerConversation, AnalyzerMessage
 from src.db.database import async_session, model_to_dict
 
 

@@ -4,9 +4,9 @@
 （Tiptap HTML，这里现剥为纯文本）。analyzer 只保留"分析状态"
 （chapter_facts / analysis_status / world_structure 等提取结果）。
 
-运行环境：懒人写作主应用与 analyzer 子应用挂在同一进程，`app` 包在
-sys.path 上（uvicorn 以 `python -m app.main` 从 backend/ 启动）。因此本
-模块可直接 import 主应用的 models。
+运行环境：懒人写作主应用与 analyzer 子应用挂在同一进程。
+共用 ORM 模型物理位于 backend/shared/models（引擎不 import app.*，
+见 docs/adr/ADR-0001）。
 
 数据访问：与引擎其他 store 一致走 async_session（async SQLAlchemy）；
 同步上下文（引擎启动探测、同步 LLM client）用 *_sync 变体（主应用
@@ -22,9 +22,9 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from app.core.database import SessionLocal
-from app.models.chapter import Chapter
-from app.models.story import Story, Volume
+from shared.database import SessionLocal
+from shared.models.chapter import Chapter
+from shared.models.story import Story, Volume
 from src.db.database import async_session
 
 __all__ = [
@@ -173,7 +173,7 @@ async def fetch_all_stories() -> list[dict[str, Any]]:
 
 
 def _endpoint_dict(ep, kind: str) -> dict[str, Any]:
-    from app.services.llm_endpoint_service import decode_api_key
+    from shared.bridge import decode_api_key
 
     result = {
         "id": ep.id,
@@ -199,7 +199,7 @@ async def fetch_active_embedding_endpoint() -> dict[str, Any] | None:
 
 async def _active_endpoint_async(session, kind: str) -> dict[str, Any] | None:
     """async_session 版激活端点查询（引擎异步上下文用）。"""
-    from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+    from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
 
     kind_enum = LLMEndpointKind.text if kind == "text" else LLMEndpointKind.embedding
     result = await session.execute(
@@ -225,7 +225,7 @@ def _active_endpoint_sync(db, kind: str) -> dict[str, Any] | None:
 
     单用户本地版，不按 user_id 过滤——取 is_active 的对应类型端点。
     """
-    from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+    from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
 
     kind_enum = LLMEndpointKind.text if kind == "text" else LLMEndpointKind.embedding
     ep = (

@@ -29,7 +29,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from pgvector.sqlalchemy import Vector
 
-from app.core.database import Base
+from shared.database import Base
 
 # JSONB 的 sqlite 变体：SQLite 测试建表（create_all）没有 JSONB/vector 类型，
 # 变体让模型在两种方言下都能编译；PG 端仍是 JSONB（与迁移产物一致）。

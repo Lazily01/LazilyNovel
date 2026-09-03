@@ -7,7 +7,7 @@ import logging
 from sqlalchemy import delete as sa_delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.models.analyzer import AnalyzerLayerLayout, AnalyzerWorldStructure
+from shared.models.analyzer import AnalyzerLayerLayout, AnalyzerWorldStructure
 from src.db.database import async_session
 from src.models.world_structure import Portal, WorldStructure
 

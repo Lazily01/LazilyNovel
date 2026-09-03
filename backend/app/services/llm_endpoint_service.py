@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import decode_secret_safe, encrypt_secret
 from app.exceptions import BadRequest, NotFound
-from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
 from app.services.text_model import normalize_text_protocol
 
 

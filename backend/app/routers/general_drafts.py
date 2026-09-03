@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.deps import get_current_user, get_db, get_owned_general_draft
 from app.models.general_draft import GeneralDraft
-from app.models.user import User
+from shared.models.user import User
 
 router = APIRouter(prefix="/api/general-drafts", tags=["general-drafts"], dependencies=[Depends(get_current_user)])
 

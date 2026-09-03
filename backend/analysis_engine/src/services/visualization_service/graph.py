@@ -25,7 +25,7 @@ async def _load_facts_in_range(
     """Load ChapterFacts within the given chapter range."""
     from sqlalchemy import select
 
-    from app.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
+    from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
     from src.db.database import async_session
 
     async with async_session() as session:
@@ -72,7 +72,7 @@ async def get_analyzed_range(novel_id: str) -> tuple[int, int]:
     """Get the first and last analyzed chapter numbers."""
     from sqlalchemy import func, select
 
-    from app.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
+    from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
     from src.db.database import async_session
 
     async with async_session() as session:

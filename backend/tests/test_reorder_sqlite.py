@@ -10,9 +10,9 @@ from __future__ import annotations
 import pytest
 
 from app.core.database import Base, SessionLocal, engine
-from app.models.chapter import Chapter
-from app.models.story import Story, Volume
-from app.models.user import User, UserRole, UserStatus
+from shared.models.chapter import Chapter
+from shared.models.story import Story, Volume
+from shared.models.user import User, UserRole, UserStatus
 from app.services import story_service
 
 

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.deps import get_current_user, get_db
 from app.exceptions import BadRequest, NotFound
 from app.models.story_draft import StoryDraft
-from app.models.user import User
+from shared.models.user import User
 
 router = APIRouter(prefix="/api/story-drafts", tags=["story-drafts"], dependencies=[Depends(get_current_user)])
 

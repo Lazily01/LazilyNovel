@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from app.core.database import SessionLocal
-from app.models.chapter import Chapter
+from shared.models.chapter import Chapter
 
 from pydantic_ai import RunContext
 
@@ -78,7 +78,7 @@ def _commit_chapter_html(ctx: RunContext[_ConvDeps], chapter_number: int, html: 
             .first()
         )
         if not chapter:
-            from app.models.story import Story, Volume
+            from shared.models.story import Story, Volume
             from app.services import story_service
 
             story = db.get(Story, ctx.deps.story_id)

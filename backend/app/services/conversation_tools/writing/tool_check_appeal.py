@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from app.core.database import SessionLocal
-from app.models.chapter import Chapter
-from app.models.story import Story
+from shared.models.chapter import Chapter
+from shared.models.story import Story
 
 from pydantic_ai import RunContext
 

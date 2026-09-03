@@ -9,7 +9,7 @@ import re
 
 from sqlalchemy.orm import Session
 
-from app.models.chapter import Chapter
+from shared.models.chapter import Chapter
 from app.services import blueprint_service, story_service
 
 

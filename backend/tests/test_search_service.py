@@ -4,10 +4,10 @@ from __future__ import annotations
 import pytest
 
 from app.core.database import Base, SessionLocal, engine
-from app.models.chapter import Chapter
+from shared.models.chapter import Chapter
 from app.models.chapter_revision import ChapterRevision
-from app.models.story import Story
-from app.models.user import User, UserRole, UserStatus
+from shared.models.story import Story
+from shared.models.user import User, UserRole, UserStatus
 from app.services.search_service import search_chapters
 
 

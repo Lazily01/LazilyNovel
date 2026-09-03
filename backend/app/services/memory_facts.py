@@ -654,7 +654,7 @@ async def sync_author_plan_to_analyzer(story_id: int) -> None:
     novel_id = str(story_id)
     try:
         from app.core.database import SessionLocal
-        from app.models.story import Story
+        from shared.models.story import Story
         from app.services import story_service
         from app.services.outline_service import parse_outline
 
@@ -754,7 +754,7 @@ def spawn_single_chapter_extraction(story_id: int, chapter_number: int) -> None:
     空章（预建占位/无正文）直接跳过——不产生无意义的记忆记录，也不浪费 LLM。
     """
     from app.core.database import SessionLocal
-    from app.models.chapter import Chapter
+    from shared.models.chapter import Chapter
 
     with SessionLocal() as db:
         chapter = (

@@ -20,9 +20,9 @@ from app.core.background import spawn
 from app.core.logging import get_logger
 from app.deps import get_current_user, get_db, get_text_config
 from app.exceptions import BadRequest, UpstreamError
-from app.models.chapter import Chapter
-from app.models.story import Story, Volume
-from app.models.user import User
+from shared.models.chapter import Chapter
+from shared.models.story import Story, Volume
+from shared.models.user import User
 from app.services import market_service
 from app.services.prompts import (
     MARKET_CANDIDATES_SYSTEM,

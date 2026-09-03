@@ -5,7 +5,7 @@ import logging
 
 from sqlalchemy import cast, Date, delete, func, select
 
-from app.models.analyzer import AnalyzerUsageEvent
+from shared.models.analyzer import AnalyzerUsageEvent
 from src.db.database import async_session
 
 logger = logging.getLogger(__name__)

@@ -17,9 +17,9 @@ from app.deps import (
     get_text_config,
 )
 from app.exceptions import BadRequest, UpstreamError
-from app.models.chapter import Chapter
+from shared.models.chapter import Chapter
 from app.models.manga import MangaImage
-from app.models.user import User
+from shared.models.user import User
 from app.routers._sse import sse_response
 from app.schemas.ai import MangaScenesIn, RegenerateImageIn
 from app.services import story_service

@@ -64,7 +64,7 @@ def _rid() -> str:
 
 
 async def _seed_novel() -> str:
-    from app.models.analyzer import AnalyzerChapter, AnalyzerNovel
+    from shared.models.analyzer import AnalyzerChapter, AnalyzerNovel
     from src.db.database import async_session
 
     novel_id = _rid()

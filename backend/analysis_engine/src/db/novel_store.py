@@ -4,7 +4,7 @@ from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块�
 from sqlalchemy import case, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.models.analyzer import AnalyzerChapter, AnalyzerNovel, AnalyzerUserState
+from shared.models.analyzer import AnalyzerChapter, AnalyzerNovel, AnalyzerUserState
 from src.db import main_app_bridge
 from src.db.database import async_session
 

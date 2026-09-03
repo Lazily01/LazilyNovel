@@ -6,7 +6,7 @@ from collections import defaultdict
 
 from sqlalchemy import select
 
-from app.models.analyzer import AnalyzerChapterFact, AnalyzerEntityDictionary, AnalyzerNovel
+from shared.models.analyzer import AnalyzerChapterFact, AnalyzerEntityDictionary, AnalyzerNovel
 from src.db.database import async_session
 
 from .canonical import _groups_to_map

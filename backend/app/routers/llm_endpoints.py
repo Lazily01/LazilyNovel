@@ -24,8 +24,8 @@ from sqlalchemy.orm import Session
 from app.core.background import spawn
 from app.deps import get_current_user, get_db
 from app.exceptions import BadRequest
-from app.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
-from app.models.user import User
+from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+from shared.models.user import User
 from app.services import llm_endpoint_service
 from app.services.text_model import normalize_text_protocol
 

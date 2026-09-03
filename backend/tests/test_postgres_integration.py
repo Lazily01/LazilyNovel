@@ -23,9 +23,9 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
-from app.models.chapter import Chapter
-from app.models.story import Story, Volume
-from app.models.user import User, UserRole, UserStatus
+from shared.models.chapter import Chapter
+from shared.models.story import Story, Volume
+from shared.models.user import User, UserRole, UserStatus
 from app.services import story_service
 
 TEST_POSTGRES_URL = os.environ.get("TEST_POSTGRES_URL", "")

@@ -63,7 +63,7 @@ async def _load_user_overrides(novel_id: str) -> dict[str, tuple[float, float]]:
     """Load user-adjusted coordinates for a novel."""
     from sqlalchemy import select
 
-    from app.models.analyzer import AnalyzerMapUserOverride
+    from shared.models.analyzer import AnalyzerMapUserOverride
     from src.db.database import async_session
 
     async with async_session() as session:
@@ -83,7 +83,7 @@ async def _load_locked_parents(novel_id: str) -> dict[str, str]:
     """Load locked parent assignments from user overrides."""
     from sqlalchemy import select
 
-    from app.models.analyzer import AnalyzerMapUserOverride
+    from shared.models.analyzer import AnalyzerMapUserOverride
     from src.db.database import async_session
 
     async with async_session() as session:
@@ -111,7 +111,7 @@ async def save_user_override(
     from sqlalchemy import delete as sa_delete, func
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    from app.models.analyzer import AnalyzerMapLayout, AnalyzerMapUserOverride
+    from shared.models.analyzer import AnalyzerMapLayout, AnalyzerMapUserOverride
     from src.db.database import async_session
 
     async with async_session() as session:
@@ -151,7 +151,7 @@ async def _load_geo_overrides(novel_id: str) -> dict[str, tuple[float, float]]:
     """Load user-adjusted geographic (lat/lng) overrides for a novel."""
     from sqlalchemy import select
 
-    from app.models.analyzer import AnalyzerMapUserOverride
+    from shared.models.analyzer import AnalyzerMapUserOverride
     from src.db.database import async_session
 
     async with async_session() as session:
@@ -179,7 +179,7 @@ async def invalidate_layout_cache(novel_id: str) -> None:
     from sqlalchemy import delete as sa_delete, select
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    from app.models.analyzer import AnalyzerMapLayout
+    from shared.models.analyzer import AnalyzerMapLayout
     from src.db.database import async_session
 
     async with async_session() as session:
@@ -232,7 +232,7 @@ async def _compute_or_load_layout(
     # Try loading from cache
     from sqlalchemy import select
 
-    from app.models.analyzer import AnalyzerMapLayout
+    from shared.models.analyzer import AnalyzerMapLayout
     from src.db.database import async_session
 
     async with async_session() as session:
@@ -280,7 +280,7 @@ async def _compute_or_load_layout(
     from sqlalchemy import delete as sa_delete, select
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    from app.models.analyzer import AnalyzerMapLayout
+    from shared.models.analyzer import AnalyzerMapLayout
     from src.db.database import async_session
 
     async with async_session() as session:
