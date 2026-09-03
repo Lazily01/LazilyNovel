@@ -260,8 +260,108 @@ def create_story_from_candidate(
     # 图谱种子（世界观闭环）：扫榜书的简介/题材/大纲设定种入图谱，
     # 世界观从一开始就有内容；人物/伏笔等写章后抽取追加。
     spawn(_schedule_candidate_seed(str(story.id), title, body.description or "", genre, body.outline or ""), name=f"candidate-seed-{story.id}")
+    # 全套规划补全（后台LLM，失败静默）：圣经+蓝图+创作材料——
+    # 与主建书流程(apply-outline)对齐，写章锚点(圣经20%/蓝图主菜/材料15%)不再为空。
+    spawn(_spawn_full_plan(story.id, user.id, title, body.description or "", genre, body.outline or ""), name=f"candidate-plan-{story.id}")
 
     return serialize_story(story)
+
+
+async def _spawn_full_plan(story_id: int, user_id: int, title: str, description: str, genre: str, outline_text: str) -> None:
+    """市场建书后台补全：圣经(LLM整理) → 蓝图(骨架+完整化) → 创作材料(DNA/节拍表)。
+
+    复用主建书流程组件，与 apply-outline 对齐；任一步失败静默降级
+    (已有大纲树+图谱种子兜底，写章不缺上下文)。"""
+    from app.core.background import spawn as _spawn
+    from app.core.database import SessionLocal
+    from app.deps import get_text_config_for_task
+
+    try:
+        with SessionLocal() as db:
+            user = db.get(User, user_id)
+            if user is None:
+                return
+            cfg = get_text_config_for_task(user, db)
+
+        # 1) 圣经：简介+题材+大纲文本 → 结构化 story_bible(AnalysisResult)
+        bible: dict = {}
+        try:
+            from app.services.outline_service import parse_bible_text
+            from app.services.story_service import save_story_bible
+
+            raw = f"题材：{genre}\n简介：{description}\n大纲：\n{outline_text}"
+            bible = await parse_bible_text(raw, cfg)
+            with SessionLocal() as db:
+                save_story_bible(db, story_id, bible)
+                db.commit()
+        except Exception as exc:
+            logger.warning("market 圣经补全失败 story=%s: %s", story_id, exc)
+
+        # 2) 蓝图：骨架(零LLM) + 后台完整化, 与 apply-outline 同构
+        try:
+            from app.services.blueprint_service import (
+                blueprint_from_materials, get_story_blueprint, save_story_blueprint,
+            )
+            from app.services import blueprint_service as _bp_svc
+            from app.services.outline_service import parse_outline
+
+            nodes = _build_outline_nodes(outline_text)
+            bp = blueprint_from_materials(bible or None, [{"volume": "第一卷", "chapters": []}], [], length_type="long")
+            bp["spec"]["total_chapters"] = len(nodes)
+            bp["progress"]["written_chapters"] = 0
+            bp["progress"]["next_entry"] = "第1章"
+            with SessionLocal() as db:
+                save_story_blueprint(db, story_id, bp)
+                db.commit()
+            # 完整蓝图(LLM)后台生成, 失败保留骨架
+            try:
+                from app.services.blueprint_service import parse_blueprint_materials
+                from app.services.blueprint_service_addon import complete_missing_chapters
+
+                mats = {"总体结构": title, "题材": genre}
+                if description:
+                    mats["简介"] = description
+                if outline_text:
+                    mats["卷章大纲"] = outline_text
+                if bible:
+                    mats["故事圣经"] = str(bible)[:4000]
+                full = await parse_blueprint_materials(mats, cfg, "long")
+                with SessionLocal() as db:
+                    save_story_blueprint(db, story_id, full)
+                    db.commit()
+                with SessionLocal() as db:
+                    await complete_missing_chapters(db, story_id, cfg)
+            except Exception as exc:
+                logger.warning("market 完整蓝图补全失败 story=%s: %s", story_id, exc)
+        except Exception as exc:
+            logger.warning("market 蓝图骨架失败 story=%s: %s", story_id, exc)
+
+        # 3) 创作材料 DNA/节拍表 → CraftDoc
+        try:
+            from app.models.craft_doc import CraftDoc
+            from app.services.craft_material_generator import (
+                build_confirmation_doc, generate_craft_materials,
+            )
+
+            if bible:
+                gen = await generate_craft_materials(cfg, title=title, bible=bible, outline=[])
+                with SessionLocal() as db:
+                    for kind, t, c in (
+                        ("dna", "角色DNA档案", gen.get("dna", "")),
+                        ("beats", "情绪节拍表", gen.get("beats", "")),
+                    ):
+                        if c:
+                            db.add(CraftDoc(user_id=user_id, story_id=story_id, kind=kind, title=t, content=c))
+                    db.add(CraftDoc(
+                        user_id=user_id, story_id=story_id, kind="confirmation",
+                        title="故事规划确认表",
+                        content=build_confirmation_doc(title=title, bible=bible, word_count=0),
+                    ))
+                    db.commit()
+        except Exception as exc:
+            logger.warning("market 创作材料失败 story=%s: %s", story_id, exc)
+    except Exception as exc:
+        logger.warning("market 全套规划补全失败 story=%s: %s", story_id, exc)
 
 
 async def _schedule_candidate_seed(

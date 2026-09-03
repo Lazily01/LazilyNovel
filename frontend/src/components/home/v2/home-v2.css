@@ -578,3 +578,13 @@
 .hwz-vol-ol li .cn { flex-shrink: 0; width: 16px; text-align: right; color: var(--c-text-mute); font-family: var(--font-display); }
 .hwz-vol-ol li .ct { flex: 1; }
 .hwz-vol-ol li b { color: var(--c-text); }
+
+/* ── 历史建书(控制台区块) ── */
+.hv2-tray-head { display: flex; align-items: center; gap: 10px; }
+.hv2-tray-title { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 800; letter-spacing: .08em; color: var(--c-text-mute); }
+.hv2-tray-chips { display: inline-flex; gap: 4px; margin-left: auto; }
+.hv2-tray-chip { font-size: 10.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--c-border); color: var(--c-text-mute); cursor: pointer; }
+.hv2-tray-chip.on { color: var(--c-brand-hover); border-color: var(--c-brand); background: var(--c-brand-faint); }
+.hv2-tray-tag { font-size: 10.5px; color: var(--c-text-mute); flex-shrink: 0; }
+.hv2-tray-tag.done { color: var(--c-brand-hover); font-weight: 600; }
+.hv2-tray-more { text-align: right; font-size: 11px; font-weight: 700; color: var(--c-brand); cursor: pointer; }
