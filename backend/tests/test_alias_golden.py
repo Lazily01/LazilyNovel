@@ -11,10 +11,11 @@
 
 本文件把这些人工结论接进回归，防止重构时悄悄退化：
 
-1. test_wrong_aliases_are_blocked —— 人工标注的错误并组别名，
-   必须被 safety 层拦截（西游 4 项已修复，正向锁定）
-2. test_honglou_you_shi_qiaoqiao_xfail —— 红楼「尤氏悄悄」至今未修，
-   xfail 显式标记（不是没测到，是已知待修）
+1. test_wrong_aliases_are_blocked —— 人工标注的全部错误并组别名（5 项）
+   必须被 safety 层拦截（西游 4 项走黑名单；红楼「尤氏悄悄」走
+   2026-09-03 新增的叠字尾规则）
+2. test_narrative_adverb_tails_blocked —— 「姓名+状语」形态防扩散，
+   同时验证不误伤正常姓名
 3. test_golden_groups_hold_together —— is_correct_grouping=true 的组，
    走纯函数管线（ingest_entity_dictionary + _UnionFind + _groups_to_map）
    断言组不分裂、成员互不逃逸
@@ -98,22 +99,18 @@ def _run_dict_pipeline(groups: list[dict]) -> dict[str, str]:
 
 
 def test_wrong_aliases_are_blocked():
-    """西游 4 项人工审核修复（v0.70）必须保持生效。
+    """golden set 里全部 wrong_aliases（红楼 1 项 + 西游 4 项）必须被 safety 层拦截。
 
-    这些名字曾经混进具体人物的别名组（如「师父/长老」并进陈玄奘），
-    人工审核后加入 _GENERIC_PERSON_ALIASES 黑名单。若有人重构
-    safety/name_authority 时弄丢条目，这里会立刻报警。
-
-    仅锁定「已修复」项：红楼「尤氏悄悄」尚未修复，
-    由 test_honglou_you_shi_qiaoqiao_still_leaks 以 xfail 记录，不在此重复。
+    西游 4 项（师父/长老/夯货/泼孽障）：v0.70 人工审核后加入
+    _GENERIC_PERSON_ALIASES 黑名单，此处锁定防重构丢失。
+    红楼「尤氏悄悄」（姓名+叠字状语混合串）：由 name_authority 的
+    叠字尾规则拦截（2026-09-03 修复，此前一直漏放）。
     """
-    known_unfixed = {"尤氏悄悄"}
     expected_blocked: dict[str, list[str]] = {}
     for novel in NOVELS:
         for g in _load_golden(novel)["alias_groups"]:
             for w in g.get("wrong_aliases", []):
-                if w not in known_unfixed:
-                    expected_blocked.setdefault(w, []).append(g["canonical_name"])
+                expected_blocked.setdefault(w, []).append(g["canonical_name"])
 
     assert expected_blocked, "golden 数据里应有 wrong_aliases（否则数据被移动了）"
 
@@ -121,24 +118,22 @@ def test_wrong_aliases_are_blocked():
         level = alias_safety_level(alias)
         assert level < 2, (
             f"「{alias}」(曾被错并进 {'/'.join(owners)}) 的 safety_level={level}，"
-            f"≥2 意味着它会被放行进别名组 —— v0.70 的人工审核修复被弄丢了"
+            f"≥2 意味着它会被放行进别名组 —— golden 修复被弄丢了"
         )
 
 
-def test_honglou_you_shi_qiaoqiao_still_leaks():
-    """已知未修复项：红楼「尤氏悄悄」仍会被放行（safety_level=2）。
+def test_narrative_adverb_tails_blocked():
+    """姓名+状语混合串（叠字尾 / 叙事副词尾）不得进入别名组。
 
-    来源：honglou_aliases.json 尤氏组 wrong_aliases=['尤氏悄悄']，
-    _note='修正后1个问题'。机制：LLM 从「尤氏悄悄地道」抽出「姓名+副词」
-    形态的脏别名，当前 safety 层没有姓名+动作后缀规则，会放行进组。
-
-    用 xfail(strict=False) 显式标记：修复后此测试转绿（把断言改严即可），
-    未修复时也不是静默通过，而是记录在案的 known-issue。
+    同类形态防扩散：「王夫人轻轻」「陈默忽然」这类 LLM 高发抽取错误，
+    应在 safety 层统一拦截，而不是等人工审核发现一个堵一个。
     """
-    assert alias_safety_level("尤氏悄悄") == 2, (
-        "若此断言失败（level<2），说明「尤氏悄悄」已被修复，"
-        "请删除本 xfail 测试并在上方 test_wrong_aliases_are_blocked 中加入正向锁定"
-    )
+    for bad in ("尤氏悄悄", "王夫人轻轻", "林黛玉默默", "萧炎忽然", "陈默顿时"):
+        assert alias_safety_level(bad) < 2, f"「{bad}」应被拦（level<2）"
+
+    # 不误伤真实姓名形态
+    for ok in ("陈玄奘", "王熙凤", "贾探春", "孙悟空", "夏浓浓"):
+        assert alias_safety_level(ok) == 2, f"「{ok}」是正常姓名形态，不应被拦"
 
 
 # ────────────────────────────────────────────────────────────
