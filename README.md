@@ -30,11 +30,14 @@ LazilyNovel/
 │   │   ├── core/               config / logging / ratelimit / storage
 │   │   ├── models/             SQLAlchemy 模型
 │   │   ├── schemas/            Pydantic 请求/响应 schema
-│   │   ├── routers/            22+ 个路由（按业务划分）
-│   │   ├── services/           业务服务（作品记忆 / 拆书 / AI 对话 / 漫画 ...）
+│   │   ├── routers/            29 个路由文件（注册 35 个 router 对象）
+│   │   ├── services/           43 个服务模块（作品记忆 / 拆书 / AI 对话 / 漫画 ...）
 │   │   ├── deps.py             依赖注入（鉴权 / ownership 校验）
 │   │   ├── exceptions.py       AppError 统一异常体系
 │   │   └── utils/              工具函数（base64 / utc_now / ...）
+│   ├── analysis_engine/        作品分析子系统（4.2 万行，同进程挂载于 /api/analysis）
+│   │   └── src/                extraction（事实抽取）/ services（聚合·地图·可视化）
+│   │                           / db（13 个 store）/ api（20 个路由）/ infra（LLM 客户端）
 │   ├── alembic/                数据库迁移
 │   ├── scripts/                运维脚本
 │   ├── var/backups/            数据库备份（不入 git）
@@ -43,11 +46,11 @@ LazilyNovel/
 │   └── main.py                 向后兼容入口
 ├── frontend/                   React 19 + Vite + Tailwind 4
 │   ├── src/
-│   │   ├── App.tsx             路由 + 顶层 Tab 切换
-│   │   ├── api.ts / lib/api/   后端 API 封装
-│   │   ├── genStore.ts         AI 生成全局 store（zustand）
-│   │   ├── components/         组件（页面都在 components/ 下）
-│   │   ├── hooks/              自定义 hooks
+│   │   ├── App.tsx             应用外壳（Sidebar + 页面容器）
+│   │   ├── hooks/              业务 hooks；路由在 useStoryNavigation.ts
+│   │   ├── lib/api/            API 封装（client.ts 统一 request / SSE）
+│   │   ├── analysis/           世界观工作台子系统（119 文件，自成一体）
+│   │   ├── components/         主 UI 组件（页面都在 components/ 下）
 │   │   ├── useSkin.ts          皮肤切换
 │   │   └── index.css           Tailwind 入口 + 皮肤变量 + utility
 │   └── logs/
