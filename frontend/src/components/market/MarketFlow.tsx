@@ -16,7 +16,6 @@ import {
   CheckCircle2,
   Flame,
   History,
-  RefreshCw,
   ShieldCheck,
   Sparkles,
   TriangleAlert,
