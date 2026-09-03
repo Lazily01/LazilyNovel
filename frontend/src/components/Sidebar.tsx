@@ -14,7 +14,7 @@ interface SidebarItem {
 const SIDEBAR_ITEMS: SidebarItem[] = [
   { key: 'home', label: '工作台', icon: LayoutDashboard },
   { key: 'write', label: '写作', icon: PenLine },
-  { key: 'market', label: '市场扫榜', icon: TrendingUp, badge: '新' },
+  { key: 'market', label: '市场扫榜', icon: TrendingUp },
   { key: 'world', label: '世界观', icon: Globe },
   { key: 'lab', label: '实验室', icon: FlaskConical },
 ];

@@ -29,7 +29,7 @@ class StoryDraft(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    kind: Mapped[str] = mapped_column(String(30), nullable=False)  # market_candidates / gen_wizard
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)  # market_candidates / market_dissect / gen_wizard
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     payload: Mapped[str] = mapped_column(Text, nullable=False)  # JSON 快照(候选/规划全文)
     story_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 已建书
