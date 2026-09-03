@@ -324,7 +324,8 @@ function App() {
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
           onStoryCreated={(story) => {
-            nav.enterWorkflow(story);
+            // 建书即写：圣经/蓝图/材料已由后台补全(spawn)，直接进写作页，不再走旧工作流
+            nav.enterStory(story);
           }}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
