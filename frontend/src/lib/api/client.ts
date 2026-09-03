@@ -52,16 +52,19 @@ interface RequestOptions extends Omit<RequestInit, 'body' | 'signal'> {
   timeoutMs?: number;
   skipAuth?: boolean;
   skipRefresh?: boolean;
+  /** 覆盖 BASE 前缀（analysis 子系统用 /api/analysis，Tauri 用 sidecar 地址） */
+  baseUrl?: string;
 }
 
-function buildUrl(path: string, query?: RequestOptions['query']): string {
-  if (!query) return BASE + path;
+function buildUrl(path: string, query?: RequestOptions['query'], baseUrl?: string): string {
+  const prefix = baseUrl ?? BASE;
+  if (!query) return prefix + path;
   const usp = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) {
     if (v !== undefined && v !== null) usp.set(k, String(v));
   }
   const qs = usp.toString();
-  return BASE + path + (qs ? `?${qs}` : '');
+  return prefix + path + (qs ? `?${qs}` : '');
 }
 
 async function parseError(res: Response): Promise<ApiError> {
@@ -109,7 +112,7 @@ async function rawRequest(path: string, opts: RequestOptions): Promise<Response>
   const timeoutSignal = AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
 
-  return fetch(buildUrl(path, opts.query), {
+  return fetch(buildUrl(path, opts.query, opts.baseUrl), {
     ...opts,
     headers,
     body,
@@ -180,7 +183,7 @@ export async function* streamSse(
   try {
     let res: Response;
     try {
-      res = await fetch(buildUrl(path, opts.query), {
+      res = await fetch(buildUrl(path, opts.query, opts.baseUrl), {
         method: opts.method ?? 'POST',
         headers,
         body,

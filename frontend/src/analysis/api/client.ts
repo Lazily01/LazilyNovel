@@ -22,6 +22,11 @@ import type {
   WorldStructureOverride,
 } from "./types"
 import { isTauri, getSidecarBaseUrl } from "./sidecarBridge"
+// 共用 HTTP 基建：request（统一 ApiError/超时/全局错误分发）与
+// streamSse（标准 SSE 事件解析，含 \n\n 边界）。此前 analysis 侧自写
+// 裸 fetch + 手写 getReader 解析，与主应用两套并行（收敛见 ADR-0001 后续）。
+// 注意：@ 别名指向 src/analysis，主应用 lib 用相对路径引用。
+import { request, streamSse } from "../../lib/api/client"
 
 function getBase(): string {
   if (isTauri) return `${getSidecarBaseUrl()}/api`
@@ -31,14 +36,15 @@ function getBase(): string {
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getBase()}${path}`, {
-    headers: { "Content-Type": "application/json" },
-    ...init,
+  const { headers, body, method, signal } = init ?? {}
+  return request<T>(path, {
+    method: (method as "GET" | "POST" | "PUT" | "DELETE" | "PATCH") ?? "GET",
+    headers: headers as Record<string, string>,
+    body: typeof body === "string" ? body : body ? JSON.stringify(body) : undefined,
+    signal: signal ?? undefined,
+    baseUrl: getBase(),
+    timeoutMs: 120_000,
   })
-  if (!res.ok) {
-    throw new Error(`API error: ${res.status} ${res.statusText}`)
-  }
-  return res.json() as Promise<T>
 }
 
 export function fetchNovels(): Promise<NovelsListResponse> {
@@ -106,46 +112,30 @@ export function pullOllamaModel(
   onError: (error: string) => void,
 ): () => void {
   const controller = new AbortController()
-  fetch(`${getBase()}/settings/ollama/pull`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model }),
-    signal: controller.signal,
-  })
-    .then(async (res) => {
-      if (!res.ok) throw new Error(`Pull failed: ${res.status}`)
-      const reader = res.body?.getReader()
-      if (!reader) throw new Error("No response body")
-      const decoder = new TextDecoder()
-      let buffer = ""
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split("\n")
-        buffer = lines.pop() ?? ""
-        for (const line of lines) {
-          if (line.startsWith("data: ")) {
-            try {
-              const data = JSON.parse(line.slice(6))
-              onProgress(data)
-              if (data.status === "success") {
-                onDone()
-                return
-              }
-              if (data.status === "error") {
-                onError(data.error ?? "未知错误")
-                return
-              }
-            } catch { /* skip parse errors */ }
-          }
+  ;(async () => {
+    for await (const ev of streamSse("/settings/ollama/pull", {
+      method: "POST",
+      body: { model },
+      signal: controller.signal,
+      baseUrl: getBase(),
+    })) {
+      try {
+        const data = JSON.parse(ev.data)
+        onProgress(data)
+        if (data.status === "success") {
+          onDone()
+          return
         }
-      }
-      onDone()
-    })
-    .catch((err) => {
-      if (err.name !== "AbortError") onError(err.message)
-    })
+        if (data.status === "error") {
+          onError(data.error ?? "未知错误")
+          return
+        }
+      } catch { /* skip parse errors */ }
+    }
+    onDone()
+  })().catch((err) => {
+    if (err.name !== "AbortError") onError(err.message)
+  })
   return () => controller.abort()
 }
 
@@ -474,49 +464,33 @@ export function rebuildHierarchy(
   novelId: string,
   onProgress?: (message: string) => void,
 ): Promise<HierarchyRebuildResult> {
-  return new Promise((resolve, reject) => {
-    fetch(`${getBase()}/novels/${novelId}/world-structure/rebuild-hierarchy-v2`, {
+  return (async () => {
+    let done_received = false
+    let result: HierarchyRebuildResult | null = null
+    for await (const ev of streamSse(`/novels/${novelId}/world-structure/rebuild-hierarchy-v2`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`API error: ${res.status} ${res.statusText}`)
-        const reader = res.body?.getReader()
-        if (!reader) throw new Error("No response body")
-        const decoder = new TextDecoder()
-        let buffer = ""
-        let done_received = false
-        let result: HierarchyRebuildResult | null = null
-         
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split("\n")
-          buffer = lines.pop() ?? ""
-          for (const line of lines) {
-            if (!line.startsWith("data: ")) continue
-            try {
-              const data = JSON.parse(line.slice(6))
-              if (data.stage === "done") {
-                done_received = true
-                result = data.result ?? { changes: [], summary: { total: 0 } }
-              } else if (data.stage === "apply" || data.stage === "history") {
-                done_received = true // v2 endpoint auto-applies
-              } else if (data.stage === "error") {
-                reject(new Error(data.message))
-                return
-              } else if (onProgress && data.message) {
-                onProgress(data.message)
-              }
-            } catch { /* skip parse errors */ }
-          }
+      baseUrl: getBase(),
+    })) {
+      try {
+        const data = JSON.parse(ev.data)
+        if (data.stage === "done") {
+          done_received = true
+          result = data.result ?? { changes: [], summary: { total: 0 } }
+        } else if (data.stage === "apply" || data.stage === "history") {
+          done_received = true // v2 endpoint auto-applies
+        } else if (data.stage === "error") {
+          throw new Error(data.message)
+        } else if (onProgress && data.message) {
+          onProgress(data.message)
         }
-        if (done_received) resolve(result ?? { changes: [], summary: { total: 0 } } as unknown as HierarchyRebuildResult)
-        else reject(new Error("未收到重建结果"))
-      })
-      .catch(reject)
-  })
+      } catch (e) {
+        if (e instanceof SyntaxError) continue /* skip parse errors */
+        throw e
+      }
+    }
+    if (!done_received) throw new Error("未收到重建结果")
+    return (result ?? { changes: [], summary: { total: 0 } }) as unknown as HierarchyRebuildResult
+  })()
 }
 
 export function applyHierarchyChanges(
@@ -540,45 +514,29 @@ export function spatialCompletion(
   novelId: string,
   onProgress?: (message: string) => void,
 ): Promise<{ relations_added: number; layer_changes: number }> {
-  return new Promise((resolve, reject) => {
-    fetch(`${getBase()}/novels/${novelId}/world-structure/spatial-completion`, {
+  return (async () => {
+    let result: { relations_added: number; layer_changes: number } | null = null
+    for await (const ev of streamSse(`/novels/${novelId}/world-structure/spatial-completion`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`API error: ${res.status} ${res.statusText}`)
-        const reader = res.body?.getReader()
-        if (!reader) throw new Error("No response body")
-        const decoder = new TextDecoder()
-        let buffer = ""
-        let result: { relations_added: number; layer_changes: number } | null = null
-         
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split("\n")
-          buffer = lines.pop() ?? ""
-          for (const line of lines) {
-            if (!line.startsWith("data: ")) continue
-            try {
-              const data = JSON.parse(line.slice(6))
-              if (data.stage === "done") {
-                result = data.result ?? { relations_added: 0, layer_changes: 0 }
-              } else if (data.stage === "error") {
-                reject(new Error(data.message))
-                return
-              } else if (onProgress && data.message) {
-                onProgress(data.message)
-              }
-            } catch { /* skip parse errors */ }
-          }
+      baseUrl: getBase(),
+    })) {
+      try {
+        const data = JSON.parse(ev.data)
+        if (data.stage === "done") {
+          result = data.result ?? { relations_added: 0, layer_changes: 0 }
+        } else if (data.stage === "error") {
+          throw new Error(data.message)
+        } else if (onProgress && data.message) {
+          onProgress(data.message)
         }
-        if (result) resolve(result)
-        else reject(new Error("未收到补全结果"))
-      })
-      .catch(reject)
-  })
+      } catch (e) {
+        if (e instanceof SyntaxError) continue /* skip parse errors */
+        throw e
+      }
+    }
+    if (!result) throw new Error("未收到补全结果")
+    return result
+  })()
 }
 
 export function saveLocationOverride(
