@@ -1,7 +1,7 @@
 /** 历史建书：创作快照(市场候选/一句话规划)存取。 */
 import { request } from './client';
 
-export type StoryDraftKind = 'market_candidates' | 'gen_wizard';
+export type StoryDraftKind = 'market_candidates' | 'market_dissect' | 'gen_wizard';
 
 export interface StoryDraftItem {
   id: number;

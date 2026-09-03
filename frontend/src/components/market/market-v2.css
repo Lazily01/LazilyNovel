@@ -256,3 +256,7 @@ button.mk2-row:hover { background: var(--c-brand-faint); }
 .mk2-htag.done { background: var(--brand-faint); color: var(--brand-hover); }
 .mk2-history-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; font-weight: 700; color: var(--c-text); }
 .mk2-history-time { font-size: 10.5px; color: var(--c-text-mute); white-space: nowrap; }
+
+/* 排名页恢复提示条 */
+.mk2-resume { display: flex; align-items: center; gap: 12px; padding: 10px 16px; margin-bottom: 8px; border: 1px dashed var(--c-brand); background: var(--c-brand-faint); border-radius: 10px; }
+.mk2-resume span { flex: 1; font-size: 12.5px; font-weight: 600; color: var(--c-text); }

@@ -147,7 +147,14 @@ export default function MarketFlow({ onOpenApiKey, onNavigate, onStoryCreated }:
     setHistoryOpen(true);
   };
 
-  // 打开市场页时：有未拍板/未建书的草稿 → 直接进对应步骤（任务中心「继续」直达）
+  // 打开市场页：不强制跳进上次流程(用户觉得奇怪)——改为在排名页顶部显示提示条，点「恢复继续」才进入
+  const [resumeDraft, setResumeDraft] = useState<{
+    status?: string;
+    book?: BookDetail;
+    dissection?: Dissection;
+    candidates?: Candidate[];
+  } | null>(null);
+
   useEffect(() => {
     try {
       const raw = localStorage.getItem('lazilynovel.marketDraft');
@@ -159,20 +166,31 @@ export default function MarketFlow({ onOpenApiKey, onNavigate, onStoryCreated }:
         candidates?: Candidate[];
       };
       if (!d.book?.title) return;
-      if (d.status === 'candidates' && d.candidates) {
-        setStep({
-          name: 'candidates',
-          book: d.book,
-          dissection: d.dissection!,
-          initial: { candidates: d.candidates, reasoning: '' },
-        });
-        toast.info(`已恢复《${d.book.title}》的新书候选`);
-      } else {
-        setStep({ name: 'benchmark', book: d.book });
-        toast.info(`已进入上次拆解《${d.book.title}》`);
-      }
+      setResumeDraft(d);
     } catch { /* 草稿损坏略过 */ }
   }, []);
+
+  const resumeFromDraft = () => {
+    const d = resumeDraft;
+    if (!d) return;
+    if (d.status === 'candidates' && d.candidates) {
+      setStep({
+        name: 'candidates',
+        book: d.book!,
+        dissection: d.dissection!,
+        initial: { candidates: d.candidates, reasoning: '' },
+      });
+      toast.info(`已恢复《${d.book!.title}》的新书候选`);
+    } else if (d.book) {
+      setStep({ name: 'benchmark', book: d.book });
+      toast.info(`已进入上次拆解《${d.book.title}》`);
+    }
+  };
+
+  const discardDraft = () => {
+    localStorage.removeItem('lazilynovel.marketDraft');
+    setResumeDraft(null);
+  };
 
   const ensureTextApiKey = useCallback((): boolean => {
     const user = authStore.getState().user;
@@ -202,6 +220,9 @@ export default function MarketFlow({ onOpenApiKey, onNavigate, onStoryCreated }:
             <RankStep
               onBenchmark={(book) => setStep({ name: 'benchmark', book })}
               onOpenHistory={openHistory}
+              resumeDraft={resumeDraft}
+              onResume={resumeFromDraft}
+              onDiscard={discardDraft}
             />
           )}
           {step.name === 'benchmark' && (
@@ -280,11 +301,11 @@ export default function MarketFlow({ onOpenApiKey, onNavigate, onStoryCreated }:
                               candidates?: Candidate[];
                             };
                             if (histKind === 'dissect') {
-                              if (p.book && p.dissection) {
+                              if (p.book?.title && p.dissection?.items) {
                                 setStep({ name: 'benchmark', book: p.book, dissection: p.dissection });
                                 setHistoryOpen(false);
                               } else {
-                                toast.info('这份拆解记录不完整，无法恢复');
+                                toast.info('这份拆解记录不完整，无法恢复（可能是早期测试数据）');
                               }
                               return;
                             }
@@ -322,9 +343,15 @@ export default function MarketFlow({ onOpenApiKey, onNavigate, onStoryCreated }:
 function RankStep({
   onBenchmark,
   onOpenHistory,
+  resumeDraft,
+  onResume,
+  onDiscard,
 }: {
   onBenchmark: (book: BookDetail) => void;
   onOpenHistory: () => void;
+  resumeDraft: { book?: BookDetail } | null;
+  onResume: () => void;
+  onDiscard: () => void;
 }) {
   const [sex, setSex] = useState<'boy' | 'girl'>('boy');
   const [type, setType] = useState<'new' | 'hot'>('new');
@@ -386,6 +413,13 @@ function RankStep({
   return (
     <>
       {/* 刊头 */}
+      {resumeDraft?.book?.title && (
+        <div className="mk2-resume">
+          <span>上次拆解《{resumeDraft.book.title}》还没拍板 — 已保留</span>
+          <button onClick={onResume} className="hv2-cta mk2-sm">恢复继续</button>
+          <button onClick={onDiscard} className="hv2-ghost mk2-sm">丢弃</button>
+        </div>
+      )}
       <div className="mk2-mast">
         <div className="min-w-0">
           <div className="mk2-mast-kicker">七猫实时榜单 · 选题情报</div>
@@ -809,7 +843,7 @@ function BenchmarkStep({
       <div className="mk2-rule" />
       <div className="mk2-filters">
         <span style={{ fontSize: 12, color: 'var(--c-text-soft)' }}>
-          案卷：《{book.title}》· {book.author} · 前 {book.chapters.length} 章
+          案卷：《{book.title}》· {book.author} · 前 {(book.chapters ?? []).length} 章
         </span>
         <StepMarks now={1} />
       </div>
@@ -833,7 +867,7 @@ function BenchmarkStep({
               className="hv2-ghost mk2-sm mk2-srcbtn"
             >
               <BookOpen size={13} />
-              查看前 {book.chapters.length} 章原文
+              查看前 {(book.chapters ?? []).length} 章原文
             </button>
           </div>
 
@@ -847,7 +881,7 @@ function BenchmarkStep({
           )}
             {!dissecting && !dissection && (
               <div className="mk2-empty">
-                点击「开始拆解」，AI 将逐项批注前 {book.chapters.length} 章的爽感骨架
+                点击「开始拆解」，AI 将逐项批注前 {(book.chapters ?? []).length} 章的爽感骨架
               </div>
             )}
             {!dissecting && dissection && (
