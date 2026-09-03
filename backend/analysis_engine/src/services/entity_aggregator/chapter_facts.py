@@ -1,6 +1,6 @@
 """章节事实加载（自 entity_aggregator 拆分）。"""
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from sqlalchemy import select
 
 from app.models.analyzer import AnalyzerChapter, AnalyzerChapterFact

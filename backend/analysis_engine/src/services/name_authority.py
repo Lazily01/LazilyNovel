@@ -9,7 +9,6 @@ Created v0.70.3 to eliminate logic duplication that caused recurring
 regressions (e.g., NameResolver picking 陈玄奘 over 唐僧).
 """
 
-from __future__ import annotations
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -18,6 +17,7 @@ from __future__ import annotations
 # maintain independent copies.
 # ═══════════════════════════════════════════════════════════════
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 KINSHIP_TERMS = frozenset({
     # v0.71.1 — 红楼梦常用称谓(原缺失)
     "太太", "大太太", "二太太", "三太太",

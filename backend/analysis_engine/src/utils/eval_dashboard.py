@@ -11,8 +11,8 @@ Dimensions:
     5. Processing efficiency (time/tokens/cost)
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import asyncio
 import json
 import os

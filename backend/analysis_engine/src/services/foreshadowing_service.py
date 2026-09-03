@@ -4,8 +4,8 @@
 状态随章节演进（最新章节的状态为准），待回收的排最前、埋得越久越靠前。
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 
 from src.services.entity_aggregator import _load_chapter_facts

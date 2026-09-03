@@ -1,5 +1,6 @@
 """CRUD operations for analyzer_entity_dictionary and analyzer_novels.prescan_status."""
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 

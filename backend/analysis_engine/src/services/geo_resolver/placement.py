@@ -1,6 +1,6 @@
 """未解析地名的坐标估算（自 geo_resolver 拆分）。"""
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 import math
 import random

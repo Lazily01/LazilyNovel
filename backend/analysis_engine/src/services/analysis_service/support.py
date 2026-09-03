@@ -1,5 +1,6 @@
 """Module-level helpers for the analysis service."""
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 
 from src.infra.llm_client import LLMError, LLMParseError, LLMTimeoutError

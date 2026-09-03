@@ -1,6 +1,6 @@
 """实体档案 LRU 缓存与失效（自 entity_aggregator 拆分）。"""
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 from typing import Any
 

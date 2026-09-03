@@ -3,6 +3,7 @@
 Public surface mirrors the former hierarchy_consolidator.py module.
 """
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from .consolidate import consolidate_hierarchy
 from .helpers import (
     _get_roots,

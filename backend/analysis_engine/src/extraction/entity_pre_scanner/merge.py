@@ -1,4 +1,4 @@
-from __future__ import annotations
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from collections import Counter
 from src.models.entity_dict import EntityDictEntry
 from ._patterns import _DIALOGUE_VERB_SUFFIX, _STOPWORDS

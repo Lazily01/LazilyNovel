@@ -7,8 +7,8 @@ Also builds frequency map, chapter settings, and location-chapter mapping.
 This skill always succeeds (no LLM dependency).
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 from collections import Counter
 

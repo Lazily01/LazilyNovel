@@ -15,8 +15,8 @@ SessionLocal，本就是 ORM 风格）。
 ID 对齐：analyzer 侧 `novel_id: str` = `str(Story.id)`（主应用 int）；
 `chapter_num` = `Chapter.chapter_number`。
 """
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import re
 from typing import Any
 

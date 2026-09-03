@@ -3,6 +3,7 @@
 Data only — no logic lives here.
 """
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 _PROVINCE_PREFIXES: set[str] = {
     "山东", "山西", "河北", "河南", "河东",
     "江西", "江南", "江北",

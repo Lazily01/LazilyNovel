@@ -5,8 +5,8 @@ analyzer 不自带 LLM 配置——统一读主应用懒人写作的激活文本
 按 endpoint_id 缓存：主应用切换激活端点后，下一次取自动重建 client。
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import json
 import logging
 import re

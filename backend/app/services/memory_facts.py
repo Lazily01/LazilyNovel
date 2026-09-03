@@ -703,20 +703,17 @@ async def _analyzer_kv_put(key: str, value: object) -> None:
 
     from sqlalchemy import text
 
-    from src.db.database import get_connection
+    from src.db.database import async_session
 
-    conn = await get_connection()
-    try:
-        await conn.execute(
+    async with async_session() as session:
+        await session.execute(
             text(
                 "INSERT INTO analyzer_app_settings (key, value) VALUES (:k, :v) "
                 "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
             ),
             {"k": key, "v": _json.dumps(value, ensure_ascii=False)},
         )
-        await conn.commit()
-    finally:
-        await conn.close()
+        await session.commit()
 
 
 async def get_active_extraction(story_id: int) -> dict | None:

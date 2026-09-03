@@ -3,6 +3,7 @@
 Provides data for 4 views: graph, map, timeline, factions.
 All functions accept chapter_start/chapter_end to filter by range.
 """
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from .factions import get_factions_data
 from .graph import get_analyzed_range, get_graph_data
 from .layout import invalidate_layout_cache, save_user_override

@@ -1,4 +1,4 @@
-from __future__ import annotations
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import json
 from src.models.chapter_fact import ChapterFact, CharacterFact
 _SEGMENT_THRESHOLD_2 = 7000   # >7000 chars -> split into 2 segments

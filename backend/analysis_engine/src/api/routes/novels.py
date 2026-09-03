@@ -3,6 +3,7 @@
 方向 A 后 analyzer 不再承担正文导入——正文唯一来源是主应用 Postgres
 （main_app_bridge）。EPUB 上传/章节切分等 reader 壳已删除。
 """
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import json as _json
 
 from fastapi import APIRouter, HTTPException

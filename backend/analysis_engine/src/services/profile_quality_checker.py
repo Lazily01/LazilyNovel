@@ -10,8 +10,8 @@ Phase 2: LLM 聚合审查（opt-in）。
 在 EntityAggregator.aggregate_person() 返回前调用。
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import json
 import logging
 from collections import Counter

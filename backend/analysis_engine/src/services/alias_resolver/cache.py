@@ -1,6 +1,6 @@
 """模块级别名缓存与用户覆盖状态读取（自 alias_resolver 拆分）。"""
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 
 logger = logging.getLogger("src.services.alias_resolver")

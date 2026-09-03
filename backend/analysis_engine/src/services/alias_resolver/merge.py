@@ -1,6 +1,6 @@
 """合并 entity_dictionary + chapter_facts 别名来源（自 alias_resolver 拆分）。"""
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 from collections import defaultdict
 

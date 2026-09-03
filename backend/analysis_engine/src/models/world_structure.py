@@ -1,7 +1,7 @@
 """WorldStructure Pydantic models for multi-layer world map."""
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from enum import Enum
 
 from pydantic import BaseModel

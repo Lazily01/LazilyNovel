@@ -6,6 +6,7 @@ LLM 模型配置统一在主应用「AI 模型设置」（LLMEndpoint 表）：
 硬件信息、预算、benchmark。
 """
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import asyncio
 import json
 import os

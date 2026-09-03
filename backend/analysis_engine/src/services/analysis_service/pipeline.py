@@ -1,5 +1,6 @@
 """Chapter-by-chapter analysis pipeline (main loop)."""
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import asyncio
 import logging
 import time

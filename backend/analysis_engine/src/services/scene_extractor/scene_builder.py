@@ -1,4 +1,4 @@
-from __future__ import annotations
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import re
 from ._patterns import _TIME_EVENING, _TIME_MORNING, _TIME_NIGHT, _TIME_NOON, _TONE_BATTLE, _TONE_HAPPY, _TONE_SAD, _TONE_TENSE, _count_dialogue, _is_dialogue
 

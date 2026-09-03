@@ -17,8 +17,8 @@ Safety: only merges explicit alias mappings. No fuzzy matching.
 v0.70.3: All name decisions delegated to name_authority (single source of truth).
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 from collections import Counter
 

@@ -25,8 +25,8 @@ defaults are initial values calibrated from the two-book baseline and can be
 overridden per-call.
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 from dataclasses import dataclass
 

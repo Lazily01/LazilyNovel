@@ -1,4 +1,4 @@
-from __future__ import annotations
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from ._patterns import _CHAPTER_ENDING, _INTERNAL_TIME_JUMP, _NARRATOR_TRANSITION, _SCENE_CLOSURE, _SCENE_OPENING, _TIME_JUMP, _TIME_WEAK, _count_dialogue, _is_dialogue
 from .scene_builder import _build_rich_scene
 def _split_into_scenes(

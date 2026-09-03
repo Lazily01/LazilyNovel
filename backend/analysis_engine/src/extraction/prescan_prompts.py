@@ -1,7 +1,7 @@
 """Prompt templates for entity pre-scan Phase 2 LLM classification."""
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from src.models.entity_dict import EntityDictEntry
 
 _SYSTEM_PROMPT = """\

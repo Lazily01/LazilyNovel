@@ -1,6 +1,7 @@
 """World map data endpoint."""
 
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel

@@ -1,6 +1,6 @@
 """GeoResolver：地名 → 真实经纬度解析（自 geo_resolver 拆分，类保持完整职责）。"""
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import io
 import logging
 import math

@@ -14,6 +14,7 @@ Key features:
 - Chapter-proximity placement: remaining locations placed near co-chapter
   neighbors with isotropic circular scatter.
 """
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from .constants import (
     CANVAS_HEIGHT,
     CANVAS_WIDTH,

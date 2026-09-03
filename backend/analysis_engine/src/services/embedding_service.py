@@ -9,6 +9,7 @@ Embedding 来源优先级：
 两者都没有时调用方自行降级（抛 RuntimeError，pipeline 会 warning 跳过）。
 """
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 from typing import Any
 

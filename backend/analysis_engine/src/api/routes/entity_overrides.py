@@ -7,6 +7,7 @@ highlight, semantic search, encyclopedia). Every write invalidates the
 aggregation + alias caches so the change is visible immediately.
 """
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 

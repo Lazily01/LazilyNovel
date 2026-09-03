@@ -1,5 +1,6 @@
 """WebSocket endpoint for analysis progress broadcasting."""
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from src.services.analysis_service import manager

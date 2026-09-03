@@ -11,8 +11,8 @@ Snapshots are never modified in place. This guarantees:
 - LLM failure isolation (failed skill → snapshot unchanged)
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import time
 from collections import Counter
 from dataclasses import dataclass, field

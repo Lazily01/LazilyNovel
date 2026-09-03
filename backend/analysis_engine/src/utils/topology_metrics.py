@@ -5,9 +5,9 @@ to produce 5 quality indicators: parent_precision, parent_recall,
 chain_accuracy, root_count, orphan_rate.
 """
 
-from __future__ import annotations
 
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 def compute_topology_metrics(
     predicted: dict[str, str],
     golden_locations: list[dict],

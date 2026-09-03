@@ -11,8 +11,8 @@
 - 包含关系 → 不合并（风雷阁⊂风雷北阁是总阁与分阁，合法父子组织）
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 from difflib import SequenceMatcher
 

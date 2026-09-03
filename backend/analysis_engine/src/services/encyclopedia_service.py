@@ -1,6 +1,7 @@
 """Encyclopedia service: category stats, concept details, entity list with definitions."""
 
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from sqlalchemy import select
 
 from app.models.analyzer import AnalyzerChapter, AnalyzerChapterFact

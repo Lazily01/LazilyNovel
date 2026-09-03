@@ -17,8 +17,8 @@ using Spanning Tree Algorithms" — same mathematical structure applied
 to NLP dependency parsing.
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 from collections import Counter
 

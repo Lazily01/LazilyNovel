@@ -5,6 +5,7 @@ stage generators sharing a _RebuildState context. Pure refactor: SSE events,
 ordering, and control flow are unchanged.
 """
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 from collections import Counter
 from dataclasses import dataclass, field

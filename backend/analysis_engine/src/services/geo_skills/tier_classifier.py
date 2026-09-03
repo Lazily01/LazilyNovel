@@ -9,8 +9,8 @@ Two-phase classification:
 This skill always succeeds (no LLM dependency).
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 
 from src.services.geo_skills.base import GeoSkill

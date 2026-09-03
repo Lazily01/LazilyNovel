@@ -1,4 +1,4 @@
-from __future__ import annotations
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import re
 _scene_cache: dict[str, dict[int, list[dict]]] = {}  # novel_id -> {chapter_num -> scenes}
 _NARRATOR_TRANSITION = re.compile(

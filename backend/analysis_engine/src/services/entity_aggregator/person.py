@@ -1,7 +1,7 @@
 """人物档案聚合（自 entity_aggregator 拆分，aggregate_person 拆为编排 + 三个纯函数）。"""
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 from collections import defaultdict
 

@@ -7,8 +7,8 @@
 3. 距离冲突（同一地点对距离等级差异过大）
 """
 
-from __future__ import annotations
 
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from dataclasses import dataclass, field
 
 from src.utils.location_names import is_homonym_prone
