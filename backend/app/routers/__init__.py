@@ -29,6 +29,7 @@ from app.routers.refs import router as refs_router, story_router as refs_story_r
 from app.routers.script import chapter_router as script_chapter_router, story_router as script_story_router
 from app.routers.script_writing import router as script_writing_router
 from app.routers.stories import router as stories_router
+from app.routers.story_drafts import router as story_drafts_router
 from app.routers.style import router as style_router
 from app.routers.system import router as system_router
 from app.routers.task_models import router as task_models_router
@@ -45,6 +46,7 @@ ALL_ROUTERS = [
     system_router,
     tasks_router,          # /api/tasks 独立路由
     general_drafts_router,  # /api/general-drafts 通用写作草稿
+    story_drafts_router,    # /api/story-drafts 历史建书快照
     thumbnails_router,
     import_export_router,  # /api/stories/import 静态路径必须先于 /api/stories/{id}
     refs_story_router,     # /api/stories/{id}/ref-images + asset-groups

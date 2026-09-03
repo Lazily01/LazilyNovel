@@ -15,6 +15,7 @@ import {
   Check,
   CheckCircle2,
   Flame,
+  History,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -37,6 +38,7 @@ import {
   type RankBook,
   type RankResponse,
 } from '../../lib/api/market';
+import { getStoryDraft, listStoryDrafts, markStoryDraft, saveStoryDraft, type StoryDraftItem } from '../../lib/api';
 import { HonestProgress, SkeletonCandidates, Spinner } from './loading';
 import BookPreviewModal from './BookPreviewModal';
 import '../home/v2/home-v2.css';
@@ -63,7 +65,7 @@ async function waitMarketTask(taskId: string, timeoutMs = 300_000): Promise<Reco
 
 type Step =
   | { name: 'rank' }
-  | { name: 'benchmark'; book: BookDetail }
+  | { name: 'benchmark'; book: BookDetail; dissection?: Dissection }
   | { name: 'candidates'; book: BookDetail; dissection: Dissection; initial?: CandidatesResponse };
 
 // ─── 常量 ──────────────────────────────────────────────
@@ -132,6 +134,19 @@ function StepMarks({ now }: { now: 0 | 1 | 2 }) {
 
 export default function MarketFlow({ onOpenApiKey, onNavigate, onStoryCreated }: Props) {
   const [step, setStep] = useState<Step>({ name: 'rank' });
+  // 历史建书：候选快照(云端) + 历史弹窗
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState<StoryDraftItem[]>([]);
+  const [histKind, setHistKind] = useState<'dissect' | 'candidates'>('dissect');
+  const KIND_TAB: Record<string, 'dissect' | 'candidates'> = {
+    market_dissect: 'dissect',
+    market_candidates: 'candidates',
+    gen_wizard: 'candidates',
+  };
+  const openHistory = () => {
+    void listStoryDrafts().then(setHistory).catch(() => setHistory([]));
+    setHistoryOpen(true);
+  };
 
   // 打开市场页时：有未拍板/未建书的草稿 → 直接进对应步骤（任务中心「继续」直达）
   useEffect(() => {
@@ -177,7 +192,7 @@ export default function MarketFlow({ onOpenApiKey, onNavigate, onStoryCreated }:
   );
 
   return (
-    <div className="flex h-screen p-4 gap-4 text-stone-800 bg-[var(--c-bg)]">
+    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
       <Sidebar active="market" onChange={handleSidebarChange} onOpenApiKey={onOpenApiKey} />
       <main className="hv2-shell flex-1 flex flex-col min-w-0 rounded-2xl border border-[var(--c-border)] shadow-sm overflow-hidden">
         <div className="hv2-noise" />
@@ -187,13 +202,16 @@ export default function MarketFlow({ onOpenApiKey, onNavigate, onStoryCreated }:
           {step.name === 'rank' && (
             <RankStep
               onBenchmark={(book) => setStep({ name: 'benchmark', book })}
+              onOpenHistory={openHistory}
             />
           )}
           {step.name === 'benchmark' && (
             <BenchmarkStep
               book={step.book}
+              initialDissection={step.dissection}
               ensureTextApiKey={ensureTextApiKey}
               onBack={() => setStep({ name: 'rank' })}
+              onOpenHistory={openHistory}
               onCandidates={(dissection, initial) =>
                 setStep({ name: 'candidates', book: step.book, dissection, initial })
               }
@@ -206,17 +224,109 @@ export default function MarketFlow({ onOpenApiKey, onNavigate, onStoryCreated }:
               initial={step.initial}
               onBack={() => setStep({ name: 'benchmark', book: step.book })}
               onStoryCreated={onStoryCreated}
+              onOpenHistory={openHistory}
             />
           )}
         </div>
       </main>
+
+      {/* 扫榜记录弹窗：拆解与候选快照（花token生成的都会留档，可恢复/继续） */}
+      {historyOpen && (
+        <div className="mk2-modal" onClick={() => setHistoryOpen(false)}>
+          <div className="mk2-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="mk2-modal-head">
+              <span>扫榜记录 · 花过的 token 都在这里</span>
+              <button className="hv2-ghost mk2-sm" onClick={() => setHistoryOpen(false)}>关闭</button>
+            </div>
+            <div className="mk2-modal-tabs">
+              {(
+                [
+                  ['dissect', '拆解记录'],
+                  ['candidates', '候选记录'],
+                ] as const
+              ).map(([k, label]) => (
+                <span
+                  key={k}
+                  className={`mk2-modal-tab${histKind === k ? ' on' : ''}`}
+                  onClick={() => setHistKind(k)}
+                >
+                  {label}
+                </span>
+              ))}
+            </div>
+            <div className="mk2-modal-list">
+              {(history ?? []).filter((h) => (KIND_TAB[h.kind] ?? h.kind) === histKind).length === 0 && (
+                <div className="mk2-empty">
+                  {histKind === 'dissect' ? '还没有拆解记录——对标杆做一次拆解后自动存档' : '还没有候选记录——生成新书候选后自动存档'}
+                </div>
+              )}
+              {history
+                .filter((h) => (KIND_TAB[h.kind] ?? h.kind) === histKind)
+                .map((h) => (
+                  <div key={h.id} className="mk2-history-row">
+                    <span className={`mk2-htag ${h.status === 'created' ? 'done' : ''}`}>
+                      {histKind === 'dissect' ? '拆解' : h.status === 'created' ? '已建书' : '待建书'}
+                    </span>
+                    <span className="mk2-history-title">{h.title}</span>
+                    <span className="mk2-history-time">{(h.updated_at ?? '').slice(0, 10)}</span>
+                    <button
+                      className="hv2-ghost mk2-sm"
+                      onClick={() => {
+                        void (async () => {
+                          try {
+                            const d = await getStoryDraft(h.id);
+                            const p = (d.payload ?? {}) as {
+                              book?: BookDetail;
+                              dissection?: Dissection;
+                              candidates?: Candidate[];
+                            };
+                            if (histKind === 'dissect') {
+                              if (p.book && p.dissection) {
+                                setStep({ name: 'benchmark', book: p.book, dissection: p.dissection });
+                                setHistoryOpen(false);
+                              } else {
+                                toast.info('这份拆解记录不完整，无法恢复');
+                              }
+                              return;
+                            }
+                            if (p.book && p.dissection && p.candidates) {
+                              setStep({
+                                name: 'candidates',
+                                book: p.book,
+                                dissection: p.dissection,
+                                initial: { candidates: p.candidates, reasoning: '' },
+                              });
+                              setHistoryOpen(false);
+                            } else {
+                              toast.info('这份快照不完整，无法恢复');
+                            }
+                          } catch {
+                            toast.error('恢复失败，请重试');
+                          }
+                        })();
+                      }}
+                    >
+                      {histKind === 'dissect' ? '查看拆解' : h.status === 'created' ? '去写作' : '恢复候选'}
+                    </button>
+                  </div>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 // ═══════════════════════════ 第一步：扫榜 ═══════════════════════════
 
-function RankStep({ onBenchmark }: { onBenchmark: (book: BookDetail) => void }) {
+function RankStep({
+  onBenchmark,
+  onOpenHistory,
+}: {
+  onBenchmark: (book: BookDetail) => void;
+  onOpenHistory: () => void;
+}) {
   const [sex, setSex] = useState<'boy' | 'girl'>('boy');
   const [type, setType] = useState<'new' | 'hot'>('new');
   const [time, setTime] = useState<'date' | 'month'>('date');
@@ -290,12 +400,11 @@ function RankStep({ onBenchmark }: { onBenchmark: (book: BookDetail) => void }) 
             </div>
           )}
           <button
-            onClick={() => void runScan(true)}
-            disabled={loading}
+            onClick={onOpenHistory}
             className="hv2-ghost mk2-sm"
           >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-            重新扫榜
+            <History size={13} />
+            扫榜记录
           </button>
           <button
             onClick={() => topBook && setPreview(topBook)}
@@ -330,8 +439,8 @@ function RankStep({ onBenchmark }: { onBenchmark: (book: BookDetail) => void }) 
         {loading && <HonestProgress text="正在获取七猫榜单并解析，稍候…" />}
 
         {!loading && data && (
-          <div className="mk2-layout">
-            <div className="min-w-0">
+          <>
+            <div className="mk2-rank-hero">
               {/* 头版头条：前三名 */}
               {podium.length > 0 && (
                 <section className="mk2-podium">
@@ -355,7 +464,25 @@ function RankStep({ onBenchmark }: { onBenchmark: (book: BookDetail) => void }) 
                 </section>
               )}
 
-              {/* 内页账本：第 4 名起 */}
+              {/* 主编按：与前三名同一行，自动匹配最高卡片的高度 */}
+              {topBook && (
+                <div className="mk2-editor">
+                  <span className="mk2-seal">荐</span>
+                  <div className="l">主编按 · 本期标杆</div>
+                  <div className="t">《{topBook.title}》</div>
+                  <p>
+                    赛道占比第一 + 排名第一 + 热度断层领先（{topBook.heat}），标题本身就是完整钩子。
+                  </p>
+                  <button onClick={() => setPreview(topBook)}>
+                    翻阅简介与前几章 →
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="mk2-layout">
+              <div className="min-w-0">
+                {/* 内页账本：第 4 名起 */}
               <section className="mk2-ledger">
                 <div className="mk2-row head">
                   <span>#</span>
@@ -384,10 +511,15 @@ function RankStep({ onBenchmark }: { onBenchmark: (book: BookDetail) => void }) 
               </section>
             </div>
 
-            {/* 编辑手记 */}
-            <aside className="mk2-rail">
+              {/* 编辑手记 */}
+              <aside className="mk2-rail">
               <div className="mk2-notes">
-                <div className="mk2-notes-h">编辑手记</div>
+                <div className="mk2-notes-h">
+                  编辑手记
+                  <button className="mk2-notes-history" onClick={onOpenHistory}>
+                    <History size={12} /> 扫榜记录
+                  </button>
+                </div>
 
                 <div className="mk2-notes-sec">题材版图 · TOP{top}</div>
                 <div className="mk2-band">
@@ -439,23 +571,9 @@ function RankStep({ onBenchmark }: { onBenchmark: (book: BookDetail) => void }) 
                   ))}
                 </ul>
               </div>
-
-              {/* 主编按：本期标杆 */}
-              {topBook && (
-                <div className="mk2-editor">
-                  <span className="mk2-seal">荐</span>
-                  <div className="l">主编按 · 本期标杆</div>
-                  <div className="t">《{topBook.title}》</div>
-                  <p>
-                    赛道占比第一 + 排名第一 + 热度断层领先（{topBook.heat}），标题本身就是完整钩子。
-                  </p>
-                  <button onClick={() => setPreview(topBook)}>
-                    翻阅简介与前几章 →
-                  </button>
-                </div>
-              )}
-            </aside>
-          </div>
+              </aside>
+            </div>
+          </>
         )}
       </div>
 
@@ -479,16 +597,20 @@ function RankStep({ onBenchmark }: { onBenchmark: (book: BookDetail) => void }) 
 
 function BenchmarkStep({
   book,
+  initialDissection,
   ensureTextApiKey,
   onBack,
   onCandidates,
+  onOpenHistory,
 }: {
   book: BookDetail;
+  initialDissection?: Dissection | null;
   ensureTextApiKey: () => boolean;
   onBack: () => void;
   onCandidates: (dissection: Dissection, initial: CandidatesResponse) => void;
+  onOpenHistory: () => void;
 }) {
-  const [dissection, setDissection] = useState<Dissection | null>(null);
+  const [dissection, setDissection] = useState<Dissection | null>(initialDissection ?? null);
   const [dissecting, setDissecting] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
@@ -558,6 +680,16 @@ function BenchmarkStep({
       );
       setDissection(dissection);
       toast.success('拆解完成', { description: '爽感骨架已提炼（换皮不换骨）' });
+      // 拆解云存档（扫榜记录）：花token生成的就该留档，关闭页面后可恢复
+      try {
+        await saveStoryDraft({
+          kind: 'market_dissect',
+          title: book.title,
+          payload: { book, dissection },
+        });
+      } catch {
+        /* 存档失败不阻塞 */
+      }
     } catch (err) {
       toast.error('拆解失败', { description: err instanceof Error ? err.message : '未知错误' });
     } finally {
@@ -627,6 +759,9 @@ function BenchmarkStep({
               : `上次拆解《${marketDraft.title}》还没拍板 — 已保留`}
           </span>
           <span className="mk2-mast-r" style={{ gap: 8 }}>
+            <button onClick={onOpenHistory} className="hv2-ghost mk2-sm" style={{ padding: '6px 14px', fontSize: 12 }}>
+              <History size={12} /> 扫榜记录
+            </button>
             {marketDraft.status === 'done' ? (
               <button onClick={restoreDraft} className="hv2-cta mk2-sm" style={{ padding: '6px 14px', fontSize: 12 }}>
                 恢复继续
@@ -833,18 +968,21 @@ function CandidatesStep({
   initial,
   onBack,
   onStoryCreated,
+  onOpenHistory,
 }: {
   book: BookDetail;
   dissection: Dissection;
   initial?: CandidatesResponse;
   onBack: () => void;
   onStoryCreated: (story: Story) => void;
+  onOpenHistory: () => void;
 }) {
   const [selected, setSelected] = useState(0);
   const [candidates, setCandidates] = useState<Candidate[] | null>(initial?.candidates ?? null);
   const [loading, setLoading] = useState(!initial);
   const [creating, setCreating] = useState(false);
   const genFired = useRef(false);
+  const draftIdRef = useRef<number | null>(null);
 
   // 无初始结果时进入本步骤自动生成（正常流程由拆解页弹窗拍板后传入）
   useEffect(() => {
@@ -883,6 +1021,17 @@ function CandidatesStep({
           }),
         );
         if (!cancelled) setCandidates(res.candidates);
+        // 候选云端存档（历史建书）：关掉页面/刷新后可从「扫榜记录」恢复
+        try {
+          const saved = await saveStoryDraft({
+            kind: 'market_candidates',
+            title: book.title,
+            payload: { book, dissection, candidates: res.candidates },
+          });
+          draftIdRef.current = saved.id;
+        } catch {
+          /* 存档失败不阻塞流程 */
+        }
       } catch (err) {
         toast.error('生成候选失败', { description: err instanceof Error ? err.message : '未知错误' });
         if (!cancelled) setCandidates([]);
@@ -906,7 +1055,15 @@ function CandidatesStep({
         description: `${cand.hook}\n\n主角反差：${cand.hero}\n金手指：${cand.golden_finger}\n关键人物：${cand.supporting}`,
         outline: `前 3 章大纲：\n${cand.chapters.map((c, i) => `第${i + 1}章：${c}`).join('\n')}`,
       });
-      toast.success('新书已创建', { description: `《${cand.title}》已创建，进入创作工作流` });
+      toast.success('新书已创建', { description: `《${cand.title}》已创建，进入写作页` });
+      // 历史快照标记已建书
+      try {
+        if (draftIdRef.current) {
+          await markStoryDraft(draftIdRef.current, { status: 'created', story_id: story.id });
+        }
+      } catch {
+        /* 标记失败不影响 */
+      }
       // 建书成功：市场草稿使命完成
       localStorage.removeItem('lazilynovel.marketDraft');
       onStoryCreated(story);
@@ -925,6 +1082,9 @@ function CandidatesStep({
           <h1 className="mk2-mast-title">新书设定候选</h1>
         </div>
         <div className="mk2-mast-r">
+          <button onClick={onOpenHistory} className="hv2-ghost mk2-sm">
+            <History size={12} /> 扫榜记录
+          </button>
           <button onClick={onBack} className="hv2-ghost mk2-sm">
             <ArrowLeft size={13} /> 返回拆解
           </button>

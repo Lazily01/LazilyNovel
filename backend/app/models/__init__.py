@@ -12,6 +12,7 @@ from app.models.general_draft import GeneralDraft  # noqa: F401
 from app.models.craft_doc import CraftDoc  # noqa: F401
 from app.models.writing_log import WritingLog  # noqa: F401
 from app.models.writing_goal import WritingGoal  # noqa: F401
+from app.models.story_draft import StoryDraft  # noqa: F401
 from app.models.chapter_revision import ChapterRevision  # noqa: F401
 from app.models.ai_conversation import AiConversation, AiMessage  # noqa: F401
 from app.models.analysis_result import AnalysisResult  # noqa: F401
