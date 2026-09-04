@@ -48,7 +48,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
   useEffect(() => {
     fetchDashboardStats()
       .then(setStats)
-      .catch(() => { /* 统计加载失败不阻塞工作台 */ });
+      .catch((err) => { console.warn('[home] 写作统计加载失败（年历将显示 0）:', err); });
   }, []);
 
   useEffect(() => {
@@ -60,7 +60,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
     let active = true;
     getGraphStatus(storyId)
       .then((status) => { if (active) setMemoryStatus(status); })
-      .catch(() => { if (active) setMemoryStatus(null); });
+      .catch((err) => { console.warn('[home] 记忆状态加载失败:', err); if (active) setMemoryStatus(null); });
     return () => { active = false; };
   }, [shelf.stories]);
 
