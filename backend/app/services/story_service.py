@@ -345,8 +345,10 @@ def parse_asset_group_name(body: dict, fallback: str = "设定组") -> str:
 # ─── 每章目标字数：单一事实源 = 故事圣经 word_count ──────────────
 # 向导建书时固化进 bible；导入书时按拆章结果测算中位数写入；
 # 写章链路（conversation_tools/anchors._bible_word_count）统一从这里读。
-CHAPTER_WORD_MIN = 500
-CHAPTER_WORD_MAX = 20_000
+# 「每章目标字数」的合法 clamp 范围（用户在圣经里可设的边界）。
+# ⚠️ 与 chapter_writer.WRITER_WORD_TARGET_*（写作默认目标 1500/3000）同名不同义，勿合并。
+BIBLE_WORD_COUNT_MIN = 500
+BIBLE_WORD_COUNT_MAX = 20_000
 
 
 def estimate_chapter_word_target(chapter_lengths: list[int]) -> int | None:
@@ -361,7 +363,7 @@ def estimate_chapter_word_target(chapter_lengths: list[int]) -> int | None:
     mid = len(ordered) // 2
     median = ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
     rounded = int(round(median / 100.0) * 100)
-    return max(CHAPTER_WORD_MIN, min(CHAPTER_WORD_MAX, rounded))
+    return max(BIBLE_WORD_COUNT_MIN, min(BIBLE_WORD_COUNT_MAX, rounded))
 
 
 def get_bible_word_count(db: Session, story_id: int) -> int | None:
@@ -403,7 +405,7 @@ def set_bible_word_count(db: Session, story_id: int, word_count: int) -> None:
 
     from app.models.analysis_result import AnalysisResult
 
-    wc = max(CHAPTER_WORD_MIN, min(CHAPTER_WORD_MAX, int(word_count)))
+    wc = max(BIBLE_WORD_COUNT_MIN, min(BIBLE_WORD_COUNT_MAX, int(word_count)))
     row = (
         db.query(AnalysisResult)
         .filter(

@@ -5,6 +5,7 @@ import io
 from dataclasses import dataclass
 
 from app.core.logging import get_logger
+from app.exceptions import BadRequest, UpstreamError
 
 logger = get_logger("services.tts")
 

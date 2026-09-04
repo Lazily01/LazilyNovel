@@ -2,7 +2,8 @@
 
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
+from shared.exceptions import NotFound
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -25,7 +26,7 @@ async def get_map(
 ):
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     first, last = await get_analyzed_range(novel_id)
     start = chapter_start if chapter_start is not None else first
@@ -75,7 +76,7 @@ async def update_location_override(
 ):
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     await save_user_override(
         novel_id, location_name, body.x, body.y,
@@ -91,12 +92,12 @@ async def get_terrain(novel_id: str):
     """Serve the generated terrain PNG image."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     from src.infra.config import DATA_DIR
     terrain_path = DATA_DIR / "maps" / novel_id / "terrain.png"
     if not terrain_path.exists():
-        raise HTTPException(status_code=404, detail="地形图尚未生成")
+        raise NotFound("地形图尚未生成")
 
     return FileResponse(
         str(terrain_path),

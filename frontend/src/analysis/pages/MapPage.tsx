@@ -24,6 +24,7 @@ import { MapLegend } from "./mapPage/legend"
 import { TrajectoryPanel } from "./mapPage/TrajectoryPanel"
 import { RebuildProgressDialog } from "./mapPage/RebuildProgressDialog"
 import { HierarchyChangesDialog } from "./mapPage/HierarchyChangesDialog"
+import { errorMessage } from "../../lib/errors";
 
 export default function MapPage() {
   const { novelId } = useParams<{ novelId: string }>()
@@ -767,7 +768,7 @@ export default function MapPage() {
                     addLog("✅ 智能重绘完成！")
                     setTimeout(() => { setRebuilding(false); setRebuildProgress("") }, 2000)
                   } catch (e) {
-                    addLog(`❌ 失败: ${e instanceof Error ? e.message : "未知错误"}`)
+                    addLog(`❌ 失败: ${errorMessage(e, "未知错误")}`)
                     setTimeout(() => { setRebuilding(false); setRebuildProgress("") }, 4000)
                   }
                 }}

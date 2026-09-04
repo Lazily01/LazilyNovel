@@ -16,7 +16,8 @@ import subprocess
 import time
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
+from shared.exceptions import UpstreamError
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -540,9 +541,9 @@ async def run_model_benchmark():
             num_ctx=budget.extraction_num_ctx,
         )
     except LLMError as e:
-        raise HTTPException(status_code=503, detail=f"模型调用失败: {e}")
+        raise UpstreamError(f"模型调用失败: {e}")
     except Exception as e:
-        raise HTTPException(status_code=503, detail=f"未知错误: {e}")
+        raise UpstreamError(f"未知错误: {e}")
 
     elapsed_ms = int((time.time() - start) * 1000)
     output_tokens = usage.completion_tokens

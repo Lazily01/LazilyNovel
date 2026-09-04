@@ -4,6 +4,7 @@ from __future__ import annotations
 from pydantic_ai import RunContext
 
 from app.core.logging import get_logger
+from app.exceptions import AppError
 from app.models.task_model import TASK_WRITE
 
 from ..deps import _ConvDeps
@@ -36,7 +37,7 @@ async def write_chapter(
         return await mode.write(
             ctx, cfg, chapter_number, info, info["title"], (guidance or "").strip(),
         )
-    except RuntimeError:
+    except (RuntimeError, AppError):
         raise
     except Exception as exc:
         logger.warning("write_chapter 失败: %s", exc)

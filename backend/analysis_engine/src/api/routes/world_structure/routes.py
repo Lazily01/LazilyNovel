@@ -3,7 +3,8 @@
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
+from shared.exceptions import BadRequest, NotFound
 from fastapi.responses import StreamingResponse
 
 from src.db import novel_store, world_structure_store, world_structure_override_store
@@ -22,7 +23,7 @@ async def get_world_structure(novel_id: str):
     """Return the WorldStructure for a novel (with overrides applied)."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     ws = await world_structure_store.load_with_overrides(novel_id)
     return ws.model_dump()
@@ -33,7 +34,7 @@ async def get_overrides(novel_id: str):
     """Return all user overrides for this novel's world structure."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     overrides = await world_structure_override_store.load_overrides(novel_id)
     return {"overrides": overrides}
@@ -44,15 +45,12 @@ async def save_overrides(novel_id: str, body: OverridesBatch):
     """Save a batch of overrides and return the merged WorldStructure."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     valid_types = {"location_region", "location_layer", "location_parent", "location_tier", "add_portal", "delete_portal"}
     for item in body.overrides:
         if item.override_type not in valid_types:
-            raise HTTPException(
-                status_code=400,
-                detail=f"无效的 override_type: {item.override_type}",
-            )
+            raise BadRequest(f"无效的 override_type: {item.override_type}")
 
     for item in body.overrides:
         await world_structure_override_store.save_override(
@@ -75,11 +73,11 @@ async def apply_hierarchy_changes(novel_id: str, body: HierarchyChangesRequest):
     """Apply user-selected hierarchy changes to the WorldStructure."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     ws = await world_structure_store.load(novel_id)
     if not ws:
-        raise HTTPException(status_code=404, detail="WorldStructure 不存在，请先分析小说")
+        raise NotFound("WorldStructure 不存在，请先分析小说")
 
     old_count = len(ws.location_parents)
 
@@ -262,11 +260,11 @@ async def delete_override(novel_id: str, override_id: int):
     """Delete a specific override and return the updated WorldStructure."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     deleted = await world_structure_override_store.delete_override(novel_id, override_id)
     if not deleted:
-        raise HTTPException(status_code=404, detail="Override 不存在")
+        raise NotFound("Override 不存在")
 
     # Invalidate layout cache
     await world_structure_store.delete_layer_layouts(novel_id)
@@ -284,11 +282,11 @@ async def spatial_completion(novel_id: str):
     """
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     ws = await world_structure_store.load(novel_id)
     if not ws:
-        raise HTTPException(status_code=404, detail="WorldStructure 不存在，请先分析小说")
+        raise NotFound("WorldStructure 不存在，请先分析小说")
 
     async def event_stream():
         try:
@@ -336,11 +334,11 @@ async def get_topology_metrics(novel_id: str):
 
     ws = await world_structure_store.load(novel_id)
     if not ws or not ws.location_parents:
-        raise HTTPException(status_code=404, detail="无层级数据")
+        raise NotFound("无层级数据")
 
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     title = novel.get("title", "")
     predicted = dict(ws.location_parents)
@@ -391,11 +389,11 @@ async def rebuild_hierarchy_v2(novel_id: str):
     """
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     ws = await world_structure_store.load(novel_id)
     if not ws:
-        raise HTTPException(status_code=404, detail="WorldStructure 不存在，请先分析小说")
+        raise NotFound("WorldStructure 不存在，请先分析小说")
 
     async def event_stream():
         try:
@@ -464,7 +462,7 @@ async def rollback_hierarchy(novel_id: str, version: int):
     store = SnapshotStore()
     snap = await store.rollback(novel_id, version)
     if not snap:
-        raise HTTPException(status_code=404, detail=f"Version {version} not found")
+        raise NotFound(f"Version {version} not found")
 
     # Apply rolled-back snapshot to WorldStructure
     orch = GeoOrchestrator(novel_id)

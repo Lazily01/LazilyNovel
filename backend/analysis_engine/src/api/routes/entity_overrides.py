@@ -8,7 +8,8 @@ aggregation + alias caches so the change is visible immediately.
 """
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
+from shared.exceptions import BadRequest, NotFound
 from pydantic import BaseModel
 
 from src.db import entity_override_store, novel_store
@@ -43,7 +44,7 @@ class ConceptEditRequest(BaseModel):
 
 async def _require_novel(novel_id: str) -> None:
     if not await novel_store.get_novel(novel_id):
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
 
 def _snapshot(alias_map: dict[str, str], names: list[str]) -> dict[str, str]:
@@ -64,9 +65,9 @@ async def merge_aliases(novel_id: str, body: MergeRequest):
     members = [m.strip() for m in body.members if m.strip()]
     canonical = body.canonical.strip()
     if len(members) < 2:
-        raise HTTPException(status_code=400, detail="合并至少需要 2 个名称")
+        raise BadRequest("合并至少需要 2 个名称")
     if not canonical or canonical not in members:
-        raise HTTPException(status_code=400, detail="显示名必须是合并名称之一")
+        raise BadRequest("显示名必须是合并名称之一")
 
     alias_map = await build_alias_map(novel_id)
     oid = await entity_override_store.save_override(
@@ -87,13 +88,13 @@ async def split_aliases(novel_id: str, body: SplitRequest):
     aliases = [a.strip() for a in body.aliases if a.strip()]
     to = body.to.strip() if body.to else None
     if not source:
-        raise HTTPException(status_code=400, detail="缺少源实体")
+        raise BadRequest("缺少源实体")
     if not aliases:
-        raise HTTPException(status_code=400, detail="拆分至少需要 1 个别名")
+        raise BadRequest("拆分至少需要 1 个别名")
     if to == source:
-        raise HTTPException(status_code=400, detail="拆分目标不能与源实体相同")
+        raise BadRequest("拆分目标不能与源实体相同")
     if source in aliases:
-        raise HTTPException(status_code=400, detail="不能拆出源实体的显示名")
+        raise BadRequest("不能拆出源实体的显示名")
 
     # Composite key so multiple splits from one source to different destinations
     # don't collide on the UNIQUE(novel_id, type, key) constraint.
@@ -116,9 +117,9 @@ async def rename_entity(novel_id: str, body: RenameRequest):
     source = body.source.strip()
     to = body.to.strip()
     if not source or not to:
-        raise HTTPException(status_code=400, detail="名称不能为空")
+        raise BadRequest("名称不能为空")
     if to == source:
-        raise HTTPException(status_code=400, detail="新名称与当前名称相同")
+        raise BadRequest("新名称与当前名称相同")
 
     alias_map = await build_alias_map(novel_id)
     oid = await entity_override_store.save_override(
@@ -137,9 +138,9 @@ async def concept_rename(novel_id: str, body: ConceptEditRequest):
     name = body.name.strip()
     to = (body.to or "").strip()
     if not name or not to:
-        raise HTTPException(status_code=400, detail="名称不能为空")
+        raise BadRequest("名称不能为空")
     if to == name:
-        raise HTTPException(status_code=400, detail="新名称与当前名称相同")
+        raise BadRequest("新名称与当前名称相同")
     oid = await entity_override_store.save_override(
         novel_id, "concept_rename", name, {"to": to},
     )
@@ -153,7 +154,7 @@ async def concept_recategory(novel_id: str, body: ConceptEditRequest):
     name = body.name.strip()
     to = (body.to or "").strip()
     if not name or not to:
-        raise HTTPException(status_code=400, detail="名称/分类不能为空")
+        raise BadRequest("名称/分类不能为空")
     oid = await entity_override_store.save_override(
         novel_id, "concept_recategory", name, {"to": to},
     )
@@ -166,7 +167,7 @@ async def concept_delete(novel_id: str, body: ConceptEditRequest):
     await _require_novel(novel_id)
     name = body.name.strip()
     if not name:
-        raise HTTPException(status_code=400, detail="名称不能为空")
+        raise BadRequest("名称不能为空")
     oid = await entity_override_store.save_override(
         novel_id, "concept_delete", name, {},
     )
@@ -179,6 +180,6 @@ async def delete_override(novel_id: str, override_id: int):
     """Undo a single override (FR5) — entity reverts to automatic resolution."""
     await _require_novel(novel_id)
     if not await entity_override_store.delete_override(novel_id, override_id):
-        raise HTTPException(status_code=404, detail="修正记录不存在")
+        raise NotFound("修正记录不存在")
     entity_aggregator.invalidate_cache(novel_id)
     return {"status": "ok"}

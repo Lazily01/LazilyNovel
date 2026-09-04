@@ -1,5 +1,6 @@
 """写章/规划上下文装载 + 写后状态速查。"""
 from __future__ import annotations
+from app.exceptions import NotFound
 
 from app.core.database import SessionLocal
 from shared.models.chapter import Chapter
@@ -20,7 +21,6 @@ from ..anchors import (
 from ..deps import _ConvDeps
 from ..retrieval import _render_outline_tree
 from ..textutils import (
-    ANCHOR_BUDGET,
     _fit_budget_weighted,
     _html_to_text,
     _leaf_texts,
@@ -44,7 +44,7 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         )
         story = db.get(Story, ctx.deps.story_id)
         if not story:
-            raise RuntimeError("作品不存在。")
+            raise NotFound("作品不存在。")
         # 风格层模板（prompt_templates）：作品选中的模板注入正文生成
         style_layer = ""
         if story.style_template_id:

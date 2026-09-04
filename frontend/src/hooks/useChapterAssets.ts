@@ -25,6 +25,7 @@ import {
   type RefImage,
   type AssetGroup,
 } from '../lib/api';
+import { errorMessage } from '../lib/errors';
 
 interface UseChapterAssetsReturn {
   charText: string;
@@ -138,7 +139,7 @@ export function useChapterAssets(chapter: Chapter | null): UseChapterAssetsRetur
       setCharEditing(false);
     } catch (err: unknown) {
       // M28：保存失败给反馈（原无 catch，用户看不到错误，可能误以为保存成功后丢失草稿）
-      toast.error('角色设定保存失败', { description: err instanceof Error ? err.message : '请稍后重试' });
+      toast.error('角色设定保存失败', { description: errorMessage(err, '请稍后重试') });
     } finally {
       setCharSaving(false);
     }

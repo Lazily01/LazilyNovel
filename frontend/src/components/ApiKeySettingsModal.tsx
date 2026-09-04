@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { errorMessage } from '../lib/errors';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -178,7 +179,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
       });
     } catch (err: unknown) {
       toast.error('加载端点失败', {
-        description: err instanceof Error ? err.message : '未知错误',
+        description: errorMessage(err, '未知错误'),
       });
     } finally {
       setLoadingList(false);
@@ -270,7 +271,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
       setSelectedId(result.id);
       setApiKey('');
     } catch (err: unknown) {
-      toast.error('保存失败', { description: err instanceof Error ? err.message : '未知错误' });
+      toast.error('保存失败', { description: errorMessage(err, '未知错误') });
     } finally {
       setSaving(false);
     }
@@ -289,7 +290,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
       setSelectedId(null);
       await reload();
     } catch (err: unknown) {
-      toast.error('删除失败', { description: err instanceof Error ? err.message : '未知错误' });
+      toast.error('删除失败', { description: errorMessage(err, '未知错误') });
     } finally {
       setDeleting(false);
     }
@@ -304,7 +305,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
       await reload();
       toast.success('已切换为当前激活端点');
     } catch (err: unknown) {
-      toast.error('切换失败', { description: err instanceof Error ? err.message : '未知错误' });
+      toast.error('切换失败', { description: errorMessage(err, '未知错误') });
     }
   };
 
@@ -320,7 +321,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
       const r = await testLLMEndpoint(selected.id);
       setTestResult(r);
     } catch (err: unknown) {
-      setTestResult({ ok: false, message: err instanceof Error ? err.message : '请求失败' });
+      setTestResult({ ok: false, message: errorMessage(err, '请求失败') });
     } finally {
       setTestLoading(false);
     }
@@ -352,7 +353,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
         toast.error(r.message || '未能拉取到模型列表');
       }
     } catch (err: unknown) {
-      toast.error('拉取失败', { description: err instanceof Error ? err.message : '未知错误' });
+      toast.error('拉取失败', { description: errorMessage(err, '未知错误') });
     } finally {
       setFetchModelsLoading(false);
     }
@@ -372,7 +373,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
       const result = await runDiagnostics();
       setDiagChecks(result.checks);
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : '诊断请求失败');
+      toast.error(errorMessage(err, '诊断请求失败'));
     } finally {
       setDiagRunning(false);
     }

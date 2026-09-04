@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { getStoryCharacters, saveStoryCharacters } from '../../lib/api';
 import { parseCharacterDocument, serializeCharacterDocument } from './characterDocument';
 import type { CharacterOption } from './types';
+import { errorMessage } from "../../lib/errors";
 
 function lsKey(storyId: number): string {
   return `characters:${storyId}`;
@@ -71,7 +72,7 @@ export function useCharacterPanelState(storyId: number): CharacterPanelState {
       if (activeStoryRef.current !== targetStoryId) return;
       applyCharacters(loadLocalCharacters(targetStoryId));
       toast.error('角色设定加载失败', {
-        description: error instanceof Error ? error.message : '已使用本机备份',
+        description: errorMessage(error, '已使用本机备份'),
       });
     } finally {
       if (activeStoryRef.current === targetStoryId) setLoading(false);

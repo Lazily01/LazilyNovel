@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2, BookOpen, ChevronDown, ChevronUp, Pencil } from 'lucide-react';
 import { toast } from 'sonner';
+import { errorMessage } from '../../lib/errors';
 import type { ForeshadowingTransition } from '../../lib/api/stories';
 import { listForeshadowing, updateForeshadowingStatus } from '../../lib/api/stories';
 import { parseAttrs } from '../settings/helpers';
@@ -45,7 +46,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
         attributes: parseAttrs(item.attributes),
       })));
     } catch (err) {
-      toast.error('伏笔加载失败', { description: err instanceof Error ? err.message : '请稍后重试' });
+      toast.error('伏笔加载失败', { description: errorMessage(err, '请稍后重试') });
     } finally {
       setLoading(false);
     }
@@ -61,7 +62,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
       // 刷新以获取最新转移日志
       setTimeout(load, 300);
     } catch (err) {
-      toast.error('状态更新失败', { description: err instanceof Error ? err.message : '请稍后重试' });
+      toast.error('状态更新失败', { description: errorMessage(err, '请稍后重试') });
     }
   };
 

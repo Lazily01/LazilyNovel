@@ -48,6 +48,7 @@ import {
   saveCraftDoc,
   type CraftKind,
 } from '../../lib/api/craft';
+import { errorMessage } from "../../lib/errors";
 
 interface Props {
   story: Story;
@@ -723,7 +724,7 @@ function OutlineStage({ story }: { story: Story }) {
       const res = await checkOutline(story.id);
       setCheckResult(res);
     } catch (err: unknown) {
-      setCheckError(err instanceof Error ? err.message : '检查失败');
+      setCheckError(errorMessage(err, '检查失败'));
     } finally {
       setChecking(false);
     }

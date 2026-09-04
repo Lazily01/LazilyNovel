@@ -13,6 +13,7 @@ import {
 } from '../../lib/api/stories';
 import type { CharacterOption, CharacterRoleType, WriteMode } from './types';
 import type { useCharacterPanelState } from './useCharacterPanelState';
+import { errorMessage } from "../../lib/errors";
 
 interface Opts {
   characterPanel: ReturnType<typeof useCharacterPanelState>;
@@ -137,7 +138,7 @@ export function useCharacterCRUD({ characterPanel, setWriteMode, storyId }: Opts
           toast.success(`已生成角色「${generatedCharacter.name}」`);
         } catch (error) {
           toast.error('角色生成结果无法解析', {
-            description: error instanceof Error ? error.message : '请重试',
+            description: errorMessage(error, '请重试'),
           });
         } finally {
           setGeneratingRole(null);

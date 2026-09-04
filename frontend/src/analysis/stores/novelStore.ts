@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import { fetchNovels as apiFetchNovels } from "@/api/client"
 import type { Novel } from "@/api/types"
+import { errorMessage } from "../../lib/errors"
 
 interface NovelState {
   novels: Novel[]
@@ -26,7 +27,7 @@ export const useNovelStore = create<NovelState>((set) => ({
       const data = await apiFetchNovels()
       set({ novels: data.novels, loading: false })
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : "加载失败", loading: false })
+      set({ error: errorMessage(err, "加载失败"), loading: false })
     }
   },
   removeNovel: (id) =>

@@ -1,5 +1,6 @@
 """商业验收：从读者视角判定爽感质量 + 文风漂移检查。"""
 from __future__ import annotations
+from app.exceptions import AppError, BadRequest, NotFound, UpstreamError
 
 from app.core.database import SessionLocal
 from shared.models.chapter import Chapter
@@ -39,13 +40,13 @@ async def check_appeal(
             )
             story = db.get(Story, ctx.deps.story_id) if chapter else None
         if not chapter:
-            raise RuntimeError(f"作品中没有第 {chapter_number} 章。")
+            raise NotFound(f"作品中没有第 {chapter_number} 章。")
         if not (chapter.novel_content or "").strip():
             return f"第{chapter_number}章还没有正文，无法验收。"
 
         cfg = ctx.deps.cfg_for(TASK_CHECK)
         if cfg is None:
-            raise RuntimeError("写作引擎不可用：缺少模型配置")
+            raise UpstreamError("写作引擎不可用：缺少模型配置")
         chapter_text = _html_to_text(chapter.novel_content or "")[:8000]
 
         from app.services.text_model import complete_chat
@@ -88,11 +89,11 @@ async def check_appeal(
         if not report:
             return "（商业验收没有返回内容）"
         return (report[:200] + (("\n" + drift_warning) if drift_warning else ""))[:400]
-    except RuntimeError:
+    except (RuntimeError, AppError):
         raise
     except Exception as exc:
         logger.warning("check_appeal 失败: %s", exc)
-        raise RuntimeError("商业验收失败") from exc
+        raise BadRequest("商业验收失败") from exc
 
 
 # ─── 作者反馈固化：一句人话 → 长期设定 ───────────────────

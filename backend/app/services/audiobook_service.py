@@ -103,7 +103,7 @@ async def generate_audiobook(
             continue
 
     if len(combined) == 0:
-        raise RuntimeError("所有段落 TTS 合成均失败")
+        raise UpstreamError("所有段落 TTS 合成均失败")
 
     combined.export(str(output_path), format="mp3")
     logger.info("有声书生成完成: %s (%.1f 秒)", output_path, len(combined) / 1000)

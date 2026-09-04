@@ -1,6 +1,7 @@
 """正文追加到指定章节末尾。"""
 from __future__ import annotations
 
+from app.exceptions import AppError
 from app.core.database import SessionLocal
 from shared.models.chapter import Chapter
 
@@ -52,7 +53,7 @@ async def append_to_chapter(
             db.commit()
             result = f"已追加到第{chapter_number}章（本次新增 {len(content)} 字）。"
         return await _finish_write(ctx, result)
-    except RuntimeError:
+    except (RuntimeError, AppError):
         raise
     except Exception as exc:
         logger.warning("append_to_chapter 失败: %s", exc)

@@ -11,7 +11,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
 
-from fastapi import HTTPException
+from shared.exceptions import NotFound
 from fastapi.responses import StreamingResponse
 
 from src.db import novel_store, world_structure_store, world_structure_override_store
@@ -78,11 +78,11 @@ async def _stage_init(ctx: _RebuildState) -> AsyncIterator[str]:
     )
     # Remove stale instance_* layers and their assignments
     stale_instance_ids = {
-        l.layer_id for l in ws.layers
-        if l.layer_id.startswith("instance_")
+        layer.layer_id for layer in ws.layers
+        if layer.layer_id.startswith("instance_")
     }
     if stale_instance_ids:
-        ws.layers = [l for l in ws.layers if l.layer_id not in stale_instance_ids]
+        ws.layers = [layer for layer in ws.layers if layer.layer_id not in stale_instance_ids]
         for loc_name, lid in list(ws.location_layer_map.items()):
             if lid in stale_instance_ids:
                 ws.location_layer_map[loc_name] = "overworld"
@@ -604,11 +604,11 @@ async def rebuild_hierarchy(novel_id: str):
     # Validate upfront (before entering the generator) so errors return proper HTTP status
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     ws = await world_structure_store.load(novel_id)
     if not ws:
-        raise HTTPException(status_code=404, detail="WorldStructure 不存在，请先分析小说")
+        raise NotFound("WorldStructure 不存在，请先分析小说")
 
     async def event_stream():
         try:

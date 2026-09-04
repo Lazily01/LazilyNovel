@@ -1,5 +1,6 @@
 """文体策略：write_chapter 的编排骨架统一，差异只在「规划/生成/质检/修订」。"""
 from __future__ import annotations
+from app.exceptions import BadRequest, UpstreamError
 
 from pydantic_ai import RunContext
 
@@ -224,11 +225,11 @@ class _ScriptMode:
                 cfg, outline, chapter_number, guidance, on_delta=on_delta, anchors=anchors,
             )
         except ValueError as exc:
-            raise RuntimeError(str(exc)) from exc
+            raise BadRequest(str(exc)) from exc
 
         body = (body or "").strip()
         if len(body) < 60:
-            raise RuntimeError("短剧写作失败：生成内容过短")
+            raise UpstreamError("短剧写作失败：生成内容过短")
 
         gates = report.get("gates") or []
         passed = [g for g in gates if g.get("ok")]

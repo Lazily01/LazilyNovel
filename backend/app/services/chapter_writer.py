@@ -22,9 +22,10 @@ from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
 logger = get_logger("services.chapter_writer")
 
-# 每章目标字数
-CHAPTER_WORD_MIN = 1500
-CHAPTER_WORD_MAX = 3000
+# 写章时的默认每章字数目标（范围用于提示词与校验）。
+# ⚠️ 与 story_service.BIBLE_WORD_COUNT_*（用户设定 clamp 范围 500/20000）同名不同义，勿合并。
+WRITER_WORD_TARGET_MIN = 1500
+WRITER_WORD_TARGET_MAX = 3000
 
 # 质量门阈值：LLM 五维（pace/hook/dialogue/tension/deviation，每维0-10，满分50）
 # 总分低于此值视为"写崩"，触发一次自动修订。取值保守（70%）：
@@ -543,8 +544,8 @@ async def stream_chapter_body(
 
     user_content = "\n\n".join(parts)
     system = _WRITER_SYSTEM.format(
-        min_words=CHAPTER_WORD_MIN,
-        max_words=CHAPTER_WORD_MAX,
+        min_words=WRITER_WORD_TARGET_MIN,
+        max_words=WRITER_WORD_TARGET_MAX,
         narrative=NARRATIVE_RULES,
         deai_style=STYLE_RULES,
     )
