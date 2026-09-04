@@ -1,5 +1,6 @@
 """统一落盘与写后联动：快照->写 HTML->缓存失效->后台图谱同步。"""
 from __future__ import annotations
+from app.exceptions import NotFound
 
 from app.core.database import SessionLocal
 from shared.models.chapter import Chapter
@@ -83,7 +84,7 @@ def _commit_chapter_html(ctx: RunContext[_ConvDeps], chapter_number: int, html: 
 
             story = db.get(Story, ctx.deps.story_id)
             if not story:
-                raise RuntimeError("作品不存在。")
+                raise NotFound("作品不存在。")
             volume = (
                 db.query(Volume)
                 .filter(Volume.story_id == story.id)

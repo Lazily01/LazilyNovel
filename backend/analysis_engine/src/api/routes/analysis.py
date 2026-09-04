@@ -4,7 +4,8 @@ from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块�
 import csv
 import io
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
+from shared.exceptions import BadRequest, Conflict, NotFound
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -71,7 +72,7 @@ async def start_analysis(novel_id: str, req: AnalyzeRequest | None = None):
     """Trigger full or range analysis for a novel."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     chapter_start = 1
     chapter_end = novel["total_chapters"]
@@ -82,7 +83,7 @@ async def start_analysis(novel_id: str, req: AnalyzeRequest | None = None):
             chapter_end = req.chapter_end
 
     if chapter_start < 1 or chapter_end > novel["total_chapters"] or chapter_start > chapter_end:
-        raise HTTPException(status_code=400, detail="无效的章节范围")
+        raise BadRequest("无效的章节范围")
 
     force = req.force if req else False
 
@@ -90,7 +91,7 @@ async def start_analysis(novel_id: str, req: AnalyzeRequest | None = None):
     try:
         task_id = await service.start(novel_id, chapter_start, chapter_end, force=force)
     except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise Conflict(str(e))
 
     return {"task_id": task_id, "status": "running"}
 
@@ -100,7 +101,7 @@ async def patch_task(task_id: str, req: PatchTaskRequest):
     """Pause, resume, or cancel an analysis task."""
     task = await analysis_task_store.get_task(task_id)
     if not task:
-        raise HTTPException(status_code=404, detail="任务不存在")
+        raise NotFound("任务不存在")
 
     service = get_analysis_service()
     try:
@@ -111,9 +112,9 @@ async def patch_task(task_id: str, req: PatchTaskRequest):
         elif req.status == "cancelled":
             await service.cancel(task_id)
         else:
-            raise HTTPException(status_code=400, detail=f"无效的状态: {req.status}")
+            raise BadRequest(f"无效的状态: {req.status}")
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise BadRequest(str(e))
 
     return {"task_id": task_id, "status": req.status}
 
@@ -123,7 +124,7 @@ async def get_task(task_id: str):
     """Query task status and progress."""
     task = await analysis_task_store.get_task(task_id)
     if not task:
-        raise HTTPException(status_code=404, detail="任务不存在")
+        raise NotFound("任务不存在")
     return task
 
 
@@ -190,7 +191,7 @@ async def retry_failed_chapters(novel_id: str):
     """Retry all failed chapters for the latest task."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     service = get_analysis_service()
     result = await service.retry_failed_chapters(novel_id)
@@ -202,12 +203,12 @@ async def clear_analysis_data(novel_id: str):
     """Clear all analysis data for a novel, resetting it to a fresh state."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     # Check no running task
     latest = await analysis_task_store.get_latest_task(novel_id)
     if latest and latest["status"] in ("running", "paused"):
-        raise HTTPException(status_code=409, detail="请先取消正在进行的分析任务")
+        raise Conflict("请先取消正在进行的分析任务")
 
     # Delete chapter_facts
     await chapter_fact_store.delete_chapter_facts(novel_id)
@@ -244,7 +245,7 @@ async def get_cost_detail(novel_id: str):
     """Return per-chapter cost breakdown with summary for a novel."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     all_facts = await chapter_fact_store.get_all_chapter_facts(novel_id)
 
@@ -333,7 +334,7 @@ async def export_cost_csv(novel_id: str):
     """Export per-chapter cost breakdown as CSV."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     all_facts = await chapter_fact_store.get_all_chapter_facts(novel_id)
 

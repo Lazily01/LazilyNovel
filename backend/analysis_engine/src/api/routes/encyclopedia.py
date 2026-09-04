@@ -1,7 +1,8 @@
 """Encyclopedia endpoints: category stats, entry list, concept detail."""
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
+from shared.exceptions import NotFound
 
 from src.db import novel_store
 from src.services import encyclopedia_service
@@ -14,7 +15,7 @@ async def get_stats(novel_id: str):
     """Get category statistics for the encyclopedia."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
     stats = await encyclopedia_service.get_category_stats(novel_id)
     return stats
 
@@ -30,7 +31,7 @@ async def get_entries(
     """Get encyclopedia entries, optionally filtered by category and chapter range."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
     entries = await encyclopedia_service.get_encyclopedia_entries(
         novel_id, category, sort, chapter_start, chapter_end,
     )
@@ -42,7 +43,7 @@ async def get_location_conflicts(novel_id: str):
     """Get location hierarchy conflicts grouped by location name."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
     return await encyclopedia_service.get_location_conflicts_summary(novel_id)
 
 
@@ -51,10 +52,10 @@ async def get_concept(novel_id: str, name: str):
     """Get concept detail by name."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
     detail = await encyclopedia_service.get_concept_detail(novel_id, name)
     if detail is None:
-        raise HTTPException(status_code=404, detail="概念不存在")
+        raise NotFound("概念不存在")
     return detail
 
 
@@ -63,7 +64,7 @@ async def get_spatial_summary(novel_id: str, name: str):
     """Get spatial relationships for a location."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
     return await encyclopedia_service.get_location_spatial_summary(novel_id, name)
 
 
@@ -72,5 +73,5 @@ async def get_entity_scenes(novel_id: str, name: str):
     """Get scenes involving an entity."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
     return await encyclopedia_service.get_entity_scenes(novel_id, name)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pydantic_ai import RunContext
 
+from app.exceptions import AppError
 from app.core.logging import get_logger
 
 from ..cache import _invalidate_story_cache
@@ -44,7 +45,7 @@ async def update_character_trait(
         await save_override(novel_id, "author_trait", name, {"trait": merged})
         _invalidate_story_cache(ctx.deps.story_id)
         return f"已记录作者设定：{name}——{trait[:80]}（后续写作会遵守）"
-    except RuntimeError:
+    except (RuntimeError, AppError):
         raise
     except Exception as exc:
         logger.warning("update_character_trait 失败: %s", exc)

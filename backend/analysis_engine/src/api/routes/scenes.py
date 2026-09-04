@@ -1,7 +1,8 @@
 """Screenplay mode — scene extraction API."""
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
+from shared.exceptions import NotFound
 
 router = APIRouter(prefix="/novels/{novel_id}/scenes", tags=["scenes"])
 
@@ -20,7 +21,7 @@ async def get_chapter_scenes(
 
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     # Try LLM scenes first (stored in chapter_facts.scenes_json)
     # Need to find the chapter PK (id) from chapter_num
@@ -60,7 +61,7 @@ async def get_scenes_range(
 
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     result = await get_chapter_scenes(novel_id, chapter_start, chapter_end)
 

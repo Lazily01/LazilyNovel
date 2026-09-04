@@ -1,5 +1,6 @@
 """创作进度账本：每5章追加一节，超限截旧保新。"""
 from __future__ import annotations
+from app.exceptions import AppError, BadRequest
 
 from app.core.database import SessionLocal
 from app.models.craft_doc import CraftDoc
@@ -28,7 +29,7 @@ async def update_progress(
     """
     summary = (summary or "").strip()
     if not summary:
-        raise RuntimeError("进度内容不能为空")
+        raise BadRequest("进度内容不能为空")
     try:
 
         entry = f"## 进度更新\n{summary[:2500]}"
@@ -56,9 +57,9 @@ async def update_progress(
             db.commit()
         _invalidate_story_cache(ctx.deps.story_id)
         return f"已追加创作进度（本次 {len(entry)} 字），后续章节将按最新入口续写。"
-    except RuntimeError:
+    except (RuntimeError, AppError):
         raise
     except Exception as exc:
         logger.warning("update_progress 失败: %s", exc)
-        raise RuntimeError("进度更新失败") from exc
+        raise BadRequest("进度更新失败") from exc
 

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { trackEvent } from "@/lib/tracker"
 import { PlanningSection, usePlanningAssets } from "../lib/planningAssets"
+import { errorMessage } from "../../lib/errors";
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
   pending: { label: "待回收", color: "text-amber-700", bg: "bg-amber-50 dark:bg-amber-950/30" },
@@ -46,7 +47,7 @@ export default function ForeshadowingPage() {
         if (novel) setTotalChapters(novel.total_chapters)
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "加载失败")
+        if (!cancelled) setError(errorMessage(err, "加载失败"))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)

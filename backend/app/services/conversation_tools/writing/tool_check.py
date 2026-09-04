@@ -1,6 +1,7 @@
 """一致性检查：与全书记忆对照 + 机械质量指标。"""
 from __future__ import annotations
 
+from app.exceptions import AppError
 from app.core.database import SessionLocal
 from shared.models.chapter import Chapter
 from app.models.analysis_result import AnalysisResult
@@ -106,7 +107,7 @@ async def check_chapter(
         if not lines:
             return f"第{chapter_number}章自检通过：无逻辑矛盾，机械指标全部达标。"
         return "\n".join(lines)[:1800]
-    except RuntimeError:
+    except (RuntimeError, AppError):
         raise
     except Exception as exc:
         logger.warning("check_chapter 失败: %s", exc)

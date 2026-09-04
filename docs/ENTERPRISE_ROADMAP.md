@@ -17,7 +17,7 @@
 
 | # | 问题 | 证据 | 动作 |
 |---|------|------|------|
-| 1 | **40+ 处 service/router 自开 `SessionLocal()` 绕过 get_db**——扣费（usage_tracker.py:41,70）、写作链全部 tool_*、memory_facts、story_bootstrap、manga_jobs 等。请求事务边界被打穿，多步写无法整体回滚，且不可注入测试 | 勘查清单附后 | 按「router 持 db 注入下传」重构，先从 usage_tracker 和 writing tools 开刀 |
+| 1 | ~~40+ 处自开 SessionLocal~~ **需分类对待**（2026-09-04 复核修正）：usage_tracker 的自开是**有意的独立短事务**（fire-and-forget 计费不应挂在请求事务上，已补 8 个单测锁定语义）；conversation_tools/writing 的自开在请求链路内、确属事务缺口，但改造需先穿透调度链传 db——单独一批做，不与机械项混批 | tool_create:43 等写链 | 先勘查调度链 db 生命周期，再决定注入方案 | 勘查后分批 |
 | 2 | **关键链路零测试**：usage_tracker（扣费）、chapter_writer（写作核心）、chapter_text、script_service、manga_jobs | tests/ 无对应文件 | 每个补核心路径单测（mock LLM），扣费优先 |
 | 3 | **裸 RuntimeError 30+ 处**（conversation_tools/writing、tts、audiobook 等）→ 全局兜底变 500 INTERNAL_ERROR，前端拿不到业务码 | tool_revise:32,38…；tts_service:68,114 | 换成 AppError 子类（BadRequest/Conflict），机械替换 |
 
@@ -27,9 +27,9 @@
 |---|------|------|------|
 | 4 | **streams.ts 覆盖面没跟上**：回调式封装只包了 aiAssist/aiChat/aiInlineComplete 3 个流，genOutline/genMaterials/genChapter/script 4+ 个新流还在手写 for-await（delta/error/abort 模式重复 23 处，MarketFlow/GenWizardModal 各一套） | lib/api/streams.ts 现状 | 把 4 个流补进 streams.ts，两处大组件改用 |
 | 5 | **toast 错误样板 33 处**（`err instanceof Error ? err.message : '未知错误'` 手写）——lib/errors.ts 的 errorMessage 已存在且 12 文件在用 | grep toast.error | 全量替换为 errorMessage；顺手建 `toastApiError(err, title)` |
-| 6 | **CHAPTER_WORD_MIN/MAX 两处定义且取值不同**：story_service.py:348（500/20000）vs chapter_writer.py:26（1500/3000）——潜在 bug 级不一致 | 勘查 | 收敛到 constants.py 单一定义 |
+| 6 | ~~CHAPTER_WORD_MIN/MAX 两处定义且取值不同~~ **已核实为同名不同义**：story_service 的 500/20000 是用户设定 clamp 范围，chapter_writer 的 1500/3000 是写作默认目标——非 bug，是命名陷阱 | 已修（2026-09-04）：改名 `BIBLE_WORD_COUNT_*` / `WRITER_WORD_TARGET_*` 并互加警示注释 | ✅ |
 | 7 | **超时散落 ~25 处**（300/600/180/240/120/90/60/30s 无规律） | chapter_writer/outline_service/blueprint_*/tts/ai | settings 集中配置 + 按链路分级 |
-| 8 | **引擎 routes 100+ 处裸 HTTPException**，丢失业务 code（虽被主应用 handler 包成 envelope，但语义码全丢） | engine routes/* | 换 AppError（引擎经 shared 已可 import app.exceptions？不可——反向。方案：AppError 族下沉 shared/exceptions.py） |
+| 8 | **引擎 routes 100+ 处裸 HTTPException**，丢失业务 code（虽被主应用 handler 包成 envelope，但语义码全丢） | engine routes/* | 换 AppError（AppError 族下沉 shared/exceptions.py，app/exceptions re-export 保持兼容） | 进行中 |
 | 9 | **persist.ts 采用率**：LS_KEYS + ls* 封装仅 7 文件在用，裸 localStorage 散落（marketDraft 等裸字符串 key） | grep localStorage.setItem | 裸 key 收敛进 LS_KEYS |
 
 ## P2 —— 择机（避免过度工程）

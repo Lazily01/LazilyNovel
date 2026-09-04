@@ -1,6 +1,7 @@
 """整体重写已有章节（旧内容入版本历史可恢复）。"""
 from __future__ import annotations
 
+from app.exceptions import AppError
 from app.core.database import SessionLocal
 from shared.models.chapter import Chapter
 
@@ -54,7 +55,7 @@ async def rewrite_chapter(
             db.commit()
             result = f"已重写第{chapter_number}章《{chapter.title}》（{len(content)} 字）。"
         return await _finish_write(ctx, result)
-    except RuntimeError:
+    except (RuntimeError, AppError):
         raise
     except Exception as exc:
         logger.warning("rewrite_chapter 失败: %s", exc)

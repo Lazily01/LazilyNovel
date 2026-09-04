@@ -1,7 +1,8 @@
 """Entity aggregation endpoints."""
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
+from shared.exceptions import BadRequest, NotFound
 
 from src.db import novel_store
 from src.services import entity_aggregator
@@ -18,7 +19,7 @@ async def list_entities(
     """Get all entities for a novel, optionally filtered by type."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     entities = await entity_aggregator.get_all_entities(novel_id)
     if type:
@@ -50,7 +51,7 @@ async def list_persons(
 
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     facts = await _load_chapter_facts(novel_id)
     alias_map = await build_alias_map(novel_id)
@@ -173,7 +174,7 @@ async def get_entity(
     """
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     # Resolve alias to canonical name
     alias_map = await build_alias_map(novel_id)
@@ -189,7 +190,7 @@ async def get_entity(
                 break
 
     if not entity_type:
-        raise HTTPException(status_code=404, detail="实体不存在")
+        raise NotFound("实体不存在")
 
     if entity_type == "person":
         profile = await entity_aggregator.aggregate_person(novel_id, resolved_name)
@@ -200,6 +201,6 @@ async def get_entity(
     elif entity_type == "org":
         profile = await entity_aggregator.aggregate_org(novel_id, resolved_name)
     else:
-        raise HTTPException(status_code=400, detail=f"不支持的实体类型: {entity_type}")
+        raise BadRequest(f"不支持的实体类型: {entity_type}")
 
     return profile.model_dump()

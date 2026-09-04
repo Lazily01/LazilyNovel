@@ -1,7 +1,8 @@
 """Timeline data endpoint."""
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
+from shared.exceptions import NotFound
 
 from src.db import novel_store
 from src.services.visualization_service import get_timeline_data, get_analyzed_range
@@ -17,7 +18,7 @@ async def get_timeline(
 ):
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     first, last = await get_analyzed_range(novel_id)
     start = chapter_start if chapter_start is not None else first

@@ -4,7 +4,8 @@
 """
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
+from shared.exceptions import NotFound
 from pydantic import BaseModel
 
 from src.db import chapter_store, novel_store
@@ -23,7 +24,7 @@ async def run_conflict_check(novel_id: str, body: ConflictCheckRequest | None = 
     """对章节范围跑 LLM 一致性检查，返回发现的冲突。"""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     chapters = await chapter_store.list_chapters(novel_id)
     if not chapters:

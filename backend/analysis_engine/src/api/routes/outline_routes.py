@@ -16,7 +16,8 @@ import logging
 import re
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
+from shared.exceptions import AppError, BadRequest, NotFound
 from pydantic import BaseModel
 
 from src.db import novel_store
@@ -72,7 +73,7 @@ async def _kv_put(key: str, value: Any) -> None:
 async def _novel_or_404(novel_id: str) -> dict:
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
     return novel
 
 
@@ -175,7 +176,7 @@ async def generate_l3(novel_id: str):
     await _novel_or_404(novel_id)
     l2 = await _kv_get(_L2_KEY.format(id=novel_id)) or await _kv_get(f"outline_{novel_id}")
     if not l2:
-        raise HTTPException(status_code=400, detail="请先提取/编辑 L2 分卷大纲")
+        raise BadRequest("请先提取/编辑 L2 分卷大纲")
 
     # L2 转文本（卷标题+事件+描述）
     lines = []
@@ -199,14 +200,14 @@ async def generate_l3(novel_id: str):
         )
     except Exception as e:
         logger.warning("L3 生成失败: %s", e)
-        raise HTTPException(status_code=500, detail=f"节拍拆解失败：{e}") from e
+        raise AppError(f"节拍拆解失败：{e}") from e
 
     text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
     text = re.sub(r"^```(?:json)?\s*", "", text.strip())
     text = re.sub(r"\s*```$", "", text)
     start, end = text.find("["), text.rfind("]")
     if start == -1 or end <= start:
-        raise HTTPException(status_code=500, detail="节拍输出解析失败")
+        raise AppError("节拍输出解析失败")
     beats = json.loads(text[start:end + 1])
 
     await _kv_put(_L3_KEY.format(id=novel_id), beats)
@@ -235,7 +236,7 @@ async def extract_overview(novel_id: str):
 
     chapter_facts = await _load_chapter_facts(novel_id)
     if not chapter_facts:
-        raise HTTPException(status_code=400, detail="尚未分析，无法生成总概。请先同步记忆。")
+        raise BadRequest("尚未分析，无法生成总概。请先同步记忆。")
     facts = [f.model_dump() for f in chapter_facts]
 
     # 骨架：复用 L2 分卷大纲
@@ -245,7 +246,7 @@ async def extract_overview(novel_id: str):
         report = await generate_overview(facts, l2)
     except Exception as e:
         logger.warning("总概生成失败: %s", e)
-        raise HTTPException(status_code=500, detail=f"总概生成失败：{e}") from e
+        raise AppError(f"总概生成失败：{e}") from e
 
     # 文风：采样前中后章节，用 analyzer LLM 提取（失败不阻塞总概）
     style = {}
@@ -335,13 +336,13 @@ async def beat_check(novel_id: str, chapter: int):
         )
     except Exception as e:
         logger.warning("节拍校验失败: %s", e)
-        raise HTTPException(status_code=500, detail=f"校验失败：{e}") from e
+        raise AppError(f"校验失败：{e}") from e
 
     text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
     text = re.sub(r"^```(?:json)?\s*", "", text.strip())
     text = re.sub(r"\s*```$", "", text)
     start, end = text.find("{"), text.rfind("}")
     if start == -1 or end <= start:
-        raise HTTPException(status_code=500, detail="校验输出解析失败")
+        raise AppError("校验输出解析失败")
     verdict = json.loads(text[start:end + 1])
     return {**verdict, "beat": beat}

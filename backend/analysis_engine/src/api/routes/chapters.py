@@ -3,7 +3,8 @@
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
+from shared.exceptions import BadRequest, NotFound
 from pydantic import BaseModel
 
 from src.db import chapter_store, novel_store
@@ -18,7 +19,7 @@ async def list_chapters(novel_id: str):
     """List all chapters with analysis status and volume info."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     chapters = await chapter_store.list_chapters(novel_id)
     return {"chapters": chapters}
@@ -29,7 +30,7 @@ async def get_chapter(novel_id: str, chapter_num: int):
     """Get a single chapter's content."""
     chapter = await chapter_store.get_chapter_content(novel_id, chapter_num)
     if not chapter:
-        raise HTTPException(status_code=404, detail="章节不存在")
+        raise NotFound("章节不存在")
     return chapter
 
 
@@ -48,7 +49,7 @@ async def search_chapters(
     """Full-text search across all chapters."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     results = await chapter_store.search_chapters(novel_id, q)
     return {"results": results, "total": len(results)}
@@ -68,10 +69,10 @@ async def exclude_chapters(novel_id: str, req: ChapterExcludeRequest):
     """
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     if not req.chapter_nums:
-        raise HTTPException(status_code=400, detail="章节列表不能为空")
+        raise BadRequest("章节列表不能为空")
 
     await chapter_store.set_chapters_excluded(novel_id, req.chapter_nums, req.excluded)
 
@@ -106,7 +107,7 @@ async def save_user_state(novel_id: str, req: UserStateRequest):
     """Save or update the user's reading position."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     await chapter_store.save_user_state(
         novel_id=novel_id,
@@ -138,7 +139,7 @@ async def create_bookmark(novel_id: str, req: BookmarkRequest):
     """Add a bookmark."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     bookmark = await chapter_store.add_bookmark(
         novel_id=novel_id,
@@ -158,5 +159,5 @@ async def remove_bookmark(bookmark_id: int):
     """Delete a bookmark by ID."""
     deleted = await chapter_store.delete_bookmark(bookmark_id)
     if not deleted:
-        raise HTTPException(status_code=404, detail="书签不存在")
+        raise NotFound("书签不存在")
     return {"ok": True}

@@ -41,6 +41,7 @@ import {
   type ChapterSearchResult,
   type ReplaceMode,
 } from '../lib/api/chapters';
+import { errorMessage } from "../lib/errors";
 
 interface Props {
   storyId: number;
@@ -207,7 +208,7 @@ export default function VolumeChapterTree(props: Props) {
       if (searchTimer.current) clearTimeout(searchTimer.current);
       runSearch(q);
     } catch (err) {
-      toast.error('替换失败', { description: err instanceof Error ? err.message : '未知错误' });
+      toast.error('替换失败', { description: errorMessage(err, '未知错误') });
     } finally {
       setReplacing(null);
     }

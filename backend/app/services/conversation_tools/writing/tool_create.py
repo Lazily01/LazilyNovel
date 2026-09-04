@@ -7,6 +7,7 @@ from shared.models.chapter import Chapter
 from pydantic_ai import RunContext
 
 from app.core.logging import get_logger
+from app.exceptions import Conflict, NotFound
 
 from ..deps import _ConvDeps
 from ..textutils import _content_to_html
@@ -43,7 +44,7 @@ async def create_chapter(
         with SessionLocal() as db:
             story = db.get(Story, ctx.deps.story_id)
             if not story:
-                raise RuntimeError("作品不存在，无法创建章节。")
+                raise NotFound("作品不存在，无法创建章节。")
 
             # 复用空章（AI 先建占位/用户留白后写入正文）：直接填充最近的空章节，
             # 避免「先 create 占位、再 create 正文」产生空章+重复章名+正文错位。
@@ -89,7 +90,7 @@ async def create_chapter(
                         db.rollback()
                         logger.warning("create_chapter 并发冲突，重试: %s", exc)
                 else:
-                    raise RuntimeError("章节创建失败（编号冲突），请稍后重试。")
+                    raise Conflict("章节创建失败（编号冲突），请稍后重试。")
                 db.refresh(chapter)
                 result = (
                     f"已创建第{chapter.chapter_number}章《{chapter.title}"

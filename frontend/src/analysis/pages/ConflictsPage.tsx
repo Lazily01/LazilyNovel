@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label"
 import { cn } from "@/lib/utils"
 import { trackEvent } from "@/lib/tracker"
 import { goWriteChapter, goFixWithAI } from "../lib/mainBridge"
+import { errorMessage } from "../../lib/errors";
 
 interface ConflictItem {
   type: string
@@ -87,7 +88,7 @@ export default function ConflictsPage() {
       })
       setData(res)
     } catch (err) {
-      setError(err instanceof Error ? err.message : "检查失败")
+      setError(errorMessage(err, "检查失败"))
     } finally {
       setChecking(false)
     }

@@ -12,6 +12,7 @@ import Sidebar, { type SidebarKey } from '../../components/Sidebar';
 import { listNovels, type AnalysisNovel } from '../../lib/api/storyAnalysis';
 import '../../components/home/v2/home-v2.css';
 import '../world-v2.css';
+import { errorMessage } from "../../lib/errors";
 
 function formatUpdated(iso: string | null): string {
   if (!iso) return '—';
@@ -59,7 +60,7 @@ export default function AnalysisBookshelf({ onNavigate, onOpenStory, onOpenApiKe
       const rows = await listNovels();
       setNovels(rows);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : '加载失败');
+      setError(errorMessage(e, '加载失败'));
     } finally {
       setLoading(false);
     }

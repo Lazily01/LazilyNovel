@@ -1,7 +1,8 @@
 """伏笔数据端点。"""
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
+from shared.exceptions import NotFound
 
 from src.db import novel_store
 from src.services.foreshadowing_service import get_foreshadowing_list
@@ -18,7 +19,7 @@ async def get_foreshadowing(
     """返回全书伏笔列表（待回收在前），可按章节范围筛选。"""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     items = await get_foreshadowing_list(novel_id)
 

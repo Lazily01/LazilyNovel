@@ -7,6 +7,7 @@ from shared.models.chapter import Chapter
 from pydantic_ai import RunContext
 
 from app.core.logging import get_logger
+from app.exceptions import AppError, BadRequest, UpstreamError
 from app.models.task_model import TASK_REVISE
 
 from ..deps import _ConvDeps
@@ -29,16 +30,16 @@ async def revise_chapter(
     feedback：作者的修改意见或检查结果要点（自然语言，可多条）。
     """
     if not _revise_allowed(ctx.deps.story_id, chapter_number):
-        raise RuntimeError(
+        raise BadRequest(
             "本章自动修订次数已达上限（防「修→检→再修」死循环）。"
             "请停止打磨，把剩余问题如实报告给作者，由作者决定是否继续。"
         )
     cfg = ctx.deps.cfg_for(TASK_REVISE)
     if cfg is None:
-        raise RuntimeError("写作引擎不可用：缺少模型配置")
+        raise UpstreamError("写作引擎不可用：缺少模型配置")
     feedback = (feedback or "").strip()
     if not feedback:
-        raise RuntimeError("请提供修改意见")
+        raise BadRequest("请提供修改意见")
     try:
         from app.services.chapter_writer import revise_with_feedback
 
@@ -60,14 +61,14 @@ async def revise_chapter(
 
         revised = await revise_with_feedback(cfg, old, feedback, chapter_title=title)
         if revised == old or len(revised) < 200:
-            raise RuntimeError("修订失败：生成内容无效")
+            raise UpstreamError("修订失败：生成内容无效")
 
         _commit_chapter_html(ctx, chapter_number, _content_to_html(revised))
         _after_write_sync(ctx, chapter_number, kind="revise")
         return f"已基于上稿修订第{chapter_number}章《{title}》（{len(revised)} 字），剧情结构保留，针对意见做了局部打磨。"
-    except RuntimeError:
+    except (RuntimeError, AppError):
         raise
     except Exception as exc:
         logger.warning("revise_chapter 失败: %s", exc)
-        raise RuntimeError("章节修订失败") from exc
+        raise BadRequest("章节修订失败") from exc
 

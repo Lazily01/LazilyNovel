@@ -6,7 +6,8 @@
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import json as _json
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
+from shared.exceptions import AppError, BadRequest, NotFound, UpstreamError
 from sqlalchemy import case, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -29,7 +30,7 @@ async def get_novel(novel_id: str):
     """Return a single novel by ID."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
     return novel
 
 
@@ -38,7 +39,7 @@ async def get_outline(novel_id: str):
     """返回剧情大纲树（从事实层生成，缓存于 analyzer_app_settings）。"""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
     async with async_session() as session:
         row = await session.get(AnalyzerAppSetting, f"outline_{novel_id}")
         value = row.value if row else None
@@ -56,7 +57,7 @@ async def extract_outline(novel_id: str):
     """从已分析事实层提取剧情大纲树（拆书），并保存。"""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     # 用章号版加载（JOIN analyzer_chapters），否则 range 会写成事实表主键
     from src.services.entity_aggregator import _load_chapter_facts
@@ -64,12 +65,12 @@ async def extract_outline(novel_id: str):
 
     chapter_facts = await _load_chapter_facts(novel_id)
     if not chapter_facts:
-        raise HTTPException(status_code=400, detail="尚未分析，无法提取大纲。请先同步记忆。")
+        raise BadRequest("尚未分析，无法提取大纲。请先同步记忆。")
     facts = [f.model_dump() for f in chapter_facts]
 
     outline = await generate_outline_from_facts(facts)
     if not outline:
-        raise HTTPException(status_code=500, detail="大纲生成失败")
+        raise AppError("大纲生成失败")
 
     # 存 KV（key=outline_l2_{novel_id}，四层大纲体系统一存储）
     stmt = pg_insert(AnalyzerAppSetting).values(
@@ -89,7 +90,7 @@ async def extract_style(novel_id: str):
     """分析本书文风画像（采样前中后章节，复用主应用文风提取服务）。"""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     from shared.bridge import extract_style_constraint
     from shared.bridge import build_text_config
@@ -98,10 +99,10 @@ async def extract_style(novel_id: str):
     # 采样：前中后各取一段正文（每段≤4000字）
     story_id = main_app_bridge.to_main_story_id(novel_id)
     if story_id is None:
-        raise HTTPException(status_code=400, detail="该作品无正文可分析")
+        raise BadRequest("该作品无正文可分析")
     chapters = await main_app_bridge.fetch_chapters(story_id)
     if not chapters:
-        raise HTTPException(status_code=400, detail="该作品无正文可分析")
+        raise BadRequest("该作品无正文可分析")
 
     total = len(chapters)
     sample_idx = sorted(set([0, total // 2, total - 1]))
@@ -117,12 +118,12 @@ async def extract_style(novel_id: str):
                 if plain:
                     texts.append(plain[:4000])
     if not texts:
-        raise HTTPException(status_code=400, detail="无正文可分析")
+        raise BadRequest("无正文可分析")
 
     # 文本模型配置统一从主应用激活端点构建（analyzer 无独立 LLM 配置域）
     ep = await main_app_bridge.fetch_active_text_endpoint()
     if not ep:
-        raise HTTPException(status_code=400, detail="未配置激活的文本模型端点")
+        raise BadRequest("未配置激活的文本模型端点")
     cfg = build_text_config(
         api_key=ep["api_key"],
         base_url=ep["base_url"],
@@ -138,7 +139,7 @@ async def get_synopsis(novel_id: str):
     """Get the novel's synopsis."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
     return {"synopsis": novel.get("synopsis")}
 
 
@@ -147,7 +148,7 @@ async def update_synopsis(novel_id: str, body: dict):
     """Update or set the novel's synopsis (user edit or LLM generation)."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     synopsis = body.get("synopsis", "").strip() or None
     async with async_session() as session:
@@ -169,7 +170,7 @@ async def generate_synopsis(novel_id: str):
 
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     from src.extraction.synopsis_generator import SynopsisGenerator
 
@@ -205,7 +206,7 @@ async def generate_synopsis(novel_id: str):
         )
 
         if not events and not characters:
-            raise HTTPException(status_code=400, detail="没有可用的分析数据，请先完成章节分析")
+            raise BadRequest("没有可用的分析数据，请先完成章节分析")
 
         generator = SynopsisGenerator()
         synopsis = await generator.generate(
@@ -224,7 +225,7 @@ async def generate_synopsis(novel_id: str):
             )
             await session.commit()
         else:
-            raise HTTPException(status_code=502, detail="LLM 生成失败，请检查模型配置")
+            raise UpstreamError("LLM 生成失败，请检查模型配置")
 
         return {"synopsis": synopsis}
 
@@ -234,7 +235,7 @@ async def get_novel_stats(novel_id: str):
     """Return aggregated analysis statistics for a novel (for overview card)."""
     novel = await novel_store.get_novel(novel_id)
     if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
 
     from src.services import entity_aggregator
 
@@ -289,5 +290,5 @@ async def delete_novel(novel_id: str):
     """Delete a novel and all associated data."""
     deleted = await novel_store.delete_novel(novel_id)
     if not deleted:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        raise NotFound("小说不存在")
     return {"ok": True}

@@ -208,6 +208,7 @@ export function GenWizardModal({
   const [expandedEp, setExpandedEp] = useState<Set<number>>(new Set());
   const abortRef = useRef<AbortController | null>(null);
   const shelfRef = useRef<HTMLDivElement | null>(null);
+  const matsRunRef = useRef(0);
 
   // ── 创作材料（角色DNA + 情绪节拍表）：大纲生成完自动后台预生成，随确认提交 ──
   // 设计（对齐 /api/ai/gen-materials 契约）：预览期用户阅读规划的同时并行生成材料，
@@ -427,7 +428,6 @@ export function GenWizardModal({
 
   // ── 创作材料预生成：大纲出稿即开跑，确认时通常已就绪 ──
   // 失败/过短 → 置 null，确认时交服务端兜底（与旧行为一致），绝不阻断建书。
-  const matsRunRef = useRef(0);
   const startMaterials = (o: WizardOutline) => {
     if (isScript) return;
     const runId = ++matsRunRef.current;
