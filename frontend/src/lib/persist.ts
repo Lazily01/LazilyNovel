@@ -19,6 +19,8 @@ export const LS_KEYS = {
   marketDraft: 'lazilynovel.marketDraft',
   /** 建书向导草稿（表单值 + 大纲 / 短剧骨架） */
   genWizardDraft: 'lazilynovel.genWizardDraft',
+  /** 建书向导规划的云存档 id（确认建书后标记 created 用） */
+  genWizardDraftId: 'lazilynovel.genWizardDraftId',
   /** 任务中心「完成」记录（保留最近 5 条） */
   taskDone: 'lazilynovel.taskDone',
   /** 编辑器智能补全开关（'1' / '0'） */

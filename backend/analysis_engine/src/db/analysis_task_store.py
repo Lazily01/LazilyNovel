@@ -161,6 +161,33 @@ async def save_timing_summary(task_id: str, timing: dict) -> None:
         await session.commit()
 
 
+async def append_timing_errors(task_id: str, errors: list[dict]) -> None:
+    """Merge error details into timing_summary (read-modify-write, keeps timing intact).
+
+    used by: crash handler / failed-chapter collection — completed_with_errors
+    tasks must carry inspectable error details, not just the status label.
+    """
+    if not errors:
+        return
+    async with async_session() as session:
+        task = (
+            await session.execute(
+                select(AnalyzerAnalysisTask).where(AnalyzerAnalysisTask.id == task_id)
+            )
+        ).scalar_one_or_none()
+        if task is None:
+            return
+        timing = dict(task.timing_summary or {})
+        merged = list(timing.get("errors") or []) + errors
+        timing["errors"] = merged[-50:]  # 封顶防膨胀
+        await session.execute(
+            update(AnalyzerAnalysisTask)
+            .where(AnalyzerAnalysisTask.id == task_id)
+            .values(timing_summary=timing, updated_at=func.now())
+        )
+        await session.commit()
+
+
 async def get_latest_task(novel_id: str) -> dict | None:
     """Get the most recent task for a novel (any status)."""
     async with async_session() as session:

@@ -20,8 +20,6 @@ from app.core.background import spawn
 from app.core.logging import get_logger
 from app.deps import get_current_user, get_db, get_text_config
 from app.exceptions import BadRequest, UpstreamError
-from shared.models.chapter import Chapter
-from shared.models.story import Story, Volume
 from shared.models.user import User
 from app.services import market_service
 from app.services.prompts import (
@@ -53,6 +51,7 @@ class CandidatesIn(BaseModel):
     """拆解结果（前端从 /dissect 拿到后传回）。"""
     book_title: str
     book_author: str = ""
+    book_intro: str = ""  # 标杆书 intro，用于展示级相似度兜底（可选）
     dissection: dict = Field(default_factory=dict)
     candidate_count: int = Field(default=3, ge=2, le=3)
 
@@ -189,16 +188,19 @@ async def generate_candidates(
         try:
             items = (body.dissection or {}).get("items") or []
             items_summary = "\n".join(
-                f"- {i.get('label', '?')}：{'通过' if i.get('passed') else '未通过'}，{i.get('conclusion', '')}"
+                f"- {i.get('label', '?')}：{'通过' if i.get('passed') else '未通过'}，"
+                f"{i.get('conclusion', '')}（依据：{i.get('detail', '')}）"
                 for i in items
             ) or "（无拆解数据）"
             skeleton = (body.dissection or {}).get("skeleton") or "（无）"
+            avoid = (body.dissection or {}).get("avoid") or "（无）"
             user_prompt = MARKET_CANDIDATES_USER.format(
                 count=body.candidate_count,
                 title=body.book_title,
                 author=body.book_author,
                 items_summary=items_summary,
                 skeleton=skeleton,
+                avoid=avoid,
             )
             system_prompt = MARKET_CANDIDATES_SYSTEM.format(count=body.candidate_count)
             tm.update_task(task_id, status=TaskStatus.PROCESSING, progress=20, message="正在生成新书候选…")
@@ -210,6 +212,34 @@ async def generate_candidates(
                 disable_reasoning=True,
             )
             data = _parse_llm_json(raw, "新书设定候选")
+
+            # 展示级防抄袭相似度：候选 vs 标杆（不阻断；embedding 不可用降级为 null）
+            try:
+                from app.services.similarity_service import score_candidates_against_benchmark
+
+                benchmark_text = "\n".join(
+                    p
+                    for p in [
+                        (body.book_intro or "").strip(),
+                        ((body.dissection or {}).get("skeleton") or "").strip(),
+                    ]
+                    if p
+                )
+                cands = (data or {}).get("candidates") or []
+                cand_texts = [
+                    "\n".join(
+                        str(c.get(k) or "")
+                        for k in ("title", "hook", "hero", "golden_finger")
+                    )
+                    for c in cands
+                ]
+                scores = await score_candidates_against_benchmark(benchmark_text, cand_texts)
+                for c, sim in zip(cands, scores):
+                    if sim is not None:
+                        c["similarity"] = sim
+            except Exception as exc:
+                logger.warning("market candidates 相似度打分跳过: %s", exc)
+
             tm.complete_task(task_id, result={"candidates": data})
         except Exception as exc:
             logger.warning("market candidates failed: %s", exc)
@@ -219,14 +249,21 @@ async def generate_candidates(
     return {"task_id": task_id, "status": "processing"}
 
 
-# ─── 一键建书 ──────────────────────────────────────────
+# ─── 一键建书（兼容入口：已统一走 story_bootstrap 管线） ──
 
 @router.post("/create-story")
-def create_story_from_candidate(
+async def create_story_from_candidate(
     body: CreateStoryIn,
+    cfg: TextModelConfig = Depends(get_text_config),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """旧直建书入口（保留兼容）：候选文本 → 统一 story_bootstrap 管线落库。
+
+    2026-09 起前端候选拍板改为预填一句话向导、走 /ai/apply-outline 统一规划；
+    本端点供旧客户端/脚本兜底——落库与后台补全与向导完全同源（此前 market
+    自带一份复制实现 _spawn_full_plan，已删除）。
+    """
     title = body.title.strip()
     if not title:
         raise BadRequest("书名不能为空")
@@ -234,184 +271,44 @@ def create_story_from_candidate(
         raise BadRequest("书名过长")
     genre = (body.genre or "").strip()[:40]  # Story.genre 为 varchar(40)，超长截断
 
-    # 大纲落库：复用 Story.plots 的 OutlineNode 结构，写作页大纲树直接可读
-    outline_nodes = _build_outline_nodes(body.outline)
-
-    story = Story(
-        user_id=user.id,
-        title=title,
-        description=body.description,
-        length_type="long",
-        perspective="third",
-        audience="all",
-        genre=genre,
-        plots=outline_nodes,
+    from app.services.story_bootstrap import (
+        bible_from_candidate,
+        create_story_from_outline,
+        outline_volumes_from_text,
+        spawn_post_bootstrap,
     )
-    db.add(story)
-    db.flush()
-    volume = Volume(user_id=user.id, story_id=story.id, volume_number=1, title="第一卷")
-    db.add(volume)
-    db.flush()
-    db.add(Chapter(user_id=user.id, story_id=story.id, volume_id=volume.id, chapter_number=1))
-    db.commit()
-    db.refresh(story)
+
+    outline_vols = outline_volumes_from_text(body.outline)
+    if not outline_vols:
+        raise BadRequest("大纲不能为空（需包含「第N章：概要」行）")
+
+    bible = bible_from_candidate(body.description or "")
+    hook = next(
+        (ln.strip() for ln in (body.description or "").splitlines() if ln.strip()), ""
+    )
+
+    story, bp_volumes = await create_story_from_outline(
+        db,
+        user,
+        cfg,
+        title=title,
+        premise=hook,
+        genre=genre,
+        audience_raw="全频",
+        length_raw="长篇",
+        outline_vols=outline_vols,
+        bible=bible,
+    )
     logger.info("market: created story %s (id=%s) for user %s", title, story.id, user.id)
 
-    # 图谱种子（世界观闭环）：扫榜书的简介/题材/大纲设定种入图谱，
-    # 世界观从一开始就有内容；人物/伏笔等写章后抽取追加。
-    spawn(_schedule_candidate_seed(str(story.id), title, body.description or "", genre, body.outline or ""), name=f"candidate-seed-{story.id}")
-    # 全套规划补全（后台LLM，失败静默）：圣经+蓝图+创作材料——
-    # 与主建书流程(apply-outline)对齐，写章锚点(圣经20%/蓝图主菜/材料15%)不再为空。
-    spawn(_spawn_full_plan(story.id, user.id, title, body.description or "", genre, body.outline or ""), name=f"candidate-plan-{story.id}")
+    # 后台补全（完整蓝图→卷章补全→图谱种子）：与向导同源，登记任务可观测
+    spawn_post_bootstrap(
+        story.id,
+        user.id,
+        cfg,
+        bible=bible,
+        bp_volumes=bp_volumes,
+        length_type=story.length_type or "long",
+    )
 
     return serialize_story(story)
-
-
-async def _spawn_full_plan(story_id: int, user_id: int, title: str, description: str, genre: str, outline_text: str) -> None:
-    """市场建书后台补全：圣经(LLM整理) → 蓝图(骨架+完整化) → 创作材料(DNA/节拍表)。
-
-    复用主建书流程组件，与 apply-outline 对齐；任一步失败静默降级
-    (已有大纲树+图谱种子兜底，写章不缺上下文)。"""
-    from app.core.background import spawn as _spawn
-    from app.core.database import SessionLocal
-    from app.deps import get_text_config_for_task
-
-    try:
-        with SessionLocal() as db:
-            user = db.get(User, user_id)
-            if user is None:
-                return
-            cfg = get_text_config_for_task(user, db)
-
-        # 1) 圣经：简介+题材+大纲文本 → 结构化 story_bible(AnalysisResult)
-        bible: dict = {}
-        try:
-            from app.services.outline_service import parse_bible_text
-            from app.services.story_service import save_story_bible
-
-            raw = f"题材：{genre}\n简介：{description}\n大纲：\n{outline_text}"
-            bible = await parse_bible_text(raw, cfg)
-            with SessionLocal() as db:
-                save_story_bible(db, story_id, bible)
-                db.commit()
-        except Exception as exc:
-            logger.warning("market 圣经补全失败 story=%s: %s", story_id, exc)
-
-        # 2) 蓝图：骨架(零LLM) + 后台完整化, 与 apply-outline 同构
-        try:
-            from app.services.blueprint_service import (
-                blueprint_from_materials, get_story_blueprint, save_story_blueprint,
-            )
-            from app.services import blueprint_service as _bp_svc
-            from app.services.outline_service import parse_outline
-
-            nodes = _build_outline_nodes(outline_text)
-            bp = blueprint_from_materials(bible or None, [{"volume": "第一卷", "chapters": []}], [], length_type="long")
-            bp["spec"]["total_chapters"] = len(nodes)
-            bp["progress"]["written_chapters"] = 0
-            bp["progress"]["next_entry"] = "第1章"
-            with SessionLocal() as db:
-                save_story_blueprint(db, story_id, bp)
-                db.commit()
-            # 完整蓝图(LLM)后台生成, 失败保留骨架
-            try:
-                from app.services.blueprint_service import parse_blueprint_materials
-                from app.services.blueprint_service_addon import complete_missing_chapters
-
-                mats = {"总体结构": title, "题材": genre}
-                if description:
-                    mats["简介"] = description
-                if outline_text:
-                    mats["卷章大纲"] = outline_text
-                if bible:
-                    mats["故事圣经"] = str(bible)[:4000]
-                full = await parse_blueprint_materials(mats, cfg, "long")
-                with SessionLocal() as db:
-                    save_story_blueprint(db, story_id, full)
-                    db.commit()
-                with SessionLocal() as db:
-                    await complete_missing_chapters(db, story_id, cfg)
-            except Exception as exc:
-                logger.warning("market 完整蓝图补全失败 story=%s: %s", story_id, exc)
-        except Exception as exc:
-            logger.warning("market 蓝图骨架失败 story=%s: %s", story_id, exc)
-
-        # 3) 创作材料 DNA/节拍表 → CraftDoc
-        try:
-            from app.models.craft_doc import CraftDoc
-            from app.services.craft_material_generator import (
-                build_confirmation_doc, generate_craft_materials,
-            )
-
-            if bible:
-                gen = await generate_craft_materials(cfg, title=title, bible=bible, outline=[])
-                with SessionLocal() as db:
-                    for kind, t, c in (
-                        ("dna", "角色DNA档案", gen.get("dna", "")),
-                        ("beats", "情绪节拍表", gen.get("beats", "")),
-                    ):
-                        if c:
-                            db.add(CraftDoc(user_id=user_id, story_id=story_id, kind=kind, title=t, content=c))
-                    db.add(CraftDoc(
-                        user_id=user_id, story_id=story_id, kind="confirmation",
-                        title="故事规划确认表",
-                        content=build_confirmation_doc(title=title, bible=bible, word_count=0),
-                    ))
-                    db.commit()
-        except Exception as exc:
-            logger.warning("market 创作材料失败 story=%s: %s", story_id, exc)
-    except Exception as exc:
-        logger.warning("market 全套规划补全失败 story=%s: %s", story_id, exc)
-
-
-async def _schedule_candidate_seed(
-    novel_id: str, title: str, description: str, genre: str, outline_text: str
-) -> None:
-    """后台图谱种子（主事件循环 spawn，与 apply-outline 的 seed 同 loop，避免 asyncpg 跨 loop 冲突）。"""
-    try:
-        from app.core.analysis_engine import ensure_analysis_engine_importable
-
-        ensure_analysis_engine_importable()
-        from src.services.graph_seed import seed_candidate_to_graph
-
-        await seed_candidate_to_graph(
-            novel_id,
-            title=title,
-            description=description,
-            genre=genre,
-            outline_text=outline_text,
-        )
-    except Exception as exc:
-        logger.warning("扫榜建书图谱种子失败 story=%s: %s", novel_id, exc)
-
-
-def _build_outline_nodes(outline: str) -> str:
-    """把候选设定文本转成大纲节点 JSON（写入 Story.plots）。
-
-    空文本返回 '[]'；'第N章：…' 行挂根节点下，其余行作为独立节点；
-    纯标题行（如「前 3 章大纲：」）跳过。
-    """
-    from app.services.outline_service import serialize_outline
-
-    lines = [line.strip() for line in (outline or "").splitlines() if line.strip()]
-    nodes: list[dict] = [
-        {"id": "n0", "text": "新书设定（市场扫榜生成）", "order": 0, "parentId": None}
-    ]
-    order = 1
-    chapter_re = re.compile(r"^第([一二三四五六七八九十\d]+)章[:：]\s*(.+)$")
-    heading_re = re.compile(r"^前\s*\d+\s*章大纲[:：]?$")
-    for line in lines:
-        if heading_re.match(line):
-            continue
-        m = chapter_re.match(line)
-        if m:
-            nodes.append({
-                "id": f"n{order}",
-                "text": f"第{m.group(1)}章：{m.group(2)}",
-                "order": order,
-                "parentId": "n0",
-            })
-        else:
-            nodes.append({"id": f"n{order}", "text": line, "order": order, "parentId": None})
-        order += 1
-    return serialize_outline(nodes)

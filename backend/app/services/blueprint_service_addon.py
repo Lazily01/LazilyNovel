@@ -61,13 +61,19 @@ async def complete_missing_chapters(
     progress = bp.get("progress") or {}
     written = int(progress.get("written_chapters") or 0)
 
-    # 收集缺失卷：卷纲（goal/climax）缺失、或卷内存在未写空章
+    # 收集缺失卷：只把「章纲缺失」当作需要 LLM 补全的信号。
+    #
+    # 2026-09 真实链路回归：蓝图 LLM 常不输出卷级 goal/climax（模型不严格遵循
+    # schema），但 100 章章纲是齐的。旧判定把 goal 缺失也算作缺失，于是每次
+    # 建书都白跑一次 10k token 的补全调用（实测 20 分钟以上才结束）。
+    # 卷级 goal 只用于写章锚点的一行「本卷目标」，缺失不阻断写作，不值得为此
+    # 触发重调用。需要补章纲时，那一次调用会顺带把 goal/climax 一起补上。
     missing: list[dict] = []
     for act in bp.get("acts") or []:
         vols = act.get("volumes") or []
         if vols:
             for vol in vols:
-                if not vol.get("goal") or not vol.get("climax") or _plain(vol.get("chapters"), written):
+                if _plain(vol.get("chapters"), written):
                     rng = vol.get("range") or [0, 0]
                     missing.append({
                         "name": str(vol.get("name") or act.get("name") or ""),
@@ -76,7 +82,7 @@ async def complete_missing_chapters(
                     })
         else:
             rng = act.get("range") or [0, 0]
-            if not act.get("goal") or not act.get("climax") or _plain(act.get("chapters"), written):
+            if _plain(act.get("chapters"), written):
                 missing.append({
                     "name": str(act.get("name") or ""),
                     "range": rng,

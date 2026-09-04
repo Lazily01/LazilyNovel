@@ -105,6 +105,14 @@ class PipelineMixin:
             logger.error("Analysis loop crashed for task %s: %s", task_id, e, exc_info=True)
             try:
                 await analysis_task_store.update_task_status(task_id, "completed_with_errors")
+                # 崩溃详情落库：只有状态没有详情，排查只能靠翻日志
+                _err_type, _err_msg = _classify_error(e)
+                await analysis_task_store.append_timing_errors(task_id, [{
+                    "stage": "loop_crash",
+                    "error_type": _err_type,
+                    "error": _err_msg[:500],
+                    "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                }])
                 await manager.broadcast(novel_id, {"type": "task_status", "status": "completed_with_errors"})
             except Exception:
                 logger.exception("Failed to mark crashed task %s as completed_with_errors", task_id)
@@ -130,6 +138,8 @@ class PipelineMixin:
         _analysis_start_ms = int(time.time() * 1000)
         # Track chapters that failed during this run (for auto-retry)
         _failed_in_run: list[dict] = []
+        # Error details for timing_summary (completed_with_errors 必须可查因)
+        _run_errors: list[dict] = []
         # Quality tracking
         _quality_stats = {"truncated_count": 0, "segmented_count": 0, "total_segments": 0}
 
@@ -524,6 +534,10 @@ class PipelineMixin:
                     error_msg=err_msg, error_type=err_type,
                 )
                 _failed_in_run.append({**chapter, "error_type": err_type})
+                _run_errors.append({
+                    "chapter": chapter_num, "stage": "extract",
+                    "error_type": err_type, "error": err_msg[:200],
+                })
                 await manager.broadcast(novel_id, {
                     "type": "chapter_done",
                     "chapter": chapter_num,
@@ -543,6 +557,10 @@ class PipelineMixin:
                     error_msg=err_msg, error_type=err_type,
                 )
                 _failed_in_run.append({**chapter, "error_type": err_type})
+                _run_errors.append({
+                    "chapter": chapter_num, "stage": "extract",
+                    "error_type": err_type, "error": err_msg[:200],
+                })
                 await manager.broadcast(novel_id, {
                     "type": "chapter_done",
                     "chapter": chapter_num,
@@ -645,6 +663,10 @@ class PipelineMixin:
                         novel_id, retry_num, "failed",
                         error_msg=err_msg, error_type=err_type,
                     )
+                    _run_errors.append({
+                        "chapter": retry_num, "stage": "retry",
+                        "error_type": err_type, "error": err_msg[:200],
+                    })
 
         # ── Persist timing summary ──
         if _chapter_times:
@@ -654,6 +676,9 @@ class PipelineMixin:
                 "min_chapter_ms": min(_chapter_times),
                 "max_chapter_ms": max(_chapter_times),
                 "chapters_processed": len(_chapter_times),
+                # 失败章节详情：completed_with_errors 时可从任务接口直接看到原因
+                "errors": _run_errors,
+                "failed_chapters": sorted({e["chapter"] for e in _run_errors}),
             }
             await analysis_task_store.save_timing_summary(task_id, timing_summary)
 

@@ -1,0 +1,213 @@
+/** 拍板页「规划参数条」：五项参数内联组件（Popover 制，严禁全屏弹窗）。
+ *
+ * 方案B 核心原则：所有参数均为系统推荐值（点开可看推荐理由），拍板前可微调。
+ * 改参数不影响已拍板的设定（参数只影响全书规划的生成方向）。
+ */
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, RotateCcw } from 'lucide-react';
+import {
+  AUDIENCES,
+  GENRES,
+  PLATFORMS,
+  chapterPlanSummary,
+  recommendChapterPlan,
+  withManual,
+  type BenchmarkVolume,
+  type ManualField,
+  type PlanParams,
+  type PlanType,
+} from '../../lib/api/planParams';
+
+const PLAN_TYPES: PlanType[] = ['短篇', '长篇', '短剧'];
+
+interface Props {
+  params: PlanParams;
+  benchmark?: BenchmarkVolume;
+  onChange: (next: PlanParams) => void;
+}
+
+export default function PlanParamsBar({ params, benchmark, onChange }: Props) {
+  const [open, setOpen] = useState<ManualField | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  // 点击外部关闭 Popover
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(null);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [open]);
+
+  const toggle = (f: ManualField) => setOpen((v) => (v === f ? null : f));
+
+  const manualTag = (f: ManualField) =>
+    params.manualFields.includes(f) ? <em className="mk-plan-manual">· 已手动调整</em> : null;
+
+  const setField = (f: ManualField, value: PlanParams[ManualField]) => {
+    onChange(withManual(params, f, value));
+  };
+
+  const setChapterPlan = (patch: Partial<{ chapters: number; wordsPerChapter: number }>) => {
+    const chapterPlan = { ...params.chapterPlan, ...patch };
+    onChange(withManual(params, 'chapterPlan', chapterPlan));
+  };
+
+  const resetChapterPlan = () => {
+    onChange(
+      withManual(params, 'chapterPlan', recommendChapterPlan(benchmark, params.platform, params.genre, params.type)),
+    );
+  };
+
+  const switchType = (t: PlanType) => {
+    // 类型切换：章节规划联动重置为该类型推荐值
+    const chapterPlan = recommendChapterPlan(benchmark, params.platform, params.genre, t);
+    const manual = new Set<ManualField>(params.manualFields);
+    manual.add('type');
+    if (!params.manualFields.includes('chapterPlan')) manual.add('chapterPlan');
+    onChange({ ...params, type: t, chapterPlan, manualFields: [...manual], autoDetected: false });
+    setOpen(null);
+  };
+
+  const chips = (options: string[], current: string, onPick: (v: string) => void) => (
+    <div className="mk-plan-pop" role="dialog" aria-label="选择参数">
+      <div className="mk-plan-pop-t">选择参数</div>
+      <div className="mk-plan-chips">
+        {options.map((o) => (
+          <button
+            key={o}
+            className={`mk-plan-chip${o === current ? ' on' : ''}`}
+            onClick={() => { onPick(o); setOpen(null); }}
+          >
+            {o}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="mk-plan" ref={rootRef}>
+      <span className="mk-plan-tag">改版新增</span>
+      <div className="mk-plan-head">
+        <span className="mk-plan-t">规划参数</span>
+        <span className="mk-plan-d">
+          每项均为系统推荐值（点开可看推荐理由），拍板前可微调 —— 改参数不影响已拍板的设定
+        </span>
+      </div>
+      <div className="mk-plan-row">
+        {/* 作品类型 */}
+        <div className="mk-plan-item">
+          <button className="mk-plan-btn" onClick={() => toggle('type')}>
+            <span className="k">作品类型</span>
+            <span className="v">{params.type}</span>
+            <span className="caret">▼</span>
+          </button>
+          {manualTag('type')}
+          {open === 'type' && (
+            <div className="mk-plan-pop" role="dialog" aria-label="选择作品类型">
+              <div className="mk-plan-pop-t">选择作品类型（短剧请从工作台创建）</div>
+              <div className="mk-plan-chips">
+                {PLAN_TYPES.map((t) => (
+                  <button
+                    key={t}
+                    className={`mk-plan-chip${t === params.type ? ' on' : ''}`}
+                    disabled={t === '短剧'}
+                    title={t === '短剧' ? '短剧请从工作台「从零建书」创建' : undefined}
+                    onClick={() => switchType(t)}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 章节规划 */}
+        <div className="mk-plan-item">
+          <button className="mk-plan-btn" onClick={() => toggle('chapterPlan')}>
+            <span className="k">章节规划</span>
+            <span className="v">
+              {params.type === '短剧'
+                ? `${params.chapterPlan.chapters} 集 × ${params.chapterPlan.wordsPerChapter}字`
+                : `${params.chapterPlan.chapters} 章 × ${params.chapterPlan.wordsPerChapter}字`}
+            </span>
+            <span className="caret">▼</span>
+          </button>
+          {manualTag('chapterPlan')}
+          {open === 'chapterPlan' && (
+            <div className="mk-plan-pop mk-plan-pop-wide" role="dialog" aria-label="章节规划">
+              <div className="mk-plan-reason">{params.chapterPlan.reason}</div>
+              <div className="mk-plan-inputs">
+                <label>
+                  <span>{params.type === '短剧' ? '集数' : '章节数'}</span>
+                  <input
+                    type="number"
+                    min={10}
+                    max={params.type === '短剧' ? 500 : 2000}
+                    value={params.chapterPlan.chapters}
+                    onChange={(e) => setChapterPlan({ chapters: Math.max(10, Number(e.target.value) || 10) })}
+                  />
+                </label>
+                <label>
+                  <span>{params.type === '短剧' ? '每集字数' : '每章字数'}</span>
+                  <input
+                    type="number"
+                    min={300}
+                    max={6000}
+                    step={100}
+                    value={params.chapterPlan.wordsPerChapter}
+                    onChange={(e) => setChapterPlan({ wordsPerChapter: Math.max(300, Number(e.target.value) || 300) })}
+                  />
+                </label>
+              </div>
+              <div className="mk-plan-calc">{chapterPlanSummary(params.chapterPlan, params.type)}</div>
+              <button className="mk-plan-reset" onClick={() => { resetChapterPlan(); }}>
+                <RotateCcw size={12} /> 恢复系统推荐
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* 平台 / 赛道 */}
+        <div className="mk-plan-item">
+          <button className="mk-plan-btn" onClick={() => toggle('platform')}>
+            <span className="k">平台 / 赛道</span>
+            <span className="v">{params.platform}</span>
+            <ChevronDown size={12} className="caret" />
+          </button>
+          {manualTag('platform')}
+          {open === 'platform' && chips(PLATFORMS, params.platform, (v) => setField('platform', v))}
+        </div>
+
+        {/* 题材 */}
+        <div className="mk-plan-item">
+          <button className="mk-plan-btn" onClick={() => toggle('genre')}>
+            <span className="k">题材</span>
+            <span className="v">{params.genre}</span>
+            <ChevronDown size={12} className="caret" />
+          </button>
+          {manualTag('genre')}
+          {open === 'genre' && chips(GENRES, params.genre, (v) => setField('genre', v))}
+        </div>
+
+        {/* 读者 */}
+        <div className="mk-plan-item">
+          <button className="mk-plan-btn" onClick={() => toggle('audience')}>
+            <span className="k">读者</span>
+            <span className="v">{params.audience}</span>
+            <ChevronDown size={12} className="caret" />
+          </button>
+          {manualTag('audience')}
+          {open === 'audience' && chips(AUDIENCES, params.audience, (v) => setField('audience', v))}
+        </div>
+      </div>
+      <div className="mk-plan-foot">
+        参数只影响全书规划的生成方向；切到别的候选时，参数保持不变。
+        「章节规划」= 章节数 × 每章字数，由对标体量与平台惯例推算，直接决定大纲的卷章切分与更新节奏。
+      </div>
+    </div>
+  );
+}

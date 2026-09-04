@@ -107,9 +107,17 @@ class AnthropicClient:
         content_blocks = data.get("content", [])
         if not content_blocks:
             raise LLMError("Empty content in Anthropic API response")
-        content: str = content_blocks[0].get("text", "")
+        # thinking 模式下 content_blocks[0] 可能是 thinking block（无 text 字段），
+        # 正文 text 可能分散在多个 block —— 与主应用 text_model 一致，拼接全部 text block。
+        content: str = "".join(
+            block.get("text", "") for block in content_blocks if block.get("type") == "text"
+        )
         if not content:
-            raise LLMError("Empty text in Anthropic API response")
+            raise LLMError(
+                "Empty text in Anthropic API response "
+                f"(block types: {[b.get('type') for b in content_blocks]}; "
+                f"stop_reason: {data.get('stop_reason')})"
+            )
 
         stop_reason = data.get("stop_reason", "")
 

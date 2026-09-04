@@ -270,12 +270,20 @@ async def get_story_world_state(story_id: int, last_n: int | None = None) -> dic
                 "summary": "",
                 "abilities": [],
                 "appearances": 0,
+                "latest": "",
             })
             entry["appearances"] += 1
             for ab in c.abilities_gained:
                 entry["abilities"].append(f"{ab.dimension or '能力'}：{ab.name}")
             if c.appearance:
-                entry["summary"] = c.appearance.strip()
+                ap = c.appearance.strip()
+                if ap:
+                    # 保序累积而非覆盖：设定章种子（性格/动机）与后续章节抽取的
+                    # 外貌/状态都要保留——此前直接赋值，第 1 章的外貌描写会把
+                    # 圣经种子的角色设定整条顶掉（回归：story #94 沈确）。
+                    if ap not in entry["summary"]:
+                        entry["summary"] = f"{entry['summary']}；{ap}" if entry["summary"] else ap
+                    entry["latest"] = ap  # current_state 语义：最新一次外貌/状态
 
     characters = []
     for name, e in people.items():
@@ -285,11 +293,13 @@ async def get_story_world_state(story_id: int, last_n: int | None = None) -> dic
         if e["abilities"]:
             parts.append("；".join(e["abilities"][:3]))
         summary = "；".join(parts)
+        # 长篇防膨胀：累积摘要封顶（种子设定在最前，最不容易被截掉）
+        summary = summary[:600]
         attrs = {
             "role_type": "",
             "personality": "",
             "motivation": "",
-            "current_state": e["summary"],
+            "current_state": e["latest"] or e["summary"][:200],
             "appearance_count": e["appearances"],
         }
         characters.append({

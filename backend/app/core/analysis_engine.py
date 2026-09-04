@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import importlib.util
 import sys
 from pathlib import Path
 
@@ -18,9 +19,20 @@ _ENGINE_ROOT = Path(__file__).resolve().parent.parent.parent / "analysis_engine"
 
 
 def ensure_analysis_engine_importable() -> Path:
-    """确保 `import src.*` 可用并注入业务能力。幂等，进程内全局生效。"""
-    if str(_ENGINE_ROOT) not in sys.path:
-        sys.path.insert(0, str(_ENGINE_ROOT))
+    """确保 `import src.*` 可用并注入业务能力。幂等，进程内全局生效。
+
+    双路径策略（温和版打包化改造，零破坏现有 import）：
+      - 优先检测 `src` 是否已被解析为可导入包（开发者执行过
+        `pip install -e ./analysis_engine` 后，setuptools 已通过 .pth/查找器
+        把 analysis_engine/ 暴露到 sys.path）。若 find_spec("src") 命中，
+        说明路径已就位，**直接跳过 sys.path 注入**。
+      - 仅在 `src` 无法解析时，才走"未安装包时的开发兜底"：把
+        analysis_engine/ 目录插入 sys.path，保持旧行为兼容。
+    """
+    if importlib.util.find_spec("src") is None:
+        # 未安装为可导入包时的开发兜底：把引擎目录显式加入 sys.path。
+        if str(_ENGINE_ROOT) not in sys.path:
+            sys.path.insert(0, str(_ENGINE_ROOT))
 
     # 业务能力注入（依赖 app.services，故不能放到模块顶层——import 本模块
     # 的测试环境可能尚未初始化 Fernet SECRET_KEY；放函数内，挂载时执行）

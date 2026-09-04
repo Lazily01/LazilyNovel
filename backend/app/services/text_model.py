@@ -287,14 +287,27 @@ async def _complete_anthropic_messages(
     url = _anthropic_messages_url(cfg)
 
     last_exc: Exception | None = None
-    for attempt in range(1, _STREAM_RETRIES + 2):
+    for attempt in range(1, _COMPLETE_RETRIES + 2):
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
                 resp = await client.post(url, json=body, headers=_anthropic_headers(cfg))
-                if resp.status_code >= 400:
-                    raise UpstreamError(
-                        f"Anthropic API 错误 HTTP {resp.status_code}: {resp.text[:300]}"
+                try:
+                    resp.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    status = resp.status_code
+                    # 非 429 的 4xx 直接转 UpstreamError，不重试
+                    if 400 <= status < 500 and status != 429:
+                        raise UpstreamError(
+                            f"Anthropic API 错误 HTTP {status}: {resp.text[:300]}"
+                        ) from exc
+                    last_exc = exc
+                    logger.warning(
+                        "anthropic complete attempt %d/%d HTTP %d: %s",
+                        attempt, _COMPLETE_RETRIES + 1, status, resp.text[:200],
                     )
+                    if attempt <= _COMPLETE_RETRIES:
+                        await asyncio.sleep(_COMPLETE_BACKOFF[attempt - 1])
+                    continue
                 data = resp.json()
                 _record_usage(cfg, (data.get("usage") or {}).get("input_tokens") or 0,
                               (data.get("usage") or {}).get("output_tokens") or 0)
@@ -305,18 +318,41 @@ async def _complete_anthropic_messages(
                     if block.get("type") == "text"
                 ]
                 return "".join(parts)
+        except httpx.TimeoutException as exc:
+            last_exc = exc
+            logger.warning(
+                "anthropic complete attempt %d/%d timeout: %s",
+                attempt, _COMPLETE_RETRIES + 1, exc,
+            )
+            if attempt <= _COMPLETE_RETRIES:
+                await asyncio.sleep(_COMPLETE_BACKOFF[attempt - 1])
+            continue
+        except asyncio.TimeoutError as exc:
+            last_exc = exc
+            logger.warning(
+                "anthropic complete attempt %d/%d timeout: %s",
+                attempt, _COMPLETE_RETRIES + 1, exc,
+            )
+            if attempt <= _COMPLETE_RETRIES:
+                await asyncio.sleep(_COMPLETE_BACKOFF[attempt - 1])
+            continue
         except httpx.RemoteProtocolError as exc:
             last_exc = exc
             logger.warning(
                 "anthropic complete attempt %d/%d failed: %s",
-                attempt, _STREAM_RETRIES + 1, exc,
+                attempt, _COMPLETE_RETRIES + 1, exc,
             )
-            if attempt <= _STREAM_RETRIES:
-                await asyncio.sleep(_STREAM_RETRY_DELAY)
+            if attempt <= _COMPLETE_RETRIES:
+                await asyncio.sleep(_COMPLETE_BACKOFF[attempt - 1])
             continue
         except UpstreamError:
             raise
-    raise UpstreamError(f"上游连接中断（已重试 {_STREAM_RETRIES} 次）: {last_exc}")
+    if isinstance(last_exc, (httpx.TimeoutException, asyncio.TimeoutError)):
+        raise UpstreamError("上游超时（已重试 2 次）") from last_exc
+    if isinstance(last_exc, httpx.HTTPStatusError):
+        status = last_exc.response.status_code
+        raise UpstreamError(f"上游返回 {status}（已重试 2 次）") from last_exc
+    raise UpstreamError(f"上游连接中断（已重试 2 次）: {last_exc}") from last_exc
 
 
 def _extract_content(delta: dict) -> str:
@@ -343,6 +379,10 @@ def _extract_json_array(raw: str) -> list:
 _STREAM_RETRIES = 2
 _STREAM_RETRY_DELAY = 2.0
 _STREAM_IDLE_TIMEOUT = 60.0  # 连续无有效 token 的秒数
+
+# 非流式调用（complete_chat 等）退避重试：最多 2 次，间隔 0.5s / 1.5s
+_COMPLETE_RETRIES = 2
+_COMPLETE_BACKOFF = (0.5, 1.5)
 
 
 async def _stream_chat_completions(
@@ -511,9 +551,9 @@ async def _complete_with_payload(
     if cfg.is_anthropic:
         return await _complete_anthropic_messages(payload, cfg, timeout=timeout)
 
-    # OpenAI 兼容协议
+    # OpenAI 兼容协议：有限退避重试（5xx / 429 / 超时）
     last_exc: Exception | None = None
-    for attempt in range(1, _STREAM_RETRIES + 2):
+    for attempt in range(1, _COMPLETE_RETRIES + 2):
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
                 resp = await client.post(
@@ -521,23 +561,63 @@ async def _complete_with_payload(
                     json=payload,
                     headers=_auth_headers(cfg),
                 )
-                resp.raise_for_status()
+                try:
+                    resp.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    status = resp.status_code
+                    # 非重试性 4xx（非 429）直接转 UpstreamError，不重试
+                    if 400 <= status < 500 and status != 429:
+                        raise UpstreamError(
+                            f"上游返回 {status}：{resp.text[:300]}"
+                        ) from exc
+                    last_exc = exc
+                    logger.warning(
+                        "complete attempt %d/%d upstream HTTP %d: %s",
+                        attempt, _COMPLETE_RETRIES + 1, status, resp.text[:200],
+                    )
+                    if attempt <= _COMPLETE_RETRIES:
+                        await asyncio.sleep(_COMPLETE_BACKOFF[attempt - 1])
+                    continue
                 data = resp.json()
                 msg = data["choices"][0]["message"]
                 _record_usage_from_openai(cfg, data.get("usage"))
                 return msg.get("content") or ""
+        except httpx.TimeoutException as exc:
+            last_exc = exc
+            logger.warning(
+                "complete attempt %d/%d timeout: %s",
+                attempt, _COMPLETE_RETRIES + 1, exc,
+            )
+            if attempt <= _COMPLETE_RETRIES:
+                await asyncio.sleep(_COMPLETE_BACKOFF[attempt - 1])
+            continue
+        except asyncio.TimeoutError as exc:
+            last_exc = exc
+            logger.warning(
+                "complete attempt %d/%d timeout: %s",
+                attempt, _COMPLETE_RETRIES + 1, exc,
+            )
+            if attempt <= _COMPLETE_RETRIES:
+                await asyncio.sleep(_COMPLETE_BACKOFF[attempt - 1])
+            continue
         except httpx.RemoteProtocolError as exc:
             last_exc = exc
             logger.warning(
-                "complete attempt %d/%d failed: %s",
-                attempt,
-                _STREAM_RETRIES + 1,
-                exc,
+                "complete attempt %d/%d protocol error: %s",
+                attempt, _COMPLETE_RETRIES + 1, exc,
             )
-            if attempt <= _STREAM_RETRIES:
-                await asyncio.sleep(_STREAM_RETRY_DELAY)
+            if attempt <= _COMPLETE_RETRIES:
+                await asyncio.sleep(_COMPLETE_BACKOFF[attempt - 1])
             continue
-    raise UpstreamError(f"上游连接中断（已重试 {_STREAM_RETRIES} 次）: {last_exc}")
+        except UpstreamError:
+            raise
+    # 最终失败：统一转 UpstreamError（HTTP 502 语义）
+    if isinstance(last_exc, (httpx.TimeoutException, asyncio.TimeoutError)):
+        raise UpstreamError("上游超时（已重试 2 次）") from last_exc
+    if isinstance(last_exc, httpx.HTTPStatusError):
+        status = last_exc.response.status_code
+        raise UpstreamError(f"上游返回 {status}（已重试 2 次）") from last_exc
+    raise UpstreamError(f"上游连接中断（已重试 2 次）: {last_exc}") from last_exc
 
 
 async def complete_chat(

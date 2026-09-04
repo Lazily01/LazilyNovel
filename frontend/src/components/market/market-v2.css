@@ -260,3 +260,56 @@ button.mk2-row:hover { background: var(--c-brand-faint); }
 /* 排名页恢复提示条 */
 .mk2-resume { display: flex; align-items: center; gap: 12px; padding: 10px 16px; margin-bottom: 8px; border: 1px dashed var(--c-brand); background: var(--c-brand-faint); border-radius: 10px; }
 .mk2-resume span { flex: 1; font-size: 12.5px; font-weight: 600; color: var(--c-text); }
+
+/* ── 方案B · 规划参数条（推荐制，Popover 微调） ── */
+.mk-plan { position: relative; margin-top: 14px; border: 1.5px solid var(--c-brand); border-radius: 12px; background: var(--c-brand-faint); padding: 13px 16px; }
+.mk-plan-tag { position: absolute; top: -10px; right: 14px; background: var(--c-brand); color: #fff; font-size: 10.5px; padding: 1px 9px; border-radius: 6px; letter-spacing: 0.08em; }
+.mk-plan-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.mk-plan-t { font-weight: 800; color: var(--c-brand-hover); font-size: 13px; }
+.mk-plan-d { font-size: 11.5px; color: var(--c-text-soft); }
+.mk-plan-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.mk-plan-item { position: relative; }
+.mk-plan-btn { display: flex; align-items: center; gap: 7px; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 9px; padding: 7px 12px; font-size: 12.5px; cursor: pointer; transition: border-color 0.18s var(--hv2-ease); }
+.mk-plan-btn:hover { border-color: var(--c-brand); }
+.mk-plan-btn .k { color: var(--c-text-mute); font-size: 11.5px; }
+.mk-plan-btn .v { font-weight: 700; color: var(--c-text); }
+.mk-plan-btn .caret { color: var(--c-text-mute); font-size: 9px; }
+.mk-plan-manual { font-style: normal; font-size: 10.5px; color: var(--hv2-amber); margin-left: 6px; white-space: nowrap; }
+.mk-plan-pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 10px; box-shadow: var(--hv2-shadow-2); padding: 10px; width: 250px; }
+.mk-plan-pop-wide { width: 300px; }
+.mk-plan-pop-t { font-size: 11px; color: var(--c-text-mute); margin-bottom: 8px; }
+.mk-plan-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mk-plan-chip { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--c-border); font-size: 12px; color: var(--c-text-soft); background: var(--c-surface); cursor: pointer; }
+.mk-plan-chip:hover:not(:disabled) { border-color: var(--c-brand); }
+.mk-plan-chip.on { background: var(--c-brand); border-color: var(--c-brand); color: #fff; font-weight: 600; }
+.mk-plan-chip:disabled { opacity: 0.45; cursor: not-allowed; }
+.mk-plan-reason { font-size: 11.5px; line-height: 1.6; color: var(--c-brand-hover); background: var(--c-brand-faint); border-radius: 8px; padding: 8px 10px; margin-bottom: 9px; }
+.mk-plan-inputs { display: flex; gap: 10px; margin-bottom: 8px; }
+.mk-plan-inputs label { flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--c-text-mute); }
+.mk-plan-inputs input { width: 100%; border: 1px solid var(--c-border); border-radius: 8px; padding: 6px 10px; font-size: 13.5px; font-weight: 700; color: var(--c-text); background: var(--c-surface); outline: none; }
+.mk-plan-inputs input:focus { border-color: var(--c-brand); }
+.mk-plan-calc { font-size: 11.5px; line-height: 1.6; color: var(--c-text-soft); background: var(--c-brand-faint); border-radius: 8px; padding: 7px 10px; margin-bottom: 8px; }
+.mk-plan-reset { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; border: 1px dashed var(--c-brand); color: var(--c-brand-hover); border-radius: 8px; padding: 6px; font-size: 12px; background: var(--c-surface); cursor: pointer; }
+.mk-plan-reset:hover { background: var(--c-brand-faint); }
+.mk-plan-foot { font-size: 11px; color: var(--c-text-mute); margin-top: 10px; line-height: 1.6; }
+.mk2-steps-hint { display: block; font-size: 9.5px; color: var(--c-text-mute); font-style: normal; letter-spacing: 0; margin-top: 2px; }
+.mk2-steps i.auto { border-style: dashed; color: var(--hv2-amber); border-color: rgb(180 83 9 / 0.5); }
+
+/* ── 方案B · 全书规划生成面板（页内，不遮挡确认单） ── */
+.mk-plangen { margin-top: 14px; border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface); padding: 16px 18px; }
+.mk-plangen.running { display: flex; align-items: center; gap: 12px; }
+.mk-plangen.running .spin, .mk-plangen .spin { animation: mk-plan-spin 1s linear infinite; }
+@keyframes mk-plan-spin { to { transform: rotate(360deg); } }
+.mk-plangen-label { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.mk-plangen-label b { font-size: 13px; color: var(--c-text); }
+.mk-plangen-label span { font-size: 11.5px; color: var(--c-text-mute); }
+.mk-plangen-cancel { border: 1px solid var(--c-border); border-radius: 8px; padding: 6px 14px; font-size: 12px; color: var(--c-text-soft); background: var(--c-surface); cursor: pointer; }
+.mk-plangen-cancel:hover { border-color: var(--c-text-mute); }
+.mk-plangen.error { font-size: 12.5px; color: #b91c1c; }
+.mk-plangen-head { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; color: #0c8f5f; font-size: 13px; flex-wrap: wrap; }
+.mk-plangen-head span { color: var(--c-text-mute); font-size: 11.5px; }
+.mk-plangen-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 13px; }
+.mk-plangen-item { border: 1px solid var(--c-border); border-radius: 10px; padding: 11px 14px; background: var(--c-surface); }
+.mk-plangen-item .k { display: inline-block; font-size: 10.5px; font-weight: 700; color: var(--hv2-amber); letter-spacing: 0.08em; margin-bottom: 4px; }
+.mk-plangen-item p { font-size: 12px; line-height: 1.7; color: var(--c-text-soft); margin: 0; }
+.mk-plangen .hv2-cta { display: inline-flex; align-items: center; gap: 6px; }

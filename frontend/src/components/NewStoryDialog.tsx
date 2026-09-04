@@ -84,7 +84,14 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
         perspective: draft.perspective,
         audience: draft.audience,
         genre: draft.genre,
-        plots: draft.plots,
+        // 情节标签 → 大纲树顶层节点：plots 已统一为结构化大纲语义，
+        // 裸字符串数组会被后端 parse_outline 丢弃。
+        plots: draft.plots.map((text, i) => ({
+          id: `n_tag${i}`,
+          text,
+          order: i,
+          parentId: null,
+        })),
         moods: draft.moods,
         era: draft.era,
         length_type: lengthType,

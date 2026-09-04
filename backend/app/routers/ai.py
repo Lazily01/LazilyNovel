@@ -2,13 +2,11 @@
 from __future__ import annotations
 
 import asyncio
-import json
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core.background import spawn
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.deps import (
@@ -753,219 +751,38 @@ async def apply_outline(
 ):
     """向导确认后：按大纲创建真实作品（Story+卷+章+圣经+创作材料），返回 story_id。
 
-    创作材料（角色DNA档案/情绪节拍表/确认表）按 novel-writer 规范生成存入
-    craft_docs——一句话建书就得到完整规划文件，写章时由创作材料锚点注入。
+    2026-09 统一管线：落库与后台补全收敛到 story_bootstrap 服务（与市场建书共用），
+    本路由只负责参数校验与响应组装。
     """
     if not payload.outline:
         raise BadRequest("大纲不能为空")
 
-    from shared.models.story import Volume as VolumeModel
+    from app.services.story_bootstrap import create_story_from_outline, spawn_post_bootstrap
 
-    # 向导传中文枚举，归一化为标准枚举值（与 length_type 同策略）
-    audience_raw = (payload.audience or "").strip()
-    audience = {"男频": "male", "女频": "female", "全频": "all"}.get(audience_raw, audience_raw)
-
-    story = Story(
-        user_id=user.id,
-        title=(payload.title or "未命名故事").strip(),
-        description=(payload.premise or "").strip()[:500],
-        genre=(payload.genre or "其他").strip(),
-        audience=audience,
-        # 向导传的是中文「长篇/短篇」，归一化为标准枚举值
-        length_type=("short" if "短" in (payload.length or "") else "long"),
-        style_constraint=(
-            json.dumps({"tone": (payload.style_note or "").strip()}, ensure_ascii=False)
-            if payload.style_note else None
-        ),
+    story, bp_volumes = await create_story_from_outline(
+        db,
+        user,
+        cfg,
+        title=payload.title,
+        premise=payload.premise,
+        genre=payload.genre,
+        audience_raw=payload.audience,
+        length_raw=payload.length,
+        style_note=payload.style_note,
+        outline_vols=payload.outline,
+        bible=payload.bible or None,
+        dna=payload.dna,
+        beats=payload.beats,
     )
-    db.add(story)
-    db.flush()
-
-    # 创建卷（组织结构全部保留），同时把大纲序列化为大纲树存入 story.plots，
-    # 供 AI 对话的 get_story_outline 工具读取（撰写新章节前对齐情节计划）。
-    # 规划与实体分离：大纲/蓝图是「计划」（完整保留），chapters 表只落库
-    # 「真实出现的章」——仅第 1 章作为写作起点，其余章写完一章动态创建
-    # （create_next_chapter 按大纲/蓝图取标题与概要），目录不再刷预建空章。
-    from app.services.outline_service import serialize_outline
-    outline_nodes: list[dict] = []
-    node_order = 0
-    chapter_index = 0
-    bp_volumes: list[dict] = []
-    first_chapter_created = False
-    for vi, vol in enumerate(payload.outline, 1):
-        volume_title = (vol.get("volume") or f"第{vi}卷").strip()
-        v = VolumeModel(
-            story_id=story.id,
-            title=volume_title,
-            volume_number=vi,
-        )
-        db.add(v)
-        db.flush()
-        vid = f"n_v{vi}"
-        outline_nodes.append({"id": vid, "text": volume_title, "order": node_order, "parentId": None})
-        node_order += 1
-        bp_vol = {"volume": volume_title, "chapters": []}
-        bp_volumes.append(bp_vol)
-        for ch in vol.get("chapters", []):
-            chapter_index += 1
-            from shared.models.chapter import Chapter as ChapterModel
-            ch_name = (ch.get("name") or f"第{chapter_index}章").strip()
-            ch_summary = (ch.get("summary") or "").strip()
-            if not first_chapter_created:
-                c = ChapterModel(
-                    user_id=user.id,
-                    story_id=story.id,
-                    volume_id=v.id,
-                    chapter_number=chapter_index,
-                    title=ch_name,
-                    novel_content="",
-                    content_source="manual",
-                )
-                db.add(c)
-                first_chapter_created = True
-            outline_nodes.append({
-                "id": f"n_v{vi}_c{chapter_index}",
-                "text": f"{ch_name}：{ch_summary}" if ch_summary else ch_name,
-                "order": node_order,
-                "parentId": vid,
-            })
-            node_order += 1
-            bp_vol["chapters"].append({"number": chapter_index, "name": ch_name, "summary": ch_summary})
-    if outline_nodes:
-        story.plots = serialize_outline(outline_nodes)
-
-    # 故事圣经落库：AnalysisResult(story_bible)——写引擎每章写作时读取注入，
-    # 是全书的设定地基（图谱事实层随章节累积，圣经保证起点质量）。
-    if payload.bible:
-        from app.models.analysis_result import AnalysisResult
-
-        bible_text = json.dumps(payload.bible, ensure_ascii=False)
-        summary = (payload.bible.get("core_conflict") or "故事设定")[:80]
-        db.add(AnalysisResult(
-            story_id=story.id,
-            chapter_id=None,
-            analysis_type="story_bible",
-            summary=summary,
-            payload=bible_text,
-            findings_count=0,
-        ))
-
-    # 创作蓝图：向导素材（圣经+大纲）零 LLM 落库——一句话建书就有蓝图
-    from app.services.blueprint_service import blueprint_from_materials
-    from app.services import blueprint_service as _bp_svc
-
-    _bp_wc = None
-    if isinstance(payload.bible, dict):
-        _wc = payload.bible.get("word_count")
-        if isinstance(_wc, (int, float)) and _wc > 0:
-            _bp_wc = int(_wc)
-    _bp = blueprint_from_materials(
-        payload.bible or None,
-        bp_volumes,
-        [],
+    # 后台补全（完整蓝图→卷章补全→图谱种子）：登记任务可观测，不再裸 spawn
+    spawn_post_bootstrap(
+        story.id,
+        user.id,
+        cfg,
+        bible=payload.bible or None,
+        bp_volumes=bp_volumes,
         length_type=story.length_type or "long",
-        target_words=_bp_wc,
     )
-    _bp["spec"]["total_chapters"] = chapter_index
-    _bp["progress"]["written_chapters"] = 0
-    _bp["progress"]["next_entry"] = "第1章"
-    if bp_volumes and bp_volumes[0]["chapters"]:
-        _bp["progress"]["current_volume"] = bp_volumes[0]["volume"]
-    _bp_svc.save_story_blueprint(db, story.id, _bp)
-
-    # 一句话建书 → 完整蓝图：后台 AI 整理（圣经+大纲 → 10区块全量），失败静默保留骨架
-    async def _spawn_full_blueprint():
-        from app.core.database import SessionLocal as _SL
-        from app.services.blueprint_service import parse_blueprint_materials
-
-        try:
-            bible_txt = json.dumps(payload.bible, ensure_ascii=False) if payload.bible else ""
-            outline_txt = "\n\n".join(
-                f"### {v.get('volume', '')}\n" + "\n".join(
-                    f"- {c.get('name', '')}：{c.get('summary', '')}"
-                    for c in (v.get("chapters") or []) if isinstance(c, dict)
-                )
-                for v in bp_volumes if isinstance(v, dict)
-            )
-            mats: dict[str, str] = {}
-            if bible_txt:
-                mats["总体结构"] = bible_txt
-            if outline_txt:
-                mats["卷章大纲"] = outline_txt
-            if not mats:
-                return
-            full = await parse_blueprint_materials(mats, cfg, story.length_type or "long")
-            with _SL() as _db:
-                _bp_svc.save_story_blueprint(_db, story.id, full)
-                _db.commit()
-            logger.info("建书后完整蓝图已生成 story=%s", story.id)
-        except Exception as _exc:  # noqa: BLE001 失败保留骨架，不阻塞建书
-            logger.warning("建书完整蓝图生成失败 story=%s: %s", story.id, _exc)
-
-    spawn(_spawn_full_blueprint(), name=f"blueprint-full-{story.id}")
-
-    # 创作材料生成（novel-writer 规范）：角色DNA档案 + 情绪节拍表 + 确认表。
-    # 失败静默降级（材料可之后在工作流页手动补），不阻断建书。
-    from app.models.craft_doc import CraftDoc
-    from app.services.craft_material_generator import (
-        build_confirmation_doc,
-        generate_craft_materials,
-    )
-
-    word_count = int(payload.bible.get("word_count") or 0)
-    db.add(CraftDoc(
-        user_id=user.id,
-        story_id=story.id,
-        kind="confirmation",
-        title="故事规划确认表",
-        content=build_confirmation_doc(
-            title=story.title, bible=payload.bible, word_count=word_count
-        ),
-    ))
-    materials = {
-        "dna": payload.dna.strip(),
-        "beats": payload.beats.strip(),
-    }
-    # 向导没传（旧流程/直接调用）：服务端生成
-    if not materials["dna"] or not materials["beats"]:
-        gen = await generate_craft_materials(
-            cfg,
-            title=story.title,
-            bible=payload.bible,
-            outline=payload.outline,
-        )
-        if not materials["dna"]:
-            materials["dna"] = gen.get("dna", "")
-        if not materials["beats"]:
-            materials["beats"] = gen.get("beats", "")
-    for kind, title in (("dna", "角色DNA档案"), ("beats", "情绪节拍表")):
-        content = materials.get(kind)
-        if content:
-            db.add(CraftDoc(
-                user_id=user.id,
-                story_id=story.id,
-                kind=kind,
-                title=title,
-                content=content,
-            ))
-
-    db.commit()
-
-    # 图谱种子（世界观即圣经）：把故事圣经直接写入分析引擎图谱（第0章设定事实），
-    # 世界观页立刻有内容，AI 写章从图谱读设定——单一事实源。
-    # 失败静默降级（圣经仍落库可兜底），不阻断建书。
-    if payload.bible:
-        spawn(_seed_bible_to_graph(str(story.id), payload.bible), name="seed-bible-graph")
-
-    # 卷纲/章纲补全：一句话建书的蓝图骨架卷级 goal/climax 为空——
-    # 建书时同步补全一次（LLM），保证新书蓝图完整（卷纲+未写章纲）；失败静默降级。
-    try:
-        from app.services.blueprint_service_addon import complete_missing_chapters
-
-        await complete_missing_chapters(db, story.id, cfg)
-    except Exception as exc:  # noqa: BLE001 补全失败不阻断建书
-        logger.warning("卷纲补全失败 story=%s: %s", story.id, exc)
-        db.rollback()
 
     # chapter_count：实际落库章数（规划与实体分离——只建第 1 章，规划在大纲/蓝图）
     from shared.models.chapter import Chapter as ChapterModelCount
@@ -974,16 +791,3 @@ async def apply_outline(
         db.query(ChapterModelCount).filter(ChapterModelCount.story_id == story.id).count()
     )
     return {"story_id": story.id, "chapter_count": actual_chapters}
-
-
-async def _seed_bible_to_graph(novel_id: str, bible: dict) -> None:
-    """调用分析引擎的图谱种子（后台执行，不阻塞建书响应）。"""
-    try:
-        from app.core.analysis_engine import ensure_analysis_engine_importable
-
-        ensure_analysis_engine_importable()
-        from src.services.graph_seed import seed_bible_to_graph
-
-        await seed_bible_to_graph(novel_id, bible)
-    except Exception as exc:
-        logger.warning("图谱种子执行失败 story=%s: %s", novel_id, exc)

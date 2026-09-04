@@ -43,7 +43,8 @@ def create_story(
         perspective=body.perspective or "third",
         audience=body.audience or "all",
         genre=body.genre or "",
-        plots=dump_str_list(body.plots),
+        # plots 已是 JSONB/JSON 列：直接存数组（moods 仍为 Text JSON 字符串）
+        plots=list(body.plots or []),
         moods=dump_str_list(body.moods),
         era=body.era or "",
     )
@@ -111,7 +112,8 @@ def update_story(
     if body.genre is not None:
         story.genre = body.genre
     if body.plots is not None:
-        story.plots = dump_str_list(body.plots)
+        # plots 已是 JSONB/JSON 列：直接存数组
+        story.plots = list(body.plots)
     if body.moods is not None:
         story.moods = dump_str_list(body.moods)
     if body.era is not None:

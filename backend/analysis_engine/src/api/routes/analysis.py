@@ -167,6 +167,10 @@ async def get_latest_task(novel_id: str):
     service = get_analysis_service()
     if task["status"] in ("running", "paused"):
         timing = service.get_live_timing(novel_id)
+    else:
+        # 终态：透出落库的 timing_summary（含 errors 详情 / failed_chapters），
+        # completed_with_errors 不再只有状态没有原因
+        timing = task.get("timing_summary") or None
     retry_progress = service.get_retry_progress(novel_id)
 
     failed_chapters = await analysis_task_store.get_failed_chapters(novel_id)

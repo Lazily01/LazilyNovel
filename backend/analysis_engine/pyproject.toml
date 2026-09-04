@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lazilynovel-analysis-engine"
+version = "0.1.0"
+description = "LazilyNovel 分析引擎（以 src.* 形式导入的独立分析包）"
+requires-python = ">=3.10"
+
+# 仅打包，不引入额外运行时依赖：引擎运行所需依赖由主应用 backend 统一提供。
+dependencies = []
+
+# 项目根为 analysis_engine/；顶层包 `src` 及其全部子包位于 ./src 之下。
+# find 仅拾取含 __init__.py 的目录（data/、scripts/ 非包，自动排除）。
+[tool.setuptools.packages.find]
+where = ["."]
+
+[tool.setuptools.package-data]
+# 开发期走 editable 安装，源码直读即可；此处兜底声明便于将来非 editable 安装。
+"*" = ["*.json", "*.yaml", "*.yml", "*.txt", "*.md"]

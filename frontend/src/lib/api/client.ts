@@ -149,7 +149,52 @@ export interface SseStreamOptions extends Omit<RequestOptions, 'method'> {
   signal?: AbortSignal;
 }
 
+/** 断流重连的最大重试次数与退避（第 1 次等 1s，第 2 次等 2s） */
+const SSE_MAX_RETRY = 2;
+
+/**
+ * 断流是否值得重试。
+ * - 用户主动中止 / 连接超时：不重试（是预期行为）
+ * - 4xx：请求本身有问题（未登录、欠费、参数错），重试只会重复报错和重复弹全局 toast
+ */
+function isRetriableSseError(err: unknown): boolean {
+  const name = (err as Error | null)?.name;
+  if (name === 'AbortError' || name === 'TimeoutError') return false;
+  if (err instanceof ApiError && err.status >= 400 && err.status < 500) return false;
+  return true;
+}
+
+/**
+ * SSE 流（带保守重连）。
+ *
+ * 重连策略刻意保守：**只在本次调用还没吐出过任何事件时**才重连（最多 2 次，退避 1s/2s）。
+ * 一旦已经收到过数据，断流就按原行为直接抛错——服务端不支持 Last-Event-ID 续传，
+ * 重连等于从头再生成一遍，正文会重复拼接，宁可报错让用户重试。
+ * 所以这里只兜「连上就掉/首字节前就断」这类纯连接抖动。
+ */
 export async function* streamSse(
+  path: string,
+  opts: SseStreamOptions = {},
+): AsyncGenerator<SseEvent, void, undefined> {
+  let received = false;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      for await (const ev of streamSseOnce(path, opts)) {
+        received = true;
+        yield ev;
+      }
+      return;
+    } catch (err) {
+      if (received || attempt >= SSE_MAX_RETRY || opts.signal?.aborted || !isRetriableSseError(err)) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+    }
+  }
+}
+
+/** 单次 SSE 连接：建连 → 读流 → 按事件边界切块 yield（重连逻辑在 streamSse 里）。 */
+async function* streamSseOnce(
   path: string,
   opts: SseStreamOptions = {},
 ): AsyncGenerator<SseEvent, void, undefined> {

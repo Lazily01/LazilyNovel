@@ -17,6 +17,7 @@ from shared.models.chapter import Chapter
 from shared.models.story import Story, StoryAssetGroup, Volume
 from app.models.usage import UsageLog
 from app.services.chapter_text import count_content_words
+from app.services.outline_service import parse_outline
 from app.services.paths import (
     asset_group_ref_dir,
     chapter_ref_dir,
@@ -187,7 +188,9 @@ def serialize_story(
         "perspective": story.perspective or "third",
         "audience": story.audience or "all",
         "genre": story.genre or "",
-        "plots": parse_str_list(story.plots),
+        # plots 是结构化大纲树（[{id,text,order,parentId}]），不能走 parse_str_list
+        # （它只保留 str 项，JSONB 迁移后会把整棵树过滤成空数组）
+        "plots": parse_outline(story.plots),
         "moods": parse_str_list(story.moods),
         "era": story.era or "",
         "created_at": story.created_at,

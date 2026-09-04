@@ -64,6 +64,8 @@ export interface Candidate {
   golden_finger: string;
   supporting: string;
   chapters: string[];
+  /** 展示级防抄袭相似度（候选 vs 标杆，0~1）。embedding 不可用/失败时为空。 */
+  similarity?: number | null;
 }
 
 export interface CandidatesResponse {
@@ -104,15 +106,16 @@ export function submitMarketDissect(book: BookDetail): Promise<{ task_id: string
 export function submitMarketCandidates(body: {
   book_title: string;
   book_author: string;
+  book_intro?: string;
   dissection: Dissection;
   candidate_count?: number;
 }): Promise<{ task_id: string; status: string }> {
   return request('/api/market/candidates', { method: 'POST', body });
 }
 
-/** 查询后台任务状态（拆解/候选共用）。 */
-export function getMarketTask(taskId: string): Promise<AsyncTask> {
-  return request(`/api/tasks/${taskId}`);
+/** 查询后台任务状态（拆解/候选共用）。signal 用于组件卸载时中止轮询。 */
+export function getMarketTask(taskId: string, signal?: AbortSignal): Promise<AsyncTask> {
+  return request(`/api/tasks/${taskId}`, { signal });
 }
 
 export function createStoryFromCandidate(payload: {

@@ -73,6 +73,32 @@ export default function ForeshadowingPage() {
     return `隔 ${age} 章`
   }, [totalChapters])
 
+  // ── 回收节奏提醒：网文节奏经验值，隔章越久烂尾风险越高 ──
+  const WARN_AGE = 8
+  const URGENT_AGE = 15
+
+  const rhythmOf = useCallback(
+    (f: ForeshadowingItem): { level: "warn" | "urgent"; text: string } | null => {
+      if (f.status !== "pending" || !totalChapters) return null
+      // 设定类（来自圣经种子、正文还没埋）：提醒尽快落进正文
+      if (f.first_chapter === 0) {
+        return totalChapters >= 5
+          ? { level: "warn", text: `已写 ${totalChapters} 章，仍停留在计划未埋设` }
+          : null
+      }
+      const age = totalChapters - f.last_chapter
+      if (age >= URGENT_AGE) return { level: "urgent", text: `已隔 ${age} 章未回收，警惕烂尾` }
+      if (age >= WARN_AGE) return { level: "warn", text: `已隔 ${age} 章，考虑安排回收` }
+      return null
+    },
+    [totalChapters],
+  )
+
+  const urgentList = useMemo(
+    () => items.filter((f) => rhythmOf(f)?.level === "urgent"),
+    [items, rhythmOf],
+  )
+
   if (loading && items.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center">
@@ -97,6 +123,17 @@ export default function ForeshadowingPage() {
       </div>
 
       <div className="max-w-3xl mx-auto p-6 space-y-5">
+        {/* 回收节奏警示：有严重逾期伏笔时置顶提醒 */}
+        {urgentList.length > 0 && (
+          <div className="rounded-xl border border-red-200 bg-red-50/60 px-4 py-3">
+            <p className="text-xs leading-relaxed text-red-700">
+              ⏳ 有 <b>{urgentList.length}</b> 条伏笔已隔 {URGENT_AGE} 章以上未回收：
+              {urgentList.slice(0, 3).map((f) => f.name).join("、")}
+              {urgentList.length > 3 ? " 等" : ""}——再不安排回收容易烂尾。
+            </p>
+          </div>
+        )}
+
         {/* 统计卡行（设计稿 S4）：待回收/已回收/已废弃 */}
         <div className="flex gap-2.5">
           {([
@@ -124,14 +161,26 @@ export default function ForeshadowingPage() {
         {planList.length > 0 && (
           <PlanningSection title="规划伏笔（故事圣经计划）">
             <div className="space-y-2">
-              {planList.map((f, i) => (
-                <div key={i} className="rounded-md border border-amber-200/60 bg-[var(--c-surface)] px-3 py-2">
-                  <div className="text-xs font-medium text-stone-800">{f.seed}</div>
-                  <div className="mt-0.5 text-[11px] text-stone-500">
-                    第{f.setup_chapter}章埋 → 第{f.payoff_chapter}章回收：{f.payoff}
+              {planList.map((f, i) => {
+                // 逾期判定：已写章数到达/超过计划回收章
+                const overdue = totalChapters > 0 && f.payoff_chapter != null && totalChapters >= f.payoff_chapter
+                return (
+                  <div key={i} className={cn(
+                    "rounded-md border px-3 py-2",
+                    overdue ? "border-red-200 bg-red-50/40" : "border-amber-200/60 bg-[var(--c-surface)]",
+                  )}>
+                    <div className="text-xs font-medium text-stone-800">{f.seed}</div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-stone-500">
+                      <span>第{f.setup_chapter}章埋 → 第{f.payoff_chapter}章回收：{f.payoff}</span>
+                      {overdue && (
+                        <span className="flex-shrink-0 rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-700">
+                          已过回收点
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </PlanningSection>
         )}
@@ -208,6 +257,7 @@ export default function ForeshadowingPage() {
               {filtered.map((f) => {
                 const cfg = STATUS_CONFIG[f.status] ?? STATUS_CONFIG.dropped
                 const paid = f.status === "paid_off" || f.status === "dropped"
+                const rhythm = rhythmOf(f)
                 return (
                   <div key={f.name} className="relative">
                     {/* 节点圆点 */}
@@ -223,13 +273,21 @@ export default function ForeshadowingPage() {
                           {cfg.label}
                         </span>
                         <span className="font-display text-[15px] font-bold text-stone-900">{f.name}</span>
+                        {rhythm && (
+                          <span className={cn(
+                            "rounded-full px-2 py-0.5 text-[10px] font-medium",
+                            rhythm.level === "urgent" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700",
+                          )}>
+                            ⏳ {rhythm.text}
+                          </span>
+                        )}
                         <span className="ml-auto flex-shrink-0 text-[10px] text-stone-400">
                           {f.first_chapter === 0 ? (
                             <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-amber-700">设定</span>
                           ) : (
                             <>
                               第{f.first_chapter}章{f.last_chapter !== f.first_chapter ? ` - ${f.last_chapter}章` : ""}
-                              {ageText(f.last_chapter) && <span className="ml-1">· {ageText(f.last_chapter)}</span>}
+                              {ageText(f.last_chapter) && !rhythm && <span className="ml-1">· {ageText(f.last_chapter)}</span>}
                             </>
                           )}
                         </span>

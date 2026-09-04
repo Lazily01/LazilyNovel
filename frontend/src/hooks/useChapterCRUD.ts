@@ -146,18 +146,25 @@ export function useChapterCRUD({
         setConfirm(null);
         try {
           await deleteChapter(ch.id);
-          setChapters((prev) => {
-            const remaining = prev.filter((c) => c.id !== ch.id);
-            if (ch.id === currentChapter?.id)
-              setCurrentIdx(Math.min(currentIdx, remaining.length - 1));
-            return remaining;
-          });
+          // H15：不能在 setChapters 的 updater 里调 setCurrentIdx——setCurrentIdx 的 clamp
+          // 读 chaptersRef.current，updater 执行时它还是旧列表，会 clamp 到旧的最后一章。
+          // 所以先用当前 chapters（props）算好删除后的目标下标，再分别更新列表与选中项。
+          const removedIdx = chapters.findIndex((c) => c.id === ch.id);
+          const remaining = chapters.filter((c) => c.id !== ch.id);
+          // 删的是当前章 → 选相邻章：优先原位置的下一章（删除后它顶上来，下标不变），
+          // 删的是末章则退回前一章。删的不是当前章 → 选中的章不变（按 id 重新定位下标）。
+          const targetIdx =
+            ch.id === currentChapter?.id
+              ? Math.min(removedIdx, remaining.length - 1)
+              : remaining.findIndex((c) => c.id === currentChapter?.id);
+          setChapters(remaining);
+          if (targetIdx >= 0) setCurrentIdx(targetIdx);
         } catch (err) {
           toast.error('删除失败', { description: errorMessage(err) });
         }
       },
     });
-  }, [chapters.length, currentChapter, currentIdx, setChapters, setCurrentIdx, setConfirm]);
+  }, [chapters, currentChapter, setChapters, setCurrentIdx, setConfirm]);
 
   const handleReorderChapters = useCallback(async (next: Chapter[]) => {
     if (!story) return;
