@@ -66,3 +66,25 @@ def spawn(coro: Coroutine[Any, Any, Any], *, name: str | None = None) -> Any:
 
 def _reap(task: asyncio.Task) -> None:
     _tasks.discard(task)
+
+
+def cancel_by_name(name: str) -> int:
+    """按协程名取消运行中的后台任务（尽力而为）。
+
+    只能取消事件循环线程内的 asyncio.Task；跨线程 run_coroutine_threadsafe
+    提交的 concurrent.futures.Future 无法安全取消（正在执行的协程无视取消），
+    这里不处理。返回实际发出取消请求的数量。
+    """
+    if not name:
+        return 0
+    hit = 0
+    for t in list(_tasks):
+        try:
+            if t.get_name() == name and not t.done():
+                cancelled = t.cancel()
+                if cancelled:
+                    hit += 1
+        except RuntimeError:
+            # 事件循环已随任务关闭等边缘情况，跳过
+            continue
+    return hit

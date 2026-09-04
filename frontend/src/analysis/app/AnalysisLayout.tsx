@@ -1,34 +1,19 @@
+/**
+ * AnalysisLayout：世界观内所有 novel-scoped 页面的布局壳。
+ *
+ * 2026-09 UI 改版：顶部 9 个平级 tab → 左侧分组导航（按作者心智归组，
+ * 见 AnalysisNav.tsx 顶部注释）。桌面端为「左导航栏 + 右内容列」；
+ * 小屏（<md）降级为顶部身份条 + 横向滚动 chips。
+ * 路由路径不变（/overview /persons /graph ...），仅布局与导航重排。
+ */
 import { useEffect, useState } from "react"
 import { Outlet, useLocation, useNavigate } from "react-router-dom"
 import { ArrowLeft, ScrollText } from "lucide-react"
 import { fetchNovel } from "@/api/client"
 import type { Novel } from "@/api/types"
 
-import { cn } from "@/lib/utils"
+import { NavRail, NavBar, activeNavKey } from "./AnalysisNav"
 
-// ── 顶部导航 ──
-// 主应用已有左侧栏，设定模块用顶部 tab 导航（overflow-x-auto 支持横向滚动）。
-// 页面：总概 / 人物 / 百科 / 伏笔 / 冲突 / 时间线 / 关系图 / 地图 / 势力
-// 「分析」页不再占 Tab：仅当作品未分析时作为引导页显示（见 AnalysisWorkspace）。
-// 大纲（/chapmap）、文风（/style）、场景（/scenes）已迁入实验室，不再占用主导航。
-const NAV_TABS = [
-  { key: "overview", label: "总概", path: "/overview" },
-  { key: "persons", label: "人物", path: "/persons" },
-  { key: "encyclopedia", label: "百科", path: "/encyclopedia" },
-  { key: "foreshadowing", label: "伏笔", path: "/foreshadowing" },
-  { key: "conflicts", label: "冲突", path: "/conflicts" },
-  { key: "timeline", label: "时间线", path: "/timeline" },
-  { key: "graph", label: "关系图", path: "/graph" },
-  { key: "map", label: "地图", path: "/map" },
-  { key: "factions", label: "势力", path: "/factions" },
-] as const
-
-/**
- * Layout wrapper for all novel-scoped pages.
- * 顶部：作品身份条（返回 + 书名 + 同步状态）+ 一行 6 个 tab。
- *
- * 视觉采用主应用（懒人写作）风格：stone 边框 + emerald 高亮。
- */
 export function AnalysisLayout() {
   const location = useLocation()
   const navigate = useNavigate()
@@ -37,12 +22,7 @@ export function AnalysisLayout() {
   // Extract novelId from the URL: /analysis/abc123 → abc123
   const segments = location.pathname.split("/").filter(Boolean)
   const novelId = segments.length >= 2 ? segments[1] : undefined
-
-  // Detect active tab by exact first path segment. Prefix matching
-  // (startsWith) falsely highlighted multiple tabs on nested paths like
-  // /analysis/{id}/map — match "/analysis" vs "/map" exactly instead.
-  const firstSegment = "/" + (segments[0] ?? "")
-  const activeKey = NAV_TABS.find((t) => t.path === firstSegment)?.key ?? ""
+  const activeKey = novelId ? activeNavKey(location.pathname) : ""
 
   useEffect(() => {
     if (!novelId) return
@@ -52,63 +32,58 @@ export function AnalysisLayout() {
   // Don't render the nav bar if novelId is missing (shouldn't happen in practice)
   if (!novelId) return <Outlet />
 
+  const handleNavigate = (path: string) => navigate(`${path}/${novelId}`)
+
+  /** 作品身份块：返回 + 书名 + 章数（导航栏顶部） */
+  const identity = (
+    <div className="flex min-w-0 items-center gap-2.5 px-3 py-3.5">
+      <button
+        onClick={() => navigate("/")}
+        title="返回书架"
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-stone-500 transition hover:bg-stone-100 hover:text-stone-900"
+      >
+        <ArrowLeft size={16} />
+      </button>
+      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--c-brand)] text-white">
+        <ScrollText size={14} />
+      </div>
+      <div className="min-w-0">
+        <div className="font-display truncate text-sm font-bold text-stone-900">
+          {novel?.title ?? "..."}
+        </div>
+        <div className="truncate text-[10px] text-stone-400">
+          {novel ? `${novel.total_chapters} 章 · 设定集` : ""}
+        </div>
+      </div>
+    </div>
+  )
+
   return (
-    <div className="flex h-full flex-col bg-[var(--c-bg)]">
-      {/* 顶栏：作品身份条 + 6 tab 导航（同层） */}
-      <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-stone-200/80 bg-[var(--c-surface)] px-4 py-2">
-        <div className="flex min-w-0 max-w-[40%] items-center gap-2.5 shrink">
-          <button
-            onClick={() => navigate("/")}
-            title="返回书架"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-stone-500 transition hover:bg-stone-100 hover:text-stone-900"
-          >
-            <ArrowLeft size={16} />
-          </button>
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--c-brand)] text-white">
-            <ScrollText size={14} />
-          </div>
-          <div className="min-w-0">
-            <div className="font-display truncate text-sm font-bold text-stone-900">
-              {novel?.title ?? "..."}
-            </div>
-            <div className="truncate text-[10px] text-stone-400">
-              {novel ? `${novel.total_chapters} 章 · 设定集` : ""}
-            </div>
+    <div className="flex h-full bg-[var(--c-bg)]">
+      {/* 桌面端：左侧分组导航栏 */}
+      <aside className="hidden w-44 shrink-0 flex-col border-r border-stone-200/80 bg-[var(--c-surface)] md:flex lg:w-48">
+        {identity}
+        <NavRail novelId={novelId} activeKey={activeKey} onNavigate={handleNavigate} />
+        <div className="shrink-0 border-t border-stone-100 px-4 py-2.5">
+          <div className="flex items-center gap-1.5 text-[10px] text-stone-400">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            已同步
           </div>
         </div>
+      </aside>
 
-        <nav className="flex min-w-0 flex-1 items-center justify-end gap-0.5 overflow-x-auto sm:justify-start sm:pl-4">
-          {NAV_TABS.map((tab) => {
-            const active = activeKey === tab.key
-            return (
-              <button
-                key={tab.key}
-                onClick={() => navigate(`${tab.path}/${novelId}`)}
-                className={cn(
-                  "relative shrink-0 rounded-lg px-3.5 py-1.5 text-[13px] transition whitespace-nowrap",
-                  active
-                    ? "bg-emerald-50 font-semibold text-emerald-800"
-                    : "text-stone-600 hover:bg-stone-50 hover:text-stone-900",
-                )}
-              >
-                {tab.label}
-                {active && (
-                  <span className="absolute inset-x-3 -bottom-[9px] h-[2.5px] rounded-full bg-[var(--c-brand)]" />
-                )}
-              </button>
-            )
-          })}
-        </nav>
-
-        <div className="hidden shrink-0 items-center gap-1.5 text-[10px] text-stone-400 lg:flex">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-          已同步
+      {/* 内容列 */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* 小屏：身份条 + 横向滚动 chips */}
+        <div className="shrink-0 border-b border-stone-200/80 bg-[var(--c-surface)] md:hidden">
+          {identity}
+          <NavBar novelId={novelId} activeKey={activeKey} onNavigate={handleNavigate} />
         </div>
-      </header>
 
-      {/* Page content */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <Outlet />
+        {/* Page content */}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <Outlet />
+        </div>
       </div>
     </div>
   )

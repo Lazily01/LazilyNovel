@@ -29,13 +29,43 @@ def _fit_budget_weighted(parts: list[tuple[str, float]], budget: int) -> str:
 
     parts: [(text, ratio)]，ratio 和为 1。每层截断到 budget*ratio，
     保证蓝图/图谱/圣经/材料各层都至少保底在场——顺序稳定 = 模型注意力稳定。
+
+    2026-09 动态预算增强：层内改「整行装填」——按行保留能放下的整行，
+    只在装不下时截当前行收尾，不再拦腰截断句子（行顺序即重要性顺序，
+    构建方按重要性追加，砍尾不砍头）。
     """
     out: list[str] = []
     for text, ratio in parts:
         cap = int(budget * ratio)
-        if text and cap > 0:
-            out.append(text[:cap])
+        if not text or cap <= 0:
+            continue
+        lines = text.split("\n")
+        kept: list[str] = []
+        used = 0
+        for ln in lines:
+            cost = len(ln) + 1
+            if used + cost <= cap:
+                kept.append(ln)
+                used += cost
+            else:
+                remain = cap - used
+                if remain > 40:
+                    kept.append(ln[:remain])
+                break
+        out.append("\n".join(kept))
     return "\n".join(out)
+
+
+def dynamic_anchor_budget(chapter_number: int | None) -> int:
+    """锚点总预算随章节进度温和扩容：3600 起，每章 +4，4800 封顶。
+
+    千章作品的后期蓝图/图谱事实密度上升，固定预算会让后排层整体被截
+    （评审 P2：静态上限千章信息不足）。+4/章 线性增长约 300 章触顶，
+    成本增幅可控（≤1.2k 字符 ≈ 600 token/章）。
+    """
+    if not chapter_number or chapter_number <= 0:
+        return ANCHOR_BUDGET
+    return min(ANCHOR_BUDGET + 4 * chapter_number, ANCHOR_BUDGET_MAX)
 
 
 # 写前锚点总预算（字符）：四层按优先级竞争，防上下文膨胀
@@ -161,6 +191,8 @@ def _extract_md_section(md: str, heading: str) -> str:
 
 # 卷/章标题里的数字（阿拉伯 + 中文），生成材料时模型两种都会用
 ANCHOR_BUDGET = 3600
+# 长篇后期扩容硬顶（dynamic_anchor_budget 用）：预算随章节进度增长到 4800 封顶
+ANCHOR_BUDGET_MAX = 4800
 def _sorted_children(nodes: list[dict]) -> dict[str | None, list[dict]]:
     """大纲节点按 parentId 分组并排序。"""
     children: dict[str | None, list[dict]] = {}

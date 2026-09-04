@@ -21,23 +21,39 @@ OutlineNode = dict[str, Any]  # {"id": "n1", "text": "...", "order": 0, "parentI
 
 
 def parse_outline(raw: str | list | None) -> list[OutlineNode]:
-    """将 `plots` 字段的原始值解析为大纲节点列表。"""
+    """将 `plots` 字段的原始值解析为大纲节点列表。
+
+    2026-09 起 plots 为 JSONB/JSON 列（ORM 返回 list）；str 分支保留兼容
+    迁移前的旧值与 SQLite 测试环境中的历史字符串。
+
+    注意：plots 历史上被复用过两种语义——
+    - 现行：结构化大纲树 [{id, text, order, parentId}]
+    - 遗留（手工建书对话框）："情节标签" 字符串数组 ["复仇", "逆袭"]
+    后者不是大纲节点，直接交给下游会让 n.get(...) 抛 AttributeError
+    （蓝图生成 / 写章上下文都会遍历节点），这里统一过滤为只保留节点对象。
+    """
     if raw is None:
         return []
     if isinstance(raw, list):
-        return raw
+        return [n for n in raw if isinstance(n, dict)]
+    if not isinstance(raw, str):
+        return []
     try:
         parsed = json.loads(raw)
-        if isinstance(parsed, list):
-            return parsed
-        return []
     except (json.JSONDecodeError, TypeError):
         return []
+    if isinstance(parsed, list):
+        return [n for n in parsed if isinstance(n, dict)]
+    return []
 
 
-def serialize_outline(nodes: list[OutlineNode]) -> str:
-    """将大纲节点列表序列化为 JSON 字符串，存入 plots 字段。"""
-    return json.dumps(nodes, ensure_ascii=False)
+def serialize_outline(nodes: list[OutlineNode]) -> list[OutlineNode]:
+    """将大纲节点列表整理为可入库的 JSON 值（plots 已是 JSONB/JSON 列，直接存数组）。
+
+    历史签名返回 JSON 字符串；JSONB 迁移后返回 list，调用方 `story.plots = serialize_outline(...)`
+    无需改动。仍传给需要字符串的老代码时请自行 json.dumps。
+    """
+    return nodes
 
 
 def _build_generate_payload(story_info: str) -> dict:

@@ -310,7 +310,8 @@ MARKET_CANDIDATES_SYSTEM = """你是资深网文选题策划。基于标杆书�
 MARKET_CANDIDATES_USER = """标杆书的爽感骨架拆解如下：
 {title}（{author}）
 {items_summary}
-{skeleton}
+可迁移的爽感骨架：{skeleton}
+写新书时要避开的问题：{avoid}
 
 请产出 {count} 个新书设定候选。严格输出 JSON 对象：
 {{

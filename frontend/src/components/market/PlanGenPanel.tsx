@@ -1,0 +1,86 @@
+/** 拍板页「全书规划生成」面板：生成中（轮换文案+可取消）/ 生成结果（概要·圣经·大纲摘要）。
+ *
+ * 方案B：点「确认清样」直接生成本书规划，页内展示，不遮挡已拍板的设定。
+ * 「进入写作页」执行 applyOutline 建书并跳转。
+ */
+import { BookOpen, Check, Loader2 } from 'lucide-react';
+import type { WizardOutline } from '../homePage/genWizard/types';
+
+export type PlanGenPhase = 'idle' | 'running' | 'done' | 'error';
+
+interface Props {
+  phase: PlanGenPhase;
+  /** 轮换 loading 文案 */
+  label: string;
+  /** 流式累计字符数 */
+  chars: number;
+  outline: WizardOutline | null;
+  entering: boolean;
+  onEnter: () => void;
+  onCancel: () => void;
+}
+
+export default function PlanGenPanel({ phase, label, chars, outline, entering, onEnter, onCancel }: Props) {
+  if (phase === 'idle') return null;
+
+  if (phase === 'running') {
+    return (
+      <div className="mk-plangen running">
+        <Loader2 size={16} className="spin" />
+        <div className="mk-plangen-label">
+          <b>{label}</b>
+          <span>已生成 {chars.toLocaleString()} 字 · 全程无需再填表</span>
+        </div>
+        <button className="mk-plangen-cancel" onClick={onCancel}>取消</button>
+      </div>
+    );
+  }
+
+  if (phase === 'error') {
+    return (
+      <div className="mk-plangen error">
+        生成失败：可调整参数后重试（已拍板的设定与参数均保留）。
+      </div>
+    );
+  }
+
+  if (!outline) return null;
+  const volSummary = outline.outline
+    .map((v, i) => {
+      const n = v.chapters.length;
+      return `第${i + 1}卷 ${v.volume || ''} · ${n} 章`;
+    })
+    .join(' / ');
+
+  return (
+    <div className="mk-plangen done">
+      <div className="mk-plangen-head">
+        <Check size={16} />
+        <b>全书规划已生成 ·</b>
+        <span>由清样设定 + 规划参数直接生成，可调整后再建书</span>
+      </div>
+      <div className="mk-plangen-grid">
+        <div className="mk-plangen-item">
+          <span className="k">概要</span>
+          <p>{outline.premise || '—'}</p>
+        </div>
+        <div className="mk-plangen-item">
+          <span className="k">圣经（人设 · 金手指规则 · 世界规则）</span>
+          <p>
+            {outline.bible?.protagonist?.name
+              ? `主角 ${outline.bible.protagonist.name}：${outline.bible.protagonist.personality ?? ''}`
+              : '已生成（进入写作页后可完整查看）'}
+          </p>
+        </div>
+        <div className="mk-plangen-item">
+          <span className="k">大纲（卷 / 章框架 · 按规划参数自动切分）</span>
+          <p>{volSummary || '—'}</p>
+        </div>
+      </div>
+      <button className="hv2-cta mk2-sm" onClick={onEnter} disabled={entering}>
+        {entering ? <Loader2 size={14} className="spin" /> : <BookOpen size={14} />}
+        进入写作页 →
+      </button>
+    </div>
+  );
+}

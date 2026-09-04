@@ -65,6 +65,8 @@ class _ProseMode:
             literary=is_literary_platform(platform),
             target_words=await _bible_word_count(ctx.deps.story_id),
             on_chunk=ctx.deps.progress,
+            # 本层自带 best-of-2 机械修订闭环（下方），关闭 writer 内质量门防双重修订烧 token
+            run_quality_gate=False,
         )
         body = (body or "").strip()
         if len(body) < 200:

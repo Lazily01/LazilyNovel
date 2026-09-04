@@ -20,6 +20,8 @@ export type EventType =
   | "view_encyclopedia"
   | "view_foreshadowing"
   | "view_conflicts"
+  | "conflict_jump_text"
+  | "conflict_ai_fix"
   | "view_screenplay"
   | "chat_question"
   | "prescan_start"

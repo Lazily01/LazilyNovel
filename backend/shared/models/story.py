@@ -7,6 +7,7 @@ import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    JSON,
     DateTime,
     ForeignKey,
     Index,
@@ -16,6 +17,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from shared.database import Base
@@ -44,7 +46,11 @@ class Story(Base):
     perspective: Mapped[str | None] = mapped_column(String(20), nullable=True, default="third")
     audience: Mapped[str | None] = mapped_column(String(20), nullable=True, default="all")
     genre: Mapped[str | None] = mapped_column(String(40), nullable=True, default="")
-    plots: Mapped[str | None] = mapped_column(Text, nullable=True, default="")  # JSON 字符串
+    # 大纲树（JSON 数组）：PG 用 JSONB（可 GIN 索引/可查询），SQLite 用 JSON（测试环境）。
+    # 2026-09 从 Text(JSON字符串) 迁移；读取兼容走 outline_service.parse_outline（str/list 双收）。
+    plots: Mapped[list | None] = mapped_column(
+        JSONB().with_variant(JSON(), "sqlite"), nullable=True, default=None
+    )
     moods: Mapped[str | None] = mapped_column(Text, nullable=True, default="")
     era: Mapped[str | None] = mapped_column(String(40), nullable=True, default="")
 

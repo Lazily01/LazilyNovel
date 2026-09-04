@@ -43,6 +43,23 @@ def normalize_blueprint(blueprint: dict) -> dict:
     if blueprint.get("length_type") != "long":
         return blueprint
     for act in blueprint.get("acts") or []:
+        # 字段别名归一：蓝图 LLM 常把「本篇主线」写成 theme 而不是 schema 要求的
+        # line。_chapter_story 读 theme 尚可，但 story_bootstrap 的蓝图幂等判定
+        # 与写章锚点读的是 line —— line 恒空会让「已完整则跳过」失效，每次建书
+        # /重试都白跑一次全量蓝图生成。这里做兜底补齐（theme 保留，不丢信息）。
+        if not act.get("line") and act.get("theme"):
+            act["line"] = str(act["theme"])[:300]
+        # 卷级字段保底：模型常省略 goal / next_entry，下游按契约读会踩 KeyError
+        for vol in act.get("volumes") or []:
+            if not isinstance(vol, dict):
+                continue
+            vol.setdefault("goal", "")
+            vol.setdefault("next_entry", "")
+            vol.setdefault("climax", "")
+            if not vol.get("name"):
+                vol["name"] = str(act.get("name") or "")
+            if not vol.get("range"):
+                vol["range"] = act.get("range") or [0, 0]
         flat = act.get("chapters") or []
         if not flat:
             continue

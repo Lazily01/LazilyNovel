@@ -111,7 +111,9 @@ export default function WriteHubPage({ onSelectStory, onOpenApiKey, onNavigate, 
                   className="wr2-sheet"
                   onClick={() =>
                     mode === 'script'
-                      ? onOpenGenWrite({ prompt: '', genre: '', audience: '', length: '短剧' })
+                      // 读者默认「全频」：与首页一句话入口（CreateBar）保持一致，
+                      // 避免向导「读者必填」校验一进来就卡住
+                      ? onOpenGenWrite({ prompt: '', genre: '', audience: '全频', length: '短剧' })
                       : shelf.openNew(mode)
                   }
                 >

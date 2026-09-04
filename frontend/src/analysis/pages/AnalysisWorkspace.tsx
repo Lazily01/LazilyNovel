@@ -74,7 +74,8 @@ interface Props {
 }
 
 export default function AnalysisWorkspace({ novelId, onBack, onOpenChapter, initialTab }: Props) {
-  const initialPath = (TAB_PATHS[initialTab ?? ''] ?? ((id: string) => `/analysis/${id}`))(novelId);
+  // 默认落在总概页（作者心智第一站）；分析控制台在「数据」组可达
+  const initialPath = (TAB_PATHS[initialTab ?? ''] ?? ((id: string) => `/overview/${id}`))(novelId);
   return (
     <MemoryRouter initialEntries={[initialPath]}>
       <Routes>

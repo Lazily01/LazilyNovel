@@ -11,3 +11,20 @@ export function goPath(url: string) {
 export function goWriteChapter(storyId: number | string, chapter: number) {
   goPath(`/story/${storyId}?chapter=${chapter}`);
 }
+
+/**
+ * 跳转到写作页并预填 AI 修复指令（复用 pendingChatGen 通道）。
+ * WritePage 挂载时读取该任务：自动打开 AI 对话并作为首条消息发送，
+ * 由对话 agent 调 rewrite_chapter 等工具完成修复——闭环不需要后端新端点。
+ */
+export function goFixWithAI(storyId: number | string, chapter: number, message: string) {
+  try {
+    localStorage.setItem('lazilynovel.pendingChatGen', JSON.stringify({
+      storyId: Number(storyId),
+      message,
+    }));
+  } catch {
+    /* 存储失败降级为普通跳转，闭环退化为"跳原文" */
+  }
+  goWriteChapter(storyId, chapter);
+}

@@ -23,9 +23,17 @@ def safe_json_loads(raw: str | None, default: Any = None) -> Any:
         return default
 
 
-def parse_str_list(raw: str | None) -> list[str]:
-    """plots / moods 等存为 JSON 字符串数组的字段统一解析。"""
-    if not raw or not isinstance(raw, str):
+def parse_str_list(raw: str | list | None) -> list[str]:
+    """plots / moods 等存为 JSON 字符串数组的字段统一解析。
+
+    2026-09：plots 迁移为 JSONB/JSON 列后 ORM 直接返回 list，这里同步收 list 输入
+    （仍只保留字符串项，行为与旧字符串解析一致）；moods 等 Text 字段不受影响。
+    """
+    if not raw:
+        return []
+    if isinstance(raw, list):
+        return [x for x in raw if isinstance(x, str)]
+    if not isinstance(raw, str):
         return []
     raw = raw.strip()
     if not raw:

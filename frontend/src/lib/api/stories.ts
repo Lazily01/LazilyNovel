@@ -7,8 +7,10 @@
  *   writingContext.ts - 开写状态卡 / 文风 / 剧本 / 分镜 / 分析结果
  */
 import { request } from './client';
+import type { OutlineNode } from './outlines';
 
 // ─── re-export 子模块 ──────────────────────────────
+export type { OutlineNode };
 export * from './graph';
 export * from './dashboard';
 export * from './importExport';
@@ -26,7 +28,14 @@ export interface StoryMeta {
   perspective?: StoryPerspective;
   audience?: StoryAudience;
   genre?: string;
-  plots?: string[];
+  /**
+   * 结构化大纲树。
+   *
+   * 注意：历史上这里存过「情节标签」字符串数组，现已统一为大纲树语义
+   * （后端 parse_outline 会丢弃非节点项）。手工建书对话框选的情节标签
+   * 会作为顶层节点落成大纲，不再以裸字符串写入。
+   */
+  plots?: OutlineNode[];
   moods?: string[];
   era?: string;
 }

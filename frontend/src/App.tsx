@@ -1,14 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { BookOpenText } from 'lucide-react';
 import type { SidebarKey } from './components/Sidebar';
 import HomeV2 from './components/home/v2/HomeV2';
-import { GenWizardModal } from './components/homePage/GenWizardModal';
 import WritePage from './components/WritePage';
 import WriteHubPage from './components/WriteHubPage';
 import LabPage from './components/LabPage';
-import MarketFlow from './components/market/MarketFlow';
 import WorkflowPage from './components/craft/WorkflowPage';
 import AnalysisBookshelf from './analysis/pages/AnalysisBookshelf';
 import VolumeChapterTree from './components/VolumeChapterTree';
@@ -19,7 +17,7 @@ import WorkspaceHeader from './components/WorkspaceHeader';
 import { createNextChapter, listChapters } from './lib/api';
 import { markStoryDraft } from './lib/api/storyDrafts';
 import { errorMessage } from './lib/errors';
-import { LS_KEYS, lsGetString, lsSetJSON, lsSetString } from './lib/persist';
+import { LS_KEYS, lsGetString, lsRemove, lsSetJSON, lsSetString } from './lib/persist';
 import { applyOutline } from './lib/api/chapters';
 import { getStory } from './lib/api/stories';
 import { useSkin } from './useSkin';
@@ -31,6 +29,27 @@ import {
 import { useChapterCRUD } from './hooks/useChapterCRUD';
 import { useVolumeCRUD } from './hooks/useVolumeCRUD';
 import { useConfirmDialog } from './hooks/useConfirmDialog';
+
+// 首屏体积：建书向导与市场扫榜都是「点进去才用」的重模块，按需加载。
+// GenWizardModal 是具名导出，需手动映射成 default；MarketFlow 本身是默认导出。
+const GenWizardModal = lazy(() =>
+  import('./components/homePage/GenWizardModal').then((m) => ({ default: m.GenWizardModal })),
+);
+const MarketFlow = lazy(() => import('./components/market/MarketFlow'));
+
+/** 加载占位（首屏 loading 与懒加载 Suspense 共用同一套「翻开手稿」风格） */
+function LoadingVeil() {
+  return (
+    <div className="h-screen flex items-center justify-center text-stone-500">
+      <div className="flex flex-col items-center gap-3 animate-float-y">
+        <div className="w-16 h-16 rounded-[1.35rem] bookmark-button flex items-center justify-center">
+          <BookOpenText size={28} className="text-white" />
+        </div>
+        <span className="text-sm text-[#8a7059]">正在翻开你的手稿…</span>
+      </div>
+    </div>
+  );
+}
 
 function App() {
   const isMobile = useIsMobile();
@@ -169,7 +188,20 @@ function App() {
   // AI 写作：向导弹窗（说需求→看概要→确认）→ 落地真实作品 → 进入写作页
   type WizardOutline = import('./components/homePage/GenWizardModal').WizardOutline;
   type WizardScriptOutline = import('./components/homePage/GenWizardModal').WizardScriptOutline;
-  const [genWizard, setGenWizard] = useState<{ prompt: string; genre: string; audience: string; length: string } | null>(null);
+  const [genWizard, setGenWizard] = useState<{
+    prompt: string;
+    genre: string;
+    audience: string;
+    length: string;
+    /** 扫榜候选预填：书名/主角/金手指 */
+    bookTitle?: string;
+    protagonist?: string;
+    goldenFinger?: string;
+    /** 市场拆解参考（爽感骨架+避坑），生成全书规划时注入 */
+    marketContext?: string;
+    /** 扫榜候选云存档 id：建书成功后标记 created */
+    marketDraftId?: number | null;
+  } | null>(null);
 
   const handleOutlineConfirm = async (
     outline: WizardOutline,
@@ -209,10 +241,21 @@ function App() {
       const story = await getStory(story_id);
       // 一句话规划云端快照：确认建书后标记 created
       try {
-        const did = window.localStorage.getItem('lazilynovel.genWizardDraftId');
+        const did = lsGetString(LS_KEYS.genWizardDraftId);
         if (did) {
           await markStoryDraft(Number(did), { status: 'created', story_id });
-          window.localStorage.removeItem('lazilynovel.genWizardDraftId');
+          lsRemove(LS_KEYS.genWizardDraftId);
+        }
+      } catch {
+        /* 标记失败不影响建书 */
+      }
+      // 本地向导草稿也一并清掉：书已建成，草稿使命结束。
+      // 不清的话下次打开向导会误恢复这次的旧表单/旧规划（用户会以为在改新书）。
+      lsRemove(LS_KEYS.genWizardDraft);
+      // 扫榜候选快照：经向导统一管线建书成功后，同样标记已建书
+      try {
+        if (w.marketDraftId) {
+          await markStoryDraft(w.marketDraftId, { status: 'created', story_id });
         }
       } catch {
         /* 标记失败不影响建书 */
@@ -231,18 +274,31 @@ function App() {
     }
   };
 
+  // 向导弹窗节点：首页 / 原稿房 / 市场三个入口共用同一份配置。
+  // 组件已改懒加载，chunk 到达前 fallback 用 null（弹窗本身就是覆盖层，不占位更自然）
+  const genWizardNode = genWizard ? (
+    <Suspense fallback={null}>
+      <GenWizardModal
+        open
+        initialPrompt={genWizard.prompt}
+        genre={genWizard.genre}
+        audience={genWizard.audience}
+        length={genWizard.length}
+        initialExtras={{
+          bookTitle: genWizard.bookTitle,
+          protagonist: genWizard.protagonist,
+          goldenFinger: genWizard.goldenFinger,
+        }}
+        marketContext={genWizard.marketContext}
+        onClose={() => setGenWizard(null)}
+        onConfirm={handleOutlineConfirm}
+      />
+    </Suspense>
+  ) : null;
+
   // ─── Loading ──────────────────────────────────────
   if (nav.loading) {
-    return (
-      <div className="h-screen flex items-center justify-center text-stone-500">
-        <div className="flex flex-col items-center gap-3 animate-float-y">
-          <div className="w-16 h-16 rounded-[1.35rem] bookmark-button flex items-center justify-center">
-            <BookOpenText size={28} className="text-white" />
-          </div>
-          <span className="text-sm text-[#8a7059]">正在翻开你的手稿…</span>
-        </div>
-      </div>
-    );
+    return <LoadingVeil />;
   }
 
   // ─── Home ─────────────────────────────────────────
@@ -258,17 +314,7 @@ function App() {
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
         <UserMenu />
-        {genWizard && (
-          <GenWizardModal
-            open
-            initialPrompt={genWizard.prompt}
-            genre={genWizard.genre}
-            audience={genWizard.audience}
-            length={genWizard.length}
-            onClose={() => setGenWizard(null)}
-            onConfirm={handleOutlineConfirm}
-          />
-        )}
+        {genWizardNode}
       </>
     );
   }
@@ -286,17 +332,7 @@ function App() {
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
         <UserMenu />
-        {genWizard && (
-          <GenWizardModal
-            open
-            initialPrompt={genWizard.prompt}
-            genre={genWizard.genre}
-            audience={genWizard.audience}
-            length={genWizard.length}
-            onClose={() => setGenWizard(null)}
-            onConfirm={handleOutlineConfirm}
-          />
-        )}
+        {genWizardNode}
       </>
     );
   }
@@ -327,21 +363,24 @@ function App() {
     );
   }
 
-  // ─── Market：市场扫榜（扫榜 → 拆解 → 新书设定 → 一键建书） ──
+  // ─── Market：市场扫榜（扫榜 → 拆解 → 候选拍板 → 预填一句话向导走统一规划管线） ──
   if (nav.view === 'market') {
     return (
       <>
-        <MarketFlow
-          onOpenApiKey={() => setApiKeyModalOpen(true)}
-          onNavigate={navigate}
-          onStoryCreated={(story) => {
-            // 建书即写：圣经/蓝图/材料已由后台补全(spawn)，直接进写作页，不再走旧工作流
-            nav.enterStory(story);
-          }}
-        />
+        <Suspense fallback={<LoadingVeil />}>
+          <MarketFlow
+            onOpenApiKey={() => setApiKeyModalOpen(true)}
+            onNavigate={navigate}
+            onBuilt={async (storyId) => {
+              const story = await getStory(storyId);
+              await nav.enterStory(story, 1);
+            }}
+          />
+        </Suspense>
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
         <UserMenu />
+        {genWizardNode}
       </>
     );
   }

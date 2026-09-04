@@ -25,6 +25,7 @@ from ..textutils import (
     _html_to_text,
     _leaf_texts,
     _split_chapter_node,
+    dynamic_anchor_budget,
 )
 
 logger = get_logger("services.conversation_tools.writing")
@@ -97,7 +98,8 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         cold = _build_cold_start_seed(story, chapter_number, leaf_texts)
         if cold:
             anchor_parts.append((cold, 1.0))
-    anchors = _fit_budget_weighted(anchor_parts, ANCHOR_BUDGET)
+    # 动态预算：随章节进度温和扩容（3600 起、+4/章、4800 封顶），千章后期后排层不被整体截掉
+    anchors = _fit_budget_weighted(anchor_parts, dynamic_anchor_budget(chapter_number))
 
     return {
         "story": story,

@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { cn } from "@/lib/utils"
 import { trackEvent } from "@/lib/tracker"
+import { goWriteChapter, goFixWithAI } from "../lib/mainBridge"
 
 interface ConflictItem {
   type: string
@@ -32,6 +33,21 @@ const SEVERITY_CONFIG: Record<string, { label: string; color: string; bg: string
 }
 
 type SeverityFilter = "all" | "严重" | "一般" | "提示"
+
+/** 把冲突条目转成 AI 修复指令（经 pendingChatGen 通道在写作页自动发送） */
+function buildFixMessage(c: ConflictItem): string {
+  const sentence = typeof c.details.sentence === "string" ? c.details.sentence : ""
+  const evidence = c.entity || (typeof c.details.evidence === "string" ? c.details.evidence : "")
+  const lines = [
+    `一致性检查发现第 ${c.chapters.join("、")} 章存在设定冲突：${c.description}`,
+    sentence ? `冲突原句：${sentence}` : "",
+    evidence ? `设定依据：${evidence}` : "",
+  ].filter(Boolean)
+  lines.push(
+    `请先阅读第 ${c.chapters[0]} 章原文与相关设定，然后用 rewrite_chapter 整体重写第 ${c.chapters[0]} 章修复该矛盾：保持主要情节和人物性格不变，使叙述与设定一致，修复后简述改动点。`,
+  )
+  return lines.join("\n")
+}
 
 export default function ConflictsPage() {
   const { novelId } = useParams<{ novelId: string }>()
@@ -86,6 +102,20 @@ export default function ConflictsPage() {
   const toggleExpand = useCallback((idx: number) => {
     setExpandedIdx((prev) => (prev === idx ? null : idx))
   }, [])
+
+  // 闭环①：跳到写作页对应章节看原文
+  const handleJumpToChapter = useCallback((c: ConflictItem) => {
+    if (!novelId || c.chapters.length === 0) return
+    trackEvent("conflict_jump_text")
+    goWriteChapter(Number(novelId), c.chapters[0])
+  }, [novelId])
+
+  // 闭环②：预填 AI 修复指令跳写作页，由对话 agent 调 rewrite_chapter 修复
+  const handleAiFix = useCallback((c: ConflictItem) => {
+    if (!novelId || c.chapters.length === 0) return
+    trackEvent("conflict_ai_fix")
+    goFixWithAI(Number(novelId), c.chapters[0], buildFixMessage(c))
+  }, [novelId])
 
   // 严重度筛选变化时，展开索引指向的冲突会改变，重置展开状态
   useEffect(() => {
@@ -246,18 +276,39 @@ export default function ConflictsPage() {
                     </span>
                   </div>
 
-                  {isExpanded && Object.keys(conflict.details).length > 0 && (
-                    <div className="ml-8 px-3 pb-3 pt-0">
-                      <div className="space-y-1 border-t border-stone-100 pt-2 text-xs text-stone-500">
-                        {conflict.entity && (
-                          <p><span className="font-medium text-stone-600">设定依据:</span> {conflict.entity}</p>
-                        )}
-                        {Object.entries(conflict.details).map(([key, val]) => (
-                          <p key={key}>
-                            <span className="font-medium text-stone-600">{key === "sentence" ? "冲突原句" : key === "issue" ? "冲突说明" : key === "evidence" ? "设定依据" : key}:</span>{" "}
-                            {String(val)}
-                          </p>
-                        ))}
+                  {isExpanded && (
+                    <div className="ml-8 px-3 pb-3 pt-0" onClick={(e) => e.stopPropagation()}>
+                      {Object.keys(conflict.details).length > 0 && (
+                        <div className="space-y-1 border-t border-stone-100 pt-2 text-xs text-stone-500">
+                          {conflict.entity && (
+                            <p><span className="font-medium text-stone-600">设定依据:</span> {conflict.entity}</p>
+                          )}
+                          {Object.entries(conflict.details).map(([key, val]) => (
+                            <p key={key}>
+                              <span className="font-medium text-stone-600">{key === "sentence" ? "冲突原句" : key === "issue" ? "冲突说明" : key === "evidence" ? "设定依据" : key}:</span>{" "}
+                              {String(val)}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                      {/* 检查 → 跳原文 / AI 修复 闭环 */}
+                      <div className="mt-2.5 flex items-center gap-2 border-t border-stone-100 pt-2.5">
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => handleJumpToChapter(conflict)}
+                        >
+                          跳到原文
+                        </Button>
+                        <Button
+                          size="xs"
+                          onClick={() => handleAiFix(conflict)}
+                        >
+                          AI 一键修复
+                        </Button>
+                        <span className="ml-auto text-[10px] text-stone-400">
+                          修复会整体重写该章，旧版本可恢复
+                        </span>
                       </div>
                     </div>
                   )}

@@ -33,6 +33,36 @@ _LOCK = threading.Lock()
 # 内存缓存：{key: (fetched_at, value)}，启动时从磁盘加载
 _CACHE: dict[str, tuple[float, Any]] = {}
 
+# ─── singleflight：防同 key 并发重复实抓七猫（风控风险） ─────────
+# 按缓存 key 各持一把 asyncio.Lock；加锁后再查一次缓存（double-check），
+# miss 才实抓，抓完写缓存。锁字典封顶 64，超出时清理无等待者的锁，
+# 仍满则复用一把全局兜底锁（牺牲并发、保安全）。
+_FETCH_LOCKS: dict[str, "asyncio.Lock"] = {}
+_FETCH_LOCKS_GUARD = threading.Lock()
+_FETCH_LOCK_CAP = 64
+_OVERFLOW_LOCK: "asyncio.Lock | None" = None
+
+
+def _get_fetch_lock(key: str) -> "asyncio.Lock":
+    """获取（或创建）指定 key 的 singleflight 锁，确保锁字典不无限增长。"""
+    with _FETCH_LOCKS_GUARD:
+        lock = _FETCH_LOCKS.get(key)
+        if lock is not None:
+            return lock
+        # 超过上限：先清理无等待者的锁回收空间
+        if len(_FETCH_LOCKS) >= _FETCH_LOCK_CAP:
+            for k in [k for k, l in _FETCH_LOCKS.items() if not l.locked()]:
+                _FETCH_LOCKS.pop(k, None)
+        if len(_FETCH_LOCKS) < _FETCH_LOCK_CAP:
+            lock = asyncio.Lock()
+            _FETCH_LOCKS[key] = lock
+            return lock
+        # 实在超过上限：复用一把全局兜底锁（仍保证串行，最坏仅降低并发度）
+        global _OVERFLOW_LOCK
+        if _OVERFLOW_LOCK is None:
+            _OVERFLOW_LOCK = asyncio.Lock()
+        return _OVERFLOW_LOCK
+
 
 def _load_disk_cache() -> None:
     try:
@@ -100,24 +130,35 @@ async def fetch_rank(
     *, sex: str = "boy", type_: str = "new", time_: str = "date", top: int = 20,
     force: bool = False,
 ) -> dict[str, Any]:
-    """抓榜单。缓存 key 含全部参数；force 绕过缓存。"""
+    """抓榜单。缓存 key 含全部参数；force 绕过缓存读，但仍走同一把锁防并发。"""
     key = f"rank:{sex}:{type_}:{time_}:{top}"
-    if not force:
-        cached = _cache_get(key)
-        if cached is not None:
-            return cached
-    result = await _run_script("rank", f"--sex={sex}", f"--type={type_}", f"--time={time_}", f"--top={top}", "--json")
-    _cache_put(key, result)
-    return result
+    lock = _get_fetch_lock(key)
+    await lock.acquire()
+    try:
+        # double-check：拿到锁后可能已被并发请求填好缓存
+        if not force:
+            cached = _cache_get(key)
+            if cached is not None:
+                return cached
+        result = await _run_script("rank", f"--sex={sex}", f"--type={type_}", f"--time={time_}", f"--top={top}", "--json")
+        _cache_put(key, result)
+        return result
+    finally:
+        lock.release()
 
 
 async def fetch_book(book_id: str, *, chapters: int = 3, force: bool = False) -> dict[str, Any]:
-    """抓书详情 + 前 N 章原文（供预览与拆解）。"""
+    """抓书详情 + 前 N 章原文（供预览与拆解）。force 仍走同一把锁防并发。"""
     key = f"book:{book_id}:{chapters}"
-    if not force:
-        cached = _cache_get(key)
-        if cached is not None:
-            return cached
-    result = await _run_script("book", book_id, f"--chapters={chapters}", "--json")
-    _cache_put(key, result)
-    return result
+    lock = _get_fetch_lock(key)
+    await lock.acquire()
+    try:
+        if not force:
+            cached = _cache_get(key)
+            if cached is not None:
+                return cached
+        result = await _run_script("book", book_id, f"--chapters={chapters}", "--json")
+        _cache_put(key, result)
+        return result
+    finally:
+        lock.release()

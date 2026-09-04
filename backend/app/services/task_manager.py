@@ -17,8 +17,15 @@ from threading import RLock
 
 from app.core.config import BACKEND_DIR
 from app.core.constants import SINGLE_USER_ID
+from app.core.logging import get_logger
+
+logger = get_logger("services.task_manager")
 
 TASKS_DIR = BACKEND_DIR / ".tasks"
+
+# 任务文件 GC 参数
+GC_MAX_FILES = 200          # 文件总数上限
+GC_STALE_DAYS = 7           # 完成/失败任务超过该天数删除
 
 # PROCESSING 任务超过该秒数无更新（如服务重启中断执行）→ 自动标记失败。
 # 大任务（整部作品灌入）可能单章耗时较长，但进度会持续更新；
@@ -84,6 +91,8 @@ class TaskManager:
         metadata: dict | None = None,
         user_id: str = str(SINGLE_USER_ID),
     ) -> str:
+        # 顺手做 GC：清理过期/超量的完成、失败任务文件（绝不删运行中/处理中）
+        self._gc_tasks()
         task_id = f"task_{uuid.uuid4().hex[:12]}"
         task = AsyncTask(
             task_id=task_id,
@@ -93,6 +102,59 @@ class TaskManager:
         )
         self._save(task)
         return task_id
+
+    def _gc_tasks(self) -> None:
+        """模块级 GC：清理过期/超量的完成、失败任务文件。
+
+        - 完成/失败状态且超过 7 天（updated_at）未更新的文件删除；
+        - 文件总数超过 200 时按最旧优先删到 200 以内（仍只删完成/失败）；
+        - 运行中/处理中任务绝对不删；
+        - 任何异常仅 warning，不影响主流程。
+        """
+        try:
+            now = time.time()
+            expire = GC_STALE_DAYS * 24 * 3600
+            # 第一遍：删除超过 7 天的完成/失败文件
+            for path in TASKS_DIR.glob("*.json"):
+                try:
+                    data = json.loads(path.read_text("utf-8"))
+                except Exception:
+                    continue
+                status = data.get("status")
+                if status not in (TaskStatus.COMPLETED.value, TaskStatus.FAILED.value):
+                    continue  # 运行中/处理中绝不删
+                finished = data.get("updated_at") or data.get("created_at") or 0.0
+                if now - finished > expire:
+                    try:
+                        path.unlink()
+                    except OSError:
+                        pass
+            # 第二遍：总数超 200 → 删最旧的完成/失败文件。
+            # 预留 1 个名额给本函数之后即将写入的新任务文件（create_task 在 GC 后_save），
+            # 否则新文件落盘后总数会恒为 201，无法真正压到 200 以内。
+            remaining = list(TASKS_DIR.glob("*.json"))
+            excess = len(remaining) - (GC_MAX_FILES - 1)
+            if excess <= 0:
+                return
+            candidates: list[tuple[float, Path]] = []
+            for path in remaining:
+                try:
+                    data = json.loads(path.read_text("utf-8"))
+                except Exception:
+                    continue
+                status = data.get("status")
+                if status not in (TaskStatus.COMPLETED.value, TaskStatus.FAILED.value):
+                    continue
+                finished = data.get("updated_at") or data.get("created_at") or 0.0
+                candidates.append((finished, path))
+            candidates.sort(key=lambda x: x[0])  # 最旧优先
+            for _, path in candidates[:excess]:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+        except Exception as exc:
+            logger.warning("task GC failed: %s", exc)
 
     def create_task_if_not_running(
         self,
@@ -205,6 +267,9 @@ class TaskManager:
         task = self.get_task(task_id)
         if not task:
             return
+        # 已取消/失败的任务不被迟到的成功回调覆盖（协程可能在取消前已跑到 complete）
+        if task.status == TaskStatus.FAILED:
+            return
         task.status = TaskStatus.COMPLETED
         task.progress = 100
         task.result = result
@@ -219,6 +284,39 @@ class TaskManager:
         task.error = error
         task.updated_at = time.time()
         self._save(task)
+
+    def cancel_task(self, task_id: str, reason: str = "用户取消") -> AsyncTask | None:
+        """把 pending/processing 任务标记为失败（取消）。
+
+        注意：这里只改状态记录；正在运行的协程终止由调用方配合
+        app.core.background.cancel_by_name 尽力而为地 cancel——即便协程没停，
+        complete_task 也不会覆盖已取消状态，结果会被丢弃。
+        """
+        task = self.get_task(task_id)
+        if not task:
+            return None
+        if task.status not in (TaskStatus.PENDING, TaskStatus.PROCESSING):
+            return task
+        task.status = TaskStatus.FAILED
+        task.error = reason
+        task.updated_at = time.time()
+        self._save(task)
+        return task
+
+    def spawn_name(self, task: AsyncTask) -> str:
+        """推测该任务的 spawn 协程名（与各业务 spawn(name=...) 约定保持同步）。
+
+        - market_dissect_{task_id} / market_candidates_{task_id}：名字含 task_id；
+        - story_bootstrap：story-bootstrap-{story_id}（从 metadata 取）。
+        匹配不上返回空串（调用方跳过协程取消，仅标记状态）。
+        """
+        tt = task.task_type
+        if tt in ("market_dissect", "market_candidates"):
+            return f"{tt}_{task.task_id}"
+        if tt == "story_bootstrap":
+            story_id = (task.metadata or {}).get("story_id")
+            return f"story-bootstrap-{story_id}" if story_id else ""
+        return ""
 
     def list_tasks(
         self,

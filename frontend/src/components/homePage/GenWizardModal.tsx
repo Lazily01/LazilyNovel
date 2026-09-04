@@ -1,16 +1,17 @@
 /**
  * AI 写作向导弹窗（步骤切换 + 大结果页）：
- * - 步骤1：单弹窗，只说需求（表单）
+ * - 表单步骤：单弹窗，只说需求（表单）；编号已解耦（方案B 3.3）
  * - 点击生成 → 生成中视图（实时进度）
  * - 生成完 → 结果页（大弹窗）：② 概要+故事圣经+大纲（左右分栏）→ ③ DNA+节拍表（左右分栏）
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Sparkles, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { genOutlineStream } from '../../lib/api/chapters';
+import { genMaterialsStream, genOutlineStream } from '../../lib/api/chapters';
 import { extractJsonLoose } from '../../lib/jsonRepair';
 import { createScript, getScriptOutline, streamScriptOutline } from '../../lib/api/scriptWriting';
 import { saveStoryDraft } from '../../lib/api/storyDrafts';
+import { LS_KEYS, lsSetString } from '../../lib/persist';
 import '../home/v2/home-v2.css';
 import {
   AUDIENCES,
@@ -40,7 +41,20 @@ export interface WizardScriptOutline {
   episodes?: { ep?: number; synopsis?: string; hook?: string; suspense?: string; sceneIds?: string[]; characterIds?: string[] }[];
 }
 
-const DRAFT_KEY = 'lazilynovel.genWizardDraft';
+// key 统一由 lib/persist 的 LS_KEYS 提供（值与历史版本一致，老用户草稿不丢）
+const DRAFT_KEY = LS_KEYS.genWizardDraft;
+
+/** 扫榜候选等外部入口的预填值（都可选，向导表单仍可改） */
+export interface WizardInitialExtras {
+  bookTitle?: string;
+  protagonist?: string;
+  goldenFinger?: string;
+  platform?: string;
+  style?: string;
+  viewpoint?: string;
+  wordCount?: number;
+  totalChapters?: number;
+}
 
 interface Props {
   open: boolean;
@@ -48,6 +62,10 @@ interface Props {
   genre: string;
   audience: string;
   length: string;
+  /** 扫榜预填：书名/主角/金手指等（高级选项字段自动回填） */
+  initialExtras?: WizardInitialExtras;
+  /** 市场拆解参考（爽感骨架 + 避坑结论）：生成全书规划时注入上下文 */
+  marketContext?: string;
   onClose: () => void;
   /** 小说：outline+materials；短剧：scriptOutline+scriptStoryId（第三个/第四个参数） */
   onConfirm: (
@@ -64,6 +82,8 @@ export function GenWizardModal({
   genre: initialGenre,
   audience: initialAudience,
   length: initialLength,
+  initialExtras,
+  marketContext,
   onClose,
   onConfirm,
 }: Props) {
@@ -72,15 +92,15 @@ export function GenWizardModal({
   const [genre, setGenre] = useState(initialGenre);
   const [audience, setAudience] = useState(initialAudience);
   const [length, setLength] = useState(initialLength);
-  const [protagonist, setProtagonist] = useState('');
-  const [bookTitle, setBookTitle] = useState('');
-  const [style, setStyle] = useState('');
-  const [viewpoint, setViewpoint] = useState('');
-  const [wordCount, setWordCount] = useState(2000);
-  const [platform, setPlatform] = useState('');
-  const [goldenFinger, setGoldenFinger] = useState('');
+  const [protagonist, setProtagonist] = useState(initialExtras?.protagonist ?? '');
+  const [bookTitle, setBookTitle] = useState(initialExtras?.bookTitle ?? '');
+  const [style, setStyle] = useState(initialExtras?.style ?? '');
+  const [viewpoint, setViewpoint] = useState(initialExtras?.viewpoint ?? '');
+  const [wordCount, setWordCount] = useState(initialExtras?.wordCount ?? 2000);
+  const [platform, setPlatform] = useState(initialExtras?.platform ?? '');
+  const [goldenFinger, setGoldenFinger] = useState(initialExtras?.goldenFinger ?? '');
   const [referenceWork, setReferenceWork] = useState('');
-  const [totalChapters, setTotalChapters] = useState(0);
+  const [totalChapters, setTotalChapters] = useState(initialExtras?.totalChapters ?? 0);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   // 题材自定义：热门胶囊之外可自由输入
   const [customGenreOpen, setCustomGenreOpen] = useState(false);
@@ -106,13 +126,17 @@ export function GenWizardModal({
       if (draftInfo.scriptStoryId) setScriptStoryId(draftInfo.scriptStoryId);
     } else if (draftInfo.outline) {
       setOutline(draftInfo.outline);
+      startMaterials(draftInfo.outline); // 恢复的规划同样补跑材料预生成
     }
     setDraftInfo(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftInfo]);
 
   // 打开时：有草稿则提示可恢复（结果态直接续看，表单值自动回填）
   useEffect(() => {
     if (!open) return;
+    // 扫榜候选预填入口：本次以预填为准，不恢复旧草稿（旧结果已云存档，不会丢）
+    if (marketContext || initialExtras) return;
     try {
       const raw = localStorage.getItem(DRAFT_KEY);
       if (!raw) return;
@@ -144,7 +168,10 @@ export function GenWizardModal({
           setScriptOutline(d.scriptOutline as WizardScriptOutline);
           if (typeof d.scriptStoryId === 'number') setScriptStoryId(d.scriptStoryId);
         } else {
-          setOutline(d.outline as WizardOutline);
+          const restored = d.outline as WizardOutline;
+          setOutline(restored);
+          // 恢复的草稿没有存材料：同样后台预生成，确认时即可随建书提交
+          startMaterials(restored);
         }
         setDraftInfo(null);
         return;
@@ -181,6 +208,14 @@ export function GenWizardModal({
   const [expandedEp, setExpandedEp] = useState<Set<number>>(new Set());
   const abortRef = useRef<AbortController | null>(null);
   const shelfRef = useRef<HTMLDivElement | null>(null);
+
+  // ── 创作材料（角色DNA + 情绪节拍表）：大纲生成完自动后台预生成，随确认提交 ──
+  // 设计（对齐 /api/ai/gen-materials 契约）：预览期用户阅读规划的同时并行生成材料，
+  // 确认时已就绪 → apply-outline 直接带上，服务端不再重复生成；
+  // 未就绪/失败 → 传 null，服务端兜底生成（与旧行为一致），绝不阻断确认。
+  const [mats, setMats] = useState<{ dna: string; beats: string } | null>(null);
+  const [matsStatus, setMatsStatus] = useState<'idle' | 'running' | 'done' | 'failed'>('idle');
+  const [matsLabel, setMatsLabel] = useState('');
 
   // 进度只走真实信号：首token / 组件完成 / 解析 / 落盘。不做假地板（不伪造百分比）。
   const [progress, setProgress] = useState(0);
@@ -306,8 +341,12 @@ export function GenWizardModal({
     abortRef.current = ctrl;
     try {
       let acc = '';
+      // 市场拆解参考只在生成时注入（不污染表单与草稿）：吸收爽感骨架、避开拆解指出的坑
+      const promptText = marketContext
+        ? `${prompt}\n\n【市场扫榜拆解参考——请吸收其结构方法论，但设定必须原创】${marketContext}`
+        : prompt;
       for await (const ev of genOutlineStream({
-        prompt,
+        prompt: promptText,
         genre,
         audience,
         length,
@@ -362,11 +401,13 @@ export function GenWizardModal({
             protagonist, bookTitle, goldenFinger, referenceWork, totalChapters,
           },
         });
-        window.localStorage.setItem('lazilynovel.genWizardDraftId', String(saved.id));
+        lsSetString(LS_KEYS.genWizardDraftId, String(saved.id));
       } catch { /* 存档失败不阻塞 */ }
       // 后台跑完了：通知用户（toast 为全局，组件卸载后也能弹）
       toast.success('《' + (data.title || '全书规划') + '》已生成完成，重新打开向导即可查看');
-      // 创作材料已并入「人物/节拍」区块（蓝图后台生成完整版），不再单独链式生成
+      // 创作材料：大纲出稿即后台预生成（DNA+节拍表），确认时随 apply-outline 提交，
+      // 服务端不再重复生成；失败/过短时确认传 null 由服务端兜底。
+      startMaterials(data);
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') {
         toast.error('概要生成失败', {
@@ -382,6 +423,54 @@ export function GenWizardModal({
     if (!ready) return;
     if (isScript) void genScriptOutline();
     else void genOutline('');
+  };
+
+  // ── 创作材料预生成：大纲出稿即开跑，确认时通常已就绪 ──
+  // 失败/过短 → 置 null，确认时交服务端兜底（与旧行为一致），绝不阻断建书。
+  const matsRunRef = useRef(0);
+  const startMaterials = (o: WizardOutline) => {
+    if (isScript) return;
+    const runId = ++matsRunRef.current;
+    setMats(null);
+    setMatsStatus('running');
+    setMatsLabel('开始生成创作材料');
+    void (async () => {
+      try {
+        let dna = '';
+        let beats = '';
+        for await (const ev of genMaterialsStream({
+          title: o.title || '',
+          bible: (o.bible ?? {}) as object,
+          outline: o.outline,
+        })) {
+          if (matsRunRef.current !== runId) return; // 已有更新一次运行（重新生成/卸载）
+          if (ev.event === 'progress' && ev.data) {
+            try {
+              const p = JSON.parse(ev.data) as { label?: string };
+              if (p.label) setMatsLabel(p.label);
+            } catch { /* 进度解析失败忽略 */ }
+          } else if (ev.event === 'done' && ev.data) {
+            try {
+              const d = JSON.parse(ev.data) as { dna?: string; beats?: string };
+              dna = d.dna || '';
+              beats = d.beats || '';
+            } catch { /* done 解析失败按失败处理 */ }
+          } else if (ev.event === 'error') {
+            throw new Error(String(ev.data ?? '材料生成失败'));
+          }
+        }
+        if (matsRunRef.current !== runId) return;
+        // 与服务端兜底同一标准（<100 字视为无效）
+        const next = dna.length > 100 && beats.length > 100 ? { dna, beats } : null;
+        setMats(next);
+        setMatsStatus(next ? 'done' : 'failed');
+      } catch {
+        if (matsRunRef.current === runId) {
+          setMats(null);
+          setMatsStatus('failed');
+        }
+      }
+    })();
   };
 
   const onAdjust = () => {
@@ -416,7 +505,7 @@ export function GenWizardModal({
       <div className="hwz-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
         <div className="hwz-head">
           <span className="hwz-step">
-            {view === 'form' ? '第一步 · 说需求' : '第二步 · 全书规划'}
+            {view === 'form' ? '说说你的想法' : '全书规划'}
           </span>
           <span className="t">
             {view === 'form'
@@ -434,6 +523,11 @@ export function GenWizardModal({
           {/* ═══ 步骤1：需求表单（单弹窗） ═══ */}
           {view === 'form' && (
             <>
+              {marketContext && (
+                <div className="hwz-draftbar" role="status">
+                  <span>已注入市场扫榜拆解参考：爽感骨架与避坑结论会影响全书规划（可在下方改需求）</span>
+                </div>
+              )}
               {resumePartial && (
                 <div className="hwz-draftbar" role="status">
                   <span>
@@ -994,13 +1088,27 @@ export function GenWizardModal({
               className="hv2-cta hwz-cta"
               onClick={() => {
                 clearDraft();
-                onConfirm(finalizeBible(outline), null);
+                // 材料就绪则随确认提交（服务端跳过重复生成）；未就绪/失败传 null 兜底
+                onConfirm(finalizeBible(outline), mats);
               }}
             >
               <Sparkles size={15} /> 没问题，开始写正文
             </button>
           )}
         </div>
+        {view === 'result' && !isScript && outline && matsStatus !== 'idle' && (
+          <div className="hwz-draftbar hwz-mats" role="status">
+            {matsStatus === 'running' && (
+              <span><Loader2 size={13} className="animate-spin" style={{ verticalAlign: -2 }} /> {matsLabel || '正在生成创作材料…'}</span>
+            )}
+            {matsStatus === 'done' && (
+              <span>✓ 角色DNA与情绪节拍表已就绪，将随本次创建一起写入</span>
+            )}
+            {matsStatus === 'failed' && (
+              <span>创作材料预生成未完成，创建作品时将由服务端自动补齐</span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

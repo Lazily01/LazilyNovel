@@ -26,6 +26,14 @@ logger = get_logger("services.chapter_writer")
 CHAPTER_WORD_MIN = 1500
 CHAPTER_WORD_MAX = 3000
 
+# 质量门阈值：LLM 五维（pace/hook/dialogue/tension/deviation，每维0-10，满分50）
+# 总分低于此值视为"写崩"，触发一次自动修订。取值保守（70%）：
+# 仅当明显偏低才修订，避免对尚可章节过度打磨（LLM 评分本身带噪声，且
+# 机械硬规则失败已由 check_chapter_quality 单独兜底）。
+QUALITY_GATE_MIN_TOTAL = 35
+# 质量门最多自动修订轮数（代码级硬顶，防"检→修→再检"死循环）。
+QUALITY_GATE_MAX_REVISE_ROUNDS = 1
+
 _WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指定章节的正文。
 
 硬约束（必须遵守）：
@@ -296,12 +304,16 @@ async def generate_chapter_beats(
     genre: str = "",
     audience: str = "",
     anchors: str = "",
+    story_id: str | None = None,
+    chapter_number: int | None = None,
 ) -> str:
     """生成本章节拍卡（硬约束文本，失败返回空串降级直写）。
 
     短输出（几百字）先把事实锁定，解决长正文流式生成时
     "记不住自己埋的细节"导致的章内自相矛盾。
     节拍卡锁定的是事实（时间/人物/道具/因果），与文风无关（文风约束在正文生成时生效）。
+
+    story_id / chapter_number：仅用于失败日志定位（保持降级直写行为不变，不阻断）。
     """
     from app.services.text_model import stream_with_system
 
@@ -322,7 +334,8 @@ async def generate_chapter_beats(
         parts.append(f"作者额外要求：{guidance}")
 
     user_content = "\n\n".join(parts)
-    try:
+
+    async def _try_once() -> str:
         # 流式生成（模型无关）：慢模型/思考型模型也能吐完，不受单次超时限制；
         # 与写正文同接口，不依赖任何模型专属参数（如「关思考」）。
         chunks: list[str] = []
@@ -336,12 +349,106 @@ async def generate_chapter_beats(
             disable_reasoning=True,
         ):
             chunks.append(delta)
-        raw = "".join(chunks)
+        return "".join(chunks)
+
+    # 失败重试一次：同调用直接再试一次，仍失败才降级直写（绝不阻断主流程）。
+    raw = None
+    try:
+        raw = await _try_once()
     except Exception as exc:
-        logger.warning("节拍卡生成失败: %s", exc)
-        return ""
+        logger.warning(
+            "节拍卡生成失败，重试一次（story=%s/章=%s）: %s",
+            story_id, chapter_number, exc,
+        )
+        try:
+            raw = await _try_once()
+        except Exception as exc2:
+            logger.warning(
+                "节拍卡重试仍失败，降级直写（story=%s/章=%s）: %s",
+                story_id, chapter_number, exc2,
+            )
+            return ""
     data = _parse_beats_json(raw)
     return _render_beats(data)
+
+
+async def _run_quality_gate(
+    cfg,
+    body: str,
+    *,
+    chapter_title: str,
+    target: int | None = None,
+) -> tuple[str, dict]:
+    """写后质量门：机械硬规则 + LLM 五维评分；不达标则定向修订一次。
+
+    整体 try/except 包住：质量评估本身挂了绝不阻断写章主流程，只 warning 并返回原稿。
+    返回 (可能已修订的 body, 质量报告 dict)。
+    """
+    from app.services.chapter_quality import build_quality_rubric, check_chapter_quality
+
+    report = {"mech_failures": [], "rubric": None, "revised": False, "error": None}
+    try:
+        _metrics, failures = check_chapter_quality(body, target=target)
+        report["mech_failures"] = failures
+
+        # LLM 五维评分；失败仅 warning，不阻塞（机械硬规则已兜底）。
+        try:
+            rubric = await build_quality_rubric(chapter_title, body, "", target)
+        except Exception as exc:
+            logger.warning("质量门 LLM 评分失败（不影响正文）: %s", exc)
+            rubric = None
+        report["rubric"] = rubric
+
+        # 判定：机械硬规则失败，或 LLM 总分低于阈值 → 触发一次自动修订。
+        total: int | None = None
+        if rubric:
+            total = sum(int(v) for v in rubric.get("scores", {}).values())
+        need_revise = bool(failures) or (
+            total is not None and total < QUALITY_GATE_MIN_TOTAL
+        )
+        if not need_revise:
+            return body, report
+
+        # 组装修订反馈：优先机械失败项；纯 LLM 偏低则用总评作为反馈。
+        feedback = list(failures) if failures else [
+            f"质量分偏低（{total}/50）：{rubric.get('summary', '')}".strip()
+        ]
+        revised = await revise_chapter_body(
+            cfg, body, feedback, chapter_title=chapter_title
+        )
+        # 修订后回检：失败项未减少则保留原稿（best-of-2，防越修越差）。
+        if revised and revised != body:
+            _m2, failures2 = check_chapter_quality(revised, target=target)
+            if len(failures2) <= len(failures):
+                body = revised
+                report["mech_failures"] = failures2
+                report["revised"] = True
+        return body, report
+    except Exception as exc:
+        # 质量门逻辑自身崩溃也不能影响正文返回。
+        logger.warning("质量门评估异常，跳过质检（正文已产出）: %s", exc)
+        report["error"] = str(exc)
+        return body, report
+
+
+def _log_quality(chapter_title: str, report: dict) -> None:
+    """把质量分结果写入日志（不改动 stream_chapter_body 的返回值结构）。"""
+    rubric = report.get("rubric")
+    if rubric:
+        sc = rubric.get("scores", {})
+        total = sum(int(v) for v in sc.values())
+        logger.info(
+            "质量门[%s] 五维=%s 总分=%d/50 机械失败=%d 已修订=%s 总评=%s",
+            chapter_title, sc, total, len(report.get("mech_failures", [])),
+            report.get("revised"), rubric.get("summary", ""),
+        )
+    else:
+        err = report.get("error")
+        logger.info(
+            "质量门[%s] 机械失败=%d 已修订=%s LLM评分=%s",
+            chapter_title, len(report.get("mech_failures", [])),
+            report.get("revised"), "未获取" if err is None else f"异常:{err}",
+        )
 
 
 async def stream_chapter_body(
@@ -363,6 +470,7 @@ async def stream_chapter_body(
     literary: bool = False,
     target_words: int | None = None,
     on_chunk=None,
+    run_quality_gate: bool = True,
 ) -> str:
     """流式生成一章正文，返回完整纯文本。
 
@@ -377,6 +485,9 @@ async def stream_chapter_body(
     决定爽点/黄金三章等规则是否适用。
     target_words：每章目标字数（向导选择），注入为±200字硬目标。
     on_chunk：可选回调，每收到一个增量文本调用一次（供 SSE 实时预览）。
+    run_quality_gate：写后是否在本函数内跑质量门（LLM 五维 + 定向修订）。
+    对话 agent 的小说链路（writing/modes.py）自带 best-of-2 机械修订闭环，
+    调用时应传 False 避免双重修订烧 token；直连路径默认 True 保留验收兜底。
     落库由调用方在生成完整后执行，保证不产生半截章节。
     """
     from app.services.text_model import stream_with_system
@@ -444,10 +555,30 @@ async def stream_chapter_body(
         cfg,
         system_prompt=system,
         timeout=300,
+        # max_tokens 沿用 262144 硬上限占位：章节目标字数可达 20000 字，按中文
+        # 1~2 token/字估算需 ~20000-40000 token，收紧到 16384 会截断长章，故不动。
         max_tokens=262144,
     ):
         collected.append(delta)
         if on_chunk:
             on_chunk(delta)
 
-    return _strip_code_fence("".join(collected))
+    raw_body = _strip_code_fence("".join(collected))
+
+    if not run_quality_gate:
+        return raw_body
+
+    # ── 写后质量门（落库前，正文已成功产出）：不达标触发一次定向修订 ──
+    # 整体由 _run_quality_gate 内部 try/except 包住，质检异常只 warning，绝不阻断落库。
+    try:
+        gated_body, qreport = await _run_quality_gate(
+            cfg, raw_body,
+            chapter_title=chapter_title,
+            target=target_words,
+        )
+        _log_quality(chapter_title, qreport)
+        return gated_body
+    except Exception as exc:
+        # 极端兜底：质量门主流程崩溃也不能影响正文返回（返回原稿）。
+        logger.warning("质量门主流程异常（已忽略，返回原稿）: %s", exc)
+        return raw_body
