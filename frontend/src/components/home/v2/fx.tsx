@@ -48,9 +48,13 @@ export function MaskLine({ delay = 0, children }: { delay?: number; children: Re
   );
 }
 
-/** 数字滚动：进入视口后 rAF easeOutCubic 计数 */
+/** 数字滚动：进入视口后 rAF easeOutCubic 计数。
+ *
+ * 未入视口（如页面底部区块、用户没滚动）时直接显示真实值——
+ * 绝不能让用户看到 0：数字动画只是装饰，正确性优先。
+ */
 export function CountUp({ value, duration = 1200 }: { value: number; duration?: number }) {
-  const { ref, inView } = useInView<HTMLSpanElement>(0.4);
+  const { ref, inView } = useInView<HTMLSpanElement>(0.15);
   const [n, setN] = useState(0);
   useEffect(() => {
     if (!inView) return;
@@ -64,7 +68,8 @@ export function CountUp({ value, duration = 1200 }: { value: number; duration?: 
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, [inView, value, duration]);
-  return <span ref={ref} className="hv2-tabular">{n.toLocaleString()}</span>;
+  const display = inView ? n : value;
+  return <span ref={ref} className="hv2-tabular">{display.toLocaleString()}</span>;
 }
 
 /** 3D 精装书鼠标 tilt：追手旋转，离开回正 */
