@@ -88,7 +88,7 @@ export default function CreateBar({ onLaunch }: Props) {
     setVeil(true);
     timeouts.current.push(
       window.setTimeout(() => {
-        onLaunch({ prompt, genre: '都市', audience: '全频', length: '长篇' });
+        onLaunch({ prompt, genre: '', audience: '全频', length: '长篇' });
         // 幕布淡出，让向导弹窗浮在首页之上
         setClosing(true);
         timeouts.current.push(
