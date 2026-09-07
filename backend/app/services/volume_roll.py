@@ -191,6 +191,89 @@ def _bible_text(db: Session, story_id: int) -> str:
     return "\n".join(out)
 
 
+# ─── 章级大纲补全（卷末时先把下一卷逐章规划写实，节拍表才准） ───
+
+_OUTLINE_SYSTEM = """你是网文大纲策划。为作品补全「{vol_label}」的逐章大纲（第{start}-{end}章，共{count}章）。
+卷信息：{vol_text}
+
+已有关键章（必须原样保留其章名与概要，可润色衔接）：
+{existing}
+
+要求：
+- 输出严格 JSON（不要 markdown 代码块、不要解释）：
+  {{"chapters": [{{"n": 章号, "name": "章名", "summary": "一章概要（1-2句，具体事件+钩子方向）"}}]}}
+- 章号连续覆盖第{start}到第{end}章；{count} 章一个不能少。
+- 商业网文：每章有可执行事件与章末钩子；卷内对手升级、首尾与卷级节拍呼应；
+  与前卷（及已写正文）衔接，不回摆不重复。"""
+
+_JSON_OBJ_RE = re.compile(r"\{.*\}", re.S)
+
+
+async def generate_volume_outline(
+    cfg,
+    *,
+    vol_label: str,
+    vol_text: str,
+    start: int,
+    end: int,
+    existing: str,
+) -> list[dict] | None:
+    """生成该卷完整逐章大纲 [{n,name,summary}]。解析失败返回 None（跳过补全）。"""
+    import json as _json
+
+    from app.services.text_model import complete_chat
+
+    system = _OUTLINE_SYSTEM.format(
+        vol_label=vol_label,
+        start=start,
+        end=end,
+        count=end - start + 1,
+        vol_text=vol_text,
+        existing=(existing or "").strip() or "（无）",
+    )
+    try:
+        raw = await complete_chat(
+            [{"role": "system", "content": system}, {"role": "user", "content": f"补全《{vol_label}》逐章大纲。"}],
+            cfg,
+            timeout=600,
+            max_tokens=262144,
+        )
+        m = _JSON_OBJ_RE.search(raw or "")
+        if not m:
+            logger.warning("%s章级大纲返回非JSON，跳过补全", vol_label)
+            return None
+        data = _json.loads(m.group(0))
+        chs = data.get("chapters") or []
+        if len(chs) < end - start + 1:
+            logger.warning("%s章级大纲缺章(%d/%d)，跳过补全", vol_label, len(chs), end - start + 1)
+            return None
+        return chs
+    except Exception as exc:  # 补全失败不阻断续卷
+        logger.warning("生成%s章级大纲失败: %s", vol_label, exc)
+        return None
+
+
+def apply_volume_outline(plots: list[dict] | None, vol_no: int, vol_id: str, chs: list[dict]) -> list[dict]:
+    """把生成的章级大纲写入大纲树：替换该卷 children（保持卷节点与其它卷）。"""
+    nodes = [dict(n) for n in (plots or [])]
+    # 移除旧 children
+    nodes = [n for n in nodes if n.get("parentId") != vol_id]
+    order = 0
+    for c in chs:
+        n = int(c.get("n") or 0)
+        name = str(c.get("name") or "").strip() or f"第{n}章"
+        summary = str(c.get("summary") or "").strip()
+        text = f"第{n}章 {name}" + (f"：{summary}" if summary else "")
+        nodes.append({
+            "id": f"n_v{vol_no}_c{n}",
+            "text": text,
+            "order": order,
+            "parentId": vol_id,
+        })
+        order += 1
+    return nodes
+
+
 async def schedule_next_volume_beats(
     db: Session,
     cfg,
@@ -225,6 +308,37 @@ async def schedule_next_volume_beats(
         try:
             from app.core.database import SessionLocal
 
+            # 1) 先补全下一卷章级大纲（大纲页同步可见，节拍表更准）
+            m_scope = _SCOPE_RE.search(vol_text)
+            if m_scope:
+                start, end = int(m_scope.group(1)), int(m_scope.group(2))
+                existing_children = [
+                    n.get("text") for n in plots if n.get("parentId") == hit[0]
+                ]
+                chs = await generate_volume_outline(
+                    cfg,
+                    vol_label=vol_label,
+                    vol_text=vol_text,
+                    start=start,
+                    end=end,
+                    existing="\n".join(existing_children),
+                )
+                if chs:
+                    from app.services.outline_service import serialize_outline
+                    from shared.models.story import Story as _Story
+
+                    with SessionLocal() as s:
+                        row = s.get(_Story, story.id)
+                        if row:
+                            row.plots = serialize_outline(apply_volume_outline(row.plots, next_no, hit[0], chs))
+                            s.commit()
+                        fresh_plots = row.plots if row else plots
+                else:
+                    fresh_plots = plots
+            else:
+                fresh_plots = plots
+
+            # 2) 生成下一卷节拍表（用补全后的章级大纲）
             with SessionLocal() as s:
                 beats_doc = (
                     s.query(CraftDoc)
@@ -243,7 +357,7 @@ async def schedule_next_volume_beats(
                 vol_label=vol_label,
                 vol_scope=scope_hint,
                 prev_count=vol_no,
-                outline_section=_next_volume_section(plots, hit[0]),
+                outline_section=_next_volume_section(fresh_plots, hit[0]),
                 prev_beats_tail=(beats_doc.content or "")[-1800:] if beats_doc else "",
                 progress_tail=(progress_doc.content or "")[-1200:] if progress_doc else "",
             )
