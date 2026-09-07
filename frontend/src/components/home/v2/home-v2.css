@@ -608,17 +608,3 @@
 .hv2-tray-tag { font-size: 10.5px; color: var(--c-text-mute); flex-shrink: 0; }
 .hv2-tray-tag.done { color: var(--c-brand-hover); font-weight: 600; }
 .hv2-tray-more { text-align: right; font-size: 11px; font-weight: 700; color: var(--c-brand); cursor: pointer; }
-
-/* ── 控制台形态：继续写紧凑条 + 双栏 ── */
-.hv2-strip { display: flex; align-items: center; gap: 16px; padding: 14px 18px; border: 1px solid var(--c-border); border-radius: 14px; background: var(--c-surface); box-shadow: 0 1px 2px rgb(35 33 29 / 0.04); }
-.hv2-strip-cover { flex-shrink: 0; width: 52px; height: 70px; border-radius: 6px; overflow: hidden; border: none; padding: 0; cursor: pointer; background: none; box-shadow: 0 2px 8px rgb(35 33 29 / 0.18); }
-.hv2-strip-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.hv2-strip-cover-fallback { display: grid; place-items: center; width: 100%; height: 100%; font-family: var(--font-display); font-size: 15px; font-weight: 900; color: #fff; letter-spacing: 1px; }
-.hv2-strip-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.hv2-strip-greet { font-size: 11.5px; color: var(--c-text-mute); letter-spacing: 0.06em; }
-.hv2-strip-title { font-family: var(--font-display); font-size: 21px; font-weight: 900; color: var(--c-text); line-height: 1.25; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hv2-strip-meta { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11.5px; color: var(--c-text-mute); align-items: center; }
-.hv2-strip-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-.hv2-strip-nav { display: flex; align-items: center; gap: 6px; margin-left: 6px; }
-.hv2-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
-@media (max-width: 1100px) { .hv2-cols { grid-template-columns: 1fr; } }
