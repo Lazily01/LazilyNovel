@@ -26,6 +26,32 @@ const REL_LABEL: Record<string, { text: string; color: string }> = {
 }
 const REL_ORDER = ["family", "intimate", "hierarchical", "social", "hostile", "other"]
 
+/** 关系状态（与后端 _relation_state 同规则）：从 stages 类型序列推 */
+const HOSTILE_TYPES = new Set(["敌对", "情敌", "宿敌", "仇人", "对手"])
+const INTIMATE_TYPES = new Set([
+  "夫妻", "恋人", "爱慕", "父子", "母女", "母子", "父女",
+  "兄弟", "姐妹", "兄妹", "姐弟", "祖孙", "叔侄", "师徒",
+  "结拜兄弟", "朋友", "表亲", "血脉", "收养", "监护",
+])
+const STATE_STYLE: Record<string, { text: string; bg: string; color: string }> = {
+  亲密: { text: "亲密", bg: "#ecfdf5", color: "#059669" },
+  紧张: { text: "紧张", bg: "#fef2f2", color: "#dc2626" },
+  恶化: { text: "恶化", bg: "#fee2e2", color: "#b91c1c" },
+  修复中: { text: "修复中", bg: "#fffbeb", color: "#b45309" },
+  转变中: { text: "转变中", bg: "#eef2ff", color: "#4f46e5" },
+  稳定: { text: "稳定", bg: "#f4efe4", color: "#a49d8c" },
+}
+function relationState(stages: { relation_type?: string }[]): string {
+  const types = stages.map((s) => (s.relation_type || "")).filter(Boolean)
+  if (types.length === 0) return ""
+  const first = types[0]
+  const last = types[types.length - 1]
+  if (HOSTILE_TYPES.has(last)) return INTIMATE_TYPES.has(first) ? "恶化" : "紧张"
+  if (HOSTILE_TYPES.has(first) && INTIMATE_TYPES.has(last)) return "修复中"
+  if (first !== last) return "转变中"
+  return INTIMATE_TYPES.has(last) ? "亲密" : "稳定"
+}
+
 const AVATAR_COLORS = [
   "linear-gradient(135deg,#1d4ed8,#3b82f6)",
   "linear-gradient(135deg,#b45309,#f59e0b)",
@@ -188,12 +214,22 @@ export default function PersonProfileModal({ novelId, name, onClose }: Props) {
                         <div className="pm-rel-list">
                           {list.map((r) => {
                             const st = r.stages?.[0]
+                            const state = relationState(r.stages || [])
+                            const style = STATE_STYLE[state]
                             return (
                               <button key={r.other_person} className="pm-rel" onClick={() => openPerson(r.other_person)}>
                                 <span className="pm-rel-n" style={{ color: label.color }}>
                                   {r.other_person}
                                 </span>
                                 <span className="pm-rel-t">— {st?.relation_type ?? "关联"}</span>
+                                {state && style && (
+                                  <span
+                                    className="pm-rel-state"
+                                    style={{ background: style.bg, color: style.color }}
+                                  >
+                                    {style.text}
+                                  </span>
+                                )}
                                 {st?.evidence && <span className="pm-rel-ev">查看证据 ›</span>}
                               </button>
                             )
