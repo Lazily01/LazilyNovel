@@ -50,16 +50,45 @@ async def initialize_blueprint_from_analysis(db: Session, story) -> bool:
         if summary:
             chars.append({"name": name[:40], "current_state": summary[:300]})
 
-    # 增量刷新：已初始化过 → 仅当有人物状态且蓝图仍是空时补写
+    foreshadowing = []
+    for f in world.get("foreshadowing") or []:
+        props = f.get("properties") or f.get("attributes") or {}
+        status = ("resolved" if (f.get("latest_status") or "").lower() in ("resolved", "completed")
+                  else "live" if f.get("latest_status") else "unset")
+        seed = str(f.get("summary") or f.get("name") or "").strip()
+        if not seed:
+            continue
+        foreshadowing.append({
+            "seed": seed[:120],
+            "setup_chapter": props.get("setup_chapter") or props.get("setup"),
+            "payoff_chapter": props.get("payoff_chapter") or props.get("payoff"),
+            "status": status,
+        })
+
+    mysteries = [f["seed"] for f in foreshadowing if f["status"] != "resolved"]
+    for c in world.get("conflicts") or []:
+        fact = str(c.get("fact") or "").strip()
+        if fact:
+            mysteries.append(fact[:120])
+    mysteries = mysteries[:30]
+
+    # 增量刷新：已初始化过 → 补缺失人物状态 / 图谱伏笔更多时刷新伏笔与谜团
     if was_initialized:
+        changed = False
         if chars and not (current.get("characters_state") or []):
             current["characters_state"] = chars
-            current["version"] = int(current.get("version") or 0)
-            save_story_blueprint(db, story.id, current)
-            db.commit()
-            logger.info("《%s》蓝图人物状态增量回填（%d 人）", story.title, len(chars))
-            return True
-        return False
+            changed = True
+        if len(foreshadowing) > len(current.get("foreshadowing") or []):
+            current["foreshadowing"] = foreshadowing
+            current["mysteries"] = mysteries
+            changed = True
+        if not changed:
+            return False
+        current["version"] = int(current.get("version") or 0)
+        save_story_blueprint(db, story.id, current)
+        db.commit()
+        logger.info("《%s》蓝图增量刷新（%d 人物 / %d 伏笔）", story.title, len(chars), len(foreshadowing))
+        return True
 
     # 图谱还没跑/无产物：不写入不标记，等完成后下次读蓝图自动初始化
     if not (world.get("characters") or world.get("foreshadowing")):
@@ -96,28 +125,8 @@ async def initialize_blueprint_from_analysis(db: Session, story) -> bool:
         if acts:
             current["acts"] = acts
 
-    foreshadowing = []
-    for f in world.get("foreshadowing") or []:
-        props = f.get("properties") or f.get("attributes") or {}
-        status = ("resolved" if (f.get("latest_status") or "").lower() in ("resolved", "completed")
-                  else "live" if f.get("latest_status") else "unset")
-        seed = str(f.get("summary") or f.get("name") or "").strip()
-        if not seed:
-            continue
-        foreshadowing.append({
-            "seed": seed[:120],
-            "setup_chapter": props.get("setup_chapter") or props.get("setup"),
-            "payoff_chapter": props.get("payoff_chapter") or props.get("payoff"),
-            "status": status,
-        })
     current["foreshadowing"] = foreshadowing
-
-    mysteries = [f["seed"] for f in foreshadowing if f["status"] != "resolved"]
-    for c in world.get("conflicts") or []:
-        fact = str(c.get("fact") or "").strip()
-        if fact:
-            mysteries.append(fact[:120])
-    current["mysteries"] = mysteries[:30]
+    current["mysteries"] = mysteries
 
     current["characters_state"] = chars
     current["initialized_from_analysis"] = True

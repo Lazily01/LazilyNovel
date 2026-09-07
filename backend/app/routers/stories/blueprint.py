@@ -37,8 +37,9 @@ def get_blueprint(
     blueprint = blueprint_service.get_story_blueprint(db, story.id)
     if blueprint is None:
         blueprint = blueprint_service.empty_blueprint(story.length_type or "long")
-    # 导入书蓝图初始化（幂等，仅未初始化时触发；不阻塞读）
-    if not blueprint.get("initialized_from_analysis"):
+    # 导入书蓝图同步（幂等：未初始化→完整初始化；已初始化→内部判断增量，
+    # 伏笔/人物有新增才写库）。函数内部轻判断，不阻塞读。
+    if blueprint.get("initialized_from_analysis") or not (blueprint.get("foreshadowing") or blueprint.get("characters_state")):
         try:
             from app.core.background import spawn
             from app.services.blueprint_init import initialize_blueprint_from_analysis
