@@ -38,9 +38,15 @@ def _started(task_id: str | None, err: str) -> dict:
 
 
 @router.post("/{story_id}/build-graph")
-async def build_graph(story: Story = Depends(get_owned_story)):
-    """全量同步：分析全部未完成章节（跳过已完成，省钱）。"""
-    task_id, err = await memory_facts.start_fact_extraction(story.id, force=False)
+async def build_graph(
+    story: Story = Depends(get_owned_story),
+    force: bool = False,
+):
+    """全量同步：分析全部未完成章节（跳过已完成，省钱）。
+
+    force=true：重抽全部章节（抽取规则/词表/消歧升级后需重跑时用）。
+    """
+    task_id, err = await memory_facts.start_fact_extraction(story.id, force=force)
     return _started(task_id, err)
 
 
