@@ -23,7 +23,6 @@ import {
   Flag,
   History,
   LayoutDashboard,
-  ListMusic,
   ListTree,
   Map as MapIcon,
   PenLine,
@@ -79,7 +78,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "chapmap", label: "大纲规划", path: "/chapmap", icon: ListTree },
       { key: "scenes", label: "场景库", path: "/scenes", icon: Clapperboard },
       { key: "style", label: "文风指纹", path: "/style", icon: PenLine },
-      { key: "docs", label: "节拍与确认", path: "/docs", icon: ListMusic },
     ],
   },
   {

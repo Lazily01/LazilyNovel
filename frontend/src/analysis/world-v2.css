@@ -206,3 +206,24 @@
   .wb-field + .wb-field { border-left: none; padding-left: 0; border-top: 1px dashed rgb(213 204 182 / 0.7); }
   .wb-docs { grid-template-columns: 1fr; }
 }
+
+/* ── 总概 Tab 条 ── */
+.wb-tabs {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px; margin-bottom: 16px;
+  background: rgb(253 252 247 / 0.7);
+  border: 1px solid var(--c-border); border-radius: 12px;
+}
+.wb-tab {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: none; background: transparent; cursor: pointer;
+  font-size: 12px; font-weight: 600; color: var(--c-text-mute);
+  padding: 6px 14px; border-radius: 8px;
+  transition: all 0.18s var(--hv2-ease);
+}
+.wb-tab svg { flex-shrink: 0; }
+.wb-tab:hover { color: var(--c-text); background: var(--c-surface-soft); }
+.wb-tab.on {
+  background: var(--c-brand-faint); color: var(--c-brand-hover);
+  box-shadow: inset 0 0 0 1px rgb(16 185 129 / 0.25);
+}
