@@ -4,14 +4,11 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
-  FileCheck2,
   Flame,
   GitBranch,
-  HeartPulse,
   Loader2,
   RefreshCw,
   Sparkles,
-  TrendingUp,
   Waves,
   X,
 } from "lucide-react"
@@ -23,7 +20,6 @@ import {
   type VolumeOverview,
 } from "../api/client"
 import { PlanningSection, usePlanningAssets } from "../lib/planningAssets"
-import { renderMd } from "../../lib/mdRender"
 
 /**
  * 总概页——一本书的拆解报告：
@@ -42,7 +38,7 @@ export default function OverviewPage() {
   const [activeVol, setActiveVol] = useState<VolumeOverview | null>(null)
   const [expandedVols, setExpandedVols] = useState<Set<number>>(new Set([0]))
   // 规划资产：核心冲突/主线三段式 + 节拍表/进度账本（建书时设定）
-  const { bible, docs, meta } = usePlanningAssets(novelId)
+  const { bible, meta } = usePlanningAssets(novelId)
 
   const load = useCallback(async () => {
     if (!novelId) return
@@ -121,10 +117,9 @@ export default function OverviewPage() {
       </section>
       )}
 
-      {/* 故事圣经（创作规划：开篇/基调/金手指/冲突/主线） + 文档卡 */}
-      {(bible || docs.beats || docs.progress || docs.confirmation || meta) && (
-        <>
-          <PlanningSection
+      {/* 故事圣经（创作规划：开篇/基调/金手指/冲突/主线）；文档另开页（节拍与确认） */}
+      {(bible || meta) && (
+        <PlanningSection
             title="故事圣经"
             source="创作规划 · 一句话建书时设定"
             badge={bible?.word_count ? <>约 {bible.word_count} <small>字/章</small></> : undefined}
@@ -178,54 +173,6 @@ export default function OverviewPage() {
               </div>
             )}
           </PlanningSection>
-
-          {(docs.confirmation || docs.beats || docs.progress) && (
-            <div className="wb-docs">
-              {docs.confirmation && (
-                <details className="wb-doc">
-                  <summary>
-                    <FileCheck2 size={13} />
-                    故事规划确认表
-                    <span className="go">展开 →</span>
-                  </summary>
-                  <span className="sub">书名 / 平台 / 冲突 / 主角 / 字数</span>
-                  <div
-                    className="wb-doc-body pm-md"
-                    dangerouslySetInnerHTML={{ __html: renderMd(docs.confirmation) }}
-                  />
-                </details>
-              )}
-              {docs.beats && (
-                <details className="wb-doc">
-                  <summary>
-                    <HeartPulse size={13} />
-                    情绪节拍表
-                    <span className="go">展开 →</span>
-                  </summary>
-                  <span className="sub">完整节拍 · 写作时对照</span>
-                  <div
-                    className="wb-doc-body pm-md"
-                    dangerouslySetInnerHTML={{ __html: renderMd(docs.beats) }}
-                  />
-                </details>
-              )}
-              {docs.progress && (
-                <details className="wb-doc">
-                  <summary>
-                    <TrendingUp size={13} />
-                    创作进度账本
-                    <span className="go">展开 →</span>
-                  </summary>
-                  <span className="sub">每5章更新一次</span>
-                  <div
-                    className="wb-doc-body pm-md"
-                    dangerouslySetInnerHTML={{ __html: renderMd(docs.progress) }}
-                  />
-                </details>
-              )}
-            </div>
-          )}
-        </>
       )}
 
       {/* 左右布局（拆解报告生成后才有） */}
