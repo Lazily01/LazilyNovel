@@ -12,6 +12,7 @@ import { useParams } from "react-router-dom"
 import { Users } from "lucide-react"
 import { fetchPersons, type PersonSummary } from "@/api/client"
 import { useEntityCardStore } from "@/stores/entityCardStore"
+import { EntityCardDrawer } from "@/components/entity-cards/EntityCardDrawer"
 import { cn } from "@/lib/utils"
 import { recordTabVisit } from "@/lib/tabTracking"
 import { PlanningSection, usePlanningAssets } from "../lib/planningAssets"
@@ -380,6 +381,8 @@ export default function PersonsPage() {
           </div>
         )}
       </div>
+
+      {novelId && <EntityCardDrawer novelId={novelId} />}
     </div>
   )
 }
