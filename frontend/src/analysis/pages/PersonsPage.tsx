@@ -2,7 +2,7 @@
  * PersonsPage — 人物页（设定集一级页面，核心资产）。
  *
  * 卡片墙：头像（名字首字 + 稳定配色）+ 角色标签 + 简介 + 出场/关系/伏笔统计。
- * 点击卡片 → 复用 EntityCardDrawer 打开完整人物档案（别名/关系/事件/能力/物品）。
+ * 点击卡片 → 打开居中「人物档案」弹窗（外貌/关系/能力/时间线/统计/关系图/百科）。
  * 筛选：全部 / 主角 / 重要配角 / 消失预警（距末章 > 总章数 20% 未出场）。
  *
  * 设计稿 S5/S6。
@@ -11,8 +11,7 @@ import { useEffect, useMemo, useState } from "react"
 import { useParams } from "react-router-dom"
 import { Users } from "lucide-react"
 import { fetchPersons, type PersonSummary } from "@/api/client"
-import { useEntityCardStore } from "@/stores/entityCardStore"
-import { EntityCardDrawer } from "@/components/entity-cards/EntityCardDrawer"
+import PersonProfileModal from "@/components/person/PersonProfileModal"
 import { cn } from "@/lib/utils"
 import { recordTabVisit } from "@/lib/tabTracking"
 import { PlanningSection, usePlanningAssets } from "../lib/planningAssets"
@@ -48,7 +47,7 @@ type Filter = "all" | "main" | "major" | "missing"
 
 export default function PersonsPage() {
   const { novelId } = useParams<{ novelId: string }>()
-  const openEntityCard = useEntityCardStore((s) => s.openCard)
+  const [profileName, setProfileName] = useState<string | null>(null)
   const [persons, setPersons] = useState<PersonSummary[]>([])
   const [totalChapters, setTotalChapters] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -323,7 +322,7 @@ export default function PersonsPage() {
               return (
                 <button
                   key={p.name}
-                  onClick={() => openEntityCard(p.name, "person")}
+                  onClick={() => setProfileName(p.name)}
                   className="group relative overflow-hidden rounded-2xl border border-stone-200/80 bg-[var(--c-surface)] p-4 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-[0_12px_28px_-12px_rgba(24,39,32,0.15)]"
                 >
                   <span
@@ -382,7 +381,9 @@ export default function PersonsPage() {
         )}
       </div>
 
-      {novelId && <EntityCardDrawer novelId={novelId} />}
+      {profileName && novelId && (
+        <PersonProfileModal novelId={novelId} name={profileName} onClose={() => setProfileName(null)} />
+      )}
     </div>
   )
 }
