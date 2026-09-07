@@ -23,6 +23,7 @@ from app.routers._sse import sse_event, sse_response
 from app.schemas.ai import AIAssistIn, AIChatIn, AIInlineCompleteIn, ImportNovelToChapterIn
 from app.schemas.chapter import ChatMessageIn
 from app.services.style_service import format_style_for_prompt
+from app.services.chapter_text import count_content_words
 from app.services.text_model import (
     TextModelConfig,
     chat_stream,
@@ -275,6 +276,7 @@ async def generate_novel_endpoint(
     novel_content = await generate_novel(history, cfg)
     chapter.novel_content = novel_content
     chapter.content_source = "chat"
+    chapter.word_count = count_content_words(novel_content)
     db.add(
         ChatMessage(
             user_id=user.id,

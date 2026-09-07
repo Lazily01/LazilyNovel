@@ -22,6 +22,7 @@ from shared.models.chapter import Chapter
 from shared.models.story import Story, Volume
 from shared.models.user import User
 from app.services import blueprint_service, story_service
+from app.services.chapter_text import count_content_words
 
 from app.routers.stories._router import logger, router  # noqa: F401  (router 供装饰器使用)
 
@@ -345,6 +346,7 @@ async def _import_chapters(
             title=ch["title"],
             novel_content=_text_to_html(ch["content"]),
             content_source="import",
+            word_count=count_content_words(ch["content"]),
         )
         db.add(chapter)
         chapter_meta.append({
