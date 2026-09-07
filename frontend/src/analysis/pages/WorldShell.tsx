@@ -13,6 +13,9 @@ import AnalysisDetail from './AnalysisDetail';
 import ApiKeySettingsModal from '../../components/ApiKeySettingsModal';
 import { goPath } from '../../analysis/lib/mainBridge';
 import type { SidebarKey } from '../../components/Sidebar';
+// 世界观样式：此壳挂载于 /world/:id（可能直达 URL），
+// 不能依赖 AnalysisBookshelf 的 import 顺带加载
+import '../world-v2.css';
 
 const SIDEBAR_URLS: Record<string, string> = {
   home: '/',
