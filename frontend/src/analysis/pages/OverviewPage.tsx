@@ -4,11 +4,14 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
+  FileCheck2,
   Flame,
   GitBranch,
+  HeartPulse,
   Loader2,
   RefreshCw,
   Sparkles,
+  TrendingUp,
   Waves,
   X,
 } from "lucide-react"
@@ -40,28 +43,6 @@ export default function OverviewPage() {
   const [expandedVols, setExpandedVols] = useState<Set<number>>(new Set([0]))
   // 规划资产：核心冲突/主线三段式 + 节拍表/进度账本（建书时设定）
   const { bible, docs, meta } = usePlanningAssets(novelId)
-  // 章节进度摘要（已写/总章数）
-  const [progress, setProgress] = useState<{ written: number; total: number; latest: string } | null>(null)
-
-  useEffect(() => {
-    const storyId = Number(novelId)
-    if (!storyId) return
-    import('../../lib/api/chapters')
-      .then(({ listChapters }) => listChapters(storyId))
-      .then((chs) => {
-        const written = chs.filter((c) => (c.novel_content || '').trim())
-        const latest = written.reduce(
-          (a, b) => (a.chapter_number > b.chapter_number ? a : b),
-          written[0] ?? null,
-        )
-        setProgress({
-          written: written.length,
-          total: chs.length,
-          latest: latest ? `第${latest.chapter_number}章《${latest.title ?? ''}》` : '',
-        })
-      })
-      .catch(() => setProgress(null))
-  }, [novelId])
 
   const load = useCallback(async () => {
     if (!novelId) return
@@ -121,17 +102,17 @@ export default function OverviewPage() {
         <p className="text-[13.5px] leading-[1.9] text-stone-800">{overview.summary}</p>
       </section>
       ) : (
-      /* 拆解报告未生成：紧凑引导（规划资产照常显示在下方） */
-      <section className="mb-4 rounded-lg border border-stone-200 bg-white px-5 py-3.5">
-        <div className="flex items-center gap-3">
-          <BookOpen className="h-4 w-4 shrink-0 text-stone-400" />
-          <p className="flex-1 text-xs text-stone-500">
+      /* 拆解报告未生成：一条轻提示（不占C位） */
+      <section className="mb-5 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-2.5">
+        <div className="flex items-center gap-2.5">
+          <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--c-text-mute)]" />
+          <p className="flex-1 text-xs text-[var(--c-text-soft)]">
             拆解报告（剧情论述/技法/文风画像）尚未生成——写几章并同步后点击生成
           </p>
           <button
             onClick={onExtract}
             disabled={extracting}
-            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-60"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-60"
           >
             {extracting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
             {extracting ? '生成中…' : '生成拆解报告'}
@@ -140,110 +121,111 @@ export default function OverviewPage() {
       </section>
       )}
 
-      {/* 全书进度摘要（写作状态仪表盘） */}
-      {progress && progress.total > 0 && (
-        <section className="mb-4 rounded-lg border border-stone-200 bg-white px-5 py-3.5">
-          <div className="flex items-center gap-3">
-            <span className="text-xs font-semibold text-stone-600">全书进度</span>
-            <span className="font-display text-sm font-bold tabular-nums text-stone-900">
-              {progress.written}/{progress.total} 章
-            </span>
-            <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-stone-100">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-emerald-500 transition-all duration-500"
-                style={{ width: `${progress.total ? Math.round((progress.written / progress.total) * 100) : 0}%` }}
-              />
-            </div>
-            <span className="text-[11px] text-stone-400">
-              {progress.total ? Math.round((progress.written / progress.total) * 100) : 0}%
-            </span>
-            {progress.latest && (
-              <span className="shrink-0 text-[11px] text-stone-400">最近更新：{progress.latest}</span>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* 创作规划（故事圣经：开篇/文风/金手指/冲突/主线/节拍/进度） */}
+      {/* 故事圣经（创作规划：开篇/基调/金手指/冲突/主线） + 文档卡 */}
       {(bible || docs.beats || docs.progress || docs.confirmation || meta) && (
-        <PlanningSection title="创作规划（一句话建书时设定）">
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <>
+          <PlanningSection
+            title="故事圣经"
+            source="创作规划 · 一句话建书时设定"
+            badge={bible?.word_count ? <>约 {bible.word_count} <small>字/章</small></> : undefined}
+          >
             {meta?.description && (
-              <div className="rounded-md border border-amber-200/60 bg-[var(--c-surface)] px-3.5 py-2.5">
-                <div className="text-[11px] font-semibold text-stone-500">开篇概要</div>
-                <p className="mt-1 text-xs leading-relaxed text-stone-700">{meta.description}</p>
+              <div className="wb-premise">
+                <div className="wb-plabel">开篇概要</div>
+                <p>{meta.description}</p>
               </div>
             )}
-            {(meta?.tone || meta?.genre || meta?.audience) && (
-              <div className="rounded-md border border-amber-200/60 bg-[var(--c-surface)] px-3.5 py-2.5">
-                <div className="text-[11px] font-semibold text-stone-500">基调</div>
-                <div className="mt-1 space-y-0.5 text-xs leading-relaxed text-stone-700">
-                  {meta.tone && <p>文风：{meta.tone}</p>}
-                  {meta.genre && <p>题材：{meta.genre}</p>}
-                  {meta.audience && <p>读者：{meta.audience}</p>}
-                </div>
+            {(meta?.tone || meta?.genre || meta?.audience || bible?.golden_finger) && (
+              <div className="wb-fields">
+                {(meta?.tone || meta?.genre || meta?.audience) && (
+                  <div className="wb-field">
+                    <span className="wb-flabel">基调</span>
+                    <p>
+                      {meta.tone && <><b>文风</b>：{meta.tone}<br /></>}
+                      {meta.genre && <><b>题材</b>：{meta.genre}<br /></>}
+                      {meta.audience && <><b>读者</b>：{meta.audience}</>}
+                    </p>
+                  </div>
+                )}
+                {bible?.golden_finger && (
+                  <div className="wb-field">
+                    <span className="wb-flabel">金手指</span>
+                    <p>{bible.golden_finger}</p>
+                  </div>
+                )}
               </div>
             )}
-            {bible?.golden_finger && (
-              <div className="rounded-md border border-amber-200/60 bg-[var(--c-surface)] px-3.5 py-2.5">
-                <div className="text-[11px] font-semibold text-stone-500">金手指</div>
-                <p className="mt-1 text-xs leading-relaxed text-stone-700">{bible.golden_finger}</p>
-              </div>
-            )}
-            {bible?.word_count ? (
-              <div className="rounded-md border border-amber-200/60 bg-[var(--c-surface)] px-3.5 py-2.5">
-                <div className="text-[11px] font-semibold text-stone-500">每章字数</div>
-                <p className="mt-1 text-xs leading-relaxed text-stone-700">约 {bible.word_count} 字</p>
-              </div>
-            ) : null}
             {bible?.core_conflict && (
-              <div className="rounded-md border border-amber-200/60 bg-[var(--c-surface)] px-3.5 py-2.5">
-                <div className="text-[11px] font-semibold text-stone-500">核心冲突</div>
-                <p className="mt-1 text-xs leading-relaxed text-stone-700">{bible.core_conflict}</p>
+              <div className="wb-conflict">
+                <span className="wb-flabel">核心冲突</span>
+                <p>{bible.core_conflict}</p>
               </div>
             )}
-            {bible?.mainline && (
-              <div className="rounded-md border border-amber-200/60 bg-[var(--c-surface)] px-3.5 py-2.5">
-                <div className="text-[11px] font-semibold text-stone-500">主线三段式</div>
-                <div className="mt-1 space-y-0.5 text-xs leading-relaxed text-stone-700">
-                  {bible.mainline.opening && <p>开局：{bible.mainline.opening}</p>}
-                  {bible.mainline.midpoint && <p>中期：{bible.mainline.midpoint}</p>}
-                  {bible.mainline.ending && <p>结局：{bible.mainline.ending}</p>}
-                </div>
+            {bible?.mainline && (bible.mainline.opening || bible.mainline.midpoint || bible.mainline.ending) && (
+              <div className="wb-mainline">
+                <span className="wb-flabel">主线三段式</span>
+                <ol>
+                  {bible.mainline.opening && (
+                    <li><span className="wb-mi">1</span><span><b>开局</b>：{bible.mainline.opening}</span></li>
+                  )}
+                  {bible.mainline.midpoint && (
+                    <li><span className="wb-mi">2</span><span><b>中期</b>：{bible.mainline.midpoint}</span></li>
+                  )}
+                  {bible.mainline.ending && (
+                    <li><span className="wb-mi">3</span><span><b>结局</b>：{bible.mainline.ending}</span></li>
+                  )}
+                </ol>
               </div>
             )}
-          </div>
-          {docs.confirmation && (
-            <details className="mt-2">
-              <summary className="cursor-pointer text-[11px] font-semibold text-stone-500 transition hover:text-stone-800">
-                故事规划确认表（书名/平台/冲突/主角/字数）
-              </summary>
-              <div className="pm-md mt-2 max-h-60 overflow-y-auto rounded-md border border-stone-200 bg-[var(--c-surface)] p-3.5"
-                dangerouslySetInnerHTML={{ __html: renderMd(docs.confirmation) }}
-              />
-            </details>
+          </PlanningSection>
+
+          {(docs.confirmation || docs.beats || docs.progress) && (
+            <div className="wb-docs">
+              {docs.confirmation && (
+                <details className="wb-doc">
+                  <summary>
+                    <FileCheck2 size={13} />
+                    故事规划确认表
+                    <span className="go">展开 →</span>
+                  </summary>
+                  <span className="sub">书名 / 平台 / 冲突 / 主角 / 字数</span>
+                  <div
+                    className="wb-doc-body pm-md"
+                    dangerouslySetInnerHTML={{ __html: renderMd(docs.confirmation) }}
+                  />
+                </details>
+              )}
+              {docs.beats && (
+                <details className="wb-doc">
+                  <summary>
+                    <HeartPulse size={13} />
+                    情绪节拍表
+                    <span className="go">展开 →</span>
+                  </summary>
+                  <span className="sub">完整节拍 · 写作时对照</span>
+                  <div
+                    className="wb-doc-body pm-md"
+                    dangerouslySetInnerHTML={{ __html: renderMd(docs.beats) }}
+                  />
+                </details>
+              )}
+              {docs.progress && (
+                <details className="wb-doc">
+                  <summary>
+                    <TrendingUp size={13} />
+                    创作进度账本
+                    <span className="go">展开 →</span>
+                  </summary>
+                  <span className="sub">每5章更新一次</span>
+                  <div
+                    className="wb-doc-body pm-md"
+                    dangerouslySetInnerHTML={{ __html: renderMd(docs.progress) }}
+                  />
+                </details>
+              )}
+            </div>
           )}
-          {docs.beats && (
-            <details className="mt-2">
-              <summary className="cursor-pointer text-[11px] font-semibold text-stone-500 transition hover:text-stone-800">
-                情绪节拍表（完整）
-              </summary>
-              <div className="pm-md mt-2 max-h-80 overflow-y-auto rounded-md border border-stone-200 bg-[var(--c-surface)] p-3.5"
-                dangerouslySetInnerHTML={{ __html: renderMd(docs.beats) }}
-              />
-            </details>
-          )}
-          {docs.progress && (
-            <details className="mt-2">
-              <summary className="cursor-pointer text-[11px] font-semibold text-stone-500 transition hover:text-stone-800">
-                创作进度账本（每5章更新）
-              </summary>
-              <div className="pm-md mt-2 max-h-80 overflow-y-auto rounded-md border border-stone-200 bg-[var(--c-surface)] p-3.5"
-                dangerouslySetInnerHTML={{ __html: renderMd(docs.progress) }}
-              />
-            </details>
-          )}
-        </PlanningSection>
+        </>
       )}
 
       {/* 左右布局（拆解报告生成后才有） */}

@@ -114,18 +114,24 @@ export function usePlanningAssets(novelId: string | undefined): PlanningAssets {
 /** 规划区块通用外壳：标题 + 内容（warm-editorial 风格） */
 export function PlanningSection({
   title,
+  source,
+  badge,
   children,
 }: {
   title: string;
+  /** 来源标注（如 一句话建书时设定） */
+  source?: string;
+  /** 头部右侧角标（如 每章字数） */
+  badge?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <section className="rounded-lg border border-amber-200/70 bg-amber-50/40 px-4 py-3.5">
-      <div className="mb-2 flex items-center gap-2">
-        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-amber-800">
-          规划
-        </span>
-        <h2 className="text-xs font-semibold text-stone-600">{title}</h2>
+    <section className="wb-card">
+      <div className="wb-head">
+        <span className="wb-pill">规划</span>
+        <h2 className="wb-title">{title}</h2>
+        {source && <span className="wb-source">{source}</span>}
+        {badge && <span className="wb-badge">{badge}</span>}
       </div>
       {children}
     </section>
