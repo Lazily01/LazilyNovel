@@ -52,24 +52,27 @@ export function MaskLine({ delay = 0, children }: { delay?: number; children: Re
  *
  * 未入视口（如页面底部区块、用户没滚动）时直接显示真实值——
  * 绝不能让用户看到 0：数字动画只是装饰，正确性优先。
+ * decimals > 0 时按小数位滚动（如累计万字 126.8）。
  */
-export function CountUp({ value, duration = 1200 }: { value: number; duration?: number }) {
+export function CountUp({ value, duration = 1200, decimals = 0 }: { value: number; duration?: number; decimals?: number }) {
   const { ref, inView } = useInView<HTMLSpanElement>(0.15);
   const [n, setN] = useState(0);
+  const factor = 10 ** decimals;
   useEffect(() => {
     if (!inView) return;
     let raf = 0;
     const t0 = performance.now();
     const step = (t: number) => {
       const p = Math.min((t - t0) / duration, 1);
-      setN(Math.round(value * (1 - Math.pow(1 - p, 3))));
+      setN(Math.round(value * factor * (1 - Math.pow(1 - p, 3))));
       if (p < 1) raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [inView, value, duration]);
-  const display = inView ? n : value;
-  return <span ref={ref} className="hv2-tabular">{display.toLocaleString()}</span>;
+  }, [inView, value, duration, factor]);
+  const fmt = (v: number) => v.toLocaleString(undefined, { maximumFractionDigits: decimals });
+  const display = inView ? fmt(n / factor) : fmt(value);
+  return <span ref={ref} className="hv2-tabular">{display}</span>;
 }
 
 /** 3D 精装书鼠标 tilt：追手旋转，离开回正 */

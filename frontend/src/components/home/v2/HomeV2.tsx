@@ -16,9 +16,8 @@ import { useStoryShelf } from '../../../hooks/useStoryShelf';
 import type { SidebarKey } from '../../Sidebar';
 import { MaskLine, Reveal, useTilt } from './fx';
 import CreateBar from './CreateBar';
-import Almanac from './Almanac';
-import TaskTray from './TaskTray';
-import HistoryBuild from './HistoryBuild';
+import Markline from './Markline';
+import Feed from './Feed';
 import './home-v2.css';
 
 interface Props {
@@ -35,11 +34,6 @@ function greeting(): string {
   if (h < 14) return '中午好';
   if (h < 18) return '下午好';
   return '晚上好';
-}
-
-function todayLabel(): string {
-  const d = new Date();
-  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 · 周${'日一二三四五六'[d.getDay()]}`;
 }
 
 export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpenGenWrite }: Props) {
@@ -98,9 +92,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
           </div>
         )}
 
-        <div className="hv2-top">
-          <span className="hv2-date">{todayLabel()}</span>
-        </div>
+        <Markline stats={stats} storyCount={stats?.story_count ?? shelf.stories.length} />
 
         <main className="hv2-main">
           <Hero
@@ -112,18 +104,14 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
             onImport={shelf.openImport}
           />
           {onOpenGenWrite && <CreateBar onLaunch={onOpenGenWrite} />}
-          <TaskTray
+          <Feed
             stories={shelf.stories}
             refreshKey={memoryStatus ? 1 : 0}
             onOpenMarket={() => onNavigate('market')}
             onOpenGenWrite={() => onOpenGenWrite?.({ prompt: '', genre: '', audience: '', length: '' })}
-          />
-          <HistoryBuild
             onOpenStory={onSelectStory}
             onNavigate={onNavigate}
-            onOpenGenWrite={() => onOpenGenWrite?.({ prompt: '', genre: '', audience: '', length: '' })}
           />
-          <Almanac stats={stats} storyCount={stats?.story_count ?? shelf.stories.length} />
         </main>
       </div>
 

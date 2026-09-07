@@ -1,15 +1,18 @@
 /**
- * 首页 v2 · 任务中心托盘
- * 汇总分钟级后台任务（图谱记忆抽取 / 短剧骨架生成），进行中实时显示进度条+百分比；
- * 任务完成保留一条「完成」记录（localStorage 持久）；草稿类（拆解/候选/规划）
- * 提供一键恢复入口。空则整个托盘隐藏。
+ * 首页 v2 · 创作动态（单卡）
+ * 2026-09-07 合并 TaskTray（任务/完成记录）+ HistoryBuild（历史建书）：
+ * 一张实线卡片、统一行样式，去除原双虚线托盘的补丁感。
+ * 任务区（进行中/完成）固定在顶部；历史建书区可按来源筛选。
  */
 import { useEffect, useRef, useState } from 'react';
-import { BarChart3, BrainCircuit, BookOpenCheck, CheckCircle2 } from 'lucide-react';
+import { BarChart3, BookOpenCheck, BrainCircuit, CheckCircle2, History as HistoryIcon } from 'lucide-react';
+import { toast } from 'sonner';
 import type { Story } from '../../../lib/api';
+import { getStory, listStoryDrafts, type StoryDraftItem, type StoryDraftKind } from '../../../lib/api';
 import { getGraphStatus } from '../../../lib/api/stories';
 import { getScriptOutline } from '../../../lib/api/scriptWriting';
 import { LS_KEYS, lsGetJSON, lsSetJSON } from '../../../lib/persist';
+import type { SidebarKey } from '../../Sidebar';
 import { Reveal } from './fx';
 
 interface TaskItem {
@@ -28,13 +31,21 @@ interface Props {
   stories: Story[];
   /** 外部刷新信号（写完章/导航回来时触发立即重查） */
   refreshKey?: number;
-  /** 打开市场扫榜（拆解草稿入口） */
   onOpenMarket?: () => void;
-  /** 打开一句话建书（规划草稿入口） */
   onOpenGenWrite?: () => void;
+  onOpenStory: (story: Story) => void;
+  onNavigate: (key: SidebarKey) => void;
 }
 
 const POLL_MS = 30_000;
+
+const KINDS: Array<{ key: '' | StoryDraftKind; label: string }> = [
+  { key: '', label: '全部' },
+  { key: 'market_candidates', label: '市场扫榜' },
+  { key: 'gen_wizard', label: '一句话' },
+];
+
+/* ── 任务区：轮询 + 完成记录（localStorage 持久） ── */
 
 interface DoneRecord {
   label: string;
@@ -52,17 +63,47 @@ function fmtAgo(at: number): string {
   return `${Math.floor(m / 60)} 小时前`;
 }
 
-export default function TaskTray({ stories, refreshKey = 0, onOpenMarket, onOpenGenWrite }: Props) {
+/* ── 历史建书：快照存档 → 已建书直达 / 待建书恢复 ── */
+
+function fmtTime(iso: string): string {
+  try {
+    const d = new Date(iso);
+    const diff = Date.now() - d.getTime();
+    const m = Math.floor(diff / 60000);
+    if (m < 1) return '刚刚';
+    if (m < 60) return `${m} 分钟前`;
+    const h = Math.floor(m / 60);
+    if (h < 24) return `${h} 小时前`;
+    return `${Math.floor(h / 24)} 天前`;
+  } catch {
+    return '';
+  }
+}
+
+export default function Feed({
+  stories,
+  refreshKey = 0,
+  onOpenMarket,
+  onOpenGenWrite,
+  onOpenStory,
+  onNavigate,
+}: Props) {
+  /* 任务区状态 */
   const [tasks, setTasks] = useState<TaskItem[] | null>(null);
   const [done, setDone] = useState<DoneRecord[]>(loadDone);
   const prevActiveIds = useRef<Set<string>>(new Set());
   const lastStatusRef = useRef<Record<string, string>>({});
 
+  /* 历史建书区状态 */
+  const [items, setItems] = useState<StoryDraftItem[] | null>(null);
+  const [kind, setKind] = useState<'' | StoryDraftKind>('');
+  const [expanded, setExpanded] = useState(false);
+
   useEffect(() => {
     let active = true;
 
     const collect = async () => {
-      const items: TaskItem[] = [];
+      const collected: TaskItem[] = [];
       // 1) 图谱记忆抽取中（分析引擎 running；进度 = 已同步章 / 总章）
       await Promise.all(
         stories.map(async (s) => {
@@ -74,7 +115,7 @@ export default function TaskTray({ stories, refreshKey = 0, onOpenMarket, onOpen
               const total = s.chapter_count ?? 0;
               const synced = g.synced_chapter_numbers?.length ?? 0;
               const pct = total > 0 ? Math.min(99, Math.round((synced / total) * 100)) : 0;
-              items.push({
+              collected.push({
                 id: `graph-${s.id}`,
                 icon: <BrainCircuit size={14} className="text-emerald-600" />,
                 label: <>《{s.title}》记忆分析中（已抽取 {g.character_count} 角色 · {g.foreshadowing_count} 伏笔）</>,
@@ -93,7 +134,7 @@ export default function TaskTray({ stories, refreshKey = 0, onOpenMarket, onOpen
             try {
               const o = await getScriptOutline(s.id);
               if (o.pending) {
-                items.push({
+                collected.push({
                   id: `script-${s.id}`,
                   icon: <BookOpenCheck size={14} className="text-amber-600" />,
                   label: <>《{s.title}》短剧骨架生成中</>,
@@ -109,7 +150,7 @@ export default function TaskTray({ stories, refreshKey = 0, onOpenMarket, onOpen
         if (d) {
           const candidatesDone = d.status === 'candidates' && !!d.candidates;
           const running = d.status === 'running' || (!d.dissection && !candidatesDone);
-          items.push({
+          collected.push({
             id: 'market-draft',
             icon: <BarChart3 size={14} style={{ color: 'var(--c-brand-brown, #8a5a32)' }} />,
             label: (
@@ -120,7 +161,7 @@ export default function TaskTray({ stories, refreshKey = 0, onOpenMarket, onOpen
                     ? <>《{d.title}》拆解中/中断，还没完成</>
                     : <>《{d.title}》拆解完成，还没拍板</>}
                 {onOpenMarket && (
-                  <button className="hv2-tray-btn" onClick={onOpenMarket}>
+                  <button className="hv2-feed-act" onClick={onOpenMarket}>
                     {candidatesDone ? '去建书' : running ? '继续' : '去拍板'}
                   </button>
                 )}
@@ -139,14 +180,14 @@ export default function TaskTray({ stories, refreshKey = 0, onOpenMarket, onOpen
           };
           const title = d.outline?.title || d.scriptOutline?.source;
           if (title) {
-            items.push({
+            collected.push({
               id: 'wizard-draft',
               icon: <BookOpenCheck size={14} style={{ color: 'var(--c-brand-brown, #8a5a32)' }} />,
               label: (
                 <>
                   《{title}》规划已生成，还没确认
                   {onOpenGenWrite && (
-                    <button className="hv2-tray-btn" onClick={onOpenGenWrite}>
+                    <button className="hv2-feed-act" onClick={onOpenGenWrite}>
                       继续
                     </button>
                   )}
@@ -158,7 +199,7 @@ export default function TaskTray({ stories, refreshKey = 0, onOpenMarket, onOpen
       } catch { /* 忽略损坏草稿 */ }
       // 5) 完成记录：上一轮进行中、这一轮消失 → 记完成（仅图谱/骨架类）
       if (active) {
-        const currentIds = new Set(items.map((i) => i.id));
+        const currentIds = new Set(collected.map((i) => i.id));
         const finishedIds = [...prevActiveIds.current].filter(
           (id) => !currentIds.has(id) && (id.startsWith('graph-') || id.startsWith('script-')),
         );
@@ -190,10 +231,10 @@ export default function TaskTray({ stories, refreshKey = 0, onOpenMarket, onOpen
           }
         }
         prevActiveIds.current = new Set(
-          items.filter((i) => i.id.startsWith('graph-') || i.id.startsWith('script-')).map((i) => i.id),
+          collected.filter((i) => i.id.startsWith('graph-') || i.id.startsWith('script-')).map((i) => i.id),
         );
       }
-      setTasks(items);
+      setTasks(collected);
     };
 
     void collect();
@@ -204,36 +245,105 @@ export default function TaskTray({ stories, refreshKey = 0, onOpenMarket, onOpen
     };
   }, [stories, refreshKey, onOpenMarket, onOpenGenWrite]);
 
-  if (!tasks || (tasks.length === 0 && done.length === 0)) return null;
+  useEffect(() => {
+    listStoryDrafts()
+      .then(setItems)
+      .catch(() => setItems([]));
+  }, []);
+
+  /* 历史区可见行（筛选 + 展开） */
+  const filtered = kind ? (items ?? []).filter((i) => i.kind === kind) : (items ?? []);
+  const visible = expanded ? filtered : filtered.slice(0, 3);
+
+  const taskRowsActive = tasks?.length ?? 0;
+  const hasHistory = (items?.length ?? 0) > 0;
+  const rowCount = taskRowsActive + done.length + (hasHistory ? 1 : 0);
+  if (!tasks || rowCount === 0) return null;
+
+  const goStory = async (id: number) => {
+    try {
+      const story = await getStory(id);
+      onOpenStory(story);
+    } catch {
+      toast.error('作品不存在或已删除');
+    }
+  };
 
   return (
     <Reveal delay={30}>
-      <div className="hv2-tray" aria-label="进行中的任务">
-        {tasks.map((t) => (
-          <div key={t.id} className="hv2-tray-item">
-            {t.icon}
-            <span className="hv2-tray-label">{t.label}</span>
-            {typeof t.progress === 'number' ? (
-              <>
-                <span className="hv2-tray-bar">
-                  <i style={{ width: `${Math.max(4, t.progress)}%` }} />
+      <section className="hv2-feed" aria-label="创作动态">
+        <div className="hv2-feed-head">
+          <span className="hv2-feed-title">
+            <HistoryIcon size={14} /> 创作动态
+          </span>
+          {hasHistory && (
+            <div className="hv2-feed-chips">
+              {KINDS.map((k) => (
+                <span
+                  key={k.key || 'all'}
+                  className={`hv2-feed-chip${kind === k.key ? ' on' : ''}`}
+                  onClick={() => setKind(k.key)}
+                >
+                  {k.label}
                 </span>
-                <span className="hv2-tray-pct">{t.progress}%</span>
-                {t.progressNote && <span className="hv2-tray-note">{t.progressNote}</span>}
-              </>
-            ) : (
-              <span className="hv2-tray-spin" aria-label="进行中" />
-            )}
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="hv2-feed-body">
+          {tasks?.map((t) => (
+            <div key={t.id} className="hv2-feed-row">
+              {t.icon}
+              <span className="hv2-feed-lbl">{t.label}</span>
+              {typeof t.progress === 'number' ? (
+                <>
+                  <span className="hv2-feed-bar"><i style={{ width: `${Math.max(4, t.progress)}%` }} /></span>
+                  <span className="hv2-feed-pct">{t.progress}%</span>
+                  {t.progressNote && <span className="hv2-feed-note">{t.progressNote}</span>}
+                </>
+              ) : (
+                <span className="hv2-feed-spin" aria-label="进行中" />
+              )}
+            </div>
+          ))}
+          {done.map((d) => (
+            <div key={d.label + d.at} className="hv2-feed-row">
+              <CheckCircle2 size={14} className="text-emerald-500 shrink-0" />
+              <span className="hv2-feed-lbl">{d.label}</span>
+              <span className="hv2-feed-time">{fmtAgo(d.at)}</span>
+            </div>
+          ))}
+          {visible.map((d) => (
+            <div key={d.id} className="hv2-feed-row">
+              <BookOpenCheck
+                size={13}
+                style={d.kind === 'market_candidates' ? { color: 'var(--c-brand-brown, #8a5a32)' } : { color: 'var(--c-brand-hover)' }}
+              />
+              <span className="hv2-feed-lbl">《{d.title}》</span>
+              <span className={`hv2-feed-tag ${d.status === 'created' ? 'done' : ''}`}>
+                {d.kind === 'market_candidates' ? '扫榜' : '一句话'} ·{' '}
+                {d.status === 'created' ? '已建书' : '待建书'}
+              </span>
+              <span className="hv2-feed-time">{fmtTime(d.updated_at)}</span>
+              {d.status === 'created' && d.story_id ? (
+                <button className="hv2-feed-act" onClick={() => void goStory(d.story_id!)}>去写作</button>
+              ) : d.kind === 'gen_wizard' ? (
+                <button className="hv2-feed-act" onClick={onOpenGenWrite}>打开向导</button>
+              ) : (
+                <button className="hv2-feed-act" onClick={() => onNavigate('market')}>恢复候选</button>
+              )}
+            </div>
+          ))}
+          {hasHistory && visible.length === 0 && (
+            <div className="hv2-feed-row hv2-feed-empty">该分类暂无记录</div>
+          )}
+        </div>
+        {hasHistory && filtered.length > 3 && (
+          <div className="hv2-feed-more" onClick={() => setExpanded((v) => !v)}>
+            {expanded ? '收起' : `查看全部(${filtered.length})`}
           </div>
-        ))}
-        {done.map((d) => (
-          <div key={d.label + d.at} className="hv2-tray-item">
-            <CheckCircle2 size={14} className="text-emerald-500 shrink-0" />
-            <span className="hv2-tray-label">{d.label}</span>
-            <span className="hv2-tray-done">完成 · {fmtAgo(d.at)}</span>
-          </div>
-        ))}
-      </div>
+        )}
+      </section>
     </Reveal>
   );
 }
