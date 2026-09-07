@@ -38,7 +38,6 @@ const ConflictsPage = lazy(() => import('@/pages/ConflictsPage'));
 const GraphPage = lazy(() => import('@/pages/GraphPage'));
 const MapPage = lazy(() => import('@/pages/MapPage'));
 const FactionsPage = lazy(() => import('@/pages/FactionsPage'));
-const DocsPage = lazy(() => import('@/pages/DocsPage'));
 const ScenesPage = lazy(() => import('@/pages/ScenesPage'));
 const ChapterMapPage = lazy(() => import('@/pages/ChapterMapPage'));
 const StylePage = lazy(() => import('@/pages/StylePage'));
@@ -96,7 +95,6 @@ export default function AnalysisWorkspace({ novelId, onBack, onOpenChapter, init
           <Route path="/chapmap/:novelId" element={<SuspenseWrapper><ChapterMapPage /></SuspenseWrapper>} />
           <Route path="/style/:novelId" element={<SuspenseWrapper><StylePage /></SuspenseWrapper>} />
           <Route path="/scenes/:novelId" element={<SuspenseWrapper><ScenesPage /></SuspenseWrapper>} />
-          <Route path="/docs/:novelId" element={<SuspenseWrapper><DocsPage /></SuspenseWrapper>} />
         </Route>
         {/* 通配路由：捕获 read/reading 等主应用路径，桥接到写作页章节跳转 */}
         <Route path="*" element={<ChapterJumpBridge onOpenChapter={onOpenChapter} />} />

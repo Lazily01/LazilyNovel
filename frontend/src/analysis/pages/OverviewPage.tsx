@@ -4,11 +4,15 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
+  FileCheck2,
   Flame,
   GitBranch,
+  HeartPulse,
+  LayoutDashboard,
   Loader2,
   RefreshCw,
   Sparkles,
+  TrendingUp,
   Waves,
   X,
 } from "lucide-react"
@@ -20,6 +24,7 @@ import {
   type VolumeOverview,
 } from "../api/client"
 import { PlanningSection, usePlanningAssets } from "../lib/planningAssets"
+import { renderMd } from "../../lib/mdRender"
 
 /**
  * 总概页——一本书的拆解报告：
@@ -37,8 +42,10 @@ export default function OverviewPage() {
   const [modal, setModal] = useState<"vol" | "style" | null>(null)
   const [activeVol, setActiveVol] = useState<VolumeOverview | null>(null)
   const [expandedVols, setExpandedVols] = useState<Set<number>>(new Set([0]))
-  // 规划资产：核心冲突/主线三段式 + 节拍表/进度账本（建书时设定）
-  const { bible, meta } = usePlanningAssets(novelId)
+  // 规划资产：故事圣经 + 文档（确认表/节拍表/账本）
+  const { bible, docs, meta } = usePlanningAssets(novelId)
+  // 总概 Tab：总概 | 情绪节拍表 | 故事确认表 | 进度账本（文档 tab 无数据不出现）
+  const [tab, setTab] = useState<'overview' | 'confirmation' | 'beats' | 'progress'>('overview')
 
   const load = useCallback(async () => {
     if (!novelId) return
@@ -82,6 +89,50 @@ export default function OverviewPage() {
 
   return (
     <div className="px-6 py-5">
+      {/* 总概 Tab 条：总概 | 情绪节拍表 | 故事确认表 | 进度账本 */}
+      <div className="wb-tabs" role="tablist" aria-label="总概视图">
+        <button
+          role="tab"
+          aria-selected={tab === 'overview'}
+          className={`wb-tab ${tab === 'overview' ? 'on' : ''}`}
+          onClick={() => setTab('overview')}
+        >
+          <LayoutDashboard size={12} /> 总概
+        </button>
+        {docs.beats && (
+          <button
+            role="tab"
+            aria-selected={tab === 'beats'}
+            className={`wb-tab ${tab === 'beats' ? 'on' : ''}`}
+            onClick={() => setTab('beats')}
+          >
+            <HeartPulse size={12} /> 情绪节拍表
+          </button>
+        )}
+        {docs.confirmation && (
+          <button
+            role="tab"
+            aria-selected={tab === 'confirmation'}
+            className={`wb-tab ${tab === 'confirmation' ? 'on' : ''}`}
+            onClick={() => setTab('confirmation')}
+          >
+            <FileCheck2 size={12} /> 故事确认表
+          </button>
+        )}
+        {docs.progress && (
+          <button
+            role="tab"
+            aria-selected={tab === 'progress'}
+            className={`wb-tab ${tab === 'progress' ? 'on' : ''}`}
+            onClick={() => setTab('progress')}
+          >
+            <TrendingUp size={12} /> 进度账本
+          </button>
+        )}
+      </div>
+
+      {tab === 'overview' ? (
+      <>
       {/* 顶部：全书剧情概述（拆解报告生成后才有） */}
       {generated && overview ? (
       <section className="mb-4 rounded-lg border border-stone-200 bg-white px-5 py-4">        <div className="mb-2 flex items-center justify-between">
@@ -249,6 +300,28 @@ export default function OverviewPage() {
           </div>
         </div>
       </div>
+      )}
+
+      </>
+      ) : (
+        /* 文档 Tab：对应规划文档全文 */
+        <section className="wb-card">
+          <div className="wb-head">
+            <span className="wb-pill">文档</span>
+            <h3 className="wb-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 7, margin: 0 }}>
+              {tab === 'beats' ? <HeartPulse size={13} /> : tab === 'confirmation' ? <FileCheck2 size={13} /> : <TrendingUp size={13} />}
+              {tab === 'beats' ? '情绪节拍表' : tab === 'confirmation' ? '故事规划确认表' : '创作进度账本'}
+            </h3>
+            <span className="wb-source">
+              {tab === 'beats' ? '完整节拍 · 写作时对照' : tab === 'confirmation' ? '书名 / 平台 / 冲突 / 主角 / 字数' : '每5章更新一次'}
+            </span>
+          </div>
+          <div
+            className="pm-md"
+            style={{ padding: '14px 24px 18px' }}
+            dangerouslySetInnerHTML={{ __html: renderMd(docs[tab] ?? '') }}
+          />
+        </section>
       )}
 
       {/* 弹窗 */}
