@@ -45,6 +45,9 @@ export interface WritePageEditorProps {
   onToggleInlineComplete: () => void;
   onEditorReady: (editor: EditorInstance | null) => void;
   onEditorUpdate: ({ editor }: { editor: EditorInstance }) => void;
+  /** 切章 setContent 成功（emitUpdate=false 不触发 onUpdate）：
+   *  父级借此重算字数，避免字数停留在上一章。 */
+  onContentSwitched?: () => void;
   onAiCardReplace: (text: string, range: { from: number; to: number }) => void;
   onAiCardInsertAfter: (text: string, range: { from: number; to: number }) => void;
   onAiCardClose: () => void;
@@ -80,6 +83,7 @@ export default function WritePageEditor({
   onToggleInlineComplete,
   onEditorReady,
   onEditorUpdate,
+  onContentSwitched,
   onAiCardReplace,
   onAiCardInsertAfter,
   onAiCardClose,
@@ -112,10 +116,11 @@ export default function WritePageEditor({
         (currentChapter.novel_content ?? '<p></p>') as unknown as JSONContent,
         false,
       );
+      onContentSwitched?.();
     } catch {
       /* setContent 失败不阻塞渲染（旧内容仍在，可手动切回） */
     }
-  }, [editorInstance, currentChapter.id, currentChapter.novel_content]);
+  }, [editorInstance, currentChapter.id, currentChapter.novel_content, onContentSwitched]);
 
   return (
     <div className="h-full flex flex-col min-w-0 rounded-xl border border-[var(--c-border)] shadow-[var(--hv2-shadow-2)] overflow-hidden skin-surface">
