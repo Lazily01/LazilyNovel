@@ -211,7 +211,7 @@
 .hv2-feed-row + .hv2-feed-row { border-top: 1px dashed rgb(230 223 207 / 0.7); }
 .hv2-feed-row:hover { background: rgb(253 252 247 / 0.6); }
 .hv2-feed-row > svg { flex-shrink: 0; }
-.hv2-feed-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hv2-feed-lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hv2-feed-empty { justify-content: center; font-size: 11.5px; color: var(--c-text-mute); }
 .hv2-feed-spin { flex-shrink: 0; color: var(--c-brand-hover); animation: hv2-spin 1s linear infinite; }
 @keyframes hv2-spin { to { transform: rotate(360deg); } }
@@ -231,7 +231,7 @@
 .hv2-feed-note { flex-shrink: 0; font-size: 11px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
 .hv2-feed-tag { font-size: 10.5px; color: var(--c-text-mute); flex-shrink: 0; }
 .hv2-feed-tag.done { color: var(--c-brand-hover); font-weight: 600; }
-.hv2-feed-time { flex-shrink: 0; font-size: 11px; color: var(--c-text-mute); margin-left: auto; }
+.hv2-feed-time { flex-shrink: 0; font-size: 11px; color: var(--c-text-mute); }
 .hv2-feed-act {
   flex-shrink: 0; border: none; cursor: pointer;
   border-radius: 7px; padding: 3px 10px;
