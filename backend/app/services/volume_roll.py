@@ -41,7 +41,7 @@ def _num(s: str) -> int:
 
 _VOLUME_BEATS_SYSTEM_TMPL = """你是资深网文策划。基于故事圣经与大纲，为这部作品撰写「{vol_label}情绪节拍表」。
 
-背景：已完成前 {prev_count} 卷节拍表，本卷为 {vol_label}{vol_scope}。
+背景：已完成前 {prev_count} 卷的节拍表，本卷是 {vol_label}{vol_scope}。
 前卷结尾的「下一卷入口」与此前已写进展如下（接续时严格衔接，不回摆、不重复）：
 
 此前节拍表尾部：
@@ -49,6 +49,9 @@ _VOLUME_BEATS_SYSTEM_TMPL = """你是资深网文策划。基于故事圣经与�
 
 进度账本尾部（近期实际写作状态）：
 {progress_tail}
+
+必须承接的伏笔与谜团（来源：作品蓝图/前卷已埋；标注本卷推进/回收的必须落实）：
+{foreshadowing}
 
 要求（novel-writer 规范）：
 1. 卷级节拍：卷目标、主要对手（层级较前卷升级或换更强对手）、冲突类型、
@@ -58,6 +61,8 @@ _VOLUME_BEATS_SYSTEM_TMPL = """你是资深网文策划。基于故事圣经与�
 3. 「必须保留的感官锚点」：优先沿用前卷 3-5 条固定感官意象，可增补但不得冲突。
 4. 按本卷大纲逐章写「## 第N章《章名》」：核心事件（一句话）+ 章末钩子
    （悬念揭示/危机逼近/选择两难/身份反转/目标升级/情绪决裂 轮换，不与前卷连续同款）。
+5. 伏笔纪律：foreshadowing 中标注"本卷应推进/回收"的须在对应章体现；
+   未轮到回收的不得提前解密；钩子可承担未回收谜团的悬念推进。
 
 本卷大纲章节：
 {outline_section}
@@ -117,6 +122,7 @@ async def generate_volume_beats(
     outline_section: str,
     prev_beats_tail: str,
     progress_tail: str,
+    foreshadowing: str,
 ) -> str:
     """生成第 N 卷节拍表 Markdown；失败返回空串，不阻断写作。"""
     from app.services.text_model import complete_chat
@@ -128,6 +134,7 @@ async def generate_volume_beats(
         prev_beats_tail=(prev_beats_tail or "")[:2500],
         progress_tail=(progress_tail or "")[:1500],
         outline_section=(outline_section or "")[:6000],
+        foreshadowing=(foreshadowing or "").strip() or "（无）",
     )
     user = f"书名：《{title}》\n\n故事圣经：\n{bible_text[:3000]}\n\n请生成{vol_label}情绪节拍表。"
     try:
@@ -191,6 +198,60 @@ def _bible_text(db: Session, story_id: int) -> str:
     return "\n".join(out)
 
 
+def foreshadowing_context(db: Session, story_id: int, start: int, end: int) -> str:
+    """本卷续写必须承接的伏笔/谜团上下文（写章锚点同源）。
+
+    - 本卷范围内要埋/要收：setup 或 payoff 落在 [start, end]
+    - 未回收（live）但回收章在本卷之后的：本卷须推进，注明目标回收章
+    - 未解之谜 mysteries：全文列出（续卷不得遗忘）
+    """
+    from app.services.blueprint_service import get_story_blueprint
+
+    try:
+        bp = get_story_blueprint(db, story_id) or {}
+    except Exception:
+        bp = {}
+    lines: list[str] = []
+    for f in bp.get("foreshadowing") or []:
+        seed = str(f.get("seed") or "").strip()
+        if not seed:
+            continue
+        setup = f.get("setup_chapter")
+        payoff = f.get("payoff_chapter")
+        try:
+            setup_n = int(setup) if setup is not None else None
+            payoff_n = int(payoff) if payoff is not None else None
+        except (TypeError, ValueError):
+            setup_n = payoff_n = None
+
+        in_volume = (
+            (setup_n is not None and start <= setup_n <= end)
+            or (payoff_n is not None and start <= payoff_n <= end)
+        )
+        live_ahead = (
+            f.get("status") == "live"
+            and (payoff_n is None or payoff_n > end)
+        )
+        if not (in_volume or live_ahead):
+            continue
+        detail = f"- {seed[:60]}"
+        if setup_n:
+            detail += f"（第{setup_n}章埋下）"
+        if payoff_n:
+            detail += f" → 计划第{payoff_n}章回收"
+        if in_volume:
+            detail += "【本卷需埋设/回收】"
+        else:
+            detail += "【未回收，本卷应推进，不得提前解密】"
+        lines.append(detail)
+
+    for m in bp.get("mysteries") or []:
+        ms = str(m).strip()
+        if ms:
+            lines.append(f"- 未解谜团：{ms[:80]}")
+    return "\n".join(lines)
+
+
 # ─── 章级大纲补全（卷末时先把下一卷逐章规划写实，节拍表才准） ───
 
 _OUTLINE_SYSTEM = """你是网文大纲策划。为作品补全「{vol_label}」的逐章大纲（第{start}-{end}章，共{count}章）。
@@ -199,12 +260,17 @@ _OUTLINE_SYSTEM = """你是网文大纲策划。为作品补全「{vol_label}」
 已有关键章（必须原样保留其章名与概要，可润色衔接）：
 {existing}
 
+必须承接的伏笔与谜团（来源：作品蓝图/前卷已埋，本卷必须安排推进/回收或保持悬念）：
+{foreshadowing}
+
 要求：
 - 输出严格 JSON（不要 markdown 代码块、不要解释）：
   {{"chapters": [{{"n": 章号, "name": "章名", "summary": "一章概要（1-2句，具体事件+钩子方向）"}}]}}
 - 章号连续覆盖第{start}到第{end}章；{count} 章一个不能少。
 - 商业网文：每章有可执行事件与章末钩子；卷内对手升级、首尾与卷级节拍呼应；
-  与前卷（及已写正文）衔接，不回摆不重复。"""
+  与前卷（及已写正文）衔接，不回摆不重复。
+- 伏笔纪律：foreshadowing 中已标注"本卷应推进/回收"的伏笔，必须在对应目标章体现；
+  未轮到回收的伏笔不得提前解密或直接点名；未回收谜团保持悬念。"""
 
 _JSON_OBJ_RE = re.compile(r"\{.*\}", re.S)
 
@@ -217,6 +283,7 @@ async def generate_volume_outline(
     start: int,
     end: int,
     existing: str,
+    foreshadowing: str,
 ) -> list[dict] | None:
     """生成该卷完整逐章大纲 [{n,name,summary}]。解析失败返回 None（跳过补全）。"""
     import json as _json
@@ -230,6 +297,7 @@ async def generate_volume_outline(
         count=end - start + 1,
         vol_text=vol_text,
         existing=(existing or "").strip() or "（无）",
+        foreshadowing=(foreshadowing or "").strip() or "（无）",
     )
     try:
         raw = await complete_chat(
@@ -303,13 +371,14 @@ async def schedule_next_volume_beats(
     m = _SCOPE_RE.search(vol_text)
     scope_hint = f"（第{int(m.group(2)) + 1}章起）" if m else ""
     bible_text = _bible_text(db, story.id)
+    m_scope = _SCOPE_RE.search(vol_text)
+    fore_text = foreshadowing_context(db, story.id, 1, int(m_scope.group(2)) if m_scope else chapter_number) if m_scope else ""
 
     async def _runner() -> None:
         try:
             from app.core.database import SessionLocal
 
             # 1) 先补全下一卷章级大纲（大纲页同步可见，节拍表更准）
-            m_scope = _SCOPE_RE.search(vol_text)
             if m_scope:
                 start, end = int(m_scope.group(1)), int(m_scope.group(2))
                 existing_children = [
@@ -322,6 +391,7 @@ async def schedule_next_volume_beats(
                     start=start,
                     end=end,
                     existing="\n".join(existing_children),
+                    foreshadowing=fore_text,
                 )
                 if chs:
                     from app.services.outline_service import serialize_outline
@@ -360,6 +430,7 @@ async def schedule_next_volume_beats(
                 outline_section=_next_volume_section(fresh_plots, hit[0]),
                 prev_beats_tail=(beats_doc.content or "")[-1800:] if beats_doc else "",
                 progress_tail=(progress_doc.content or "")[-1200:] if progress_doc else "",
+                foreshadowing=fore_text,
             )
             if len(md) > 100:
                 with SessionLocal() as s:
