@@ -193,4 +193,4 @@ async def _build_merged(novel_id: str) -> dict[str, str]:
     apply_knowledge_prior(novel_title, uf, freq, dict_primary_names, _alias_to_dict_primary)
     merge_deferred_evidence(_primary_pair_evidence, uf, freq)
 
-    return _groups_to_map(uf, freq, dict_primary_names)
+    return _groups_to_map(uf, freq, dict_primary_names), dict(freq)

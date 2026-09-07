@@ -392,12 +392,35 @@ async def get_all_characters(story_id: int) -> list[dict]:
     return out
 
 
+_HOSTILE_REL_TYPES = {"敌对", "情敌", "宿敌", "仇人", "对手"}
+_INTIMATE_REL_TYPES = {
+    "夫妻", "恋人", "爱慕", "父子", "母女", "母子", "父女",
+    "兄弟", "姐妹", "兄妹", "姐弟", "祖孙", "叔侄", "师徒",
+    "结拜兄弟", "朋友", "表亲", "血脉", "收养", "监护",
+}
+
+
+def _relation_state(stages: list[dict]) -> str:
+    """从关系阶段序列推关系现状（零 LLM）：
+    亲密 / 紧张 / 恶化 / 修复中 / 转变中 / 稳定。"""
+    types = [str(s.get("relation_type") or "") for s in stages if s.get("relation_type")]
+    if not types:
+        return "未知"
+    first, last = types[0], types[-1]
+    if last in _HOSTILE_REL_TYPES:
+        return "恶化" if first in _INTIMATE_REL_TYPES else "紧张"
+    if first in _HOSTILE_REL_TYPES and last in _INTIMATE_REL_TYPES:
+        return "修复中"
+    if first != last:
+        return "转变中"
+    return "亲密" if last in _INTIMATE_REL_TYPES else "稳定"
+
+
 async def get_character_relationships(story_id: int, name: str) -> list[dict]:
-    """某人物的全部关系 → [{target_name, relation_type, fact}]。"""
+    """某人物的全部关系 → [{target_name, relation_type, state, fact}]。"""
     novel_id = str(story_id)
     from src.services.alias_resolver import build_alias_map
     from src.services.entity_aggregator import aggregate_person
-
     alias_map = await build_alias_map(novel_id)
     resolved = alias_map.get(name.strip(), name.strip())
     profile = await aggregate_person(novel_id, resolved)
@@ -414,6 +437,7 @@ async def get_character_relationships(story_id: int, name: str) -> list[dict]:
         out.append({
             "target_name": other,
             "relation_type": latest.relation_type,
+            "state": _relation_state([s.model_dump() for s in stages]),
             "fact": fact,
         })
     return out
@@ -444,6 +468,7 @@ async def get_character_profile(story_id: int, name: str) -> dict | None:
         relationships.append({
             "target_name": r.get("other_person", ""),
             "relation_type": latest.get("relation_type", ""),
+            "state": _relation_state(stages),
             "fact": f"{resolved}与{r.get('other_person', '')}：{latest.get('relation_type', '')}"
                     + (f"（{latest.get('evidence', '')[:80]}）" if latest.get("evidence") else ""),
         })

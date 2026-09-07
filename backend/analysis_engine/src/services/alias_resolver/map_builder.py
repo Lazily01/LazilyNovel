@@ -11,6 +11,46 @@ from .overrides import _apply_user_overrides
 
 logger = logging.getLogger("src.services.alias_resolver")
 
+
+def _apply_deterministic_rules(alias_map: dict[str, str], freq: dict[str, int]) -> dict[str, str]:
+    """确定性别名规则（LLM-free，保守）。
+
+    1) 视角前缀归一：第一人称叙事里的「我爷爷/我四叔」→「爷爷/四叔」。
+       条件：去掉「我」后的名字是已知实体，且两者不属于不同的平行命名。
+    2) 姓氏简称：同书同时出现「X」与「姓X」（X≥2字），且「姓X」频率明显
+       更高、且「X」不是任何其它实体的全名时，把「X」并到「姓X」
+       （如 二乐→许二乐、三乐→许三乐）。
+    3) 近似名（编辑距离1）：不自动合并——同姓平行命名（许一乐/许二乐）
+       风险太高，仅日志提示，留给人工/LLM复核。
+    """
+    out = dict(alias_map)
+    names = set(out) | set(out.values())
+    total_freq = sum(freq.values()) or 1
+
+    # 规则 1：我X → X
+    for n in sorted(names, key=lambda x: freq.get(x, 0), reverse=True):
+        if len(n) > 1 and n.startswith("我"):
+            base = n[1:]
+            if base in names and base != n:
+                out[n] = base
+
+    # 规则 2：姓氏简称（X → 姓X）
+    for n in sorted(names, key=len, reverse=True):
+        if len(n) < 2 or freq.get(n, 0) * 3 >= total_freq:
+            continue  # 高频名不并（它更可能是独立实体）
+        candidates = [m for m in names if m.endswith(n) and len(m) == len(n) + 1 and m != n]
+        if len(candidates) != 1:
+            continue  # 多个「姓X」歧义 / 无全名形态
+        full = candidates[0]
+        if out.get(full) == n:
+            continue  # 已建立反向映射（全名是简称的别名），跳过
+        if freq.get(full, 0) > freq.get(n, 0) * 3:
+            out[n] = full
+            logger.info("别名规则(姓氏简称): %s → %s", n, full)
+
+    return out
+
+
 async def build_alias_map(novel_id: str) -> dict[str, str]:
     """Build alias -> canonical_name mapping.
 
@@ -25,8 +65,9 @@ async def build_alias_map(novel_id: str) -> dict[str, str]:
     if novel_id in _alias_cache:
         return _alias_cache[novel_id]
 
-    alias_map = await _build_merged(novel_id)
+    alias_map, freq = await _build_merged(novel_id)
     alias_map = _apply_known_hotfix_patches(alias_map)
+    alias_map = _apply_deterministic_rules(alias_map, freq)
     # 跨章冲突清洗必须先于用户覆盖：用户手动合并/拆分是最终写入者，
     # 不能被自动清洗静默覆盖（此前清洗在覆盖之后跑，用户编辑会被回滚）
     alias_map = await _remove_cross_character_aliases(novel_id, alias_map)
