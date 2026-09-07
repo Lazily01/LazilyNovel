@@ -1,11 +1,10 @@
 /**
- * 首页 v2 · 创作动态（单卡）
+ * 首页 v2 · 创作动态（单卡 + 查看全部弹窗）
  * 2026-09-07 合并 TaskTray（任务/完成记录）+ HistoryBuild（历史建书）：
- * 一张实线卡片、统一行样式，去除原双虚线托盘的补丁感。
- * 任务区（进行中/完成）固定在顶部；历史建书区可按来源筛选。
+ * 默认卡片只露前 3 条，「查看全部」弹窗展示完整列表（含来源筛选）。
  */
 import { useEffect, useRef, useState } from 'react';
-import { BarChart3, BookOpenCheck, BrainCircuit, CheckCircle2, History as HistoryIcon } from 'lucide-react';
+import { BarChart3, BookOpenCheck, BrainCircuit, CheckCircle2, History as HistoryIcon, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Story } from '../../../lib/api';
 import { getStory, listStoryDrafts, type StoryDraftItem, type StoryDraftKind } from '../../../lib/api';
@@ -25,6 +24,19 @@ interface TaskItem {
   progressNote?: string;
   /** 完成记录（绿勾+相对时间），不复用 progress */
   doneAt?: number;
+}
+
+/** 弹窗用的统一行：任务/完成/建书 */
+interface Row {
+  key: string;
+  icon: React.ReactNode;
+  label: React.ReactNode;
+  progress?: number;
+  progressNote?: string;
+  time?: string;
+  tag?: { text: string; done?: boolean };
+  action?: { text: string; onClick: () => void };
+  spinner?: boolean;
 }
 
 interface Props {
@@ -97,7 +109,9 @@ export default function Feed({
   /* 历史建书区状态 */
   const [items, setItems] = useState<StoryDraftItem[] | null>(null);
   const [kind, setKind] = useState<'' | StoryDraftKind>('');
-  const [expanded, setExpanded] = useState(false);
+
+  /* 查看全部弹窗 */
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -160,11 +174,6 @@ export default function Feed({
                   : running
                     ? <>《{d.title}》拆解中/中断，还没完成</>
                     : <>《{d.title}》拆解完成，还没拍板</>}
-                {onOpenMarket && (
-                  <button className="hv2-feed-act" onClick={onOpenMarket}>
-                    {candidatesDone ? '去建书' : running ? '继续' : '去拍板'}
-                  </button>
-                )}
               </>
             ),
           });
@@ -183,16 +192,7 @@ export default function Feed({
             collected.push({
               id: 'wizard-draft',
               icon: <BookOpenCheck size={14} style={{ color: 'var(--c-brand-brown, #8a5a32)' }} />,
-              label: (
-                <>
-                  《{title}》规划已生成，还没确认
-                  {onOpenGenWrite && (
-                    <button className="hv2-feed-act" onClick={onOpenGenWrite}>
-                      继续
-                    </button>
-                  )}
-                </>
-              ),
+              label: <>《{title}》规划已生成，还没确认</>,
             });
           }
         }
@@ -251,14 +251,9 @@ export default function Feed({
       .catch(() => setItems([]));
   }, []);
 
-  /* 历史区可见行（筛选 + 展开） */
-  const filtered = kind ? (items ?? []).filter((i) => i.kind === kind) : (items ?? []);
-  const visible = expanded ? filtered : filtered.slice(0, 3);
-
-  const taskRowsActive = tasks?.length ?? 0;
-  const hasHistory = (items?.length ?? 0) > 0;
-  const rowCount = taskRowsActive + done.length + (hasHistory ? 1 : 0);
-  if (!tasks || rowCount === 0) return null;
+  /* 历史区可见行（来源于筛选） */
+  const historyAll = items ?? [];
+  const historyFiltered = kind ? historyAll.filter((i) => i.kind === kind) : historyAll;
 
   const goStory = async (id: number) => {
     try {
@@ -269,6 +264,84 @@ export default function Feed({
     }
   };
 
+  const historyRow = (d: StoryDraftItem): Row => ({
+    key: `draft-${d.id}`,
+    icon: (
+      <BookOpenCheck
+        size={13}
+        style={d.kind === 'market_candidates' ? { color: 'var(--c-brand-brown, #8a5a32)' } : { color: 'var(--c-brand-hover)' }}
+      />
+    ),
+    label: <>《{d.title}》</>,
+    tag: {
+      text: `${d.kind === 'market_candidates' ? '扫榜' : '一句话'} · ${d.status === 'created' ? '已建书' : '待建书'}`,
+      done: d.status === 'created',
+    },
+    time: fmtTime(d.updated_at),
+    action:
+      d.status === 'created' && d.story_id
+        ? { text: '去写作', onClick: () => void goStory(d.story_id!) }
+        : d.kind === 'gen_wizard'
+          ? { text: '打开向导', onClick: onOpenGenWrite }
+          : { text: '恢复候选', onClick: () => onNavigate('market') },
+  });
+
+  /* 任务区行（可点击的恢复入口在行内按钮，进度/完成信息在右侧） */
+  const taskRow = (t: TaskItem): Row => ({
+    key: t.id,
+    icon: t.icon,
+    label: t.label,
+    progress: t.progress,
+    progressNote: t.progressNote,
+    spinner: t.progress === undefined,
+    action:
+      t.id === 'market-draft'
+        ? { text: onOpenMarket ? '去处理' : '', onClick: onOpenMarket ?? (() => {}) }
+        : t.id === 'wizard-draft'
+          ? { text: onOpenGenWrite ? '继续' : '', onClick: onOpenGenWrite ?? (() => {}) }
+          : undefined,
+  });
+  const doneRow = (d: DoneRecord): Row => ({
+    key: `done-${d.label}-${d.at}`,
+    icon: <CheckCircle2 size={14} className="text-emerald-500" />,
+    label: d.label,
+    time: fmtAgo(d.at),
+  });
+
+  /* 排序：进行中任务 > 完成记录 > 历史建书 */
+  const allRows: Row[] = [
+    ...(tasks ?? []).map(taskRow),
+    ...done.map(doneRow),
+    ...historyFiltered.map(historyRow),
+  ];
+  const visibleRows = allRows.slice(0, 3);
+  const total = (tasks?.length ?? 0) + done.length + historyAll.length;
+
+  if (!tasks || total === 0) return null;
+
+  const rowEl = (r: Row) => (
+    <div key={r.key} className="hv2-feed-row">
+      {r.icon}
+      <span className="hv2-feed-lbl">{r.label}</span>
+      {typeof r.progress === 'number' ? (
+        <>
+          <span className="hv2-feed-bar"><i style={{ width: `${Math.max(4, r.progress)}%` }} /></span>
+          <span className="hv2-feed-pct">{r.progress}%</span>
+          {r.progressNote && <span className="hv2-feed-note">{r.progressNote}</span>}
+        </>
+      ) : r.spinner ? (
+        <span className="hv2-feed-spin" aria-label="进行中" />
+      ) : null}
+      {r.tag && <span className={`hv2-feed-tag ${r.tag.done ? 'done' : ''}`}>{r.tag.text}</span>}
+      {r.time && <span className="hv2-feed-time">{r.time}</span>}
+      {r.action?.text && (
+        <button className="hv2-feed-act" onClick={r.action.onClick}>
+          {r.action.text}
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <Reveal delay={30}>
       <section className="hv2-feed" aria-label="创作动态">
@@ -276,74 +349,43 @@ export default function Feed({
           <span className="hv2-feed-title">
             <HistoryIcon size={14} /> 创作动态
           </span>
-          {hasHistory && (
-            <div className="hv2-feed-chips">
-              {KINDS.map((k) => (
-                <span
-                  key={k.key || 'all'}
-                  className={`hv2-feed-chip${kind === k.key ? ' on' : ''}`}
-                  onClick={() => setKind(k.key)}
-                >
-                  {k.label}
-                </span>
-              ))}
-            </div>
+          {total > visibleRows.length && (
+            <button className="hv2-feed-all" onClick={() => setOpen(true)}>
+              查看全部({total})
+            </button>
           )}
         </div>
-        <div className="hv2-feed-body">
-          {tasks?.map((t) => (
-            <div key={t.id} className="hv2-feed-row">
-              {t.icon}
-              <span className="hv2-feed-lbl">{t.label}</span>
-              {typeof t.progress === 'number' ? (
-                <>
-                  <span className="hv2-feed-bar"><i style={{ width: `${Math.max(4, t.progress)}%` }} /></span>
-                  <span className="hv2-feed-pct">{t.progress}%</span>
-                  {t.progressNote && <span className="hv2-feed-note">{t.progressNote}</span>}
-                </>
-              ) : (
-                <span className="hv2-feed-spin" aria-label="进行中" />
-              )}
-            </div>
-          ))}
-          {done.map((d) => (
-            <div key={d.label + d.at} className="hv2-feed-row">
-              <CheckCircle2 size={14} className="text-emerald-500 shrink-0" />
-              <span className="hv2-feed-lbl">{d.label}</span>
-              <span className="hv2-feed-time">{fmtAgo(d.at)}</span>
-            </div>
-          ))}
-          {visible.map((d) => (
-            <div key={d.id} className="hv2-feed-row">
-              <BookOpenCheck
-                size={13}
-                style={d.kind === 'market_candidates' ? { color: 'var(--c-brand-brown, #8a5a32)' } : { color: 'var(--c-brand-hover)' }}
-              />
-              <span className="hv2-feed-lbl">《{d.title}》</span>
-              <span className={`hv2-feed-tag ${d.status === 'created' ? 'done' : ''}`}>
-                {d.kind === 'market_candidates' ? '扫榜' : '一句话'} ·{' '}
-                {d.status === 'created' ? '已建书' : '待建书'}
-              </span>
-              <span className="hv2-feed-time">{fmtTime(d.updated_at)}</span>
-              {d.status === 'created' && d.story_id ? (
-                <button className="hv2-feed-act" onClick={() => void goStory(d.story_id!)}>去写作</button>
-              ) : d.kind === 'gen_wizard' ? (
-                <button className="hv2-feed-act" onClick={onOpenGenWrite}>打开向导</button>
-              ) : (
-                <button className="hv2-feed-act" onClick={() => onNavigate('market')}>恢复候选</button>
-              )}
-            </div>
-          ))}
-          {hasHistory && visible.length === 0 && (
-            <div className="hv2-feed-row hv2-feed-empty">该分类暂无记录</div>
-          )}
-        </div>
-        {hasHistory && filtered.length > 3 && (
-          <div className="hv2-feed-more" onClick={() => setExpanded((v) => !v)}>
-            {expanded ? '收起' : `查看全部(${filtered.length})`}
-          </div>
-        )}
+        <div className="hv2-feed-body">{visibleRows.map(rowEl)}</div>
       </section>
+
+      {open && (
+        <div className="hv2-feed-modal" role="dialog" aria-modal="true" aria-label="全部创作动态" onClick={() => setOpen(false)}>
+          <div className="hv2-feed-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="hv2-feed-mhead">
+              <span className="hv2-feed-title">
+                <HistoryIcon size={14} /> 创作动态
+              </span>
+              <div className="hv2-feed-chips">
+                {KINDS.map((k) => (
+                  <span
+                    key={k.key || 'all'}
+                    className={`hv2-feed-chip${kind === k.key ? ' on' : ''}`}
+                    onClick={() => setKind(k.key)}
+                  >
+                    {k.label}
+                  </span>
+                ))}
+              </div>
+              <button className="hv2-feed-x" aria-label="关闭" onClick={() => setOpen(false)}>
+                <X size={15} />
+              </button>
+            </div>
+            <div className="hv2-feed-body">
+              {allRows.length > 0 ? allRows.map(rowEl) : <div className="hv2-feed-row hv2-feed-empty">该分类暂无记录</div>}
+            </div>
+          </div>
+        </div>
+      )}
     </Reveal>
   );
 }

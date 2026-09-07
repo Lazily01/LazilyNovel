@@ -240,7 +240,40 @@
   transition: background 0.12s var(--hv2-ease);
 }
 .hv2-feed-act:hover { background: var(--c-brand-brown-hover, #74491f); }
-.hv2-feed-more { text-align: right; padding: 8px 18px 12px; font-size: 11px; font-weight: 700; color: var(--c-brand); cursor: pointer; }
+/* 查看全部：头部右侧文字按钮 */
+.hv2-feed-all {
+  margin-left: auto; border: none; background: none; cursor: pointer;
+  font-size: 11px; font-weight: 700; color: var(--c-brand);
+  transition: color 0.15s var(--hv2-ease);
+}
+.hv2-feed-all:hover { color: var(--c-brand-hover); text-decoration: underline; text-underline-offset: 3px; }
+
+/* 查看全部弹窗 */
+.hv2-feed-modal {
+  position: fixed; inset: 0; z-index: 60;
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+  background: rgb(35 33 29 / 0.35); backdrop-filter: blur(6px);
+  animation: hwz-fade 0.3s var(--hv2-ease) both;
+}
+.hv2-feed-panel {
+  display: flex; flex-direction: column; width: 100%; max-width: 720px; max-height: 78vh;
+  border-radius: 16px; background: var(--c-surface); border: 1px solid var(--c-border);
+  box-shadow: var(--hv2-shadow-3); overflow: hidden;
+  animation: hwz-in 0.45s var(--hv2-ease) both;
+}
+.hv2-feed-mhead {
+  display: flex; align-items: center; gap: 10px; flex-shrink: 0;
+  padding: 14px 18px; border-bottom: 1px solid var(--c-border);
+  background: linear-gradient(90deg, var(--c-surface), var(--c-surface-soft));
+}
+.hv2-feed-mhead .hv2-feed-chips { margin-left: auto; margin-right: 12px; }
+.hv2-feed-x {
+  flex-shrink: 0; width: 28px; height: 28px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-mute);
+  display: grid; place-items: center; transition: all 0.2s var(--hv2-ease);
+}
+.hv2-feed-x:hover { color: var(--c-text); border-color: var(--c-border-strong); transform: rotate(90deg); }
+.hv2-feed-panel .hv2-feed-body { overflow-y: auto; }
 .hv2-hero-r { position: relative; }
 .hv2-book-switch {
   position: absolute;
