@@ -134,6 +134,17 @@ async def cancel_graph_build(story: Story = Depends(get_owned_story)):
     return {"ok": True, "message": "已发送取消信号，当前章节处理完后停止"}
 
 
+@router.post("/{story_id}/resume-graph-build")
+async def resume_graph_build(story: Story = Depends(get_owned_story)):
+    """恢复被暂停的分析任务（服务重启等导致 paused，从断点续跑）。"""
+    active = await memory_facts.get_active_extraction(story.id)
+    if active and active.get("status") == "paused":
+        ok = await memory_facts.resume_fact_extraction(active["task_id"])
+        if ok:
+            return {"ok": True, "message": "已恢复分析，从断点继续"}
+    return {"ok": False, "message": "没有可恢复的暂停任务"}
+
+
 @router.get("/{story_id}/graph-status")
 async def graph_status(story: Story = Depends(get_owned_story)):
     """记忆同步状态：已同步章节数 + 实体/伏笔统计。"""

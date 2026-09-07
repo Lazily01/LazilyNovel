@@ -757,6 +757,17 @@ async def cancel_fact_extraction(task_id: str) -> bool:
         return False
 
 
+async def resume_fact_extraction(task_id: str) -> bool:
+    """恢复被暂停的分析任务（服务重启等导致 paused 的死任务从断点续跑）。"""
+    from src.services.analysis_service import get_analysis_service
+
+    try:
+        await get_analysis_service().resume(task_id)
+        return True
+    except ValueError:
+        return False
+
+
 def spawn_single_chapter_extraction(story_id: int, chapter_number: int) -> None:
     """写完一章后后台自动抽取该章事实（便宜模型，异步，不阻塞保存）。
 
