@@ -319,6 +319,12 @@ export default function WritePage({
     editor.on('selectionUpdate', syncSelection);
   }, [aiCard.setHasSelection]);
 
+  // 切章 setContent（emitUpdate=false 不触发 onUpdate）：只重算字数，不触发保存
+  const handleContentSwitched = useCallback(() => {
+    const t = editorRef.current?.getText() ?? '';
+    setWordCount(t.replace(/\s+/g, '').length);
+  }, []);
+
   // ── Chapter actions ──
   const handleCreateChapter = async () => {
     if (onCreateNextChapter) {
@@ -473,6 +479,7 @@ export default function WritePage({
               }}
               onEditorReady={handleEditorReady}
               onEditorUpdate={handleEditorUpdate}
+              onContentSwitched={handleContentSwitched}
               onAiCardReplace={aiCard.handleAiCardReplace}
               onAiCardInsertAfter={aiCard.handleAiCardInsertAfter}
               onAiCardClose={aiCard.closeAiCard}
