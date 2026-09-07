@@ -51,6 +51,9 @@ interface Props {
 
 const POLL_MS = 30_000;
 
+/** 完成记录保留时长：超过 24 小时自动清除（通知性质，不长期占用） */
+const DONE_TTL_MS = 24 * 60 * 60 * 1000;
+
 const KINDS: Array<{ key: '' | StoryDraftKind; label: string }> = [
   { key: '', label: '全部' },
   { key: 'market_candidates', label: '市场扫榜' },
@@ -65,7 +68,11 @@ interface DoneRecord {
 }
 
 function loadDone(): DoneRecord[] {
-  return lsGetJSON<DoneRecord[]>(LS_KEYS.taskDone) ?? [];
+  const all = lsGetJSON<DoneRecord[]>(LS_KEYS.taskDone) ?? [];
+  const fresh = all.filter((d) => Date.now() - d.at < DONE_TTL_MS);
+  // 顺手清库：过期记录不再回写，避免无限堆积
+  if (fresh.length !== all.length) lsSetJSON(LS_KEYS.taskDone, fresh);
+  return fresh;
 }
 
 function fmtAgo(at: number): string {
