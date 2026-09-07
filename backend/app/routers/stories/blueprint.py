@@ -29,10 +29,32 @@ def get_blueprint(
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
 ):
-    """读最新创作蓝图；无则返回空骨架。附带 total_words（面板超限检测用）。"""
+    """读最新创作蓝图；无则返回空骨架。附带 total_words（面板超限检测用）。
+
+    惰性初始化：导入书/老书蓝图缺 foreshadowing/characters_state 时，
+    后台把图谱产物组装进蓝图（零 LLM，幂等；图谱未跑完则维持现状）。
+    """
     blueprint = blueprint_service.get_story_blueprint(db, story.id)
     if blueprint is None:
         blueprint = blueprint_service.empty_blueprint(story.length_type or "long")
+    # 导入书蓝图初始化（幂等，仅未初始化时触发；不阻塞读）
+    if not blueprint.get("initialized_from_analysis"):
+        try:
+            from app.core.background import spawn
+            from app.services.blueprint_init import initialize_blueprint_from_analysis
+            from app.core.database import SessionLocal as _SL
+
+            async def _init() -> None:
+                try:
+                    with _SL() as s:
+                        await initialize_blueprint_from_analysis(s, story)
+                except Exception as exc:
+                    from app.core.logging import get_logger as _gl
+                    _gl("routers.blueprint").warning("蓝图惰性初始化失败: %s", exc)
+
+            spawn(_init())
+        except Exception:
+            pass  # 惰性初始化失败不阻塞读蓝图
     total_words = story_service.story_total_chars(story.chapters)
     return {
         "blueprint": blueprint,
