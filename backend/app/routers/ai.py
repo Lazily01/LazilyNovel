@@ -285,6 +285,19 @@ async def generate_novel_endpoint(
     )
     db.commit()
     db.refresh(chapter)
+    # 卷末自动续卷：写完卷末章则后台补生成下一卷节拍表（不阻塞响应）
+    try:
+        from app.services.volume_roll import schedule_next_volume_beats
+        from shared.models.story import Story as _Story
+
+        await schedule_next_volume_beats(
+            db, cfg,
+            story=db.get(_Story, chapter.story_id),
+            chapter_number=chapter.chapter_number,
+            user_id=user.id,
+        )
+    except Exception as exc:  # 续卷失败不影响写章成功
+        logger.warning("卷末续卷排程失败: %s", exc)
     return chapter
 
 
