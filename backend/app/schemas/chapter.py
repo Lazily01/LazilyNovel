@@ -38,6 +38,7 @@ class ChapterOut(BaseModel):
     novel_content: str | None = None
     content_source: str | None = None
     asset_group_id: int | None = None
+    word_count: int | None = None
     created_at: datetime.datetime
 
     model_config = {"from_attributes": True}
