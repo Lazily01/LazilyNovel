@@ -191,13 +191,15 @@
 .wb-doc summary svg { color: var(--c-brand-brown); flex-shrink: 0; }
 .wb-doc summary .go { margin-left: auto; font-size: 11px; color: var(--c-brand); font-weight: 600; }
 .wb-doc .sub { display: block; margin-top: 3px; font-size: 11px; color: var(--c-text-mute); }
+.wb-doc[open] { grid-column: 1 / -1; cursor: default; }
+.wb-doc[open]:hover { transform: none; box-shadow: none; }
 .wb-doc[open] summary .go { color: var(--c-text-mute); }
 .wb-doc-body {
-  margin-top: 10px; max-height: 280px; overflow-y: auto;
+  margin-top: 10px; max-height: 48vh; overflow-y: auto;
   border: 1px solid var(--c-border); border-radius: 10px;
-  background: var(--c-surface); padding: 12px 14px;
+  background: var(--c-surface); padding: 14px 18px;
 }
-.wb-doc-body .pm-md { font-size: 12px; }
+.wb-doc-body .pm-md { font-size: 12.5px; line-height: 1.9; }
 
 @media (max-width: 900px) {
   .wb-fields { grid-template-columns: 1fr; }
