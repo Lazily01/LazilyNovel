@@ -1,16 +1,17 @@
 /**
  * 首页 v2 · 创作动态（单卡 + 查看全部弹窗）
- * 2026-09-07 合并 TaskTray（任务/完成记录）+ HistoryBuild（历史建书）：
+ * 2026-09-07 合并 TaskTray（任务轮询）+ HistoryBuild（历史建书）：
  * 默认卡片只露前 3 条，「查看全部」弹窗展示完整列表（含来源筛选）。
+ * 任务进行中展示进度；同步完成后不再保留完成记录（不长期占位）。
  */
-import { useEffect, useRef, useState } from 'react';
-import { BarChart3, BookOpenCheck, BrainCircuit, CheckCircle2, History as HistoryIcon, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BarChart3, BookOpenCheck, BrainCircuit, History as HistoryIcon, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Story } from '../../../lib/api';
 import { getStory, listStoryDrafts, type StoryDraftItem, type StoryDraftKind } from '../../../lib/api';
 import { getGraphStatus } from '../../../lib/api/stories';
 import { getScriptOutline } from '../../../lib/api/scriptWriting';
-import { LS_KEYS, lsGetJSON, lsSetJSON } from '../../../lib/persist';
+import { LS_KEYS, lsGetJSON, lsRemove } from '../../../lib/persist';
 import type { SidebarKey } from '../../Sidebar';
 import { Reveal } from './fx';
 
@@ -22,11 +23,9 @@ interface TaskItem {
   progress?: number;
   /** 进度说明（如 第 12/30 章） */
   progressNote?: string;
-  /** 完成记录（绿勾+相对时间），不复用 progress */
-  doneAt?: number;
 }
 
-/** 弹窗用的统一行：任务/完成/建书 */
+/** 弹窗用的统一行：任务/建书 */
 interface Row {
   key: string;
   icon: React.ReactNode;
@@ -51,36 +50,11 @@ interface Props {
 
 const POLL_MS = 30_000;
 
-/** 完成记录保留时长：超过 24 小时自动清除（通知性质，不长期占用） */
-const DONE_TTL_MS = 24 * 60 * 60 * 1000;
-
 const KINDS: Array<{ key: '' | StoryDraftKind; label: string }> = [
   { key: '', label: '全部' },
   { key: 'market_candidates', label: '市场扫榜' },
   { key: 'gen_wizard', label: '一句话' },
 ];
-
-/* ── 任务区：轮询 + 完成记录（localStorage 持久） ── */
-
-interface DoneRecord {
-  label: string;
-  at: number;
-}
-
-function loadDone(): DoneRecord[] {
-  const all = lsGetJSON<DoneRecord[]>(LS_KEYS.taskDone) ?? [];
-  const fresh = all.filter((d) => Date.now() - d.at < DONE_TTL_MS);
-  // 顺手清库：过期记录不再回写，避免无限堆积
-  if (fresh.length !== all.length) lsSetJSON(LS_KEYS.taskDone, fresh);
-  return fresh;
-}
-
-function fmtAgo(at: number): string {
-  const m = Math.floor((Date.now() - at) / 60_000);
-  if (m < 1) return '刚刚';
-  if (m < 60) return `${m} 分钟前`;
-  return `${Math.floor(m / 60)} 小时前`;
-}
 
 /* ── 历史建书：快照存档 → 已建书直达 / 待建书恢复 ── */
 
@@ -109,9 +83,6 @@ export default function Feed({
 }: Props) {
   /* 任务区状态 */
   const [tasks, setTasks] = useState<TaskItem[] | null>(null);
-  const [done, setDone] = useState<DoneRecord[]>(loadDone);
-  const prevActiveIds = useRef<Set<string>>(new Set());
-  const lastStatusRef = useRef<Record<string, string>>({});
 
   /* 历史建书区状态 */
   const [items, setItems] = useState<StoryDraftItem[] | null>(null);
@@ -119,6 +90,11 @@ export default function Feed({
 
   /* 查看全部弹窗 */
   const [open, setOpen] = useState(false);
+
+  /* 清理旧的完成记录（已废弃该功能，不再展示） */
+  useEffect(() => {
+    lsRemove(LS_KEYS.taskDone);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -130,8 +106,6 @@ export default function Feed({
         stories.map(async (s) => {
           try {
             const g = await getGraphStatus(s.id);
-            // 记录每次轮询的最近任务终态：只认真完成（暂停/取消不算，避免伪造“已同步”）
-            lastStatusRef.current[`graph-${s.id}`] = g.last_status ?? '';
             if (g.analyzing) {
               const total = s.chapter_count ?? 0;
               const synced = g.synced_chapter_numbers?.length ?? 0;
@@ -204,43 +178,6 @@ export default function Feed({
           }
         }
       } catch { /* 忽略损坏草稿 */ }
-      // 5) 完成记录：上一轮进行中、这一轮消失 → 记完成（仅图谱/骨架类）
-      if (active) {
-        const currentIds = new Set(collected.map((i) => i.id));
-        const finishedIds = [...prevActiveIds.current].filter(
-          (id) => !currentIds.has(id) && (id.startsWith('graph-') || id.startsWith('script-')),
-        );
-        if (finishedIds.length > 0) {
-          const nextDone: DoneRecord[] = [];
-          for (const fid of finishedIds) {
-            // 图谱任务消失 ≠ 完成：只有上次终态是 completed 才记绿勾
-            if (fid.startsWith('graph-')) {
-              const st = lastStatusRef.current[fid] ?? '';
-              if (st !== 'completed' && st !== 'completed_with_errors') continue;
-            }
-            const sid = Number(fid.split('-')[1]);
-            const story = stories.find((s) => s.id === sid);
-            if (story) {
-              nextDone.push({
-                label: fid.startsWith('graph-')
-                  ? `《${story.title}》记忆已同步`
-                  : `《${story.title}》短剧骨架已生成`,
-                at: Date.now(),
-              });
-            }
-          }
-          if (nextDone.length > 0) {
-            setDone((prev) => {
-              const merged = [...nextDone, ...prev].slice(0, 5);
-              lsSetJSON(LS_KEYS.taskDone, merged);
-              return merged;
-            });
-          }
-        }
-        prevActiveIds.current = new Set(
-          collected.filter((i) => i.id.startsWith('graph-') || i.id.startsWith('script-')).map((i) => i.id),
-        );
-      }
       setTasks(collected);
     };
 
@@ -293,7 +230,7 @@ export default function Feed({
           : { text: '恢复候选', onClick: () => onNavigate('market') },
   });
 
-  /* 任务区行（可点击的恢复入口在行内按钮，进度/完成信息在右侧） */
+  /* 任务区行：进行中带进度；草稿类带恢复入口 */
   const taskRow = (t: TaskItem): Row => ({
     key: t.id,
     icon: t.icon,
@@ -308,21 +245,11 @@ export default function Feed({
           ? { text: onOpenGenWrite ? '继续' : '', onClick: onOpenGenWrite ?? (() => {}) }
           : undefined,
   });
-  const doneRow = (d: DoneRecord): Row => ({
-    key: `done-${d.label}-${d.at}`,
-    icon: <CheckCircle2 size={14} className="text-emerald-500" />,
-    label: d.label,
-    time: fmtAgo(d.at),
-  });
 
-  /* 排序：进行中任务 > 完成记录 > 历史建书 */
-  const allRows: Row[] = [
-    ...(tasks ?? []).map(taskRow),
-    ...done.map(doneRow),
-    ...historyFiltered.map(historyRow),
-  ];
+  /* 进行中任务 > 历史建书 */
+  const allRows: Row[] = [...(tasks ?? []).map(taskRow), ...historyFiltered.map(historyRow)];
   const visibleRows = allRows.slice(0, 3);
-  const total = (tasks?.length ?? 0) + done.length + historyAll.length;
+  const total = (tasks?.length ?? 0) + historyAll.length;
 
   if (!tasks || total === 0) return null;
 
