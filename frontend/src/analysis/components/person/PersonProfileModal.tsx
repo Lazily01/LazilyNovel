@@ -75,6 +75,18 @@ interface RelNode {
   color: string
 }
 
+const STAT_LABEL: Record<string, string> = {
+  chapter_count: "出现章节",
+  first_chapter: "首次出场",
+  last_chapter: "最近出场",
+  relation_count: "关系数",
+  foreshadow_count: "关联伏笔",
+  appearance_count: "外貌记载",
+  item_count: "物品关联",
+  experience_count: "经历条数",
+}
+const statLabel = (k: string) => STAT_LABEL[k] ?? k
+
 export default function PersonProfileModal({ novelId, name, onClose }: Props) {
   const [current, setCurrent] = useState(name)
   const [profile, setProfile] = useState<PersonProfile | null>(null)
@@ -369,7 +381,7 @@ export default function PersonProfileModal({ novelId, name, onClose }: Props) {
                         {stats.map(([k, v]) => (
                           <div key={k} className="pm-stat">
                             <b>{v}</b>
-                            <span>{k}</span>
+                            <span>{statLabel(k)}</span>
                           </div>
                         ))}
                       </div>
