@@ -275,7 +275,7 @@
 .pm-ch {
   display: inline-block; font-size: 10px; font-weight: 700; color: var(--c-brand-brown);
   background: var(--c-brand-brown-soft); border: 1px solid rgb(138 90 50 / 0.2);
-  padding: 1px 8px; border-radius: 99px; margin-bottom: 5px;
+  padding: 1px 8px; border-radius: 99px; margin-bottom: 5px; white-space: nowrap;
 }
 .pm-p { font-size: 12.5px; line-height: 1.9; color: var(--c-text-soft); }
 .pm-p b { color: var(--c-text); font-weight: 700; }
@@ -341,3 +341,42 @@
 .pm-rel-state {
   font-size: 10px; font-weight: 700; padding: 1px 8px; border-radius: 999px; flex-shrink: 0;
 }
+
+/* ── 人物档案弹窗 v2（多Tab）补充 ── */
+.pm-grid2 { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 760px) { .pm-grid2 { grid-template-columns: 1fr; } }
+.pm-back { width: 30px; height: 30px; border-radius: 9px; cursor: pointer; flex-shrink: 0; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-soft); display: grid; place-items: center; transition: 0.15s; }
+.pm-back:hover { color: var(--c-text); border-color: var(--c-border-strong); }
+.pm-tabs { display: flex; gap: 4px; padding: 0 20px 12px; border-bottom: 1px solid var(--c-border); flex-shrink: 0; }
+.pm-tab { border: none; background: transparent; cursor: pointer; font-size: 13px; font-weight: 600; color: var(--c-text-mute); padding: 7px 14px; border-radius: 9px; transition: all 0.15s var(--hv2-ease); display: inline-flex; align-items: center; gap: 6px; }
+.pm-tab:hover { color: var(--c-text); background: var(--c-surface-soft); }
+.pm-tab.on { background: var(--c-brand-faint); color: var(--c-brand-hover); font-weight: 700; }
+.pm-tab .cnt { font-size: 10px; background: var(--c-surface-soft); border: 1px solid var(--c-border); border-radius: 99px; padding: 0 6px; color: var(--c-text-mute); }
+.pm-tab.on .cnt { background: var(--c-surface); color: var(--c-brand-hover); border-color: var(--c-brand); }
+.pm-sec { border: 1px solid var(--c-border); border-radius: 14px; background: linear-gradient(170deg, var(--c-surface) 40%, var(--c-surface-soft)); padding: 13px 16px 15px; }
+.pm-sec + .pm-sec { margin-top: 12px; }
+.pm-sec-t { display: flex; align-items: center; gap: 8px; font-size: 10px; letter-spacing: 0.2em; font-weight: 800; color: var(--c-text-mute); margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px dashed rgb(213 204 182 / 0.8); }
+.pm-sec-t::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--hv2-amber); flex-shrink: 0; }
+.pm-ap { display: flex; gap: 10px; padding: 7px 0; }
+.pm-ap + .pm-ap { border-top: 1px dashed rgb(230 223 207 / 0.7); }
+.pm-ap p { font-size: 12.5px; line-height: 1.85; color: var(--c-text-soft); }
+.pm-ap p b { color: var(--c-text); font-weight: 700; }
+.pm-rel-grp { margin-bottom: 10px; }
+.pm-rel-grp:last-child { margin-bottom: 0; }
+.pm-rel { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-surface); padding: 7px 11px; cursor: pointer; transition: 0.15s var(--hv2-ease); }
+.pm-rel + .pm-rel { margin-top: 5px; }
+.pm-rel:hover { border-color: var(--c-border-strong); transform: translateX(2px); }
+.pm-rel-n { font-family: var(--font-display); font-size: 13px; font-weight: 800; }
+.pm-rel-t { font-size: 11px; color: var(--c-text-soft); }
+.pm-rel-ev { margin-left: auto; font-size: 10px; color: var(--c-text-mute); }
+.pm-graph-tip { font-size: 10.5px; color: var(--c-text-mute); text-align: center; margin-top: 6px; }
+.pm-graph-more { text-align: center; margin-top: 6px; }
+.pm-graph-more button { border: 1px solid var(--c-border); background: var(--c-surface); border-radius: 99px; font-size: 11px; color: var(--c-text-soft); padding: 4px 12px; cursor: pointer; transition: 0.15s; }
+.pm-graph-more button:hover { border-color: var(--c-brand); color: var(--c-brand-hover); }
+.pm-tl-sec-dot { font-size: 11px; font-weight: 800; color: var(--c-brand-brown); margin: 12px 0 6px; }
+.pm-tl-sec-dot:first-child { margin-top: 0; }
+.pm-tl { position: relative; padding: 3px 0 10px; }
+.pm-tl p { font-size: 12px; line-height: 1.8; color: var(--c-text-soft); }
+.pm-loadmore { text-align: center; margin-top: 10px; }
+.pm-loadmore button { border: 1px dashed var(--c-border-strong); background: none; border-radius: 99px; font-size: 11.5px; color: var(--c-text-soft); padding: 5px 16px; cursor: pointer; transition: 0.15s; }
+.pm-loadmore button:hover { border-color: var(--c-brand); color: var(--c-brand-hover); }

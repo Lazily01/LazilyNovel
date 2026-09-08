@@ -1,11 +1,11 @@
 /**
- * 人物档案弹窗（居中 modal · 板块化重做）
- * 2026-09-07：人物页点击卡片打开，替代右侧抽屉——
- * 外貌特征 / 人物关系（可切换人物）/ 能力 / 物品关系 /
- * 经历时间线 / 数据统计 / 迷你关系图 / 相关百科。
+ * 人物档案弹窗（居中 modal · 多Tab）
+ * 2026-09-07：按作者确认改为 档案/关系/时间线/数据 四Tab——
+ * 每个Tab单屏，长列表（时间线46条）默认12条+加载更多；
+ * 关系图核心12节点+展开全部；Ch 统一为「第X章」。
  */
 import { useEffect, useMemo, useState } from "react"
-import { ChevronLeft, X } from "lucide-react"
+import { ChevronLeft, Database, GitFork, History, User, X } from "lucide-react"
 import { fetchEntityProfile } from "@/api/client"
 import { fetchEncyclopediaEntries } from "@/api/client/encyclopedia"
 import type { PersonProfile } from "@/api/types"
@@ -26,7 +26,6 @@ const REL_LABEL: Record<string, { text: string; color: string }> = {
 }
 const REL_ORDER = ["family", "intimate", "hierarchical", "social", "hostile", "other"]
 
-/** 关系状态（与后端 _relation_state 同规则）：从 stages 类型序列推 */
 const HOSTILE_TYPES = new Set(["敌对", "情敌", "宿敌", "仇人", "对手"])
 const INTIMATE_TYPES = new Set([
   "夫妻", "恋人", "爱慕", "父子", "母女", "母子", "父女",
@@ -66,15 +65,25 @@ function pickColor(name: string): string {
   return AVATAR_COLORS[h % AVATAR_COLORS.length]
 }
 
+/** Ch 数字 → 第X章 */
+const chLabel = (n?: number) => (n ? `第${n}章` : "")
+
+/** 关系图为布局渲染用的节点（与后端 relations 同构） */
+interface RelNode {
+  name: string
+  type: string
+  color: string
+}
+
 export default function PersonProfileModal({ novelId, name, onClose }: Props) {
   const [current, setCurrent] = useState(name)
   const [profile, setProfile] = useState<PersonProfile | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [entries, setEntries] = useState<{ name: string; category: string; definition: string }[]>([])
-
-  // 关系内点击切换人物
-  const openPerson = (n: string) => setCurrent(n)
+  const [tab, setTab] = useState<"bio" | "rel" | "tl" | "data">("bio")
+  const [graphExpanded, setGraphExpanded] = useState(false)
+  const [tlExpanded, setTlExpanded] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -98,7 +107,6 @@ export default function PersonProfileModal({ novelId, name, onClose }: Props) {
     }
   }, [novelId, current])
 
-  // 相关百科：词条定义中提到该人物（或别名）
   useEffect(() => {
     if (!profile) return
     let cancelled = false
@@ -110,22 +118,16 @@ export default function PersonProfileModal({ novelId, name, onClose }: Props) {
           entries.filter(
             (e) =>
               e.category !== "人物" &&
-              names.some((n) => n && (e.definition || "").includes(n) || (e.name || "").includes(profile.name)),
+              names.some((n) => n && (e.definition || "").includes(n)) ||
+              (e.name || "").includes(profile.name),
           ),
         )
       })
-      .catch(() => {
-        /* 百科缺失不阻塞 */
-      })
+      .catch(() => {})
     return () => {
       cancelled = true
     }
   }, [profile, novelId])
-
-  const related = useMemo(
-    () => (profile?.relations ?? []).map((r) => r.other_person),
-    [profile],
-  )
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -135,6 +137,35 @@ export default function PersonProfileModal({ novelId, name, onClose }: Props) {
     return () => window.removeEventListener("keydown", onKey)
   }, [onClose])
 
+  const relNodes: RelNode[] = useMemo(
+    () =>
+      (profile?.relations ?? []).map((r) => {
+        const cat = r.category ?? "other"
+        return {
+          name: r.other_person,
+          type: r.stages?.[0]?.relation_type ?? "关联",
+          color: REL_LABEL[cat]?.color ?? "#78716c",
+        }
+      }),
+    [profile],
+  )
+
+  const tlGrouped = useMemo(() => {
+    const groups: { chapter: number; items: { type: string; summary: string }[] }[] = []
+    for (const ex of [...(profile?.experiences ?? [])].sort((a, b) => a.chapter - b.chapter)) {
+      const last = groups[groups.length - 1]
+      if (last && last.chapter === ex.chapter) last.items.push({ type: ex.type || "经历", summary: ex.summary })
+      else groups.push({ chapter: ex.chapter, items: [{ type: ex.type || "经历", summary: ex.summary }] })
+    }
+    return groups
+  }, [profile])
+
+  const visTl = tlExpanded ? tlGrouped : tlGrouped.slice(0, 3)
+  const tlCount = profile?.experiences?.length ?? 0
+  const relCount = profile?.relations?.length ?? 0
+
+  const stats = Object.entries(profile?.stats ?? {})
+
   return (
     <div
       className="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6"
@@ -142,7 +173,7 @@ export default function PersonProfileModal({ novelId, name, onClose }: Props) {
       onClick={onClose}
     >
       <div
-        className="pm-modal flex h-full w-full max-w-[920px] max-h-[86vh] flex-col overflow-hidden"
+        className="pm-modal flex h-full w-full max-w-[980px] max-h-[92vh] flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -179,39 +210,94 @@ export default function PersonProfileModal({ novelId, name, onClose }: Props) {
           </button>
         </div>
 
-        {/* 主体 */}
+        {/* Tab 条 */}
+        <div className="pm-tabs">
+          <button role="tab" className={`pm-tab ${tab === "bio" ? "on" : ""}`} onClick={() => setTab("bio")}>
+            <User size={13} /> 档案
+          </button>
+          <button role="tab" className={`pm-tab ${tab === "rel" ? "on" : ""}`} onClick={() => setTab("rel")}>
+            <GitFork size={13} /> 关系 <span className="cnt">{relCount}</span>
+          </button>
+          <button role="tab" className={`pm-tab ${tab === "tl" ? "on" : ""}`} onClick={() => setTab("tl")}>
+            <History size={13} /> 时间线 <span className="cnt">{tlCount}</span>
+          </button>
+          <button role="tab" className={`pm-tab ${tab === "data" ? "on" : ""}`} onClick={() => setTab("data")}>
+            <Database size={13} /> 数据
+          </button>
+        </div>
+
         <div className="pm-body">
           {loading && <div className="pm-state">正在读取人物档案…</div>}
           {error && <div className="pm-state pm-err">{error}</div>}
           {profile && !loading && (
-            <div className="pm-grid">
-              {/* ── 左列 ── */}
-              <div className="pm-col space-y-4">
-                {/* 外貌特征 */}
-                <section className="pm-sec">
-                  <h3 className="pm-sec-t">外貌特征</h3>
-                  {profile.appearances.map((ap, i) => (
-                    <div key={i} className="pm-block">
-                      <span className="pm-ch">{`Ch.${ap.chapters[0] ?? "?"}`}</span>
-                      <p className="pm-p">{ap.description}</p>
-                    </div>
-                  ))}
-                  {profile.appearances.length === 0 && <p className="pm-empty">暂无外貌数据</p>}
-                </section>
-
-                {/* 人物关系（可切换） */}
-                <section className="pm-sec">
-                  <h3 className="pm-sec-t">人物关系</h3>
-                  {REL_ORDER.filter((c) => profile.relations.some((r) => r.category === c)).map((cat) => {
-                    const label = REL_LABEL[cat]
-                    const list = profile.relations.filter((r) => r.category === cat)
-                    return (
-                      <div key={cat} className="pm-block">
-                        <div className="pm-rel-head" style={{ color: label.color }}>
-                          <span className="pm-dot" style={{ background: label.color }} />
-                          {label.text}
+            <>
+              {/* 档案 */}
+              {tab === "bio" && (
+                <div className="pm-grid2">
+                  <section className="pm-sec">
+                    <h3 className="pm-sec-t">外貌特征</h3>
+                    {profile.appearances.map((ap, i) => (
+                      <div key={i} className="pm-ap">
+                        <span className="pm-ch">{chLabel(ap.chapters?.[0])}</span>
+                        <p>{ap.description}</p>
+                      </div>
+                    ))}
+                    {profile.appearances.length === 0 && <p className="pm-empty">暂无外貌数据</p>}
+                  </section>
+                  <section className="pm-sec">
+                    <h3 className="pm-sec-t">能力</h3>
+                    {profile.abilities.length === 0 ? (
+                      <p className="pm-empty">暂无数据</p>
+                    ) : (
+                      Object.entries(
+                        profile.abilities.reduce<Record<string, typeof profile.abilities>>((m, ab) => {
+                          ;(m[ab.dimension ?? "能力"] ??= []).push(ab)
+                          return m
+                        }, {}),
+                      ).map(([dim, list]) => (
+                        <div key={dim} className="pm-ap">
+                          <span className="pm-ch">{dim}</span>
+                          <p>
+                            {list.map((ab, i) => (
+                              <span key={i}>
+                                <b>{ab.name}</b>：{ab.description}
+                                {i < list.length - 1 ? <br /> : null}
+                              </span>
+                            ))}
+                          </p>
                         </div>
-                        <div className="pm-rel-list">
+                      ))
+                    )}
+                  </section>
+                </div>
+              )}
+
+              {/* 关系 */}
+              {tab === "rel" && (
+                <div className="pm-grid2">
+                  <section className="pm-sec">
+                    <h3 className="pm-sec-t">关系图</h3>
+                    <RelGraph nodes={relNodes} center={current} expanded={graphExpanded} onOpen={openPerson} />
+                    <div className="pm-graph-tip">点击节点 = 切换人物档案 · 共 {relCount} 段关系</div>
+                    <div className="pm-graph-more">
+                      {relCount > 12 && (
+                        <button onClick={() => setGraphExpanded((v) => !v)}>
+                          {graphExpanded ? "收起（回到核心 12）▴" : `展开全部关系（${relCount}）▾`}
+                        </button>
+                      )}
+                    </div>
+                  </section>
+                  <section className="pm-sec">
+                    <h3 className="pm-sec-t">关系列表</h3>
+                    {REL_ORDER.filter((c) => profile.relations.some((r) => r.category === c)).map((cat) => {
+                      const label = REL_LABEL[cat]
+                      const list = profile.relations.filter((r) => r.category === cat)
+                      return (
+                        <div key={cat} className="pm-rel-grp">
+                          <div className="pm-rel-head" style={{ color: label.color }}>
+                            <span className="pm-dot" style={{ background: label.color }} />
+                            {label.text}
+                          </div>
                           {list.map((r) => {
                             const st = r.stages?.[0]
                             const state = relationState(r.stages || [])
@@ -223,10 +309,7 @@ export default function PersonProfileModal({ novelId, name, onClose }: Props) {
                                 </span>
                                 <span className="pm-rel-t">— {st?.relation_type ?? "关联"}</span>
                                 {state && style && (
-                                  <span
-                                    className="pm-rel-state"
-                                    style={{ background: style.bg, color: style.color }}
-                                  >
+                                  <span className="pm-rel-state" style={{ background: style.bg, color: style.color }}>
                                     {style.text}
                                   </span>
                                 )}
@@ -235,128 +318,95 @@ export default function PersonProfileModal({ novelId, name, onClose }: Props) {
                             )
                           })}
                         </div>
-                      </div>
-                    )
-                  })}
-                  {related.length === 0 && <p className="pm-empty">暂无关系数据</p>}
-                </section>
+                      )
+                    })}
+                    {relCount === 0 && <p className="pm-empty">暂无关系数据</p>}
+                  </section>
+                </div>
+              )}
 
-                {/* 能力 */}
+              {/* 时间线 */}
+              {tab === "tl" && (
                 <section className="pm-sec">
-                  <h3 className="pm-sec-t">能力</h3>
-                  {profile.abilities.length === 0 ? (
-                    <p className="pm-empty">暂无数据</p>
-                  ) : (
-                    Object.entries(
-                      profile.abilities.reduce<Record<string, typeof profile.abilities>>((m, ab) => {
-                        ;(m[ab.dimension] ??= []).push(ab)
-                        return m
-                      }, {}),
-                    ).map(([dim, list]) => (
-                      <div key={dim} className="pm-block">
-                        <div className="pm-rel-head" style={{ color: "#059669" }}>
-                          <span className="pm-dot" style={{ background: "#059669" }} />
-                          {dim || "能力"}
-                        </div>
-                        {list.map((ab, i) => (
-                          <p key={i} className="pm-p">
-                            <b>{ab.name}</b>：{ab.description}
-                          </p>
-                        ))}
-                      </div>
-                    ))
-                  )}
-                </section>
-              </div>
-
-              {/* ── 右列 ── */}
-              <div className="pm-col space-y-4">
-                {/* 迷你关系图 */}
-                <section className="pm-sec">
-                  <h3 className="pm-sec-t">关系图</h3>
-                  <MiniGraph center={current} relations={profile.relations} onOpen={openPerson} />
-                </section>
-
-                {/* 经历时间线 */}
-                <section className="pm-sec">
-                  <h3 className="pm-sec-t">时间线</h3>
-                  {profile.experiences.length === 0 ? (
-                    <p className="pm-empty">暂无经历</p>
-                  ) : (
-                    <div className="pm-timeline">
-                      {[...profile.experiences]
-                        .sort((a, b) => a.chapter - b.chapter)
-                        .map((ex, i) => (
-                          <div key={i} className="pm-tl-item">
+                  <h3 className="pm-sec-t">时间线 · 共 {tlCount} 条{!tlExpanded && tlCount > 0 ? "（显示前 3 个章节组）" : ""}</h3>
+                  {visTl.map((g) => (
+                    <div key={g.chapter}>
+                      <div className="pm-tl-sec-dot">第 {g.chapter} 章</div>
+                      <div className="pm-timeline">
+                        {g.items.map((it, i) => (
+                          <div key={i} className="pm-tl">
                             <span className="pm-tl-node" />
-                            <div>
-                              <div className="pm-tl-meta">
-                                <span className="pm-tl-ch">Ch.{ex.chapter}</span>
-                                <span className="pm-tl-type">{ex.type || "经历"}</span>
-                              </div>
-                              <p className="pm-p">{ex.summary}</p>
+                            <div className="pm-tl-meta">
+                              <span className="pm-tl-ch">第{g.chapter}章</span>
+                              <span className="pm-tl-type">{it.type}</span>
                             </div>
+                            <p>{it.summary}</p>
                           </div>
                         ))}
+                      </div>
+                    </div>
+                  ))}
+                  {tlCount === 0 && <p className="pm-empty">暂无经历</p>}
+                  {tlCount > 0 && (
+                    <div className="pm-loadmore">
+                      <button onClick={() => setTlExpanded((v) => !v)}>
+                        {tlExpanded ? "收起（回到前 3 组）▴" : `展开全部（${tlCount} 条）▾`}
+                      </button>
                     </div>
                   )}
                 </section>
+              )}
 
-                {/* 物品关系 */}
-                <section className="pm-sec">
-                  <h3 className="pm-sec-t">物品关系</h3>
-                  {profile.items.length === 0 ? (
-                    <p className="pm-empty">暂无数据</p>
-                  ) : (
-                    profile.items.map((it, i) => (
-                      <div key={i} className="pm-block">
-                        <div className="pm-tl-meta">
-                          <span className="pm-tl-ch">Ch.{it.chapter}</span>
-                          <span className="pm-tl-type">{it.item_type || "物品"}</span>
+              {/* 数据 */}
+              {tab === "data" && (
+                <div className="pm-grid2">
+                  <section className="pm-sec">
+                    <h3 className="pm-sec-t">数据统计</h3>
+                    {stats.length === 0 ? (
+                      <p className="pm-empty">暂无数据</p>
+                    ) : (
+                      <div className="pm-stats">
+                        {stats.map(([k, v]) => (
+                          <div key={k} className="pm-stat">
+                            <b>{v}</b>
+                            <span>{k}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                  <section className="pm-sec">
+                    <h3 className="pm-sec-t">物品关系</h3>
+                    {profile.items.length === 0 ? (
+                      <p className="pm-empty">暂无数据</p>
+                    ) : (
+                      profile.items.map((it, i) => (
+                        <div key={i} className="pm-ap">
+                          <span className="pm-ch">{chLabel(it.chapter)}</span>
+                          <p>
+                            <b>{it.item_name}</b>：{it.description}
+                          </p>
                         </div>
-                        <p className="pm-p">
-                          <b>{it.item_name}</b>：{it.description}
-                        </p>
-                      </div>
-                    ))
-                  )}
-                </section>
-
-                {/* 数据统计 */}
-                <section className="pm-sec">
-                  <h3 className="pm-sec-t">数据统计</h3>
-                  <div className="pm-stats">
-                    {Object.entries(profile.stats ?? {}).map(([k, v]) => (
-                      <div key={k} className="pm-stat">
-                        <b>{v}</b>
-                        <span>{k}</span>
-                      </div>
-                    ))}
-                    {Object.keys(profile.stats ?? {}).length === 0 && <p className="pm-empty">暂无数据</p>}
-                  </div>
-                </section>
-
-                {/* 相关百科 */}
-                <section className="pm-sec">
-                  <h3 className="pm-sec-t">百科</h3>
-                  {entries.length === 0 ? (
-                    <p className="pm-empty">暂无相关词条</p>
-                  ) : (
-                    entries.slice(0, 5).map((e) => (
-                      <div key={e.name} className="pm-block">
-                        <div className="pm-tl-meta">
-                          <span className="pm-tl-type">{e.category}</span>
+                      ))
+                    )}
+                  </section>
+                  {entries.length > 0 && (
+                    <section className="pm-sec">
+                      <h3 className="pm-sec-t">百科</h3>
+                      {entries.slice(0, 5).map((e) => (
+                        <div key={e.name} className="pm-ap">
+                          <span className="pm-ch">{e.category}</span>
+                          <p>
+                            <b>{e.name}</b>：{e.definition.slice(0, 90)}
+                            {e.definition.length > 90 ? "…" : ""}
+                          </p>
                         </div>
-                        <p className="pm-p">
-                          <b>{e.name}</b>：{e.definition.slice(0, 90)}
-                          {e.definition.length > 90 ? "…" : ""}
-                        </p>
-                      </div>
-                    ))
+                      ))}
+                    </section>
                   )}
-                </section>
-              </div>
-            </div>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -364,56 +414,62 @@ export default function PersonProfileModal({ novelId, name, onClose }: Props) {
   )
 }
 
-/** 迷你关系图：中心人物 + 周边关系（颜色=类别），可点击切换 */
-function MiniGraph({
+/** 迷你关系图：中心人物 + 周边（核心12，可展开；半径自适应防重叠） */
+function RelGraph({
+  nodes,
   center,
-  relations,
+  expanded,
   onOpen,
 }: {
+  nodes: RelNode[]
   center: string
-  relations: PersonProfile["relations"]
+  expanded: boolean
   onOpen: (n: string) => void
 }) {
-  if (relations.length === 0) return <p className="pm-empty">暂无关系图</p>
-  const R = 92
-  const CX = 110
-  const CY = 95
-  const deg = 360 / relations.length
-  const nodes = relations.map((r, i) => {
-    const a = ((deg * i - 90) * Math.PI) / 180
-    const color = REL_LABEL[r.category]?.color ?? "#78716c"
-    return {
-      x: CX + R * Math.cos(a),
-      y: CY + R * Math.sin(a),
-      ...r,
-      color,
-    }
-  })
+  const view = expanded ? nodes : nodes.slice(0, 12)
+  const W = 320
+  const H = 250
+  const CX = 140
+  const CY = 122
+  const n = view.length
+  if (n === 0) return <p className="pm-empty">暂无关系图</p>
+  const R = Math.min(92, (Math.min(W, H) - 66) / 2)
+  const deg = 360 / n
+  const nodeR = n > 14 ? 15 : 18
   return (
     <div className="pm-graph">
-      <svg viewBox="0 0 220 190" className="w-full">
-        {nodes.map((n) => (
-          <line key={n.other_person} x1={CX} y1={CY} x2={n.x} y2={n.y} stroke={n.color} strokeOpacity={0.4} strokeWidth={1.5} />
-        ))}
-        {nodes.map((n) => (
-          <circle key={n.other_person} cx={n.x} cy={n.y} r={17} fill="var(--c-surface)" stroke={n.color} strokeWidth={2} />
-        ))}
-        <circle cx={CX} cy={CY} r={24} fill="var(--c-brand)" fillOpacity={0.12} stroke="var(--c-brand)" strokeWidth={2} />
+      <svg viewBox={`0 0 ${W} ${H}`} style={{ display: "block", width: "100%" }}>
+        {view.map((r, i) => {
+          const a = ((deg * i - 90) * Math.PI) / 180
+          const x = CX + R * Math.cos(a)
+          const y = CY + R * Math.sin(a)
+          return (
+            <line key={`l${i}`} x1={CX} y1={CY} x2={x} y2={y} stroke={r.color} strokeOpacity={0.45} strokeWidth={1.6} />
+          )
+        })}
+        {view.map((r, i) => {
+          const a = ((deg * i - 90) * Math.PI) / 180
+          const x = CX + R * Math.cos(a)
+          const y = CY + R * Math.sin(a)
+          const short = r.name.length > 2 ? r.name.slice(0, 2) : r.name
+          return (
+            <g key={r.name} style={{ cursor: "pointer" }} onClick={() => onOpen(r.name)}>
+              <circle cx={x} cy={y} r={nodeR} fill="var(--c-surface)" stroke={r.color} strokeWidth={2.2} />
+              <text x={x} y={y + 3.5} textAnchor="middle" fontSize={9.5} fontWeight={700} fill={r.color}>
+                {short}
+              </text>
+              <title>{`${r.name} · ${r.type}`}</title>
+            </g>
+          )
+        })}
+        <circle cx={CX} cy={CY} r={30} fill="var(--c-brand)" fillOpacity={0.14} stroke="var(--c-brand)" strokeWidth={2.4} />
+        <text x={CX} y={CY - 2} textAnchor="middle" fontSize={10} fontWeight={800} fill="var(--c-brand-hover)">
+          {center}
+        </text>
+        <text x={CX} y={CY + 12} textAnchor="middle" fontSize={8.5} fill="var(--c-text-mute)">
+          中心人物
+        </text>
       </svg>
-      <div className="pm-graph-c" style={{ left: `${(CX / 220) * 100}%`, top: `${(CY / 190) * 100}%` }}>
-        {center}
-      </div>
-      {nodes.map((n) => (
-        <button
-          key={n.other_person}
-          className="pm-graph-n"
-          style={{ left: `${(n.x / 220) * 100}%`, top: `${(n.y / 190) * 100}%`, color: n.color }}
-          onClick={() => onOpen(n.other_person)}
-          title={n.other_person}
-        >
-          {n.other_person.slice(0, 2)}
-        </button>
-      ))}
     </div>
   )
 }

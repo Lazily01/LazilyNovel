@@ -133,20 +133,24 @@ export default function OverviewPage() {
 
       {tab === 'overview' ? (
       <>
-      {/* 顶部：全书剧情概述（拆解报告生成后才有） */}
-      {generated && overview ? (
-      <section className="mb-4 rounded-lg border border-stone-200 bg-white px-5 py-4">        <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-[13px] font-semibold text-stone-500">剧情概述</h2>
+      {/* 顶部：全书剧情概述（拆解报告生成后才有，圣经卡同款皮） */}
+      {generated && overview && (overview.summary || "").trim() ? (
+      <section className="wb-card mb-4">
+        <div className="wb-head">
+          <span className="wb-pill">概述</span>
+          <h2 className="wb-title">剧情概述</h2>
           <button
             onClick={onExtract}
             disabled={extracting}
-            className="inline-flex items-center gap-1 rounded border border-stone-200 px-2 py-1 text-[11px] text-stone-500 transition hover:bg-stone-50 disabled:opacity-50"
+            className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1 text-[11px] text-[var(--c-text-soft)] transition hover:border-[var(--c-border-strong)] disabled:opacity-50"
           >
             {extracting ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
             重新生成
           </button>
         </div>
-        <p className="text-[13.5px] leading-[1.9] text-stone-800">{overview.summary}</p>
+        <div className="wb-premise" style={{ paddingTop: 14, paddingBottom: 16 }}>
+          <p>{overview.summary}</p>
+        </div>
       </section>
       ) : (
       /* 拆解报告未生成：一条轻提示（不占C位） */
@@ -172,7 +176,7 @@ export default function OverviewPage() {
       {(bible || meta) && (
         <PlanningSection
             title="故事圣经"
-            source="创作规划 · 一句话建书时设定"
+            source={bible?.golden_finger || bible?.core_conflict ? "创作规划 · 一句话建书时设定" : "导入书 · 设定与结构来自图谱与拆解"}
             badge={bible?.word_count ? <>约 {bible.word_count} <small>字/章</small></> : undefined}
           >
             {meta?.description && (
@@ -226,10 +230,11 @@ export default function OverviewPage() {
           </PlanningSection>
       )}
 
-      {/* 左右布局（拆解报告生成后才有） */}
-      {generated && overview && (
+      {/* 左右布局（拆解报告生成后才有；无卷论述/骨架时只保留文风） */}
+      {generated && overview && ((overview.volumes?.length ?? 0) > 0 || (overview.skeleton?.length ?? 0) > 0) && (
       <div className="flex items-start gap-4">
         {/* 中间：每卷论述列表 */}
+        {overview.volumes?.length > 0 && (
         <div className="min-w-0 flex-1 space-y-2.5">
           {overview.volumes.map((vol, vi) => (
             <VolumeCard
@@ -239,14 +244,17 @@ export default function OverviewPage() {
             />
           ))}
         </div>
+        )}
 
         {/* 右侧栏 */}
+        {(overview.skeleton?.length ?? 0) > 0 && (
         <div className="w-[300px] shrink-0 space-y-4">
-          {/* 结构骨架 */}
-          <div className="rounded-lg border border-stone-200 bg-white">
-            <div className="flex items-center justify-between border-b border-stone-100 px-3.5 py-2.5">
-              <span className="text-xs font-semibold text-stone-600">结构骨架</span>
-              <GitBranch className="h-3.5 w-3.5 text-stone-400" />
+          {/* 结构骨架（圣经卡同款） */}
+          <div className="wb-card overflow-hidden">
+            <div className="wb-head">
+              <span className="wb-pill">骨架</span>
+              <h3 className="wb-title">结构骨架</h3>
+              <GitBranch className="ml-auto h-3.5 w-3.5 text-[var(--c-text-mute)]" />
             </div>
             <div className="max-h-[320px] overflow-y-auto px-3.5 py-2.5">
               {(overview.skeleton || []).map((vol, vi) => {
@@ -280,10 +288,11 @@ export default function OverviewPage() {
             </div>
           </div>
 
-          {/* 文风 */}
-          <div className="rounded-lg border border-stone-200 bg-white">
-            <div className="flex items-center justify-between border-b border-stone-100 px-3.5 py-2.5">
-              <span className="text-xs font-semibold text-stone-600">文风</span>
+          {/* 文风（圣经卡同款） */}
+          <div className="wb-card overflow-hidden">
+            <div className="wb-head">
+              <span className="wb-pill">文风</span>
+              <h3 className="wb-title">文风画像</h3>
               <button onClick={() => setModal("style")} className="text-[11px] text-emerald-600 transition hover:text-emerald-700">
                 完整画像 →
               </button>
@@ -299,6 +308,7 @@ export default function OverviewPage() {
             </div>
           </div>
         </div>
+        )}
       </div>
       )}
 
@@ -346,15 +356,15 @@ function normalizeTaboos(raw: unknown): string[] {
 function VolumeCard({ vol, onOpen }: { vol: VolumeOverview; onOpen: () => void }) {
   const tech = vol.techniques || {}
   return (
-    <div className="rounded-lg border border-stone-200 bg-white px-4 py-3.5">
+    <div className="wb-card px-4 py-3.5">
       <div className="flex items-center gap-2">
-        <span className="text-[12.5px] font-bold text-stone-900">{vol.name}</span>
-        <span className="text-[10.5px] text-stone-400">{vol.range}</span>
+        <span className="font-display text-[13px] font-bold" style={{ color: 'var(--c-text)' }}>{vol.name}</span>
+        <span className="text-[10.5px]" style={{ color: 'var(--c-text-mute)' }}>{vol.range}</span>
         <button onClick={onOpen} className="ml-auto text-[11px] text-emerald-600 transition hover:text-emerald-700">
           完整拆解 →
         </button>
       </div>
-      <p className="mt-1.5 text-[13px] leading-[1.8] text-stone-600">{vol.summary}</p>
+      <p className="mt-1.5 text-[13px] leading-[1.8]" style={{ color: 'var(--c-text-soft)' }}>{vol.summary}</p>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {(tech.爽点 || []).slice(0, 2).map((s, i) => (
           <span key={i} className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10.5px] text-amber-700">
