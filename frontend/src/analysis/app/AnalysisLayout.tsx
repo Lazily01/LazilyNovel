@@ -12,7 +12,7 @@ import { ArrowLeft, ScrollText } from "lucide-react"
 import { fetchNovel } from "@/api/client"
 import type { Novel } from "@/api/types"
 
-import { NavRail, activeNavKey } from "./AnalysisNav"
+import { NavBar, activeNavKey } from "./AnalysisNav"
 
 export function AnalysisLayout() {
   const location = useLocation()
@@ -59,25 +59,18 @@ export function AnalysisLayout() {
   )
 
   return (
-    <div className="flex h-full bg-[var(--c-bg)]">
-      {/* 桌面端：左侧分组导航栏 */}
-      <aside className="hidden w-44 shrink-0 flex-col border-r border-stone-200/80 bg-[var(--c-surface)] md:flex lg:w-48">
-        {identity}
-        <NavRail novelId={novelId} activeKey={activeKey} onNavigate={handleNavigate} />
-        <div className="shrink-0 border-t border-stone-100 px-4 py-2.5">
-          <div className="flex items-center gap-1.5 text-[10px] text-stone-400">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            已同步
-          </div>
+    <div className="flex h-full flex-col bg-[var(--c-bg)]">
+      {/* 顶部：作品身份 + 横向分组导航（桌面优先，无侧边栏） */}
+      <div className="shrink-0 border-b border-stone-200/80 bg-[var(--c-surface)]">
+        <div className="flex items-center justify-between gap-2">
+          {identity}
         </div>
-      </aside>
+        <NavBar novelId={novelId} activeKey={activeKey} onNavigate={handleNavigate} />
+      </div>
 
-      {/* 内容列（桌面优先：不渲染小屏身份条+横向chips） */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Page content */}
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <Outlet />
-        </div>
+      {/* 内容区 */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <Outlet />
       </div>
     </div>
   )
