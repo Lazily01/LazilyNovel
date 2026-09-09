@@ -12,7 +12,7 @@ import { ArrowLeft, ScrollText } from "lucide-react"
 import { fetchNovel } from "@/api/client"
 import type { Novel } from "@/api/types"
 
-import { NavRail, NavBar, activeNavKey } from "./AnalysisNav"
+import { NavRail, activeNavKey } from "./AnalysisNav"
 
 export function AnalysisLayout() {
   const location = useLocation()
@@ -72,14 +72,8 @@ export function AnalysisLayout() {
         </div>
       </aside>
 
-      {/* 内容列 */}
+      {/* 内容列（桌面优先：不渲染小屏身份条+横向chips） */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* 小屏：身份条 + 横向滚动 chips */}
-        <div className="shrink-0 border-b border-stone-200/80 bg-[var(--c-surface)] md:hidden">
-          {identity}
-          <NavBar novelId={novelId} activeKey={activeKey} onNavigate={handleNavigate} />
-        </div>
-
         {/* Page content */}
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Outlet />

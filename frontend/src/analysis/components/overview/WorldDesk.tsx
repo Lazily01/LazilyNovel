@@ -32,6 +32,7 @@ import {
 } from "../../api/client"
 import type { Novel } from "../../api/types"
 import EntityModal from "@/components/person/EntityModal"
+import { PersonPickerModal } from "@/components/person/PersonPickerModal"
 
 type DeskData = {
   novel: Novel | null
@@ -92,6 +93,8 @@ export default function WorldDesk({ novelId }: Props) {
   const [actualTotal, setActualTotal] = useState(0)
   /** 档案弹窗：{type, name} | null */
   const [modal, setModal] = useState<{ type: "person" | "location" | "item" | "org"; name: string } | null>(null)
+  /** 人物列表弹窗 */
+  const [pickerOpen, setPickerOpen] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -137,12 +140,8 @@ export default function WorldDesk({ novelId }: Props) {
   const plannedPersons = useMemo(() => data.persons.filter((person) => person.first_chapter === 0).length, [data.persons])
   const go = (path: string) => navigate(`${path}/${novelId}`)
 
-  /** 目录项：点击优先开弹窗（人物可列出前几位直接进档案） */
-  const openPersons = () => {
-    const first = data.persons[0]
-    if (first) setModal({ type: "person", name: first.name })
-    else go("/persons")
-  }
+  /** 目录项：点击优先开弹窗（人物先弹列表，选人进档案） */
+  const openPersons = () => setPickerOpen(true)
 
   return (
     <section className="wb-card mb-5">
@@ -222,6 +221,15 @@ export default function WorldDesk({ novelId }: Props) {
       </div>
 
       {/* 档案弹窗：目录直开，不跳页 */}
+      {pickerOpen && (
+        <PersonPickerModal
+          novelId={novelId}
+          persons={data.persons}
+          onPick={(n) => { setPickerOpen(false); setModal({ type: "person", name: n }) }}
+          onOpenPage={() => go("/persons")}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
       {modal && (
         <EntityModal
           novelId={novelId}

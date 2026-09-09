@@ -1,292 +1,78 @@
-import { useCallback, useEffect } from "react"
-import { useNavigate } from "react-router-dom"
-import { fetchEntityProfile } from "@/api/client"
-import type { EntityProfile, EntityType } from "@/api/types"
+/**
+ * EntityCardDrawer（薄壳）· 统一为居中 EntityModal
+ * 2026-09-10：保留 useEntityCardStore 接口（各页面 openCard 零改动），
+ * 内部改为渲染居中弹窗 EntityModal——不再侧边滑出。
+ * 结构类(concept)继续用旧版概念弹窗（数据源为百科中的概念词条）。
+ */
 import { useEntityCardStore } from "@/stores/entityCardStore"
-import { useReadingStore } from "@/stores/readingStore"
-import { novelPath } from "@/lib/novelPaths"
-import { Button } from "@/components/ui/button"
-import { PersonCard } from "./PersonCard"
-import { LocationCard } from "./LocationCard"
-import { ItemCard } from "./ItemCard"
-import { OrgCard } from "./OrgCard"
-import { AliasEditControls } from "./AliasEditControls"
+import EntityModal from "@/components/person/EntityModal"
 
-interface EntityCardDrawerProps {
-  novelId: string
-}
-
-export function EntityCardDrawer({ novelId }: EntityCardDrawerProps) {
-  const {
-    open,
-    loading,
-    profile,
-    error: cardError,
-    breadcrumbs,
-    conceptPopup,
-    setProfile,
-    setLoading,
-    setError,
-    navigateTo,
-    goBack,
-    close,
-    closeConceptPopup,
-    getCachedProfile,
-    setCachedProfile,
-    reloadNonce,
-  } = useEntityCardStore()
-
-  const navigate = useNavigate()
-  const aliasMap = useReadingStore((s) => s.aliasMap)
-  const currentCrumb = breadcrumbs[breadcrumbs.length - 1]
-
-  // Fetch profile when breadcrumbs change (resolve alias to canonical name)
-  useEffect(() => {
-    if (!open || !currentCrumb) return
-    let cancelled = false
-
-    const resolvedName = aliasMap[currentCrumb.name] ?? currentCrumb.name
-    // Check cache first
-    const cached = getCachedProfile(currentCrumb.type, resolvedName)
-    if (cached) {
-      setProfile(cached)
-      return
-    }
-
-    async function load() {
-      try {
-        const data = await fetchEntityProfile(
-          novelId,
-          resolvedName,
-          currentCrumb.type,
-        )
-        if (!cancelled) {
-          const p = data as unknown as EntityProfile
-          setProfile(p)
-          setCachedProfile(currentCrumb.type, resolvedName, p)
-        }
-      } catch {
-        if (!cancelled) setError("加载失败，请重试")
-      }
-    }
-
-    load()
-    return () => {
-      cancelled = true
-    }
-  }, [novelId, open, currentCrumb?.name, currentCrumb?.type, aliasMap, reloadNonce, setProfile, setLoading, setError, getCachedProfile, setCachedProfile])
-
-  const handleEntityClick = useCallback(
-    (name: string, type: string) => {
-      if (type === "concept") {
-        // Concepts don't have full profiles, skip for now
-        return
-      }
-      navigateTo(name, type as EntityType)
-    },
-    [navigateTo],
-  )
-
-  const handleChapterClick = useCallback(
-    (ch: number) => {
-      close()
-      navigate(`${novelPath(novelId, "read")}?chapter=${ch}`)
-    },
-    [close, navigate, novelId],
-  )
-
-  // Close on Escape
-  useEffect(() => {
-    if (!open) return
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") close()
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [open, close])
+export function EntityCardDrawer({ novelId }: { novelId: string }) {
+  const open = useEntityCardStore((s) => s.open)
+  const breadcrumbs = useEntityCardStore((s) => s.breadcrumbs)
+  const conceptPopup = useEntityCardStore((s) => s.conceptPopup)
+  const close = useEntityCardStore((s) => s.close)
+  const navigateTo = useEntityCardStore((s) => s.navigateTo)
 
   if (!open) return null
 
-  return (
-    <>
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 z-40 bg-black/20"
-        onClick={close}
+  const current = breadcrumbs[breadcrumbs.length - 1]
+  if (!current) return null
+
+  // 概念词条：不是实体档案，弹轻量概念卡（原交互保留）
+  if (current.type === "concept") {
+    return (
+      <ConceptLayer
+        data={conceptPopup}
+        onNavigate={navigateTo}
+        onClose={close}
       />
+    )
+  }
 
-      {/* Drawer */}
-      <div className="fixed top-0 right-0 z-50 flex h-screen w-full flex-col border-l bg-background shadow-lg sm:w-[420px]">
-        {/* Header with breadcrumbs */}
-        <div className="flex items-center gap-2 border-b px-4 py-3">
-          <div className="flex-1 overflow-hidden">
-            <div className="flex items-center gap-1 text-sm">
-              {breadcrumbs.map((crumb, i) => (
-                <span key={i} className="flex items-center gap-1">
-                  {i > 0 && <span className="text-muted-foreground">&gt;</span>}
-                  {i < breadcrumbs.length - 1 ? (
-                    <button
-                      className="text-primary truncate hover:underline"
-                      onClick={() => goBack(i)}
-                    >
-                      {crumb.name}
-                    </button>
-                  ) : (
-                    <span className="truncate font-medium">{crumb.name}</span>
-                  )}
-                </span>
-              ))}
-            </div>
-          </div>
-          {!loading && !cardError && profile && (
-            <AliasEditControls novelId={novelId} profile={profile} />
-          )}
-          <Button variant="ghost" size="icon-xs" onClick={close}>
-            <XIcon className="size-4" />
-          </Button>
-        </div>
-
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto px-4">
-          {loading && (
-            <div className="flex h-32 items-center justify-center">
-              <p className="text-muted-foreground text-sm">Loading...</p>
-            </div>
-          )}
-
-          {!loading && cardError && (
-            <div className="flex h-32 flex-col items-center justify-center gap-2">
-              <p className="text-sm text-destructive">{cardError}</p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setError(null)
-                  setLoading(true)
-                }}
-              >
-                重试
-              </Button>
-            </div>
-          )}
-
-          {!loading && !cardError && profile && (
-            <>
-              {profile.type === "person" && (
-                <PersonCard profile={profile} onEntityClick={handleEntityClick} onChapterClick={handleChapterClick} novelId={novelId} />
-              )}
-              {profile.type === "location" && (
-                <LocationCard profile={profile} onEntityClick={handleEntityClick} onChapterClick={handleChapterClick} novelId={novelId} />
-              )}
-              {profile.type === "item" && (
-                <ItemCard profile={profile} onEntityClick={handleEntityClick} onChapterClick={handleChapterClick} novelId={novelId} />
-              )}
-              {profile.type === "org" && (
-                <OrgCard profile={profile} onEntityClick={handleEntityClick} onChapterClick={handleChapterClick} novelId={novelId} />
-              )}
-
-              {/* Cross-page navigation */}
-              <div className="border-t py-3 flex flex-wrap gap-2">
-                {profile.type === "location" && (
-                  <>
-                    <Button variant="outline" size="xs" onClick={() => { close(); navigate(novelPath(novelId, "map")) }}>
-                      地图
-                    </Button>
-                    <Button variant="outline" size="xs" onClick={() => { close(); navigate(novelPath(novelId, "encyclopedia")) }}>
-                      百科
-                    </Button>
-                  </>
-                )}
-                {profile.type === "person" && (
-                  <>
-                    <Button variant="outline" size="xs" onClick={() => { close(); navigate(novelPath(novelId, "timeline")) }}>
-                      时间线
-                    </Button>
-                    <Button variant="outline" size="xs" onClick={() => { close(); navigate(novelPath(novelId, "graph")) }}>
-                      关系图
-                    </Button>
-                    <Button variant="outline" size="xs" onClick={() => { close(); navigate(novelPath(novelId, "encyclopedia")) }}>
-                      百科
-                    </Button>
-                  </>
-                )}
-                {profile.type === "org" && (
-                  <>
-                    <Button variant="outline" size="xs" onClick={() => { close(); navigate(novelPath(novelId, "factions")) }}>
-                      组织
-                    </Button>
-                    <Button variant="outline" size="xs" onClick={() => { close(); navigate(novelPath(novelId, "encyclopedia")) }}>
-                      百科
-                    </Button>
-                  </>
-                )}
-                {profile.type === "item" && (
-                  <Button variant="outline" size="xs" onClick={() => { close(); navigate(novelPath(novelId, "encyclopedia")) }}>
-                    百科
-                  </Button>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Concept Popup */}
-      {conceptPopup && (
-        <ConceptPopup
-          data={conceptPopup}
-          onClose={closeConceptPopup}
-        />
-      )}
-    </>
+  return (
+    <EntityModal
+      novelId={novelId}
+      type={current.type as "person" | "location" | "item" | "org"}
+      name={current.name}
+      onClose={close}
+    />
   )
 }
 
-function ConceptPopup({
+function ConceptLayer({
   data,
+  onNavigate,
   onClose,
 }: {
-  data: { name: string; definition: string; category: string; related: string[] }
+  data: { name: string; type?: string; description?: string; related?: { name: string; type: string }[] } | null
+  onNavigate: (name: string, type: string) => void
   onClose: () => void
 }) {
+  // 概念词条详情仍在 store 的 conceptPopup 里（由外层页面填充）；此层仅占位
+  if (!data) return null
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center" onClick={onClose}>
-      <div
-        className="w-80 rounded-lg border bg-background p-4 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-2 flex items-center justify-between">
-          <h4 className="font-bold">{data.name}</h4>
-          <span className="text-muted-foreground rounded bg-muted px-1.5 py-0.5 text-[10px]">
-            {data.category}
-          </span>
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" onClick={onClose}>
+      <div className="w-full max-w-sm rounded-xl border border-stone-200 bg-[#faf9f5] p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <h4 className="font-display text-lg font-semibold text-stone-900">{data.name}</h4>
+          <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] text-stone-500">{data.type ?? "概念"}</span>
         </div>
-        <p className="mb-3 text-sm">{data.definition}</p>
-        {data.related.length > 0 && (
-          <div className="text-muted-foreground text-xs">
-            <span>相关：</span>
-            {data.related.join("、")}
+        <p className="text-sm leading-7 text-stone-700">{data.description ?? "暂无描述"}</p>
+        {data.related && data.related.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {data.related.map((r) => (
+              <button
+                key={`${r.type}:${r.name}`}
+                className="rounded-full border border-stone-200 px-2 py-0.5 text-[11px] text-stone-500 hover:border-emerald-600 hover:text-emerald-700"
+                onClick={() => onNavigate(r.name, r.type)}
+              >
+                {r.name}
+              </button>
+            ))}
           </div>
         )}
       </div>
     </div>
-  )
-}
-
-function XIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-    >
-      <path d="M18 6 6 18" />
-      <path d="m6 6 12 12" />
-    </svg>
   )
 }
