@@ -21,7 +21,7 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react';
-import Sidebar, { type SidebarKey } from '../Sidebar';
+import { type SidebarKey } from '../Sidebar';
 import { authStore } from '../../lib/auth/authStore';
 import {
   submitMarketDissect,
@@ -37,6 +37,7 @@ import {
 } from '../../lib/api/market';
 import { getStoryDraft, listStoryDrafts, markStoryDraft, saveStoryDraft, applyOutline, type StoryDraftItem } from '../../lib/api';
 import { extractJsonLoose } from '../../lib/jsonRepair';
+import { LS_KEYS, lsSetJSON } from '../../lib/persist';
 import { genOutlineStream, genMaterialsStream } from '../../lib/api/chapters';
 import {
   benchmarkVolumeOf,
@@ -158,7 +159,7 @@ function StepMarks({ now }: { now: 0 | 1 | 2 | 3 }) {
 
 // ─── 主组件 ────────────────────────────────────────────
 
-export default function MarketFlow({ onOpenApiKey, onNavigate, onBuilt }: Props) {
+export default function MarketFlow({ onOpenApiKey, onBuilt }: Props) {
   const [step, setStep] = useState<Step>({ name: 'rank' });
   // 历史建书：候选快照(云端) + 历史弹窗
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -229,17 +230,9 @@ export default function MarketFlow({ onOpenApiKey, onNavigate, onBuilt }: Props)
     return false;
   }, [onOpenApiKey]);
 
-  const handleSidebarChange = useCallback(
-    (key: SidebarKey) => {
-      if (key === 'market') return;
-      onNavigate(key);
-    },
-    [onNavigate],
-  );
-
   return (
-    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
-      <Sidebar active="market" onChange={handleSidebarChange} onOpenApiKey={onOpenApiKey} />
+    <div className="flex-1 min-w-0 flex flex-col">
+
       <main className="hv2-shell flex-1 flex flex-col min-w-0 rounded-2xl border border-[var(--c-border)] shadow-sm overflow-hidden">
         <div className="hv2-noise" />
         <div className="hv2-orb hv2-orb-a" />
@@ -1176,12 +1169,6 @@ function CandidatesStep({
   }, [initial, book, dissection]);
 
   // ── 方案B 一步闭环：确认清样 → 页内直接生成全书规划（1 次点击、0 个弹窗） ──
-  const GEN_LABELS = [
-    '正在吸收对标拆解的爽感骨架…',
-    '正在套用避坑结论校准节奏…',
-    '正在编排概要 → 圣经 → 大纲…',
-  ];
-
   const handleGeneratePlan = useCallback(async () => {
     const cand = candidates?.[selected];
     if (!cand) return;
@@ -1204,14 +1191,10 @@ function CandidatesStep({
     planAbort.current = ctrl;
     setPlanPhase('running');
     setPlanChars(0);
-    setPlanLabel(GEN_LABELS[0]);
-    let li = 0;
-    const timer = setInterval(() => {
-      li = (li + 1) % GEN_LABELS.length;
-      setPlanLabel(GEN_LABELS[li]);
-    }, 6000);
+    setPlanLabel('正在连接模型…');
     try {
       let acc = '';
+      let firstToken = false;
       for await (const ev of genOutlineStream({
         prompt: promptText,
         genre: planParams.genre,
@@ -1232,6 +1215,11 @@ function CandidatesStep({
         signal: ctrl.signal,
       })) {
         if (ev.event === 'delta' && ev.data) {
+          if (!firstToken) {
+            firstToken = true;
+            // 与向导同一真实信号口径：首 token 即进入"生成中"（无总量不瞎涨）
+            setPlanLabel('正在生成全书规划（首 token 已到，无总量不显示百分比）');
+          }
           acc += ev.data;
           setPlanChars(acc.length);
         } else if (ev.event === 'error') {
@@ -1239,7 +1227,15 @@ function CandidatesStep({
         }
       }
       const data = extractJsonLoose(acc) as WizardOutline;
-      setPlanOutline(data);
+      // 与一句话向导同一固化逻辑：字数/平台/金手指/参考作品写进圣经
+      // （写引擎按 bible 读每章目标字数、平台模式规则与金手指资产）
+      const bible = { ...(data.bible ?? {}) } as Record<string, unknown>;
+      if (planParams.chapterPlan.wordsPerChapter > 0) bible.word_count = planParams.chapterPlan.wordsPerChapter;
+      if (planParams.platform) bible.platform = planParams.platform;
+      if (cand.golden_finger?.trim()) bible.golden_finger = cand.golden_finger.trim();
+      if (book.title?.trim()) bible.reference_work = book.title.trim();
+      const finalized = { ...data, bible } as WizardOutline;
+      setPlanOutline(finalized);
       setPlanPhase('done');
       // 规划草稿落 localStorage：刷新后拍板页可恢复参数与结果（云端候选快照已有）
       try {
@@ -1252,20 +1248,20 @@ function CandidatesStep({
             dissection,
             candidates,
             planParams,
-            planOutline: data,
+            planOutline: finalized,
           }),
         );
       } catch { /* 草稿失败不阻塞 */ }
-      toast.success(`《${data.title || '全书规划'}》已生成，可进入写作页`);
+      toast.success(`《${finalized.title || '全书规划'}》已生成，可进入写作页`);
       // 创作材料后台预生成（DNA+节拍表）：失败置空，apply-outline 服务端兜底，不阻断建书
       void (async () => {
         try {
           let dna = '';
           let beats = '';
           for await (const ev of genMaterialsStream({
-            title: data.title || '',
-            bible: (data.bible ?? {}) as object,
-            outline: data.outline,
+            title: finalized.title || '',
+            bible: (finalized.bible ?? {}) as object,
+            outline: finalized.outline,
           })) {
             if (ctrl.signal.aborted) return;
             if (ev.event === 'done' && ev.data) {
@@ -1284,8 +1280,6 @@ function CandidatesStep({
         setPlanPhase('error');
         toast.error('全书规划生成失败', { description: err instanceof Error ? err.message : undefined });
       }
-    } finally {
-      clearInterval(timer);
     }
   }, [candidates, selected, dissection, planParams, book]);
 
@@ -1311,6 +1305,12 @@ function CandidatesStep({
         if (draftId) await markStoryDraft(draftId, { status: 'created', story_id });
       } catch { /* 标记失败不影响建书 */ }
       localStorage.removeItem('lazilynovel.marketDraft');
+      // 与一句话向导同一冷启动：进写作页自动打开 AI 对话写第 1 章
+      // （不写的话作者面对空编辑器，不知道下一步干什么）
+      lsSetJSON(LS_KEYS.pendingChatGen, {
+        storyId: story_id,
+        message: '请按作品大纲撰写第1章正文：先调 get_story_outline 查看大纲，然后调 plan_chapter 规划本章节拍，再调 write_chapter 工具写第1章。',
+      });
       toast.dismiss(loadingId);
       onBuilt(story_id);
     } catch (err) {
