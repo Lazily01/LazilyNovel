@@ -97,6 +97,14 @@ export default function PersonProfileModal({ novelId, name, onClose }: Props) {
   const [graphExpanded, setGraphExpanded] = useState(false)
   const [tlExpanded, setTlExpanded] = useState(false)
 
+  /** 关系图/关系列表点击 → 切换为该人物档案（返回按钮由 current !== name 判断） */
+  const openPerson = (n: string) => {
+    if (n === current) return
+    setProfile(null)
+    setCurrent(n)
+    setTab("bio")
+  }
+
   useEffect(() => {
     let cancelled = false
     setLoading(true)

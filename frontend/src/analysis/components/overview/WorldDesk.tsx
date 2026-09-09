@@ -1,25 +1,22 @@
 /**
- * 世界观入口页（WorldDesk）· 圣经卡同款皮
- * 2026-09-07：统一为 wb-card 体系（纸面渐变+左棕金色带+pill头），
- * 替换旧「硬纸板阴影」风格；修错别字（总志→总览）、
- * 修章节计数（用实际章节数而非 novel.total_chapters 陈值）、
- * 统一 CTA（全部显示数字，无数字的显示「›」）。
+ * 世界观入口页（WorldDesk）· 圣经卡同款皮 · 桌面优先
+ * 2026-09-07（PM取舍）：
+ * - 目录点击不再跳页：人物档案/关系图/百科/伏笔 → 居中弹窗（EntityModal）
+ * - 砍掉「场景库/分析控制台/文风指纹」等入口（已有专页，不在目录重复堆砌；
+ *   目录只留"档案查阅类"高频入口，创作工具从侧边导航走）
+ * - CTA 全部数字/「›」统一
  */
 import { useEffect, useMemo, useState, type ComponentType } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   ArrowRight,
   BookMarked,
-  Clapperboard,
   CircleAlert,
   Crown,
-  Database,
   Flag,
   GitBranch,
-  ListTree,
   Map,
   Network,
-  PenLine,
   ShieldAlert,
   Users,
 } from "lucide-react"
@@ -34,6 +31,7 @@ import {
   type PersonSummary,
 } from "../../api/client"
 import type { Novel } from "../../api/types"
+import EntityModal from "@/components/person/EntityModal"
 
 type DeskData = {
   novel: Novel | null
@@ -92,6 +90,8 @@ export default function WorldDesk({ novelId }: Props) {
   const [data, setData] = useState<DeskData>(EMPTY)
   const [loading, setLoading] = useState(true)
   const [actualTotal, setActualTotal] = useState(0)
+  /** 档案弹窗：{type, name} | null */
+  const [modal, setModal] = useState<{ type: "person" | "location" | "item" | "org"; name: string } | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -137,12 +137,19 @@ export default function WorldDesk({ novelId }: Props) {
   const plannedPersons = useMemo(() => data.persons.filter((person) => person.first_chapter === 0).length, [data.persons])
   const go = (path: string) => navigate(`${path}/${novelId}`)
 
+  /** 目录项：点击优先开弹窗（人物可列出前几位直接进档案） */
+  const openPersons = () => {
+    const first = data.persons[0]
+    if (first) setModal({ type: "person", name: first.name })
+    else go("/persons")
+  }
+
   return (
     <section className="wb-card mb-5">
       <header className="wb-head">
         <span className="wb-pill">作品档案</span>
         <h1 className="wb-title">世界观总览</h1>
-        <span className="wb-source">规划设定与正文事实分层呈现 · 点击条目进入完整视图</span>
+        <span className="wb-source">规划设定与正文事实分层呈现 · 点击条目查看档案</span>
       </header>
 
       {/* 进度行 */}
@@ -160,11 +167,11 @@ export default function WorldDesk({ novelId }: Props) {
         <div className="border-b border-dashed border-[rgb(213_204_182_/_0.7)] px-5 py-4 sm:px-6 2xl:border-b-0 2xl:border-r">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="font-display text-[15px] font-bold" style={{ color: "var(--c-text)" }}>档案目录</h2>
-            <span className="text-[10px]" style={{ color: "var(--c-text-mute)" }}>点击进入完整页面</span>
+            <span className="text-[10px]" style={{ color: "var(--c-text-mute)" }}>点击查看档案 · 浏览全部走左侧导航</span>
           </div>
           <div className="wb-flabel">人物与世界</div>
           <div className="grid xl:grid-cols-2 xl:gap-x-5">
-            <DeskLink icon={Users} title="人物档案" detail={plannedPersons ? `${plannedPersons} 位规划人物尚未在正文出场` : "人物画像、经历与当前状态"} value={data.persons.length} onClick={() => go("/persons")} />
+            <DeskLink icon={Users} title="人物档案" detail={plannedPersons ? `${plannedPersons} 位规划人物尚未在正文出场` : "人物画像、经历与当前状态"} value={data.persons.length} onClick={openPersons} />
             <DeskLink icon={Network} title="人物关系图" detail={plannedPersons ? "空心节点代表规划设定" : "全书关系与路径查找"} value={data.graphEdges} onClick={() => go("/graph")} />
             <DeskLink icon={Crown} title="势力网络" detail="组织成员、阵营与从属关系" value="›" onClick={() => go("/factions")} />
             <DeskLink icon={BookMarked} title="世界百科" detail="地点、物品、组织与概念" value={data.encyclopedia} onClick={() => go("/encyclopedia")} />
@@ -175,20 +182,13 @@ export default function WorldDesk({ novelId }: Props) {
             <DeskLink icon={Flag} title="伏笔记录" detail="待回收与计划中的线索" value={data.pendingForeshadowing} onClick={() => go("/foreshadowing")} />
             <DeskLink icon={ShieldAlert} title="一致性检查" detail="定位人物、时间与设定冲突" value="›" onClick={() => go("/conflicts")} />
             <DeskLink icon={GitBranch} title="全书时间线" detail="按章节追溯事件变化" value="›" onClick={() => go("/timeline")} />
-            <DeskLink icon={ListTree} title="大纲规划" detail="卷目标、章节节拍与写作进度" value="›" onClick={() => go("/chapmap")} />
-          </div>
-          <div className="wb-flabel mt-3">创作与数据</div>
-          <div className="grid xl:grid-cols-2 xl:gap-x-5">
-            <DeskLink icon={Clapperboard} title="场景库" detail="按章节查看可复用场景" value="›" onClick={() => go("/scenes")} />
-            <DeskLink icon={PenLine} title="文风指纹" detail="语调、节奏、视角与写法禁区" value="›" onClick={() => go("/style")} />
-            <DeskLink icon={Database} title="分析控制台" detail="同步章节并查看分析记录" value="›" onClick={() => go("/analysis")} />
+            <DeskLink icon={BookMarked} title="大纲规划" detail="卷目标、章节节拍与写作进度" value="›" onClick={() => go("/chapmap")} />
           </div>
         </div>
 
         <aside className="px-5 py-4 sm:px-6">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-[15px] font-bold" style={{ color: "var(--c-text)" }}>现在要处理</h2>
-            <button type="button" onClick={() => go("/analysis")} className="text-[11px] font-medium text-emerald-700 hover:text-emerald-900">分析记录</button>
           </div>
           <button type="button" onClick={() => go("/conflicts")} className="mt-3 flex w-full items-start gap-3 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] p-3 text-left transition hover:border-[var(--c-brand)] hover:shadow-[0_8px_20px_-12px_rgba(24,39,32,0.25)]">
             <CircleAlert size={17} className="mt-0.5 shrink-0 text-amber-700" />
@@ -199,7 +199,7 @@ export default function WorldDesk({ novelId }: Props) {
             <ArrowRight size={14} className="mt-1 text-stone-300" />
           </button>
           {plannedPersons > 0 && (
-            <button type="button" onClick={() => go("/graph")} className="mt-2.5 flex w-full items-start gap-3 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] p-3 text-left transition hover:border-[var(--c-brand)] hover:shadow-[0_8px_20px_-12px_rgba(24,39,32,0.25)]">
+            <button type="button" onClick={openPersons} className="mt-2.5 flex w-full items-start gap-3 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] p-3 text-left transition hover:border-[var(--c-brand)] hover:shadow-[0_8px_20px_-12px_rgba(24,39,32,0.25)]">
               <Network size={17} className="mt-0.5 shrink-0 text-emerald-700" />
               <span className="flex-1">
                 <b className="block text-[13px] text-stone-800">核对 {plannedPersons} 位规划人物</b>
@@ -220,6 +220,16 @@ export default function WorldDesk({ novelId }: Props) {
           )}
         </aside>
       </div>
+
+      {/* 档案弹窗：目录直开，不跳页 */}
+      {modal && (
+        <EntityModal
+          novelId={novelId}
+          type={modal.type}
+          name={modal.name}
+          onClose={() => setModal(null)}
+        />
+      )}
     </section>
   )
 }
