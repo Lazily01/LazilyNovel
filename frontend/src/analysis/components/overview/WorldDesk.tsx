@@ -12,7 +12,6 @@ import {
   ArrowRight,
   BookMarked,
   CircleAlert,
-  Crown,
   Flag,
   GitBranch,
   Map,
@@ -172,8 +171,7 @@ export default function WorldDesk({ novelId }: Props) {
           <div className="grid xl:grid-cols-2 xl:gap-x-5">
             <DeskLink icon={Users} title="人物档案" detail={plannedPersons ? `${plannedPersons} 位规划人物尚未在正文出场` : "人物画像、经历与当前状态"} value={data.persons.length} onClick={openPersons} />
             <DeskLink icon={Network} title="人物关系图" detail={plannedPersons ? "空心节点代表规划设定" : "全书关系与路径查找"} value={data.graphEdges} onClick={() => go("/graph")} />
-            <DeskLink icon={Crown} title="势力网络" detail="组织成员、阵营与从属关系" value="›" onClick={() => go("/factions")} />
-            <DeskLink icon={BookMarked} title="世界百科" detail="地点、物品、组织与概念" value={data.encyclopedia} onClick={() => go("/encyclopedia")} />
+            <DeskLink icon={BookMarked} title="世界百科" detail="地点、物品、组织与概念（含势力）" value={data.encyclopedia} onClick={() => go("/encyclopedia")} />
             <DeskLink icon={Map} title="地点地图" detail="空间层级、路径与地理关系" value="›" onClick={() => go("/map")} />
           </div>
           <div className="wb-flabel mt-3">剧情结构</div>

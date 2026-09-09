@@ -17,17 +17,9 @@
 import type { LucideIcon } from "lucide-react"
 import {
   BookMarked,
-  Clapperboard,
-  Crown,
-  Database,
   Flag,
-  History,
   LayoutDashboard,
   ListTree,
-  Map as MapIcon,
-  PenLine,
-  Share2,
-  TriangleAlert,
   Users,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -51,38 +43,19 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: "人物与关系",
-    items: [
-      { key: "persons", label: "人物", path: "/persons", icon: Users },
-      { key: "graph", label: "关系图", path: "/graph", icon: Share2 },
-      { key: "factions", label: "势力", path: "/factions", icon: Crown },
-    ],
+    items: [{ key: "persons", label: "人物 · 关系", path: "/persons", icon: Users }],
   },
   {
     label: "世界设定",
-    items: [
-      { key: "encyclopedia", label: "百科", path: "/encyclopedia", icon: BookMarked },
-      { key: "map", label: "地图", path: "/map", icon: MapIcon },
-    ],
+    items: [{ key: "encyclopedia", label: "百科 · 地图", path: "/encyclopedia", icon: BookMarked }],
   },
   {
     label: "剧情线索",
-    items: [
-      { key: "foreshadowing", label: "伏笔", path: "/foreshadowing", icon: Flag },
-      { key: "conflicts", label: "冲突", path: "/conflicts", icon: TriangleAlert },
-      { key: "timeline", label: "时间线", path: "/timeline", icon: History },
-    ],
+    items: [{ key: "foreshadowing", label: "伏笔 · 时间线", path: "/foreshadowing", icon: Flag }],
   },
   {
     label: "创作",
-    items: [
-      { key: "chapmap", label: "大纲规划", path: "/chapmap", icon: ListTree },
-      { key: "scenes", label: "场景库", path: "/scenes", icon: Clapperboard },
-      { key: "style", label: "文风指纹", path: "/style", icon: PenLine },
-    ],
-  },
-  {
-    label: "数据",
-    items: [{ key: "analysis", label: "分析控制台", path: "/analysis", icon: Database }],
+    items: [{ key: "chapmap", label: "大纲规划", path: "/chapmap", icon: ListTree }],
   },
 ]
 
