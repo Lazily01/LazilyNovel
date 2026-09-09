@@ -91,6 +91,16 @@ const STAT_LABEL: Record<string, string> = {
   experience_count: "经历条数",
 }
 const statLabel = (k: string) => STAT_LABEL[k] ?? k
+const CATEGORY_LABEL: Record<string, string> = {
+  person: "人物",
+  location: "地点",
+  item: "物品",
+  org: "组织",
+  concept: "概念",
+  event: "事件",
+  organization: "组织",
+}
+const categoryLabel = (c: string) => CATEGORY_LABEL[c] ?? c
 const chLabel = (n?: number) => (n ? `第${n}章` : "")
 
 interface RelNode {
@@ -110,6 +120,7 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
   const [tab, setTab] = useState<"bio" | "rel" | "tl" | "data">("bio")
   const [graphExpanded, setGraphExpanded] = useState(false)
   const [tlExpanded, setTlExpanded] = useState(false)
+  const [evidenceOpen, setEvidenceOpen] = useState<string[]>([])
 
   const isPerson = currentType === "person"
 
@@ -358,18 +369,33 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                                 const state = relationState(r.stages || [])
                                 const style = STATE_STYLE[state]
                                 return (
-                                  <button key={r.other_person} className="pm-rel" onClick={() => openEntity(r.other_person, "person")}>
-                                    <span className="pm-rel-n" style={{ color: label.color }}>
-                                      {r.other_person}
-                                    </span>
-                                    <span className="pm-rel-t">— {st?.relation_type ?? "关联"}</span>
-                                    {state && style && (
-                                      <span className="pm-rel-state" style={{ background: style.bg, color: style.color }}>
-                                        {style.text}
+                                  <div key={r.other_person} className="pm-rel-wrap">
+                                    <button className="pm-rel" onClick={() => openEntity(r.other_person, "person")}>
+                                      <span className="pm-rel-n" style={{ color: label.color }}>
+                                        {r.other_person}
                                       </span>
+                                      <span className="pm-rel-t">— {st?.relation_type ?? "关联"}</span>
+                                      {state && style && (
+                                        <span className="pm-rel-state" style={{ background: style.bg, color: style.color }}>
+                                          {style.text}
+                                        </span>
+                                      )}
+                                      {st?.evidence && (
+                                        <button
+                                          className="pm-rel-ev"
+                                          onClick={(ev) => {
+                                            ev.stopPropagation()
+                                            setEvidenceOpen((prev) => [...prev, r.other_person])
+                                          }}
+                                        >
+                                          {evidenceOpen.includes(r.other_person) ? "收起证据 ▴" : "查看证据 ›"}
+                                        </button>
+                                      )}
+                                    </button>
+                                    {st?.evidence && evidenceOpen.includes(r.other_person) && (
+                                      <div className="pm-rel-proof">{st.evidence}</div>
                                     )}
-                                    {st?.evidence && <span className="pm-rel-ev">查看证据 ›</span>}
-                                  </button>
+                                  </div>
                                 )
                               })}
                             </div>
@@ -455,7 +481,7 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                           <h3 className="pm-sec-t">百科</h3>
                           {entries.slice(0, 5).map((e) => (
                             <div key={e.name} className="pm-ap">
-                              <span className="pm-ch">{e.category}</span>
+                              <span className="pm-ch">{categoryLabel(e.category)}</span>
                               <p>
                                 <b>{e.name}</b>：{e.definition.slice(0, 90)}
                                 {e.definition.length > 90 ? "…" : ""}
@@ -490,7 +516,7 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                     ) : (
                       entries.slice(0, 6).map((e) => (
                         <div key={e.name} className="pm-ap">
-                          <span className="pm-ch">{e.category}</span>
+                          <span className="pm-ch">{categoryLabel(e.category)}</span>
                           <p>
                             <b>{e.name}</b>：{e.definition.slice(0, 90)}
                             {e.definition.length > 90 ? "…" : ""}
@@ -561,7 +587,7 @@ function RelGraph({
         <text x={CX} y={CY - 2} textAnchor="middle" fontSize={10} fontWeight={800} fill="var(--c-brand-hover)">
           {center}
         </text>
-        <text x={CX} y={CY + 12} textAnchor="middle" fontSize={8.5} fill="var(--c-text-mute)">
+        <text x={CX} y={CY + 12} textAnchor="middle" fontSize={8.5} fill="var(--c-brand-hover)">
           中心人物
         </text>
       </svg>
