@@ -11,7 +11,7 @@ import { useEffect, useMemo, useState } from "react"
 import { useParams } from "react-router-dom"
 import { Users } from "lucide-react"
 import { fetchPersons, type PersonSummary } from "@/api/client"
-import PersonProfileModal from "@/components/person/PersonProfileModal"
+import EntityModal from "@/components/person/EntityModal"
 import { cn } from "@/lib/utils"
 import { recordTabVisit } from "@/lib/tabTracking"
 import { PlanningSection, usePlanningAssets } from "../lib/planningAssets"
@@ -382,7 +382,7 @@ export default function PersonsPage() {
       </div>
 
       {profileName && novelId && (
-        <PersonProfileModal novelId={novelId} name={profileName} onClose={() => setProfileName(null)} />
+        <EntityModal novelId={novelId} type="person" name={profileName} onClose={() => setProfileName(null)} />
       )}
     </div>
   )
