@@ -324,20 +324,9 @@
 .pm-stat b { display: block; font-family: var(--font-display); font-size: 16px; font-weight: 900; color: var(--c-text); }
 .pm-stat span { font-size: 10px; color: var(--c-text-mute); }
 /* 迷你关系图 */
-.pm-graph { position: relative; height: 190px; }
-.pm-graph svg { display: block; }
-.pm-graph-c {
-  position: absolute; transform: translate(-50%, -50%);
-  font-family: var(--font-display); font-size: 12px; font-weight: 900; color: var(--c-brand-hover);
-  pointer-events: none;
-}
-.pm-graph-n {
-  position: absolute; transform: translate(-50%, -50%);
-  width: 34px; height: 34px; border-radius: 50%;
-  border: 2px solid currentColor; background: var(--c-surface);
-  font-size: 10.5px; font-weight: 800; cursor: pointer; transition: 0.15s;
-}
-.pm-graph-n:hover { transform: translate(-50%, -50%) scale(1.12); box-shadow: 0 6px 14px -6px rgb(35 33 29 / 0.3); }
+/* 关系图容器：SVG 按 viewBox 自适应（去掉旧绝对定位式残留，避免高度塌陷） */
+.pm-graph { position: relative; }
+.pm-graph svg { display: block; width: 100%; height: auto; }
 
 /* 关系状态徽标 */
 .pm-rel-state {
@@ -663,4 +652,17 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .entity-workspace-drawer { animation: none; }
+}
+
+/* ── 人物弹窗：关系证据展开 ── */
+.pm-rel-wrap { position: relative; }
+.pm-rel-wrap + .pm-rel-wrap { margin-top: 5px; }
+.pm-rel-wrap .pm-rel + .pm-rel { margin-top: 0; }
+.pm-rel-ev { margin-left: auto; border: none; background: transparent; font-size: 10px; color: var(--c-text-mute); cursor: pointer; padding: 2px 4px; border-radius: 6px; transition: 0.15s; white-space: nowrap; }
+.pm-rel-ev:hover { color: var(--c-brand-hover); background: var(--c-brand-faint); }
+.pm-rel-proof {
+  margin-top: 3px; padding: 6px 10px 6px 11px;
+  font-size: 11px; line-height: 1.8; color: var(--c-text-soft);
+  background: var(--c-surface-soft); border-left: 2px solid var(--hv2-amber);
+  border-radius: 0 8px 8px 0;
 }
