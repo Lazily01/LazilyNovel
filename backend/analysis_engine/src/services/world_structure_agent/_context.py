@@ -12,17 +12,42 @@ ASSIGN_LOCATION, UPDATE_REGION, NO_CHANGE).
 
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
+import json
 import logging
 import re
 from pathlib import Path
+from typing import Any
 
 from collections import Counter
 
+# ── 公共依赖池 ──
+# 本包从单文件拆成 mixin 时漏搬了大部分 import，导致各 mixin 里的名字在运行时
+# 未定义（
+#   world_structure_store / world_structure_override_store / consolidate_hierarchy /
+#   _is_generic_location / extract_direction_hint / get_budget / json / Any …
+# ）而抛 NameError。而这些 mixin 全都写 `from ._context import *`，所以正确的位置
+# 就是这里。清单照拆分前的原文件 `services/world_structure_agent.py`（见 abcf121^）
+# 逐行恢复。
+#
+# 注意：ruff 的 F821 抓不到这类缺陷 —— `import *` 会让它假设名字可能来自 star
+# import，于是放弃判定（已实测）。检测脚本见 scripts/check_star_import_globals.py。
+from src.db import world_structure_override_store, world_structure_store
+from src.extraction.fact_validator import _is_generic_location
+from src.infra.context_budget import get_budget
+from src.infra.llm_client import get_llm_client  # noqa: F401  (mixin 公共依赖池)
+from src.models.chapter_fact import ChapterFact
 from src.models.world_structure import (
     LayerType,
+    LocationIcon,
+    LocationTier,
+    MapLayer,
+    Portal,
     WorldBuildingSignal,
+    WorldRegion,
+    WorldStructure,
 )
-from src.infra.llm_client import get_llm_client  # noqa: F401  (mixin 公共依赖池)
+from src.services.hierarchy_consolidator import consolidate_hierarchy
+from src.services.location_hint_service import extract_direction_hint
 
 logger = logging.getLogger("src.services.world_structure_agent")
 

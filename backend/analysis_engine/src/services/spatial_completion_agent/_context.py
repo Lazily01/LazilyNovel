@@ -14,8 +14,27 @@ Results stored in WorldStructure.completed_spatial_relations (top 500 cap).
 
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
+import json
 import logging
+from collections import Counter, defaultdict
 from pathlib import Path
+
+# ── 公共依赖池 ──
+# 同 world_structure_agent：本包从单文件拆出时漏搬了几乎全部 import，导致
+# facts_context / gaps / llm_complete / postprocess / agent 里的
+#   ChapterFact / Counter / defaultdict / json / get_budget / get_llm_client /
+#   world_structure_store
+# 在运行时未定义而抛 NameError（生产日志已实证 ChapterFact 一例：
+# “Auto spatial completion failed for 96”）。
+# 清单照拆分前的原文 `services/spatial_completion_agent.py`（见 abcf121^）恢复。
+from src.db import world_structure_store
+from src.infra.context_budget import get_budget
+from src.infra.llm_client import get_llm_client
+from src.models.chapter_fact import ChapterFact
+
+# 注意：原文件的 `from src.db.database import get_connection` 未在此恢复 ——
+# 拆分后的代码已改用 async_session，遗留的 get_connection 属旧 API，
+# 由 b60afc9 提交记录可知它已被替换。
 
 
 logger = logging.getLogger("src.services.spatial_completion_agent")

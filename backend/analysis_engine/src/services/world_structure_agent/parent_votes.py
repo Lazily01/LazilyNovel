@@ -93,7 +93,7 @@ class ParentVotesMixin:
         chapter_settings: dict[int, str] = {}  # chapter_id → primary setting
         loc_chapters: dict[str, list[int]] = {}  # location → [chapter_ids]
         for row in rows:
-            data = json.loads(row["fact_json"])
+            data = row[0]  # JSONB 直接是对象（Row 不支持字符串下标）
             ch_id = data.get("chapter_id", 0)
             locations = data.get("locations", [])
             for loc in locations:
@@ -139,7 +139,7 @@ class ParentVotesMixin:
         # Rebuild peer pairs from chapter facts
         self._peer_pairs.clear()
         for row in rows:
-            data = json.loads(row["fact_json"])
+            data = row[0]  # JSONB 直接是对象（Row 不支持字符串下标）
             for loc in data.get("locations", []):
                 peers = loc.get("peers")
                 name = loc.get("name", "")
@@ -158,7 +158,7 @@ class ParentVotesMixin:
         total_chapters = max(len(rows), 1)
 
         for chapter_idx, row in enumerate(rows):
-            data = json.loads(row["fact_json"])
+            data = row[0]  # JSONB 直接是对象（Row 不支持字符串下标）
             # Temporal weight: later chapters get slightly higher weight (1.0 ~ 1.5)
             # to address "geographic drift" in long novels (Story 2.2)
             chapter_weight = 1.0 + 0.5 * (chapter_idx / total_chapters)

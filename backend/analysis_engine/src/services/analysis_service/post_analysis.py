@@ -43,10 +43,15 @@ class PostAnalysisMixin:
             # Apply to WorldStructure
             result = await orch.apply_to_world_structure()
             logger.info(
+                # 键名要与 apply_to_world_structure 的返回值一致：
+                # 它返回 new_parent_count（不是 new_parents），且失败时返回
+                # {"error": ...}（没有 version 键）。用错键名会让日志永远打印
+                # "v?, parents ?"，既看不到版本也看不出是失败分支 —— 排查时
+                # 会误以为重建成功却没效果。
                 "Auto hierarchy rebuild for %s: v%s, parents %s",
                 novel_id,
                 result.get("version", "?"),
-                result.get("new_parents", "?"),
+                result.get("new_parent_count", result.get("error", "?")),
             )
 
             # Notify frontend that hierarchy was updated
