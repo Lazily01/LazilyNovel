@@ -218,5 +218,16 @@ async def load_with_overrides(novel_id: str) -> WorldStructure:
     overrides = await world_structure_override_store.load_overrides(novel_id)
     if overrides:
         ws = _apply_overrides(ws, overrides)
+        # save() 里的 _break_cycles 覆盖不到这条路径：override 是「读时」应用的，
+        # _apply_overrides 的 location_parent 分支直接写 parent，不做环检查。
+        # 成环后果不是死循环（_sort_by_hierarchy 有 visited 守卫），而是环内每个节点
+        # 都有一个「在集合内」的父级 → roots 一个都不包含它们 → 这些地点在
+        # 层级视图里整条消失，且无任何报错。
+        broken = _break_cycles(ws.location_parents)
+        if broken:
+            logger.warning(
+                "Broke %d cycle(s) after applying overrides for novel %s",
+                broken, novel_id,
+            )
 
     return ws
