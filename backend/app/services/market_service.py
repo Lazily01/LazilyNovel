@@ -51,7 +51,7 @@ def _get_fetch_lock(key: str) -> "asyncio.Lock":
             return lock
         # 超过上限：先清理无等待者的锁回收空间
         if len(_FETCH_LOCKS) >= _FETCH_LOCK_CAP:
-            for k in [k for k, l in _FETCH_LOCKS.items() if not l.locked()]:
+            for k in [k for k, lk in _FETCH_LOCKS.items() if not lk.locked()]:
                 _FETCH_LOCKS.pop(k, None)
         if len(_FETCH_LOCKS) < _FETCH_LOCK_CAP:
             lock = asyncio.Lock()

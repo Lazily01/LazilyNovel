@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.core.logging import get_logger
+from app.exceptions import UpstreamError
 from app.services.text_model import TextModelConfig, complete_chat
 from app.services.tts_service import TTSConfig, synthesize
 from app.utils.llm_json import LLMJSONParseError, parse_llm_json
