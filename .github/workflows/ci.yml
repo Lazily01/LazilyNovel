@@ -178,7 +178,14 @@ jobs:
 
       - run: npm ci --no-audit --no-fund
 
-      # 顺序：lint（最快）→ vitest → build，失败早停，最重的 build 放最后
+      # 顺序：死代码可达性（纯 node，无依赖，最快）→ lint → vitest → build，失败早停
+      #
+      # 为什么需要死代码检查：tsc / eslint / vitest 三个门禁全额发现不了死代码 ——
+      # 死代码类型正确、lint 干净、测试还可能全绿（历史上 personProfileViewModel
+      # 有 3 个通过的测试，测的就是不可达代码）。只有可达性分析能抓。
+      - name: Dead code (reachability)
+        run: npm run check:dead
+
       - name: Lint
         run: npm run lint
 
