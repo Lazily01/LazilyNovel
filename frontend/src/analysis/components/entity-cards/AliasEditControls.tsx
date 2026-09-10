@@ -10,7 +10,6 @@ import {
   listEntityOverrides,
   deleteEntityOverride,
 } from "@/api/client"
-import { useEntityCardStore } from "@/stores/entityCardStore"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
@@ -32,10 +31,10 @@ import {
 interface Props {
   novelId: string
   profile: EntityProfile
-  /** 宿主提供的刷新方式；不传则回退到 entityCardStore.refresh()。 */
-  onChanged?: () => void
-  /** 宿主提供的导航方式；不传则回退到 entityCardStore.replaceCurrent()。 */
-  onNavigate?: (name: string, type: EntityType) => void
+  /** 合并/拆分/改名/撤销成功后调用，由宿主重新拉取档案。 */
+  onChanged: () => void
+  /** 宿主提供的实体导航（合并后跳到 canonical）。 */
+  onNavigate: (name: string, type: EntityType) => void
 }
 
 function aliasNames(p: EntityProfile): string[] {
@@ -46,12 +45,10 @@ function aliasNames(p: EntityProfile): string[] {
 }
 
 export function AliasEditControls({ novelId, profile, onChanged, onNavigate }: Props) {
-  // 两个宿主（entityCardStore 驱动的旧抽屉 / EntityModal 自持 profile）刷新方式不同，
-  // 优先用宿主注入的，没传才回退到 store。
-  const refreshFromStore = useEntityCardStore((s) => s.refresh)
-  const replaceCurrentFromStore = useEntityCardStore((s) => s.replaceCurrent)
-  const refresh = onChanged ?? refreshFromStore
-  const replaceCurrent = onNavigate ?? replaceCurrentFromStore
+  // 刷新与导航都由宿主注入：档案数据由 EntityModal 自持，store 不再持有 profile，
+  // 所以走 store 刷新对它是空转。
+  const refresh = onChanged
+  const replaceCurrent = onNavigate
 
   const [mergeOpen, setMergeOpen] = useState(false)
   const [splitOpen, setSplitOpen] = useState(false)
