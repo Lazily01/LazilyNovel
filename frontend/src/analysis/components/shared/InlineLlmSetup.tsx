@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button"
 import { checkEnvironment } from "@/api/client"
 import type { EnvironmentCheck } from "@/api/types"
 import { useLlmInfoStore } from "@/stores/llmInfoStore"
+import { toast } from "sonner"
 
 interface InlineLlmSetupProps {
   onReady: () => void
@@ -28,7 +29,11 @@ export function InlineLlmSetup({ onReady, onOpenMainSettings }: InlineLlmSetupPr
   useEffect(() => {
     checkEnvironment()
       .then(setEnv)
-      .catch(() => {})
+      .catch(() => {
+        // 之前静默吞错：面板会一直显示为「未配置」，用户以为得去配，
+        // 实际只是这次检测没成功。
+        toast.error("AI 引擎环境检测失败")
+      })
   }, [])
 
   const configured = Boolean(env?.endpoint_configured || env?.llm_model)
@@ -123,6 +128,9 @@ export function InlineLlmSetup({ onReady, onOpenMainSettings }: InlineLlmSetupPr
                 if (fresh.llm_model) {
                   useLlmInfoStore.getState().fetch(true)
                 }
+              } catch {
+                // 之前无 catch：点「重新检测」失败后按钮转一圈就复原，无任何反馈。
+                toast.error("检测失败，请稍后重试")
               } finally {
                 setChecking(false)
               }

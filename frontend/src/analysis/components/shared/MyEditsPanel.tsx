@@ -3,6 +3,7 @@ import type { EntityOverride } from "@/api/types"
 import { listEntityOverrides, deleteEntityOverride } from "@/api/client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { toast } from "sonner"
 
 interface Props {
   novelId: string
@@ -14,13 +15,22 @@ interface Props {
 export function MyEditsPanel({ novelId, onOpenEntity }: Props) {
   const [overrides, setOverrides] = useState<EntityOverride[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [busyId, setBusyId] = useState<number | null>(null)
 
   const load = useCallback(() => {
     setLoading(true)
     listEntityOverrides(novelId)
-      .then((r) => setOverrides(r.overrides))
-      .catch(() => setOverrides([]))
+      .then((r) => {
+        setOverrides(r.overrides)
+        setLoadFailed(false)
+      })
+      .catch(() => {
+        // 失败时不能只把列表清空 —— 那样界面会显示「还没有手动修正」，
+        // 把「加载失败」谎报成「没有数据」。
+        setOverrides([])
+        setLoadFailed(true)
+      })
       .finally(() => setLoading(false))
   }, [novelId])
 
@@ -31,18 +41,30 @@ export function MyEditsPanel({ novelId, onOpenEntity }: Props) {
     try {
       await deleteEntityOverride(novelId, id)
       setOverrides((prev) => prev.filter((o) => o.id !== id))
+    } catch {
+      // 之前无 catch：撤销失败时按钮转一圈就复原，用户以为没点到。
+      toast.error("撤销失败，请重试")
     } finally {
       setBusyId(null)
     }
   }
 
   if (loading) return <p className="text-muted-foreground p-4 text-sm">加载中...</p>
+  if (loadFailed)
+    return (
+      <div className="p-4">
+        <p className="text-sm text-red-600">修正记录加载失败。</p>
+        <p className="text-muted-foreground mt-1 text-xs">
+          这不代表没有修正记录 —— 请重试或检查后端连接。
+        </p>
+      </div>
+    )
   if (overrides.length === 0)
     return (
       <div className="p-4">
         <p className="text-muted-foreground text-sm">还没有手动修正。</p>
         <p className="text-muted-foreground mt-1 text-xs">
-          在百科卡或关系图上点实体右上角的「⋯」即可合并或拆分别名。
+          在实体档案弹窗里合并或拆分别名后，记录会出现在这里。
         </p>
       </div>
     )

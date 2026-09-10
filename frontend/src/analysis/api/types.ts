@@ -182,7 +182,17 @@ export interface FailedChapter {
   chapter_num: number
   title: string
   analysis_error: string | null
-  error_type: "timeout" | "content_policy" | "http_error" | "parse_error" | "unknown" | null
+  error_type:
+    | "timeout"
+    | "content_policy"
+    | "http_error"
+    | "parse_error"
+    /** 本地 embedding 端点维度与库中向量不一致。配置级错误，重试必然再失败。 */
+    | "embedding_dimension"
+    /** 章节正文为空，无可分析内容。重试无意义。 */
+    | "empty_content"
+    | "unknown"
+    | null
 }
 
 export interface AnalysisTask {
@@ -243,6 +253,8 @@ export interface WsChapterDone extends WsBase {
   chapter: number
   status: "completed" | "failed" | "retry_success"
   error?: string
+  /** failed 时后端会带（analysis_service/support.py 与 retry.py 的广播）。 */
+  error_type?: FailedChapter["error_type"]
 }
 
 export interface WsTaskStatus extends WsBase {

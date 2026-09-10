@@ -273,8 +273,10 @@ export function generateTerrainHints(
 
   if (totalBudget > MAX_HINTS) {
     const ratio = MAX_HINTS / totalBudget
+    // 不能给每项保底 1：项数一多（例如上千个未设 tier 的地点各按 city=8 计），
+    // 保底会让总和反超 MAX_HINTS，上限形同虚设。按比例缩到 0 是允许的。
     for (let i = 0; i < budgets.length; i++) {
-      budgets[i] = Math.max(1, Math.round(budgets[i] * ratio))
+      budgets[i] = Math.round(budgets[i] * ratio)
     }
   }
 
