@@ -253,9 +253,13 @@ export default function StyleTemplateModal({
         });
         setItems((prev) => ({ ...prev, mine: [tpl, ...prev.mine] }));
         setTab('mine');
-        setAppliedId(tpl.id);
-        await applyStoryStyleTemplate(storyId, tpl.id).catch(() => {});
-        toast.success('已创建并应用');
+        try {
+          await applyStoryStyleTemplate(storyId, tpl.id);
+          setAppliedId(tpl.id);
+          toast.success('已创建并应用');
+        } catch {
+          toast.error('模板已创建，但应用失败——请在列表中重新应用');
+        }
       } else {
         const tpl = await updatePromptTemplate(editingId, {
           name: form.name,

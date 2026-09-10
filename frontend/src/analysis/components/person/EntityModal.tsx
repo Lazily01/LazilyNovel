@@ -131,7 +131,7 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
     fetchEntityProfile(novelId, current, currentType)
       .then((data) => {
         if (!cancelled) {
-          setProfile(data)
+          setProfile(data as unknown as EntityProfile)
           setLoading(false)
         }
       })
@@ -152,7 +152,10 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
     fetchEncyclopediaEntries(novelId)
       .then(({ entries }) => {
         if (cancelled) return
-        const names = [profile.name, ...(profile.aliases?.map((a) => a.name) ?? [])]
+        const names = [
+          profile.name,
+          ...(profile.type === "person" ? (profile.aliases?.map((a) => a.name) ?? []) : []),
+        ]
         setEntries(
           entries.filter(
             (e) =>
@@ -309,7 +312,7 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                           <p className="pm-empty">暂无数据</p>
                         ) : (
                           Object.entries(
-                            person!.abilities.reduce<Record<string, typeof person!.abilities>>((m, ab) => {
+                            person!.abilities.reduce<Record<string, PersonProfile["abilities"]>>((m, ab) => {
                               ;(m[ab.dimension ?? "能力"] ??= []).push(ab)
                               return m
                             }, {}),
