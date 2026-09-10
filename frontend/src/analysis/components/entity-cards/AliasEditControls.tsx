@@ -32,15 +32,26 @@ import {
 interface Props {
   novelId: string
   profile: EntityProfile
+  /** 宿主提供的刷新方式；不传则回退到 entityCardStore.refresh()。 */
+  onChanged?: () => void
+  /** 宿主提供的导航方式；不传则回退到 entityCardStore.replaceCurrent()。 */
+  onNavigate?: (name: string, type: EntityType) => void
 }
 
 function aliasNames(p: EntityProfile): string[] {
-  return p.type === "person" ? (p as PersonProfile).aliases.map((a) => a.name) : []
+  if (p.type !== "person") return []
+  // profile 来自 fetchEntityProfile（Record<string, unknown> 硬转），类型不可信：
+  // 后端若没给 aliases，裸 .map 会直接 TypeError。参照 EntityModal 的防御写法。
+  return (p as PersonProfile).aliases?.map((a) => a.name) ?? []
 }
 
-export function AliasEditControls({ novelId, profile }: Props) {
-  const refresh = useEntityCardStore((s) => s.refresh)
-  const replaceCurrent = useEntityCardStore((s) => s.replaceCurrent)
+export function AliasEditControls({ novelId, profile, onChanged, onNavigate }: Props) {
+  // 两个宿主（entityCardStore 驱动的旧抽屉 / EntityModal 自持 profile）刷新方式不同，
+  // 优先用宿主注入的，没传才回退到 store。
+  const refreshFromStore = useEntityCardStore((s) => s.refresh)
+  const replaceCurrentFromStore = useEntityCardStore((s) => s.replaceCurrent)
+  const refresh = onChanged ?? refreshFromStore
+  const replaceCurrent = onNavigate ?? replaceCurrentFromStore
 
   const [mergeOpen, setMergeOpen] = useState(false)
   const [splitOpen, setSplitOpen] = useState(false)
@@ -166,6 +177,9 @@ export function AliasEditControls({ novelId, profile }: Props) {
       })
       for (const o of mine) await deleteEntityOverride(novelId, o.id)
       refresh()
+      // 原实现只在失败路径复位 busy：撤销成功后 busy 恒为 true，
+      // 菜单项 disabled={busy} → 「撤销修正」被永久灰掉。
+      setBusy(false)
     } catch {
       setBusy(false)
     }

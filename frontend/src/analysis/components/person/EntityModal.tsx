@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { ChevronLeft, Database, GitFork, History, Network, User, X } from "lucide-react"
 import { fetchEntityProfile } from "@/api/client"
+import { AliasEditControls } from "@/components/entity-cards/AliasEditControls"
 import { fetchEncyclopediaEntries } from "@/api/client/encyclopedia"
 import type { EntityProfile, PersonProfile } from "@/api/types"
 
@@ -121,6 +122,8 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
   const [graphExpanded, setGraphExpanded] = useState(false)
   const [tlExpanded, setTlExpanded] = useState(false)
   const [evidenceOpen, setEvidenceOpen] = useState<string[]>([])
+  /** 别名合并/拆分/改名后 +1，驱动档案重新拉取。 */
+  const [reloadNonce, setReloadNonce] = useState(0)
 
   const isPerson = currentType === "person"
 
@@ -144,7 +147,7 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
     return () => {
       cancelled = true
     }
-  }, [novelId, current, currentType])
+  }, [novelId, current, currentType, reloadNonce])
 
   useEffect(() => {
     if (!profile) return
@@ -266,9 +269,19 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
               <span className="pm-sub">{TYPE_LABEL[currentType]} · 分析引擎 · 数据随章节同步</span>
             </div>
           </div>
-          <button className="pm-x" onClick={onClose} aria-label="关闭">
-            <X size={16} />
-          </button>
+          <div className="flex items-center gap-1">
+            {profile && (
+              <AliasEditControls
+                novelId={novelId}
+                profile={profile}
+                onChanged={() => setReloadNonce((n) => n + 1)}
+                onNavigate={(n, t) => openEntity(n, t as EntityModalTarget["type"])}
+              />
+            )}
+            <button className="pm-x" onClick={onClose} aria-label="关闭">
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         {/* Tab 条（仅人物；地点/物品/组织单页） */}
