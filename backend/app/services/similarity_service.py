@@ -12,7 +12,6 @@ embedding 端点 → 本地 Ollama bge-m3）。向量由 analysis_engine 负责�
 from __future__ import annotations
 
 import asyncio
-import logging
 import math
 from typing import Optional
 
