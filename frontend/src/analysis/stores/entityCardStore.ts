@@ -12,7 +12,6 @@ interface EntityCardState {
   profile: EntityProfile | null
   error: string | null
   breadcrumbs: BreadcrumbEntry[]
-  conceptPopup: { name: string; definition: string; category: string; related: string[] } | null
   profileCache: Map<string, EntityProfile>
   reloadNonce: number
 
@@ -27,8 +26,6 @@ interface EntityCardState {
   /** Replace the current breadcrumb with another entity (after a merge). */
   replaceCurrent: (name: string, type: EntityType) => void
   close: () => void
-  openConceptPopup: (data: { name: string; definition: string; category: string; related: string[] }) => void
-  closeConceptPopup: () => void
   getCachedProfile: (type: EntityType, name: string) => EntityProfile | undefined
   setCachedProfile: (type: EntityType, name: string, profile: EntityProfile) => void
 }
@@ -42,7 +39,6 @@ export const useEntityCardStore = create<EntityCardState>((set, get) => ({
   profile: null,
   error: null,
   breadcrumbs: [],
-  conceptPopup: null,
   profileCache: new Map(),
   reloadNonce: 0,
 
@@ -53,7 +49,6 @@ export const useEntityCardStore = create<EntityCardState>((set, get) => ({
       profile: null,
       error: null,
       breadcrumbs: [{ name, type }],
-      conceptPopup: null,
     }),
 
   setProfile: (profile) => set({ profile, loading: false, error: null }),
@@ -97,9 +92,6 @@ export const useEntityCardStore = create<EntityCardState>((set, get) => ({
 
   close: () =>
     set({ open: false, profile: null, breadcrumbs: [], loading: false, error: null }),
-
-  openConceptPopup: (data) => set({ conceptPopup: data }),
-  closeConceptPopup: () => set({ conceptPopup: null }),
 
   getCachedProfile: (type, name) => get().profileCache.get(`${type}:${name}`),
 
