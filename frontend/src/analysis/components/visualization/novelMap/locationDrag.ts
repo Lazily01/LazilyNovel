@@ -63,13 +63,22 @@ export function setupLocationDrag(svg: SvgSel, ctx: DragCtx): void {
       g.attr("transform",
         `translate(${canvasX},${canvasY}) scale(${1 / t.k}) translate(${-canvasX},${-canvasY})`)
 
-      // Update icon position
-      const iconG = g.select(".loc-icon")
-      if (!iconG.empty() && ctx.iconDefs.has(iconName)) {
-        iconG.attr(
-          "transform",
-          `translate(${canvasX - iconSize / 2}, ${canvasY - iconSize / 2}) scale(${iconSize / 48})`,
-        )
+      // 更新图标位置。两种主题的节点形态不同：
+      //   太空主题 → <circle>，用 cx/cy 定位（半径即 nodeRadius，不需要 scale）
+      //   普通主题 → <g>，用 transform 定位
+      // 原实现只处理 <g>：太空主题下节点圆留在原处，且因为给 <circle> 加了
+      // scale(iconSize/48) 还会连圆心一起缩放位移。光晕 <.loc-glow> 同样要跟着走。
+      const iconNode = g.select(".loc-icon")
+      if (!iconNode.empty()) {
+        if ((iconNode.node() as Element | null)?.tagName.toLowerCase() === "circle") {
+          iconNode.attr("cx", canvasX).attr("cy", canvasY)
+          g.select(".loc-glow").attr("cx", canvasX).attr("cy", canvasY)
+        } else if (ctx.iconDefs.has(iconName)) {
+          iconNode.attr(
+            "transform",
+            `translate(${canvasX - iconSize / 2}, ${canvasY - iconSize / 2}) scale(${iconSize / 48})`,
+          )
+        }
       }
 
       // Update text position

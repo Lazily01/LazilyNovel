@@ -4,7 +4,7 @@ import type {
   EntitySummary,
   EntityOverride,
 } from "../types"
-import { apiFetch, getBase } from "./_base"
+import { apiFetch } from "./_base"
 
 export interface PersonSummary {
   name: string
@@ -60,7 +60,7 @@ export function mergeAliases(
   members: string[],
   canonical: string,
 ): Promise<{ status: string; override_id: number }> {
-  return overrideRequest(`/novels/${novelId}/entity-overrides/merge`, {
+  return apiFetch(`/novels/${novelId}/entity-overrides/merge`, {
     method: "POST",
     body: JSON.stringify({ members, canonical }),
   })
@@ -72,7 +72,7 @@ export function splitAliases(
   aliases: string[],
   to: string | null,
 ): Promise<{ status: string; override_id: number }> {
-  return overrideRequest(`/novels/${novelId}/entity-overrides/split`, {
+  return apiFetch(`/novels/${novelId}/entity-overrides/split`, {
     method: "POST",
     body: JSON.stringify({ source, aliases, to }),
   })
@@ -83,28 +83,28 @@ export function renameEntity(
   source: string,
   to: string,
 ): Promise<{ status: string; override_id: number }> {
-  return overrideRequest(`/novels/${novelId}/entity-overrides/rename`, {
+  return apiFetch(`/novels/${novelId}/entity-overrides/rename`, {
     method: "POST",
     body: JSON.stringify({ source, to }),
   })
 }
 
 export function conceptRename(novelId: string, name: string, to: string) {
-  return overrideRequest<{ status: string; override_id: number }>(
+  return apiFetch<{ status: string; override_id: number }>(
     `/novels/${novelId}/entity-overrides/concept-rename`,
     { method: "POST", body: JSON.stringify({ name, to }) },
   )
 }
 
 export function conceptRecategory(novelId: string, name: string, to: string) {
-  return overrideRequest<{ status: string; override_id: number }>(
+  return apiFetch<{ status: string; override_id: number }>(
     `/novels/${novelId}/entity-overrides/concept-recategory`,
     { method: "POST", body: JSON.stringify({ name, to }) },
   )
 }
 
 export function conceptDelete(novelId: string, name: string) {
-  return overrideRequest<{ status: string; override_id: number }>(
+  return apiFetch<{ status: string; override_id: number }>(
     `/novels/${novelId}/entity-overrides/concept-delete`,
     { method: "POST", body: JSON.stringify({ name }) },
   )
@@ -114,30 +114,9 @@ export function deleteEntityOverride(
   novelId: string,
   overrideId: number,
 ): Promise<{ status: string }> {
-  return overrideRequest(`/novels/${novelId}/entity-overrides/${overrideId}`, {
+  return apiFetch(`/novels/${novelId}/entity-overrides/${overrideId}`, {
     method: "DELETE",
   })
 }
 
 // ── Visualization ────────────────────────────────
-
-// POST/DELETE that surfaces the backend's Chinese error message on failure.
-async function overrideRequest<T>(path: string, init: RequestInit): Promise<T> {
-  const res = await fetch(`${getBase()}${path}`, {
-    headers: { "Content-Type": "application/json" },
-    ...init,
-  })
-  if (!res.ok) {
-    let detail = `${res.status}`
-    try {
-      const body = await res.json()
-      // 后端已统一错误信封 {error:{code,message,detail}}；兼容旧 {"detail": ...} 格式
-      if (typeof body?.error?.message === "string") detail = body.error.message
-      else if (body?.detail) detail = body.detail
-    } catch {
-      /* keep status code */
-    }
-    throw new Error(detail)
-  }
-  return res.json() as Promise<T>
-}
