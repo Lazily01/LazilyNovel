@@ -7,7 +7,7 @@
  *   剧情线索 /foreshadowing → 伏笔 | 冲突 | 时间线
  * 旧直达路由（/graph /map /conflicts /timeline）复用本组件 initial 定位 Tab。
  */
-import { useState, type ComponentType } from "react"
+import { useEffect, useState, type ComponentType } from "react"
 import { cn } from "@/lib/utils"
 
 export interface GroupTab {
@@ -23,6 +23,11 @@ interface Props {
 
 export function GroupPage({ tabs, initial }: Props) {
   const [active, setActive] = useState(initial)
+  // 旧直达路由（/graph /map /conflicts /timeline）复用同一个 GroupPage 实例，
+  // React 不会因 props 变化重建 state —— 不同步就成了「URL 变了、Tab 还停在旧的」。
+  useEffect(() => {
+    setActive(initial)
+  }, [initial])
   const Comp = (tabs.find((t) => t.key === active) ?? tabs[0])?.component
   return (
     <div>

@@ -7,6 +7,7 @@ import type { MapStyle } from "./mapStyles"
 
 let cachedDataUrl: string | null = null
 let cachedStyleId: string | null = null
+let cachedSize: number | null = null
 
 /**
  * 生成羊皮纸纹理 dataURL（带缓存）
@@ -16,7 +17,7 @@ export async function generateParchmentTexture(
   style: MapStyle,
   size: number = 512
 ): Promise<string> {
-  if (cachedDataUrl && cachedStyleId === style.id) return cachedDataUrl
+  if (cachedDataUrl && cachedStyleId === style.id && cachedSize === size) return cachedDataUrl
 
   const svgNS = "http://www.w3.org/2000/svg"
   const svg = document.createElementNS(svgNS, "svg")
@@ -107,22 +108,30 @@ export async function generateParchmentTexture(
     })
     const url = URL.createObjectURL(blob)
     const img = new Image()
+    // SVG blob 解码在极少数情况下既不发 load 也不发 error，那样这个 await 会
+    // 永久挂起 → 整张底图永远加载不完。加超时兜底，并保证只 settle 一次。
+    let settled = false
+    const timer = setTimeout(() => finish(""), 10_000)
+    function finish(value: string) {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      URL.revokeObjectURL(url)
+      resolve(value)
+    }
     img.onload = () => {
       const c = document.createElement("canvas")
       c.width = size
       c.height = size
       c.getContext("2d")!.drawImage(img, 0, 0, size, size)
-      URL.revokeObjectURL(url)
-      resolve(c.toDataURL("image/png"))
+      finish(c.toDataURL("image/png"))
     }
-    img.onerror = () => {
-      URL.revokeObjectURL(url)
-      resolve("")  // fallback: no texture
-    }
+    img.onerror = () => finish("")  // fallback: no texture
     img.src = url
   })
 
   cachedDataUrl = dataUrl
   cachedStyleId = style.id
+  cachedSize = size
   return dataUrl
 }

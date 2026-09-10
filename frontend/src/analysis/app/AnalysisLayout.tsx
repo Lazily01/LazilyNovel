@@ -26,7 +26,19 @@ export function AnalysisLayout() {
 
   useEffect(() => {
     if (!novelId) return
-    fetchNovel(novelId).then(setNovel).catch(() => {})
+    let cancelled = false
+    fetchNovel(novelId)
+      .then((data) => {
+        if (!cancelled) setNovel(data)
+      })
+      .catch(() => {
+        // 失败时不能原样保留：那会把上一个作品的书名留在顶栏（显示错作品）。
+        // 置 null 会诚实地显示为未知。
+        if (!cancelled) setNovel(null)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [novelId])
 
   // Don't render the nav bar if novelId is missing (shouldn't happen in practice)

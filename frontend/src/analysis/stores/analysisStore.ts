@@ -149,7 +149,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
             const updated: FailedChapter = {
               chapter: msg.chapter,
               error: msg.error ?? "Unknown error",
-              error_type: (msg as { error_type?: FailedChapter["error_type"] }).error_type,
+              error_type: msg.error_type,
             }
             set({
               failedChapters: [
@@ -220,7 +220,10 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
         // Stale timer from a superseded connection
         if (current._connGen !== gen) return
         const status = current.task?.status
-        if (status !== "running" && status !== "paused") return
+        // 与 onclose 的条件对齐：重试进行中（retryProgress 非空）也要继续重连。
+        // 否则重试期间断线后这里直接 return —— 进度不再更新、退避计数也不推进，
+        // 用户只能手动刷新才能看到重试结果。
+        if (status !== "running" && status !== "paused" && !current.retryProgress) return
         if (!current._novelId) return
 
         set({ _reconnectAttempt: attempt + 1 })
@@ -230,7 +233,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
           if (get()._connGen !== gen) return
           const afterPoll = get()
           const st = afterPoll.task?.status
-          if (st === "running" || st === "paused") {
+          if (st === "running" || st === "paused" || afterPoll.retryProgress) {
             afterPoll.connectWs(afterPoll._novelId!)
           }
         })

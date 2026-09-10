@@ -96,7 +96,23 @@ function L1Section({ novelId }: { novelId: string }) {
   const [expanded, setExpanded] = useState(true)
 
   useEffect(() => {
-    fetchL1(novelId).then((res) => setL1({ ...EMPTY_L1, ...res.outline })).finally(() => setLoading(false))
+    let cancelled = false
+    setLoading(true)
+    fetchL1(novelId)
+      .then((res) => {
+        if (!cancelled) setL1({ ...EMPTY_L1, ...res.outline })
+      })
+      .catch(() => {
+        // 之前没有 catch：失败时 finally 关掉 loading，界面显示「空大纲」，
+        // 用户会以为这部作品根本没有内容。切作品时也可能被旧响应覆盖。
+        if (!cancelled) toast.error("L1 主线大纲加载失败")
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [novelId])
 
   const onSave = async () => {
@@ -179,7 +195,21 @@ function L2Section({ novelId }: { novelId: string }) {
   const [expanded, setExpanded] = useState(true)
 
   useEffect(() => {
-    fetchL2(novelId).then((res) => setOutline(res.outline)).finally(() => setLoading(false))
+    let cancelled = false
+    setLoading(true)
+    fetchL2(novelId)
+      .then((res) => {
+        if (!cancelled) setOutline(res.outline)
+      })
+      .catch(() => {
+        if (!cancelled) toast.error("L2 分卷大纲加载失败")
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [novelId])
 
   const onExtract = async () => {
@@ -346,7 +376,21 @@ function L3Section({
   const [verdicts, setVerdicts] = useState<Record<number, { drifted: boolean; reason: string }>>({})
 
   useEffect(() => {
-    fetchL3(novelId).then((res) => setBeats(res.beats)).finally(() => setLoading(false))
+    let cancelled = false
+    setLoading(true)
+    fetchL3(novelId)
+      .then((res) => {
+        if (!cancelled) setBeats(res.beats)
+      })
+      .catch(() => {
+        if (!cancelled) toast.error("L3 章节节拍加载失败")
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [novelId, refreshKey])
 
   // 全局拆解按钮触发后自动展开

@@ -25,7 +25,10 @@ function buildShader(locationCount: number, terrain: Record<string, TerrainStyle
     const c = terrain[key].fill
     return `  ${i === 0 ? "if" : "else if"} (idx == ${i}) return vec3(${(c[0] / 255).toFixed(4)}, ${(c[1] / 255).toFixed(4)}, ${(c[2] / 255).toFixed(4)});`
   })
-  const colorFunc = `vec3 getColor(int idx) {\n${colorLines.join("\n")}\n  else return vec3(0.9, 0.87, 0.8);\n}`
+  // colorLines 为空时不能生成 `{ else ... }` —— else 无前置 if，GLSL 编译必失败。
+  const colorFunc = colorLines.length
+    ? `vec3 getColor(int idx) {\n${colorLines.join("\n")}\n  else return vec3(0.9, 0.87, 0.8);\n}`
+    : `vec3 getColor(int idx) {\n  return vec3(0.9, 0.87, 0.8);\n}`
 
   const frag = `
 precision mediump float;
@@ -106,6 +109,13 @@ export function renderSDF(
   const locs = locations.length > MAX_UNIFORM_LOCATIONS
     ? locations.slice(0, MAX_UNIFORM_LOCATIONS)
     : locations
+  if (locations.length > MAX_UNIFORM_LOCATIONS) {
+    // 静默截断会让第 201 个之后的区域直接不渲染且毫无提示 —— 至少留个 warn。
+    console.warn(
+      `[SDFRenderer] 地点数 ${locations.length} 超过 uniform 上限 ${MAX_UNIFORM_LOCATIONS}，` +
+        `后 ${locations.length - MAX_UNIFORM_LOCATIONS} 个不会渲染（需 texture 方案）`,
+    )
+  }
 
   const canvas = document.createElement("canvas")
   canvas.width = width

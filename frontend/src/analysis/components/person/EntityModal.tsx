@@ -184,7 +184,10 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
     setProfile(null)
     setCurrent(n)
     setCurrentType(t)
-    setTab(t === "person" ? "bio" : "bio")
+    setTab("bio")
+    // 切到另一个实体时清空证据展开态：否则新实体的关系里若出现同名人物，
+    // 那条证据会"先天展开"，而且叠加 toggle 缺失时根本收不起来。
+    setEvidenceOpen([])
   }
 
   /** 串联：跳整页视图（关系图定位此人 / 只看此人时间线） */
@@ -388,7 +391,11 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                                           className="pm-rel-ev"
                                           onClick={(ev) => {
                                             ev.stopPropagation()
-                                            setEvidenceOpen((prev) => [...prev, r.other_person])
+                                            setEvidenceOpen((prev) =>
+                                              prev.includes(r.other_person)
+                                                ? prev.filter((n) => n !== r.other_person)
+                                                : [...prev, r.other_person],
+                                            )
                                           }}
                                         >
                                           {evidenceOpen.includes(r.other_person) ? "收起证据 ▴" : "查看证据 ›"}

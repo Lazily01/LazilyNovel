@@ -11,6 +11,7 @@ import {
   type NovelStats,
 } from "@/api/client"
 import { novelPath } from "@/lib/novelPaths"
+import { toast } from "sonner"
 
 const ENTITY_STAT_ITEMS = [
   { key: "person", label: "人物", color: "text-blue-500", page: "encyclopedia" },
@@ -67,7 +68,11 @@ export function NovelOverviewCard({
       await updateSynopsis(novelId, synopsisText)
       setStats((prev) => prev ? { ...prev, synopsis: synopsisText } : prev)
       setSynopsisEditing(false)
-    } catch { /* ignore */ }
+    } catch {
+      // 之前是 catch { /* ignore */ }：保存失败时编辑器停着不动、无任何提示，
+      // 用户以为没点到，会反复点或直接放弃。
+      toast.error("简介保存失败，请重试")
+    }
   }, [novelId, synopsisText])
 
   const isAnalyzed = stats && stats.chapters.analyzed > 0

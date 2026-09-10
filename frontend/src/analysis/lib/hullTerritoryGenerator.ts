@@ -249,7 +249,11 @@ function expandConvexHull(hull: Point[], padding: number): Point[] {
 
     // cosHalf = dot(bisector, n1)
     const cosHalf = bx * n1x + by * n1y
-    const offset = cosHalf < 0.1 ? padding * 2 : padding / cosHalf
+    // miter 外扩 = padding / cosHalf，角越尖（cosHalf → 0）外扩越大。
+    // 原实现是 `cosHalf < 0.1 ? padding * 2 : padding / cosHalf`：在阈值处从
+    // ~10*padding 骤降到 2*padding，非单调 —— 角更尖反而外扩更少，轮廓会内凹
+    // 切进子节点，领土图不再表达包含关系。改成与 miter 公式连续的封顶。
+    const offset = Math.min(padding / Math.max(cosHalf, 1e-6), padding * 6)
 
     result.push([curr[0] + bx * offset, curr[1] + by * offset])
   }
