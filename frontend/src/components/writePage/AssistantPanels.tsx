@@ -154,11 +154,21 @@ export function RightAssistant({
     );
   }
 
+  // 会话未就绪（storyId 为 null）时整块不挂载子面板。
+  // 原因：MemoryDashboard / AssistantChatPanel / SubPanelRenderer 都在挂载时
+  // 按 storyId 立即取数，若此时传来哨兵值会打出一串 `/api/stories/0/...` 404。
+  // 保留同宽壳，避免布局跳动。
+  if (session.storyId == null) {
+    return (
+      <aside className={`assistant-shell ${mobile ? 'flex' : 'hidden lg:flex'} h-full w-full flex-col overflow-hidden rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] shadow-[var(--hv2-shadow-2)]`} />
+    );
+  }
+
   return (
     <aside className={`assistant-shell ${mobile ? 'flex' : 'hidden lg:flex'} h-full w-full flex-col overflow-hidden rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] shadow-[var(--hv2-shadow-2)]`}>
       <div className="wp2-p-head">
         <span className="wp2-seal-ai">
-          <img src="/icons/lazily-logo-icon-brown.png" alt="" className="w-6 h-6 object-contain" />
+          <img src="/icons/lazily-logo-icon-brown-sm.png" alt="" className="w-6 h-6 object-contain" />
         </span>
         <span className="min-w-0">
           <span className="wp2-p-title block leading-tight">AI 副笔</span>

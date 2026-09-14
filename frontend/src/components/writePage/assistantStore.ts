@@ -30,7 +30,12 @@ export interface AssistantActions {
 
 /** 面板下行会话数据：WritePage 按字段粒度 setSession 同步。 */
 export interface AssistantSession {
-  storyId: number;
+  /**
+   * 当前会话所属作品 id。
+   * `null` = 尚无会话（写作页挂载完成前）。**不要用 0 当哨兵值** ——
+   * 0 会被下游当成合法 id，导致 `/api/stories/0/...` 一连串 404（2026-09-12 修）。
+   */
+  storyId: number | null;
   getChapterContent: () => string;
   currentChapterId: number | null;
   currentChapterNumber: number | null;
@@ -43,7 +48,7 @@ export interface AssistantSession {
 }
 
 const EMPTY_SESSION: AssistantSession = {
-  storyId: 0,
+  storyId: null,
   getChapterContent: () => '',
   currentChapterId: null,
   currentChapterNumber: null,

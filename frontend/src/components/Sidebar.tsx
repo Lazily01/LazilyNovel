@@ -37,7 +37,7 @@ export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps
           className="px-4 py-4 border-b border-stone-100 flex items-center shrink-0 w-full text-left hover:opacity-80 transition-opacity"
         >
           <img
-            src="/icons/lazily-logo-wordmark.png"
+            src="/icons/lazily-logo-wordmark-sm.png"
             alt="懒人写作"
             className="w-44 object-contain"
           />

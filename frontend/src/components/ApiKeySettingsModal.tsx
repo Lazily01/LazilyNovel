@@ -138,6 +138,8 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
   const [hint, setHint] = useState('');
   const [extractionMode, setExtractionMode] = useState('json_schema');
   const [protocol, setProtocol] = useState<LLMProtocol>('openai');
+  // 文本端点专属：模型单次最大输出 tokens（空 = 不变/默认，0 = 清除回退默认）
+  const [maxOutputTokens, setMaxOutputTokens] = useState('');
 
   // 拉取模型列表
   const [fetchedModels, setFetchedModels] = useState<string[] | null>(null);
@@ -202,12 +204,14 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
       setModel(selected.model);
       setExtractionMode(selected.extraction_mode || 'json_schema');
       setProtocol(selected.protocol || 'openai');
+      setMaxOutputTokens(selected.max_output_tokens != null ? String(selected.max_output_tokens) : '');
     } else if (creatingKind) {
       setName('');
       setBaseUrl('');
       setModel('');
       setExtractionMode('json_schema');
       setProtocol('openai');
+      setMaxOutputTokens('');
     }
   }, [selected, creatingKind]);
 
@@ -235,6 +239,12 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
       toast.info('新建端点时必须填写 API Key');
       return;
     }
+    // 最大输出 tokens：空 = 不改/默认；0 = 清除；否则需为 ≥1024 的整数
+    const parsedMax = maxOutputTokens.trim() === '' ? null : Number(maxOutputTokens.trim());
+    if (parsedMax !== null && (!Number.isInteger(parsedMax) || (parsedMax !== 0 && parsedMax < 1024))) {
+      toast.info('最大输出 tokens 需为不小于 1024 的整数（留空 = 默认，0 = 清除）');
+      return;
+    }
     setSaving(true);
     try {
       let result: LLMEndpoint;
@@ -246,6 +256,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
           api_key: apiKey.trim() || undefined,
           extraction_mode: extractionMode,
           protocol,
+          max_output_tokens: parsedMax ?? undefined,
         });
       } else if (creatingKind) {
         result = await createLLMEndpoint({
@@ -256,6 +267,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
           api_key: apiKey.trim(),
           extraction_mode: extractionMode,
           protocol,
+          max_output_tokens: parsedMax,
           // 第一次新建当 kind 还没有任何端点时，自动激活
           is_active: endpoints.filter((e) => e.kind === creatingKind).length === 0,
         });
@@ -632,6 +644,16 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
                         <option value="json_schema">json_schema（高质量，需模型支持）</option>
                         <option value="json_object">json_object（兼容模式，所有模型可用）</option>
                       </select>
+                    </FormField>
+
+                    <FormField label="最大输出 tokens（可选，0 = 恢复默认）">
+                      <input
+                        value={maxOutputTokens}
+                        onChange={(e) => setMaxOutputTokens(e.target.value.replace(/[^0-9]/g, ''))}
+                        inputMode="numeric"
+                        placeholder="例如：131072（模型单次最大输出，留空用默认值）"
+                        className="form-input font-mono text-xs"
+                      />
                     </FormField>
                   </>
                 )}

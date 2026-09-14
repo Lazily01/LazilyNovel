@@ -11,6 +11,7 @@ import { ArrowRight, Clapperboard, Loader2, RotateCcw, ShieldCheck, ShieldX, Spa
 import { toast } from 'sonner';
 import { errorMessage } from '../../lib/errors';
 import { listStories, type Story } from '../../lib/api/stories';
+import { parseSseError } from '../../lib/api/client';
 import { createScript, streamScriptOutline, type QualityGate } from '../../lib/api/scriptWriting';
 import StoryPicker from './StoryPicker';
 
@@ -60,7 +61,7 @@ export default function ScriptStudio({ onBack, onOpenScript }: Props) {
         } else if (ev.event === 'done') {
           toast.success('骨架五件套已生成并落盘');
         } else if (ev.event === 'error') {
-          setError(String(ev.data ?? '生成失败'));
+          setError(parseSseError(ev.data));
         }
       }
     } catch (err) {

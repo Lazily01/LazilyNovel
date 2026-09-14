@@ -86,7 +86,7 @@ const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function C
           value={input}
           onChange={(e) => onInputChange(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={hasQuote ? '对话模式：关于这段文字，你想问什么？' : '对话模式：输入问题或指令，使用 @ 可关联正文…'}
+          placeholder={hasQuote ? '对话模式：关于这段文字，你想问什么？' : '对话模式：输入问题或指令，选中正文可引用提问…'}
           rows={1}
           className="min-h-[30px] max-h-32 flex-1 resize-none overflow-auto bg-transparent py-1 text-[12px] leading-6 text-[var(--c-text)] outline-none placeholder:text-[var(--c-text-mute)] disabled:opacity-50"
           disabled={sending}

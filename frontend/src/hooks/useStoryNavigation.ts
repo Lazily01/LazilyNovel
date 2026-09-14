@@ -61,12 +61,9 @@ export function parseChapterNumberHash(): number | null {
   return match ? Number(match[1]) : null;
 }
 
-/** 用户发起的页面切换走 View Transitions API，消灭硬切（不支持/减弱动效时直接执行） */
+/** 页面切换直接执行：View Transitions 的整页 crossfade 在懒加载下表现为"闪一下+全屏占位", 弃用 */
 function withViewTransition(fn: () => void) {
-  const d = document as Document & { startViewTransition?: (cb: () => void) => unknown };
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (typeof d.startViewTransition === 'function' && !reduced) d.startViewTransition(fn);
-  else fn();
+  fn();
 }
 
 export interface StoryNavigation {

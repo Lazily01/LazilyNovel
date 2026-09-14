@@ -13,7 +13,6 @@ import {
   ArrowRight,
   Loader2,
   Pencil,
-  RefreshCw,
   RotateCcw,
   Sparkles,
   UserX,
@@ -209,7 +208,6 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
   const syncedChapter = graphStatus?.synced_chapter_numbers?.length
     ? Math.max(...graphStatus.synced_chapter_numbers)
     : 0;
-  const charCount = graphStatus?.character_count ?? 0;
 
   // 回收率小字（状态条内展示：已回收/总数）
   const paidOffFs = foreshadowing.filter((f) => f.latest_status === 'paid_off');
@@ -236,7 +234,6 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
     .filter((c) => c.chapters_ago !== null && c.chapters_ago > 0)
     .sort((a, b) => (b.chapters_ago ?? 0) - (a.chapters_ago ?? 0))
     .slice(0, 6);
-  const recoveryRate = totalFs > 0 ? Math.round((paidOffFs.length / totalFs) * 100) : 0;
   const hasMemoryDetails = pendingFs.length > 0
     || (writingContext?.current_characters.length ?? 0) > 0
     || absentCharacters.length > 0;
@@ -266,9 +263,12 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
           </p>
         </div>
         {memoryReady ? (
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-[5px] border-[var(--c-brand-soft)] text-[11px] font-bold text-[var(--c-brand)]" title="伏笔回收率">
-            {recoveryRate}%
-          </div>
+          totalFs > 0 ? (
+            <span className="shrink-0 text-right text-[10px] leading-4 text-[var(--c-text-mute)]" title="伏笔回收进度">
+              伏笔回收<br />
+              <span className="font-bold text-[var(--c-text)]">{paidOffFs.length}/{totalFs}</span>
+            </span>
+          ) : null
         ) : (
           <button onClick={onGoSettings} className="shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold text-[var(--c-brand)] transition hover:bg-[var(--c-brand-faint)]">
             去同步
@@ -276,21 +276,17 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
         )}
       </div>
 
-      <div className="grid grid-cols-3 border-b border-[var(--c-border)] py-4" aria-label="作品记忆数据">
-        <MemoryMetric value={charCount} label="人物" />
-        <MemoryMetric value={totalFs} label="伏笔" bordered />
-        <MemoryMetric value={paidOffFs.length} label="已回收" />
-      </div>
-
+      {/* 本章未同步只作状态提示：同步消耗 AI 额度，保持手动触发，不抢视觉 */}
       {memoryReady && !currentSynced && chapterId && (
-        <button
-          onClick={handleSyncChapter}
-          disabled={syncState === 'syncing'}
-          className="mt-4 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-[var(--c-brand-faint)] px-2 text-[10px] font-semibold text-[var(--c-brand)] transition hover:bg-[var(--c-brand-soft)] disabled:cursor-wait disabled:opacity-70"
-        >
-          {syncState === 'syncing' ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-          {syncState === 'syncing' ? `同步本章中 ${syncProgress}%` : '同步本章记忆'}
-        </button>
+        <p className="mt-2 flex items-center gap-1.5 text-[10px] leading-4 text-[var(--c-text-mute)]">
+          {syncState === 'syncing'
+            ? <><Loader2 size={10} className="animate-spin" /> 本章记忆同步中 {syncProgress}%</>
+            : <>本章记忆尚未同步
+                <button onClick={handleSyncChapter} className="font-semibold text-[var(--c-brand)] hover:underline">
+                  同步
+                </button>
+              </>}
+        </p>
       )}
 
       {pendingFs.length > 0 && (
@@ -561,15 +557,6 @@ function MemoryCorrectionSection({ storyId }: { storyId: number }) {
         </div>
       )}
     </section>
-  );
-}
-
-function MemoryMetric({ value, label, bordered = false }: { value: number; label: string; bordered?: boolean }) {
-  return (
-    <div className={`min-w-0 px-3 first:pl-0 last:pr-0 ${bordered ? 'border-x border-[var(--c-border)]' : ''}`}>
-      <strong className="block text-[16px] leading-5 text-[var(--c-text)]">{value}</strong>
-      <span className="mt-1 block truncate text-[9px] text-[var(--c-text-mute)]">{label}</span>
-    </div>
   );
 }
 

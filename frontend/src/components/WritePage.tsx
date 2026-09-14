@@ -163,6 +163,8 @@ export default function WritePage({
   const { recall: writingRecall, loading: recallLoading, reset: resetRecall } = useWritingRecall({
     editor: editorInstance,
     storyId: story.id,
+    // 短篇（<50 章）前文作者都记得，召回只是噪音；长篇才启用边写边召回
+    enabled: chapters.length >= 50,
   });
 
   const onBeforeSwitch = useCallback(() => {
