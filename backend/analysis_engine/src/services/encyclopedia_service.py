@@ -315,7 +315,9 @@ async def get_encyclopedia_entries(
     # Inject chapter_count and variant hints into every entry
     from src.extraction.fact_validator import get_name_variant_hint
     for name, entry in entries.items():
-        entry["chapter_count"] = len(entry_chapters.get(name, set()))
+        chapters = entry_chapters.get(name, set())
+        entry["chapter_count"] = len(chapters)
+        entry["last_chapter"] = max(chapters) if chapters else entry.get("first_chapter", 0)
         hint = get_name_variant_hint(name)
         if hint:
             entry["variant_hint"] = hint

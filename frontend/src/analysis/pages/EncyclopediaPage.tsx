@@ -1,1077 +1,420 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { useNavigate, useParams } from "react-router-dom"
-import { useVirtualizer } from "@tanstack/react-virtual"
-import { BookOpen } from "lucide-react"
-import { fetchEncyclopediaStats, fetchEncyclopediaEntries, fetchConceptDetail, fetchLocationConflicts, fetchWorldStructure, rebuildHierarchy, applyHierarchyChanges, conceptRename, conceptRecategory, conceptDelete } from "@/api/client"
-import type { WorldStructureData } from "@/api/types"
-import { novelPath } from "@/lib/novelPaths"
-import type { HierarchyRebuildResult } from "@/api/types"
-import { useEntityCardStore } from "@/stores/entityCardStore"
+import { useEffect, useMemo, useState } from "react"
+import { useParams } from "react-router-dom"
+import { Loader2, Search, Tags } from "lucide-react"
+import {
+  fetchEncyclopediaEntries,
+  listEntityOverrides,
+  type EntityOverride,
+} from "../api/client"
+import { useEntityCardStore } from "../stores/entityCardStore"
 import { EntityCardDrawer } from "@/components/entity-cards/EntityCardDrawer"
-import { MyEditsPanel } from "@/components/shared/MyEditsPanel"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
-import { cn } from "@/lib/utils"
-import { trackEvent } from "@/lib/tracker"
-import { recordTabVisit } from "@/lib/tabTracking"
-import { PlanningSection, usePlanningAssets } from "../lib/planningAssets"
+import { cn } from "../lib/utils"
 
-interface CategoryStats {
-  total: number
-  person: number
-  location: number
-  item: number
-  org: number
-  concept: number
-  concept_categories: Record<string, number>
-}
+/**
+ * 百科 — 设定档案库（2026-09-14 重构）。
+ *
+ * 与旧版（1118 行）的差异：
+ * - 首屏两层：精选层（出场 ≥N 章的实体按 主角团/核心地点/关键概念 浮上来）+ 完整档案库；
+ * - 排序：首次出现（默认=故事顺序）/ 出场最多 / 最近出现 / 名称分组（首字分组）；
+ * - 分类收敛：六个固定类 + 我的修正；「世界观」「更多分类」收进右上工具位；
+ * - 详情走 EntityCardDrawer（openEntityCard，与旧版同一出口）；
+ * - 世界结构重建工具不在本页——它已由「地图」页承载。
+ */
+type Cat = "all" | "person" | "location" | "item" | "org" | "concept" | "overrides"
+type Sort = "first" | "count" | "recent" | "name"
 
-interface VariantHint {
-  canonical: string
-  variant_type: "typo" | "char_variant"
-  note: string
-}
-
-interface EncEntry {
+type Entry = {
   name: string
   type: string
   category: string
   definition: string
   first_chapter: number
+  last_chapter?: number
   chapter_count?: number
-  parent?: string | null
-  depth?: number
-  tier?: string
-  icon?: string
-  variant_hint?: VariantHint
 }
 
-interface ConceptDetail {
-  name: string
-  category: string
-  definition: string
-  first_chapter: number
-  excerpts: { chapter: number; text: string }[]
-  related_concepts: string[]
-  related_entities: { name: string; type: string; chapter: number }[]
+const CAT_META: Record<string, { label: string; color: string }> = {
+  person: { label: "人物", color: "#3b82f6" },
+  location: { label: "地点", color: "#10b981" },
+  item: { label: "物品", color: "#f59e0b" },
+  org: { label: "组织", color: "#8b5cf6" },
+  concept: { label: "概念", color: "#ec4899" },
 }
-
-const TYPE_COLORS: Record<string, string> = {
-  person: "#3b82f6",
-  location: "#10b981",
-  item: "#f59e0b",
-  org: "#8b5cf6",
-  concept: "#6b7280",
+const OVERRIDE_LABELS: Record<string, string> = {
+  alias_merge: "别名合并",
+  alias_split: "别名拆分",
+  entity_rename: "实体改名",
+  concept_rename: "概念改名",
+  concept_recategory: "概念重分类",
+  concept_delete: "概念删除",
 }
-
-const TYPE_LABELS: Record<string, string> = {
-  person: "人物",
-  location: "地点",
-  item: "物品",
-  org: "组织",
-  concept: "概念",
-}
-
-const TIER_LABELS: Record<string, string> = {
-  world: "世界",
-  continent: "大陆",
-  kingdom: "国",
-  region: "区域",
-  city: "城",
-  site: "场所",
-  building: "建筑",
-}
-
-const TIER_COLORS: Record<string, string> = {
-  world: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300",
-  continent: "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300",
-  kingdom: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
-  region: "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300",
-  city: "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
-  site: "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
-  building: "bg-slate-100 text-slate-700 dark:bg-slate-800/40 dark:text-slate-300",
-}
+// 精选层阈值（出场章数下限）
+const FEATURED_MIN = { person: 9, location: 5, concept: 10, item: 0, org: 0 } as const
 
 export default function EncyclopediaPage() {
   const { novelId } = useParams<{ novelId: string }>()
-  const navigate = useNavigate()
   const openEntityCard = useEntityCardStore((s) => s.openCard)
-  // 规划资产：圣经世界规则（建书时设定）
-  const { bible } = usePlanningAssets(novelId)
-  const [stats, setStats] = useState<CategoryStats | null>(null)
-  const [entries, setEntries] = useState<EncEntry[]>([])
+
+  const [entries, setEntries] = useState<Entry[]>([])
+  const [overrides, setOverrides] = useState<EntityOverride[]>([])
   const [loading, setLoading] = useState(true)
-
-  const [activeCategory, setActiveCategory] = useState<string | null>(null)
-  const [sortBy, setSortBy] = useState<"name" | "chapter" | "hierarchy" | "mentions">("name")
+  const [error, setError] = useState<string | null>(null)
+  const [cat, setCat] = useState<Cat>("all")
+  const [sort, setSort] = useState<Sort>("first")
   const [search, setSearch] = useState("")
-  const [showConceptCats, setShowConceptCats] = useState(false)
-  // 章节范围筛选（仅展示该范围内出场过的实体）
-  const [chapterStart, setChapterStart] = useState<number | null>(null)
-  const [chapterEnd, setChapterEnd] = useState<number | null>(null)
-  const [conceptDetail, setConceptDetail] = useState<ConceptDetail | null>(null)
-  const [conceptEditMode, setConceptEditMode] = useState<null | "rename" | "recategory">(null)
-  const [conceptEditValue, setConceptEditValue] = useState("")
-  const [conceptEditBusy, setConceptEditBusy] = useState(false)
+  const [showTagDd, setShowTagDd] = useState(false)
+  const [worldView, setWorldView] = useState(false)
 
-  // Esc 关闭概念抽屉（与 EntityCardDrawer 行为统一）
-  useEffect(() => {
-    if (!conceptDetail) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setConceptDetail(null)
-        setConceptEditMode(null)
-      }
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [conceptDetail])
-  const [refreshKey, setRefreshKey] = useState(0)
-  const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set())
-  const [rebuilding, setRebuilding] = useState(false)
-  const [rebuildProgress, setRebuildProgress] = useState("")
-  const [toast, setToast] = useState<string | null>(null)
-  const [rebuildResult, setRebuildResult] = useState<HierarchyRebuildResult | null>(null)
-  const [selectedChanges, setSelectedChanges] = useState<Set<number>>(new Set())
-  const [applying, setApplying] = useState(false)
-  const [conflictMap, setConflictMap] = useState<Record<string, { type: string; severity: string; description: string; chapters: number[] }[]>>({})
-  const [worldStructure, setWorldStructure] = useState<WorldStructureData | null>(null)
-
-  useEffect(() => { recordTabVisit("encyclopedia") }, [])
-
-  // Reset hierarchy sort when leaving location category
-  useEffect(() => {
-    if (activeCategory !== "location" && sortBy === "hierarchy") setSortBy("name")
-    if (activeCategory === "location" && sortBy === "hierarchy") return // keep hierarchy
-  }, [activeCategory, sortBy])
-
-  // Load stats
-  useEffect(() => {
-    if (!novelId) return
-    fetchEncyclopediaStats(novelId).then((data) => setStats(data as unknown as CategoryStats))
-  }, [novelId, refreshKey])
-
-  // Load location conflicts when hierarchy view is active
-  useEffect(() => {
-    if (!novelId || sortBy !== "hierarchy") return
-    fetchLocationConflicts(novelId).then(setConflictMap)
-  }, [novelId, sortBy])
-
-  // Load entries when category or sort changes
   useEffect(() => {
     if (!novelId) return
     let cancelled = false
     setLoading(true)
-    setConceptDetail(null)
-    trackEvent("view_encyclopedia")
-    fetchEncyclopediaEntries(novelId, activeCategory ?? undefined, sortBy, chapterStart || undefined, chapterEnd || undefined)
-      .then((data) => {
-        if (cancelled) return
-        setEntries(data.entries)
-      })
-      .catch(() => {
-        if (!cancelled) setEntries([])
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
+    void Promise.allSettled([
+      fetchEncyclopediaEntries(novelId),
+      listEntityOverrides(novelId),
+    ]).then(([en, ov]) => {
+      if (cancelled) return
+      if (en.status === "fulfilled") setEntries(en.value.entries)
+      else setError("百科数据加载失败")
+      if (ov.status === "fulfilled") setOverrides(ov.value.overrides)
+      setLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [novelId])
+
+  const catCount = useMemo(() => {
+    const m: Record<string, number> = { all: entries.length, person: 0, location: 0, item: 0, org: 0, concept: 0 }
+    for (const e of entries) if (m[e.type] != null) m[e.type]++
+    return m
+  }, [entries])
+
+  const tagList = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const e of entries) {
+      const c = e.category
+      if (!c || c === e.type || c === "世界观") continue // 顶层分类与世界观不算标签
+      m.set(c, (m.get(c) ?? 0) + 1)
     }
-  }, [novelId, activeCategory, sortBy, refreshKey, chapterStart, chapterEnd])
+    const sorted = [...m.entries()].sort((a, b) => b[1] - a[1])
+    return { high: sorted.filter(([, n]) => n >= 3), low: sorted.filter(([, n]) => n < 3) }
+  }, [entries])
 
-  // Filtered entries by search
-  const filteredEntries = useMemo(() => {
-    if (!search.trim()) return entries
-    const q = search.toLowerCase()
-    return entries.filter((e) => e.name.toLowerCase().includes(q) || (e.definition ?? "").toLowerCase().includes(q))
-  }, [entries, search])
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return entries.filter((e) => {
+      if (worldView) return e.category === "世界观"
+      if (cat !== "all" && e.type !== cat) return false
+      if (q && !e.name.toLowerCase().includes(q) && !e.definition.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [entries, cat, search, worldView])
 
-  // Build tree entries for hierarchy view
-  interface TreeEntry extends EncEntry {
-    depth: number
-    hasChildren: boolean
-    isExpanded: boolean
+  // 精选层（仅全部 + 非世界观视图）
+  const featured = useMemo(() => {
+    if (cat !== "all" || worldView) return []
+    return entries.filter((e) => {
+      const min = FEATURED_MIN[e.type as keyof typeof FEATURED_MIN] ?? 0
+      return min > 0 && (e.chapter_count ?? 0) >= min
+    })
+  }, [entries, cat, worldView])
+
+  const archiveList = useMemo(() => {
+    if (cat === "all" && !worldView) {
+      // 精选层已展示的实体，档案库不重复平铺
+      const featNames = new Set(featured.map((f) => f.name))
+      return filtered.filter((e) => !featNames.has(e.name))
+    }
+    return filtered
+  }, [filtered, featured, cat, worldView])
+
+  const sorted = useMemo(() => {
+    const list = [...archiveList]
+    if (sort === "count") list.sort((a, b) => (b.chapter_count ?? 0) - (a.chapter_count ?? 0))
+    else if (sort === "recent") list.sort((a, b) => (b.last_chapter ?? b.first_chapter) - (a.last_chapter ?? a.first_chapter))
+    else if (sort === "name") list.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"))
+    else list.sort((a, b) => a.first_chapter - b.first_chapter)
+    return list
+  }, [archiveList, sort])
+
+  const nameGroups = useMemo(() => {
+    if (sort !== "name") return []
+    const groups: { ch: string; items: Entry[] }[] = []
+    for (const e of sorted) {
+      const first = e.name.slice(0, 1)
+      const last = groups[groups.length - 1]
+      if (last && last.ch === first) last.items.push(e)
+      else groups.push({ ch: first, items: [e] })
+    }
+    return groups
+  }, [sorted])
+
+  if (loading) {
+    return <div className="flex h-64 items-center justify-center text-stone-400"><Loader2 className="animate-spin" /></div>
+  }
+  if (error) {
+    return <div className="flex h-64 items-center justify-center text-sm text-stone-400">{error}</div>
   }
 
-  const treeEntries = useMemo((): TreeEntry[] => {
-    if (sortBy !== "hierarchy" || search.trim()) return []
-
-    const locations = filteredEntries.filter((e) => e.type === "location")
-    const nameSet = new Set(locations.map((e) => e.name))
-    const entryMap = new Map(locations.map((e) => [e.name, e]))
-
-    // Build children map
-    const childrenMap = new Map<string, string[]>()
-    for (const e of locations) {
-      if (e.parent && nameSet.has(e.parent)) {
-        const children = childrenMap.get(e.parent) ?? []
-        children.push(e.name)
-        childrenMap.set(e.parent, children)
-      }
-    }
-
-    // Sort children alphabetically
-    for (const [, children] of childrenMap) {
-      children.sort()
-    }
-
-    // Identify roots
-    const roots = locations
-      .filter((e) => !e.parent || !nameSet.has(e.parent))
-      .map((e) => e.name)
-      .sort()
-
-    // DFS with expand/collapse
-    const result: TreeEntry[] = []
-    const visited = new Set<string>()
-
-    const dfs = (name: string, depth: number) => {
-      if (visited.has(name)) return
-      visited.add(name)
-      const entry = entryMap.get(name)
-      if (!entry) return
-      const children = childrenMap.get(name) ?? []
-      const isExpanded = expandedNodes.has(name)
-      result.push({
-        ...entry,
-        depth: entry.depth ?? depth,
-        hasChildren: children.length > 0,
-        isExpanded,
-      })
-      if (isExpanded) {
-        for (const child of children) {
-          dfs(child, (entry.depth ?? depth) + 1)
-        }
-      }
-    }
-
-    for (const root of roots) {
-      dfs(root, 0)
-    }
-
-    // Add truly disconnected locations (not children of collapsed parents)
-    for (const e of locations) {
-      if (!visited.has(e.name)) {
-        // If parent is in the list, this node is hidden under a collapsed parent — skip
-        if (e.parent && nameSet.has(e.parent)) continue
-        const children = childrenMap.get(e.name) ?? []
-        result.push({
-          ...e,
-          depth: e.depth ?? 0,
-          hasChildren: children.length > 0,
-          isExpanded: expandedNodes.has(e.name),
-        })
-      }
-    }
-
-    return result
-  }, [filteredEntries, sortBy, expandedNodes, search])
-
-  const toggleExpand = useCallback((name: string) => {
-    setExpandedNodes((prev) => {
-      const next = new Set(prev)
-      if (next.has(name)) next.delete(name)
-      else next.add(name)
-      return next
-    })
-  }, [])
-
-  // Virtual list setup
-  const listContainerRef = useRef<HTMLDivElement>(null)
-  const isTreeView = sortBy === "hierarchy" && !search.trim() && treeEntries.length > 0
-  const virtualItemCount = isTreeView ? treeEntries.length : filteredEntries.length
-  const virtualizer = useVirtualizer({
-    count: virtualItemCount,
-    getScrollElement: () => listContainerRef.current,
-    estimateSize: () => (isTreeView ? 40 : 48),
-    overscan: 15,
-  })
-
-  const handleEntryClick = useCallback(
-    (entry: EncEntry) => {
-      if (entry.type === "concept") {
-        // Show concept detail
-        if (!novelId) return
-        // 打开新概念前重置编辑态，避免把上一个概念的编辑输入泄漏到这里
-        setConceptEditMode(null)
-        setConceptEditValue("")
-        fetchConceptDetail(novelId, entry.name).then((data) =>
-          setConceptDetail(data as unknown as ConceptDetail),
-        )
-      } else {
-        openEntityCard(entry.name, entry.type as "person" | "location" | "item" | "org")
-      }
-    },
-    [novelId, openEntityCard],
-  )
-
-  const submitConceptEdit = useCallback(async () => {
-    if (!novelId || !conceptDetail || !conceptEditMode) return
-    const v = conceptEditValue.trim()
-    if (!v || v === (conceptEditMode === "rename" ? conceptDetail.name : conceptDetail.category)) {
-      setConceptEditMode(null)
-      return
-    }
-    setConceptEditBusy(true)
-    try {
-      if (conceptEditMode === "rename") {
-        await conceptRename(novelId, conceptDetail.name, v)
-      } else {
-        await conceptRecategory(novelId, conceptDetail.name, v)
-      }
-      setConceptEditMode(null)
-      setConceptDetail(null)
-      setRefreshKey((k) => k + 1)
-    } catch { /* keep panel open on error */ }
-    finally { setConceptEditBusy(false) }
-  }, [novelId, conceptDetail, conceptEditMode, conceptEditValue])
-
-  const handleConceptDelete = useCallback(async () => {
-    if (!novelId || !conceptDetail) return
-    setConceptEditBusy(true)
-    try {
-      await conceptDelete(novelId, conceptDetail.name)
-      setConceptDetail(null)
-      setRefreshKey((k) => k + 1)
-    } catch { /* ignore */ }
-    finally { setConceptEditBusy(false) }
-  }, [novelId, conceptDetail])
-
-  const categoryItems = useMemo(() => {
-    if (!stats) return []
-    const items: { key: string | null; label: string; count: number; indent: number }[] = [
-      { key: null, label: "全部", count: stats.total, indent: 0 },
-      { key: "person", label: "人物", count: stats.person, indent: 1 },
-      { key: "location", label: "地点", count: stats.location, indent: 1 },
-      { key: "item", label: "物品", count: stats.item, indent: 1 },
-      { key: "org", label: "组织", count: stats.org, indent: 1 },
-      { key: "concept", label: "概念", count: stats.concept, indent: 1 },
-    ]
-    // Add concept sub-categories
-    for (const [cat, count] of Object.entries(stats.concept_categories)) {
-      items.push({ key: cat, label: cat, count, indent: 2 })
-    }
-    // World view special entry
-    items.push({ key: "__worldview__", label: "世界观", count: 0, indent: 0 })
-    // User edits (manual alias merges/splits)
-    items.push({ key: "__myedits__", label: "我的修正", count: 0, indent: 0 })
-    return items
-  }, [stats])
-
-  // 概念子分类数量（「更多分类」按钮角标）
-  const conceptCatCount = useMemo(
-    () => categoryItems.filter((i) => i.indent >= 2).length,
-    [categoryItems],
-  )
-
-  // Load world structure when worldview tab is selected
-  useEffect(() => {
-    if (!novelId || activeCategory !== "__worldview__") return
-    fetchWorldStructure(novelId).then(setWorldStructure)
-  }, [novelId, activeCategory])
+  const byCount = (a: Entry, b: Entry) => (b.chapter_count ?? 0) - (a.chapter_count ?? 0)
+  const featuredGroups = [
+    { title: "主角团", s: "出场 ≥ 9 章 · 点击查看档案", list: featured.filter((e) => e.type === "person").sort(byCount) },
+    { title: "核心地点", s: "出场 ≥ 5 章 · 点击查看档案", list: featured.filter((e) => e.type === "location").sort(byCount) },
+    { title: "关键概念", s: "贯穿全书的设定", list: featured.filter((e) => e.type === "concept").sort(byCount) },
+  ].filter((g) => g.list.length)
 
   return (
-    <div className="flex h-full flex-col">
-      {/* 杂志式页头：eyebrow + 衬线大标题 + 引导语（warm-editorial hero） */}
-      <div className="shrink-0 px-6 sm:px-8 pt-6 pb-4 border-b border-stone-100">
-        <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-600">
-          设定集 · 百科
+    <div className="px-6 py-5">
+      {/* 页头 */}
+      <header className="mb-4 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-600">设定集 · 百科</p>
+          <h1 className="mt-0.5 font-display text-2xl font-bold text-stone-900">百科</h1>
+          <p className="mt-1 max-w-[65ch] text-[13px] text-stone-500">这本书里的每个人、每个地方、每件东西，逐章整理成档案。出场越多的越靠前，点击查看档案。</p>
         </div>
-        <div className="mt-2 flex items-end justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="font-display text-[28px] leading-tight font-bold text-stone-900">
-              {activeCategory === "__worldview__"
-                ? "世界观"
-                : activeCategory === "__myedits__"
-                  ? "我的修正"
-                  : categoryItems.find((c) => c.key === activeCategory)?.label ?? "百科"}
-            </h1>
-            <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-stone-500">
-              你的小说世界里出现过的每一个人、每一个地方、每一件物品——
-              {stats ? `共 ${stats.total} 个条目，按出场顺序整理。` : "由 AI 逐章提取整理。"}
-            </p>
-          </div>
-          <div className="shrink-0 text-right">
-            <div className="font-display text-3xl font-bold tabular-nums text-stone-900">
-              {stats?.total ?? "—"}
-            </div>
-            <div className="text-[10px] uppercase tracking-wider text-stone-400">条目总数</div>
-          </div>
-        </div>
-      </div>
-
-      {/* 世界规则（故事圣经）：建书时设定的硬规则 */}
-      {bible?.world_rules && bible.world_rules.length > 0 && (
-        <div className="shrink-0 px-6 sm:px-8 pt-3">
-          <PlanningSection title="世界规则（故事圣经）">
-            <ul className="space-y-1">
-              {bible.world_rules.map((r, i) => (
-                <li key={i} className="flex items-start gap-2 text-xs leading-relaxed text-stone-600">
-                  <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-amber-500" />
-                  {r}
-                </li>
-              ))}
-            </ul>
-          </PlanningSection>
-        </div>
-      )}
-
-      {/* 分类胶囊横排：主分类常驻，概念子分类收纳进「更多分类」 */}
-      <div className="shrink-0 px-6 sm:px-8 py-3 border-b border-stone-100">
-        <div className="flex flex-wrap items-center gap-2">
-          {categoryItems.map((item) => {
-            // 概念子分类（indent 2）默认收纳，点击「更多分类」才展开；当前激活的子分类始终可见
-            if (item.indent >= 2 && !showConceptCats && activeCategory !== item.key) return null;
-            const active = activeCategory === item.key
-            return (
-              <button
-                key={item.key ?? "all"}
-                onClick={() => setActiveCategory(item.key)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs transition-all",
-                  active
-                    ? "bg-emerald-600 text-white font-medium shadow-sm"
-                    : "border border-stone-200 bg-[var(--c-surface)] text-stone-600 hover:border-emerald-300 hover:text-emerald-700",
-                )}
-              >
-                {item.indent > 0 && item.key && TYPE_COLORS[item.key] && (
-                  <span
-                    className="inline-block size-1.5 rounded-full"
-                    style={{ backgroundColor: active ? "#fff" : TYPE_COLORS[item.key] }}
-                  />
-                )}
-                {item.label}
-                {item.count > 0 && (
-                  <span className={cn("tabular-nums", active ? "text-emerald-100" : "text-stone-400")}>
-                    {item.count}
-                  </span>
-                )}
-              </button>
-            )
-          })}
-          <button
-            onClick={() => setShowConceptCats((v) => !v)}
-            className={cn(
-              "inline-flex items-center gap-1 rounded-full border border-dashed px-3 py-1.5 text-xs transition-colors",
-              showConceptCats
-                ? "border-emerald-300 text-emerald-700 bg-emerald-50/50"
-                : "border-stone-300 text-stone-500 hover:border-emerald-300 hover:text-emerald-700",
-            )}
-          >
-            {showConceptCats ? '收起分类' : '更多分类'}
-            <span className="text-stone-400">({conceptCatCount})</span>
-          </button>
-          <div className="ml-auto flex items-center">
-            <Input
-              type="text"
-              placeholder="搜索实体、概念…"
+        <div className="flex items-center gap-2.5">
+          <label className="flex w-56 items-center gap-2 rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-1.5 focus-within:ring-2 focus-within:ring-emerald-600/30">
+            <Search size={13} className="shrink-0 text-stone-400" />
+            <input
+              type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-9 w-56 rounded-full border-stone-200 bg-[var(--c-surface)] pl-4 text-xs focus:ring-2 focus:ring-emerald-200"
+              placeholder="搜索名称、描述…"
+              aria-label="搜索百科"
+              className="w-full bg-transparent text-xs text-stone-800 outline-none placeholder:text-stone-400"
             />
+          </label>
+          <div className="relative">
+            <button
+              onClick={() => setShowTagDd((v) => !v)}
+              className={cn("inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs transition",
+                showTagDd ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)] text-emerald-700" : "border-[var(--c-border)] bg-[var(--c-surface)] text-stone-500 hover:border-[var(--c-text-faint)]")}
+            >
+              <Tags size={12} /> 标签
+            </button>
+            {showTagDd && (
+              <div className="absolute right-0 top-full z-30 mt-1.5 w-60 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] p-2 shadow-xl">
+                <p className="px-2 pb-1.5 pt-1 text-[10px] tracking-wider text-stone-400">自动标签 · 按条目数</p>
+                {tagList.high.map(([c, n]) => (
+                  <button
+                    key={c}
+                    onClick={() => { setSearch(c); setShowTagDd(false) }}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-stone-600 hover:bg-[var(--c-surface-soft)]"
+                  >
+                    {c}<span className="ml-auto text-[10px] text-stone-400">{n}</span>
+                  </button>
+                ))}
+                {tagList.low.length > 0 && (
+                  <>
+                    <p className="px-2 pb-1 pt-2 text-[10px] text-stone-300">低频标签（自动归并）</p>
+                    <p className="px-2 text-[11px] text-stone-400">{tagList.low.map(([c]) => c).join("、")}</p>
+                  </>
+                )}
+                {tagList.high.length === 0 && <p className="px-2 py-2 text-xs text-stone-400">暂无标签</p>}
+              </div>
+            )}
+          </div>
+          <button
+            onClick={() => setWorldView((v) => !v)}
+            className={cn("inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs transition",
+              worldView ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)] text-emerald-700" : "border-[var(--c-border)] bg-[var(--c-surface)] text-stone-500 hover:border-[var(--c-text-faint)]")}
+          >
+            世界观
+          </button>
+          <div className="text-right">
+            <p className="font-display text-[26px] font-semibold leading-none text-stone-900">{entries.length}</p>
+            <p className="text-[10px] text-stone-400">条目总数</p>
           </div>
         </div>
+      </header>
+
+      {/* 分类 chips */}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {([["all", "全部"], ["person", "人物"], ["location", "地点"], ["item", "物品"], ["org", "组织"], ["concept", "概念"]] as const).map(([v, label]) => {
+          const meta = CAT_META[v]
+          const on = !worldView && cat === v
+          return (
+            <button
+              key={v}
+              onClick={() => { setCat(v); setWorldView(false) }}
+              className={cn("inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition",
+                on ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)] text-emerald-700 font-medium" : "border-[var(--c-border)] bg-[var(--c-surface)] text-stone-500 hover:border-[var(--c-text-faint)]")}
+            >
+              {meta && <span className="size-[7px] rounded-full" style={{ background: meta.color }} />}
+              {label}<span className="text-[10px] opacity-70">{catCount[v] ?? 0}</span>
+            </button>
+          )
+        })}
+        <span className="mx-1 h-4 w-px bg-[var(--c-border)]" />
+        <button
+          onClick={() => { setCat("overrides"); setWorldView(false) }}
+          className={cn("inline-flex items-center gap-1.5 rounded-full border border-dashed px-3 py-1 text-xs transition",
+            cat === "overrides" ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)] text-emerald-700 font-medium" : "border-[var(--c-border)] bg-[var(--c-surface)] text-stone-500 hover:border-[var(--c-text-faint)]")}
+        >
+          我的修正<span className="text-[10px] opacity-70">{overrides.length}</span>
+        </button>
       </div>
 
-      <div className="flex flex-1 overflow-hidden">
-        {/* Middle: Entry list */}
-        <div ref={listContainerRef} className="flex-1 overflow-auto">
-          {/* Sort controls */}
-          <div className={cn("flex items-center gap-2 border-b border-stone-50 px-6 sm:px-8 py-2 sticky top-0 bg-[var(--c-surface)] z-10", (activeCategory === "__worldview__" || activeCategory === "__myedits__") && "hidden")}>
-            <span className="text-[10px] uppercase tracking-wider text-stone-400">排序</span>
-            <Button
-              variant={sortBy === "name" ? "default" : "outline"}
-              size="xs"
-              onClick={() => setSortBy("name")}
-            >
-              名称
-            </Button>
-            <Button
-              variant={sortBy === "chapter" ? "default" : "outline"}
-              size="xs"
-              onClick={() => setSortBy("chapter")}
-            >
-              章节
-            </Button>
-            <Button
-              variant={sortBy === "mentions" ? "default" : "outline"}
-              size="xs"
-              onClick={() => setSortBy("mentions")}
-            >
-              热度
-            </Button>
-            {activeCategory === "location" && (
-              <Button
-                variant={sortBy === "hierarchy" ? "default" : "outline"}
-                size="xs"
-                onClick={() => setSortBy("hierarchy")}
+      {/* 我的修正视图 */}
+      {cat === "overrides" ? (
+        <OverridesList overrides={overrides} />
+      ) : (
+        <>
+          {/* 排序行 */}
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-stone-400">排序</span>
+            {([["first", "首次出现"], ["count", "出场最多"], ["recent", "最近出现"], ["name", "名称分组"]] as const).map(([v, label]) => (
+              <button
+                key={v}
+                onClick={() => setSort(v)}
+                className={cn("rounded-full border px-3 py-1 text-xs transition",
+                  sort === v ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)] text-emerald-700 font-medium" : "border-[var(--c-border)] bg-[var(--c-surface)] text-stone-500 hover:border-[var(--c-text-faint)]")}
               >
-                层级
-              </Button>
-            )}
-            {activeCategory === "location" && sortBy === "hierarchy" && (
-              <Button
-                variant="outline"
-                size="xs"
-                disabled={rebuilding}
-                onClick={() => {
-                  if (!novelId || rebuilding) return
-                  setRebuilding(true)
-                  setRebuildProgress("正在初始化...")
-                  rebuildHierarchy(novelId, setRebuildProgress)
-                    .then((res) => {
-                      if (res.changes.length === 0) {
-                        setToast("层级无变化")
-                        setTimeout(() => setToast(null), 4000)
-                      } else {
-                        setRebuildResult(res)
-                        setSelectedChanges(new Set(res.changes.map((c, i) => c.auto_select ? i : -1).filter(i => i >= 0)))
-                      }
-                    })
-                    .catch(() => {
-                      setToast("层级重建失败")
-                      setTimeout(() => setToast(null), 4000)
-                    })
-                    .finally(() => {
-                      setRebuilding(false)
-                      setRebuildProgress("")
-                    })
-                }}
-              >
-                {rebuilding ? "重建中..." : "重建层级"}
-              </Button>
-            )}
-            <div className="flex-1" />
-            {rebuilding && rebuildProgress && (
-              <span className="text-xs text-emerald-600 animate-pulse">{rebuildProgress}</span>
-            )}
-            {toast && (
-              <span className="text-xs text-green-600">{toast}</span>
-            )}
-            {/* 章节范围筛选 */}
-            <div className="flex items-center gap-1.5 text-xs text-stone-500">
-              <span className="text-[10px] uppercase tracking-wider text-stone-400">章节</span>
-              <input
-                type="number"
-                min={1}
-                value={chapterStart ?? ""}
-                onChange={(e) => setChapterStart(e.target.value ? Number(e.target.value) : null)}
-                placeholder="起"
-                className="w-14 rounded-md border border-stone-200 bg-[var(--c-surface)] px-1.5 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-300"
-              />
-              <span className="text-stone-300">–</span>
-              <input
-                type="number"
-                min={1}
-                value={chapterEnd ?? ""}
-                onChange={(e) => setChapterEnd(e.target.value ? Number(e.target.value) : null)}
-                placeholder="止"
-                className="w-14 rounded-md border border-stone-200 bg-[var(--c-surface)] px-1.5 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-300"
-              />
-              {(chapterStart || chapterEnd) && (
-                <button
-                  onClick={() => { setChapterStart(null); setChapterEnd(null); }}
-                  className="text-stone-400 hover:text-rose-500 transition"
-                  title="清除章节筛选"
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-            <span className="text-xs text-muted-foreground">
-              {filteredEntries.length} 条目
+                {label}
+              </button>
+            ))}
+            <span className="ml-2 text-[11px] text-stone-400">
+              {sort === "first" && "默认按故事顺序 · 越靠前越早登场"}
+              {sort === "count" && "按出场章数从多到少 · 最重要的排最前"}
+              {sort === "recent" && "按最后一次出场排 · 最近写到谁了"}
+              {sort === "name" && "按名称首字分组"}
             </span>
           </div>
 
-          {activeCategory === "__myedits__" ? (
-            <MyEditsPanel novelId={novelId!} onOpenEntity={(name) => openEntityCard(name, "person")} />
-          ) : activeCategory === "__worldview__" ? (
-            <div className="p-4 space-y-4">
-              {!worldStructure ? (
-                <p className="text-muted-foreground text-sm">加载中...</p>
-              ) : (
-                <>
-                  {/* Layers */}
-                  <div>
-                    <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2">世界层级</h4>
-                    <div className="space-y-2">
-                      {worldStructure.layers.map((layer) => (
-                        <div key={layer.layer_id} className="rounded-lg border border-stone-200/80 p-3 hover:border-stone-300 transition-colors">
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className="text-sm font-medium">{layer.name}</span>
-                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-stone-100 text-stone-500">{layer.layer_type}</span>
-                          </div>
-                          {layer.description && <p className="text-xs text-stone-500">{layer.description}</p>}
-                          {layer.regions.length > 0 && (
-                            <div className="mt-1 text-xs text-stone-500">
-                              {layer.regions.length} 区域: {layer.regions.map((r) => r.name).join("、")}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
+          {/* 精选层 */}
+          {featuredGroups.length > 0 && (
+            <div className="mb-8">
+              {featuredGroups.map((g) => (
+                <div key={g.title} className="mb-5">
+                  <div className="mb-2 flex items-baseline gap-2.5">
+                    <h2 className="font-display text-[17px] font-semibold text-stone-900">{g.title}</h2>
+                    <span className="h-px flex-1 bg-[var(--c-border)] opacity-70" />
+                    <span className="text-[11px] text-stone-400">{g.s}</span>
                   </div>
-
-                  {/* Portals */}
-                  {worldStructure.portals.length > 0 && (
-                    <div>
-                      <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2">传送门 ({worldStructure.portals.length})</h4>
-                      <div className="space-y-1">
-                        {worldStructure.portals.map((p, i) => (
-                          <div key={i} className="text-xs">
-                            <span className="font-medium">{p.name}</span>
-                            <span className="text-muted-foreground"> {p.source_location} → {p.target_location}</span>
-                            {p.is_bidirectional && <span className="text-muted-foreground"> (双向)</span>}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Spatial scale */}
-                  {worldStructure.spatial_scale && (
-                    <div>
-                      <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">空间尺度</h4>
-                      <span className="text-sm">{worldStructure.spatial_scale}</span>
-                    </div>
-                  )}
-
-                  {/* Genre */}
-                  {worldStructure.novel_genre_hint && (
-                    <div>
-                      <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">类型</h4>
-                      <span className="text-sm">{worldStructure.novel_genre_hint}</span>
-                    </div>
-                  )}
-
-                  {/* Location stats */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-lg bg-stone-50 p-3 text-sm">
-                      <span className="text-stone-500 text-xs block">父子关系</span>
-                      <span className="font-display font-bold">{Object.keys(worldStructure.location_parents).length}</span>
-                    </div>
-                    <div className="rounded-lg bg-stone-50 p-3 text-sm">
-                      <span className="text-stone-500 text-xs block">层级分类</span>
-                      <span className="font-display font-bold">{Object.keys(worldStructure.location_tiers).length}</span>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          ) : loading ? (
-            <div className="flex items-center justify-center h-40">
-              <p className="text-stone-400 text-sm">加载中…</p>
-            </div>
-          ) : filteredEntries.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-40 gap-2 text-stone-400">
-              <BookOpen size={22} strokeWidth={1.5} className="text-stone-300" />
-              <p className="text-xs">
-                {search ? "没有匹配的条目" : "该分类下还没有条目。完成章节分析后，实体和概念会自动出现在这里。"}
-              </p>
-            </div>
-          ) : virtualItemCount === 0 ? null : isTreeView ? (
-            <div
-              style={{ height: `${virtualizer.getTotalSize()}px`, position: "relative" }}
-            >
-              {virtualizer.getVirtualItems().map((virtualRow) => {
-                const entry = treeEntries[virtualRow.index]
-                return (
-                  <div
-                    key={virtualRow.key}
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      left: 0,
-                      width: "100%",
-                      transform: `translateY(${virtualRow.start}px)`,
-                      paddingLeft: `${entry.depth * 20 + 16}px`,
-                    }}
-                    className="group flex items-center gap-2 rounded-lg px-2 py-2 pr-4 hover:bg-emerald-50/40 cursor-pointer transition-colors border-b border-stone-50"
-                    onClick={() => handleEntryClick(entry)}
-                  >
-                    {entry.hasChildren ? (
-                      <button
-                        className="w-4 text-xs text-stone-400 hover:text-stone-700 flex-shrink-0"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          toggleExpand(entry.name)
-                        }}
-                      >
-                        {entry.isExpanded ? "\u25BC" : "\u25B6"}
-                      </button>
-                    ) : (
-                      <span className="w-4 flex-shrink-0" />
-                    )}
-                    <span
-                      className="inline-block size-2.5 rounded-full flex-shrink-0"
-                      style={{ backgroundColor: TYPE_COLORS.location }}
-                    />
-                    <span className="text-sm font-medium truncate">{entry.name}</span>
-                    {conflictMap[entry.name] && (
-                      <span
-                        className="inline-block size-2 rounded-full bg-red-500 flex-shrink-0"
-                        title={conflictMap[entry.name].map((c) => c.description).join("; ")}
-                      />
-                    )}
-                    {entry.variant_hint && (
-                      <span className="text-[10px] px-1 py-0.5 rounded flex-shrink-0 bg-amber-500/15 text-amber-600 dark:text-amber-400" title={entry.variant_hint.note}>
-                        {entry.variant_hint.variant_type === "typo" ? "疑似笔误" : "字形变体"} → {entry.variant_hint.canonical}
-                      </span>
-                    )}
-                    {entry.tier && TIER_LABELS[entry.tier] && (
-                      <span className={cn("text-[10px] px-1 py-0.5 rounded flex-shrink-0", TIER_COLORS[entry.tier] ?? "bg-stone-100 text-stone-500")}>
-                        {TIER_LABELS[entry.tier]}
-                      </span>
-                    )}
-                    {entry.definition && (
-                      <span className="text-xs text-stone-500 truncate flex-1 min-w-0">
-                        {entry.definition}
-                      </span>
-                    )}
-                    <span className="text-[10px] text-stone-400 flex-shrink-0 ml-auto">
-                      Ch.{entry.first_chapter}
-                    </span>
-                  </div>
-                )
-              })}
-            </div>
-          ) : (
-            /* 普通视图：卡片网格（设计稿 S3） */
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 px-4 pb-6">
-              {filteredEntries.map((entry) => (
-                <div
-                  key={entry.name}
-                  className="group cursor-pointer rounded-xl border border-stone-200/80 bg-[var(--c-surface)] p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-[0_12px_28px_-12px_rgba(24,39,32,0.15)]"
-                  onClick={() => handleEntryClick(entry)}
-                >
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="inline-block size-2 rounded-full flex-shrink-0"
-                      style={{ backgroundColor: TYPE_COLORS[entry.type] ?? "#6b7280" }}
-                    />
-                    <span className="font-display text-[15px] font-bold text-stone-900 truncate">{entry.name}</span>
-                    <span className="ml-auto shrink-0 rounded-full bg-stone-100 px-2 py-0.5 text-[10px] text-stone-500">
-                      {TYPE_LABELS[entry.type] ?? entry.category}
-                    </span>
-                  </div>
-                  {entry.variant_hint && (
-                    <span className="mt-1.5 inline-block rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-600" title={entry.variant_hint.note}>
-                      {entry.variant_hint.variant_type === "typo" ? "疑似笔误" : "字形变体"} → {entry.variant_hint.canonical}
-                    </span>
-                  )}
-                  {entry.definition ? (
-                    <p className="mt-2 text-xs leading-relaxed text-stone-500 line-clamp-2">
-                      {entry.definition}
-                    </p>
-                  ) : (
-                    <p className="mt-2 text-xs italic text-stone-400 line-clamp-1">暂无定义</p>
-                  )}
-                  <div className="mt-2.5 flex items-center gap-2 text-[10px] text-stone-400">
-                    <span>首次出现 第{entry.first_chapter}章</span>
-                    {(entry.chapter_count ?? 0) > 0 && (
-                      <>
-                        <span className="text-stone-200">·</span>
-                        <span>出场 {entry.chapter_count} 章</span>
-                      </>
-                    )}
-                    {entry.type === "location" && entry.tier && TIER_LABELS[entry.tier] && (
-                      <>
-                        <span className="text-stone-200">·</span>
-                        <span className={cn("rounded px-1 py-0.5", TIER_COLORS[entry.tier] ?? "bg-stone-100 text-stone-500")}>
-                          {TIER_LABELS[entry.tier]}
-                        </span>
-                      </>
-                    )}
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2.5">
+                    {g.list.map((e) => <EntryCard key={e.name} e={e} featured onOpen={() => openEntityCard(e.name, e.type as "person" | "location" | "item" | "org")} />)}
                   </div>
                 </div>
               ))}
             </div>
           )}
-        </div>
 
-        {/* Right: Concept detail —— 与 EntityCardDrawer 统一：fixed 右侧滑出抽屉 */}
-        {conceptDetail && (
-          <>
-            <div
-              className="fixed inset-0 z-40 bg-black/20"
-              onClick={() => { setConceptDetail(null); setConceptEditMode(null) }}
-            />
-            <div className="fixed top-0 right-0 z-50 flex h-screen w-full flex-col border-l border-stone-200 bg-[var(--c-surface)] shadow-lg sm:w-[420px]">
-              {/* 头部（固定） */}
-              <div className="flex shrink-0 items-center gap-2 border-b border-stone-100 px-4 py-3">
-                <div className="min-w-0 flex-1">
-                  <h3 className="font-display truncate text-base font-bold text-stone-900">{conceptDetail.name}</h3>
-                </div>
-                <button
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition"
-                  onClick={() => { setConceptDetail(null); setConceptEditMode(null) }}
-                  aria-label="关闭"
-                >
-                  ✕
-                </button>
-              </div>
-
-              {/* 内容（滚动） */}
-              <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-4">
-                {/* Edit actions (concept editing — issue #26 #1) */}
-                {conceptEditMode ? (
-                  <div className="mb-3 flex items-center gap-1.5">
-                    <Input
-                      className="h-7 text-xs"
-                      value={conceptEditValue}
-                      onChange={(e) => setConceptEditValue(e.target.value)}
-                      placeholder={conceptEditMode === "rename" ? "新名称" : "新分类"}
-                      autoFocus
-                      onKeyDown={(e) => { if (e.key === "Enter") submitConceptEdit() }}
-                    />
-                    <Button size="xs" onClick={submitConceptEdit} disabled={conceptEditBusy}>确认</Button>
-                    <Button size="xs" variant="ghost" onClick={() => setConceptEditMode(null)} disabled={conceptEditBusy}>取消</Button>
-                  </div>
-                ) : (
-                  <div className="mb-3 flex items-center gap-2 text-xs">
-                    <button className="text-stone-500 hover:text-emerald-700 hover:underline transition"
-                      onClick={() => { setConceptEditMode("rename"); setConceptEditValue(conceptDetail.name) }}>改名</button>
-                    <button className="text-stone-500 hover:text-emerald-700 hover:underline transition"
-                      onClick={() => { setConceptEditMode("recategory"); setConceptEditValue(conceptDetail.category) }}>改分类</button>
-                    <button className="text-stone-500 hover:text-red-600 hover:underline transition"
-                      onClick={handleConceptDelete} disabled={conceptEditBusy}
-                      title="删除该概念(可在「我的修正」撤销)">删除</button>
-                  </div>
-                )}
-
-                <div className="space-y-4">
-                  {/* Category */}
-                  <div>
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 block mb-1">分类</span>
-                    <span className="text-xs px-2 py-0.5 rounded-full bg-stone-100 text-stone-600">
-                      {conceptDetail.category}
-                    </span>
-                    <button
-                      className="text-xs text-stone-500 ml-2 hover:text-emerald-700 hover:underline cursor-pointer transition"
-                      onClick={() => navigate(novelPath(novelId!, "read", `chapter=${conceptDetail.first_chapter}`))}
-                    >
-                      首次出现: 第{conceptDetail.first_chapter}章
-                    </button>
-                  </div>
-
-                  {/* Definition */}
-                  <div>
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 block mb-1">定义</span>
-                    <p className="text-sm leading-relaxed text-stone-700">{conceptDetail.definition}</p>
-                  </div>
-
-                  {/* Excerpts */}
-                  {conceptDetail.excerpts.length > 0 && (
-                    <div>
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 block mb-1.5">
-                        原文摘录 ({conceptDetail.excerpts.length})
-                      </span>
-                      <div className="space-y-2">
-                        {conceptDetail.excerpts.map((ex, i) => (
-                          <div key={i} className="rounded-r-lg border-l-2 border-emerald-200 bg-stone-50/60 px-2.5 py-1.5 text-xs">
-                            <p className="text-stone-600">{ex.text}</p>
-                            <button
-                              className="text-[10px] text-stone-400 hover:text-emerald-700 hover:underline cursor-pointer transition"
-                              onClick={() => navigate(novelPath(novelId!, "read", `chapter=${ex.chapter}`))}
-                            >
-                              — 第{ex.chapter}章
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Related concepts */}
-                  {conceptDetail.related_concepts.length > 0 && (
-                    <div>
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 block mb-1.5">
-                        关联概念 ({conceptDetail.related_concepts.length})
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {conceptDetail.related_concepts.map((c) => (
-                          <button
-                            key={c}
-                            className="rounded-full border border-stone-200 px-2.5 py-0.5 text-xs text-stone-600 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
-                            onClick={() => {
-                              if (!novelId) return
-                              setConceptEditMode(null)
-                              setConceptEditValue("")
-                              fetchConceptDetail(novelId, c).then((d) =>
-                                setConceptDetail(d as unknown as ConceptDetail),
-                              )
-                            }}
-                          >
-                            {c}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Related entities */}
-                  {conceptDetail.related_entities.length > 0 && (
-                    <div>
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 block mb-1.5">
-                        关联实体 ({conceptDetail.related_entities.length})
-                      </span>
-                      <div className="space-y-1">
-                        {conceptDetail.related_entities.map((e) => (
-                          <div key={e.name} className="text-xs flex items-center gap-1">
-                            <button
-                              className="text-emerald-700 hover:underline transition"
-                              onClick={() =>
-                                openEntityCard(e.name, e.type as "person" | "location" | "item" | "org")
-                              }
-                            >
-                              {e.name}
-                            </button>
-                            <button
-                              className="text-stone-400 hover:text-emerald-700 hover:underline cursor-pointer transition"
-                              onClick={() => navigate(novelPath(novelId!, "read", `chapter=${e.chapter}`))}
-                            >
-                              (Ch.{e.chapter})
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
+          {/* 档案库 */}
+          <div>
+            <div className="mb-2 flex items-baseline gap-2.5">
+              <h2 className="font-display text-[17px] font-semibold text-stone-900">
+                {worldView ? "世界观设定" : cat === "all" ? "其余条目" : CAT_LABEL(cat)}
+              </h2>
+              <span className="h-px flex-1 bg-[var(--c-border)] opacity-70" />
+              <span className="text-[11px] text-stone-400">
+                {sort === "name" ? "按名称首字分组" : `${sorted.length} 条`}
+              </span>
             </div>
-          </>
-        )}
-      </div>
-
-      {novelId && <EntityCardDrawer novelId={novelId} />}
-
-      {/* Hierarchy changes preview Dialog */}
-      <Dialog open={rebuildResult !== null} onOpenChange={(open) => { if (!open) setRebuildResult(null) }}>
-        <DialogContent className="max-w-2xl max-h-[80vh] flex flex-col">
-          <DialogHeader>
-            <DialogTitle>层级变更预览</DialogTitle>
-            {rebuildResult && (
-              <div className="flex items-center gap-3 text-xs text-muted-foreground pt-1">
-                <span className="text-green-600">+{rebuildResult.summary.added} 新增</span>
-                <span className="text-yellow-600">~{rebuildResult.summary.changed} 变更</span>
-                <span className="text-red-600">-{rebuildResult.summary.removed} 移除</span>
-                <span className="mx-1">|</span>
-                <span>根节点 {rebuildResult.summary.old_root_count} → {rebuildResult.summary.new_root_count}</span>
-                {rebuildResult.summary.scene_analysis_used && <span className="px-1 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300">场景分析</span>}
-                {rebuildResult.summary.llm_review_used && <span className="px-1 py-0.5 rounded bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300">LLM审查</span>}
+            {sorted.length === 0 ? (
+              <p className="py-6 text-sm text-stone-400">没有匹配的条目</p>
+            ) : sort === "name" ? (
+              <div>
+                {nameGroups.map((g) => (
+                  <div key={g.ch} className="grid grid-cols-[40px_1fr] gap-3">
+                    <div className="sticky top-0 h-fit py-2 text-center font-display text-[16px] font-semibold text-stone-400">{g.ch}</div>
+                    <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-2 py-2">
+                      {g.items.map((e) => <EntryCard key={e.name} e={e} onOpen={() => openEntityCard(e.name, e.type as "person" | "location" | "item" | "org")} />)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-2 pt-1">
+                {sorted.map((e) => <EntryCard key={e.name} e={e} onOpen={() => openEntityCard(e.name, e.type as "person" | "location" | "item" | "org")} />)}
               </div>
             )}
-          </DialogHeader>
+          </div>
+        </>
+      )}
 
-          {rebuildResult && (
-            <div className="flex-1 overflow-auto border rounded-md">
-              <table className="w-full text-xs">
-                <thead className="bg-muted/50 sticky top-0">
-                  <tr>
-                    <th className="w-8 px-2 py-1.5 text-left">
-                      <input
-                        type="checkbox"
-                        checked={selectedChanges.size === rebuildResult.changes.length}
-                        ref={(el) => { if (el) el.indeterminate = selectedChanges.size > 0 && selectedChanges.size < rebuildResult.changes.length }}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedChanges(new Set(rebuildResult.changes.map((_, i) => i)))
-                          } else {
-                            setSelectedChanges(new Set())
-                          }
-                        }}
-                      />
-                    </th>
-                    <th className="px-2 py-1.5 text-left">地点</th>
-                    <th className="px-2 py-1.5 text-left">原父级</th>
-                    <th className="w-6 px-1 py-1.5" />
-                    <th className="px-2 py-1.5 text-left">新父级</th>
-                    <th className="w-16 px-2 py-1.5 text-left">类型</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {rebuildResult.changes.map((change, idx) => (
-                    <tr key={change.location} className={cn("hover:bg-muted/30", !change.auto_select && "opacity-60")}>
-                      <td className="px-2 py-1.5">
-                        <input
-                          type="checkbox"
-                          checked={selectedChanges.has(idx)}
-                          onChange={(e) => {
-                            setSelectedChanges((prev) => {
-                              const next = new Set(prev)
-                              if (e.target.checked) next.add(idx)
-                              else next.delete(idx)
-                              return next
-                            })
-                          }}
-                        />
-                      </td>
-                      <td className="px-2 py-1.5 font-medium">
-                        {change.location}
-                        {change.reason && <span className="block text-[10px] text-muted-foreground font-normal">{change.reason}</span>}
-                      </td>
-                      <td className="px-2 py-1.5 text-muted-foreground">{change.old_parent ?? "—"}</td>
-                      <td className="px-1 py-1.5 text-muted-foreground text-center">→</td>
-                      <td className="px-2 py-1.5">{change.new_parent ?? "—"}</td>
-                      <td className="px-2 py-1.5">
-                        <span className={cn(
-                          "px-1.5 py-0.5 rounded text-[10px]",
-                          change.change_type === "added" && "bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300",
-                          change.change_type === "changed" && "bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-300",
-                          change.change_type === "removed" && "bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300",
-                        )}>
-                          {change.change_type === "added" ? "新增" : change.change_type === "changed" ? "变更" : "移除"}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+      {/* 详情抽屉 */}
+      {novelId && <EntityCardDrawer novelId={novelId} />}
+    </div>
+  )
+}
 
-          <DialogFooter className="flex-row items-center gap-2 sm:flex-row">
-            <span className="text-xs text-muted-foreground flex-1">
-              已选 {selectedChanges.size} / {rebuildResult?.changes.length ?? 0} 项
-            </span>
-            <Button variant="outline" size="sm" onClick={() => setRebuildResult(null)}>
-              取消
-            </Button>
-            <Button
-              size="sm"
-              disabled={applying || selectedChanges.size === 0}
-              onClick={() => {
-                if (!novelId || !rebuildResult || applying) return
-                setApplying(true)
-                const selected = rebuildResult.changes
-                  .filter((_, i) => selectedChanges.has(i))
-                  .map((c) => ({ location: c.location, new_parent: c.new_parent }))
-                applyHierarchyChanges(novelId, selected, rebuildResult.location_tiers)
-                  .then((res) => {
-                    setRebuildResult(null)
-                    setToast(`层级已更新: ${res.root_count} 个根节点`)
-                    setTimeout(() => setToast(null), 4000)
-                    // Reload entries to reflect new hierarchy
-                    setLoading(true)
-                    fetchEncyclopediaEntries(novelId, "location", "hierarchy")
-                      .then((data) => setEntries(data.entries))
-                      .finally(() => setLoading(false))
-                  })
-                  .catch(() => {
-                    setToast("应用变更失败")
-                    setTimeout(() => setToast(null), 4000)
-                  })
-                  .finally(() => setApplying(false))
-              }}
-            >
-              {applying ? "应用中..." : `应用 ${selectedChanges.size} 项变更`}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+function CAT_LABEL(cat: string): string {
+  return ({ person: "人物", location: "地点", item: "物品", org: "组织", concept: "概念" } as Record<string, string>)[cat] ?? cat
+}
+
+// ─── 词条卡片 ───────────────────────────────────────────────────────────────
+function EntryCard({ e, featured, onOpen }: {
+  e: Entry
+  featured?: boolean
+  onOpen: () => void
+}) {
+  const meta = CAT_META[e.type]
+  const count = e.chapter_count ?? 0
+  const last = e.last_chapter ?? e.first_chapter
+  if (featured) {
+    return (
+      <button
+        onClick={onOpen}
+        className="rounded-[10px] border border-[var(--c-border)] bg-[var(--c-surface)] p-3 text-left transition hover:-translate-y-px hover:shadow-lg hover:shadow-stone-900/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30"
+      >
+        <span className="flex items-center gap-2">
+          <span className="size-2 rounded-full" style={{ background: meta?.color }} />
+          <span className="min-w-0 flex-1 truncate font-display text-[15px] font-semibold text-stone-900">{e.name}</span>
+          <span className="rounded-full bg-[var(--c-brand-faint)] px-2 py-px text-[10px] font-medium text-emerald-700">主要</span>
+          <span className="shrink-0 rounded-full bg-[var(--c-surface-soft)] px-2 py-px text-[10px] text-stone-500">{meta?.label ?? e.type}</span>
+        </span>
+        <span className="mt-1 block truncate text-xs text-stone-500">{e.definition || "暂无描述"}</span>
+        <span className="mt-2 flex gap-3 text-[10.5px] text-stone-400">
+          <span>出场 <b className="font-medium text-stone-600">{count}</b> 章</span>
+          <span>首现 <b className="font-medium text-stone-600">第{e.first_chapter}章</b></span>
+          <span>最近 <b className="font-medium text-stone-600">第{last}章</b></span>
+        </span>
+      </button>
+    )
+  }
+  return (
+    <button
+      onClick={onOpen}
+      className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-2.5 text-left transition hover:border-[var(--c-brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30"
+    >
+      <span className="flex items-center gap-2">
+        <span className="size-[7px] shrink-0 rounded-full" style={{ background: meta?.color ?? "#a8a29e" }} />
+        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-stone-800">{e.name}</span>
+        <span className="shrink-0 rounded-full bg-[var(--c-surface-soft)] px-2 py-px text-[10px] text-stone-500">{meta?.label ?? e.type}</span>
+      </span>
+      <span className="mt-1 block truncate text-[11.5px] text-stone-500">{e.definition || "暂无描述"}</span>
+      <span className="mt-1.5 flex gap-2.5 text-[10px] text-stone-400">
+        <span>首现 第{e.first_chapter}章</span>
+        <span>出场 {count} 章</span>
+      </span>
+    </button>
+  )
+}
+
+// ─── 我的修正列表 ───────────────────────────────────────────────────────────
+function OverridesList({ overrides }: { overrides: EntityOverride[] }) {
+  if (overrides.length === 0) {
+    return (
+      <p className="rounded-xl border border-dashed border-[var(--c-border)] px-4 py-6 text-center text-sm text-stone-400">
+        还没有人工修正记录。在地图页的世界结构编辑器里合并别名、改名后，记录会出现在这里。
+      </p>
+    )
+  }
+  return (
+    <div className="overflow-hidden rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)]">
+      {overrides.map((o, i) => (
+        <div key={o.id} className={cn(
+          "flex items-center gap-3 px-4 py-2.5 text-xs",
+          i !== overrides.length - 1 && "border-b border-dashed border-[var(--c-border)]",
+        )}>
+          <span className="shrink-0 rounded-full bg-[var(--c-surface-soft)] px-2 py-px text-[10px] text-stone-500">
+            {OVERRIDE_LABELS[o.override_type] ?? o.override_type}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-stone-700">
+            {o.override_json.canonical ?? o.override_json.members?.join("、") ?? o.override_key}
+          </span>
+          <span className="shrink-0 text-[10px] text-stone-400">{o.created_at?.slice(0, 10)}</span>
+        </div>
+      ))}
     </div>
   )
 }
