@@ -17,6 +17,8 @@ export interface LLMEndpoint {
   updated_at: string;
   extraction_mode: string;
   protocol: LLMProtocol;
+  /** 该模型单次最大输出 tokens；null = 未配置（走后端全局兜底上限） */
+  max_output_tokens: number | null;
 }
 
 export interface LLMEndpointCreatePayload {
@@ -28,6 +30,7 @@ export interface LLMEndpointCreatePayload {
   is_active?: boolean;
   extraction_mode?: string;
   protocol?: LLMProtocol;
+  max_output_tokens?: number | null;
 }
 
 export interface LLMEndpointPatchPayload {
@@ -38,6 +41,8 @@ export interface LLMEndpointPatchPayload {
   api_key?: string;
   extraction_mode?: string;
   protocol?: LLMProtocol;
+  /** 0 = 清除配置（回退全局兜底上限）；缺失 = 不修改 */
+  max_output_tokens?: number | null;
 }
 
 export interface LLMTestResult {

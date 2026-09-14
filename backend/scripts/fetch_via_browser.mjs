@@ -42,7 +42,14 @@ function loadSavedCookies() {
   }
 }
 
-const browser = await chromium.launch({ headless: true });
+// playwright-core 不自带浏览器：优先用 playwright 管理的 Chromium，
+// 本机没有时退回系统 Chrome（channel: "chrome"），避免强制下载浏览器。
+let browser;
+try {
+  browser = await chromium.launch({ headless: true });
+} catch {
+  browser = await chromium.launch({ headless: true, channel: "chrome" });
+}
 try {
   const context = await browser.newContext({ userAgent: UA });
   // 有可用 cookie 时直接注入，跳过 challenge（快路径）
