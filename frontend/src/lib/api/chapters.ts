@@ -347,6 +347,11 @@ export function applyOutline(payload: {
   bible?: object;
   dna?: string;
   beats?: string;
+  /**
+   * 建书来源的创作快照 id。传了则由服务端在建书成功后**同事务**标记为 created，
+   * 不再依赖前端二次 PATCH（那条路要靠 localStorage 记住 id，丢了快照就永久卡 pending）。
+   */
+  draft_id?: number | null;
 }): Promise<{ story_id: number; chapter_count: number }> {
   return request('/api/ai/apply-outline', { method: 'POST', body: payload });
 }

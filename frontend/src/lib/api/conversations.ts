@@ -1,5 +1,5 @@
 /** AI 对话会话 API（按故事持久化）。*/
-import { request, streamSse } from './client';
+import { parseSseError, request, streamSse } from './client';
 
 export interface ConversationSummary {
   id: number;
@@ -104,13 +104,7 @@ export async function* streamConversationMessage(
       }
       yield { event: 'done', data: message, suggestSave };
     } else if (ev.event === 'error') {
-      let msg = ev.data;
-      try {
-        msg = JSON.parse(ev.data).message ?? ev.data;
-      } catch {
-        /* 兼容纯文本 */
-      }
-      yield { event: 'error', data: msg };
+      yield { event: 'error', data: parseSseError(ev.data) };
     }
   }
 }
