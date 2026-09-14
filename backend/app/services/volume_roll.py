@@ -125,7 +125,7 @@ async def generate_volume_beats(
     foreshadowing: str,
 ) -> str:
     """生成第 N 卷节拍表 Markdown；失败返回空串，不阻断写作。"""
-    from app.services.text_model import complete_chat
+    from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
 
     system = _VOLUME_BEATS_SYSTEM_TMPL.format(
         vol_label=vol_label,
@@ -142,7 +142,7 @@ async def generate_volume_beats(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
             cfg,
             timeout=600,
-            max_tokens=262144,
+            max_tokens=LONG_FORM_MAX_TOKENS,
         )
         return (raw or "").strip()
     except Exception as exc:  # 生成失败不阻断写作
@@ -288,7 +288,7 @@ async def generate_volume_outline(
     """生成该卷完整逐章大纲 [{n,name,summary}]。解析失败返回 None（跳过补全）。"""
     import json as _json
 
-    from app.services.text_model import complete_chat
+    from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
 
     system = _OUTLINE_SYSTEM.format(
         vol_label=vol_label,
@@ -304,7 +304,7 @@ async def generate_volume_outline(
             [{"role": "system", "content": system}, {"role": "user", "content": f"补全《{vol_label}》逐章大纲。"}],
             cfg,
             timeout=600,
-            max_tokens=262144,
+            max_tokens=LONG_FORM_MAX_TOKENS,
         )
         m = _JSON_OBJ_RE.search(raw or "")
         if not m:

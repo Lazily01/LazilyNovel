@@ -37,6 +37,31 @@ def _fresh_db():
     Base.metadata.drop_all(engine)
 
 
+@pytest.fixture(autouse=True)
+def _empty_analysis_facts(monkeypatch):
+    """Unit tests use only the SQLite writing DB; keep analyzer reads local."""
+    from app.services import memory_facts
+
+    async def empty_set(*args, **kwargs):
+        return set()
+
+    async def empty_list(*args, **kwargs):
+        return []
+
+    async def empty_world(*args, **kwargs):
+        return {}
+
+    async def empty_value(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(memory_facts, "get_chapter_participants", empty_set)
+    monkeypatch.setattr(memory_facts, "get_story_world_state", empty_world)
+    monkeypatch.setattr(memory_facts, "get_all_characters", empty_list)
+    monkeypatch.setattr(memory_facts, "get_character_profile", empty_value)
+    monkeypatch.setattr(memory_facts, "get_character_event_history", empty_list)
+    monkeypatch.setattr(memory_facts, "get_active_extraction", empty_value)
+
+
 def _mk_story(title: str = "测试小说") -> int:
     with SessionLocal() as db:
         story = Story(title=title, user_id=1)
@@ -52,6 +77,39 @@ def _ctx(story_id: int) -> RunContext[_ConvDeps]:
         model=TestModel(),
         usage=RunUsage(),
     )
+
+
+@pytest.mark.asyncio
+async def test_semantic_retrieval_awaits_async_embedding_service(monkeypatch):
+    from app.core.analysis_engine import ensure_analysis_engine_importable
+    from app.services.conversation_tools.retrieval import (
+        _semantic_chapters,
+        _semantic_entities,
+    )
+
+    ensure_analysis_engine_importable()
+    from src.services import embedding_service
+
+    calls = []
+
+    async def fake_entities(novel_id, query, n_results, entity_type):
+        calls.append(("entities", novel_id, query, n_results, entity_type))
+        return [{"name": "林墨", "type": "person", "document": "主角"}]
+
+    async def fake_chapters(novel_id, query, n_results):
+        calls.append(("chapters", novel_id, query, n_results))
+        return [{"chapter_num": 3, "document": "觉醒玄脉"}]
+
+    monkeypatch.setattr(embedding_service, "search_entities", fake_entities)
+    monkeypatch.setattr(embedding_service, "search_chapters", fake_chapters)
+    ctx = _ctx(7)
+
+    assert "林墨" in await _semantic_entities(ctx, "主角", "person")
+    assert "第3章" in await _semantic_chapters(ctx, "觉醒", 2)
+    assert calls == [
+        ("entities", "7", "主角", 3, "person"),
+        ("chapters", "7", "觉醒", 2),
+    ]
 
 
 def _chapter_rows(story_id: int) -> list[Chapter]:

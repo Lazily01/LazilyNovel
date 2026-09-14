@@ -330,6 +330,11 @@ async def get_story_world_state(story_id: int, last_n: int | None = None) -> dic
             "age_chapters": latest_chapter - last_ch if latest_chapter and last_ch else None,
         })
 
+    # 读时对账：蓝图里作者已标「已收」的伏笔，图谱侧按已收呈现（状态单一事实源）
+    from app.services.foreshadow_sync import reconcile_with_blueprint
+
+    foreshadowing = reconcile_with_blueprint(story_id, foreshadowing)
+
     conflicts: list[dict] = []
     recent_events: list[dict] = []
     concepts: list[dict] = []
@@ -507,7 +512,10 @@ async def get_foreshadowing_transitions(story_id: int) -> list[dict]:
 
 
 async def set_foreshadowing_status_manual(story_id: int, uuid: str, status: str) -> dict:
-    """作者手动判定伏笔状态：写入覆盖层，聚合时优先于自动状态。"""
+    """作者手动判定伏笔状态：写入覆盖层，聚合时优先于自动状态。
+
+    同时回写蓝图对应条目（状态单一事实源，见 foreshadow_sync）。
+    """
     novel_id = str(story_id)
     from src.db import entity_override_store
     from src.services.entity_aggregator import invalidate_cache
@@ -519,6 +527,10 @@ async def set_foreshadowing_status_manual(story_id: int, uuid: str, status: str)
         override_json={"status": status},
     )
     invalidate_cache(novel_id)
+
+    from app.services.foreshadow_sync import sync_status_to_blueprint
+
+    sync_status_to_blueprint(story_id, uuid, status)
     return {"ok": True, "old_status": None, "new_status": status}
 
 

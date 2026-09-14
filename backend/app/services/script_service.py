@@ -5,7 +5,7 @@ import re
 from collections.abc import AsyncGenerator
 
 from app.core.logging import get_logger
-from app.services.text_model import TextModelConfig, stream_with_system
+from app.services.text_model import LONG_FORM_MAX_TOKENS, TextModelConfig, stream_with_system
 
 logger = get_logger("services.script")
 
@@ -80,7 +80,7 @@ async def convert_to_script_stream(
         [{"role": "user", "content": user_content}],
         cfg,
         system_prompt=system_prompt,
-        max_tokens=262144,
+        max_tokens=LONG_FORM_MAX_TOKENS,
         # 剧本改编含情节取舍判断(质量优先)：保留思考，默认低强度预算。
     ):
         yield delta

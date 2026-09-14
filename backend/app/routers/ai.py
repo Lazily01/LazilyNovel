@@ -24,7 +24,10 @@ from app.schemas.ai import AIAssistIn, AIChatIn, AIInlineCompleteIn, ImportNovel
 from app.schemas.chapter import ChatMessageIn
 from app.services.style_service import format_style_for_prompt
 from app.services.chapter_text import count_content_words
+from app.services import generation_job_service
+from app.models.generation_job import GenerationJobKind, GenerationJobStatus
 from app.services.text_model import (
+    LONG_FORM_MAX_TOKENS,
     TextModelConfig,
     chat_stream,
     generate_novel,
@@ -423,11 +426,20 @@ _GEN_OUTLINE_SYSTEM = """你是一位资深网文策划编辑。根据用户的�
 def gen_outline(
     payload: GenOutlineIn,
     cfg: TextModelConfig = Depends(get_text_config),
+    user: User = Depends(get_current_user),
 ):
     """一句话+5要素 → 概要+大纲（SSE 流式返回 JSON）。"""
     prompt = payload.prompt.strip()
     if not prompt:
         raise BadRequest("需求不能为空")
+
+    # 任务账本：关掉弹窗后任务在后台续跑，Feed 可见进度/结果（静默失败不影响生成）
+    job_id = generation_job_service.start_job(
+        GenerationJobKind.plan_novel, user.id,
+        title=(payload.title.strip() or prompt)[:60],
+    )
+    job_chars = 0
+    job_flushed = 0
 
     parts: list[str] = [f"创作需求：{prompt}"]
     if payload.genre:
@@ -464,15 +476,35 @@ def gen_outline(
     user_content = "\n".join(parts)
 
     async def gen():
-        async for delta in stream_with_system(
-            [{"role": "user", "content": user_content}],
-            cfg,
-            system_prompt=_GEN_OUTLINE_SYSTEM,
-            max_tokens=262144,
-            # 全书规划是构思核心(质量优先)：保留思考，默认低强度预算(2048)，
-            # 不再禁用——思考对故事结构/一致性有实际增益。
-        ):
-            yield sse_event("delta", delta)
+        nonlocal job_chars, job_flushed
+        try:
+            async for delta in stream_with_system(
+                [{"role": "user", "content": user_content}],
+                cfg,
+                system_prompt=_GEN_OUTLINE_SYSTEM,
+                max_tokens=LONG_FORM_MAX_TOKENS,
+                # 全书规划是构思核心(质量优先)：保留思考，默认低强度预算(2048)，
+                # 不再禁用——思考对故事结构/一致性有实际增益。
+            ):
+                job_chars += len(delta)
+                if job_chars - job_flushed >= 2000:
+                    job_flushed = job_chars
+                    generation_job_service.update_job(job_id, chars=job_chars)
+                yield sse_event("delta", delta)
+            generation_job_service.finish_job(
+                job_id, GenerationJobStatus.succeeded, chars=job_chars,
+            )
+        except GeneratorExit:
+            # 用户取消（关弹窗/断开）：任务账本标记取消，生成器正常关闭
+            generation_job_service.finish_job(
+                job_id, GenerationJobStatus.cancelled, chars=job_chars,
+            )
+            raise
+        except Exception as exc:
+            generation_job_service.finish_job(
+                job_id, GenerationJobStatus.failed, chars=job_chars, error=str(exc),
+            )
+            raise
         yield sse_event("done", "")
 
     return sse_response(gen())
@@ -571,7 +603,7 @@ def gen_revise(
             messages,
             cfg,
             system_prompt=_GEN_REVISE_SYSTEM,
-            max_tokens=262144,
+            max_tokens=LONG_FORM_MAX_TOKENS,
             # 改稿=编辑判断(质量优先)：保留思考，默认低强度预算。
         ):
             yield sse_event("delta", delta)
@@ -755,6 +787,11 @@ class ApplyOutlineIn(BaseModel):
     bible: dict = {}  # 故事圣经（主角卡/核心冲突/世界观规则/配角/伏笔计划）
     dna: str = ""    # 向导已生成的角色DNA档案（原文）；空则服务端生成
     beats: str = ""  # 向导已生成的情绪节拍表（原文）；空则服务端生成
+    # 建书来源的创作快照 id（向导/扫榜各自的云端草稿）。
+    # 传了就由**本端点在建书成功后同事务标记为 created** —— 不依赖前端
+    # 二次 PATCH，因为那条路要靠 localStorage 记住 draftId，一旦丢失
+    # （清缓存/换标签页/刷新）快照就永远卡在 pending（2026-09-12 实测 12 条全 pending）。
+    draft_id: int | None = None
 
 
 @router.post("/ai/apply-outline")
@@ -798,6 +835,33 @@ async def apply_outline(
         bp_volumes=bp_volumes,
         length_type=story.length_type or "long",
     )
+
+    # 建书成功后，在同一请求内把来源创作快照标记为已建书。
+    #
+    # 为什么放服务端而不是让前端再发一次 PATCH：前端那条路依赖 localStorage
+    # 记住 draftId（App.tsx 读 LS_KEYS.genWizardDraftId / MarketFlow 用 draftId），
+    # 一旦 localStorage 丢失（清缓存/换标签页/刷新），建书照常成功但快照永远卡在
+    # pending —— 首页「创作动态」会持续堆积"未完成"记录，用户以为什么都没建成。
+    # 2026-09-12 实测：/api/story-drafts 12 条全部 pending，含同一本书的 3 条重复草稿。
+    if payload.draft_id:
+        try:
+            from app.models.story_draft import StoryDraft
+
+            draft = (
+                db.query(StoryDraft)
+                .filter(StoryDraft.id == payload.draft_id, StoryDraft.user_id == user.id)
+                .first()
+            )
+            if draft is not None:
+                draft.status = "created"
+                draft.story_id = story.id
+                db.commit()
+                logger.info("创作快照 %s 已标记 created → story %s", draft.id, story.id)
+            else:
+                logger.warning("创作快照不存在或不属于当前用户: draft_id=%s", payload.draft_id)
+        except Exception:  # noqa: BLE001 — 标记失败不得影响建书本身
+            db.rollback()
+            logger.warning("标记创作快照失败（不影响建书）: draft_id=%s", payload.draft_id, exc_info=True)
 
     # chapter_count：实际落库章数（规划与实体分离——只建第 1 章，规划在大纲/蓝图）
     from shared.models.chapter import Chapter as ChapterModelCount
