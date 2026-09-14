@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 副笔 · 对话面板 UX 四方向预览</title>
+<style>
+  :root {
+    --paper: #faf7f2; --ink: #292524; --ink-soft: #57534e; --ink-mute: #a8a29e;
+    --verm: #b91c1c; --verm-ink: #7c2d12; --verm-faint: #fbf0ec;
+    --line: #e7e2d9; --card: #ffffff;
+    --serif: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+    --sans: -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+    --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+    --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #f1ede6; color: var(--ink); font-family: var(--sans); padding: 28px 20px 60px; }
+  .page { max-width: 1360px; margin: 0 auto; }
+  .page-head { margin-bottom: 22px; }
+  .page-head h1 { font-family: var(--serif); font-size: 26px; font-weight: 700; letter-spacing: 0.02em; }
+  .page-head .sub { margin-top: 6px; font-size: 13px; color: var(--ink-soft); }
+  .page-head .note { display: inline-block; margin-top: 10px; font-size: 12px; color: var(--ink-mute); border-left: 3px solid var(--line); padding-left: 8px; }
+
+  /* ── 方向网格：桌面 2×2，移动单列 ── */
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+  @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+  .dir {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 18px 18px 14px; display: flex; flex-direction: column; gap: 12px;
+  }
+  .dir-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .dir-id { font-family: var(--serif); font-size: 22px; font-weight: 700; color: var(--ink); }
+  .dir-name { font-size: 15px; font-weight: 700; }
+  .dir-tag { font-size: 11px; color: var(--ink-soft); background: #f4f1ea; border-radius: 99px; padding: 2px 9px; }
+  .dir-rec { font-size: 11px; font-weight: 700; color: #fff; background: #168a5f; border-radius: 99px; padding: 2px 9px; }
+  .dir-meta { font-size: 12px; line-height: 1.65; color: var(--ink-soft); }
+  .dir-meta b { color: var(--ink); }
+
+  /* mockup 舞台 */
+  .stage {
+    border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+    background: var(--paper); height: 560px; position: relative;
+  }
+  .stage > * { position: absolute; inset: 0; }
+
+  /* ════════ A 守案头 · 暖纸书案（现状结构，只修层级） ════════ */
+  .da { display: flex; flex-direction: column; background: var(--paper); font-family: var(--sans); }
+  .da-bar { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line); background: #fdfbf7; }
+  .da-seal { width: 22px; height: 22px; border-radius: 6px; background: var(--verm-faint); border: 1px solid rgb(185 28 28 / 18%); display: grid; place-items: center; font-family: var(--serif); font-size: 11px; font-weight: 700; color: var(--verm); }
+  .da-title { font-size: 12px; font-weight: 700; }
+  .da-sub { font-size: 10px; color: var(--ink-mute); }
+  .da-tabs { margin-left: auto; display: flex; gap: 4px; font-size: 11px; }
+  .da-tab { padding: 3px 10px; border-radius: 6px; color: var(--ink-soft); }
+  .da-tab.on { background: var(--verm-faint); color: var(--verm); font-weight: 700; }
+  .da-flow { flex: 1; overflow: hidden; padding: 14px 14px 10px; display: flex; flex-direction: column; gap: 12px; }
+  .da-quote { align-self: flex-end; max-width: 86%; background: var(--verm-faint); border: 1px solid rgb(185 28 28 / 14%); border-left: 3px solid var(--verm); border-radius: 4px 10px 10px 4px; padding: 6px 9px; font-size: 10px; color: var(--verm-ink); line-height: 1.5; }
+  .da-user { align-self: flex-end; max-width: 86%; background: #f2ede2; border: 1px solid var(--line); border-radius: 10px 10px 3px 10px; padding: 7px 11px; font-size: 12px; line-height: 1.6; }
+  .da-ai { max-width: 92%; }
+  .da-who { font-size: 9px; letter-spacing: 0.16em; color: var(--verm); font-weight: 700; margin-bottom: 4px; }
+  .da-ai-body { font-family: var(--serif); font-size: 12px; line-height: 1.75; color: var(--verm-ink); }
+  .da-tools { margin-top: 6px; font-size: 10px; color: var(--ink-mute); display: flex; align-items: center; gap: 5px; }
+  .da-tools .tick { color: #168a5f; font-weight: 700; }
+  .da-artifact { border: 1px solid rgb(185 28 28 / 22%); background: #fff; border-radius: 8px; padding: 9px 11px; display: flex; align-items: center; gap: 9px; }
+  .da-artifact .a-icon { width: 24px; height: 24px; border-radius: 6px; background: var(--verm); color: #fff; display: grid; place-items: center; font-family: var(--serif); font-size: 11px; font-weight: 700; flex-shrink: 0; }
+  .da-artifact .a-main { flex: 1; min-width: 0; }
+  .da-artifact .a-t { font-size: 11px; font-weight: 700; }
+  .da-artifact .a-s { font-size: 10px; color: var(--ink-mute); }
+  .da-artifact .a-undo { font-size: 10px; font-weight: 700; color: var(--verm); border: 1px solid rgb(185 28 28 / 30%); border-radius: 6px; padding: 3px 8px; flex-shrink: 0; }
+  .da-report { border: 1px solid #d6e5dd; background: #f4faf7; border-radius: 8px; padding: 8px 11px; font-size: 10px; line-height: 1.6; color: #24513c; }
+  .da-report b { font-size: 11px; }
+  .da-comp { border-top: 1px solid var(--line); background: #fdfbf7; padding: 9px 12px 10px; }
+  .da-chips { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+  .da-chip { font-size: 10px; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--line); background: #fff; color: var(--ink-soft); }
+  .da-chip.hot { border-color: rgb(185 28 28 / 30%); color: var(--verm); background: var(--verm-faint); font-weight: 600; }
+  .da-input { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 9px; background: #fff; padding: 7px 10px; }
+  .da-input .ph { flex: 1; font-size: 11px; color: var(--ink-mute); }
+  .da-send { width: 24px; height: 24px; border-radius: 7px; background: var(--verm); color: #fff; display: grid; place-items: center; font-size: 11px; }
+
+  /* ════════ B 指挥台 · 上下文条 + 工件架（结构重塑）★推荐 ════════ */
+  .db { display: flex; flex-direction: column; background: var(--paper); font-family: var(--sans); }
+  .db-head { padding: 10px 12px 8px; border-bottom: 4px double rgb(35 33 29 / 45%); background: #fdfbf7; }
+  .db-row1 { display: flex; align-items: center; gap: 8px; }
+  .db-title { font-family: var(--serif); font-size: 14px; font-weight: 700; }
+  .db-tabs { margin-left: auto; display: flex; gap: 4px; font-size: 11px; }
+  .db-tab { padding: 3px 10px; border-radius: 6px; color: var(--ink-soft); }
+  .db-tab.on { background: var(--verm-faint); color: var(--verm); font-weight: 700; }
+  /* 上下文条：AI 眼里有什么，一眼可见 */
+  .db-ctx { margin-top: 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 10px; }
+  .db-ctx .lbl { color: var(--ink-mute); letter-spacing: 0.1em; }
+  .db-pill { padding: 2px 8px; border-radius: 99px; background: #f1ecdf; border: 1px solid var(--line); color: var(--ink-soft); }
+  .db-pill.on { background: var(--verm-faint); border-color: rgb(185 28 28 / 25%); color: var(--verm-ink); font-weight: 600; }
+  .db-pill.plus { border-style: dashed; color: var(--ink-mute); }
+  /* 工件架：重要产物钉住，不随流冲走 */
+  .db-rack { display: flex; gap: 7px; padding: 9px 12px; border-bottom: 1px solid var(--line); background: #f7f3ea; overflow: hidden; }
+  .db-rack .lbl-v { writing-mode: vertical-rl; font-size: 8px; letter-spacing: 0.3em; color: var(--ink-mute); margin-right: 2px; }
+  .db-card { flex: 1; min-width: 0; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
+  .db-card.done { border-left: 3px solid #168a5f; }
+  .db-card.rep { border-left: 3px solid #b98a08; }
+  .db-card .c-t { font-size: 10px; font-weight: 700; }
+  .db-card .c-s { font-size: 9px; color: var(--ink-mute); margin-top: 1px; }
+  .db-card .c-score { font-family: var(--mono); font-size: 12px; font-weight: 700; color: #8a6d07; }
+  .db-flow { flex: 1; overflow: hidden; padding: 12px 14px; display: flex; flex-direction: column; gap: 11px; }
+  .db-user { align-self: flex-end; max-width: 86%; background: #f2ede2; border: 1px solid var(--line); border-radius: 10px 10px 3px 10px; padding: 7px 11px; font-size: 12px; line-height: 1.6; }
+  .db-ai-body { font-family: var(--serif); font-size: 12px; line-height: 1.75; color: var(--verm-ink); }
+  .db-ai-body .hd { font-weight: 700; }
+  .db-trace { margin-top: 5px; font-size: 10px; color: var(--ink-mute); }
+  .db-trace .tick { color: #168a5f; }
+  .db-ask { border-top: 1px dashed var(--line); margin-top: 3px; padding-top: 6px; font-size: 10px; color: var(--verm); font-weight: 600; }
+  .db-comp { border-top: 1px solid var(--line); background: #fdfbf7; padding: 9px 12px 10px; }
+  .db-actions { display: flex; gap: 6px; margin-bottom: 8px; }
+  .db-act { font-size: 10px; font-weight: 600; padding: 4px 10px; border-radius: 7px; border: 1px solid var(--line); background: #fff; color: var(--ink-soft); }
+  .db-act.pri { background: var(--verm); border-color: var(--verm); color: #fff; }
+  .db-input { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 9px; background: #fff; padding: 7px 10px; }
+  .db-input .ph { flex: 1; font-size: 11px; color: var(--ink-mute); }
+  .db-send { width: 24px; height: 24px; border-radius: 7px; background: var(--verm); color: #fff; display: grid; place-items: center; font-size: 11px; }
+
+  /* ════════ C 工件工作流 · 冷白极简（理想方案） ════════ */
+  .dc { display: flex; flex-direction: column; background: #fcfcfd; font-family: var(--sans); color: #1c1c21; }
+  .dc-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid #ececf0; background: #fff; }
+  .dc-title { font-size: 13px; font-weight: 700; letter-spacing: -0.01em; }
+  .dc-model { font-size: 10px; color: #83838c; border: 1px solid #e4e4e9; border-radius: 99px; padding: 2px 8px; }
+  .dc-new { margin-left: auto; font-size: 11px; font-weight: 600; color: #5b5bd6; }
+  .dc-flow { flex: 1; overflow: hidden; padding: 16px 16px 10px; display: flex; flex-direction: column; gap: 14px; }
+  .dc-user { align-self: flex-end; max-width: 84%; background: #5b5bd6; color: #fff; border-radius: 12px 12px 4px 12px; padding: 8px 12px; font-size: 12px; line-height: 1.6; }
+  .dc-ai { max-width: 100%; }
+  .dc-ai p { font-size: 12px; line-height: 1.7; color: #3f3f46; }
+  .dc-art { margin-top: 9px; border: 1px solid #e4e4e9; border-radius: 12px; background: #fff; overflow: hidden; box-shadow: 0 1px 2px rgb(20 20 25 / 4%); }
+  .dc-art-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid #f0f0f4; }
+  .dc-doc { width: 26px; height: 30px; border: 1.5px solid #c9c9d4; border-radius: 4px; position: relative; flex-shrink: 0; }
+  .dc-doc::before { content: ''; position: absolute; left: 4px; right: 4px; top: 6px; height: 2px; background: #dcdce4; box-shadow: 0 6px 0 #dcdce4, 0 12px 0 #dcdce4; }
+  .dc-art-t { font-size: 12px; font-weight: 700; }
+  .dc-art-s { font-size: 10px; color: #83838c; font-family: var(--mono); }
+  .dc-art-badge { margin-left: auto; font-size: 10px; font-weight: 700; color: #168a5f; background: #e8f5ee; border-radius: 99px; padding: 2px 8px; }
+  .dc-art-prev { padding: 9px 12px; font-family: var(--serif); font-size: 11px; line-height: 1.8; color: #52525b; background: #fafafc; border-bottom: 1px solid #f0f0f4; }
+  .dc-art-acts { display: flex; gap: 6px; padding: 8px 12px; }
+  .dc-btn { font-size: 11px; font-weight: 600; padding: 5px 11px; border-radius: 7px; border: 1px solid #e4e4e9; background: #fff; color: #3f3f46; }
+  .dc-btn.pri { background: #5b5bd6; border-color: #5b5bd6; color: #fff; }
+  .dc-score { display: flex; align-items: center; gap: 10px; margin-top: 9px; border: 1px solid #e4e4e9; border-radius: 12px; padding: 10px 12px; background: #fff; }
+  .dc-ring { width: 34px; height: 34px; border-radius: 50%; background: conic-gradient(#168a5f 0 85%, #ececf0 85% 100%); display: grid; place-items: center; flex-shrink: 0; }
+  .dc-ring i { width: 24px; height: 24px; border-radius: 50%; background: #fff; display: grid; place-items: center; font-style: normal; font-family: var(--mono); font-size: 9px; font-weight: 700; color: #168a5f; }
+  .dc-score .s-t { font-size: 11px; font-weight: 700; }
+  .dc-score .s-s { font-size: 10px; color: #83838c; line-height: 1.5; }
+  .dc-comp { border-top: 1px solid #ececf0; background: #fff; padding: 12px 14px 12px; }
+  .dc-box { border: 1px solid #e4e4e9; border-radius: 12px; background: #fafafc; padding: 10px 12px 8px; }
+  .dc-box .ph { font-size: 12px; color: #a1a1aa; }
+  .dc-comp-row { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
+  .dc-mini { font-size: 10px; color: #71717a; border: 1px solid #e4e4e9; border-radius: 7px; padding: 3px 9px; background: #fff; }
+  .dc-send { margin-left: auto; width: 26px; height: 26px; border-radius: 8px; background: #1c1c21; color: #fff; display: grid; place-items: center; font-size: 12px; }
+
+  /* ════════ D 眉批流 · 报纸编辑风（非聊天隐喻） ════════ */
+  .dd { display: flex; flex-direction: column; background: #f8f5ef; font-family: var(--serif); color: #26221c; }
+  .dd-head { padding: 10px 14px 8px; border-bottom: 3px double #b9b2a4; display: flex; align-items: baseline; gap: 10px; }
+  .dd-mast { font-size: 17px; font-weight: 700; letter-spacing: 0.08em; }
+  .dd-date { font-size: 10px; color: #8d8574; letter-spacing: 0.2em; }
+  .dd-dial { margin-left: auto; display: flex; gap: 5px; font-family: var(--sans); }
+  .dd-act { font-size: 10px; border: 1px solid #cfc8b8; background: #fffdf9; color: #5c5546; padding: 3px 9px; border-radius: 3px; }
+  .dd-act.pri { background: #26221c; color: #f8f5ef; border-color: #26221c; }
+  .dd-flow { flex: 1; overflow: hidden; padding: 4px 16px 10px; }
+  .dd-note { padding: 12px 0 10px; border-bottom: 1px solid #e3dccb; }
+  .dd-note .who { font-size: 10px; letter-spacing: 0.25em; color: #8d8574; margin-bottom: 5px; font-family: var(--sans); }
+  .dd-note .txt { font-size: 13px; line-height: 1.9; }
+  .dd-mark { box-shadow: inset 0 -7px 0 rgb(185 28 28 / 14%); }
+  .dd-mu { padding: 13px 0 11px; border-bottom: 1px solid #e3dccb; }
+  .dd-mu .who { color: var(--verm); font-weight: 700; }
+  .dd-mu .txt { font-size: 13px; line-height: 1.95; text-align: justify; }
+  .dd-mu .txt::first-letter { font-size: 150%; font-weight: 700; }
+  .dd-verdict { margin: 10px 0 0; border-top: 2px solid #26221c; border-bottom: 1px solid #b9b2a4; padding: 7px 0; display: flex; align-items: baseline; gap: 10px; font-family: var(--sans); }
+  .dd-verdict .v-k { font-size: 10px; letter-spacing: 0.2em; color: #8d8574; }
+  .dd-verdict .v-v { font-size: 12px; font-weight: 700; }
+  .dd-verdict .v-s { font-size: 10px; color: #8d8574; }
+  .dd-comp { border-top: 3px double #b9b2a4; background: #fffdf9; padding: 10px 16px 12px; font-family: var(--sans); }
+  .dd-line { display: flex; align-items: baseline; gap: 8px; border-bottom: 1.5px solid #26221c; padding-bottom: 5px; }
+  .dd-line .ph { flex: 1; font-size: 12px; color: #a89f8c; }
+  .dd-hint { margin-top: 7px; font-size: 10px; color: #8d8574; }
+  .dd-hint b { color: #5c5546; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="page-head">
+    <h1>AI 副笔 · 对话面板重设计</h1>
+    <p class="sub">读取为：写作工具的功能型侧栏，面向单用户网文作者，延续「书案·朱批」纸墨语言——四个方向轴级差异：布局（卡片流 / 指挥台 / 工件流 / 批注排版）× 字体（宋体点缀 / 无衬线 chrome / 纯无衬线 / 报纸衬线）× 色彩（暖纸朱 / 暖纸墨绿 / 冷白紫 / 米白黑白红）。</p>
+    <p class="note">这是设计方向样机，用于选择视觉与交互气质，不是最终页面；选定（或混搭）后才进入正式实现。按 1–4 或点各卡按钮选择。</p>
+  </div>
+
+  <div class="grid">
+
+    <!-- ═══ A ═══ -->
+    <div class="dir" data-design-option="A" data-name="守案头">
+      <div class="dir-head">
+        <span class="dir-id">A</span><span class="dir-name">守案头</span>
+        <span class="dir-tag">渐进优化 · 最小改动</span>
+      </div>
+      <div class="stage"><div class="da">
+        <div class="da-bar">
+          <span class="da-seal">副</span>
+          <span><div class="da-title">AI 副笔</div><div class="da-sub">许三观卖血记 · 第 3 章</div></span>
+          <span class="da-tabs"><span class="da-tab on">对话</span><span class="da-tab">记忆</span></span>
+        </div>
+        <div class="da-flow">
+          <div class="da-quote">引用 38 字：「他看到许玉兰坐在家门口择菜，忽然觉得这个女人和他命里相连。」</div>
+          <div class="da-user">这段放在第 3 章结尾合适吗？</div>
+          <div class="da-ai">
+            <div class="da-who">副笔 · 朱批</div>
+            <div class="da-ai-body">合适，但「命里相连」是作者在说话，不是许三观在想。建议落到具体动作：让他多站一会儿，把瓜子钱数了两遍——账比命更许三观。</div>
+            <div class="da-tools"><span class="tick">✓</span> 已查：本章正文 · 人物动机（2 次工具 · 2.1s，点开看过程）</div>
+          </div>
+          <div class="da-report"><b>一致性自检 8.5 / 10</b> · 时间线无冲突；「林芬芳」第 4 章提前出场一次，建议挪到第 5 章。</div>
+          <div class="da-artifact">
+            <span class="a-icon">稿</span>
+            <span class="a-main"><span class="a-t">第 4 章草稿已入库 · 3,024 字</span><br><span class="a-s">误写入可撤销，正文在左侧编辑器</span></span>
+            <span class="a-undo">撤销</span>
+          </div>
+        </div>
+        <div class="da-comp">
+          <div class="da-chips">
+            <span class="da-chip hot">写下一章</span>
+            <span class="da-chip">自检本章</span>
+            <span class="da-chip">续写一段</span>
+          </div>
+          <div class="da-input"><span class="ph">输入问题或指令…</span><span class="da-send">↑</span></div>
+        </div>
+      </div></div>
+      <p class="dir-meta"><b>只修层级不动骨架</b>：工具过程折叠成一行可展开的小字；写入确认升级为显眼的确认条（撤销永远在）；建议 chip 一键直发；删除会话加确认层。视觉与现状完全同源。<b>代价</b>：身份分裂的根本问题没解决，流会继续变长。</p>
+    </div>
+
+    <!-- ═══ B ═══ -->
+    <div class="dir" data-design-option="B" data-name="指挥台">
+      <div class="dir-head">
+        <span class="dir-id">B</span><span class="dir-name">指挥台</span>
+        <span class="dir-tag">结构重塑 · 推荐</span>
+        <span class="dir-rec">推荐</span>
+      </div>
+      <div class="stage"><div class="db">
+        <div class="db-head">
+          <div class="db-row1">
+            <span class="db-title">副笔 · 指挥台</span>
+            <span class="db-tabs"><span class="db-tab on">对话</span><span class="db-tab">记忆</span></span>
+          </div>
+          <div class="db-ctx">
+            <span class="lbl">上下文</span>
+            <span class="db-pill on">第 3 章 · 4,518 字</span>
+            <span class="db-pill on">引用 1 段</span>
+            <span class="db-pill">记忆 29 人 · 伏笔 41 待收</span>
+            <span class="db-pill plus">+ 点开看 AI 眼中的全文</span>
+          </div>
+        </div>
+        <div class="db-rack">
+          <span class="lbl-v">工件</span>
+          <div class="db-card done"><div class="c-t">第 4 章草稿 ✓</div><div class="c-s">3,024 字 · 已入库 · 可撤销</div></div>
+          <div class="db-card rep"><div class="c-t">一致性自检 <span class="c-score">8.5</span></div><div class="c-s">1 处出场顺序建议</div></div>
+        </div>
+        <div class="db-flow">
+          <div class="db-user">这段放在第 3 章结尾合适吗？</div>
+          <div class="db-ai-body">
+            <span class="hd">合适，但</span>「命里相连」是作者在说话，不是许三观在想。建议落到具体动作：让他多站一会儿，把瓜子钱数了两遍——账比命更许三观。
+            <div class="db-trace"><span class="tick">✓</span> 本章正文 · 人物动机（2 次工具）</div>
+            <div class="db-ask">要不要我按这个方向改写结尾？↵ 发「改」即动手</div>
+          </div>
+        </div>
+        <div class="db-comp">
+          <div class="db-actions">
+            <span class="db-act pri">写下一章</span>
+            <span class="db-act">续写一段</span>
+            <span class="db-act">自检本章</span>
+          </div>
+          <div class="db-input"><span class="ph">指挥副笔，或直接聊剧情…</span><span class="db-send">↑</span></div>
+        </div>
+      </div></div>
+      <p class="dir-meta"><b>一切围绕「章」重组</b>：顶部上下文条让你随时知道 AI 知道什么（正文/引用/记忆，可点开核对）；「工件架」把草稿、报告钉在流之上，永远可见、永远可撤销；消息流只留结论和下一步建议。<b>代价</b>：改动量中等，工件架在窄屏需要收敛成一行。</p>
+    </div>
+
+    <!-- ═══ C ═══ -->
+    <div class="dir" data-design-option="C" data-name="工作流">
+      <div class="dir-head">
+        <span class="dir-id">C</span><span class="dir-name">工作流</span>
+        <span class="dir-tag">理想方案 · 工件主导</span>
+      </div>
+      <div class="stage"><div class="dc">
+        <div class="dc-head">
+          <span class="dc-title">副笔</span>
+          <span class="dc-model">glm-4.7 · 只管编排</span>
+          <span class="dc-new">＋ 新对话</span>
+        </div>
+        <div class="dc-flow">
+          <div class="dc-user">这一章的核心冲突是什么？顺便把下一章写了。</div>
+          <div class="dc-ai">
+            <p>核心冲突是<b>「体面」与「生存」的第一次正面相撞</b>：许三观要用最体面的说辞（香火、倒插门）完成一桩最不体面的交易——买婚。下一章已按大纲写好：</p>
+            <div class="dc-art">
+              <div class="dc-art-head">
+                <span class="dc-doc"></span>
+                <span><div class="dc-art-t">第 4 章 · 一乐</div><div class="dc-art-s">3,024 字 · 9 段</div></span>
+                <span class="dc-art-badge">已过自检 8.5</span>
+              </div>
+              <div class="dc-art-prev">许三观把三十七块钱数了三遍，才放进许玉兰的枕头底下。他说：「这钱不是卖血的钱，是家里过日子的钱。」——虽然两个都是。</div>
+              <div class="dc-art-acts">
+                <span class="dc-btn pri">采用入库</span>
+                <span class="dc-btn">重写</span>
+                <span class="dc-btn">只当草稿</span>
+              </div>
+            </div>
+            <div class="dc-score">
+              <span class="dc-ring"><i>8.5</i></span>
+              <span><div class="s-t">一致性自检 · 时间线通过</div><div class="s-s">林芬芳出场顺序与大纲相差 1 章，已标注位置。</div></span>
+            </div>
+          </div>
+        </div>
+        <div class="dc-comp">
+          <div class="dc-box">
+            <div class="ph">继续指挥，或随便聊…</div>
+            <div class="dc-comp-row"><span class="dc-mini">风格：纸墨</span><span class="dc-mini">@ 正文</span><span class="dc-send">↑</span></div>
+          </div>
+        </div>
+      </div></div>
+      <p class="dir-meta"><b>每条回复都产出可操作工件</b>：章节卡带预览和「采用 / 重写 / 丢弃」，报告卡带分数环——对话只是手段，工件才是产物。冷白极简、无衬线，脱离书案隐喻自成一体。<b>代价</b>：与全站纸墨气质割裂，工作量最大，适合作为长期愿景。</p>
+    </div>
+
+    <!-- ═══ D ═══ -->
+    <div class="dir" data-design-option="D" data-name="眉批流">
+      <div class="dir-head">
+        <span class="dir-id">D</span><span class="dir-name">眉批流</span>
+        <span class="dir-tag">反向思路 · 非聊天隐喻</span>
+      </div>
+      <div class="stage"><div class="dd">
+        <div class="dd-head">
+          <span class="dd-mast">朱批</span>
+          <span class="dd-date">癸卯 · 第三章</span>
+          <span class="dd-dial"><span class="dd-act pri">写下一章</span><span class="dd-act">续写</span><span class="dd-act">自检</span></span>
+        </div>
+        <div class="dd-flow">
+          <div class="dd-note">
+            <div class="who">作者 · 纸签</div>
+            <div class="txt">这段放在第 3 章结尾合适吗？<span class="dd-mark">「命里相连」</span>这句我自己有点疑。</div>
+          </div>
+          <div class="dd-mu">
+            <div class="who">朱批</div>
+            <div class="txt">你的疑是对的。「命里相连」是作者越权替人物抒情——许三观不识几个字，他心里的命，是瓜子钱、是蚕茧、是被子裹得紧不紧。删掉这句，让他多站一会儿，数两遍口袋里的钱。账比命更许三观。</div>
+            <div class="dd-verdict">
+              <span class="v-k">判</span><span class="v-v">可留，删一句</span>
+              <span class="v-s">出处 · 本章正文 + 人物动机档案</span>
+            </div>
+          </div>
+          <div class="dd-mu" style="border-bottom:none">
+            <div class="who">朱批 · 又批</div>
+            <div class="txt">结尾若停在「他把最好的一批蚕茧留给了她」，与第 1 章根龙送桂花茧子暗合，卖血人求姻缘，全是一个路数。要不要我改一稿？</div>
+          </div>
+        </div>
+        <div class="dd-comp">
+          <div class="dd-line"><span class="ph">批一段，或写一行字…</span><span>↵</span></div>
+          <div class="dd-hint">选中正文任意一句，<b>朱批即落</b>；输入「写下一章」直接开工。</div>
+        </div>
+      </div></div>
+      <p class="dir-meta"><b>抛弃聊天隐喻，做成批注</b>：作者写纸签、副笔落朱批，衬线直排式阅读，判词置顶，红笔只做勾画。最有「写作伴侣」的味道，与纸墨气质最贴合。<b>代价</b>：长对话的扫描效率不如气泡，工具过程的展示需要另设计；最冒险。</p>
+    </div>
+
+  </div>
+</div>
+</body>
+</html>

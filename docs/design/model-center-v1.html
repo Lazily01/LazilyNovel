@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>模型中心 — 预览 v1</title>
+<style>
+  /* ── 设计 token：与 LazilyNovel index.css「温暖编辑部」主题一致 ── */
+  :root {
+    --c-bg: #f6f2e9;
+    --c-surface: #fdfcf7;
+    --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf;
+    --c-text: #23211d;
+    --c-text-soft: #6b6557;
+    --c-text-faint: #a89e86;
+    --c-brand: #10b981;
+    --c-brand-deep: #047857;   /* 文本级品牌色（对比度达标） */
+    --c-brand-faint: #ecfdf5;
+    --c-danger: #ef4444;
+    --c-warning: #b45309;
+    --radius: 8px;
+    --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+    --font-sans: 'PingFang SC', 'HarmonyOS Sans', 'Inter', system-ui, sans-serif;
+    --shadow-sm: 0 1px 2px 0 rgb(35 33 29 / 0.05);
+    --shadow-md: 0 4px 8px -2px rgb(35 33 29 / 0.07);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-font-smoothing: antialiased; }
+  body {
+    font-family: var(--font-sans);
+    background: var(--c-bg);
+    color: var(--c-text);
+    font-size: 15px;
+    line-height: 1.7;
+  }
+  .icon { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7;
+          fill: none; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+
+  /* ── 页头 ── */
+  .page { max-width: 960px; margin: 0 auto; padding: 48px 32px 96px; }
+  .eyebrow {
+    font-size: 12px; letter-spacing: 0.08em; color: var(--c-text-faint);
+    display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
+  }
+  .eyebrow .sep { opacity: .5; }
+  h1 {
+    font-family: var(--font-display);
+    font-size: 32px; font-weight: 600; line-height: 1.35; letter-spacing: 0;
+  }
+  .page-desc { color: var(--c-text-soft); max-width: 65ch; margin-top: 8px; }
+  .header-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+
+  /* ── 通用：区块 ── */
+  section { margin-top: 56px; }
+  .section-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+  .section-head h2 {
+    font-family: var(--font-display); font-size: 22px; font-weight: 600; line-height: 1.4;
+  }
+  .section-head .count { font-size: 13px; color: var(--c-text-faint); letter-spacing: 0.01em; }
+  .section-desc { color: var(--c-text-soft); font-size: 14px; margin-bottom: 20px; max-width: 65ch; }
+
+  /* ── 按钮 ── */
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-family: var(--font-sans); font-size: 14px; letter-spacing: 0.02em;
+    padding: 8px 16px; border-radius: var(--radius); border: 1px solid transparent;
+    cursor: pointer; background: none; line-height: 1.5;
+  }
+  .btn:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: 2px; }
+  .btn-primary { background: var(--c-brand); color: #fff; }
+  .btn-primary:hover { background: var(--c-brand-deep); }
+  .btn-ghost { border-color: var(--c-border); color: var(--c-text); background: var(--c-surface); }
+  .btn-ghost:hover { background: var(--c-surface-soft); }
+
+  /* ── 端点卡片区 ── */
+  .template-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .template-chip {
+    font-size: 13px; letter-spacing: 0.01em; padding: 5px 12px;
+    border: 1px solid var(--c-border); border-radius: 999px;
+    background: var(--c-surface); color: var(--c-text-soft); cursor: pointer;
+  }
+  .template-chip:hover { color: var(--c-text); border-color: var(--c-text-faint); }
+  .template-chip:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: 2px; }
+  .template-row .tpl-label { font-size: 13px; color: var(--c-text-faint); align-self: center; margin-right: 4px; }
+
+  .endpoint-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+  .endpoint-card {
+    background: var(--c-surface); border: 1px solid var(--c-border);
+    border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow-sm);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .endpoint-card.is-default { border-color: var(--c-brand); box-shadow: var(--shadow-md); }
+  .endpoint-top { display: flex; align-items: center; gap: 10px; }
+  .endpoint-top .name { font-weight: 550; font-size: 15px; }
+  .badge {
+    font-size: 12px; letter-spacing: 0.02em; padding: 1px 9px; border-radius: 999px;
+    background: var(--c-surface-soft); color: var(--c-text-soft);
+  }
+  .badge-default { background: var(--c-brand-faint); color: var(--c-brand-deep); font-weight: 550; }
+  .badge-protocol { font-family: ui-monospace, 'SF Mono', monospace; font-size: 11px; }
+  .endpoint-model {
+    font-family: ui-monospace, 'SF Mono', monospace; font-size: 13px;
+    color: var(--c-text-soft); letter-spacing: 0;
+  }
+  .endpoint-meta { font-size: 13px; color: var(--c-text-faint); }
+  .endpoint-actions { display: flex; gap: 8px; margin-top: 6px; }
+  .endpoint-actions .btn { padding: 5px 12px; font-size: 13px; }
+  .endpoint-actions .spacer { flex: 1; }
+
+  .endpoint-card.add-card {
+    border-style: dashed; align-items: center; justify-content: center;
+    color: var(--c-text-faint); min-height: 132px; box-shadow: none; cursor: pointer;
+    background: transparent;
+  }
+  .endpoint-card.add-card:hover { color: var(--c-text); border-color: var(--c-text-faint); }
+
+  /* ── 任务路由表 ── */
+  .route-group { margin-bottom: 28px; }
+  .route-group-title {
+    font-size: 13px; letter-spacing: 0.06em; color: var(--c-text-faint);
+    margin-bottom: 8px; display: flex; align-items: center; gap: 8px;
+  }
+  .route-group-title::after { content: ""; flex: 1; height: 1px; background: var(--c-border); }
+  .route-table { width: 100%; border-collapse: collapse; background: var(--c-surface);
+                 border: 1px solid var(--c-border); border-radius: var(--radius); overflow: hidden; }
+  .route-row { border-bottom: 1px solid var(--c-border); }
+  .route-row:last-child { border-bottom: none; }
+  .route-row td { padding: 13px 18px; vertical-align: middle; }
+  .route-task { font-weight: 550; font-size: 14px; white-space: nowrap; }
+  .route-hint { color: var(--c-text-soft); font-size: 13px; line-height: 1.5; }
+  .route-select-cell { width: 300px; }
+  .route-select {
+    width: 100%; font-family: var(--font-sans); font-size: 14px;
+    padding: 7px 12px; border: 1px solid var(--c-border); border-radius: var(--radius);
+    background: var(--c-surface); color: var(--c-text); cursor: pointer;
+  }
+  .route-select.follow { color: var(--c-text-soft); }
+  .route-select:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: 1px; }
+  .route-note { font-size: 13px; color: var(--c-text-faint); margin-top: 12px; display: flex; gap: 6px; align-items: flex-start; }
+
+  /* ── 诊断区 ── */
+  .diag-list { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius); }
+  .diag-row { display: flex; align-items: center; gap: 14px; padding: 13px 18px; border-bottom: 1px solid var(--c-border); }
+  .diag-row:last-child { border-bottom: none; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .dot-ok { background: var(--c-brand); }
+  .dot-warn { background: var(--c-warning); }
+  .dot-err { background: var(--c-danger); }
+  .diag-name { font-weight: 550; font-size: 14px; min-width: 140px; }
+  .diag-status { font-size: 13px; color: var(--c-text-soft); flex: 1; }
+  .diag-latency { font-family: ui-monospace, 'SF Mono', monospace; font-size: 13px; color: var(--c-text-soft); }
+  .diag-actions .btn { padding: 4px 12px; font-size: 13px; }
+
+  .footnote {
+    margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--c-border);
+    font-size: 13px; color: var(--c-text-faint); display: flex; align-items: center; gap: 8px;
+  }
+
+  @media (max-width: 720px) {
+    .endpoint-grid { grid-template-columns: 1fr; }
+    .route-select-cell { width: 180px; }
+    .route-hint { display: none; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+
+  <!-- ── 页头 ── -->
+  <header class="header-row">
+    <div>
+      <p class="eyebrow">设置 <span class="sep">/</span> MODEL HUB</p>
+      <h1>模型中心</h1>
+      <p class="page-desc">管理你接入的 LLM 端点，并为每个任务指定用哪个模型——便宜模型做规划和检测，强模型写正文。未指定的任务自动跟随默认端点。</p>
+    </div>
+    <button class="btn btn-primary">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>
+      添加端点
+    </button>
+  </header>
+
+  <!-- ── 一、端点管理 ── -->
+  <section aria-labelledby="sec-endpoints">
+    <div class="section-head">
+      <h2 id="sec-endpoints">端点管理</h2>
+      <span class="count">4 个端点</span>
+    </div>
+    <p class="section-desc">一个端点 = 一家模型服务的一个接入配置（地址 + 模型 + 密钥）。文本端点中有一个是「默认」，即所有未单独指定模型的任务使用它。</p>
+
+    <div class="template-row">
+      <span class="tpl-label">快速填入：</span>
+      <button class="template-chip">DeepSeek</button>
+      <button class="template-chip">通义千问</button>
+      <button class="template-chip">火山豆包</button>
+      <button class="template-chip">Kimi</button>
+      <button class="template-chip">Ollama 本机</button>
+      <button class="template-chip">自定义</button>
+    </div>
+
+    <div class="endpoint-grid">
+      <div class="endpoint-card is-default">
+        <div class="endpoint-top">
+          <span class="name">DeepSeek 官方</span>
+          <span class="badge badge-default">默认</span>
+          <span class="badge badge-protocol">openai</span>
+        </div>
+        <span class="endpoint-model">deepseek-chat · V3.2</span>
+        <span class="endpoint-meta">密钥已加密保存 · 上次测试 2 分钟前</span>
+        <div class="endpoint-actions">
+          <button class="btn btn-ghost">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+            测试连接
+          </button>
+          <span class="spacer"></span>
+          <button class="btn btn-ghost">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+            编辑
+          </button>
+        </div>
+      </div>
+
+      <div class="endpoint-card">
+        <div class="endpoint-top">
+          <span class="name">通义千问</span>
+          <span class="badge badge-protocol">openai</span>
+        </div>
+        <span class="endpoint-model">qwen-max</span>
+        <span class="endpoint-meta">密钥已加密保存 · 上次测试昨天</span>
+        <div class="endpoint-actions">
+          <button class="btn btn-ghost">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+            测试连接
+          </button>
+          <span class="spacer"></span>
+          <button class="btn btn-ghost">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+            编辑
+          </button>
+        </div>
+      </div>
+
+      <div class="endpoint-card">
+        <div class="endpoint-top">
+          <span class="name">Claude 官方</span>
+          <span class="badge badge-protocol">anthropic</span>
+        </div>
+        <span class="endpoint-model">claude-sonnet-4-5</span>
+        <span class="endpoint-meta">密钥已加密保存 · 尚未测试</span>
+        <div class="endpoint-actions">
+          <button class="btn btn-ghost">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+            测试连接
+          </button>
+          <span class="spacer"></span>
+          <button class="btn btn-ghost">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+            编辑
+          </button>
+        </div>
+      </div>
+
+      <button class="endpoint-card add-card">
+        <svg class="icon" viewBox="0 0 24 24" style="width:20px;height:20px;margin-bottom:4px;"><path d="M5 12h14M12 5v14"/></svg>
+        添加端点
+      </button>
+    </div>
+  </section>
+
+  <!-- ── 二、任务路由 ── -->
+  <section aria-labelledby="sec-routing">
+    <div class="section-head">
+      <h2 id="sec-routing">任务路由</h2>
+      <span class="count">10 个任务槽位</span>
+    </div>
+    <p class="section-desc">为每个任务指定端点。正文类任务建议用强模型，规划和检测类任务用便宜快速的模型即可。</p>
+
+    <div class="route-group">
+      <p class="route-group-title">写作任务</p>
+      <table class="route-table">
+        <tbody>
+          <tr class="route-row">
+            <td><span class="route-task">AI 对话</span></td>
+            <td><span class="route-hint">写作页右侧助手，多轮对话编排</span></td>
+            <td class="route-select-cell">
+              <label class="sr-only" for="sel-agent" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">AI 对话使用的端点</label>
+              <select id="sel-agent" class="route-select">
+                <option selected>DeepSeek 官方</option>
+                <option>通义千问</option>
+                <option>Claude 官方</option>
+                <option>跟随默认端点</option>
+              </select>
+            </td>
+          </tr>
+          <tr class="route-row">
+            <td><span class="route-task">节拍规划</span></td>
+            <td><span class="route-hint">章节节拍卡生成，结构化输出</span></td>
+            <td class="route-select-cell">
+              <select id="sel-beats" class="route-select follow" aria-label="节拍规划使用的端点">
+                <option selected>跟随默认端点</option>
+                <option>DeepSeek 官方</option>
+                <option>通义千问</option>
+                <option>Claude 官方</option>
+              </select>
+            </td>
+          </tr>
+          <tr class="route-row">
+            <td><span class="route-task">正文写作</span></td>
+            <td><span class="route-hint">逐章生成正文，建议强模型</span></td>
+            <td class="route-select-cell">
+              <select id="sel-write" class="route-select" aria-label="正文写作使用的端点">
+                <option>Claude 官方</option>
+                <option selected>通义千问</option>
+                <option>DeepSeek 官方</option>
+                <option>跟随默认端点</option>
+              </select>
+            </td>
+          </tr>
+          <tr class="route-row">
+            <td><span class="route-task">修订打磨</span></td>
+            <td><span class="route-hint">章内润色与机械修订</span></td>
+            <td class="route-select-cell">
+              <select id="sel-revise" class="route-select follow" aria-label="修订打磨使用的端点">
+                <option selected>跟随默认端点</option>
+                <option>DeepSeek 官方</option>
+                <option>通义千问</option>
+                <option>Claude 官方</option>
+              </select>
+            </td>
+          </tr>
+          <tr class="route-row">
+            <td><span class="route-task">检测验收</span></td>
+            <td><span class="route-hint">章节完成后的一致性检查</span></td>
+            <td class="route-select-cell">
+              <select id="sel-check" class="route-select follow" aria-label="检测验收使用的端点">
+                <option selected>跟随默认端点</option>
+                <option>DeepSeek 官方</option>
+                <option>通义千问</option>
+                <option>Claude 官方</option>
+              </select>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="route-group">
+      <p class="route-group-title">分析任务（分析引擎）</p>
+      <table class="route-table">
+        <tbody>
+          <tr class="route-row">
+            <td><span class="route-task">章节事实抽取</span></td>
+            <td><span class="route-hint">人物 / 事件 / 场景结构化提取，用量最大</span></td>
+            <td class="route-select-cell">
+              <select class="route-select follow" aria-label="章节事实抽取使用的端点">
+                <option selected>跟随默认端点</option>
+                <option>DeepSeek 官方</option>
+                <option>通义千问</option>
+                <option>Claude 官方</option>
+              </select>
+            </td>
+          </tr>
+          <tr class="route-row">
+            <td><span class="route-task">实体预扫描</span></td>
+            <td><span class="route-hint">章节实体分类与预合并</span></td>
+            <td class="route-select-cell">
+              <select class="route-select follow" aria-label="实体预扫描使用的端点">
+                <option selected>跟随默认端点</option>
+                <option>DeepSeek 官方</option>
+                <option>通义千问</option>
+                <option>Claude 官方</option>
+              </select>
+            </td>
+          </tr>
+          <tr class="route-row">
+            <td><span class="route-task">世界观构建</span></td>
+            <td><span class="route-hint">世界观层级生成与修订</span></td>
+            <td class="route-select-cell">
+              <select class="route-select" aria-label="世界观构建使用的端点">
+                <option selected>通义千问</option>
+                <option>DeepSeek 官方</option>
+                <option>Claude 官方</option>
+                <option>跟随默认端点</option>
+              </select>
+            </td>
+          </tr>
+          <tr class="route-row">
+            <td><span class="route-task">地理层级分析</span></td>
+            <td><span class="route-hint">L1-L3 地理实体归类与合并</span></td>
+            <td class="route-select-cell">
+              <select class="route-select follow" aria-label="地理层级分析使用的端点">
+                <option selected>跟随默认端点</option>
+                <option>DeepSeek 官方</option>
+                <option>通义千问</option>
+                <option>Claude 官方</option>
+              </select>
+            </td>
+          </tr>
+          <tr class="route-row">
+            <td><span class="route-task">大纲生成</span></td>
+            <td><span class="route-hint">从事实库生成全书大纲</span></td>
+            <td class="route-select-cell">
+              <select class="route-select follow" aria-label="大纲生成使用的端点">
+                <option selected>跟随默认端点</option>
+                <option>DeepSeek 官方</option>
+                <option>通义千问</option>
+                <option>Claude 官方</option>
+              </select>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p class="route-note">
+      <svg class="icon" viewBox="0 0 24 24" style="flex-shrink:0;margin-top:3px;"><path d="M12 9v4m0 4h.01M10.3 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.7 3.86a2 2 0 0 0-3.4 0z"/></svg>
+      显示「跟随默认端点」的任务使用上方标记为「默认」的文本端点；修改默认端点后所有跟随任务即时生效，无需逐个改。
+    </p>
+  </section>
+
+  <!-- ── 三、连通诊断 ── -->
+  <section aria-labelledby="sec-diag">
+    <div class="section-head">
+      <h2 id="sec-diag">连通诊断</h2>
+    </div>
+    <p class="section-desc">一键测试所有端点的连通性与延迟，配置完不用挨个点。</p>
+
+    <div class="diag-list">
+      <div class="diag-row">
+        <span class="dot dot-ok" aria-hidden="true"></span>
+        <span class="diag-name">DeepSeek 官方</span>
+        <span class="diag-status">正常 · 文本补全 / 流式 / JSON 提取均通过</span>
+        <span class="diag-latency">412ms</span>
+        <span class="diag-actions"><button class="btn btn-ghost">重新测试</button></span>
+      </div>
+      <div class="diag-row">
+        <span class="dot dot-ok" aria-hidden="true"></span>
+        <span class="diag-name">通义千问</span>
+        <span class="diag-status">正常 · 建议将提取模式切换为 json_schema</span>
+        <span class="diag-latency">683ms</span>
+        <span class="diag-actions"><button class="btn btn-ghost">重新测试</button></span>
+      </div>
+      <div class="diag-row">
+        <span class="dot dot-warn" aria-hidden="true"></span>
+        <span class="diag-name">Claude 官方</span>
+        <span class="diag-status">未测试</span>
+        <span class="diag-latency">—</span>
+        <span class="diag-actions"><button class="btn btn-ghost">重新测试</button></span>
+      </div>
+    </div>
+  </section>
+
+  <p class="footnote">
+    <svg class="icon" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
+    API Key 加密存储于服务端，界面中不可回显；端点与路由配置按用户隔离。
+  </p>
+
+</main>
+</body>
+</html>

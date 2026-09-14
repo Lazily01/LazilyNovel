@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>工作台 v4 · 打开就是稿纸 — UX 重做原型</title>
+<style>
+  :root {
+    --hv2-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --hv2-amber: #b45309;
+    --hv2-amber-faint: #fdf3e3;
+    --c-bg: #f6f2e9;
+    --c-surface: #fdfcf7;
+    --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf;
+    --c-border-strong: #d5ccb6;
+    --c-text: #23211d;
+    --c-text-soft: #6b6557;
+    --c-text-mute: #a49d8c;
+    --c-brand: #10b981;
+    --c-brand-hover: #059669;
+    --c-brand-faint: #ecfdf5;
+    --c-brand-brown: #8a5a32;
+    --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
+    --font-body: -apple-system, 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: var(--font-body);
+    background: linear-gradient(180deg, var(--c-bg) 0%, var(--c-surface-soft) 100%);
+    color: var(--c-text); min-height: 100vh;
+  }
+  button { font-family: inherit; cursor: pointer; }
+  kbd {
+    font-family: var(--font-body); font-size: 10px; color: var(--c-text-mute);
+    border: 1px solid var(--c-border-strong); border-bottom-width: 2px; border-radius: 5px;
+    padding: 1px 5px; background: var(--c-surface);
+  }
+  .shell { max-width: 1240px; margin: 0 auto; padding: 26px 36px 70px; }
+
+  /* ── 顶栏：一行，不占视觉重量 ── */
+  .top { display: flex; align-items: baseline; gap: 14px; margin-bottom: 18px; }
+  .top .greet { font-family: var(--font-display); font-size: 19px; font-weight: 900; }
+  .top .greet em { font-style: normal; color: var(--c-brand-hover); }
+  .top .date { font-size: 12px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
+  .top .streak { margin-left: auto; font-size: 12px; color: var(--c-text-soft); display: inline-flex; gap: 14px; align-items: baseline; }
+  .top .streak b { font-family: var(--font-display); font-size: 16px; color: var(--hv2-amber); font-variant-numeric: tabular-nums; }
+
+  /* ── 主网格：稿纸占主位（视觉权重 ~65%） ── */
+  .grid { display: grid; grid-template-columns: 1fr 330px; gap: 22px; align-items: start; }
+
+  /* ═══ 稿纸卡：页面主角 ═══ */
+  .ms {
+    border: 1px solid var(--c-border-strong); border-radius: 4px 16px 16px 4px;
+    background:
+      repeating-linear-gradient(transparent 0 33px, rgb(35 33 29 / 0.045) 33px 34px),
+      var(--c-surface);
+    box-shadow: 0 2px 6px rgb(35 33 29 / 0.06), 0 18px 44px rgb(35 33 29 / 0.1);
+    padding: 26px 30px 22px 34px; position: relative; cursor: pointer;
+    animation: viewin .55s var(--hv2-ease) both;
+    transition: transform .3s var(--hv2-ease), box-shadow .3s var(--hv2-ease);
+  }
+  .ms:hover { transform: translateY(-2px); box-shadow: 0 4px 10px rgb(35 33 29 / 0.08), 0 24px 54px rgb(35 33 29 / 0.13); }
+  /* 左侧装订边 */
+  .ms::before { content: ''; position: absolute; left: 14px; top: 0; bottom: 0; width: 1px; background: rgb(180 83 9 / 0.22); }
+  .ms::after { content: ''; position: absolute; left: 10px; top: 0; bottom: 0; width: 3px; border-radius: 3px; background: linear-gradient(180deg, var(--hv2-amber), rgb(180 83 9 / 0.25)); opacity: .55; }
+  @keyframes viewin { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+
+  .ms-eyebrow { font-size: 10.5px; letter-spacing: 0.32em; color: var(--c-brand-brown); margin-bottom: 10px; display: flex; align-items: center; gap: 10px; }
+  .ms-eyebrow .ago { letter-spacing: 0.02em; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
+  .ms h1 {
+    font-family: var(--font-display); font-size: 27px; font-weight: 900; line-height: 1.3;
+    display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
+  }
+  .ms h1 .chap { font-size: 13px; font-weight: 700; color: var(--c-text-mute); font-family: var(--font-body); }
+  .ms-meta { margin-top: 4px; font-size: 11.5px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
+
+  /* 正文：稿纸排版（衬线 + 首行缩进 + 行高对齐横线） */
+  .ms-body {
+    margin-top: 16px;
+    font-family: var(--font-display);
+    font-size: 14.5px; line-height: 34px; color: var(--c-text-soft);
+    text-indent: 2em; text-align: justify;
+  }
+  .ms-body .mark {
+    background: linear-gradient(180deg, transparent 55%, rgb(180 83 9 / 0.16) 55%);
+    color: var(--c-text); border-radius: 2px; padding: 0 2px;
+  }
+  .caret {
+    display: inline-block; width: 2px; height: 15px; margin-left: 2px; vertical-align: -2px;
+    background: var(--c-brand-hover); animation: blink 1.1s steps(1) infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  .ms-actions { margin-top: 18px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .btn-primary {
+    display: inline-flex; align-items: center; gap: 9px; border: none; border-radius: 11px;
+    padding: 11px 22px; font-size: 13.5px; font-weight: 700; color: #fff;
+    background: linear-gradient(150deg, var(--c-brand-hover), var(--c-brand));
+    box-shadow: 0 2px 8px rgb(5 150 105 / 0.3); transition: transform .22s var(--hv2-ease), box-shadow .22s var(--hv2-ease);
+  }
+  .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 5px 16px rgb(5 150 105 / 0.35); }
+  .btn-ghost {
+    display: inline-flex; align-items: center; gap: 7px; border-radius: 11px; padding: 10px 16px;
+    font-size: 12.5px; font-weight: 600; color: var(--c-text-soft);
+    background: var(--c-surface); border: 1px solid var(--c-border); transition: all .2s var(--hv2-ease);
+  }
+  .btn-ghost:hover { color: var(--c-text); border-color: var(--c-border-strong); transform: translateY(-1px); }
+  .ms-actions .hint { margin-left: auto; font-size: 11px; color: var(--c-text-mute); display: inline-flex; gap: 5px; align-items: center; }
+
+  /* ═══ 书架：书脊（竖排书名），按活跃度分组 ═══ */
+  .sec-h { display: flex; align-items: baseline; gap: 10px; margin: 26px 2px 12px; }
+  .sec-h .t { font-family: var(--font-display); font-size: 14.5px; font-weight: 900; letter-spacing: .08em; }
+  .sec-h .n { font-size: 11.5px; color: var(--c-text-mute); }
+  .sec-h .more { margin-left: auto; font-size: 12px; color: var(--c-brand-hover); font-weight: 700; cursor: pointer; }
+
+  .shelfrow { display: flex; gap: 18px; flex-wrap: wrap; }
+  .shelfgroup { display: flex; flex-direction: column; gap: 8px; }
+  .shelfgroup .gl { font-size: 10.5px; font-weight: 700; letter-spacing: .1em; color: var(--c-text-mute); display: flex; align-items: center; gap: 6px; }
+  .shelfgroup .gl .dot { width: 6px; height: 6px; border-radius: 50%; }
+  .spines { display: flex; gap: 7px; align-items: flex-end; padding: 10px 12px 0; border-bottom: 3px solid var(--c-border-strong); border-radius: 2px; min-height: 150px; }
+  .spine {
+    width: 36px; border-radius: 4px 4px 0 0; position: relative; cursor: pointer;
+    display: flex; justify-content: center; padding: 12px 0 10px;
+    box-shadow: inset -3px 0 5px rgb(0 0 0 / 0.18), 2px 0 4px rgb(35 33 29 / 0.15);
+    transition: transform .22s var(--hv2-ease), margin-top .22s var(--hv2-ease);
+  }
+  .spine:hover { transform: translateY(-8px); }
+  .spine::before { content: ''; position: absolute; left: 5px; top: 0; bottom: 0; width: 1px; background: rgb(255 255 255 / 0.22); }
+  .spine .st {
+    writing-mode: vertical-rl; font-family: var(--font-display); font-weight: 900;
+    font-size: 12.5px; color: #f3ead6; letter-spacing: 0.14em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 110px;
+  }
+  .spine .sdot { position: absolute; bottom: -3px; left: 50%; transform: translateX(-50%); width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--c-surface); }
+  .spine-tip {
+    position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%) translateY(4px);
+    background: rgb(35 33 29 / 0.95); color: #f6f2e9; font-size: 11.5px; line-height: 1.6;
+    padding: 7px 11px; border-radius: 9px; white-space: nowrap; opacity: 0; pointer-events: none;
+    transition: all .18s var(--hv2-ease); z-index: 5;
+  }
+  .spine-tip b { font-family: var(--font-display); }
+  .spine:hover .spine-tip { opacity: 1; transform: translateX(-50%); }
+
+  /* ═══ 右栏 ═══ */
+  .rail { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 20px; }
+  .rcard { border: 1px solid var(--c-border); border-radius: 14px; background: var(--c-surface); box-shadow: 0 1px 2px rgb(35 33 29 / 0.04); }
+  .create { border-color: rgb(5 150 105 / .3); background: linear-gradient(165deg, var(--c-surface) 60%, var(--c-brand-faint)); }
+  .create .h { display: flex; align-items: center; gap: 7px; padding: 15px 16px 0; font-family: var(--font-display); font-size: 13px; font-weight: 900; color: var(--c-brand-hover); }
+  .cmdbar {
+    margin: 10px 14px 0; display: flex; align-items: center; gap: 8px;
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 12px; padding: 8px 8px 8px 12px;
+    transition: border-color .2s var(--hv2-ease), box-shadow .3s var(--hv2-ease);
+  }
+  .cmdbar:focus-within { border-color: var(--c-brand); box-shadow: 0 0 0 3px rgb(16 185 129 / 0.12); }
+  .cmdbar input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; font-size: 12.5px; color: var(--c-text); }
+  .cmdbar input::placeholder { color: var(--c-text-mute); }
+  .cmdbar .send { flex-shrink: 0; width: 28px; height: 28px; border-radius: 8px; border: none; background: linear-gradient(150deg, var(--c-brand-hover), var(--c-brand)); color: #fff; display: grid; place-items: center; font-size: 14px; transition: transform .2s var(--hv2-ease); }
+  .cmdbar .send:hover { transform: translateX(2px); }
+  .create .tip { padding: 8px 16px 13px; font-size: 10.5px; color: var(--c-text-mute); }
+  .create .tip b { color: var(--c-brand-brown); }
+
+  .rcard .rh { display: flex; align-items: center; gap: 7px; padding: 13px 16px 2px; font-size: 10.5px; font-weight: 800; letter-spacing: .1em; color: var(--c-text-mute); }
+  .ritem { display: flex; align-items: center; gap: 9px; padding: 10px 16px; font-size: 12px; color: var(--c-text-soft); }
+  .ritem + .ritem { border-top: 1px dashed var(--c-border); }
+  .ritem .ic { flex-shrink: 0; width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; font-size: 12px; background: var(--c-surface-soft); }
+  .ritem .lb { flex: 1; min-width: 0; line-height: 1.55; }
+  .ritem .lb small { display: block; font-size: 10.5px; color: var(--c-text-mute); }
+  .ritem .go { flex-shrink: 0; font-size: 11px; font-weight: 700; color: var(--c-brand-hover); background: var(--c-brand-faint); border: 1px solid rgb(5 150 105 / .25); padding: 3px 11px; border-radius: 999px; transition: all .18s var(--hv2-ease); }
+  .ritem .go:hover { transform: translateY(-1px); box-shadow: 0 3px 8px rgb(5 150 105 / .18); }
+  .ritem .go.amber { color: var(--hv2-amber); background: var(--hv2-amber-faint); border-color: rgb(180 83 9 / .3); }
+  .ritem .bar { flex-shrink: 0; width: 54px; height: 5px; border-radius: 99px; background: var(--c-surface-soft); border: 1px solid var(--c-border); overflow: hidden; }
+  .ritem .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--c-brand), var(--c-brand-hover)); }
+  .ritem .pct { flex-shrink: 0; font-size: 11px; color: var(--c-brand-hover); font-variant-numeric: tabular-nums; width: 30px; text-align: right; }
+
+  /* toast / 原型工具条 */
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 99; background: rgb(35 33 29 / 0.94); color: #f6f2e9; font-size: 12.5px; padding: 10px 18px; border-radius: 10px; box-shadow: 0 8px 30px rgb(35 33 29 / 0.3); animation: viewin .3s var(--hv2-ease) both; }
+  .proto-bar { position: fixed; bottom: 20px; right: 20px; z-index: 90; display: flex; gap: 8px; align-items: center; background: rgb(35 33 29 / 0.92); color: #f6f2e9; border-radius: 12px; padding: 9px 12px; font-size: 12px; box-shadow: 0 6px 24px rgb(35 33 29 / 0.25); }
+  .proto-bar b { color: #cfc8b6; font-weight: 600; margin-right: 2px; }
+  .proto-bar button { border: 1px solid rgb(246 242 233 / 0.25); background: transparent; color: #f6f2e9; border-radius: 8px; padding: 5px 12px; font-size: 12px; }
+  .proto-bar button.on, .proto-bar button:hover { background: #f6f2e9; color: #23211d; }
+
+  /* 空状态 */
+  .empty { text-align: center; padding: 90px 0 60px; animation: viewin .5s var(--hv2-ease) both; }
+  .empty h1 { font-family: var(--font-display); font-size: clamp(26px, 3.4vw, 36px); font-weight: 900; line-height: 1.5; }
+  .empty h1 em { font-style: normal; color: var(--c-brand-hover); position: relative; }
+  .empty h1 em::after { content: ''; position: absolute; left: 0; right: 0; bottom: 4px; height: 7px; background: var(--c-brand-faint); border-radius: 2px; z-index: -1; }
+  .empty p { margin: 14px 0 22px; font-size: 13px; color: var(--c-text-soft); }
+  [hidden] { display: none !important; }
+
+  @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } .rail { position: static; } }
+</style>
+</head>
+<body>
+<div class="shell">
+  <!-- 顶栏：一行解决问候+状态 -->
+  <div class="top">
+    <span class="greet" id="greetLine">晚上好，<em>笔还热着</em>。</span>
+    <span class="date" id="dateLabel">9 月 5 日 · 周五</span>
+    <span class="streak">
+      <span>今天 <b>4,200</b> 字</span>
+      <span>连续 <b>6</b> 天</span>
+    </span>
+  </div>
+
+  <div class="grid" id="mainGrid">
+    <!-- ═══ 左：稿纸主位 + 书架 ═══ -->
+    <div>
+      <!-- 稿纸卡：整卡可点，回答"我写到哪了" -->
+      <div class="ms" onclick="toast('原型示意：进入 /story/12?chapter=84 并定位停笔段')" tabindex="0"
+           onkeydown="if(event.key==='Enter')toast('原型示意：进入 /story/12?chapter=84 并定位停笔段')">
+        <div class="ms-eyebrow">继续写 · 律政之王：开局反杀天价索赔 <span class="ago">· 昨晚 23:40 停在这里</span></div>
+        <h1>第 84 章 法槌落下之前 <span class="chap">2,050 / 2,200 字 · 只差一段收尾</span></h1>
+        <div class="ms-meta">都市 · 84 章 · 18.6 万字 · 今日目标 2 章还剩 1 章</div>
+        <div class="ms-body">
+          <p>合议庭休庭的铃声响起时，旁听席上没有一个人起身。所有人都盯着原告席上的刘大江，等待他的律师团给出回应。<span class="mark">法槌落下的前一秒，刘大江的律师团齐刷刷站了起来——陈律注意到，为首那人手里的文件夹，正是三年前冤案里失踪的那一份。<span class="caret"></span></span></p>
+        </div>
+        <div class="ms-actions">
+          <button class="btn-primary" onclick="event.stopPropagation();toast('原型示意：进入写作页，光标已在段尾')">继续写 <kbd style="background:rgb(255 255 255 / .18);border-color:rgb(255 255 255 / .3);color:#fff;">↵</kbd></button>
+          <button class="btn-ghost" onclick="event.stopPropagation();toast('原型示意：打开世界观 /world/12')">世界观 · 12 位角色</button>
+          <span class="hint">整卡可点 · <kbd>↵</kbd> 直接进</span>
+        </div>
+      </div>
+
+      <!-- 书架：书脊 + 活跃度分组 -->
+      <div class="sec-h"><span class="t">书架</span><span class="n">6 部作品</span><span class="more" onclick="toast('原型示意：全部作品管理')">管理 →</span></div>
+      <div class="shelfrow" id="shelfRow"></div>
+    </div>
+
+    <!-- ═══ 右：创作 + 今天的事 ═══ -->
+    <div class="rail">
+      <div class="rcard create">
+        <div class="h">✦ 一句话创作</div>
+        <div class="cmdbar">
+          <input id="cmdInput" placeholder="描述你的故事，回车进入向导…">
+          <button class="send" onclick="toast('原型示意：打开建书向导（无强制过场）')">→</button>
+        </div>
+        <div class="tip"><b>Tab</b> 补全灵感 · 题材在向导里选，不再默认「都市」</div>
+      </div>
+
+      <!-- 今天的事：产品智能（记忆/一致性）变成可行动清单 -->
+      <div class="rcard">
+        <div class="rh">今天的事</div>
+        <div class="ritem">
+          <span class="ic">⏳</span>
+          <span class="lb">回收伏笔「加密硬盘的来源」<small>第 58 章埋下 · 已 26 章未提</small></span>
+          <button class="go amber" onclick="toast('原型示意：打开伏笔面板并定位')">去处理</button>
+        </div>
+        <div class="ritem">
+          <span class="ic">📰</span>
+          <span class="lb">扫榜候选已生成<small>《诗仙，诗圣，镇国公！》对标</small></span>
+          <button class="go" onclick="toast('原型示意：进入市场拍板页')">去建书</button>
+        </div>
+        <div class="ritem">
+          <span class="ic">🧠</span>
+          <span class="lb">《长安厨事》记忆分析中<small>第 12/36 章</small></span>
+          <span class="bar"><i style="width:33%"></i></span>
+          <span class="pct">33%</span>
+        </div>
+        <div class="ritem">
+          <span class="ic">✓</span>
+          <span class="lb" style="color:var(--c-text-mute)">《律政之王》记忆已同步</span>
+          <span class="pct" style="color:var(--c-text-mute);width:auto;">1 小时前</span>
+        </div>
+      </div>
+
+      <!-- 年历：一行迷你条，不再占一个 section -->
+      <div class="rcard">
+        <div class="rh">近 7 天</div>
+        <div style="display:flex;align-items:flex-end;gap:5px;height:44px;padding:8px 16px 14px;">
+          <i style="flex:1;height:30%;background:var(--c-border-strong);border-radius:3px 3px 0 0;"></i>
+          <i style="flex:1;height:55%;background:var(--c-border-strong);border-radius:3px 3px 0 0;"></i>
+          <i style="flex:1;height:40%;background:var(--c-border-strong);border-radius:3px 3px 0 0;"></i>
+          <i style="flex:1;height:70%;background:var(--c-border-strong);border-radius:3px 3px 0 0;"></i>
+          <i style="flex:1;height:45%;background:var(--c-border-strong);border-radius:3px 3px 0 0;"></i>
+          <i style="flex:1;height:85%;background:var(--c-brand);opacity:.55;border-radius:3px 3px 0 0;"></i>
+          <i style="flex:1;height:100%;background:var(--c-brand);border-radius:3px 3px 0 0;" title="今天 4,200 字"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 空状态 -->
+  <div class="empty" id="emptyState" hidden>
+    <h1>每个好故事，<br>都始于 <em>一句话</em>。</h1>
+    <p>导入已有的长篇，或者从一句灵感开始。懒人写作会替你记住角色、伏笔和每一次修改。</p>
+    <button class="btn-primary" onclick="toast('原型示意：打开建书向导')">✦ 从一句话开始</button>
+    <button class="btn-ghost" style="margin-left:10px;" onclick="toast('原型示意：导入长篇 TXT')">导入长篇</button>
+  </div>
+</div>
+
+<div class="proto-bar">
+  <b>原型控制</b>
+  <button class="on" id="btnFull" onclick="setState('full')">多作品</button>
+  <button id="btnEmpty" onclick="setState('empty')">空状态</button>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  function toast(msg) {
+    const t = document.createElement('div');
+    t.className = 'toast'; t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 2400);
+  }
+  // 实时问候/日期
+  const d = new Date();
+  $('dateLabel').textContent = `${d.getMonth() + 1} 月 ${d.getDate()} 日 · 周${'日一二三四五六'[d.getDay()]}`;
+  const h = d.getHours();
+  $('greetLine').innerHTML = (h < 5 ? '夜深了' : h < 11 ? '早上好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好') + '，<em>笔还热着</em>。';
+
+  // 书脊数据：按活跃度分组（今天写过 / 进行中 / 闲置）
+  const groups = [
+    {
+      label: '今天写过', dot: 'var(--c-brand)', books: [
+        { t: '盗梦千年', h: 150, c: 'linear-gradient(180deg,#3d537e,#26344e)', tip: '128 章 · 31.4 万字<br>今天已更 2 章' },
+        { t: '星渊拾荒者', h: 138, c: 'linear-gradient(180deg,#20706c,#123d3a)', tip: '210 章 · 55.8 万字<br>今天已更 1 章' },
+      ],
+    },
+    {
+      label: '进行中', dot: 'var(--hv2-amber)', books: [
+        { t: '长安厨事', h: 132, c: 'linear-gradient(180deg,#8a5a32,#5c3a1e)', tip: '36 章 · 7.1 万字<br>记忆分析中 33%' },
+      ],
+    },
+    {
+      label: '闲置', dot: 'var(--c-border-strong)', books: [
+        { t: '她的重建人生', h: 122, c: 'linear-gradient(180deg,#8a3a44,#5c262e)', tip: '52 章 · 11.2 万字<br>5 天未更' },
+        { t: '凌晨三点的便利店', h: 114, c: 'linear-gradient(180deg,#5a4a80,#3a2f57)', tip: '18 章 · 3.9 万字<br>12 天未更' },
+      ],
+    },
+  ];
+  $('shelfRow').innerHTML = groups.map((g) => `
+    <div class="shelfgroup">
+      <div class="gl"><span class="dot" style="background:${g.dot}"></span>${g.label}</div>
+      <div class="spines">
+        ${g.books.map((b) => `
+          <div class="spine" style="height:${b.h}px;background:${b.c}" onclick="toast('原型示意：进入《${b.t}》')">
+            <span class="st">${b.t}</span>
+            <span class="sdot" style="background:${g.dot}"></span>
+            <span class="spine-tip"><b>《${b.t}》</b><br>${b.tip}</span>
+          </div>`).join('')}
+      </div>
+    </div>`).join('');
+
+  // 状态切换 + 全局快捷键
+  function setState(s) {
+    $('btnFull').classList.toggle('on', s === 'full');
+    $('btnEmpty').classList.toggle('on', s === 'empty');
+    $('mainGrid').hidden = s === 'empty';
+    $('emptyState').hidden = s !== 'empty';
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target === document.body) toast('原型示意：进入写作页（全局 ↵ = 继续写）');
+    if (e.key === 'Tab' && e.target === document.body) { e.preventDefault(); $('cmdInput').focus(); toast('原型示意：Tab 聚焦一句话创作'); }
+  });
+  $('cmdInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.value.trim()) { toast('原型示意：打开建书向导（无强制过场）'); e.target.value = ''; }
+  });
+</script>
+</body>
+</html>

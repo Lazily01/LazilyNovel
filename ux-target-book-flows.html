@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>建书流程 · 目标态改版稿（预览待确认）</title>
+<style>
+  :root{
+    --paper:#f7f4ee; --card:#fffdf9; --ink:#292524; --ink2:#57534e; --ink3:#79716b;
+    --line:#e7e2d8; --accent:#0e9f6e; --accent-soft:#e7f6ef; --warn:#b45309; --warn-soft:#fdf3e3;
+    --bad:#c2410c; --bad-soft:#fdeee6; --info:#1d4ed8; --info-soft:#e8eefc;
+    --display:"Noto Serif SC","Songti SC","STSong",serif;
+    --body:-apple-system,"PingFang SC","Hiragino Sans GB",sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--paper);color:var(--ink);font-family:var(--body);font-size:14px;line-height:1.7;padding:48px 24px 96px}
+  .wrap{max-width:1180px;margin:0 auto}
+  h1,h2,h3{font-family:var(--display);font-weight:700;letter-spacing:.02em}
+  h1{font-size:34px;line-height:1.3}
+  h2{font-size:22px;margin:0 0 6px}
+  .kicker{font-size:12px;letter-spacing:.28em;color:var(--accent);font-weight:600;margin-bottom:10px}
+  .sub{color:var(--ink3);font-size:13px;margin-bottom:8px}
+  header.doc{border-bottom:2px solid var(--ink);padding-bottom:28px;margin-bottom:40px}
+  header.doc .meta{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;font-size:12px;color:var(--ink3)}
+  header.doc .meta span{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:3px 12px}
+  section{margin-bottom:64px}
+  .lead{color:var(--ink2);max-width:860px;margin-bottom:20px}
+  .rule{height:1px;background:var(--line);margin:56px 0 40px}
+
+  .principles{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;margin-bottom:8px}
+  .pr{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 18px}
+  .pr b{display:block;font-family:var(--display);font-size:14px;margin-bottom:3px}
+  .pr span{font-size:12px;color:var(--ink2)}
+
+  .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:22px}
+  .shot{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+  .shot-head{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+  .shot-head b{font-family:var(--display);font-size:14.5px}
+  .tag{font-size:10.5px;font-weight:700;border-radius:4px;padding:2px 8px;color:#fff;white-space:nowrap}
+  .tag.live{background:var(--accent)} .tag.new{background:var(--warn)}
+  .ui{padding:16px;background:linear-gradient(0deg,rgba(0,0,0,.015),rgba(0,0,0,.015));flex:1;display:flex;flex-direction:column;gap:8px}
+  .ui .w{background:#efece4;border:1px solid var(--line);border-radius:6px}
+  .lbl{font-size:11px;color:var(--ink3)}
+  .fakeinput{padding:9px 11px;font-size:12px;color:var(--ink2)}
+  .chips{display:flex;gap:5px;flex-wrap:wrap}
+  .chip{border:1px solid var(--line);background:#fff;border-radius:999px;font-size:10.5px;padding:2px 9px;color:var(--ink2)}
+  .chip.on{border-color:var(--accent);color:var(--accent);font-weight:600;background:var(--accent-soft)}
+  .chip.pop{border-color:var(--accent);background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.06)}
+  .cta{background:var(--accent);color:#fff;text-align:center;border-radius:999px;padding:9px;font-size:12.5px;font-weight:600;border:1px solid var(--accent)}
+  .cta.ghost{background:#fff;color:var(--ink2);border:1px solid var(--line)}
+  .spin{width:22px;height:22px;border:2.5px solid #d9d4c8;border-top-color:var(--accent);border-radius:50%;margin:6px auto;animation:sp 1s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .center{text-align:center}
+  .track{height:5px;background:#eae6db;border-radius:99px;overflow:hidden}
+  .fill{height:100%;width:33%;background:var(--accent)}
+  .err{background:var(--bad-soft);border:1px solid #f3c9b3;color:var(--bad);border-radius:8px;padding:9px 12px;font-size:11.5px}
+  .stateline{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--ink2)}
+  .dot{width:7px;height:7px;border-radius:99px;background:var(--warn);flex:none}
+  .dot.ok{background:var(--accent)} .dot.bad{background:var(--bad)}
+  .parambar{border:1.5px solid #bfe5d4;background:var(--accent-soft);border-radius:12px;padding:12px 14px}
+  .parambar .t{font-size:12px;font-weight:700;color:#0b7a55;margin-bottom:7px}
+  .why{border:1px solid #cfe9dc;background:#fff;border-radius:10px;padding:10px 12px;max-width:260px}
+  .why .k{font-size:11px;font-weight:700;color:#0b7a55;margin-bottom:3px;display:flex;justify-content:space-between}
+  .why p{font-size:11px;color:var(--ink2);line-height:1.6;margin:0}
+  .fold{border:1px solid var(--line);border-radius:8px;background:#fff}
+  .fold .h{display:flex;justify-content:space-between;align-items:center;padding:9px 12px;font-size:12px;font-weight:600}
+  .fold .h .mini{font-weight:400;color:var(--ink3);font-size:10.5px}
+  .fold .b{padding:0 12px 10px;font-size:11.5px;color:var(--ink2)}
+  .ann{border-top:1px dashed var(--line);padding:11px 16px 13px;background:#fbf9f4}
+  .ann li{list-style:none;font-size:11.8px;color:var(--ink2);padding-left:44px;position:relative;margin-bottom:5px}
+  .ann li b{color:var(--ink)}
+  .mk{position:absolute;left:0;top:1px;font-size:9.5px;font-weight:700;border-radius:3px;padding:1px 5px;color:#fff;letter-spacing:.05em}
+  .mk.p1{background:var(--warn)} .mk.good{background:var(--accent)}
+
+  table{width:100%;border-collapse:collapse;background:var(--card);font-size:13px}
+  th{font-family:var(--display);text-align:left;font-size:13px;padding:10px 14px;border-bottom:2px solid var(--ink);white-space:nowrap}
+  td{padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+  td code{font-family:var(--mono);font-size:11px;color:var(--ink3)}
+  .size{font-size:10.5px;font-weight:700;border-radius:3px;padding:1px 6px;color:#fff}
+  .size.s{background:var(--accent)} .size.m{background:var(--warn)}
+  .qcard{background:var(--info-soft);border:1px solid #c9d8f5;border-radius:12px;padding:16px 20px;font-size:13px;color:#1e3a8a;margin-bottom:14px}
+  .qcard b{display:block;margin-bottom:4px}
+  footer{margin-top:80px;padding-top:20px;border-top:1px solid var(--line);font-size:11.5px;color:var(--ink3)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="doc">
+  <div class="kicker">LAZILYNOVEL · UX REDESIGN PREVIEW</div>
+  <h1>建书流程 · 目标态改版稿</h1>
+  <p class="sub">配套《建书流程 UX 现状全景 v2》（ux-audit-book-flows.html）· 确认后才动真实代码</p>
+  <div class="meta">
+    <span>依据：现状全景 v2 的待办项（8 项）</span>
+    <span>2026-09-14</span>
+    <span style="border-color:var(--warn);color:var(--warn)">预览稿 · 待用户确认</span>
+  </div>
+</header>
+
+<div class="principles">
+  <div class="pr"><b>同一件事只有一种做法</b><span>参数、进度、错误、结果四类界面全产品各一套组件</span></div>
+  <div class="pr"><b>诚实进度</b><span>有真实总量显示百分比，没有就显示字数+已用时</span></div>
+  <div class="pr"><b>拍板必须知情</b><span>花钱生成的东西，确认前能看到全貌（折叠展开）</span></div>
+  <div class="pr"><b>错误可行动</b><span>真实病因 + 用户能执行的建议 + 原地重试</span></div>
+</div>
+
+<!-- ═══ 已上线 ═══ -->
+<section>
+  <h2>〇 · 已上线（2026-09-13 重构，不再重复施工）</h2>
+  <p class="lead">以下三项已在真实代码生效，这里只立此存照，作为目标态的既成底座。</p>
+  <div class="shots">
+    <div class="shot">
+      <div class="shot-head"><b>诚实进度（向导）</b><span class="tag live">已上线</span></div>
+      <div class="ui">
+        <div class="center"><div class="spin"></div></div>
+        <div class="center" style="font-family:var(--display);font-size:15px">AI 正在创作你的全书规划</div>
+        <div class="lbl center">已生成 4836 字 · 无真实总量不显示百分比（解析/落盘自动完成）</div>
+        <div class="track"><div class="fill"></div></div>
+        <div class="lbl center">已用时 1 分 12 秒 · 可放心关闭弹窗，后台继续</div>
+        <div class="cta ghost">取消生成</div>
+      </div>
+    </div>
+    <div class="shot">
+      <div class="shot-head"><b>失败内联卡 + 重试（向导）</b><span class="tag live">已上线</span></div>
+      <div class="ui">
+        <div class="w" style="padding:12px;border-color:#f3c9b3;background:var(--bad-soft)">
+          <b style="font-size:12.5px;color:var(--bad)">全书规划生成失败</b>
+          <div class="lbl" style="color:var(--bad);margin-top:2px">上游内容审核拦截了本次请求（重试无效）：请调整故事设定/措辞，或换一个模型端点</div>
+          <div style="margin-top:8px"><span class="chip" style="border-color:var(--bad);color:var(--bad);font-weight:600">重试生成</span></div>
+        </div>
+        <div class="lbl">真实病因由 shared/llm/errors.py 错误分类学给出，六类错误各有人话与建议</div>
+      </div>
+    </div>
+    <div class="shot">
+      <div class="shot-head"><b>Feed 生成任务行</b><span class="tag live">已上线</span></div>
+      <div class="ui">
+        <div class="w" style="padding:8px 11px"><div class="stateline"><span class="dot"></span><span style="font-size:11.5px">《书店末日记》全书规划生成中（已 5120 字）</span></div></div>
+        <div class="w" style="padding:8px 11px"><div class="stateline"><span class="dot bad"></span><span style="font-size:11.5px;color:var(--bad)">《财团独宠》规划生成失败：上游内容审核拦截…</span></div></div>
+        <div class="lbl">关掉弹窗不失联：generation_jobs 账本 + Feed 轮询（30s）</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="rule"></div>
+
+<!-- ═══ 改版区 ═══ -->
+<section>
+  <h2>一 · 四屏改版（本次确认对象）</h2>
+
+  <div class="shots" style="margin-top:18px">
+
+    <div class="shot">
+      <div class="shot-head"><b>A · 向导表单屏 v2</b><span class="tag new">改版</span></div>
+      <div class="ui">
+        <div class="lbl">说说你的想法</div>
+        <div class="fakeinput w">城市里最后一家书店要关门了，常客开始偷偷抄写…</div>
+        <div class="parambar">
+          <div class="t">规划参数 · 每项均为系统推荐值（点开可看推荐理由），生成前可微调</div>
+          <div class="chips">
+            <span class="chip pop">作品类型 <b>长篇</b> ▾</span>
+            <span class="chip pop">章节规划 <b>500 章 × 2200 字</b> ▾</span>
+            <span class="chip pop">平台 <b>番茄</b> ▾</span>
+            <span class="chip pop">题材 <b>玄幻</b> ▾</span>
+            <span class="chip pop">读者 <b>全频</b> ▾</span>
+          </div>
+          <div class="lbl" style="margin-top:6px">一句话太少时：参数按平台惯例推演（同扫榜引擎），点开看理由、改过可恢复推荐</div>
+        </div>
+        <div class="why">
+          <div class="k"><span>章节规划 · 推荐理由</span><span style="color:var(--ink3)">恢复推荐</span></div>
+          <p>番茄免费快节奏 + 玄幻对标体量 400-600 万字，按 2200 字/章切分节奏最稳；你手填过则标记手动，不再覆盖。</p>
+        </div>
+        <div class="fakeinput w" style="color:var(--ink3)">› 高级选项（金手指 / 参考作品 / 主角 / 书名 / 文风 / 视角）</div>
+        <div class="fakeinput w" style="display:flex;gap:6px;align-items:center"><span>题材自定义</span><span class="chip on">游戏</span><span class="chip on">游戏+无限流（自填）</span></div>
+        <div class="cta">生成全书规划（概要+圣经+大纲）</div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk good">好</span><b>复用扫榜 PlanParamsBar + 推荐引擎</b>：推荐值/理由/手动标记/恢复推荐四件套原样搬到向导，删掉胶囊手选组。</li>
+        <li><span class="mk good">好</span><b>保留向导独有能力</b>：题材自定义输入并入参数条；短剧类型仍在（短剧模式换剧参数）。</li>
+        <li><span class="mk p1">P1</span><b>待确认①</b>：推荐制后「必填校验」取消——参数永远有推荐值，不再存在「没填完不能生成」。</li>
+      </ul>
+    </div>
+
+    <div class="shot">
+      <div class="shot-head"><b>B · 小说结果屏 v2（调整重摇）</b><span class="tag new">改版</span></div>
+      <div class="ui">
+        <div class="w" style="padding:9px 12px"><b style="font-size:12.5px">概要</b><div class="lbl">全文展开（现状保留）</div></div>
+        <div class="w" style="padding:9px 12px"><b style="font-size:12.5px">人物与设定（故事圣经）</b><div class="lbl">全量卡片（现状保留）</div></div>
+        <div class="w" style="padding:9px 12px"><b style="font-size:12.5px">卷章大纲</b><div class="lbl">卷折叠 → 章节展开（现状保留）</div></div>
+        <div class="w" style="padding:11px 13px;border-color:#ecd3ab;background:var(--warn-soft)">
+          <b style="font-size:12px;color:var(--warn)">想调整再摇一次？</b>
+          <div class="fakeinput" style="margin-top:6px;background:#fff">比如：女主戏份再重一点 / 前三章直接进主线…</div>
+          <div style="margin-top:7px;display:flex;gap:6px"><span class="chip" style="border-color:var(--warn);color:var(--warn);font-weight:600">带着调整重新生成</span><span class="lbl" style="align-self:center">消耗一次生成 · 已拍板设定不受影响</span></div>
+        </div>
+        <div class="cta">没问题，开始写正文</div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk good">好</span><b>补齐调整重摇入口</b>：接通已存在但没挂 UI 的 onAdjust（GenWizardModal:473-481），与短剧模式对齐。</li>
+        <li><span class="mk p1">P1</span><b>成本提示</b>：重摇要再花一次生成，按钮旁明示——不做无感扣费。</li>
+      </ul>
+    </div>
+
+    <div class="shot">
+      <div class="shot-head"><b>C · 扫榜拍板页 v2（知情拍板）</b><span class="tag new">改版</span></div>
+      <div class="ui">
+        <div class="chips" style="margin-bottom:2px"><span class="chip on">清样 A</span><span class="chip">清样 B</span><span class="chip">清样 C</span></div>
+        <div class="fold"><div class="h"><span>概要</span><span class="mini">展开全文 ▾</span></div><div class="b">故事一句话 + 题材基调 + 主题冲突……（折叠默认收起，点开全文）</div></div>
+        <div class="fold"><div class="h"><span>故事圣经</span><span class="mini">主角/金手指规则/世界规则 · 展开 ▾</span></div></div>
+        <div class="fold"><div class="h"><span>卷章大纲</span><span class="mini">6 卷 · 500 章 · 按卷折叠 ▾</span></div></div>
+        <div class="lbl">同一段 PlanResultView 组件（向导同源），折叠版默认收起、逐段展开</div>
+        <div class="cta">进入写作页 →</div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk good">好</span><b>接通 PlanResultView 折叠版</b>：组件本来就是为两链路共用写的，扫榜侧换掉三格摘要——拍板前看得到全貌，不再是盲拍。</li>
+        <li><span class="mk p1">P1</span><b>待确认②</b>：默认收起（保页面紧凑）还是默认展开概要段？本稿按「收起 + 概要段默认展开」画。</li>
+      </ul>
+    </div>
+
+    <div class="shot">
+      <div class="shot-head"><b>D · 统一文案口径</b><span class="tag new">收口</span></div>
+      <div class="ui">
+        <div class="w" style="padding:10px 13px;font-size:11.5px">
+          <div class="stateline"><span class="dot"></span><b>连接中</b><span class="lbl" style="margin-left:auto">「正在连接模型…」</span></div>
+          <div class="stateline" style="margin-top:5px"><span class="dot ok"></span><b>生成中</b><span class="lbl" style="margin-left:auto">「已生成 N 字 · 已用时 X」</span></div>
+          <div class="stateline" style="margin-top:5px"><span class="dot bad"></span><b>失败</b><span class="lbl" style="margin-left:auto">「真实病因 + 重试按钮」</span></div>
+          <div class="stateline" style="margin-top:5px"><span class="dot ok"></span><b>成功</b><span class="lbl" style="margin-left:auto">「《书名》已生成，进入写作页 →」</span></div>
+          <div class="stateline" style="margin-top:5px"><span class="dot"></span><b>取消</b><span class="lbl" style="margin-left:auto">「已取消，生成内容存入草稿」</span></div>
+        </div>
+        <div class="lbl">两流四链路全部引用同一份常量（lib/plan/copy.ts 新增），不许再各写各的</div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk good">好</span><b>文案收口成常量模块</b>：连接/生成/失败/成功/取消五个节点一套词，向导与扫榜共用，杜绝再漂移。</li>
+        <li><span class="mk p1">P1</span><b>待确认③</b>：取消后的反馈话术——本稿按「已取消，生成内容存入草稿」确认（现状取消无反馈）。</li>
+      </ul>
+    </div>
+
+  </div>
+</section>
+
+<div class="rule"></div>
+
+<!-- ═══ 实施清单 ═══ -->
+<section>
+  <h2>二 · 实施清单（确认后按此施工）</h2>
+  <table>
+    <tr><th>#</th><th>改动</th><th>涉及文件</th><th>规模</th><th>依赖</th></tr>
+    <tr><td>1</td><td>文案常量收口 lib/plan/copy.ts，两流引用</td><td><code>lib/plan/copy.ts 新增；GenWizardModal / MarketFlow / PlanGenPanel / ProgressBlock 替换文案</code></td><td><span class="size s">S</span></td><td>无，最先做</td></tr>
+    <tr><td>2</td><td>扫榜拍板页接 PlanResultView 折叠版（替换三格摘要）</td><td><code>PlanResultView 加 collapsed 模式；PlanGenPanel done 态替换</code></td><td><span class="size s">S</span></td><td>无</td></tr>
+    <tr><td>3</td><td>小说结果屏补调整重摇入口（接 onAdjust）</td><td><code>GenWizardModal 结果视图 + PlanResultView 底部槽位</code></td><td><span class="size s">S</span></td><td>无</td></tr>
+    <tr><td>4</td><td>PlanParamsBar 铺向导（推荐引擎 + manualFields + 题材自定义并入）</td><td><code>GenWizardModal 表单区重写；planParams.ts 加向导侧推荐因子；删除胶囊组</code></td><td><span class="size m">M</span></td><td>建议在 1-3 验证后</td></tr>
+    <tr><td>5</td><td>扫榜 PlanGenPanel running 态补已用时 + 取消反馈</td><td><code>PlanGenPanel.tsx</code></td><td><span class="size s">S</span></td><td>与 1 同批</td></tr>
+    <tr><td>6</td><td>常量去重（genWizard/constants 并入 planParams）</td><td><code>genWizard/constants.ts、planParams.ts</code></td><td><span class="size s">S</span></td><td>随 4</td></tr>
+  </table>
+  <p class="lead" style="margin-top:14px">全部为前端改动，后端零改动；总规模约一个工作日内。每步跑 tsc + 手工过一遍向导/扫榜全流程。</p>
+</section>
+
+<div class="rule"></div>
+
+<!-- ═══ 待确认 ═══ -->
+<section>
+  <h2>三 · 三个待确认问题</h2>
+  <div class="qcard"><b>① 向导参数改推荐制后，还要「必填校验」吗？</b>本稿按「取消」处理：五个参数永远有推荐值，用户只写一句话就能生成（比现状更顺）；推荐理由让用户知道为什么是这个值。</div>
+  <div class="qcard"><b>② 扫榜拍板页的规划详情，默认收起还是展开？</b>本稿按「收起、概要段默认展开」画——兼顾知情与紧凑。你若倾向全部默认展开也可以。</div>
+  <div class="qcard"><b>③ 成功后的引导词以哪套为准？</b>现状向导「没问题，开始写正文」vs 扫榜「进入写作页 →」。本稿统一为「进入写作页 →」（更准确：成功≠必须开写）。</div>
+</section>
+
+<footer>
+  目标态改版稿 · 预览确认后动真实代码 · 配套现状全景 v2（ux-audit-book-flows.html）· 2026-09-14
+</footer>
+
+</div>
+</body>
+</html>

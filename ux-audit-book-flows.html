@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>建书流程 UX 现状全景 · 评估稿</title>
+<style>
+  :root{
+    --paper:#f7f4ee; --card:#fffdf9; --ink:#292524; --ink2:#57534e; --ink3:#79716b;
+    --line:#e7e2d8; --accent:#0e9f6e; --accent-soft:#e7f6ef; --warn:#b45309; --warn-soft:#fdf3e3;
+    --bad:#c2410c; --bad-soft:#fdeee6; --info:#1d4ed8; --info-soft:#e8eefc;
+    --display:"Noto Serif SC","Songti SC","STSong",serif;
+    --body:-apple-system,"PingFang SC","Hiragino Sans GB",sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--paper);color:var(--ink);font-family:var(--body);font-size:14px;line-height:1.7;padding:48px 24px 96px}
+  .wrap{max-width:1180px;margin:0 auto}
+  h1,h2,h3{font-family:var(--display);font-weight:700;letter-spacing:.02em}
+  h1{font-size:34px;line-height:1.3}
+  h2{font-size:22px;margin:0 0 6px}
+  .kicker{font-size:12px;letter-spacing:.28em;color:var(--accent);font-weight:600;margin-bottom:10px}
+  .sub{color:var(--ink3);font-size:13px;margin-bottom:8px}
+  header.doc{border-bottom:2px solid var(--ink);padding-bottom:28px;margin-bottom:40px}
+  header.doc .meta{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;font-size:12px;color:var(--ink3)}
+  header.doc .meta span{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:3px 12px}
+  section{margin-bottom:64px}
+  section>h2{padding-top:8px}
+  .lead{color:var(--ink2);max-width:820px;margin-bottom:20px}
+  .rule{height:1px;background:var(--line);margin:56px 0 40px}
+
+  /* ── 入口地图表 ── */
+  table{width:100%;border-collapse:collapse;background:var(--card);font-size:13px}
+  th{font-family:var(--display);text-align:left;font-size:13px;padding:10px 14px;border-bottom:2px solid var(--ink);white-space:nowrap}
+  td{padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+  td code, .loc{font-family:var(--mono);font-size:11px;color:var(--ink3)}
+  tr:last-child td{border-bottom:none}
+
+  /* ── 流程图 ── */
+  .flow{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:26px 26px 30px;margin-bottom:22px}
+  .flow h3{font-size:17px;margin-bottom:2px}
+  .flow .desc{color:var(--ink3);font-size:12.5px;margin-bottom:20px}
+  .steps{display:flex;align-items:stretch;gap:0;flex-wrap:wrap;row-gap:14px}
+  .node{flex:1;min-width:128px;background:#fbfaf6;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;position:relative}
+  .node b{display:block;font-size:13px;margin-bottom:3px}
+  .node small{display:block;color:var(--ink3);font-size:11.5px;line-height:1.5}
+  .node .loc{margin-top:6px;display:block}
+  .node.shared{background:var(--accent-soft);border-color:#bfe5d4}
+  .node.shared b{color:#0b7a55}
+  .node.pivot{background:var(--warn-soft);border-color:#ecd3ab}
+  .node.pivot b{color:var(--warn)}
+  .node.issue{border-color:#eab5a0}
+  .node.issue b{color:var(--bad)}
+  .arrow{align-self:center;padding:0 7px;color:#c9c2b4;font-size:16px;flex:none}
+  .branch{margin-top:12px;font-size:12px;color:var(--ink3)}
+  .branch .tag{display:inline-block;border:1px solid var(--warn);color:var(--warn);border-radius:4px;font-size:10.5px;padding:0 6px;margin-right:6px;font-weight:600}
+
+  /* ── 线框稿 ── */
+  .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:22px}
+  .shot{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+  .shot-head{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+  .shot-head b{font-family:var(--display);font-size:14.5px}
+  .shot-head .which{font-size:11px;color:#fff;background:var(--ink2);border-radius:4px;padding:1px 8px;white-space:nowrap}
+  .shot-head .which.wizard{background:#8a7a5c}
+  .shot-head .which.market{background:#4d7c0f}
+  .ui{padding:16px;background:
+      linear-gradient(0deg,rgba(0,0,0,.015),rgba(0,0,0,.015));
+      flex:1;display:flex;flex-direction:column;gap:8px}
+  .ui .w{background:#efece4;border:1px solid var(--line);border-radius:6px}
+  .lbl{font-size:11px;color:var(--ink3)}
+  .fakeinput{padding:9px 11px;font-size:12px;color:var(--ink2)}
+  .chips{display:flex;gap:5px;flex-wrap:wrap}
+  .chip{border:1px solid var(--line);background:#fff;border-radius:999px;font-size:10.5px;padding:2px 9px;color:var(--ink2)}
+  .chip.on{border-color:var(--accent);color:var(--accent);font-weight:600;background:var(--accent-soft)}
+  .chip.dis{opacity:.45;text-decoration:line-through}
+  .cta{background:var(--accent);color:#fff;text-align:center;border-radius:999px;padding:9px;font-size:12.5px;font-weight:600;border:1px solid var(--accent)}
+  .cta.ghost{background:#fff;color:var(--ink2);border:1px solid var(--line)}
+  .spin{width:22px;height:22px;border:2.5px solid #d9d4c8;border-top-color:var(--accent);border-radius:50%;margin:6px auto;animation:sp 1s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .center{text-align:center}
+  .track{height:5px;background:#eae6db;border-radius:99px;overflow:hidden}
+  .fill{height:100%;width:10%;background:var(--accent)}
+  .fill.half{width:47%}
+  .err{background:var(--bad-soft);border:1px solid #f3c9b3;color:var(--bad);border-radius:8px;padding:8px 11px;font-size:11.5px}
+  .ok3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+  .ok3 .w{padding:7px;font-size:10.5px;text-align:center;color:var(--ink3)}
+  .stateline{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--ink2)}
+  .dot{width:7px;height:7px;border-radius:99px;background:var(--warn);flex:none}
+  .dot.ok{background:var(--accent)} .dot.bad{background:var(--bad)}
+  .ann{border-top:1px dashed var(--line);padding:11px 16px 13px;background:#fbf9f4}
+  .ann li{list-style:none;font-size:11.8px;color:var(--ink2);padding-left:44px;position:relative;margin-bottom:5px}
+  .ann li b{color:var(--ink)}
+  .mk{position:absolute;left:0;top:1px;font-size:9.5px;font-weight:700;border-radius:3px;padding:1px 5px;color:#fff;letter-spacing:.05em}
+  .mk.p0{background:var(--bad)} .mk.p1{background:var(--warn)} .mk.p2{background:var(--ink3)}
+  .mk.good{background:var(--accent)}
+  /* v2：修复状态徽章（行内跟随） */
+  .st{display:inline-block;font-size:9.5px;font-weight:700;border-radius:3px;padding:1px 6px;margin-left:6px;letter-spacing:.05em;position:static;vertical-align:1px}
+  .st.fixed{background:var(--accent)} .st.todo{background:#a8a29e} .st.hold{background:var(--info)} .st.part{background:var(--warn)}
+  .loc{white-space:nowrap}
+
+  /* ── 对照表 ── */
+  .cmp td:first-child{font-weight:600;width:150px}
+  .sev{font-size:10px;font-weight:700;color:#fff;border-radius:3px;padding:1px 6px;margin-right:6px;letter-spacing:.05em}
+  .sev.p0{background:var(--bad)} .sev.p1{background:var(--warn)} .sev.p2{background:var(--ink3)}
+
+  /* ── 结论 ── */
+  .verdict{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
+  .vcard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px 22px}
+  .vcard h3{font-size:15.5px;margin-bottom:8px}
+  .vcard p,.vcard li{font-size:12.8px;color:var(--ink2)}
+  .vcard ul{margin-top:6px}
+  .vcard li{list-style:none;padding-left:14px;position:relative;margin-bottom:5px}
+  .vcard li::before{content:"";position:absolute;left:2px;top:9px;width:5px;height:5px;border-radius:99px;background:var(--accent)}
+  .vcard.origin li::before{background:var(--warn)}
+  .callout{background:var(--info-soft);border:1px solid #c9d8f5;border-radius:12px;padding:16px 20px;font-size:13px;color:#1e3a8a;margin-bottom:22px}
+  footer{margin-top:80px;padding-top:20px;border-top:1px solid var(--line);font-size:11.5px;color:var(--ink3)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="doc">
+  <div class="kicker">LAZILYNOVEL · UX AUDIT</div>
+  <h1>建书流程 UX 现状全景与统一评估</h1>
+  <p class="sub">四条建书链路 · 逐屏线框复原 · 不一致清单 · 分级统一建议 · <b>v2 含修复状态</b></p>
+  <div class="meta">
+    <span>梳理自代码：GenWizardModal.tsx（963 行）/ MarketFlow.tsx（1490 行）/ App.tsx / WriteHubPage / ScriptStudio</span>
+    <span>初版 2026-09-13 · v2 2026-09-14</span>
+    <span>评估基准：当前线上默认玩法</span>
+    <span style="border-color:var(--accent);color:var(--accent)">v2：全部条目已标注修复状态</span>
+  </div>
+</header>
+
+<div class="callout">
+  <b>一句话结论：</b>四条链路在<b>数据层已经同源</b>（同一个生成接口、同一个解析器、同一份圣经固化逻辑），但<b>呈现层是两套完全不同的设计语言</b>——「一句话向导」是 2024 年风格的弹窗+假进度条+toast 报错，「扫榜市场流」是改版后的页内生成+诚实进度+内联错误。用户每换一条路建书，就要重新学一遍界面。
+  <br><b>2026-09-14 更新：</b>原列为 P0 的「假进度条、错误被吞、后台任务失联」等四项<b style="color:var(--accent)">已修复并上线</b>（错误分类学 + 诚实进度 + 任务账本，详见各卡「已修」标注与对照表状态列）；本版不再有过期 P0。目标态方案见同目录 <code>ux-target-book-flows.html</code>。
+</div>
+
+<!-- ═══════════ §0 入口地图 ═══════════ -->
+<section>
+  <h2>〇 · 入口地图：用户能从哪 8 个地方开始建书</h2>
+  <p class="lead">建书入口比想象中多。同样的「创建作品」意图，散落在首页、原稿房、实验室、市场四个区域。</p>
+  <table>
+    <tr><th>入口</th><th>用户看到什么</th><th>落到哪条流程</th><th>代码位置</th></tr>
+    <tr><td>首页顶部指令栏（回车）</td><td>1.4s「铺纸研墨」过场</td><td>一句话向导·小说</td><td class="loc">home/v2/CreateBar.tsx:85 → App.tsx:321</td></tr>
+    <tr><td>首页 Hero 空态「新建作品」</td><td>手动建书弹窗（不走 AI）</td><td>手动建书</td><td class="loc">HomeV2.tsx:190 → useStoryShelf.tsx:159</td></tr>
+    <tr><td>首页 Feed 空态「从一句灵感开始」</td><td>空白向导弹窗</td><td>一句话向导</td><td class="loc">HomeV2.tsx:112 → App.tsx:189</td></tr>
+    <tr><td>原稿房「短剧写作」稿纸</td><td>向导（短剧模式预选）</td><td>一句话向导·短剧</td><td class="loc">WriteHubPage.tsx:107</td></tr>
+    <tr><td>原稿房 长篇/短篇稿纸</td><td>手动建书弹窗</td><td>手动建书</td><td class="loc">WriteHubPage.tsx:110</td></tr>
+    <tr><td>市场（扫榜）</td><td>榜单报纸版式</td><td>扫榜建书三步流</td><td class="loc">App.tsx:376 → MarketFlow</td></tr>
+    <tr><td>实验室「短剧改编」</td><td>选已有小说改编</td><td>短剧骨架流（支线）</td><td class="loc">LabPage.tsx:151 → ScriptStudio</td></tr>
+    <tr><td>首页「创作动态」Feed</td><td>历史草稿恢复</td><td>回到向导 / 去市场</td><td class="loc">Feed.tsx:76-349</td></tr>
+  </table>
+</section>
+
+<div class="rule"></div>
+
+<!-- ═══════════ §1 流程图 ═══════════ -->
+<section>
+  <h2>一 · 四条链路的完整流程图</h2>
+  <p class="lead">
+    <span class="sev" style="background:var(--accent)">绿底</span>两条以上链路共用的节点&nbsp;&nbsp;
+    <span class="sev" style="background:var(--warn)">黄底</span>两流分叉/行为不同的节点&nbsp;&nbsp;
+    <span class="sev" style="background:var(--bad)">红框</span>存在问题的节点
+  </p>
+
+  <div class="flow" style="margin-bottom:14px">
+    <h3>统一生成状态机（2026-09-14 现状，两条链路已同构）</h3>
+    <p class="desc">初版按线性流程复原，表达不了失败/取消/恢复路径；补一张状态机视角——这才是花钱的长任务真正在走的图。</p>
+    <div class="steps">
+      <div class="node"><b>connecting 连接中</b><small>0 字 · 已用时计时开始</small></div>
+      <div class="arrow">→</div>
+      <div class="node shared"><b>streaming 生成中</b><small>真实字数递增 · 无总量不显示百分比</small></div>
+      <div class="arrow">→</div>
+      <div class="node"><b>parsing 解析落盘</b><small>extractJsonLoose 容错 + finalizeBible</small></div>
+      <div class="arrow">→</div>
+      <div class="node shared" style="border-color:#bfe5d4"><b>succeeded</b><small>结果屏 / Feed 完成</small></div>
+    </div>
+    <div class="branch"><span class="tag">失败</span>任意步 → failed：内联错误卡（真实原因：内容审核拦截/欠费/限流…）+ 重试按钮 + Feed 24h 内显示失败行。<span class="tag">取消</span>用户中止 → cancelled：已生成内容按草稿保留。<span class="tag">恢复</span>关弹窗任务后台续跑，Feed 实时可见（generation_jobs 账本）。</div>
+  </div>
+
+  <div class="flow">
+    <h3>链路 A · 一句话建书（小说）—— 主推路径</h3>
+    <p class="desc">「一口气建书」：一句话 → 全书规划（概要+圣经+大纲）→ 拍板 → 进写作页，全程一个弹窗搞定。</p>
+    <div class="steps">
+      <div class="node"><b>1 · 输入一句话</b><small>首页指令栏回车，或打开空白向导</small><span class="loc loc">CreateBar.tsx:85</span></div>
+      <div class="arrow">→</div>
+      <div class="node issue"><b>2 · 表单屏</b><small>作品类型/平台/题材/读者 胶囊单选 + 高级选项折叠（金手指/参考作品/主角/书名/文风/视角/每章字数/总章数）</small><span class="loc">GenWizardModal 514-767</span></div>
+      <div class="arrow">→</div>
+      <div class="node issue"><b>3 · 全屏生成中</b><small>大转圈+进度条（首 token 停 10%，假进度）＋「返回修改需求」取消</small><span class="loc">ProgressBlock.tsx</span></div>
+      <div class="arrow">→</div>
+      <div class="node shared"><b>4 · 流式生成</b><small>POST /api/ai/gen-outline，与扫榜同一接口</small><span class="loc">chapters 303</span></div>
+      <div class="arrow">→</div>
+      <div class="node issue"><b>5 · 解析</b><small>extractJsonLoose 容错解析（围栏/截断/坏转义可兜）</small><span class="loc">jsonRepair 131</span></div>
+      <div class="arrow">→</div>
+      <div class="node"><b>6 · 结果屏</b><small>PlanResultView 三区块：概要 / 人物设定圣经 / 卷章大纲折叠</small><span class="loc">PlanResultView.tsx</span></div>
+      <div class="arrow">→</div>
+      <div class="node shared"><b>7 · 拍板建书</b><small>apply-outline 落库 → 自动打开 AI 对话写第 1 章</small><span class="loc">App.tsx:204-265</span></div>
+    </div>
+    <div class="branch"><span class="tag">分叉</span>短剧类型走 B 链路；<span class="tag" style="border-color:var(--accent);color:var(--accent)">已修</span>原第 3→5 步「断流 → 概要解析失败遮罩」已由错误分类学 + parseSseError + 内联错误卡修复（shared/llm/errors.py、client.ts，2026-09-13）。</div>
+  </div>
+
+  <div class="flow">
+    <h3>链路 B · 一句话建书（短剧）—— 向导内分叉</h3>
+    <p class="desc">同一弹窗，选「短剧」后表单与产物全部切换。</p>
+    <div class="steps">
+      <div class="node"><b>1 · 向导选「短剧」</b><small>平台换成红果/快手/抖音/小程序剧场；字数区换成单集时长 2/3/5 分钟 + 总集数 30/60/100</small><span class="loc">GenWizardModal 189</span></div>
+      <div class="arrow">→</div>
+      <div class="node shared"><b>2 · 秒建作品</b><small>createScript 先建 story（非 LLM），秒回</small><span class="loc">scriptWriting 28</span></div>
+      <div class="arrow">→</div>
+      <div class="node shared"><b>3 · 流式五件套</b><small>剧眼/人物表/场景表/爽点表/分集梗概，带 stage+gates 质量门事件</small><span class="loc">script_writing.py</span></div>
+      <div class="arrow">→</div>
+      <div class="node"><b>4 · 结果预览</b><small>左栏四表 + 右栏分集三栏折叠 + 质量门通过数 + <b>调整输入框可重摇</b></small><span class="loc">GenWizardModal 792-899</span></div>
+      <div class="arrow">→</div>
+      <div class="node shared"><b>5 · 确认进写作页</b><small>跳过 apply-outline（作品已建），第 1 集自动开对话</small><span class="loc">App.tsx:214-223</span></div>
+    </div>
+    <div class="branch"><span class="tag">差异</span>短剧骨架<b>后台可续跑</b>：关掉弹窗任务不死，首页 Feed 轮询显示进度（Feed.tsx:142）。<span class="tag" style="border-color:var(--accent);color:var(--accent)">已修</span>小说规划后台续跑此前无进度出口，现已接入 generation_jobs 账本 + Feed 第 5 类任务行（2026-09-13）。</div>
+  </div>
+
+  <div class="flow">
+    <h3>链路 C · 扫榜建书 —— 市场流三步走</h3>
+    <p class="desc">从榜单对标书出发：拆解方法论 → 生成原创候选 → 选清样出规划。2025 年改版过，是目前最成熟的一套。</p>
+    <div class="steps">
+      <div class="node"><b>1 · 扫榜</b><small>报纸版式榜单（男/女频、新书/热销、日/月榜）+ BookPreviewModal 看对标书前几章</small><span class="loc">MarketFlow 367-651</span></div>
+      <div class="arrow">→</div>
+      <div class="node"><b>2 · 拆解</b><small>后台任务 2s 轮询 → 爽感骨架批注单 + 可迁移骨架 + 要避开的问题</small><span class="loc">MarketFlow 655-1004</span></div>
+      <div class="arrow">→</div>
+      <div class="node"><b>3 · 候选清样 A/B/C</b><small>题名/钩子/主角反差/金手指 + 相似度风险提示；点卡切参数重算</small><span class="loc">MarketFlow 1058+</span></div>
+      <div class="arrow">→</div>
+      <div class="node pivot"><b>4 · 规划参数条</b><small>PlanParamsBar：五项 Popover 带<b>推荐理由</b>，改参数标 manualFields；短剧禁用引导回工作台</small><span class="loc">PlanParamsBar.tsx + planParams.ts 推荐引擎</span></div>
+      <div class="arrow">→</div>
+      <div class="node shared"><b>5 · 生成规划</b><small>同一 gen-outline 接口 + 同一 extractJsonLoose + finalizeBible</small><span class="loc">MarketFlow 1185-1229</span></div>
+      <div class="arrow">→</div>
+      <div class="node"><b>6 · 摘要三格 + 进写作页</b><small>概要/圣经一句话/卷章统计，不展开全文</small><span class="loc">PlanGenPanel</span></div>
+    </div>
+    <div class="branch"><span class="tag" style="border-color:var(--accent);color:var(--accent)">已修</span>第 5 步失败时不再只给笼统红字：真实原因（内容审核拦截/欠费…）已透出（PlanGenPanel errorMessage）。<span class="tag">待办</span>取消按钮目标区域小、取消后无内容保留反馈；结果屏只给三格摘要、拍板信息量不足——两项已列入目标态改版稿（ux-target-book-flows.html）。</div>
+  </div>
+
+  <div class="flow">
+    <h3>链路 D · 支线（三种）</h3>
+    <div class="steps">
+      <div class="node"><b>手动新建</b><small>Hero/原稿房「新建作品」→ NewStoryDialog 手填，不走 AI</small><span class="loc">useStoryShelf.tsx:159</span></div>
+      <div class="arrow">＋</div>
+      <div class="node"><b>实验室短剧改编</b><small>选已有小说 → createScript(原著注入) → 五件套；错误用内联文本（与向导 toast 又不同）</small><span class="loc">ScriptStudio 44-107</span></div>
+      <div class="arrow">＋</div>
+      <div class="node pivot"><b>草稿恢复</b><small>向导本地草稿自动回填；市场恢复条要点「恢复继续」；云快照：向导类只开空弹窗、市场类有专门「扫榜记录」弹窗完整恢复</small><span class="loc">Feed.tsx:196-267</span></div>
+    </div>
+  </div>
+</section>
+
+<div class="rule"></div>
+
+<!-- ═══════════ §2 逐屏线框 ═══════════ -->
+<section>
+  <h2>二 · 关键状态逐屏线框（按当前默认实现复原）</h2>
+  <p class="lead">每张卡下方是按代码逐行核对出的问题标注。<span class="mk p0">P0</span> 会丢钱或丢工作 <span class="mk p1">P1</span> 体验硬伤 <span class="mk p2">P2</span> 打磨项 <span class="mk good">好</span> 值得保留推广的做法。<b>v2 追加修复状态</b>：<span class="st fixed">已修</span> 已上线（2026-09-13 重构）· <span class="st todo">待办</span> 列入目标态改版稿 · <span class="st hold">保留</span> 有意为之不再改 · 卡②④线框已更新为当前真实状态。</p>
+
+  <div class="shots">
+
+    <div class="shot">
+      <div class="shot-head"><b>① 表单屏</b><span class="which wizard">向导</span></div>
+      <div class="ui">
+        <div class="lbl">说说你的想法</div>
+        <div class="w fakeinput">城市里最后一家书店要关门了，常客开始偷偷抄写…</div>
+        <div class="lbl">作品类型</div>
+        <div class="chips"><span class="chip">短篇</span><span class="chip on">长篇</span><span class="chip">短剧</span></div>
+        <div class="lbl">平台 / 赛道</div>
+        <div class="chips"><span class="chip on">番茄</span><span class="chip">七猫</span><span class="chip">起点</span><span class="chip">掌阅</span><span class="chip">纯文学</span></div>
+        <div class="lbl">题材</div>
+        <div class="chips"><span class="chip on">玄幻</span><span class="chip">都市</span><span class="chip">言情</span><span class="chip">悬疑</span><span class="chip">科幻</span><span class="chip">仙侠</span><span class="chip">历史</span><span class="chip">游戏</span><span class="chip">自定义…</span></div>
+        <div class="lbl">读者</div>
+        <div class="chips"><span class="chip">男频</span><span class="chip">女频</span><span class="chip on">全频</span></div>
+        <div class="w fakeinput" style="color:var(--ink3)">› 高级选项（更多设定，全部可选）</div>
+        <div class="cta">生成全书规划（概要+圣经+大纲）</div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk p1">P1</span><b>与扫榜参数条两套控件</b>：这里是胶囊 tag 手选，扫榜是带推荐理由的 Popover。同五个字段，两套心智。<span class="st todo">待办</span></li>
+        <li><span class="mk p1">P1</span><b>无推荐能力</b>：扫榜侧有 recommendChapterPlan 推荐引擎（按对标体量+平台惯例），向导侧全靠用户自己懂行。<span class="st todo">待办</span></li>
+        <li><span class="mk p2">P2</span>题材支持自定义输入（好能力），扫榜反而是死枚举——统一时别把这边的能力丢了。<span class="st hold">保留</span></li>
+        <li><span class="mk good">好</span>高级选项全部可选+非必填，「只填一句话也能跑」的门槛设计是对的。</li>
+      </ul>
+    </div>
+
+    <div class="shot">
+      <div class="shot-head"><b>② 生成中（v2 现状）</b><span class="which wizard">向导</span></div>
+      <div class="ui">
+        <div class="center"><div class="spin"></div></div>
+        <div class="center" style="font-family:var(--display);font-size:15px">AI 正在创作你的全书规划</div>
+        <div class="lbl center">已生成 4836 字 · 无真实总量不显示百分比（解析/落盘自动完成）</div>
+        <div class="track"><div class="fill" style="width:33%"></div></div>
+        <div class="lbl center">已用时 1 分 12 秒 · 可放心关闭弹窗，后台继续</div>
+        <div class="cta ghost">取消生成</div>
+        <div class="lbl center" style="margin-top:2px">↓ 关掉后，首页 Feed 实时显示「《X》全书规划生成中（已 N 字）」</div>
+        <div class="w" style="padding:8px 11px"><div class="stateline"><span class="dot"></span><span style="font-size:11.5px">《书店末日记》全书规划生成中（已 5120 字）</span></div></div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk good">好</span>已生成字数是真实信号；关弹窗任务后台续跑+草稿落盘，设计对。</li>
+        <li><span class="mk p0">P0</span><b>假进度条</b>（原：首 token 停 10% 三分钟）。<span class="st fixed">已修</span> ProgressBlock 支持 indeterminate：流动条 + 已用时，绝不显示假百分比。</li>
+        <li><span class="mk p0">P0</span><b>取消文案误导</b>（原「返回修改需求」）。<span class="st fixed">已修</span> 默认文案改「取消生成」。</li>
+        <li><span class="mk p0">P0</span><b>后台续跑无进度出口</b>。<span class="st fixed">已修</span> generation_jobs 账本 + Feed 第 5 类任务行实时显示（app/models/generation_job.py）。</li>
+      </ul>
+    </div>
+
+    <div class="shot">
+      <div class="shot-head"><b>③ 生成中</b><span class="which market">扫榜</span></div>
+      <div class="ui">
+        <div class="w" style="padding:12px 14px;max-width:88%">
+          <div class="stateline"><span class="dot"></span><b style="font-size:12px">正在连接模型…</b>
+            <span class="chip" style="margin-left:auto">取消</span></div>
+          <div class="lbl">已生成 0 字 · 全程无需再填表</div>
+        </div>
+        <div class="lbl" style="margin-top:4px">↓ 首 token 到达后</div>
+        <div class="w" style="padding:12px 14px;max-width:88%">
+          <div class="stateline"><span class="dot ok"></span><b style="font-size:12px">正在生成全书规划</b></div>
+          <div class="lbl">首 token 已到，无总量不显示百分比 · 已生成 4836 字</div>
+        </div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk good">好</span>「连接中 / 生成中」两态区分 + 真实字数 + 诚实口径——这是三条链路里最好的生成中 UI，应作为统一基准。</li>
+        <li><span class="mk p2">P2</span>但缺进度条与耗时显示，长任务（1-3 分钟）里用户对「还要等多久」没有感知锚点。<span class="st todo">待办</span>（向导侧已加「已用时」，扫榜 PlanGenPanel 未加）</li>
+        <li><span class="mk p1">P1</span>取消按钮与文案同排，目标区域小；且取消后已生成内容是否保留没有反馈。<span class="st todo">待办</span></li>
+      </ul>
+    </div>
+
+    <div class="shot">
+      <div class="shot-head"><b>④ 失败时（v2 现状）</b><span class="which wizard">向导</span></div>
+      <div class="ui">
+        <div class="w" style="padding:12px;border-color:#f3c9b3;background:var(--bad-soft)">
+          <b style="font-size:12.5px;color:var(--bad)">全书规划生成失败</b>
+          <div class="lbl" style="color:var(--bad);margin-top:2px">上游内容审核拦截了本次请求（重试无效）：请调整故事设定/措辞，或换一个模型端点</div>
+          <div style="margin-top:8px"><span class="chip" style="border-color:var(--bad);color:var(--bad);font-weight:600">重试生成</span></div>
+        </div>
+        <div class="lbl">↑ v2 现状：表单页内联常驻错误卡（真实原因）+ 一键重试，已填参数全保留</div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk p0">P0</span><b>「概要解析失败」遮罩链</b>（错误三层吞掉、用户看不懂病因）。<span class="st fixed">已修</span> 错误分类学（shared/llm/errors.py：内容审核拦截/鉴权/欠费/参数非法…人话消息）+ parseSseError 前端解析 + 内联错误卡。</li>
+        <li><span class="mk p0">P0</span><b>toast 转瞬即逝、无重试</b>。<span class="st fixed">已修</span> 内联常驻错误卡 + 「重试生成」一键原地带参重跑。</li>
+        <li><span class="mk p2">P2</span><b>400 误判成「不支持 thinking」剥参重试烧钱</b>。<span class="st fixed">已修</span> 400 先分类：拦截类零重试直接抛，仅 thinking 参数被拒才剥参重试（回归测试 test_llm_error_taxonomy.py）。</li>
+      </ul>
+    </div>
+
+    <div class="shot">
+      <div class="shot-head"><b>⑤ 失败时</b><span class="which market">扫榜</span></div>
+      <div class="ui">
+        <div class="err"><b>生成失败：</b>上游内容审核拦截了本次请求（重试无效）…<span style="display:block;color:#a8a29e;font-size:11.5px;margin-top:2px">（已拍板的设定与参数均保留，可调整后重试）</span></div>
+        <div class="lbl">↑ 内联常驻，不自动消失，参数条就在旁边</div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk good">好</span>内联常驻 + 明确告诉用户「数据没丢、可以怎么下一步」——这是错误呈现的正确方向。</li>
+        <li><span class="mk p1">P1</span><b>不显示真实原因</b>（敏感词/欠费/超时同一句话）。<span class="st fixed">已修</span> PlanGenPanel 新增 errorMessage，真实病因透出。</li>
+        <li><span class="mk p2">P2</span>错误 + toast 双轨重复，同一信息出现两遍。<span class="st hold">保留</span> 有意双通道（内联看细节，toast 兜全局）。</li>
+      </ul>
+    </div>
+
+    <div class="shot">
+      <div class="shot-head"><b>⑥ 结果屏</b><span class="which wizard">向导</span></div>
+      <div class="ui">
+        <div class="w" style="padding:10px 12px"><b style="font-size:12.5px">概要</b><div class="lbl">故事一句话 + 题材标签 + 主题冲突…（全文展开）</div></div>
+        <div class="w" style="padding:10px 12px"><b style="font-size:12.5px">人物与设定（故事圣经）</b><div class="lbl">主角/配角/世界观卡片，全量展示</div></div>
+        <div class="w" style="padding:10px 12px"><b style="font-size:12.5px">卷章大纲</b><div class="lbl">卷折叠 → 章节列表逐条展开</div></div>
+        <div class="cta">没问题，开始写正文</div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk good">好</span>建书前能看到<b>全部</b>产出，拍板是知情的。这是「拍板」应有的信息量。</li>
+        <li><span class="mk p1">P1</span><b>小说模式没有「调整重摇」入口</b>：代码里 onAdjust 逻辑存在（:473-481），短剧模式有输入框，小说模式 UI 没挂——不满意只能整个重跑，再花一次钱。<span class="st todo">待办</span>（目标态稿 B 屏含）</li>
+      </ul>
+    </div>
+
+    <div class="shot">
+      <div class="shot-head"><b>⑦ 结果屏</b><span class="which market">扫榜</span></div>
+      <div class="ui">
+        <div class="ok3">
+          <div class="w">概要<br><span class="lbl">截断 2 行</span></div>
+          <div class="w">圣经<br><span class="lbl">一句话</span></div>
+          <div class="w">大纲<br><span class="lbl">500 章 · 6 卷</span></div>
+        </div>
+        <div class="cta">进入写作页 →</div>
+        <div class="lbl center">完整内容「进入写作页后可完整查看」</div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk p1">P1</span><b>拍板信息量不足</b>：同一份规划，向导给全量、扫榜给三格摘要。用户在扫榜侧等于盲拍——「进入写作页才能看」意味着不满意要建完再弃。<span class="st todo">待办</span>（目标态稿 C 屏含）</li>
+        <li><span class="mk p2">P2</span>PlanResultView 组件注释明说「两链路共用」，但市场流实际没接——半途的统一。<span class="st todo">待办</span>（目标态稿 C 屏含）</li>
+      </ul>
+    </div>
+
+    <div class="shot">
+      <div class="shot-head"><b>⑧ 候选 + 参数条</b><span class="which market">扫榜</span></div>
+      <div class="ui">
+        <div class="lbl">清样 A / B / C（点击切换）</div>
+        <div class="chips"><span class="chip on">清样 A</span><span class="chip">清样 B</span><span class="chip">清样 C</span></div>
+        <div class="w" style="padding:10px 12px;border-color:#bfe5d4;background:var(--accent-soft)">
+          <b style="font-size:12px;color:#0b7a55">规划参数</b> <span class="lbl">每项均为系统推荐值（点开可看推荐理由）</span>
+          <div class="chips" style="margin-top:6px">
+            <span class="chip">作品类型 长篇 ▾</span><span class="chip">章节规划 500章×2200字 ▾</span><span class="chip">平台 番茄 ▾</span><span class="chip">题材 都市 ▾</span><span class="chip">读者 全频 ▾</span>
+          </div>
+        </div>
+        <div class="cta">确认清样 A · 生成全书规划</div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk good">好</span>推荐值 + 推荐理由 + 手动标记（manualFields）+「恢复系统推荐」——参数控件的最优解，向导应直接换用。</li>
+        <li><span class="mk p2">P2</span>短剧类型在此禁用（引导回工作台），但向导里短剧又能选——同一字段两处口径不一。<span class="st todo">待办</span></li>
+        <li><span class="mk p2">P2</span>参数选项常量在 genWizard/constants.ts 与 planParams.ts 重复定义两份，已经开始漂移风险。<span class="st todo">待办</span></li>
+      </ul>
+    </div>
+
+  </div>
+</section>
+
+<div class="rule"></div>
+
+<!-- ═══════════ §3 对照表 ═══════════ -->
+<section>
+  <h2>三 · 同一环节，两套做法：15 处不一致全清单</h2>
+  <p class="lead">左列=一句话向导现状，右列=扫榜市场流现状。加粗的是建议统一方向。<b>状态列是全文档唯一权威清单</b>（各卡标注讲现场细节）：<span class="st fixed">已修</span> 已上线 · <span class="st todo">待办</span> 列入目标态改版稿 · <span class="st hold">保留</span> 有意为之。</p>
+  <table class="cmp">
+    <tr><th style="width:150px">环节</th><th>一句话向导</th><th>扫榜市场流</th><th style="width:110px">建议统一为</th><th style="width:60px">状态</th></tr>
+    <tr><td>生成位置</td><td>全屏弹窗内切换视图</td><td>页内嵌面板（改版方案 B：1 次点击 0 弹窗）</td><td><b>页内面板</b> <span class="sev p1">P1</span></td><td><span class="st todo">待办</span></td></tr>
+    <tr><td>进度形态</td><td>进度条+百分比（首 token 停 10% 假进度）</td><td>无进度条，纯真实字数+两态文案</td><td><b>两态+字数+已耗时</b> <span class="sev p0">P0</span></td><td><span class="st fixed">已修</span></td></tr>
+    <tr><td>取消按钮</td><td>「返回修改需求」（语义含糊）</td><td>「取消」</td><td><b>「取消生成」</b> <span class="sev p2">P2</span></td><td><span class="st fixed">已修</span></td></tr>
+    <tr><td>错误呈现</td><td>仅 toast，几秒消失，无重试</td><td>内联红字常驻+toast 双轨</td><td><b>内联+真实原因+重试钮</b> <span class="sev p0">P0</span></td><td><span class="st fixed">已修</span></td></tr>
+    <tr><td>结果展示</td><td>PlanResultView 全量三区块</td><td>三格摘要（组件存在但没接）</td><td><b>折叠式全量（默认收起）</b> <span class="sev p1">P1</span></td><td><span class="st todo">待办</span></td></tr>
+    <tr><td>参数控件</td><td>胶囊 tag 手选，无推荐</td><td>PlanParamsBar 推荐制 Popover+理由</td><td><b>PlanParamsBar</b> <span class="sev p1">P1</span></td><td><span class="st todo">待办</span></td></tr>
+    <tr><td>重生成/微调</td><td>短剧有调整框；<b>小说无入口</b>（逻辑在 UI 丢）</td><td>无重摇，改参后重跑</td><td><b>统一加调整框</b> <span class="sev p1">P1</span></td><td><span class="st todo">待办</span></td></tr>
+    <tr><td>材料预生成反馈</td><td>三态状态条+100 字有效性校验</td><td>完全静默，失败无提示</td><td><b>向导的三态条</b> <span class="sev p2">P2</span></td><td><span class="st todo">待办</span></td></tr>
+    <tr><td>后台任务可见性</td><td>小说规划续跑无出口；短剧有 Feed 进度</td><td>拆解/候选在 Feed 有「拆解中/中断」行</td><td><b>统一 Feed 任务行</b> <span class="sev p1">P1</span></td><td><span class="st fixed">已修</span></td></tr>
+    <tr><td>草稿 key 规范</td><td>走 LS_KEYS 统一入口</td><td>字面量 'lazilynovel.marketDraft'（persist.ts 有 key 未用）</td><td><b>LS_KEYS</b> <span class="sev p2">P2</span></td><td><span class="st todo">待办</span></td></tr>
+    <tr><td>云快照恢复</td><td>Feed 只给「打开向导」，不带内容</td><td>专门「扫榜记录」弹窗完整恢复</td><td><b>完整恢复</b> <span class="sev p2">P2</span></td><td><span class="st todo">待办</span></td></tr>
+    <tr><td>题材输入</td><td>8 枚举+自定义输入</td><td>仅 8 死枚举</td><td><b>支持自定义</b> <span class="sev p2">P2</span></td><td><span class="st todo">待办</span></td></tr>
+    <tr><td>作品类型可选值</td><td>短篇/长篇/短剧</td><td>短篇/长篇（短剧禁用+引导）</td><td>保持差异但<b>文案说明</b> <span class="sev p2">P2</span></td><td><span class="st todo">待办</span></td></tr>
+    <tr><td>原创性提示</td><td>无</td><td>相似度 ≥0.6 警示</td><td><b>向导补风险提示</b> <span class="sev p2">P2</span></td><td><span class="st todo">待办</span></td></tr>
+    <tr><td>完成指引文案</td><td>「没问题，开始写正文」</td><td>「进入写作页 →」</td><td>统一一套词 <span class="sev p2">P2</span></td><td><span class="st todo">待办</span></td></tr>
+  </table>
+</section>
+
+<div class="rule"></div>
+
+<!-- ═══════════ §4 评估结论 ═══════════ -->
+<section>
+  <h2>四 · 评估结论与统一路线</h2>
+  <div class="verdict">
+    <div class="vcard">
+      <h3>总体判断</h3>
+      <p>骨架是健康的：四条链路数据层同源（gen-outline / extractJsonLoose / finalizeBible / applyOutline），不存在「两套后端」的问题，统一成本集中在纯前端呈现层。真正伤用户的是三件事：<b>假进度条、错误被吞、拍板信息量不对等</b>——都是花真金白银生成 1-3 分钟后体验最差的时刻。</p>
+    </div>
+    <div class="vcard">
+      <h3>统一基准怎么选</h3>
+      <ul>
+        <li>生成中/进度/错误 → <b>以扫榜改版为准</b>（两态+真实字数+内联错误），它是后来的、更诚实的。</li>
+        <li>参数控件 → <b>扫榜 PlanParamsBar</b> 反向铺到向导（推荐制+理由），但保留向导的「题材自定义输入」能力。</li>
+        <li>结果屏 → <b>以向导 PlanResultView 为准</b>（折叠化收进扫榜），拍板前信息量对等。</li>
+        <li>后台任务可见性 → <b>以市场 Feed 任务行为准</b>，小说规划续跑接入同一套。</li>
+      </ul>
+    </div>
+    <div class="vcard origin">
+      <h3>动手顺序建议</h3>
+      <ul>
+        <li><b>第一步（bug 修复，独立于 UI 改版）</b>：SSE 生成器加 try/except 发 error 事件；400 重试只对「thinking 不支持」生效；前端展示真实错误。</li>
+        <li><b>第二步</b>：抽共享 GenerationProgress 组件，向导替换假进度条。</li>
+        <li><b>第三步</b>：向导接 PlanParamsBar；扫榜接 PlanResultView 折叠版。</li>
+        <li><b>第四步</b>：小说结果屏补调整重摇入口；文案/草稿 key/常量收口。</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<footer>
+  v2（2026-09-14）：新增修复状态标注、统一生成状态机、卡②④线框更新为当前真实状态、修复折行与布局空洞。初版 2026-09-13。目标态方案见同目录 <a href="ux-target-book-flows.html" style="color:var(--accent)">ux-target-book-flows.html</a>。现状复原与评估稿（非改版稿），全部线框按当前代码实现逐行核对绘制。LazilyNovel frontend
+</footer>
+
+</div>
+</body>
+</html>
