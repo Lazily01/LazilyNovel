@@ -14,7 +14,7 @@ describe('assistantStore', () => {
     const s = useAssistantStore.getState();
     expect(s.activeTab).toBe('chat');
     expect(s.activePanel).toBeNull();
-    expect(s.session.storyId).toBe(0);
+    expect(s.session.storyId).toBeNull();
     expect(s.session.getChapterContent()).toBe('');
     expect(s.actions).toEqual({});
     expect(s.pendingAskQuote).toBeNull();
@@ -70,7 +70,7 @@ describe('assistantStore', () => {
     useAssistantStore.getState().bindActions({ onWriteStart: vi.fn() });
     resetAssistantStore();
     const s = useAssistantStore.getState();
-    expect(s.session.storyId).toBe(0);
+    expect(s.session.storyId).toBeNull();
     expect(s.pendingAskQuote).toBeNull();
     expect(s.actions).toEqual({});
   });

@@ -79,29 +79,70 @@ export default function MessageBubble({ msg, sending, toolStatus }: MessageBubbl
  * remark-gfm：启用 GFM 扩展（表格 / 删除线 / 任务列表 / 自动链接），
  * 否则 AI 输出的 Markdown 表格会原样显示为管道符文本。 */
 function RichContent({ text }: { text: string }) {
-  const parts = text.split(/(【第\d+章[^】]*】)/g);
-  if (parts.length === 1) {
-    return (
-      <div className="chat-markdown">
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
-      </div>
-    );
-  }
   return (
     <div className="chat-markdown">
-      {parts.map((p, i) =>
-        /^【第\d+章[^】]*】$/.test(p) ? (
-          <span
-            key={i}
-            className="mx-0.5 inline-flex cursor-help items-center rounded bg-[var(--c-brand-faint)] px-1 py-px align-middle text-[10px] font-semibold text-[var(--c-brand)]"
-            title="AI 回答引用的作品出处（引用溯源）"
-          >
-            {p.slice(1, -1)}
-          </span>
-        ) : (
-          <ReactMarkdown key={i} remarkPlugins={[remarkGfm]}>{p}</ReactMarkdown>
-        ),
-      )}
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkCjkFriendlyStrong]}
+        rehypePlugins={[rehypeChapterRefs]}
+      >
+        {text}
+      </ReactMarkdown>
     </div>
   );
+}
+
+type SyntaxNode = {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: SyntaxNode[];
+};
+
+const CHAPTER_REF_RE = /(【第\d+章[^】]*】)/g;
+const RAW_STRONG_RE = /(\*\*[^*\n]+\*\*)/g;
+
+/** CommonMark rejects some bold delimiters adjacent to CJK punctuation. */
+function remarkCjkFriendlyStrong() {
+  return (tree: SyntaxNode) => replaceText(tree, RAW_STRONG_RE, (value) => ({
+    type: 'strong',
+    children: [{ type: 'text', value: value.slice(2, -2) }],
+  }), new Set(['code', 'inlineCode']));
+}
+
+/** Replace chapter references after Markdown parsing so paragraphs stay intact. */
+export function rehypeChapterRefs() {
+  return (tree: SyntaxNode) => replaceText(tree, CHAPTER_REF_RE, (value) => ({
+    type: 'element',
+    tagName: 'span',
+    properties: {
+      className: ['mx-0.5', 'inline-flex', 'cursor-help', 'items-center', 'rounded',
+        'bg-[var(--c-brand-faint)]', 'px-1', 'py-px', 'align-middle', 'text-[10px]',
+        'font-semibold', 'text-[var(--c-brand)]'],
+      title: 'AI 回答引用的作品出处（引用溯源）',
+    },
+    children: [{ type: 'text', value: value.slice(1, -1) }],
+  }), new Set(['pre', 'code']));
+}
+
+function replaceText(
+  node: SyntaxNode,
+  pattern: RegExp,
+  replacement: (value: string) => SyntaxNode,
+  skipped: Set<string>,
+): void {
+  if (skipped.has(node.type) || (node.tagName && skipped.has(node.tagName))) return;
+  if (!node.children) return;
+  node.children = node.children.flatMap((child) => {
+    if (child.type !== 'text' || !child.value || !pattern.test(child.value)) {
+      pattern.lastIndex = 0;
+      replaceText(child, pattern, replacement, skipped);
+      return [child];
+    }
+    pattern.lastIndex = 0;
+    return child.value.split(pattern).filter(Boolean).map((part) => {
+      pattern.lastIndex = 0;
+      return pattern.test(part) ? replacement(part) : { type: 'text', value: part };
+    });
+  });
 }

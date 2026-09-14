@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { listStories, type Story } from '../lib/api/stories';
-import Sidebar, { type SidebarKey } from './Sidebar';
+import { type SidebarKey } from './Sidebar';
 import MangaWorkshop from './lab/MangaWorkshop';
 import AudiobookStudio from './lab/AudiobookStudio';
 import ScriptStudio from './lab/ScriptStudio';
@@ -41,7 +41,7 @@ interface LabItem {
   onClick: () => void;
 }
 
-export default function LabPage({ onOpenApiKey, onNavigate, onOpenWorldExp, onOpenScriptStory }: Props) {
+export default function LabPage({ onOpenWorldExp, onOpenScriptStory }: Props) {
   const [view, setView] = useState<'home' | 'manga' | 'audio' | 'script'>('home');
   const [stories, setStories] = useState<Story[]>([]);
   const [pendingWorldTab, setPendingWorldTab] = useState<WorldExpTab | null>(null);
@@ -125,8 +125,8 @@ export default function LabPage({ onOpenApiKey, onNavigate, onOpenWorldExp, onOp
   // ── 内页视图 ──
   if (view === 'manga') {
     return (
-      <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-3 p-3">
-        <Sidebar active="lab" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
+      <div className="flex-1 min-w-0 flex flex-col">
+
         <main className="hv2-shell flex-1 flex flex-col min-w-0 rounded-2xl border border-[var(--c-border)] shadow-sm overflow-hidden">
           <MangaWorkshop onBack={() => setView('home')} />
         </main>
@@ -135,8 +135,8 @@ export default function LabPage({ onOpenApiKey, onNavigate, onOpenWorldExp, onOp
   }
   if (view === 'audio') {
     return (
-      <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-3 p-3">
-        <Sidebar active="lab" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
+      <div className="flex-1 min-w-0 flex flex-col">
+
         <main className="hv2-shell flex-1 flex flex-col min-w-0 rounded-2xl border border-[var(--c-border)] shadow-sm overflow-hidden">
           <AudiobookStudio onBack={() => setView('home')} />
         </main>
@@ -145,8 +145,8 @@ export default function LabPage({ onOpenApiKey, onNavigate, onOpenWorldExp, onOp
   }
   if (view === 'script') {
     return (
-      <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-3 p-3">
-        <Sidebar active="lab" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
+      <div className="flex-1 min-w-0 flex flex-col">
+
         <main className="hv2-shell flex-1 flex flex-col min-w-0 rounded-2xl border border-[var(--c-border)] shadow-sm overflow-hidden">
           <ScriptStudio onBack={() => setView('home')} onOpenScript={onOpenScriptStory} />
         </main>
@@ -156,8 +156,7 @@ export default function LabPage({ onOpenApiKey, onNavigate, onOpenWorldExp, onOp
 
   // ── 实验台首页 ──
   return (
-    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-3 p-3">
-      <Sidebar active="lab" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
+    <div className="flex-1 min-w-0 flex flex-col">
 
       <main className="hv2-shell flex-1 flex flex-col min-w-0 rounded-2xl border border-[var(--c-border)] shadow-sm overflow-hidden">
         <div className="hv2-noise" />

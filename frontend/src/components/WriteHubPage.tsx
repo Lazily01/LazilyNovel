@@ -6,7 +6,7 @@
  */
 import { useMemo } from 'react';
 import { ArrowRight, Loader2, Plus, Upload } from 'lucide-react';
-import Sidebar, { type SidebarKey } from './Sidebar';
+import { type SidebarKey } from './Sidebar';
 import { Bookshelf } from './homePage/Bookshelf';
 import { useStoryShelf } from '../hooks/useStoryShelf';
 import { type Story } from '../lib/api';
@@ -56,7 +56,7 @@ function formatWords(n: number): string {
   return `${n.toLocaleString()} 字`;
 }
 
-export default function WriteHubPage({ onSelectStory, onOpenApiKey, onNavigate, onOpenGenWrite }: Props) {
+export default function WriteHubPage({ onSelectStory, onOpenGenWrite }: Props) {
   const shelf = useStoryShelf(onSelectStory);
 
   const totalWords = useMemo(
@@ -65,8 +65,7 @@ export default function WriteHubPage({ onSelectStory, onOpenApiKey, onNavigate, 
   );
 
   return (
-    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-3 p-3">
-      <Sidebar active="write" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
+    <div className="flex-1 min-w-0 flex flex-col">
 
       <main className="hv2-shell flex-1 flex flex-col min-w-0 rounded-2xl border border-[var(--c-border)] shadow-sm overflow-hidden">
         <div className="hv2-noise" />

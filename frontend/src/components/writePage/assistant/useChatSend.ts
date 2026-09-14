@@ -20,7 +20,7 @@ import {
   saveChapterContent,
 } from '../../../lib/api/chapters';
 import { errorMessage } from '../../../lib/errors';
-import type { AiWriteInfo, ChatQuote, ToolStep } from './types';
+import type { AiWriteInfo, ChatArtifact, ChatQuote, ToolStep } from './types';
 import { stripMarkdownHeadings, textToHtml } from './utils';
 
 interface UseChatSendOptions {
@@ -48,18 +48,17 @@ export interface UseChatSendResult {
   /** 工具执行进度文案（流式气泡内展示） */
   toolStatus: string;
   toolSteps: ToolStep[];
-  lastWrite: AiWriteInfo | null;
-  pendingSave: string | null;
-  checkReports: { id: number; name: string; report: string }[];
+  /** 本轮产出的工件（章节/报告/草稿），下一轮发送时清空 */
+  artifacts: ChatArtifact[];
   send: (override?: string) => Promise<void>;
   stop: () => void;
   /** 故事切换时调用：作废进行中的请求并中断流 */
   reset: () => void;
-  /** 关闭兜底保存提示（仅当作草稿） */
-  dismissPendingSave: () => void;
+  /** 关闭草稿工件（仅当作草稿，不落库） */
+  dismissDraft: (id: number) => void;
   handleUndoWrite: () => Promise<void>;
-  handleSaveNew: () => Promise<void>;
-  handleAppendToCurrent: () => Promise<void>;
+  handleSaveNew: (artifactId: number) => Promise<void>;
+  handleAppendToCurrent: (artifactId: number) => Promise<void>;
 }
 
 export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
@@ -83,9 +82,7 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
   const [sending, setSending] = useState(false);
   const [toolStatus, setToolStatus] = useState('');
   const [toolSteps, setToolSteps] = useState<ToolStep[]>([]);
-  const [lastWrite, setLastWrite] = useState<AiWriteInfo | null>(null);
-  const [pendingSave, setPendingSave] = useState<string | null>(null);
-  const [checkReports, setCheckReports] = useState<{ id: number; name: string; report: string }[]>([]);
+  const [artifacts, setArtifacts] = useState<ChatArtifact[]>([]);
 
   // 发送状态 ref：防止并发发送（自动发送/手动发送竞态时 state 闭包来不及更新）
   const sendingRef = useRef(false);
@@ -144,9 +141,7 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
       sendingRef.current = true;
       setToolStatus('');
       setToolSteps([]);
-      setLastWrite(null);
-      setPendingSave(null);
-      setCheckReports([]);
+      setArtifacts([]);
 
       const ctrl = new AbortController();
       streamCtrlRef.current = ctrl;
@@ -216,19 +211,21 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
                     : s,
                 ),
               );
-              // 检测报告（自检/爽感验收）：完整结果直接展示，不依赖 agent 转述
+              // 检测报告 → 报告工件：解析分数（如「8.5/10」「85分」），完整报告可展开
               const report = (payload as { report?: string }).report;
               if (report && payload.name) {
-                setCheckReports((prev) => [
+                const m = report.match(/(\d+(?:\.\d+)?)\s*(?:\/\s*10|分)/);
+                const score = m ? Math.min(parseFloat(m[1]), 10) : null;
+                setArtifacts((prev) => [
                   ...prev,
-                  { id: Date.now() + Math.random(), name: payload.name || '', report },
+                  { id: Date.now() + Math.random(), kind: 'report', name: payload.name || '', score, report },
                 ]);
               }
               // write_chapter 完成：先收流（编辑器停在完整正文上），再走落库通知
               if (payload.name === 'write_chapter') {
                 onWriteEnd?.();
               }
-              // 写作工具落库成功：记录写入信息（撤销入口）并通知父级刷新
+              // 写作工具落库成功 → 章节工件（撤销/打开入口）
               if (
                 payload.action &&
                 payload.chapter_id != null &&
@@ -239,7 +236,10 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
                   chapterId: payload.chapter_id,
                   chapterNumber: payload.chapter_number,
                 };
-                setLastWrite(info);
+                setArtifacts((prev) => [
+                  ...prev,
+                  { id: Date.now() + Math.random(), kind: 'chapter', ...info },
+                ]);
                 onChaptersChanged?.(info);
               }
               setToolStatus(payload.message || '');
@@ -270,7 +270,10 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
             setToolStatus('');
             collected = ev.data || collected;
             if (ev.suggestSave && collected.trim()) {
-              setPendingSave(collected.trim());
+              setArtifacts((prev) => [
+                ...prev,
+                { id: Date.now() + Math.random(), kind: 'draft', text: collected.trim() },
+              ]);
             }
           } else if (ev.event === 'error') {
             setToolStatus('');
@@ -346,23 +349,34 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     streamCtrlRef.current = null;
   };
 
-  // 故事切换：作废进行中的请求并中断流（由主组件 storyId effect 调用）
+  // 故事/会话切换：作废进行中的请求、中断流，并清空本轮过程与工件状态
+  // （工件属于会话上下文，切走后残留会污染新会话的消息列表）
   const reset = useCallback(() => {
     requestTokenRef.current += 1;
     streamCtrlRef.current?.abort();
     streamCtrlRef.current = null;
     sendingRef.current = false;
     setSending(false);
+    setToolStatus('');
+    setToolSteps([]);
+    setArtifacts([]);
   }, []);
 
-  const dismissPendingSave = useCallback(() => setPendingSave(null), []);
+  const dismissDraft = useCallback((id: number) => {
+    setArtifacts((prev) => prev.filter((a) => a.id !== id));
+  }, []);
 
-  // ── 撤销最近一次 AI 写入 ──
+  // ── 撤销最近一次 AI 写入（最新章节工件）──
   // create=删除新建章节；append/rewrite=恢复该章最新版本快照（写入前自动存的旧内容）
   const handleUndoWrite = async () => {
-    if (!lastWrite) return;
-    const info = lastWrite;
-    setLastWrite(null);
+    const target = [...artifacts].reverse().find((a) => a.kind === 'chapter');
+    if (!target || target.kind !== 'chapter') return;
+    const info: AiWriteInfo = {
+      action: target.action,
+      chapterId: target.chapterId,
+      chapterNumber: target.chapterNumber,
+    };
+    setArtifacts((prev) => prev.filter((a) => a.id !== target.id));
     try {
       if (info.action === 'create') {
         await deleteChapter(info.chapterId);
@@ -376,7 +390,7 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
       }
       toast.success(`已撤销第${info.chapterNumber}章的写入`);
     } catch (err) {
-      setLastWrite(info);
+      setArtifacts((prev) => [...prev, { id: Date.now() + Math.random(), kind: 'chapter', ...info }]);
       toast.error(errorMessage(err, '撤销失败'));
     }
     // 带 info 通知父级：若撤销的目标正是当前打开的章节，需重载编辑器，
@@ -384,11 +398,12 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     onChaptersChanged?.(info);
   };
 
-  // ── 兜底保存：保存为新章节 ──
-  const handleSaveNew = async () => {
-    if (!pendingSave) return;
-    const reply = stripMarkdownHeadings(pendingSave);
-    setPendingSave(null);
+  // ── 草稿工件：保存为新章节 ──
+  const handleSaveNew = async (artifactId: number) => {
+    const draft = artifacts.find((a) => a.id === artifactId && a.kind === 'draft');
+    if (!draft || draft.kind !== 'draft') return;
+    const reply = stripMarkdownHeadings(draft.text);
+    setArtifacts((prev) => prev.filter((a) => a.id !== artifactId));
     let createdId: number | null = null;
     try {
       const ch = await createNextChapter(storyId);
@@ -405,15 +420,16 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     onChaptersChanged?.();
   };
 
-  // ── 兜底保存：追加到当前章节 ──
-  const handleAppendToCurrent = async () => {
-    if (!pendingSave) return;
+  // ── 草稿工件：追加到当前章节 ──
+  const handleAppendToCurrent = async (artifactId: number) => {
+    const draft = artifacts.find((a) => a.id === artifactId && a.kind === 'draft');
+    if (!draft || draft.kind !== 'draft') return;
     if (!currentChapterId) {
       toast.error('当前没有打开的章节');
       return;
     }
-    const reply = pendingSave;
-    setPendingSave(null);
+    const reply = draft.text;
+    setArtifacts((prev) => prev.filter((a) => a.id !== artifactId));
     try {
       const existing = (getChapterContent?.() ?? '').trim();
       const merged = existing ? `${existing}\n\n${reply}` : reply;
@@ -438,13 +454,11 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     sending,
     toolStatus,
     toolSteps,
-    lastWrite,
-    pendingSave,
-    checkReports,
+    artifacts,
     send,
     stop,
     reset,
-    dismissPendingSave,
+    dismissDraft,
     handleUndoWrite,
     handleSaveNew,
     handleAppendToCurrent,

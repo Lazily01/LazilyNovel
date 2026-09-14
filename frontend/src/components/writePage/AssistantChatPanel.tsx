@@ -13,7 +13,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
-  AudioLines,
   BrainCircuit,
   Check,
   ChevronDown,
@@ -27,7 +26,6 @@ import {
   Target,
   Trash2,
   Undo2,
-  Wrench,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -119,6 +117,10 @@ export default function AssistantChatPanel({
   const [convListOpen, setConvListOpen] = useState(false);
   // 大纲弹窗
   const [outlineOpen, setOutlineOpen] = useState(false);
+  // 工具过程折叠行展开状态 / 删除会话二次确认 / 报告全文展开
+  const [traceOpen, setTraceOpen] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [traceReportFull, setTraceReportFull] = useState<Record<number, boolean>>({});
   const [outlineData, setOutlineData] = useState<{
     nodes: OutlineNode[];
     chapters: Chapter[];
@@ -175,7 +177,7 @@ export default function AssistantChatPanel({
     getQuote: () => activeQuote,
     onQuoteSent: () => setActiveQuote(null),
   });
-  const { sending, toolStatus, toolSteps, lastWrite, pendingSave, checkReports } = chat;
+  const { sending, toolStatus, toolSteps, artifacts, reset: resetChat } = chat;
 
   const activeTitle = conversations.find((c) => c.id === activeConvId)?.title ?? '新对话';
 
@@ -184,6 +186,7 @@ export default function AssistantChatPanel({
     try {
       const detail = await getConversation(convId);
       if (storyIdRef.current !== requestedStoryId) return;
+      resetChat(); // 清空上一会话的流式状态与工件，避免残留污染
       setActiveConvId(detail.id);
       setMessages(detail.messages);
       setConvListOpen(false);
@@ -287,11 +290,6 @@ export default function AssistantChatPanel({
     }
   };
 
-  const fillPrompt = (prompt: string) => {
-    setInput(prompt);
-    queueMicrotask(() => inputRef.current?.focus());
-  };
-
   const handleScrollerScroll = () => {
     const el = scrollerRef.current;
     if (!el) return;
@@ -342,12 +340,22 @@ export default function AssistantChatPanel({
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
-                      handleDeleteConversation(c.id);
+                      // 危险操作二次确认：第一次点变红问确认，再点才真删
+                      if (confirmDeleteId === c.id) {
+                        setConfirmDeleteId(null);
+                        handleDeleteConversation(c.id);
+                      } else {
+                        setConfirmDeleteId(c.id);
+                      }
                     }}
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--c-text-mute)] opacity-0 transition hover:bg-[color-mix(in_srgb,var(--c-danger)_8%,var(--c-surface))] hover:text-[var(--c-danger)] group-hover:opacity-100"
-                    title="删除对话"
+                    className={`flex h-6 shrink-0 items-center rounded-md px-1.5 text-[9px] font-bold opacity-0 transition group-hover:opacity-100 ${
+                      confirmDeleteId === c.id
+                        ? 'bg-[var(--c-danger)] text-white'
+                        : 'w-6 justify-center text-[var(--c-text-mute)] hover:bg-[color-mix(in_srgb,var(--c-danger)_8%,var(--c-surface))] hover:text-[var(--c-danger)]'
+                    }`}
+                    title={confirmDeleteId === c.id ? '再点一次确认删除' : '删除对话'}
                   >
-                    <Trash2 size={11} />
+                    {confirmDeleteId === c.id ? '确认?' : <Trash2 size={11} />}
                   </button>
                 </div>
               ))}
@@ -376,6 +384,26 @@ export default function AssistantChatPanel({
 
       {/* 消息列表 */}
       <div ref={scrollerRef} onScroll={handleScrollerScroll} className="flex-1 space-y-6 overflow-y-auto px-4 py-5">
+        {/* 工件置顶条：最近的章节产物钉在流之上，不随对话冲走 */}
+        {(() => {
+          const pinned = [...artifacts].reverse().find((a) => a.kind === 'chapter');
+          if (!pinned || pinned.kind !== 'chapter' || messages.length === 0) return null;
+          return (
+            <div className="wp2-pin sticky top-0 z-10 mb-1">
+              <span className="wp2-art-seal">稿</span>
+              <span className="min-w-0 flex-1 truncate text-[10px] font-bold text-[var(--c-text)]">
+                最新产物 · 第{pinned.chapterNumber}章已入库
+              </span>
+              <button type="button" onClick={() => onWriteStart?.(pinned.chapterNumber)} className="wp2-art-btn">
+                打开
+              </button>
+              <button type="button" onClick={chat.handleUndoWrite} className="wp2-art-btn warn">
+                <Undo2 size={10} />
+                撤销
+              </button>
+            </div>
+          );
+        })()}
         {loading ? (
           <div className="h-full min-h-[200px] flex items-center justify-center text-[var(--c-text-mute)]">
             <Loader2 size={16} className="animate-spin" />
@@ -383,29 +411,34 @@ export default function AssistantChatPanel({
         ) : messages.length === 0 ? (
           <div className="flex h-full min-h-[280px] flex-col justify-center px-1">
             <div className="animate-prompt-in mb-5">
-              <span className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--c-brand-faint)]">
-                <img src="/icons/lazily-logo-icon-brown.png" alt="" className="w-7 h-7 object-contain" />
-              </span>
-              <div className="font-display text-[18px] font-bold text-[var(--c-text)]">聊聊你的故事</div>
-              <div className="mt-1.5 text-[11px] leading-5 text-[var(--c-text-mute)]">基于当前章节和作品记忆，继续梳理创作思路。</div>
+              <img src="/icons/lazily-panda-brown-full.png" alt="" className="mb-3 ml-1 w-40 object-contain" />
+              <div className="font-display text-[18px] font-bold text-[var(--c-text)]">把稿子交给我，你去躺会儿</div>
+              <div className="mt-1.5 text-[11px] leading-5 text-[var(--c-text-mute)]">
+                副笔已读完本书记忆{currentChapterNumber != null ? `，正看着第 ${currentChapterNumber} 章` : ''}。
+              </div>
             </div>
             <div className="space-y-1">
               {[
-                { icon: Target, text: '这个章节的核心冲突是什么？', delay: '0.06s', iconBg: 'bg-sky-50', iconColor: 'text-sky-600' },
-                { icon: BrainCircuit, text: '主要角色现在的动机是什么？', delay: '0.16s', iconBg: 'bg-[var(--c-brand-faint)]', iconColor: 'text-[var(--c-brand)]' },
-                { icon: AudioLines, text: '这段对话的节奏怎么样？', delay: '0.26s', iconBg: 'bg-[color-mix(in_srgb,var(--c-warning)_8%,var(--c-surface))]', iconColor: 'text-amber-600' },
-              ].map(({ icon: Icon, text, delay, iconBg, iconColor }) => (
+                ...(currentChapterNumber != null
+                  ? [{ icon: FilePlus, text: '写下一章', delay: '0.06s', iconBg: 'bg-[var(--c-brand-faint)]', iconColor: 'text-[var(--c-brand)]', hot: true }]
+                  : []),
+                { icon: ShieldCheck, text: currentChapterNumber != null ? `自检第 ${currentChapterNumber} 章` : '自检最新一章', delay: '0.16s', iconBg: 'bg-[color-mix(in_srgb,var(--c-warning)_8%,var(--c-surface))]', iconColor: 'text-amber-600', hot: false },
+                { icon: Target, text: '这个章节的核心冲突是什么？', delay: '0.26s', iconBg: 'bg-sky-50', iconColor: 'text-sky-600', hot: false },
+              ].map(({ icon: Icon, text, delay, iconBg, iconColor, hot }) => (
                 <button
                   key={text}
                   type="button"
-                  onClick={() => fillPrompt(text)}
+                  onClick={() => void send(text)}
                   style={{ animationDelay: delay }}
                   className="wp2-sug group animate-prompt-in"
                 >
                   <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${iconBg}`}>
                     <Icon size={13} className={iconColor} />
                   </span>
-                  <span className="min-w-0 flex-1">{text}</span>
+                  <span className="min-w-0 flex-1">
+                    {text}
+                    {hot && <span className="ml-1.5 text-[9px] font-bold text-[var(--wp2-verm)]">Enter 直达</span>}
+                  </span>
                   <ArrowUpRight size={13} className="shrink-0 text-[var(--c-text-mute)] transition group-hover:text-[var(--wp2-verm)]" />
                 </button>
               ))}
@@ -421,93 +454,145 @@ export default function AssistantChatPanel({
                 toolStatus={sending && m.role === 'assistant' && m.id < 0 ? toolStatus : undefined}
               />
             ))}
-            {/* 检测报告：自检/爽感验收的完整结果，直接可见（不依赖 AI 转述） */}
-            {checkReports.map((r) => (
-              <div key={r.id} className="animate-message-in rounded-lg border border-sky-200 bg-sky-50/60 px-3 py-2.5">
-                <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold text-sky-700">
-                  <ShieldCheck size={11} />
-                  {r.name === 'check_appeal' ? '朱批 · 爽感验收' : '朱批 · 一致性自检'}
-                </div>
-                <div className="whitespace-pre-wrap text-[11px] leading-5 text-[var(--c-text-soft)]">{r.report}</div>
-              </div>
-            ))}
-            {/* 工作过程卡片：AI 调用了哪些工具、结果如何（常驻可见） */}
-            {toolSteps.length > 0 && (
-              <div className="animate-message-in rounded-lg border border-[var(--c-border)] bg-[var(--c-surface-soft)] px-3 py-2">
-                <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-[var(--c-text-mute)]">
-                  <Wrench size={10} />
-                  工作过程
-                </div>
-                {toolSteps.map((s) => (
-                  <div key={s.id} className="flex items-start gap-2 py-0.5 text-[11px] leading-5">
-                    {s.status === 'running' ? (
-                      <Loader2 size={11} className="mt-1 shrink-0 animate-spin text-[var(--c-brand)]" />
-                    ) : s.status === 'done' ? (
-                      <Check size={11} className="mt-1 shrink-0 text-[var(--c-brand)]" />
-                    ) : (
-                      <X size={11} className="mt-1 shrink-0 text-[var(--c-danger)]" />
+            {/* 本轮工件：章节产物 → 检测报告 → 未入库草稿（对话是手段，工件是产物） */}
+            {artifacts.map((a) => {
+              if (a.kind === 'chapter') {
+                const verb =
+                  a.action === 'create' ? '新建'
+                  : a.action === 'append' ? '追加'
+                  : a.action === 'rewrite' ? '重写'
+                  : a.action === 'revise' ? '修订'
+                  : '写完';
+                const isOpen = a.chapterId === currentChapterId;
+                return (
+                  <div key={a.id} className="wp2-art animate-message-in">
+                    <span className="wp2-art-seal">稿</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[11px] font-bold text-[var(--c-text)]">
+                        已{verb}第{a.chapterNumber}章
+                        <span className="ml-1.5 text-[9px] font-semibold text-[#168a5f]">✓ 已入库</span>
+                      </span>
+                      <span className="block text-[10px] leading-4 text-[var(--c-text-mute)]">正文在左侧编辑器，误写入可撤销</span>
+                    </span>
+                    {!isOpen && (
+                      <button
+                        type="button"
+                        onClick={() => onWriteStart?.(a.chapterNumber)}
+                        className="wp2-art-btn"
+                      >
+                        打开
+                      </button>
                     )}
-                    <span className="shrink-0 text-[var(--c-text-soft)]">{toolLabel(s.name)}</span>
-                    {s.message && (
-                      <span className="min-w-0 flex-1 truncate text-[var(--c-text-mute)]">{s.message}</span>
-                    )}
+                    <button type="button" onClick={chat.handleUndoWrite} className="wp2-art-btn warn">
+                      <Undo2 size={10} />
+                      撤销
+                    </button>
                   </div>
-                ))}
-              </div>
-            )}
-            {/* 本轮 AI 写入确认 + 撤销入口 */}
-            {!sending && lastWrite && (
-              <div className="animate-message-in flex items-center gap-2 rounded-lg border border-[var(--c-brand-soft)] bg-[var(--c-brand-faint)] px-3 py-2 text-[11px] text-[var(--c-brand-hover)]">
-                <FilePlus size={12} className="shrink-0" />
-                <span className="min-w-0 flex-1 truncate">
-                  {lastWrite.action === 'create' && `已写入第${lastWrite.chapterNumber}章`}
-                  {lastWrite.action === 'append' && `已追加到第${lastWrite.chapterNumber}章`}
-                  {lastWrite.action === 'rewrite' && `已重写第${lastWrite.chapterNumber}章`}
-                  {lastWrite.action === 'revise' && `已修订第${lastWrite.chapterNumber}章`}
-                  {lastWrite.action === 'fill' && `已写完第${lastWrite.chapterNumber}章`}
-                </span>
+                );
+              }
+              if (a.kind === 'report') {
+                const title = a.name === 'check_appeal' ? '爽感验收' : '一致性自检';
+                const short = a.report.split('\n').slice(0, 3).join('\n');
+                return (
+                  <div key={a.id} className="wp2-art animate-message-in">
+                    {a.score != null ? (
+                      <span
+                        className="wp2-score-ring"
+                        style={{ background: `conic-gradient(var(--wp2-verm) 0 ${Math.round(a.score * 10)}%, var(--c-border) ${Math.round(a.score * 10)}% 100%)` }}
+                        title={`${title}评分`}
+                      >
+                        <i>{a.score}</i>
+                      </span>
+                    ) : (
+                      <span className="wp2-art-seal rep">
+                        <ShieldCheck size={12} />
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[11px] font-bold text-[var(--c-text)]">朱批 · {title}{a.score != null ? ` · ${a.score}/10` : ''}</span>
+                      <span className="wp2-report mt-0.5 block whitespace-pre-wrap text-[10px] leading-5 text-[var(--c-text-soft)]">
+                        {traceReportFull[a.id] ? a.report : short}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setTraceReportFull((p) => ({ ...p, [a.id]: !p[a.id] }))}
+                        className="mt-0.5 text-[10px] font-semibold text-[var(--c-brand)] hover:underline"
+                      >
+                        {traceReportFull[a.id] ? '收起' : '展开全文'}
+                      </button>
+                    </span>
+                  </div>
+                );
+              }
+              return (
+                <div key={a.id} className="wp2-art draft animate-message-in">
+                  <span className="wp2-art-seal draft">
+                    <FilePlus size={12} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[11px] font-bold text-[var(--c-text)]">
+                      生成了 {a.text.length} 字正文，还没有入库
+                    </span>
+                    <span className="mt-0.5 block line-clamp-2 text-[10px] leading-5 text-[var(--c-text-mute)]">
+                      {a.text.slice(0, 120)}…
+                    </span>
+                    <span className="mt-1.5 flex flex-wrap gap-1.5">
+                      <button type="button" onClick={() => void chat.handleSaveNew(a.id)} className="wp2-art-btn solid">
+                        保存为新章节
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void chat.handleAppendToCurrent(a.id)}
+                        disabled={!currentChapterId}
+                        title={currentChapterId ? undefined : '当前没有打开的章节'}
+                        className="wp2-art-btn disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        追加到当前章
+                      </button>
+                      <button type="button" onClick={() => chat.dismissDraft(a.id)} className="wp2-art-btn ghost">
+                        丢弃
+                      </button>
+                    </span>
+                  </span>
+                </div>
+              );
+            })}
+            {/* 工具过程：默认折叠成一行，点开看全部（过程是细节，结论在上面） */}
+            {toolSteps.length > 0 && (
+              <div className="animate-message-in">
                 <button
                   type="button"
-                  onClick={chat.handleUndoWrite}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold text-[var(--c-brand-hover)] transition hover:bg-[var(--c-brand-faint)]"
+                  onClick={() => setTraceOpen((v) => !v)}
+                  className="flex w-full items-center gap-1.5 text-left text-[10px] text-[var(--c-text-mute)] transition hover:text-[var(--c-text-soft)]"
                 >
-                  <Undo2 size={11} />
-                  撤销
+                  {toolSteps.some((s) => s.status === 'running') ? (
+                    <Loader2 size={10} className="shrink-0 animate-spin text-[var(--c-brand)]" />
+                  ) : (
+                    <Check size={10} className="shrink-0 text-[#168a5f]" />
+                  )}
+                  工具过程 · {[...new Set(toolSteps.filter((s) => s.status !== 'failed').map((s) => toolLabel(s.name)))].join(' / ')}
+                  （{toolSteps.length} 次）
+                  <ChevronDown size={10} className={`ml-auto transition-transform ${traceOpen ? 'rotate-180' : ''}`} />
                 </button>
-              </div>
-            )}
-            {/* 兜底保存：疑似写了正文但未落库 */}
-            {!sending && pendingSave && (
-              <div className="animate-message-in rounded-lg border border-amber-200 bg-[color-mix(in_srgb,var(--c-warning)_8%,var(--c-surface))] p-3">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[color-mix(in_srgb,var(--c-warning)_70%,var(--c-text))]">
-                  <FilePlus size={12} />
-                  检测到本次生成了章节正文，还没有保存到作品库
-                </div>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={chat.handleSaveNew}
-                    className="rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-700"
-                  >
-                    保存为新章节
-                  </button>
-                  <button
-                    type="button"
-                    onClick={chat.handleAppendToCurrent}
-                    disabled={!currentChapterId}
-                    title={currentChapterId ? undefined : '当前没有打开的章节'}
-                    className="rounded-md border border-amber-300 bg-[var(--c-surface)] px-2.5 py-1 text-[11px] font-semibold text-[color-mix(in_srgb,var(--c-warning)_70%,var(--c-text))] transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    追加到当前章节
-                  </button>
-                  <button
-                    type="button"
-                    onClick={chat.dismissPendingSave}
-                    className="rounded-md px-2.5 py-1 text-[11px] text-[var(--c-text-soft)] transition hover:bg-amber-100/60"
-                  >
-                    仅当作草稿，暂不保存
-                  </button>
-                </div>
+                {traceOpen && (
+                  <div className="mt-1 space-y-0.5">
+                    {toolSteps.map((s) => (
+                      <div key={s.id} className="flex items-start gap-2 py-0.5 text-[11px] leading-5">
+                        {s.status === 'running' ? (
+                          <Loader2 size={11} className="mt-1 shrink-0 animate-spin text-[var(--c-brand)]" />
+                        ) : s.status === 'done' ? (
+                          <Check size={11} className="mt-1 shrink-0 text-[var(--c-brand)]" />
+                        ) : (
+                          <X size={11} className="mt-1 shrink-0 text-[var(--c-danger)]" />
+                        )}
+                        <span className="shrink-0 text-[var(--c-text-soft)]">{toolLabel(s.name)}</span>
+                        {s.message && (
+                          <span className="min-w-0 flex-1 truncate text-[var(--c-text-mute)]">{s.message}</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </>

@@ -24,3 +24,19 @@ export interface ToolStep {
   status: 'running' | 'done' | 'failed';
   message: string;
 }
+
+/**
+ * 一轮对话产出的「工件」：面板的主角，对话只是手段。
+ * chapter=AI 写入的章节（可撤销/在编辑器打开）；report=检测报告（带分数）；
+ * draft=疑似正文但未落库（可采用/丢弃）。
+ */
+export type ChatArtifact =
+  | {
+      id: number;
+      kind: 'chapter';
+      action: AiWriteInfo['action'];
+      chapterId: number;
+      chapterNumber: number;
+    }
+  | { id: number; kind: 'report'; name: string; score: number | null; report: string }
+  | { id: number; kind: 'draft'; text: string };

@@ -1,5 +1,8 @@
 /**
- * 伏笔追踪面板：展示伏笔状态 + 状态转移历史 + 手动改状态。
+ * 伏笔追踪面板：单一伏笔管理入口。
+ * 上：蓝图规划（作者埋收计划，BlueprintModal 同数据源）；
+ * 下：AI 抽取（记忆图谱逐章发现 + 手动改状态）。
+ * 状态互通：手动改状态会回写蓝图；蓝图标「已收」的抽取伏笔自动按已收呈现。
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2, BookOpen, ChevronDown, ChevronUp, Pencil } from 'lucide-react';
@@ -7,6 +10,7 @@ import { toast } from 'sonner';
 import { errorMessage } from '../../lib/errors';
 import type { ForeshadowingTransition } from '../../lib/api/stories';
 import { listForeshadowing, updateForeshadowingStatus } from '../../lib/api/stories';
+import { getBlueprint, type BlueprintForeshadowing } from '../../lib/api/blueprint';
 import { parseAttrs } from '../settings/helpers';
 
 interface ForeshadowingItem {
@@ -33,6 +37,7 @@ const STATUS_OPTIONS = ['pending', 'paid_off', 'dropped'] as const;
 
 export default function ForeshadowingPanel({ storyId }: Props) {
   const [items, setItems] = useState<ForeshadowingItem[]>([]);
+  const [bpFs, setBpFs] = useState<BlueprintForeshadowing[]>([]);
   const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [editingUuid, setEditingUuid] = useState<string | null>(null);
@@ -40,11 +45,15 @@ export default function ForeshadowingPanel({ storyId }: Props) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await listForeshadowing(storyId);
+      const [data, bp] = await Promise.all([
+        listForeshadowing(storyId),
+        getBlueprint(storyId).catch(() => null),
+      ]);
       setItems((data.foreshadowing as ForeshadowingItem[]).map((item) => ({
         ...item,
         attributes: parseAttrs(item.attributes),
       })));
+      setBpFs(bp?.blueprint?.foreshadowing ?? []);
     } catch (err) {
       toast.error('伏笔加载失败', { description: errorMessage(err, '请稍后重试') });
     } finally {
@@ -83,7 +92,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
     );
   }
 
-  if (items.length === 0) {
+  if (items.length === 0 && bpFs.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center text-stone-400 py-12">
         <BookOpen size={32} strokeWidth={1.2} />
@@ -102,16 +111,50 @@ export default function ForeshadowingPanel({ storyId }: Props) {
 
   return (
     <div className="space-y-2">
-      {/* 统计摘要 */}
-      <div className="flex items-center gap-3 text-[11px] text-stone-500 mb-1">
-        <span>共 {items.length} 个伏笔</span>
-        {pendingCount > 0 && <span className="text-amber-600">● {pendingCount} 待回收</span>}
-        {paidOffCount > 0 && <span className="text-emerald-600">● {paidOffCount} 已回收</span>}
-        {droppedCount > 0 && <span className="text-stone-400">● {droppedCount} 已废弃</span>}
-        <button type="button" onClick={load} className="ml-auto text-xs text-emerald-600 hover:text-emerald-800">
-          刷新
-        </button>
-      </div>
+      {/* 蓝图规划（作者埋收计划；状态与下方 AI 抽取互通） */}
+      {bpFs.length > 0 && (
+        <div className="rounded-lg border border-emerald-200/70 bg-emerald-50/40 p-3">
+          <p className="text-[11px] font-semibold text-stone-600">蓝图规划 · {bpFs.length} 条</p>
+          <p className="mt-0.5 text-[10px] text-stone-400">作者埋收计划，手动状态会同步到这里</p>
+          <div className="mt-2 max-h-64 space-y-1.5 overflow-y-auto">
+            {bpFs.map((f, i) => (
+              <div key={i} className="flex items-start gap-2">
+                <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                  f.status === 'resolved'
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : f.status === 'live' || f.status === 'active'
+                      ? 'bg-amber-100 text-amber-700'
+                      : 'bg-stone-100 text-stone-500'
+                }`}>
+                  {f.status === 'resolved' ? '已收' : f.status === 'live' || f.status === 'active' ? '已埋' : '计划'}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-medium text-stone-700">{f.seed}</span>
+                  <span className="block truncate text-[10px] text-stone-400">
+                    {f.setup_chapter ? `第${f.setup_chapter}章埋` : '埋设待定'}
+                    {' · '}
+                    {f.payoff_chapter ? `第${f.payoff_chapter}章收` : '回收待定'}
+                    {f.payoff ? ` · ${f.payoff}` : ''}
+                  </span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* AI 抽取 */}
+      {items.length > 0 && (
+        <div className="flex items-center gap-3 text-[11px] text-stone-500 mb-1">
+          <span>AI 抽取 · {items.length} 个</span>
+          {pendingCount > 0 && <span className="text-amber-600">● {pendingCount} 待回收</span>}
+          {paidOffCount > 0 && <span className="text-emerald-600">● {paidOffCount} 已回收</span>}
+          {droppedCount > 0 && <span className="text-stone-400">● {droppedCount} 已废弃</span>}
+          <button type="button" onClick={load} className="ml-auto text-xs text-emerald-600 hover:text-emerald-800">
+            刷新
+          </button>
+        </div>
+      )}
 
       {items.map((item) => {
         const meta = STATUS_META[item.latest_status] || STATUS_META.pending;

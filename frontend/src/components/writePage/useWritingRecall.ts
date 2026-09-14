@@ -32,8 +32,10 @@ const MEMO_MAX = 50;
 export function useWritingRecall(opts: {
   editor: EditorInstance | null;
   storyId: number;
+  /** 门槛开关：短篇召回的只是作者刚写的内容，仅长篇（≥50 章）启用 */
+  enabled?: boolean;
 }): { recall: RecallResult | null; loading: boolean; reset: () => void } {
-  const { editor, storyId } = opts;
+  const { editor, storyId, enabled = true } = opts;
   const [recall, setRecall] = useState<RecallResult | null>(null);
   const [loading, setLoading] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -70,7 +72,7 @@ export function useWritingRecall(opts: {
   );
 
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || !enabled) return;
     const handler = () => {
       const { $from } = editor.state.selection;
       const ctx = ($from.parent.textContent || '').slice(0, CONTEXT_MAX).trim();
@@ -89,7 +91,7 @@ export function useWritingRecall(opts: {
       editor.off('update', handler);
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [editor, fetchRecall]);
+  }, [editor, fetchRecall, enabled]);
 
   const reset = useCallback(() => {
     setRecall(null);

@@ -320,6 +320,13 @@ h1, h2, h3, h4 {
 }
 
 @utility animate-fade-in-up { animation: fade-in-up 0.32s cubic-bezier(0.4, 0, 0.2, 1) both; }
+
+/* 不确定进度条（无真实总量时）：来回滑动，绝不冒充百分比 */
+@keyframes indeterminate-slide {
+  0%   { transform: translateX(-120%); }
+  100% { transform: translateX(420%); }
+}
+.indeterminate-bar { animation: indeterminate-slide 1.6s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
 @utility animate-pulse-soft { animation: pulse-soft 1.6s ease-in-out infinite; }
 
 /* 上下浮动：用于空状态图标、loading 角标。
@@ -862,7 +869,7 @@ h1, h2, h3, h4 {
 /* ─── 世界观「规划资产」Markdown 富排版（与向导材料同款） ─── */
 .pm-md { font-size: 12.5px; line-height: 1.9; color: var(--c-text-soft); }
 .pm-md h1 { font-size: 14px; font-weight: 800; margin: 4px 0 10px; color: var(--c-text); }
-.pm-md h2 { font-size: 12.5px; font-weight: 700; color: #b45309; margin: 12px 0 6px; padding-left: 8px; border-left: 2.5px solid #b45309; }
+.pm-md h2 { font-size: 12.5px; font-weight: 700; color: #b45309; margin: 12px 0 6px; padding-bottom: 4px; border-bottom: 1px solid #eadbc5; }
 .pm-md h3 { font-size: 12px; font-weight: 700; margin: 10px 0 4px; color: var(--c-text); }
 .pm-md ul { list-style: none; }
 .pm-md li { margin: 3px 0; position: relative; padding-left: 12px; }
@@ -873,4 +880,4 @@ h1, h2, h3, h4 {
 .pm-md th { background: #faf4e8; color: var(--c-text); font-weight: 700; }
 .pm-md th, .pm-md td { border: 1px solid var(--c-border); padding: 6px 8px; text-align: left; }
 .pm-md tr:nth-child(even) td { background: #fdfbf6; }
-.pm-md blockquote { border-left: 2.5px solid #b45309; background: #fdf8ee; padding: 8px 12px; border-radius: 0 8px 8px 0; font-size: 11.5px; margin: 6px 0; }
+.pm-md blockquote { border: 1px solid #eadbc5; background: #fdf8ee; padding: 8px 12px; border-radius: 8px; font-size: 11.5px; margin: 6px 0; }
