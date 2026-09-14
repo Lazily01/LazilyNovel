@@ -6,6 +6,8 @@
 .env.prod
 backend/.env
 frontend/.env
+# 抓取脚本落的登录 cookies（真实凭据，勿入库；曾误跟踪过 backend/scripts/.qimao_cookies.json）
+**/*cookies*.json
 
 # ─── Python ───
 __pycache__/
