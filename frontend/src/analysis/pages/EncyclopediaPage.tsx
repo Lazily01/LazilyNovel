@@ -15,7 +15,7 @@ import { cn } from "../lib/utils"
  *
  * 与旧版（1118 行）的差异：
  * - 首屏两层：精选层（出场 ≥N 章的实体按 主角团/核心地点/关键概念 浮上来）+ 完整档案库；
- * - 排序：首次出现（默认=故事顺序）/ 出场最多 / 最近出现 / 名称分组（首字分组）；
+ * - 排序：出场最多（默认）/ 首次出现 / 最近出现 / 名称分组（首字分组）；
  * - 分类收敛：六个固定类 + 我的修正；「世界观」「更多分类」收进右上工具位；
  * - 详情走 EntityCardDrawer（openEntityCard，与旧版同一出口）；
  * - 世界结构重建工具不在本页——它已由「地图」页承载。
@@ -60,7 +60,7 @@ export default function EncyclopediaPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [cat, setCat] = useState<Cat>("all")
-  const [sort, setSort] = useState<Sort>("first")
+  const [sort, setSort] = useState<Sort>("count")
   const [search, setSearch] = useState("")
   const [showTagDd, setShowTagDd] = useState(false)
   const [worldView, setWorldView] = useState(false)
@@ -262,7 +262,7 @@ export default function EncyclopediaPage() {
           {/* 排序行 */}
           <div className="mb-4 flex flex-wrap items-center gap-2">
             <span className="text-[11px] text-stone-400">排序</span>
-            {([["first", "首次出现"], ["count", "出场最多"], ["recent", "最近出现"], ["name", "名称分组"]] as const).map(([v, label]) => (
+            {([["count", "出场最多"], ["first", "首次出现"], ["recent", "最近出现"], ["name", "名称分组"]] as const).map(([v, label]) => (
               <button
                 key={v}
                 onClick={() => setSort(v)}
@@ -273,8 +273,8 @@ export default function EncyclopediaPage() {
               </button>
             ))}
             <span className="ml-2 text-[11px] text-stone-400">
-              {sort === "first" && "默认按故事顺序 · 越靠前越早登场"}
-              {sort === "count" && "按出场章数从多到少 · 最重要的排最前"}
+              {sort === "count" && "默认按出场章数从多到少 · 最重要的排最前"}
+              {sort === "first" && "按故事顺序 · 越靠前越早登场"}
               {sort === "recent" && "按最后一次出场排 · 最近写到谁了"}
               {sort === "name" && "按名称首字分组"}
             </span>
