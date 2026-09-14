@@ -19,6 +19,7 @@ from app.routers.craft import router as craft_router
 from app.routers.market import router as market_router
 from app.routers.memory_corrections import router as memory_corrections_router
 from app.routers.general_drafts import router as general_drafts_router
+from app.routers.generation_jobs import router as generation_jobs_router
 from app.routers.graph import router as graph_router
 from app.routers.import_export import router as import_export_router
 from app.routers.llm_endpoints import router as llm_endpoints_router
@@ -46,6 +47,7 @@ ALL_ROUTERS = [
     system_router,
     tasks_router,          # /api/tasks 独立路由
     general_drafts_router,  # /api/general-drafts 通用写作草稿
+    generation_jobs_router,  # /api/generation-jobs 生成任务账本（顺序无关）
     story_drafts_router,    # /api/story-drafts 历史建书快照
     thumbnails_router,
     import_export_router,  # /api/stories/import 静态路径必须先于 /api/stories/{id}

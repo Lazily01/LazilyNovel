@@ -16,11 +16,13 @@ interface Props {
   chars: number;
   outline: WizardOutline | null;
   entering: boolean;
+  /** 失败的真实原因（内容审核拦截/欠费/超时…），区别于笼统的「可调参重试」 */
+  errorMessage?: string | null;
   onEnter: () => void;
   onCancel: () => void;
 }
 
-export default function PlanGenPanel({ phase, label, chars, outline, entering, onEnter, onCancel }: Props) {
+export default function PlanGenPanel({ phase, label, chars, outline, entering, errorMessage, onEnter, onCancel }: Props) {
   if (phase === 'idle') return null;
 
   if (phase === 'running') {
@@ -39,7 +41,9 @@ export default function PlanGenPanel({ phase, label, chars, outline, entering, o
   if (phase === 'error') {
     return (
       <div className="mk-plangen error">
-        生成失败：可调整参数后重试（已拍板的设定与参数均保留）。
+        <b>生成失败：</b>
+        {errorMessage ? <span className="mk-plangen-err-detail">{errorMessage}</span> : null}
+        <span className="mk-plangen-err-hint">（已拍板的设定与参数均保留，可调整后重试）</span>
       </div>
     );
   }

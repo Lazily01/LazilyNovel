@@ -38,6 +38,7 @@ function greeting(): string {
 
 export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpenGenWrite }: Props) {
   const shelf = useStoryShelf(onSelectStory);
+  const latestStoryId = shelf.stories[0]?.id;
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [memoryStatus, setMemoryStatus] = useState<GraphStatus | null>(null);
 
@@ -48,7 +49,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
   }, []);
 
   useEffect(() => {
-    const storyId = shelf.stories[0]?.id;
+    const storyId = latestStoryId;
     if (!storyId) {
       setMemoryStatus(null);
       return;
@@ -58,7 +59,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
       .then((status) => { if (active) setMemoryStatus(status); })
       .catch((err) => { console.warn('[home] 记忆状态加载失败:', err); if (active) setMemoryStatus(null); });
     return () => { active = false; };
-  }, [shelf.stories]);
+  }, [latestStoryId]);
 
   if (shelf.loading) {
     return (

@@ -35,8 +35,9 @@ import {
   type RankBook,
   type RankResponse,
 } from '../../lib/api/market';
-import { getStoryDraft, listStoryDrafts, markStoryDraft, saveStoryDraft, applyOutline, type StoryDraftItem } from '../../lib/api';
+import { getStoryDraft, listStoryDrafts, saveStoryDraft, applyOutline, type StoryDraftItem } from '../../lib/api';
 import { extractJsonLoose } from '../../lib/jsonRepair';
+import { parseSseError } from '../../lib/api/client';
 import { LS_KEYS, lsSetJSON } from '../../lib/persist';
 import { genOutlineStream, genMaterialsStream } from '../../lib/api/chapters';
 import {
@@ -48,6 +49,7 @@ import {
 import PlanParamsBar from './PlanParamsBar';
 import PlanGenPanel, { type PlanGenPhase } from './PlanGenPanel';
 import type { WizardOutline } from '../homePage/genWizard/types';
+import { finalizeBible } from '../../lib/plan/bible';
 import { HonestProgress, SkeletonCandidates, Spinner } from './loading';
 import BookPreviewModal from './BookPreviewModal';
 import '../home/v2/home-v2.css';
@@ -1085,6 +1087,7 @@ function CandidatesStep({
     initPlanParams(initial?.candidates?.[0], benchVol),
   );
   const [planPhase, setPlanPhase] = useState<PlanGenPhase>('idle');
+  const [planError, setPlanError] = useState<string | null>(null);
   const [planLabel, setPlanLabel] = useState('');
   const [planChars, setPlanChars] = useState(0);
   const [planOutline, setPlanOutline] = useState<WizardOutline | null>(null);
@@ -1098,7 +1101,6 @@ function CandidatesStep({
     if (!candidates?.length) return;
     setPlanParams((prev) => rerollOnCandidateChange(prev, candidates[selected], benchVol));
     // 仅在候选从无到有时触发；selected 变化走卡片 onClick 的重算
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [candidates]);
 
   // 无初始结果时进入本步骤自动生成（正常流程由拆解页弹窗拍板后传入）
@@ -1190,6 +1192,7 @@ function CandidatesStep({
     const ctrl = new AbortController();
     planAbort.current = ctrl;
     setPlanPhase('running');
+    setPlanError(null);
     setPlanChars(0);
     setPlanLabel('正在连接模型…');
     try {
@@ -1223,18 +1226,20 @@ function CandidatesStep({
           acc += ev.data;
           setPlanChars(acc.length);
         } else if (ev.event === 'error') {
-          throw new Error(String(ev.data ?? '生成失败'));
+          // 上游错误解析为用户可读消息（内容审核拦截/欠费等）透出
+          throw new Error(parseSseError(ev.data));
         }
       }
       const data = extractJsonLoose(acc) as WizardOutline;
-      // 与一句话向导同一固化逻辑：字数/平台/金手指/参考作品写进圣经
-      // （写引擎按 bible 读每章目标字数、平台模式规则与金手指资产）
-      const bible = { ...(data.bible ?? {}) } as Record<string, unknown>;
-      if (planParams.chapterPlan.wordsPerChapter > 0) bible.word_count = planParams.chapterPlan.wordsPerChapter;
-      if (planParams.platform) bible.platform = planParams.platform;
-      if (cand.golden_finger?.trim()) bible.golden_finger = cand.golden_finger.trim();
-      if (book.title?.trim()) bible.reference_work = book.title.trim();
-      const finalized = { ...data, bible } as WizardOutline;
+      // 与一句话向导共用同一份 bible 固化实现（lib/plan/bible.ts）。
+      // 此前这里是内联重复实现，一旦与向导侧漂移，会导致
+      // 「同样一句话建的书，写作行为和扫榜建的（字数/平台/金手指）不一致」。
+      const finalized = finalizeBible(data, {
+        wordsPerChapter: planParams.chapterPlan.wordsPerChapter,
+        platform: planParams.platform,
+        goldenFinger: cand.golden_finger,
+        referenceWork: book.title,
+      });
       setPlanOutline(finalized);
       setPlanPhase('done');
       // 规划草稿落 localStorage：刷新后拍板页可恢复参数与结果（云端候选快照已有）
@@ -1277,8 +1282,10 @@ function CandidatesStep({
       if (isAbortError(err)) {
         setPlanPhase('idle');
       } else {
+        const msg = err instanceof Error ? err.message : undefined;
+        setPlanError(msg ?? '生成失败，请稍后重试');
         setPlanPhase('error');
-        toast.error('全书规划生成失败', { description: err instanceof Error ? err.message : undefined });
+        toast.error('全书规划生成失败', { description: msg });
       }
     }
   }, [candidates, selected, dissection, planParams, book]);
@@ -1299,11 +1306,11 @@ function CandidatesStep({
         bible: planOutline.bible ?? {},
         dna: planMats?.dna ?? '',
         beats: planMats?.beats ?? '',
+        // 拍板候选云快照：随请求交给后端，由后端建书成功后同事务标记 created。
+        // 此前是前端拿到 story_id 后再发 PATCH，依赖 draftId 变量存活 ——
+        // 中途刷新/切页就会丢掉，快照永远卡 pending。
+        draft_id: draftId,
       });
-      // 拍板候选云快照标记已建书（历史建书列表同步）
-      try {
-        if (draftId) await markStoryDraft(draftId, { status: 'created', story_id });
-      } catch { /* 标记失败不影响建书 */ }
       localStorage.removeItem('lazilynovel.marketDraft');
       // 与一句话向导同一冷启动：进写作页自动打开 AI 对话写第 1 章
       // （不写的话作者面对空编辑器，不知道下一步干什么）

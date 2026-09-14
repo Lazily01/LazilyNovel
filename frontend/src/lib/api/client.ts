@@ -143,6 +143,21 @@ export interface SseEvent {
   data: string;
 }
 
+/**
+ * 解析 SSE error 事件的 data，给出用户可读消息。
+ * 后端 safe_sse 发 {"error": "...", "code": "..."} JSON；历史兼容纯文本。
+ */
+export function parseSseError(raw: string | undefined, fallback = '生成失败'): string {
+  if (!raw) return fallback;
+  try {
+    const obj = JSON.parse(raw) as { error?: string; message?: string; code?: string };
+    const msg = obj.error || obj.message || raw;
+    return obj.code ? `[${obj.code}] ${msg}` : msg;
+  } catch {
+    return raw;
+  }
+}
+
 export interface SseStreamOptions extends Omit<RequestOptions, 'method'> {
   method?: 'GET' | 'POST';
   onEvent?: (ev: SseEvent) => void;

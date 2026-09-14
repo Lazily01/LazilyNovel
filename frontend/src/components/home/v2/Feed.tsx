@@ -4,13 +4,14 @@
  * 默认卡片只露前 3 条，「查看全部」弹窗展示完整列表（含来源筛选）。
  * 任务进行中展示进度；同步完成后不再保留完成记录（不长期占位）。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BarChart3, BookOpenCheck, BrainCircuit, History as HistoryIcon, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Story } from '../../../lib/api';
 import { getStory, listStoryDrafts, type StoryDraftItem, type StoryDraftKind } from '../../../lib/api';
 import { getGraphStatus } from '../../../lib/api/stories';
 import { getScriptOutline } from '../../../lib/api/scriptWriting';
+import { listGenerationJobs } from '../../../lib/api/generationJobs';
 import { LS_KEYS, lsGetJSON, lsRemove } from '../../../lib/persist';
 import type { SidebarKey } from '../../Sidebar';
 import { Reveal } from './fx';
@@ -81,6 +82,11 @@ export default function Feed({
   onOpenStory,
   onNavigate,
 }: Props) {
+  const storyPollKey = stories
+    .map((story) => `${story.id}:${story.chapter_count ?? 0}:${story.length_type ?? ''}`)
+    .join('|');
+  const storiesRef = useRef(stories);
+  storiesRef.current = stories;
   /* 任务区状态 */
   const [tasks, setTasks] = useState<TaskItem[] | null>(null);
 
@@ -98,15 +104,27 @@ export default function Feed({
 
   useEffect(() => {
     let active = true;
+    let generation = 0;
+    // 首次进入首页时发现正在运行的任务；之后只轮询这些任务。
+    // 旧实现每 30 秒扫描全部作品，即使所有分析都已结束也永不停止。
+    let analyzingStoryIds = new Set<number>();
+    let pendingScriptIds = new Set<number>();
 
-    const collect = async () => {
+    const collect = async (discover = false) => {
+      const currentGeneration = ++generation;
       const collected: TaskItem[] = [];
+      const currentStories = storiesRef.current;
       // 1) 图谱记忆抽取中（分析引擎 running；进度 = 已同步章 / 总章）
+      const graphStories = discover
+        ? currentStories
+        : currentStories.filter((story) => analyzingStoryIds.has(story.id));
+      const nextAnalyzingStoryIds = new Set<number>();
       await Promise.all(
-        stories.map(async (s) => {
+        graphStories.map(async (s) => {
           try {
             const g = await getGraphStatus(s.id);
             if (g.analyzing) {
+              nextAnalyzingStoryIds.add(s.id);
               const total = s.chapter_count ?? 0;
               const synced = g.synced_chapter_numbers?.length ?? 0;
               const pct = total > 0 ? Math.min(99, Math.round((synced / total) * 100)) : 0;
@@ -121,14 +139,18 @@ export default function Feed({
           } catch { /* 状态拉取失败不阻塞 */ }
         }),
       );
+      analyzingStoryIds = nextAnalyzingStoryIds;
       // 2) 短剧骨架生成中（大纲 pending，后端 progress 落库）
+      const scriptStories = discover
+        ? currentStories.filter((s) => s.length_type === 'script')
+        : currentStories.filter((s) => pendingScriptIds.has(s.id));
+      const nextPendingScriptIds = new Set<number>();
       await Promise.all(
-        stories
-          .filter((s) => s.length_type === 'script')
-          .map(async (s) => {
+        scriptStories.map(async (s) => {
             try {
               const o = await getScriptOutline(s.id);
               if (o.pending) {
+                nextPendingScriptIds.add(s.id);
                 collected.push({
                   id: `script-${s.id}`,
                   icon: <BookOpenCheck size={14} className="text-amber-600" />,
@@ -139,6 +161,7 @@ export default function Feed({
             } catch { /* 无大纲的短剧（未生成）不视为进行中 */ }
           }),
       );
+      pendingScriptIds = nextPendingScriptIds;
       // 3) 市场草稿（拆解中 / 拆解完待拍板 / 候选已生成待建书）
       try {
         const d = lsGetJSON<{ status?: string; title: string; dissection?: unknown; candidates?: unknown }>(LS_KEYS.marketDraft);
@@ -178,21 +201,43 @@ export default function Feed({
           }
         }
       } catch { /* 忽略损坏草稿 */ }
-      setTasks(collected);
+      // 5) 生成任务账本（后端 SSE 落账）：进行中的规划 + 24h 内失败的（花钱的任务不能失联）
+      try {
+        const jobs = await listGenerationJobs(20);
+        const dayAgo = Date.now() - 24 * 3600 * 1000;
+        for (const job of jobs) {
+          if (job.status === 'running') {
+            collected.push({
+              id: `genjob-${job.id}`,
+              icon: <BookOpenCheck size={14} className="text-emerald-600" />,
+              label: <>《{job.title || '未命名'}》全书规划生成中（已 {job.chars} 字）</>,
+            });
+          } else if (job.status === 'failed' && new Date(job.created_at).getTime() > dayAgo) {
+            collected.push({
+              id: `genjob-${job.id}`,
+              icon: <BookOpenCheck size={14} className="text-red-500" />,
+              label: <>《{job.title || '未命名'}》规划生成失败{job.error ? `：${job.error}` : ''}</>,
+            });
+          }
+        }
+      } catch { /* 任务账本拉取失败不阻塞 */ }
+      if (active && currentGeneration === generation) setTasks(collected);
     };
 
-    void collect();
-    const timer = window.setInterval(() => active && void collect(), POLL_MS);
+    void collect(true);
+    const timer = window.setInterval(() => active && void collect(false), POLL_MS);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [stories, refreshKey, onOpenMarket, onOpenGenWrite]);
+  }, [storyPollKey, refreshKey]);
 
   useEffect(() => {
+    let active = true;
     listStoryDrafts()
-      .then(setItems)
-      .catch(() => setItems([]));
+      .then((nextItems) => { if (active) setItems(nextItems); })
+      .catch(() => { if (active) setItems([]); });
+    return () => { active = false; };
   }, []);
 
   /* 历史区可见行（来源于筛选） */
@@ -226,7 +271,7 @@ export default function Feed({
       d.status === 'created' && d.story_id
         ? { text: '去写作', onClick: () => void goStory(d.story_id!) }
         : d.kind === 'gen_wizard'
-          ? { text: '打开向导', onClick: onOpenGenWrite }
+          ? { text: '打开向导', onClick: onOpenGenWrite ?? (() => {}) }
           : { text: '恢复候选', onClick: () => onNavigate('market') },
   });
 

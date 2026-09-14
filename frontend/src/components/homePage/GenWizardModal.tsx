@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Sparkles, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { genMaterialsStream, genOutlineStream } from '../../lib/api/chapters';
+import { parseSseError } from '../../lib/api/client';
 import { extractJsonLoose } from '../../lib/jsonRepair';
 import { createScript, getScriptOutline, streamScriptOutline } from '../../lib/api/scriptWriting';
 import { saveStoryDraft } from '../../lib/api/storyDrafts';
@@ -28,6 +29,7 @@ import {
 import { ProgressBlock } from './genWizard/ProgressBlock';
 import PlanResultView from './genWizard/PlanResultView';
 import type { WizardBible, WizardOutline } from './genWizard/types';
+import { finalizeBible } from '../../lib/plan/bible';
 
 export type { WizardBible, WizardOutline };
 
@@ -130,7 +132,6 @@ export function GenWizardModal({
       startMaterials(draftInfo.outline); // 恢复的规划同样补跑材料预生成
     }
     setDraftInfo(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftInfo]);
 
   // 打开时：有草稿则提示可恢复（结果态直接续看，表单值自动回填）
@@ -204,6 +205,8 @@ export function GenWizardModal({
   const [outline, setOutline] = useState<WizardOutline | null>(null);
   const [adjust, setAdjust] = useState('');
   const [generating, setGenerating] = useState(false);
+  // 生成失败的内联错误（不再只靠转瞬即逝的 toast；含真实上游原因）
+  const [genError, setGenError] = useState<string | null>(null);
   // 短剧分集梗概折叠
   const [expandedEp, setExpandedEp] = useState<Set<number>>(new Set());
   const abortRef = useRef<AbortController | null>(null);
@@ -335,6 +338,7 @@ export function GenWizardModal({
 
   const genOutline = async (adjustText: string) => {
     setGenerating(true);
+    setGenError(null);
     // 取消可能仍在后台跑的旧流（用户重开后又点生成时），避免双流互覆
     abortRef.current?.abort();
     const ctrl = new AbortController();
@@ -369,8 +373,8 @@ export function GenWizardModal({
           // 真实信号：首token后停在 10%（无真实总量不瞎涨），解析/落盘再跳
           setProgress((prev) => Math.max(prev, 10));
         } else if (ev.event === 'error') {
-          // 上游错误（如端点欠费/订阅过期）原样透出，不静默吞掉
-          throw new Error(String(ev.data ?? '生成失败'));
+          // 上游错误（如内容审核拦截/欠费）解析为用户可读消息透出
+          throw new Error(parseSseError(ev.data));
         }
       }
       // 模型偶发非法转义/截断会让严格 JSON.parse 失败逼用户重摇（重新花钱），
@@ -408,9 +412,10 @@ export function GenWizardModal({
       startMaterials(data);
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') {
-        toast.error('概要生成失败', {
-          description: (err as Error)?.message || undefined,
-        });
+        // 内联常驻错误卡（含真实上游原因）+ toast 双通道，用户不再只见「解析失败」
+        const msg = (err as Error)?.message || '生成失败，请稍后重试';
+        setGenError(msg);
+        toast.error('概要生成失败', { description: msg });
       }
     } finally {
       setGenerating(false);
@@ -453,7 +458,7 @@ export function GenWizardModal({
               beats = d.beats || '';
             } catch { /* done 解析失败按失败处理 */ }
           } else if (ev.event === 'error') {
-            throw new Error(String(ev.data ?? '材料生成失败'));
+            throw new Error(parseSseError(ev.data, '材料生成失败'));
           }
         }
         if (matsRunRef.current !== runId) return;
@@ -486,16 +491,9 @@ export function GenWizardModal({
     </button>
   );
 
-  // 每章字数 + 平台/金手指/参考作品固化进圣经（写引擎按此读规则与目标：
-  // 平台→商业/文学模式规则，字数→每章目标 ±200 验收，金手指/参考→写章资产）
-  const finalizeBible = (o: WizardOutline): WizardOutline => {
-    const bible = { ...(o.bible ?? {}) } as Record<string, unknown>;
-    if (wordCount > 0) bible.word_count = wordCount;
-    if (platform) bible.platform = platform;
-    if (goldenFinger.trim()) bible.golden_finger = goldenFinger.trim();
-    if (referenceWork.trim()) bible.reference_work = referenceWork.trim();
-    return { ...o, bible };
-  };
+  // bible 固化（每章字数 / 平台 / 金手指 / 参考作品）已抽到 lib/plan/bible.ts，
+  // 与扫榜建书（MarketFlow）共用同一实现，避免两条建书路径的写作资产漂移。
+  // 调用点见下方 onConfirm。
 
   return (
     <div className="hwz-overlay" onClick={handleClose}>
@@ -520,6 +518,20 @@ export function GenWizardModal({
           {/* ═══ 步骤1：需求表单（单弹窗） ═══ */}
           {view === 'form' && (
             <>
+              {genError && (
+                /* 失败态：内联常驻错误卡（真实上游原因），可改参数后原地重试 */
+                <div className="mb-3 w-full rounded-xl border border-red-200 bg-red-50 px-4 py-3">
+                  <div className="text-sm font-semibold text-red-700">全书规划生成失败</div>
+                  <div className="mt-1 text-xs leading-relaxed text-red-600">{genError}</div>
+                  <button
+                    type="button"
+                    className="mt-2 text-xs font-medium text-red-700 underline underline-offset-2 hover:text-red-800"
+                    onClick={() => { setGenError(null); void genOutline(adjust); }}
+                  >
+                    重试生成
+                  </button>
+                </div>
+              )}
               {marketContext && (
                 <div className="hwz-draftbar" role="status">
                   <span>已注入市场扫榜拆解参考：爽感骨架与避坑结论会影响全书规划（可在下方改需求）</span>
@@ -894,8 +906,10 @@ export function GenWizardModal({
               ) : !outline ? (
                 <ProgressBlock
                   title="AI 正在创作你的全书规划"
-                  hint={`已生成 ${outlineChars.toLocaleString()} 字 · 首token/解析/落盘按真实阶段推进（首次约 1-3 分钟）`}
-                  progress={progress}
+                  hint={outlineChars > 0
+                    ? `已生成 ${outlineChars.toLocaleString()} 字 · 无真实总量不显示百分比（解析/落盘自动完成）`
+                    : '正在连接模型…（首次约 1-3 分钟，可放心关闭弹窗，后台继续）'}
+                  indeterminate
                   onAbort={() => {
                     abortRef.current?.abort();
                     setGenerating(false);
@@ -936,7 +950,15 @@ export function GenWizardModal({
               onClick={() => {
                 clearDraft();
                 // 材料就绪则随确认提交（服务端跳过重复生成）；未就绪/失败传 null 兜底
-                onConfirm(finalizeBible(outline), mats);
+                onConfirm(
+                  finalizeBible(outline, {
+                    wordsPerChapter: wordCount,
+                    platform,
+                    goldenFinger,
+                    referenceWork,
+                  }),
+                  mats,
+                );
               }}
             >
               <Sparkles size={15} /> 没问题，开始写正文

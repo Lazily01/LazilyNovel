@@ -165,6 +165,8 @@ def get_text_config_for_task(
         display_name=endpoint.name,
         protocol=getattr(endpoint, "protocol", "openai"),
         thinking_budget=user.thinking_budget,
+        max_output_tokens=getattr(endpoint, "max_output_tokens", None),
+        capabilities=getattr(endpoint, "capabilities", None),
     )
 
 
