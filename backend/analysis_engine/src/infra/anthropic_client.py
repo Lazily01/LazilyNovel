@@ -27,6 +27,14 @@ logger = logging.getLogger(__name__)
 
 # Anthropic API version header (required by the API)
 _ANTHROPIC_VERSION = "2023-06-01"
+# Some Anthropic-compatible reasoning models do not honor budget_tokens as a
+# hard ceiling.  If they consume the whole response budget before emitting a
+# text block, retry once with enough headroom for a long reasoning trace.
+_THINKING_RETRY_HEADROOM = 12288
+
+# 与主应用共用同一「单次最大输出 tokens」兜底上限（严格网关超限直接 400）；
+# 端点级 max_output_tokens（llm_endpoints 表）优先。
+from shared.constants import DEFAULT_MAX_OUTPUT_TOKENS_CAP  # noqa: E402
 
 # Reuse the cloud semaphore from openai_client (3 concurrent cloud calls)
 from src.infra.openai_client import _get_cloud_semaphore  # noqa: E402
@@ -35,10 +43,21 @@ from src.infra.openai_client import _get_cloud_semaphore  # noqa: E402
 class AnthropicClient:
     """Async client for Anthropic Claude API."""
 
-    def __init__(self, base_url: str, api_key: str, model: str):
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        model: str,
+        thinking_budget: int = 2048,
+        max_output_tokens: int | None = None,
+        capabilities: dict | None = None,
+    ):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
+        self.thinking_budget = max(0, thinking_budget)
+        self.max_output_tokens = max_output_tokens or DEFAULT_MAX_OUTPUT_TOKENS_CAP
+        self.capabilities = capabilities
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -70,63 +89,106 @@ class AnthropicClient:
         """
         payload: dict = {
             "model": self.model,
-            "max_tokens": max_tokens,
+            # Anthropic 将 thinking 和正文共同计入 max_tokens。这里的
+            # max_tokens 是各业务调用方声明的“结果输出预算”，因此总额度
+            # 必须额外加上思考预算，否则短 JSON 任务会只返回 thinking block。
+            # 总额不得超过端点输出上限，否则严格网关直接 400。
+            "max_tokens": min(max_tokens + self.thinking_budget, self.max_output_tokens),
             "temperature": temperature,
             "system": system,
             "messages": [{"role": "user", "content": prompt}],
-            # 质量优先：默认启用思考、低强度预算(2048)；工具类小任务可显式传 disabled
-            "thinking": {"type": "enabled", "budget_tokens": 2048},
         }
+        if self.thinking_budget > 0:
+            payload["thinking"] = {
+                "type": "enabled",
+                "budget_tokens": self.thinking_budget,
+            }
 
+        total_prompt_tokens = 0
+        total_completion_tokens = 0
         sem = _get_cloud_semaphore()
         async with sem:
             logger.debug("Anthropic semaphore acquired for generate()")
-            try:
-                async with self._make_client(
-                    httpx.Timeout(timeout, connect=10.0)
-                ) as client:
-                    resp = await client.post(
-                        f"{self.base_url}/v1/messages",
-                        json=payload,
-                        headers=self._headers(),
+            for attempt in range(2):
+                try:
+                    request_timeout = timeout if attempt == 0 else max(timeout, 180)
+                    async with self._make_client(
+                        httpx.Timeout(request_timeout, connect=10.0)
+                    ) as client:
+                        resp = await client.post(
+                            f"{self.base_url}/v1/messages",
+                            json=payload,
+                            headers=self._headers(),
+                        )
+                        resp.raise_for_status()
+                except httpx.TimeoutException as exc:
+                    raise LLMTimeoutError(
+                        f"Anthropic API request timed out after {request_timeout}s"
+                    ) from exc
+                except httpx.HTTPStatusError as exc:
+                    status = exc.response.status_code
+                    body_text = exc.response.text
+                    # 400 先分类：内容审核拦截/鉴权/欠费/参数非法给用户可读消息
+                    from shared.llm.errors import (
+                        LLMAuthError,
+                        LLMContentBlocked,
+                        LLMInvalidParams,
+                        LLMQuotaError,
+                        classify_upstream_failure,
                     )
-                    resp.raise_for_status()
-            except httpx.TimeoutException as exc:
-                raise LLMTimeoutError(
-                    f"Anthropic API request timed out after {timeout}s"
-                ) from exc
-            except httpx.HTTPStatusError as exc:
+
+                    classified = classify_upstream_failure(status, body_text)
+                    if isinstance(
+                        classified, (LLMContentBlocked, LLMAuthError, LLMQuotaError, LLMInvalidParams)
+                    ):
+                        raise LLMError(str(classified)) from exc
+                    raise LLMError(
+                        f"Anthropic API HTTP error {status}: {body_text[:300]}"
+                    ) from exc
+
+                data = resp.json()
+                usage_data = data.get("usage", {})
+                total_prompt_tokens += usage_data.get("input_tokens", 0)
+                total_completion_tokens += usage_data.get("output_tokens", 0)
+
+                # thinking 模式下正文可能分散在多个 text block。
+                content_blocks = data.get("content", [])
+                content = "".join(
+                    block.get("text", "")
+                    for block in content_blocks
+                    if block.get("type") == "text"
+                )
+                if content:
+                    break
+
+                if attempt == 0 and data.get("stop_reason") == "max_tokens":
+                    payload["max_tokens"] = min(
+                        max(
+                            payload["max_tokens"] * 2,
+                            max_tokens + _THINKING_RETRY_HEADROOM,
+                        ),
+                        self.max_output_tokens,
+                    )
+                    logger.warning(
+                        "Anthropic reasoning exhausted the response budget before text; "
+                        "retrying once with max_tokens=%d",
+                        payload["max_tokens"],
+                    )
+                    continue
+
+                if not content_blocks:
+                    raise LLMError("Empty content in Anthropic API response")
                 raise LLMError(
-                    f"Anthropic API HTTP error {exc.response.status_code}: "
-                    f"{exc.response.text[:300]}"
-                ) from exc
-
-        data = resp.json()
-
-        # Extract text content
-        content_blocks = data.get("content", [])
-        if not content_blocks:
-            raise LLMError("Empty content in Anthropic API response")
-        # thinking 模式下 content_blocks[0] 可能是 thinking block（无 text 字段），
-        # 正文 text 可能分散在多个 block —— 与主应用 text_model 一致，拼接全部 text block。
-        content: str = "".join(
-            block.get("text", "") for block in content_blocks if block.get("type") == "text"
-        )
-        if not content:
-            raise LLMError(
-                "Empty text in Anthropic API response "
-                f"(block types: {[b.get('type') for b in content_blocks]}; "
-                f"stop_reason: {data.get('stop_reason')})"
-            )
+                    "Empty text in Anthropic API response "
+                    f"(block types: {[b.get('type') for b in content_blocks]}; "
+                    f"stop_reason: {data.get('stop_reason')})"
+                )
 
         stop_reason = data.get("stop_reason", "")
-
-        # Parse token usage (Anthropic uses different field names)
-        usage_data = data.get("usage", {})
         usage = LlmUsage(
-            prompt_tokens=usage_data.get("input_tokens", 0),
-            completion_tokens=usage_data.get("output_tokens", 0),
-            total_tokens=usage_data.get("input_tokens", 0) + usage_data.get("output_tokens", 0),
+            prompt_tokens=total_prompt_tokens,
+            completion_tokens=total_completion_tokens,
+            total_tokens=total_prompt_tokens + total_completion_tokens,
         )
 
         if format is not None:
@@ -163,12 +225,17 @@ class AnthropicClient:
         """
         payload = {
             "model": self.model,
-            "max_tokens": 262144,
+            # 按最大需求请求，发出前钳制到端点输出上限（防严格网关 400）
+            "max_tokens": self.max_output_tokens,
             "system": system,
             "messages": [{"role": "user", "content": prompt}],
             "stream": True,
-            "thinking": {"type": "enabled", "budget_tokens": 2048},
         }
+        if self.thinking_budget > 0:
+            payload["thinking"] = {
+                "type": "enabled",
+                "budget_tokens": self.thinking_budget,
+            }
 
         logger.debug("Anthropic generate_stream() sending request (no semaphore)")
         async with self._make_client(

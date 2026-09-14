@@ -64,6 +64,11 @@ class TextModelConfig:
     protocol: str = "openai"
     # 思考模式(用户设置)：>0=思考强度预算(如2048/4096/8192), 0=禁用
     thinking_budget: int = 2048
+    # 端点级「单次最大输出 tokens」（输出+思考共享）。None=用全局兜底上限。
+    # 严格网关（Anthropic 原生协议等）会硬校验 max_tokens ≤ 模型输出上限，超限直接 400。
+    max_output_tokens: int | None = None
+    # 端点探测出的模型能力（见 shared/llm/quirks.py）。None=未探测，按 base_url 猜。
+    capabilities: dict | None = None
 
     def __post_init__(self) -> None:
         if not self.api_key:
@@ -99,6 +104,8 @@ def build_text_config(
     display_name: str = "",
     protocol: str = "openai",
     thinking_budget: int = 2048,
+    max_output_tokens: int | None = None,
+    capabilities: dict | None = None,
 ) -> TextModelConfig:
     """构造文本模型配置，做一次性的清洗 + URL 安全校验。"""
     url = (base_url or "").strip().rstrip("/")
@@ -119,6 +126,8 @@ def build_text_config(
         base_url=url, model=m, api_key=key,
         display_name=display_name or "文本模型", protocol=proto,
         thinking_budget=thinking_budget,
+        max_output_tokens=max_output_tokens,
+        capabilities=capabilities,
     )
 
 
@@ -129,59 +138,64 @@ def _auth_headers(cfg: TextModelConfig) -> dict[str, str]:
     }
 
 
-# ─── Anthropic 原生协议支持 ───────────────────────
-_ANTHROPIC_VERSION = "2023-06-01"
-_ANTHROPIC_DEFAULT_MAX_TOKENS = 16384
+# ─── 输出上限钳制（所有协议发出前统一过这里） ──────────
+# 常量单一真相源在 shared/constants.py（分析引擎同样引用）。
+from shared.constants import (
+    DEFAULT_MAX_OUTPUT_TOKENS_CAP as _DEFAULT_MAX_OUTPUT_TOKENS_CAP,
+)
+from shared.constants import LONG_FORM_MAX_TOKENS
+
+
+def _output_cap(cfg: TextModelConfig) -> int:
+    """该端点允许的单次 max_tokens 上限（输出 + 思考共享）。"""
+    return int(cfg.max_output_tokens) if cfg.max_output_tokens else _DEFAULT_MAX_OUTPUT_TOKENS_CAP
+
+
+def _clamp_output_tokens(payload: dict, cfg: TextModelConfig) -> None:
+    """出口统一钳制：max_tokens 超过端点输出上限时截断（原地修改）。"""
+    mt = payload.get("max_tokens")
+    if mt is not None:
+        payload["max_tokens"] = min(int(mt), _output_cap(cfg))
+
+
+# ─── Anthropic 原生协议支持（协议层下沉到 shared/llm，两栈共用） ──
+from shared.llm.anthropic_protocol import (
+    DEFAULT_MAX_TOKENS as _ANTHROPIC_DEFAULT_MAX_TOKENS,
+)
+from shared.llm.anthropic_protocol import (
+    headers as _anthropic_headers_raw,
+)
+from shared.llm.anthropic_protocol import (
+    messages_url as _anthropic_base_url,
+)
+from shared.llm.anthropic_protocol import (
+    openai_payload_to_anthropic as _openai_payload_to_anthropic_shared,
+)
+from shared.llm.errors import LLMAuthError, LLMContentBlocked, LLMInvalidParams
+from shared.llm.errors import LLMQuotaError, LLMUpstreamFailure, classify_upstream_failure
+from shared.llm.errors import is_thinking_param_rejection as _is_thinking_param_rejection
+
+# 这几类 400 重试毫无意义（重试结果相同），应立即抛人话错误：
+# 内容审核拦截 / 鉴权失败 / 欠费 / 参数非法
+_NO_RETRY_KINDS = (LLMContentBlocked, LLMAuthError, LLMQuotaError, LLMInvalidParams)
 
 
 def _anthropic_headers(cfg: TextModelConfig) -> dict[str, str]:
-    return {
-        "x-api-key": cfg.api_key,
-        "anthropic-version": _ANTHROPIC_VERSION,
-        "Content-Type": "application/json",
-    }
+    return _anthropic_headers_raw(cfg.api_key)
 
 
 def _anthropic_messages_url(cfg: TextModelConfig) -> str:
-    """Anthropic Messages API 端点。
-
-    用户可能填 https://api.anthropic.com 或 https://api.anthropic.com/v1，
-    统一规整为 {base}/v1/messages。
-    """
-    base = cfg.base_url.rstrip("/")
-    if base.endswith("/v1"):
-        base = base[:-3]
-    return f"{base}/v1/messages"
+    return _anthropic_base_url(cfg.base_url)
 
 
 def _openai_payload_to_anthropic(payload: dict) -> dict:
-    """把 OpenAI 风格的 payload 转换为 Anthropic Messages API 格式。
+    return _openai_payload_to_anthropic_shared(payload)
 
-    - system 角色的消息提取到顶层 system 参数（Anthropic 不允许 messages 里出现 system）
-    - max_tokens 是 Anthropic 必填参数，缺失时给默认值
-    - 保留 thinking 参数：部分网关（如火山 coding 网关的 deepseek-v4-pro）
-      默认开启 extended thinking，必须显式声明意图（disable 或 enable+budget）。
-      thinking 值由调用侧（stream_with_system/complete_chat 依用户设置）注入。
-    """
-    messages = payload.get("messages", [])
-    system_parts: list[str] = []
-    chat_messages: list[dict] = []
-    for msg in messages:
-        if msg.get("role") == "system":
-            system_parts.append(str(msg.get("content", "")))
-        else:
-            chat_messages.append({"role": msg["role"], "content": msg.get("content", "")})
 
-    result: dict = {
-        "model": payload["model"],
-        "messages": chat_messages,
-        "max_tokens": payload.get("max_tokens") or _ANTHROPIC_DEFAULT_MAX_TOKENS,
-    }
-    if payload.get("thinking"):
-        result["thinking"] = payload["thinking"]
-    if system_parts:
-        result["system"] = "\n\n".join(system_parts)
-    return result
+def _raise_classified(status: int, body_text: str):
+    """非重试路径：把上游响应翻译成分类错误抛出（保留 UpstreamError 兼容语义）。"""
+    classified = classify_upstream_failure(status, body_text)
+    raise UpstreamError(str(classified)) from classified
 
 
 async def _stream_anthropic_messages(
@@ -201,6 +215,7 @@ async def _stream_anthropic_messages(
 
     body = _openai_payload_to_anthropic(payload)
     body["stream"] = True
+    _clamp_output_tokens(body, cfg)
     url = _anthropic_messages_url(cfg)
 
     last_exc: Exception | None = None
@@ -216,9 +231,30 @@ async def _stream_anthropic_messages(
                 ) as resp:
                     if resp.status_code >= 400:
                         err_body = await resp.aread()
+                        err_text = err_body.decode("utf-8", errors="replace")
+                        # 400 先分类：只有「thinking 参数被拒」才值得调整 thinking 重试
+                        if resp.status_code == 400 and _is_thinking_param_rejection(err_text):
+                            logger.warning(
+                                "Anthropic 网关拒绝 thinking 参数，调整 thinking 策略重试: %s",
+                                err_text[:200],
+                            )
+                            if body.get("thinking", {}).get("type") == "disabled":
+                                requested_output_tokens = body.get("max_tokens", 800)
+                                body["thinking"] = {"type": "enabled", "budget_tokens": 1024}
+                                body["max_tokens"] = min(
+                                    1024 + requested_output_tokens, _output_cap(cfg)
+                                )
+                                continue
+                            if "thinking" in body:
+                                body.pop("thinking", None)
+                                continue
+                        if resp.status_code == 400:
+                            classified = classify_upstream_failure(400, err_text)
+                            if isinstance(classified, _NO_RETRY_KINDS):
+                                # 内容审核拦截/鉴权/欠费/参数非法：重试无用，直接抛人话错误
+                                raise UpstreamError(str(classified)) from classified
                         raise UpstreamError(
-                            f"Anthropic API 错误 HTTP {resp.status_code}: "
-                            f"{err_body.decode('utf-8', errors='replace')[:300]}"
+                            f"Anthropic API 错误 HTTP {resp.status_code}: {err_text[:300]}"
                         )
                     async for line in resp.aiter_lines():
                         now = time.monotonic()
@@ -284,6 +320,7 @@ async def _complete_anthropic_messages(
     """非流式 Anthropic /v1/messages 调用，返回完整响应文本。"""
     body = _openai_payload_to_anthropic(payload)
     body["stream"] = False
+    _clamp_output_tokens(body, cfg)
     url = _anthropic_messages_url(cfg)
 
     last_exc: Exception | None = None
@@ -295,10 +332,31 @@ async def _complete_anthropic_messages(
                     resp.raise_for_status()
                 except httpx.HTTPStatusError as exc:
                     status = resp.status_code
+                    err_text = resp.text
+                    if status == 400 and _is_thinking_param_rejection(err_text):
+                        logger.warning(
+                            "Anthropic 网关拒绝 thinking 参数，调整 thinking 策略重试: %s",
+                            err_text[:200],
+                        )
+                        if body.get("thinking", {}).get("type") == "disabled":
+                            requested_output_tokens = body.get("max_tokens", 4096)
+                            body["thinking"] = {"type": "enabled", "budget_tokens": 1024}
+                            body["max_tokens"] = min(
+                                1024 + requested_output_tokens, _output_cap(cfg)
+                            )
+                            continue
+                        if "thinking" in body:
+                            body.pop("thinking", None)
+                            continue
+                    if status == 400:
+                        classified = classify_upstream_failure(400, err_text)
+                        if isinstance(classified, _NO_RETRY_KINDS):
+                            # 内容审核拦截/鉴权/欠费/参数非法：重试无用，直接抛人话错误
+                            raise UpstreamError(str(classified)) from classified
                     # 非 429 的 4xx 直接转 UpstreamError，不重试
                     if 400 <= status < 500 and status != 429:
                         raise UpstreamError(
-                            f"Anthropic API 错误 HTTP {status}: {resp.text[:300]}"
+                            f"Anthropic API 错误 HTTP {status}: {err_text[:300]}"
                         ) from exc
                     last_exc = exc
                     logger.warning(
@@ -423,6 +481,7 @@ async def _stream_chat_completions(
         # 不识别该参数的端点会静默忽略
         "stream_options": {"include_usage": True},
     }
+    _clamp_output_tokens(_stream_payload, cfg)
     for attempt in range(1, _STREAM_RETRIES + 2):
         try:
             import time
@@ -437,14 +496,22 @@ async def _stream_chat_completions(
                     json=_stream_payload,
                     headers=_auth_headers(cfg),
                 ) as resp:
-                    # 上游返回 400：可能是禁用推理的参数不被识别，
-                    # 去掉这些参数重试一次
+                    # 上游返回 400：先分类，拦截类直接抛人话错误；
+                    # 其余沿用「去掉 thinking 参数重试一次」的兜底
                     if resp.status_code == 400 and not _strip_reasoning_params:
                         body = await resp.aread()
+                        body_text = body.decode("utf-8", errors="replace")
+                        classified = classify_upstream_failure(400, body_text)
+                        if isinstance(classified, _NO_RETRY_KINDS):
+                            logger.warning(
+                                "上游 %s 400（%s），不重试: %s",
+                                cfg.display_name, type(classified).__name__, body_text[:200],
+                            )
+                            raise UpstreamError(str(classified)) from classified
                         logger.warning(
                             "上游 %s 返回 400，尝试去掉禁用推理参数重试: %s",
                             cfg.display_name,
-                            body.decode("utf-8", errors="replace")[:200],
+                            body_text[:200],
                         )
                         stripped = {
                             k: v for k, v in payload.items()
@@ -551,6 +618,9 @@ async def _complete_with_payload(
     if cfg.is_anthropic:
         return await _complete_anthropic_messages(payload, cfg, timeout=timeout)
 
+    # OpenAI 兼容协议：输出上限钳制（防严格端点对超限 max_tokens 返回 400）
+    _clamp_output_tokens(payload, cfg)
+
     # OpenAI 兼容协议：有限退避重试（5xx / 429 / 超时）
     last_exc: Exception | None = None
     for attempt in range(1, _COMPLETE_RETRIES + 2):
@@ -565,8 +635,12 @@ async def _complete_with_payload(
                     resp.raise_for_status()
                 except httpx.HTTPStatusError as exc:
                     status = resp.status_code
-                    # 非重试性 4xx（非 429）直接转 UpstreamError，不重试
+                    # 非重试性 4xx（非 429）直接转 UpstreamError，不重试；
+                    # 拦截类（内容审核/鉴权/欠费/参数非法）抛人话错误
                     if 400 <= status < 500 and status != 429:
+                        classified = classify_upstream_failure(status, resp.text)
+                        if isinstance(classified, _NO_RETRY_KINDS):
+                            raise UpstreamError(str(classified)) from exc
                         raise UpstreamError(
                             f"上游返回 {status}：{resp.text[:300]}"
                         ) from exc
@@ -650,9 +724,14 @@ async def complete_chat(
     # 用户级思考设置：anthropic 协议按 cfg.thinking_budget 注入(0=关, 否则开启)
     if payload.get("thinking") is None and cfg.protocol == "anthropic":
         tb = getattr(cfg, "thinking_budget", 2048)
-        payload["thinking"] = (
-            {"type": "enabled", "budget_tokens": tb} if tb > 0 else {"type": "disabled"}
-        )
+        if tb > 0:
+            payload["thinking"] = {"type": "enabled", "budget_tokens": tb}
+            # Anthropic 的 max_tokens 同时包含思考与最终输出；调用方传入的
+            # max_tokens 是业务所需输出上限，不能被思考预算吃掉。
+            # 总额不得超过端点输出上限，否则严格网关直接 400。
+            payload["max_tokens"] = min(max_tokens + tb, _output_cap(cfg))
+        else:
+            payload["thinking"] = {"type": "disabled"}
     return await _complete_with_payload(payload, cfg, timeout=timeout)
 
 
@@ -667,7 +746,7 @@ async def chat_stream(
         "model": cfg.model,
         "messages": [{"role": "system", "content": NOVEL_SYSTEM_PROMPT}] + messages,
         "stream": True,
-        "max_tokens": 262144,
+        "max_tokens": LONG_FORM_MAX_TOKENS,
     }
     async for token in _stream_chat_completions(payload, cfg, timeout=timeout):
         yield token
@@ -708,9 +787,13 @@ async def stream_with_system(
         payload["thinking"] = {"type": "disabled"}
     elif payload.get("thinking") is None and cfg.protocol == "anthropic":
         tb = getattr(cfg, "thinking_budget", 2048)
-        payload["thinking"] = (
-            {"type": "enabled", "budget_tokens": tb} if tb > 0 else {"type": "disabled"}
-        )
+        if tb > 0:
+            payload["thinking"] = {"type": "enabled", "budget_tokens": tb}
+            if max_tokens is not None:
+                # max_tokens 含思考+输出；总额不得超过端点输出上限（防严格网关 400）
+                payload["max_tokens"] = min(max_tokens + tb, _output_cap(cfg))
+        else:
+            payload["thinking"] = {"type": "disabled"}
     async for token in _stream_chat_completions(payload, cfg, timeout=timeout):
         yield token
 
@@ -731,7 +814,7 @@ async def generate_novel(
         "model": cfg.model,
         "messages": full_messages,
         "stream": False,
-        "max_tokens": 262144,
+        "max_tokens": LONG_FORM_MAX_TOKENS,
     }
     return await _complete_with_payload(payload, cfg, timeout=timeout)
 

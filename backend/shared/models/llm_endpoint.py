@@ -11,7 +11,7 @@ from __future__ import annotations
 import datetime
 import enum
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, LargeBinary, String, func
+from sqlalchemy import JSON, Boolean, DateTime, Enum, ForeignKey, Index, Integer, LargeBinary, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from shared.database import Base
@@ -56,6 +56,15 @@ class LLMEndpoint(Base):
     extraction_mode: Mapped[str] = mapped_column(
         String(20), nullable=False, default="json_schema", server_default="json_schema"
     )
+
+    # 文本端点专属：该模型单次请求允许的最大输出 tokens（输出+思考共享）。
+    # None = 未配置，走代码里的全局兜底上限（严格网关超限会被 400 拒绝）。
+    max_output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # 端点探测出的模型能力（json_schema_supported / reranker_supported /
+    # disable_thinking ...）。NULL = 未探测，消费方回退到按 base_url 猜测
+    # （shared/llm/quirks.py）。方向：模型事实存数据，不写死在 if 分支里。
+    capabilities: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, server_default=func.now(), nullable=False

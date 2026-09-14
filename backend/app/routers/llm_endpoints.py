@@ -67,6 +67,7 @@ class LLMEndpointOut(BaseModel):
     updated_at: datetime.datetime
     extraction_mode: str = "json_schema"
     protocol: str = "openai"
+    max_output_tokens: int | None = None
 
     model_config = {"from_attributes": True}
 
@@ -86,6 +87,7 @@ class LLMEndpointOut(BaseModel):
             updated_at=e.updated_at,
             extraction_mode=getattr(e, "extraction_mode", "json_schema"),
             protocol=normalize_text_protocol(getattr(e, "protocol", "openai")),
+            max_output_tokens=getattr(e, "max_output_tokens", None),
         )
 
 
@@ -98,6 +100,8 @@ class LLMEndpointCreate(BaseModel):
     is_active: bool = False
     extraction_mode: str = "json_schema"
     protocol: str = "openai"  # openai | anthropic
+    # 该模型单次最大输出 tokens；None = 未配置（走全局兜底上限）
+    max_output_tokens: int | None = Field(default=None, ge=1024, le=1_000_000)
 
 
 class LLMEndpointPatch(BaseModel):
@@ -107,6 +111,7 @@ class LLMEndpointPatch(BaseModel):
     api_key: str | None = None  # 空 / None = 不改
     extraction_mode: str | None = None
     protocol: str | None = None  # openai | anthropic
+    max_output_tokens: int | None = Field(default=None, ge=0, le=1_000_000)  # 0 = 清除配置
 
 
 # ─── Routes ───────────────────────────────────────
@@ -138,6 +143,7 @@ def create_(
         is_active=body.is_active,
         extraction_mode=body.extraction_mode,
         protocol=body.protocol,
+        max_output_tokens=body.max_output_tokens,
     )
     if body.is_active:
         _invalidate_analyzer_llm()
@@ -161,6 +167,7 @@ def patch_(
         api_key=body.api_key,
         extraction_mode=body.extraction_mode,
         protocol=body.protocol,
+        max_output_tokens=body.max_output_tokens,
     )
     # 端点配置变了：失效分析引擎缓存的 client / embedding 函数，
     # 并后台重探上下文窗口（下次分析立即用新配置）。
@@ -268,7 +275,20 @@ async def test_(
         return JSONResponse(status_code=400, content={"ok": False, "message": "API Key 解密失败，请重新填写"})
 
     if e.kind == LLMEndpointKind.text:
-        return await _test_text(e.base_url, e.model, key, getattr(e, "protocol", "openai"))
+        result = await _test_text(e.base_url, e.model, key, getattr(e, "protocol", "openai"))
+        # 探测结果回写 capabilities：模型事实存数据，消费方不再按 base_url 猜
+        if result.get("ok") and (
+            result.get("json_schema_supported") is not None
+            or result.get("reranker_supported") is not None
+        ):
+            caps = dict(getattr(e, "capabilities", None) or {})
+            if result.get("json_schema_supported") is not None:
+                caps["json_schema_supported"] = result["json_schema_supported"]
+            if result.get("reranker_supported") is not None:
+                caps["reranker_supported"] = result["reranker_supported"]
+            e.capabilities = caps
+            db.commit()
+        return result
     if e.kind == LLMEndpointKind.embedding:
         return await _test_embedding(e.base_url, e.model, key)
     return await _test_image(e.base_url, key)

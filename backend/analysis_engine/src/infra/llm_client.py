@@ -132,6 +132,7 @@ def _extract_json(text: str) -> dict:
 # Module-level singleton
 _client: OpenAICompatibleClient | AnthropicClient | None = None
 _client_endpoint_id: int | None = None
+_client_thinking_budget: int | None = None
 
 
 def invalidate_llm_client() -> None:
@@ -140,9 +141,10 @@ def invalidate_llm_client() -> None:
     主应用「AI 模型设置」的 activate/patch 端点调用此函数，保证
     分析任务立即使用新配置，无需重启。
     """
-    global _client, _client_endpoint_id
+    global _client, _client_endpoint_id, _client_thinking_budget
     _client = None
     _client_endpoint_id = None
+    _client_thinking_budget = None
 
 
 def get_llm_client() -> OpenAICompatibleClient | AnthropicClient:
@@ -150,7 +152,7 @@ def get_llm_client() -> OpenAICompatibleClient | AnthropicClient:
 
     主应用切换激活端点后（endpoint id 变化），下一次取自动重建 client。
     """
-    global _client, _client_endpoint_id
+    global _client, _client_endpoint_id, _client_thinking_budget
     from src.db import main_app_bridge
 
     cfg = main_app_bridge.fetch_active_text_endpoint_sync()
@@ -159,7 +161,14 @@ def get_llm_client() -> OpenAICompatibleClient | AnthropicClient:
             "主应用未配置激活的文本 LLM 端点。请在懒人写作「设定 -> 模型设置」"
             "里配一个文本端点并激活，再运行分析。"
         )
-    if _client is not None and _client_endpoint_id == cfg["id"]:
+    thinking_budget = max(0, int(cfg.get("thinking_budget", 2048)))
+    max_output_tokens = cfg.get("max_output_tokens")
+    capabilities = cfg.get("capabilities")
+    if (
+        _client is not None
+        and _client_endpoint_id == cfg["id"]
+        and _client_thinking_budget == thinking_budget
+    ):
         return _client
 
     if cfg["protocol"] == "anthropic":
@@ -168,6 +177,9 @@ def get_llm_client() -> OpenAICompatibleClient | AnthropicClient:
             base_url=cfg["base_url"],
             api_key=cfg["api_key"],
             model=cfg["model"],
+            thinking_budget=thinking_budget,
+            max_output_tokens=max_output_tokens,
+            capabilities=capabilities,
         )
     else:
         from src.infra.openai_client import OpenAICompatibleClient
@@ -175,6 +187,9 @@ def get_llm_client() -> OpenAICompatibleClient | AnthropicClient:
             base_url=cfg["base_url"],
             api_key=cfg["api_key"],
             model=cfg["model"],
+            max_output_tokens=max_output_tokens,
+            capabilities=capabilities,
         )
     _client_endpoint_id = cfg["id"]
+    _client_thinking_budget = thinking_budget
     return _client

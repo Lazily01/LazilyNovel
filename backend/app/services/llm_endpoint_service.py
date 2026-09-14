@@ -72,6 +72,7 @@ def create(
     is_active: bool = False,
     extraction_mode: str = "json_schema",
     protocol: str = "openai",
+    max_output_tokens: int | None = None,
 ) -> LLMEndpoint:
     name = (name or "").strip() or "未命名端点"
     base_url = (base_url or "").strip().rstrip("/")
@@ -101,6 +102,7 @@ def create(
         sort_order=_next_sort_order(db, user_id, kind),
         extraction_mode=extraction_mode,
         protocol=protocol,
+        max_output_tokens=max_output_tokens,
     )
     db.add(e)
     db.flush()
@@ -125,6 +127,7 @@ def update(
     api_key: str | None = None,
     extraction_mode: str | None = None,
     protocol: str | None = None,
+    max_output_tokens: int | None = None,
 ) -> LLMEndpoint:
     e = get_owned(db, user_id, endpoint_id)
     if name is not None:
@@ -154,6 +157,9 @@ def update(
         e.extraction_mode = extraction_mode
     if protocol is not None:
         e.protocol = normalize_text_protocol(protocol)
+    if max_output_tokens is not None:
+        # 0 = 清除（回退到全局兜底上限）；正数 = 按模型实际输出上限配置
+        e.max_output_tokens = max_output_tokens or None
     db.commit()
     db.refresh(e)
     return e
