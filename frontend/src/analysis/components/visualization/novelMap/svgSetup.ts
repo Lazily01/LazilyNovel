@@ -26,6 +26,8 @@ export interface MapSvgInitOptions {
   spaceThemeProp: boolean
   layoutMode: string
   layerType?: string
+  /** paper = 写实/小尺度书：暖纸底 + 极淡晕影，去旧地图做旧感 */
+  decor?: "terrain" | "paper"
   setCurrentScale: (k: number) => void
   setMapReady: (ready: boolean) => void
   clearPopup: () => void
@@ -42,7 +44,7 @@ export function initMapSvg(
 ): () => void {
   const { svgRef, roughCanvasRef, zoomRef, transformRef } = refs
   const {
-    canvasW, canvasH, bgColor, darkBg, spaceThemeProp, layoutMode, layerType,
+    canvasW, canvasH, bgColor, darkBg, spaceThemeProp, layoutMode, layerType, decor,
     setCurrentScale, setMapReady, clearPopup,
   } = opts
 
@@ -117,7 +119,9 @@ export function initMapSvg(
   vignetteGrad.append("stop").attr("offset", "0%").attr("stop-color", "transparent")
   vignetteGrad.append("stop").attr("offset", "75%").attr("stop-color", "transparent")
   vignetteGrad.append("stop").attr("offset", "100%")
-    .attr("stop-color", darkBg ? "rgba(0,0,0,0.7)" : "rgba(10,8,5,0.55)")
+    .attr("stop-color", darkBg
+      ? "rgba(0,0,0,0.7)"
+      : decor === "paper" ? "rgba(10,8,5,0.14)" : "rgba(10,8,5,0.55)")
 
   // Viewport group (transformed by zoom)
   const viewport = svg.append("g").attr("id", "viewport")
@@ -217,7 +221,7 @@ export function initMapSvg(
     .attr("height", "100%")
     .attr("fill", "url(#vignette)")
     .style("pointer-events", "none")
-    .style("opacity", darkBg ? "0.3" : "0.5")
+    .style("opacity", darkBg ? "0.3" : decor === "paper" ? "0.4" : "0.5")
 
   setMapReady(true)
 

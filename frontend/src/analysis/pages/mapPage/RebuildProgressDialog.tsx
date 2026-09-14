@@ -46,8 +46,8 @@ export function RebuildProgressDialog({
             {logs.map((log, i) => (
               <div key={i} className={cn(
                 "py-0.5",
-                log.includes("✅") ? "text-green-600" :
-                log.includes("❌") ? "text-red-500" :
+                log.includes("[完成]") ? "text-green-600" :
+                log.includes("[失败]") ? "text-red-500" :
                 log.includes("Step") ? "text-emerald-500 font-medium" :
                 "text-muted-foreground",
               )}>

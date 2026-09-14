@@ -25,6 +25,8 @@ export interface CoastlineCtx {
   layout: MapLayoutItem[]
   /** unfiltered layout（凸包回退用，保证海岸线稳定） */
   allLayout?: MapLayoutItem[]
+  /** paper 模式（写实书）：跳过凸包兜底海岸线，不画假海 */
+  decor?: "terrain" | "paper"
 }
 
 /** 坐标数组 → SVG path（可选倒序，洞走反向使 evenodd 生效）。 */
@@ -120,6 +122,10 @@ export function renderCoastline(svg: SvgSel, ctx: CoastlineCtx): void {
       }
     }
   } else {
+    // paper 模式（写实书）：没有真实陆地块数据时不画凸包假海岸线，
+    // 灰底"海" + 米色大色块对写实小说是纯噪音
+    if (ctx.decor === "paper") return
+
     // ── Fallback: convex hull coastline (backward compat) ──
     const stableLayout = ctx.allLayout ?? ctx.layout
     const allPoints: CoastPoint[] = stableLayout

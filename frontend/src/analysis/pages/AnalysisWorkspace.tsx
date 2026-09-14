@@ -30,31 +30,22 @@ const AnalysisLayout = lazy(() =>
 );
 const AnalysisPage = lazy(() => import('@/pages/AnalysisPage'));
 const OverviewPage = lazy(() => import('@/pages/OverviewPage'));
-const PersonsPage = lazy(() => import('@/pages/PersonsPage'));
-const TimelinePage = lazy(() => import('@/pages/TimelinePage'));
 const EncyclopediaPage = lazy(() => import('@/pages/EncyclopediaPage'));
-const ForeshadowingPage = lazy(() => import('@/pages/ForeshadowingPage'));
-const ConflictsPage = lazy(() => import('@/pages/ConflictsPage'));
-const GraphPage = lazy(() => import('@/pages/GraphPage'));
+const PlotHubPage = lazy(() => import('@/pages/PlotHubPage'));
 const MapPage = lazy(() => import('@/pages/MapPage'));
+const WorldHubPage = lazy(() => import('@/pages/WorldHubPage'));
+const PersonHubPage = lazy(() => import('@/pages/PersonHubPage'));
 const FactionsPage = lazy(() => import('@/pages/FactionsPage'));
 const ScenesPage = lazy(() => import('@/pages/ScenesPage'));
 import { GroupPage, type GroupTab } from '@/components/overview/GroupPage';
 
 /* 栏目聚合页 Tab 定义（世界观导航 5 大栏目，子视图页内切换） */
-const PERSON_TABS: GroupTab[] = [
-  { key: 'persons', label: '人物', component: PersonsPage },
-  { key: 'graph', label: '关系图', component: GraphPage },
-];
+/* 人物组已升级为 PersonHubPage 三栏工作台（/persons、/graph 均直达），不再走 GroupPage。 */
 const WORLD_TABS: GroupTab[] = [
   { key: 'encyclopedia', label: '百科', component: EncyclopediaPage },
   { key: 'map', label: '地图', component: MapPage },
 ];
-const PLOT_TABS: GroupTab[] = [
-  { key: 'foreshadowing', label: '伏笔', component: ForeshadowingPage },
-  { key: 'conflicts', label: '冲突', component: ConflictsPage },
-  { key: 'timeline', label: '时间线', component: TimelinePage },
-];
+/* 剧情组已升级为 PlotHubPage 三栏工作台（/foreshadowing、/conflicts、/timeline 均直达），不再走 GroupPage。 */
 const ChapterMapPage = lazy(() => import('@/pages/ChapterMapPage'));
 const StylePage = lazy(() => import('@/pages/StylePage'));
 // OutlinePage/StorylineView 已并入总概页/时间线页，保留文件供复用
@@ -99,13 +90,16 @@ export default function AnalysisWorkspace({ novelId, onBack, onOpenChapter, init
         <Route element={<SuspenseWrapper><AnalysisLayout /></SuspenseWrapper>}>
           <Route path="/analysis/:novelId" element={<SuspenseWrapper><AnalysisPage /></SuspenseWrapper>} />
           <Route path="/overview/:novelId" element={<SuspenseWrapper><OverviewPage /></SuspenseWrapper>} />
-          <Route path="/persons/:novelId" element={<SuspenseWrapper><GroupPage tabs={PERSON_TABS} initial="persons" /></SuspenseWrapper>} />
-          <Route path="/graph/:novelId" element={<SuspenseWrapper><GroupPage tabs={PERSON_TABS} initial="graph" /></SuspenseWrapper>} />
+          <Route path="/persons/:novelId" element={<SuspenseWrapper><PersonHubPage /></SuspenseWrapper>} />
+          <Route path="/graph/:novelId" element={<SuspenseWrapper><PersonHubPage /></SuspenseWrapper>} />
           <Route path="/encyclopedia/:novelId" element={<SuspenseWrapper><GroupPage tabs={WORLD_TABS} initial="encyclopedia" /></SuspenseWrapper>} />
           <Route path="/map/:novelId" element={<SuspenseWrapper><GroupPage tabs={WORLD_TABS} initial="map" /></SuspenseWrapper>} />
-          <Route path="/foreshadowing/:novelId" element={<SuspenseWrapper><GroupPage tabs={PLOT_TABS} initial="foreshadowing" /></SuspenseWrapper>} />
-          <Route path="/conflicts/:novelId" element={<SuspenseWrapper><GroupPage tabs={PLOT_TABS} initial="conflicts" /></SuspenseWrapper>} />
-          <Route path="/timeline/:novelId" element={<SuspenseWrapper><GroupPage tabs={PLOT_TABS} initial="timeline" /></SuspenseWrapper>} />
+          {/* 世界工作台：百科/地图/图谱三栏合一（v1 壳） */}
+          <Route path="/hub/:novelId" element={<SuspenseWrapper><WorldHubPage /></SuspenseWrapper>} />
+          {/* 剧情工作台：伏笔/冲突/时间线三合一 */}
+          <Route path="/foreshadowing/:novelId" element={<SuspenseWrapper><PlotHubPage /></SuspenseWrapper>} />
+          <Route path="/conflicts/:novelId" element={<SuspenseWrapper><PlotHubPage /></SuspenseWrapper>} />
+          <Route path="/timeline/:novelId" element={<SuspenseWrapper><PlotHubPage /></SuspenseWrapper>} />
           <Route path="/factions/:novelId" element={<SuspenseWrapper><FactionsPage /></SuspenseWrapper>} />
           {/* 创作档案：保留实验室 query 直达，同时纳入世界观全目录。 */}
           <Route path="/chapmap/:novelId" element={<SuspenseWrapper><ChapterMapPage /></SuspenseWrapper>} />

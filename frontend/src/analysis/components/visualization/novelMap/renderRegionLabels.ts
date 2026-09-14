@@ -15,6 +15,8 @@ export interface RegionLabelsCtx {
   canvasH: number
   darkBg: boolean
   rough: RoughSVG | null
+  /** paper 模式（写实书）：领土只描边不填充，避免排线喧宾夺主 */
+  decor?: "terrain" | "paper"
 }
 
 /** regions：沿二次贝塞尔弧排布的文字标签（无多边形边界）。 */
@@ -99,7 +101,8 @@ export function renderTerritories(
   ctx: RegionLabelsCtx,
   territories: Territory[],
 ): void {
-  const { canvasW, canvasH, darkBg, rough: rc } = ctx
+  const { canvasW, canvasH, darkBg, rough: rc, decor } = ctx
+  const paper = decor === "paper"
   const terrG = svg.select("#territories")
   const terrLabelsG = svg.select("#territory-labels")
   terrG.selectAll("*").remove()
@@ -145,8 +148,13 @@ export function renderTerritories(
       if (py > bMaxY) bMaxY = py
     }
     const isLarge = (bMaxX - bMinX) * (bMaxY - bMinY) > canvasArea * 0.15
+    // 退化领土：凸包占画布一半以上（稀疏点集扩边产生的巨型壳），
+    // 画出来就是横跨全图的怪异大框——只留标签，不画形状
+    const isDegenerate = (bMaxX - bMinX) * (bMaxY - bMinY) > canvasArea * 0.5
 
-    if (rc) {
+    // paper 模式（写实/小尺度书）：不画领土 hull——稀疏点集扩边后
+    // 常变成横跨地图的怪异三角/菱形，层级信息由标签与层级树承担
+    if (rc && !isDegenerate && !paper) {
       // Rough.js hand-drawn territory
       const node = rc.path(pathData, {
         roughness: 1.2,
@@ -162,16 +170,6 @@ export function renderTerritories(
       })
       node.style.opacity = String(isLarge ? FILL_OP[li] * 2 : FILL_OP[li] * 3)
       ;(terrG.node() as Element).appendChild(node)
-    } else {
-      // Fallback: plain path (no rough.js)
-      terrG
-        .append("path")
-        .attr("d", pathData)
-        .attr("fill", isLarge ? "none" : fillColor)
-        .attr("fill-opacity", FILL_OP[li])
-        .attr("stroke", strokeColor)
-        .attr("stroke-width", STROKE_WIDTH[li])
-        .attr("stroke-linejoin", "round")
     }
 
     // Label at centroid — curved arc for level 0-1, flat for deeper levels

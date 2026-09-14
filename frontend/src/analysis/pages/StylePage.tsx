@@ -36,28 +36,51 @@ export default function StylePage() {
 
   if (!style) {
     return (
-      <div className="flex flex-col items-center justify-center gap-4 py-20 text-center">
-        <BookOpen className="h-10 w-10 text-stone-300" />
-        <div>
-          <p className="text-sm font-medium text-stone-700">还没有文风画像</p>
-          <p className="mt-1 text-xs text-stone-400">采样前中后章节，拆解本书的写作风格（供仿写参考）</p>
+      <div className="h-full overflow-y-auto">
+        <div className="mx-auto max-w-4xl px-6 py-6 sm:px-8">
+          <div className="border-b border-stone-200 pb-5">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-600">创作档案 · 文风</div>
+            <h1 className="font-display mt-2 text-[28px] font-bold leading-tight text-stone-900">文风指纹</h1>
+            <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-stone-500">把语调、节奏、视角和写法禁区整理成可复用的创作依据。</p>
+          </div>
+          <div className="mt-6 grid border border-stone-300 bg-[#fbf8f0] sm:grid-cols-[1fr_240px]">
+            <div className="p-6 sm:p-8">
+              <BookOpen className="h-7 w-7 text-stone-500" />
+              <h2 className="font-display mt-5 text-xl font-bold text-stone-900">还没有建立文风指纹</h2>
+              <p className="mt-2 max-w-lg text-sm leading-7 text-stone-500">系统会采样开篇、中段和后段章节，归纳 6 项写作特征，并列出仿写时需要避开的表达习惯。</p>
+            </div>
+            <div className="border-t border-stone-300 bg-white/50 p-6 sm:border-l sm:border-t-0">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-stone-400">将生成</div>
+              <ul className="mt-3 space-y-2 text-xs text-stone-600">
+                <li>语调与叙事视角</li>
+                <li>句式与推进节奏</li>
+                <li>对话和描写密度</li>
+                <li>作者回避的写法</li>
+              </ul>
+              <button
+                onClick={onExtract}
+                disabled={extracting}
+                className="mt-5 inline-flex w-full items-center justify-center gap-2 bg-emerald-700 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-800 disabled:opacity-60"
+              >
+                {extracting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanEye className="h-4 w-4" />}
+                {extracting ? "正在分析…" : "建立文风指纹"}
+              </button>
+            </div>
+          </div>
         </div>
-        <button
-          onClick={onExtract}
-          disabled={extracting}
-          className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:opacity-60"
-        >
-          {extracting ? <Loader2 className="animate-spin" /> : <BookOpen className="h-4 w-4" />}
-          {extracting ? "分析中…" : "分析文风"}
-        </button>
       </div>
     )
   }
 
   return (
-    <div className="mx-auto max-w-3xl px-6 py-6">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="font-display text-base font-bold text-stone-900">文风画像</h2>
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-4xl px-6 py-6 sm:px-8">
+      <div className="mb-6 flex items-end justify-between gap-4 border-b border-stone-200 pb-5">
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-600">创作档案 · 文风</div>
+          <h1 className="font-display mt-2 text-[28px] font-bold leading-tight text-stone-900">文风指纹</h1>
+          <p className="mt-1.5 text-[13px] text-stone-500">写作时可直接对照的风格依据，不是抽象评分。</p>
+        </div>
         <button
           onClick={onExtract}
           disabled={extracting}
@@ -68,23 +91,23 @@ export default function StylePage() {
         </button>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid border-l border-t border-stone-200 sm:grid-cols-2">
         {items.map(({ key, label, icon: Icon }) => {
           const value = style[key]
           if (!value) return null
           return (
-            <div key={key} className="rounded-lg border border-stone-200 bg-white p-4">
+            <article key={key} className="border-b border-r border-stone-200 bg-[#fffdf8] p-5">
               <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-stone-500">
                 <Icon className="h-3.5 w-3.5" />
                 {label}
               </div>
               <div className="text-sm leading-relaxed text-stone-800">{String(value)}</div>
-            </div>
+            </article>
           )
         })}
 
         {style.taboos && style.taboos.length > 0 && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 sm:col-span-2">
+          <div className="border-b border-r border-amber-200 bg-amber-50/70 p-5 sm:col-span-2">
             <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-amber-700">
               <User className="h-3.5 w-3.5" />
               作者回避的写法（仿写时避开）
@@ -94,6 +117,7 @@ export default function StylePage() {
             </ul>
           </div>
         )}
+      </div>
       </div>
     </div>
   )

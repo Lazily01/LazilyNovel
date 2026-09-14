@@ -56,6 +56,8 @@ export interface AsyncTask {
   progress_detail?: Record<string, unknown>;
 }
 
+const graphStatusInflight = new Map<number, Promise<GraphStatus>>();
+
 // ─── 构建（记忆同步 = 事实抽取分析任务） ─────────────
 
 export function buildStoryGraph(storyId: number, parallelBatch?: number): Promise<GraphBuildTaskStarted> {
@@ -86,7 +88,12 @@ export function cancelGraphBuild(storyId: number): Promise<{ ok: boolean }> {
 // ─── 状态 ──────────────────────────────────────────
 
 export function getGraphStatus(storyId: number): Promise<GraphStatus> {
-  return request(`/api/stories/${storyId}/graph-status`);
+  const current = graphStatusInflight.get(storyId);
+  if (current) return current;
+  const pending = request<GraphStatus>(`/api/stories/${storyId}/graph-status`)
+    .finally(() => graphStatusInflight.delete(storyId));
+  graphStatusInflight.set(storyId, pending);
+  return pending;
 }
 
 export function listGraphCharacters(storyId: number): Promise<{ characters: GraphCharacter[] }> {

@@ -25,13 +25,17 @@ import {
 } from "../api/client"
 import { PlanningSection, usePlanningAssets } from "../lib/planningAssets"
 import { renderMd } from "../../lib/mdRender"
+import {
+  WorldDirectory,
+  WorldStatusStrip,
+  WorldTodos,
+  useWorldDeskData,
+} from "../components/overview/WorldDirectory"
 
 /**
- * 总概页——一本书的拆解报告：
- * 顶部：全书剧情概述（可读文字）
- * 中间：每卷论述列表（卷名+论述+技法标签，点开弹窗看完整拆解）
- * 右侧上：结构骨架（卷→事件树）
- * 右侧下：文风（论述要点，点开弹窗看完整画像）
+ * 总概页——一本书的拆解报告（2026-09-13 改版）：
+ * 左主栏：章节分析进度条 → 剧情概述 → 故事圣经 → 每卷论述列表
+ * 右侧栏：档案目录（跳页）→ 现在要处理 → 结构骨架 → 文风画像
  */
 export default function OverviewPage() {
   const { novelId } = useParams<{ novelId: string }>()
@@ -44,6 +48,8 @@ export default function OverviewPage() {
   const [expandedVols, setExpandedVols] = useState<Set<number>>(new Set([0]))
   // 规划资产：故事圣经 + 文档（确认表/节拍表/账本）
   const { bible, docs, meta } = usePlanningAssets(novelId)
+  // 进度/待办数据（状态条与侧栏档案目录共用）
+  const desk = useWorldDeskData(novelId ?? "")
   // 总概 Tab：总概 | 情绪节拍表 | 故事确认表 | 进度账本（文档 tab 无数据不出现）
   const [tab, setTab] = useState<'overview' | 'confirmation' | 'beats' | 'progress'>('overview')
 
@@ -89,8 +95,8 @@ export default function OverviewPage() {
 
   return (
     <div className="px-6 py-5">
-      {/* 总概 Tab 条：总概 | 情绪节拍表 | 故事确认表 | 进度账本 */}
-      <div className="wb-tabs" role="tablist" aria-label="总概视图">
+      {/* 只有存在附属规划文档时才展示二级切换，避免单独一个“总概”形成重复导航。 */}
+      {(docs.beats || docs.confirmation || docs.progress) && <div className="wb-tabs" role="tablist" aria-label="总概视图">
         <button
           role="tab"
           aria-selected={tab === 'overview'}
@@ -129,10 +135,12 @@ export default function OverviewPage() {
             <TrendingUp size={12} /> 进度账本
           </button>
         )}
-      </div>
+      </div>}
 
       {tab === 'overview' ? (
-      <>
+      <div className="flex items-start gap-4">
+      <div className="min-w-0 flex-1">
+      <WorldStatusStrip loading={desk.loading} analyzed={desk.analyzed} total={desk.total} progress={desk.progress} />
       {/* 顶部：全书剧情概述（拆解报告生成后才有，圣经卡同款皮） */}
       {generated && overview && (overview.summary || "").trim() ? (
       <section className="wb-card mb-4">
@@ -230,89 +238,87 @@ export default function OverviewPage() {
           </PlanningSection>
       )}
 
-      {/* 左右布局（拆解报告生成后才有；无卷论述/骨架时只保留文风） */}
-      {generated && overview && ((overview.volumes?.length ?? 0) > 0 || (overview.skeleton?.length ?? 0) > 0) && (
-      <div className="flex items-start gap-4">
-        {/* 中间：每卷论述列表 */}
-        {overview.volumes?.length > 0 && (
-        <div className="min-w-0 flex-1 space-y-2.5">
-          {overview.volumes.map((vol, vi) => (
-            <VolumeCard
-              key={vi}
-              vol={vol}
-              onOpen={() => { setActiveVol(vol); setModal("vol") }}
-            />
-          ))}
+      {/* 主栏下方：每卷论述列表 */}
+      {generated && overview && (overview.volumes?.length ?? 0) > 0 && (
+      <div className="mt-4 space-y-2.5">
+        {overview.volumes.map((vol, vi) => (
+          <VolumeCard
+            key={vi}
+            vol={vol}
+            onOpen={() => { setActiveVol(vol); setModal("vol") }}
+          />
+        ))}
+      </div>
+      )}
+      </div>
+
+      {/* 右侧栏：档案目录 → 待办 → 结构骨架 → 文风画像 */}
+      <div className="w-[300px] shrink-0 space-y-4">
+        <WorldDirectory novelId={novelId ?? ""} plannedPersons={desk.plannedPersons} analyzed={desk.analyzed} total={desk.total} />
+        <WorldTodos novelId={novelId ?? ""} plannedPersons={desk.plannedPersons} analyzed={desk.analyzed} total={desk.total} />
+
+        {(overview?.skeleton?.length ?? 0) > 0 && (
+        <div className="wb-card overflow-hidden">
+          <div className="wb-head">
+            <span className="wb-pill">骨架</span>
+            <h3 className="wb-title">结构骨架</h3>
+            <GitBranch className="ml-auto h-3.5 w-3.5 text-[var(--c-text-mute)]" />
+          </div>
+          <div className="max-h-[320px] overflow-y-auto px-3.5 py-2.5">
+            {(overview?.skeleton || []).map((vol, vi) => {
+              const isOpen = expandedVols.has(vi)
+              return (
+                <div key={vi}>
+                  <button
+                    onClick={() => setExpandedVols((prev) => {
+                      const next = new Set(prev)
+                      if (next.has(vi)) next.delete(vi); else next.add(vi)
+                      return next
+                    })}
+                    className="flex w-full items-center gap-1 py-1 text-left text-xs font-semibold text-stone-800 transition hover:text-emerald-700"
+                  >
+                    {isOpen ? <ChevronDown className="h-3 w-3 text-stone-400" /> : <ChevronRight className="h-3 w-3 text-stone-400" />}
+                    {vol.text}
+                  </button>
+                  {isOpen && (
+                    <div className="pb-1 pl-4">
+                      {(vol.children || []).map((ev, ci) => (
+                        <div key={ci} className="flex items-start gap-1.5 py-0.5 text-[11.5px] text-stone-500">
+                          <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-stone-300" />
+                          {ev.text}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
         </div>
         )}
 
-        {/* 右侧栏 */}
-        {(overview.skeleton?.length ?? 0) > 0 && (
-        <div className="w-[300px] shrink-0 space-y-4">
-          {/* 结构骨架（圣经卡同款） */}
-          <div className="wb-card overflow-hidden">
-            <div className="wb-head">
-              <span className="wb-pill">骨架</span>
-              <h3 className="wb-title">结构骨架</h3>
-              <GitBranch className="ml-auto h-3.5 w-3.5 text-[var(--c-text-mute)]" />
-            </div>
-            <div className="max-h-[320px] overflow-y-auto px-3.5 py-2.5">
-              {(overview.skeleton || []).map((vol, vi) => {
-                const isOpen = expandedVols.has(vi)
-                return (
-                  <div key={vi}>
-                    <button
-                      onClick={() => setExpandedVols((prev) => {
-                        const next = new Set(prev)
-                        if (next.has(vi)) next.delete(vi); else next.add(vi)
-                        return next
-                      })}
-                      className="flex w-full items-center gap-1 py-1 text-left text-xs font-semibold text-stone-800 transition hover:text-emerald-700"
-                    >
-                      {isOpen ? <ChevronDown className="h-3 w-3 text-stone-400" /> : <ChevronRight className="h-3 w-3 text-stone-400" />}
-                      {vol.text}
-                    </button>
-                    {isOpen && (
-                      <div className="pb-1 pl-4">
-                        {(vol.children || []).map((ev, ci) => (
-                          <div key={ci} className="flex items-start gap-1.5 py-0.5 text-[11.5px] text-stone-500">
-                            <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-stone-300" />
-                            {ev.text}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
+        {(style.tone || style.pacing || style.sentence_rhythm || style.dialogue_style || normalizeTaboos(style.taboos).length > 0) && (
+        <div className="wb-card overflow-hidden">
+          <div className="wb-head">
+            <span className="wb-pill">文风</span>
+            <h3 className="wb-title">文风画像</h3>
+            <button onClick={() => setModal("style")} className="text-[11px] text-emerald-600 transition hover:text-emerald-700">
+              完整画像 →
+            </button>
           </div>
-
-          {/* 文风（圣经卡同款） */}
-          <div className="wb-card overflow-hidden">
-            <div className="wb-head">
-              <span className="wb-pill">文风</span>
-              <h3 className="wb-title">文风画像</h3>
-              <button onClick={() => setModal("style")} className="text-[11px] text-emerald-600 transition hover:text-emerald-700">
-                完整画像 →
-              </button>
-            </div>
-            <div className="space-y-1.5 px-3.5 py-2.5 text-xs leading-relaxed text-stone-600">
-              {style.tone && <p><b className="font-semibold text-stone-800">语调</b>：{style.tone}</p>}
-              {style.pacing && <p><b className="font-semibold text-stone-800">节奏</b>：{style.pacing}</p>}
-              {style.sentence_rhythm && <p><b className="font-semibold text-stone-800">句式</b>：{style.sentence_rhythm}</p>}
-              {style.dialogue_style && <p><b className="font-semibold text-stone-800">对话</b>：{style.dialogue_style}</p>}
-              {normalizeTaboos(style.taboos).length > 0 && (
-                <p><b className="font-semibold text-stone-800">避讳</b>：{normalizeTaboos(style.taboos).join("；")}</p>
-              )}
-            </div>
+          <div className="space-y-1.5 px-3.5 py-2.5 text-xs leading-relaxed text-stone-600">
+            {style.tone && <p><b className="font-semibold text-stone-800">语调</b>：{style.tone}</p>}
+            {style.pacing && <p><b className="font-semibold text-stone-800">节奏</b>：{style.pacing}</p>}
+            {style.sentence_rhythm && <p><b className="font-semibold text-stone-800">句式</b>：{style.sentence_rhythm}</p>}
+            {style.dialogue_style && <p><b className="font-semibold text-stone-800">对话</b>：{style.dialogue_style}</p>}
+            {normalizeTaboos(style.taboos).length > 0 && (
+              <p><b className="font-semibold text-stone-800">避讳</b>：{normalizeTaboos(style.taboos).join("；")}</p>
+            )}
           </div>
         </div>
         )}
       </div>
-      )}
-
-      </>
+      </div>
       ) : (
         /* 文档 Tab：对应规划文档全文 */
         <section className="wb-card">

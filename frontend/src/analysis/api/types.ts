@@ -506,7 +506,7 @@ export interface MapData {
   region_boundaries?: RegionBoundary[]
   portals?: PortalInfo[]
   revealed_location_names?: string[]
-  world_structure?: { layers: MapLayerInfo[] }
+  world_structure?: { layers: MapLayerInfo[]; geo_type?: string | null; novel_genre_hint?: string | null; spatial_scale?: string | null }
   layer_layouts?: Record<string, MapLayoutItem[]>
   spatial_scale?: string
   canvas_size?: { width: number; height: number }

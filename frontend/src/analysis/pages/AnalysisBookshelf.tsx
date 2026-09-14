@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, BookOpen, Loader2, RefreshCw } from 'lucide-react';
-import Sidebar, { type SidebarKey } from '../../components/Sidebar';
+import { type SidebarKey } from '../../components/Sidebar';
 import { listNovels, type AnalysisNovel } from '../../lib/api/storyAnalysis';
 import '../../components/home/v2/home-v2.css';
 import '../world-v2.css';
@@ -46,7 +46,7 @@ interface Props {
   onOpenApiKey: () => void;
 }
 
-export default function AnalysisBookshelf({ onNavigate, onOpenStory, onOpenApiKey }: Props) {
+export default function AnalysisBookshelf({ onOpenStory }: Props) {
   const [novels, setNovels] = useState<AnalysisNovel[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -85,8 +85,8 @@ export default function AnalysisBookshelf({ onNavigate, onOpenStory, onOpenApiKe
   };
 
   return (
-    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
-      <Sidebar active="world" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
+    <div className="flex-1 min-w-0 flex flex-col">
+
       <main className="hv2-shell flex-1 min-w-0 rounded-2xl border border-[var(--c-border)] shadow-sm flex flex-col overflow-hidden">
         <div className="hv2-noise" />
         <div className="hv2-orb hv2-orb-a" />
@@ -189,7 +189,7 @@ function Spine({
   active: boolean;
   onClick: () => void;
 }) {
-  const progress = Math.round((novel.analysis_progress || 0) * 100);
+  const progress = Math.max(0, Math.min(100, Math.round((novel.analysis_progress || 0) * 100)));
   const { width, height } = spineSize(novel);
 
   return (
@@ -215,7 +215,7 @@ function Spine({
 
 /** 阅读案台： synopsis + 进度环 + 进入设定集 */
 function ReadingDesk({ novel, onOpen }: { novel: AnalysisNovel; onOpen: () => void }) {
-  const progress = Math.round((novel.analysis_progress || 0) * 100);
+  const progress = Math.max(0, Math.min(100, Math.round((novel.analysis_progress || 0) * 100)));
   const total = novel.total_chapters || 0;
 
   return (
