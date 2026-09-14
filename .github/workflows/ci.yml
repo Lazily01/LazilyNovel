@@ -74,11 +74,13 @@ jobs:
 
       # 语法 + 编译错误：python -m compileall 是最快的炸弹排查
       # （这次本来就是为了防止"中文双引号截断字符串"那种错误进 main）
+      # 2026-09-12：扫描范围补上 analysis_engine/ —— 此前只扫 app/，4.16 万行引擎的
+      # 语法错误在快速 CI 路径完全不可见。compileall 是纯语法检查，无规则集风险。
       - name: Compile-all (catch syntax errors)
         working-directory: backend
         run: |
           source .venv/bin/activate
-          python -m compileall -q app/
+          python -m compileall -q app/ analysis_engine/
 
       # ruff 静态检查：直接用项目 ruff.toml 的规则集（E4/E7/E9/F，当前 0 违规）。
       # 比--select F 多覆盖 E4/E7/E9；flake8-bugbear(B) 暂未启用——现有代码有
@@ -88,6 +90,48 @@ jobs:
         run: |
           source .venv/bin/activate
           ruff check app/
+
+      # 2026-09-12 新增：引擎侧「未定义名」门禁（只开 F821，不引入其余规则）。
+      # 为什么只开 F821：项目真实事故 a8dc832 —— 拆包时漏搬 import，导致
+      # `world_structure_store is not defined` 让世界观层级链静默失效半个月。
+      # 这类"漏搬 import"的检出能力，ruff F821 是现成的；而引擎侧当前 F821 为 0 违规，
+      # 可以直接做硬门禁。其余规则（F405×356 / F401×145 等共 530 处）待逐步治理，
+      # 不要在未治理前整体放开——那会让 CI 直接全红。
+      - name: Ruff lint (analysis_engine, undefined-name gate)
+        working-directory: backend
+        run: |
+          source .venv/bin/activate
+          ruff check analysis_engine/ --select F821
+
+      # 2026-09-12 新增：漏搬 import 专项检测器（F405 的补充）。
+      # check_star_import_globals.py 是专为 a8dc832 写的，能抓 ruff F821 抓不到的
+      # `import *` 漏搬场景（脚本 docstring 有实测说明）。此前全仓零调用点
+      # （既没进 CI 也没进 pre-commit）。当前 analysis_engine/src 检出 0 问题，可做硬门禁。
+      - name: Star-import globals check (analysis_engine)
+        working-directory: backend
+        run: |
+          source .venv/bin/activate
+          python analysis_engine/scripts/check_star_import_globals.py analysis_engine/src
+
+      # 2026-09-12 新增：启动自检（静态接线完整性）。
+      # 抓的是"单测与静态检查都覆盖不到"的一类问题：代码存在但线没接上。
+      # 历史案例：ConsolidatorSkill 定义完整却从未 add_skill → tiers 恒空 2 个月。
+      # ⚠️ 当前为 advisory（continue-on-error）：自检首次运行即报出 4 个未接线的
+      # GeoSkill，属真实待处理项。修完并把结果稳定在 PASS 后，**移除 continue-on-error
+      # 转为硬门禁**——否则每次 CI 都红，会逼人绕过它。
+      - name: Startup self-check (wiring integrity)
+        working-directory: backend
+        continue-on-error: true
+        run: |
+          source .venv/bin/activate
+          python -c "
+          import logging, sys
+          logging.basicConfig(level=logging.INFO, format='%(levelname)-7s %(message)s')
+          from app.core.analysis_engine import ensure_analysis_engine_importable
+          ensure_analysis_engine_importable()
+          from app.core.startup_selfcheck import run_startup_selfcheck
+          sys.exit(0 if run_startup_selfcheck() else 1)
+          "
 
       # 依赖漏洞审计：起步阶段不阻塞流水线（continue-on-error），
       # 报告当前漏洞数，治理到 0 后移除 continue-on-error 转为硬门禁

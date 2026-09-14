@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>工作台 v3 · 书桌 — UI 重做原型</title>
+<style>
+  /* ── 与应用一致的设计 token ── */
+  :root {
+    --hv2-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --hv2-amber: #b45309;
+    --hv2-amber-faint: #fdf3e3;
+    --c-bg: #f6f2e9;
+    --c-surface: #fdfcf7;
+    --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf;
+    --c-border-strong: #d5ccb6;
+    --c-text: #23211d;
+    --c-text-soft: #6b6557;
+    --c-text-mute: #a49d8c;
+    --c-brand: #10b981;
+    --c-brand-hover: #059669;
+    --c-brand-faint: #ecfdf5;
+    --c-brand-brown: #8a5a32;
+    --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
+    --font-body: -apple-system, 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: var(--font-body);
+    background: linear-gradient(180deg, var(--c-bg) 0%, var(--c-surface-soft) 100%);
+    color: var(--c-text);
+    min-height: 100vh;
+  }
+  button { font-family: inherit; cursor: pointer; }
+  .shell { max-width: 1280px; margin: 0 auto; padding: 30px 36px 80px; }
+
+  /* ── 顶栏 ── */
+  .top { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 22px; }
+  .top .date { font-size: 12px; color: var(--c-text-mute); letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
+  .top .greet { font-family: var(--font-display); font-size: 22px; font-weight: 900; }
+  .top .greet em { font-style: normal; color: var(--c-brand-hover); position: relative; }
+  .top .greet em::after { content: ''; position: absolute; left: 0; right: 0; bottom: 3px; height: 6px; background: var(--c-brand-faint); border-radius: 2px; z-index: -1; }
+
+  /* ── 双栏布局 ── */
+  .cols { display: grid; grid-template-columns: 1fr 340px; gap: 18px; align-items: start; }
+
+  /* ── 继续写卡（书桌主位） ── */
+  .desk {
+    border: 1px solid var(--c-border); border-radius: 16px; overflow: hidden;
+    background: var(--c-surface); box-shadow: 0 1px 2px rgb(35 33 29 / 0.04);
+    animation: viewin .5s var(--hv2-ease) both;
+  }
+  @keyframes viewin { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+  .desk-hero { display: grid; grid-template-columns: 132px 1fr; gap: 22px; padding: 24px 26px 20px; }
+  /* 封面 */
+  .cover {
+    width: 132px; height: 186px; border-radius: 6px 12px 12px 6px; position: relative;
+    background: linear-gradient(160deg, #1d5c46, #0a3d2e); color: #f3ead6;
+    box-shadow: 6px 8px 22px rgb(35 33 29 / 0.28), inset 4px 0 8px rgb(255 255 255 / 0.12);
+    display: flex; flex-direction: column; justify-content: flex-end; padding: 14px 12px;
+    cursor: pointer; transition: transform .3s var(--hv2-ease), box-shadow .3s var(--hv2-ease);
+  }
+  .cover:hover { transform: translateY(-4px) rotate(-.5deg); box-shadow: 10px 14px 30px rgb(35 33 29 / 0.32); }
+  .cover::before { content: ''; position: absolute; left: 6px; top: 0; bottom: 0; width: 2px; background: rgb(255 255 255 / 0.18); }
+  .cover .ct { font-family: var(--font-display); font-size: 16px; font-weight: 900; line-height: 1.5; writing-mode: vertical-rl; max-height: 120px; }
+  .cover .ce { position: absolute; top: 12px; left: 14px; font-size: 9px; letter-spacing: .3em; opacity: .7; }
+  .desk-info .eyebrow { font-size: 11px; letter-spacing: 0.3em; color: var(--c-brand-brown); margin-bottom: 8px; }
+  .desk-title { font-family: var(--font-display); font-size: 30px; font-weight: 900; line-height: 1.25; }
+  .desk-sub { margin-top: 6px; font-size: 12.5px; color: var(--c-text-soft); }
+  /* 停笔位置 */
+  .stopline {
+    margin-top: 14px; border-left: 3px solid var(--hv2-amber);
+    background: var(--hv2-amber-faint); border-radius: 0 10px 10px 0;
+    padding: 10px 14px; cursor: pointer; transition: background .2s var(--hv2-ease);
+  }
+  .stopline:hover { background: #f9ead2; }
+  .stopline .k { font-size: 10.5px; font-weight: 700; letter-spacing: .12em; color: var(--hv2-amber); }
+  .stopline .q { margin-top: 4px; font-family: var(--font-display); font-size: 13.5px; line-height: 1.9; color: var(--c-text-soft); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .desk-actions { margin-top: 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .btn-primary {
+    display: inline-flex; align-items: center; gap: 8px; border: none; border-radius: 11px;
+    padding: 10px 20px; font-size: 13px; font-weight: 700; color: #fff;
+    background: linear-gradient(150deg, var(--c-brand-hover), var(--c-brand));
+    box-shadow: 0 2px 8px rgb(5 150 105 / 0.3); transition: transform .22s var(--hv2-ease);
+  }
+  .btn-primary:hover { transform: translateY(-1px); }
+  .btn-ghost {
+    display: inline-flex; align-items: center; gap: 7px; border-radius: 11px; padding: 10px 16px;
+    font-size: 12.5px; font-weight: 600; color: var(--c-text-soft);
+    background: var(--c-surface); border: 1px solid var(--c-border); transition: all .2s var(--hv2-ease);
+  }
+  .btn-ghost:hover { color: var(--c-text); border-color: var(--c-border-strong); transform: translateY(-1px); }
+  /* 记忆预警 chip（可行动信息，不是摆设） */
+  .memo { margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; font-size: 11.5px; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-soft); }
+  .chip.warn { border-color: rgb(180 83 9 / .35); background: var(--hv2-amber-faint); color: var(--hv2-amber); cursor: pointer; }
+  .chip.ok { border-color: rgb(5 150 105 / .25); background: var(--c-brand-faint); color: var(--c-brand-hover); }
+
+  /* ── 书墙 ── */
+  .wall-head { display: flex; align-items: baseline; gap: 10px; margin: 26px 2px 12px; }
+  .wall-head .t { font-family: var(--font-display); font-size: 15px; font-weight: 900; letter-spacing: .06em; }
+  .wall-head .n { font-size: 11.5px; color: var(--c-text-mute); }
+  .wall-head .more { margin-left: auto; font-size: 12px; color: var(--c-brand-hover); font-weight: 700; cursor: pointer; }
+  .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+  .shelf {
+    border: 1px solid var(--c-border); border-radius: 14px; background: var(--c-surface);
+    padding: 14px; display: flex; gap: 12px; cursor: pointer;
+    box-shadow: 0 1px 2px rgb(35 33 29 / 0.04); transition: all .22s var(--hv2-ease);
+    animation: viewin .5s var(--hv2-ease) both;
+  }
+  .shelf:hover { transform: translateY(-2px); border-color: var(--c-border-strong); box-shadow: 0 8px 20px rgb(35 33 29 / 0.1); }
+  .shelf .mini { flex-shrink: 0; width: 46px; height: 66px; border-radius: 4px 8px 8px 4px; position: relative; box-shadow: 3px 4px 10px rgb(35 33 29 / 0.22); }
+  .shelf .mini::before { content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 1.5px; background: rgb(255 255 255 / 0.2); }
+  .shelf .inf { min-width: 0; display: flex; flex-direction: column; }
+  .shelf .tt { font-family: var(--font-display); font-size: 13.5px; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .shelf .meta { margin-top: 3px; font-size: 11px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
+  .shelf .st { margin-top: auto; font-size: 11px; color: var(--c-text-soft); display: flex; align-items: center; gap: 5px; }
+  .shelf .st .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-brand); }
+  .shelf .st .dot.idle { background: var(--c-border-strong); }
+  .shelf .st .dot.warn { background: var(--hv2-amber); }
+
+  /* ── 右栏 ── */
+  .rail { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 24px; }
+  .rcard { border: 1px solid var(--c-border); border-radius: 16px; background: var(--c-surface); box-shadow: 0 1px 2px rgb(35 33 29 / 0.04); }
+  /* 一句话创作 */
+  .create { padding: 18px; border-color: rgb(5 150 105 / .3); background: linear-gradient(165deg, var(--c-surface) 60%, var(--c-brand-faint)); }
+  .create .h { display: flex; align-items: center; gap: 7px; font-family: var(--font-display); font-size: 13.5px; font-weight: 900; color: var(--c-brand-hover); }
+  .cmdbar {
+    margin-top: 12px; display: flex; align-items: center; gap: 8px;
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 12px; padding: 9px 10px 9px 12px;
+    transition: border-color .2s var(--hv2-ease), box-shadow .3s var(--hv2-ease);
+  }
+  .cmdbar:focus-within { border-color: var(--c-brand); box-shadow: 0 0 0 3px rgb(16 185 129 / 0.12); }
+  .cmdbar input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; font-size: 12.5px; color: var(--c-text); }
+  .cmdbar input::placeholder { color: var(--c-text-mute); }
+  .cmdbar .send {
+    flex-shrink: 0; width: 30px; height: 30px; border-radius: 9px; border: none;
+    background: linear-gradient(150deg, var(--c-brand-hover), var(--c-brand)); color: #fff;
+    display: grid; place-items: center; transition: transform .2s var(--hv2-ease);
+  }
+  .cmdbar .send:hover { transform: translateX(2px); }
+  .create .tip { margin-top: 9px; font-size: 11px; color: var(--c-text-mute); }
+  .create .tip b { color: var(--c-brand-brown); font-weight: 700; }
+  /* 任务 / 历史 */
+  .rcard .rh { display: flex; align-items: center; gap: 7px; padding: 13px 16px 0; font-size: 11px; font-weight: 800; letter-spacing: .08em; color: var(--c-text-mute); }
+  .rcard .rh .cnt { margin-left: auto; font-size: 10.5px; background: var(--hv2-amber-faint); color: var(--hv2-amber); border-radius: 999px; padding: 1px 8px; letter-spacing: 0; }
+  .ritem { display: flex; align-items: center; gap: 8px; padding: 10px 16px; font-size: 12px; color: var(--c-text-soft); border-top: 1px dashed var(--c-border); }
+  .ritem:first-of-type { border-top: none; margin-top: 8px; }
+  .ritem .lb { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ritem .go { flex-shrink: 0; font-size: 11px; font-weight: 700; color: var(--c-brand-hover); background: var(--c-brand-faint); border: 1px solid rgb(5 150 105 / .25); padding: 2px 10px; border-radius: 999px; }
+  .ritem .bar { flex-shrink: 0; width: 60px; height: 5px; border-radius: 99px; background: var(--c-surface-soft); border: 1px solid var(--c-border); overflow: hidden; }
+  .ritem .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--c-brand), var(--c-brand-hover)); border-radius: 99px; }
+  .ritem .pct { flex-shrink: 0; font-size: 11px; color: var(--c-brand-hover); font-variant-numeric: tabular-nums; width: 32px; text-align: right; }
+  .ritem.done .lb { color: var(--c-text-mute); }
+  .ritem.done .tick { color: var(--c-brand); }
+  /* 年历迷你条 */
+  .alm { padding: 14px 16px; display: flex; align-items: center; gap: 14px; }
+  .alm .stat .v { font-family: var(--font-display); font-size: 19px; font-weight: 900; font-variant-numeric: tabular-nums; }
+  .alm .stat .v small { font-size: 11px; font-weight: 700; color: var(--c-text-mute); margin-left: 2px; }
+  .alm .stat .k { font-size: 10.5px; color: var(--c-text-mute); margin-top: 1px; }
+  .alm .sep { width: 1px; height: 30px; background: var(--c-border); }
+  .alm .bars { margin-left: auto; display: flex; align-items: flex-end; gap: 3px; height: 30px; }
+  .alm .bars i { width: 6px; border-radius: 3px 3px 0 0; background: var(--c-border-strong); }
+  .alm .bars i.hi { background: var(--c-brand); }
+
+  /* toast + 原型工具条 */
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 99; background: rgb(35 33 29 / 0.94); color: #f6f2e9; font-size: 12.5px; padding: 10px 18px; border-radius: 10px; box-shadow: 0 8px 30px rgb(35 33 29 / 0.3); animation: viewin .3s var(--hv2-ease) both; }
+  .proto-bar { position: fixed; bottom: 20px; right: 20px; z-index: 90; display: flex; gap: 8px; align-items: center; background: rgb(35 33 29 / 0.92); color: #f6f2e9; border-radius: 12px; padding: 9px 12px; font-size: 12px; box-shadow: 0 6px 24px rgb(35 33 29 / 0.25); }
+  .proto-bar b { color: #cfc8b6; font-weight: 600; margin-right: 2px; }
+  .proto-bar button { border: 1px solid rgb(246 242 233 / 0.25); background: transparent; color: #f6f2e9; border-radius: 8px; padding: 5px 12px; font-size: 12px; }
+  .proto-bar button.on, .proto-bar button:hover { background: #f6f2e9; color: #23211d; }
+
+  /* 空状态 */
+  .empty { text-align: center; padding: 70px 0 40px; animation: viewin .5s var(--hv2-ease) both; }
+  .empty h1 { font-family: var(--font-display); font-size: clamp(26px, 3.4vw, 36px); font-weight: 900; line-height: 1.5; }
+  .empty h1 em { font-style: normal; color: var(--c-brand-hover); position: relative; }
+  .empty h1 em::after { content: ''; position: absolute; left: 0; right: 0; bottom: 4px; height: 7px; background: var(--c-brand-faint); border-radius: 2px; z-index: -1; }
+  .empty p { margin: 14px 0 22px; font-size: 13px; color: var(--c-text-soft); }
+  [hidden] { display: none !important; }
+
+  @media (max-width: 1020px) { .cols { grid-template-columns: 1fr; } .rail { position: static; } }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="top">
+    <div>
+      <div class="date" id="dateLabel">9 月 5 日 · 周五</div>
+      <div class="greet" id="greetLine">晚上好，<em>笔还热着</em></div>
+    </div>
+  </div>
+
+  <div class="cols" id="mainCols">
+    <!-- ═══ 左：书桌 ═══ -->
+    <div>
+      <!-- 继续写卡：回答"我写到哪了" -->
+      <div class="desk">
+        <div class="desk-hero">
+          <div class="cover" onclick="toast('原型示意：进入《律政之王》/story/12')">
+            <span class="ce">懒人写作</span>
+            <span class="ct">律政之王：开局反杀天价索赔</span>
+          </div>
+          <div class="desk-info">
+            <div class="eyebrow">继续写</div>
+            <div class="desk-title">律政之王：开局反杀天价索赔</div>
+            <div class="desk-sub">都市 · 84 章 · 18.6 万字 · 上次编辑在 2 小时前</div>
+            <div class="stopline" onclick="toast('原型示意：跳到第 84 章并定位到段尾 /story/12?chapter=84')">
+              <div class="k">上次停笔 · 第 84 章</div>
+              <div class="q">「法槌落下的前一秒，刘大江的律师团齐刷刷站了起来——陈律注意到，为首那个人手里的文件夹，正是三年前冤案里失踪的那一份。」</div>
+            </div>
+            <div class="desk-actions">
+              <button class="btn-primary" onclick="toast('原型示意：进入作品并定位停笔段')">继续写第 84 章 →</button>
+              <button class="btn-ghost" onclick="toast('原型示意：打开世界观 /world/12')">世界观 · 12 位角色</button>
+            </div>
+            <div class="memo">
+              <span class="chip warn" onclick="toast('原型示意：打开伏笔面板')">⏳ 3 条伏笔超 10 章未回收</span>
+              <span class="chip" style="cursor:default;">昨更 4,200 字</span>
+              <span class="chip ok" style="cursor:default;">记忆已同步 84/84 章</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 书墙 -->
+      <div class="wall-head">
+        <span class="t">书墙</span>
+        <span class="n">6 部作品</span>
+        <span class="more" onclick="toast('原型示意：全部作品视图')">管理 →</span>
+      </div>
+      <div class="wall" id="wall"></div>
+    </div>
+
+    <!-- ═══ 右：创作栏 ═══ -->
+    <div class="rail">
+      <div class="rcard create">
+        <div class="h">✦ 一句话创作</div>
+        <div class="cmdbar">
+          <input id="cmdInput" placeholder="描述你的故事，回车进入向导…" aria-label="一句话故事描述">
+          <button class="send" onclick="toast('原型示意：打开建书向导（无强制过场）')">→</button>
+        </div>
+        <div class="tip"><b>Tab</b> 补全灵感 · 回车直达向导，题材在向导里选（不再默认都市）</div>
+      </div>
+
+      <div class="rcard">
+        <div class="rh">进行中 <span class="cnt">2</span></div>
+        <div class="ritem">
+          <span>🧠</span>
+          <span class="lb">《长安厨事》记忆分析中 · 第 12/36 章</span>
+          <span class="bar"><i style="width:33%"></i></span>
+          <span class="pct">33%</span>
+        </div>
+        <div class="ritem">
+          <span>📰</span>
+          <span class="lb">《诗仙，诗圣，镇国公！》候选已生成，还没建书</span>
+          <button class="go" onclick="toast('原型示意：进入市场拍板页')">去建书</button>
+        </div>
+        <div class="ritem done">
+          <span class="tick">✓</span>
+          <span class="lb">《律政之王》记忆已同步 · 1 小时前</span>
+        </div>
+      </div>
+
+      <div class="rcard alm">
+        <div class="stat"><div class="v">4,200<small>字</small></div><div class="k">今天</div></div>
+        <div class="sep"></div>
+        <div class="stat"><div class="v">6<small>天</small></div><div class="k">连续</div></div>
+        <div class="bars" title="近 7 天">
+          <i style="height:30%"></i><i style="height:55%"></i><i style="height:40%"></i>
+          <i style="height:70%"></i><i style="height:45%"></i><i style="height:85%"></i><i class="hi" style="height:100%"></i>
+        </div>
+      </div>
+
+      <div class="rcard">
+        <div class="rh">历史建书</div>
+        <div class="ritem done">
+          <span class="tick">✓</span>
+          <span class="lb">《盗梦千年》· 扫榜 · 已建书</span>
+          <button class="go" onclick="toast('原型示意：进入写作页')">去写作</button>
+        </div>
+        <div class="ritem done">
+          <span class="tick">✓</span>
+          <span class="lb">《她的重建人生》· 一句话 · 待建书</span>
+          <button class="go" onclick="toast('原型示意：打开向导恢复')">打开向导</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ 空状态（切换预览） ═══ -->
+  <div class="empty" id="emptyState" hidden>
+    <h1>每个好故事，<br>都始于 <em>一句话</em>。</h1>
+    <p>导入已有的长篇，或者从一句灵感开始。懒人写作会替你记住角色、伏笔和每一次修改。</p>
+    <button class="btn-primary" onclick="toast('原型示意：打开建书向导')">✦ 从一句话开始</button>
+    <button class="btn-ghost" style="margin-left:10px;" onclick="toast('原型示意：导入长篇 TXT')">导入长篇</button>
+  </div>
+</div>
+
+<div class="proto-bar">
+  <b>原型控制</b>
+  <button class="on" id="btnFull" onclick="setState('full')">多作品状态</button>
+  <button id="btnEmpty" onclick="setState('empty')">空状态</button>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  function toast(msg) {
+    const t = document.createElement('div');
+    t.className = 'toast'; t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 2400);
+  }
+  // 日期/问候实时
+  const d = new Date();
+  $('dateLabel').textContent = `${d.getMonth() + 1} 月 ${d.getDate()} 日 · 周${'日一二三四五六'[d.getDay()]}`;
+  const h = d.getHours();
+  $('greetLine').innerHTML = (h < 5 ? '夜深了' : h < 11 ? '早上好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好') + '，<em>笔还热着</em>';
+
+  // 书墙数据（示意）
+  const books = [
+    { t: '长安厨事', c: 'linear-gradient(160deg,#8a5a32,#5c3a1e)', meta: '36 章 · 7.1 万字', st: ['warn', '记忆分析中'] },
+    { t: '盗梦千年', c: 'linear-gradient(160deg,#3d537e,#26344e)', meta: '128 章 · 31.4 万字', st: ['ok', '今天更了'] },
+    { t: '她的重建人生', c: 'linear-gradient(160deg,#8a3a44,#5c262e)', meta: '52 章 · 11.2 万字', st: ['idle', '5 天未更'] },
+    { t: '星渊拾荒者', c: 'linear-gradient(160deg,#20706c,#123d3a)', meta: '210 章 · 55.8 万字', st: ['ok', '今天更了'] },
+    { t: '凌晨三点的便利店', c: 'linear-gradient(160deg,#5a4a80,#3a2f57)', meta: '18 章 · 3.9 万字', st: ['idle', '12 天未更'] },
+  ];
+  $('wall').innerHTML = books.map((b, i) => `
+    <div class="shelf" style="animation-delay:${80 + i * 60}ms" onclick="toast('原型示意：进入《${b.t}》')">
+      <div class="mini" style="background:${b.c}"></div>
+      <div class="inf">
+        <div class="tt">${b.t}</div>
+        <div class="meta">${b.meta}</div>
+        <div class="st"><span class="dot ${b.st[0]}"></span>${b.st[1]}</div>
+      </div>
+    </div>`).join('');
+
+  // 状态切换
+  function setState(s) {
+    $('btnFull').classList.toggle('on', s === 'full');
+    $('btnEmpty').classList.toggle('on', s === 'empty');
+    $('mainCols').hidden = s === 'empty';
+    $('emptyState').hidden = s !== 'empty';
+  }
+  // 回车提交
+  $('cmdInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.value.trim()) {
+      toast('原型示意：打开建书向导（无强制过场，直接进）');
+      e.target.value = '';
+    }
+  });
+</script>
+</body>
+</html>

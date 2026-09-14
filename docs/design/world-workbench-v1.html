@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>世界观 · 世界工作台 — 预览 v1</title>
+<style>
+  :root {
+    --c-bg: #f6f2e9;
+    --c-surface: #fdfcf7;
+    --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf;
+    --c-text: #23211d;
+    --c-text-soft: #6b6557;
+    --c-text-faint: #a89e86;
+    --c-brand: #10b981;
+    --c-brand-deep: #047857;
+    --c-brand-faint: #ecfdf5;
+    --c-danger: #ef4444;
+    --c-warning: #b45309;
+    --radius: 8px;
+    --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+    --font-sans: 'PingFang SC', 'HarmonyOS Sans', 'Inter', system-ui, sans-serif;
+    --font-mono: ui-monospace, 'SF Mono', monospace;
+    --shadow-sm: 0 1px 2px 0 rgb(35 33 29 / 0.05);
+    --shadow-md: 0 4px 8px -2px rgb(35 33 29 / 0.07);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans); background: var(--c-bg); color: var(--c-text);
+    font-size: 14px; line-height: 1.6; -webkit-font-smoothing: antialiased;
+  }
+  .icon { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7;
+          fill: none; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+
+  .page { max-width: 1280px; margin: 20px auto 60px; padding: 0 24px; }
+
+  /* ── 工作台头部 ── */
+  .wb-head { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+  .wb-head h1 { font-family: var(--font-display); font-size: 24px; font-weight: 600; line-height: 1.35; }
+  .seg {
+    display: inline-flex; background: var(--c-surface); border: 1px solid var(--c-border);
+    border-radius: var(--radius); padding: 2px; margin-left: 10px;
+  }
+  .seg button {
+    font-family: var(--font-sans); font-size: 13px; letter-spacing: 0.02em;
+    border: none; background: none; padding: 5px 14px; border-radius: 6px;
+    color: var(--c-text-soft); cursor: pointer;
+  }
+  .seg button.active { background: var(--c-brand); color: #fff; font-weight: 550; }
+  .seg button:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: 1px; }
+  .search {
+    margin-left: auto; display: flex; align-items: center; gap: 8px;
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius);
+    padding: 6px 12px; width: 220px; color: var(--c-text-faint);
+  }
+  .search input {
+    border: none; outline: none; background: none; font-family: var(--font-sans);
+    font-size: 13px; color: var(--c-text); width: 100%;
+  }
+  .search:focus-within { outline: 2px solid var(--c-brand-deep); outline-offset: 1px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-sans);
+    font-size: 13px; letter-spacing: 0.02em; padding: 6px 13px; border-radius: var(--radius);
+    border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text);
+    cursor: pointer; line-height: 1.5;
+  }
+  .btn:hover { background: var(--c-surface-soft); }
+  .btn:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: 2px; }
+  .btn-edit { border-color: var(--c-brand); color: var(--c-brand-deep); background: var(--c-brand-faint); }
+
+  /* ── 三栏 ── */
+  .wb {
+    display: grid; grid-template-columns: 250px minmax(0, 1fr) 300px; gap: 14px;
+    align-items: stretch;
+  }
+  .col {
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+  }
+  .col-title {
+    font-size: 12px; letter-spacing: 0.06em; color: var(--c-text-faint);
+    padding: 12px 14px 8px; display: flex; align-items: center; gap: 8px;
+  }
+  .col-title .n { margin-left: auto; letter-spacing: 0; }
+
+  /* 左：层级树 */
+  .layer-block { padding: 0 8px 10px; }
+  .layer-name {
+    font-size: 12px; color: var(--c-brand-deep); letter-spacing: 0.04em;
+    display: flex; align-items: center; gap: 6px; margin: 8px 6px 4px;
+  }
+  .layer-name .badge {
+    font-size: 11px; color: var(--c-text-faint); letter-spacing: 0; margin-left: auto;
+  }
+  .tree-row {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+    padding: 5px 8px; border-radius: 6px; border: none; background: none;
+    font-family: var(--font-sans); font-size: 13px; color: var(--c-text);
+    cursor: pointer; text-align: left;
+  }
+  .tree-row:hover { background: var(--c-surface-soft); }
+  .tree-row:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: -2px; }
+  .tree-row.selected { background: var(--c-brand-faint); color: var(--c-brand-deep); font-weight: 550; }
+  .tree-row .caret { color: var(--c-text-faint); flex-shrink: 0; width: 12px; }
+  .tree-row .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-text-faint); flex-shrink: 0; }
+  .tree-row .tier-tag { margin-left: auto; font-size: 11px; color: var(--c-text-faint); letter-spacing: 0.01em; }
+  .tree-row .edited {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--c-warning); flex-shrink: 0; margin-left: 4px;
+  }
+  .indent-1 { padding-left: 20px; }
+  .indent-2 { padding-left: 34px; }
+  .indent-3 { padding-left: 48px; }
+
+  /* 中：地图画布 */
+  .map-col { display: flex; flex-direction: column; }
+  .map-canvas { flex: 1; position: relative; min-height: 480px; }
+  .map-canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .map-toolbar {
+    position: absolute; left: 12px; bottom: 12px; display: flex; gap: 8px; align-items: center;
+  }
+  .zoom-chip {
+    font-family: var(--font-mono); font-size: 12px; color: var(--c-text-soft);
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 999px; padding: 3px 10px;
+  }
+  .edit-hint {
+    position: absolute; left: 50%; transform: translateX(-50%); bottom: 12px;
+    display: flex; align-items: center; gap: 12px;
+    background: var(--c-text); color: #f3ede0; border-radius: 999px; padding: 7px 8px 7px 16px;
+    font-size: 13px; box-shadow: var(--shadow-md); white-space: nowrap;
+  }
+  .edit-hint .btn { border: none; }
+  .edit-hint .btn-save { background: var(--c-brand); color: #fff; }
+  .edit-hint .btn-discard { background: none; color: #cfc7b4; }
+
+  /* 右：详情面板 */
+  .detail-sec { padding: 0 16px 14px; }
+  .detail-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 4px; }
+  .detail-head h2 { font-family: var(--font-display); font-size: 19px; font-weight: 600; line-height: 1.4; }
+  .badge {
+    font-size: 11px; letter-spacing: 0.02em; padding: 1px 8px; border-radius: 999px;
+    background: var(--c-surface-soft); color: var(--c-text-soft); white-space: nowrap;
+  }
+  .badge-tier { background: var(--c-brand-faint); color: var(--c-brand-deep); }
+  .badge-ai { background: #fef3c7; color: var(--c-warning); }
+  .badge-human { background: #eff6ff; color: #1d4ed8; }
+  .detail-kv { display: flex; gap: 8px; font-size: 13px; line-height: 1.7; }
+  .detail-kv .k { color: var(--c-text-soft); min-width: 60px; }
+  .detail-desc { font-size: 13px; color: var(--c-text-soft); max-width: 65ch; }
+  .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .chip {
+    font-size: 12px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--c-border);
+    color: var(--c-text-soft); background: var(--c-surface);
+  }
+  .hist-item {
+    display: flex; gap: 8px; font-size: 12px; color: var(--c-text-soft);
+    padding: 6px 0; border-bottom: 1px dashed var(--c-border); line-height: 1.5;
+  }
+  .hist-item:last-child { border-bottom: none; }
+  .hist-item .who { color: var(--c-text); white-space: nowrap; }
+  .detail-actions { display: flex; gap: 8px; padding-top: 10px; }
+  .detail-actions .btn { padding: 5px 12px; font-size: 12px; }
+
+  @media (max-width: 1000px) {
+    .wb { grid-template-columns: 200px minmax(0, 1fr); }
+    .col-detail { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- 头部：视图切换 + 搜索 + 编辑模式 -->
+  <header class="wb-head">
+    <h1>世界</h1>
+    <div class="seg" role="tablist" aria-label="视图切换">
+      <button class="active" role="tab" aria-selected="true">地图</button>
+      <button role="tab" aria-selected="false">关系图</button>
+      <button role="tab" aria-selected="false">列表</button>
+    </div>
+    <label class="search">
+      <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><circle cx="11" cy="11" r="7"/><path d="m21 21-4-4"/></svg>
+      <input type="search" placeholder="搜索地点、物品、组织…" aria-label="搜索世界实体">
+    </label>
+    <button class="btn btn-edit">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+      编辑模式
+    </button>
+    <button class="btn" aria-label="诊断与重建">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+      诊断
+    </button>
+  </header>
+
+  <div class="wb">
+    <!-- ═══ 左：层级树 ═══ -->
+    <nav class="col" aria-label="层级树">
+      <p class="col-title">层级树<span class="n">地上层 · 28 处</span></p>
+      <div class="layer-block">
+        <p class="layer-name">地上层<span class="badge">overworld</span></p>
+        <button class="tree-row"><span class="caret"></span><span class="dot"></span>江南小镇<span class="tier-tag">城镇</span></button>
+        <button class="tree-row selected"><span class="caret"></span><span class="dot"></span>许三观的家<span class="edited" title="有人工修正"></span><span class="tier-tag">地点</span></button>
+        <button class="tree-row indent-1"><span class="caret"></span><span class="dot"></span>丝厂<span class="tier-tag">地点</span></button>
+        <button class="tree-row indent-1"><span class="caret"></span><span class="dot"></span>五星桥<span class="edited" title="有人工修正"></span><span class="tier-tag">地点</span></button>
+        <button class="tree-row indent-1"><span class="caret"></span><span class="dot"></span>医院<span class="tier-tag">地点</span></button>
+        <button class="tree-row indent-2"><span class="caret"></span><span class="dot"></span>血站<span class="tier-tag">场所</span></button>
+        <button class="tree-row"><span class="caret"></span><span class="dot"></span>县城<span class="tier-tag">郡县</span></button>
+        <button class="tree-row indent-1"><span class="caret"></span><span class="dot"></span>胜利饭店<span class="tier-tag">场所</span></button>
+
+        <p class="layer-name">水下层<span class="badge">underwater</span></p>
+        <button class="tree-row"><span class="caret"></span><span class="dot"></span>（本章无）<span class="tier-tag"></span></button>
+      </div>
+      <p class="col-title" style="border-top:1px dashed var(--c-border);">图例</p>
+      <div class="layer-block" style="padding-top:2px;">
+        <p class="detail-kv" style="margin:2px 6px;"><span class="k" style="min-width:auto;"><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--c-warning);margin-right:6px;"></span>有人工修正的地点</span></p>
+      </div>
+    </nav>
+
+    <!-- ═══ 中：主视图（地图态） ═══ -->
+    <main class="col map-col" aria-label="地图视图">
+      <div class="map-canvas">
+        <svg viewBox="0 0 600 480" preserveAspectRatio="xMidYMid meet" aria-label="世界观地图（示意）">
+          <!-- 层级连线（虚线 = 父子） -->
+          <g stroke="#a89e86" stroke-width="1" stroke-dasharray="3 4" fill="none" opacity="0.6">
+            <path d="M300 120 L180 240"/><path d="M300 120 L420 230"/>
+            <path d="M180 240 L120 350"/><path d="M180 240 L250 340"/>
+            <path d="M250 340 L205 415"/>
+            <path d="M420 230 L480 330"/>
+          </g>
+          <!-- 节点 -->
+          <g font-family="PingFang SC, sans-serif" font-size="13" text-anchor="middle">
+            <circle cx="300" cy="120" r="26" fill="#f4efe4" stroke="#a89e86"/>
+            <text x="300" y="125" fill="#524d3f">江南小镇</text>
+
+            <circle cx="180" cy="240" r="22" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+            <text x="180" y="245" fill="#047857" font-weight="600">许三观的家</text>
+
+            <circle cx="420" cy="230" r="20" fill="#f4efe4" stroke="#a89e86"/>
+            <text x="420" y="235" fill="#524d3f">县城</text>
+
+            <circle cx="120" cy="350" r="16" fill="#f4efe4" stroke="#a89e86"/>
+            <text x="120" y="355" fill="#524d3f">丝厂</text>
+
+            <circle cx="250" cy="340" r="16" fill="#f4efe4" stroke="#a89e86"/>
+            <text x="250" y="345" fill="#524d3f">五星桥</text>
+
+            <circle cx="205" cy="415" r="15" fill="#f4efe4" stroke="#a89e86"/>
+            <text x="205" y="420" fill="#524d3f">医院</text>
+
+            <circle cx="480" cy="330" r="16" fill="#f4efe4" stroke="#a89e86"/>
+            <text x="480" y="335" fill="#524d3f">胜利饭店</text>
+          </g>
+          <!-- 选中节点的操作环（编辑模式示意） -->
+          <circle cx="180" cy="240" r="30" fill="none" stroke="#10b981" stroke-width="1.2" stroke-dasharray="2 4" opacity="0.7"/>
+        </svg>
+
+        <div class="map-toolbar">
+          <span class="zoom-chip">zoom 10 · 城镇级</span>
+          <button class="btn" style="background:var(--c-surface);">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M14.1 6 8 3 2 6v15l6-3 6 3 6-3V3l-5.9 3zM8 3v15m6-12v15"/></svg>
+            层：地上
+          </button>
+        </div>
+
+        <!-- 编辑模式下的未保存改动条 -->
+        <div class="edit-hint" role="status">
+          <span>3 处未保存修改</span>
+          <button class="btn btn-discard">放弃</button>
+          <button class="btn btn-save">保存</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- ═══ 右：详情面板 ═══ -->
+    <aside class="col col-detail" aria-label="详情面板">
+      <div class="detail-head">
+        <h2>许三观的家</h2>
+        <span class="badge badge-tier">地点</span>
+      </div>
+      <div class="detail-sec">
+        <div class="chip-row" style="margin-bottom:10px;">
+          <span class="badge badge-ai">AI 抽取</span>
+          <span class="badge badge-human">1 处人工修正</span>
+        </div>
+
+        <div class="detail-kv"><span class="k">所属</span><span>江南小镇（地上层）</span></div>
+        <div class="detail-kv"><span class="k">出场</span><span>第 1–29 章 · 高频场景</span></div>
+        <div class="detail-kv"><span class="k">关联人物</span>
+          <span class="chip-row" style="margin-top:0;">
+            <span class="chip">许三观</span><span class="chip">许玉兰</span><span class="chip">一乐</span>
+          </span>
+        </div>
+
+        <p class="layer-name" style="margin-top:14px;">百科条目</p>
+        <p class="detail-desc">许家位于小镇的巷子里，与丝厂相隔不远。饭桌与床是这个家里最主要的戏剧空间——一乐的身世之争、饥荒期的玉米粥、为方铁匠摆的赔罪酒席都发生在这里。</p>
+
+        <p class="layer-name" style="margin-top:14px;">修正历史</p>
+        <div class="hist-item"><span class="who">你 · 09-12</span><span>将父级从「县城」改挂到「江南小镇」</span></div>
+        <div class="hist-item"><span class="who">AI · 09-10</span><span>从第 3 章抽取并建卡</span></div>
+
+        <div class="detail-actions">
+          <button class="btn">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+            编辑
+          </button>
+          <button class="btn">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/></svg>
+            重建此处
+          </button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+</div>
+</body>
+</html>

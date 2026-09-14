@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>剧情工作台 — 预览 v2（可交互）</title>
+<style>
+  :root {
+    --c-bg: #f6f2e9;
+    --c-surface: #fdfcf7;
+    --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf;
+    --c-text: #23211d;
+    --c-text-soft: #6b6557;
+    --c-text-faint: #a89e86;
+    --c-brand: #10b981;
+    --c-brand-deep: #047857;
+    --c-brand-faint: #ecfdf5;
+    --c-danger: #dc2626;
+    --c-warning: #b45309;
+    --radius: 8px;
+    --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+    --font-sans: 'PingFang SC', 'HarmonyOS Sans', 'Inter', system-ui, sans-serif;
+    --shadow-sm: 0 1px 2px 0 rgb(35 33 29 / 0.05);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans); background: var(--c-bg); color: var(--c-text);
+    font-size: 14px; line-height: 1.6; -webkit-font-smoothing: antialiased;
+  }
+  .icon { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7;
+          fill: none; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+  .page { max-width: 1280px; margin: 20px auto 60px; padding: 0 24px; }
+
+  .design-note {
+    max-width: 1280px; margin: 16px auto 0; padding: 10px 16px;
+    background: var(--c-brand-faint); border: 1px solid rgba(16,185,129,0.25); border-radius: var(--radius);
+    font-size: 12.5px; color: var(--c-brand-deep); line-height: 1.6;
+  }
+  .design-note b { font-weight: 600; }
+
+  .wb-head { display: flex; align-items: center; gap: 14px; margin: 16px 0 14px; }
+  .wb-head h1 { font-family: var(--font-display); font-size: 24px; font-weight: 600; }
+  .range { display: flex; align-items: center; gap: 6px; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius); padding: 5px 10px; }
+  .range label { font-size: 11px; color: var(--c-text-faint); }
+  .range select { font-family: var(--font-sans); font-size: 13px; border: 1px solid var(--c-border); border-radius: 6px; padding: 2px 6px; background: var(--c-surface); cursor: pointer; }
+  .search { margin-left: auto; display: flex; align-items: center; gap: 8px; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius); padding: 6px 12px; width: 210px; }
+  .search input { border: none; outline: none; background: none; font-family: var(--font-sans); font-size: 13px; width: 100%; }
+
+  .wb { display: grid; grid-template-columns: 260px minmax(0,1fr) 340px; gap: 14px; align-items: stretch; }
+  .col {
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius);
+    box-shadow: var(--shadow-sm); display: flex; flex-direction: column; overflow: hidden; min-height: 560px;
+  }
+  .col-title { font-size: 12px; letter-spacing: 0.06em; color: var(--c-text-faint); padding: 12px 14px 6px; }
+  .col-title .n { float: right; letter-spacing: 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 12px 10px; }
+  .chip { font-size: 11px; padding: 2px 10px; border-radius: 999px; cursor: pointer; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-soft); }
+  .chip.on { border-color: var(--c-brand); background: var(--c-brand-faint); color: var(--c-brand-deep); font-weight: 550; }
+  .chip .warn { color: var(--c-warning); }
+  .chip .ok { color: var(--c-brand-deep); }
+
+  /* 左列表 */
+  .flist { flex: 1; overflow-y: auto; padding: 0 8px 10px; }
+  .f-item { display: block; width: 100%; text-align: left; border: none; background: none; cursor: pointer; font-family: var(--font-sans); padding: 8px 9px; border-radius: 6px; border-bottom: 1px dashed var(--c-border); }
+  .f-item:hover { background: var(--c-surface-soft); }
+  .f-item.selected { background: var(--c-brand-faint); }
+  .f-item .top { display: flex; align-items: center; gap: 7px; }
+  .f-item .nm { font-size: 13px; font-weight: 550; color: var(--c-text); flex: 1; min-width: 0; }
+  .f-item .st { font-size: 10px; padding: 0 7px; border-radius: 999px; white-space: nowrap; }
+  .st-pending { background: #fef3c7; color: #b45309; }
+  .st-paid { background: var(--c-brand-faint); color: var(--c-brand-deep); }
+  .f-item .ds { display: block; margin-top: 2px; font-size: 11px; color: var(--c-text-faint); line-height: 1.5; }
+
+  /* 中：时间线（横向可滚动） */
+  .tl-wrap { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 560px; }
+  .tl-bar {
+    display: flex; align-items: center; gap: 12px; padding: 10px 16px 8px;
+    border-bottom: 1px dashed var(--c-border);
+  }
+  .tl-bar .t { font-family: var(--font-display); font-size: 15px; font-weight: 600; color: rgba(82,77,63,0.85); }
+  .tl-bar .s { font-size: 11px; color: var(--c-text-faint); }
+  .tl-bar .legend { margin-left: auto; font-size: 10.5px; color: var(--c-text-faint); display: flex; gap: 10px; }
+  .tl-scroll { flex: 1; overflow-x: auto; overflow-y: hidden; position: relative; }
+  .tl-scroll::-webkit-scrollbar { height: 8px; }
+  .tl-scroll::-webkit-scrollbar-thumb { background: var(--c-border); border-radius: 4px; }
+  .tl-canvas { position: relative; height: 100%; min-width: 1400px; }
+  .axis { position: absolute; left: 0; right: 0; top: 55%; height: 2px; background: var(--c-border); }
+  .tick { position: absolute; top: calc(55% - 4px); width: 1px; height: 9px; background: var(--c-border); }
+  .tick-label { position: absolute; top: calc(55% + 8px); font-size: 10px; color: var(--c-text-faint); transform: translateX(-50%); }
+  .ev { position: absolute; transform: translate(-50%, -50%); cursor: pointer; z-index: 2; }
+  .ev .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c-surface); border: 2px solid var(--c-text-faint); transition: transform .12s; }
+  .ev:hover .dot { transform: scale(1.35); }
+  .ev.major .dot { width: 13px; height: 13px; border-color: var(--c-brand-deep); background: var(--c-brand); }
+  .ev.selected .dot { border-color: var(--c-warning); background: #fef3c7; box-shadow: 0 0 0 3px rgba(180,83,9,0.15); }
+  .span-bar { position: absolute; height: 12px; border-radius: 999px; cursor: pointer; background: rgba(180,83,9,0.18); border: 1px solid rgba(180,83,9,0.35); }
+  .span-bar.paid { background: rgba(16,185,129,0.16); border-color: rgba(16,185,129,0.4); }
+  .span-bar.selected { box-shadow: 0 0 0 3px rgba(180,83,9,0.18); }
+  .span-bar .cap { position: absolute; top: -3px; width: 3px; height: 16px; border-radius: 2px; background: currentColor; opacity: 0.6; }
+  .span-bar .cap.l { left: -1px; } .span-bar .cap.r { right: -1px; }
+  .span-label { position: absolute; top: -18px; left: 50%; transform: translateX(-50%); font-size: 10px; color: var(--c-warning); white-space: nowrap; }
+  .span-bar.paid .span-label { color: var(--c-brand-deep); }
+
+  /* 右：详情 */
+  .detail { flex: 1; overflow-y: auto; padding: 14px 16px 16px; }
+  .detail h2 { font-family: var(--font-display); font-size: 18px; font-weight: 600; display: inline-block; margin-right: 8px; }
+  .badge { font-size: 11px; padding: 1px 9px; border-radius: 999px; vertical-align: 2px; }
+  .kv { display: flex; gap: 8px; font-size: 12.5px; line-height: 1.7; margin-top: 6px; }
+  .kv .k { color: var(--c-text-faint); min-width: 30px; flex-shrink: 0; }
+  .sec-label { font-size: 12px; color: var(--c-brand-deep); letter-spacing: 0.04em; display: flex; align-items: center; gap: 7px; margin: 16px 0 6px; }
+  .sec-label::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--c-brand); }
+  .quote { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: var(--radius); background: var(--c-bg); font-family: var(--font-display); font-size: 13px; line-height: 1.8; }
+  .chips-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .rel-chip { font-size: 11.5px; padding: 2px 10px; border-radius: 999px; cursor: pointer; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-soft); }
+  .rel-chip:hover { border-color: var(--c-brand); color: var(--c-brand-deep); }
+
+  /* 事件详细弹窗 */
+  .modal-mask { position: fixed; inset: 0; background: rgba(35,33,29,0.4); display: none; align-items: center; justify-content: center; z-index: 50; }
+  .modal {
+    width: 560px; max-height: 80vh; overflow-y: auto;
+    background: var(--c-surface); border-radius: 14px; padding: 20px 24px;
+    box-shadow: 0 24px 48px -14px rgb(35 33 29 / 0.3);
+  }
+  .modal-head { display: flex; align-items: flex-start; gap: 10px; }
+  .modal-head h3 { font-family: var(--font-display); font-size: 17px; font-weight: 600; flex: 1; line-height: 1.5; }
+  .modal .chapter-chip {
+    flex-shrink: 0; font-family: var(--font-display); font-size: 13px; font-weight: 600;
+    background: var(--c-brand-faint); color: var(--c-brand-deep); border-radius: 999px; padding: 2px 12px;
+  }
+  .modal .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .meta-tag { font-size: 11px; padding: 2px 10px; border-radius: 999px; background: var(--c-surface-soft); color: var(--c-text-soft); }
+  .meta-tag.warn { background: #fef3c7; color: var(--c-warning); }
+  .modal .quote { margin-top: 12px; }
+  .modal .nav-row { display: flex; gap: 8px; margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--c-border); }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-sans);
+    font-size: 12.5px; padding: 6px 13px; border-radius: var(--radius);
+    border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text); cursor: pointer;
+  }
+  .btn:hover { background: var(--c-surface-soft); }
+  .btn:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: 2px; }
+  .btn .spacer { flex: 1; }
+  .chapter-events { margin-top: 14px; }
+  .chapter-events .ce {
+    display: flex; gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--c-border);
+    font-size: 12px; line-height: 1.6; cursor: pointer;
+  }
+  .chapter-events .ce:hover { color: var(--c-brand-deep); }
+  .chapter-events .ce .im { color: var(--c-text-faint); flex-shrink: 0; font-size: 11px; }
+</style>
+</head>
+<body>
+
+<p class="design-note">
+  <b>v2 可交互演示</b>：① 时间线<b>横向拖动滚动</b>（全书 29 章铺开）；② 事件节点和伏笔跨度条<b>都可以点击</b>；
+  ③ 点事件会打开<b>详细弹窗</b>——事件全文、人物/地点/情绪标签、该章其余事件、上一章/下一章导航（这是弹窗的正确用法：从画布下钻看单点深内容，看完即走）。
+  左栏选伏笔仍然走右栏详情——快速查阅不弹窗，下钻才弹窗。
+</p>
+
+<div class="page">
+  <header class="wb-head">
+    <h1>剧情</h1>
+    <div class="range">
+      <label>章节</label>
+      <select><option>第 1 章</option></select>
+      <span style="font-size:11px;color:var(--c-text-faint)">至</span>
+      <select><option selected>第 29 章</option></select>
+    </div>
+    <label class="search">
+      <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><circle cx="11" cy="11" r="7"/><path d="m21 21-4-4"/></svg>
+      <input type="search" placeholder="搜索伏笔、事件…" aria-label="搜索">
+    </label>
+  </header>
+
+  <div class="wb">
+    <nav class="col" aria-label="线索列表">
+      <p class="col-title">伏笔<span class="n">50 条</span></p>
+      <div class="chips">
+        <button class="chip on" onclick="filterF('all', this)">全部</button>
+        <button class="chip" onclick="filterF('pending', this)">待回收 <span class="warn">41</span></button>
+        <button class="chip" onclick="filterF('paid_off', this)">已回收 <span class="ok">9</span></button>
+      </div>
+      <div class="flist" id="flist"></div>
+    </nav>
+
+    <main class="col" aria-label="时间线视图">
+      <div class="tl-wrap">
+        <div class="tl-bar">
+          <span class="t">时间线</span>
+          <span class="s">重大事件 9 · 全部 285 · 伏笔跨度 50 · ← 拖动滚动 →</span>
+          <span class="legend">
+            <span>● 重大事件</span>
+            <span style="color:var(--c-warning)">▮ 待回收</span>
+            <span style="color:var(--c-brand-deep)">▮ 已回收</span>
+          </span>
+        </div>
+        <div class="tl-scroll" id="tl-scroll">
+          <div class="tl-canvas" id="tl-canvas">
+            <div class="axis"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <aside class="col detail" id="detail" aria-label="详情面板"></aside>
+  </div>
+</div>
+
+<!-- 事件详细弹窗 -->
+<div class="modal-mask" id="modal-mask" onclick="if(event.target===this)closeModal()">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="事件详情">
+    <div class="modal-head">
+      <span class="chapter-chip" id="m-chapter">第 9 章</span>
+      <h3 id="m-summary">—</h3>
+    </div>
+    <div class="meta" id="m-meta"></div>
+    <p class="quote" id="m-quote">—</p>
+    <div class="chapter-events" id="m-others"></div>
+    <div class="nav-row">
+      <button class="btn" onclick="navEvent(-1)">← 上一事件</button>
+      <span class="spacer"></span>
+      <button class="btn" onclick="closeModal()">关闭</button>
+      <button class="btn" onclick="navEvent(1)">下一事件 →</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── 真实数据（分析引擎抽取结果节选） ──
+const EVENTS = [
+  { id: 1, chapter: 5, major: true, summary: "许玉兰听到传言后坐在门槛上哭诉自己前世造孽，二乐说出一乐长得像何小勇", type: "社交", participants: ["许玉兰","许一乐","许二乐","许三观"], location: "城里", tone: "悲伤" },
+  { id: 2, chapter: 9, major: true, summary: "二乐当众说破许一乐不是许三观亲生，一乐打了二乐，三观打了一乐", type: "社交", participants: ["许三观","许玉兰","许一乐","许二乐"], location: "许玉兰家", tone: "紧张" },
+  { id: 3, chapter: 9, major: false, summary: "一乐独自到何小勇家，叫了何小勇四声爹，何小勇拒绝相认并赶走一乐", type: "其他", participants: ["许一乐","何小勇"], location: "何小勇家", tone: "悲伤" },
+  { id: 4, chapter: 19, major: true, summary: "水灾淹没了城里，许三观的家有七天成为池塘", type: "其他", participants: ["许三观","许玉兰","一乐","二乐","三乐"], location: "城里", tone: "紧张" },
+  { id: 5, chapter: 19, major: false, summary: "全家每天只喝两次玉米稀粥，一直躺到十二月七日", type: "日常", participants: ["许三观","许玉兰","一乐"], location: "许三观家", tone: "隐忍" },
+  { id: 6, chapter: 25, major: true, summary: "何小勇危重，一乐爬上屋顶为他喊魂，与宿敌一家和解", type: "其他", participants: ["一乐","何小勇的女人"], location: "何小勇家", tone: "悲悯" },
+  { id: 7, chapter: 27, major: true, summary: "一乐肝炎病危，连夜送往上海，一路卖血凑钱", type: "危机", participants: ["许三观","一乐"], location: "上海", tone: "危急" },
+  { id: 8, chapter: 28, major: true, summary: "许三观三天之内卖血四次，险些丧命于百里长街上", type: "危机", participants: ["许三观"], location: "百里", tone: "悲壮" },
+  { id: 9, chapter: 29, major: true, summary: "许三观想为自己卖一次血被拒，血老了没人要了，他哭了", type: "结局", participants: ["许三观","沈血头"], location: "城里", tone: "苍凉" },
+  { id: 10, chapter: 12, major: false, summary: "灾年过去，家里戴上口罩庆生，许玉兰用嘴炒了一桌菜", type: "日常", participants: ["许三观","许玉兰","一乐","二乐","三乐"], location: "许三观家", tone: "温情" },
+]
+const FORESHADOWS = [
+  { name: "一乐的生父", status: "paid_off", first: 5, last: 27, content: "一乐长得不像许三观——全书最大的悬念线。从第 5 章传言入耳，历经第 9 章当众对质、第 25 章喊魂和解，至第 27 章随卖血之路收束。", related: ["许三观","许玉兰","许一乐","何小勇"], nodes: [[5,"二乐说破传言"],[9,"当众对质，身世摆上台面"],[25,"一乐为何小勇喊魂，恩怨和解"],[27,"病危赴沪，线索收束"]] },
+  { name: "一乐的亲生父亲是谁", status: "paid_off", first: 6, last: 23, content: "身世悬念的正面追问线，12 次提及，第 23 章随何小勇认亲态度松动而收束。", related: ["何小勇","许一乐","许三观"], nodes: [[6,"血亲疑问首现"],[23,"何小勇态度松动"]] },
+  { name: "第一夜是否见红", status: "paid_off", first: 5, last: 25, content: "许玉兰婚前「见红」的传言线，与一乐身世互为表里。", related: ["许三观","许玉兰"], nodes: [[5,"传言首现"],[25,"旧事重提后翻篇"]] },
+  { name: "许三观卖血无门", status: "pending", first: 29, last: 29, content: "许三观第一次为自己卖血被沈血头拒绝，得知自己老了、血没人要了。这一困境尚未解决——它是全书最后留下的问号。", related: ["沈血头","许三观"], nodes: [[29,"卖血被拒，街头痛哭"]] },
+  { name: "一乐肝炎命危上海", status: "pending", first: 27, last: 27, content: "一乐肝炎病危，卖血之路能否赶到上海，悬而未决。", related: ["许一乐","许三观","许玉兰"], nodes: [[27,"病危送医"]] },
+]
+
+const CHAPTERS = 29
+const pct = (ch) => 3 + (ch - 1) / (CHAPTERS - 1) * 94
+const $ = (id) => document.getElementById(id)
+
+// ── 渲染时间线 ──
+function renderTimeline() {
+  const c = $("tl-canvas")
+  // 刻度
+  for (let ch = 1; ch <= CHAPTERS; ch++) {
+    c.insertAdjacentHTML("beforeend",
+      `<div class="tick" style="left:${pct(ch)}%"></div>` +
+      (ch % 5 === 0 || ch === 1 ? `<span class="tick-label" style="left:${pct(ch)}%">${ch}</span>` : ""))
+  }
+  // 事件
+  EVENTS.forEach((ev) => {
+    const el = document.createElement("div")
+    el.className = "ev" + (ev.major ? " major" : "")
+    el.style.left = pct(ev.chapter) + "%"
+    el.style.top = (ev.major ? 18 + (ev.id % 3) * 9 : 50 + (ev.id % 4) * 8) + "%"
+    el.innerHTML = `<div class="dot"></div>` + (ev.major ? `<span class="lb" style="top:${ev.id % 2 ? "14px" : "-26px"}">第${ev.chapter}章 · ${ev.summary.slice(0, 16)}…</span>` : "")
+    el.title = "点击查看详情"
+    el.onclick = () => openEventModal(ev.id)
+    c.appendChild(el)
+  })
+  // 伏笔跨度条
+  FORESHADOWS.forEach((f, i) => {
+    const el = document.createElement("div")
+    el.className = "span-bar" + (f.status === "paid_off" ? " paid" : "")
+    el.style.left = pct(f.first) + "%"
+    el.style.width = (pct(f.last) - pct(f.first)) + "%"
+    el.style.top = (70 + i * 6) + "%"
+    el.innerHTML = `<span class="cap l"></span><span class="cap r"></span><span class="span-label">${f.name} · 第${f.first}章埋设${f.status === "paid_off" ? ` → 第${f.last}章回收` : "（未回收）"}</span>`
+    el.onclick = () => selectForeshadow(i)
+    c.appendChild(el)
+  })
+}
+
+// ── 左栏列表 ──
+function renderList(filter) {
+  const fl = $("flist")
+  fl.innerHTML = ""
+  FORESHADOWS.filter((f) => filter === "all" || f.status === filter).forEach((f) => {
+    const idx = FORESHADOWS.indexOf(f)
+    const b = document.createElement("button")
+    b.className = "f-item" + (f.name === currentF ? " selected" : "")
+    b.innerHTML = `<span class="top"><span class="nm">${f.name}</span><span class="st ${f.status === "paid_off" ? "st-paid" : "st-pending"}">${f.status === "paid_off" ? "已回收" : "待回收"}</span></span>
+      <span class="ds">第 ${f.first}–${f.last} 章 · ${f.related.join("、")}</span>`
+    b.onclick = () => selectForeshadow(idx)
+    fl.appendChild(b)
+  })
+}
+let currentF = null
+let currentFilter = "all"
+function filterF(f, btn) {
+  currentFilter = f
+  document.querySelectorAll(".chips .chip").forEach((c) => c.classList.remove("on"))
+  btn.classList.add("on")
+  renderList(f)
+}
+
+// ── 右栏详情（快速查阅，不弹窗） ──
+function selectForeshadow(i) {
+  currentF = FORESHADOWS[i].name
+  renderList(currentFilter)
+  const f = FORESHADOWS[i]
+  $("detail").innerHTML = `
+    <h2>${f.name}</h2><span class="badge ${f.status === "paid_off" ? "st-paid" : "st-pending"}">${f.status === "paid_off" ? "已回收" : "待回收"}</span>
+    <div class="kv"><span class="k">跨度</span><span>第 ${f.first} 章 埋设${f.status === "paid_off" ? ` → 第 ${f.last} 章 回收` : "（尚未回收）"}</span></div>
+    <p class="sec-label">内容</p><p class="quote">${f.content}</p>
+    <p class="sec-label">相关人物 <span style="margin-left:auto;font-size:11px;color:var(--c-text-faint);">点击跳人物档案</span></p>
+    <div class="chips-row">${f.related.map((r) => `<button class="rel-chip">${r}</button>`).join("")}</div>
+    <p class="sec-label">时间线上的关键节点 <span style="margin-left:auto;font-size:11px;color:var(--c-text-faint);">点击看事件弹窗</span></p>
+    <div>${f.nodes.map(([ch, txt]) => {
+      const ev = EVENTS.find((e) => e.chapter === ch)
+      return `<div class="kv" style="cursor:pointer;" onclick="${ev ? `openEventModal(${ev.id})` : ""}"><span class="k" style="min-width:44px;color:var(--c-brand-deep);font-weight:600;">第${ch}章</span><span style="color:var(--c-text-soft);text-decoration:${ev ? "underline dotted" : "none"};">${txt}</span></div>`
+    }).join("")}</div>`
+}
+
+// ── 事件详细弹窗（下钻深内容） ──
+let modalEventId = null
+function openEventModal(id) {
+  const ev = EVENTS.find((e) => e.id === id)
+  modalEventId = id
+  $("m-chapter").textContent = `第 ${ev.chapter} 章`
+  $("m-summary").textContent = ev.summary
+  $("m-meta").innerHTML = `
+    <span class="meta-tag">${ev.type}</span>
+    ${ev.tone ? `<span class="meta-tag warn">情绪 · ${ev.tone}</span>` : ""}
+    ${ev.location ? `<span class="meta-tag">地点 · ${ev.location}</span>` : ""}
+    ${ev.participants.map((p) => `<span class="meta-tag">👤</span>`).join("")}
+    <span class="meta-tag">人物：${ev.participants.join("、")}</span>`
+  const others = EVENTS.filter((e) => e.chapter === ev.chapter && e.id !== ev.id)
+  $("m-others").innerHTML = others.length
+    ? `<p class="sec-label" style="margin-top:14px;">本章其余事件</p>` + others.map((o) => `<div class="ce" onclick="openEventModal(${o.id})"><span class="im">${o.major ? "重大" : "事件"}</span><span>${o.summary}</span></div>`).join("")
+    : ""
+  $("modal-mask").style.display = "flex"
+}
+function closeModal() { $("modal-mask").style.display = "none" }
+function navEvent(dir) {
+  if (modalEventId == null) return
+  const idx = EVENTS.findIndex((e) => e.id === modalEventId)
+  const next = EVENTS[idx + dir]
+  if (next) openEventModal(next.id)
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal() })
+
+renderTimeline()
+renderList("all")
+selectForeshadow(0)
+</script>
+</body>
+</html>
