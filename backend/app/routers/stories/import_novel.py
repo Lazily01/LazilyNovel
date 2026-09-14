@@ -216,6 +216,25 @@ def _group_chapters_by_volume(chapters_raw: list[dict]) -> list[tuple[str, list[
     return list(grouped.items())
 
 
+def _clean_import_title(raw: str) -> str:
+    """导入建章时清洗标题：纯章号（「第三章」「第12章」「Chapter 3」「序章」）存空。
+
+    章号已由 chapter_number 承载，编辑器和目录都会展示「第 N 章」，标题里再存一份
+    只会显示成「第 3 章 第三章」。带正题的（「第三章 油条西施」）保持原样。
+    """
+    t = (raw or "").strip()
+    if not t:
+        return ""
+    if t in ("序章", "楔子", "引子", "前言"):
+        return ""
+    if _parse_chapter_number(t) is not None:
+        stripped = _re.sub(r"^第[\s　]*[零〇一二三四五六七八九十百千万两\d]+[\s　]*[章节回][\s　]*", "", t)
+        stripped = _re.sub(r"^(?:Chapter|CHAPTER)\s+\d+[\s　]*", "", stripped).strip()
+        if not stripped:
+            return ""
+    return t[:255]
+
+
 async def _import_chapters(
     db, user, chapters_raw: list[dict], metadata: dict,
     *, title: str, genre: str, era: str, description: str,
@@ -343,7 +362,7 @@ async def _import_chapters(
             story_id=story.id,
             volume_id=volume.id,
             chapter_number=num,
-            title=ch["title"],
+            title=_clean_import_title(ch["title"]),
             novel_content=_text_to_html(ch["content"]),
             content_source="import",
             word_count=count_content_words(ch["content"]),

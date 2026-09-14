@@ -472,7 +472,10 @@ async def send_message(
                 roster_parts.append("在册角色：" + "、".join(names))
         fs = await memory_facts.get_foreshadowing(conv.story_id)
         if fs:
-            open_fs = [f for f in fs if str(f.get("latest_status") or "") not in ("已回收", "已废弃")]
+            # latest_status 是机器值（pending/paid_off/dropped），不是中文标签；
+            # 过滤必须用机器值，否则已回收/已废弃的伏笔会被当「未收」注入，
+            # 诱导 AI 重复回收。
+            open_fs = [f for f in fs if str(f.get("latest_status") or "") not in ("paid_off", "dropped")]
             if open_fs[:10]:
                 roster_parts.append(
                     "未收伏笔：" + "；".join(
@@ -635,11 +638,24 @@ async def send_message(
                     aborted = True
                     break
                 yield sse_event(item["event"], item["data"])
-        except asyncio.CancelledError:
-            logger.debug("对话流被取消 conv=%s", conv_id)
-            return
+        except (asyncio.CancelledError, GeneratorExit):
+            # 客户端断开（含用户点「停止」）有两种终止方式：任务被取消
+            # （CancelledError）或 SSE 响应被 aclose（GeneratorExit）。
+            # 都到不了 agent_events 的 abort 分支；这里同步落库已生成的
+            # 半截回复（不能 await：取消路径上不允许挂起），保证重开
+            # 会话时问答完整，不会只剩用户提问。
+            logger.debug("对话流被终止 conv=%s", conv_id)
+            partial = "".join(collected).strip()
+            if partial:
+                _save_assistant_message(conv_id, partial)
+            raise
 
         if aborted:
+            # 客户端断开/主动停止：前端会保留已生成的部分展示，
+            # 这里把半截回复也落库，否则重开会话只剩用户提问没有回答。
+            partial = "".join(collected).strip()
+            if partial:
+                await asyncio.to_thread(_save_assistant_message, conv_id, partial)
             return
 
         # 流结束：保存完整回复到会话

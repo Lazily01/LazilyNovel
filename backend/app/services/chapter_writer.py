@@ -117,7 +117,7 @@ async def revise_with_feedback(
     chapter_title: str,
 ) -> str:
     """按作者意见在上稿基础上增量打磨（不推翻剧情结构），失败返回原稿。"""
-    from app.services.text_model import complete_chat
+    from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
 
     fb = (feedback or "").strip()
     if not fb:
@@ -137,7 +137,7 @@ async def revise_with_feedback(
             ],
             cfg,
             timeout=300,
-            max_tokens=262144,
+            max_tokens=LONG_FORM_MAX_TOKENS,
         )
         revised = _strip_code_fence(raw)
         return revised if len(revised) >= 200 else body
@@ -209,7 +209,7 @@ async def revise_chapter_body(
     chapter_title: str,
 ) -> str:
     """按机械检查意见修订正文（去模具句/补感知/调字数），失败返回原稿。"""
-    from app.services.text_model import complete_chat
+    from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
 
     try:
         raw = await complete_chat(
@@ -227,7 +227,7 @@ async def revise_chapter_body(
             ],
             cfg,
             timeout=300,
-            max_tokens=262144,
+            max_tokens=LONG_FORM_MAX_TOKENS,
         )
         revised = _strip_code_fence(raw)
         return revised if len(revised) >= 200 else body
@@ -491,7 +491,7 @@ async def stream_chapter_body(
     调用时应传 False 避免双重修订烧 token；直连路径默认 True 保留验收兜底。
     落库由调用方在生成完整后执行，保证不产生半截章节。
     """
-    from app.services.text_model import stream_with_system
+    from app.services.text_model import LONG_FORM_MAX_TOKENS, stream_with_system
 
     parts: list[str] = [f"本章章名：《{chapter_title}》"]
     if chapter_summary:
@@ -556,9 +556,9 @@ async def stream_chapter_body(
         cfg,
         system_prompt=system,
         timeout=300,
-        # max_tokens 沿用 262144 硬上限占位：章节目标字数可达 20000 字，按中文
+        # max_tokens 沿用 LONG_FORM_MAX_TOKENS 占位：章节目标字数可达 20000 字，按中文
         # 1~2 token/字估算需 ~20000-40000 token，收紧到 16384 会截断长章，故不动。
-        max_tokens=262144,
+        max_tokens=LONG_FORM_MAX_TOKENS,
     ):
         collected.append(delta)
         if on_chunk:

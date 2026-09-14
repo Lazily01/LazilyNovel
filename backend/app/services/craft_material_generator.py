@@ -107,7 +107,7 @@ async def generate_craft_materials(
     """
     import asyncio
 
-    from app.services.text_model import complete_chat
+    from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
 
     bible_text = str(bible)[:3000]
     outline_text = _outline_text(outline)
@@ -125,7 +125,7 @@ async def generate_craft_materials(
                 ],
                 cfg,
                 timeout=600,
-                max_tokens=262144,
+                max_tokens=LONG_FORM_MAX_TOKENS,
                 # 创作材料(DNA/节拍表)是创作构思(质量优先)：保留思考低强度预算，
                 # 后台异步不阻塞用户(建书响应已过)。
             )

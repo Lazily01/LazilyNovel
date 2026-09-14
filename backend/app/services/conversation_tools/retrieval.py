@@ -13,14 +13,12 @@ logger = get_logger("services.conversation_tools.retrieval")
 
 
 async def _semantic_entities(ctx: RunContext[_ConvDeps], query: str, entity_type: str | None = None) -> str:
-    """pgvector 语义检索实体（线程池执行，避免阻塞事件循环）。"""
-    import asyncio
-
+    """pgvector 语义检索实体。"""
     try:
         from src.services import embedding_service
 
-        matches = await asyncio.to_thread(
-            embedding_service.search_entities, str(ctx.deps.story_id), query, 3, entity_type
+        matches = await embedding_service.search_entities(
+            str(ctx.deps.story_id), query, 3, entity_type
         )
         if not matches:
             return ""
@@ -34,14 +32,12 @@ async def _semantic_entities(ctx: RunContext[_ConvDeps], query: str, entity_type
 
 
 async def _semantic_chapters(ctx: RunContext[_ConvDeps], query: str, n: int = 3) -> str:
-    """pgvector 语义检索章节（线程池执行）。"""
-    import asyncio
-
+    """pgvector 语义检索章节。"""
     try:
         from src.services import embedding_service
 
-        matches = await asyncio.to_thread(
-            embedding_service.search_chapters, str(ctx.deps.story_id), query, n
+        matches = await embedding_service.search_chapters(
+            str(ctx.deps.story_id), query, n
         )
         if not matches:
             return ""

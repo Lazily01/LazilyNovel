@@ -54,3 +54,15 @@ def test_annotate_foreshadowing_age():
     assert [f["name"] for f in result] == ["玉佩", "旧信"]  # 已回收被过滤
     assert result[0]["age_chapters"] == 110  # 150-40
     assert result[1]["age_chapters"] == 30
+
+
+def test_annotate_foreshadowing_age_skips_future():
+    """比当前章还晚才埋的伏笔（整本已完结书导入常见）不进待回收，
+    否则会算出 max(0, 负数)=0 被显示成「本章」，误导作者。"""
+    items = [
+        {"name": "当前章埋的", "attributes": {"status": "pending"}, "summary": "第3章埋下"},
+        {"name": "结局才埋的", "attributes": {"status": "pending"}, "summary": "第29章埋下：尚未发生"},
+    ]
+    result = annotate_foreshadowing_age(items, current_chapter_number=3)
+    assert [f["name"] for f in result] == ["当前章埋的"]
+    assert result[0]["age_chapters"] == 0

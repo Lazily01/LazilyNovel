@@ -92,6 +92,10 @@ def annotate_foreshadowing_age(
             continue
         # 伏笔首次出现章节：从 summary/name 里的「第X章」线索提取，缺失则 age 为 None（排最末）
         appeared = _extract_chapter_from_foreshadow(item)
+        # 比当前章还晚才埋的伏笔（整本已完结的书导入后常见）：从当前写作视角
+        # 尚未发生，不进「待回收」，否则会出现「第29章埋下 · 本章」这种误导标签
+        if appeared is not None and appeared > current_chapter_number:
+            continue
         result.append(
             {
                 "name": item.get("name", "未命名伏笔"),

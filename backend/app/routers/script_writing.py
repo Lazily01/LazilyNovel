@@ -29,7 +29,7 @@ from app.routers._sse import sse_event, sse_response
 from app.services import script_quality
 from app.services import story_service
 from app.services.script_service import html_to_plain  # noqa: F401  (源小说摘录用,与script.py同源)
-from app.services.text_model import TextModelConfig, stream_with_system
+from app.services.text_model import LONG_FORM_MAX_TOKENS, TextModelConfig, stream_with_system
 
 logger = get_logger("routers.script_writing")
 
@@ -38,7 +38,7 @@ router = APIRouter(prefix="/api/scripts", tags=["script-writing"], dependencies=
 MAX_EPISODES = 120
 
 # 五件套 JSON 输出上限：30 集三栏全量可达 1.2 万 token，留足余量防截断
-OUTLINE_MAX_TOKENS = 262144
+OUTLINE_MAX_TOKENS = LONG_FORM_MAX_TOKENS
 
 # 五件套顶层组件 key：进度按「已实际输出几个」推进（真实信号，非估算）
 OUTLINE_SECTIONS = ("characters", "scenes", "beats", "episodes", "adaptation")

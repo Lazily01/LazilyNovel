@@ -80,7 +80,31 @@ def mock_llm_server():
 
 
 @pytest.fixture(autouse=True)
-def _db(mock_llm_server):
+async def _db(mock_llm_server, monkeypatch):
+    from app.core.background import drain_background_tasks
+    from app.services import memory_facts
+    from app.services.conversation_tools import retrieval
+
+    async def empty_list(*args, **kwargs):
+        return []
+
+    async def empty_world(*args, **kwargs):
+        return {}
+
+    async def empty_value(*args, **kwargs):
+        return None
+
+    async def empty_text(*args, **kwargs):
+        return ""
+
+    monkeypatch.setattr(memory_facts, "get_all_characters", empty_list)
+    monkeypatch.setattr(memory_facts, "get_foreshadowing", empty_list)
+    monkeypatch.setattr(memory_facts, "get_story_world_state", empty_world)
+    monkeypatch.setattr(memory_facts, "get_character_profile", empty_value)
+    monkeypatch.setattr(memory_facts, "get_active_extraction", empty_value)
+    monkeypatch.setattr(retrieval, "_semantic_entities", empty_text)
+    monkeypatch.setattr(retrieval, "_semantic_chapters", empty_text)
+
     MockLLMHandler.first_tool_request_served = False
     CAPTURED_REQUESTS.clear()
     Base.metadata.create_all(engine)
@@ -102,6 +126,7 @@ def _db(mock_llm_server):
     finally:
         db.close()
     yield
+    await drain_background_tasks()
     Base.metadata.drop_all(engine)
 
 
