@@ -11,7 +11,7 @@ export const TIER_OPTIONS = [
   { value: "landmark", label: "地标" },
   { value: "building", label: "建筑" },
   { value: "room", label: "房间" },
-  { value: "invalid", label: "❌ 无效地点" },
+  { value: "invalid", label: "无效地点" },
 ]
 
 export const TIER_LABELS: Record<string, string> = Object.fromEntries(

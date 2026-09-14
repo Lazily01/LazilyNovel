@@ -85,6 +85,8 @@ export interface NovelMapProps {
   locationConflicts?: LocationConflict[]
   collapsedChildCount?: Map<string, number>
   spaceTheme?: boolean
+  /** 装饰风格：terrain = 噪声地形+手绘海岸线（玄幻默认）；paper = 干净纸面（写实书） */
+  decor?: "terrain" | "paper"
   editMode?: boolean
   onLocationClick?: (name: string) => void
   onLocationDragEnd?: (name: string, x: number, y: number) => void
@@ -140,6 +142,7 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
       locationConflicts,
       collapsedChildCount,
       spaceTheme: spaceThemeProp,
+      decor = "terrain",
       editMode,
       onLocationClick,
       onLocationDragEnd,
@@ -155,6 +158,9 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
     const transformRef = useRef<d3Zoom.ZoomTransform>(d3Zoom.zoomIdentity)
     const [currentScale, setCurrentScale] = useState(1)
     const [mapReady, setMapReady] = useState(false)
+    // fit-to-view 时的实际缩放倍数：地点分布越散，fit 缩放越小，
+    // 层级显示阈值需要随之降低，否则建筑级在默认视图全是小点
+    const [fitScale, setFitScale] = useState(0)
     const [popup, setPopup] = useState<PopupState | null>(null)
     const [iconDefs, setIconDefs] = useState<Map<string, string>>(new Map())
 
@@ -171,13 +177,22 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
     const canvasW = canvasSizeProp?.width ?? DEFAULT_CANVAS.width
     const canvasH = canvasSizeProp?.height ?? DEFAULT_CANVAS.height
     const darkBg = spaceThemeProp || isDarkBackground(layoutMode, layerType)
-    const bgColor = spaceThemeProp ? SPACE_THEME.bg : getMapBgColor(layoutMode, layerType)
+    // paper 模式：固定暖纸底，替代按层取的冷灰底（写实/小尺度书）
+    const bgColor = decor === "paper"
+      ? "#f5f0e3"
+      : spaceThemeProp ? SPACE_THEME.bg : getMapBgColor(layoutMode, layerType)
 
     // Scale factor for tier visibility thresholds on large canvases.
     // Default canvas is 1600px; cosmic scale is 8000px. At fit-to-view,
     // the zoom level is proportionally lower, so we divide thresholds by
     // the canvas-to-default ratio to keep labels visible.
-    const tierScaleDivisor = Math.max(1, canvasW / DEFAULT_CANVAS.width)
+    // 同时按内容自适应：地点散得越开（fit 缩放越小），阈值降得越多
+    // ——建筑阈值取「2 倍 fit 缩放」，城市级在 fit 下即可见。
+    const tierScaleDivisor = Math.max(
+      1,
+      canvasW / DEFAULT_CANVAS.width,
+      fitScale > 0 ? 1.5 / Math.max(fitScale, 0.05) : 0,
+    )
 
     // Build layout lookup
     const layoutMap = useMemo(() => {
@@ -246,16 +261,17 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
           spaceThemeProp: spaceThemeProp ?? false,
           layoutMode,
           layerType,
+          decor,
           setCurrentScale,
           setMapReady,
           clearPopup: () => setPopup(null),
         },
       )
-    }, [canvasW, canvasH, layoutMode, layerType, bgColor, darkBg, spaceThemeProp])
+    }, [canvasW, canvasH, layoutMode, layerType, bgColor, darkBg, spaceThemeProp, decor])
 
     // ── Terrain image (Whittaker biome bottom layer) ──────────────
     useEffect(() => {
-      if (!svgRef.current || !mapReady || !terrainUrl || spaceThemeProp) return
+      if (!svgRef.current || !mapReady || !terrainUrl || spaceThemeProp || decor === "paper") return
       renderTerrainImage(
         d3Selection.select(svgRef.current),
         { canvasW, canvasH, darkBg, spaceTheme: spaceThemeProp ?? false, rough: roughCanvasRef.current },
@@ -265,7 +281,7 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
 
     // ── Render terrain texture hints ─────────────────
     useEffect(() => {
-      if (!svgRef.current || !mapReady || spaceThemeProp) return
+      if (!svgRef.current || !mapReady || spaceThemeProp || decor === "paper") return
       renderTerrainHints(d3Selection.select(svgRef.current), terrainHints)
     }, [mapReady, terrainHints])
 
@@ -301,6 +317,7 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
         shelves,
         layout,
         allLayout,
+        decor,
       })
     }, [mapReady, landmasses, shelves, allLayout, layout, canvasW, canvasH, darkBg])
 
@@ -319,7 +336,7 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
       if (!svgRef.current || !mapReady || spaceThemeProp) return
       renderTerritories(
         d3Selection.select(svgRef.current),
-        { canvasW, canvasH, darkBg, rough: roughCanvasRef.current },
+        { canvasW, canvasH, darkBg, rough: roughCanvasRef.current, decor },
         territories,
       )
     }, [mapReady, territories, canvasW, canvasH, darkBg])
@@ -597,6 +614,7 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
         (svgHeight - padding * 2) / bboxH,
         5, // max zoom
       )
+      setFitScale(scale)
       const cx = (minX + maxX) / 2
       const cy = (minY + maxY) / 2
 
@@ -770,13 +788,16 @@ export const NovelMap = forwardRef<NovelMapHandle, NovelMapProps>(
 
         {/* Vignette is now rendered as SVG overlay (#vignette-overlay) for both light and dark modes */}
 
-        {/* Zoom indicator (bottom-left) */}
-        <div
-          className="pointer-events-none absolute bottom-2 left-2 text-[11px] px-2 py-1"
-          style={{ color: "rgba(120,120,120,0.8)" }}
-        >
-          {getVisibleTiers(currentScale, tierScaleDivisor)}
-        </div>
+        {/* Zoom indicator (bottom-left) — paper 模式下隐藏：
+            这些层级名词会被误读成地名（「大洲/国/区域」），纸面图靠图例与树表达层级 */}
+        {decor !== "paper" && (
+          <div
+            className="pointer-events-none absolute bottom-2 left-2 text-[11px] px-2 py-1"
+            style={{ color: "rgba(120,120,120,0.8)" }}
+          >
+            {getVisibleTiers(currentScale, tierScaleDivisor)}
+          </div>
+        )}
 
         {/* Toolbar (top-right) */}
         <div className="absolute top-3 right-3 flex flex-col gap-1 z-10">

@@ -45,17 +45,6 @@ export default function AnalysisPage() {
   const [error, setError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
 
-  // 「分析」页仅作为未分析时的引导：一旦有分析数据，自动跳到「总概」页。
-  useEffect(() => {
-    if (!novelId) return
-    getLatestAnalysisTask(novelId).then(({ stats: s }) => {
-      const hasData = s && ((s.entities ?? 0) > 0 || (s.events ?? 0) > 0)
-      if (hasData) {
-        navigate(`/overview/${novelId}`, { replace: true })
-      }
-    }).catch(() => { /* 未分析或无数据 → 留在引导页 */ })
-  }, [novelId, navigate])
-
   // LLM availability check
   const [llmAvailable, setLlmAvailable] = useState<boolean | null>(null)
 
@@ -105,7 +94,7 @@ export default function AnalysisPage() {
 
   // LLM info: prefer real-time WS data, fallback to cached health-check
   const llmInfo = useLlmInfoStore()
-  useEffect(() => { llmInfo.fetch(true) }, [])  
+  useEffect(() => { llmInfo.fetch(true) }, [])
   const llmLabel = formatLlmLabel(
     wsLlmModel || llmInfo.model,
     wsLlmProvider || llmInfo.provider,
@@ -719,7 +708,7 @@ export default function AnalysisPage() {
                   <div className="flex items-center gap-2 shrink-0 ml-2">
                     {fc.error_type && (
                       <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${
-                        fc.error_type === "content_policy"
+                        fc.error_type === "content_policy" || fc.error_type === "embedding_dimension"
                           ? "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400"
                           : fc.error_type === "timeout"
                             ? "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400"
@@ -729,6 +718,8 @@ export default function AnalysisPage() {
                           : fc.error_type === "timeout" ? "超时"
                           : fc.error_type === "parse_error" ? "解析失败"
                           : fc.error_type === "http_error" ? "HTTP错误"
+                          : fc.error_type === "embedding_dimension" ? "向量维度不符"
+                          : fc.error_type === "empty_content" ? "正文为空"
                           : "未知错误"}
                       </span>
                     )}
@@ -926,4 +917,3 @@ function SparklesIcon({ className }: { className?: string }) {
     </svg>
   )
 }
-

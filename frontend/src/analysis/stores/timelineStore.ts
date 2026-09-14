@@ -15,6 +15,8 @@ interface TimelineState {
   autoCollapseLow: boolean
   minSwimlaneEvents: number
   scrollTop: number
+  /** 伏笔跨度高亮：剧情工作台选中伏笔时，泳道图上罩出埋设→回收区间 */
+  spanHighlight: { first_chapter: number; last_chapter: number; name: string } | null
 
   setFilterTypes: (types: Set<FilterType>) => void
   setFilterImportance: (v: "all" | "high" | "medium") => void
@@ -22,6 +24,7 @@ interface TimelineState {
   setAutoCollapseLow: (v: boolean) => void
   setMinSwimlaneEvents: (v: number) => void
   setScrollTop: (v: number) => void
+  setSpanHighlight: (v: { first_chapter: number; last_chapter: number; name: string } | null) => void
 }
 
 const DEFAULT_FILTERS = new Set<FilterType>([
@@ -31,7 +34,7 @@ const DEFAULT_FILTERS = new Set<FilterType>([
 export const useTimelineStore = create<TimelineState>((set) => ({
   filterTypes: new Set(DEFAULT_FILTERS),
   filterImportance: "all",
-  viewMode: "list",
+  viewMode: "storyline",
   autoCollapseLow: true,
   minSwimlaneEvents: 5,
   scrollTop: 0,
@@ -42,4 +45,5 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   setAutoCollapseLow: (v) => set({ autoCollapseLow: v }),
   setMinSwimlaneEvents: (v) => set({ minSwimlaneEvents: v }),
   setScrollTop: (v) => set({ scrollTop: v }),
+  setSpanHighlight: (v) => set({ spanHighlight: v }),
 }))

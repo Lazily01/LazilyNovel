@@ -213,6 +213,15 @@ export default function FactionsPage() {
   return (
     <VisualizationLayout>
       <div className="flex h-full flex-col">
+        <div className="flex shrink-0 items-end justify-between gap-3 border-b border-stone-100 px-5 py-3.5">
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-600">可视化 · 阵营</div>
+            <h1 className="font-display mt-0.5 text-lg font-bold text-stone-900">势力网络</h1>
+          </div>
+          <span className="text-[11px] text-stone-500">
+            <b className="font-display text-sm text-stone-900">{filteredOrgs.length}</b> / {orgs.length} 个组织
+          </span>
+        </div>
         {/* Toolbar */}
         {availableTypes.length > 0 && (
           <div className="flex items-center gap-2 border-b border-stone-100 px-4 py-2 flex-shrink-0">

@@ -18,8 +18,10 @@ import type { LucideIcon } from "lucide-react"
 import {
   BookMarked,
   Flag,
+  Globe2,
   LayoutDashboard,
   ListTree,
+  Map,
   Users,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -43,15 +45,19 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: "人物与关系",
-    items: [{ key: "persons", label: "人物 · 关系", path: "/persons", icon: Users }],
+    items: [{ key: "persons", label: "人物", path: "/persons", icon: Users }],
   },
   {
     label: "世界设定",
-    items: [{ key: "encyclopedia", label: "百科 · 地图", path: "/encyclopedia", icon: BookMarked }],
+    items: [
+      { key: "hub", label: "世界工作台", path: "/hub", icon: Globe2 },
+      { key: "encyclopedia", label: "百科", path: "/encyclopedia", icon: BookMarked },
+      { key: "map", label: "地图", path: "/map", icon: Map },
+    ],
   },
   {
     label: "剧情线索",
-    items: [{ key: "foreshadowing", label: "伏笔 · 时间线", path: "/foreshadowing", icon: Flag }],
+    items: [{ key: "foreshadowing", label: "剧情", path: "/foreshadowing", icon: Flag }],
   },
   {
     label: "创作",

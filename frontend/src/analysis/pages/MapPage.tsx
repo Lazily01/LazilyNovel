@@ -15,8 +15,9 @@ import { MapQualityPanel } from "@/components/visualization/MapQualityPanel"
 import { EntityCardDrawer } from "@/components/entity-cards/EntityCardDrawer"
 import { WorldStructureEditor } from "@/components/visualization/WorldStructureEditor"
 import { Button } from "@/components/ui/button"
-import { Download, Loader2, RefreshCw, Map as MapIcon } from "lucide-react"
+import { Download, Loader2, Lock, Pencil, RefreshCw, Map as MapIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { mapDecor } from "../lib/mapDecor"
 import { trackEvent } from "@/lib/tracker"
 import { recordTabVisit } from "@/lib/tabTracking"
 import { exportMapToPng } from "./mapPage/exportMap"
@@ -506,6 +507,15 @@ export default function MapPage() {
   return (
     <VisualizationLayout>
       <div className="flex h-full flex-col">
+        <div className="flex shrink-0 items-end justify-between gap-3 border-b border-stone-100 px-5 py-3.5">
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-600">可视化 · 空间</div>
+            <h1 className="font-display mt-0.5 text-lg font-bold text-stone-900">地点地图</h1>
+          </div>
+          <span className="max-w-sm truncate text-[11px] text-stone-500">
+            {locations.length > 0 ? `${filteredLocations.length} / ${locations.length} 个地点` : "地点层级与人物行动路径"}
+          </span>
+        </div>
         {/* Layer tabs */}
         <MapLayerTabs
           layers={layers}
@@ -682,6 +692,7 @@ export default function MapPage() {
             ) : (
               <NovelMap
                 ref={mapHandle}
+                decor={mapDecor(mapData)}
                 locations={filteredLocations}
                 layout={filteredLayout}
                 allLocations={locations}
@@ -756,19 +767,19 @@ export default function MapPage() {
                     setRebuildLogs(prev => [...prev, `${new Date().toLocaleTimeString()} ${msg}`])
                   }
                   try {
-                    addLog("🚀 开始智能重绘...")
-                    addLog("📊 Step 1/3: 层级优化 (Edmonds 增量修复)")
+                    addLog("开始智能重绘...")
+                    addLog("步骤 1/3：层级优化 (Edmonds 增量修复)")
                     await rebuildHierarchy(novelId, (msg) => addLog(`  ${msg}`))
-                    addLog("✅ 层级优化完成")
-                    addLog("🔗 Step 2/3: 空间关系补全")
+                    addLog("[完成] 层级优化")
+                    addLog("步骤 2/3：空间关系补全")
                     const compRes = await spatialCompletion(novelId, (msg) => addLog(`  ${msg}`))
-                    addLog(`✅ 补全完成: ${compRes.relations_added} 条空间关系`)
-                    addLog("🗺️ Step 3/3: 重新加载地图...")
+                    addLog(`[完成] 补全 ${compRes.relations_added} 条空间关系`)
+                    addLog("步骤 3/3：重新加载地图...")
                     setReloadTrigger(t => t + 1)
-                    addLog("✅ 智能重绘完成！")
+                    addLog("[完成] 智能重绘")
                     setTimeout(() => { setRebuilding(false); setRebuildProgress("") }, 2000)
                   } catch (e) {
-                    addLog(`❌ 失败: ${errorMessage(e, "未知错误")}`)
+                    addLog(`[失败] ${errorMessage(e, "未知错误")}`)
                     setTimeout(() => { setRebuilding(false); setRebuildProgress("") }, 4000)
                   }
                 }}
@@ -783,7 +794,8 @@ export default function MapPage() {
                 className={editMode ? "bg-orange-600 hover:bg-orange-700 text-white" : ""}
                 title="切换编辑模式 (E)"
               >
-                {editMode ? "✏️ 编辑中" : "🔒 查看"}
+                {editMode ? <Pencil className="mr-1 h-3 w-3" /> : <Lock className="mr-1 h-3 w-3" />}
+                {editMode ? "编辑中" : "查看"}
               </Button>
               <Button
                 variant="outline"

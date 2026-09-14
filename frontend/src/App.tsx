@@ -1,8 +1,8 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { BookOpenText } from 'lucide-react';
-import type { SidebarKey } from './components/Sidebar';
+import Sidebar, { type SidebarKey } from './components/Sidebar';
 import HomeV2 from './components/home/v2/HomeV2';
 import WritePage from './components/WritePage';
 import WriteHubPage from './components/WriteHubPage';
@@ -15,7 +15,6 @@ import UserMenu from './components/UserMenu';
 import ApiKeySettingsModal from './components/ApiKeySettingsModal';
 import WorkspaceHeader from './components/WorkspaceHeader';
 import { createNextChapter, listChapters } from './lib/api';
-import { markStoryDraft } from './lib/api/storyDrafts';
 import { errorMessage } from './lib/errors';
 import { LS_KEYS, lsGetString, lsRemove, lsSetJSON, lsSetString } from './lib/persist';
 import { applyOutline } from './lib/api/chapters';
@@ -25,6 +24,7 @@ import { useIsMobile } from './hooks/useIsMobile';
 import { getGraphStatus } from './lib/api/stories';
 import {
   useStoryNavigation,
+  type View,
 } from './hooks/useStoryNavigation';
 import { useChapterCRUD } from './hooks/useChapterCRUD';
 import { useVolumeCRUD } from './hooks/useVolumeCRUD';
@@ -32,10 +32,8 @@ import { useConfirmDialog } from './hooks/useConfirmDialog';
 
 // 首屏体积：建书向导与市场扫榜都是「点进去才用」的重模块，按需加载。
 // GenWizardModal 是具名导出，需手动映射成 default；MarketFlow 本身是默认导出。
-const GenWizardModal = lazy(() =>
-  import('./components/homePage/GenWizardModal').then((m) => ({ default: m.GenWizardModal })),
-);
-const MarketFlow = lazy(() => import('./components/market/MarketFlow'));
+import { GenWizardModal } from './components/homePage/GenWizardModal';
+import MarketFlow from './components/market/MarketFlow';
 
 /** 加载占位（首屏 loading 与懒加载 Suspense 共用同一套「翻开手稿」风格） */
 function LoadingVeil() {
@@ -226,6 +224,13 @@ function App() {
     // 创建作品（创作材料已在向导里生成预览过，直接提交，不重复生成）
     const loadingId = toast.loading('正在创建作品…');
     try {
+      // 建书来源快照 id：可能是「一句话」的，也可能是「扫榜经向导」的。
+      // 两者都随请求传给后端，由后端在建书成功后**同事务**标记为 created。
+      // 此前是前端拿到 story_id 后再发一次 PATCH，依赖 localStorage 记住这个 id ——
+      // 一旦丢失（清缓存/换标签页/刷新），建书照常成功但快照永远卡在 pending。
+      const wizardDraftId = lsGetString(LS_KEYS.genWizardDraftId);
+      const draftId = wizardDraftId ? Number(wizardDraftId) : (w.marketDraftId ?? null);
+
       const { story_id } = await applyOutline({
         title: outline.title,
         style_note: outline.style_note,
@@ -237,29 +242,14 @@ function App() {
         bible: outline.bible ?? {},
         dna: materials?.dna ?? '',
         beats: materials?.beats ?? '',
+        draft_id: draftId,
       });
       const story = await getStory(story_id);
-      // 一句话规划云端快照：确认建书后标记 created
-      try {
-        const did = lsGetString(LS_KEYS.genWizardDraftId);
-        if (did) {
-          await markStoryDraft(Number(did), { status: 'created', story_id });
-          lsRemove(LS_KEYS.genWizardDraftId);
-        }
-      } catch {
-        /* 标记失败不影响建书 */
-      }
+      // 快照状态已由后端标记，这里只清理本地痕迹
+      if (wizardDraftId) lsRemove(LS_KEYS.genWizardDraftId);
       // 本地向导草稿也一并清掉：书已建成，草稿使命结束。
       // 不清的话下次打开向导会误恢复这次的旧表单/旧规划（用户会以为在改新书）。
       lsRemove(LS_KEYS.genWizardDraft);
-      // 扫榜候选快照：经向导统一管线建书成功后，同样标记已建书
-      try {
-        if (w.marketDraftId) {
-          await markStoryDraft(w.marketDraftId, { status: 'created', story_id });
-        }
-      } catch {
-        /* 标记失败不影响建书 */
-      }
       toast.dismiss(loadingId);
       // 写入待生成任务：进入写作页后自动打开 AI 对话，由对话 agent 调度
       // write_chapter 写作引擎写第1章；之后章节由作者在对话里手动指挥
@@ -277,8 +267,7 @@ function App() {
   // 向导弹窗节点：首页 / 原稿房 / 市场三个入口共用同一份配置。
   // 组件已改懒加载，chunk 到达前 fallback 用 null（弹窗本身就是覆盖层，不占位更自然）
   const genWizardNode = genWizard ? (
-    <Suspense fallback={null}>
-      <GenWizardModal
+    <GenWizardModal
         open
         initialPrompt={genWizard.prompt}
         genre={genWizard.genre}
@@ -292,9 +281,29 @@ function App() {
         marketContext={genWizard.marketContext}
         onClose={() => setGenWizard(null)}
         onConfirm={handleOutlineConfirm}
-      />
-    </Suspense>
+    />
   ) : null;
+
+  // 统一外壳：主导航 Sidebar 只渲染一次，切换视图不再重建/闪动
+  const shell = (node: React.ReactNode) => (
+    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-3 p-3">
+      <Sidebar
+        active={({
+          home: 'home',
+          'write-hub': 'write',
+          write: 'write',
+          market: 'market',
+          analysis: 'world',
+          'analysis-detail': 'world',
+          workflow: 'write',
+          lab: 'lab',
+        } satisfies Record<View, SidebarKey>)[nav.view]}
+        onChange={navigate}
+        onOpenApiKey={() => setApiKeyModalOpen(true)}
+      />
+      {node}
+    </div>
+  );
 
   // ─── Loading ──────────────────────────────────────
   if (nav.loading) {
@@ -303,7 +312,7 @@ function App() {
 
   // ─── Home ─────────────────────────────────────────
   if (nav.view === 'home') {
-    return (
+    return shell(
       <>
         <HomeV2
           onSelectStory={nav.enterStory}
@@ -321,7 +330,7 @@ function App() {
 
   // ─── Write hub：写作（长篇 / 短篇 / AI 写作） ──
   if (nav.view === 'write-hub') {
-    return (
+    return shell(
       <>
         <WriteHubPage
           onSelectStory={nav.enterStory}
@@ -339,7 +348,7 @@ function App() {
 
   // ─── Lab：实验室（漫画 / 有声书 / 短剧 + 世界观实验） ──
   if (nav.view === 'lab') {
-    return (
+    return shell(
       <>
         <LabPage
           onOpenApiKey={() => setApiKeyModalOpen(true)}
@@ -365,10 +374,9 @@ function App() {
 
   // ─── Market：市场扫榜（扫榜 → 拆解 → 候选拍板 → 预填一句话向导走统一规划管线） ──
   if (nav.view === 'market') {
-    return (
+    return shell(
       <>
-        <Suspense fallback={<LoadingVeil />}>
-          <MarketFlow
+        <MarketFlow
             onOpenApiKey={() => setApiKeyModalOpen(true)}
             onNavigate={navigate}
             onBuilt={async (storyId) => {
@@ -376,7 +384,6 @@ function App() {
               await nav.enterStory(story, 1);
             }}
           />
-        </Suspense>
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
         <UserMenu />
@@ -407,7 +414,7 @@ function App() {
 
   // ─── Analysis：作品分析（书架 + 详情，嵌在主应用壳里）──
   if (nav.view === 'analysis') {
-    return (
+    return shell(
       <>
         <AnalysisBookshelf
           onNavigate={navigate}

@@ -1,7 +1,6 @@
 /**
- * GraphPage 纯函数/常量拆分：节点类型、类别配色、最短路径 BFS。
+ * 关系图共享类型与配色（从原 GraphPage/graphPage/constants.ts 迁入）。
  */
-
 // ── 图数据类型 ──────────────────────────────
 
 export interface GraphNode {

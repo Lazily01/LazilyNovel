@@ -16,6 +16,7 @@ import { TIER_OPTIONS } from "./constants"
 import type { PendingChange, FieldName } from "./LocationTreeTab"
 import SearchableField from "./SearchableField"
 import XIcon from "./icons"
+import { MapPin, Pencil, XCircle } from "lucide-react"
 
 interface Props {
   locationName: string
@@ -115,7 +116,7 @@ export default function DetailPanel({
     )}>
       <div className="flex items-center justify-between">
         <h4 className={cn("font-medium truncate", expanded ? "text-base" : "text-sm")}>
-          📍 {locationName}
+          <MapPin className="mr-1 inline h-3.5 w-3.5" />{locationName}
         </h4>
         <Button variant="ghost" size="icon-xs" onClick={onClose}>
           <XIcon className="size-3.5" />
@@ -144,7 +145,7 @@ export default function DetailPanel({
           )}
 
           <hr className="border-border" />
-          <span className="text-[11px] font-medium text-foreground">✏️ 编辑</span>
+          <span className="text-[11px] font-medium text-foreground"><Pencil className="mr-1 inline h-3 w-3" />编辑</span>
         </div>
       )}
 
@@ -202,7 +203,7 @@ export default function DetailPanel({
             onFieldChange(locationName, "parent", "")
           }}
         >
-          ❌ 标记为无效地点
+          <XCircle className="mr-1 h-3 w-3" />标记为无效地点
         </Button>
       )}
       {currentTier === "invalid" && (
