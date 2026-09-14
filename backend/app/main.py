@@ -87,22 +87,51 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         ensure_analysis_engine_importable()
 
-        # LLM 模型统一读主应用 LLMEndpoint 激活端点（文本/embedding），
-        # analyzer 不再有独立 LLM 配置域。
-        try:
-            from src.api.main import _detect_context_window as reader_detect
-            await reader_detect()
-        except Exception:
-            pass
-        # 恢复上次进程遗留的 running 状态分析任务
-        from src.db.analysis_task_store import recover_stale_tasks
-        await recover_stale_tasks()
+        # 单元测试使用 SQLite 主库和不可连的 analyzer 占位 URL；
+        # 启动恢复只属于运行环境，测试期间连占位 Postgres 会留下
+        # asyncpg 取消协程并污染后续用例。
+        if settings.app_env != "test":
+            # LLM 模型统一读主应用 LLMEndpoint 激活端点（文本/embedding），
+            # analyzer 不再有独立 LLM 配置域。
+            try:
+                from src.api.main import _detect_context_window as reader_detect
+
+                await reader_detect()
+            except Exception:
+                pass
+            # 恢复上次进程遗留的 running 状态分析任务
+            from src.db.analysis_task_store import recover_stale_tasks
+
+            await recover_stale_tasks()
         logger.info("作品分析引擎初始化完成")
     except Exception as exc:
         logger.warning("作品分析引擎初始化失败（分析功能不可用）: %s", exc)
 
-    yield
-    logger.info("shutting down")
+    # ── 启动自检（独立于引擎初始化结果，无条件执行）────────────────
+    # 让"静态存在但运行不通"当场暴露：漏接线 / 漏搬 import / 路由挂载被吞。
+    # 不阻断启动（开发期太严格会逼人绕过），但失败会打醒目汇总。
+    # 关闭方式：环境变量 SELFCHECK_ENABLED=0
+    import os as _os
+
+    if _os.getenv("SELFCHECK_ENABLED", "1") not in ("0", "false", "False"):
+        try:
+            from app.core.startup_selfcheck import run_startup_selfcheck
+
+            # ⚠️ 不要用 app.routes —— 本项目路由经自定义机制挂载，
+            # app.routes 里是 57 个**没有 path 属性**的 _IncludedRouter 对象，
+            # 只有 app.openapi() 能枚举出全部 236 个实际路径。
+            _routes = set(app.openapi().get("paths", {}).keys())
+            run_startup_selfcheck(_routes)
+        except Exception as exc:  # noqa: BLE001 — 自检自身故障不得影响启动
+            logger.warning("启动自检执行失败（不影响启动）: %s", exc)
+
+    try:
+        yield
+    finally:
+        from app.core.background import drain_background_tasks
+
+        await drain_background_tasks()
+        logger.info("shutting down")
 
 
 app = FastAPI(

@@ -10,17 +10,7 @@ import {
   type AiAssistAction,
   type AIChatMessage,
 } from './chapters';
-
-/** 解析 SSE error 事件的 data：优先取 {error}/{message} 字段。 */
-function parseSseError(raw: string): string {
-  try {
-    const obj = JSON.parse(raw) as { error?: string; message?: string; code?: string };
-    const msg = obj.error || obj.message || raw;
-    return obj.code ? `[${obj.code}] ${msg}` : msg;
-  } catch {
-    return raw;
-  }
-}
+import { parseSseError } from './client';
 
 /** 把流中抛出的异常转成用户可读的消息（超时给友好提示）。 */
 function describeStreamError(err: unknown, timeoutHint: string): string {

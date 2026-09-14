@@ -88,3 +88,22 @@ def cancel_by_name(name: str) -> int:
             # 事件循环已随任务关闭等边缘情况，跳过
             continue
     return hit
+
+
+async def drain_background_tasks(timeout: float = 5.0) -> None:
+    """Wait briefly for local background tasks, then cancel leftovers cleanly.
+
+    This is used by application shutdown and async tests.  Letting the event
+    loop close with live tasks can abandon database cancellation coroutines and
+    also lose a just-finished conversation's summary.
+    """
+    current = asyncio.current_task()
+    tasks = [task for task in list(_tasks) if task is not current and not task.done()]
+    if not tasks:
+        return
+
+    _done, pending = await asyncio.wait(tasks, timeout=timeout)
+    for task in pending:
+        task.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
