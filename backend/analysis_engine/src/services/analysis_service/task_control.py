@@ -54,17 +54,16 @@ class TaskControlMixin:
         If force=True, re-analyze even already-completed chapters.
         If force=False (default), skip chapters with analysis_status='completed'.
         """
-        # Check if there's already a running task
-        existing = await analysis_task_store.get_running_task(novel_id)
-        if existing:
-            raise ValueError(f"Novel {novel_id} already has an active task: {existing['id']}")
-
         # Ensure pre-scan is done before analysis (skip on force re-analyze)
         if not force:
             await self._ensure_prescan(novel_id)
 
         task_id = str(uuid.uuid4())
-        await analysis_task_store.create_task(task_id, novel_id, chapter_start, chapter_end)
+        existing = await analysis_task_store.create_task_if_idle(
+            task_id, novel_id, chapter_start, chapter_end
+        )
+        if existing:
+            raise ValueError(f"Novel {novel_id} already has an active task: {existing['id']}")
         self._task_signals[task_id] = "running"
 
         # Launch background analysis loop

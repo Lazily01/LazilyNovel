@@ -400,6 +400,7 @@ async def rebuild_hierarchy_v2(novel_id: str):
             from src.services.geo_skills.orchestrator import GeoOrchestrator
             from src.services.geo_skills.vote_builder import VoteBuilder
             from src.services.geo_skills.edmonds_resolver import EdmondsResolver
+            from src.services.geo_skills.consolidator_skill import ConsolidatorSkill
             from src.services.geo_skills.knowledge_prior import KnowledgePrior
             from src.services.geo_skills.tier_classifier import TierClassifier
             from src.services.geo_skills.suffix_normalizer import SuffixNormalizer
@@ -419,6 +420,7 @@ async def rebuild_hierarchy_v2(novel_id: str):
             orch.add_skill("prior", KnowledgePrior(novel_title=title))
             orch.add_skill("edmonds", EdmondsResolver())
             orch.add_skill("suffix", SuffixNormalizer())
+            orch.add_skill("consolidate", ConsolidatorSkill())
 
             # Run pipeline, convert ProgressEvents to SSE
             async for event in orch.run():

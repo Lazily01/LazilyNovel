@@ -35,7 +35,13 @@ def _build_ws_summary(ws) -> dict:
             "region_count": len(layer.regions),
             "merged": merged,
         })
-    return {"layers": layer_summaries}
+    return {
+        "layers": layer_summaries,
+        # 地理形态：realistic → 前端用纸面装饰（不画噪声地形/假海岸线）
+        "geo_type": getattr(ws, "geo_type", None),
+        "novel_genre_hint": getattr(ws, "novel_genre_hint", None),
+        "spatial_scale": getattr(ws, "spatial_scale", None),
+    }
 
 
 async def _load_cached_layer_layout(

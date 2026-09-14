@@ -107,14 +107,39 @@ class TierClassifier(GeoSkill):
         agent.structure = ws
         ws.location_tiers = dict(snapshot.location_tiers)
 
-        # ── Phase 1: Suffix/type-based classification (existing) ──
+        # ── Phase 1: Suffix/type-based classification ──
+        #
+        # ⚠️ 此前遍历的是 `snapshot.location_tiers.items()` —— **只处理已有 tier 的地点**。
+        # 当 tiers 为空时循环体一次都不执行，于是"空进空出"形成**自锁**：
+        # 唯一能冷启动分类的路径，依赖一个本来就空的字典。
+        # 这是 tiers 恒空整整两个月（2026-07 → 2026-09）的直接原因，也是
+        # `HierarchyMetrics` 把 avg_depth/root_count 全算成 0 的源头。
+        #
+        # 现在：遍历「已有 tiers ∪ parents 的子节点 ∪ parents 的父节点」全集，
+        # 对**缺 tier** 的地点主动分类 —— 这才是 tiers 的冷启动路径。
+        universe: set[str] = set(snapshot.location_tiers)
+        universe |= set(snapshot.location_parents.keys())
+        universe |= {p for p in snapshot.location_parents.values() if p}
+
         tier_updates: dict[str, str] = {}
-        for loc_name, old_tier in snapshot.location_tiers.items():
+        for loc_name in sorted(universe):
+            if not loc_name:
+                continue
+            old_tier = snapshot.location_tiers.get(loc_name)
             parent = snapshot.location_parents.get(loc_name)
             level = 1 if parent else 0
-            new_tier = agent._classify_tier(loc_name, "", parent, level)
-            if new_tier != old_tier:
+            try:
+                new_tier = agent._classify_tier(loc_name, "", parent, level)
+            except Exception:  # noqa: BLE001 — 单个地点分类失败不应中断整轮
+                logger.debug("classify failed for %s", loc_name, exc_info=True)
+                continue
+            if new_tier and new_tier != old_tier:
                 tier_updates[loc_name] = new_tier
+
+        # effective tiers used by Phase 2 must include the cold-start results
+        # （此前 Phase 2 基于 snapshot 原 tiers，冷启动结果会被它忽略）
+        if tier_updates:
+            snapshot.location_tiers.update(tier_updates)
 
         # ── Phase 2: Multi-feature refinement (Phase 2a errata-driven) ──
         # Effective tiers after Phase 1

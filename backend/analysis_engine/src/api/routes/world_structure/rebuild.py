@@ -35,6 +35,58 @@ class _RebuildState:
     skeleton_synonyms: list = field(default_factory=list)
     new_parents: dict = field(default_factory=dict)
     new_tiers: dict = field(default_factory=dict)
+    resolved_parents: dict = field(default_factory=dict)
+
+
+def _guard_realistic_preview(ctx: _RebuildState) -> tuple[int, int]:
+    """Reject unsafe hierarchy mutations for realistic/unknown novels.
+
+    Co-occurrence is useful for finding candidates, but it does not prove
+    containment.  For a story without an explicit world root, LLM refinement
+    may therefore validate absurd lateral edges (for example 医院 → 五星桥).
+    Keep the deterministic resolver result and, when the main LLM review did
+    not produce usable votes, preserve existing edges instead of deleting them.
+    """
+    if ctx.ws.novel_genre_hint in ("fantasy", "wuxia", "historical"):
+        return 0, 0
+    if any(tier == "world" for tier in ctx.new_tiers.values()):
+        return 0, 0
+
+    rejected = 0
+    restored = 0
+    known = set(ctx.new_tiers)
+
+    # LLM reflection/validation is advisory.  A new lateral edge needs to have
+    # survived the deterministic resolver; name containment is the one safe
+    # exception we can establish without manuscript interpretation.
+    for child, parent in list(ctx.new_parents.items()):
+        resolved_parent = ctx.resolved_parents.get(child)
+        if (
+            (parent == resolved_parent and parent in known)
+            or (parent in known and child.startswith(parent))
+        ):
+            continue
+        if resolved_parent in known:
+            ctx.new_parents[child] = resolved_parent
+        else:
+            del ctx.new_parents[child]
+        rejected += 1
+
+    # If the main review yielded no usable votes, deletion is not sufficiently
+    # supported.  Existing valid edges remain the safer baseline for preview.
+    if not ctx.llm_review_used:
+        for child, parent in list(ctx.new_parents.items()):
+            if child not in ctx.ws.location_parents and not child.startswith(parent):
+                del ctx.new_parents[child]
+                rejected += 1
+        for child, parent in ctx.ws.location_parents.items():
+            if child not in known or parent not in known:
+                continue
+            if ctx.new_parents.get(child) != parent:
+                ctx.new_parents[child] = parent
+                restored += 1
+
+    return rejected, restored
 
 
 async def _stage_init(ctx: _RebuildState) -> AsyncIterator[str]:
@@ -171,7 +223,6 @@ async def _stage_signals(ctx: _RebuildState) -> AsyncIterator[str]:
     yield _sse("skeleton", "正在生成宏观地理骨架...")
     skeleton_synonyms: list[tuple[str, str]] = []
     skeleton_directions: list[dict] = []
-    skeleton_success = False  # Track if skeleton produced useful output
     try:
         import asyncio as _asyncio_skel
         from src.services.macro_skeleton_generator import MacroSkeletonGenerator
@@ -203,7 +254,6 @@ async def _stage_signals(ctx: _RebuildState) -> AsyncIterator[str]:
                     ws.completed_spatial_relations.append(d)
             parts.append(f"{len(skeleton_directions)} 组方位锚定")
         if parts:
-            skeleton_success = True
             # Cache successful skeleton for reuse on future timeouts
             ws.cached_skeleton = {
                 "votes": {k: dict(v) for k, v in skeleton_votes.items()} if skeleton_votes else {},
@@ -214,9 +264,9 @@ async def _stage_signals(ctx: _RebuildState) -> AsyncIterator[str]:
             await world_structure_store.save(novel_id, ws)
             yield _sse("skeleton", f"骨架生成完成，{'，'.join(parts)}")
         else:
-            # LLM returned empty result (internal error or no suggestions)
-            # Fall through to cache check below
-            raise ValueError("骨架生成无建议")
+            # No continent/kingdom work was needed.  This is a valid no-op for
+            # realistic stories, not an LLM failure.
+            yield _sse("skeleton", "当前地点无需宏观地理骨架，已跳过")
     except (_asyncio_skel.TimeoutError, Exception) as _skel_err:
         is_timeout = isinstance(_skel_err, _asyncio_skel.TimeoutError)
         # v0.63.0: Reuse cached skeleton on timeout/failure
@@ -240,7 +290,6 @@ async def _stage_signals(ctx: _RebuildState) -> AsyncIterator[str]:
                     key = (d["source"], d["target"], d["value"])
                     if key not in existing_keys:
                         ws.completed_spatial_relations.append(d)
-            skeleton_success = True
             label = "超时" if is_timeout else "失败"
             yield _sse("skeleton", f"骨架生成{label}，使用缓存骨架（{len(cached_votes_raw)} 个锚定）")
             logger.info(
@@ -310,7 +359,7 @@ async def _stage_signals(ctx: _RebuildState) -> AsyncIterator[str]:
                     ctx.scene_analysis,
                     ws.novel_genre_hint,
                 ),
-                timeout=240.0,  # v0.67: 120→240s for cloud models with larger hierarchies
+                timeout=360.0,  # reasoning fallback may retry once with a larger budget
             )
             if review_votes:
                 agent.inject_external_votes(review_votes)
@@ -406,6 +455,7 @@ async def _stage_resolve(ctx: _RebuildState) -> AsyncIterator[str]:
 
     ctx.new_parents = new_parents
     ctx.new_tiers = new_tiers
+    ctx.resolved_parents = dict(new_parents)
 
 
 async def _stage_refine(ctx: _RebuildState) -> AsyncIterator[str]:
@@ -527,6 +577,21 @@ async def _stage_finish(ctx: _RebuildState) -> AsyncIterator[str]:
     agent = ctx.agent
     new_parents = ctx.new_parents
     new_tiers = ctx.new_tiers
+
+    rejected, restored = _guard_realistic_preview(ctx)
+    if rejected or restored:
+        # Restoring a saved edge can theoretically recreate a legacy cycle, so
+        # run the existing deterministic cycle breaker once more before diffing.
+        cycles = agent._detect_and_break_cycles(new_parents)
+        logger.info(
+            "Realistic preview guard: rejected %d LLM mutations, restored %d saved edges, "
+            "broke %d cycles",
+            rejected, restored, cycles,
+        )
+        yield _sse(
+            "validate",
+            f"现实题材安全检查：拦截 {rejected} 项低证据修改，保留 {restored} 项已有关系",
+        )
 
     # 5. Compute diff (use new_tiers as known location set for validation)
     old_parents = dict(ws.location_parents)

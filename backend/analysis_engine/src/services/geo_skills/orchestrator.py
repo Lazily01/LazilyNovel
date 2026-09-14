@@ -269,12 +269,9 @@ class GeoOrchestrator:
             if tier == "world":
                 uber_root = name
                 break
-        if not uber_root:
-            # Fallback: find node with no parent that has most children
-            for name in tiers:
-                if name not in parents or not parents.get(name):
-                    uber_root = name
-                    break
+        # A realistic story may intentionally be a forest of independent places.
+        # Picking its first root as a fake world node collapses unrelated places
+        # under it and recreates the synthetic “主世界” node we just removed.
         if not uber_root:
             return
 

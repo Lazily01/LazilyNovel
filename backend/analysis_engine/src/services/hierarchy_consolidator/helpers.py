@@ -91,6 +91,12 @@ def _safe_set_parent(
     reason: str = "",
 ) -> bool:
     """Set parent with cycle prevention. Returns True if successful."""
+    # 全局防御：child/parent 任一为空直接拒绝。
+    # 必要性：uber_root 在"没有真实世界级节点可用"时可能是 None
+    # （见 consolidate.py Step 6 —— 现实题材不应凭空造「天下」）。
+    # 若不拦，下一行会把 location_parents[child] = None 写成坏数据。
+    if not child or not parent:
+        return False
     if child == parent:
         return False
     if _would_create_cycle(child, parent, location_parents):

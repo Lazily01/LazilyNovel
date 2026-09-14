@@ -31,7 +31,10 @@ async def run_conflict_check(novel_id: str, body: ConflictCheckRequest | None = 
         return _empty_result()
 
     start = body.chapter_start if body and body.chapter_start else 1
-    end = body.chapter_end if body and body.chapter_end else novel.total_chapters
+    # novel 是 dict（novel_store.get_novel 返回），不是 ORM 对象。
+    # 兜底到已查出的最大章节号，避免 total_chapters 为空时再炸。
+    default_end = novel.get("total_chapters") or max(ch["chapter_num"] for ch in chapters)
+    end = body.chapter_end if body and body.chapter_end else default_end
 
     # 世界状态加载一次，多章复用（含伏笔/角色/关系/事件）
     world_state = await load_world_state(novel_id)

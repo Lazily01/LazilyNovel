@@ -130,6 +130,15 @@ def _count_roots(parents: dict[str, str]) -> tuple[int, list[str]]:
 
 
 def _sse(stage: str, message: str, **extra) -> str:
-    """Format an SSE event line."""
+    """Format an SSE event line.
+
+    `default=str`：extra 里可能夹带非 JSON 原生类型（典型是版本历史的
+    `created_at` / `timestamp` 这类 datetime）。SSE 只是进度通道，字符串化
+    完全够用，**绝不能让它把整轮重建判定为失败**。
+
+    2026-09-12 实测：重建已完成、数据已 `apply_to_world_structure()` 落盘，
+    却因为最后一条 history 事件序列化失败而对外报「重建失败」——
+    这种"假失败"比真失败更误导人。
+    """
     payload = {"stage": stage, "message": message, **extra}
-    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+    return f"data: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"

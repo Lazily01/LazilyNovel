@@ -56,9 +56,15 @@ class HierarchySnapshot:
             else:
                 merged_parents[child] = parent
 
-        # Merge tier updates
+        # Merge tier updates. ``None`` explicitly deletes a stale tier, mirroring
+        # parent_overrides; this matters when a cleanup skill removes synthetic
+        # locations from an existing persisted hierarchy.
         merged_tiers = dict(self.location_tiers)
-        merged_tiers.update(result.tier_updates)
+        for location, tier in result.tier_updates.items():
+            if tier is None:
+                merged_tiers.pop(location, None)
+            else:
+                merged_tiers[location] = tier
 
         return HierarchySnapshot(
             location_parents=merged_parents,
@@ -81,7 +87,7 @@ class SkillResult:
     skill_name: str
     new_votes: dict[str, Counter] = field(default_factory=dict)
     parent_overrides: dict[str, str | None] = field(default_factory=dict)
-    tier_updates: dict[str, str] = field(default_factory=dict)
+    tier_updates: dict[str, str | None] = field(default_factory=dict)
     synonym_pairs: list[tuple[str, str]] = field(default_factory=list)
     direction_constraints: list[dict] = field(default_factory=list)
 

@@ -37,6 +37,38 @@ from src.services.world_structure_agent import WorldStructureAgent
 from src.extraction.fact_validator import _LOCATION_NAME_NORMALIZE
 
 logger = logging.getLogger(__name__)
+
+
+# ── geo_type 惰性回填 ─────────────────────────────────────
+# geo_type 是后加的字段：老书的世界观快照里没有。地图请求发现缺失时
+# 后台补测一次并落库（自愈缓存），下次请求即生效；不阻塞当前响应。
+_geo_backfill_tasks: set[asyncio.Task] = set()
+
+
+def _schedule_geo_type_backfill(novel_id: str, ws) -> None:
+    from src.services.geo_resolver.resolver import GeoResolver
+    from src.services.geo_resolver.scoping import detect_geo_scope
+
+    async def _run() -> None:
+        try:
+            names = list(ws.location_tiers.keys()) or list(ws.location_layer_map.keys())
+            if not names:
+                return
+            geo_scope = detect_geo_scope(ws.novel_genre_hint, names)
+            geo_type = "fantasy"
+            if geo_scope != "none":
+                resolver = GeoResolver(dataset_key=geo_scope)
+                await resolver.ensure_ready()
+                geo_type = resolver.detect_geo_type(names)
+            ws.geo_type = geo_type
+            await world_structure_store.save(novel_id, ws)
+            logger.info("geo_type backfilled for novel %s: %s", novel_id, geo_type)
+        except Exception:
+            logger.warning("geo_type backfill failed for novel %s", novel_id, exc_info=True)
+
+    task = asyncio.create_task(_run())
+    _geo_backfill_tasks.add(task)
+    task.add_done_callback(_geo_backfill_tasks.discard)
 from .graph import _OCEAN_ICON_TYPES, _OCEAN_TYPE_KEYWORDS_VIS, _get_earlier_location_names, _load_facts_in_range, get_analyzed_range
 from .layout import _build_ws_summary, _compute_or_load_layout, _load_cached_layer_layout, _load_geo_overrides, _load_locked_parents, _load_user_overrides, _save_cached_layer_layout
 
@@ -832,6 +864,9 @@ async def get_map_data(
 
             # Build world_structure summary for API response
             ws_summary = _build_ws_summary(ws)
+            # geo_type 缺失（老数据）：后台回填，下次请求生效
+            if getattr(ws, "geo_type", None) is None and (ws.location_tiers or ws.location_layer_map):
+                _schedule_geo_type_backfill(novel_id, ws)
 
             # Build portals response
             for p in ws.portals:

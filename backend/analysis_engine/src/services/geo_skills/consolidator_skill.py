@@ -47,10 +47,16 @@ class ConsolidatorSkill(GeoSkill):
                 if tier == "continent" and parents.get(loc) not in (uber_root, None):
                     parents[loc] = uber_root
 
+        parent_overrides: dict[str, str | None] = dict(parents)
+        for child in snapshot.location_parents.keys() - parents.keys():
+            parent_overrides[child] = None
+        tier_updates: dict[str, str | None] = dict(tiers)
+        for location in snapshot.location_tiers.keys() - tiers.keys():
+            tier_updates[location] = None
         result = SkillResult(
             skill_name=self.name,
-            parent_overrides=parents,
-            tier_updates=tiers,
+            parent_overrides=parent_overrides,
+            tier_updates=tier_updates,
         )
         logger.info(
             "Consolidator: %d parents, %d tiers",

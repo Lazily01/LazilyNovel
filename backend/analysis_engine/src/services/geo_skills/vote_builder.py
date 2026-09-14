@@ -42,7 +42,10 @@ class VoteBuilder(GeoSkill):
         rows = [r["fact"] for r in fact_rows]
 
         tiers = snapshot.location_tiers
-        uber_root = self._find_uber_root(snapshot.location_parents)
+        uber_root = next(
+            (loc for loc, tier in tiers.items() if tier == "world"),
+            None,
+        )
 
         # ── Phase 1: Build frequency, chapter settings, location chapters ──
         loc_freq: Counter = Counter()
@@ -88,7 +91,6 @@ class VoteBuilder(GeoSkill):
         # Baseline injection (existing parents, weight=1)
         # Only inject when pair is supported by chapter facts
         cf_pairs: set[tuple[str, str]] = set()
-        children_with_evidence: set[str] = set()
         for row in rows:
             data = row  # fact_json(JSONB,直接为 dict)
             for loc in data.get("locations", []):
@@ -96,13 +98,11 @@ class VoteBuilder(GeoSkill):
                 parent = loc.get("parent", "")
                 if name and parent and parent != "None" and name != parent:
                     cf_pairs.add((name, parent))
-                    children_with_evidence.add(name)
             for sr in data.get("spatial_relationships", []):
                 if sr.get("relation_type") == "contains":
                     src, tgt = sr.get("source", ""), sr.get("target", "")
                     if src and tgt:
                         cf_pairs.add((tgt, src))
-                        children_with_evidence.add(tgt)
 
         known_locs = set(tiers.keys())
         if snapshot.location_parents:
@@ -110,7 +110,10 @@ class VoteBuilder(GeoSkill):
             for child, parent in snapshot.location_parents.items():
                 if parent not in known_locs and parent != uber_root:
                     continue
-                if child in children_with_evidence and (child, parent) not in cf_pairs:
+                # Persisted hierarchy is output from earlier runs, not evidence.
+                # Only seed an edge that chapter facts independently contain;
+                # otherwise one bad rebuild permanently reinforces itself.
+                if (child, parent) not in cf_pairs:
                     continue
                 votes.setdefault(child, Counter())[parent] += 1
                 baseline_injected += 1

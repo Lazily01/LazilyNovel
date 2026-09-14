@@ -9,6 +9,7 @@ import os
 import uuid
 
 import pytest
+from sqlalchemy.pool import NullPool
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 TEST_POSTGRES_URL = os.environ.get("TEST_POSTGRES_URL", "")
@@ -23,10 +24,10 @@ pytestmark = [
 
 
 def _async_url(url: str) -> str:
-    if url.startswith("postgresql://"):
-        return "postgresql+asyncpg://" + url[len("postgresql://"):]
+    for prefix in ("postgresql+psycopg2://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+asyncpg://" + url[len(prefix):]
     return url
-
 
 @pytest.fixture(autouse=True)
 def _pg_env(monkeypatch):
@@ -46,7 +47,13 @@ def _pg_env(monkeypatch):
     cfg.set_main_option("sqlalchemy.url", TEST_POSTGRES_URL)
     command.upgrade(cfg, "head")  # 幂等
 
-    engine = create_async_engine(_async_url(TEST_POSTGRES_URL), pool_pre_ping=True)
+    # NullPool keeps pytest-asyncio's per-test event loops from reusing an
+    # asyncpg connection created by a previous test loop.
+    engine = create_async_engine(
+        _async_url(TEST_POSTGRES_URL),
+        pool_pre_ping=True,
+        poolclass=NullPool,
+    )
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     for mod in (analysis_task_store, chapter_fact_store, chapter_store, novel_store):
         monkeypatch.setattr(mod, "async_session", session_factory)
@@ -112,7 +119,7 @@ async def test_task_lifecycle():
 
 async def test_chapter_fact_upsert_and_scenes():
     from src.db import analysis_task_store, chapter_fact_store as store
-    from src.models.chapter_fact import ChapterFact
+    from src.models.chapter_fact import ChapterFact, CharacterFact, LocationFact
 
     novel_id = await _seed_novel()
     chapter = await analysis_task_store.get_chapter_content(novel_id, 1)
@@ -120,11 +127,11 @@ async def test_chapter_fact_upsert_and_scenes():
     chapter_id = chapter["id"]
 
     fact = ChapterFact(chapter_id=chapter_id, novel_id=novel_id)
-    fact.characters.append({"name": "主角"})  # type: ignore[union-attr]
+    fact.characters.append(CharacterFact(name="主角"))
     await store.insert_chapter_fact(novel_id, chapter_id, fact, "test-model", 100)
     # 再 upsert 一次：仍是 1 行且内容更新
     fact2 = ChapterFact(chapter_id=chapter_id, novel_id=novel_id)
-    fact2.locations.append({"name": "山门"})  # type: ignore[union-attr]
+    fact2.locations.append(LocationFact(name="山门", type="地点"))
     await store.insert_chapter_fact(novel_id, chapter_id, fact2, "test-model", 200)
 
     got = await store.get_chapter_fact(novel_id, chapter_id)
@@ -141,7 +148,7 @@ async def test_chapter_fact_upsert_and_scenes():
     scenes = await store.get_chapter_scenes(novel_id, chapter_id)
     assert scenes == [{"summary": "场景A"}]
     all_scenes = await store.get_all_scenes(novel_id)
-    assert len(all_scenes) == 1 and all_scenes[0]["chapter"] == chapter_id
+    assert len(all_scenes) == 1 and all_scenes[0]["chapter"] == 1
 
     await store.delete_chapter_facts(novel_id, [chapter_id])
     assert await store.get_chapter_fact(novel_id, chapter_id) is None
