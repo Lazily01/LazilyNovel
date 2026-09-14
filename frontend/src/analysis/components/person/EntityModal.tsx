@@ -162,6 +162,8 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
         setEntries(
           entries.filter(
             (e) =>
+              // 词条自己/自己的别名不进「关联」——「城里 → 关联人物：城里」是审计抓过的坑
+              !names.includes(e.name) &&
               (e.category !== "人物" || currentType !== "person") &&
               (names.some((n) => n && (e.definition || "").includes(n)) ||
                 (e.name || "").includes(profile.name)),
