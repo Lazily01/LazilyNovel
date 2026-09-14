@@ -23,7 +23,7 @@ async def _load_facts_in_range(
     novel_id: str, chapter_start: int, chapter_end: int
 ) -> list[ChapterFact]:
     """Load ChapterFacts within the given chapter range."""
-    from sqlalchemy import select
+    from sqlalchemy import or_, select
 
     from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
     from src.db.database import async_session
@@ -39,8 +39,13 @@ async def _load_facts_in_range(
                 )
                 .where(
                     AnalyzerChapterFact.novel_id == novel_id,
-                    AnalyzerChapter.chapter_num >= chapter_start,
-                    AnalyzerChapter.chapter_num <= chapter_end,
+                    or_(
+                        AnalyzerChapter.chapter_num == 0,
+                        (
+                            (AnalyzerChapter.chapter_num >= chapter_start)
+                            & (AnalyzerChapter.chapter_num <= chapter_end)
+                        ),
+                    ),
                 )
                 .order_by(AnalyzerChapter.chapter_num)
             )
@@ -237,7 +242,14 @@ async def get_graph_data(
     # (e.g. characters leaked from the LLM's pretrained knowledge of other
     # novels). Checked against the full book text, so real characters are
     # never filtered just because they appear outside the selected range.
-    ungrounded = await get_ungrounded_persons(novel_id, person_chapters.keys(), alias_map)
+    # chapter 0 是作者明确提供的设定层，不应按“是否逐字出现在正文”判成幻觉。
+    planning_persons = {
+        name for name, chapters in person_chapters.items() if 0 in chapters
+    }
+    grounded_candidates = person_chapters.keys() - planning_persons
+    ungrounded = await get_ungrounded_persons(
+        novel_id, grounded_candidates, alias_map
+    )
     if ungrounded:
         for name in ungrounded:
             person_chapters.pop(name, None)
@@ -281,7 +293,8 @@ async def get_graph_data(
             "id": name,
             "name": name,
             "type": "person",
-            "chapter_count": len(chs),
+            "chapter_count": len({chapter for chapter in chs if chapter > 0}),
+            "source": "planning" if 0 in chs else "text",
             "org": person_org.get(name, ""),
             "aliases": sorted(person_aliases.get(name, set())),
             "edit_status": "edited" if name in override_targets else "",
@@ -298,13 +311,15 @@ async def get_graph_data(
         primary_type = e["type_counts"].most_common(1)[0][0]
         category = classify_relation_category(primary_type)
         category_counts[category] += 1
+        text_chapters = sorted(chapter for chapter in e["chapters"] if chapter > 0)
         edges_out.append({
             "source": e["source"],
             "target": e["target"],
             "relation_type": primary_type,
             "all_types": [t for t, _ in e["type_counts"].most_common()],
-            "weight": len(e["chapters"]),
-            "chapters": sorted(e["chapters"]),
+            "weight": max(1, len(text_chapters)),
+            "chapters": text_chapters,
+            "source_kind": "planning" if 0 in e["chapters"] else "text",
             "category": category,
         })
 

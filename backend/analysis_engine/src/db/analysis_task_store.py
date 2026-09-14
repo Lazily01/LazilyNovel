@@ -5,7 +5,7 @@ import logging
 
 from sqlalchemy import func, select, update
 
-from shared.models.analyzer import AnalyzerAnalysisTask, AnalyzerChapter
+from shared.models.analyzer import AnalyzerAnalysisTask, AnalyzerChapter, AnalyzerNovel
 from src.db.database import async_session, model_to_dict
 
 logger = logging.getLogger(__name__)
@@ -41,6 +41,50 @@ async def create_task(
             )
         )
         await session.commit()
+
+
+async def create_task_if_idle(
+    task_id: str,
+    novel_id: str,
+    chapter_start: int,
+    chapter_end: int,
+) -> dict | None:
+    """Atomically create a running task, or return the existing active task.
+
+    Locking the parent novel row serializes starts across workers without
+    preventing completed task history from accumulating.
+    """
+    async with async_session() as session:
+        await session.execute(
+            select(AnalyzerNovel.id).where(AnalyzerNovel.id == novel_id).with_for_update()
+        )
+        row = (
+            await session.execute(
+                select(*_TASK_COLUMNS_NO_TIMING)
+                .where(
+                    AnalyzerAnalysisTask.novel_id == novel_id,
+                    AnalyzerAnalysisTask.status.in_(("running", "paused")),
+                )
+                .order_by(AnalyzerAnalysisTask.created_at.desc())
+                .limit(1)
+            )
+        ).first()
+        if row:
+            await session.rollback()
+            return dict(row._mapping)
+
+        session.add(
+            AnalyzerAnalysisTask(
+                id=task_id,
+                novel_id=novel_id,
+                status="running",
+                chapter_start=chapter_start,
+                chapter_end=chapter_end,
+                current_chapter=chapter_start,
+            )
+        )
+        await session.commit()
+        return None
 
 
 async def get_task(task_id: str) -> dict | None:

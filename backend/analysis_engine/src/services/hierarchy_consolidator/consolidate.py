@@ -55,6 +55,27 @@ def consolidate_hierarchy(
     all_known = set(location_tiers.keys())
     changes_made = 0
 
+    # 旧版本会给所有作品无条件造「天下 / 主世界」根。现实或无法识别题材的作品中，
+    # 它们只是算法哨兵，不是小说里的真实地点。旧 VoteBuilder 还会把已保存父边
+    # 回灌成“投票”，因此不能拿 votes 判断真伪；题材白名单才是可信边界。
+    # 必须在整理前移除，否则后续 catch-all 会继续把全部地点挂回假根。
+    if genre not in ("fantasy", "wuxia", "historical"):
+        synthetic_roots = {"天下", "主世界", "世界"}
+        unsupported = {
+            name for name in synthetic_roots
+            if name in all_known
+        }
+        if unsupported:
+            for name in unsupported:
+                location_tiers.pop(name, None)
+                location_parents.pop(name, None)
+            for child, parent in list(location_parents.items()):
+                if parent in unsupported:
+                    del location_parents[child]
+            all_known.difference_update(unsupported)
+            changes_made += len(unsupported)
+            logger.info("Removed unsupported synthetic roots: %s", sorted(unsupported))
+
 # ── Step 0: Break any pre-existing cycles ──
     # Cycles can persist from earlier versions or edge cases in _resolve_parents.
     # Walk each parent chain; if we revisit a node, break the weakest edge.
@@ -153,7 +174,7 @@ def consolidate_hierarchy(
     # Province tier fixes and province inversion fixes only apply to
     # genres where Chinese geography is relevant.
     is_foreign = _is_foreign_novel(location_tiers)
-    skip_chinese_geo = genre in ("fantasy", "urban") or is_foreign
+    skip_chinese_geo = genre != "historical" or is_foreign
 
     if not skip_chinese_geo:
         # ── Step 1: Fix province tiers first ──
@@ -190,6 +211,10 @@ def consolidate_hierarchy(
     # race conditions where one fix undoes another during iteration.
     inversion_fixes: list[tuple[str, str]] = []  # (child, parent) pairs to reverse
     for child, parent in list(location_parents.items()):
+        # Explicit compound names are stronger evidence than coarse tier labels:
+        # 医院走廊 belongs to 医院 even when both were classified as building.
+        if child.startswith(parent):
+            continue
         if not skip_chinese_geo and (parent in _PROVINCES or parent == "天下"):
             continue
 
@@ -328,6 +353,8 @@ def consolidate_hierarchy(
             # Now we have child→parent — this is a direction flip
             child_suf = _get_suffix_rank(child)
             parent_suf = _get_suffix_rank(parent)
+            if child.startswith(parent):
+                continue
             # Only keep the flip if suffix rank clearly justifies it
             if child_suf is not None and parent_suf is not None and parent_suf < child_suf:
                 continue  # Flip is justified: parent is bigger by suffix rank
@@ -351,7 +378,7 @@ def consolidate_hierarchy(
     # ── Steps 3-11: Chinese geography-specific consolidation ──
     # Only applies to genres where Chinese geography is relevant.
     if skip_chinese_geo:
-        if is_foreign:
+        if is_foreign or genre not in ("fantasy", "wuxia"):
             # Foreign novel: skip 天下 (Chinese concept), just run tiered catch-all
             # with no uber_root so orphans only get adopted via prefix matching.
             catchall_adopted = _tiered_catchall(
@@ -366,6 +393,20 @@ def consolidate_hierarchy(
                 all_known, uber_root, location_parents, location_tiers,
             )
         changes_made += catchall_adopted
+
+        # Last-line semantic guardrails after inversion/damping. Compound-name
+        # containment is deterministic, while an interior room cannot be the
+        # parent of an unrelated landmark.
+        interior_suffixes = ("厕所", "走廊", "产房", "供血室", "食堂", "车间", "宿舍")
+        for child, parent in list(location_parents.items()):
+            if parent.endswith(interior_suffixes) and not child.startswith(parent):
+                del location_parents[child]
+        ordered_locations = sorted(all_known, key=len, reverse=True)
+        for child in all_known:
+            for candidate in ordered_locations:
+                if candidate != child and len(candidate) >= 2 and child.startswith(candidate):
+                    location_parents[child] = candidate
+                    break
 
         final_roots = _get_roots(location_parents)
         logger.info(
@@ -467,17 +508,37 @@ def consolidate_hierarchy(
                 changes_made += 1
 
     # ── Step 6: Connect provinces to uber-root ──
-    uber_root = "天下"
-    if uber_root not in location_tiers:
+    #
+    # uber-root 的语义是"现实地理的顶层容器"，**只在中国地理语境下才有意义**。
+    #
+    # ⚠️ 此前是 `uber_root = "天下"` **无条件**注入并写进 tiers —— 对现实题材
+    # （《许三观卖血记》：县城 + 丝厂/医院/戏院）会凭空造出一个虚构的「天下」根，
+    # 无票节点（丝厂/供血室/候船室…）全被挂上去。2026-09-12 实测：14 个地点挂
+    # 「天下」，而 tiers 里除它之外**一个真实地点都没有**（这正是 tiers 恒空
+    # 之外的第二重伤害——唯一被分层的节点是个虚构根）。
+    #
+    # 现在：① 优先复用 tiers 里已有的 world 级节点；② 仅当**确实存在需要挂靠的
+    # 根**（province 或「国」结尾）时才创建约定名「天下」；③ 否则保持多根森林。
+    # 下游所有 uber_root 用法均已 None-safe（`_safe_set_parent` 有空值防御）。
+    uber_root: str | None = None
+    for _loc, _tier in location_tiers.items():
+        if _tier == _ROOT_TIER:
+            uber_root = _loc
+            break
+
+    _needs_uber_root = any(
+        r in _PROVINCES or r.endswith("国") for r in _get_roots(location_parents)
+    )
+    if uber_root is None and _needs_uber_root:
+        uber_root = "天下"
         location_tiers[uber_root] = _ROOT_TIER
         all_known.add(uber_root)
-    else:
-        location_tiers[uber_root] = _ROOT_TIER
+        changes_made += 1
 
     roots = _get_roots(location_parents)
     provinces_connected = 0
     for root in list(roots):
-        if root == uber_root:
+        if uber_root is None or root == uber_root:
             continue
         if root in _PROVINCES:
             location_parents[root] = uber_root
@@ -487,7 +548,7 @@ def consolidate_hierarchy(
     # ── Step 7: Connect foreign states and remaining 国-suffix to uber-root ──
     roots = _get_roots(location_parents)
     for root in list(roots):
-        if root == uber_root:
+        if uber_root is None or root == uber_root:
             continue
         if root.endswith("国"):
             location_parents[root] = uber_root

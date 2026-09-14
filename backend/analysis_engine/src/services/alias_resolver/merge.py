@@ -55,12 +55,17 @@ async def _load_alias_sources(novel_id: str):
     return dict_rows, fact_rows, novel_title
 
 
-async def _build_merged(novel_id: str) -> dict[str, str]:
-    """Build alias map by merging entity_dictionary AND chapter_facts sources."""
+async def _build_merged(novel_id: str) -> tuple[dict[str, str], dict[str, int]]:
+    """Build alias map by merging entity_dictionary AND chapter_facts sources.
+
+    Returns ``(alias_map, freq)``. 早退分支必须返回同构的二元组 —— 调用方
+    ``map_builder.build_alias_map`` 按元组解包；此处曾 ``return {}``，导致
+    新书/未分析书籍调用时 ``ValueError: not enough values to unpack``。
+    """
     dict_rows, fact_rows, novel_title = await _load_alias_sources(novel_id)
 
     if not dict_rows and not fact_rows:
-        return {}
+        return {}, {}
 
     uf = _UnionFind()
     freq: dict[str, int] = defaultdict(int)

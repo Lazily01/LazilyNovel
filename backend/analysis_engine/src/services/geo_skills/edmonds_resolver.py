@@ -45,16 +45,23 @@ class EdmondsResolver(GeoSkill):
         if not votes:
             return SkillResult.empty(self.name, "No votes to resolve")
 
-        # Find uber_root
-        uber_root = self._find_uber_root(snapshot.location_parents)
-        if not uber_root:
-            # Fallback: find the "world" tier location
-            for loc, tier in tiers.items():
-                if tier == "world":
-                    uber_root = loc
-                    break
-        if not uber_root:
-            uber_root = "天下"  # last resort
+        # A real single root must be explicit. Inferring it from whichever
+        # persisted node currently has most children turns historical mistakes
+        # (for example 天宁寺) into an immortal fake world root.
+        uber_root = next(
+            (loc for loc, tier in tiers.items() if tier == "world"),
+            None,
+        )
+        synthetic_roots = {"天下", "主世界", "世界"}
+        unsupported_synthetic = (
+            synthetic_roots
+            if snapshot.novel_genre_hint not in ("fantasy", "wuxia", "historical")
+            else set()
+        )
+        if (
+            uber_root in unsupported_synthetic
+        ):
+            uber_root = None
 
         # ── Build directed graph ──
         # Edge direction: parent → child (Edmonds convention for arborescence)
@@ -62,7 +69,10 @@ class EdmondsResolver(GeoSkill):
         G = nx.DiGraph()
         all_locs: set[str] = set(tiers.keys())
         all_locs.update(votes.keys())
-        all_locs.add(uber_root)
+        if uber_root:
+            all_locs.add(uber_root)
+        else:
+            all_locs.difference_update(unsupported_synthetic)
 
         from src.services.world_structure_agent import _get_suffix_rank
 
@@ -134,9 +144,10 @@ class EdmondsResolver(GeoSkill):
         # Ensure uber_root can reach all nodes: add tiny-weight fallback edges
         # These are "last resort" connections — Edmonds will prefer real votes
         _FALLBACK_WEIGHT = 0.001
-        for node in G.nodes():
-            if node != uber_root and not G.has_edge(uber_root, node):
-                G.add_edge(uber_root, node, weight=_FALLBACK_WEIGHT)
+        if uber_root:
+            for node in G.nodes():
+                if node != uber_root and not G.has_edge(uber_root, node):
+                    G.add_edge(uber_root, node, weight=_FALLBACK_WEIGHT)
 
         logger.info(
             "EdmondsResolver: graph %d nodes, %d edges, root=%s",
@@ -154,7 +165,24 @@ class EdmondsResolver(GeoSkill):
         # 2. Assign parents to orphan locations
         # 3. Override LLM parents only when name-containment or priors disagree
 
-        base_parents = dict(snapshot.location_parents)
+        base_parents = {
+            child: parent
+            for child, parent in snapshot.location_parents.items()
+            if child not in unsupported_synthetic and parent not in unsupported_synthetic
+            and (
+                parent in child
+                or votes.get(child, {}).get(parent, 0) > 1
+            )
+        }
+        if not uber_root:
+            # Without a real world root, prefer a sparse, explainable forest.
+            # Co-occurrence votes often mean “same scene”, not containment, and
+            # previously turned every city location into a child of a hospital.
+            base_parents = {
+                child: parent
+                for child, parent in base_parents.items()
+                if child.startswith(parent)
+            }
 
         # Apply name-containment overrides (high-confidence, covers 306+ cases)
         name_contain_applied = 0
@@ -189,13 +217,25 @@ class EdmondsResolver(GeoSkill):
                 name_contain_applied, prior_applied,
             )
 
+        # Interior spaces cannot contain unrelated landmarks. A noisy scene vote
+        # once produced 五星桥 → 医院厕所 and was then reinforced on every run.
+        interior_suffixes = ("厕所", "走廊", "产房", "供血室", "食堂", "车间", "宿舍")
+        for child, parent in list(base_parents.items()):
+            if parent.endswith(interior_suffixes) and not child.startswith(parent):
+                del base_parents[child]
+
         # Find locations without parents (orphans needing Edmonds)
         orphans = [loc for loc in all_locs if loc not in base_parents and loc != uber_root]
 
         # ── Phase 2: Edmonds for orphans only ──
         # Run Edmonds on the full graph but only use its assignments for orphans
         try:
-            T = nx.maximum_spanning_arborescence(G, attr="weight")
+            # 没有真实 world 根时允许森林；不要为了算法连通性凭空创造「天下」。
+            T = (
+                nx.maximum_spanning_arborescence(G, attr="weight")
+                if uber_root
+                else nx.maximum_branching(G, attr="weight")
+            )
         except nx.NetworkXException as e:
             logger.error("Edmonds algorithm failed: %s", e)
             return SkillResult.empty(self.name, f"Edmonds failed: {e}")
@@ -208,7 +248,7 @@ class EdmondsResolver(GeoSkill):
         parents: dict[str, str] = dict(base_parents)
         orphans_filled = 0
         for orphan in orphans:
-            if orphan in edmonds_parents:
+            if uber_root and orphan in edmonds_parents:
                 parents[orphan] = edmonds_parents[orphan]
                 orphans_filled += 1
 
@@ -259,10 +299,12 @@ class EdmondsResolver(GeoSkill):
         )
         cycles_broken += final_cycles_broken
 
-        result = SkillResult(
-            skill_name=self.name,
-            parent_overrides=parents,
-        )
+        # SkillResult 是增量合并语义。完整重建若少了某条旧边，必须显式写 None，
+        # 否则 snapshot.apply 会把已经判错的历史关系永久保留下来。
+        parent_overrides: dict[str, str | None] = dict(parents)
+        for child in snapshot.location_parents.keys() - parents.keys():
+            parent_overrides[child] = None
+        result = SkillResult(skill_name=self.name, parent_overrides=parent_overrides)
 
         # Stats
         ch_count = Counter(parents.values())
@@ -279,7 +321,7 @@ class EdmondsResolver(GeoSkill):
         parents: dict[str, str],
         votes: dict[str, Counter],
         edmonds_parents: dict[str, str],
-        uber_root: str,
+        uber_root: str | None,
     ) -> tuple[dict[str, str], int]:
         """Break parent-pointer cycles until none remain.
 
@@ -340,7 +382,7 @@ class EdmondsResolver(GeoSkill):
                 and not _reaches(candidate, weakest_child)
             ):
                 parents[weakest_child] = candidate
-            elif uber_root not in cycle_nodes and not _reaches(
+            elif uber_root and uber_root not in cycle_nodes and not _reaches(
                 uber_root, weakest_child
             ):
                 parents[weakest_child] = uber_root
@@ -354,7 +396,7 @@ class EdmondsResolver(GeoSkill):
     def _lift_phantom_parent_children(
         parents: dict[str, str],
         freq: Counter,
-        uber_root: str,
+        uber_root: str | None,
         phantom_mc_threshold: int = 3,
         phantom_children_threshold: int = 5,
         target_children: int = 3,
@@ -399,7 +441,9 @@ class EdmondsResolver(GeoSkill):
             ratio = len(children) / max(phantom_mc, 1)
             if ratio < 3:
                 continue
-            grandparent = new_parents.get(phantom, uber_root) or uber_root
+            grandparent = new_parents.get(phantom) or uber_root
+            if not grandparent:
+                continue
             # Sort children by mc ascending (lift weakest first)
             children_sorted = sorted(children, key=lambda c: (freq.get(c, 0), c))
             remaining = len(children)

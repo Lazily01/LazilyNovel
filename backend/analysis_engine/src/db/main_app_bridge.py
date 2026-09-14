@@ -172,7 +172,7 @@ async def fetch_all_stories() -> list[dict[str, Any]]:
         ]
 
 
-def _endpoint_dict(ep, kind: str) -> dict[str, Any]:
+def _endpoint_dict(ep, kind: str, *, thinking_budget: int = 2048) -> dict[str, Any]:
     from shared.bridge import decode_api_key
 
     result = {
@@ -181,9 +181,12 @@ def _endpoint_dict(ep, kind: str) -> dict[str, Any]:
         "model": ep.model,
         "api_key": decode_api_key(ep),
         "protocol": (ep.protocol or "openai").strip().lower(),
+        "capabilities": getattr(ep, "capabilities", None),
     }
     if kind == "text":
         result["extraction_mode"] = (ep.extraction_mode or "json_schema").strip().lower()
+        result["thinking_budget"] = thinking_budget
+        result["max_output_tokens"] = ep.max_output_tokens
     return result
 
 
@@ -214,7 +217,16 @@ async def _active_endpoint_async(session, kind: str) -> dict[str, Any] | None:
     ep = result.scalars().first()
     if not ep:
         return None
-    return _endpoint_dict(ep, kind)
+    thinking_budget = 2048
+    if kind == "text":
+        from shared.models.user import User
+
+        thinking_budget = (
+            await session.execute(select(User.thinking_budget).where(User.id == ep.user_id))
+        ).scalar_one_or_none()
+        if thinking_budget is None:
+            thinking_budget = 2048
+    return _endpoint_dict(ep, kind, thinking_budget=thinking_budget)
 
 
 # ─── 同步查询（主应用 SessionLocal；供引擎同步上下文使用）────────
@@ -239,7 +251,14 @@ def _active_endpoint_sync(db, kind: str) -> dict[str, Any] | None:
     )
     if not ep:
         return None
-    return _endpoint_dict(ep, kind)
+    thinking_budget = 2048
+    if kind == "text":
+        from shared.models.user import User
+
+        user = db.get(User, ep.user_id)
+        if user is not None:
+            thinking_budget = user.thinking_budget
+    return _endpoint_dict(ep, kind, thinking_budget=thinking_budget)
 
 
 def fetch_active_text_endpoint_sync() -> dict[str, Any] | None:

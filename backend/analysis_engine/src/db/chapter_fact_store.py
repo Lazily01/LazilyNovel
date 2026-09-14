@@ -4,7 +4,7 @@ from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块�
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from shared.models.analyzer import AnalyzerChapterFact
+from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
 from src.db.database import async_session
 from src.models.chapter_fact import ChapterFact
 
@@ -156,27 +156,34 @@ async def get_all_scenes(novel_id: str) -> list[dict]:
     """Retrieve all scenes across all chapters for a novel.
 
     Returns a flat list of scene dicts, each augmented with ``chapter``
-    (the chapter_id).  Only chapters that have non-null ``scenes_json``
-    are included.  The list is ordered by chapter_id, then by the scene's
+    (the reader-facing chapter_num, not the database primary key). Only
+    chapters that have non-null ``scenes_json`` are included. The list is
+    ordered by chapter_num, then by the scene's
     original index within the chapter.
     """
     async with async_session() as session:
         rows = (
             await session.execute(
-                select(AnalyzerChapterFact.chapter_id, AnalyzerChapterFact.scenes_json)
+                select(AnalyzerChapter.chapter_num, AnalyzerChapterFact.scenes_json)
+                .join(
+                    AnalyzerChapter,
+                    (AnalyzerChapterFact.chapter_id == AnalyzerChapter.id)
+                    & (AnalyzerChapterFact.novel_id == AnalyzerChapter.novel_id),
+                )
                 .where(
                     AnalyzerChapterFact.novel_id == novel_id,
                     AnalyzerChapterFact.scenes_json.is_not(None),
                 )
-                .order_by(AnalyzerChapterFact.chapter_id)
+                .order_by(AnalyzerChapter.chapter_num)
             )
         ).all()
         out: list[dict] = []
-        for chapter_id, scenes in rows:
+        for chapter_num, scenes in rows:
             for idx, scene in enumerate(scenes):
-                scene["chapter"] = chapter_id
-                scene.setdefault("index", idx)
-                out.append(scene)
+                scene_with_chapter = dict(scene)
+                scene_with_chapter["chapter"] = chapter_num
+                scene_with_chapter.setdefault("index", idx)
+                out.append(scene_with_chapter)
         return out
 
 

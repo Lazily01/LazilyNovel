@@ -12,6 +12,7 @@ postgresql+asyncpg:// 以走 asyncpg 驱动。
 """
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
+from sqlalchemy.pool import NullPool
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from shared.config import settings
@@ -25,10 +26,12 @@ def _async_url(url: str) -> str:
     return url
 
 
-engine = create_async_engine(
-    _async_url(settings.database_url),
-    pool_pre_ping=True,
+_engine_options = (
+    {"poolclass": NullPool}
+    if settings.app_env == "test"
+    else {"pool_pre_ping": True}
 )
+engine = create_async_engine(_async_url(settings.database_url), **_engine_options)
 
 # ORM 会话工厂：引擎统一经 async_session 读写 analyzer_* 表。
 async_session = async_sessionmaker(engine, expire_on_commit=False)
