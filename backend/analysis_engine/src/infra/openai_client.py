@@ -179,10 +179,29 @@ def _get_cloud_semaphore() -> asyncio.Semaphore:
 class OpenAICompatibleClient:
     """Async client for OpenAI-compatible APIs."""
 
-    def __init__(self, base_url: str, api_key: str, model: str):
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        model: str,
+        max_output_tokens: int | None = None,
+        capabilities: dict | None = None,
+    ):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
+        # 端点探测出的能力数据（llm_endpoints.capabilities），未探测按 base_url 猜测
+        self.capabilities = capabilities
+        # 与 AnthropicClient 同源的上限钳制（OpenAI 兼容端点大多宽容，但严格
+        # 实现（vLLM/部分网关）对超限 max_tokens 同样 400）
+        from shared.constants import DEFAULT_MAX_OUTPUT_TOKENS_CAP
+        self.max_output_tokens = max_output_tokens or DEFAULT_MAX_OUTPUT_TOKENS_CAP
+
+    def _quirk(self, key: str):
+        """读服务商 quirk：capabilities 数据优先，回退 base_url 猜测（shared/llm/quirks）。"""
+        from shared.llm.quirks import resolve_quirk
+
+        return resolve_quirk(self.capabilities, self.base_url, key)
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -223,10 +242,12 @@ class OpenAICompatibleClient:
             {"role": "system", "content": system},
             {"role": "user", "content": prompt},
         ]
-        # Cap max_tokens to provider limit (DeepSeek: 8192, most others: 16384+)
+        # Cap max_tokens to provider limit（capabilities 数据优先，回退服务商猜测）
         effective_max = max_tokens
-        if "deepseek" in self.base_url.lower():
-            effective_max = min(max_tokens, 8192)
+        provider_cap = self._quirk("max_output_tokens")
+        if provider_cap:
+            effective_max = min(effective_max, int(provider_cap))
+        effective_max = min(effective_max, self.max_output_tokens)
         payload: dict = {
             "model": self.model,
             "messages": messages,
@@ -237,12 +258,11 @@ class OpenAICompatibleClient:
         if format is not None:
             # Some providers (Zhipu GLM, Yi) don't fully support response_format
             # and may hang or error. Only use it for known-compatible providers.
-            _RESPONSE_FORMAT_BLOCKLIST = ("bigmodel.cn", "lingyiwanwu.com")
-            if not any(blocked in self.base_url for blocked in _RESPONSE_FORMAT_BLOCKLIST):
+            if self._quirk("json_response_format"):
                 payload["response_format"] = {"type": "json_object"}
 
         # 火山方舟 doubao seed 系列默认深度思考，先想后答极慢。关闭 thinking 提速
-        if "volces.com" in self.base_url.lower():
+        if self._quirk("disable_thinking"):
             payload["thinking"] = {"type": "disabled"}
 
         sem = _get_cloud_semaphore()
@@ -330,7 +350,7 @@ class OpenAICompatibleClient:
             "stream": True,
         }
         # 火山方舟 doubao 深度思考关闭（与 generate 一致）
-        if "volces.com" in self.base_url.lower():
+        if self._quirk("disable_thinking"):
             payload["thinking"] = {"type": "disabled"}
 
         logger.debug("generate_stream() sending request to cloud API (no semaphore)")
