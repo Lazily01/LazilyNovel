@@ -1,5 +1,10 @@
 # 作品分析引擎（analysis_engine）运行时产物
-analysis_engine/data/
+# ⚠️ 必须用 data/* 而不是 data/ —— 父目录被忽略时其内部文件无法再用 ! 豁免
+#    （Git 规则）。review/ 下的别名 golden set 是人工审核产物，要入库。
+analysis_engine/data/*
+!analysis_engine/data/review/
+analysis_engine/data/review/*
+!analysis_engine/data/review/*_aliases.json
 analysis_engine/dist/
 
 # Python
