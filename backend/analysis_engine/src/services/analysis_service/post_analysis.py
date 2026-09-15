@@ -1,7 +1,14 @@
-"""Post-analysis background tasks (hierarchy rebuild, spatial completion)."""
+"""Post-analysis background task: hierarchy rebuild.
+
+注意：空间补全（spatial completion）**不在这里**。
+它是整条 post-analysis 里最重的一环 LLM 开销（最多 10 批 / 300s），
+2026-09-15 起已从「分析完成自动跑」改为「按需触发」——
+入口在地图页「智能重绘」，落到
+POST /api/analysis/novels/{novel_id}/world-structure/spatial-completion。
+本模块只保留零 LLM 的层级重建。
+"""
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-import asyncio
 import logging
 
 from .connection import manager
@@ -67,20 +74,3 @@ class PostAnalysisMixin:
                 novel_id, exc_info=True,
             )
 
-    async def _auto_spatial_completion(self, novel_id: str) -> None:
-        """Background task: run spatial completion after analysis finishes."""
-        try:
-            from src.services.spatial_completion_agent import SpatialCompletionAgent
-            agent = SpatialCompletionAgent(novel_id)
-            result = await asyncio.wait_for(agent.run(), timeout=300)
-            logger.info(
-                "Auto spatial completion for %s: %s",
-                novel_id, result.get("status", "unknown"),
-            )
-        except asyncio.TimeoutError:
-            logger.warning("Auto spatial completion timed out for %s (300s)", novel_id)
-        except Exception:
-            logger.warning(
-                "Auto spatial completion failed for %s (non-fatal)",
-                novel_id, exc_info=True,
-            )
