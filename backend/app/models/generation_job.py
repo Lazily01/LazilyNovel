@@ -32,8 +32,11 @@ class GenerationJob(Base):
     __tablename__ = "generation_jobs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # 不加 index=True：下方复合索引 ix_generation_jobs_user_created
+    # (user_id, created_at) 已按最左前缀覆盖所有 user_id 查询，单列索引纯属冗余。
+    # 而且迁移里从未创建过它，留着会让 test_alembic_smoke 报「迁移与模型漂移」。
     user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     kind: Mapped[GenerationJobKind] = mapped_column(
         Enum(GenerationJobKind, name="generation_job_kind"), nullable=False
