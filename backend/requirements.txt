@@ -46,16 +46,21 @@ httpx>=0.28.1,<1.0
 json-repair>=0.46.0
 
 # ─── 图像处理 ────────────────────────────────────────
-Pillow==11.2.1
+# [浮动] 11.2.1 命中 13 条 CVE（PYSEC-2026-2253/3451/3453~3456/3493~3496 等），
+# 全部在 12.3.0 修复。使用方为 matplotlib / reportlab / sentence-transformers。
+Pillow>=12.3.0,<13.0
 
 # ─── 鉴权 / 加密 ─────────────────────────────────────
 # passlib 负责 bcrypt 哈希；cryptography 负责 Fernet 加密 LLM API Key
 passlib[bcrypt]==1.7.4
 bcrypt==4.0.1
-cryptography==43.0.1
+# [浮动] 43.0.1（2024-09）命中 10 条 CVE，最高需 49.0.0（PYSEC-2026-3553/3554）；
+# 本地 .venv 实测跑在 50.0.0 且服务正常，故放开。
+cryptography>=49.0.0,<52.0
 
 # ─── 表单/文件上传（FastAPI 推荐） ──────────────────
-python-multipart==0.0.12
+# [浮动] 0.0.12 命中 7 条 CVE（PYSEC-2026-1851/1852/3036~3040），最高需 0.0.31
+python-multipart>=0.0.31,<0.1.0
 
 # ─── 电子书解析（epub / mobi / azw3 → 结构化章节） ──
 # EbookLib 读 epub 的 spine/manifest 结构拆章；mobi 库解包 mobi/azw3 为 epub。

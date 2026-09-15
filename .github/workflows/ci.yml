@@ -134,16 +134,18 @@ jobs:
           sys.exit(0 if run_startup_selfcheck() else 1)
           "
 
-      # 依赖漏洞审计：起步阶段不阻塞流水线（continue-on-error），
-      # 报告当前漏洞数，治理到 0 后移除 continue-on-error 转为硬门禁
+      # 依赖漏洞审计。
+      # 2026-09-15 转硬门禁：此前为 advisory（continue-on-error），条件是「治理到 0」。
+      # 首跑报 63 条漏洞 / 4 个包，已全部上浮到修复版本：
+      #   cryptography 43.0.1 -> >=49.0.0    pillow 11.2.1 -> >=12.3.0
+      #   python-multipart 0.0.12 -> >=0.0.31   pytest 8.3.3 -> >=9.0.3（连带 pytest-asyncio -> >=1.1）
+      # 干净 py3.12 venv 实测：pip-audit --strict 输出 "No known vulnerabilities found"，exit=0。
       - name: Pip-audit (dependency vulnerabilities)
         working-directory: backend
-        continue-on-error: true
         run: |
           source .venv/bin/activate
           pip install --quiet pip-audit
           pip-audit --strict
-          echo "NOTE: pip-audit is advisory only (continue-on-error). Fix findings, then make this step blocking."
 
       - name: Pytest
         working-directory: backend
