@@ -254,7 +254,7 @@ export default function OverviewPage() {
 
       {/* 右侧栏：档案目录 → 待办 → 结构骨架 → 文风画像 */}
       <div className="w-[300px] shrink-0 space-y-4">
-        <WorldDirectory novelId={novelId ?? ""} plannedPersons={desk.plannedPersons} analyzed={desk.analyzed} total={desk.total} />
+        <WorldDirectory novelId={novelId ?? ""} />
         <WorldTodos novelId={novelId ?? ""} plannedPersons={desk.plannedPersons} analyzed={desk.analyzed} total={desk.total} />
 
         {(overview?.skeleton?.length ?? 0) > 0 && (

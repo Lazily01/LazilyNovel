@@ -13,7 +13,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
-  BrainCircuit,
   Check,
   ChevronDown,
   FilePlus,

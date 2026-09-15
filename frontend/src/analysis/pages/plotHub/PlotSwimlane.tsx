@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Minus, Plus, RotateCcw, Search } from "lucide-react"
+import { Search } from "lucide-react"
 import { cn } from "../../lib/utils"
 
 /**
@@ -25,7 +25,6 @@ export interface SwimEvent {
 
 const TYPE_PALETTE = ["#10b981", "#3b82f6", "#ef4444", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4", "#84cc16", "#a8a29e"]
 const IMP_SIZE: Record<string, number> = { high: 11, medium: 8, low: 6 }
-const IMP_LABEL: Record<string, string> = { high: "重大", medium: "中等", low: "一般" }
 const LANE_H = 34
 const AXIS_H = 26
 const LABEL_W = 92

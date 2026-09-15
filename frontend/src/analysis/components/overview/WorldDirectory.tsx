@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ComponentType } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   ArrowRight,
@@ -10,10 +10,8 @@ import {
   Network,
   ShieldAlert,
   Users,
-  type ComponentType,
 } from "lucide-react"
 import { fetchNovel, fetchNovelStats, fetchPersons } from "../../api/client"
-import { listChapters } from "../../../lib/api/chapters"
 
 /**
  * 总概右侧栏：档案目录（跳页导航）+ 现在要处理。
@@ -131,9 +129,7 @@ function SideGroupLabel({ children }: { children: string }) {
   )
 }
 
-export function WorldDirectory({ novelId, plannedPersons, analyzed, total }: {
-  novelId: string; plannedPersons: number; analyzed: number; total: number
-}) {
+export function WorldDirectory({ novelId }: { novelId: string }) {
   const navigate = useNavigate()
   const go = (path: string) => navigate(`${path}/${novelId}`)
 

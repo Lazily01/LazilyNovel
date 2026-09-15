@@ -4,8 +4,8 @@ import { Loader2, Search, Tags } from "lucide-react"
 import {
   fetchEncyclopediaEntries,
   listEntityOverrides,
-  type EntityOverride,
 } from "../api/client"
+import type { EntityOverride } from "../api/types"
 import { useEntityCardStore } from "../stores/entityCardStore"
 import { EntityCardDrawer } from "@/components/entity-cards/EntityCardDrawer"
 import { cn } from "../lib/utils"

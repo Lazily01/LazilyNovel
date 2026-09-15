@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
-import ForceGraph2D, { type ForceGraphMethods } from "react-force-graph-2d"
+import ForceGraph2D, { type ForceGraphMethods, type LinkObject, type NodeObject } from "react-force-graph-2d"
 import {
-  ChevronDown,
   ChevronRight,
   GitFork,
   Loader2,
@@ -46,7 +45,7 @@ export default function PersonHubPage() {
   const { novelId } = useParams<{ novelId: string }>()
   const navigate = useNavigate()
   const {
-    chapterStart, chapterEnd, analyzedFirst, analyzedLast,
+    chapterStart, chapterEnd,
     setRange, setAnalyzedRange, resetForNovel,
   } = useChapterRangeStore()
   const focusPerson = useVisualizationFocusStore((s) => s.focusPerson)
@@ -67,7 +66,7 @@ export default function PersonHubPage() {
   const [profileLoading, setProfileLoading] = useState(false)
   const [lookView, setLookView] = useState<"first" | "evo">("first")
 
-  const graphRef = useRef<ForceGraphMethods | undefined>(undefined)
+  const graphRef = useRef<ForceGraphMethods<NodeObject<GraphNode>, LinkObject<GraphNode, GraphEdge>> | undefined>(undefined)
   const graphBoxRef = useRef<HTMLDivElement | null>(null)
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 })
 
@@ -138,7 +137,7 @@ export default function PersonHubPage() {
     fetchEntityProfile(novelId, selected, "person")
       .then((res) => {
         if (cancelled) return
-        setProfile(res && (res as PersonProfile).type === "person" ? (res as PersonProfile) : null)
+        setProfile(res && (res as unknown as PersonProfile).type === "person" ? (res as unknown as PersonProfile) : null)
       })
       .catch(() => { if (!cancelled) setProfile(null) })
       .finally(() => { if (!cancelled) setProfileLoading(false) })
@@ -172,7 +171,11 @@ export default function PersonHubPage() {
 
   const filteredNodes = useMemo(() => {
     const q = search.trim().toLowerCase()
-    const keep = visibleEdges.size > 0 ? new Set<string>() : null
+    // 只有用户主动隐藏了某类关系时才收敛节点。默认必须显示全部人物 ——
+    // 否则「没有任何关系边」的孤点会凭空从图上消失（名册里还看得见，图上却没有）。
+    // 注：这里原先是 visibleEdges.size（数组上没有 size，恒为 undefined），
+    // 于是这段收敛逻辑从来没生效过；改成按隐藏类别判定，语义才对得上。
+    const keep = hiddenCategories.size > 0 ? new Set<string>() : null
     if (keep) {
       for (const e of visibleEdges) {
         keep.add(typeof e.source === "string" ? e.source : e.source.id)
@@ -185,7 +188,7 @@ export default function PersonHubPage() {
         && !(n.aliases ?? []).some((a) => a.toLowerCase().includes(q))) return false
       return true
     })
-  }, [nodes, visibleEdges, search])
+  }, [nodes, visibleEdges, search, hiddenCategories])
 
   const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
 

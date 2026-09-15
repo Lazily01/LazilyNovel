@@ -61,7 +61,7 @@ export default function ScriptStudio({ onBack, onOpenScript }: Props) {
         } else if (ev.event === 'done') {
           toast.success('骨架五件套已生成并落盘');
         } else if (ev.event === 'error') {
-          setError(parseSseError(ev.data));
+          setError(parseSseError(typeof ev.data === 'string' ? ev.data : undefined));
         }
       }
     } catch (err) {
