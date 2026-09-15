@@ -13,7 +13,7 @@ import { ChevronLeft, Database, GitFork, History, Network, User, X } from "lucid
 import { fetchEntityProfile } from "@/api/client"
 import { AliasEditControls } from "@/components/entity-cards/AliasEditControls"
 import { fetchEncyclopediaEntries } from "@/api/client/encyclopedia"
-import type { EntityProfile, PersonProfile } from "@/api/types"
+import type { EntityProfile, ItemProfile, LocationProfile, OrgProfile, PersonProfile } from "@/api/types"
 
 export interface EntityModalTarget {
   type: "person" | "location" | "item" | "org"
@@ -62,14 +62,11 @@ function relationState(stages: { relation_type?: string }[]): string {
   return INTIMATE_TYPES.has(last) ? "亲密" : "稳定"
 }
 
-const AVATAR_COLORS = [
-  "linear-gradient(135deg,#1d4ed8,#3b82f6)",
-  "linear-gradient(135deg,#b45309,#f59e0b)",
-  "linear-gradient(135deg,#be185d,#ec4899)",
-  "linear-gradient(135deg,#0f766e,#14b8a6)",
-  "linear-gradient(135deg,#7c2d12,#c2410c)",
-  "linear-gradient(135deg,#334155,#64748b)",
-]
+/**
+ * 头像色板：纸墨暖色系，按名字哈希恒定（同一个人颜色永远一样）。
+ * 早先是蓝→亮蓝的双色渐变 —— 全弹窗唯一跳出暖纸体系的元素，也是最典型的 AI 味。
+ */
+const AVATAR_COLORS = ["#8a5a32", "#a8563a", "#8a6526", "#63703c", "#4f6b63", "#5f6a7d"]
 function pickColor(name: string): string {
   let h = 0
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 997
@@ -229,8 +226,20 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
   const visTl = tlExpanded ? tlGrouped : tlGrouped.slice(0, 3)
   const tlCount = person?.experiences?.length ?? 0
   const relCount = person?.relations?.length ?? 0
-  const stats = Object.entries((profile?.stats as Record<string, number>) ?? {})
+  const statsMap = (profile?.stats ?? {}) as Record<string, number>
+  const stats = Object.entries(statsMap)
   const personTabs = isPerson
+  const aliases = isPerson ? (person?.aliases ?? []) : []
+  /** 头部副标题用统计硬指标，替代原来那句对作者零信息量的「分析引擎 · 数据随章节同步」。 */
+  const metaLine = [
+    statsMap.chapter_count ? `出场 ${statsMap.chapter_count} 章` : "",
+    statsMap.first_chapter ? `首现第 ${statsMap.first_chapter} 章` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ")
+
+  // ── 非人物档案：后端早已备好关系数据（到访者/层级/事件/流转），此前前端一个都没接 ──
+  const nonPerson = profile && !isPerson ? (profile as LocationProfile | ItemProfile | OrgProfile) : null
 
   return (
     <div
@@ -253,22 +262,24 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                 <ChevronLeft size={16} />
               </button>
             )}
-            <span
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full font-display text-lg font-bold text-white"
-              style={{ background: pickColor(current) }}
-            >
+            <span className="pm-avatar" style={{ background: pickColor(current) }}>
               {(current || "?").slice(0, 1)}
             </span>
             <div className="min-w-0">
-              <div className="flex items-baseline gap-2">
-                <h2 className="pm-title">{current}</h2>
-                {person?.aliases && person.aliases.length > 0 && (
-                  <span className="pm-aliases">
-                    {person.aliases.map((a) => `「${a.name}」`).join(" ")}
-                  </span>
-                )}
-              </div>
-              <span className="pm-sub">{TYPE_LABEL[currentType]} · 分析引擎 · 数据随章节同步</span>
+              <h2 className="pm-title">{current}</h2>
+              <span className="pm-sub">
+                {TYPE_LABEL[currentType]}
+                {metaLine ? ` · ${metaLine}` : ""}
+              </span>
+              {aliases.length > 0 && (
+                <div className="pm-alias-row">
+                  {aliases.map((a) => (
+                    <span key={a.name} className="pm-alias">
+                      {a.name}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-1">
@@ -313,23 +324,26 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                 <>
                   {/* 档案 Tab */}
                   {tab === "bio" && (
-                    <div className="pm-grid2">
-                      <section className="pm-sec">
-                        <h3 className="pm-sec-t">外貌特征</h3>
-                        {person!.appearances.map((ap, i) => (
-                          <div key={i} className="pm-ap">
-                            <span className="pm-ch">{chLabel(ap.chapters?.[0])}</span>
-                            <p>{ap.description}</p>
-                          </div>
-                        ))}
-                        {person!.appearances.length === 0 && <p className="pm-empty">暂无外貌数据</p>}
-                      </section>
-                      <section className="pm-sec">
-                        <h3 className="pm-sec-t">能力</h3>
-                        {person!.abilities.length === 0 ? (
-                          <p className="pm-empty">暂无数据</p>
-                        ) : (
-                          Object.entries(
+                    <div className={person!.appearances.length > 0 && person!.abilities.length > 0 ? "pm-grid2" : "pm-grid1"}>
+                      {person!.appearances.length > 0 && (
+                        <section className="pm-sec">
+                          <h3 className="pm-sec-t">
+                            外貌特征 <span className="pm-sec-n">{person!.appearances.length} 次记载</span>
+                          </h3>
+                          {person!.appearances.map((ap, i) => (
+                            <div key={i} className="pm-ap">
+                              <span className="pm-ch">{chLabel(ap.chapters?.[0])}</span>
+                              <p>{ap.description}</p>
+                            </div>
+                          ))}
+                        </section>
+                      )}
+                      {person!.abilities.length > 0 && (
+                        <section className="pm-sec">
+                          <h3 className="pm-sec-t">
+                            能力 <span className="pm-sec-n">{person!.abilities.length} 条</span>
+                          </h3>
+                          {Object.entries(
                             person!.abilities.reduce<Record<string, PersonProfile["abilities"]>>((m, ab) => {
                               ;(m[ab.dimension ?? "能力"] ??= []).push(ab)
                               return m
@@ -346,9 +360,12 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                                 ))}
                               </p>
                             </div>
-                          ))
-                        )}
-                      </section>
+                          ))}
+                        </section>
+                      )}
+                      {person!.appearances.length === 0 && person!.abilities.length === 0 && (
+                        <p className="pm-empty">这条档案还没有抽到外貌或能力记载（正文里可能没写到，也可能还没跑分析）</p>
+                      )}
                     </div>
                   )}
 
@@ -518,40 +535,10 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                     </div>
                   )}
                 </>
-              ) : (
-                /* ── 地点/物品/组织：单页档案 ── */
-                <div className="pm-grid2">
-                  <section className="pm-sec">
-                    <h3 className="pm-sec-t">描述</h3>
-                    {(profile as unknown as { descriptions?: { chapter: number; description: string }[] }).descriptions?.length ? (
-                      (profile as unknown as { descriptions: { chapter: number; description: string }[] }).descriptions.map((d, i) => (
-                        <div key={i} className="pm-ap">
-                          <span className="pm-ch">{chLabel(d.chapter)}</span>
-                          <p>{d.description}</p>
-                        </div>
-                      ))
-                    ) : (
-                      <p className="pm-empty">暂无描述</p>
-                    )}
-                  </section>
-                  <section className="pm-sec">
-                    <h3 className="pm-sec-t">关联人物</h3>
-                    {entries.length === 0 ? (
-                      <p className="pm-empty">暂无关联信息</p>
-                    ) : (
-                      entries.slice(0, 6).map((e) => (
-                        <div key={e.name} className="pm-ap">
-                          <span className="pm-ch">{categoryLabel(e.category)}</span>
-                          <p>
-                            <b>{e.name}</b>：{e.definition.slice(0, 90)}
-                            {e.definition.length > 90 ? "…" : ""}
-                          </p>
-                        </div>
-                      ))
-                    )}
-                  </section>
-                </div>
-              )}
+              ) : nonPerson ? (
+                /* ── 地点/物品/组织：接后端真实关系数据（层级 / 到访者 / 事件 / 流转） ── */
+                <NonPersonProfile key={current} profile={nonPerson} onOpen={openEntity} entries={entries} />
+              ) : null}
             </>
           )}
         </div>
@@ -617,5 +604,347 @@ function RelGraph({
         </text>
       </svg>
     </div>
+  )
+}
+
+/** 到访者的章号 chip 上限：左侧已写明总章数，这里只做「哪几章」的快速印象。 */
+const CHAPTER_CHIP_CAP = 6
+
+function chapterChips(chapters: number[] = []) {
+  const shown = chapters.slice(0, CHAPTER_CHIP_CAP)
+  return (
+    <>
+      {shown.map((c, i) => (
+        <span key={`${c}-${i}`} className="pm-ch">
+          {c}
+        </span>
+      ))}
+      {chapters.length > shown.length && (
+        <span className="pm-ch pm-ch-more">+{chapters.length - shown.length}</span>
+      )}
+    </>
+  )
+}
+
+/**
+ * 非人物档案（地点 / 物品 / 组织）。
+ *
+ * 2026-09-15：此前这里只渲染两样东西 —— 「描述」（后端根本不给地点描述，永远空）
+ * 和「关联人物」（装的是百科条目堆料，还把自己列进去）。而真正的「关系」后端早就
+ * 备好了：地点的 visitors（谁到过这里、哪些章、是不是居民）、children（下辖）、
+ * events（这里发生过什么）；物品的 flow（谁 → 谁 · 哪一章）；组织的 member_events。
+ * 作者点开一个地点只看到「暂无描述」，感知就是「关系没做」。这版按类型接上真数据。
+ *
+ * 不做的：不硬造描述（数据里没有就是没有），无数据的板块不渲染、不留空块。
+ */
+function NonPersonProfile({
+  profile,
+  onOpen,
+  entries,
+}: {
+  profile: LocationProfile | ItemProfile | OrgProfile
+  onOpen: (name: string, type: EntityModalTarget["type"]) => void
+  entries: { name: string; category: string; definition: string }[]
+}) {
+  const [kidsExpanded, setKidsExpanded] = useState(false)
+  const [visitorsExpanded, setVisitorsExpanded] = useState(false)
+  const [eventsExpanded, setEventsExpanded] = useState(false)
+  const [flowsExpanded, setFlowsExpanded] = useState(false)
+
+  if (profile.type === "location") {
+    const children = profile.children ?? []
+    const siblings = profile.siblings ?? []
+    const kids = kidsExpanded ? children : children.slice(0, 12)
+    // 出场章数多的排前面：谁与这个地方关系最深，一眼可见
+    const visitors = [...(profile.visitors ?? [])].sort(
+      (a, b) => (b.chapters?.length ?? 0) - (a.chapters?.length ?? 0),
+    )
+    const shownVisitors = visitorsExpanded ? visitors : visitors.slice(0, 5)
+    const events = [...(profile.events ?? [])].sort((a, b) => a.chapter - b.chapter)
+    const shownEvents = eventsExpanded ? events : events.slice(0, 6)
+    const residentCount = visitors.filter((v) => v.is_resident).length
+
+    return (
+      <>
+        {profile.descriptions?.length > 0 && (
+          <section className="pm-sec">
+            <h3 className="pm-sec-t">描述</h3>
+            {profile.descriptions.map((d, i) => (
+              <div key={i} className="pm-ap">
+                <span className="pm-ch">{chLabel(d.chapter)}</span>
+                <p>{d.description}</p>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {(profile.parent || children.length > 0 || siblings.length > 0) && (
+          <section className="pm-sec">
+            <h3 className="pm-sec-t">
+              层级
+              <span className="pm-sec-n">
+                {profile.location_type || "地点"}
+                {profile.parent ? ` · 上级 ${profile.parent}` : " · 顶层"}
+              </span>
+            </h3>
+            {profile.parent && (
+              <div className="pm-rowline pm-rowline-gap">
+                <span className="pm-dim">上级</span>
+                <button className="pm-loc-chip" onClick={() => onOpen(profile.parent!, "location")}>
+                  {profile.parent}
+                </button>
+              </div>
+            )}
+            {children.length > 0 && (
+              <div className="pm-rowline pm-rowline-gap">
+                <span className="pm-dim">下辖 {children.length}</span>
+                <div className="pm-chips">
+                  {kids.map((c) => (
+                    <button key={c} className="pm-loc-chip" onClick={() => onOpen(c, "location")}>
+                      {c}
+                    </button>
+                  ))}
+                  {children.length > kids.length && (
+                    <button className="pm-loc-chip pm-loc-chip-more" onClick={() => setKidsExpanded(true)}>
+                      +{children.length - kids.length}
+                    </button>
+                  )}
+                  {kidsExpanded && children.length > 12 && (
+                    <button className="pm-loc-chip pm-loc-chip-more" onClick={() => setKidsExpanded(false)}>
+                      收起
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            {siblings.length > 0 && (
+              <div className="pm-rowline pm-rowline-gap">
+                <span className="pm-dim">同层 {siblings.length}</span>
+                <div className="pm-chips">
+                  {siblings.slice(0, 8).map((s) => (
+                    <button key={s} className="pm-loc-chip" onClick={() => onOpen(s, "location")}>
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {visitors.length > 0 && (
+          <section className="pm-sec">
+            <h3 className="pm-sec-t">
+              到过这里的人
+              <span className="pm-sec-n">
+                居民 {residentCount} · 到访 {visitors.length - residentCount}
+              </span>
+            </h3>
+            {shownVisitors.map((v) => (
+              <div key={v.name} className="pm-rowline pm-rowline-row">
+                <button className="pm-name-btn" onClick={() => onOpen(v.name, "person")}>
+                  {v.name}
+                </button>
+                <span className={`pm-badge ${v.is_resident ? "pm-badge-res" : "pm-badge-vis"}`}>
+                  {v.is_resident ? "居民" : "到访"}
+                </span>
+                <span className="pm-dim">{v.chapters?.length ?? 0} 章</span>
+                <div className="pm-chips">{chapterChips(v.chapters)}</div>
+              </div>
+            ))}
+            {visitors.length > shownVisitors.length && (
+              <div className="pm-loadmore">
+                <button onClick={() => setVisitorsExpanded(true)}>
+                  展开全部（{visitors.length}）▾
+                </button>
+              </div>
+            )}
+            {visitorsExpanded && visitors.length > 5 && (
+              <div className="pm-loadmore">
+                <button onClick={() => setVisitorsExpanded(false)}>收起（回到前 5）▴</button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {events.length > 0 && (
+          <section className="pm-sec">
+            <h3 className="pm-sec-t">
+              发生过的事
+              <span className="pm-sec-n">{events.length} 条 · 按章</span>
+            </h3>
+            {shownEvents.map((ev, i) => (
+              <div key={`${ev.chapter}-${i}`} className="pm-ap">
+                <span className="pm-ch">{chLabel(ev.chapter)}</span>
+                <p>
+                  {ev.type && <span className="pm-tl-type">{ev.type}</span>}
+                  {ev.summary}
+                </p>
+              </div>
+            ))}
+            {events.length > shownEvents.length && (
+              <div className="pm-loadmore">
+                <button onClick={() => setEventsExpanded(true)}>展开全部（{events.length}）▾</button>
+              </div>
+            )}
+            {eventsExpanded && events.length > 6 && (
+              <div className="pm-loadmore">
+                <button onClick={() => setEventsExpanded(false)}>收起（回到前 6）▴</button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {visitors.length === 0 && events.length === 0 && children.length === 0 && (
+          <p className="pm-empty">
+            这个地点还没有抽到层级、到访者或事件（正文里可能没写到，也可能还没跑分析）
+          </p>
+        )}
+      </>
+    )
+  }
+
+  if (profile.type === "item") {
+    const flows = [...(profile.flow ?? [])].sort((a, b) => a.chapter - b.chapter)
+    const shownFlows = flowsExpanded ? flows : flows.slice(0, 8)
+    const related = profile.related_items ?? []
+    return (
+      <>
+        {flows.length > 0 && (
+          <section className="pm-sec">
+            <h3 className="pm-sec-t">
+              流转
+              <span className="pm-sec-n">{profile.item_type || "物品"} · 谁 → 谁 · 哪一章</span>
+            </h3>
+            {shownFlows.map((f, i) => (
+              <div key={`${f.chapter}-${i}`} className="pm-ap">
+                <span className="pm-ch">{chLabel(f.chapter)}</span>
+                <div className="pm-flow-body">
+                  <div className="pm-flow">
+                    <span className="pm-ref">{f.actor || "?"}</span>
+                    {f.recipient && (
+                      <>
+                        <span className="pm-arrow">→</span>
+                        <span className="pm-ref">{f.recipient}</span>
+                      </>
+                    )}
+                    {f.action && <span className="pm-tl-type">{f.action}</span>}
+                  </div>
+                  {f.description && <p>{f.description}</p>}
+                </div>
+              </div>
+            ))}
+            {flows.length > shownFlows.length && (
+              <div className="pm-loadmore">
+                <button onClick={() => setFlowsExpanded(true)}>展开全部（{flows.length}）▾</button>
+              </div>
+            )}
+            {flowsExpanded && flows.length > 8 && (
+              <div className="pm-loadmore">
+                <button onClick={() => setFlowsExpanded(false)}>收起（回到前 8）▴</button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {related.length > 0 && (
+          <section className="pm-sec">
+            <h3 className="pm-sec-t">
+              关联物品
+              <span className="pm-sec-n">同一场景出现</span>
+            </h3>
+            <div className="pm-chips">
+              {related.map((r) => (
+                <button key={r} className="pm-loc-chip" onClick={() => onOpen(r, "item")}>
+                  {r}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {entries.length > 0 && (
+          <section className="pm-sec">
+            <h3 className="pm-sec-t">相关条目</h3>
+            {entries.slice(0, 4).map((e) => (
+              <div key={e.name} className="pm-ap">
+                <span className="pm-ch">{categoryLabel(e.category)}</span>
+                <p>
+                  <b>{e.name}</b>：{e.definition.slice(0, 90)}
+                  {e.definition.length > 90 ? "…" : ""}
+                </p>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {flows.length === 0 && related.length === 0 && (
+          <p className="pm-empty">
+            这件物品还没有抽到流转或关联物品（只在章节里被提到过，没有经手记录）
+          </p>
+        )}
+      </>
+    )
+  }
+
+  const memberEvents = [...(profile.member_events ?? [])].sort((a, b) => a.chapter - b.chapter)
+  const orgRelations = profile.org_relations ?? []
+  return (
+    <>
+      {memberEvents.length > 0 && (
+        <section className="pm-sec">
+          <h3 className="pm-sec-t">
+            成员变动
+            <span className="pm-sec-n">{profile.org_type || "组织"} · {memberEvents.length} 条</span>
+          </h3>
+          {memberEvents.slice(0, 8).map((m, i) => (
+            <div key={`${m.chapter}-${i}`} className="pm-ap">
+              <span className="pm-ch">{chLabel(m.chapter)}</span>
+              <p>
+                <button className="pm-name-btn pm-name-btn-inline" onClick={() => onOpen(m.member, "person")}>
+                  {m.member}
+                </button>
+                {m.role ? `（${m.role}）` : ""}
+                {m.action ? ` ${m.action}` : ""}
+                {m.description ? `：${m.description}` : ""}
+              </p>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {orgRelations.length > 0 && (
+        <section className="pm-sec">
+          <h3 className="pm-sec-t">组织关系</h3>
+          {orgRelations.slice(0, 8).map((r, i) => (
+            <div key={`${r.chapter}-${i}`} className="pm-ap">
+              <span className="pm-ch">{chLabel(r.chapter)}</span>
+              <p>
+                <b>{r.other_org}</b>：{r.relation_type}
+              </p>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {entries.length > 0 && (
+        <section className="pm-sec">
+          <h3 className="pm-sec-t">相关条目</h3>
+          {entries.slice(0, 4).map((e) => (
+            <div key={e.name} className="pm-ap">
+              <span className="pm-ch">{categoryLabel(e.category)}</span>
+              <p>
+                <b>{e.name}</b>：{e.definition.slice(0, 90)}
+                {e.definition.length > 90 ? "…" : ""}
+              </p>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {memberEvents.length === 0 && orgRelations.length === 0 && (
+        <p className="pm-empty">这个组织还没有抽到成员变动或组织关系</p>
+      )}
+    </>
   )
 }
