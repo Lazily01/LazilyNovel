@@ -2,9 +2,13 @@
  * Anonymous local usage event tracker.
  * Events are stored in local SQLite only — never uploaded.
  *
- * 注意：不存在 tracking_enabled 这个开关（前后端都没有）。原注释声称
- * "Respects the tracking_enabled setting" 是错的，已改成事实描述。
- * 事件只落本地 SQLite、从不上传，因此没有开关也不构成隐私问题。
+ * 关于 tracking_enabled 开关（2026-09-15 更正）：
+ * 这个开关**是存在的**，由后端强制：`/api/analysis/usage/track` 会先查
+ * `app_settings.tracking_enabled`（默认 true），为 false 时直接返回
+ * `{ok: false, reason: "tracking_disabled"}` 且不落库；配套还有
+ * GET/PUT `/api/analysis/usage/tracking-enabled`。
+ * 因此前端**不需要**自己判断这个开关 —— 只管发，后端会拦。
+ * （此前本文件的注释断言「前后端都没有这个开关」，与后端实现相反，已改正。）
  *
  * 埋点端点挂在 /api/analysis/usage/track（与 client.ts 的 getBase() 一致）。
  */
