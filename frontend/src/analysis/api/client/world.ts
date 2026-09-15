@@ -95,23 +95,6 @@ export function rebuildHierarchy(
   })()
 }
 
-export function applyHierarchyChanges(
-  novelId: string,
-  changes: { location: string; new_parent: string | null }[],
-  locationTiers?: Record<string, string>,
-): Promise<{
-  status: string
-  old_parent_count: number
-  new_parent_count: number
-  root_count: number
-  roots: string[]
-}> {
-  return apiFetch(`/novels/${novelId}/world-structure/apply-hierarchy-changes`, {
-    method: "POST",
-    body: JSON.stringify({ changes, location_tiers: locationTiers }),
-  })
-}
-
 export function spatialCompletion(
   novelId: string,
   onProgress?: (message: string) => void,
