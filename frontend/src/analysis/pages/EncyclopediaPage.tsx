@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState } from "react"
 import { useParams } from "react-router-dom"
 import { Loader2, Search, Tags } from "lucide-react"
 import {
+  deleteEntityOverride,
   fetchEncyclopediaEntries,
   listEntityOverrides,
 } from "../api/client"
 import type { EntityOverride } from "../api/types"
 import { useEntityCardStore } from "../stores/entityCardStore"
 import { EntityCardDrawer } from "@/components/entity-cards/EntityCardDrawer"
+import { MyEditsPanel } from "../components/shared/MyEditsPanel"
 import { cn } from "../lib/utils"
 
 /**
@@ -18,7 +20,7 @@ import { cn } from "../lib/utils"
  * - 排序：出场最多（默认）/ 首次出现 / 最近出现 / 名称分组（首字分组）；
  * - 分类收敛：六个固定类 + 我的修正；「世界观」「更多分类」收进右上工具位；
  * - 详情走 EntityCardDrawer（openEntityCard，与旧版同一出口）；
- * - 世界结构重建工具不在本页——它已由「地图」页承载。
+ * - 世界结构重建工具不在本页——2026-09-15 起地图页已并入「世界工作台」，重建在那儿。
  */
 type Cat = "all" | "person" | "location" | "item" | "org" | "concept" | "overrides"
 type Sort = "first" | "count" | "recent" | "name"
@@ -40,14 +42,6 @@ const CAT_META: Record<string, { label: string; color: string }> = {
   org: { label: "组织", color: "#8b5cf6" },
   concept: { label: "概念", color: "#ec4899" },
 }
-const OVERRIDE_LABELS: Record<string, string> = {
-  alias_merge: "别名合并",
-  alias_split: "别名拆分",
-  entity_rename: "实体改名",
-  concept_rename: "概念改名",
-  concept_recategory: "概念重分类",
-  concept_delete: "概念删除",
-}
 // 精选层阈值（出场章数下限）
 const FEATURED_MIN = { person: 9, location: 5, concept: 10, item: 0, org: 0 } as const
 
@@ -57,6 +51,7 @@ export default function EncyclopediaPage() {
 
   const [entries, setEntries] = useState<Entry[]>([])
   const [overrides, setOverrides] = useState<EntityOverride[]>([])
+  const [overridesFailed, setOverridesFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [cat, setCat] = useState<Cat>("all")
@@ -76,11 +71,37 @@ export default function EncyclopediaPage() {
       if (cancelled) return
       if (en.status === "fulfilled") setEntries(en.value.entries)
       else setError("百科数据加载失败")
-      if (ov.status === "fulfilled") setOverrides(ov.value.overrides)
+      if (ov.status === "fulfilled") {
+        setOverrides(ov.value.overrides)
+        setOverridesFailed(false)
+      } else {
+        // 取数失败必须留痕：否则「我的修正」会显示空态，把加载失败谎报成没有数据。
+        setOverrides([])
+        setOverridesFailed(true)
+      }
       setLoading(false)
     })
     return () => { cancelled = true }
   }, [novelId])
+
+  /** 撤销一条人工修正。失败向上抛，由 MyEditsPanel 统一提示。 */
+  const undoOverride = async (id: number) => {
+    if (!novelId) return
+    await deleteEntityOverride(novelId, id)
+    setOverrides((prev) => prev.filter((o) => o.id !== id))
+  }
+
+  /**
+   * 修正记录里只有名字、没有实体类型（见 EntityOverride.override_json），
+   * 而 openCard 需要 (name, type) —— 类型从百科条目表反查。
+   * 查不到说明该实体已不在百科里（典型是已删除的概念），此时不打开：
+   * 弹一个必然 404 的档案比什么都不做更糟。
+   */
+  const openEntityByName = (name: string) => {
+    const hit = entries.find((e) => e.name === name)
+    if (!hit) return
+    openEntityCard(name, hit.type as "person" | "location" | "item" | "org")
+  }
 
   const catCount = useMemo(() => {
     const m: Record<string, number> = { all: entries.length, person: 0, location: 0, item: 0, org: 0, concept: 0 }
@@ -256,7 +277,12 @@ export default function EncyclopediaPage() {
 
       {/* 我的修正视图 */}
       {cat === "overrides" ? (
-        <OverridesList overrides={overrides} />
+        <MyEditsPanel
+          overrides={overrides}
+          loadFailed={overridesFailed}
+          onUndo={undoOverride}
+          onOpenEntity={openEntityByName}
+        />
       ) : (
         <>
           {/* 排序行 */}
@@ -390,31 +416,5 @@ function EntryCard({ e, featured, onOpen }: {
   )
 }
 
-// ─── 我的修正列表 ───────────────────────────────────────────────────────────
-function OverridesList({ overrides }: { overrides: EntityOverride[] }) {
-  if (overrides.length === 0) {
-    return (
-      <p className="rounded-xl border border-dashed border-[var(--c-border)] px-4 py-6 text-center text-sm text-stone-400">
-        还没有人工修正记录。在地图页的世界结构编辑器里合并别名、改名后，记录会出现在这里。
-      </p>
-    )
-  }
-  return (
-    <div className="overflow-hidden rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)]">
-      {overrides.map((o, i) => (
-        <div key={o.id} className={cn(
-          "flex items-center gap-3 px-4 py-2.5 text-xs",
-          i !== overrides.length - 1 && "border-b border-dashed border-[var(--c-border)]",
-        )}>
-          <span className="shrink-0 rounded-full bg-[var(--c-surface-soft)] px-2 py-px text-[10px] text-stone-500">
-            {OVERRIDE_LABELS[o.override_type] ?? o.override_type}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-stone-700">
-            {o.override_json.canonical ?? o.override_json.members?.join("、") ?? o.override_key}
-          </span>
-          <span className="shrink-0 text-[10px] text-stone-400">{o.created_at?.slice(0, 10)}</span>
-        </div>
-      ))}
-    </div>
-  )
-}
+// 「我的修正」列表见 components/shared/MyEditsPanel —— 2026-09-15，
+// 本页原有的只读 OverridesList 被它取代（它多一条逐条撤销的能力）。

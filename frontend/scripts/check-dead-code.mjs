@@ -45,14 +45,6 @@ const ALLOWLIST = new Map([
     "同上，PrintingView 的文案与数据处理",
   ],
   [
-    "src/analysis/components/shared/MyEditsPanel.tsx",
-    "接入中的新功能：override「我的编辑」面板，对应 WorldHubPage 的『待接：编辑模式（override 沙盒）』。编辑模式接通后请从本表移除",
-  ],
-  [
-    "src/analysis/components/person/PersonPickerModal.tsx",
-    "待确认处置：2026-09-13 93106a9『世界观档案统一为居中弹窗』后失去入口。其两步式（弹列表→选人→进档案）疑似已被 PersonHubPage 的一步式取代；若确认废弃，请删除文件并从本表移除",
-  ],
-  [
     "src/analysis/components/visualization/NovelMapGL.tsx",
     "未接入的 WebGL 地图渲染器。原先是靠 MapPage 里一行**被注释掉的 import**（『WebGL renderer — hidden until stable』）在可达性图里挂着的；2026-09-15 MapPage 下线后暴露为死模块。启用或正式废弃时请从本表移除。",
   ],
