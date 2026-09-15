@@ -153,7 +153,12 @@ async def _stage_init(ctx: _RebuildState) -> AsyncIterator[str]:
                 if _ln and _ln not in loc_types:
                     loc_types[_ln] = _loc.get("type", "")
     except Exception:
-        pass
+        # 静默吞掉会让图层判定悄悄退化成「只靠名字关键词」——不报错，但结果变差。
+        # 至少留一条 warning，别让退化无声无息（本项目高发「静默失效」）。
+        logger.warning(
+            "重建：读取 chapter_facts 构建地点类型表失败，图层判定将退回关键词检测（novel=%s）",
+            novel_id, exc_info=True,
+        )
 
     for loc_name in all_loc_names:
         if ("location_layer", loc_name) in agent._overridden_keys:

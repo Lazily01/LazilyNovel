@@ -89,6 +89,52 @@ class PostprocessMixin:
             logger.warning("All relations filtered! Sample: %s", sample)
         return filtered
 
+    def _merge_completed_relations(
+        self,
+        existing: list[dict],
+        new_relations: list[dict],
+    ) -> tuple[list[dict], int]:
+        """把本次 LLM 结果**并入**已有关系，返回 (合并后的列表, 实际新增条数)。
+
+        为什么必须合并而不是覆盖：`completed_spatial_relations` 有第二个写入者 ——
+        层级重建的骨架路径（`world_structure/rebuild.py` 的 skeleton_directions）
+        会 **append** 方位锚定到同一字段。此前 `run()` 里用 `=` 整体赋值，而
+        赋值来源只含本次 LLM 推断的结果，于是**每跑一次补全就把骨架写入的方位整体丢掉**
+        （注释写着 "Persist results"，行为却是丢弃 —— 典型静默丢数据）。
+
+        去重键与骨架路径保持一致：`(source, target, value)`。
+
+        截断：对**合并后的全集**按 confidence 排序取前 MAX_COMPLETED_RELATIONS
+        （与合并前同一策略，只是作用域从「本次结果」扩到「全量」）。
+        """
+        merged: list[dict] = list(existing)
+        seen: set[tuple[str, str, str]] = {
+            (r.get("source", ""), r.get("target", ""), r.get("value", "")) for r in merged
+        }
+        for r in new_relations:
+            item = {
+                "source": r.get("source", ""),
+                "target": r.get("target", ""),
+                "relation_type": r.get("relation_type", ""),
+                "value": r.get("value", ""),
+                "confidence": r.get("confidence", "medium"),
+                "evidence_chapters": r.get("evidence_chapters", []),
+            }
+            key = (item["source"], item["target"], item["value"])
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(item)
+
+        added = len(merged) - len(existing)
+
+        if len(merged) > MAX_COMPLETED_RELATIONS:
+            conf_rank = {"high": 3, "medium": 2, "low": 1}
+            merged.sort(key=lambda x: conf_rank.get(x.get("confidence", "medium"), 0), reverse=True)
+            merged = merged[:MAX_COMPLETED_RELATIONS]
+
+        return merged, added
+
     def _find_unassigned_locations(self, ws, loc_context: dict) -> list[str]:
         """Find locations still on overworld that might belong to a different layer."""
         unassigned = []
