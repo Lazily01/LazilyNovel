@@ -21,7 +21,6 @@ import {
   Globe2,
   LayoutDashboard,
   ListTree,
-  Map,
   Users,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -49,10 +48,12 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: "世界设定",
+    // 2026-09-15：原「地图」tab 已下线 —— MapPage 的能力（图层/图例/质检/筛选/
+    // 冲突/导出/智能重绘/层级对比/编辑模式/编辑世界/实体卡/GeoMap/人物轨迹/
+    // 空间描写）已全部并入世界工作台，两个页面不再重复。
     items: [
       { key: "hub", label: "世界工作台", path: "/hub", icon: Globe2 },
       { key: "encyclopedia", label: "百科", path: "/encyclopedia", icon: BookMarked },
-      { key: "map", label: "地图", path: "/map", icon: Map },
     ],
   },
   {

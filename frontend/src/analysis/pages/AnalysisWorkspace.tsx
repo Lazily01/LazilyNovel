@@ -32,7 +32,6 @@ const AnalysisPage = lazy(() => import('@/pages/AnalysisPage'));
 const OverviewPage = lazy(() => import('@/pages/OverviewPage'));
 const EncyclopediaPage = lazy(() => import('@/pages/EncyclopediaPage'));
 const PlotHubPage = lazy(() => import('@/pages/PlotHubPage'));
-const MapPage = lazy(() => import('@/pages/MapPage'));
 const WorldHubPage = lazy(() => import('@/pages/WorldHubPage'));
 const PersonHubPage = lazy(() => import('@/pages/PersonHubPage'));
 const FactionsPage = lazy(() => import('@/pages/FactionsPage'));
@@ -41,9 +40,9 @@ import { GroupPage, type GroupTab } from '@/components/overview/GroupPage';
 
 /* 栏目聚合页 Tab 定义（世界观导航 5 大栏目，子视图页内切换） */
 /* 人物组已升级为 PersonHubPage 三栏工作台（/persons、/graph 均直达），不再走 GroupPage。 */
+/* 2026-09-15：地图组下线 —— MapPage 的能力已全部并入 WorldHubPage（/hub），此处仅余百科。 */
 const WORLD_TABS: GroupTab[] = [
   { key: 'encyclopedia', label: '百科', component: EncyclopediaPage },
-  { key: 'map', label: '地图', component: MapPage },
 ];
 /* 剧情组已升级为 PlotHubPage 三栏工作台（/foreshadowing、/conflicts、/timeline 均直达），不再走 GroupPage。 */
 const ChapterMapPage = lazy(() => import('@/pages/ChapterMapPage'));
@@ -93,7 +92,7 @@ export default function AnalysisWorkspace({ novelId, onBack, onOpenChapter, init
           <Route path="/persons/:novelId" element={<SuspenseWrapper><PersonHubPage /></SuspenseWrapper>} />
           <Route path="/graph/:novelId" element={<SuspenseWrapper><PersonHubPage /></SuspenseWrapper>} />
           <Route path="/encyclopedia/:novelId" element={<SuspenseWrapper><GroupPage tabs={WORLD_TABS} initial="encyclopedia" /></SuspenseWrapper>} />
-          <Route path="/map/:novelId" element={<SuspenseWrapper><GroupPage tabs={WORLD_TABS} initial="map" /></SuspenseWrapper>} />
+          {/* 2026-09-15：/map 已下线，能力并入 /hub（WorldHubPage）。全仓无指向此路径的链接。 */}
           {/* 世界工作台：百科/地图/图谱三栏合一（v1 壳） */}
           <Route path="/hub/:novelId" element={<SuspenseWrapper><WorldHubPage /></SuspenseWrapper>} />
           {/* 剧情工作台：伏笔/冲突/时间线三合一 */}
