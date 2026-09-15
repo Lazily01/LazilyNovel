@@ -40,6 +40,8 @@ import { EntityCardDrawer } from "../components/entity-cards/EntityCardDrawer"
 import { WorldStructureEditor } from "../components/visualization/WorldStructureEditor"
 import { TIER_LABELS } from "../components/visualization/worldStructureEditor/constants"
 import { mapDecor } from "../lib/mapDecor"
+import { recordTabVisit } from "../lib/tabTracking"
+import { trackEvent } from "../lib/tracker"
 import { errorMessage } from "../../lib/errors"
 import { cn } from "../lib/utils"
 import { exportMapToPng } from "./mapPage/exportMap"
@@ -55,7 +57,7 @@ import { RebuildProgressDialog } from "./mapPage/RebuildProgressDialog"
  *     章节是过滤器，不做 N 张并列章节地图）
  * 右：选中地点详情，只回答两个问题——
  *     ① 这个地方的情况（层级/所属/百科）
- *     ② 这里发生过什么（geography_context 按章给事件文本）
+ *     ② 这里发生过什么（geography_context：location 类=地点描写、spatial 类=空间描写）
  *     轨迹视图下切换为「当前站 + 逐站时间线」
  *
  * 取数纪律（2026-09-13 性能修复）：
@@ -64,7 +66,12 @@ import { RebuildProgressDialog } from "./mapPage/RebuildProgressDialog"
  *   只在地图角落转小圈，绝不整页重挂载；
  * - 同一 [起,止] 范围去重：首屏「无参全量 → store 吸附」不触发第二次请求。
  *
- * 待接：编辑模式（override 沙盒）、诊断抽屉、智能重绘。
+ * 2026-09-15：地图页（MapPage，原 /map）全线并入本页，导航「地图」项与 /map 路由下线。
+ * 接手的能力：智能重绘 / 层级对比 / 导出 PNG / 图层切换 / 地图质检 / 冲突标记 /
+ * 提及筛选 / 编辑模式与 override 保存 / 编辑世界 / 实体卡片 / GeoMap / 时间线联动。
+ * 原「待接：编辑模式（override 沙盒）、诊断抽屉、智能重绘」中的编辑模式与智能重绘已完成；
+ * **诊断抽屉仍未接**（无对应组件，属未实现功能，而非漏接线）。
+ * 「我的修正」列表不在此页 —— 它在百科页（components/shared/MyEditsPanel）。
  */
 type ViewMode = "map" | "list" | "trajectory"
 
@@ -103,6 +110,12 @@ export default function WorldHubPage() {
   /** 换章节时的软加载：旧图保持显示，仅地图角落转圈 */
   const [mapRefreshing, setMapRefreshing] = useState(false)
   const [view, setView] = useState<ViewMode>("map")
+  /**
+   * 首屏加载文案分两段（2026-09-15 从 MapPage 接回）。
+   * 诚实说明：首屏只有**一个**请求，所以这不是真实进度，而是「等了多久」的提示 ——
+   * 超过 800ms 才切到第二段，避免一闪而过；第二段只在慢加载时出现，用来解释为什么慢。
+   */
+  const [loadStage, setLoadStage] = useState<"fetch" | "aggregate">("fetch")
   const [search, setSearch] = useState("")
   const [tierFilter, setTierFilter] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
@@ -240,6 +253,25 @@ export default function WorldHubPage() {
   }, [novelId])
 
   useEffect(() => { resetForNovel(novelId ?? "") }, [novelId, resetForNovel])
+
+  // ── 埋点（2026-09-15：MapPage 下线后迁到此处，否则 view_map 断流）──
+  // 每次进入世界工作台最多上报一次：地图是默认视图，若按「切到 map 就上报」计数，
+  // 列表↔地图来回切会把它刷成噪声。
+  const mapTrackedRef = useRef(false)
+  useEffect(() => {
+    if (view !== "map" || mapTrackedRef.current) return
+    mapTrackedRef.current = true
+    recordTabVisit("map")
+    trackEvent("view_map")
+  }, [view])
+
+  // 首屏加载文案：超 800ms 才切第二段（快加载时不该闪一下）
+  useEffect(() => {
+    if (!initialLoading) return
+    setLoadStage("fetch")
+    const t = setTimeout(() => setLoadStage("aggregate"), 800)
+    return () => clearTimeout(t)
+  }, [initialLoading])
 
   const locs = mapData?.locations ?? []
 
@@ -576,10 +608,31 @@ export default function WorldHubPage() {
   }, [novelId, rebuilding])
 
   if (initialLoading) {
-    return <div className="flex h-64 items-center justify-center text-stone-400"><Loader2 className="animate-spin" /></div>
+    return (
+      <div
+        className="flex h-64 flex-col items-center justify-center gap-2.5 text-stone-400"
+        role="status"
+        aria-live="polite"
+      >
+        <Loader2 className="animate-spin" />
+        <p className="text-sm">
+          {loadStage === "fetch" ? "加载地图数据…" : "聚合地点与轨迹…"}
+        </p>
+        {loadStage === "aggregate" && (
+          <p className="text-[11px] text-stone-400">
+            首次打开需生成地形与层级布局，可能要几秒
+          </p>
+        )}
+      </div>
+    )
   }
   if (initialError || !mapData) {
-    return <div className="flex h-64 items-center justify-center text-sm text-stone-400">{initialError ?? "暂无数据"}</div>
+    return (
+      <div className="flex h-64 flex-col items-center justify-center gap-1.5 text-sm text-stone-400">
+        <p>{initialError ?? "暂无数据"}</p>
+        <p className="text-[11px]">完成章节分析后，地点与轨迹会在这里生成地图</p>
+      </div>
+    )
   }
 
   const rangeLabel = `${chapterStart}–${chapterEnd} 章`
