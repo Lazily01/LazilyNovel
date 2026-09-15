@@ -16,6 +16,13 @@ on:
 
 permissions:
   contents: read
+  # 必需：dorny/paths-filter 在 PR 事件下用 GitHub API 列 PR 改动文件
+  # （日志里的 `Invoking listFiles(pull_number: ...)`），需要 pull-requests: read。
+  # 缺这一行时该调用返回 403「Resource not accessible by integration」，
+  # changes job 7 秒即失败，下游 job 全部 skip —— 表现为「PR 上 CI 永远红」。
+  # push 事件不受影响（那条路径走本地 git diff，不调 API）。
+  # 2026-09-15 实测：PR 触发的 47 次 run 全部因这一行缺失而失败，0 次成功。
+  pull-requests: read
 
 # 同分支新推送自动取消仍在跑的旧 CI，省配额也加快反馈
 concurrency:
