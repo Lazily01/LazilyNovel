@@ -69,6 +69,13 @@ beautifulsoup4==4.12.3
 # 锁版本：2.x 小版本会改事件形状（如 FunctionToolResultEvent 字段），升级需跑 e2e 契约测试
 pydantic-ai==2.22.0
 
+# ─── 图算法（层级重建的 Edmonds 求解器）────────────────────
+# edmonds_resolver.py 在**模块级** import networkx（用 maximum_spanning_arborescence）。
+# 此前一直漏声明：本地 .venv 手动装过 3.6.1 所以没暴露，只在 CI 的干净环境里
+# 表现为 ModuleNotFoundError。注意 startup self-check 抓不到它 —— 自检对引擎模块
+# 只做 AST 路径解析（延迟导入），不真正执行 import，属该类问题的盲区。
+networkx>=3.4,<4.0
+
 # ─── 本地 Embedding（LLM 端点连通性测试用，中文 BGE-M3）────────
 # 仅在 embedding_provider=local 时需要（~2GB，含 torch），已移出主依赖以加速 CI/部署：
 #   需要本地向量化时手动安装：pip install sentence-transformers==3.3.1
