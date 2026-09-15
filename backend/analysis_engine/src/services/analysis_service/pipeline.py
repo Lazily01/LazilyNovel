@@ -828,16 +828,33 @@ class PipelineMixin:
 
         # Auto-trigger post-analysis pipeline (non-fatal, independent background tasks)
         if final_status in ("completed", "completed_with_errors"):
-            # 1. Hierarchy rebuild (Edmonds, no LLM, <1s) — must run before spatial
+            # 1. Hierarchy rebuild (Edmonds, no LLM, <1s) —— 保持自动。
+            #    它是世界观/地图骨架的唯一来源，纯算法、零 LLM 成本、亚秒级，
+            #    自动跑是对的（用户不该为看一棵层级树付出等待）。
             asyncio.create_task(
                 self._auto_rebuild_hierarchy(novel_id),
                 name=f"auto-rebuild-{novel_id}",
             )
-            # 2. Spatial completion (LLM, ~60-300s)
-            asyncio.create_task(
-                self._auto_spatial_completion(novel_id),
-                name=f"spatial-completion-{novel_id}",
-            )
+            # 2. Spatial completion —— 2026-09-15 起改为「按需」，不再随分析自动触发。
+            #
+            #    为什么停：它是整条 post-analysis 里唯一的重 LLM 环节
+            #    （最多 MAX_LLM_BATCHES=10 批 × PAIRS_PER_BATCH=10，每批 timeout≥180s，
+            #    整体被 wait_for 截在 300s），而它服务的只是地图的「空间关系」增强视图。
+            #    用不到地图的人，每次分析都在为这笔 LLM 账单付费。
+            #
+            #    为什么零损失：按需入口本来就存在，且就在真正需要它的那个页面上 ——
+            #      MapPage「智能重绘」= rebuildHierarchy → spatialCompletion → 重载地图
+            #      → POST /api/analysis/novels/{novel_id}/world-structure/spatial-completion
+            #        (SSE 进度流，见 src/api/routes/world_structure/routes.py:276)
+            #    该入口比原来的自动路径还完整：有 SSE 进度、有异常兜底，
+            #    且完成后会 delete_layer_layouts() 失效布局缓存（自动路径缺这一步）。
+            #    两条路径本就重复，去掉自动那条不减少任何能力。
+            #
+            #    要恢复自动：取消下面三行注释即可。
+            # asyncio.create_task(
+            #     self._auto_spatial_completion(novel_id),
+            #     name=f"spatial-completion-{novel_id}",
+            # )
 
 
 def _count_orphan_roots(structure: WorldStructure) -> int:
