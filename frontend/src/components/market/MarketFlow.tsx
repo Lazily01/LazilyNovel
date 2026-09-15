@@ -1087,6 +1087,7 @@ function CandidatesStep({
     initPlanParams(initial?.candidates?.[0], benchVol),
   );
   const [planPhase, setPlanPhase] = useState<PlanGenPhase>('idle');
+  /** 失败的真实原因（拦截/欠费/超时…），交给 PlanGenPanel 在 error 态展示 */
   const [planError, setPlanError] = useState<string | null>(null);
   const [planLabel, setPlanLabel] = useState('');
   const [planChars, setPlanChars] = useState(0);
@@ -1483,6 +1484,7 @@ function CandidatesStep({
                   chars={planChars}
                   outline={planOutline}
                   entering={entering}
+                  errorMessage={planError}
                   onEnter={handleEnterStory}
                   onCancel={() => planAbort.current?.abort()}
                 />

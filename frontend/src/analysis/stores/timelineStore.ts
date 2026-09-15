@@ -38,6 +38,7 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   autoCollapseLow: true,
   minSwimlaneEvents: 5,
   scrollTop: 0,
+  spanHighlight: null,
 
   setFilterTypes: (types) => set({ filterTypes: types }),
   setFilterImportance: (v) => set({ filterImportance: v }),

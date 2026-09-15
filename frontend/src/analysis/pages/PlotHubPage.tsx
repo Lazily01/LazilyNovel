@@ -22,6 +22,37 @@ import { cn } from "../lib/utils"
  */
 type ViewMode = "swim" | "ridge"
 
+/** 地点一致性冲突：一个地点可能同时有多条（后端返回 dict[name] -> list）。 */
+type LocationConflict = { type: string; severity: string; description: string; chapters: number[] }
+const SEVERITY_RANK: Record<string, number> = { 严重: 0, 一般: 1, 提示: 2 }
+const severityRank = (s: string) => SEVERITY_RANK[s] ?? 1
+
+/** 章节范围文案：单章不写破折号。 */
+function chapterRange(chs: number[] = []): string {
+  if (chs.length === 0) return "—"
+  const a = Math.min(...chs)
+  const b = Math.max(...chs)
+  return a === b ? `${a}` : `${a}–${b}`
+}
+
+/**
+ * 视图 tab。两个分支（泳道全宽 / 山脉三栏）各自 early return，tab 必须共用一份实现：
+ * 上一版两处各写一遍，泳道那份把选中态写死成「泳道恒选中」，既让 tsc 报出
+ * `view === "swim"` 恒假的死比较，真到山脉视图时也容易再漂移。
+ */
+function ViewTabs({ view, onSwitch }: { view: ViewMode; onSwitch: (v: ViewMode) => void }) {
+  return (
+    <div className="wb-tabs" role="tablist" aria-label="剧情视图">
+      <button role="tab" aria-selected={view === "swim"} className={cn("wb-tab", view === "swim" && "on")} onClick={() => onSwitch("swim")}>
+        <Network size={12} /> 泳道时间线
+      </button>
+      <button role="tab" aria-selected={view === "ridge"} className={cn("wb-tab", view === "ridge" && "on")} onClick={() => onSwitch("ridge")}>
+        <Rows3 size={12} /> 伏笔山脉
+      </button>
+    </div>
+  )
+}
+
 type TimelineEvent = {
   chapter: number
   summary: string
@@ -45,12 +76,12 @@ export default function PlotHubPage() {
   const { novelId } = useParams<{ novelId: string }>()
   const navigate = useNavigate()
   const {
-    chapterStart, chapterEnd, analyzedFirst, analyzedLast,
+    chapterStart, chapterEnd, analyzedLast,
     setAnalyzedRange, resetForNovel,
   } = useChapterRangeStore()
 
   const [foreshadows, setForeshadows] = useState<ForeshadowingItem[]>([])
-  const [conflicts, setConflicts] = useState<Record<string, { type: string; severity: string; description: string; chapters: number[] }>>({})
+  const [conflicts, setConflicts] = useState<Record<string, LocationConflict[]>>({})
   const [events, setEvents] = useState<TimelineEvent[]>([])
   const [swimlanes, setSwimlanes] = useState<Record<string, string[]>>({})
   const [initialLoading, setInitialLoading] = useState(true)
@@ -59,6 +90,8 @@ export default function PlotHubPage() {
   const [search, setSearch] = useState("")
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "paid_off">("all")
   const [selectedFs, setSelectedFs] = useState<string | null>(null)
+  /** 左栏展开中冲突的地点名（点一下就地看全部冲突，不再点了没反应） */
+  const [openConflict, setOpenConflict] = useState<string | null>(null)
   const [modalEvents, setModalEvents] = useState<{ ch: number; evs: TimelineEvent[] } | null>(null)
   const setSpanHighlight = useTimelineStore((st) => st.setSpanHighlight)
   const spanHighlight = useTimelineStore((st) => st.spanHighlight)
@@ -192,14 +225,7 @@ export default function PlotHubPage() {
     return (
       <div className="flex h-[calc(100vh-130px)] min-h-[520px] flex-col gap-3 p-3">
         <header className="flex shrink-0 flex-wrap items-center gap-3">
-          <div className="wb-tabs" role="tablist" aria-label="剧情视图">
-            <button role="tab" aria-selected className="wb-tab on" onClick={() => setView("swim")}>
-              <Network size={12} /> 泳道时间线
-            </button>
-            <button role="tab" aria-selected={false} className="wb-tab" onClick={() => setView("ridge")}>
-              <Rows3 size={12} /> 伏笔山脉
-            </button>
-          </div>
+          <ViewTabs view={view} onSwitch={setView} />
           <p className="text-[11px] text-stone-400">伏笔 {foreshadows.length} 条 · 冲突 {conflictList.length} 条 · 切「伏笔山脉」看跨度视角</p>
         </header>
         <main className="wb-card min-h-0 flex-1 overflow-hidden">
@@ -219,14 +245,7 @@ export default function PlotHubPage() {
     <div className="flex h-[calc(100vh-130px)] min-h-[520px] flex-col gap-3 p-3">
       {/* 头部：视图 tab + 章节范围 + 搜索 */}
       <header className="flex shrink-0 flex-wrap items-center gap-3">
-        <div className="wb-tabs" role="tablist" aria-label="剧情视图">
-          <button role="tab" aria-selected={view === "swim"} className={cn("wb-tab", view === "swim" && "on")} onClick={() => setView("swim")}>
-            <Network size={12} /> 泳道时间线
-          </button>
-          <button role="tab" aria-selected={view === "ridge"} className={cn("wb-tab", view === "ridge" && "on")} onClick={() => setView("ridge")}>
-            <Rows3 size={12} /> 伏笔山脉
-          </button>
-        </div>
+        <ViewTabs view={view} onSwitch={setView} />
         <p className="text-[11px] text-stone-400">第 {chapterStart}–{chapterEnd} 章 · 伏笔 {foreshadows.length} 条 · 冲突 {conflictList.length} 条</p>
         <label className="ml-auto flex w-56 items-center gap-2 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-emerald-600/30">
           <Search size={13} className="shrink-0 text-stone-400" />
@@ -292,12 +311,40 @@ export default function PlotHubPage() {
                 本书暂未发现人物、时间与设定的冲突。写完新章节后从总概「现在要处理」运行一致性检查。
               </p>
             ) : (
-              conflictList.map(([name, c]) => (
-                <button key={name} onClick={() => pickForeshadow(null)} className="mt-1 block w-full rounded-lg border border-[var(--c-border)] px-2.5 py-1.5 text-left transition hover:border-[var(--c-danger)]">
-                  <span className="block truncate text-xs font-semibold text-stone-800">{name}</span>
-                  <span className="block truncate text-[10.5px] text-stone-400">{c.type} · 第 {c.chapters[0]}–{c.chapters[c.chapters.length - 1]} 章</span>
-                </button>
-              ))
+              conflictList.map(([name, list]) => {
+                const worst = [...list].sort((a, b) => severityRank(a.severity) - severityRank(b.severity))[0]
+                const open = openConflict === name
+                return (
+                  <div key={name} className="mt-1">
+                    <button
+                      onClick={() => setOpenConflict(open ? null : name)}
+                      aria-expanded={open}
+                      className="block w-full rounded-lg border border-[var(--c-border)] px-2.5 py-1.5 text-left transition hover:border-[var(--c-danger)]"
+                    >
+                      <span className="block truncate text-xs font-semibold text-stone-800">
+                        {name}
+                        {list.length > 1 && (
+                          <span className="ml-1 text-[10px] font-normal text-stone-400">{list.length} 条</span>
+                        )}
+                      </span>
+                      <span className="block truncate text-[10.5px] text-stone-400">
+                        {worst.severity} · {worst.type} · 第 {chapterRange(worst.chapters)} 章
+                      </span>
+                    </button>
+                    {open && (
+                      <div className="mt-1 space-y-1.5 rounded-lg border border-dashed border-[var(--c-border)] bg-[var(--c-surface-soft)] px-2.5 py-2">
+                        {list.map((c, i) => (
+                          <div key={i} className="text-[11px] leading-relaxed">
+                            <span className="font-semibold text-stone-700">{c.severity} · {c.type}</span>
+                            <span className="text-stone-400"> · 第 {chapterRange(c.chapters)} 章</span>
+                            <p className="text-stone-500">{c.description}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )
+              })
             )}
           </div>
         </nav>

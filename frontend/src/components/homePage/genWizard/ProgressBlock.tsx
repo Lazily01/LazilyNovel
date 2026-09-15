@@ -28,6 +28,9 @@ function fmtElapsed(sec: number): string {
 export function ProgressBlock({ title, hint, progress, indeterminate, onAbort, abortLabel }: Props) {
   const pct = progress === undefined ? undefined : Math.round(Math.min(progress, 100));
   const starting = pct !== undefined && pct < 5;
+  // 两个调用口径等价：显式 indeterminate（“本流没有真实总量”），
+  // 或后端压根没上报进度（不传 progress）。两者都不允许显示假百分比。
+  const showIndeterminate = indeterminate === true || pct === undefined;
   // 已用时：挂载即计时，长任务（1-3 分钟）里给用户一个时间锚点
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
@@ -41,7 +44,7 @@ export function ProgressBlock({ title, hint, progress, indeterminate, onAbort, a
       {title && <div className="font-display text-base font-bold text-stone-800">{title}</div>}
       <p className="mt-2 text-xs text-stone-400">{hint}</p>
       <div className="mt-6 w-full max-w-sm">
-        {pct === undefined ? (
+        {showIndeterminate ? (
           <div className="h-2 w-full overflow-hidden rounded-full bg-stone-100">
             <div className="indeterminate-bar h-full w-1/3 rounded-full bg-gradient-to-r from-emerald-400 to-emerald-500" />
           </div>
@@ -54,7 +57,7 @@ export function ProgressBlock({ title, hint, progress, indeterminate, onAbort, a
           </div>
         )}
         <div className="mt-1.5 text-[11px] font-medium text-stone-400">
-          {pct === undefined
+          {showIndeterminate
             ? `已用时 ${fmtElapsed(elapsed)}`
             : starting ? '正在构思中…' : `已完成 ${pct}%`}
         </div>

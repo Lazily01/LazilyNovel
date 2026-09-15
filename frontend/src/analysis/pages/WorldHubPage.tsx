@@ -52,7 +52,6 @@ export default function WorldHubPage() {
   const { novelId } = useParams<{ novelId: string }>()
   const {
     chapterStart, chapterEnd,
-    analyzedFirst, analyzedLast,
     setRange, setAnalyzedRange, resetForNovel,
   } = useChapterRangeStore()
 
