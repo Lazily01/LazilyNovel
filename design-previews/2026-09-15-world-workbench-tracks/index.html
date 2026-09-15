@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>世界工作台 · 人物轨迹 + 地理上下文接入方案 — 预览</title>
+<style>
+  :root {
+    --c-bg: #f6f2e9;
+    --c-surface: #fdfcf7;
+    --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf;
+    --c-text: #23211d;
+    --c-text-soft: #6b6557;
+    --c-text-faint: #a89e86;
+    --c-brand: #10b981;
+    --c-brand-deep: #047857;
+    --c-brand-faint: #ecfdf5;
+    --c-new: #b45309;
+    --c-new-faint: #fffbeb;
+    --c-new-line: #f0c97a;
+    --radius: 8px;
+    --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+    --font-sans: 'PingFang SC', 'HarmonyOS Sans', 'Inter', system-ui, sans-serif;
+    --font-mono: ui-monospace, 'SF Mono', monospace;
+    --shadow-sm: 0 1px 2px 0 rgb(35 33 29 / 0.05);
+    --shadow-md: 0 4px 8px -2px rgb(35 33 29 / 0.07);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans); background: var(--c-bg); color: var(--c-text);
+    font-size: 14px; line-height: 1.6; -webkit-font-smoothing: antialiased;
+  }
+  .icon { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7;
+          fill: none; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+  .page { max-width: 1320px; margin: 20px auto 60px; padding: 0 24px; }
+
+  /* ── 方案说明条 ── */
+  .brief {
+    background: var(--c-new-faint); border: 1px solid var(--c-new-line); border-radius: var(--radius);
+    padding: 12px 16px; margin-bottom: 16px; font-size: 13px; color: var(--c-text-soft);
+  }
+  .brief b { color: var(--c-new); font-weight: 550; }
+  .brief .tag {
+    display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 4px;
+    background: var(--c-new); color: #fff; margin-right: 6px; vertical-align: 1px;
+  }
+
+  /* ── 头部 ── */
+  .wb-head { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; }
+  .wb-head h1 { font-family: var(--font-display); font-size: 24px; font-weight: 600; line-height: 1.35; }
+  .seg {
+    display: inline-flex; background: var(--c-surface); border: 1px solid var(--c-border);
+    border-radius: var(--radius); padding: 2px; margin-left: 10px; gap: 2px;
+  }
+  .seg button {
+    font-family: var(--font-sans); font-size: 13px; letter-spacing: 0.02em;
+    border: none; background: none; padding: 5px 14px; border-radius: 6px;
+    color: var(--c-text-soft); cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .seg button:hover { background: var(--c-surface-soft); }
+  .seg button.active { background: var(--c-brand); color: #fff; font-weight: 550; }
+  .seg button.active.new { background: var(--c-new); }
+  .seg button:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: 1px; }
+  .seg button[disabled] { color: var(--c-text-faint); cursor: not-allowed; opacity: .6; }
+  .seg .new-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--c-new); flex-shrink: 0; }
+  .seg button.active .new-dot { background: #fff; }
+  .search {
+    margin-left: auto; display: flex; align-items: center; gap: 8px;
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius);
+    padding: 6px 12px; width: 220px; color: var(--c-text-faint);
+  }
+  .search input {
+    border: none; outline: none; background: none; font-family: var(--font-sans);
+    font-size: 13px; color: var(--c-text); width: 100%;
+  }
+  .search:focus-within { outline: 2px solid var(--c-brand-deep); outline-offset: 1px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-sans);
+    font-size: 13px; letter-spacing: 0.02em; padding: 6px 13px; border-radius: var(--radius);
+    border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text);
+    cursor: pointer; line-height: 1.5;
+  }
+  .btn:hover { background: var(--c-surface-soft); }
+  .btn:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: 2px; }
+  .btn-edit { border-color: var(--c-brand); color: var(--c-brand-deep); background: var(--c-brand-faint); }
+
+  /* ── 三栏 ── */
+  .wb {
+    display: grid; grid-template-columns: 250px minmax(0, 1fr) 310px; gap: 14px;
+    align-items: stretch;
+  }
+  .col {
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius);
+    box-shadow: var(--shadow-sm); display: flex; flex-direction: column; min-height: 620px;
+    overflow: hidden;
+  }
+  .col-title {
+    font-size: 12px; letter-spacing: 0.06em; color: var(--c-text-faint);
+    padding: 12px 14px 8px; display: flex; align-items: center; gap: 8px; flex-shrink: 0;
+  }
+  .col-title .n { margin-left: auto; letter-spacing: 0; }
+  .col-body { flex: 1; overflow-y: auto; min-height: 0; }
+
+  /* 左：层级树 */
+  .layer-block { padding: 0 8px 10px; }
+  .layer-name {
+    font-size: 12px; color: var(--c-brand-deep); letter-spacing: 0.04em;
+    display: flex; align-items: center; gap: 6px; margin: 8px 6px 4px;
+  }
+  .layer-name .badge {
+    font-size: 11px; color: var(--c-text-faint); letter-spacing: 0; margin-left: auto;
+  }
+  .tree-row {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+    padding: 5px 8px; border-radius: 6px; border: none; background: none;
+    font-family: var(--font-sans); font-size: 13px; color: var(--c-text);
+    cursor: pointer; text-align: left;
+  }
+  .tree-row:hover { background: var(--c-surface-soft); }
+  .tree-row:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: -2px; }
+  .tree-row.selected { background: var(--c-brand-faint); color: var(--c-brand-deep); font-weight: 550; }
+  .tree-row .caret { color: var(--c-text-faint); flex-shrink: 0; width: 12px; }
+  .tree-row .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-text-faint); flex-shrink: 0; }
+  .tree-row .tier-tag { margin-left: auto; font-size: 11px; color: var(--c-text-faint); letter-spacing: 0.01em; }
+  .indent-1 { padding-left: 20px; }
+  .indent-2 { padding-left: 34px; }
+  .indent-3 { padding-left: 48px; }
+
+  /* 左：人物列表（轨迹模式） */
+  .person-row {
+    display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+    padding: 8px 10px; border-radius: 6px; border: none; background: none;
+    font-family: var(--font-sans); font-size: 13px; color: var(--c-text); cursor: pointer;
+  }
+  .person-row:hover { background: var(--c-surface-soft); }
+  .person-row:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: -2px; }
+  .person-row.selected { background: var(--c-new-faint); color: var(--c-new); font-weight: 550; }
+  .person-row .av {
+    width: 24px; height: 24px; border-radius: 50%; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--c-surface-soft); color: var(--c-text-soft);
+    font-size: 12px; font-family: var(--font-display);
+  }
+  .person-row.selected .av { background: var(--c-new); color: #fff; }
+  .person-row .cnt { margin-left: auto; font-size: 11px; color: var(--c-text-faint); letter-spacing: 0; }
+  .person-row.selected .cnt { color: var(--c-new); }
+
+  /* 中：地图 */
+  .map-col { position: relative; }
+  .map-canvas { flex: 1; position: relative; min-height: 560px; }
+  .map-canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+  /* 底：播放条 */
+  .playbar {
+    position: absolute; left: 50%; transform: translateX(-50%); bottom: 14px;
+    display: flex; align-items: center; gap: 12px;
+    background: var(--c-text); color: #f3ede0; border-radius: 999px;
+    padding: 7px 16px; font-size: 13px; box-shadow: var(--shadow-md); white-space: nowrap;
+  }
+  .playbar button {
+    border: none; background: none; color: #f3ede0; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-sans);
+    font-size: 13px; padding: 2px 6px; border-radius: 6px;
+  }
+  .playbar button:hover { background: rgb(255 255 255 / 0.12); }
+  .playbar input[type=range] { width: 190px; accent-color: var(--c-brand); }
+  .playbar .sp { color: #a89e86; }
+  .speed { display: inline-flex; border: 1px solid rgb(255 255 255 / 0.22); border-radius: 6px; overflow: hidden; }
+  .speed button { border-radius: 0; font-size: 11px; padding: 2px 8px; }
+  .speed button.on { background: var(--c-brand); color: #fff; }
+
+  /* 右：详情 */
+  .detail-sec { padding: 0 16px 14px; }
+  .detail-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 4px; flex-wrap: wrap; }
+  .detail-head h2 { font-family: var(--font-display); font-size: 19px; font-weight: 600; line-height: 1.4; }
+  .badge {
+    font-size: 11px; letter-spacing: 0.02em; padding: 1px 8px; border-radius: 999px;
+    background: var(--c-surface-soft); color: var(--c-text-soft); white-space: nowrap;
+  }
+  .badge-tier { background: var(--c-brand-faint); color: var(--c-brand-deep); }
+  .badge-new { background: var(--c-new); color: #fff; }
+  .crumb { font-size: 12px; color: var(--c-text-faint); padding: 0 16px 10px; }
+  .detail-kv { display: flex; gap: 8px; font-size: 13px; line-height: 1.7; }
+  .detail-kv .k { color: var(--c-text-soft); min-width: 56px; flex-shrink: 0; }
+  .detail-desc { font-size: 13px; color: var(--c-text-soft); }
+  .sec-head {
+    font-size: 12px; letter-spacing: 0.06em; color: var(--c-text-faint);
+    margin: 16px 0 8px; display: flex; align-items: center; gap: 8px;
+  }
+  .sec-head::after { content: ''; flex: 1; height: 1px; background: var(--c-border); }
+  .hist-item {
+    display: flex; gap: 8px; font-size: 12px; color: var(--c-text-soft);
+    padding: 6px 0; border-bottom: 1px dashed var(--c-border); line-height: 1.5;
+  }
+  .hist-item:last-child { border-bottom: none; }
+  .hist-item .who { color: var(--c-text); white-space: nowrap; }
+
+  /* 右：地理描写（新增） */
+  .geo-box {
+    border: 1px solid var(--c-new-line); background: var(--c-new-faint);
+    border-radius: var(--radius); padding: 10px 12px;
+  }
+  .geo-item { font-size: 12px; line-height: 1.6; color: var(--c-text-soft); padding: 5px 0; }
+  .geo-item + .geo-item { border-top: 1px dashed var(--c-new-line); }
+  .geo-item .ch {
+    font-family: var(--font-mono); font-size: 11px; color: var(--c-new);
+    background: #fef3c7; border-radius: 4px; padding: 0 5px; margin-right: 6px;
+  }
+  .geo-item .q { color: var(--c-text); }
+
+  /* 右：轨迹当前站 */
+  .traj-now {
+    border: 1px solid var(--c-new-line); background: var(--c-new-faint);
+    border-radius: var(--radius); padding: 12px 14px;
+  }
+  .traj-now .big { font-family: var(--font-display); font-size: 20px; font-weight: 600; }
+  .traj-now .meta { font-size: 12px; color: var(--c-text-soft); margin-top: 2px; }
+  .steps { margin-top: 4px; }
+  .step {
+    display: flex; align-items: flex-start; gap: 9px; padding: 3px 0;
+    font-size: 12px; color: var(--c-text-soft); cursor: pointer;
+    opacity: .45; transition: opacity .18s;
+  }
+  .step.on, .step.done { opacity: 1; }
+  .step .rail { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
+  .step .pt { width: 9px; height: 9px; border-radius: 50%; background: var(--c-border); margin-top: 3px; }
+  .step.done .pt { background: var(--c-brand); }
+  .step.on .pt { background: var(--c-new); box-shadow: 0 0 0 3px var(--c-new-faint); }
+  .step .bar { width: 1px; height: 16px; background: var(--c-border); }
+  .step .loc { color: var(--c-text); }
+  .step.on .loc { color: var(--c-new); font-weight: 550; }
+  .step .ch { font-family: var(--font-mono); font-size: 11px; color: var(--c-text-faint); margin-left: 4px; }
+
+  /* 视图切换 */
+  body[data-view="map"] .only-traj { display: none !important; }
+  body[data-view="list"] .only-traj { display: none !important; }
+  body[data-view="traj"] .only-map { display: none !important; }
+  body:not([data-view="traj"]) .playbar { display: none; }
+  body:not([data-view="traj"]) #trajLayer { display: none; }
+
+  /* ── 改动说明 ── */
+  .changes { margin-top: 22px; }
+  .changes h2 { font-family: var(--font-display); font-size: 17px; font-weight: 600; margin-bottom: 10px; }
+  .changes ol { margin-left: 20px; font-size: 13px; color: var(--c-text-soft); line-height: 1.9; }
+  .changes code {
+    font-family: var(--font-mono); font-size: 12px; background: var(--c-surface-soft);
+    padding: 1px 5px; border-radius: 4px; color: var(--c-text);
+  }
+  .changes .pill {
+    font-size: 11px; padding: 1px 7px; border-radius: 4px; margin-right: 6px;
+    background: var(--c-new); color: #fff;
+  }
+  .changes .pill.keep { background: var(--c-brand); }
+  .changes .pill.cut { background: var(--c-text-faint); }
+
+  @media (max-width: 1080px) {
+    .wb { grid-template-columns: 210px minmax(0, 1fr); }
+    .col-right { display: none; }
+  }
+</style>
+</head>
+<body data-view="map">
+<div class="page">
+
+  <div class="brief">
+    <span class="tag">方案</span>
+    把地图页（MapPage）仅剩的两个独占功能接进世界工作台：<b>人物轨迹</b> → 头部视图 tab；
+    <b>地理上下文</b> → 右栏「地点详情」并改为按选中地点过滤。接完 MapPage 即可下线。
+    <br>
+    <span style="color:var(--c-text-faint);">点「轨迹」标签切换视图，播放条能真的跑；左栏可切人物（孙悟空、唐僧有完整数据，其余为示意）。</span>
+  </div>
+
+  <header class="wb-head">
+    <h1>世界</h1>
+    <div class="seg" role="tablist" aria-label="视图切换">
+      <button class="active" role="tab" aria-selected="true" data-view="map">
+        <svg class="icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M9 3 3 5v16l6-2 6 2 6-2V3l-6 2Z"/><path d="M9 3v16M15 5v16"/></svg>
+        地图
+      </button>
+      <button role="tab" aria-selected="false" data-view="list">
+        <svg class="icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+        列表
+      </button>
+      <button role="tab" aria-selected="false" data-view="traj">
+        <span class="new-dot"></span>
+        <svg class="icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M3 19h4l4-9 4 5 6-11"/></svg>
+        轨迹
+      </button>
+      <button role="tab" aria-selected="false" disabled title="关系图视图下一步接入">
+        <svg class="icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="10" cy="18" r="3"/><path d="M8.5 7.5 15 8M8 10l1.5 5"/></svg>
+        关系图
+      </button>
+    </div>
+    <label class="search">
+      <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><circle cx="11" cy="11" r="7"/><path d="m21 21-4-4"/></svg>
+      <input type="search" placeholder="搜索地点、物品、组织…" aria-label="搜索世界实体">
+    </label>
+    <button class="btn btn-edit">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+      编辑模式
+    </button>
+    <button class="btn">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+      诊断
+    </button>
+  </header>
+
+  <div class="wb">
+
+    <!-- ═══ 左栏 ═══ -->
+    <nav class="col" aria-label="左侧导航">
+      <!-- 地图/列表模式：层级树 -->
+      <div class="col-body only-map" style="padding-bottom:10px;">
+        <p class="col-title">层级树<span class="n">11 处</span></p>
+        <div class="layer-block">
+          <p class="layer-name">天界<span class="badge">celestial</span></p>
+          <button class="tree-row"><span class="caret"></span><span class="dot"></span>天庭<span class="tier-tag">界</span></button>
+          <button class="tree-row indent-1"><span class="caret"></span><span class="dot"></span>蟠桃园<span class="tier-tag">场所</span></button>
+          <button class="tree-row indent-1"><span class="caret"></span><span class="dot"></span>兜率宫<span class="tier-tag">场所</span></button>
+
+          <p class="layer-name">人间界<span class="badge">overworld</span></p>
+          <button class="tree-row"><span class="caret"></span><span class="dot"></span>东胜神洲<span class="tier-tag">洲</span></button>
+          <button class="tree-row indent-1 selected"><span class="caret"></span><span class="dot"></span>花果山<span class="tier-tag">山</span></button>
+          <button class="tree-row indent-2"><span class="caret"></span><span class="dot"></span>水帘洞<span class="tier-tag">洞府</span></button>
+          <button class="tree-row indent-1"><span class="caret"></span><span class="dot"></span>傲来国<span class="tier-tag">国</span></button>
+          <button class="tree-row"><span class="caret"></span><span class="dot"></span>西牛贺洲<span class="tier-tag">洲</span></button>
+          <button class="tree-row indent-1"><span class="caret"></span><span class="dot"></span>灵台方寸山<span class="tier-tag">山</span></button>
+          <button class="tree-row indent-1"><span class="caret"></span><span class="dot"></span>五行山<span class="tier-tag">山</span></button>
+          <button class="tree-row"><span class="caret"></span><span class="dot"></span>南赡部洲<span class="tier-tag">洲</span></button>
+          <button class="tree-row indent-1"><span class="caret"></span><span class="dot"></span>长安城<span class="tier-tag">城</span></button>
+
+          <p class="layer-name">冥界<span class="badge">underworld</span></p>
+          <button class="tree-row"><span class="caret"></span><span class="dot"></span>幽冥界<span class="tier-tag">界</span></button>
+        </div>
+      </div>
+
+      <!-- 轨迹模式：人物列表 -->
+      <div class="col-body only-traj" style="padding-bottom:10px;">
+        <p class="col-title">人物<span class="n">按轨迹长度</span></p>
+        <div class="layer-block">
+          <button class="person-row selected" data-person="孙悟空"><span class="av">悟</span>孙悟空<span class="cnt">9 站</span></button>
+          <button class="person-row" data-person="唐僧"><span class="av">唐</span>唐僧<span class="cnt">7 站</span></button>
+          <button class="person-row" data-person="猪八戒"><span class="av">猪</span>猪八戒<span class="cnt">—</span></button>
+          <button class="person-row" data-person="沙悟净"><span class="av">沙</span>沙悟净<span class="cnt">—</span></button>
+          <button class="person-row" data-person="白龙马"><span class="av">龙</span>白龙马<span class="cnt">—</span></button>
+        </div>
+        <p class="col-title" style="padding-top:6px;">为什么放这</p>
+        <div style="padding:0 14px 10px; font-size:12px; color:var(--c-text-faint); line-height:1.7;">
+          轨迹模式下导航主体是「人」而不是「地点」，所以左栏换成人物列表。播放控制也因此有地方安放，不必挤在 310px 的右栏里。
+        </div>
+      </div>
+    </nav>
+
+    <!-- ═══ 中栏：地图 ═══ -->
+    <main class="col map-col" aria-label="地图">
+      <div class="map-canvas">
+        <svg viewBox="0 0 760 560" preserveAspectRatio="xMidYMid meet" aria-label="西游记地理地图">
+          <path d="M40 40 Q140 12 240 34 T440 26 T640 46 T740 36" fill="none" stroke="#dfe9dc" stroke-width="2"/>
+          <path d="M20 74 Q150 52 280 70 T560 62 T740 80" fill="none" stroke="#e8f0e6" stroke-width="2"/>
+          <ellipse cx="380" cy="48" rx="150" ry="30" fill="#f0f6ef" opacity=".75"/>
+
+          <path d="M90 190 Q150 168 216 186 T318 232 Q330 282 292 316 Q212 336 150 308 Q86 268 90 190 Z"
+                fill="#eaf0e2" stroke="#cfdcc4" stroke-width="1.2"/>
+          <text x="200" y="300" text-anchor="middle" font-size="12" fill="#93a686" font-family="var(--font-sans)">东胜神洲</text>
+
+          <path d="M430 180 Q520 158 604 184 T700 250 Q706 312 640 340 Q540 358 470 320 Q424 262 430 180 Z"
+                fill="#eaf0e2" stroke="#cfdcc4" stroke-width="1.2"/>
+          <text x="568" y="322" text-anchor="middle" font-size="12" fill="#93a686" font-family="var(--font-sans)">西牛贺洲</text>
+
+          <path d="M270 380 Q350 362 438 382 T520 438 Q520 484 448 494 Q350 502 292 474 Q252 434 270 380 Z"
+                fill="#eaf0e2" stroke="#cfdcc4" stroke-width="1.2"/>
+          <text x="386" y="466" text-anchor="middle" font-size="12" fill="#93a686" font-family="var(--font-sans)">南赡部洲</text>
+
+          <ellipse cx="380" cy="516" rx="120" ry="26" fill="#e6e2d6" stroke="#d3ccb8" stroke-width="1.2"/>
+          <text x="380" y="546" text-anchor="middle" font-size="12" fill="#a89e86" font-family="var(--font-sans)">冥界</text>
+
+          <g font-family="var(--font-sans)" font-size="12">
+            <g><circle cx="380" cy="70" r="5" fill="#7c9bb5"/><text x="380" y="56" text-anchor="middle" fill="#4a6a86">天庭</text></g>
+            <g><circle cx="455" cy="52" r="4" fill="#7c9bb5"/><text x="455" y="38" text-anchor="middle" fill="#4a6a86">蟠桃园</text></g>
+            <g><circle cx="312" cy="64" r="4" fill="#7c9bb5"/><text x="312" y="50" text-anchor="middle" fill="#4a6a86">兜率宫</text></g>
+            <g><circle cx="180" cy="240" r="5.5" fill="#8aa07c"/><text x="180" y="226" text-anchor="middle" fill="#5d7350" font-weight="550">花果山</text></g>
+            <g><circle cx="140" cy="272" r="3.5" fill="#8aa07c"/><text x="120" y="288" text-anchor="middle" fill="#7d9069" font-size="11">水帘洞</text></g>
+            <g><circle cx="250" cy="210" r="4" fill="#8aa07c"/><text x="252" y="196" text-anchor="middle" fill="#5d7350">傲来国</text></g>
+            <g><circle cx="470" cy="230" r="4.5" fill="#8aa07c"/><text x="474" y="216" text-anchor="middle" fill="#5d7350">灵台方寸山</text></g>
+            <g><circle cx="600" cy="300" r="4.5" fill="#8aa07c"/><text x="604" y="288" text-anchor="middle" fill="#5d7350">五行山</text></g>
+            <g><circle cx="330" cy="420" r="4.5" fill="#8aa07c"/><text x="330" y="408" text-anchor="middle" fill="#5d7350">长安城</text></g>
+            <g><circle cx="135" cy="330" r="4" fill="#7c9bb5"/><text x="112" y="346" text-anchor="middle" fill="#4a6a86" font-size="11">东海龙宫</text></g>
+            <g><circle cx="380" cy="500" r="4.5" fill="#9a8f78"/><text x="380" y="488" text-anchor="middle" fill="#7d7361">幽冥界</text></g>
+          </g>
+
+          <g id="trajLayer"></g>
+        </svg>
+
+        <div class="playbar">
+          <button id="playBtn">
+            <svg class="icon" viewBox="0 0 24 24" id="playIcon" style="width:14px;height:14px;"><path d="M6 4l14 8-14 8Z"/></svg>
+            <span id="playLabel">播放</span>
+          </button>
+          <input type="range" id="scrub" min="0" max="8" value="0" aria-label="轨迹进度">
+          <span id="scrubText" class="sp" style="font-family:var(--font-mono);font-size:12px;">Ch.1</span>
+          <span class="sp">|</span>
+          <span class="speed">
+            <button data-ms="1400">×0.5</button>
+            <button data-ms="900" class="on">×1</button>
+            <button data-ms="450">×2</button>
+          </span>
+        </div>
+      </div>
+    </main>
+
+    <!-- ═══ 右栏 ═══ -->
+    <aside class="col col-right" aria-label="详情">
+      <!-- 地图/列表模式：地点详情 + 地理描写 -->
+      <div class="col-body only-map">
+        <div class="detail-head">
+          <h2>花果山</h2>
+          <span class="badge badge-tier">山</span>
+        </div>
+        <p class="crumb">人间界 › 东胜神洲 › 花果山</p>
+        <div class="detail-sec">
+          <div class="detail-kv"><span class="k">层级</span><span>洲内名山，境内含水帘洞</span></div>
+          <div class="detail-kv"><span class="k">空间</span><span>傲来国以西，近海</span></div>
+          <p class="detail-desc" style="margin-top:10px;">十洲之祖脉，三岛之来龙。山顶有一块仙石，产一石猴。</p>
+
+          <p class="sec-head">发生过的事</p>
+          <div class="hist-item"><span class="who">石猴出世</span><span>山顶仙石迸裂，见风化作石猴</span></div>
+          <div class="hist-item"><span class="who">发现水帘洞</span><span>石猴率先跃入，被尊为美猴王</span></div>
+          <div class="hist-item"><span class="who">学艺归来</span><span>得名孙悟空，归来重整山场</span></div>
+
+          <p class="sec-head">地理描写 <span class="badge badge-new">新增</span></p>
+          <div class="geo-box">
+            <div class="geo-item"><span class="ch">第1章</span><span class="q">傲来国海中有一座名山，唤为花果山。</span></div>
+            <div class="geo-item"><span class="ch">第1章</span><span class="q">那座山正当顶上，有一块仙石。</span></div>
+            <div class="geo-item"><span class="ch">第1章</span><span class="q">花果山福地，水帘洞洞天。</span></div>
+            <div class="geo-item"><span class="ch">第2章</span><span class="q">那山正南上有一道涧，乃是从山顶上流下来的。</span></div>
+          </div>
+          <p style="font-size:12px; color:var(--c-text-faint); margin-top:8px; line-height:1.6;">
+            原本是按章节分组的全量流水；接入后改为「当前选中地点 × 各章描写」，聚焦且更好读。
+          </p>
+        </div>
+      </div>
+
+      <!-- 轨迹模式：当前站 + 逐站 -->
+      <div class="col-body only-traj">
+        <p class="col-title"><span id="trajPerson">孙悟空</span> · 轨迹<span class="n" id="curIdx">1 / 9</span></p>
+        <div class="detail-sec">
+          <div class="traj-now">
+            <div class="big" id="curLoc">花果山</div>
+            <div class="meta"><span id="curCh">Ch.1</span> · <span id="curMeta">第 1 站 / 共 9 站</span></div>
+          </div>
+          <p class="sec-head">逐站</p>
+          <div class="steps" id="steps"></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <section class="changes">
+    <h2>这次动了哪几处</h2>
+    <ol>
+      <li><span class="pill">新增</span>头部视图 tab 插入「轨迹」（地图 / 列表 / <b>轨迹</b> / 关系图）。<code>NovelMap</code> 已有 <code>trajectoryPoints</code> / <code>stayDurations</code> / <code>playing</code> / <code>playIndex</code> 全套 props，属接线而非新建组件。</li>
+      <li><span class="pill">新增</span>轨迹模式下左栏由「层级树」切为「人物列表」——导航主体从地点换成人物，播放控制因此有地方安放。</li>
+      <li><span class="pill">新增</span>右栏新增「地理描写」区块，由按章节全量流水改为<b>按当前选中地点过滤</b>。</li>
+      <li><span class="pill keep">保留</span>右栏在地图模式仍是「地点详情」；轨迹模式下它跟着播放进度走，显示当前所在站点信息。</li>
+      <li><span class="pill cut">下线</span>接完上面三处，<code>MapPage</code> 不再有独占能力（「智能重绘」「编辑世界」本也属于世界工作台），两个页面得以合并。</li>
+    </ol>
+  </section>
+</div>
+
+<script>
+const NS = 'http://www.w3.org/2000/svg';
+const layer = document.getElementById('trajLayer');
+const stepsEl = document.getElementById('steps');
+const scrubEl = document.getElementById('scrub');
+
+const PERSON_TRAJ = {
+  '孙悟空': [
+    { loc: '花果山',     ch: 1, x: 180, y: 240, note: '石猴出世，被尊为美猴王' },
+    { loc: '傲来国',     ch: 1, x: 250, y: 210, note: '寻仙访道，弃筏渡海' },
+    { loc: '灵台方寸山', ch: 2, x: 470, y: 230, note: '拜菩提祖师，得名孙悟空' },
+    { loc: '花果山',     ch: 2, x: 180, y: 240, note: '学成归来，重掌山场（折返）' },
+    { loc: '东海龙宫',   ch: 3, x: 135, y: 330, note: '取得如意金箍棒' },
+    { loc: '幽冥界',     ch: 3, x: 380, y: 500, note: '勾销生死簿名号' },
+    { loc: '天庭',       ch: 4, x: 380, y: 70,  note: '受封弼马温，后反出天门' },
+    { loc: '蟠桃园',     ch: 5, x: 455, y: 52,  note: '偷吃蟠桃，搅乱蟠桃会' },
+    { loc: '五行山',     ch: 7, x: 600, y: 300, note: '大闹天宫后压于山下' }
+  ],
+  '唐僧': [
+    { loc: '长安城',     ch: 12, x: 330, y: 420, note: '受命西行取经' },
+    { loc: '五行山',     ch: 14, x: 600, y: 300, note: '揭帖收孙悟空为徒' },
+    { loc: '灵台方寸山', ch: 19, x: 470, y: 230, note: '途中遇乌巢禅师授心经' },
+    { loc: '幽冥界',     ch: 22, x: 380, y: 500, note: '流沙河界收沙悟净' },
+    { loc: '花果山',     ch: 28, x: 180, y: 240, note: '误信谗言，逐走悟空' },
+    { loc: '天庭',       ch: 40, x: 380, y: 70,  note: '上界求助降妖' },
+    { loc: '蟠桃园',     ch: 62, x: 455, y: 52,  note: '取经功成，上界受职' }
+  ]
+};
+const PERSON_LEN = { '孙悟空': 9, '唐僧': 7, '猪八戒': 5, '沙悟净': 4, '白龙马': 3 };
+
+let curPerson = '孙悟空';
+let TRAJ = PERSON_TRAJ[curPerson] || [];
+let playIdx = 0, timer = null, speed = 900;
+
+function buildTraj() {
+  TRAJ = PERSON_TRAJ[curPerson] || [];
+  playIdx = 0;
+  layer.innerHTML = '';
+  stepsEl.innerHTML = '';
+  scrubEl.max = Math.max(0, TRAJ.length - 1);
+  scrubEl.value = 0;
+
+  for (let i = 1; i < TRAJ.length; i++) {
+    const a = TRAJ[i - 1], b = TRAJ[i];
+    const ln = document.createElementNS(NS, 'line');
+    ln.setAttribute('class', 'traj-seg');
+    ln.setAttribute('data-i', i);
+    ln.setAttribute('x1', a.x); ln.setAttribute('y1', a.y);
+    ln.setAttribute('x2', b.x); ln.setAttribute('y2', b.y);
+    ln.setAttribute('stroke', '#c8bda4');
+    ln.setAttribute('stroke-width', '2');
+    ln.setAttribute('stroke-dasharray', '5 4');
+    ln.style.transition = 'stroke .25s, stroke-width .25s';
+    layer.appendChild(ln);
+  }
+
+  TRAJ.forEach(function (p, i) {
+    const c = document.createElementNS(NS, 'circle');
+    c.setAttribute('class', 'traj-dot');
+    c.setAttribute('data-i', i);
+    c.setAttribute('cx', p.x); c.setAttribute('cy', p.y);
+    c.setAttribute('r', '5');
+    c.setAttribute('fill', '#fdfcf7');
+    c.setAttribute('stroke', '#c8bda4');
+    c.setAttribute('stroke-width', '2');
+    c.style.transition = 'fill .25s, stroke .25s, r .18s';
+    layer.appendChild(c);
+
+    const el = document.createElement('div');
+    el.className = 'step';
+    el.dataset.i = i;
+    el.innerHTML =
+      '<span class="rail"><span class="pt"></span>' +
+      (i < TRAJ.length - 1 ? '<span class="bar"></span>' : '') + '</span>' +
+      '<span><span class="loc">' + p.loc + '</span>' +
+      '<span class="ch">Ch.' + p.ch + '</span>' +
+      '<span style="display:block;font-size:11px;color:var(--c-text-faint);">' + p.note + '</span></span>';
+    el.addEventListener('click', function () { stop(); playIdx = i; render(); });
+    stepsEl.appendChild(el);
+  });
+
+  document.getElementById('trajPerson').textContent = curPerson;
+  render();
+}
+
+function render() {
+  const empty = TRAJ.length === 0;
+  document.querySelectorAll('.traj-seg').forEach(function (s) {
+    const on = Number(s.dataset.i) <= playIdx;
+    s.setAttribute('stroke', on ? '#10b981' : '#c8bda4');
+    s.setAttribute('stroke-width', on ? '2.5' : '2');
+    s.setAttribute('stroke-dasharray', on ? 'none' : '5 4');
+  });
+  document.querySelectorAll('.traj-dot').forEach(function (d) {
+    const i = Number(d.dataset.i);
+    const lit = i <= playIdx;
+    d.setAttribute('fill', i === playIdx ? '#b45309' : (lit ? '#10b981' : '#fdfcf7'));
+    d.setAttribute('stroke', i === playIdx ? '#b45309' : (lit ? '#10b981' : '#c8bda4'));
+    d.setAttribute('r', i === playIdx ? '7' : '5');
+  });
+  document.querySelectorAll('.step').forEach(function (el) {
+    const i = Number(el.dataset.i);
+    el.classList.toggle('done', i < playIdx);
+    el.classList.toggle('on', i === playIdx);
+  });
+
+  if (empty) {
+    document.getElementById('curLoc').textContent = curPerson;
+    document.getElementById('curCh').textContent = '—';
+    document.getElementById('curMeta').textContent = '本演示只备了孙悟空 / 唐僧的完整数据';
+    document.getElementById('curIdx').textContent = '—';
+    document.getElementById('scrubText').textContent = '—';
+    return;
+  }
+
+  const p = TRAJ[playIdx];
+  document.getElementById('curLoc').textContent = p.loc;
+  document.getElementById('curCh').textContent = 'Ch.' + p.ch;
+  document.getElementById('curMeta').textContent = '第 ' + (playIdx + 1) + ' 站 / 共 ' + TRAJ.length + ' 站';
+  document.getElementById('curIdx').textContent = (playIdx + 1) + ' / ' + TRAJ.length;
+  document.getElementById('scrubText').textContent = 'Ch.' + p.ch;
+  scrubEl.value = playIdx;
+}
+
+function play() {
+  if (TRAJ.length === 0) return;
+  if (playIdx >= TRAJ.length - 1) playIdx = 0;
+  timer = setInterval(function () {
+    if (playIdx >= TRAJ.length - 1) { stop(); return; }
+    playIdx++;
+    render();
+  }, speed);
+  document.getElementById('playLabel').textContent = '暂停';
+  document.getElementById('playIcon').innerHTML = '<path d="M8 5h3v14H8zM13 5h3v14h-3z"/>';
+  render();
+}
+
+function stop() {
+  if (timer) { clearInterval(timer); timer = null; }
+  document.getElementById('playLabel').textContent = '播放';
+  document.getElementById('playIcon').innerHTML = '<path d="M6 4l14 8-14 8Z"/>';
+}
+
+document.getElementById('playBtn').addEventListener('click', function () { timer ? stop() : play(); });
+scrubEl.addEventListener('input', function (e) { stop(); playIdx = Number(e.target.value); render(); });
+document.querySelectorAll('.speed button').forEach(function (b) {
+  b.addEventListener('click', function () {
+    speed = Number(b.dataset.ms);
+    document.querySelectorAll('.speed button').forEach(function (x) { x.classList.remove('on'); });
+    b.classList.add('on');
+    if (timer) { stop(); play(); }
+  });
+});
+
+document.querySelectorAll('.seg button[data-view]').forEach(function (b) {
+  b.addEventListener('click', function () {
+    const v = b.dataset.view;
+    document.body.dataset.view = v;
+    document.querySelectorAll('.seg button[data-view]').forEach(function (x) {
+      const on = x === b;
+      x.classList.toggle('active', on);
+      x.setAttribute('aria-selected', on);
+    });
+    if (v !== 'traj') { stop(); return; }
+    // 进入轨迹视图时，若当前选中人物没有轨迹数据，回落到第一个有数据的
+    if (!PERSON_TRAJ[curPerson]) {
+      curPerson = Object.keys(PERSON_TRAJ)[0];
+      document.querySelectorAll('.person-row').forEach(function (x) {
+        x.classList.toggle('selected', x.dataset.person === curPerson);
+      });
+      buildTraj();
+    }
+  });
+});
+
+document.querySelectorAll('.person-row').forEach(function (r) {
+  r.addEventListener('click', function () {
+    document.querySelectorAll('.person-row').forEach(function (x) { x.classList.remove('selected'); });
+    r.classList.add('selected');
+    curPerson = r.dataset.person;
+    stop();
+    buildTraj();
+  });
+});
+
+buildTraj();
+</script>
+</body>
+</html>
