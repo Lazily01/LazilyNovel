@@ -835,26 +835,24 @@ class PipelineMixin:
                 self._auto_rebuild_hierarchy(novel_id),
                 name=f"auto-rebuild-{novel_id}",
             )
-            # 2. Spatial completion —— 2026-09-15 起改为「按需」，不再随分析自动触发。
+            # 2. Spatial completion —— **每本书只自动跑一次**（LLM，最多 10 批 / 300s）。
             #
-            #    为什么停：它是整条 post-analysis 里唯一的重 LLM 环节
-            #    （最多 MAX_LLM_BATCHES=10 批 × PAIRS_PER_BATCH=10，每批 timeout≥180s，
-            #    整体被 wait_for 截在 300s），而它服务的只是地图的「空间关系」增强视图。
-            #    用不到地图的人，每次分析都在为这笔 LLM 账单付费。
+            #    原本没有守卫：每次分析完成都跑。成本上界是实打实的
+            #    （MAX_LLM_BATCHES=10 × PAIRS_PER_BATCH=10 对，每批 timeout≥180s，
+            #    整体被 wait_for 截在 300s），而它服务的只是地图的「空间关系」增强视图
+            #    —— 不看地图的人每次分析都在为这笔账单付费。
             #
-            #    为什么零损失：按需入口本来就存在，且就在真正需要它的那个页面上 ——
-            #      MapPage「智能重绘」= rebuildHierarchy → spatialCompletion → 重载地图
-            #      → POST /api/analysis/novels/{novel_id}/world-structure/spatial-completion
-            #        (SSE 进度流，见 src/api/routes/world_structure/routes.py:276)
-            #    该入口比原来的自动路径还完整：有 SSE 进度、有异常兜底，
-            #    且完成后会 delete_layer_layouts() 失效布局缓存（自动路径缺这一步）。
-            #    两条路径本就重复，去掉自动那条不减少任何能力。
+            #    2026-09-15 一度直接取消自动触发，但那样有反向副作用：
+            #    **不看地图的书会永远缺方位**（用省钱换来了质量降级）。
             #
-            #    要恢复自动：取消下面三行注释即可。
-            # asyncio.create_task(
-            #     self._auto_spatial_completion(novel_id),
-            #     name=f"spatial-completion-{novel_id}",
-            # )
+            #    最终方案 = 一次性自动：由 WorldStructure.spatial_completion_done 守卫，
+            #    已做过就直接返回。既保证每本书都有方位，又不会为同一本书反复付费。
+            #    失败/超时也置位（否则一本总超时的书会每次分析都重试），详见 post_analysis.py。
+            #    手动入口不受限：世界工作台「智能重绘」→ 该端点的 SSE 路径。
+            asyncio.create_task(
+                self._auto_spatial_completion(novel_id),
+                name=f"spatial-completion-{novel_id}",
+            )
 
 
 def _count_orphan_roots(structure: WorldStructure) -> int:

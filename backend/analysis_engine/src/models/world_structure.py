@@ -110,6 +110,20 @@ class WorldStructure(BaseModel):
     geo_type: str | None = None           # "realistic" / "mixed" / "fantasy" — detected by GeoResolver
     completed_spatial_relations: list[dict] = []  # 补全的跨章节空间关系 (top 500)
     # Each dict: {source, target, relation_type, value, confidence, evidence_chapters}
+    # ⚠️ 本字段有两个写入者，改动前先读清楚：
+    #   - spatial_completion_agent/agent.py（LLM 补全）→ **合并**写入（按 source/target/value 去重）
+    #   - world_structure/rebuild.py（骨架路径）      → append 写入
+    # 历史事故：agent 侧曾用 `=` 整体赋值，把骨架写入的方位锚定每次整体丢掉（静默丢数据）。
+    spatial_completion_done: bool = False
+    """这本书是否已「做过空间补全」，用于抑制自动重复触发。
+
+    语义是「已花过 LLM 钱」或「已手动做过」，**不是**「补全得完美」：
+    - agent 成功跑完（确有 LLM 调用）→ 置 True；（`gaps == 0` 的早退不置位 ——
+      那条路径不调 LLM、重查免费，置位反而会让后续新增的章节永远补不了）
+    - 自动任务失败/超时 → 也置 True（否则每次分析都重试，每次最多 10 批 LLM / 300s）
+    - 手动触发（世界工作台的「智能重绘」/ SSE 端点）成功 → 置 True
+    手动入口不受本标记限制，任何时候都能重跑。
+    """
     layer_spatial_scales: dict[str, str] = {}  # layer_id → SpatialScale value
     cached_skeleton: dict | None = None  # v0.63.0: cached successful skeleton result
 

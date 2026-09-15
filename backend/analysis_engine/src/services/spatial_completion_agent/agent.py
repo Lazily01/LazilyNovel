@@ -71,12 +71,9 @@ class SpatialCompletionAgent(
         # Filter: contradiction detection + confidence threshold
         filtered = self._filter_relations(new_relations, existing_relations)
 
-        # Cap at MAX_COMPLETED_RELATIONS
-        if len(filtered) > MAX_COMPLETED_RELATIONS:
-            # Sort by confidence (high first), then by evidence count
-            conf_rank = {"high": 3, "medium": 2, "low": 1}
-            filtered.sort(key=lambda r: conf_rank.get(r["confidence"], 0), reverse=True)
-            filtered = filtered[:MAX_COMPLETED_RELATIONS]
+        # 截断统一放到合并之后做（见 _merge_completed_relations）：
+        # 这里原本还对 filtered 单独截一次 500，但那是合并前的局部截断，
+        # 合并后仍要整体截一次 —— 两次截断策略重叠，去掉前者，避免"哪一次在生效"的困惑。
 
         # Semantic layer review (only if there are unassigned locations)
         layer_changes = {}
@@ -85,18 +82,16 @@ class SpatialCompletionAgent(
             await _emit("layers", f"语义分层审校... ({len(unassigned)} 个待审地点)")
             layer_changes = await self._review_layers(unassigned, loc_context, _emit)
 
-        # Persist results
-        ws.completed_spatial_relations = [
-            {
-                "source": r.get("source", ""),
-                "target": r.get("target", ""),
-                "relation_type": r.get("relation_type", ""),
-                "value": r.get("value", ""),
-                "confidence": r.get("confidence", "medium"),
-                "evidence_chapters": r.get("evidence_chapters", []),
-            }
-            for r in filtered
-        ]
+        # Persist results —— **合并**，不是覆盖。
+        # 完整理由（含历史事故）写在 postprocess._merge_completed_relations 的 docstring，
+        # 那里也有对应的回归测试。
+        ws.completed_spatial_relations, added = self._merge_completed_relations(
+            ws.completed_spatial_relations, filtered,
+        )
+
+        # 标记「这本书已做过空间补全」：自动触发据此跳过，避免每次分析都重跑
+        #（每次最多 10 批 LLM、被 wait_for 截在 300s）。
+        ws.spatial_completion_done = True
 
         # Apply layer changes
         for loc_name, layer_id in layer_changes.items():
@@ -107,9 +102,9 @@ class SpatialCompletionAgent(
         stats = {
             "status": "completed",
             "gaps_found": total_gaps,
-            "relations_added": len(filtered),
+            "relations_added": added,
             "layer_changes": len(layer_changes),
         }
-        await _emit("done", f"空间补全完成: 新增 {len(filtered)} 条关系, {len(layer_changes)} 个层调整",
+        await _emit("done", f"空间补全完成: 新增 {added} 条关系, {len(layer_changes)} 个层调整",
                      result=stats)
         return stats

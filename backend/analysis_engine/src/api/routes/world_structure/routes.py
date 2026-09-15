@@ -146,7 +146,12 @@ async def apply_hierarchy_changes(novel_id: str, body: HierarchyChangesRequest):
                 if _ln and _ln not in _loc_types:
                     _loc_types[_ln] = _loc.get("type", "")
     except Exception:
-        pass
+        # 同 rebuild.py：吞掉会让图层判定静默退回关键词检测，留条 warning。
+        logger.warning(
+            "apply-hierarchy-changes：读取 chapter_facts 构建地点类型表失败，"
+            "图层判定将退回关键词检测（novel=%s）",
+            novel_id, exc_info=True,
+        )
 
     # Re-detect all locations
     _layer_changes = 0
@@ -397,30 +402,14 @@ async def rebuild_hierarchy_v2(novel_id: str):
 
     async def event_stream():
         try:
-            from src.services.geo_skills.orchestrator import GeoOrchestrator
-            from src.services.geo_skills.vote_builder import VoteBuilder
-            from src.services.geo_skills.edmonds_resolver import EdmondsResolver
-            from src.services.geo_skills.consolidator_skill import ConsolidatorSkill
-            from src.services.geo_skills.knowledge_prior import KnowledgePrior
-            from src.services.geo_skills.tier_classifier import TierClassifier
-            from src.services.geo_skills.suffix_normalizer import SuffixNormalizer
+            from src.services.geo_skills.standard_pipeline import build_standard_orchestrator
 
             title = novel.get("title", "")
 
-            # Build orchestrator with full skill pipeline
-            orch = GeoOrchestrator(novel_id)
-            # Incremental pipeline: respect LLM extraction + targeted fixes
-            # Lean pipeline: no LLM dependencies, completes in <1s
-            # v0.71.1: SuffixNormalizer runs LAST so its variant merges
-            # (乌斯藏国界→乌斯藏国, 石头城→都中 etc.) have the final say.
-            # Running before Edmonds allowed name-containment/vote weights
-            # to re-override the merges.
-            orch.add_skill("tier", TierClassifier(novel_id))
-            orch.add_skill("votes", VoteBuilder(novel_id))
-            orch.add_skill("prior", KnowledgePrior(novel_title=title))
-            orch.add_skill("edmonds", EdmondsResolver())
-            orch.add_skill("suffix", SuffixNormalizer())
-            orch.add_skill("consolidate", ConsolidatorSkill())
+            # 走标准管线工厂 —— 与分析完成的自动重建（post_analysis.py）共用同一装配点。
+            # 顺序讲究（尤其 suffix 必须在 edmonds 之后）写在 standard_pipeline.py 里，
+            # 别再就地手工 add_skill：两条路径曾因此漂移，自动路径少了 suffix/consolidate。
+            orch = build_standard_orchestrator(novel_id, title)
 
             # Run pipeline, convert ProgressEvents to SSE
             async for event in orch.run():
