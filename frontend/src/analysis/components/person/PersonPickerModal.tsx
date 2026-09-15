@@ -22,14 +22,8 @@ const ROLE_LABEL: Record<string, { label: string; cls: string }> = {
   minor: { label: "配角", cls: "bg-stone-100 text-stone-500" },
 }
 
-const AVATAR_COLORS = [
-  "linear-gradient(135deg,#1d4ed8,#3b82f6)",
-  "linear-gradient(135deg,#b45309,#f59e0b)",
-  "linear-gradient(135deg,#be185d,#ec4899)",
-  "linear-gradient(135deg,#0f766e,#14b8a6)",
-  "linear-gradient(135deg,#7c2d12,#c2410c)",
-  "linear-gradient(135deg,#334155,#64748b)",
-]
+/** 纸墨暖色系：与档案弹窗同一套色感，按名字哈希恒定（同一人颜色不变）。 */
+const AVATAR_COLORS = ["#8a5a32", "#a8563a", "#8a6526", "#63703c", "#4f6b63", "#5f6a7d"]
 function pickColor(name: string): string {
   let h = 0
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 997

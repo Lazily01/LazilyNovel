@@ -219,15 +219,27 @@
   display: grid; place-items: center; transition: 0.15s;
 }
 .pm-back:hover { color: var(--c-text); border-color: var(--c-border-strong); }
-.pm-title { font-family: var(--font-display); font-size: 18px; font-weight: 900; color: var(--c-text); }
-.pm-aliases { font-size: 11px; color: var(--c-text-mute); }
-.pm-sub { display: block; font-size: 10.5px; color: var(--c-text-mute); margin-top: 1px; }
+.pm-title { font-family: var(--font-display); font-size: 18px; font-weight: 900; color: var(--c-text); line-height: 1.25; }
+.pm-sub { display: block; font-size: 10.5px; color: var(--c-text-mute); margin-top: 2px; }
+/* 头像：纸墨暖色平涂 + 内描边压边（早先的蓝紫渐变是全弹窗唯一跳出暖纸体系的元素） */
+.pm-avatar {
+  width: 44px; height: 44px; flex-shrink: 0; border-radius: 999px;
+  display: grid; place-items: center; color: #fff;
+  font-family: var(--font-display); font-size: 18px; font-weight: 700;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18), 0 0 0 1px rgb(35 33 29 / 0.08);
+}
+/* 别名独立成行：挤在标题行时三条就顶到行尾，再加就挤压或截断标题 */
+.pm-alias-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.pm-alias {
+  font-size: 11px; color: var(--c-text-soft); background: var(--c-brand-brown-soft);
+  border: 1px solid rgb(138 90 50 / 0.18); border-radius: 6px; padding: 1px 7px; line-height: 1.55;
+}
 .pm-x {
   width: 32px; height: 32px; border-radius: 9px; cursor: pointer; flex-shrink: 0;
-  border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-mute);
+  border: none; background: transparent; color: var(--c-text-mute);
   display: grid; place-items: center; transition: 0.2s var(--hv2-ease);
 }
-.pm-x:hover { color: var(--c-text); border-color: var(--c-border-strong); transform: rotate(90deg); }
+.pm-x:hover { color: var(--c-text); background: var(--c-surface-soft); transform: rotate(90deg); }
 .pm-body { flex: 1; overflow-y: auto; padding: 18px 20px; }
 .pm-state { text-align: center; padding: 60px 0; font-size: 12.5px; color: var(--c-text-mute); }
 .pm-err { color: var(--c-danger, #dc2626); }
@@ -376,3 +388,50 @@
 .wb-card--scroll {
   overflow-y: auto;
 }
+
+/* ── 非人物档案（地点 / 物品 / 组织）：层级 · 到访者 · 事件 · 流转 ── */
+/* 单栏版式：只有一块内容时不再占半宽留白 */
+.pm-grid1 { display: grid; grid-template-columns: 1fr; gap: 14px; }
+.pm-grid1 .pm-sec + .pm-sec { margin-top: 0; }
+/* 板块标题右侧的计数 / 类型说明 */
+.pm-sec-n {
+  margin-left: auto; font-size: 10px; font-weight: 400; letter-spacing: 0;
+  color: var(--c-text-mute);
+}
+.pm-rowline { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.pm-rowline-gap { margin-bottom: 9px; }
+.pm-rowline-gap:last-child { margin-bottom: 0; }
+.pm-rowline-row { padding: 6px 0; border-top: 1px dashed rgb(230 223 207 / 0.7); }
+.pm-rowline-row:first-of-type { border-top: none; padding-top: 2px; }
+.pm-dim { font-size: 10.5px; color: var(--c-text-mute); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.pm-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.pm-ch-more { opacity: 0.6; }
+/* 可点实体（下辖地点 / 关联物品 / 同层地点） */
+.pm-loc-chip {
+  border: 1px solid var(--c-border); background: var(--c-surface); border-radius: 7px;
+  font-size: 11.5px; color: var(--c-text-soft); padding: 2px 9px; cursor: pointer;
+  transition: 0.15s var(--hv2-ease);
+}
+.pm-loc-chip:hover { border-color: var(--c-brand-brown); color: var(--c-brand-brown); }
+.pm-loc-chip-more { border-style: dashed; color: var(--c-text-mute); }
+.pm-loc-chip-more:hover { border-color: var(--c-brand-brown); }
+/* 可点人名（到过这里的人） */
+.pm-name-btn {
+  border: none; background: none; padding: 0; cursor: pointer; flex-shrink: 0;
+  font-family: var(--font-display); font-size: 13px; font-weight: 800; color: var(--c-text);
+}
+.pm-name-btn:hover { color: var(--c-brand-brown-hover); text-decoration: underline; text-underline-offset: 3px; }
+/* 行内用法（组织成员变动）：跟正文同字号，只加粗，不抢行高 */
+.pm-name-btn-inline { font-size: inherit; font-weight: 700; }
+.pm-badge {
+  font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 5px; flex-shrink: 0;
+  line-height: 1.6;
+}
+.pm-badge-res { background: var(--c-brand-brown-soft); color: var(--c-brand-brown); }
+.pm-badge-vis { background: #eef1ec; color: #5c7a52; }
+/* 物品流转 */
+.pm-flow-body { min-width: 0; flex: 1; }
+.pm-flow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; }
+.pm-ref { font-family: var(--font-display); font-size: 12.5px; font-weight: 700; color: var(--c-text); }
+.pm-arrow { color: var(--c-text-mute); }
+.pm-flow-body p { margin-top: 3px; }
