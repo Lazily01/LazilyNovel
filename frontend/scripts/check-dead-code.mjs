@@ -44,7 +44,36 @@ const ALLOWLIST = new Map([
     "src/components/homePage/genWizard/text.ts",
     "同上，PrintingView 的文案与数据处理",
   ],
+  [
+    "src/analysis/components/shared/MyEditsPanel.tsx",
+    "接入中的新功能：override「我的编辑」面板，对应 WorldHubPage 的『待接：编辑模式（override 沙盒）』。编辑模式接通后请从本表移除",
+  ],
+  [
+    "src/analysis/components/person/PersonPickerModal.tsx",
+    "待确认处置：2026-09-13 93106a9『世界观档案统一为居中弹窗』后失去入口。其两步式（弹列表→选人→进档案）疑似已被 PersonHubPage 的一步式取代；若确认废弃，请删除文件并从本表移除",
+  ],
+  [
+    "src/analysis/components/visualization/NovelMapGL.tsx",
+    "未接入的 WebGL 地图渲染器。原先是靠 MapPage 里一行**被注释掉的 import**（『WebGL renderer — hidden until stable』）在可达性图里挂着的；2026-09-15 MapPage 下线后暴露为死模块。启用或正式废弃时请从本表移除。",
+  ],
+  [
+    "src/analysis/lib/mapRenderer/",
+    "同上：NovelMapGL 专用的地形/光影渲染器组（Hillshade / Parchment / SDF / TerrainCompositor / mapStyles）。目录级豁免，与 NovelMapGL 同进同退。（spaceTheme.ts 在组内但另有真实引用，不受影响）",
+  ],
 ])
+
+/**
+ * ALLOWLIST 支持两种键：
+ *   - 精确相对路径：豁免单个文件
+ *   - 以 "/" 结尾的目录前缀：豁免整组（避免同一主题刷屏多条）
+ */
+function isAllowed(rel) {
+  if (ALLOWLIST.has(rel)) return true
+  for (const key of ALLOWLIST.keys()) {
+    if (key.endsWith("/") && rel.startsWith(key)) return true
+  }
+  return false
+}
 
 const EXTS = [".ts", ".tsx"]
 
@@ -79,8 +108,45 @@ const IMPORT_RE = /(?:^|[^\w.])(?:import|export)\s[^;'"`]*?from\s*['"]([^'"]+)['
 const BARE_IMPORT_RE = /(?:^|[^\w.])import\s*['"]([^'"]+)['"]/g
 const DYNAMIC_IMPORT_RE = /import\(\s*['"]([^'"]+)['"]\s*\)/g
 
+/**
+ * 剥离注释（保留字符串字面量，避免误伤）。
+ *
+ * 为什么必须剥：import 正则会连注释里的一起匹配。真实事故 —— MapPage.tsx 里
+ * 一行被注释掉的 `// import { NovelMapGL } from "..."`（"WebGL renderer —
+ * hidden until stable"），让 NovelMapGL 及其引用的 mapRenderer/ 六个文件
+ * 在可达性图里"永远活着"，直到 MapPage 本身被删才暴露。检测器不剥注释，
+ * 就会系统性地漏报这类死代码 —— 而漏报正是这个脚本唯一要防的事。
+ */
+function stripComments(src) {
+  let out = ""
+  let i = 0
+  let state = null // null | "'" | '"' | "`" | "//" | "/*"
+  while (i < src.length) {
+    const c = src[i], d = src[i + 1]
+    if (state === null) {
+      if (c === "/" && d === "/") { state = "//"; i += 2; continue }
+      if (c === "/" && d === "*") { state = "/*"; i += 2; continue }
+      if (c === "'" || c === '"' || c === "`") { state = c; out += c; i++; continue }
+      out += c; i++; continue
+    }
+    if (state === "//") {
+      if (c === "\n") { state = null; out += c }
+      i++; continue
+    }
+    if (state === "/*") {
+      if (c === "*" && d === "/") { state = null; i += 2; continue }
+      if (c === "\n") out += c // 保留换行，别把相邻两行粘成一行
+      i++; continue
+    }
+    if (c === "\\") { out += c + (d ?? ""); i += 2; continue }
+    if (c === state) state = null
+    out += c; i++; continue
+  }
+  return out
+}
+
 function importsOf(file) {
-  const src = readFileSync(file, "utf8")
+  const src = stripComments(readFileSync(file, "utf8"))
   const out = new Set()
   for (const re of [IMPORT_RE, BARE_IMPORT_RE, DYNAMIC_IMPORT_RE]) {
     re.lastIndex = 0
@@ -131,7 +197,7 @@ while (queue.length) {
 const dead = all
   .filter((f) => !isDecl(f) && !reachable.has(f))
   .map((f) => relative(ROOT, f))
-  .filter((rel) => !ALLOWLIST.has(rel))
+  .filter((rel) => !isAllowed(rel))
   .sort()
 
 if (dead.length === 0) {
