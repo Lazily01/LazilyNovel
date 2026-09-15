@@ -113,15 +113,16 @@ jobs:
           source .venv/bin/activate
           python analysis_engine/scripts/check_star_import_globals.py analysis_engine/src
 
-      # 2026-09-12 新增：启动自检（静态接线完整性）。
+      # 启动自检（静态接线完整性）——2026-09-15 转硬门禁。
       # 抓的是"单测与静态检查都覆盖不到"的一类问题：代码存在但线没接上。
       # 历史案例：ConsolidatorSkill 定义完整却从未 add_skill → tiers 恒空 2 个月。
-      # ⚠️ 当前为 advisory（continue-on-error）：自检首次运行即报出 4 个未接线的
-      # GeoSkill，属真实待处理项。修完并把结果稳定在 PASS 后，**移除 continue-on-error
-      # 转为硬门禁**——否则每次 CI 都红，会逼人绕过它。
+      #
+      # 2026-09-12 首次加入时为 advisory：当时报出 4 个未接线的 GeoSkill。
+      # 2026-09-15 复跑已全 PASS（ConsolidatorSkill 补接线；ReviewerSkill /
+      # SkeletonClassifier / VoteResolver 三个付费复核管线的适配器进白名单），
+      # 故按原计划移除 continue-on-error —— 告警不转阻塞，久了就会被人绕过。
       - name: Startup self-check (wiring integrity)
         working-directory: backend
-        continue-on-error: true
         run: |
           source .venv/bin/activate
           python -c "
