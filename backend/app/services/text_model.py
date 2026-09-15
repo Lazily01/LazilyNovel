@@ -160,9 +160,6 @@ def _clamp_output_tokens(payload: dict, cfg: TextModelConfig) -> None:
 
 # ─── Anthropic 原生协议支持（协议层下沉到 shared/llm，两栈共用） ──
 from shared.llm.anthropic_protocol import (
-    DEFAULT_MAX_TOKENS as _ANTHROPIC_DEFAULT_MAX_TOKENS,
-)
-from shared.llm.anthropic_protocol import (
     headers as _anthropic_headers_raw,
 )
 from shared.llm.anthropic_protocol import (
@@ -172,7 +169,7 @@ from shared.llm.anthropic_protocol import (
     openai_payload_to_anthropic as _openai_payload_to_anthropic_shared,
 )
 from shared.llm.errors import LLMAuthError, LLMContentBlocked, LLMInvalidParams
-from shared.llm.errors import LLMQuotaError, LLMUpstreamFailure, classify_upstream_failure
+from shared.llm.errors import LLMQuotaError, classify_upstream_failure
 from shared.llm.errors import is_thinking_param_rejection as _is_thinking_param_rejection
 
 # 这几类 400 重试毫无意义（重试结果相同），应立即抛人话错误：
