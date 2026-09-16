@@ -7,10 +7,16 @@
  * 位置写死、点节点只能整图重画（没有"居中过去"的过程感），且节点一多就糊成一圈。
  * 这里改用与另两处同一个库：不新增依赖，行为一致，并自带 centerAt 平滑居中。
  *
- * 交互约定：
- * - 点邻居节点 → 先平滑把该节点移到画布中心（视觉确认"我点了谁"），再打开其档案；
- * - 图稳定后 zoomToFit 保证邻居都在视野内，随后把中心实体移回正中；
+ * 交互约定（2026-09-17 调整）：
+ * - 点邻居节点 → 直接打开其档案（**不做 centerAt 平移**）；
+ * - 图稳定后只做 zoomToFit，保证邻居都在视野内；
  * - 支持拖拽与滚轮缩放（库自带）。
+ *
+ * 为什么去掉「居中」：最初实现是「点节点先把该节点平滑移到画布中心，再切档案」，
+ * 并在图稳定后再把中心实体强行移回正中。实测这是画蛇添足 ——
+ * 力导向布局里链接最多的节点本来就会被拉到几何中心附近，强行平移没有收益，
+ * 反而会把边缘节点推出视野（用户看到图整体位移，反馈"居中多丑"）。
+ * 现在交给布局自己决定位置，只保证「都看得见」。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import ForceGraph2D, {
@@ -52,7 +58,6 @@ export function EntityRelationGraph({
 }) {
   const graphRef = useRef<ForceGraphMethods<NodeObject<GNode>, LinkObject<GNode, GLink>> | undefined>(undefined)
   const boxRef = useRef<HTMLDivElement | null>(null)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   /**
    * ForceGraph2D 的 width/height 默认取 **window 尺寸**（不是父容器），
    * 不显式传就会渲染成整屏大小的 canvas —— 实测在弹窗里量到 1512x1000。
@@ -93,29 +98,16 @@ export function EntityRelationGraph({
     fg.d3Force("link")?.distance(78)
   }, [graphData])
 
-  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current) }, [])
-
-  /** 图稳定：先 fit 保证邻居可见，再把中心实体移回正中（用户要的"居中"）。 */
+  /** 图稳定：只做 zoomToFit（保证邻居都在视野内），不做 centerAt。
+   *  力导向布局已经把中心节点摆在几何中心附近，强行平移只会把边缘节点推出视野。 */
   const settle = useCallback(() => {
-    const fg = graphRef.current
-    if (!fg) return
-    fg.zoomToFit(280, 48)
-    const c = graphData.nodes.find((n) => n.isCenter)
-    const cx = (c as unknown as { x?: number })?.x
-    const cy = (c as unknown as { y?: number })?.y
-    if (cx != null && cy != null) fg.centerAt(cx, cy, 280)
-  }, [graphData])
+    graphRef.current?.zoomToFit(280, 48)
+  }, [])
 
   const clickNode = useCallback(
     (node: NodeObject<GNode>) => {
       if (node.isCenter) return
-      // 先把被点的节点平滑移到中心（有"居中过去"的过程感），再切档案。
-      // 立刻切会让本次动画失去意义 —— 图会整个重排。
-      const fg = graphRef.current
-      const { x, y } = node
-      if (fg && x != null && y != null) fg.centerAt(x, y, 340)
-      if (timerRef.current) clearTimeout(timerRef.current)
-      timerRef.current = setTimeout(() => onOpen(node.id), 360)
+      onOpen(node.id)
     },
     [onOpen],
   )
