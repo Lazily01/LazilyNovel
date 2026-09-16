@@ -22,6 +22,15 @@ from app.core.logging import get_logger
 logger = get_logger("services.blueprint_init")
 
 
+def _as_int(v) -> int | None:
+    """图谱侧章号可能是 None / "" / "12"，统一成 int 或 None。"""
+    try:
+        n = int(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
 async def initialize_blueprint_from_analysis(db: Session, story) -> bool:
     """图谱完成且蓝图缺关键字段时，把分析产物组装进蓝图。返回是否执行。"""
     from app.services.blueprint_service import empty_blueprint, get_story_blueprint, save_story_blueprint
@@ -48,20 +57,40 @@ async def initialize_blueprint_from_analysis(db: Session, story) -> bool:
             continue
         summary = (c.get("summary") or "").strip()
         if summary:
-            chars.append({"name": name[:40], "current_state": summary[:300]})
+            # 键名必须是 state —— 它是蓝图契约（见 _generate._BLUEPRINT_SYSTEM /
+            # _materials / 前端 BlueprintModal）里唯一的读法。此前写的是
+            # current_state，导致写作注入（anchors._build_blueprint_anchor 读
+            # c["state"]）与前端蓝图弹窗对导入书**恒为空**：实测某导入书 16 条
+            # 人物状态，有 state 的 0 条。
+            chars.append({"name": name[:40], "state": summary[:300]})
 
     foreshadowing = []
     for f in world.get("foreshadowing") or []:
-        props = f.get("properties") or f.get("attributes") or {}
-        status = ("resolved" if (f.get("latest_status") or "").lower() in ("resolved", "completed")
-                  else "live" if f.get("latest_status") else "unset")
         seed = str(f.get("summary") or f.get("name") or "").strip()
         if not seed:
             continue
+        # 状态取值是图谱侧枚举：pending / paid_off / dropped
+        # （见 foreshadowing_service.get_foreshadowing_list 文档）。
+        # 此前判的是 resolved/completed —— 与图谱实际取值不交集，于是已回收的
+        # 伏笔在蓝图里仍算未回收，写作注入会反复提示「本章要回收」。
+        raw = str(f.get("status") or f.get("latest_status") or "").strip().lower()
+        if raw in ("paid_off", "resolved", "completed"):
+            status = "resolved"
+        elif raw == "dropped":
+            continue  # 作者已废弃：不再进蓝图，免得反复提醒回收
+        else:
+            status = "live"
+        # 埋设章取 first_chapter（图谱按章存事实，它就是该伏笔首次出现的章）。
+        # 此前读 props["setup_chapter"] / props["setup"] —— 那是「作者规划」的键，
+        # 图谱事实里根本没有（事实形状只有 name/status/content/related），于是恒为
+        # None：伏笔埋收自检（_consistency）与「即将回收」预警对导入书全不触发。
         foreshadowing.append({
             "seed": seed[:120],
-            "setup_chapter": props.get("setup_chapter") or props.get("setup"),
-            "payoff_chapter": props.get("payoff_chapter") or props.get("payoff"),
+            "setup_chapter": _as_int(f.get("first_chapter")),
+            "payoff": "",
+            # 导入书没有「计划回收章」这一信息，留给作者/后续规划补 ——
+            # 不猜，猜错会让注入误导作者。
+            "payoff_chapter": None,
             "status": status,
         })
 
@@ -72,13 +101,22 @@ async def initialize_blueprint_from_analysis(db: Session, story) -> bool:
             mysteries.append(fact[:120])
     mysteries = mysteries[:30]
 
-    # 增量刷新：已初始化过 → 补缺失人物状态 / 图谱伏笔更多时刷新伏笔与谜团
+    # 增量刷新：已初始化过 → 补缺失人物状态 / 图谱伏笔有实质改善时刷新
     if was_initialized:
         changed = False
-        if chars and not (current.get("characters_state") or []):
+        cur_chars = current.get("characters_state") or []
+        # 旧格式（键写成了 current_state）一并重写为契约键，让库里的数据自愈
+        if chars and (not cur_chars or any(c.get("current_state") for c in cur_chars)):
             current["characters_state"] = chars
             changed = True
-        if len(foreshadowing) > len(current.get("foreshadowing") or []):
+        # 伏笔刷新判据：条数增加 **或** 缺失字段被补齐。
+        # 只看条数会漏掉「内容修正」—— 图谱补齐了 setup_chapter、或状态枚举修正后，
+        # 条数不变但旧数据仍是坏的（实测某导入书 50 条 setup_chapter 全为 None，
+        # 而图谱侧 50 条全有 first_chapter，因条数相等而永远刷不到）。
+        old_fw = current.get("foreshadowing") or []
+        if (len(foreshadowing) > len(old_fw)
+                or sum(1 for f in foreshadowing if f.get("setup_chapter"))
+                > sum(1 for f in old_fw if f.get("setup_chapter"))):
             current["foreshadowing"] = foreshadowing
             current["mysteries"] = mysteries
             changed = True
