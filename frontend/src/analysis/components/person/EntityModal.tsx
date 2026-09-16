@@ -435,7 +435,7 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                   {/* 档案 Tab —— 首屏先答「他最近干了什么」，外貌是校对素材、放最后。
                       此前这块只装外貌 + 能力（这本能力 0 条），于是首屏 = 6 行外貌流水。 */}
                   {tab === "bio" && (
-                    <div className="pm-flow">
+                    <div className="pm-stack">
                       {recentXp.length > 0 && (
                         <section className="pm-sec">
                           <h3 className="pm-sec-t">
