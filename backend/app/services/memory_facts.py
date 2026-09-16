@@ -348,7 +348,9 @@ async def get_story_world_state(
         # 伏笔列表是全局的，不像 facts 那样被 chapter_end 过滤，得在这里单独拦。
         if chapter_end and first_ch and first_ch > chapter_end:
             continue
-        attrs = {"status": f.get("status", "pending")}
+        # 注意用 `or` 而非 .get(k, default)：图谱侧 status 可能显式为 None，
+        # 而 .get 的默认值只在「键不存在」时生效，会把 None 原样漏给下游。
+        attrs = {"status": f.get("status") or "pending"}
         last_ch = f.get("last_chapter") or 0
         foreshadowing.append({
             "uuid": f.get("name", ""),
@@ -356,7 +358,7 @@ async def get_story_world_state(
             "summary": f"第{f.get('first_chapter')}章埋下：{f.get('content') or f.get('name')}",
             "attributes": attrs,
             "properties": attrs,
-            "latest_status": f.get("status", "pending"),
+            "latest_status": f.get("status") or "pending",
             "first_chapter": f.get("first_chapter"),
             "last_chapter": last_ch,
             # 年龄：距最新已分析章多久（记忆面板的色标用）

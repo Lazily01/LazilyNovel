@@ -40,6 +40,15 @@ def normalize_blueprint(blueprint: dict) -> dict:
     读取时调用（不落库）：唯一形态 long → 篇→卷→章；short/script → 单 act 平铺。
     已有 volumes 时旧 chapters 按章号去重并入首个卷，不丢数据。
     """
+    # 人物状态键归一（对所有形态有效，故放在 long 分支之前）：
+    # blueprint_init 早期版本写的是 current_state，而契约与全部读取方
+    # （anchors._build_blueprint_anchor、前端 BlueprintModal）读的都是 state，
+    # 于是导入书的人物状态在注入与 UI 上都恒空。此处读取时兜底补齐，不迁移 DB
+    # —— 与下方 theme→line 同一套「读时归一」策略。
+    for c in blueprint.get("characters_state") or []:
+        if isinstance(c, dict) and not c.get("state") and c.get("current_state"):
+            c["state"] = c["current_state"]
+
     if blueprint.get("length_type") != "long":
         return blueprint
     for act in blueprint.get("acts") or []:
