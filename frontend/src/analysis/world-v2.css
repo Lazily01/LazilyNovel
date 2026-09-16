@@ -355,8 +355,11 @@
 .pm-rchip b { font-family: var(--font-display); font-weight: 800; color: var(--c-text); }
 .pm-rchip-more { border-style: dashed; color: var(--c-text-mute); }
 
-/* 首屏内容流：单列堆叠（经历条目是宽内容，两栏网格放不下） */
-.pm-flow { display: flex; flex-direction: column; gap: 14px; }
+/* 首屏内容流：单列堆叠（经历条目是宽内容，两栏网格放不下）。
+   ⚠️ 类名一度叫 .pm-flow，与本文件后面「物品流转」那组（.pm-flow / .pm-flow-body）撞车，
+   后定义的 align-items:center 把卡片挤成居中 + 内容宽度 → 看起来「卡片飘在中间」。
+   改名为 .pm-stack 以避免歧义。 */
+.pm-stack { display: flex; flex-direction: column; gap: 14px; }
 
 /* 经历 / 外貌 / 物品的统一条目：左侧章号轴 + 右侧内容。
    章号从「每行一个胶囊」改为轴列 —— 相邻同章的重复自然合并成一列。 */
@@ -525,6 +528,8 @@
 .pm-badge-res { background: var(--c-brand-brown-soft); color: var(--c-brand-brown); }
 .pm-badge-vis { background: #eef1ec; color: #5c7a52; }
 /* 物品流转 */
+/* 物品「流转」（谁 → 谁 · 哪一章）—— 注意本组与弹窗首屏的 .pm-stack 是两回事，
+   曾经因为都叫 .pm-flow 而互相覆盖。 */
 .pm-flow-body { min-width: 0; flex: 1; }
 .pm-flow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; }
 .pm-ref { font-family: var(--font-display); font-size: 12.5px; font-weight: 700; color: var(--c-text); }
