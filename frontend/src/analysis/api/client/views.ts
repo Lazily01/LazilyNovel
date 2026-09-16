@@ -33,6 +33,22 @@ export function fetchChapterScenes(
   return apiFetch(`/novels/${novelId}/scenes/${chapterNum}`)
 }
 
+/**
+ * 用 LLM 精修单章场景 —— **按需触发，会产生 LLM 费用**。
+ *
+ * 2026-09-15 起分析主链路不再每章预抽场景（它只服务本页与编辑世界的地点详情，
+ * 却要每章一次独立 LLM 调用）。默认走规则版，想看更细的场景边界时用户点按钮。
+ * 结果写回 chapter_facts.scenes_json，之后 GET 同章返回 source="llm"。
+ */
+export function extractChapterScenesLLM(
+  novelId: string,
+  chapterNum: number,
+): Promise<import("../types").ChapterScenesResponse> {
+  return apiFetch(`/novels/${novelId}/scenes/${chapterNum}/extract`, {
+    method: "POST",
+  })
+}
+
 // ── Analysis ──────────────────────────────────
 
 export function fetchEntityScenes(

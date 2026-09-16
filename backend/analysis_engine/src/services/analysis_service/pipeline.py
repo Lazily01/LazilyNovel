@@ -31,28 +31,6 @@ logger = logging.getLogger(__name__)
 
 class PipelineMixin:
 
-    async def _run_scene_extraction(
-        self,
-        novel_id: str,
-        chapter_pk: int,
-        chapter_num: int,
-        chapter_text: str,
-        fact,
-    ) -> None:
-        """后台执行场景抽取（不阻塞主循环，失败静默）。"""
-        try:
-            scenes = await self.scene_extractor.extract(
-                chapter_text, chapter_num, fact,
-            )
-            if scenes:
-                await chapter_fact_store.update_scenes(
-                    novel_id, chapter_pk, scenes,
-                )
-        except Exception as e:
-            logger.warning(
-                "场景提取失败 (chapter %d): %s", chapter_num, e,
-            )
-
     async def _prefetch_extract(
         self,
         novel_id: str,
@@ -472,18 +450,26 @@ class PipelineMixin:
                     segment_count=extraction_meta.segment_count,
                 )
 
-                # Scene extraction via LLM (non-fatal, background)
-                # Must run AFTER insert_chapter_fact so the row exists for UPDATE.
-                # Runs in the background so it doesn't block the next chapter —
-                # scenes are a display enhancement, not part of the fact layer.
-                _scene_task = asyncio.create_task(
-                    self._run_scene_extraction(
-                        novel_id, chapter_pk, chapter_num,
-                        chapter["content"], fact,
-                    )
-                )
-                self._scene_tasks.add(_scene_task)
-                _scene_task.add_done_callback(self._scene_tasks.discard)
+                # Scene extraction —— 2026-09-15 起改为「按需」，不再随分析每章自动跑。
+                #
+                # 为什么停：它不是「世界观抽取」。ChapterFact 的十类字段（人物/关系/
+                # 地点/空间关系/事件/物品/组织/概念/伏笔/世界声明）一次调用全出，服务
+                # 六个工作台 tab；而场景是**另一次独立的 LLM 调用**，只服务两个展示型
+                # 消费者（场景库页 / 编辑世界的地点详情），两者都不在这六个 tab 里。
+                # 也就是说：主链路每章都在为「用户可能永远不点开的页面」付一次 LLM。
+                #
+                # 为什么零损失：规则版实现（services/scene_extractor/）产出**字段完全
+                # 相同**（index/title/location/characters/summary/emotional_tone/
+                # character_roles），且吃的是主链路已有的 fact 数据 —— 零额外调用。
+                # 场景库页本就写着「LLM 优先 → 规则回退」，往下会自然落到规则版。
+                #
+                # 按需入口：场景库页的「用 AI 精修本章」按钮
+                #   → POST /api/analysis/novels/{novel_id}/scenes/{chapter_num}/extract
+                #
+                # 要恢复自动：在此调一次 extract_scenes_llm(novel_id, chapter_pk,
+                # chapter_num, chapter["content"], fact) 即可 —— 它就是原先
+                # _run_scene_extraction 的实现，已搬到 scene_extractor/api.py
+                # 供按需端点共用（此时需自行 create_task 并持有引用防 GC）。
 
                 # Index embeddings in pgvector
                 try:

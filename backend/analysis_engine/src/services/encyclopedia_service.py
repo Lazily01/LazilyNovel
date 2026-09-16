@@ -529,8 +529,18 @@ async def get_location_spatial_summary(novel_id: str, name: str) -> list[dict]:
 
 
 async def get_entity_scenes(novel_id: str, entity_name: str) -> list[dict]:
-    """Get scenes involving an entity, capped at 30."""
+    """Get scenes involving an entity, capped at 30.
+
+    数据来源与 ``/novels/{id}/scenes/{n}`` 端点同策略：**LLM 抽取优先 → 规则版回退**。
+    2026-09-15 起分析主链路不再预抽场景（它只服务展示型页面，且是每章一次独立
+    LLM 调用），所以未手动「用 AI 精修」过的章会走规则版 —— 两者字段完全相同
+    （index/title/location/characters/summary/emotional_tone/character_roles），
+    差别只在场景边界的判定方式。此前这里只读 LLM 列、无回退，改造后会空白。
+    """
     scenes = await chapter_fact_store.get_all_scenes(novel_id)
+    if not scenes:
+        from src.services.scene_extractor import extract_all_scenes
+        scenes = await extract_all_scenes(novel_id)
 
     result: list[dict] = []
     for scene in scenes:
