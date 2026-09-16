@@ -19,6 +19,19 @@ def _alias_match_keys(name: str, aliases: dict) -> set[str]:
     return keys
 
 
+# 写作锚点内部安全上限（字符）—— 只是防病态膨胀的兜底，**不是**预算分配点。
+#
+# 2026-09-16 修正：这里原本写死 [:1800]，而调用方 `_context.py` 用的是
+# `dynamic_anchor_budget()`（3600 起、+4/章、4800 封顶）再按权重给本函数 65%
+# —— 也就是 2340~3120 字符。内部 1800 把调用方的预算**白白卡掉了 540~1320 字符**，
+# 且是硬截断（拦腰），而调用方那边本来有更讲究的 `_fit_budget_weighted`
+# （配额化 + 整行装填，砍尾不砍头）。
+#
+# 所以正确的分工是：**本函数只管按重要性排序并返回完整内容，预算交给调用方**。
+# 这里留 5000 只作安全网（> 调用方最大预算 4800），正常情况下不会触发。
+_MAX_ANCHOR_CHARS = 5000
+
+
 async def _build_writing_anchors(
     story_id: int,
     summary: str,
@@ -51,8 +64,13 @@ async def _build_writing_anchors(
     try:
         from app.services import memory_facts
 
-        # 图谱配菜：只取近 100 章事实（窗口化，防 1200 章全量膨胀）
-        world = await memory_facts.get_story_world_state(story_id, last_n=100)
+        # 图谱配菜：近 100 章事实（窗口化，防 1200 章全量膨胀）
+        # + chapter_end 时间切片：写第 N 章就只取第 N 章之前的事实。
+        # 2026-09-16 补：此前不传 chapter_end，回改旧章时会把后面章节的伏笔与事件
+        # 一起注进去 —— AI 于是知道「未来」、会写出尚未发生的情节。
+        world = await memory_facts.get_story_world_state(
+            story_id, last_n=100, chapter_end=chapter_number
+        )
         characters = world.get("characters") or []
         if not any([
             characters,
@@ -60,10 +78,11 @@ async def _build_writing_anchors(
             world.get("conflicts"),
             world.get("recent_events"),
             world.get("concepts"),
+            world.get("locations"),
         ]):
             if not blueprint_lines:
                 return ""
-            return "\n".join(f"- {ln}" for ln in blueprint_lines)[:1800]
+            return "\n".join(f"- {ln}" for ln in blueprint_lines)[:_MAX_ANCHOR_CHARS]
 
         lines: list[str] = []
         # 0. 世界观规则/核心冲突（建书种子 + 正文抽取的概念，图谱单一来源）
@@ -96,6 +115,55 @@ async def _build_writing_anchors(
                 "禁止用「女孩/男人/老人」等泛称替代已命名角色；要引入新角色必须给出明确的新名字）："
                 + "、".join(present_names)
             )
+        # 1.5 角色关键事件史（防张冠李戴）：谁做过什么（死因/关键行动）直接钉进上下文，
+        # 模型就无法把「林建国坠楼」安到另一个角色的父亲头上。
+        # 2026-09-16 由末尾**上移**至此：原先它排在最后，被 [:1800] 从尾部截断整段丢弃，
+        # 而它恰恰是价值最高的一条约束（自称「写正文必须与之一致」）—— 排序即优先级。
+        try:
+            history = await memory_facts.get_character_event_history(
+                story_id,
+                names=sorted(present_set),
+                per_person=3,
+                chapter_end=chapter_number,
+            )
+            hist_lines = [
+                f"人物·{h['name']}：" + "；".join(e[:50] for e in h["events"])
+                for h in history[:8]
+            ]
+            if hist_lines:
+                lines.append("角色关键事实（写正文必须与之一致，禁止张冠李戴）：")
+                lines.extend(f"  - {ln}" for ln in hist_lines)
+        except Exception:
+            pass
+        # 1.6 地点档案（2026-09-16 新增）：只注入「本章提到 / 最近出现」的地点，不给全量
+        # 清单（红楼 637、西游 763 个 —— 全量既贵又稀释注意力）。目的：防写错地名、
+        # 防写出不存在的地点、防把 A 地的景物安到 B 地。
+        # 空间方位（谁在谁的哪边）**暂不注入**：它来自 LLM 推断且分置信度档，
+        # 注入错误的方位比不注入更糟 —— 模型会自信地写错。
+        locs = world.get("locations") or []
+        if locs:
+            mentioned = [
+                loc for loc in locs
+                if (loc.get("name") or "")
+                and (
+                    loc["name"] in source
+                    or ((loc.get("parent") or "") and loc["parent"] in source)
+                )
+            ]
+            picked = mentioned[:4] or locs[-3:]  # 本章未点名则退取最近出现的 3 个
+            bits = []
+            for loc in picked:
+                nm = (loc.get("name") or "").strip()
+                par = (loc.get("parent") or "").strip()
+                desc = (loc.get("description") or "").strip()[:40]
+                if not nm:
+                    continue
+                bits.append(nm + (f"（{par}）" if par else "") + (f"：{desc}" if desc else ""))
+            if bits:
+                lines.append(
+                    "地点（本章涉及；写场景须与之一致，不要写出此地没有的景物）："
+                    + "；".join(bits)
+                )
         # 作者固化设定（update_character_trait 写入）：注入对应角色，作者反馈不丢失
         trait_map: dict[str, str] = {}
         try:
@@ -130,8 +198,13 @@ async def _build_writing_anchors(
                 bits.append(f"作者设定：{trait_map[name][:80]}")
             rels = (profile.get("relationships") or [])[:4]
             if rels:
+                # 引证从 40 字压到 24 字（2026-09-16）：约束「人物关系」靠的是
+                # 「许三观与根龙：朋友」这一段，括号里的正文原句只是佐证。
+                # 4 个角色 × 4 条 × 省 16 字 ≈ 256 字符，正好把「近期事件」从
+                # 配额之外拉回来 —— 8 个段落全部在场，模型注意力才稳定
+                # （`_fit_budget_weighted` 的设计意图：每层保底在场）。
                 bits.append(
-                    "关系：" + "；".join((r.get("fact") or "")[:40] for r in rels if r.get("fact"))
+                    "关系：" + "；".join((r.get("fact") or "")[:24] for r in rels if r.get("fact"))
                 )
             lines.append("角色·" + "，".join(bits))
         # 2. 伏笔锚：未收束的前 4 条（最需要呼应的）
@@ -157,33 +230,14 @@ async def _build_writing_anchors(
             lines.append(
                 "近期事件：" + "；".join((e.get("fact") or "")[:60] for e in events)
             )
-        # 5. 人物关键事件史（防张冠李戴）：全书 high 事件按角色钉死——
-        # 谁做过什么（死因/关键行动）直接进上下文，模型无法把「林建国坠楼」
-        # 安到另一个角色的父亲头上。只取本章在场角色，控制注入体积。
-        try:
-            history = await memory_facts.get_character_event_history(
-                story_id,
-                names=sorted(present_set),
-                per_person=3,
-                chapter_end=chapter_number,
-            )
-            hist_lines = [
-                f"人物·{h['name']}：" + "；".join(e[:50] for e in h["events"])
-                for h in history[:8]
-            ]
-            if hist_lines:
-                lines.append("角色关键事实（写正文必须与之一致，禁止张冠李戴）：")
-                lines.extend(f"  - {ln}" for ln in hist_lines)
-        except Exception:
-            pass
         if not lines:
             if not blueprint_lines:
                 return ""
-            return "\n".join(f"- {ln}" for ln in blueprint_lines)[:1800]
+            return "\n".join(f"- {ln}" for ln in blueprint_lines)[:_MAX_ANCHOR_CHARS]
         # 蓝图主菜放在最前：作者意图优先于图谱事实
         if blueprint_lines:
             lines = blueprint_lines + lines
-        return "\n".join(f"- {ln}" for ln in lines)[:1800]
+        return "\n".join(f"- {ln}" for ln in lines)[:_MAX_ANCHOR_CHARS]
     except Exception as exc:
         logger.warning("写作锚点构建失败 story=%s: %s", story_id, exc)
         return ""
@@ -294,8 +348,14 @@ async def _build_blueprint_anchor(
             present_names.add(nm)
     for c in (bp.get("characters_state") or [])[:8]:
         nm = str(c.get("name") or "")
-        if nm in present_names:
-            lines.append(f"人物状态：{nm}——{str(c.get('state') or '')[:60]}")
+        if nm not in present_names:
+            continue
+        state = str(c.get("state") or "").strip()
+        # 空状态不占预算：实测 5 行全是「人物状态：许三观——」（破折号后为空），
+        # 白吃 58 字符，且把「角色关键事实」挤出了预算。
+        if not state:
+            continue
+        lines.append(f"人物状态：{nm}——{state[:60]}")
 
     # 禁止提前（最高优先级约束）
     for f in (progress.get("forbidden") or [])[:4]:
