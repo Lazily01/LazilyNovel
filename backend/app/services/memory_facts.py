@@ -96,6 +96,7 @@ async def get_character_event_history(
         return []
     name_set = {n.strip() for n in names if n and n.strip()} if names else None
     by_person: dict[str, list[str]] = {}
+    seen_events: set[str] = set()
     for fact in facts:
         for ev in getattr(fact, "events", None) or []:
             if str(getattr(ev, "importance", "") or "") not in ("high", "major"):
@@ -103,15 +104,29 @@ async def get_character_event_history(
             summary = (getattr(ev, "summary", "") or "").strip()
             if not summary:
                 continue
+            # 全局去重（2026-09-16）：一条多角色事件原先会出现在**每个**参与者名下
+            # ——实测「许玉兰赶到五星桥安慰许三观」在 5 个角色下各来一遍，白占约
+            # 250 字符的锚点配额，还会让模型以为许一乐也在场（张冠李戴的反面）。
+            # 现在只归给第一个匹配到的参与者（通常即主语），且每人仍保留自己的
+            # 独立事件。key 用「章号+摘要」而不是纯摘要：同摘要跨章复现仍各算一条。
+            key = f"{getattr(fact, 'chapter_id', '')}|{summary}"
+            if key in seen_events:
+                continue
+            hit = None
             for p in getattr(ev, "participants", None) or []:
                 p = str(p).strip()
                 if not p or p in ("未知", "旁白"):
                     continue
                 if name_set is not None and p not in name_set:
                     continue
-                by_person.setdefault(p, []).append(
-                    f"第{getattr(fact, 'chapter_id', '')}章 {summary}"
-                )
+                hit = p
+                break
+            if hit is None:
+                continue
+            seen_events.add(key)
+            by_person.setdefault(hit, []).append(
+                f"第{getattr(fact, 'chapter_id', '')}章 {summary}"
+            )
     out = [
         {"name": p, "events": evs[-per_person:]}
         for p, evs in sorted(by_person.items())
@@ -245,19 +260,32 @@ def _apply_corrections_to_world(world: dict, corrections: list[dict]) -> dict:
 # ─── 世界状态 ────────────────────────────────────────
 
 
-async def get_story_world_state(story_id: int, last_n: int | None = None) -> dict:
+async def get_story_world_state(
+    story_id: int,
+    last_n: int | None = None,
+    chapter_end: int | None = None,
+) -> dict:
     """聚合全书事实，返回写作侧消费的形状。
 
     characters: [{name, summary, attributes, properties}]
     foreshadowing: [{uuid, name, summary, attributes, properties, latest_status}]
     conflicts: [{fact}]
     recent_events: [{fact}]
+    locations: [{name, type, parent, description, chapter}]
 
     last_n：只取最近 N 章的事实（写章锚点用，防 1200 章全量膨胀；
     老章节的人物/事件由蓝图伏笔与卷末归档承接，不靠全量扫描兜底）。
+
+    chapter_end：**只取该章及之前的事实**（写第 N 章就传 N）。
+    2026-09-16 补：此前只按 last_n 取「最近 100 章」，回改旧章时会把后面章节的
+    伏笔/事件/人物状态一起注进去 —— AI 于是知道「未来」、会写出尚未发生的情节。
+    同文件的 ``get_character_event_history`` 与 ``get_chapter_participants`` 一直
+    是按章号切片的，这里是唯一漏掉的一处。
     """
     novel_id = str(story_id)
-    facts = await _load_chapter_facts(novel_id, last_n=last_n)
+    facts = await _load_chapter_facts(
+        novel_id, last_n=last_n, chapter_end=chapter_end
+    )
 
     people: dict[str, dict] = {}
     for fact in facts:
@@ -315,6 +343,11 @@ async def get_story_world_state(story_id: int, last_n: int | None = None) -> dic
     latest_chapter = max((f.chapter_id for f in facts), default=0)
     foreshadowing = []
     for f in fs_raw:
+        first_ch = f.get("first_chapter") or 0
+        # 时间切片：回改旧章时，尚未埋下的伏笔不能出现（否则 AI 会写「未来」）。
+        # 伏笔列表是全局的，不像 facts 那样被 chapter_end 过滤，得在这里单独拦。
+        if chapter_end and first_ch and first_ch > chapter_end:
+            continue
         attrs = {"status": f.get("status", "pending")}
         last_ch = f.get("last_chapter") or 0
         foreshadowing.append({
@@ -335,17 +368,21 @@ async def get_story_world_state(story_id: int, last_n: int | None = None) -> dic
 
     foreshadowing = reconcile_with_blueprint(story_id, foreshadowing)
 
-    conflicts: list[dict] = []
     recent_events: list[dict] = []
     concepts: list[dict] = []
     seen_concepts: set[str] = set()
+    conflict_map: dict[str, dict] = {}
+    location_map: dict[str, dict] = {}
     for fact in facts:
         for rel in fact.relationships:
             if (rel.relation_type or "").strip() and "敌" in rel.relation_type or "冲突" in (rel.relation_type or ""):
-                conflicts.append({
-                    "fact": f"{rel.person_a}与{rel.person_b}：{rel.relation_type}"
-                            + (f"（{rel.evidence[:60]}）" if rel.evidence else ""),
-                })
+                # 去重（2026-09-16）：同一对关系的同一类型，不同章会反复抽到
+                #（实测「许三观与何小勇：情敌」连出两条，白占写作锚点配额）。
+                # 后出现的覆盖先出现的 —— 「活跃冲突」要的是最新佐证。
+                key = f"{rel.person_a}与{rel.person_b}：{rel.relation_type}"
+                conflict_map[key] = {
+                    "fact": key + (f"（{rel.evidence[:60]}）" if rel.evidence else ""),
+                }
         for ev in fact.events:
             recent_events.append({
                 "fact": f"第{fact.chapter_id}章：{ev.summary}"
@@ -361,6 +398,24 @@ async def get_story_world_state(story_id: int, last_n: int | None = None) -> dic
                 "category": c.category or "",
                 "definition": c.definition or "",
             })
+        # 地点档案（2026-09-16 新增）：此前写作侧只有「事件括注里的地名」这一条
+        # 隐式通道，没有「这个地名指哪里 / 属于哪」的档案 —— 「第二个大脑」缺了
+        # 空间记忆这一维。同一地点跨章复现时，类型/父级/描述各取最有信息量的一条。
+        for loc in fact.locations:
+            nm = (loc.name or "").strip()
+            if not nm:
+                continue
+            prev = location_map.get(nm) or {}
+            desc = (loc.description or "").strip() or prev.get("description") or ""
+            if len(prev.get("description") or "") > len(desc):
+                desc = prev["description"]  # 长描述通常信息更全，别被后章的简短复述顶掉
+            location_map[nm] = {
+                "name": nm,
+                "type": (loc.type or "").strip() or prev.get("type") or "",
+                "parent": (loc.parent or "").strip() or prev.get("parent") or "",
+                "description": desc,
+                "chapter": fact.chapter_id,
+            }
 
     recent_events.reverse()  # 最新在前
 
@@ -373,9 +428,10 @@ async def get_story_world_state(story_id: int, last_n: int | None = None) -> dic
     return {
         "characters": characters,
         "foreshadowing": foreshadowing,
-        "conflicts": conflicts[:10],
+        "conflicts": list(conflict_map.values())[:10],
         "recent_events": recent_events[:10],
         "concepts": concepts[:12],
+        "locations": list(location_map.values())[:40],
     }
 
 
