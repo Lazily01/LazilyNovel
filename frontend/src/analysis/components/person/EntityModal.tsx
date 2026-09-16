@@ -6,13 +6,29 @@
  * - 串联：人物弹窗内可跳「关系图定位此人」「只看此人时间线」（整页），
  *   关系列表点击切人物；地点/物品弹窗内列相关人物可点开其档案。
  * 侧边 EntityCardDrawer 的替代：世界观内所有实体档案统一走居中弹窗。
+ *
+ * 2026-09-17（首屏重排）——依据是这本《许三观卖血记》的真实档案：
+ * 外貌 6 / 能力 0 / 关系 18 / 经历 152 / 物品 46。
+ * 此前「档案」tab 只装外貌 + 能力，于是首屏 = 6 行外貌流水，而 152 条经历、
+ * 46 条物品、18 条关系全埋在 tab 之后 —— 打开一个角色，第一眼看到的是价值最低的内容。
+ * 本次改动：
+ * - 头部：元信息由纯文本改为数据条（出场/首现/关系/经历/物品），并补 conflict/编辑标记；
+ * - 新增常驻「关系条」（Top 5 + 其余 N 段，可点切人）——关系是探索入口，
+ *   地点档案早就把「到过这里的人」做成可点 chip 了，人物不该落后；
+ * - 首屏改为「最近经历（带地点 chip）→ 外貌（折叠，只留最新一条）」；
+ * - 渲染此前被丢弃的 experiences[].location 与 edit_status/conflict；
+ * - 「数据」tab 拆解：物品独立成 tab（46 条是内容不是数据），
+ *   统计并入头部数据条，百科条目堆料区块删除（语义混乱，且只给 5 条无出口）；
+ * - 关系图从手绘 SVG 换成 EntityRelationGraph（复用项目已有的 react-force-graph-2d，
+ *   与人物工作台/势力页同一套渲染），点节点可平滑居中。
  */
 import { useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { ChevronLeft, Database, GitFork, History, Network, User, X } from "lucide-react"
+import { ChevronLeft, GitFork, History, MapPin, Network, Package, User, X } from "lucide-react"
 import { fetchEntityProfile } from "@/api/client"
 import { AliasEditControls } from "@/components/entity-cards/AliasEditControls"
 import { fetchEncyclopediaEntries } from "@/api/client/encyclopedia"
+import { EntityRelationGraph } from "@/components/visualization/EntityRelationGraph"
 import type { EntityProfile, ItemProfile, LocationProfile, OrgProfile, PersonProfile } from "@/api/types"
 
 export interface EntityModalTarget {
@@ -87,8 +103,15 @@ const STAT_LABEL: Record<string, string> = {
   appearance_count: "外貌记载",
   item_count: "物品关联",
   experience_count: "经历条数",
+  // 非人物实体的 stats 键（地点/物品/组织各自产出，见 entity_aggregator/{location,item,org}.py）。
+  // 2026-09-17 起这几项进了头部数据条，缺标签会直接把英文键名显示给作者。
+  visitor_count: "到访人物",
+  event_count: "相关事件",
+  flow_count: "流转记录",
+  member_event_count: "成员事件",
 }
 const statLabel = (k: string) => STAT_LABEL[k] ?? k
+/** 供非人物档案的「相关条目」用（地点/物品/组织均在用，删不得）。 */
 const CATEGORY_LABEL: Record<string, string> = {
   person: "人物",
   location: "地点",
@@ -115,9 +138,10 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [entries, setEntries] = useState<{ name: string; category: string; definition: string }[]>([])
-  const [tab, setTab] = useState<"bio" | "rel" | "tl" | "data">("bio")
-  const [graphExpanded, setGraphExpanded] = useState(false)
+  const [tab, setTab] = useState<"bio" | "rel" | "tl" | "items">("bio")
+  const [apExpanded, setApExpanded] = useState(false)
   const [tlExpanded, setTlExpanded] = useState(false)
+  const [itemsExpanded, setItemsExpanded] = useState(false)
   const [evidenceOpen, setEvidenceOpen] = useState<string[]>([])
   /** 别名合并/拆分/改名后 +1，驱动档案重新拉取。 */
   const [reloadNonce, setReloadNonce] = useState(0)
@@ -214,11 +238,16 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
   )
 
   const tlGrouped = useMemo(() => {
-    const groups: { chapter: number; items: { type: string; summary: string }[] }[] = []
+    // items 里带上 location —— 此前分组时把它丢了，152 条经历全成了裸文本
+    const groups: {
+      chapter: number
+      items: { type: string; summary: string; location: string | null }[]
+    }[] = []
     for (const ex of [...(person?.experiences ?? [])].sort((a, b) => a.chapter - b.chapter)) {
+      const item = { type: ex.type || "经历", summary: ex.summary, location: ex.location ?? null }
       const last = groups[groups.length - 1]
-      if (last && last.chapter === ex.chapter) last.items.push({ type: ex.type || "经历", summary: ex.summary })
-      else groups.push({ chapter: ex.chapter, items: [{ type: ex.type || "经历", summary: ex.summary }] })
+      if (last && last.chapter === ex.chapter) last.items.push(item)
+      else groups.push({ chapter: ex.chapter, items: [item] })
     }
     return groups
   }, [person])
@@ -230,13 +259,42 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
   const stats = Object.entries(statsMap)
   const personTabs = isPerson
   const aliases = isPerson ? (person?.aliases ?? []) : []
-  /** 头部副标题用统计硬指标，替代原来那句对作者零信息量的「分析引擎 · 数据随章节同步」。 */
-  const metaLine = [
-    statsMap.chapter_count ? `出场 ${statsMap.chapter_count} 章` : "",
-    statsMap.first_chapter ? `首现第 ${statsMap.first_chapter} 章` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ")
+  /**
+   * 头部数据条。原先这里是一行纯文本（「出场 29 章 · 首现第 1 章」），读完就忘；
+   * 改成数字 + 小标签：既给规模预期，也是弹窗里唯一一处视觉锚点。
+   * 空值不占位 —— 不渲染「0 条」这种对作者无信息的项。
+   */
+  const statBar: { v: number; l: string }[] = isPerson
+    ? ([
+        [statsMap.chapter_count, "出场章"],
+        [statsMap.first_chapter, "首现"],
+        [relCount, "关系"],
+        [tlCount, "经历"],
+        [person?.items?.length ?? 0, "物品"],
+      ] as [number | undefined, string][])
+        .filter(([v]) => !!v)
+        .map(([v, l]) => ({ v: v as number, l }))
+    : stats.map(([k, v]) => ({ v, l: statLabel(k) }))
+
+  /** 常驻关系条：只放前 5 段（按「谁与我关系最深」——出场章数多的优先，与关系列表同序）。 */
+  const topRelations = isPerson
+    ? [...(person?.relations ?? [])]
+        .sort((a, b) => {
+          const ca = a.stages?.flatMap((s) => s.chapters ?? []).length ?? 0
+          const cb = b.stages?.flatMap((s) => s.chapters ?? []).length ?? 0
+          return cb - ca
+        })
+        .slice(0, 5)
+    : []
+
+  /** 首屏「最近经历」：按章倒序取 3 条 —— 作者打开一个角色，最想知道的是他最近干了什么。 */
+  const recentXp = useMemo(
+    () => [...(person?.experiences ?? [])].sort((a, b) => b.chapter - a.chapter).slice(0, 3),
+    [person],
+  )
+  /** 外貌：默认只显示最新一条。它是「一眼概括」型信息，演变史留给校对时展开。 */
+  const apList = person?.appearances ?? []
+  const shownAp = apExpanded ? apList : apList.slice(-1)
 
   // ── 非人物档案：后端早已备好关系数据（到访者/层级/事件/流转），此前前端一个都没接 ──
   const nonPerson = profile && !isPerson ? (profile as LocationProfile | ItemProfile | OrgProfile) : null
@@ -248,7 +306,9 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
       onClick={onClose}
     >
       <div
-        className="pm-modal flex h-full w-full max-w-[980px] max-h-[92vh] flex-col overflow-hidden"
+        // 高度自适应：原来是 h-full（永远撑满 92vh），内容只有一块时底部三分之二是空白。
+        // 现在改成「内容决定高度，max-h 封顶」—— 内容多时照旧滚动，内容少时不再空。
+        className="pm-modal flex w-full max-w-[980px] max-h-[92vh] flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -266,15 +326,34 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
               {(current || "?").slice(0, 1)}
             </span>
             <div className="min-w-0">
-              <h2 className="pm-title">{current}</h2>
-              <span className="pm-sub">
-                {TYPE_LABEL[currentType]}
-                {metaLine ? ` · ${metaLine}` : ""}
-              </span>
+              <h2 className="pm-title">
+                {current}
+                {/* conflict：自动消歧与作者的人工判定漂移了 —— 一致性助手最该显眼的信号之一，
+                    此前后端算好返回、前端一处都不渲染。这里只如实展示，不造走不通的跳转。 */}
+                {profile?.conflict && (
+                  <span className="pm-flag pm-flag-warn" title="自动消歧结果与你的人工修正冲突，建议复核（在「我的修正」里可撤销）">
+                    待复核
+                  </span>
+                )}
+                {!profile?.conflict && profile?.edit_status === "edited" && (
+                  <span className="pm-flag" title="这条档案应用过你的别名修正">已修正</span>
+                )}
+              </h2>
+              <span className="pm-sub">{TYPE_LABEL[currentType]}</span>
+              {statBar.length > 0 && (
+                <div className="pm-statbar">
+                  {statBar.map((s) => (
+                    <span key={s.l} className="s">
+                      <b>{s.v}</b>
+                      <span>{s.l}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
               {aliases.length > 0 && (
                 <div className="pm-alias-row">
                   {aliases.map((a) => (
-                    <span key={a.name} className="pm-alias">
+                    <span key={a.name} className={`pm-alias${a.edited ? " pm-alias-edited" : ""}`} title={a.edited ? "你修正过的别名" : undefined}>
                       {a.name}
                     </span>
                   ))}
@@ -297,20 +376,51 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
           </div>
         </div>
 
+        {/* 常驻关系条：关系是探索入口（点了直接切人），不该藏在 tab 里。
+            地点档案早就把「到过这里的人」做成可点 chip 了，人物档案不该落后。 */}
+        {personTabs && topRelations.length > 0 && (
+          <div className="pm-rel-strip">
+            <span className="lbl">关系</span>
+            {topRelations.map((r) => {
+              const label = REL_LABEL[r.category ?? "other"]
+              const st = r.stages?.[0]
+              return (
+                <button
+                  key={r.other_person}
+                  className="pm-rchip"
+                  onClick={() => openEntity(r.other_person, "person")}
+                  title={`${st?.relation_type ?? "关联"} · ${r.other_person}`}
+                >
+                  <span className="d" style={{ background: label?.color ?? "#78716c" }} />
+                  <span className="t">{st?.relation_type ?? "关联"}</span>
+                  <b>{r.other_person}</b>
+                </button>
+              )
+            })}
+            {relCount > topRelations.length && (
+              <button className="pm-rchip pm-rchip-more" onClick={() => setTab("rel")}>
+                其余 {relCount - topRelations.length} 段 →
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Tab 条（仅人物；地点/物品/组织单页） */}
         {personTabs && (
-          <div className="pm-tabs">
-            <button role="tab" className={`pm-tab ${tab === "bio" ? "on" : ""}`} onClick={() => setTab("bio")}>
+          <div className="pm-tabs" role="tablist">
+            <button role="tab" aria-selected={tab === "bio"} className={`pm-tab ${tab === "bio" ? "on" : ""}`} onClick={() => setTab("bio")}>
               <User size={13} /> 档案
             </button>
-            <button role="tab" className={`pm-tab ${tab === "rel" ? "on" : ""}`} onClick={() => setTab("rel")}>
+            <button role="tab" aria-selected={tab === "rel"} className={`pm-tab ${tab === "rel" ? "on" : ""}`} onClick={() => setTab("rel")}>
               <GitFork size={13} /> 关系 <span className="cnt">{relCount}</span>
             </button>
-            <button role="tab" className={`pm-tab ${tab === "tl" ? "on" : ""}`} onClick={() => setTab("tl")}>
+            <button role="tab" aria-selected={tab === "tl"} className={`pm-tab ${tab === "tl" ? "on" : ""}`} onClick={() => setTab("tl")}>
               <History size={13} /> 时间线 <span className="cnt">{tlCount}</span>
             </button>
-            <button role="tab" className={`pm-tab ${tab === "data" ? "on" : ""}`} onClick={() => setTab("data")}>
-              <Database size={13} /> 数据
+            {/* 原「数据」tab 拆解：物品 46 条是内容不是数据，独立成 tab；
+                统计并入头部数据条；百科条目堆料区块删除。 */}
+            <button role="tab" aria-selected={tab === "items"} className={`pm-tab ${tab === "items" ? "on" : ""}`} onClick={() => setTab("items")}>
+              <Package size={13} /> 物品 <span className="cnt">{person?.items?.length ?? 0}</span>
             </button>
           </div>
         )}
@@ -322,20 +432,41 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
             <>
               {isPerson ? (
                 <>
-                  {/* 档案 Tab */}
+                  {/* 档案 Tab —— 首屏先答「他最近干了什么」，外貌是校对素材、放最后。
+                      此前这块只装外貌 + 能力（这本能力 0 条），于是首屏 = 6 行外貌流水。 */}
                   {tab === "bio" && (
-                    <div className={person!.appearances.length > 0 && person!.abilities.length > 0 ? "pm-grid2" : "pm-grid1"}>
-                      {person!.appearances.length > 0 && (
+                    <div className="pm-flow">
+                      {recentXp.length > 0 && (
                         <section className="pm-sec">
                           <h3 className="pm-sec-t">
-                            外貌特征 <span className="pm-sec-n">{person!.appearances.length} 次记载</span>
+                            最近经历 <span className="pm-sec-n">共 {tlCount} 条</span>
                           </h3>
-                          {person!.appearances.map((ap, i) => (
-                            <div key={i} className="pm-ap">
-                              <span className="pm-ch">{chLabel(ap.chapters?.[0])}</span>
-                              <p>{ap.description}</p>
+                          {recentXp.map((ex, i) => (
+                            <div key={i} className="pm-xp">
+                              {/* 相邻同章的章号只显示一次（最近 3 条常落在同一章） */}
+                              <span className="ch">
+                                {i > 0 && recentXp[i - 1].chapter === ex.chapter ? "" : chLabel(ex.chapter)}
+                              </span>
+                              <div className="bd">
+                                <p className="tx">{ex.summary}</p>
+                                {ex.location && (
+                                  <button
+                                    className="loc"
+                                    onClick={() => openEntity(ex.location as string, "location")}
+                                    title={`打开「${ex.location}」的地点档案`}
+                                  >
+                                    <MapPin size={10} /> {ex.location}
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           ))}
+                          {tlCount > recentXp.length && (
+                            <div className="pm-fold-foot">
+                              <button onClick={() => setTab("tl")}>看全部 {tlCount} 条 →</button>
+                              <button onClick={() => gotoSurface("timeline")}>整页时间线只看此人</button>
+                            </div>
+                          )}
                         </section>
                       )}
                       {person!.abilities.length > 0 && (
@@ -349,22 +480,47 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                               return m
                             }, {}),
                           ).map(([dim, list]) => (
-                            <div key={dim} className="pm-ap">
-                              <span className="pm-ch">{dim}</span>
-                              <p>
-                                {list.map((ab, i) => (
-                                  <span key={i}>
-                                    <b>{ab.name}</b>：{ab.description}
-                                    {i < list.length - 1 ? <br /> : null}
-                                  </span>
-                                ))}
-                              </p>
+                            <div key={dim} className="pm-xp">
+                              <span className="ch">{dim}</span>
+                              <div className="bd">
+                                <p className="tx">
+                                  {list.map((ab, i) => (
+                                    <span key={i}>
+                                      <b>{ab.name}</b>：{ab.description}
+                                      {i < list.length - 1 ? <br /> : null}
+                                    </span>
+                                  ))}
+                                </p>
+                              </div>
                             </div>
                           ))}
                         </section>
                       )}
-                      {person!.appearances.length === 0 && person!.abilities.length === 0 && (
-                        <p className="pm-empty">这条档案还没有抽到外貌或能力记载（正文里可能没写到，也可能还没跑分析）</p>
+                      {apList.length > 0 && (
+                        <section className="pm-sec">
+                          <h3 className="pm-sec-t">
+                            外貌特征 <span className="pm-sec-n">{apList.length} 次记载</span>
+                          </h3>
+                          {shownAp.map((ap, i) => (
+                            <div key={i} className="pm-xp">
+                              <span className="ch">{chLabel(ap.chapters?.[0])}</span>
+                              <div className="bd">
+                                <p className="tx">{ap.description}</p>
+                              </div>
+                            </div>
+                          ))}
+                          {apList.length > 1 && (
+                            <div className="pm-fold-foot">
+                              <button onClick={() => setApExpanded((v) => !v)}>
+                                {apExpanded ? "收起（只留最新）▴" : `展开其余 ${apList.length - 1} 次记载 ▾`}
+                              </button>
+                              <span className="pm-hint">最新一条通常是写作要用的，历史留给校对</span>
+                            </div>
+                          )}
+                        </section>
+                      )}
+                      {recentXp.length === 0 && person!.abilities.length === 0 && apList.length === 0 && (
+                        <p className="pm-empty">这条档案还没有抽到经历、能力或外貌记载（正文里可能没写到，也可能还没跑分析）</p>
                       )}
                     </div>
                   )}
@@ -373,20 +529,21 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                   {tab === "rel" && (
                     <div className="pm-grid2">
                       <section className="pm-sec">
-                        <h3 className="pm-sec-t">关系图</h3>
-                        <RelGraph nodes={relNodes} center={current} expanded={graphExpanded} onOpen={(n) => openEntity(n, "person")} />
-                        <div className="pm-graph-tip">点击节点 = 切换人物档案 · 共 {relCount} 段关系</div>
-                        <div className="pm-graph-more">
-                          {relCount > 12 && (
-                            <button onClick={() => setGraphExpanded((v) => !v)}>
-                              {graphExpanded ? "收起（回到核心 12）▴" : `展开全部关系（${relCount}）▾`}
-                            </button>
-                          )}
-                        </div>
+                        <h3 className="pm-sec-t">关系图 <span className="pm-sec-n">点击节点切人</span></h3>
+                        {/* 用与人物工作台同一套 react-force-graph-2d 渲染。原先这里是第三套
+                            手绘 SVG（固定圆环、位置写死、点节点只能整图重画）。 */}
+                        <EntityRelationGraph
+                          center={current}
+                          nodes={relNodes.map((r) => ({ name: r.name, type: r.type, color: r.color }))}
+                          height={330}
+                          onOpen={(n) => openEntity(n, "person")}
+                        />
+                        {/* 原「展开全部关系（N）」按钮删除：把 18 个节点塞进 400px 的小图只会糊成一团，
+                            要看全景有「在全书关系图定位此人」这条正路。 */}
                         <div className="pm-graph-more">
                           <button onClick={() => gotoSurface("graph")}>
                             <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                              <Network size={11} /> 在全书关系图定位此人
+                              <Network size={11} /> 在全书关系图看这 {relCount} 段关系
                             </span>
                           </button>
                         </div>
@@ -408,32 +565,35 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                                 const style = STATE_STYLE[state]
                                 return (
                                   <div key={r.other_person} className="pm-rel-wrap">
-                                    <button className="pm-rel" onClick={() => openEntity(r.other_person, "person")}>
-                                      <span className="pm-rel-n" style={{ color: label.color }}>
-                                        {r.other_person}
-                                      </span>
-                                      <span className="pm-rel-t">— {st?.relation_type ?? "关联"}</span>
-                                      {state && style && (
-                                        <span className="pm-rel-state" style={{ background: style.bg, color: style.color }}>
-                                          {style.text}
+                                    {/* 「查看证据」原本嵌在这个 button 里 —— HTML 不允许 button 嵌 button，
+                                        React 会报 validateDOMNesting。改为同行并列。 */}
+                                    <div className="pm-rel-row">
+                                      <button className="pm-rel" onClick={() => openEntity(r.other_person, "person")}>
+                                        <span className="pm-rel-n" style={{ color: label.color }}>
+                                          {r.other_person}
                                         </span>
-                                      )}
+                                        <span className="pm-rel-t">— {st?.relation_type ?? "关联"}</span>
+                                        {state && style && (
+                                          <span className="pm-rel-state" style={{ background: style.bg, color: style.color }}>
+                                            {style.text}
+                                          </span>
+                                        )}
+                                      </button>
                                       {st?.evidence && (
                                         <button
                                           className="pm-rel-ev"
-                                          onClick={(ev) => {
-                                            ev.stopPropagation()
+                                          onClick={() =>
                                             setEvidenceOpen((prev) =>
                                               prev.includes(r.other_person)
                                                 ? prev.filter((n) => n !== r.other_person)
                                                 : [...prev, r.other_person],
                                             )
-                                          }}
+                                          }
                                         >
-                                          {evidenceOpen.includes(r.other_person) ? "收起证据 ▴" : "查看证据 ›"}
+                                          {evidenceOpen.includes(r.other_person) ? "收起 ▴" : "证据 ›"}
                                         </button>
                                       )}
-                                    </button>
+                                    </div>
                                     {st?.evidence && evidenceOpen.includes(r.other_person) && (
                                       <div className="pm-rel-proof">{st.evidence}</div>
                                     )}
@@ -460,8 +620,17 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                               <div key={i} className="pm-tl">
                                 <span className="pm-tl-node" />
                                 <div className="pm-tl-meta">
-                                  <span className="pm-tl-ch">第{g.chapter}章</span>
+                                  {/* 章号已由分组头给出，条目里不再重复第二遍 */}
                                   <span className="pm-tl-type">{it.type}</span>
+                                  {it.location && (
+                                    <button
+                                      className="loc pm-loc-chip"
+                                      onClick={() => openEntity(it.location as string, "location")}
+                                      title={`打开「${it.location}」的地点档案`}
+                                    >
+                                      <MapPin size={10} /> {it.location}
+                                    </button>
+                                  )}
                                 </div>
                                 <p>{it.summary}</p>
                               </div>
@@ -485,54 +654,39 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                     </section>
                   )}
 
-                  {/* 数据 Tab */}
-                  {tab === "data" && (
-                    <div className="pm-grid2">
-                      <section className="pm-sec">
-                        <h3 className="pm-sec-t">数据统计</h3>
-                        {stats.length === 0 ? (
-                          <p className="pm-empty">暂无数据</p>
-                        ) : (
-                          <div className="pm-stats">
-                            {stats.map(([k, v]) => (
-                              <div key={k} className="pm-stat">
-                                <b>{v}</b>
-                                <span>{statLabel(k)}</span>
-                              </div>
-                            ))}
+                  {/* 物品 Tab —— 原「数据」tab 的拆解结果。
+                      物品 46 条是「内容」不是「数据」，和统计挤在一起被折叠到最后一个 tab；
+                      统计已并入头部数据条；「百科」堆料区块删除（把最多 5 条百科条目塞进
+                      人物档案里，语义混乱且没有查看更多入口）。 */}
+                  {tab === "items" && (
+                    <section className="pm-sec">
+                      <h3 className="pm-sec-t">
+                        物品 <span className="pm-sec-n">{person!.items.length} 条</span>
+                      </h3>
+                      {person!.items.length === 0 ? (
+                        <p className="pm-empty">这条档案还没有抽到与人相关的物品记载</p>
+                      ) : (
+                        (itemsExpanded ? person!.items : person!.items.slice(0, 8)).map((it, i) => (
+                          <div key={i} className="pm-xp">
+                            <span className="ch">{chLabel(it.chapter)}</span>
+                            <div className="bd">
+                              <p className="tx">
+                                <b>{it.item_name}</b>
+                                {it.item_type ? <span className="pm-dim"> · {it.item_type}</span> : null}
+                                ：{it.description}
+                              </p>
+                            </div>
                           </div>
-                        )}
-                      </section>
-                      <section className="pm-sec">
-                        <h3 className="pm-sec-t">物品关系</h3>
-                        {person!.items.length === 0 ? (
-                          <p className="pm-empty">暂无数据</p>
-                        ) : (
-                          person!.items.map((it, i) => (
-                            <div key={i} className="pm-ap">
-                              <span className="pm-ch">{chLabel(it.chapter)}</span>
-                              <p>
-                                <b>{it.item_name}</b>：{it.description}
-                              </p>
-                            </div>
-                          ))
-                        )}
-                      </section>
-                      {entries.length > 0 && (
-                        <section className="pm-sec">
-                          <h3 className="pm-sec-t">百科</h3>
-                          {entries.slice(0, 5).map((e) => (
-                            <div key={e.name} className="pm-ap">
-                              <span className="pm-ch">{categoryLabel(e.category)}</span>
-                              <p>
-                                <b>{e.name}</b>：{e.definition.slice(0, 90)}
-                                {e.definition.length > 90 ? "…" : ""}
-                              </p>
-                            </div>
-                          ))}
-                        </section>
+                        ))
                       )}
-                    </div>
+                      {person!.items.length > 8 && (
+                        <div className="pm-fold-foot">
+                          <button onClick={() => setItemsExpanded((v) => !v)}>
+                            {itemsExpanded ? "收起（只留前 8 条）▴" : `展开其余 ${person!.items.length - 8} 条 ▾`}
+                          </button>
+                        </div>
+                      )}
+                    </section>
                   )}
                 </>
               ) : nonPerson ? (
@@ -543,66 +697,6 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
           )}
         </div>
       </div>
-    </div>
-  )
-}
-
-/** 迷你关系图：中心人物 + 周边（核心12，可展开；半径自适应防重叠） */
-function RelGraph({
-  nodes,
-  center,
-  expanded,
-  onOpen,
-}: {
-  nodes: RelNode[]
-  center: string
-  expanded: boolean
-  onOpen: (n: string) => void
-}) {
-  const view = expanded ? nodes : nodes.slice(0, 12)
-  const W = 320
-  const H = 250
-  const CX = 140
-  const CY = 122
-  const n = view.length
-  if (n === 0) return <p className="pm-empty">暂无关系图</p>
-  const R = Math.min(92, (Math.min(W, H) - 66) / 2)
-  const deg = 360 / n
-  const nodeR = n > 14 ? 15 : 18
-  return (
-    <div className="pm-graph">
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ display: "block", width: "100%" }}>
-        {view.map((r, i) => {
-          const a = ((deg * i - 90) * Math.PI) / 180
-          const x = CX + R * Math.cos(a)
-          const y = CY + R * Math.sin(a)
-          return (
-            <line key={`l${i}`} x1={CX} y1={CY} x2={x} y2={y} stroke={r.color} strokeOpacity={0.45} strokeWidth={1.6} />
-          )
-        })}
-        {view.map((r, i) => {
-          const a = ((deg * i - 90) * Math.PI) / 180
-          const x = CX + R * Math.cos(a)
-          const y = CY + R * Math.sin(a)
-          const short = r.name.length > 2 ? r.name.slice(0, 2) : r.name
-          return (
-            <g key={r.name} style={{ cursor: "pointer" }} onClick={() => onOpen(r.name)}>
-              <circle cx={x} cy={y} r={nodeR} fill="var(--c-surface)" stroke={r.color} strokeWidth={2.2} />
-              <text x={x} y={y + 3.5} textAnchor="middle" fontSize={9.5} fontWeight={700} fill={r.color}>
-                {short}
-              </text>
-              <title>{`${r.name} · ${r.type}`}</title>
-            </g>
-          )
-        })}
-        <circle cx={CX} cy={CY} r={30} fill="var(--c-brand)" fillOpacity={0.14} stroke="var(--c-brand)" strokeWidth={2.4} />
-        <text x={CX} y={CY - 2} textAnchor="middle" fontSize={10} fontWeight={800} fill="var(--c-brand-hover)">
-          {center}
-        </text>
-        <text x={CX} y={CY + 12} textAnchor="middle" fontSize={8.5} fill="var(--c-brand-hover)">
-          中心人物
-        </text>
-      </svg>
     </div>
   )
 }

@@ -240,20 +240,26 @@
   display: grid; place-items: center; transition: 0.2s var(--hv2-ease);
 }
 .pm-x:hover { color: var(--c-text); background: var(--c-surface-soft); transform: rotate(90deg); }
-.pm-body { flex: 1; overflow-y: auto; padding: 18px 20px; }
+/* min-height:0 —— flex 子项默认 min-height:auto，会让内容撑破 max-h 而不滚动 */
+.pm-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 20px; }
 .pm-state { text-align: center; padding: 60px 0; font-size: 12.5px; color: var(--c-text-mute); }
 .pm-err { color: var(--c-danger, #dc2626); }
 .pm-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 760px) { .pm-grid { grid-template-columns: 1fr; } }
+/* 卡片：原来是 linear-gradient(surface → surface-soft) —— 两种米色差不到 5%，
+   卡片上半部与弹窗底色同色，看起来「糊」在背景里。
+   2026-09-17 改为纯 surface-soft：与 #fdfcf7 的底色形成可辨的一整片。 */
 .pm-sec {
   border: 1px solid var(--c-border); border-radius: 14px;
-  background: linear-gradient(170deg, var(--c-surface) 40%, var(--c-surface-soft));
+  background: var(--c-surface-soft);
   padding: 12px 16px 14px;
 }
+/* 分区标题：原为 10px + letter-spacing:.2em。中文没有大小写，0.2em 字距只会让
+   「外貌特征」四个字发散发虚；改回正常字距、字号提到 11px，靠字重和颜色分层。 */
 .pm-sec-t {
   display: flex; align-items: center; gap: 8px;
-  font-size: 10px; letter-spacing: 0.2em; font-weight: 800; color: var(--c-text-mute);
-  margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px dashed rgb(213 204 182 / 0.8);
+  font-size: 11px; font-weight: 800; color: var(--c-text-soft);
+  margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px dashed rgb(213 204 182 / 0.9);
 }
 .pm-ch {
   flex-shrink: 0; align-self: flex-start;
@@ -302,10 +308,92 @@
 }
 .pm-stat b { display: block; font-family: var(--font-display); font-size: 16px; font-weight: 900; color: var(--c-text); }
 .pm-stat span { font-size: 10px; color: var(--c-text-mute); }
-/* 迷你关系图 */
-/* 关系图容器：SVG 按 viewBox 自适应（去掉旧绝对定位式残留，避免高度塌陷） */
+/* 关系图容器：2026-09-17 起由 react-force-graph-2d（canvas）渲染，
+   不再是手绘 SVG —— 容器给高度，图自己填。 */
 .pm-graph { position: relative; }
-.pm-graph svg { display: block; width: 100%; height: auto; }
+.pm-graph canvas { display: block; border-radius: 10px; }
+
+/* ─── 2026-09-17 弹窗改版新增 ─────────────────────────────────────────── */
+
+/* 头部数据条：数字 + 小标签，替代原来那行「出场 29 章 · 首现第 1 章」纯文本。
+   空值不渲染（不显示「0 条」这种零信息项）。 */
+.pm-statbar { display: flex; flex-wrap: wrap; align-items: baseline; margin-top: 7px; }
+.pm-statbar .s { display: inline-flex; align-items: baseline; gap: 4px; }
+.pm-statbar .s + .s { margin-left: 12px; padding-left: 12px; border-left: 1px solid var(--c-border-strong); }
+.pm-statbar b {
+  font-family: var(--font-display); font-size: 14px; font-weight: 900; color: var(--c-text);
+  font-variant-numeric: tabular-nums;
+}
+.pm-statbar .s > span { font-size: 10.5px; color: var(--c-text-mute); }
+
+/* 头部标记：conflict 表示「自动消歧与作者的人工判定漂移了」——
+   这是本产品「一致性助手」定位下最该显眼的信号之一，而后端算好返回、前端一处不渲染。 */
+.pm-flag {
+  display: inline-flex; align-items: center; margin-left: 8px; vertical-align: 2px;
+  font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: 99px;
+  color: var(--c-text-mute); background: var(--c-surface-soft); border: 1px solid var(--c-border);
+}
+.pm-flag-warn { color: #92400e; background: #fef3c7; border-color: #fcd34d; }
+/* 作者修正过的别名 */
+.pm-alias-edited { border-style: dashed; border-color: rgb(138 90 50 / 0.5); }
+
+/* 常驻关系条：关系是探索入口（点了直接切人），不该藏进 tab。
+   地点档案早已把「到过这里的人」做成可点 chip，人物档案不该落后。 */
+.pm-rel-strip {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; flex-shrink: 0;
+  padding: 10px 20px; border-bottom: 1px solid var(--c-border); background: var(--c-surface-soft);
+}
+.pm-rel-strip .lbl { font-size: 10px; font-weight: 800; color: var(--c-text-mute); margin-right: 2px; }
+.pm-rchip {
+  display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-family: inherit;
+  border: 1px solid var(--c-border); background: var(--c-surface); border-radius: 99px;
+  padding: 3px 10px; font-size: 11.5px; color: var(--c-text-soft); transition: 0.15s var(--hv2-ease);
+}
+.pm-rchip:hover { border-color: var(--c-brand-brown); transform: translateY(-1px); }
+.pm-rchip .d { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+.pm-rchip .t { color: var(--c-text-mute); font-size: 11px; }
+.pm-rchip b { font-family: var(--font-display); font-weight: 800; color: var(--c-text); }
+.pm-rchip-more { border-style: dashed; color: var(--c-text-mute); }
+
+/* 首屏内容流：单列堆叠（经历条目是宽内容，两栏网格放不下） */
+.pm-flow { display: flex; flex-direction: column; gap: 14px; }
+
+/* 经历 / 外貌 / 物品的统一条目：左侧章号轴 + 右侧内容。
+   章号从「每行一个胶囊」改为轴列 —— 相邻同章的重复自然合并成一列。 */
+.pm-xp { display: flex; gap: 10px; padding: 8px 0; align-items: flex-start; }
+.pm-xp + .pm-xp { border-top: 1px dashed rgb(230 223 207 / 0.9); }
+.pm-xp .ch {
+  flex-shrink: 0; width: 46px; padding-top: 2px;
+  font-size: 10.5px; font-weight: 700; color: var(--c-brand-brown); font-variant-numeric: tabular-nums;
+}
+.pm-xp .bd { min-width: 0; flex: 1; }
+.pm-xp .tx { margin: 0; font-size: 12.5px; line-height: 1.85; color: var(--c-text-soft); }
+.pm-xp .tx b { color: var(--c-text); font-weight: 700; }
+
+/* 经历自带的地点（后端一直返回，此前前端零渲染）→ 点击打开地点档案 */
+.pm-xp .loc,
+.pm-tl-meta .loc {
+  display: inline-flex; align-items: center; gap: 3px; cursor: pointer; font-family: inherit;
+  font-size: 10.5px; color: var(--c-brand-brown); background: var(--c-brand-brown-soft);
+  border: 1px solid rgb(138 90 50 / 0.25); border-radius: 6px; padding: 1px 7px;
+  transition: 0.15s var(--hv2-ease);
+}
+.pm-xp .loc { margin-top: 5px; }
+.pm-xp .loc:hover,
+.pm-tl-meta .loc:hover { border-color: var(--c-brand-brown); color: var(--c-brand-brown-hover); }
+
+/* 折叠脚注：展开更多 + 说明为什么默认折叠 */
+.pm-fold-foot {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+  margin-top: 10px; padding-top: 9px; border-top: 1px dashed rgb(213 204 182 / 0.9);
+}
+.pm-fold-foot button {
+  border: 1px solid var(--c-border); background: var(--c-surface); border-radius: 7px;
+  font-size: 11.5px; color: var(--c-text-soft); padding: 3px 11px; cursor: pointer; font-family: inherit;
+  transition: 0.15s var(--hv2-ease);
+}
+.pm-fold-foot button:hover { border-color: var(--c-brand-brown); color: var(--c-brand-brown); }
+.pm-hint { font-size: 11px; color: var(--c-text-mute); }
 
 /* 关系状态徽标 */
 .pm-rel-state {
@@ -344,12 +432,14 @@
 .pm-ap p b { color: var(--c-text); font-weight: 700; }
 .pm-rel-grp { margin-bottom: 10px; }
 .pm-rel-grp:last-child { margin-bottom: 0; }
-.pm-rel { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-surface); padding: 7px 11px; cursor: pointer; transition: 0.15s var(--hv2-ease); }
-.pm-rel + .pm-rel { margin-top: 5px; }
+/* 关系行：档案按钮 + 证据按钮并列。
+   「查看证据」此前嵌在档案按钮内部 —— HTML 不允许 button 嵌 button（React 报 validateDOMNesting）。 */
+.pm-rel-row { display: flex; align-items: center; gap: 6px; }
+.pm-rel-row .pm-rel { flex: 1; min-width: 0; }
+.pm-rel { display: flex; align-items: center; gap: 8px; text-align: left; border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-surface); padding: 7px 11px; cursor: pointer; transition: 0.15s var(--hv2-ease); }
 .pm-rel:hover { border-color: var(--c-border-strong); transform: translateX(2px); }
 .pm-rel-n { font-family: var(--font-display); font-size: 13px; font-weight: 800; }
 .pm-rel-t { font-size: 11px; color: var(--c-text-soft); }
-.pm-rel-ev { margin-left: auto; font-size: 10px; color: var(--c-text-mute); }
 .pm-graph-tip { font-size: 10.5px; color: var(--c-text-mute); text-align: center; margin-top: 6px; }
 .pm-graph-more { text-align: center; margin-top: 6px; }
 .pm-graph-more button { border: 1px solid var(--c-border); background: var(--c-surface); border-radius: 99px; font-size: 11px; color: var(--c-text-soft); padding: 4px 12px; cursor: pointer; transition: 0.15s; }
@@ -366,8 +456,13 @@
 .pm-rel-wrap { position: relative; }
 .pm-rel-wrap + .pm-rel-wrap { margin-top: 5px; }
 .pm-rel-wrap .pm-rel + .pm-rel { margin-top: 0; }
-.pm-rel-ev { margin-left: auto; border: none; background: transparent; font-size: 10px; color: var(--c-text-mute); cursor: pointer; padding: 2px 4px; border-radius: 6px; transition: 0.15s; white-space: nowrap; }
-.pm-rel-ev:hover { color: var(--c-brand-hover); background: var(--c-brand-faint); }
+/* 证据按钮：独立小 chip（不再嵌在档案按钮内部，见 .pm-rel-row） */
+.pm-rel-ev {
+  flex-shrink: 0; cursor: pointer; white-space: nowrap; font-family: inherit;
+  border: 1px solid var(--c-border); background: var(--c-surface); border-radius: 9px;
+  font-size: 10.5px; color: var(--c-text-mute); padding: 6px 8px; transition: 0.15s var(--hv2-ease);
+}
+.pm-rel-ev:hover { color: var(--c-brand-brown); border-color: var(--c-brand-brown); }
 .pm-rel-proof {
   margin-top: 3px; padding: 6px 10px 6px 11px;
   font-size: 11px; line-height: 1.8; color: var(--c-text-soft);

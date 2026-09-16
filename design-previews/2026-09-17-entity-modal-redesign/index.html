@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>实体档案弹窗 · 诊断与改版</title>
+<style>
+  :root {
+    --c-surface: #fdfcf7;
+    --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf;
+    --c-border-strong: #d5ccb6;
+    --c-text: #23211d;
+    --c-text-soft: #6b6557;
+    --c-text-mute: #a49d8c;
+    --c-brand: #10b981;
+    --c-brand-brown: #8a5a32;
+    --c-brand-brown-hover: #74491f;
+    --c-brand-brown-soft: #f3e9dc;
+    --hv2-amber: #b45309;
+    --hv2-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+    --page: #efe9de;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--page); color: var(--c-text);
+    font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 30px 20px 60px; }
+  .head { margin-bottom: 20px; }
+  .eyebrow { font-size: 10.5px; letter-spacing: .3em; color: var(--hv2-amber); font-weight: 700; display: flex; align-items: center; gap: 10px; }
+  .eyebrow::before { content: ''; width: 22px; height: 1px; background: currentColor; opacity: .7; }
+  h1 { font-family: var(--font-display); font-size: 25px; font-weight: 900; margin: 10px 0 6px; }
+  .sub { font-size: 12.5px; line-height: 1.85; color: var(--c-text-mute); max-width: 620px; }
+
+  /* 模式切换 */
+  .modes { display: flex; gap: 6px; margin: 20px 0 14px; flex-wrap: wrap; }
+  .mode {
+    border: 1px solid var(--c-border); background: var(--c-surface); border-radius: 9px;
+    padding: 7px 15px; font-size: 12.5px; font-weight: 600; color: var(--c-text-soft);
+    cursor: pointer; transition: .16s var(--hv2-ease);
+  }
+  .mode:hover { border-color: var(--c-border-strong); }
+  .mode.on { background: var(--c-text); border-color: var(--c-text); color: #fdfcf7; }
+  .mode .badge { font-size: 10px; opacity: .7; margin-left: 4px; }
+
+  .note {
+    font-size: 12px; color: var(--c-text-soft); background: var(--c-surface);
+    border: 1px solid var(--c-border); border-left: 3px solid var(--hv2-amber);
+    border-radius: 8px; padding: 10px 13px; margin-bottom: 16px; line-height: 1.75;
+  }
+  .note b { color: var(--c-text); }
+  .note.hide, .stage.hide, .legend.hide, .issue-list.hide, .changes.hide { display: none; }
+
+  /* 舞台：模拟真实页面背景 */
+  .stage {
+    position: relative; border-radius: 16px; padding: 26px;
+    background: linear-gradient(160deg, #efe9de, #e7dfd1);
+    border: 1px solid #ded4c2;
+    min-height: 620px;
+  }
+
+  /* ── 弹窗（现状版：完全复刻） ── */
+  .pm {
+    width: 100%; max-width: 900px; margin: 0 auto; border-radius: 18px;
+    background: var(--c-surface); border: 1px solid var(--c-border);
+    box-shadow: 0 4px 8px rgb(35 33 29 / .08), 0 32px 64px -20px rgb(35 33 29 / .4);
+    overflow: hidden; display: flex; flex-direction: column;
+  }
+  .pm.tall { min-height: 560px; }
+  .pm-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 16px 20px; border-bottom: 1px solid var(--c-border);
+    background: linear-gradient(90deg, var(--c-surface), var(--c-surface-soft));
+  }
+  .pm-hl { display: flex; min-width: 0; align-items: center; gap: 12px; }
+  .pm-avatar {
+    width: 44px; height: 44px; flex-shrink: 0; border-radius: 999px; display: grid; place-items: center;
+    color: #fff; font-family: var(--font-display); font-size: 18px; font-weight: 700;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / .18), 0 0 0 1px rgb(35 33 29 / .08);
+  }
+  .pm-title { font-family: var(--font-display); font-size: 18px; font-weight: 900; margin: 0; line-height: 1.25; }
+  .pm-sub { display: block; font-size: 10.5px; color: var(--c-text-mute); margin-top: 2px; }
+  .pm-alias-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .pm-alias {
+    font-size: 11px; color: var(--c-text-soft); background: var(--c-brand-brown-soft);
+    border: 1px solid rgb(138 90 50 / .18); border-radius: 6px; padding: 1px 7px;
+  }
+  .pm-acts { display: flex; align-items: center; gap: 4px; }
+  .pm-icon {
+    width: 32px; height: 32px; border-radius: 9px; border: none; background: transparent;
+    color: var(--c-text-mute); cursor: pointer; display: grid; place-items: center; font-size: 15px;
+  }
+  .pm-icon:hover { color: var(--c-text); background: var(--c-surface-soft); }
+  .pm-tabs { display: flex; padding: 0 20px 12px; border-bottom: 1px solid var(--c-border); margin-top: 12px; }
+  .pm-tab {
+    border: none; background: transparent; cursor: pointer; font-size: 13px; font-weight: 600;
+    color: var(--c-text-mute); padding: 9px 4px 8px; margin-right: 18px; position: relative;
+    display: inline-flex; align-items: center; gap: 6px; font-family: inherit;
+  }
+  .pm-tab.on { color: var(--c-text); }
+  .pm-tab.on::after { content: ''; position: absolute; left: 0; right: 0; bottom: -13px; height: 2px; background: var(--c-brand); }
+  .pm-tab .cnt { font-size: 10px; color: var(--c-text-mute); background: var(--c-surface-soft); border-radius: 99px; padding: 1px 6px; }
+  .pm-body { flex: 1; padding: 18px 20px; }
+  .pm-sec {
+    border: 1px solid var(--c-border); border-radius: 14px; padding: 12px 16px 14px;
+    background: linear-gradient(170deg, var(--c-surface) 40%, var(--c-surface-soft));
+  }
+  .pm-sec + .pm-sec { margin-top: 14px; }
+  .pm-sec-t {
+    display: flex; align-items: center; gap: 8px; font-size: 10px; letter-spacing: .2em;
+    font-weight: 800; color: var(--c-text-mute); margin: 0 0 10px; padding-bottom: 8px;
+    border-bottom: 1px dashed rgb(213 204 182 / .8);
+  }
+  .pm-sec-n { margin-left: auto; font-size: 10px; font-weight: 400; letter-spacing: 0; color: var(--c-text-mute); }
+  .pm-ap { display: flex; gap: 10px; padding: 7px 0; }
+  .pm-ap + .pm-ap { border-top: 1px dashed rgb(230 223 207 / .7); }
+  .pm-ap p { font-size: 12.5px; line-height: 1.85; color: var(--c-text-soft); margin: 0; }
+  .pm-ch {
+    flex-shrink: 0; align-self: flex-start; display: inline-flex; align-items: center;
+    font-size: 10px; font-weight: 700; color: var(--c-brand-brown);
+    background: var(--c-brand-brown-soft); border: 1px solid rgb(138 90 50 / .2);
+    padding: 2px 9px; border-radius: 99px; white-space: nowrap;
+  }
+  .pm-empty { font-size: 11.5px; color: var(--c-text-mute); margin: 0; }
+
+  /* ── 问题标注 ── */
+  .pin {
+    position: absolute; width: 20px; height: 20px; border-radius: 50%;
+    background: #dc2626; color: #fff; font-size: 11px; font-weight: 800;
+    display: grid; place-items: center; box-shadow: 0 2px 6px rgb(0 0 0 / .25);
+    z-index: 5; cursor: default;
+  }
+  .issue-list { margin-top: 18px; }
+  .issue {
+    display: flex; gap: 11px; background: var(--c-surface); border: 1px solid var(--c-border);
+    border-radius: 11px; padding: 12px 14px; margin-bottom: 9px;
+  }
+  .issue .n {
+    flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%; background: #dc2626; color: #fff;
+    font-size: 11px; font-weight: 800; display: grid; place-items: center;
+  }
+  .issue .n.warn { background: var(--hv2-amber); }
+  .issue h4 { margin: 0 0 3px; font-size: 12.5px; font-weight: 800; }
+  .issue p { margin: 0; font-size: 11.5px; line-height: 1.7; color: var(--c-text-soft); }
+  .issue code { font-size: 10.5px; background: var(--c-surface-soft); border-radius: 4px; padding: 1px 5px; }
+
+  /* ── 改版：新增部件 ── */
+  .rel-strip {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 11px 20px; border-bottom: 1px solid var(--c-border);
+    background: var(--c-surface-soft);
+  }
+  .rel-strip .lbl { font-size: 10px; letter-spacing: .12em; font-weight: 800; color: var(--c-text-mute); margin-right: 3px; }
+  .rchip {
+    display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--c-border);
+    background: var(--c-surface); border-radius: 99px; padding: 3px 10px 3px 8px;
+    font-size: 11.5px; color: var(--c-text-soft); cursor: pointer; font-family: inherit;
+    transition: .15s var(--hv2-ease);
+  }
+  .rchip:hover { border-color: var(--c-brand-brown); color: var(--c-brand-brown); transform: translateY(-1px); }
+  .rchip .d { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+  .rchip b { font-family: var(--font-display); font-weight: 800; color: var(--c-text); }
+  .rchip.more { border-style: dashed; color: var(--c-text-mute); }
+
+  .statbar { display: flex; align-items: center; gap: 14px; margin-top: 7px; }
+  .statbar .s { display: flex; align-items: baseline; gap: 4px; }
+  .statbar b { font-family: var(--font-display); font-size: 14px; font-weight: 900; }
+  .statbar span { font-size: 10.5px; color: var(--c-text-mute); }
+  .statbar .sep { width: 1px; height: 11px; background: var(--c-border-strong); }
+
+  .xp { display: flex; gap: 9px; padding: 8px 0; align-items: flex-start; }
+  .xp + .xp { border-top: 1px dashed rgb(230 223 207 / .7); }
+  .xp .ch { font-size: 10px; font-weight: 700; color: var(--c-brand-brown); flex-shrink: 0; padding-top: 2px; font-variant-numeric: tabular-nums; }
+  .xp .bd { min-width: 0; flex: 1; }
+  .xp .tx { font-size: 12.5px; line-height: 1.8; color: var(--c-text-soft); margin: 0; }
+  .xp .loc {
+    display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px; color: var(--c-brand-brown);
+    border: 1px solid rgb(138 90 50 / .25); background: var(--c-brand-brown-soft);
+    border-radius: 6px; padding: 1px 7px; margin-top: 4px; cursor: pointer; font-family: inherit;
+  }
+  .xp .loc:hover { border-color: var(--c-brand-brown); }
+  .new-tag {
+    font-size: 9.5px; font-weight: 800; letter-spacing: .06em; color: #fff; background: var(--hv2-amber);
+    border-radius: 4px; padding: 1px 5px; margin-left: 6px; vertical-align: 1px;
+  }
+  .fold-foot {
+    display: flex; align-items: center; gap: 8px; margin-top: 10px; padding-top: 9px;
+    border-top: 1px dashed rgb(213 204 182 / .8);
+  }
+  .fold-foot button {
+    border: 1px solid var(--c-border); background: var(--c-surface); border-radius: 7px;
+    font-size: 11.5px; color: var(--c-text-soft); padding: 3px 11px; cursor: pointer; font-family: inherit;
+  }
+  .fold-foot button:hover { border-color: var(--c-brand-brown); color: var(--c-brand-brown); }
+
+  /* 底部改动清单 */
+  .changes { margin-top: 26px; }
+  .changes h2 { font-family: var(--font-display); font-size: 17px; font-weight: 900; margin: 0 0 12px; }
+  .ctable { width: 100%; border-collapse: collapse; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 12px; overflow: hidden; }
+  .ctable th, .ctable td { text-align: left; padding: 9px 13px; font-size: 11.5px; border-bottom: 1px solid var(--c-border); vertical-align: top; }
+  .ctable th { background: var(--c-surface-soft); font-weight: 800; font-size: 10.5px; letter-spacing: .08em; color: var(--c-text-mute); }
+  .ctable tr:last-child td { border-bottom: none; }
+  .ctable td:first-child { font-weight: 700; width: 132px; }
+  .tag { font-size: 10px; border-radius: 5px; padding: 1px 6px; font-weight: 700; }
+  .tag.fix { background: #fef3c7; color: #92400e; }
+  .tag.new { background: #d1fae5; color: #065f46; }
+  .tag.del { background: #fee2e2; color: #991b1b; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div class="eyebrow">世界观 · 实体档案弹窗</div>
+    <h1>百科弹窗：诊断与改版</h1>
+    <p class="sub">
+      数据取自你的《许三观卖血记》（novel 96）真实档案：外貌 6 条、能力 0 条、关系 18 条、经历 152 条、物品 46 条。
+      下面三个视图可以切换：<b>现状</b>（复刻截图）／<b>问题标注</b>／<b>改版建议</b>。
+    </p>
+  </div>
+
+  <div class="modes">
+    <button class="mode on" data-mode="now">现状</button>
+    <button class="mode" data-mode="mark">问题标注<span class="badge">5</span></button>
+    <button class="mode" data-mode="new">改版建议</button>
+  </div>
+
+  <div class="note" id="note-now">
+    <b>现状复刻。</b>注意弹窗高度是按 92vh 撑满的，而「档案」tab 里只有一块外貌记载 —— 于是底部三分之二是空白。
+    这不是数据没抽到，是<b>首屏放错了内容</b>：真正的 152 条经历、46 条物品、18 条关系都在别的 tab 里。
+  </div>
+  <div class="note hide" id="note-mark">
+    <b>五个问题。</b>红点是「内容/结构」问题，橙点是「视觉」问题。下面按影响排序列出。
+  </div>
+  <div class="note hide" id="note-new">
+    <b>改版建议。</b>不换弹窗形态（它已经是五个入口的统一出口，980px 也放得下两栏），只改<b>首屏放什么</b>和<b>视觉去噪</b>。
+    琥珀色标记是我新加的部分。
+  </div>
+
+  <!-- ══════════ 舞台 ══════════ -->
+  <div class="stage" id="stage-now">
+    <div class="pm tall">
+      <div class="pm-head">
+        <div class="pm-hl">
+          <span class="pm-avatar" style="background:#8a5a32">许</span>
+          <div style="min-width:0">
+            <h2 class="pm-title">许三观</h2>
+            <span class="pm-sub">人物档案 · 出场 29 章 · 首现第 1 章</span>
+            <div class="pm-alias-row">
+              <span class="pm-alias">乌龟</span><span class="pm-alias">许炼钢</span><span class="pm-alias">三观</span>
+            </div>
+          </div>
+        </div>
+        <div class="pm-acts">
+          <button class="pm-icon" title="别名编辑">⋮</button>
+          <button class="pm-icon" title="关闭">✕</button>
+        </div>
+      </div>
+      <div class="pm-tabs">
+        <button class="pm-tab on">档案</button>
+        <button class="pm-tab">关系 <span class="cnt">18</span></button>
+        <button class="pm-tab">时间线 <span class="cnt">152</span></button>
+        <button class="pm-tab">数据</button>
+      </div>
+      <div class="pm-body">
+        <section class="pm-sec">
+          <h3 class="pm-sec-t">外貌特征 <span class="pm-sec-n">6 次记载</span></h3>
+          <div class="pm-ap"><span class="pm-ch">第1章</span><p>光着膀子笑嘻嘻，膀子上的肉看上去还不少</p></div>
+          <div class="pm-ap"><span class="pm-ch">第2章</span><p>落日的光芒把他的脸照得像猪肝一样通红</p></div>
+          <div class="pm-ap"><span class="pm-ch">第23章</span><p>光着膀子，穿着短裤，身强力壮，脸色红润，胳膊上和腿上都有肌肉</p></div>
+          <div class="pm-ap"><span class="pm-ch">第26章</span><p>头发白了，样子变了很多；卖血后觉得累，身体发虚</p></div>
+          <div class="pm-ap"><span class="pm-ch">第28章</span><p>年近五十，胸口被岁月晒黑又被寒风吹得通红，脸上皱纹堆到了一起</p></div>
+          <div class="pm-ap"><span class="pm-ch">第29章</span><p>头发白了，牙齿掉了七颗，眼睛看东西还像过去一样清楚，耳朵可以听得很远，年过六十</p></div>
+        </section>
+        <!-- 大片空白：真实情况 -->
+      </div>
+    </div>
+  </div>
+
+  <div class="stage hide" id="stage-mark">
+    <div class="pm tall" style="position:relative">
+      <div class="pm-head">
+        <div class="pm-hl">
+          <span class="pm-avatar" style="background:#8a5a32">许</span>
+          <div style="min-width:0">
+            <h2 class="pm-title">许三观</h2>
+            <span class="pm-sub">人物档案 · 出场 29 章 · 首现第 1 章</span>
+            <div class="pm-alias-row">
+              <span class="pm-alias">乌龟</span><span class="pm-alias">许炼钢</span><span class="pm-alias">三观</span>
+            </div>
+          </div>
+        </div>
+        <div class="pm-acts">
+          <button class="pm-icon">⋮</button><button class="pm-icon">✕</button>
+        </div>
+      </div>
+      <div class="pm-tabs">
+        <button class="pm-tab on">档案</button>
+        <button class="pm-tab">关系 <span class="cnt">18</span></button>
+        <button class="pm-tab">时间线 <span class="cnt">152</span></button>
+        <button class="pm-tab">数据</button>
+      </div>
+      <div class="pm-body">
+        <section class="pm-sec">
+          <h3 class="pm-sec-t">外貌特征 <span class="pm-sec-n">6 次记载</span></h3>
+          <div class="pm-ap"><span class="pm-ch">第1章</span><p>光着膀子笑嘻嘻，膀子上的肉看上去还不少</p></div>
+          <div class="pm-ap"><span class="pm-ch">第2章</span><p>落日的光芒把他的脸照得像猪肝一样通红</p></div>
+          <div class="pm-ap"><span class="pm-ch">第23章</span><p>光着膀子，穿着短裤，身强力壮，脸色红润，胳膊上和腿上都有肌肉</p></div>
+          <div class="pm-ap"><span class="pm-ch">第26章</span><p>头发白了，样子变了很多；卖血后觉得累，身体发虚</p></div>
+          <div class="pm-ap"><span class="pm-ch">第28章</span><p>年近五十，胸口被岁月晒黑又被寒风吹得通红，脸上皱纹堆到了一起</p></div>
+          <div class="pm-ap"><span class="pm-ch">第29章</span><p>头发白了，牙齿掉了七颗，眼睛看东西还像过去一样清楚，耳朵可以听得很远，年过六十</p></div>
+        </section>
+      </div>
+      <span class="pin" style="top:74px;left:-10px">1</span>
+      <span class="pin" style="top:208px;left:-10px">2</span>
+      <span class="pin" style="top:250px;right:-10px">3</span>
+      <span class="pin" style="bottom:56px;left:-10px">4</span>
+      <span class="pin" style="bottom:20px;right:-10px">5</span>
+    </div>
+  </div>
+
+  <div class="stage hide" id="stage-new">
+    <div class="pm">
+      <div class="pm-head">
+        <div class="pm-hl">
+          <span class="pm-avatar" style="background:#8a5a32">许</span>
+          <div style="min-width:0">
+            <h2 class="pm-title">许三观</h2>
+            <div class="statbar">
+              <span class="s"><b>29</b><span>出场章</span></span>
+              <span class="sep"></span>
+              <span class="s"><b>1</b><span>首现</span></span>
+              <span class="sep"></span>
+              <span class="s"><b>18</b><span>关系</span></span>
+              <span class="sep"></span>
+              <span class="s"><b>152</b><span>经历</span></span>
+              <span class="sep"></span>
+              <span class="s"><b>46</b><span>物品</span></span>
+            </div>
+            <div class="pm-alias-row">
+              <span class="pm-alias">乌龟</span><span class="pm-alias">许炼钢</span><span class="pm-alias">三观</span>
+            </div>
+          </div>
+        </div>
+        <div class="pm-acts">
+          <button class="pm-icon">⋮</button><button class="pm-icon">✕</button>
+        </div>
+      </div>
+
+      <!-- 新增：常驻关系条 -->
+      <div class="rel-strip">
+        <span class="lbl">关系</span>
+        <button class="rchip"><span class="d" style="background:#8a5a32"></span>夫妻 · <b>许玉兰</b></button>
+        <button class="rchip"><span class="d" style="background:#a8563a"></span>情敌 · <b>何小勇</b></button>
+        <button class="rchip"><span class="d" style="background:#8a5a32"></span>父子 · <b>许木匠</b></button>
+        <button class="rchip"><span class="d" style="background:#8a5a32"></span>母子 · <b>金花</b></button>
+        <button class="rchip"><span class="d" style="background:#63703c"></span>朋友 · <b>根龙</b></button>
+        <button class="rchip more">其余 13 段 →</button>
+        <span class="new-tag">新增</span>
+      </div>
+
+      <div class="pm-tabs">
+        <button class="pm-tab on">档案</button>
+        <button class="pm-tab">关系 <span class="cnt">18</span></button>
+        <button class="pm-tab">经历 <span class="cnt">152</span></button>
+        <button class="pm-tab">物品 <span class="cnt">46</span></button>
+      </div>
+
+      <div class="pm-body">
+        <!-- 1. 最近经历（上移，带地点） -->
+        <section class="pm-sec">
+          <h3 class="pm-sec-t">最近经历 <span class="pm-sec-n">共 152 条 · 按章倒序</span></h3>
+          <div class="xp">
+            <span class="ch">第29章</span>
+            <div class="bd">
+              <p class="tx">卖血被拒后绕城走了一圈又一圈，在街上哭泣</p>
+              <button class="loc">📍 城里</button>
+            </div>
+          </div>
+          <div class="xp">
+            <span class="ch">第28章</span>
+            <div class="bd">
+              <p class="tx">在松林卖血后休克，被路人抬到医院救治</p>
+              <button class="loc">📍 松林镇</button>
+            </div>
+          </div>
+          <div class="xp">
+            <span class="ch">第1章</span>
+            <div class="bd">
+              <p class="tx">与根龙、阿方一起前往城里医院卖血，途中多次喝水憋尿</p>
+              <button class="loc">📍 路上</button>
+            </div>
+          </div>
+          <div class="fold-foot">
+            <button>展开全部 152 条 ▾</button>
+            <span style="font-size:11px;color:var(--c-text-mute)">或去「时间线」页看整条轴线</span>
+          </div>
+          <span class="new-tag" style="margin-left:6px">地点可点 · 原先丢弃</span>
+        </section>
+
+        <!-- 2. 外貌（降级为折叠） -->
+        <section class="pm-sec">
+          <h3 class="pm-sec-t">外貌特征 <span class="pm-sec-n">6 次记载</span></h3>
+          <div class="xp">
+            <span class="ch">第29章</span>
+            <div class="bd"><p class="tx">头发白了，牙齿掉了七颗，眼睛看东西还像过去一样清楚，耳朵可以听得很远，年过六十</p></div>
+          </div>
+          <div class="fold-foot">
+            <button>展开其余 5 次记载 ▾</button>
+            <span style="font-size:11px;color:var(--c-text-mute)">外貌是「一眼概括」信息，最新一条通常就够；历史留给校对用</span>
+          </div>
+          <span class="new-tag" style="margin-left:6px">降级折叠</span>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════ 问题清单 ══════════ -->
+  <div class="issue-list" id="issues">
+    <div class="issue">
+      <span class="n">1</span>
+      <div>
+        <h4>首屏放的是价值最低的内容</h4>
+        <p>「档案」tab 只装外貌 + 能力。这本许三观：能力 <b>0 条</b>、外貌 <b>6 条</b>，于是首屏等于「6 行外貌流水」。
+           而真正有价值的 <b>152 条经历、18 条关系、46 条物品</b> 全在别的 tab —— 作者要连点三次才看到。</p>
+      </div>
+    </div>
+    <div class="issue">
+      <span class="n">2</span>
+      <div>
+        <h4>高度写死 92vh，内容少时大片空白</h4>
+        <p><code>h-full max-h-[92vh]</code> 让弹窗永远撑满，而内容只有 320px —— 底部三分之二是空的。
+           同一个容器要同时服务「没抽到数据」和「152 条经历」两种极端，怎么调都别扭。改成内容自适应高度 + 设上限。</p>
+      </div>
+    </div>
+    <div class="issue">
+      <span class="n">3</span>
+      <div>
+        <h4>人物档案里没有一个可点的实体，而地点档案里全是</h4>
+        <p>地点档案（<code>NonPersonProfile</code>）有「层级 / 下辖 / 同层 / 到过这里的人」，全部是可点 chip，能一路探索下去；
+           人物档案的「关系」却藏在 tab 里。<b>同一个弹窗，两种体验。</b></p>
+      </div>
+    </div>
+    <div class="issue">
+      <span class="n">4</span>
+      <div>
+        <h4>经历带了地点，前端不渲染（字段被丢弃）</h4>
+        <p>后端 <code>experiences[].location</code> 每条都有（「第1章 … 地点=胜利饭店」），
+           <code>EntityModal</code> 里搜不到 <code>.location</code> 的渲染 —— 152 条经历全是裸文本，丢了一整个维度。</p>
+      </div>
+    </div>
+    <div class="issue">
+      <span class="n warn">5</span>
+      <div>
+        <h4>视觉：卡片糊在背景里 + 标题字距发散</h4>
+        <p>卡片用 <code>linear-gradient(surface → surface-soft)</code>，两种米色差不到 5%，边界靠 1px 浅边框撑，看起来「糊」；
+           分区标题 <code>font-size:10px + letter-spacing:.2em</code> —— 中文没有大小写，0.2em 字距只会让「外貌特征」四个字发散发虚。
+           另外 6 行记录每行挂一个「第N章」胶囊，而它们集中在 3 个章里，是重复噪音。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════ 建议 ══════════ -->
+  <div class="changes">
+    <h2>建议怎么改</h2>
+    <table class="ctable">
+      <thead>
+        <tr><th>项</th><th>动作</th><th>为什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>首屏内容</td><td><span class="tag new">新增</span> 「最近经历」上移到第一位（带地点，地点可点）</td><td>作者打开一个角色最想知道「他最近干了什么」。152 条经历是这份档案里最大的资产，却排在最后一个 tab。</td></tr>
+        <tr><td>关系</td><td><span class="tag new">新增</span> 头部下方常驻「关系条」（Top 5 + 其余 N 段）</td><td>关系是<b>探索入口</b>（点了能切人）。地点档案已经这么做了，人物不该落后。也让「18 条关系」不用切 tab 就知道大概。</td></tr>
+        <tr><td>经历地点</td><td><span class="tag fix">修</span> 渲染 <code>experiences[].location</code>，做成可点 chip</td><td>数据早就有，纯属漏渲染。点了能直接打开地点档案 —— 这是「人物 ↔ 地点」两个维度之间唯一缺的桥。</td></tr>
+        <tr><td>外貌</td><td><span class="tag fix">改</span> 默认只显示最新一条，其余折叠</td><td>外貌是「一眼概括」型信息。6 条时间序列里，只有最新那条对写作有用，其余是校对素材。</td></tr>
+        <tr><td>tab 结构</td><td><span class="tag fix">改</span> 「数据」拆开：物品独立成 tab，统计并入头部数据条</td><td>现在「数据」是个杂物间（统计 + 物品 46 条 + 百科），而物品是内容不是数据。</td></tr>
+        <tr><td>头部</td><td><span class="tag new">新增</span> 元信息改成数据条（29 出场 / 1 首现 / 18 关系 / 152 经历 / 46 物品）</td><td>原来的「出场 29 章 · 首现第 1 章」是纯文本，读完就忘；数据条既给了规模预期，也是天然锚点。</td></tr>
+        <tr><td>视觉</td><td><span class="tag fix">修</span> 卡片去渐变；分区标题去掉 .2em 字距；章号改成左侧时间轴列</td><td>去噪。米色渐变在浅底上不产生层次，反而让图文发糊；章号胶囊改成时间轴列，重复的章号自然合并成一个。</td></tr>
+        <tr><td>高度</td><td><span class="tag fix">修</span> 内容自适应 + <code>max-height</code> 上限（保留 92vh 作为上限而非定高）</td><td>内容少时不该撑满，内容多时再滚动。这一条改完，「空洞感」直接消失。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="changes">
+    <h2>我建议<b>不加</b>的</h2>
+    <table class="ctable">
+      <thead><tr><th>想法</th><th>我不建议的理由</th></tr></thead>
+      <tbody>
+        <tr><td>AI 总结人物</td><td>图谱已经把这个人的关系 / 经历 / 外貌全抽出来了，再让 LLM「总结一下许三观是谁」是花钱重复一遍已有信息，而且会引入新的幻觉。真要总结，用确定性模板拼比 LLM 更准。</td></tr>
+        <tr><td>在这加问答 / 对话</td><td>这个项目里「分析侧问答」已经被下线过一次（后端只剩会话 CRUD、前端 <code>chat.ts</code> 成了孤儿）。重启它前先想清楚当年为什么关。</td></tr>
+        <tr><td>改成侧边抽屉</td><td>弹窗 980px 能放两栏（关系图 + 列表），抽屉只有一栏会被挤爆。而且它已经是五个入口的统一出口，换形态成本高、收益不明。</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+  const modeBtns = [...document.querySelectorAll('.mode')];
+  const stages = { now: 'stage-now', mark: 'stage-mark', new: 'stage-new' };
+  const notes = { now: 'note-now', mark: 'note-mark', new: 'note-new' };
+  modeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const m = btn.dataset.mode;
+      modeBtns.forEach((b) => b.classList.toggle('on', b === btn));
+      Object.entries(stages).forEach(([k, id]) => {
+        document.getElementById(id).classList.toggle('hide', k !== m);
+      });
+      Object.entries(notes).forEach(([k, id]) => {
+        document.getElementById(id).classList.toggle('hide', k !== m);
+      });
+      document.getElementById('issues').classList.toggle('hide', m !== 'mark');
+      document.querySelector('.changes').classList.toggle('hide', m === 'mark');
+    });
+  });
+  document.getElementById('issues').classList.add('hide');
+</script>
+</body>
+</html>
