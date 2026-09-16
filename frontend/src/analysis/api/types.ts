@@ -740,4 +740,11 @@ export interface ChapterScenesResponse {
   chapter: number
   scenes: Scene[]
   scene_count: number
+  /**
+   * 数据来源。后端一直返回这个字段，此前前端类型漏了它：
+   * - "llm"：该章已用 LLM 精修过（结果存 chapter_facts.scenes_json）
+   * - "rule"：规则版分段（免费、即时）
+   * 2026-09-15 起分析主链路不再预抽场景，默认即为 "rule"。
+   */
+  source?: "llm" | "rule"
 }

@@ -2,7 +2,6 @@
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from src.extraction.chapter_fact_extractor import ChapterFactExtractor
-from src.extraction.scene_llm_extractor import SceneLLMExtractor
 from src.infra.llm_client import get_llm_client
 
 from .service import AnalysisService
@@ -28,4 +27,3 @@ def refresh_service_clients() -> None:
     if _service is None:
         return
     _service.extractor = ChapterFactExtractor(get_llm_client())
-    _service.scene_extractor = SceneLLMExtractor(get_llm_client())
