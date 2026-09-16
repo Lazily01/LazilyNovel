@@ -624,7 +624,7 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
                                   <span className="pm-tl-type">{it.type}</span>
                                   {it.location && (
                                     <button
-                                      className="loc pm-loc-chip"
+                                      className="loc"
                                       onClick={() => openEntity(it.location as string, "location")}
                                       title={`打开「${it.location}」的地点档案`}
                                     >
