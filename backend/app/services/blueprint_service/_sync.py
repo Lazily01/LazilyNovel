@@ -196,3 +196,76 @@ def sync_blueprint_with_outline(db: Session, story_id: int) -> bool:
     save_story_blueprint(db, story_id, new_bp)
     db.commit()
     return True
+
+
+# ─── 反方向：蓝图 → 大纲树（plots） ───────────────────────────────────────
+
+
+def outline_nodes_from_acts(bp: dict) -> list[dict]:
+    """把蓝图 acts 转成大纲树 nodes 形态（与 `parse_outline` 的输出同构）。
+
+    **唯一实现**：写作时的大纲工具（`conversation_tools.retrieval.get_story_outline`）
+    与下面的 plots 反向补齐都用它 —— 这项目反复犯的病就是"同一件事两处各写一份"。
+
+    层级压平成「卷 → 章」两层：blueprint 契约是「篇 → 卷 → 章」，但实际数据里
+    篇与卷同名且 1:1（见 create_story_from_outline / blueprint_init 的写入），
+    压平不丢信息，且与 plots 的形态一致。
+    """
+    length_type = bp.get("length_type") or "long"
+    nodes: list[dict] = []
+    order = 0
+    for ai, act in enumerate(bp.get("acts") or []):
+        vol_id = f"bp_a{ai}"
+        nodes.append({
+            "id": vol_id,
+            "text": str(act.get("name") or "").strip()[:120],
+            "order": order,
+            "parentId": None,
+        })
+        order += 1
+        for c in _contract_chapters(act, length_type):
+            name = str(c.get("name") or "").strip()
+            summary = str(c.get("summary") or "").strip()
+            text = f"{name}：{summary}" if summary else name
+            if not text:
+                continue
+            nodes.append({
+                "id": f"bp_a{ai}_c{c.get('number')}",
+                "text": text,
+                "order": order,
+                "parentId": vol_id,
+            })
+            order += 1
+    return nodes
+
+
+def sync_outline_from_blueprint(db: Session, story_id: int) -> bool:
+    """plots 为空时，用蓝图 acts 补齐大纲树；返回是否写了。
+
+    **只在 plots 为空（None / 空列表）时执行** —— plots 一旦有内容就是作者亲手编辑过的
+    （他可能删章、加备注节点），盲目反向覆盖会抹掉这些改动。
+
+    触发场景（实测）：《长生医武诀》写了 35 章、蓝图里有 100 章规划，而 `story.plots`
+    是 **NULL** —— 作者打开大纲编辑器看到空白，AI 的「看大纲」工具也一直返回
+    「这部作品还没有大纲」。蓝图是后台补全会扩写的，plots 却没人补。
+    """
+    from app.services.outline_service import parse_outline, serialize_outline
+    from shared.models.story import Story
+
+    from ._store import get_story_blueprint
+
+    story = db.get(Story, story_id)
+    if story is None or parse_outline(story.plots):
+        return False
+
+    bp = get_story_blueprint(db, story_id)
+    if not bp or not bp.get("acts"):
+        return False
+
+    nodes = outline_nodes_from_acts(bp)
+    if not nodes:
+        return False
+
+    story.plots = serialize_outline(nodes)
+    db.commit()
+    return True

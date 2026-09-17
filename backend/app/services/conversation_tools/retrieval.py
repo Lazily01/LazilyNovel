@@ -331,7 +331,25 @@ async def get_story_outline(ctx: RunContext[_ConvDeps]) -> str:
                 .order_by(Chapter.chapter_number)
                 .all()
             )
+            # 大纲来源：**plots 优先，plots 为空才回退蓝图**。
+            #
+            # 为什么不一律用蓝图：蓝图是「规划」，可能比实际正文超前或错位 ——
+            # 实测《许三观卖血记》实际 29 章，蓝图却有 34 章（导入时把目录里的
+            # 「自序/再版自序/韩文版自序…」也算成了章）。而 plots 与实际章节一致。
+            #
+            # 为什么需要回退：有些书 plots 是 NULL 而规划全在蓝图里 ——
+            # 实测《长生医武诀》写了 35 章、蓝图 100 章规划，plots 却是 NULL，
+            # 于是这个工具一直返回「这部作品还没有大纲」，AI 从来没用上过它。
             nodes = parse_outline(story.plots)
+            if not nodes:
+                from app.services.blueprint_service import (
+                    get_story_blueprint,
+                    outline_nodes_from_acts,
+                )
+
+                bp = get_story_blueprint(db, ctx.deps.story_id)
+                if bp and bp.get("acts"):
+                    nodes = outline_nodes_from_acts(bp)
             tree = _render_outline_status(nodes, chapters)
         if not tree:
             return "这部作品还没有大纲。"
