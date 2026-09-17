@@ -36,7 +36,12 @@ from ._store import (
     save_story_blueprint,
     update_story_blueprint_inplace,
 )
-from ._sync import sync_acts_from_outline, sync_blueprint_with_outline
+from ._sync import (
+    outline_nodes_from_acts,
+    sync_acts_from_outline,
+    sync_blueprint_with_outline,
+    sync_outline_from_blueprint,
+)
 
 __all__ = [
     # 持久化
@@ -63,9 +68,11 @@ __all__ = [
     "parse_blueprint_materials",
     "roll_blueprint",
     "absorb_volume_facts",
-    # 大纲树 → 蓝图同步（作者改了大纲后调用）
+    # 大纲树 ↔ 蓝图同步
     "sync_acts_from_outline",
     "sync_blueprint_with_outline",
+    "outline_nodes_from_acts",
+    "sync_outline_from_blueprint",
     # 内部复用（addon / 测试 / 跨模块）
     "_collect_chapter_facts",
     "_collect_outline_text",

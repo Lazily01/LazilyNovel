@@ -296,7 +296,7 @@ def spawn_post_bootstrap(
     tm = TaskManager()
     task_id = tm.create_task(
         "story_bootstrap",
-        metadata={"story_id": story_id, "steps": ["craft_materials", "blueprint_full", "complete_chapters", "graph_seed"]},
+        metadata={"story_id": story_id, "steps": ["craft_materials", "blueprint_full", "complete_chapters", "graph_seed", "outline_sync"]},
         user_id=str(user_id),
     )
 
@@ -437,6 +437,24 @@ def spawn_post_bootstrap(
                 except Exception as exc:  # noqa: BLE001 可降级
                     failures.append(f"图谱种子: {exc}")
                     logger.warning("story_bootstrap 图谱种子失败 story=%s: %s", story_id, exc)
+
+            # 4) 反向补齐大纲树（plots）：**只在 plots 为空时**做。
+            #
+            # 蓝图是后台补全会扩写的（完整蓝图 / 卷章补全能把规划铺到后续卷），
+            # 而作者在大纲编辑器里看的是 story.plots —— 此前两边独立生长、从不碰面。
+            # 实测《长生医武诀》：写了 35 章、蓝图有 100 章规划，而 plots 是 **NULL**
+            #（作者打开大纲编辑器看到空白；AI 的「看大纲」工具也一直回「还没有大纲」）。
+            #
+            # 只在为空时做：plots 一旦有内容就是作者亲手编辑过的，反向覆盖会抹掉改动。
+            try:
+                from app.services.blueprint_service import sync_outline_from_blueprint
+
+                with SessionLocal() as db:
+                    if sync_outline_from_blueprint(db, story_id):
+                        logger.info("story_bootstrap: story %s 的大纲树已从蓝图补齐", story_id)
+            except Exception as exc:  # noqa: BLE001 可降级：plots 缺失不阻断其他步骤
+                failures.append(f"大纲树补齐: {exc}")
+                logger.warning("story_bootstrap 大纲树补齐失败 story=%s: %s", story_id, exc)
 
             if failures:
                 # 补全可降级，但必须让失败可见（此前是纯静默）——标记任务失败
