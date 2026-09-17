@@ -1,0 +1,198 @@
+"""从大纲树（story.plots）同步蓝图 acts —— 作者改了大纲之后调用。
+
+## 为什么需要
+
+写作时 AI 从**两个源**读「大纲」：
+
+- `get_story_outline` 工具（写前先看大纲） → 读 `story.plots`
+- 写作注入 `anchors._build_blueprint_anchor`（「本章要讲的故事」）→ 读 `blueprint.acts`
+
+此前两者之间**没有任何同步**：作者在大纲编辑器改了章名/概要/顺序/分卷，
+blueprint 里还是旧的 —— AI 可能同时收到两套说法（工具说「第 5 章叫《周伯的药方》」，
+注入说「本章要讲 X」而 X 是旧规划）。这类矛盾不报错，只会让 AI 写歪。
+
+## 谁是权威
+
+**plots 是作者意图的权威**（章名 / 概要 / 顺序 / 分卷）—— 那是作者亲手改的；
+blueprint 是它的**结构化投影 + 蓝图独有字段的容器**。
+
+所以同步方向是 plots → blueprint，且**只重建骨架，不覆盖蓝图独有字段**：
+
+- 章级 `story`（LLM 展开的「这一章要讲什么故事」，plots 里没有）
+- 卷级 `goal` / `climax` / `next_entry`
+
+## 对齐策略
+
+改概要（章名不变）→ 保留 story；中间插章 → 后续章名不变，仍能对上。
+所以：**章名优先，章号兜底**（兜底时会标记该旧章已被认领，避免插章后重复占用）。
+章名也改了 → 匹配不到 → story 置空（章名与规划同时换掉，当作新章是合理的）。
+"""
+
+from __future__ import annotations
+
+from sqlalchemy.orm import Session
+
+from ._schema import _contract_chapters
+
+
+def _children_map(nodes: list[dict]) -> dict[str | None, list[dict]]:
+    """按 parentId 分组并按 order 排序。
+
+    自实现（不复用 `conversation_tools.textutils._sorted_children`）：blueprint_service
+    是主应用侧的服务，不该反向依赖写作子系统。
+    """
+    out: dict[str | None, list[dict]] = {}
+    for n in nodes:
+        out.setdefault(n.get("parentId"), []).append(n)
+    for lst in out.values():
+        lst.sort(key=lambda n: n.get("order") or 0)
+    return out
+
+
+def _split_chapter_text(text: str) -> tuple[str, str]:
+    """章节点文本形态是「章名：概要」（建书/导入时拼的）。按第一个全角冒号拆。
+
+    兼容只有章名、没有概要的情况（summary 为空）。
+    """
+    name, _, summary = str(text or "").partition("：")
+    return name.strip(), summary.strip()
+
+
+def sync_acts_from_outline(bp: dict, nodes: list[dict]) -> tuple[dict, bool]:
+    """按大纲树重建 `bp["acts"]`，返回 (新 blueprint, 是否发生变化)。
+
+    **不落库** —— 调用方负责 save/commit（便于在事务内与其他写入合并）。
+    """
+    if not nodes:
+        return bp, False
+
+    length_type = bp.get("length_type") or "long"
+
+    # 旧数据索引：章名 → 章、章号 → 章、卷名 → 卷（用于保留蓝图独有字段）
+    old_by_name: dict[str, dict] = {}
+    old_by_num: dict[int, dict] = {}
+    old_vol_by_name: dict[str, dict] = {}
+    for act in bp.get("acts") or []:
+        for c in _contract_chapters(act, length_type):
+            nm = str(c.get("name") or "").strip()
+            if nm and nm not in old_by_name:
+                old_by_name[nm] = c
+            num = c.get("number")
+            if isinstance(num, int):
+                old_by_num.setdefault(num, c)
+        for v in act.get("volumes") or []:
+            vn = str(v.get("name") or "").strip()
+            if vn and vn not in old_vol_by_name:
+                old_vol_by_name[vn] = v
+
+    children = _children_map(nodes)
+    volumes = [n for n in nodes if not n.get("parentId")]
+    if not volumes:
+        return bp, False
+
+    # 新大纲里出现过的章名（非顶层节点）。
+    # 用途：区分「这个旧章是被移位了」还是「它真的被删/换名了」——
+    # 一个旧章的章名若仍在新大纲里（只是位置变了），说明它是被新插入的章挤下去的老章，
+    # **不该**在下面的「章号兜底」里被那一章认领，否则新插入的章会继承别人的 story
+    #（实测：卷内插一章后，新章拿到了原第 3 章的「周伯的药方」规划，会误导 AI）。
+    names_in_new: set[str] = set()
+    for n in nodes:
+        if n.get("parentId"):
+            nm, _ = _split_chapter_text(n.get("text"))
+            if nm:
+                names_in_new.add(nm)
+
+    used: set[int] = set()  # 已被认领的旧章（按 id 记），防重复占用
+    num = 0
+    acts: list[dict] = []
+    for v in volumes:
+        vol_name = str(v.get("text") or "").strip()[:60]
+        prev_vol = old_vol_by_name.get(vol_name) or {}
+        chs: list[dict] = []
+        for cn in children.get(v.get("id"), []):
+            num += 1
+            name, summary = _split_chapter_text(cn.get("text"))
+            prev: dict | None = old_by_name.get(name)
+            if prev is None:
+                cand = old_by_num.get(num)
+                if (
+                    cand is not None
+                    and id(cand) not in used
+                    # 它的章名若还出现在新大纲里 → 它是被挤下去的老章，不认领
+                    and str(cand.get("name") or "") not in names_in_new
+                ):
+                    prev = cand
+            if prev is not None:
+                used.add(id(prev))
+            chs.append({
+                "number": num,
+                "name": name[:80],
+                "summary": summary[:200],
+                "story": str((prev or {}).get("story") or ""),
+            })
+        rng = [chs[0]["number"], chs[-1]["number"]] if chs else [0, 0]
+        vol = {
+            "name": vol_name,
+            "range": rng,
+            # 卷级蓝图独有字段：保留
+            "goal": str(prev_vol.get("goal") or ""),
+            "climax": str(prev_vol.get("climax") or ""),
+            "next_entry": str(prev_vol.get("next_entry") or ""),
+            "chapters": chs,
+        }
+        if length_type == "long":
+            # long 契约是「篇 → 卷 → 章」，卷级字段挂在卷这一层
+            acts.append({"name": vol_name, "range": rng, "volumes": [vol]})
+        else:
+            # short / script 是单层平铺（`_contract_chapters` 对非 long 直接取 act["chapters"]）
+            acts.append(vol)
+
+    def _skeleton(acts_: list[dict]) -> list[tuple]:
+        """只比骨架（卷名 + 章号/章名/概要）——story 变化不算"大纲改了"，
+        否则每次补生成 story 都会触发一次无意义的写回。"""
+        return [
+            (
+                str(a.get("name") or ""),
+                [
+                    (c.get("number"), str(c.get("name") or ""), str(c.get("summary") or ""))
+                    for c in _contract_chapters(a, length_type)
+                ],
+            )
+            for a in acts_
+        ]
+
+    if _skeleton(bp.get("acts") or []) == _skeleton(acts):
+        return bp, False
+
+    out = dict(bp)
+    out["acts"] = acts
+    return out, True
+
+
+def sync_blueprint_with_outline(db: Session, story_id: int) -> bool:
+    """读 plots + 蓝图 → 骨架有变则写回。返回是否写了。
+
+    幂等：无变化直接返回 False，不产生写入（也不递增 version）。
+    写回走 `save_story_blueprint`（单行原地更新 + version 递增）—— version 递增是对的：
+    锚点里那句「蓝图版本 vN（历史对话中的旧蓝图信息作废）」正是要让 AI 知道
+    「大纲改了，以当前为准」。
+    """
+    from app.services.outline_service import parse_outline
+    from shared.models.story import Story
+
+    from ._store import get_story_blueprint, save_story_blueprint
+
+    story = db.get(Story, story_id)
+    if story is None:
+        return False
+    bp = get_story_blueprint(db, story_id)
+    if not bp:
+        return False
+
+    new_bp, changed = sync_acts_from_outline(bp, parse_outline(story.plots))
+    if not changed:
+        return False
+
+    save_story_blueprint(db, story_id, new_bp)
+    db.commit()
+    return True
