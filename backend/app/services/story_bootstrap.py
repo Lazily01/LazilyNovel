@@ -93,7 +93,6 @@ def bible_from_candidate(description: str) -> dict:
 async def create_story_from_outline(
     db: Session,
     user: Any,  # shared.models.user.User（类型标注走 Any 避免 import 环）
-    cfg: Any,   # app.services.text_model.TextModelConfig
     *,
     title: str,
     premise: str = "",
@@ -106,8 +105,11 @@ async def create_story_from_outline(
     dna: str = "",
     beats: str = "",
 ):
-    """按大纲创建作品（Story + 卷 + 首章 + 圣经 + 蓝图骨架 + 创作材料）。
+    """按大纲创建作品（Story + 卷 + 首章 + 圣经 + 蓝图骨架）。
 
+    创作材料（角色DNA/情绪节拍表）**只在入口传了才落库**；没传则由
+    spawn_post_bootstrap 的第 0 步后台补生成 —— 本函数不再跑任何 LLM
+    （改因见下方「创作材料」段的注释：请求内跑 600s 的调用会被前端 60s 超时截断）。
     返回 (story, bp_volumes)；bp_volumes 传给后台补全做完整蓝图材料。
     事务边界：本函数末尾统一 commit（任一步异常由调用方 rollback）。
     """
@@ -221,12 +223,19 @@ async def create_story_from_outline(
         bp["progress"]["current_volume"] = bp_volumes[0]["volume"]
     save_story_blueprint(db, story.id, bp)
 
-    # 创作材料：确认表 + 角色DNA/情绪节拍表（入口没传则服务端生成）
+    # 创作材料：确认表（零 LLM，直接拼）+ 角色DNA/情绪节拍表（**入口没传就交给后台补全**）
+    #
+    # ⚠️ 2026-09-17：这里曾在本请求内 `await generate_craft_materials` ——
+    # 它单次 LLM 调用的 timeout 是 600s，而前端默认请求超时只有 60s。
+    # 用户在材料预生成完成前点「开始写正文」时：前端 60s 断连、catch 报
+    # 「创建失败，请重试」，**后端却继续跑完、书照样建成** → 用户以为失败去重试，
+    # 于是多出重复的书（实测 story 97 就这样躺在书架里，前端从未加载过它）；
+    # 而且 pendingChatGen 也没写成，第 1 章正文永远空着。
+    # 材料本就是可选可后补的（生成器文档原话「失败返回空 dict，不阻断建书」），
+    # 与另外三步同性质 —— 已挪到 spawn_post_bootstrap 第 0 步：
+    # 既不阻塞建书响应，也能被任务中心观测到。
     from app.models.craft_doc import CraftDoc
-    from app.services.craft_material_generator import (
-        build_confirmation_doc,
-        generate_craft_materials,
-    )
+    from app.services.craft_material_generator import build_confirmation_doc
 
     word_count = int(bible.get("word_count") or 0)
     db.add(CraftDoc(
@@ -239,17 +248,6 @@ async def create_story_from_outline(
         ),
     ))
     materials = {"dna": (dna or "").strip(), "beats": (beats or "").strip()}
-    if not materials["dna"] or not materials["beats"]:
-        gen = await generate_craft_materials(
-            cfg,
-            title=story.title,
-            bible=bible,
-            outline=outline_vols,
-        )
-        if not materials["dna"]:
-            materials["dna"] = gen.get("dna", "")
-        if not materials["beats"]:
-            materials["beats"] = gen.get("beats", "")
     for kind, craft_title in (("dna", "角色DNA档案"), ("beats", "情绪节拍表")):
         content = materials.get(kind)
         if content:
@@ -284,7 +282,7 @@ def spawn_post_bootstrap(
 ) -> str | None:
     """登记 TaskManager 任务并后台执行补全；返回 task_id（去重命中返回 None）。
 
-    步骤：完整蓝图(LLM) → 卷纲/章纲补全(LLM) → 图谱种子(圣经→图谱)。
+    步骤：创作材料(LLM，仅缺失时) → 完整蓝图(LLM) → 卷纲/章纲补全(LLM) → 图谱种子(圣经→图谱)。
     任一步失败：任务标记 failed（任务中心可见），但后续步骤继续尝试。
     """
     if story_id in _INFLIGHT:
@@ -298,7 +296,7 @@ def spawn_post_bootstrap(
     tm = TaskManager()
     task_id = tm.create_task(
         "story_bootstrap",
-        metadata={"story_id": story_id, "steps": ["blueprint_full", "complete_chapters", "graph_seed"]},
+        metadata={"story_id": story_id, "steps": ["craft_materials", "blueprint_full", "complete_chapters", "graph_seed"]},
         user_id=str(user_id),
     )
 
@@ -306,6 +304,74 @@ def spawn_post_bootstrap(
         failures: list[str] = []
         try:
             from app.core.database import SessionLocal
+
+            # 0) 创作材料（角色DNA / 情绪节拍表）：入口没传时由这里补生成。
+            #
+            # ⚠️ 2026-09-17 从 create_story_from_outline 挪来（为什么挪见该函数的注释）：
+            # 它原先在**建书请求内** await，单次 LLM timeout=600s，而前端默认请求超时只有 60s
+            # → 前端断连报「创建失败」、后端继续跑完并建成书，用户重试就多出重复的书。
+            # 放在第一步：写作锚点（anchors._build_craft_anchor）立刻要用 dna/beats，越早越好；
+            # 本步幂等 —— 只补 content 为空的 kind，已齐备则直接跳过。
+            try:
+                from app.models.craft_doc import CraftDoc
+                from app.services.craft_material_generator import generate_craft_materials
+                from shared.models.story import Story
+
+                with SessionLocal() as db:
+                    story_row = db.get(Story, story_id)
+                    title = (story_row.title if story_row else "") or ""
+                    present = {
+                        r.kind
+                        for r in db.query(CraftDoc)
+                        .filter(
+                            CraftDoc.story_id == story_id,
+                            CraftDoc.kind.in_(("dna", "beats")),
+                        )
+                        .all()
+                        if (r.content or "").strip()
+                    }
+                missing = [k for k in ("dna", "beats") if k not in present]
+                if not missing:
+                    logger.info("story_bootstrap: story %s 创作材料已齐备，跳过", story_id)
+                else:
+                    tm.update_task(
+                        task_id,
+                        message="正在生成创作材料（角色DNA / 情绪节拍表）…",
+                        progress=10,
+                    )
+                    gen = await generate_craft_materials(
+                        cfg,
+                        title=title,
+                        bible=bible or {},
+                        outline=bp_volumes,
+                    )
+                    with SessionLocal() as db:
+                        for kind, label in (("dna", "角色DNA档案"), ("beats", "情绪节拍表")):
+                            if kind not in missing:
+                                continue
+                            content = (gen.get(kind) or "").strip()
+                            if not content:
+                                continue
+                            row = (
+                                db.query(CraftDoc)
+                                .filter(CraftDoc.story_id == story_id, CraftDoc.kind == kind)
+                                .first()
+                            )
+                            if row:
+                                row.content = content
+                                row.title = label
+                            else:
+                                db.add(CraftDoc(
+                                    user_id=user_id,
+                                    story_id=story_id,
+                                    kind=kind,
+                                    title=label,
+                                    content=content,
+                                ))
+                        db.commit()
+            except Exception as exc:  # noqa: BLE001 可降级：材料缺失不阻断写作
+                failures.append(f"创作材料: {exc}")
+                logger.warning("story_bootstrap 创作材料失败 story=%s: %s", story_id, exc)
 
             # 1) 完整蓝图：骨架卷级 line 全空才需要跑（幂等：重试/重启后已完整则跳过）
             try:
