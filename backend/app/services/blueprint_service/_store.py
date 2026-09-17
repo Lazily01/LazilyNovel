@@ -40,7 +40,19 @@ def get_story_blueprint(db: Session, story_id: int) -> dict | None:
     if not isinstance(data, dict):
         return None
     # 读取时归一契约形态（long 旧数据 acts[].chapters -> volumes，DB 不迁移）
-    return normalize_blueprint(data)
+    out = normalize_blueprint(data)
+
+    # 读时投影「节拍」：蓝图契约里的 beats 字段一直没被填过（实际节拍表在
+    # craft_docs(kind="beats")，见 _sync.beats_from_markdown 的注释）。
+    # **无条件覆盖**：craft_docs 是源 —— 这样即使某处把投影结果写回蓝图，
+    # 下次读仍会刷新，不会把旧节拍固化进去。craft_docs 没有内容时保留原值。
+    from ._sync import beats_from_craft_doc
+
+    projection = beats_from_craft_doc(db, story_id)
+    if projection:
+        out["beats"] = projection
+
+    return out
 
 
 def save_story_blueprint(db: Session, story_id: int, blueprint: dict) -> None:

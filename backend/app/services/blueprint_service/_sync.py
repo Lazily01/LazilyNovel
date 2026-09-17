@@ -30,6 +30,8 @@ blueprint 是它的**结构化投影 + 蓝图独有字段的容器**。
 
 from __future__ import annotations
 
+import re
+
 from sqlalchemy.orm import Session
 
 from ._schema import _contract_chapters
@@ -269,3 +271,93 @@ def sync_outline_from_blueprint(db: Session, story_id: int) -> bool:
     story.plots = serialize_outline(nodes)
     db.commit()
     return True
+
+
+# ─── 节拍：craft_docs(beats) 的 Markdown → 蓝图 beats 契约 ────────────────
+
+
+_TABLE_ROW = re.compile(r"^\|(.+)\|\s*$")
+# 章级小节形如 `## 第3章《章名》`，与卷标题 `## 第一卷` 要区分开
+_CHAPTER_HEAD = re.compile(r"^##\s*第\s*\d+\s*章")
+# 契约里的 start/end 是 1-10 的强度数字；单元格里可能写成「7」「7 分」「7/10」
+_INT_IN_CELL = re.compile(r"\d+")
+
+
+def _cell_int(cell: str) -> int:
+    m = _INT_IN_CELL.search(cell or "")
+    return int(m.group()) if m else 0
+
+
+def beats_from_markdown(md: str) -> list[dict]:
+    """把创作材料里「情绪节拍表」的 Markdown 解析成蓝图 beats 契约的结构。
+
+    为什么需要：蓝图契约里有个 `beats` 字段（`_generate._BLUEPRINT_SYSTEM` 要求
+    LLM 产出「卷名 + 段落 + 起止强度 + 主情绪 + 价值转折 + 代价」），但实际数据里
+    **它一直是空列表** —— 真正的节拍表在 `craft_docs(kind="beats")`（Markdown，
+    由材料生成/卷末滚动写入）。同名不同物的后果是可见的：蓝图弹窗的「节拍」tab
+    永远显示空，`_chapter_story` 生成章故事时也拿不到卷级节拍上下文。
+
+    这里做的是**投影**（不是再造一份数据）：`craft_docs(beats)` 是源，
+    本函数只把它转成机器可读的结构。解析不出来就返回空 —— 消费侧照旧降级。
+
+    输入形态（见 `craft_material_generator._BEATS_SYSTEM`）：
+        ## 第一卷
+        - 卷目标：…
+        ### 节拍表
+        | 章节段 | 起始强度 | 结束强度 | 主情绪 | 价值转折 | 代价与信息变化 |
+        |---|---|---|---|---|---|
+        | 1-5 | 7 | 9 | … | … | … |
+    """
+    if not md:
+        return []
+
+    out: list[dict] = []
+    cur: dict | None = None
+    in_table = False
+
+    for raw in md.split("\n"):
+        line = raw.strip()
+
+        if line.startswith("## ") and not _CHAPTER_HEAD.match(line):
+            cur = {"volume": line[3:].strip()[:60], "segments": []}
+            out.append(cur)
+            in_table = False
+            continue
+
+        if line.startswith("###"):
+            # 只认「节拍表」那一节的表格；后面「感官锚点」等小节里也可能有表格
+            in_table = "节拍表" in line
+            continue
+
+        m = _TABLE_ROW.match(line)
+        if not (m and cur is not None and in_table):
+            continue
+        cells = [c.strip() for c in m.group(1).split("|")]
+        if len(cells) < 6:
+            continue
+        head = cells[0]
+        if "章节段" in head or set(head) <= {"-", ":", " "}:  # 表头行 / 分隔行
+            continue
+        cur["segments"].append({
+            "range": head[:40],
+            "start": _cell_int(cells[1]),
+            "end": _cell_int(cells[2]),
+            "emotion": cells[3][:120],
+            "turn": cells[4][:200],
+            "cost": cells[5][:200],
+        })
+
+    return [b for b in out if b["segments"]]
+
+
+def beats_from_craft_doc(db: Session, story_id: int) -> list[dict]:
+    """读 craft_docs(kind="beats") 并投影成蓝图 beats 契约结构（没有则空列表）。"""
+    from app.models.craft_doc import CraftDoc
+
+    row = (
+        db.query(CraftDoc)
+        .filter(CraftDoc.story_id == story_id, CraftDoc.kind == "beats")
+        .order_by(CraftDoc.updated_at.desc())
+        .first()
+    )
+    return beats_from_markdown((row.content if row else "") or "")
