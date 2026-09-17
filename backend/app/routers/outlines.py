@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.deps import get_current_user, get_db, get_owned_story, get_text_config
+from app.core.logging import get_logger
 from shared.models.chapter import Chapter
 from shared.models.story import Story
 from app.services.outline_service import (
@@ -23,7 +24,29 @@ from app.services.outline_service import (
 from app.services.prompts import OUTLINE_CHECK_PROMPT, OUTLINE_REVISE_PROMPT
 from app.services.text_model import TextModelConfig, complete_chat
 
+logger = get_logger("routers.outlines")
+
 router = APIRouter(prefix="/api/stories", tags=["outlines"], dependencies=[Depends(get_current_user)])
+
+
+def _sync_blueprint_acts(db: Session, story_id: int) -> None:
+    """作者改完大纲后，把蓝图 acts 的卷章骨架跟上来。
+
+    写作时 AI 从**两个源**读大纲：`get_story_outline` 工具读 `story.plots`，
+    写作注入（`anchors._build_blueprint_anchor`）读 `blueprint.acts`。此前两者
+    没有任何同步 —— 作者改了章名/概要/分卷，blueprint 还是旧的，同一章会出现
+    两套说法。同步只重建卷章骨架，蓝图独有的章级 story / 卷级 goal 会按章名保留
+    （见 `blueprint_service/_sync.py`）。
+
+    失败只记日志：大纲本身已保存成功，不该因此把错误抛给作者。
+    """
+    try:
+        from app.services import blueprint_service
+
+        if blueprint_service.sync_blueprint_with_outline(db, story_id):
+            logger.info("大纲已保存，蓝图 acts 同步更新 story=%s", story_id)
+    except Exception as exc:  # noqa: BLE001 可降级：同步失败不影响大纲保存
+        logger.warning("大纲保存后同步蓝图失败 story=%s: %s", story_id, exc)
 
 
 # ─── Schema ─────────────────────────────────────────
@@ -90,6 +113,7 @@ def save_outline(
     story.plots = serialize_outline([n.model_dump(by_alias=True) for n in body.nodes])
     db.commit()
     db.refresh(story)
+    _sync_blueprint_acts(db, story.id)
     nodes = parse_outline(story.plots)
     return OutlineResponse(story_id=story.id, nodes=nodes)
 
@@ -119,6 +143,7 @@ async def generate_story_outline(
     s = db.get(Story, story.id)
     s.plots = serialize_outline(nodes)
     db.commit()
+    _sync_blueprint_acts(db, story.id)
 
     return OutlineGenerateResponse(nodes=nodes)
 
