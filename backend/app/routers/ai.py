@@ -814,7 +814,6 @@ async def apply_outline(
     story, bp_volumes = await create_story_from_outline(
         db,
         user,
-        cfg,
         title=payload.title,
         premise=payload.premise,
         genre=payload.genre,

@@ -290,7 +290,6 @@ async def create_story_from_candidate(
     story, bp_volumes = await create_story_from_outline(
         db,
         user,
-        cfg,
         title=title,
         premise=hook,
         genre=genre,
