@@ -1,0 +1,18 @@
+{
+  "captured_at": "2026-09-19T20:10:34",
+  "note": "归档完成后的**稳定字段**投影（locations 的名字/类型/父级/tier/icon + layout_mode + spatial_scale）。⚠️ 不要用「整个 /map 响应的 sha」当门禁 —— 实测 rivers/roads/landmasses 等生成式字段**跨进程重启本身就会变**（不重启的后端内部稳定），与任何代码改动无关。",
+  "data": {
+    "96": {
+      "sha256": "e8143ad0a426908c",
+      "locations": 61,
+      "with_parent": 39,
+      "with_tier": 61
+    },
+    "69": {
+      "sha256": "412fc977604a7258",
+      "locations": 81,
+      "with_parent": 80,
+      "with_tier": 81
+    }
+  }
+}

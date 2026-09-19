@@ -1,0 +1,69 @@
+{
+  "captured_at": "2026-09-19T18:13:42",
+  "data": {
+    "96": {
+      "map": {
+        "keys": [
+          "analyzed_range",
+          "canvas_size",
+          "geography_context",
+          "landmasses",
+          "layer_layouts",
+          "layer_spatial_scales",
+          "layout",
+          "layout_mode"
+        ],
+        "locations": 61,
+        "layout_mode": "constraint",
+        "parents": 39,
+        "sha256": "f9d114a72ae9e20c"
+      },
+      "encyclopedia": {
+        "keys": [
+          "concept",
+          "concept_categories",
+          "item",
+          "location",
+          "org",
+          "person",
+          "total"
+        ],
+        "总条目": 187,
+        "地点": 61,
+        "sha256": "c1093b345d725817"
+      }
+    },
+    "69": {
+      "map": {
+        "keys": [
+          "analyzed_range",
+          "canvas_size",
+          "geography_context",
+          "landmasses",
+          "layer_layouts",
+          "layer_spatial_scales",
+          "layout",
+          "layout_mode"
+        ],
+        "locations": 81,
+        "layout_mode": "constraint",
+        "parents": 80,
+        "sha256": "6707e65412968221"
+      },
+      "encyclopedia": {
+        "keys": [
+          "concept",
+          "concept_categories",
+          "item",
+          "location",
+          "org",
+          "person",
+          "total"
+        ],
+        "总条目": 224,
+        "地点": 81,
+        "sha256": "bd388bfe0f5fb452"
+      }
+    }
+  }
+}

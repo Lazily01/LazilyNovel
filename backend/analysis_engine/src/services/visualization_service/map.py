@@ -1,3 +1,9 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ⚠️ ADR-0002 冻结区（2026-09-03 决策 · 09-04 修订口径）
+# 本模块封版：不新增功能、不做重构（影响使用的 bug 照常修）。
+# 范围与解冻条件 → docs/adr/ADR-0002-freeze-geo-map-subsystem.md
+# 归档方案（A 档，**尚未执行**）→ docs/reviews/10-geo-archive-impact-inventory.md
+# ─────────────────────────────────────────────────────────────────────────────
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import asyncio
@@ -33,7 +39,9 @@ from src.services.map_layout_service import (
     generate_voronoi_boundaries,
     place_unresolved_near_neighbors,
 )
-from src.services.world_structure_agent import WorldStructureAgent
+# 2026-09-19：改用抽出的独立模块，地图读路径不再依赖冻结区（ADR-0002 归档）
+from src.services.geo_tiering import classify_icon as _classify_icon
+from src.services.geo_tiering import classify_tier as _classify_tier
 from src.extraction.fact_validator import _LOCATION_NAME_NORMALIZE
 
 logger = logging.getLogger(__name__)
@@ -806,34 +814,28 @@ async def get_map_data(
             # Update location tier/icon from WorldStructure (with heuristic fallback)
             _tier_map = ws.location_tiers if ws else {}
             _icon_map = ws.location_icons if ws else {}
-            # _classify_tier is an instance method — create a temporary agent to
-            # use it for locations not already in the tier map.
-            _agent: WorldStructureAgent | None = None
             for loc in locations:
                 name = loc["name"]
                 loc_type = loc.get("type", "")
                 parent = loc.get("parent")
                 level = loc.get("level", 0)
-                if _agent is None:
-                    _agent = WorldStructureAgent.__new__(WorldStructureAgent)
-                    _agent.structure = ws
                 # LLM tier is only a fallback: deterministic suffix/type rules
-                # (inside _classify_tier) outrank it.
-                tier = _agent._classify_tier(
-                    name, loc_type, parent, level,
+                # (inside classify_tier) outrank it.
+                tier = _classify_tier(
+                    ws, name, loc_type, parent, level,
                     llm_tier=_tier_map.get(name, ""),
                 )
                 loc["tier"] = tier
                 icon = _icon_map.get(name, "")
                 if not icon or icon == "generic":
-                    icon = WorldStructureAgent._classify_icon(name, loc_type)
+                    icon = _classify_icon(name, loc_type)
                 loc["icon"] = icon
 
-            # Override parents with authoritative voted parents
+            # ws 只补空缺（原为无条件覆盖 —— 会把"饭店在桥里"这类算法错边盖到抽取结果上）
             if ws.location_parents:
                 for loc in locations:
                     authoritative = ws.location_parents.get(loc["name"])
-                    if authoritative:
+                    if authoritative and not loc.get("parent"):
                         # Deterministic guard: a PRC municipality can never be
                         # contained inside a province (北京 ⊄ 河北). The voting
                         # layer routinely invents such parents.

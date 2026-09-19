@@ -11,7 +11,6 @@ import {
   Pause,
   Pencil,
   Play,
-  RefreshCw,
   Route,
   Rows3,
   Search,
@@ -21,8 +20,6 @@ import {
   fetchMapData,
   saveLocationOverride,
   saveGeoLocationOverride,
-  rebuildHierarchy,
-  spatialCompletion,
 } from "../api/client"
 import type {
   MapData,
@@ -37,16 +34,12 @@ import { GeoMap } from "../components/visualization/GeoMap"
 import { MapLayerTabs } from "../components/visualization/MapLayerTabs"
 import { MapQualityPanel } from "../components/visualization/MapQualityPanel"
 import { EntityCardDrawer } from "../components/entity-cards/EntityCardDrawer"
-import { WorldStructureEditor } from "../components/visualization/WorldStructureEditor"
-import { TIER_LABELS } from "../components/visualization/worldStructureEditor/constants"
 import { mapDecor } from "../lib/mapDecor"
 import { recordTabVisit } from "../lib/tabTracking"
 import { trackEvent } from "../lib/tracker"
-import { errorMessage } from "../../lib/errors"
 import { cn } from "../lib/utils"
 import { exportMapToPng } from "./mapPage/exportMap"
 import { MapLegend } from "./mapPage/legend"
-import { RebuildProgressDialog } from "./mapPage/RebuildProgressDialog"
 
 /**
  * 世界工作台（v2）。
@@ -87,6 +80,13 @@ const COLLAPSED_TIERS = new Set(["site", "building"])
 
 type EntryLite = { name: string; type: string; definition: string; first_chapter: number; chapter_count?: number }
 type EventItem = { chapter: number; text: string }
+
+// 地名层级中文名。原在已归档的 worldStructureEditor/constants.ts，此处内联 —— 本页是唯一消费者。
+const TIER_LABELS: Record<string, string> = {
+  continent: "大洲", region: "区域", province: "省/路", prefecture: "州/府",
+  city: "城市", town: "城镇", village: "村庄", landmark: "地标",
+  building: "建筑", room: "房间", invalid: "无效地点",
+}
 
 // TIER_LABELS 缺失的兜底（world_structure 的 tier 枚举更宽）
 const TIER_FALLBACK: Record<string, string> = {
@@ -136,10 +136,8 @@ export default function WorldHubPage() {
   const [activeLayerId, setActiveLayerId] = useState("overworld")
 
   /** 世界结构编辑器 / 拖拽编辑模式 */
-  const [editorOpen, setEditorOpen] = useState(false)
   const [editMode, setEditMode] = useState(false)
   const [editingLocation, setEditingLocation] = useState<string | null>(null)
-  const [reloadTrigger, setReloadTrigger] = useState(0)
 
   /** 图例 / 冲突标记 */
   const [legendOpen, setLegendOpen] = useState(false)
@@ -157,18 +155,8 @@ export default function WorldHubPage() {
   const setStoreFocusLoc = useVisualizationFocusStore((s) => s.setFocusLocation)
   const [focusLocation, setFocusLocationLocal] = useState<string | null>(null)
 
-  /**
-   * 智能重绘。
-   * 注意：v2 端点（/rebuild-hierarchy-v2）**算完直接 apply**，不返回「待确认变更」。
-   * 这里曾有一个 HierarchyChangesDialog 确认框，是 v1 时代的产物 —— v1 会先把
-   * 变更建议发给前端、由用户勾选后才 applyHierarchyChanges。v1 端点已下线，
-   * 该对话框因此永远弹不出来（rebuildResult 恒为 null），已于 2026-09-15 删除。
-   * 过程可见性由 RebuildProgressDialog 的实时日志 + 后端版本历史提供。
-   */
-  const [rebuilding, setRebuilding] = useState(false)
-  const [rebuildProgress, setRebuildProgress] = useState("")
-  const [rebuildLogs, setRebuildLogs] = useState<string[]>([])
-  const rebuildLogsEndRef = useRef<HTMLDivElement>(null)
+  // 2026-09-19：智能重绘 / 编辑世界 两个入口随「层级重建链」一起归档。
+  // 地图三视图不受影响（数据仍来自 fetchMapData，渲染链完整保留）。
 
   /** 导出全图 */
   const [exporting, setExporting] = useState(false)
@@ -240,7 +228,7 @@ export default function WorldHubPage() {
       setMapRefreshing(false)
     })
     return () => { cancelled = true }
-  }, [novelId, chapterStart, chapterEnd, activeLayerId, reloadTrigger, setAnalyzedRange])
+  }, [novelId, chapterStart, chapterEnd, activeLayerId, setAnalyzedRange])
 
   // ── 百科条目：按书取一次 ──
   useEffect(() => {
@@ -441,11 +429,6 @@ export default function WorldHubPage() {
     return () => clearTimeout(t)
   }, [minMentions])
 
-  // 重绘日志自动滚到底
-  useEffect(() => {
-    rebuildLogsEndRef.current?.scrollIntoView({ behavior: "smooth" })
-  }, [rebuildLogs])
-
   // 时间线发来的定位：等地图 SVG 初始化完再 fly-to
   useEffect(() => {
     if (storeFocusLoc && storeFocusSource === "timeline" && mapData) {
@@ -580,33 +563,6 @@ export default function WorldHubPage() {
     }
   }, [exporting])
 
-  /** 智能重绘：层级优化 → 空间补全 → 重载地图 */
-  const handleRebuild = useCallback(async () => {
-    if (!novelId || rebuilding) return
-    setRebuilding(true)
-    setRebuildLogs([])
-    const addLog = (msg: string) => {
-      setRebuildProgress(msg)
-      setRebuildLogs((prev) => [...prev, `${new Date().toLocaleTimeString()} ${msg}`])
-    }
-    try {
-      addLog("开始智能重绘...")
-      addLog("步骤 1/3：层级优化 (Edmonds 增量修复)")
-      await rebuildHierarchy(novelId, (msg) => addLog(`  ${msg}`))
-      addLog("[完成] 层级优化")
-      addLog("步骤 2/3：空间关系补全")
-      const compRes = await spatialCompletion(novelId, (msg) => addLog(`  ${msg}`))
-      addLog(`[完成] 补全 ${compRes.relations_added} 条空间关系`)
-      addLog("步骤 3/3：重新加载地图...")
-      setReloadTrigger((t) => t + 1)
-      addLog("[完成] 智能重绘")
-      setTimeout(() => { setRebuilding(false); setRebuildProgress("") }, 2000)
-    } catch (e) {
-      addLog(`[失败] ${errorMessage(e, "未知错误")}`)
-      setTimeout(() => { setRebuilding(false); setRebuildProgress("") }, 4000)
-    }
-  }, [novelId, rebuilding])
-
   if (initialLoading) {
     return (
       <div
@@ -689,18 +645,6 @@ export default function WorldHubPage() {
         {/* 地图操作组（2026-09-15 从 MapPage 接入）*/}
         <div className="flex shrink-0 items-center gap-1.5">
           <button
-            onClick={handleRebuild}
-            disabled={rebuilding}
-            title="层级优化 + 空间关系补全"
-            className={cn(
-              "flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1.5 text-[11px] text-stone-600 transition hover:border-[var(--c-brand)] hover:text-emerald-700",
-              rebuilding && "cursor-not-allowed opacity-60",
-            )}
-          >
-            <RefreshCw size={12} className={cn(rebuilding && "animate-spin")} />
-            {rebuilding ? "重绘中…" : "智能重绘"}
-          </button>
-          <button
             onClick={() => setEditMode((v) => !v)}
             title="拖拽调整地点位置（快捷键 E）"
             className={cn(
@@ -712,12 +656,6 @@ export default function WorldHubPage() {
           >
             {editMode ? <Pencil size={12} /> : <Lock size={12} />}
             {editMode ? "编辑中" : "锁定"}
-          </button>
-          <button
-            onClick={() => setEditorOpen(true)}
-            className="flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1.5 text-[11px] text-stone-600 transition hover:border-[var(--c-brand)] hover:text-emerald-700"
-          >
-            <MapIcon size={12} /> 编辑世界
           </button>
         </div>
       </header>
@@ -1019,14 +957,6 @@ export default function WorldHubPage() {
                 </div>
               )}
 
-              {/* 智能重绘的详细进度 */}
-              <RebuildProgressDialog
-                rebuilding={rebuilding}
-                progress={rebuildProgress}
-                logs={rebuildLogs}
-                logsEndRef={rebuildLogsEndRef}
-              />
-
               {/* 轨迹播放条：导航主体是「人」，控件贴在地图下沿 */}
               {view === "trajectory" && (
                 selectedTrajectory.length === 0 ? (
@@ -1266,16 +1196,8 @@ export default function WorldHubPage() {
         </aside>
       </div>
 
-      {/* 实体卡片 / 世界结构编辑器 / 层级变更对比（2026-09-15 从 MapPage 接入）*/}
+      {/* 实体卡片（2026-09-15 从 MapPage 接入）*/}
       {novelId && <EntityCardDrawer novelId={novelId} />}
-      {novelId && (
-        <WorldStructureEditor
-          novelId={novelId}
-          open={editorOpen}
-          onClose={() => setEditorOpen(false)}
-          onStructureChanged={() => setReloadTrigger((n) => n + 1)}
-        />
-      )}
     </div>
   )
 }

@@ -4,7 +4,18 @@
 analysis_engine/data/*
 !analysis_engine/data/review/
 analysis_engine/data/review/*
+# 人工审核产出的 golden set = 抽取质量的**量尺**，必须随仓库走（约 1MB）。
+# 2026-09-19：原先只放行了 *_aliases.json，其余 13 个文件（characters/locations/
+# relations/spatial/spot_check/hierarchy_tree + 标注指南）从未入库 ——
+# 全新 clone 拿不到量尺，等于无法评测。
 !analysis_engine/data/review/*_aliases.json
+!analysis_engine/data/review/*_characters.json
+!analysis_engine/data/review/*_locations.json
+!analysis_engine/data/review/*_relations.json
+!analysis_engine/data/review/*_spatial.json
+!analysis_engine/data/review/*_spot_check.json
+!analysis_engine/data/review/*_hierarchy_tree.txt
+!analysis_engine/data/review/标注指南.md
 analysis_engine/dist/
 
 # Python
