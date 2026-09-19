@@ -42,7 +42,9 @@ import {
   type LLMProtocol,
   type LLMTestResult,
   type DiagnosticsCheck,
+  probeLLMEndpoint,
 } from '../lib/api';
+import { listTaskModels, setTaskModel, type TaskModel } from '../lib/api/taskModels';
 import { authStore } from '../lib/auth/authStore';
 
 interface Props {
@@ -128,6 +130,8 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
 
   // 当前选中的端点 id；null = 新建模式
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  /** 页签：端点配置（现有能力）/ 任务分配（哪个任务用哪个模型） */
+  const [tab, setTab] = useState<'ep' | 'task'>('ep');
   const [creatingKind, setCreatingKind] = useState<LLMEndpointKind | null>(null);
 
   // 表单字段
@@ -136,7 +140,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
   const [model, setModel] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [hint, setHint] = useState('');
-  const [extractionMode, setExtractionMode] = useState('json_schema');
+  const [extractionMode, setExtractionMode] = useState('auto');
   const [protocol, setProtocol] = useState<LLMProtocol>('openai');
   // 文本端点专属：模型单次最大输出 tokens（空 = 不变/默认，0 = 清除回退默认）
   const [maxOutputTokens, setMaxOutputTokens] = useState('');
@@ -188,6 +192,49 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
     }
   }, []);
 
+  // ── 模型能力：由 /probe 自动探测，不让用户手填 ────────────────
+  const [probing, setProbing] = useState(false);
+  const [probeNotes, setProbeNotes] = useState<string[]>([]);
+
+  const handleProbe = useCallback(async () => {
+    if (!selectedId) return;
+    setProbing(true);
+    try {
+      const r = await probeLLMEndpoint(selectedId);
+      setProbeNotes(r.notes ?? []);
+      await reload();
+      toast.success('能力已探测并保存', { description: '下次生成即按此生效' });
+    } catch (err: unknown) {
+      toast.error('探测失败', { description: errorMessage(err, '未知错误') });
+    } finally {
+      setProbing(false);
+    }
+  }, [selectedId, reload]);
+
+  const capChips: Array<{ text: string; tone: 'ok' | 'no' | 'plain' }> = (() => {
+    const c = (selected?.capabilities ?? {}) as Record<string, unknown>;
+    const out: Array<{ text: string; tone: 'ok' | 'no' | 'plain' }> = [];
+    if (c.disable_thinking === true) out.push({ text: '可关思考', tone: 'ok' });
+    else if (c.disable_thinking === false)
+      out.push({ text: '不能关思考（自动限额）', tone: 'no' });
+    if (c.thinking_enabled_ok === false)
+      out.push({ text: '不接受 thinking 参数', tone: 'no' });
+    if (c.thinks_by_default === true) out.push({ text: '默认先思考', tone: 'plain' });
+    if (typeof c.structured_output === 'string')
+      out.push({
+        text: `结构化：${c.structured_output === 'prompt' ? '提示词 + 容错解析' : c.structured_output}`,
+        tone: 'plain',
+      });
+    if (selected?.max_output_tokens)
+      out.push({
+        text: `最大输出 ${selected.max_output_tokens.toLocaleString()}`,
+        tone: 'plain',
+      });
+    if (c.list_models === false) out.push({ text: '模型列表不可拉（手填）', tone: 'no' });
+    if (out.length === 0 && selected) out.push({ text: '未探测 · 点右侧按钮探测', tone: 'plain' });
+    return out;
+  })();
+
   // 首次 mount 触发一次加载（reload 内部 setLoadingList / setEndpoints / setSelectedId）
   useEffect(() => {
     void reload();
@@ -202,7 +249,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
       setName(selected.name);
       setBaseUrl(selected.base_url);
       setModel(selected.model);
-      setExtractionMode(selected.extraction_mode || 'json_schema');
+      setExtractionMode(selected.extraction_mode || 'auto');
       setProtocol(selected.protocol || 'openai');
       setMaxOutputTokens(selected.max_output_tokens != null ? String(selected.max_output_tokens) : '');
     } else if (creatingKind) {
@@ -428,6 +475,24 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
           </div>
         </div>
 
+        {/* 页签：端点配置 → 任务分配 */}
+        <div className="px-5 border-b border-stone-100 flex gap-5">
+          {([['ep', '端点配置'], ['task', '任务分配']] as const).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setTab(k)}
+              className={`py-2.5 text-[13px] border-b-2 -mb-px transition ${
+                tab === k
+                  ? 'border-emerald-600 text-stone-800 font-medium'
+                  : 'border-transparent text-stone-400 hover:text-stone-600'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
         {/* 诊断结果 */}
         {diagChecks && (
           <div className="px-5 py-3 border-b border-stone-100 space-y-2 bg-stone-50/30">
@@ -457,7 +522,7 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
         )}
 
         {/* body：左 list / 右 form */}
-        <div className="flex-1 flex overflow-hidden">
+        <div className={tab === 'ep' ? 'flex-1 flex overflow-hidden' : 'hidden'}>
           {/* 左侧端点列表 */}
           <aside className="w-[260px] border-r border-stone-100 bg-stone-50/40 overflow-y-auto p-3 flex flex-col gap-3">
             <EndpointGroup
@@ -588,6 +653,19 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
                   />
                 </FormField>
 
+                {(selected?.kind === 'text' || creatingKind === 'text') && (
+                  <FormField label="接口协议（决定 URL 路径与可用参数，先定它）">
+                    <select
+                      value={protocol}
+                      onChange={(e) => setProtocol(e.target.value as LLMProtocol)}
+                      className="form-input text-xs"
+                    >
+                      <option value="anthropic">Anthropic 原生（/v1/messages）</option>
+                      <option value="openai">OpenAI 兼容（/chat/completions）</option>
+                    </select>
+                  </FormField>
+                )}
+
                 <FormField label="Base URL" required>
                   <input
                     value={baseUrl}
@@ -624,37 +702,79 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
 
                 {(selected?.kind === 'text' || creatingKind === 'text') && (
                   <>
-                    <FormField label="接口协议">
-                      <select
-                        value={protocol}
-                        onChange={(e) => setProtocol(e.target.value as LLMProtocol)}
-                        className="form-input text-xs"
-                      >
-                        <option value="openai">OpenAI 兼容（/chat/completions）</option>
-                        <option value="anthropic">Anthropic 原生（/v1/messages）</option>
-                      </select>
-                    </FormField>
+                    {/* 模型能力：探测得出，不由用户填写 */}
+                    <div className="rounded-lg border border-stone-200 bg-stone-50/60 p-3 flex flex-col gap-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-stone-700">模型能力</span>
+                        <span className="text-[10px] text-stone-400">
+                          保存后自动探测，无需手填
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {capChips.map((chip) => (
+                          <span
+                            key={chip.text}
+                            className={`text-[11px] px-2 py-0.5 rounded-full border ${
+                              chip.tone === 'ok'
+                                ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                : chip.tone === 'no'
+                                  ? 'border-amber-200 bg-amber-50 text-amber-600'
+                                  : 'border-stone-200 bg-white text-stone-600'
+                            }`}
+                          >
+                            {chip.text}
+                          </span>
+                        ))}
+                      </div>
+                      {selected && (
+                        <button
+                          type="button"
+                          onClick={() => void handleProbe()}
+                          disabled={probing}
+                          className="self-start px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-xs text-stone-600 hover:border-emerald-300 hover:text-emerald-700 transition disabled:opacity-50 flex items-center gap-1.5"
+                        >
+                          {probing && <Loader2 size={12} className="animate-spin" />}
+                          {probing ? '探测中…（约 3~9 秒）' : '重新探测能力'}
+                        </button>
+                      )}
+                      {probeNotes.length > 0 && (
+                        <ul className="text-[11px] text-stone-500 leading-relaxed list-disc pl-4 space-y-0.5">
+                          {probeNotes.slice(0, 6).map((n, i) => (
+                            <li key={i}>{n}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
 
-                    <FormField label="结构化提取模式">
-                      <select
-                        value={extractionMode}
-                        onChange={(e) => setExtractionMode(e.target.value)}
-                        className="form-input text-xs"
-                      >
-                        <option value="json_schema">json_schema（高质量，需模型支持）</option>
-                        <option value="json_object">json_object（兼容模式，所有模型可用）</option>
-                      </select>
-                    </FormField>
+                    <details className="rounded-lg border border-dashed border-stone-200 px-3 py-2">
+                      <summary className="text-xs text-stone-500 cursor-pointer select-none">
+                        高级（一般不用动；以下两项都是模型属性，填错会让上游 400 或静默失效）
+                      </summary>
+                      <div className="mt-3 flex flex-col gap-3">
+                        <FormField label="结构化提取模式">
+                          <select
+                            value={extractionMode}
+                            onChange={(e) => setExtractionMode(e.target.value)}
+                            className="form-input text-xs"
+                          >
+                            <option value="auto">自动（按探测结果）</option>
+                            <option value="prompt">仅提示词 + 容错解析</option>
+                            <option value="json_object">json_object</option>
+                            <option value="json_schema">json_schema</option>
+                          </select>
+                        </FormField>
 
-                    <FormField label="最大输出 tokens（可选，0 = 恢复默认）">
-                      <input
-                        value={maxOutputTokens}
-                        onChange={(e) => setMaxOutputTokens(e.target.value.replace(/[^0-9]/g, ''))}
-                        inputMode="numeric"
-                        placeholder="例如：131072（模型单次最大输出，留空用默认值）"
-                        className="form-input font-mono text-xs"
-                      />
-                    </FormField>
+                        <FormField label="单次最大输出 tokens（留空 = 自动/探测值）">
+                          <input
+                            value={maxOutputTokens}
+                            onChange={(e) => setMaxOutputTokens(e.target.value.replace(/[^0-9]/g, ''))}
+                            inputMode="numeric"
+                            placeholder="留空即用探测出的上限（如 131072 / 262144）"
+                            className="form-input font-mono text-xs"
+                          />
+                        </FormField>
+                      </div>
+                    </details>
                   </>
                 )}
 
@@ -748,6 +868,9 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
             )}
           </main>
         </div>
+
+        {/* 任务分配面板（页签 task 时显示） */}
+        {tab === 'task' && <TaskRoutingPanel />}
       </div>
 
       <style>{`
@@ -936,6 +1059,157 @@ function ThinkingModeCard() {
             <div className="text-[10px] text-stone-400 leading-snug">{o.desc}</div>
           </button>
         ))}
+      </div>
+    </div>
+  );
+}
+
+
+// ─── 任务分配：哪个写作任务用哪个模型 ──────────────────────────────
+//
+// 背景：后端早已支持按任务槽位路由（user_task_models + get_text_config_for_task +
+// build_task_config_map），但前端此前**只有写作页的 ComposerBar 能改 agent 一个槽位**，
+// 另外 4 个（节拍/正文/修订/检测）没有入口 —— 于是「设置里换模型」实际只影响激活端点，
+// 正文永远跟着它走。这个面板把 5 个槽位补齐。
+function TaskRoutingPanel() {
+  const [rows, setRows] = useState<TaskModel[]>([]);
+  const [endpoints, setEndpoints] = useState<LLMEndpoint[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [tms, eps] = await Promise.all([listTaskModels(), listLLMEndpoints()]);
+      setRows(tms);
+      setEndpoints(eps.filter((e) => e.kind === 'text'));
+    } catch (err: unknown) {
+      toast.error('加载任务分配失败', { description: errorMessage(err, '未知错误') });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const active = endpoints.find((e) => e.is_active);
+  const nameOf = (id: number | null) =>
+    id == null ? `跟随激活端点（${active?.name ?? '未配置'}）` : (endpoints.find((e) => e.id === id)?.name ?? '（已删除）');
+
+  const setRow = (task: string, endpointId: number | null) =>
+    setRows((prev) => prev.map((r) => (r.task === task ? { ...r, endpoint_id: endpointId } : r)));
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await Promise.all(rows.map((r) => setTaskModel(r.task, r.endpoint_id)));
+      toast.success('任务分配已保存', { description: '下一轮生成生效' });
+    } catch (err: unknown) {
+      toast.error('保存失败', { description: errorMessage(err, '未知错误') });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const applyRecommended = () => {
+    // 推荐：结构化短任务（节拍/检测）用最便宜且能关思考的模型；正文/修订/对话用同一个强模型。
+    // 具体模型名按「同 base_url + 同 key，只换模型名」的用法，可在下拉里随时改。
+    const cheap = endpoints.find((e) => e.model.includes('flash')) ?? endpoints[0];
+    const strong =
+      endpoints.find((e) => e.model.includes('v4-pro')) ??
+      endpoints.find((e) => e.model.includes('pro')) ??
+      endpoints[0];
+    if (!cheap || !strong) return;
+    setRows((prev) =>
+      prev.map((r) =>
+        r.task === 'beats' || r.task === 'check'
+          ? { ...r, endpoint_id: cheap.id }
+          : { ...r, endpoint_id: strong.id },
+      ),
+    );
+  };
+
+  const followActive = () => setRows((prev) => prev.map((r) => ({ ...r, endpoint_id: null })));
+
+  if (loading) {
+    return (
+      <div className="flex-1 flex items-center justify-center text-stone-400 text-sm gap-2">
+        <Loader2 size={14} className="animate-spin" /> 加载任务分配…
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex-1 overflow-y-auto p-5">
+      <p className="text-xs text-stone-500 leading-relaxed mb-4">
+        每个写作任务可以单独指定模型；未指定 = <span className="font-medium">跟随激活端点</span>。
+        对话编排、正文、修订建议用同一个强模型；节拍卡与检测是结构化短任务，便宜快的即可。
+      </p>
+
+      <div className="flex flex-col">
+        {rows.map((r) => (
+          <div
+            key={r.task}
+            className="flex items-center gap-3 py-3 border-b border-stone-100 last:border-b-0"
+          >
+            <div className="w-[120px] shrink-0">
+              <div className="text-[13px] font-medium text-stone-700">{r.label}</div>
+              <div className="text-[10px] text-stone-400 font-mono">{r.task}</div>
+            </div>
+            <select
+              value={r.endpoint_id ?? ''}
+              onChange={(e) => setRow(r.task, e.target.value === '' ? null : Number(e.target.value))}
+              className="flex-1 min-w-0 form-input text-xs"
+            >
+              <option value="">跟随激活端点（{active?.model ?? '未配置'}）</option>
+              {endpoints.map((ep) => (
+                <option key={ep.id} value={ep.id}>
+                  {ep.name} · {ep.model}
+                </option>
+              ))}
+            </select>
+            <div className="w-[190px] shrink-0 text-[11px] text-stone-400 truncate" title={nameOf(r.endpoint_id)}>
+              实际用 {r.endpoint_id == null ? (active?.model ?? '—') : (endpoints.find((e) => e.id === r.endpoint_id)?.model ?? '—')}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex items-center gap-2 pt-4 mt-2 border-t border-stone-100">
+        <button
+          type="button"
+          onClick={() => void save()}
+          disabled={saving}
+          className="px-4 py-2 rounded-lg bg-emerald-500 text-white text-xs font-medium hover:bg-emerald-600 disabled:bg-stone-200 disabled:text-stone-400 transition flex items-center gap-1.5"
+        >
+          {saving && <Loader2 size={12} className="animate-spin" />}
+          保存任务分配
+        </button>
+        <button
+          type="button"
+          onClick={applyRecommended}
+          className="px-4 py-2 rounded-lg bg-white border border-stone-200 text-stone-700 text-xs font-medium hover:bg-stone-50 transition"
+        >
+          套用推荐方案
+        </button>
+        <button
+          type="button"
+          onClick={followActive}
+          className="px-4 py-2 rounded-lg bg-white border border-stone-200 text-stone-700 text-xs font-medium hover:bg-stone-50 transition"
+        >
+          全部跟随激活端点
+        </button>
+      </div>
+
+      <div className="mt-4 rounded-lg bg-amber-50 text-amber-600 text-[11px] leading-relaxed px-3 py-2">
+        <span className="font-medium">激活端点</span>（当前 {active?.model ?? '未配置'}）不只决定这里的「跟随」——
+        写作页问答、润色、风格、创作材料等非写作调用点也用它。换它会一起影响它们。
+      </div>
+      <div className="mt-2 rounded-lg bg-stone-50 border border-stone-100 text-stone-500 text-[11px] leading-relaxed px-3 py-2">
+        模型能力由「端点配置」页的探测得出（例如能否关闭思考）。判定依据：同模型同提示同字数，
+        开思考 51.6s / 关思考 12.0s，因此正文与修订已默认关思考。
       </div>
     </div>
   );

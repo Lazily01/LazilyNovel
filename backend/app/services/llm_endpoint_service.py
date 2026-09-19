@@ -152,7 +152,9 @@ def update(
         if api_key.strip():
             e.api_key_enc = encrypt_secret(api_key.strip())
     if extraction_mode is not None:
-        if extraction_mode not in ("json_schema", "json_object"):
+        # 允许 auto/prompt：anthropic 协议没有 response_format，
+        # 真实的「结构化能力」由 /probe 探出后写回，见 llm_probe.structured_output。
+        if extraction_mode not in ("json_schema", "json_object", "prompt", "auto"):
             raise BadRequest("提取模式只支持 json_schema 或 json_object")
         e.extraction_mode = extraction_mode
     if protocol is not None:
