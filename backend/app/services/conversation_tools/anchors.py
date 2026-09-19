@@ -109,12 +109,29 @@ async def _build_writing_anchors(
             for c in characters
             if str(c.get("name", "")).strip() in present_set
         ][:10]
+        # 全量规范名（含别名）：判断「关系对端是不是个真角色」用。
+        # 起因（实测）：锚点里出现 `林渊与男人：陌生人`，而同一份锚点上一行还写着
+        # 「禁止用『男人』等泛称替代已命名角色」—— 自相矛盾，且在教写手用泛称。
+        known: set[str] = set()
+        for c in characters:
+            nm = str(c.get("name", "")).strip()
+            if nm:
+                known.add(nm)
+                for a in (c.get("aliases") or []):
+                    if isinstance(a, str) and a.strip():
+                        known.add(a.strip())
         if present_names:
             lines.append(
                 "角色规范名（本章在场角色，正文必须用规范名，"
                 "禁止用「女孩/男人/老人」等泛称替代已命名角色；要引入新角色必须给出明确的新名字）："
                 + "、".join(present_names)
             )
+        # 2. 伏笔锚与冲突锚（**2026-09-20 上移**）：
+        # 原排在锚点最后，而 `_fit_budget_weighted` 按「行顺序即重要性、砍尾不砍头」
+        # 截断 —— 实测第 36 章被砍掉的正是这三块：4 条未收伏笔只送到 2 条，
+        # 且第 2 条断在句中（「苏氏大厦地下三层的秘密」（第3），
+        # 而那一章的题目就是「潜入地下三层」。排序即优先级，所以搬到这里。
+        lines.extend(_foreshadow_lines(world))
         # 1.5 角色关键事件史（防张冠李戴）：谁做过什么（死因/关键行动）直接钉进上下文，
         # 模型就无法把「林建国坠楼」安到另一个角色的父亲头上。
         # 2026-09-16 由末尾**上移**至此：原先它排在最后，被 [:1800] 从尾部截断整段丢弃，
@@ -151,6 +168,13 @@ async def _build_writing_anchors(
                 )
             ]
             picked = mentioned[:4] or locs[-3:]  # 本章未点名则退取最近出现的 3 个
+            # 标签要说真话：退取来的「最近 3 个」不是「本章涉及」，写手会照着去那里
+            loc_label = (
+                "地点（本章涉及；写场景须与之一致，不要写出此地没有的景物）："
+                if mentioned else
+                "地点（本章概要未点名，以下为**最近出现过**的地点，仅供参考，"
+                "不是本章舞台；写场景须与之一致，不要写出此地没有的景物）："
+            )
             bits = []
             for loc in picked:
                 nm = (loc.get("name") or "").strip()
@@ -160,10 +184,7 @@ async def _build_writing_anchors(
                     continue
                 bits.append(nm + (f"（{par}）" if par else "") + (f"：{desc}" if desc else ""))
             if bits:
-                lines.append(
-                    "地点（本章涉及；写场景须与之一致，不要写出此地没有的景物）："
-                    + "；".join(bits)
-                )
+                lines.append(loc_label + "；".join(bits))
         # 作者固化设定（update_character_trait 写入）：注入对应角色，作者反馈不丢失
         trait_map: dict[str, str] = {}
         try:
@@ -203,27 +224,14 @@ async def _build_writing_anchors(
                 # 4 个角色 × 4 条 × 省 16 字 ≈ 256 字符，正好把「近期事件」从
                 # 配额之外拉回来 —— 8 个段落全部在场，模型注意力才稳定
                 # （`_fit_budget_weighted` 的设计意图：每层保底在场）。
-                bits.append(
-                    "关系：" + "；".join((r.get("fact") or "")[:24] for r in rels if r.get("fact"))
-                )
+                rel_texts = [
+                    (r.get("fact") or "")[:24] for r in rels
+                    if r.get("fact") and _rel_counterpart_known(_rel_counterpart(r.get("fact") or ""), known)
+                ]
+                if rel_texts:
+                    bits.append("关系：" + "；".join(rel_texts))
             lines.append("角色·" + "，".join(bits))
-        # 2. 伏笔锚：未收束的前 4 条（最需要呼应的）
-        pending = [
-            f for f in (world.get("foreshadowing") or [])
-            if str((f.get("attributes") or {}).get("status", "pending")) in ("pending", "待回收", "")
-        ][:4]
-        if pending:
-            lines.append(
-                "未收伏笔：" + "；".join(
-                    f"「{f.get('name')}」（{(f.get('summary') or '')[:40]}）" for f in pending
-                )
-            )
-        # 3. 冲突锚
-        conflicts = (world.get("conflicts") or [])[:3]
-        if conflicts:
-            lines.append(
-                "活跃冲突：" + "；".join((c.get("fact") or "")[:60] for c in conflicts)
-            )
+        # 2/3. 伏笔锚与冲突锚已上移到「角色规范名」之后 —— 见下方 _foreshadow_lines
         # 4. 事件锚（时间线，防倒流）
         events = (world.get("recent_events") or [])[:5]
         if events:
@@ -532,3 +540,49 @@ async def _bible_word_count(story_id: int) -> int | None:
         return None
     wc = bible.get("word_count")
     return int(wc) if isinstance(wc, (int, float)) and wc > 0 else None
+
+
+def _rel_counterpart(fact: str) -> str:
+    """从关系事实里取对端名字：`林渊与男人：陌生人（…）` → `男人`。"""
+    m = re.match(r"^[^与]+与([^：:（(]+)", fact or "")
+    return m.group(1).strip() if m else ""
+
+
+def _generic_person_words() -> frozenset[str]:
+    """复用引擎那份泛称表（不在锚点里再抄一遍清单）。"""
+    try:
+        from src.extraction.fact_validator._data import _GENERIC_PERSON_WORDS
+
+        return _GENERIC_PERSON_WORDS
+    except Exception:  # noqa: BLE001 引擎不可用时退化为只做「是不是真角色」检查
+        return frozenset()
+
+
+def _rel_counterpart_known(counterpart: str, known: set[str]) -> bool:
+    """对端必须是真角色**且不是泛称**，否则这条关系不注入。
+
+    实测筛掉的是 `林渊与男人` / `林渊与女人` —— 泛称被当成角色名注入，
+    既与锚点自己的「禁止用泛称」自相矛盾，又会反向教写手用泛称。
+    注意：光靠 `known` 挡不住，因为图谱写手**真的把「男人」存成了角色实体**；
+    必须再查一次泛称表。
+    """
+    return bool(counterpart) and counterpart in known and counterpart not in _generic_person_words()
+
+
+def _foreshadow_lines(world: dict) -> list[str]:
+    """未收伏笔 + 活跃冲突两块锚点内容（抽成函数是为了能测）。"""
+    out: list[str] = []
+    pending = [
+        f for f in (world.get("foreshadowing") or [])
+        if str((f.get("attributes") or {}).get("status", "pending")) in ("pending", "待回收", "")
+    ][:4]
+    if pending:
+        out.append(
+            "未收伏笔：" + "；".join(
+                f"「{f.get('name')}」（{(f.get('summary') or '')[:40]}）" for f in pending
+            )
+        )
+    conflicts = (world.get("conflicts") or [])[:3]
+    if conflicts:
+        out.append("活跃冲突：" + "；".join((c.get("fact") or "")[:60] for c in conflicts))
+    return out
