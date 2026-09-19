@@ -95,11 +95,16 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
     anchor_parts: list[tuple[str, float]] = []
     protagonist_name, bible_anchor = await _build_bible_anchor(ctx.deps.story_id, chapter_number)
     craft_anchor = await _build_craft_anchor(ctx.deps.story_id, chapter_number)
-    graph_anchor = await _build_writing_anchors(
+    anchor_core, graph_anchor = await _build_writing_anchors(
         ctx.deps.story_id, summary, prev_ending, protagonist_name, chapter_number
     )
+    # 两段各自配额（原合计 0.65 不变，所以蓝图/圣经/材料三档不受影响）：
+    # 核心段（未收伏笔+活跃冲突）单独保底 —— 它排在图谱段内部时，
+    # 满载情况下仍会被砍掉（2026-09-20 对抗审查 + 自测确认）。
+    if anchor_core:
+        anchor_parts.append((anchor_core, 0.15))
     if graph_anchor:
-        anchor_parts.append((graph_anchor, 0.65))
+        anchor_parts.append((graph_anchor, 0.50))
     if bible_anchor:
         anchor_parts.append((bible_anchor, 0.20))
     if craft_anchor:

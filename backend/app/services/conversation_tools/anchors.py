@@ -38,7 +38,13 @@ async def _build_writing_anchors(
     prev_ending: str,
     protagonist_name: str = "",
     chapter_number: int | None = None,
-) -> str:
+) -> tuple[str, str]:
+    """返回 **(核心约束段, 主体段)** 两段，交给调用方按各自权重分配预算。
+
+    核心段 = 未收伏笔 + 活跃冲突（唯一来源，丢了就无法补救）；
+    主体段 = 蓝图 / 世界观 / 规范名 / 角色事实 / 地点 / 关系 / 近期事件。
+    合成一段是历史写法，但那样核心段只能「排在前面」而不能「保底在场」。
+    """
     """聚合写作锚点（写前注入，防人设/设定越写越飘）。
 
     权重：创作蓝图为主菜（作者意图+状态），图谱事实为配菜（最小集：规范名/概念/角色现状）。
@@ -81,8 +87,8 @@ async def _build_writing_anchors(
             world.get("locations"),
         ]):
             if not blueprint_lines:
-                return ""
-            return "\n".join(f"- {ln}" for ln in blueprint_lines)[:_MAX_ANCHOR_CHARS]
+                return "", ""
+            return "", "\n".join(f"- {ln}" for ln in blueprint_lines)[:_MAX_ANCHOR_CHARS]
 
         lines: list[str] = []
         # 0. 世界观规则/核心冲突（建书种子 + 正文抽取的概念，图谱单一来源）
@@ -108,6 +114,7 @@ async def _build_writing_anchors(
             str(c.get("name", "")).strip()
             for c in characters
             if str(c.get("name", "")).strip() in present_set
+            and _usable_person_name(str(c.get("name", "")))
         ][:10]
         # 全量规范名（含别名）：判断「关系对端是不是个真角色」用。
         # 起因（实测）：锚点里出现 `林渊与男人：陌生人`，而同一份锚点上一行还写着
@@ -126,12 +133,13 @@ async def _build_writing_anchors(
                 "禁止用「女孩/男人/老人」等泛称替代已命名角色；要引入新角色必须给出明确的新名字）："
                 + "、".join(present_names)
             )
-        # 2. 伏笔锚与冲突锚（**2026-09-20 上移**）：
-        # 原排在锚点最后，而 `_fit_budget_weighted` 按「行顺序即重要性、砍尾不砍头」
-        # 截断 —— 实测第 36 章被砍掉的正是这三块：4 条未收伏笔只送到 2 条，
-        # 且第 2 条断在句中（「苏氏大厦地下三层的秘密」（第3），
-        # 而那一章的题目就是「潜入地下三层」。排序即优先级，所以搬到这里。
-        lines.extend(_foreshadow_lines(world))
+        # 2. 伏笔锚与冲突锚 —— **不放进 lines，单独成段返回**（2026-09-20 修）。
+        # 演进：原先排在锚点最后 → 被预算砍尾砍掉（实测只剩 2/4 条且断在句中）→
+        # 上移（只是提高优先级，满载时仍被砍，我自己写的测试测出来的）→
+        # 现在改成**独立配额的一段**：`_fit_budget_weighted` 的「每层保底在场」
+        # 机制本来就是给这种情况用的（蓝图/圣经/材料各占权重），
+        # 塞在图谱段内部就享受不到保底。调用方按 (core 0.15 / main 0.50) 两段提交。
+        core_lines: list[str] = _foreshadow_lines(world)
         # 1.5 角色关键事件史（防张冠李戴）：谁做过什么（死因/关键行动）直接钉进上下文，
         # 模型就无法把「林建国坠楼」安到另一个角色的父亲头上。
         # 2026-09-16 由末尾**上移**至此：原先它排在最后，被 [:1800] 从尾部截断整段丢弃，
@@ -146,6 +154,7 @@ async def _build_writing_anchors(
             hist_lines = [
                 f"人物·{h['name']}：" + "；".join(e[:50] for e in h["events"])
                 for h in history[:8]
+                if _usable_person_name(h.get("name", ""))
             ]
             if hist_lines:
                 lines.append("角色关键事实（写正文必须与之一致，禁止张冠李戴）：")
@@ -202,7 +211,7 @@ async def _build_writing_anchors(
         except Exception:
             pass
         # 2. 角色锚：主角 + 在场名单中的角色（最多 4 个），带现状与关系
-        present = [nm for nm in present_names][:4]
+        present = [nm for nm in present_names if _usable_person_name(nm)][:4]
         # 主角不在名单里时补到最前（每章都在场）
         if protagonist_name and protagonist_name not in present:
             present = [protagonist_name, *present][:4]
@@ -226,7 +235,7 @@ async def _build_writing_anchors(
                 # （`_fit_budget_weighted` 的设计意图：每层保底在场）。
                 rel_texts = [
                     (r.get("fact") or "")[:24] for r in rels
-                    if r.get("fact") and _rel_counterpart_known(_rel_counterpart(r.get("fact") or ""), known)
+                    if r.get("fact") and _rel_usable(r.get("fact") or "", known)
                 ]
                 if rel_texts:
                     bits.append("关系：" + "；".join(rel_texts))
@@ -240,15 +249,17 @@ async def _build_writing_anchors(
             )
         if not lines:
             if not blueprint_lines:
-                return ""
-            return "\n".join(f"- {ln}" for ln in blueprint_lines)[:_MAX_ANCHOR_CHARS]
+                return "", ""
+            return "", "\n".join(f"- {ln}" for ln in blueprint_lines)[:_MAX_ANCHOR_CHARS]
         # 蓝图主菜放在最前：作者意图优先于图谱事实
         if blueprint_lines:
             lines = blueprint_lines + lines
-        return "\n".join(f"- {ln}" for ln in lines)[:_MAX_ANCHOR_CHARS]
+        return "\n".join(f"- {ln}" for ln in core_lines), "\n".join(
+            f"- {ln}" for ln in lines
+        )[:_MAX_ANCHOR_CHARS]
     except Exception as exc:
         logger.warning("写作锚点构建失败 story=%s: %s", story_id, exc)
-        return ""
+        return "", ""
 
 
 def _append_beat_lines(lines: list[str], chapters: list[dict], chapter_number: int) -> None:
@@ -363,7 +374,8 @@ async def _build_blueprint_anchor(
         # 白吃 58 字符，且把「角色关键事实」挤出了预算。
         if not state:
             continue
-        lines.append(f"人物状态：{nm}——{state[:60]}")
+        if _usable_person_name(nm):
+            lines.append(f"人物状态：{nm}——{state[:60]}")
 
     # 禁止提前（最高优先级约束）
     for f in (progress.get("forbidden") or [])[:4]:
@@ -548,6 +560,16 @@ def _rel_counterpart(fact: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+def _pure_title_words() -> frozenset[str]:
+    """引擎那份「纯称谓」表（太尉/师父/秘书 …），复用不重抄。"""
+    try:
+        from src.extraction.fact_validator._data import _PURE_TITLE_WORDS
+
+        return _PURE_TITLE_WORDS
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
 def _generic_person_words() -> frozenset[str]:
     """复用引擎那份泛称表（不在锚点里再抄一遍清单）。"""
     try:
@@ -556,6 +578,39 @@ def _generic_person_words() -> frozenset[str]:
         return _GENERIC_PERSON_WORDS
     except Exception:  # noqa: BLE001 引擎不可用时退化为只做「是不是真角色」检查
         return frozenset()
+
+
+def _usable_person_name(name: str) -> bool:
+    """这个名字能不能当角色名用（**泛称一律不可用**）。
+
+    2026-09-20 对抗审查发现：过滤只设在「关系」一处，且只看「与」之后那一个名字，
+    于是 `男人与林渊：陌生人` 直接放行（memory_facts 渲染时用 resolved 做主语）。
+    全库扫描实测泛称仍在 63~86 处占据「声明的名字位」，包括「角色规范名」那一行本身。
+    所以判定抽成一个函数，所有注入点都过一遍。
+    """
+    nm = (name or "").strip()
+    if not nm or nm in _generic_person_words():
+        return False
+    # 纯职称也不是名字（实测：规范名行里 `何秘书` 与 `秘书` 并列，后者是职称）
+    return nm not in _pure_title_words()
+
+
+def _rel_usable(fact: str, known: set[str]) -> bool:
+    """关系事实能不能注入：**主语与对端都不能是泛称**。
+
+    实测泄漏样例（书 69/84）：`男人与林渊：陌生人`、`女人与林渊：陌生人`、`老人与陈屿：熟人`
+    —— 全是泛称做主语。原 `_rel_counterpart_known` 只查对端，抓不到。
+    """
+    m = re.match(r"^([^与]+)与([^：:（(]+)", fact or "")
+    if not m:
+        return False
+    subject, counterpart = m.group(1).strip(), m.group(2).strip()
+    if not _usable_person_name(subject):
+        return False
+    if not _usable_person_name(counterpart):
+        return False
+    # 对端还得是本书真角色（防「林渊与路人甲」这类编出来的对端）
+    return counterpart in known
 
 
 def _rel_counterpart_known(counterpart: str, known: set[str]) -> bool:
@@ -591,3 +646,9 @@ def _foreshadow_lines(world: dict) -> list[str]:
     if conflicts:
         out.append("活跃冲突：" + "；".join((c.get("fact") or "")[:60] for c in conflicts))
     return out
+
+
+async def _build_writing_anchors_text(*args, **kwargs) -> str:
+    """旧签名（单串）的薄包装：给那些只需要一整块文本的调用方用。"""
+    core, main = await _build_writing_anchors(*args, **kwargs)
+    return f"{core}\n{main}".strip() if core else main

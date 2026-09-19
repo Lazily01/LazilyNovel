@@ -117,41 +117,101 @@ def _realistic_anchor() -> str:
 CAP = 2433  # 书 69 第 36 章真实配额（dynamic_anchor_budget(36) * 0.65）
 
 
-@pytest.mark.xfail(
-    reason="已知缺口（2026-09-20 本测试自己测出来的）：上移只是**提高优先级**，不是保证。"
-           "满载锚点（5,400 字符）里伏笔行排在约 1,700 字符的高优先内容之后，照样被预算砍掉。"
-           "真正的修法是把「伏笔+冲突」做成独立配额的一段（像蓝图/圣经/材料那样各占权重），"
-           "而不是塞在图谱段内部 —— util 的「每层保底在场」机制本来就是干这个的。"
-           "修好后这条会变成 XPASS，那时删掉本标记。",
-    strict=False,
-)
-def test_foreshadow_line_survives_budget_fitting():
-    """回归：排序即优先级。伏笔行排在长段之前后，必须在**真的被砍过**的预算里活下来。
+def _realistic_main() -> str:
+    """主体段：按目标行宽显式构造，明显超配额（教训：靠估会造出 1,201 字符导致测试空转）。"""
+    lines = [_pad("- 蓝图版本：v22，以当前版本为准", 80)]
+    lines += [_pad(f"- 人物状态：角色{i}——某地，状态，线索", 200) for i in range(8)]
+    lines += [_pad(f"- 禁止提前：不得提前揭示第{i}势力的身份", 180) for i in range(4)]
+    lines += [_pad(f"- 创作纪律：每章动笔前对照检查清单第{i}条", 180) for i in range(3)]
+    lines += [_pad(f"- 世界观设定：概念{i}：说明", 220) for i in range(5)]
+    lines.append(_pad("- 角色规范名（本章在场角色…）：角色0、角色1", 100))
+    lines += [_pad(f"- 角色·角色{i}，现状：某地，某事", 120) for i in range(4)]
+    lines += [_pad(f"- 近期事件：第{i}章：某事件（某地）", 100) for i in range(5)]
+    return "\n".join(lines)
 
-    2026-09-20 对抗审查指出：`_fit_budget_weighted` 此前 0 条测试，
-    而它是「上移修复」能否生效的唯一保证。这里钉住它，并自带非空转断言。
+
+def _foreshadow_lines_text() -> str:
+    """核心段（未收伏笔 + 活跃冲突）。
+
+    摘要长度按**真实规模**写：书 69 第 36 章那行实测 218 字符。
+    第一版这里只写「（说明）」，整行才 44 字符 —— 恰好卡进 0.15 配额，
+    于是保底测试与控制测试双双空转（又一次）。所以长度本身也要断言。
+    """
+    out = _foreshadow_lines({
+        "foreshadowing": [
+            {"name": f"伏笔{i}的名字",
+             "summary": f"第{i}章埋下：说明文字，交代来龙去脉与前因后果，足够长以逼近真实规模",
+             "status": "pending"}
+            for i in range(4)
+        ],
+        "conflicts": [{"fact": "甲与乙：敌对（说明）"}],
+    })
+    text = "\n".join(out)
+    assert len(text) > 150, f"核心段太短（{len(text)}），保底测试会空转"
+    return text
+
+
+CAP = 2433
+
+
+CORE_RATIO, MAIN_RATIO = 0.15, 0.50   # _context.py 的实际权重（合计仍为 0.65）
+
+
+def test_core_part_survives_even_when_main_is_huge():
+    """「保证」的回归测试（2026-09-20）：伏笔/冲突必须是**独立配额的一段**才叫保证。
+
+    历史三阶段：①排在最后 → 被砍掉（只剩 2/4 条且断在句中）；②上移 → 只是提高优先级，
+    满载时仍被砍（本测试的前身就是这样失败的，记成 xfail 过）；
+    ③独立成段 → util 的「每层保底在场」生效，主段再长也砍不到它。
     """
     from app.services.conversation_tools.textutils import _fit_budget_weighted
 
-    full = _realistic_anchor()
-    assert len(full) > CAP * 1.5, f"造的锚点必须明显超配额，否则测试空转（当前 {len(full)}）"
-    fitted = _fit_budget_weighted([(full, 1.0)], CAP)
-    assert len(fitted) < len(full), "必须真的发生裁剪"
-    assert len(fitted) <= CAP + 4, f"裁剪后不应超配额（当前 {len(fitted)}）"
-    assert "未收伏笔" in fitted, "伏笔行被挤出预算"
+    main = _realistic_main()
+    core = _foreshadow_lines_text()
+    assert len(main) > CAP * 1.5, f"主段必须明显超配额，否则测试空转（当前 {len(main)}）"
+    fitted = _fit_budget_weighted([(core, CORE_RATIO), (main, MAIN_RATIO)], CAP)
+    assert len(fitted) < len(core) + len(main), "必须真的发生裁剪"
+    assert "未收伏笔" in fitted, "核心段被挤掉了 —— 「保底在场」没生效"
     assert "活跃冲突" in fitted
 
 
-def test_late_sections_are_the_ones_cut():
-    """反向控制：被砍的应是**排在后面**的段落，不是伏笔那两行。"""
+def test_without_the_split_the_core_is_lost():
+    """反向控制：把核心段塞回主段尾部（旧写法），满载时**一定**被砍掉。
+
+    这条钉住「为什么必须分成两段」——没有它，上一条测试只是碰巧通过。
+    """
     from app.services.conversation_tools.textutils import _fit_budget_weighted
 
-    fitted = _fit_budget_weighted([(_realistic_anchor(), 1.0)], CAP)
-    assert "近期事件" not in fitted, "排在最后的段落应当被砍（证明这确实是一次裁剪）"
+    merged = _realistic_main() + "\n" + _foreshadow_lines_text()
+    fitted = _fit_budget_weighted([(merged, 1.0)], CAP)
+    assert "未收伏笔" not in fitted
 
 
-def test_foreshadow_line_is_not_vacuous_under_tiny_budget():
-    """反向控制：预算极小时伏笔行**应该**消失。"""
+def test_core_part_fits_its_quota_for_the_real_budget():
+    """真实配额下核心段装得下：书 69 第 36 章的 core ≈ 304 字符，配额 0.15×3744 ≈ 561。"""
+    core = _foreshadow_lines_text()
+    assert len(core) <= int(3744 * CORE_RATIO), f"核心段 {len(core)} 字符超出配额"
+
+
+def test_core_part_is_actually_cut_under_tiny_budget():
+    """反向控制：预算极小时核心段**真的**被裁（否则前面的测试是空转的）。
+
+    注意断言的是第 4 条伏笔不见了，不是「未收伏笔」四个字不见了 ——
+    整行装填失败时会退回 `ln[:remain]`，前缀仍在。
+    """
     from app.services.conversation_tools.textutils import _fit_budget_weighted
 
-    assert "未收伏笔" not in _fit_budget_weighted([(_realistic_anchor(), 1.0)], 300)
+    fitted = _fit_budget_weighted([(_foreshadow_lines_text(), CORE_RATIO),
+                                   (_realistic_main(), MAIN_RATIO)], 300)
+    assert "伏笔3" not in fitted, "预算这么小还能装下 4 条，说明这条测试测不到东西"
+
+
+def test_pure_titles_are_not_usable_names():
+    """纯职称不是名字（实测：书 69 规范名行同时列出「何秘书」与「秘书」）。"""
+    from app.services.conversation_tools.anchors import _usable_person_name
+
+    assert _usable_person_name("林渊") is True
+    assert _usable_person_name("何秘书") is True    # 姓+职称，本语料的通行称呼
+    assert _usable_person_name("秘书") is False      # 纯职称
+    assert _usable_person_name("男人") is False
+    assert _usable_person_name("") is False

@@ -198,12 +198,15 @@ async def preview_anchors(
 
     protagonist_name, bible_anchor = await _build_bible_anchor(story.id, chapter)
     craft_anchor = await _build_craft_anchor(story.id, chapter)
-    graph_anchor = await _build_writing_anchors(
+    anchor_core, graph_anchor = await _build_writing_anchors(
         story.id, summary, prev_ending, protagonist_name, chapter
     )
     parts: list[tuple[str, float]] = []
+    # 与 _context.py 同口径：核心段（未收伏笔+活跃冲突）单独保底，两段合计仍为 0.65
+    if anchor_core:
+        parts.append((anchor_core, 0.15))
     if graph_anchor:
-        parts.append((graph_anchor, 0.65))
+        parts.append((graph_anchor, 0.50))
     if bible_anchor:
         parts.append((bible_anchor, 0.20))
     if craft_anchor:
