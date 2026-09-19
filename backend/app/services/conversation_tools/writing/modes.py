@@ -88,6 +88,7 @@ class _ProseMode:
         _REVISE_MAX_ROUNDS = 2
         _m1, failures1 = check_chapter_quality(body, hero=hero, target=target)
         quality_note = ""
+        drift_rejected: float | None = None  # 因文风漂移被拒的那次修订距离
         if failures1:
             if len(failures1) <= _REVISE_MAX_FAILURES:
                 best_body, best_failures = body, failures1
@@ -95,7 +96,11 @@ class _ProseMode:
                 rounds = 0
                 while rounds < _REVISE_MAX_ROUNDS:
                     revised = await revise_chapter_body(
-                        cfg, current_body, current_failures, chapter_title=title
+                        cfg,
+                        current_body,
+                        current_failures,
+                        chapter_title=title,
+                        style_baseline=info.get("style_baseline", ""),
                     )
                     rounds += 1
                     if not revised or revised == current_body:
@@ -105,20 +110,41 @@ class _ProseMode:
                     )
                     # 质量回归保护：失败项减少 且 未引入新硬模板 才推进；
                     # 任一条件不满足 → 立即终止，采用当前最优稿
-                    if (
+                    # 文风配对漂移：同一章「修订前→修订后」的指纹距离。
+                    # 这是唯一能当硬门槛的口径（跨章比较会混入内容差异，无法区分
+                    # 漂移与正常波动——实测人工章节自身对同一基准就有 0.08~0.24）。
+                    # 阈值 0.18 来自 8 组真实修订实测（中位 0.051 / 最大 0.168）。
+                    from app.services.style_baseline import (
+                        REVISE_PAIR_DRIFT_LIMIT,
+                        paired_drift,
+                    )
+
+                    drift = paired_drift(current_body, revised)
+                    mechanical_ok = (
                         len(failures2) < len(current_failures)
                         and len(TEMPLATE_PATTERN.findall(revised))
                         <= len(TEMPLATE_PATTERN.findall(current_body))
-                    ):
+                    )
+                    drift_ok = drift is None or drift <= REVISE_PAIR_DRIFT_LIMIT
+                    if mechanical_ok and drift_ok:
                         current_body, current_failures = revised, failures2
                         if len(current_failures) < len(best_failures):
                             best_body, best_failures = current_body, current_failures
                     else:
+                        if mechanical_ok and not drift_ok:
+                            # 机械问题确实少了，但文风被改跑偏了 → 宁可保留原稿
+                            drift_rejected = drift
                         break
                 if best_body != body:
                     body = best_body
                     quality_note = (
                         f"；机械自检 {len(failures1)} 处问题，自动修订 {rounds} 轮后剩 {len(best_failures)} 处"
+                    )
+                elif drift_rejected is not None:
+                    quality_note = (
+                        f"；机械自检 {len(failures1)} 处问题，但自动修订把文风改跑偏了"
+                        f"（配对距离 {drift_rejected:.3f} > 0.{int(REVISE_PAIR_DRIFT_LIMIT*1000):03d}），"
+                        "已保留原稿并如实报告"
                     )
                 else:
                     quality_note = (

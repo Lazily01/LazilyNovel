@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from app.core.database import SessionLocal
 from shared.models.chapter import Chapter
+from shared.models.story import Story
 
 from pydantic_ai import RunContext
 
@@ -59,7 +60,22 @@ async def revise_chapter(
                 raise RuntimeError(f"第{chapter_number}章还没有正文，无法修订。")
             title = chapter.title or f"第{chapter_number}章"
 
-        revised = await revise_with_feedback(cfg, old, feedback, chapter_title=title)
+        # 作者意见修订同样注入文风基准：否则「按意见改」会把文风一起改掉
+        # （这条路径以前完全没有文风标准，只有作者的一句话意见）。
+        style_baseline = ""
+        try:
+            from app.services.style_baseline import baseline_for_prompt
+
+            with SessionLocal() as db2:
+                story2 = db2.get(Story, ctx.deps.story_id)
+                if story2 is not None:
+                    style_baseline = baseline_for_prompt(db2, story2)
+        except Exception as exc:
+            logger.warning("文风基准获取失败（不影响修订）: %s", exc)
+
+        revised = await revise_with_feedback(
+            cfg, old, feedback, chapter_title=title, style_baseline=style_baseline
+        )
         if revised == old or len(revised) < 200:
             raise UpstreamError("修订失败：生成内容无效")
 
