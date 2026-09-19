@@ -76,7 +76,7 @@ interface Props {
     materials: { dna: string; beats: string } | null,
     scriptOutline?: WizardScriptOutline,
     scriptStoryId?: number,
-  ) => void;
+  ) => void | Promise<void>;
 }
 
 export function GenWizardModal({
@@ -204,6 +204,8 @@ export function GenWizardModal({
   // ── 结果：概要+圣经+大纲 ──
   const [outline, setOutline] = useState<WizardOutline | null>(null);
   const [adjust, setAdjust] = useState('');
+  // 建书请求进行中（按钮承载等待，不再点完就关弹窗、只留一个 toast）
+  const [creating, setCreating] = useState(false);
   const [generating, setGenerating] = useState(false);
   // 生成失败的内联错误（不再只靠转瞬即逝的 toast；含真实上游原因）
   const [genError, setGenError] = useState<string | null>(null);
@@ -916,22 +918,72 @@ export function GenWizardModal({
                   }}
                 />
               ) : (
-                <PlanResultView outline={outline} />
+                <>
+                  <PlanResultView
+                    outline={outline}
+                    meta={{ length, genre, audience, viewpoint, platform, wordsPerChapter: wordCount }}
+                  />
+                  {/* 想调整再摇一次：onAdjust 一直在，短剧路径有 UI、小说路径此前没挂 */}
+                  <div className="hwz-tweak">
+                    <span className="lab">想调整再摇一次？</span>
+                    <input
+                      value={adjust}
+                      onChange={(e) => setAdjust(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') onAdjust();
+                      }}
+                      placeholder="比如：女主戏份再重一点 / 前三章直接进主线…"
+                      className="hwz-input"
+                    />
+                    <span className="cost">消耗一次生成</span>
+                    <button className="hv2-ghost" onClick={onAdjust} disabled={!adjust.trim() || generating}>
+                      {generating ? <Loader2 size={13} className="animate-spin" /> : '带着调整重新生成'}
+                    </button>
+                  </div>
+                </>
               )}
             </>
           )}
         </div>
 
-        {/* 底部主按钮：按视图切换 */}
+        {/* 底部：预生成状态靠左、主按钮靠右，同一行。
+            状态条原先挂在 footer 外面、落在按钮下方，读起来像「必须先等它跑完才能点」，
+            且吃不到内边距、压在面板圆角上——按钮其实一直可点，是位置把便利说成了门槛。 */}
         <div className="hwz-foot">
+          {view === 'result' && !isScript && outline && (
+            <span className="hwz-foot-stat">
+              {creating ? (
+                <>
+                  <Loader2 size={13} className="animate-spin" />
+                  <span className="txt">正在创建作品{mats ? '…' : '，并补齐创作材料…'}</span>
+                </>
+              ) : matsStatus === 'running' ? (
+                <>
+                  <Loader2 size={13} className="animate-spin" />
+                  <span className="txt">{matsLabel || '正在后台预生成创作材料'}——可以现在就开始，不必等</span>
+                </>
+              ) : matsStatus === 'done' ? (
+                <>
+                  <i className="dot" />
+                  <span className="txt">创作材料已就绪（角色DNA · 情绪节拍表），将随本次创建一起写入</span>
+                </>
+              ) : matsStatus === 'failed' ? (
+                <>
+                  <i className="dot wait" />
+                  <span className="txt">创作材料预生成未完成，创建时自动补齐</span>
+                </>
+              ) : null}
+            </span>
+          )}
           {view === 'form' && (
-            <button className="hv2-cta hwz-cta" onClick={onNext} disabled={!ready}>
+            <button className="hv2-cta hwz-cta w-full" onClick={onNext} disabled={!ready}>
               {isScript ? '生成短剧骨架（五件套）' : '生成全书规划（概要+圣经+大纲）'}
             </button>
           )}
           {view === 'result' && isScript && scriptOutline && (
             <button
               className="hv2-cta hwz-cta"
+              style={{ marginLeft: 'auto' }}
               onClick={() => {
                 if (scriptStoryId == null) {
                   toast.error('短剧作品尚未创建');
@@ -947,37 +999,32 @@ export function GenWizardModal({
           {view === 'result' && !isScript && outline && (
             <button
               className="hv2-cta hwz-cta"
+              disabled={creating}
               onClick={() => {
+                // 建书要等后端（材料未就绪时还要补齐），按钮自己承载等待：
+                // 此前弹窗立刻关闭、只剩一个 toast，用户等到最后也不知道发生了什么。
+                setCreating(true);
                 clearDraft();
-                // 材料就绪则随确认提交（服务端跳过重复生成）；未就绪/失败传 null 兜底
-                onConfirm(
-                  finalizeBible(outline, {
-                    wordsPerChapter: wordCount,
-                    platform,
-                    goldenFinger,
-                    referenceWork,
-                  }),
-                  mats,
-                );
+                // 材料就绪则随确认提交（服务端跳过重复生成）；未就绪/失败传空串由服务端兜底。
+                // 建书失败时后端会保留弹窗，这里把等待态收回，用户可以原地再点一次。
+                void Promise.resolve(
+                  onConfirm(
+                    finalizeBible(outline, {
+                      wordsPerChapter: wordCount,
+                      platform,
+                      goldenFinger,
+                      referenceWork,
+                    }),
+                    mats,
+                  ),
+                ).finally(() => setCreating(false));
               }}
             >
-              <Sparkles size={15} /> 没问题，开始写正文
+              {creating ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
+              {creating ? '正在创建作品…' : '没问题，开始写正文'}
             </button>
           )}
         </div>
-        {view === 'result' && !isScript && outline && matsStatus !== 'idle' && (
-          <div className="hwz-draftbar hwz-mats" role="status">
-            {matsStatus === 'running' && (
-              <span><Loader2 size={13} className="animate-spin" style={{ verticalAlign: -2 }} /> {matsLabel || '正在生成创作材料…'}</span>
-            )}
-            {matsStatus === 'done' && (
-              <span>✓ 角色DNA与情绪节拍表已就绪，将随本次创建一起写入</span>
-            )}
-            {matsStatus === 'failed' && (
-              <span>创作材料预生成未完成，创建作品时将由服务端自动补齐</span>
-            )}
-          </div>
-        )}
       </div>
     </div>
   );
