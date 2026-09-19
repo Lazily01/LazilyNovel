@@ -159,7 +159,7 @@ class ChapterFactExtractor:
         # First attempt
         try:
             return await self._call_and_parse(
-                system, user_prompt, novel_id, chapter_id,
+                system, user_prompt, novel_id, chapter_id, source_text=chapter_text,
             )
         except (LLMError, ExtractionError, Exception) as first_err:
             logger.warning(
@@ -174,7 +174,7 @@ class ChapterFactExtractor:
         retry_prompt += "【重要】请输出严格的 JSON，不要输出多余文本。"
         try:
             return await self._call_and_parse(
-                system, retry_prompt, novel_id, chapter_id,
+                system, retry_prompt, novel_id, chapter_id, source_text=truncated,
             )
         except Exception as second_err:
             raise ExtractionError(
@@ -206,7 +206,7 @@ class ChapterFactExtractor:
             # Each segment gets its own retry
             try:
                 fact, seg_usage = await self._call_and_parse(
-                    system, user_prompt, novel_id, chapter_id,
+                    system, user_prompt, novel_id, chapter_id, source_text=seg_text,
                 )
                 segment_facts.append(fact)
                 total_usage.prompt_tokens += seg_usage.prompt_tokens
@@ -224,7 +224,7 @@ class ChapterFactExtractor:
                     )
                     retry_prompt += "【重要】请输出严格的 JSON，不要输出多余文本。"
                     fact, seg_usage = await self._call_and_parse(
-                        system, retry_prompt, novel_id, chapter_id,
+                        system, retry_prompt, novel_id, chapter_id, source_text=seg_text,
                     )
                     segment_facts.append(fact)
                     total_usage.prompt_tokens += seg_usage.prompt_tokens
@@ -269,6 +269,7 @@ class ChapterFactExtractor:
         novel_id: str,
         chapter_id: int,
         timeout: int = 600,
+        source_text: str = "",
     ) -> tuple[ChapterFact, LlmUsage]:
         """Call LLM and parse response into ChapterFact.
 
@@ -345,7 +346,7 @@ class ChapterFactExtractor:
         # vocabulary, descriptive phrases, verse-block provenance) — hard fixes
         # for LLM soft rules. 传原文是为了做出处校验（引文块里的地名不算场景地点）。
         from src.extraction.post_validate import apply_deterministic_fixes
-        apply_deterministic_fixes(fact, chapter_text)
+        apply_deterministic_fixes(fact, source_text)
 
         return fact, usage
 
