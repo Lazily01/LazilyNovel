@@ -19,6 +19,9 @@ export interface LLMEndpoint {
   protocol: LLMProtocol;
   /** 该模型单次最大输出 tokens；null = 未配置（走后端全局兜底上限） */
   max_output_tokens: number | null;
+  /** 探测出的模型能力（disable_thinking / thinking_enabled_ok / thinks_by_default /
+   *  structured_output / list_models）。由 /probe 自动写入，不需要用户手填。 */
+  capabilities: Record<string, unknown> | null;
 }
 
 export interface LLMEndpointCreatePayload {
@@ -43,6 +46,18 @@ export interface LLMEndpointPatchPayload {
   protocol?: LLMProtocol;
   /** 0 = 清除配置（回退全局兜底上限）；缺失 = 不修改 */
   max_output_tokens?: number | null;
+}
+
+export interface LLMProbeResult {
+  ok: boolean;
+  capabilities: Record<string, unknown>;
+  notes: string[];
+  max_output_floor: number | null;
+  max_output_ceiling: number | null;
+  max_output_tokens: number | null;
+  endpoint_id: number;
+  model: string;
+  name: string;
 }
 
 export interface LLMTestResult {
@@ -148,4 +163,10 @@ export function getThinkingMode(): Promise<ThinkingMode> {
 /** 设置思考模式预算:0/1024/2048/4096/8192/16384。 */
 export function setThinkingMode(budget: number): Promise<ThinkingMode> {
   return request('/api/llm-endpoints/thinking-mode', { method: 'PUT', body: { budget } });
+}
+
+/** 探测该端点的模型能力（能否关思考 / 单次最大输出 / 结构化等级…）并写回 capabilities。
+ *  成本：5 个微型请求，约 3~9 秒。 */
+export function probeLLMEndpoint(id: number): Promise<LLMProbeResult> {
+  return request<LLMProbeResult>(`/api/users/me/llm-endpoints/${id}/probe`, { method: 'POST' });
 }

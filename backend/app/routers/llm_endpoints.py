@@ -68,6 +68,8 @@ class LLMEndpointOut(BaseModel):
     extraction_mode: str = "json_schema"
     protocol: str = "openai"
     max_output_tokens: int | None = None
+    # 探测出的模型能力（能否关思考等）。前端据此显示能力胶囊，不让用户手填。
+    capabilities: dict | None = None
 
     model_config = {"from_attributes": True}
 
@@ -88,6 +90,7 @@ class LLMEndpointOut(BaseModel):
             extraction_mode=getattr(e, "extraction_mode", "json_schema"),
             protocol=normalize_text_protocol(getattr(e, "protocol", "openai")),
             max_output_tokens=getattr(e, "max_output_tokens", None),
+            capabilities=getattr(e, "capabilities", None),
         )
 
 
@@ -244,6 +247,73 @@ async def list_models(
     if not key:
         return {"ok": False, "message": "缺少 API Key，请填写或选择已保存的端点"}
     return await _list_models(body.base_url, key, body.protocol)
+
+
+@router.post("/{endpoint_id}/probe")
+async def probe_(
+    endpoint_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """探测该端点的**模型能力**并写回 `capabilities`（模型事实存数据，不靠 if 分支猜）。
+
+    与 `/{id}/test` 的分工：
+    - `/test` 只验「连通 + key 有效」；
+    - 本接口回答「这个模型到底能什么」：能否关思考、默认是否先思考、
+      单次最大输出、模型列表可不可拉、结构化输出等级。
+
+    探测结果写进 `llm_endpoints.capabilities`，主链路
+    （`text_model._apply_thinking_policy` → `shared/llm/quirks.resolve_quirk`）据此
+    决定发不发 thinking 参数。成本：4~5 个微型请求，秒级。
+
+    为什么要它：同一个 base_url + 同一个 Key 只换模型名，`thinking:{type:disabled}`
+    的行为就完全不同（glm-5.3-flash 400 拒绝 / deepseek-v4-* 接受）——
+    这类差异不该由用户手填，也不该由 base_url 字符串猜。
+    """
+    e = llm_endpoint_service.get_owned(db, user.id, endpoint_id)
+    key = llm_endpoint_service.decode_api_key(e)
+    if not key:
+        return JSONResponse(
+            status_code=400, content={"ok": False, "message": "API Key 解密失败，请重新填写"}
+        )
+    if e.kind != LLMEndpointKind.text:
+        return JSONResponse(
+            status_code=400, content={"ok": False, "message": "目前只支持探测文本端点"}
+        )
+
+    from app.services import llm_probe
+
+    result = await llm_probe.probe_text_endpoint(
+        base_url=e.base_url,
+        model=e.model,
+        api_key=key,
+        protocol=getattr(e, "protocol", "openai"),
+    )
+    if result.get("ok"):
+        # 只合并**有信息量**的结果：探测项失败时为 None，若直接 update 会用 None
+        # 覆盖掉上次探到的正确值（实测：批量连打触发限流后，7 个端点的
+        # disable_thinking 全被写成 None）。None 只表示「本次没探到」，不表示「没有」。
+        fresh = {k: v for k, v in (result.get("capabilities") or {}).items() if v is not None}
+        caps = dict(getattr(e, "capabilities", None) or {})
+        caps.update(fresh)
+        e.capabilities = caps
+        # 输出上限的写法必须区分语义，否则会把上限调低、静默截断长章节：
+        #   · ceiling（上游明确拒绝后解析出的数字）→ 权威，可上调也可下调；
+        #   · floor（只说「至少这么大」）→ 只允许往上抬，绝不允许把已有上限调低。
+        e.max_output_tokens = llm_probe.decide_max_output_tokens(
+            getattr(e, "max_output_tokens", None),
+            floor=result.get("max_output_floor"),
+            ceiling=result.get("max_output_ceiling"),
+        )
+        # 结构化能力探到什么就写什么（anthropic 面无 response_format → prompt）。
+        # ⚠️ 事实说明：extraction_mode 目前**全仓没有消费者**（写了没人读），
+        # 这里写的是真值，供将来接线时使用，不代表它已经在生效。
+        level = caps.get("structured_output")
+        if level in ("json_schema", "json_object", "prompt"):
+            e.extraction_mode = level
+        db.commit()
+        db.refresh(e)
+    return {**result, "endpoint_id": e.id, "model": e.model, "name": e.name, "max_output_tokens": e.max_output_tokens}
 
 
 @router.post("/test-connection")
