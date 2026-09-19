@@ -113,3 +113,51 @@ def test_organization_ledger_section():
 def test_organization_ledger_empty():
     builder = ContextSummaryBuilder()
     assert builder._build_organization_ledger_section([]) == ""
+
+
+# ── 抽取调用链的回归守卫（2026-09-20）──────────────────────────────────
+# 教训：引文块过滤加进 post_validate 后，直接单测 post_validate 是绿的，
+# 但真跑抽取时 `_call_and_parse` 里那个参数名不存在 → 每章两次尝试全挂、
+# 报 "name 'chapter_text' is not defined"。所以这里必须**穿过抽取器**测。
+
+_VERSE_CHAPTER = """却说黛玉同姊妹们至王夫人处，见王夫人与兄嫂处的来使计议家务．
+    贾不假，白玉为堂金作马．
+    阿房宫，三百里，住不下金陵一个史．
+    东海缺少白玉床，龙王来请金陵王．
+"""
+
+
+class _FakeLLM:
+    """只回一个固定 JSON 的假客户端（不联网），用来走通调用链。"""
+
+    def __init__(self, payload: dict):
+        self.payload = payload
+        self.calls = 0
+
+    async def generate(self, **kwargs):
+        self.calls += 1
+        from src.infra.llm_client import LlmUsage
+
+        # 结构化输出路径直接吃 dict（返回 JSON 字符串会被判为「非 dict」）
+        return dict(self.payload), LlmUsage(prompt_tokens=1, completion_tokens=1, total_tokens=2)
+
+
+def test_extractor_call_path_drops_verse_only_location():
+    import asyncio
+
+    from src.extraction.chapter_fact_extractor import ChapterFactExtractor
+
+    llm = _FakeLLM({
+        "characters": [{"name": "黛玉"}, {"name": "王夫人"}],
+        "locations": [
+            {"name": "王夫人处", "type": "房间"},
+            {"name": "阿房宫", "type": "建筑"},
+            {"name": "东海", "type": "海域"},
+        ],
+    })
+    extractor = ChapterFactExtractor(llm)
+    fact, _usage, _meta = asyncio.run(
+        extractor.extract(novel_id="n1", chapter_id=4, chapter_text=_VERSE_CHAPTER)
+    )
+    assert llm.calls == 1  # 一次成功，没有走重试
+    assert sorted(loc.name for loc in fact.locations) == ["王夫人处"]
