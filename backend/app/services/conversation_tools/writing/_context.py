@@ -70,6 +70,16 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
                 style_profile = str(profile.get("recipe") or "").strip()
             except Exception:
                 pass
+        # 文风基准（统计指纹）：没有就地从该书已有章节自动建一次。
+        # 与 style_profile（LLM 写的自然语言配方）互补——配方说「怎么写」，
+        # 指纹给「句长/对话密度/标点习惯」这些可核对的数。
+        style_baseline = ""
+        try:
+            from app.services.style_baseline import baseline_for_prompt
+
+            style_baseline = baseline_for_prompt(db, story)
+        except Exception as exc:
+            logger.warning("文风基准构建失败（不影响写作）: %s", exc)
         prev = (
             db.query(Chapter)
             .filter(
@@ -108,6 +118,7 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         "style_note": style_note,
         "style_profile": style_profile,
         "style_layer": style_layer,
+        "style_baseline": style_baseline,
         "genre": genre,
         "audience": audience,
         "prev_ending": prev_ending,
