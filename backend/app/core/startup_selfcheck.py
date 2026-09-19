@@ -35,7 +35,6 @@ from pathlib import Path
 logger = logging.getLogger("app.startup_selfcheck")
 
 _ENGINE_ROOT = Path(__file__).resolve().parent.parent.parent / "analysis_engine"
-_GEO_SKILLS_DIR = _ENGINE_ROOT / "src" / "services" / "geo_skills"
 
 
 @dataclass
@@ -55,48 +54,6 @@ def _iter_py(root: Path):
         yield p
 
 
-def _defined_geoskills() -> dict[str, str]:
-    """扫描 geo_skills/ 下所有继承 GeoSkill 的类 → {类名: 文件相对路径}。"""
-    found: dict[str, str] = {}
-    for path in _iter_py(_GEO_SKILLS_DIR):
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
-            continue
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.ClassDef):
-                continue
-            base_names = {
-                b.id for b in node.bases if isinstance(b, ast.Name)
-            } | {
-                b.attr for b in node.bases if isinstance(b, ast.Attribute)
-            }
-            if "GeoSkill" in base_names:
-                found[node.name] = path.name
-    return found
-
-
-def _registered_skills() -> set[str]:
-    """扫描全仓 add_skill("tag", XxxSkill(...)) 调用，收集被实例化的 Skill 类名。"""
-    registered: set[str] = set()
-    for path in _iter_py(_ENGINE_ROOT / "src"):
-        try:
-            source = path.read_text(encoding="utf-8")
-            tree = ast.parse(source)
-        except (SyntaxError, UnicodeDecodeError):
-            continue
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            if not (isinstance(func, ast.Attribute) and func.attr == "add_skill"):
-                continue
-            for arg in node.args:
-                if isinstance(arg, ast.Call) and isinstance(arg.func, ast.Name):
-                    registered.add(arg.func.id)
-    return registered
-
-
 def _check_engine_importable() -> CheckResult:
     """引擎可导入 + 关键符号存在（a8dc832 的最小复现）。"""
     spec = importlib.util.find_spec("src")
@@ -109,9 +66,9 @@ def _check_engine_importable() -> CheckResult:
         )
     missing: list[str] = []
     for mod, attrs in (
-        ("src.services.geo_skills.orchestrator", ["GeoOrchestrator"]),
+        # 2026-09-19：冻结区（geo_skills / world_structure_agent）已归档，
+        # 这两条 import 检查随之移除 —— 保留 store 检查（数据层仍在用）。
         ("src.db.world_structure_store", ["save", "load"]),
-        ("src.services.world_structure_agent", ["__name__"]),
     ):
         try:
             m = importlib.import_module(mod)
@@ -123,42 +80,7 @@ def _check_engine_importable() -> CheckResult:
                 missing.append(f"{mod} 缺少 {attr}")
     if missing:
         return CheckResult("引擎关键符号", False, "; ".join(missing), ["参见 a8dc832 的修复方式：核对 _context.py 的 import 清单"])
-    return CheckResult("引擎关键符号", True, "GeoOrchestrator / world_structure_store / world_structure_agent 均可导入")
-
-
-def _check_geoskill_wiring() -> CheckResult:
-    """GeoSkill 接线完整性：定义了但从未被 add_skill 的，就是"没通电的线"。
-
-    这是 tiers 恒空事故的直接检出项——ConsolidatorSkill 定义完整却从未注册，
-    导致唯一的 tier 注入点全程缺席。
-    """
-    defined = _defined_geoskills()
-    registered = _registered_skills()
-    # These are retained adapters for the paid/full-review pipeline. The fast v2
-    # route deliberately uses their deterministic successors (EdmondsResolver)
-    # or invokes the wrapped service directly, so registering them as extra
-    # stages would duplicate votes and LLM calls.
-    intentionally_unwired = {"ReviewerSkill", "SkeletonClassifier", "VoteResolver"}
-    orphans = sorted(
-        name for name in defined
-        if name not in registered and name not in intentionally_unwired
-    )
-    if orphans:
-        return CheckResult(
-            "GeoSkill 接线",
-            False,
-            f"{len(orphans)} 个 Skill 已定义但从未被 add_skill：{', '.join(orphans)}",
-            [
-                "确认它们是有意保留（预留/废弃）还是漏接线",
-                "若确认废弃 → 删除；若应生效 → 在 post_analysis.py / world_structure/routes.py 中 add_skill",
-                "历史教训：ConsolidatorSkill 漏接线导致 tiers 恒空 2 个月+",
-            ],
-        )
-    return CheckResult(
-        "GeoSkill 接线",
-        True,
-        f"{len(registered)} 个运行 Skill 已接线，{len(intentionally_unwired & set(defined))} 个兼容适配器有意保留",
-    )
+    return CheckResult("引擎关键符号", True, "world_structure_store 等关键符号均可导入")
 
 
 class _RequiredImportCollector(ast.NodeVisitor):
@@ -280,7 +202,6 @@ def run_startup_selfcheck(app_routes: list[str] | None = None) -> bool:
     """
     checks: list[CheckResult] = [
         _check_engine_importable(),
-        _check_geoskill_wiring(),
         _check_lazy_imports(),
     ]
     if app_routes is not None:

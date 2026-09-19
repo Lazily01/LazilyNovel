@@ -1,0 +1,2787 @@
+{
+ "note": "归档前抓取（含 structure 三字段与每例 llm_tier）；geo_tiering 等价性回归（2026-09-19）",
+ "books": {
+  "96": {
+   "genre_hint": null,
+   "type_hierarchy": {
+    "房间": "医院",
+    "饭店": "桥"
+   },
+   "location_tiers": {
+    "丝厂": "site",
+    "医院": "building",
+    "戏院": "building",
+    "五星桥": "site",
+    "候船室": "building",
+    "天宁寺": "site",
+    "胜利桥": "site",
+    "医院厕所": "building",
+    "医院走廊": "building",
+    "戏院食堂": "building",
+    "林浦医院": "building",
+    "林浦饭店": "building",
+    "百里医院": "building",
+    "缫丝车间": "site",
+    "胜利饭店": "building",
+    "丝厂大食堂": "building",
+    "医院供血室": "building",
+    "戏院大食堂": "building",
+    "天宁寺大食堂": "building",
+    "市政府大食堂": "building"
+   }
+  },
+  "69": {
+   "genre_hint": "urban",
+   "type_hierarchy": {
+    "仓库": "场地",
+    "会所": "城市",
+    "医院": "宅邸",
+    "场地": "建筑",
+    "城市": "小区",
+    "大厅": "建筑",
+    "宅邸": "城市",
+    "小区": "城市",
+    "工厂": "城市",
+    "巷道": "宅邸",
+    "店铺": "宅邸",
+    "庭院": "宅邸",
+    "建筑": "城市",
+    "房间": "建筑",
+    "楼层": "建筑",
+    "车间": "工厂",
+    "道路": "城市",
+    "酒店": "城市",
+    "住宅区": "城市",
+    "停车场": "建筑",
+    "交通枢纽": "城市",
+    "私房菜馆": "城市"
+   },
+   "location_tiers": {
+    "别院": "building",
+    "医院": "building",
+    "周家": "building",
+    "城北": "site",
+    "城郊": "building",
+    "天下": "world",
+    "巷口": "building",
+    "巷子": "building",
+    "机场": "building",
+    "杭城": "city",
+    "深城": "building",
+    "病房": "building",
+    "省城": "city",
+    "站点": "building",
+    "茶室": "building",
+    "西站": "building",
+    "车库": "building",
+    "酒吧": "building",
+    "银行": "building",
+    "面馆": "building",
+    "三号仓": "building",
+    "中医院": "building",
+    "主世界": "continent",
+    "停车场": "building",
+    "出租屋": "building",
+    "十七楼": "building",
+    "回春堂": "building",
+    "墨尔本": "site",
+    "大门口": "building",
+    "审讯室": "building",
+    "宴会厅": "building",
+    "小客厅": "building",
+    "小餐厅": "building",
+    "小饭馆": "building",
+    "市一院": "building",
+    "廊柱边": "building",
+    "护理院": "building",
+    "拘押室": "building",
+    "新加坡": "site",
+    "旧物间": "building",
+    "派出所": "building",
+    "清晏阁": "building",
+    "清河县": "region",
+    "看守所": "building",
+    "纺织厂": "building",
+    "翡翠湾": "building",
+    "老城区": "site",
+    "观澜厅": "building",
+    "负一层": "building",
+    "负三层": "building",
+    "高速口": "building",
+    "三号车间": "building",
+    "东翼客房": "building",
+    "云端酒店": "building",
+    "别院书房": "building",
+    "周家老宅": "building",
+    "地下车库": "building",
+    "江边会所": "building",
+    "深城西站": "building",
+    "滨江南路": "building",
+    "老居民区": "site",
+    "老纺织厂": "building",
+    "苏氏大厦": "building",
+    "别院·暖阁": "building",
+    "别院·正房": "building",
+    "翡翠湾18号": "building",
+    "城西旧货场": "building",
+    "康宁护理院": "building",
+    "顶层会议室": "building",
+    "周家老宅·正房": "building",
+    "苏氏大厦·走廊": "building",
+    "副董事长办公室": "building",
+    "苏氏大厦负一层": "building",
+    "苏氏大厦负三层": "building",
+    "翡翠湾18号·后门": "building",
+    "翡翠湾18号·暖阁": "building"
+   }
+  }
+ },
+ "cases": [
+  {
+   "book": "96",
+   "name": "丝厂",
+   "loc_type": "",
+   "parent": null,
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "丝厂",
+   "loc_type": "城市",
+   "parent": null,
+   "llm_tier": "site",
+   "tier": "city",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "丝厂",
+   "loc_type": "region",
+   "parent": null,
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "丝厂大食堂",
+   "loc_type": "",
+   "parent": "丝厂",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "丝厂大食堂",
+   "loc_type": "城市",
+   "parent": "丝厂",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "丝厂大食堂",
+   "loc_type": "region",
+   "parent": "丝厂",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "五星桥",
+   "loc_type": "",
+   "parent": null,
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "五星桥",
+   "loc_type": "城市",
+   "parent": null,
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "五星桥",
+   "loc_type": "region",
+   "parent": null,
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "候船室",
+   "loc_type": "",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "候船室",
+   "loc_type": "城市",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "候船室",
+   "loc_type": "region",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "医院",
+   "loc_type": "",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "医院",
+   "loc_type": "城市",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "医院",
+   "loc_type": "region",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "医院供血室",
+   "loc_type": "",
+   "parent": "医院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "医院供血室",
+   "loc_type": "城市",
+   "parent": "医院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "医院供血室",
+   "loc_type": "region",
+   "parent": "医院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "医院厕所",
+   "loc_type": "",
+   "parent": "医院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "医院厕所",
+   "loc_type": "城市",
+   "parent": "医院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "医院厕所",
+   "loc_type": "region",
+   "parent": "医院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "医院走廊",
+   "loc_type": "",
+   "parent": "医院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "医院走廊",
+   "loc_type": "城市",
+   "parent": "医院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "医院走廊",
+   "loc_type": "region",
+   "parent": "医院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "天宁寺",
+   "loc_type": "",
+   "parent": null,
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "temple"
+  },
+  {
+   "book": "96",
+   "name": "天宁寺",
+   "loc_type": "城市",
+   "parent": null,
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "天宁寺",
+   "loc_type": "region",
+   "parent": null,
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "temple"
+  },
+  {
+   "book": "96",
+   "name": "天宁寺大食堂",
+   "loc_type": "",
+   "parent": "天宁寺",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "temple"
+  },
+  {
+   "book": "96",
+   "name": "天宁寺大食堂",
+   "loc_type": "城市",
+   "parent": "天宁寺",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "天宁寺大食堂",
+   "loc_type": "region",
+   "parent": "天宁寺",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "temple"
+  },
+  {
+   "book": "96",
+   "name": "市政府大食堂",
+   "loc_type": "",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "palace"
+  },
+  {
+   "book": "96",
+   "name": "市政府大食堂",
+   "loc_type": "城市",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "市政府大食堂",
+   "loc_type": "region",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "palace"
+  },
+  {
+   "book": "96",
+   "name": "戏院",
+   "loc_type": "",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "戏院",
+   "loc_type": "城市",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "戏院",
+   "loc_type": "region",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "戏院大食堂",
+   "loc_type": "",
+   "parent": "戏院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "戏院大食堂",
+   "loc_type": "城市",
+   "parent": "戏院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "戏院大食堂",
+   "loc_type": "region",
+   "parent": "戏院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "戏院食堂",
+   "loc_type": "",
+   "parent": "戏院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "戏院食堂",
+   "loc_type": "城市",
+   "parent": "戏院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "戏院食堂",
+   "loc_type": "region",
+   "parent": "戏院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "林浦医院",
+   "loc_type": "",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "forest"
+  },
+  {
+   "book": "96",
+   "name": "林浦医院",
+   "loc_type": "城市",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "林浦医院",
+   "loc_type": "region",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "forest"
+  },
+  {
+   "book": "96",
+   "name": "林浦饭店",
+   "loc_type": "",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "forest"
+  },
+  {
+   "book": "96",
+   "name": "林浦饭店",
+   "loc_type": "城市",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "林浦饭店",
+   "loc_type": "region",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "forest"
+  },
+  {
+   "book": "96",
+   "name": "百里医院",
+   "loc_type": "",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "百里医院",
+   "loc_type": "城市",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "百里医院",
+   "loc_type": "region",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "缫丝车间",
+   "loc_type": "",
+   "parent": "丝厂",
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "缫丝车间",
+   "loc_type": "城市",
+   "parent": "丝厂",
+   "llm_tier": "site",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "缫丝车间",
+   "loc_type": "region",
+   "parent": "丝厂",
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "胜利桥",
+   "loc_type": "",
+   "parent": "五星桥",
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "胜利桥",
+   "loc_type": "城市",
+   "parent": "五星桥",
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "胜利桥",
+   "loc_type": "region",
+   "parent": "五星桥",
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "胜利饭店",
+   "loc_type": "",
+   "parent": "五星桥",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "96",
+   "name": "胜利饭店",
+   "loc_type": "城市",
+   "parent": "五星桥",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "96",
+   "name": "胜利饭店",
+   "loc_type": "region",
+   "parent": "五星桥",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "三号仓",
+   "loc_type": "",
+   "parent": "纺织厂",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "三号仓",
+   "loc_type": "城市",
+   "parent": "纺织厂",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "三号仓",
+   "loc_type": "region",
+   "parent": "纺织厂",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "三号车间",
+   "loc_type": "",
+   "parent": "纺织厂",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "三号车间",
+   "loc_type": "城市",
+   "parent": "纺织厂",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "三号车间",
+   "loc_type": "region",
+   "parent": "纺织厂",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "东翼客房",
+   "loc_type": "",
+   "parent": "云端酒店",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "东翼客房",
+   "loc_type": "城市",
+   "parent": "云端酒店",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "东翼客房",
+   "loc_type": "region",
+   "parent": "云端酒店",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "中医院",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "中医院",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "中医院",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "主世界",
+   "loc_type": "",
+   "parent": "天下",
+   "llm_tier": "continent",
+   "tier": "region",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "主世界",
+   "loc_type": "城市",
+   "parent": "天下",
+   "llm_tier": "continent",
+   "tier": "region",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "主世界",
+   "loc_type": "region",
+   "parent": "天下",
+   "llm_tier": "continent",
+   "tier": "region",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "云端酒店",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "云端酒店",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "云端酒店",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "停车场",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "停车场",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "停车场",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "出租屋",
+   "loc_type": "",
+   "parent": "老居民区",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "出租屋",
+   "loc_type": "城市",
+   "parent": "老居民区",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "出租屋",
+   "loc_type": "region",
+   "parent": "老居民区",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "别院",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "别院",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "别院",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "别院·暖阁",
+   "loc_type": "",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "tower"
+  },
+  {
+   "book": "69",
+   "name": "别院·暖阁",
+   "loc_type": "城市",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "别院·暖阁",
+   "loc_type": "region",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "tower"
+  },
+  {
+   "book": "69",
+   "name": "别院·正房",
+   "loc_type": "",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "别院·正房",
+   "loc_type": "城市",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "别院·正房",
+   "loc_type": "region",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "别院书房",
+   "loc_type": "",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "别院书房",
+   "loc_type": "城市",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "别院书房",
+   "loc_type": "region",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "副董事长办公室",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "副董事长办公室",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "副董事长办公室",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "医院",
+   "loc_type": "",
+   "parent": "市一院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "医院",
+   "loc_type": "城市",
+   "parent": "市一院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "医院",
+   "loc_type": "region",
+   "parent": "市一院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "十七楼",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "tower"
+  },
+  {
+   "book": "69",
+   "name": "十七楼",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "十七楼",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "tower"
+  },
+  {
+   "book": "69",
+   "name": "周家",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "周家",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "周家",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "周家老宅",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "周家老宅",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "周家老宅",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "周家老宅·卧室",
+   "loc_type": "",
+   "parent": "周家老宅",
+   "llm_tier": "",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "周家老宅·卧室",
+   "loc_type": "城市",
+   "parent": "周家老宅",
+   "llm_tier": "",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "周家老宅·卧室",
+   "loc_type": "region",
+   "parent": "周家老宅",
+   "llm_tier": "",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "周家老宅·正房",
+   "loc_type": "",
+   "parent": "周家老宅",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "周家老宅·正房",
+   "loc_type": "城市",
+   "parent": "周家老宅",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "周家老宅·正房",
+   "loc_type": "region",
+   "parent": "周家老宅",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "回春堂",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "回春堂",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "回春堂",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "地下车库",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "地下车库",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "地下车库",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "城北",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "site",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "城北",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "site",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "城北",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "site",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "城西旧货场",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "城西旧货场",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "城西旧货场",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "城郊",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "城郊",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "城郊",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "墨尔本",
+   "loc_type": "",
+   "parent": "天下",
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "墨尔本",
+   "loc_type": "城市",
+   "parent": "天下",
+   "llm_tier": "site",
+   "tier": "city",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "墨尔本",
+   "loc_type": "region",
+   "parent": "天下",
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "大门口",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "大门口",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "大门口",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "天下",
+   "loc_type": "",
+   "parent": null,
+   "llm_tier": "world",
+   "tier": "world",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "天下",
+   "loc_type": "城市",
+   "parent": null,
+   "llm_tier": "world",
+   "tier": "world",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "天下",
+   "loc_type": "region",
+   "parent": null,
+   "llm_tier": "world",
+   "tier": "world",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "审讯室",
+   "loc_type": "",
+   "parent": "派出所",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "审讯室",
+   "loc_type": "城市",
+   "parent": "派出所",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "审讯室",
+   "loc_type": "region",
+   "parent": "派出所",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "宴会厅",
+   "loc_type": "",
+   "parent": "云端酒店",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "宴会厅",
+   "loc_type": "城市",
+   "parent": "云端酒店",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "宴会厅",
+   "loc_type": "region",
+   "parent": "云端酒店",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "小客厅",
+   "loc_type": "",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "小客厅",
+   "loc_type": "城市",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "小客厅",
+   "loc_type": "region",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "小餐厅",
+   "loc_type": "",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "小餐厅",
+   "loc_type": "城市",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "小餐厅",
+   "loc_type": "region",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "小饭馆",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "小饭馆",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "小饭馆",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "巷口",
+   "loc_type": "",
+   "parent": "巷子",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "巷口",
+   "loc_type": "城市",
+   "parent": "巷子",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "巷口",
+   "loc_type": "region",
+   "parent": "巷子",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "巷子",
+   "loc_type": "",
+   "parent": "老城区",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "巷子",
+   "loc_type": "城市",
+   "parent": "老城区",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "巷子",
+   "loc_type": "region",
+   "parent": "老城区",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "市一院",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "市一院",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "市一院",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "康宁护理院",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "康宁护理院",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "康宁护理院",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "廊柱边",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "廊柱边",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "廊柱边",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "护理院",
+   "loc_type": "",
+   "parent": "康宁护理院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "护理院",
+   "loc_type": "城市",
+   "parent": "康宁护理院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "护理院",
+   "loc_type": "region",
+   "parent": "康宁护理院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "拘押室",
+   "loc_type": "",
+   "parent": "派出所",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "拘押室",
+   "loc_type": "城市",
+   "parent": "派出所",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "拘押室",
+   "loc_type": "region",
+   "parent": "派出所",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "新加坡",
+   "loc_type": "",
+   "parent": "天下",
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "新加坡",
+   "loc_type": "城市",
+   "parent": "天下",
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "新加坡",
+   "loc_type": "region",
+   "parent": "天下",
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "旧物间",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "旧物间",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "旧物间",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "机场",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "机场",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "机场",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "杭城",
+   "loc_type": "",
+   "parent": "天下",
+   "llm_tier": "city",
+   "tier": "city",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "杭城",
+   "loc_type": "城市",
+   "parent": "天下",
+   "llm_tier": "city",
+   "tier": "city",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "杭城",
+   "loc_type": "region",
+   "parent": "天下",
+   "llm_tier": "city",
+   "tier": "city",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "江边会所",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "江边会所",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "江边会所",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "派出所",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "派出所",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "派出所",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "深城",
+   "loc_type": "",
+   "parent": "翡翠湾",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "深城",
+   "loc_type": "城市",
+   "parent": "翡翠湾",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "深城",
+   "loc_type": "region",
+   "parent": "翡翠湾",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "深城西站",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "深城西站",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "深城西站",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "清晏阁",
+   "loc_type": "",
+   "parent": "翡翠湾18号",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "tower"
+  },
+  {
+   "book": "69",
+   "name": "清晏阁",
+   "loc_type": "城市",
+   "parent": "翡翠湾18号",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "清晏阁",
+   "loc_type": "region",
+   "parent": "翡翠湾18号",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "tower"
+  },
+  {
+   "book": "69",
+   "name": "清河县",
+   "loc_type": "",
+   "parent": "天下",
+   "llm_tier": "region",
+   "tier": "region",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "清河县",
+   "loc_type": "城市",
+   "parent": "天下",
+   "llm_tier": "region",
+   "tier": "region",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "清河县",
+   "loc_type": "region",
+   "parent": "天下",
+   "llm_tier": "region",
+   "tier": "region",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "滨江南路",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "滨江南路",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "滨江南路",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "病房",
+   "loc_type": "",
+   "parent": "医院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "病房",
+   "loc_type": "城市",
+   "parent": "医院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "病房",
+   "loc_type": "region",
+   "parent": "医院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "省城",
+   "loc_type": "",
+   "parent": "天下",
+   "llm_tier": "city",
+   "tier": "city",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "省城",
+   "loc_type": "城市",
+   "parent": "天下",
+   "llm_tier": "city",
+   "tier": "city",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "省城",
+   "loc_type": "region",
+   "parent": "天下",
+   "llm_tier": "city",
+   "tier": "city",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "看守所",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "看守所",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "看守所",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "站点",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "站点",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "站点",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "纺织厂",
+   "loc_type": "",
+   "parent": "老纺织厂",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "纺织厂",
+   "loc_type": "城市",
+   "parent": "老纺织厂",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "纺织厂",
+   "loc_type": "region",
+   "parent": "老纺织厂",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "翡翠湾",
+   "loc_type": "",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "region",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "翡翠湾",
+   "loc_type": "城市",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "region",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "翡翠湾",
+   "loc_type": "region",
+   "parent": null,
+   "llm_tier": "building",
+   "tier": "region",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "翡翠湾18号",
+   "loc_type": "",
+   "parent": "翡翠湾",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "翡翠湾18号",
+   "loc_type": "城市",
+   "parent": "翡翠湾",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "翡翠湾18号",
+   "loc_type": "region",
+   "parent": "翡翠湾",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "翡翠湾18号·后门",
+   "loc_type": "",
+   "parent": "翡翠湾18号",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "翡翠湾18号·后门",
+   "loc_type": "城市",
+   "parent": "翡翠湾18号",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "翡翠湾18号·后门",
+   "loc_type": "region",
+   "parent": "翡翠湾18号",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "翡翠湾18号·暖阁",
+   "loc_type": "",
+   "parent": "翡翠湾18号",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "tower"
+  },
+  {
+   "book": "69",
+   "name": "翡翠湾18号·暖阁",
+   "loc_type": "城市",
+   "parent": "翡翠湾18号",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "翡翠湾18号·暖阁",
+   "loc_type": "region",
+   "parent": "翡翠湾18号",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "tower"
+  },
+  {
+   "book": "69",
+   "name": "老城区",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "site",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "老城区",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "site",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "老城区",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "site",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "老居民区",
+   "loc_type": "",
+   "parent": "老城区",
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "老居民区",
+   "loc_type": "城市",
+   "parent": "老城区",
+   "llm_tier": "site",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "老居民区",
+   "loc_type": "region",
+   "parent": "老城区",
+   "llm_tier": "site",
+   "tier": "site",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "老纺织厂",
+   "loc_type": "",
+   "parent": "老城区",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "老纺织厂",
+   "loc_type": "城市",
+   "parent": "老城区",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "老纺织厂",
+   "loc_type": "region",
+   "parent": "老城区",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦·走廊",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦·走廊",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦·走廊",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦十七楼",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "",
+   "tier": "building",
+   "icon": "tower"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦十七楼",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦十七楼",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "",
+   "tier": "building",
+   "icon": "tower"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦负一层",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦负一层",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦负一层",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦负三层",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦负三层",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "苏氏大厦负三层",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "茶室",
+   "loc_type": "",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "茶室",
+   "loc_type": "城市",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "茶室",
+   "loc_type": "region",
+   "parent": "别院",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "西站",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "西站",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "西站",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "观澜厅",
+   "loc_type": "",
+   "parent": "云端酒店",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "temple"
+  },
+  {
+   "book": "69",
+   "name": "观澜厅",
+   "loc_type": "城市",
+   "parent": "云端酒店",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "观澜厅",
+   "loc_type": "region",
+   "parent": "云端酒店",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "temple"
+  },
+  {
+   "book": "69",
+   "name": "负一层",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "负一层",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "负一层",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "负三层",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "负三层",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "负三层",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "车库",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "车库",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "车库",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "酒吧",
+   "loc_type": "",
+   "parent": "云端酒店",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "酒吧",
+   "loc_type": "城市",
+   "parent": "云端酒店",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "酒吧",
+   "loc_type": "region",
+   "parent": "云端酒店",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "银行",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "银行",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "银行",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "面馆",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "面馆",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "面馆",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "顶层会议室",
+   "loc_type": "",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "顶层会议室",
+   "loc_type": "城市",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "顶层会议室",
+   "loc_type": "region",
+   "parent": "苏氏大厦",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "高速口",
+   "loc_type": "",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  },
+  {
+   "book": "69",
+   "name": "高速口",
+   "loc_type": "城市",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "city"
+  },
+  {
+   "book": "69",
+   "name": "高速口",
+   "loc_type": "region",
+   "parent": "深城",
+   "llm_tier": "building",
+   "tier": "building",
+   "icon": "generic"
+  }
+ ]
+}

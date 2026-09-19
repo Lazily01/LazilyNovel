@@ -7,12 +7,11 @@ from src.extraction.context_summary_builder import ContextSummaryBuilder
 from src.infra.llm_client import get_llm_client
 
 from .pipeline import PipelineMixin
-from .post_analysis import PostAnalysisMixin
 from .retry import RetryMixin
 from .task_control import TaskControlMixin
 
 
-class AnalysisService(TaskControlMixin, PipelineMixin, PostAnalysisMixin, RetryMixin):
+class AnalysisService(TaskControlMixin, PipelineMixin, RetryMixin):
     """Orchestrate full-novel chapter analysis."""
 
     def __init__(self):

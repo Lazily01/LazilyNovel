@@ -1,3 +1,9 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ⚠️ ADR-0002 冻结区（2026-09-03 决策 · 09-04 修订口径）
+# 本模块封版：不新增功能、不做重构（影响使用的 bug 照常修）。
+# 范围与解冻条件 → docs/adr/ADR-0002-freeze-geo-map-subsystem.md
+# 归档方案（A 档，**尚未执行**）→ docs/reviews/10-geo-archive-impact-inventory.md
+# ─────────────────────────────────────────────────────────────────────────────
 """Map layout engine: constraint-based coordinate solver + terrain generation.
 
 Uses scipy.optimize.differential_evolution to find (x, y) coordinates for each

@@ -11,7 +11,6 @@ from src.db.database import async_session
 from src.extraction.chapter_fact_extractor import ExtractionError
 from src.extraction.fact_validator import FactValidator
 from src.extraction.name_resolver import NameResolver
-from src.models.world_structure import WorldStructure
 from src.services import embedding_service
 from src.services.cost_service import (
     add_monthly_usage,
@@ -19,9 +18,7 @@ from src.services.cost_service import (
     get_monthly_usage,
     get_pricing,
 )
-from src.services.hierarchy_consolidator import consolidate_hierarchy
 from src.services.visualization_service import invalidate_layout_cache
-from src.services.world_structure_agent import WorldStructureAgent
 
 from .connection import manager
 from .support import _classify_error, _current_model_name, _is_cloud_endpoint, _is_front_back_matter
@@ -37,7 +34,7 @@ class PipelineMixin:
         chapter_num: int,
         chapter_text: str,
         genre: str | None,
-        world_agent,
+        ws,
     ):
         """Build context + run LLM extract for the next chapter in advance.
 
@@ -45,14 +42,10 @@ class PipelineMixin:
         is still in flight. Context is built from the DB state before the
         current chapter lands, so it misses at most one chapter of increment.
         """
-        _loc_parents = (
-            world_agent.structure.location_parents if world_agent.structure else None
-        )
-        _loc_tiers = (
-            dict(world_agent.structure.location_tiers)
-            if world_agent.structure and world_agent.structure.location_tiers
-            else None
-        )
+        # 2026-09-19 归档后：ws 直接来自 world_structure_store（原来由 WorldStructureAgent 持有）。
+        # 数据与注入行为不变（context_summary_builder 对 None/{} 同样按 `if not ...` 处理）。
+        _loc_parents = ws.location_parents if ws else None
+        _loc_tiers = dict(ws.location_tiers) if ws and ws.location_tiers else None
         context = await self.context_builder.build(
             novel_id, chapter_num,
             location_parents=_loc_parents,
@@ -157,18 +150,13 @@ class PipelineMixin:
                     stats["relations"] += len(fact_data.get("relationships", []))
                     stats["events"] += len(fact_data.get("events", []))
 
-        # Initialize WorldStructureAgent (loads existing or creates default)
-        world_agent = WorldStructureAgent(novel_id)
-        try:
-            await world_agent.load_or_init()
-        except Exception as e:
-            logger.warning("WorldStructureAgent init failed for %s: %s", novel_id, e)
+        # ws 由 store 直读（2026-09-19 归档后不再有 WorldStructureAgent）：
+        # 只有「层级重建链」需要 agent，而它的产出仍留在库里，这里读同一份数据。
+        ws = await world_structure_store.load(novel_id)
 
         # Create a per-analysis validator to avoid shared state between concurrent novels
         validator = FactValidator(
-            genre=world_agent.structure.novel_genre_hint
-            if world_agent.structure and world_agent.structure.novel_genre_hint
-            else None
+            genre=ws.novel_genre_hint if ws and ws.novel_genre_hint else None
         )
 
         # Broadcast initial state immediately so frontend shows total count
@@ -224,7 +212,7 @@ class PipelineMixin:
         # chapters of increment — an accepted quality tradeoff for speed.
         _CONCURRENT_WINDOW = 3
         _prefetch: dict[int, asyncio.Task | None] = {}
-        _genre = world_agent.structure.novel_genre_hint if world_agent.structure else None
+        _genre = ws.novel_genre_hint if ws else None
 
         for chapter_num in range(chapter_start, chapter_end + 1):
             # Check for pause/cancel signal
@@ -255,7 +243,7 @@ class PipelineMixin:
                 if _nch and not _nch.get("is_excluded"):
                     _prefetch[_n] = asyncio.create_task(
                         self._prefetch_extract(
-                            novel_id, _n, _nch["content"], _genre, world_agent,
+                            novel_id, _n, _nch["content"], _genre, ws,
                         )
                     )
                 else:
@@ -325,15 +313,8 @@ class PipelineMixin:
                 _prefetched = chapter_num in _prefetch and _prefetch[chapter_num] is not None
                 if not _prefetched:
                     await self._broadcast_stage(novel_id, chapter_num, "构建上下文")
-                    _loc_parents = (
-                        world_agent.structure.location_parents
-                        if world_agent.structure else None
-                    )
-                    _loc_tiers = (
-                        dict(world_agent.structure.location_tiers)
-                        if world_agent.structure and world_agent.structure.location_tiers
-                        else None
-                    )
+                    _loc_parents = ws.location_parents if ws else None
+                    _loc_tiers = dict(ws.location_tiers) if ws and ws.location_tiers else None
                     context = await self.context_builder.build(
                         novel_id, chapter_num,
                         location_parents=_loc_parents,
@@ -405,19 +386,10 @@ class PipelineMixin:
                 fact = name_resolver.resolve(fact)
                 name_resolver.accumulate_from_chapter(fact)
 
-                # Update world structure (never blocks pipeline)
-                await self._broadcast_stage(novel_id, chapter_num, "更新世界结构")
+                # 2026-09-19 归档：逐章 process_chapter 已移除 —— 它在前 5 章每章必调 LLM，
+                # 且与「分析完成的自动重建」背靠背往同一份数据里写两种结果。
+                # 层级数据仍由 world_structure_store 读取（数据没删）。
                 world_structure_updated = False
-                try:
-                    await world_agent.process_chapter(
-                        chapter_num, chapter["content"], fact,
-                    )
-                    world_structure_updated = True
-                except Exception as e:
-                    logger.warning(
-                        "World structure agent error for chapter %d: %s",
-                        chapter_num, e,
-                    )
 
                 await self._broadcast_stage(novel_id, chapter_num, "保存数据")
                 elapsed_ms = int(time.time() * 1000) - start_ms
@@ -597,15 +569,8 @@ class PipelineMixin:
                     continue
                 retry_start = int(time.time() * 1000)
                 try:
-                    _loc_parents = (
-                        world_agent.structure.location_parents
-                        if world_agent.structure else None
-                    )
-                    _loc_tiers = (
-                        dict(world_agent.structure.location_tiers)
-                        if world_agent.structure and world_agent.structure.location_tiers
-                        else None
-                    )
+                    _loc_parents = ws.location_parents if ws else None
+                    _loc_tiers = dict(ws.location_tiers) if ws and ws.location_tiers else None
                     ctx = await self.context_builder.build(
                         novel_id, retry_num,
                         location_parents=_loc_parents,
@@ -668,60 +633,10 @@ class PipelineMixin:
             }
             await analysis_task_store.save_timing_summary(task_id, timing_summary)
 
-        # ── Post-analysis: location hierarchy enhancement ──
-        try:
-            await self._broadcast_stage(novel_id, chapter_end, "优化地点层级")
-
-            all_scenes = await chapter_fact_store.get_all_scenes(novel_id)
-
-            if all_scenes and world_agent.structure:
-                # Part A: Scene transition analysis (pure algorithm, zero LLM cost)
-                from src.services.scene_transition_analyzer import SceneTransitionAnalyzer
-                analyzer = SceneTransitionAnalyzer()
-                scene_votes, scene_analysis = analyzer.analyze(all_scenes)
-
-                # Inject scene-derived votes
-                if scene_votes:
-                    world_agent.inject_external_votes(scene_votes)
-
-                # Part B: LLM hierarchy review (only when orphan roots >= 3)
-                orphan_count = _count_orphan_roots(world_agent.structure)
-                if orphan_count >= 3:
-                    from src.services.location_hierarchy_reviewer import LocationHierarchyReviewer
-                    reviewer = LocationHierarchyReviewer()
-                    try:
-                        review_votes = await asyncio.wait_for(
-                            reviewer.review(
-                                location_tiers=world_agent.structure.location_tiers,
-                                current_parents=world_agent.structure.location_parents,
-                                scene_analysis=scene_analysis,
-                                novel_genre_hint=world_agent.structure.novel_genre_hint,
-                            ),
-                            timeout=60.0,
-                        )
-                    except asyncio.TimeoutError:
-                        logger.warning("Post-analysis LLM hierarchy review timed out (>60s), skipping")
-                        await self._broadcast_stage(novel_id, chapter_end, "地点层级优化超时，已跳过")
-                        review_votes = None
-                    if review_votes:
-                        world_agent.inject_external_votes(review_votes)
-
-                # Re-resolve parents and consolidate hierarchy
-                world_agent.structure.location_parents = world_agent._resolve_parents()
-                world_agent.structure.location_parents, world_agent.structure.location_tiers = (
-                    consolidate_hierarchy(
-                        world_agent.structure.location_parents,
-                        world_agent.structure.location_tiers,
-                        novel_genre_hint=world_agent.structure.novel_genre_hint,
-                        parent_votes=world_agent._parent_votes,
-                    )
-                )
-                await world_structure_store.save(world_agent.novel_id, world_agent.structure)
-
-                logger.info("Post-analysis hierarchy enhancement done for %s", novel_id)
-        except Exception as e:
-            logger.warning("Post-analysis hierarchy enhancement failed: %s", e)
-            # Non-fatal: continue to mark completed
+        # ── 2026-09-19 归档：分析尾的「层级增强」整块已移除 ──
+        # 原内容：零 LLM 的场景转场投票 + 条件触发的 LLM 层级复核
+        # （LocationHierarchyReviewer，orphan≥3 才跑）+ consolidate_hierarchy 合并回写。
+        # 它属于「层级重建链」；归档后不再执行，库里既有层级数据保持不变。
 
         # Auto-generate synopsis if not already present
         try:
@@ -812,43 +727,8 @@ class PipelineMixin:
         self._live_timing.pop(novel_id, None)
         logger.info("Task %s completed for novel %s", task_id, novel_id)
 
-        # Auto-trigger post-analysis pipeline (non-fatal, independent background tasks)
-        if final_status in ("completed", "completed_with_errors"):
-            # 1. Hierarchy rebuild (Edmonds, no LLM, <1s) —— 保持自动。
-            #    它是世界观/地图骨架的唯一来源，纯算法、零 LLM 成本、亚秒级，
-            #    自动跑是对的（用户不该为看一棵层级树付出等待）。
-            asyncio.create_task(
-                self._auto_rebuild_hierarchy(novel_id),
-                name=f"auto-rebuild-{novel_id}",
-            )
-            # 2. Spatial completion —— **每本书只自动跑一次**（LLM，最多 10 批 / 300s）。
-            #
-            #    原本没有守卫：每次分析完成都跑。成本上界是实打实的
-            #    （MAX_LLM_BATCHES=10 × PAIRS_PER_BATCH=10 对，每批 timeout≥180s，
-            #    整体被 wait_for 截在 300s），而它服务的只是地图的「空间关系」增强视图
-            #    —— 不看地图的人每次分析都在为这笔账单付费。
-            #
-            #    2026-09-15 一度直接取消自动触发，但那样有反向副作用：
-            #    **不看地图的书会永远缺方位**（用省钱换来了质量降级）。
-            #
-            #    最终方案 = 一次性自动：由 WorldStructure.spatial_completion_done 守卫，
-            #    已做过就直接返回。既保证每本书都有方位，又不会为同一本书反复付费。
-            #    失败/超时也置位（否则一本总超时的书会每次分析都重试），详见 post_analysis.py。
-            #    手动入口不受限：世界工作台「智能重绘」→ 该端点的 SSE 路径。
-            asyncio.create_task(
-                self._auto_spatial_completion(novel_id),
-                name=f"spatial-completion-{novel_id}",
-            )
-
-
-def _count_orphan_roots(structure: WorldStructure) -> int:
-    """Count locations with no parent that are not top-level tiers."""
-    children = set(structure.location_parents.keys())
-    all_locs = set(structure.location_tiers.keys())
-    roots = all_locs - children
-    return sum(
-        1 for r in roots
-        if structure.location_tiers.get(r, "city") not in ("world", "continent")
-    )
-
-
+        # 2026-09-19 归档：分析完成后的两个自动任务已移除 ——
+        #   ① _auto_rebuild_hierarchy（纯算法重算层级）
+        #   ② _auto_spatial_completion（LLM，最多 10 批 / 300s，每本书一次）
+        # 它们与「逐章重建」是同一条链的三套实现，互相覆盖同一份数据。
+        # 移除后：分析更快更省；既有书数据不变；新书退回「抽取自带」口径。
