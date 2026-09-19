@@ -234,3 +234,14 @@ def test_unused_quota_flows_to_later_parts():
     )
     # 回流后主体段应能多装下内容（这里以总长为证），且核心段仍在
     assert "未收伏笔" in with_flow
+
+
+def test_range_bounds_tolerates_null():
+    """故事 92 的蓝图 range 是 [n, None] → 原写法抛 TypeError，那本书锚点整本失效。"""
+    from app.services.conversation_tools.anchors import _range_bounds
+
+    assert _range_bounds([3, 10]) == (3, 10)
+    assert _range_bounds([3, None]) == (3, 10**9)   # 开放区间：不因缺上界丢锚点
+    assert _range_bounds([None, None]) == (0, 10**9)
+    assert _range_bounds(None) == (0, 10**9)
+    assert _range_bounds([]) == (0, 10**9)

@@ -262,6 +262,24 @@ async def _build_writing_anchors(
         return "", ""
 
 
+def _range_bounds(rng) -> tuple[int, int]:
+    """卷/幕的章节范围 → (lo, hi)，容忍 null。
+
+    2026-09-20 实测：故事 92 的蓝图 range 是 `[n, None]`，原写法
+    `rng[0] <= chapter_number <= rng[1]` 直接抛
+    TypeError: '<=' not supported between instances of 'int' and 'NoneType'
+    —— 于是**那本书的锚点静默退化成空**（蓝图锚点 + 写作锚点双双失败），
+    而作者只会看到「锚点好像没生效」。缺上界按「开放区间」处理（用大数），
+    因为「当前卷还没写完」是常见状态，不该因此整本书丢锚点。
+    """
+    seq = list(rng) if rng else []
+    lo_raw = seq[0] if len(seq) > 0 else None
+    hi_raw = seq[1] if len(seq) > 1 else None
+    lo = lo_raw if isinstance(lo_raw, int) else 0
+    hi = hi_raw if isinstance(hi_raw, int) else 10**9
+    return lo, hi
+
+
 def _append_beat_lines(lines: list[str], chapters: list[dict], chapter_number: int) -> None:
     """章节节拍：相邻章名+概要（放锚点注入）。"""
     near = [
@@ -319,8 +337,8 @@ async def _build_blueprint_anchor(
         for act in bp.get("acts") or []:
             if is_long:
                 for vol in act.get("volumes") or []:
-                    rng = vol.get("range") or [0, 0]
-                    if not (rng[0] <= chapter_number <= rng[1]):
+                    lo, hi = _range_bounds(vol.get("range"))
+                    if not (lo <= chapter_number <= hi):
                         continue
                     for c in (vol.get("chapters") or []):
                         if c.get("number") == chapter_number and c.get("story"):
@@ -331,8 +349,8 @@ async def _build_blueprint_anchor(
                     _append_beat_lines(lines, vol.get("chapters") or [], chapter_number)
                     break
                 break
-            act_range = act.get("range") or [0, 0]
-            if not (act_range[0] <= chapter_number <= act_range[1]):
+            act_lo, act_hi = _range_bounds(act.get("range"))
+            if not (act_lo <= chapter_number <= act_hi):
                 continue
             for c in (act.get("chapters") or []):
                 if c.get("number") == chapter_number and c.get("story"):
