@@ -190,3 +190,51 @@ def test_looks_like_descriptive_phrase():
     assert not _looks_like_descriptive_phrase("花果山")
     assert not _looks_like_descriptive_phrase("汉口")
     assert _looks_like_descriptive_phrase("")  # empty name is invalid
+
+
+# ── 引文块出处校验（第 4 章护官符实测）────────────────────────────────
+# 原文样式：正文顶格，谚语/判词成块缩进。
+_HONGLOU_CH4_TAIL = """
+    贾不假，白玉为堂金作马．
+    阿房宫，三百里，住不下金陵一个史．
+    东海缺少白玉床，龙王来请金陵王．
+    丰年好大雪，珍珠如土金如铁．
+"""
+
+
+def test_verse_only_location_dropped():
+    """护官符里的 `阿房宫`/`东海` 是韵语典故，不是场景地点。"""
+    text = "却说黛玉同姊妹们至王夫人处，见王夫人与兄嫂处的来使计议家务．" + _HONGLOU_CH4_TAIL
+    fact = _fact(locations=[
+        LocationFact(name="王夫人处", type="住所"),
+        LocationFact(name="应天府", type="城市"),
+        LocationFact(name="阿房宫", type="建筑"),
+        LocationFact(name="东海", type="海域"),
+    ])
+    apply_deterministic_fixes(fact, text)
+    assert [loc.name for loc in fact.locations] == ["王夫人处", "应天府"]
+
+
+def test_verse_filter_needs_text_and_keeps_narrative_lines():
+    """不传原文时行为不变；正文里的同名地点不会被误删。"""
+    fact = _fact(locations=[LocationFact(name="东海", type="海域")])
+    apply_deterministic_fixes(fact)  # 无原文 → 不做出处校验
+    assert [loc.name for loc in fact.locations] == ["东海"]
+
+    narrative = "龙王住在东海，那日东海风浪大作．"
+    apply_deterministic_fixes(fact, narrative)
+    assert [loc.name for loc in fact.locations] == ["东海"]
+
+
+def test_verse_filter_demotes_spatial_relation():
+    text = "话说众人闲谈．" + _HONGLOU_CH4_TAIL
+    fact = _fact(
+        locations=[LocationFact(name="阿房宫", type="建筑")],
+        spatial_relationships=[SpatialRelationship(
+            source="阿房宫", target="金陵", relation_type="contains",
+            value="", confidence="high",
+        )],
+    )
+    apply_deterministic_fixes(fact, text)
+    assert fact.locations == []
+    assert fact.spatial_relationships[0].confidence == "low"

@@ -304,12 +304,55 @@ def _filter_descriptive_locations(fact: ChapterFact) -> None:
             sr.confidence = "low"
 
 
+def _indented_line_count(text: str) -> int:
+    return sum(1 for ln in text.split("\n") if ln[:1] in " \u3000" and ln.strip())
+
+
+def _is_indented_at(text: str, idx: int) -> bool:
+    line_start = text.rfind("\n", 0, idx) + 1
+    return text[line_start:idx].strip() == ""
+
+
+def _only_in_verse_block(text: str, name: str) -> bool:
+    """判断名字是否**只**出现在缩进的引文/诗词块里。
+
+    这套语料（及多数中文长篇）正文段落顶格、诗词/谚语/判词统一缩进。第 4 章护官符
+    「⏎⏎    阿房宫，三百里，住不下金陵一个史」里的 `阿房宫`、`东海` 是**韵语里的典故**，
+    不是场景地点，但抽取提示词要求「所有具体地名都必须提取」，于是被当成地点收进来。
+
+    两道保险，缺一不可：全部出现都在缩进行，且全文缩进行 ≥2（说明是成块的引文，
+    不是某一行的偶然缩进）。5 章实测：命中 2 项、误删 0 项。
+    """
+    positions: list[int] = []
+    start = 0
+    while len(positions) < 20:
+        i = text.find(name, start)
+        if i < 0:
+            break
+        positions.append(i)
+        start = i + len(name)
+    if not positions:
+        return False
+    return all(_is_indented_at(text, i) for i in positions) and _indented_line_count(text) >= 2
+
+
+def _drop_verse_only_locations(fact: ChapterFact, chapter_text: str) -> None:
+    """丢掉只出现在引文/诗词块里的「地点」（如护官符里的阿房宫、东海）。"""
+    dropped = [l.name for l in fact.locations if _only_in_verse_block(chapter_text, l.name)]
+    if not dropped:
+        return
+    logger.info("Chapter %d: dropped verse-only locations %r", fact.chapter_id, dropped)
+    fact.locations = [l for l in fact.locations if l.name not in set(dropped)]
+    for sr in fact.spatial_relationships:
+        if sr.source in dropped or sr.target in dropped:
+            sr.confidence = "low"
+
+
 # Administrative-region suffixes for world_declarations region_division.
 # Children of a region division must be administrative areas — facilities
 # (厂/学校/饭店/医院…) are NOT sub-regions. The LLM routinely mislabels
 # them (["城里","农村","丝厂","机械厂","学校"] under 中国).
-_ADMIN_REGION_SUFFIXES = (
-    "城", "镇", "村", "乡", "庄", "县", "州", "省", "市", "国", "洲", "域",
+_ADMIN_REGION_SUFFIXES = (    "城", "镇", "村", "乡", "庄", "县", "州", "省", "市", "国", "洲", "域",
     "区", "郡", "府", "道", "都", "京",
 )
 
@@ -533,10 +576,16 @@ def _normalize_concept_categories(fact: ChapterFact) -> None:
         nc.category = _CATEGORY_NORMALIZATION.get(cat, cat)
 
 
-def apply_deterministic_fixes(fact: ChapterFact) -> ChapterFact:
-    """Run all deterministic post-extraction checks. Mutates and returns fact."""
+def apply_deterministic_fixes(fact: ChapterFact, chapter_text: str = "") -> ChapterFact:
+    """Run all deterministic post-extraction checks. Mutates and returns fact.
+
+    `chapter_text` 是可选的原文：只有传了它才能做「出处校验」类的过滤
+    （目前一项：引文块里的地名）。不传时行为与从前完全一致。
+    """
     # Filter first: descriptive endpoints must not participate in direction checks.
     _filter_descriptive_locations(fact)
+    if chapter_text:
+        _drop_verse_only_locations(fact, chapter_text)
     _filter_generic_persons(fact)
     _filter_spatial_endpoints(fact)
     _fix_contains_direction(fact)
