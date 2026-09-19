@@ -210,7 +210,7 @@ class _ScriptMode:
 
         # ── 写前记忆锚点（与小说同源）：图谱角色规范名/未收伏笔/活跃冲突 + 前集结尾，
         #    防后集忘记前情（人设漂移/伏笔断线/细节对不上）。零 LLM 成本，空则静默。
-        from ..anchors import _build_writing_anchors
+        from ..anchors import _build_writing_anchors_text
 
         ep_items = outline.get("episodes") or []
         ep_current = ep_items[chapter_number - 1] if 0 < chapter_number <= len(ep_items) else {}
@@ -234,7 +234,7 @@ class _ScriptMode:
                 )
                 if prev:
                     prev_ending = _html_to_text(prev.novel_content or "")[-600:]
-        anchors = await _build_writing_anchors(
+        anchors = await _build_writing_anchors_text(
             ctx.deps.story_id,
             str(ep_current.get("synopsis") or ""),
             prev_ending,
