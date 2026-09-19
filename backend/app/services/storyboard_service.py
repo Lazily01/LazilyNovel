@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.core.logging import get_logger
-from app.services.text_model import TextModelConfig, complete_chat
+from app.services.text_model import EmptyModelResponse, TextModelConfig, complete_chat
 from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
 logger = get_logger("services.storyboard")
@@ -70,11 +70,15 @@ async def generate_storyboard_script(
         character_context=character_context,
     )
 
-    raw = await complete_chat(
-        messages=[{"role": "user", "content": prompt}],
-        cfg=cfg,
-        max_tokens=8192,
-    )
+    try:
+        raw = await complete_chat(
+            messages=[{"role": "user", "content": prompt}],
+            cfg=cfg,
+            max_tokens=8192,
+        )
+    except EmptyModelResponse:
+        logger.warning("分镜脚本：模型返回空正文，返回空分镜表")
+        return []
 
     try:
         return parse_llm_json(raw, expect=list)

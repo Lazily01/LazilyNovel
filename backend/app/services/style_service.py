@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.core.logging import get_logger
-from app.services.text_model import TextModelConfig, complete_chat
+from app.services.text_model import EmptyModelResponse, TextModelConfig, complete_chat
 from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
 logger = get_logger("services.style")
@@ -35,11 +35,15 @@ async def extract_style_constraint(text: str, cfg: TextModelConfig) -> dict[str,
         text = text[:12000]
 
     prompt = _EXTRACT_PROMPT.format(text=text)
-    raw = await complete_chat(
-        messages=[{"role": "user", "content": prompt}],
-        cfg=cfg,
-        max_tokens=1024,
-    )
+    try:
+        raw = await complete_chat(
+            messages=[{"role": "user", "content": prompt}],
+            cfg=cfg,
+            max_tokens=1024,
+        )
+    except EmptyModelResponse:
+        logger.warning("文风提取：模型返回空正文，返回空约束")
+        return {}
 
     # 解析 JSON
     try:

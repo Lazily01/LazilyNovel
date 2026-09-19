@@ -115,6 +115,7 @@ async def revise_with_feedback(
     feedback: str,
     *,
     chapter_title: str,
+    style_baseline: str = "",
 ) -> str:
     """按作者意见在上稿基础上增量打磨（不推翻剧情结构），失败返回原稿。"""
     from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
@@ -131,13 +132,16 @@ async def revise_with_feedback(
                     "content": (
                         f"章名：《{chapter_title}》\n\n"
                         f"作者意见：\n{fb[:2000]}\n\n"
-                        f"上稿正文：\n{body}"
+                        + (f"{style_baseline}\n\n" if style_baseline else "")
+                        + f"上稿正文：\n{body}"
                     ),
                 },
             ],
             cfg,
             timeout=300,
             max_tokens=LONG_FORM_MAX_TOKENS,
+            # 按作者意见修订同样是散文改写，关思考（理由见 stream_chapter_body 处的实测注释）
+            disable_reasoning=True,
         )
         revised = _strip_code_fence(raw)
         return revised if len(revised) >= 200 else body
@@ -207,6 +211,7 @@ async def revise_chapter_body(
     failures: list[str],
     *,
     chapter_title: str,
+    style_baseline: str = "",
 ) -> str:
     """按机械检查意见修订正文（去模具句/补感知/调字数），失败返回原稿。"""
     from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
@@ -221,6 +226,9 @@ async def revise_chapter_body(
                         f"章名：《{chapter_title}》\n\n"
                         "检查意见：\n"
                         + "\n".join(f"- {f}" for f in failures[:8])
+                        # 修订者以前只有「改什么问题」，没有「改成什么样」——
+                        # 于是它只能往「更规范、更平均」改，这就是「改多了没原来的味」。
+                        + (f"\n\n{style_baseline}" if style_baseline else "")
                         + f"\n\n正文：\n{body}"
                     ),
                 },
@@ -228,6 +236,8 @@ async def revise_chapter_body(
             cfg,
             timeout=300,
             max_tokens=LONG_FORM_MAX_TOKENS,
+            # 修订也是散文改写，同样关思考（理由见 stream_chapter_body 处的实测注释）
+            disable_reasoning=True,
         )
         revised = _strip_code_fence(raw)
         return revised if len(revised) >= 200 else body
@@ -394,7 +404,12 @@ async def _run_quality_gate(
 
         # LLM 五维评分；失败仅 warning，不阻塞（机械硬规则已兜底）。
         try:
-            rubric = await build_quality_rubric(chapter_title, body, "", target)
+            # 修 bug（2026-09-19 对抗性审查发现）：原调用漏传必填的 cfg（签名 5 参），
+            # 于是这里必然抛 TypeError → 被下面的 except 吞成 warning →
+            # **LLM 五维质量门从未真正运行过**（哪怕调用方 run_quality_gate=True）。
+            rubric = await build_quality_rubric(
+                chapter_title, body, "", target, cfg
+            )
         except Exception as exc:
             logger.warning("质量门 LLM 评分失败（不影响正文）: %s", exc)
             rubric = None
@@ -559,6 +574,10 @@ async def stream_chapter_body(
         # max_tokens 沿用 LONG_FORM_MAX_TOKENS 占位：章节目标字数可达 20000 字，按中文
         # 1~2 token/字估算需 ~20000-40000 token，收紧到 16384 会截断长章，故不动。
         max_tokens=LONG_FORM_MAX_TOKENS,
+        # 正文是散文，不需要推理：实测同模型同提示同字数，开思考 51.6s / 关思考 12.0s（4.3×），
+        # 文本质量相当（关掉后动作+对话更干脆）。端点不允许关思考时会自动降级为
+        # 「省略参数 + 限定预算」——见 text_model._apply_thinking_policy。
+        disable_reasoning=True,
     ):
         collected.append(delta)
         if on_chunk:

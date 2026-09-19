@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.exceptions import UpstreamError
-from app.services.text_model import TextModelConfig, complete_chat
+from app.services.text_model import EmptyModelResponse, TextModelConfig, complete_chat
 
 from ._generate import _collect_outline_text
 from ._schema import _contract_chapters
@@ -129,15 +129,19 @@ async def backfill_chapter_stories(
                 for m in sorted(items, key=lambda x: x.get("number") or 0)
             ],
         }
-        raw = await complete_chat(
-            [
-                {"role": "system", "content": _BACKFILL_STORY_SYSTEM},
-                {"role": "user", "content": _json.dumps(payload, ensure_ascii=False)[:12_000]},
-            ],
-            cfg,
-            timeout=120,
-            max_tokens=4_000,
-        )
+        try:
+            raw = await complete_chat(
+                [
+                    {"role": "system", "content": _BACKFILL_STORY_SYSTEM},
+                    {"role": "user", "content": _json.dumps(payload, ensure_ascii=False)[:12_000]},
+                ],
+                cfg,
+                timeout=120,
+                max_tokens=4_000,
+            )
+        except EmptyModelResponse:
+            logger.warning("章故事回填：模型返回空正文，跳过本卷（不中断其余卷）")
+            continue
         if not raw:
             continue
         order = [int(m.get("number") or 0) for m in sorted(items, key=lambda x: x.get("number") or 0)]
