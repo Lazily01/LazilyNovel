@@ -208,11 +208,11 @@ function App() {
     scriptStoryId?: number,
   ) => {
     const w = genWizard;
-    setGenWizard(null);
     if (!w) return;
     // 短剧：作品在向导里已秒建（createScript），骨架已落盘——直接进入写作页并驱动写第1集
     if (w.length === '短剧' || scriptOutline) {
       if (scriptStoryId == null) return;
+      setGenWizard(null);
       const story = await getStory(scriptStoryId);
       lsSetJSON(LS_KEYS.pendingChatGen, {
         storyId: scriptStoryId,
@@ -223,6 +223,9 @@ function App() {
     }
     // 创建作品（创作材料已在向导里生成预览过，直接提交，不重复生成）
     const loadingId = toast.loading('正在创建作品…');
+    // 书一旦落库就记下来：后续步骤万一失败，用户至少要知道「书已经建好了」，
+    // 否则他会以为失败并重试，白白多出一本重复的书。
+    let createdId: number | null = null;
     try {
       // 建书来源快照 id：可能是「一句话」的，也可能是「扫榜经向导」的。
       // 两者都随请求传给后端，由后端在建书成功后**同事务**标记为 created。
@@ -231,7 +234,7 @@ function App() {
       const wizardDraftId = lsGetString(LS_KEYS.genWizardDraftId);
       const draftId = wizardDraftId ? Number(wizardDraftId) : (w.marketDraftId ?? null);
 
-      const { story_id } = await applyOutline({
+      const res = await applyOutline({
         title: outline.title,
         style_note: outline.style_note,
         premise: outline.premise,
@@ -244,23 +247,45 @@ function App() {
         beats: materials?.beats ?? '',
         draft_id: draftId,
       });
-      const story = await getStory(story_id);
+      createdId = res.story_id;
+      const story = await getStory(createdId);
       // 快照状态已由后端标记，这里只清理本地痕迹
       if (wizardDraftId) lsRemove(LS_KEYS.genWizardDraftId);
       // 本地向导草稿也一并清掉：书已建成，草稿使命结束。
       // 不清的话下次打开向导会误恢复这次的旧表单/旧规划（用户会以为在改新书）。
       lsRemove(LS_KEYS.genWizardDraft);
       toast.dismiss(loadingId);
+      // 到这里才关弹窗：用户点完立刻关窗 + 只剩一个飘走的 toast，
+      // 等待全程没有任何界面承载，才会觉得「点了没反应」。
+      setGenWizard(null);
       // 写入待生成任务：进入写作页后自动打开 AI 对话，由对话 agent 调度
       // write_chapter 写作引擎写第1章；之后章节由作者在对话里手动指挥
       lsSetJSON(LS_KEYS.pendingChatGen, {
-        storyId: story_id,
+        storyId: createdId,
         message: '请按作品大纲撰写第1章正文：先调 get_story_outline 查看大纲，然后调 plan_chapter 规划本章节拍，再调 write_chapter 工具写第1章。',
       });
       await nav.enterStory(story, 1);
-    } catch {
+    } catch (err) {
       toast.dismiss(loadingId);
-      toast.error('创建失败，请重试');
+      const detail = err instanceof Error ? err.message : String(err);
+      if (createdId != null) {
+        // 部分成功：书已经落库了。绝不能报「创建失败」——那会让用户重试出一本重复的书。
+        setGenWizard(null);
+        lsRemove(LS_KEYS.genWizardDraft);
+        toast.error(`《${outline.title || '这本书'}》已经建好了，只是没能自动打开写作页`, {
+          description: '它已经在你的书架里，点开就能继续写。',
+          duration: 10000,
+          action: {
+            label: '打开这本书',
+            onClick: () => {
+              void getStory(createdId as number).then((s) => nav.enterStory(s, 1));
+            },
+          },
+        });
+      } else {
+        // 真正没建成：弹窗留在原地，用户可改参数或直接再点一次
+        toast.error('创建失败', { description: detail, duration: 8000 });
+      }
     }
   };
 
@@ -273,11 +298,18 @@ function App() {
         genre={genWizard.genre}
         audience={genWizard.audience}
         length={genWizard.length}
-        initialExtras={{
-          bookTitle: genWizard.bookTitle,
-          protagonist: genWizard.protagonist,
-          goldenFinger: genWizard.goldenFinger,
-        }}
+        initialExtras={
+          // 只有真带预填值（扫榜候选入口）时才传对象：弹窗用它判断「本次以预填为准、
+          // 不恢复旧草稿」，而对象字面量恒为真值——之前无条件传，
+          // 等于把草稿恢复整条路径永久跳过，未确认的规划再也找不回来。
+          genWizard.bookTitle || genWizard.protagonist || genWizard.goldenFinger
+            ? {
+                bookTitle: genWizard.bookTitle,
+                protagonist: genWizard.protagonist,
+                goldenFinger: genWizard.goldenFinger,
+              }
+            : undefined
+        }
         marketContext={genWizard.marketContext}
         onClose={() => setGenWizard(null)}
         onConfirm={handleOutlineConfirm}
