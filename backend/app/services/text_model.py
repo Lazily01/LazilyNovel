@@ -25,6 +25,7 @@ import httpx
 from app.core.logging import get_logger
 from app.exceptions import BadRequest, MissingApiKey, UpstreamError
 from app.utils.llm_json import LLMJSONParseError, parse_llm_json
+from shared.llm.quirks import resolve_quirk
 from app.services.prompts import (
     AI_ASSIST_PROMPTS,
     INLINE_COMPLETE_SYSTEM_PROMPT,
@@ -33,6 +34,104 @@ from app.services.prompts import (
 )
 
 logger = get_logger("services.text_model")
+
+
+# ─── 思考（thinking）策略：单一注入点 ──────────────────
+# 2026-09-19 收敛：原先「非流式」和「流式」两处各写一套注入逻辑，且行为不一致
+# （一处不管协议都发 disabled，一处只在 openai 发）。同一个概念两种写法，
+# 是「同一模型有时好好的、有时返回空」的根源之一。现在统一走下面两个函数。
+
+
+class EmptyModelResponse(UpstreamError):
+    """上游返回成功但正文为空（典型：只吐了思考就结束）。
+
+    必须显式抛出，不能静默完成 —— 否则调用方会把空回复当成功，
+    轻则触发无意义重试，重则把空正文写进数据库（已发生：story 69 第 32 章）。
+    """
+
+
+def _thinking_controllable(cfg: TextModelConfig) -> bool:
+    """该端点的模型是否**接受** thinking 控制参数。
+
+    capabilities.disable_thinking=False 表示「这个模型不能关思考」：
+    此时连 thinking={"type":"disabled"} 都会被上游 400 拒绝
+    （实测 火山 /api/coding + glm-5.3-flash），每次调用白付 2~3 轮重试。
+    未探测（None）时按 True 处理，保持历史行为不变。
+    """
+    return resolve_quirk(getattr(cfg, "capabilities", None), cfg.base_url, "disable_thinking") is not False
+
+
+def _thinking_injectable(cfg: TextModelConfig) -> bool:
+    """该端点是否**接受任何** thinking 控制参数。
+
+    `/probe` 探到 `thinking_enabled_ok=False`（连 enabled 都被拒）时返回 False，
+    此时一律不注入 —— 否则「关不掉就限额」这条降级策略本身会每次白付一轮 400。
+    未探测（None/缺键）按 True 处理，保持历史行为。
+    """
+    caps = getattr(cfg, "capabilities", None)
+    if isinstance(caps, dict) and caps.get("thinking_enabled_ok") is False:
+        return False
+    return True
+
+
+def _apply_thinking_policy(
+    payload: dict,
+    cfg: TextModelConfig,
+    *,
+    disable_reasoning: bool,
+    max_tokens: int | None,
+) -> None:
+    """就地把思考参数注入 payload —— 全仓唯一的注入点。
+
+    策略（按优先级）：
+    0. 端点连 enabled 都拒绝 → 一律不注入（省掉必然的 400）；
+    1. 调用方要求关思考 + 端点支持关 → disabled（短任务/结构化任务不需要思考）；
+    2. 端点**不能**关思考 → 绝不发 disabled（发了必然 400 + 多轮重试），
+       但若协议支持「限定思考预算」仍然显式限定，避免思考无上限膨胀；
+    3. anthropic 且用户思考预算 >0 → enabled + 预算，
+       并让 max_tokens 预留出正文的独立余量（思考不能吃掉正文预算）。
+    """
+    if not _thinking_injectable(cfg):
+        payload.pop("thinking", None)
+        logger.debug(
+            "端点 %s 拒绝一切 thinking 参数，已省略", cfg.display_name or cfg.model
+        )
+        return
+    controllable = _thinking_controllable(cfg)
+    if disable_reasoning and controllable:
+        payload["thinking"] = {"type": "disabled"}
+        return
+    if disable_reasoning and not controllable:
+        logger.debug(
+            "端点 %s 的模型不支持关闭思考，跳过 disabled（避免上游 400）",
+            cfg.display_name or cfg.model,
+        )
+    if cfg.protocol == "anthropic":
+        tb = getattr(cfg, "thinking_budget", 2048)
+        if tb > 0:
+            payload["thinking"] = {"type": "enabled", "budget_tokens": tb}
+            if max_tokens is not None:
+                # max_tokens 含思考+输出；总额不得超过端点输出上限（防严格网关 400）
+                payload["max_tokens"] = min(max_tokens + tb, _output_cap(cfg))
+        elif controllable:
+            payload["thinking"] = {"type": "disabled"}
+
+
+def _assert_text_yielded(cfg: TextModelConfig, yielded_any: bool) -> None:
+    """流正常结束但正文为空 → 抛错，不许静默 done。"""
+    if yielded_any:
+        return
+    # 同时落一条日志：AppError 的全局 handler 不写日志，只抛不记会让这种故障在服务端不可见
+    # （这正是它在库里潜伏到 story 69 第 32 章变成 0 字的原因）。
+    logger.warning(
+        "上游 %s 返回空正文（no text delta）— 已按失败处理，调用方会看到错误而非空结果",
+        cfg.display_name or cfg.model,
+    )
+    raise EmptyModelResponse(
+        f"{cfg.display_name or cfg.model} 返回了空正文"
+        "（常见原因：模型把输出预算全用在思考上，或上游只回了思考块）。"
+        "请重试；若持续出现，检查该端点是否需要关闭思考。"
+    )
 
 
 def normalize_text_protocol(protocol: str | None) -> str:
@@ -284,10 +383,15 @@ async def _stream_anthropic_messages(
                                 # 思考过程算存活信号，但绝不下发
                                 last_activity_time = now
                         elif event_type == "message_stop":
-                            return
+                            # 流结束但一个字正文都没吐 → 明确报错（可能只回了思考块）
+                            _assert_text_yielded(cfg, yielded_any)
+                            # break 而非 return：让流程走到下面的 _record_usage，
+                            # 否则 message_stop 这条正常收尾路径永远不记用量（成本漏记）。
+                            break
                         elif event_type == "ping":
                             last_activity_time = now
             _record_usage(cfg, _usage_in, _usage_out)
+            _assert_text_yielded(cfg, yielded_any)
             return
         except httpx.RemoteProtocolError as exc:
             last_exc = exc
@@ -372,7 +476,14 @@ async def _complete_anthropic_messages(
                     for block in data.get("content", [])
                     if block.get("type") == "text"
                 ]
-                return "".join(parts)
+                text = "".join(parts)
+                if not text.strip():
+                    # 只有 thinking block、没有 text block 时走到这里 —— 不许静默返回空串
+                    raise EmptyModelResponse(
+                        f"{cfg.display_name or cfg.model} 返回了空正文"
+                        "（可能只回了思考块或输出预算不足）。请重试。"
+                    )
+                return text
         except httpx.TimeoutException as exc:
             last_exc = exc
             logger.warning(
@@ -530,7 +641,12 @@ async def _stream_chat_completions(
                             continue
                         data_str = line[6:]
                         if data_str.strip() == "[DONE]":
-                            return
+                            # 不能 return：OpenAI 规范用 [DONE] 正常收尾，一旦在这里 return
+                            # 就会跳过下面的用量记录与「空正文守卫」，于是
+                            # 「HTTP 200 + 0 字 + 无报错」在 OpenAI 端点上原样存活
+                            # （对抗性审查实测：只有 reasoning_content 时静默结束）。
+                            # break 出 for 让流程走到统一的收尾段。
+                            break
                         try:
                             data = json.loads(data_str)
                             if data.get("usage"):
@@ -558,6 +674,8 @@ async def _stream_chat_completions(
                     "可能 max_tokens 不足或模型异常",
                     cfg.display_name,
                 )
+            # 正文为空绝不当成功返回（原先只记 warning 就 return，调用方会以为成功）
+            _assert_text_yielded(cfg, yielded_any)
             return
         except httpx.RemoteProtocolError as exc:
             last_exc = exc
@@ -652,7 +770,14 @@ async def _complete_with_payload(
                 data = resp.json()
                 msg = data["choices"][0]["message"]
                 _record_usage_from_openai(cfg, data.get("usage"))
-                return msg.get("content") or ""
+                text = msg.get("content") or ""
+                if not text.strip():
+                    # 空正文绝不当成功返回（可能只回了 reasoning；重试由上层决定）
+                    raise EmptyModelResponse(
+                        f"{cfg.display_name or cfg.model} 返回了空正文"
+                        "（常见原因：输出预算全被思考占用）。请重试。"
+                    )
+                return text
         except httpx.TimeoutException as exc:
             last_exc = exc
             logger.warning(
@@ -714,21 +839,12 @@ async def complete_chat(
     }
     if response_format is not None:
         payload["response_format"] = response_format
-    if disable_reasoning and not cfg.is_anthropic:
-        payload["thinking"] = {"type": "disabled"}
     if extra_body:
         payload.update(extra_body)
-    # 用户级思考设置：anthropic 协议按 cfg.thinking_budget 注入(0=关, 否则开启)
-    if payload.get("thinking") is None and cfg.protocol == "anthropic":
-        tb = getattr(cfg, "thinking_budget", 2048)
-        if tb > 0:
-            payload["thinking"] = {"type": "enabled", "budget_tokens": tb}
-            # Anthropic 的 max_tokens 同时包含思考与最终输出；调用方传入的
-            # max_tokens 是业务所需输出上限，不能被思考预算吃掉。
-            # 总额不得超过端点输出上限，否则严格网关直接 400。
-            payload["max_tokens"] = min(max_tokens + tb, _output_cap(cfg))
-        else:
-            payload["thinking"] = {"type": "disabled"}
+    if payload.get("thinking") is None:
+        _apply_thinking_policy(
+            payload, cfg, disable_reasoning=disable_reasoning, max_tokens=max_tokens
+        )
     return await _complete_with_payload(payload, cfg, timeout=timeout)
 
 
@@ -775,22 +891,10 @@ async def stream_with_system(
     }
     if max_tokens is not None:
         payload["max_tokens"] = max_tokens
-    # 思考策略：显式禁用 > 调用方指定 > 用户设置(thinking_budget, 0=关, 否则低强度开启)。
-    # anthropic 协议才注入(openai 兼容端点对 thinking 参数兼容性差, 已有 400→剥参数重试兜底)。
-    if disable_reasoning:
-        # 禁用推理模型的思考模式。
-        # 实测 mimo-v2.5: thinking={type:disabled} 有效；enable_thinking=false 无效；reasoning_effort=none 报400
-        # 不同推理模型 API 参数不同，只放经过验证的参数，避免触发上游 400 错误。
-        payload["thinking"] = {"type": "disabled"}
-    elif payload.get("thinking") is None and cfg.protocol == "anthropic":
-        tb = getattr(cfg, "thinking_budget", 2048)
-        if tb > 0:
-            payload["thinking"] = {"type": "enabled", "budget_tokens": tb}
-            if max_tokens is not None:
-                # max_tokens 含思考+输出；总额不得超过端点输出上限（防严格网关 400）
-                payload["max_tokens"] = min(max_tokens + tb, _output_cap(cfg))
-        else:
-            payload["thinking"] = {"type": "disabled"}
+    # 思考策略：统一走 _apply_thinking_policy（端点能力优先 → 关思考 → 按协议开预算）
+    _apply_thinking_policy(
+        payload, cfg, disable_reasoning=disable_reasoning, max_tokens=max_tokens
+    )
     async for token in _stream_chat_completions(payload, cfg, timeout=timeout):
         yield token
 

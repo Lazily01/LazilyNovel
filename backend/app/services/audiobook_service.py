@@ -5,7 +5,7 @@ from pathlib import Path
 
 from app.core.logging import get_logger
 from app.exceptions import UpstreamError
-from app.services.text_model import TextModelConfig, complete_chat
+from app.services.text_model import EmptyModelResponse, TextModelConfig, complete_chat
 from app.services.tts_service import TTSConfig, synthesize
 from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
@@ -43,11 +43,15 @@ async def split_dialogue(
     char_str = "、".join(characters) if characters else "（未提供，请自行识别）"
     prompt = _DIALOGUE_SPLIT_PROMPT.format(text=text, characters=char_str)
 
-    raw = await complete_chat(
-        messages=[{"role": "user", "content": prompt}],
-        cfg=cfg,
-        max_tokens=8192,
-    )
+    try:
+        raw = await complete_chat(
+            messages=[{"role": "user", "content": prompt}],
+            cfg=cfg,
+            max_tokens=8192,
+        )
+    except EmptyModelResponse:
+        logger.warning("有声书拆分：模型返回空正文，整段作为旁白")
+        return [{"role": "旁白", "text": text[:500]}]
 
     try:
         data = parse_llm_json(raw, expect=list)

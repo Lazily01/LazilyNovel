@@ -6,7 +6,7 @@ import json
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.services.text_model import TextModelConfig, complete_chat
+from app.services.text_model import EmptyModelResponse, TextModelConfig, complete_chat
 from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
 from ._generate import _collect_chapter_facts
@@ -47,15 +47,19 @@ async def absorb_volume_facts(
         f"【现有蓝图 JSON】\n{bp_json[:40_000]}\n\n"
         f"【最近章节内容摘要】\n{facts[:20_000]}"
     )
-    raw = await complete_chat(
-        [
-            {"role": "system", "content": _ABSORB_SYSTEM},
-            {"role": "user", "content": user_prompt},
-        ],
-        cfg,
-        timeout=240,
-        max_tokens=12_000,
-    )
+    try:
+        raw = await complete_chat(
+            [
+                {"role": "system", "content": _ABSORB_SYSTEM},
+                {"role": "user", "content": user_prompt},
+            ],
+            cfg,
+            timeout=240,
+            max_tokens=12_000,
+        )
+    except EmptyModelResponse:
+        logger.warning("卷末回填：模型返回空正文，保持原蓝图")
+        return bp  # 回填失败不阻塞，保持原蓝图
     if not raw:
         return bp  # 回填失败不阻塞，保持原蓝图
 

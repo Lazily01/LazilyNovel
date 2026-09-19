@@ -1,5 +1,7 @@
 """统一落盘与写后联动：快照->写 HTML->缓存失效->后台图谱同步。"""
 from __future__ import annotations
+import re
+
 from app.exceptions import NotFound
 
 from app.core.database import SessionLocal
@@ -63,11 +65,17 @@ async def _sync_written_chapter(story_id: int, chapter_number: int) -> None:
 
 
 def _commit_chapter_html(ctx: RunContext[_ConvDeps], chapter_number: int, html: str, unit: str = "章", title: str = "") -> None:
-    """统一落盘：快照旧内容（空章也快照，撤销可恢复空）→ 写入 HTML → commit。
+    """统一落盘：快照旧内容（快照的是**旧**内容，旧内容为空也照样快照，撤销可恢复空）
+    → 写入 HTML → commit。注意：**新正文为空会被拒绝**（见下方守卫）。
 
     章节不存在时自动创建（大纲外新章：写第N章的语义 = 没有就建出来），
     避免「必须先 create_chapter 才能 write_chapter」的鸡生蛋流程。
     """
+    # 空正文绝不落库：与 tool_append 同一约定（"正文为空，未写入。"）。
+    # 起因：上游偶发返回空正文（模型把预算花在思考上），旧代码会照样建章，
+    # 导致库里出现 0 字章节（已发生：story 69 第 32 章）。
+    if not re.sub(r"<[^>]+>", "", html or "").replace("&nbsp;", " ").strip():
+        raise RuntimeError("正文为空，未落库。请重新生成该章后重试。")
 
     with SessionLocal() as db:
         chapter = (
