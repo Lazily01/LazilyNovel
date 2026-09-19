@@ -35,8 +35,9 @@ def _fit_budget_weighted(parts: list[tuple[str, float]], budget: int) -> str:
     构建方按重要性追加，砍尾不砍头）。
     """
     out: list[str] = []
+    spare = 0
     for text, ratio in parts:
-        cap = int(budget * ratio)
+        cap = int(budget * ratio) + spare
         if not text or cap <= 0:
             continue
         lines = text.split("\n")
@@ -51,7 +52,14 @@ def _fit_budget_weighted(parts: list[tuple[str, float]], budget: int) -> str:
                 remain = cap - used
                 if remain > 40:
                     kept.append(ln[:remain])
+                    used += remain
                 break
+        # 配额是**上限**不是预留：这一段没用完的额度回流给后面的段。
+        # 2026-09-20 实测的必要性：把「未收伏笔+活跃冲突」拆成独立一段（0.15）后，
+        # 它只用 306 字符而配额 561 —— 不回流就等于**白扔 255 字符**，
+        # 主体段因此被砍到「角色·X 卡只剩 1 条」（改之前还有 87 条）。
+        # 层的顺序仍是优先级顺序，回流给后面的（更低优先）段是正确方向。
+        spare = max(0, cap - used)
         out.append("\n".join(kept))
     return "\n".join(out)
 

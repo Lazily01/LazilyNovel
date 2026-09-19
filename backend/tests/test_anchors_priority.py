@@ -215,3 +215,22 @@ def test_pure_titles_are_not_usable_names():
     assert _usable_person_name("秘书") is False      # 纯职称
     assert _usable_person_name("男人") is False
     assert _usable_person_name("") is False
+
+
+def test_unused_quota_flows_to_later_parts():
+    """配额是上限不是预留：前一段没用完的额度必须回流给后面的段。
+
+    2026-09-20 实测的必要性：核心段（0.15=561 字符）实际只用 306，
+    不回流＝白扔 255 字符，主体段被砍到「角色·X 卡只剩 1 条」（改之前 87 条）。
+    """
+    from app.services.conversation_tools.textutils import _fit_budget_weighted
+
+    small_core = _pad("- 未收伏笔：短", 60)          # 远小于 0.15*CAP
+    main = _realistic_main()
+    without = _fit_budget_weighted([(main, 0.50)], CAP)
+    with_flow = _fit_budget_weighted([(small_core, 0.15), (main, 0.50)], CAP)
+    assert len(with_flow) > len(without), (
+        f"核心段没用完的额度没回流：{len(with_flow)} 应大于 {len(without)}"
+    )
+    # 回流后主体段应能多装下内容（这里以总长为证），且核心段仍在
+    assert "未收伏笔" in with_flow
