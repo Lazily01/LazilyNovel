@@ -572,9 +572,14 @@ def _rel_counterpart_known(counterpart: str, known: set[str]) -> bool:
 def _foreshadow_lines(world: dict) -> list[str]:
     """未收伏笔 + 活跃冲突两块锚点内容（抽成函数是为了能测）。"""
     out: list[str] = []
+    # 2026-09-20 实测修正：状态在**顶层字段** `status`，`attributes.status` 全库 384 条
+    # 全是 None。原写法 `.get("status", "pending")` 于是恒等于默认值 "pending" ——
+    # 过滤条件形同不存在，**已回收（paid_off）的伏笔也会被当成「未收伏笔」注入**，
+    # 教写手去推进一条已经收掉的线。
     pending = [
         f for f in (world.get("foreshadowing") or [])
-        if str((f.get("attributes") or {}).get("status", "pending")) in ("pending", "待回收", "")
+        if str(f.get("status") or (f.get("attributes") or {}).get("status") or "pending")
+        in ("pending", "待回收", "")
     ][:4]
     if pending:
         out.append(
