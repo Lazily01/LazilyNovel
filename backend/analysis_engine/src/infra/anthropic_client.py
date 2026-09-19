@@ -148,8 +148,12 @@ class AnthropicClient:
 
                 data = resp.json()
                 usage_data = data.get("usage", {})
-                total_prompt_tokens += usage_data.get("input_tokens", 0)
-                total_completion_tokens += usage_data.get("output_tokens", 0)
+                # 必须把 cache_read/cache_creation 一起算：命中 prompt 缓存时
+                # input_tokens 只报未缓存的那部分（实测 12,608 被报成 53）。
+                from shared.llm.usage import anthropic_input_tokens, anthropic_output_tokens
+
+                total_prompt_tokens += anthropic_input_tokens(usage_data)
+                total_completion_tokens += anthropic_output_tokens(usage_data)
 
                 # thinking 模式下正文可能分散在多个 text block。
                 content_blocks = data.get("content", [])

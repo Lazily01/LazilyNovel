@@ -367,8 +367,13 @@ async def _stream_anthropic_messages(
                             continue
                         event_type = data.get("type", "")
                         if event_type == "message_start":
-                            _usage_in = (data.get("message") or {}).get("usage") or {}
-                            _usage_in = _usage_in.get("input_tokens") or 0
+                            # 含 cache_read/cache_creation：命中 prompt 缓存时
+                            # input_tokens 只报未缓存的那部分（实测 12,608 被报成 53）。
+                            from shared.llm.usage import anthropic_input_tokens
+
+                            _usage_in = anthropic_input_tokens(
+                                (data.get("message") or {}).get("usage")
+                            )
                         elif event_type == "message_delta":
                             _usage_out = (data.get("usage") or {}).get("output_tokens") or 0
                         elif event_type == "content_block_delta":
