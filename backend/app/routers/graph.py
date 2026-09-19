@@ -194,9 +194,15 @@ async def list_foreshadowing(story: Story = Depends(get_owned_story)):
 
 
 @router.get("/{story_id}/foreshadowing/transitions")
-def list_foreshadowing_transitions(story: Story = Depends(get_owned_story)):
-    """伏笔状态转移日志（分析侧无此概念，返回空保持接口稳定）。"""
-    return {"transitions": []}
+async def list_foreshadowing_transitions(story: Story = Depends(get_owned_story)):
+    """伏笔状态流转（从章节事实**派生**，见 memory_facts.get_foreshadowing_transitions）。
+
+    历史：本接口一直硬编码 `return []`，同一时刻 `foreshadowing_transitions` 表也恒空
+    （表有、UI 面有、身份规则有，唯独没人写入）。现在改成派生，三处一次接通。
+    """
+    from app.services import memory_facts
+
+    return {"transitions": await memory_facts.get_foreshadowing_transitions(story.id)}
 
 
 @router.put("/{story_id}/foreshadowing/{foreshadowing_uuid}/status")
