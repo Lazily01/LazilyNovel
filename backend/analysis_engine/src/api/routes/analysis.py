@@ -20,7 +20,6 @@ from shared.models.analyzer import (
     AnalyzerMapUserOverride,
     AnalyzerNovel,
     AnalyzerWorldStructure,
-    AnalyzerWorldStructureOverride,
 )
 from src.db import (
     analysis_task_store,
@@ -224,11 +223,8 @@ async def clear_analysis_data(novel_id: str):
         )
         # Delete analysis tasks
         await session.execute(delete(AnalyzerAnalysisTask).where(AnalyzerAnalysisTask.novel_id == novel_id))
-        # Delete world structure + overrides
+        # Delete world structure
         await session.execute(delete(AnalyzerWorldStructure).where(AnalyzerWorldStructure.novel_id == novel_id))
-        await session.execute(
-            delete(AnalyzerWorldStructureOverride).where(AnalyzerWorldStructureOverride.novel_id == novel_id)
-        )
         # Delete layout caches
         await session.execute(delete(AnalyzerMapLayout).where(AnalyzerMapLayout.novel_id == novel_id))
         await session.execute(delete(AnalyzerLayerLayout).where(AnalyzerLayerLayout.novel_id == novel_id))

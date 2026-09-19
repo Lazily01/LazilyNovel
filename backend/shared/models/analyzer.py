@@ -249,25 +249,6 @@ class AnalyzerLayerLayout(Base):
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
-class AnalyzerWorldStructureOverride(Base):
-    __tablename__ = "analyzer_world_structure_overrides"
-    __table_args__ = (
-        UniqueConstraint(
-            "novel_id", "override_type", "override_key",
-            name="uq_analyzer_ws_overrides_novel_type_key",
-        ),
-    )
-
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    novel_id: Mapped[str] = mapped_column(
-        Text, ForeignKey("analyzer_novels.id", ondelete="CASCADE"), nullable=False
-    )
-    override_type: Mapped[str] = mapped_column(Text, nullable=False)
-    override_key: Mapped[str] = mapped_column(Text, nullable=False)
-    override_json: Mapped[dict] = mapped_column(JSONB_V, nullable=False)
-    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
-
-
 class AnalyzerEntityOverride(Base):
     __tablename__ = "analyzer_entity_overrides"
     __table_args__ = (

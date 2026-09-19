@@ -25,7 +25,6 @@ from shared.models.analyzer import (  # noqa: F401  分析引擎表（analyzer_*
     AnalyzerMapUserOverride,
     AnalyzerWorldStructure,
     AnalyzerLayerLayout,
-    AnalyzerWorldStructureOverride,
     AnalyzerEntityOverride,
     AnalyzerEntityDictionary,
     AnalyzerAppSetting,
