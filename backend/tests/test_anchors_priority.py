@@ -63,3 +63,23 @@ def test_rel_counterpart_parse_and_filter():
     assert _rel_counterpart_known("苏晚晴", known) is True
     assert _rel_counterpart_known("男人", known) is False   # 靠 known 挡不住，必须再查泛称表
     assert _rel_counterpart_known("路人甲", known) is False  # 不在图谱里也不给过
+
+
+# ── ④ 状态字段读错位置：已回收的伏笔不该出现在「未收伏笔」里（2026-09-20 实测）──
+def test_paid_off_foreshadow_is_not_listed_as_pending():
+    """状态在顶层 `status`；`attributes.status` 全库 384 条都是 None。
+
+    原写法读 attributes.status 并给默认值 "pending" → 过滤条件形同不存在，
+    已回收的伏笔会被当成「未收伏笔」注入，教写手去推进一条已经收掉的线。
+    """
+    world = {
+        "foreshadowing": [
+            {"name": "已回收的", "status": "paid_off"},
+            {"name": "attributes 里写着已回收", "attributes": {"status": "paid_off"}},
+            {"name": "真未收", "status": "pending"},
+        ]
+    }
+    lines = _foreshadow_lines(world)
+    assert len(lines) == 1
+    assert "真未收" in lines[0]
+    assert "已回收的" not in lines[0]
