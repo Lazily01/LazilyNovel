@@ -332,9 +332,10 @@ class ChapterFactExtractor:
         fact = ChapterFact.model_validate(result)
 
         # Deterministic post-extraction checks (contains direction, relation
-        # vocabulary, descriptive phrases) — hard fixes for LLM soft rules.
+        # vocabulary, descriptive phrases, verse-block provenance) — hard fixes
+        # for LLM soft rules. 传原文是为了做出处校验（引文块里的地名不算场景地点）。
         from src.extraction.post_validate import apply_deterministic_fixes
-        apply_deterministic_fixes(fact)
+        apply_deterministic_fixes(fact, chapter_text)
 
         return fact, usage
 
