@@ -1113,3 +1113,24 @@ _note: "人物23/25在原文, 9事件"        ← 人工是在**核对引擎输�
 **因此「记忆层有没有用」这个问题，到今天仍然没有答案，而且现在连「防止跑偏」这条备选路径也弱化了。**
 下一步要么接受一次真正的实验设计（LLM 盲判 + 足够章数），要么**不再试图用脚本证明它**，
 而是用作者的实际用感来判断——那是产品决策，不是工程指标。
+
+## 51. Tier 1 清理：我列的清单里**大部分是错的**（逐个核实的结果）
+
+上轮我说「逐个核实引用再删」。核实完发现：**七项里只有两项真死。**
+
+| 项 | 我原来的判断 | 逐个核实后 | 证据 |
+|---|---|---|---|
+| 前端 `OutlinePage`/`NovelMapGL`/`PrintingView`/`text.ts`(+`printing.css`) | 死代码 | **确认死** ✅ 已归档 | 全仓无 import；归档前后构建均绿（398ms→373ms） |
+| `foreshadowing_transitions` | 该删表 | **确认死** ✅ 已删 | 0 处代码引用；写入方随 Graphiti 栈消失 |
+| `analyzer_world_structure_overrides` | 空表该删 | **确认死** ✅ 已删 | 0 行 + 只有自己的 store/路由引用它（没有 UI 的写入口） |
+| **漫画（799 行 + 两张空表）** | 「直接删」 | ❌ **不能删** | `lib/api/manga.ts` 的 `mangaThumbUrl` 被首页 `HomeV2.tsx:12` 与 `Bookshelf.tsx:10` 用来拼封面缩略图——**承重**；且 `LabPage.tsx:45,67` 有 manga 页签 |
+| `chat_messages` | 空表可疑 | ❌ **活的** | 18 处活跃引用（`ai.py`、`import_export.py`、`chapter.py`） |
+| `prompt_template_favorites` | 空表可疑 | ❌ **活的** | 12 处（`routers/prompt_templates.py`） |
+| `story_asset_groups` | 空表可疑 | ❌ **活的** | 23 处（`deps.py`、`refs.py`、`story_service.py`） |
+
+**结论：空表 ≠ 死代码。** 我用「表里没有行」当砍的理由，是对的动机、错的方法——
+真正该问的是「还有没有代码引用它」。
+
+**顺带记下本轮第 7 次自己的错**：核实引用时我 grep 的是**表名**而不是**类名**，
+漏掉 `analysis_engine/src/api/routes/analysis.py:230` 对模型的真实使用（重分析时清覆盖），
+导致 17 个收集错误，连改三处才补完。**核实引用必须同时查表名、类名、模块名三种形态。**
