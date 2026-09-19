@@ -67,6 +67,8 @@ def _ctx(story_id: int) -> RunContext[_ConvDeps]:
     )
 
 
+KNOWN: tuple[set[str], set[str]] = (set(), set())   # 主流程加载一次（人名, 地点）
+
 def _count_terms(text: str, terms) -> dict[str, int]:
     return {t: text.count(t) for t in terms if text.count(t)}
 
@@ -197,6 +199,7 @@ def _score(body: str, forbidden: list[str], foreshadows: list[str], roster: list
     # ③ 未收伏笔触及：伏笔条目里的「标题」（第 N 章埋下）是否被正文触及
     touched = [t[:12] for t in foreshadows if t[:6] in body]
 
+    drift = _drift_score(body, KNOWN[0]) if KNOWN[0] else {}
     _m, failures = check_chapter_quality(body, hero="林渊", target=3000)
     return {
         "chars": len(body),
@@ -205,6 +208,7 @@ def _score(body: str, forbidden: list[str], foreshadows: list[str], roster: list
         "generic_terms": generic,
         "foreshadows_touched": touched,
         "mech_failures": failures,
+        **drift,
     }
 
 
@@ -229,6 +233,9 @@ async def main() -> int:
         print("[x] 蓝图里取不到本章概要，无法对照（先确认该章在大纲里）")
         return 2
 
+    global KNOWN
+    KNOWN = await _known_entities(args.story_id)
+    print(f"[i] 白名单：本书图谱人名 {len(KNOWN[0])} 个 / 地点 {len(KNOWN[1])} 个")
     forbidden = _lines_from_anchor(anchors, "- 禁止提前")
     foreshadows = _foreshadow_titles(anchors)
     roster = _roster_from_anchor(anchors)
@@ -270,8 +277,9 @@ async def main() -> int:
     print(f"\n[i] 两臂全文与打分已落盘 {path}")
 
     print("\n===== 对照表 =====")
+    # 新判据（未登记说话人率）：不可被章节标题满足，见文件末尾预登记的 6 条失败模式
     cols = ["chars", "paragraphs", "forbidden_violations", "generic_terms",
-            "foreshadows_touched", "mech_failures"]
+            "foreshadows_touched", "mech_failures", "speakers_total", "unknown_rate"]
     print(f"{'指标':<24} {'有记忆':>10} {'无记忆':>10}")
     for c in cols:
         a = result["arms"]["memory"]["score"][c]
@@ -280,6 +288,93 @@ async def main() -> int:
         fb = sum(b.values()) if isinstance(b, dict) else (len(b) if isinstance(b, list) else b)
         print(f"{c:<24} {fa:>10} {fb:>10}")
     return 0
+
+
+# ── 新判据：设定违背率 / 出书率（2026-09-20 换尺子）─────────────────────
+#
+# 为什么换：旧判据「伏笔标题前 6 字是否出现在正文」能被**章节题目本身满足**
+# （第 36/37 章的概要就在讲「地下三层」，无记忆臂照样写），对抗审查已证伪。
+#
+# 新判据 = **未登记说话人率**：正文里说话/行动的人名中，有多少是**这本书的事实图谱里
+# 从头到尾没出现过**的。它满足三条要求：
+#   1) 章节标题与概要给不出「说话人」，所以**不可能被题目满足**；
+#   2) 确定性可算（正则 + 白名单），不需要 LLM 判官；
+#   3) 正对作者的真实感受——「写着写着跑偏了、像另一本书」。
+#
+# ── 先写失败模式（预登记，免得看到数字再找理由）──
+# F1 白名单不全 → 真实但未登记的角色会被误计。缓解：只报「出现≥3 次的说话人」，
+#    并同时给绝对数与人名清单，让人能自己看是不是误报。
+# F2 说话动词枚举有限 → **漏报**（低估违背率）。所以任何结论都要写明「这是下限」。
+# F3 概要里出现的人名/地点会诱导两臂复述 → 两臂都拿到概要，**不构成偏袒**。
+# F4 无 prev_ending 时会写出「另一本书」（第 38 章实测）→ 必须**分组**：
+#    有 prev_ending（重写已写章）vs 无 prev_ending（写未来章），否则分不清是谁的功劳。
+# F5 n 小 → 只报方向与区间，不报点估计；这把尺子解决「不可被题目满足」，
+#    不解决「样本量」。n=6~8 仍不足以定论。
+# F6 我仍在解释数字（非盲读）→ 数字本身是确定性的，但「要谁赢」的解释要留余地。
+
+_SPEECH_MARKERS = ("说道", "说", "道", "问道", "问", "笑道", "沉声", "低声", "开口",
+                   "看着", "看向", "点头", "摇头", "皱眉", "叹了口气")
+_STOP = {"这时", "那人", "此人", "对方", "众人", "大家", "有人", "旁边", "身后", "心里",
+         "他们", "她们", "我们", "自己", "一面", "两人", "三人", "忽然", "随后", "接着"}
+
+
+async def _known_entities(story_id: int) -> tuple[set[str], set[str]]:
+    """这本书事实图谱里的全部人名与地点名（白名单）。"""
+    import json as _json
+
+    from sqlalchemy import text as _text
+
+    from src.db.database import async_session
+
+    names: set[str] = set()
+    locs: set[str] = set()
+
+    async def _load() -> None:
+        async with async_session() as s:
+            rows = (await s.execute(_text(
+                "select f.fact_json from analyzer_chapter_facts f "
+                "join analyzer_chapters c on c.id=f.chapter_id where c.novel_id=:n"
+            ), {"n": str(story_id)})).all()
+        for (fj,) in rows:
+            d = _json.loads(fj) if isinstance(fj, str) else fj
+            for ch in (d.get("characters") or []):
+                nm = (ch.get("name") or "").strip()
+                if nm:
+                    names.add(nm)
+                    for a in (ch.get("aliases") or []):
+                        if isinstance(a, str) and a.strip():
+                            names.add(a.strip())
+            for lo in (d.get("locations") or []):
+                nm = (lo.get("name") or "").strip()
+                if nm:
+                    locs.add(nm)
+
+    await _load()
+    return names, locs
+
+
+def _speakers(body: str) -> dict[str, int]:
+    """正文里的「说话人」候选：靠近说话/行动动词的 2~4 字串。"""
+    counts: dict[str, int] = {}
+    for m in re.finditer(r"([\u4e00-\u9fa5]{2,4})(?=" + "|".join(_SPEECH_MARKERS) + ")", body):
+        nm = m.group(1)
+        if nm in _STOP:
+            continue
+        counts[nm] = counts.get(nm, 0) + 1
+    return counts
+
+
+def _drift_score(body: str, known: set[str], min_mentions: int = 3) -> dict:
+    """未登记说话人率 —— 主要说话人里有多少不在本书图谱里。"""
+    sp = _speakers(body)
+    major = {k: v for k, v in sp.items() if v >= min_mentions}
+    unknown = {k: v for k, v in major.items() if k not in known}
+    total = sum(major.values())
+    return {
+        "speakers_total": total,
+        "unknown_speakers": unknown,
+        "unknown_rate": round(sum(unknown.values()) / total, 3) if total else 0.0,
+    }
 
 
 if __name__ == "__main__":

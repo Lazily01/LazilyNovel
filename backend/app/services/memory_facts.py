@@ -565,8 +565,113 @@ async def get_foreshadowing(story_id: int) -> list[dict]:
 
 
 async def get_foreshadowing_transitions(story_id: int) -> list[dict]:
-    """伏笔状态转移日志（分析侧无此概念，返回空保持接口稳定）。"""
-    return []
+    """伏笔状态流转 —— **从章节事实派生**，不读 `foreshadowing_transitions` 表。
+
+    为什么派生而不是让抽取管线写入那张表（2026-09-20 对抗审查后定的方向）：
+
+    - 那张表**恒空**且没有写入方（`foreshadowing_transitions_id_seq.last_value=91`
+      说明它历史上被写过 91 行，写入方随被移除的 Graphiti/Neo4j 栈一起没了）；
+    - 但**上游确实在产生可流转的事件**：全库 384 条记录实测有 10 条线程 / 11 次
+      pending→paid_off 翻转（书 96 九次、书 71 两次，`extraction_system.txt` 规则 4/5
+      明确要求「前序 pending 伏笔在本章被回应 → 标 paid_off 且**同名**」）；
+    - 建第二份事实源与 `chapter_facts` 重叠，正是这个仓库反复吃过的亏。
+      所以这里做**派生视图**：身份规则直接复用引擎那份（归一化名 + 包含 + Jaccard≥0.5），
+      不再抄一遍（榜单上「多套实现互相覆盖」已经够多了）。
+
+    返回按章号升序的流转事件：`{chapter, name, status, prev_status, kind}`。
+    kind：`planted`（首次出现）/ `advanced`（同线程再次出现但状态未变）/ `paid_off`（状态变为回收）。
+    """
+    from app.core.analysis_engine import ensure_analysis_engine_importable
+
+    try:
+        ensure_analysis_engine_importable()
+        from src.extraction.fact_validator._data import _GENERIC_PERSON_WORDS  # noqa: F401
+        from src.services.foreshadowing_service import (
+            _content_keywords,
+            _jaccard,
+            _normalize_fs_name,
+        )
+    except Exception as exc:  # noqa: BLE001 引擎不可用时不阻塞图谱接口
+        logger.debug("伏笔流转派生跳过（引擎不可用）: %s", exc)
+        return []
+
+    try:
+        import json as _json
+
+        from sqlalchemy import text as _text
+
+        from src.db.database import async_session
+
+        async with async_session() as session:
+            rows = (
+                await session.execute(
+                    _text(
+                        "select c.chapter_num, f.fact_json from analyzer_chapter_facts f "
+                        "join analyzer_chapters c on c.id = f.chapter_id "
+                        "where c.novel_id = :n order by c.chapter_num"
+                    ),
+                    {"n": str(story_id)},
+                )
+            ).all()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("伏笔流转派生失败 story=%s: %s", story_id, exc)
+        return []
+
+    # 按章收集伏笔条目
+    entries: list[dict] = []
+    for chapter_num, fact_json in rows:
+        d = _json.loads(fact_json) if isinstance(fact_json, str) else fact_json
+        for f in (d.get("foreshadowing") or []):
+            nm = (f.get("name") or "").strip()
+            if nm:
+                entries.append({
+                    "chapter": chapter_num,
+                    "name": nm,
+                    "status": (f.get("status") or "pending"),
+                    "content": f.get("content") or "",
+                })
+
+    # 归并成线程：归一化名相等，或互为包含，或 content 关键词 Jaccard ≥ 0.5
+    threads: list[dict] = []
+    for e in entries:
+        norm = _normalize_fs_name(e["name"])
+        keywords = _content_keywords(e["content"])
+        for t in threads:
+            same = (
+                t["norm"] == norm
+                or norm in t["norm"] or t["norm"] in norm
+                or _jaccard(keywords, t["keywords"]) >= 0.5
+            )
+            if same:
+                t["items"].append(e)
+                t["keywords"] |= keywords
+                break
+        else:
+            threads.append({"norm": norm, "keywords": keywords, "items": [e]})
+
+    # 逐线程出流转事件
+    out: list[dict] = []
+    for t in threads:
+        prev_status: str | None = None
+        for i, e in enumerate(t["items"]):
+            if i == 0:
+                kind = "planted"
+            elif e["status"] != prev_status and e["status"] == "paid_off":
+                kind = "paid_off"
+            elif e["status"] != prev_status:
+                kind = "changed"
+            else:
+                kind = "advanced"
+            out.append({
+                "chapter": e["chapter"],
+                "name": e["name"],
+                "status": e["status"],
+                "prev_status": prev_status,
+                "kind": kind,
+            })
+            prev_status = e["status"]
+    out.sort(key=lambda x: (x["chapter"], x["name"]))
+    return out
 
 
 async def set_foreshadowing_status_manual(story_id: int, uuid: str, status: str) -> dict:
