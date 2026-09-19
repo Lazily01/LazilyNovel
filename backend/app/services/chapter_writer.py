@@ -332,7 +332,13 @@ async def generate_chapter_beats(
     if chapter_summary:
         parts.append(f"本章剧情：{chapter_summary}")
     if anchors:
-        parts.append(f"世界观锚点：\n{anchors[:1500]}")
+        # 不再 [:1500] 二次截断：传进来的 anchors 已经由 `_context.py` 的
+        # `_fit_budget_weighted` 按动态预算裁过一次（书 69 第 36 章 = 2433 字符）。
+        # 这里再砍一刀会**从尾部砍掉排最后的「未收伏笔/活跃冲突」** ——
+        # 实测第 2~5 章的伏笔行区间是 1397~1792，被这 1500 直接砍没（第 3 章整行不在）。
+        # 同一个坑项目已经踩过并记录过一次（anchors.py 内部的 1800 上限
+        # 「把调用方的预算白白卡掉」，结论：预算交给调用方）—— 这里是同一层，补上。
+        parts.append(f"世界观锚点：\n{anchors}")
     if prev_ending:
         parts.append(f"上一章结尾：\n{prev_ending[-800:]}")
     if style_note:
