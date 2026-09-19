@@ -109,6 +109,16 @@ class ChapterFactExtractor:
             chapter_text = chapter_text[:effective_max_len]
             meta.is_truncated = True
             meta.truncated_len = len(chapter_text)
+            # 截断会丢掉章节尾部，是**静默的数据损失**：不发声时作者只会看到
+            # 「这章后半段的人物/地点怎么没抽到」。budget 由上下文窗口决定
+            # （云端 131072 时 max_chapter_len 很宽松，本地小窗口才容易触发）。
+            logger.warning(
+                "Chapter %d: 正文 %d 字超过上限 %d，已截断至 %d 字（尾部未分析）。"
+                "上下文窗口 %d %s",
+                chapter_id, original_len, effective_max_len, meta.truncated_len,
+                budget.context_window,
+                "已启用分段" if budget.segment_enabled else "未启用分段（窗口 <32768）",
+            )
 
         # Split long chapters into segments (enabled for large context windows)
         if budget.segment_enabled:
