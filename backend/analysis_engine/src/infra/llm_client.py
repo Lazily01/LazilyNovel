@@ -162,8 +162,6 @@ def get_llm_client() -> OpenAICompatibleClient | AnthropicClient:
             "里配一个文本端点并激活，再运行分析。"
         )
     thinking_budget = max(0, int(cfg.get("thinking_budget", 2048)))
-    max_output_tokens = cfg.get("max_output_tokens")
-    capabilities = cfg.get("capabilities")
     if (
         _client is not None
         and _client_endpoint_id == cfg["id"]
@@ -171,25 +169,48 @@ def get_llm_client() -> OpenAICompatibleClient | AnthropicClient:
     ):
         return _client
 
+    _client = _construct(cfg, thinking_budget)
+    _client_endpoint_id = cfg["id"]
+    _client_thinking_budget = thinking_budget
+    return _client
+
+
+def _construct(cfg: dict, thinking_budget: int):
+    """按端点配置造一个客户端（协议分支只此一处）。"""
     if cfg["protocol"] == "anthropic":
         from src.infra.anthropic_client import AnthropicClient
-        _client = AnthropicClient(
+
+        return AnthropicClient(
             base_url=cfg["base_url"],
             api_key=cfg["api_key"],
             model=cfg["model"],
             thinking_budget=thinking_budget,
-            max_output_tokens=max_output_tokens,
-            capabilities=capabilities,
+            max_output_tokens=cfg.get("max_output_tokens"),
+            capabilities=cfg.get("capabilities"),
         )
-    else:
-        from src.infra.openai_client import OpenAICompatibleClient
-        _client = OpenAICompatibleClient(
-            base_url=cfg["base_url"],
-            api_key=cfg["api_key"],
-            model=cfg["model"],
-            max_output_tokens=max_output_tokens,
-            capabilities=capabilities,
-        )
-    _client_endpoint_id = cfg["id"]
-    _client_thinking_budget = thinking_budget
-    return _client
+    from src.infra.openai_client import OpenAICompatibleClient
+
+    return OpenAICompatibleClient(
+        base_url=cfg["base_url"],
+        api_key=cfg["api_key"],
+        model=cfg["model"],
+        max_output_tokens=cfg.get("max_output_tokens"),
+        capabilities=cfg.get("capabilities"),
+    )
+
+
+def build_llm_client(thinking_budget: int | None = None):
+    """按当前激活端点造一个**不进缓存**的客户端。
+
+    给评测/调参用：`thinking_budget=0` 表示「完全不发 thinking 块」，用来做
+    「思考到底值不值这个钱」的 A/B（同模型、同提示词，只差这一个参数）。
+    传 None 时与 get_llm_client 取同一个值，但同样不碰缓存。
+    """
+    from src.db import main_app_bridge
+
+    cfg = main_app_bridge.fetch_active_text_endpoint_sync()
+    if not cfg:
+        raise ValueError("主应用未配置激活的文本 LLM 端点。")
+    if thinking_budget is None:
+        thinking_budget = max(0, int(cfg.get("thinking_budget", 2048)))
+    return _construct(cfg, max(0, thinking_budget))
