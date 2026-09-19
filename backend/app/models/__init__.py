@@ -26,7 +26,6 @@ from shared.models.analyzer import (  # noqa: F401  分析引擎表（analyzer_*
     AnalyzerMapUserOverride,
     AnalyzerWorldStructure,
     AnalyzerLayerLayout,
-    AnalyzerWorldStructureOverride,
     AnalyzerEntityOverride,
     AnalyzerEntityDictionary,
     AnalyzerAppSetting,
@@ -40,7 +39,6 @@ from shared.models.analyzer import (  # noqa: F401  分析引擎表（analyzer_*
 # ── 主应用独有模型 ──
 from app.models.manga import MangaImage, MangaJob, MangaJobStatus  # noqa: F401
 from app.models.usage import UsageLog, UsageKind  # noqa: F401
-from app.models.foreshadowing import ForeshadowingTransition  # noqa: F401
 from app.models.general_draft import GeneralDraft  # noqa: F401
 from app.models.craft_doc import CraftDoc  # noqa: F401
 from app.models.writing_log import WritingLog  # noqa: F401
@@ -70,7 +68,6 @@ __all__ = [
     "CraftDoc",
     "UsageLog",
     "UsageKind",
-    "ForeshadowingTransition",
     "GeneralDraft",
     "WritingLog",
     "WritingGoal",

@@ -10,10 +10,6 @@ class OverrideItem(BaseModel):
     override_json: dict
 
 
-class OverridesBatch(BaseModel):
-    overrides: list[OverrideItem]
-
-
 class HierarchyChangeItem(BaseModel):
     location: str
     new_parent: str | None
