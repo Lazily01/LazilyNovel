@@ -19,6 +19,42 @@ def _alias_match_keys(name: str, aliases: dict) -> set[str]:
     return keys
 
 
+def _condition_lines(
+    conds: list[dict],
+    protagonist_name: str,
+    participants: set[str],
+    source_text: str,
+    aliases: dict,
+    cap: int = 6,
+) -> list[str]:
+    """人物状态硬约束行（每行带章号来源）；空输入/无在场角色返回 []。
+
+    在场过滤与排序同规范名清单的纪律：主角 → 上章参与者 → 概要/上章结尾
+    点名（含别名）；泛称（男人/老人）不进 —— 泛称全路径过滤。
+    """
+    present = [
+        c for c in conds
+        if _usable_person_name(c["name"])
+        and (
+            c["name"] == protagonist_name
+            or c["name"] in participants
+            or any(k in source_text for k in _alias_match_keys(c["name"], aliases))
+        )
+    ]
+    present.sort(
+        key=lambda c: (c["name"] != protagonist_name, c["name"] not in participants)
+    )
+    lines = [
+        f"{c['name']}（截至第{c['chapter']}章）：{c['condition'][:70]}"
+        for c in present[:cap]
+    ]
+    if not lines:
+        return []
+    return ["人物状态（正文必须延续，除非本章写出转变过程）："] + [
+        f"  - {ln}" for ln in lines
+    ]
+
+
 # 写作锚点内部安全上限（字符）—— 只是防病态膨胀的兜底，**不是**预算分配点。
 #
 # 2026-09-16 修正：这里原本写死 [:1800]，而调用方 `_context.py` 用的是
@@ -374,30 +410,27 @@ async def _build_blueprint_anchor(
             if 0 < gap <= 5:
                 lines.append(f"即将回收的伏笔（还有 {gap} 章，注意铺垫）：{seed[:60]}")
 
-    # 人物状态：只注入「主角 + 上章实际在场」的角色（出场纪律，防提前登场/漏带）
-    # 在场判定优先级：事实层 participants > 概要/上章结尾文本匹配（含别名归一）
-    aliases = bp.get("aliases") or {}
-    present_names = {protagonist_name} if protagonist_name else set()
-    present_names |= participants or set()
-    for c in bp.get("characters_state") or []:
-        nm = str(c.get("name") or "")
-        if any(k in source_text for k in _alias_match_keys(nm, aliases)):
-            present_names.add(nm)
-    for c in (bp.get("characters_state") or [])[:8]:
-        nm = str(c.get("name") or "")
-        if nm not in present_names:
-            continue
-        state = str(c.get("state") or "").strip()
-        # 空状态不占预算：实测 5 行全是「人物状态：许三观——」（破折号后为空），
-        # 白吃 58 字符，且把「角色关键事实」挤出了预算。
-        if not state:
-            continue
-        if _usable_person_name(nm):
-            lines.append(f"人物状态：{nm}——{state[:60]}")
-
     # 禁止提前（最高优先级约束）
     for f in (progress.get("forbidden") or [])[:4]:
         lines.append(f"禁止提前：{str(f)[:100]}")
+
+    # 人物处境状态（硬约束区，与「禁止提前」同级；2026-09-21 重构数据源）：
+    # 旧注入读蓝图 characters_state —— 无章号的建书/分析终局快照，实测第 9 章
+    # 的锚点里就写着「周天豪——判刑」（第 25 章才发生）：早期章节泄未来、
+    # 后期章节恒过期。新源 = chapter_facts 逐章 appearance 按章派生，带章号，
+    # 写手才知道这是什么时候的状态、是否已被上一章交代。
+    if chapter_number:
+        try:
+            from app.services import memory_facts as _mf
+
+            conds = await _mf.get_character_conditions(story_id, None, chapter_number - 1)
+        except Exception as exc:
+            logger.warning("人物状态读取失败 story=%s: %s", story_id, exc)
+            conds = []
+        lines.extend(_condition_lines(
+            conds, protagonist_name, participants or set(), source_text,
+            bp.get("aliases") or {},
+        ))
 
     # 创作纪律（前3条）
     for d in (bp.get("discipline") or [])[:3]:
