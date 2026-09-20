@@ -27,6 +27,11 @@ async def check_appeal(
     偏差过大时在报告末尾附加漂移警告。
     chapter_number：要验收的章节号（从 1 开始）。
     """
+    from ._guard import _turn_budget_refusal
+
+    refusal = _turn_budget_refusal(ctx.deps, "check")
+    if refusal:
+        return refusal
     try:
 
         with SessionLocal() as db:
