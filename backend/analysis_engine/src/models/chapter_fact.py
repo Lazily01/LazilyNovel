@@ -2,7 +2,7 @@
 
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class AbilityGained(BaseModel):
@@ -14,7 +14,14 @@ class AbilityGained(BaseModel):
 class CharacterFact(BaseModel):
     name: str
     new_aliases: list[str] = []
-    appearance: str | None = None
+    # description 会随 JSON schema 进抽取提示词（schema.py 直接 dump 模型），
+    # 是 LLM 唯一能看到的字段说明 —— 2026-09-21 前无 description，实测 LLM
+    # 只填外貌（「眼下发青」），处境状态（卧床/被羁押/已判刑）从未进事实库，
+    # 写作锚点的状态通道因此无米下锅。
+    appearance: str | None = Field(
+        default=None,
+        description="本章末该人物的外貌与处境状态，优先处境（如：卧床不起/被羁押/已判刑/重伤未愈/躲藏中），外貌次要；无则不填",
+    )
     abilities_gained: list[AbilityGained] = []
     locations_in_chapter: list[str] = []
 

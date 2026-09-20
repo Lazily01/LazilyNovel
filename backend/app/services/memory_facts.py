@@ -134,6 +134,49 @@ async def get_character_event_history(
     return out
 
 
+async def get_character_conditions(
+    story_id: int,
+    names: list[str] | None = None,
+    chapter_end: int | None = None,
+) -> list[dict]:
+    """按章派生的人物处境状态（写前硬约束用，零 LLM）。
+
+    从 chapter_facts 的逐章 appearance 取每个角色在 chapter_end 之前
+    最近一次记录，**带章号来源**。2026-09-21 实测（story 69）：蓝图
+    characters_state 是无章号的终局快照 —— 第 9 章的锚点里就写着
+    「周天豪——判刑」（第 25 章才发生），早期章节泄未来、后期章节
+    恒过期。人物状态的单一事实源是逐章事实，不是建书快照。
+
+    同一文本连续多章只记起点章（「卧床」12→14 章记 12，写成「截至
+    第12章」才知道这个状态已经持续多久）；文本变了开新段。
+    返回 [{name, chapter, condition}]，失败返回 []。
+    """
+    try:
+        facts = await _load_chapter_facts(str(story_id), chapter_end=chapter_end)
+    except Exception as exc:
+        logger.warning("人物状态事实读取失败 story=%s: %s", story_id, exc)
+        return []
+    name_set = {n.strip() for n in names if n and n.strip()} if names else None
+    runs: dict[str, tuple[int, str]] = {}
+    for fact in facts:
+        ch = getattr(fact, "chapter_id", None)
+        if ch is None:
+            continue
+        for c in getattr(fact, "characters", None) or []:
+            nm = (getattr(c, "name", "") or "").strip()
+            text = (getattr(c, "appearance", "") or "").strip()
+            if not nm or not text or (name_set is not None and nm not in name_set):
+                continue
+            prev = runs.get(nm)
+            if prev and prev[1] == text:
+                continue  # 同一状态延续：起点章不变
+            runs[nm] = (ch, text)
+    return [
+        {"name": nm, "chapter": ch, "condition": text}
+        for nm, (ch, text) in runs.items()
+    ]
+
+
 def _split_query_terms(query: str) -> list[str]:
     """查询串 → 关键词列表（中文按标点/空白切，保留 2 字以上片段）。"""
     parts = [p for p in _PUNCT_RE.split(query or "") if len(p) >= 2]
