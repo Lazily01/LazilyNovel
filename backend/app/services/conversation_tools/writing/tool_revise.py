@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from app.core.database import SessionLocal
+from app.models.chapter_revision import ChapterRevision
 from shared.models.chapter import Chapter
 from shared.models.story import Story
 
@@ -14,7 +15,7 @@ from app.models.task_model import TASK_REVISE
 from ..deps import _ConvDeps
 from ..textutils import _content_to_html, _html_to_text
 from ._commit import _after_write_sync, _commit_chapter_html
-from ._guard import _revise_allowed
+from ._guard import _revise_allowed, _turn_budget_refusal
 
 logger = get_logger("services.conversation_tools.writing")
 
@@ -30,6 +31,9 @@ async def revise_chapter(
     chapter_number：目标章节号（从 1 开始）。
     feedback：作者的修改意见或检查结果要点（自然语言，可多条）。
     """
+    per_turn = _turn_budget_refusal(ctx.deps, "revise")
+    if per_turn:
+        return per_turn
     if not _revise_allowed(ctx.deps.story_id, chapter_number):
         raise BadRequest(
             "本章自动修订次数已达上限（防「修→检→再修」死循环）。"
@@ -81,7 +85,43 @@ async def revise_chapter(
 
         _commit_chapter_html(ctx, chapter_number, _content_to_html(revised))
         _after_write_sync(ctx, chapter_number, kind="revise")
-        return f"已基于上稿修订第{chapter_number}章《{title}》（{len(revised)} 字），剧情结构保留，针对意见做了局部打磨。"
+        # 累计漂移（B2）：修订只对上一稿比看不见「离初稿多远」。初稿 = 该章
+        # 最早的历史快照（保存前自动落 chapter_revisions，天然有）。只可见不设闸
+        # —— 跨版本阈值从未定标，先让它出现在工具结果里，由 agent 报告给作者。
+        drift_note = ""
+        cum_drift: float | None = None
+        try:
+            from app.services.style_baseline import paired_drift
+
+            with SessionLocal() as db3:
+                first_rev = (
+                    db3.query(ChapterRevision.novel_content)
+                    .join(Chapter, Chapter.id == ChapterRevision.chapter_id)
+                    .filter(
+                        Chapter.story_id == ctx.deps.story_id,
+                        Chapter.chapter_number == chapter_number,
+                    )
+                    .order_by(ChapterRevision.id.asc())
+                    .first()
+                )
+            first_text = _html_to_text(first_rev[0] or "") if first_rev and first_rev[0] else ""
+            if len(first_text) >= 200:
+                cum = paired_drift(first_text, revised)
+                if cum is not None:
+                    drift_note = f"，距初稿累计漂移 {cum:.3f}"
+                    cum_drift = cum
+        except Exception as exc:  # noqa: BLE001 可见性失败不阻塞修订
+            logger.debug("累计漂移计算跳过: %s", exc)
+        try:
+            from app.services.revise_trace import append_revise_trace
+
+            append_revise_trace(
+                kind="agent", story_id=ctx.deps.story_id, chapter=chapter_number,
+                feedback=feedback[:200], chars=len(revised), cum_drift=cum_drift,
+            )
+        except Exception:  # noqa: BLE001 账本失败不影响写作
+            pass
+        return f"已基于上稿修订第{chapter_number}章《{title}》（{len(revised)} 字{drift_note}），剧情结构保留，针对意见做了局部打磨。"
     except (RuntimeError, AppError):
         raise
     except Exception as exc:

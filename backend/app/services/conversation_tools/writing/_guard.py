@@ -38,6 +38,41 @@ def _revise_allowed(story_id: int, chapter_number: int) -> bool:
     return True
 
 
+# ─── 单轮自主打磨预算（2026-09-21：治「写一章要七八轮检查重写」的金手指循环）───
+#
+# 提示词承诺「最多 2 轮」但代码管不到（诊断结论：真停止条件是 request_limit=16）。
+# 计数器挂在 _ConvDeps 上（每轮用户消息新建）→ 天然按轮计、跨轮不累积：
+# - 检查 ≤2 次/轮（check_chapter / check_appeal 合计）
+# - 自主修订 ≤2 次/轮（revise_chapter）
+# 用户显式指令（rewrite_chapter / 下一轮再说「再改一次」）不受限 —— 限的是
+# agent 在**一轮里**自作主张的打磨次数，不限作者主权。
+MAX_CHECKS_PER_TURN = 2
+MAX_REVISES_PER_TURN = 2
+
+
+def _turn_budget_refusal(deps, kind: str) -> str | None:
+    """每轮预算记账：None=放行；str=拒绝理由（工具直接返回给 agent）。
+
+    kind: "check"（检查类工具）| "revise"（自主修订）。其他值一律 ValueError
+    —— 调用点打错字必须炸出来，不能静默滑进默认分支。
+    """
+    if kind not in ("check", "revise"):
+        raise ValueError(f"未知预算类型: {kind!r}")
+    limit = MAX_CHECKS_PER_TURN if kind == "check" else MAX_REVISES_PER_TURN
+    used = getattr(deps, "turn_checks_used" if kind == "check" else "turn_revises_used", 0)
+    if used >= limit:
+        label = "检查" if kind == "check" else "自主修订"
+        return (
+            f"本轮的{label}预算已用完（每轮上限 {limit} 次，防「修→检→再修」死循环）。"
+            "请把已发现的问题如实汇总给作者，由作者决定下一步；不要自行继续打磨。"
+        )
+    if kind == "check":
+        deps.turn_checks_used = used + 1
+    else:
+        deps.turn_revises_used = used + 1
+    return None
+
+
 def _is_blank_chapter(content: str | None) -> bool:
     """空章判定：去标签后为空或仅占位（如「（空）」）。"""
     text = re.sub(r"<[^>]+>", "", content or "").strip()

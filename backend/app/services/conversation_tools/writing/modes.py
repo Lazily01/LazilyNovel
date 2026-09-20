@@ -89,10 +89,12 @@ class _ProseMode:
         _m1, failures1 = check_chapter_quality(body, hero=hero, target=target)
         quality_note = ""
         drift_rejected: float | None = None  # 因文风漂移被拒的那次修订距离
+        rounds = 0                           # 轨迹默认值（超上限分支不走循环）
         if failures1:
             if len(failures1) <= _REVISE_MAX_FAILURES:
                 best_body, best_failures = body, failures1
                 current_body, current_failures = body, failures1
+                first_body = body  # 累计漂移的锚 = 初稿（此前只对上一稿比，改着改着离初稿多远无人知晓）
                 rounds = 0
                 while rounds < _REVISE_MAX_ROUNDS:
                     revised = await revise_chapter_body(
@@ -137,8 +139,14 @@ class _ProseMode:
                         break
                 if best_body != body:
                     body = best_body
+                    # 累计漂移（B2 接线）：对初稿的距离。只可见不设闸 —— 跨版本
+                    # 阈值从未定标（配对阈值 0.18 只管相邻两稿），先让它被看见。
+                    from app.services.style_baseline import paired_drift as _pd
+
+                    _cum = _pd(first_body, body)
                     quality_note = (
                         f"；机械自检 {len(failures1)} 处问题，自动修订 {rounds} 轮后剩 {len(best_failures)} 处"
+                        + (f"，距初稿累计漂移 {_cum:.3f}" if _cum is not None else "")
                     )
                 elif drift_rejected is not None:
                     quality_note = (
@@ -152,6 +160,20 @@ class _ProseMode:
                     )
             else:
                 quality_note = f"；机械自检发现 {len(failures1)} 处问题（超出定向修订上限，未自动修）"
+            # 修订轨迹落库（B3）：触发原因 + 每轮结果，离线诊断失败类用
+            try:
+                from app.services.revise_trace import append_revise_trace
+
+                append_revise_trace(
+                    kind="pipeline", story_id=ctx.deps.story_id, chapter=chapter_number,
+                    failures_first=[str(f)[:120] for f in failures1[:8]],
+                    rounds=rounds,
+                    failures_best=len(failures1) if rounds == 0 else len(best_failures),
+                    drift_rejected=drift_rejected,
+                    accepted=bool(failures1) and rounds > 0 and best_body != body,
+                )
+            except Exception:  # noqa: BLE001 账本失败不影响写作
+                pass
 
         # 连续性自检（零 LLM）：对照蓝图，本章该埋/该收的伏笔是否真的写了
         consistency_warnings: list[str] = []
