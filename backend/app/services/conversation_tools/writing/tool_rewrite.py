@@ -13,6 +13,7 @@ from app.services.chapter_text import snapshot_chapter_revision
 from ..deps import _ConvDeps
 from ..textutils import _content_to_html
 from ._commit import _finish_write
+from ._guard import _turn_budget_refusal
 
 logger = get_logger("services.conversation_tools.writing")
 
@@ -29,6 +30,12 @@ async def rewrite_chapter(
     content：重写后的完整章节正文（纯文本）。
     title：可选，新章节标题；不传则保留原标题。
     """
+    # 重写也进单轮预算（≤1 次/轮）：否则「修订被拒 → 换 rewrite 绕开」就是
+    # 无闸门的路（2026-09-21 沙盒实测真实发生：agent 被拒后原话「改用受控的
+    # 整体重写」。作者主权不受影响——下一轮再说「重写」预算是新的）。
+    refusal = _turn_budget_refusal(ctx.deps, "rewrite")
+    if refusal:
+        return refusal
     content = (content or "").strip()
     if not content:
         raise RuntimeError("正文为空，未写入。")

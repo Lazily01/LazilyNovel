@@ -26,9 +26,10 @@ class _ConvDeps:
     # 写完后是否自动抽取该章事实进图谱（联动世界记忆，下一章锚点自动更新）
     auto_sync: bool = True
     # 单轮自主打磨预算计数（_ConvDeps 每轮用户消息新建一次 → 天然按轮计；
-    # 见 _guard.MAX_*_PER_TURN。rewrite_chapter 是用户显式指令，不计数）
+    # 见 _guard._TURN_BUDGET_FIELD。跨轮即新预算 —— 作者主权不受限）
     turn_checks_used: int = 0
     turn_revises_used: int = 0
+    turn_rewrites_used: int = 0
 
     def cfg_for(self, task: str) -> TextModelConfig | None:
         """取任务槽位的模型配置，未配置回退默认。"""
