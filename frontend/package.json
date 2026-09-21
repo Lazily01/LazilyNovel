@@ -41,7 +41,7 @@
     "react-force-graph-2d": "^1.29.1",
     "react-leaflet": "^5.0.0",
     "react-markdown": "^10.1.0",
-    "react-resizable-panels": "^2.1.9",
+    "react-resizable-panels": "^4.12.4",
     "react-router-dom": "^7.18.3",
     "recharts": "^3.10.1",
     "remark-gfm": "^4.0.1",
