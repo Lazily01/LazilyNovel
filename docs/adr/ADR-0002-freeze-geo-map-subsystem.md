@@ -94,3 +94,10 @@
 - golden set 素材已备好但未被使用：`analysis_engine/data/review/`
   （红楼 + 西游的 characters / relations / aliases / locations / spatial / spot_check，
   含《标注指南.md》与 `archive/v069-round1/` 的人工复核记录）
+
+
+---
+
+## 执行记录（2026-09-21）
+
+冻结于本 ADR 的子系统已按归档方案 A 档执行：引擎 8,654 行 + 前端 ~5,950 行 git mv 至 `archive/geo-map-2026-09-21/`。世界观工作台保留列表/详情，由 `visualization_service/world_data.py` 轻量供数。详见 `archive/geo-map-2026-09-21/README.md`。

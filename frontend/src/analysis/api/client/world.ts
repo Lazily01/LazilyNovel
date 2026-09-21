@@ -29,31 +29,8 @@ export function fetchMapData(
   return apiFetch<MapData>(`/novels/${novelId}/map${params}`)
 }
 
-export function saveLocationOverride(
-  novelId: string,
-  locationName: string,
-  x: number,
-  y: number,
-  opts?: { constraint_type?: string; locked_parent?: string | null },
-): Promise<{ status: string; message: string }> {
-  return apiFetch(`/novels/${novelId}/map/layout/${encodeURIComponent(locationName)}`, {
-    method: "PUT",
-    body: JSON.stringify({ x, y, ...opts }),
-  })
-}
-
-export function saveGeoLocationOverride(
-  novelId: string,
-  locationName: string,
-  lat: number,
-  lng: number,
-  opts?: { constraint_type?: string; locked_parent?: string | null },
-): Promise<{ status: string; message: string }> {
-  return apiFetch(`/novels/${novelId}/map/layout/${encodeURIComponent(locationName)}`, {
-    method: "PUT",
-    body: JSON.stringify({ x: 0, y: 0, lat, lng, ...opts }),
-  })
-}
+// saveLocationOverride / saveGeoLocationOverride（PUT /map/layout/*）随地图链
+// 归档下线（2026-09-21）——它们只服务于地图拖拽编辑，端点已不存在。
 
 export function fetchTimelineData(
   novelId: string,

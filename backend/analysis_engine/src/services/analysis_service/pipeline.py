@@ -18,7 +18,6 @@ from src.services.cost_service import (
     get_monthly_usage,
     get_pricing,
 )
-from src.services.visualization_service import invalidate_layout_cache
 
 from .connection import manager
 from .support import _classify_error, _current_model_name, _is_cloud_endpoint, _is_front_back_matter
@@ -464,9 +463,6 @@ class PipelineMixin:
                 await analysis_task_store.update_chapter_analysis_status(
                     novel_id, chapter_num, "completed"
                 )
-
-                # Invalidate map layout cache (spatial data may have changed)
-                await invalidate_layout_cache(novel_id)
 
                 # Update cumulative stats
                 stats["entities"] += len(fact.characters) + len(fact.locations)
