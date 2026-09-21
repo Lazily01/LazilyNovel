@@ -7,7 +7,6 @@ from collections import defaultdict
 
 logger = logging.getLogger(__name__)
 from .graph import _load_facts_in_range
-from .layout import _ITEM_NOISE_ACTIONS, _MAJOR_PARTICIPANT_THRESHOLD, _MIN_APPEARANCE_CHAPTERS
 
 async def get_timeline_data(
     novel_id: str, chapter_start: int, chapter_end: int
@@ -157,3 +156,8 @@ async def get_timeline_data(
         "suggested_min_swimlane": suggested_min_swimlane,
         "total_swimlanes": len(swimlanes),
     }
+
+# 原 layout.py 末尾的通用事实常量（layout 随 geo/地图链归档后迁来，2026-09-21）
+_ITEM_NOISE_ACTIONS = {"出现", "存在", "提及"}
+_MIN_APPEARANCE_CHAPTERS = 3  # characters must appear in ≥ N chapters to get a 登场 event
+_MAJOR_PARTICIPANT_THRESHOLD = 5  # ≥ N participants → is_major

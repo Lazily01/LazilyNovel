@@ -1357,3 +1357,23 @@ B 臂对 T 臂的差值应视作下界而非精确效应量。
 - 已有书的 facts 无处境数据（旧提示词），状态行要随重抽/续写逐步长出来；
   状态行封顶 6 行、70 字符截断，注意别挤占核心段。
 - 累计漂移阈值定标：等 revise_trace 攒够真实修订样本后再定。
+
+## §57 地图链归档（ADR-0002 执行，2026-09-21）
+
+用户拍板「太过了，得不偿失」。归档（git mv，非删除）**引擎 8,654 行 + 前端 ~5,950 行**
+至 `archive/geo-map-2026-09-21/`：map_layout_service / geo_resolver / geo_tiering /
+visualization_service 的 map+layout / routes/map.py（旧版）/ NovelMap / GeoMap /
+novelMap 渲染子树 / mapRenderer / mapDecor 等。
+
+核实过的事实：
+- app 写作主链路对地图服务零引用（归档前逐一排查）；
+- 世界观工作台的列表/详情数据流来自 get_map_data 的 locations+geography_context，
+  与地图渲染无关 —— 新增 `world_data.py`（~130 行）在同一 URL 轻量供数，页面保留
+  列表+详情，地图/轨迹视图整体下线；
+- 误归档两次被构建拦下：VisualizationLayout / EntityRelationGraph（人物档案与势力页
+  在用）放回；timeline.py 依赖 layout.py 的 3 个通用常量，迁入 timeline.py。
+
+验证：引擎导入自检过、pytest 417 过、tsc 零错误、vite build 过、轻量端点对书 69
+实测返回真实地点数据、后端重启健康。
+
+遗留：`layer_layouts` 表成为死表（未清理）；AnalysisNav 注释仍提地图（无功能影响）。
