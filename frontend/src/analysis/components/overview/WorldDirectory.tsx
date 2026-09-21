@@ -141,7 +141,7 @@ export function WorldDirectory({ novelId }: { novelId: string }) {
       <SideLink icon={Users} title="人物档案" detail="画像、经历与状态" onClick={() => go("/persons")} />
       <SideLink icon={Network} title="人物关系图" detail="关系与路径查找" onClick={() => go("/graph")} />
       <SideLink icon={BookMarked} title="世界百科" detail="地点、物品、组织与概念" onClick={() => go("/encyclopedia")} />
-      <SideLink icon={Map} title="地点地图" detail="空间层级与路径" onClick={() => go("/map")} />
+      <SideLink icon={Map} title="地点档案" detail="层级、描写与发生过的事" onClick={() => go("/hub")} />
 
       <SideGroupLabel>剧情结构</SideGroupLabel>
       <SideLink icon={Flag} title="伏笔记录" detail="待回收与计划中的线索" onClick={() => go("/foreshadowing")} />
