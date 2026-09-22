@@ -41,6 +41,28 @@ async def _sync_written_chapter(story_id: int, chapter_number: int) -> None:
     - 已有任务在跑时 start 会抛 ValueError（连写多章时自动同步会静默丢章）：
       改为把该章标记回 pending，等当前任务结束后增量分析会重抽它，不丢。
     """
+    # 空章不抽取（2026-09-22，UI 点测发现）：向导建书的第 1 章是空占位
+    # （「（空）」/0 字），抽取任务照样跑 —— LLM 在没有正文时会把**提示词里的
+    # few-shot 示例**当成内容「抽」出来（实测书 108 抽出「韩立…七玄门」，
+    # 污染事实库 → 写下一章时记忆锚点把示例人名带进正文，正文完全跑偏）。
+    try:
+        from shared.models.chapter import Chapter as _Ch
+
+        from app.core.database import SessionLocal as _SL
+        from ._guard import _is_blank_chapter
+
+        with _SL() as _db:
+            _c = (
+                _db.query(_Ch)
+                .filter(_Ch.story_id == story_id, _Ch.chapter_number == chapter_number)
+                .first()
+            )
+        if _c is None or _is_blank_chapter(_c.novel_content):
+            logger.info("写后事实同步跳过（空章）story=%s ch=%s", story_id, chapter_number)
+            return
+    except Exception as exc:  # noqa: BLE001 自检失败按原逻辑继续
+        logger.debug("空章判定跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
+
     try:
         from app.services import memory_facts
 

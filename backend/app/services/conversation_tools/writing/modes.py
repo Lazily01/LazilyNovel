@@ -221,13 +221,18 @@ class _ProseMode:
         try:
             from app.core.database import SessionLocal
             from app.services import blueprint_service
-            from app.services.blueprint_service import check_chapter_consistency, check_chapter_story_adherence
+            from app.services.blueprint_service import (
+                check_chapter_consistency,
+                check_chapter_names,
+                check_chapter_story_adherence,
+            )
 
             with SessionLocal() as _db:
                 _bp = blueprint_service.get_story_blueprint(_db, ctx.deps.story_id)
             if _bp:
                 consistency_warnings = check_chapter_consistency(body, _bp, chapter_number)
                 consistency_warnings += check_chapter_story_adherence(body, _bp, chapter_number)
+                consistency_warnings += check_chapter_names(body, _bp, chapter_number)
         except Exception as exc:  # noqa: BLE001 自检失败不阻塞写作
             logger.debug("连续性自检跳过: %s", exc)
         if consistency_warnings:
@@ -235,7 +240,14 @@ class _ProseMode:
 
         _commit_chapter_html(ctx, chapter_number, _content_to_html(body), unit=self.unit, title=title)
         _after_write_sync(ctx, chapter_number, kind="chapter")
-        return f"已写完第{chapter_number}{self.unit}《{title}》（{len(body)} 字{quality_note}）。"
+        # 收工信号：正文已落库，本轮不该再有工具调用。
+        # 2026-09-22 实测书 113：写完后模型又调 get_story_outline + 再写一次同章
+        # （第二次被「同章只写一次」拦下），白白多两轮往返 ≈ 26 秒。
+        # 系统提示词里说「不需要预先调工具」压不住，把这句话放在**它刚拿到结果的地方**才管用。
+        return (
+            f"已写完第{chapter_number}{self.unit}《{title}》（{len(body)} 字{quality_note}）。"
+            "本章已完成，直接回复作者一句话即可，不要再调用任何工具。"
+        )
 
 
 class _ScriptMode:

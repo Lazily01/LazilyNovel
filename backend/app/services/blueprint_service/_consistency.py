@@ -1,4 +1,4 @@
-"""写完章后零 LLM 对照蓝图：伏笔埋收 / 章故事体现度。"""
+"""写完章后零 LLM 对照蓝图：伏笔埋收 / 章故事体现度 / 主角名一致性。"""
 from __future__ import annotations
 
 from ._schema import _contract_chapters
@@ -32,6 +32,36 @@ def check_chapter_consistency(body: str, bp: dict, chapter_number: int) -> list[
         if payoff == chapter_number and status != "resolved" and not _seed_hit(body, seed):
             warnings.append(f"本章应回收伏笔「{seed[:12]}」但正文未见")
     return warnings
+
+
+def check_chapter_names(body: str, bp: dict, chapter_number: int) -> list[str]:
+    """写完章后零 LLM 对照人物名单：规划里的主角名本章是否真的用上了。
+
+    2026-09-22 实测症状：同一本书里规划叫「陈默」，正文写成「林墨」——单看某一处
+    都不算错，三五章之后读者就懵了。这里守最硬的一条：主角名必须出现在正文里
+    （含别名）。不出现就提醒作者核对，正文里是不是换了名字。
+    人名会随剧情自然增加，所以只查「规划里已定的人」在不在，不做新名字的拦截。
+    """
+    hero = ""
+    for c in bp.get("characters_state") or []:
+        name = str((c or {}).get("name") or "").strip()
+        if len(name) >= 2:
+            hero = name
+            break
+    if not hero:
+        return []
+    keys = [hero] + [
+        str(a).strip()
+        for a in ((bp.get("aliases") or {}).get(hero) or [])
+        if len(str(a).strip()) >= 2
+    ]
+    if any(k in body for k in keys):
+        return []
+    return [
+        f"本章正文未出现规划主角名「{hero}」（含别名 { '、'.join(keys[1:]) }）"
+        if len(keys) > 1 else
+        f"本章正文未出现规划主角名「{hero}」——若正文里换了别的名字，请统一回规划里的名字"
+    ]
 
 
 def check_chapter_story_adherence(body: str, bp: dict, chapter_number: int) -> list[str]:
