@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Loader2, Workflow, X } from 'lucide-react';
-import { listPromptTemplates, type PromptTemplateItem } from '../../../lib/api/promptTemplates';
+import { listPromptTemplates, type PromptTemplateItem } from '../../lib/api/promptTemplates';
 
 /**
  * 流程模板选择器（对标白梦/蛙蛙的「工作流模板」）。
