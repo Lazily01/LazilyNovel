@@ -10,7 +10,6 @@ export * from './refs';
 export * from './outlines';
 export * from './generalDrafts';
 export * from './goals';
-export * from './audio';
 export * from './market';
 export * from './craft';
 export * from './storyDrafts';
