@@ -881,3 +881,23 @@ h1, h2, h3, h4 {
 .pm-md th, .pm-md td { border: 1px solid var(--c-border); padding: 6px 8px; text-align: left; }
 .pm-md tr:nth-child(even) td { background: #fdfbf6; }
 .pm-md blockquote { border: 1px solid #eadbc5; background: #fdf8ee; padding: 8px 12px; border-radius: 8px; font-size: 11.5px; margin: 6px 0; }
+
+/* ─────────────────────────────────────────────
+   桌面端专用（产品明确不适配手机）
+   ─ 窄视口下不折叠成移动布局：保持桌面布局 + 横向滚动，
+     否则在窄窗口/移动视口里整套工作台会塌成一列。
+   ─ 这也是「预览一直是手机端」的根因：viewport 是 width=device-width，
+     Tailwind 断点据窄宽度走了移动分支。
+───────────────────────────────────────────── */
+:root {
+  --desktop-min-width: 1180px;
+}
+html, body {
+  min-width: var(--desktop-min-width);
+}
+body {
+  overflow-x: auto;
+}
+#root {
+  min-width: var(--desktop-min-width);
+}

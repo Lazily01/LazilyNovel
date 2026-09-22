@@ -513,6 +513,33 @@ async def send_message(
     if body.quote:
         system_prompt += f"\n\n【作者选中的引用片段】\n{body.quote}"
 
+    # 用量归属（2026-09-22）：在**请求入口**声明本章归属 —— 工具内部设置
+    # contextvar 在 agent/HTTP 链路里传不到 LLM 调用所在的任务（实测归属为 None，
+    # 写作链路 89/95 章没有成本归属的根因之一）。入口设置后，本轮所有调用
+    # （agent 决策 + 写章 + 修订 + 检查）都归到这一章头上。
+    try:
+        import re as _re
+
+        from app.services.usage_tracker import UsageScope, usage_scope_ctx
+
+        m = _re.search(r"第\s*(\d+)\s*[章集]", body.content or "")
+        target_ch = int(m.group(1)) if m else None
+        if target_ch is None:
+            from shared.models.chapter import Chapter as _Ch
+
+            last = (
+                db.query(_Ch.chapter_number)
+                .filter(_Ch.story_id == conv.story_id)
+                .order_by(_Ch.chapter_number.desc())
+                .first()
+            )
+            if "写" in (body.content or "") or "继续" in (body.content or ""):
+                target_ch = (last[0] + 1) if last else 1
+        if target_ch:
+            usage_scope_ctx.set(UsageScope(story_id=conv.story_id, chapter_number=target_ch))
+    except Exception:  # noqa: BLE001 归属失败不影响对话
+        pass
+
     from app.services.conversation_tools import tools_for_message
 
     agent = create_agent(
