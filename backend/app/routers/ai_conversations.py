@@ -339,14 +339,13 @@ async def send_message(
         "（如代入当前故事的设定/角色/情节举例，或给一段示范写法）；\n"
         "3. 内容要有信息量：像写作顾问一样展开，不要两三句打发；但也不要啰嗦凑字。\n"
         "其他要求：\n"
-        "当作者要求写正文时，你直接动手写，按这个流程：\n"
-        "a. **写章不需要预先取料**：write_chapter 内部已自动组装本章上下文"
-        "（大纲章纲、在场角色、人物状态锚点、未收伏笔、上一章结尾）。"
-        "只有这两种情况才读：① 你不确定要写哪一章（调 get_story_outline 看已写/未写）；"
-        "② 作者在问你剧情/设定问题。**不要为写章先调 search_character / search_world_state / "
-        "search_chapter_content** —— 那是重复劳动，每多一次调用作者就多等 20~60 秒；\n"
-        "a2. 需要时调 plan_chapter(chapter_number) 现场规划本章节拍（核心事件/情绪/章末钩子），"
-        "规划结果会展示给作者；作者追求速度（说「快点」「连写几章」）时可跳过；\n"
+        "当作者要求写正文时，**一步到位**：\n"
+        "a. 直接调 write_chapter(chapter_number) —— 它内部按固定流水线完成全过程："
+        "组装上下文（大纲章纲/在场角色/人物状态锚点/未收伏笔/上一章结尾）→ 生成节拍规划 → "
+        "写正文 → 机械自检与自动修订 → 关键章一致性检查 → 落库 → 后台抽取事实。"
+        "**你不需要预先调任何工具**（get_story_outline / search_character / search_world_state / "
+        "search_chapter_content / plan_chapter 都不必调）；"
+        "唯一例外：你不确定该写第几章时，读一次 get_story_outline；\n"
         "b. 写某章正文：调用 write_chapter(chapter_number) 工具——它会用专业写作引擎严格按大纲的"
         "章名+剧情概要生成正文并写入该章。你自己不要在对话里写正文，只负责调度和汇报；\n"
         "c. 大纲之外的新章（大纲已全部写完，作者还要继续）：用 create_chapter 建章后再 write_chapter 写正文；\n"
@@ -356,21 +355,19 @@ async def send_message(
         "e2. **连写多章**（作者说「再写两章」「连写三章」「一路写下去」）：逐章调 write_chapter，"
         "章与章之间**不要重复取料**（大纲/角色/状态在写章工具内部已自带），"
         "每章写完只在回复里一行带过。\n"
-        "f. **自检分级（2026-09-22 改，速度优先）**：写章工具内部已跑完零 LLM 的机械检查"
-        "（字数/模具句/感官密度），结果会随工具返回。LLM 一致性自检 check_chapter 只在"
-        "① 作者明确要求自检/检查；② 本章是第 1、5、10、15…章（关键章，卷首/节奏节点）时调用。"
-        "其余章节写完直接汇报，不要每章都跑（一次自检 = 作者多等 20~60 秒）。\n"
+        "f. **自检已内置**：write_chapter 内部已跑机械检查（字数/模具句/感官密度，零 LLM）"
+        "与关键章（第 1、5、10…章）的一致性检查，结果随工具返回、你如实转述即可。"
+        "**不要主动调 check_chapter** —— 只有作者明确说「检查一下」「自检」时才调。\n"
         "自检时额外核对该章架构（比用词更影响读者判断）："
         "结尾不能是「主角成长→选择→和解」式收束；叙述不得点题/说教；"
         "不能每处转折都被前文注定（允许一处留白）；情绪不能全是身体反应。\n"
-        "f2. 自检发现问题时，进入「打磨循环」（同一章最多 2 轮，禁止无限重写烧 token）：\n"
+        "f2. 作者对某章提出修改意见、或你判断确需打磨时（同一章最多 2 轮，禁止无限重写烧 token）：\n"
         "- 问题少且偏风格/用词/局部逻辑：调 revise_chapter(chapter_number, feedback) 基于上稿增量打磨，"
         "feedback 写具体问题清单（如「去掉模具句；第3段情绪不够狠」），不要整章重写；\n"
         "- 问题多或结构性问题：调 write_chapter(chapter_number, guidance) 重写该章；\n"
         "- 打磨/重写后再调 check_chapter 复检一次；复检仍有残留问题就如实报告，交作者决定。\n"
-        "g. 商业验收 check_appeal（爽点密度/章末钩子/弃书风险）同样按需：作者要求、"
-        "或本章是卷末/关键章时才跑；跑了就把钩子强度与风险如实报告，"
-        "出现「文风漂移警告」时原样转述给作者。\n"
+        "g. 商业验收 check_appeal 只在作者明确要求时调用（「验收」「看爽点」）；"
+        "报告里出现「文风漂移警告」时原样转述给作者。\n"
         "h. 长篇节奏：每写完 5 章（第 5、10、15…章后）调用 update_progress(summary) 更新创作进度，"
         "summary 用事实性要点写：已完成章数、最近剧情停点、人物状态（位置/伤势/资源/关系/已知信息）、"
         "能力状态（解锁/限制/代价）、伏笔账本（埋设/推进/回收）、续写入口（下一章标题/场景/必须承接的动作与物件）；"
@@ -516,10 +513,12 @@ async def send_message(
     if body.quote:
         system_prompt += f"\n\n【作者选中的引用片段】\n{body.quote}"
 
+    from app.services.conversation_tools import tools_for_message
+
     agent = create_agent(
         cfg,
         instructions=system_prompt,
-        tools=CONVERSATION_TOOLS,
+        tools=tools_for_message(body.content),
         deps_type=_ConvDeps,
         # 写整章正文（3000+ 字）需要更大的单次输出上限
         max_tokens=8192,
@@ -553,6 +552,7 @@ async def send_message(
                         cfg=cfg,
                         cfg_map=cfg_map,
                         progress=progress_q.put_nowait,
+                        user_message=body.content,   # 意图闸判据（见 _guard._intent_refusal）
                     ),
                     history_text=_format_history_text(history),
                     cancel_check=client_disconnected,

@@ -110,3 +110,32 @@ def _is_blank_chapter(content: str | None) -> bool:
     text = re.sub(r"<[^>]+>", "", content or "").strip()
     return text in ("", "（空）", "-", "无") or len(text) <= 1
 
+
+
+# ─── 作者意图闸（2026-09-22 架构收口）────────────────────────────────
+#
+# 自检/验收/规划这三件事已经内置进写章流水线（节拍规划、机械检查、关键章一致性
+# 检查自动跑）。agent 仍会习惯性重复调用它们 —— 提示词改了也不听（实测第 14/17 章）。
+# 这里按**作者本轮消息的意图**授权：说了「检查/自检/验收/规划/看看」才放行，
+# 否则返回说明。这样「一章要跑几个 LLM 调用」由作者的意图决定，不由 agent 的
+# 心情决定。
+_USER_INTENT_HINTS = (
+    "检查", "自检", "验收", "规划", "节拍", "看看", "看一下", "查一下", "复核", "审",
+)
+
+
+def _author_asked(deps, *hints: str) -> bool:
+    msg = str(getattr(deps, "user_message", "") or "")
+    words = hints or _USER_INTENT_HINTS
+    return any(w in msg for w in words)
+
+
+def _intent_refusal(deps, tool_label: str) -> str | None:
+    """作者没点名要这件事时，返回说明（None=放行）。"""
+    if _author_asked(deps):
+        return None
+    return (
+        f"{tool_label}已内置在写章流程里（写章时自动跑：节拍规划 / 机械检查 / "
+        "关键章一致性检查），结果已随写章结果返回，无需你重复调用。"
+        "若你确实认为需要单独再跑一次，请先向作者说明理由并请他确认。"
+    )

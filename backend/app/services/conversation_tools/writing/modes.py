@@ -175,6 +175,47 @@ class _ProseMode:
             except Exception:  # noqa: BLE001 账本失败不影响写作
                 pass
 
+        # ── 架构收口（2026-09-22）：LLM 一致性检查收进流水线 ──
+        # 此前由 agent 每章调 check_chapter（+20~60s/章 + 一个往返）；现在分级：
+        # 第 1 章与每 5 章（节奏节点）自动跑，发现问题用同一套修订闭环修一轮；
+        # 其余章省掉。作者明确要求时仍可单独调 check_chapter。
+        if chapter_number == 1 or chapter_number % 5 == 0:
+            try:
+                from src.services.consistency_service import (
+                    check_chapter_consistency,
+                    load_world_state,
+                )
+
+                _ws = await load_world_state(str(ctx.deps.story_id))
+                findings = await check_chapter_consistency(body, _ws)
+                _issues = [
+                    str(f.get("issue") or f.get("description") or f)[:120]
+                    for f in (findings or [])[:5]
+                ]
+                if _issues:
+                    from app.services.chapter_writer import revise_chapter_body
+                    from app.services.style_baseline import paired_drift
+
+                    fixed = await revise_chapter_body(
+                        cfg, body, [f"一致性：{x}" for x in _issues],
+                        chapter_title=title,
+                        style_baseline=info.get("style_baseline", ""),
+                    )
+                    _drift = paired_drift(body, fixed) if fixed else None
+                    _ok = bool(fixed) and fixed != body and (
+                        _drift is None or _drift <= 0.18
+                    )
+                    if _ok:
+                        body = fixed
+                    quality_note += (
+                        f"；一致性检查 {len(findings)} 处"
+                        + ("（已自动修订一轮）" if _ok else "（保留原稿，如实报告）")
+                    )
+                else:
+                    quality_note += "；一致性检查通过"
+            except Exception as exc:  # noqa: BLE001 检查失败不阻塞写作
+                logger.warning("流水线一致性检查跳过/失败: %s", exc)
+
         # 连续性自检（零 LLM）：对照蓝图，本章该埋/该收的伏笔是否真的写了
         consistency_warnings: list[str] = []
         try:
