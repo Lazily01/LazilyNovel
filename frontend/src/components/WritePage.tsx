@@ -136,7 +136,7 @@ export default function WritePage({
     if (task.storyId !== story.id) return;
     chatAutoSendRef.current = true;
     lsRemove(LS_KEYS.pendingChatGen);
-    setAutoSendChat(task.message || '请按作品大纲撰写第1章正文。');
+    setAutoSendChat(task.message || '请写第1章正文');
     setAiAssistantOpen(true);
   }, [story.id, setAutoSendChat]);
   const aiWriter = useAIWriter(getEditor);

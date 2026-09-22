@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.core.background import spawn
 from app.core.logging import get_logger
-from app.deps import get_current_user, get_db, get_text_config
+from app.deps import get_current_user, get_db, get_plan_config, get_text_config
 from app.exceptions import BadRequest, UpstreamError
 from shared.models.user import User
 from app.services import market_service
@@ -115,7 +115,7 @@ async def get_book(book_id: str, chapters: int = 3, force: bool = False):
 @router.post("/dissect")
 async def dissect_book(
     body: DissectIn,
-    cfg: TextModelConfig = Depends(get_text_config),
+    cfg: TextModelConfig = Depends(get_plan_config),
     user: User = Depends(get_current_user),
 ):
     """拆解标杆书（后台任务）：立即返回 task_id，完成后任务 result.dissection。"""
@@ -166,7 +166,7 @@ async def dissect_book(
 @router.post("/candidates")
 async def generate_candidates(
     body: CandidatesIn,
-    cfg: TextModelConfig = Depends(get_text_config),
+    cfg: TextModelConfig = Depends(get_plan_config),
     user: User = Depends(get_current_user),
 ):
     """生成新书设定候选（后台任务）：立即返回 task_id，完成后任务 result.candidates。"""
@@ -254,7 +254,7 @@ async def generate_candidates(
 @router.post("/create-story")
 async def create_story_from_candidate(
     body: CreateStoryIn,
-    cfg: TextModelConfig = Depends(get_text_config),
+    cfg: TextModelConfig = Depends(get_plan_config),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
