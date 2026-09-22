@@ -13,7 +13,19 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-BACKEND_DIR = Path(__file__).resolve().parent.parent.parent  # backend/
+# backend/ 目录（本文件在 backend/shared/config.py，故上溯两级）。
+#
+# ⚠️ 2026-09-22 修正一处静默偏移：本模块原先物理在 `app/core/config.py`（上溯三级），
+# 按 ADR-0001 下沉到 `shared/` 后少了一层，`parents[3]` 从此指向**仓库根**
+# （LazilyNovel/）而不是 backend/ —— 三处后果全都不报错、只表现为「东西不见了」：
+#   · storage_local_root 变成仓库根的 manga_outputs（空目录）→ 封面/出图全 404，
+#     而真实的 6.6MB 图片一直躺在 backend/manga_outputs；新上传还会写进那个空目录；
+#   · TASKS_DIR 变成仓库根的 .tasks → 任务账本按时间劈成两半（backend/.tasks 100 个
+#     / 仓库根 .tasks 20 个，互不可见）；
+#   · env_file 变成仓库根的 .env（不存在）→ backend/.env 从未被加载。
+# 判据：BACKEND_DIR 必须满足 (BACKEND_DIR / "main.py").exists()，有测试守着
+# （tests/test_config_paths.py）。
+BACKEND_DIR = Path(__file__).resolve().parent.parent  # backend/
 
 
 class Settings(BaseSettings):
