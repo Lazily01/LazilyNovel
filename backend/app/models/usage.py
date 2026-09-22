@@ -39,6 +39,12 @@ class UsageLog(Base):
     )
     cost_estimate_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
+    # 「这次调用在干什么」：draft / revise / check / assist / chat（见 usage_tracker.usage_purpose）。
+    # 章节级归属只能回答「这章花了多少」，分不出钱和时间花在写、改、还是查上。
+    purpose: Mapped[str | None] = mapped_column(String(24), nullable=True, index=True)
+    # 一次调用的墙钟耗时（含内部重试与退避）。空值 = 迁移前的历史行。
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     success: Mapped[bool] = mapped_column(default=True, nullable=False)
     error: Mapped[str | None] = mapped_column(String(255), nullable=True)
 

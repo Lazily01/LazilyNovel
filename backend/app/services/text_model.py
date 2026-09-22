@@ -13,7 +13,11 @@
 """
 from __future__ import annotations
 
+import contextvars
+import functools
+import inspect
 import json
+import time
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from urllib.parse import urlparse
@@ -546,6 +550,121 @@ def _extract_json_array(raw: str) -> list:
         raise UpstreamError("Scene split response did not contain a valid JSON array") from exc
 
 
+# ─── 用量记录（成本可视化数据源，失败静默） ──────────────
+# 一次「逻辑调用」= 从进入调度器到它返回/抛错，内部重试与退避都算在内 —— 作者等的
+# 就是这段墙钟时间。起点存在 contextvar 里，由 _usage_accounted 设置，收尾记录时读。
+_call_started_ctx: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "llm_call_started", default=None
+)
+
+
+def _elapsed_ms() -> int | None:
+    started = _call_started_ctx.get()
+    if started is None:
+        return None
+    return max(0, int((time.monotonic() - started) * 1000))
+
+
+def _cfg_of(args: tuple, kwargs: dict) -> TextModelConfig | None:
+    for value in (*args, *kwargs.values()):
+        if isinstance(value, TextModelConfig):
+            return value
+    return None
+
+
+def _usage_accounted(fn):
+    """给调度器加「耗时 + 失败记账」。
+
+    成功路径不改：耗时由 _record_usage 从 contextvar 读出来，跟 token 记在同一行。
+    失败路径补一行 success=False（含错误摘要与耗时）——上游 429/5xx、超时、空正文
+    此前只在日志里留一行 warning，账面上完全看不见。
+
+    嵌套调用只由最外层记账（顶层才拿到 token）：流式 400 退避会递归调自己，
+    两层都记就会把一次失败记成两条。被打断（GeneratorExit / CancelledError）不算
+    失败——那是用户或上层主动停的，记成失败会把「我手动停了」混进失败率。
+    """
+    is_gen = inspect.isasyncgenfunction(fn)
+
+    def _begin() -> contextvars.Token | None:
+        if _call_started_ctx.get() is not None:
+            return None  # 已在一次调用的计时里，内层不另起表
+        return _call_started_ctx.set(time.monotonic())
+
+    def _end(token: contextvars.Token | None) -> None:
+        if token is not None:
+            _call_started_ctx.reset(token)
+
+    def _fail(token: contextvars.Token | None, args: tuple, kwargs: dict, exc: Exception) -> None:
+        if token is None:
+            return  # 内层：交给最外层记，避免一次失败记两条
+        cfg = _cfg_of(args, kwargs)
+        if cfg is None:
+            return
+        from app.services.usage_tracker import record_usage
+
+        record_usage(
+            provider=cfg.display_name or cfg.protocol,
+            model=cfg.model,
+            prompt_tokens=0,
+            completion_tokens=0,
+            duration_ms=_elapsed_ms(),
+            success=False,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+
+    if is_gen:
+        @functools.wraps(fn)
+        async def agen_wrapper(*args, **kwargs):
+            token = _begin()
+            try:
+                async for chunk in fn(*args, **kwargs):
+                    yield chunk
+            except Exception as exc:  # noqa: BLE001 记账后原样抛出
+                _fail(token, args, kwargs, exc)
+                raise
+            finally:
+                _end(token)
+
+        return agen_wrapper
+
+    @functools.wraps(fn)
+    async def coro_wrapper(*args, **kwargs):
+        token = _begin()
+        try:
+            return await fn(*args, **kwargs)
+        except Exception as exc:  # noqa: BLE001 记账后原样抛出
+            _fail(token, args, kwargs, exc)
+            raise
+        finally:
+            _end(token)
+
+    return coro_wrapper
+
+
+def _record_usage(cfg: TextModelConfig, prompt_tokens: int, completion_tokens: int) -> None:
+    if prompt_tokens + completion_tokens <= 0:
+        return
+    from app.services.usage_tracker import record_usage
+
+    record_usage(
+        provider=cfg.display_name or cfg.protocol,
+        model=cfg.model,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        duration_ms=_elapsed_ms(),
+    )
+
+
+def _record_usage_from_openai(cfg: TextModelConfig, usage: dict | None) -> None:
+    if not usage:
+        return
+    _record_usage(
+        cfg,
+        usage.get("prompt_tokens") or 0,
+        usage.get("completion_tokens") or 0,
+    )
+
+
 # ─── 流式重试 ────────────────────────────────────────
 _STREAM_RETRIES = 2
 _STREAM_RETRY_DELAY = 2.0
@@ -556,6 +675,7 @@ _COMPLETE_RETRIES = 2
 _COMPLETE_BACKOFF = (0.5, 1.5)
 
 
+@_usage_accounted
 async def _stream_chat_completions(
     payload: dict,
     cfg: TextModelConfig,
@@ -703,31 +823,10 @@ async def _stream_chat_completions(
     raise UpstreamError(f"上游连接中断（已重试 {_STREAM_RETRIES} 次）: {last_exc}")
 
 
-# ─── 用量记录（成本可视化数据源，失败静默） ──────────────
-def _record_usage(cfg: TextModelConfig, prompt_tokens: int, completion_tokens: int) -> None:
-    if prompt_tokens + completion_tokens <= 0:
-        return
-    from app.services.usage_tracker import record_usage
-
-    record_usage(
-        provider=cfg.display_name or cfg.protocol,
-        model=cfg.model,
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
-    )
-
-
-def _record_usage_from_openai(cfg: TextModelConfig, usage: dict | None) -> None:
-    if not usage:
-        return
-    _record_usage(
-        cfg,
-        usage.get("prompt_tokens") or 0,
-        usage.get("completion_tokens") or 0,
-    )
 
 
 # ─── 非流式调用（大纲分析等短任务） ──────────────────
+@_usage_accounted
 async def _complete_with_payload(
     payload: dict,
     cfg: TextModelConfig,

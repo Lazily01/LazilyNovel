@@ -124,25 +124,29 @@ async def revise_with_feedback(
     if not fb:
         return body
     try:
-        raw = await complete_chat(
-            [
-                {"role": "system", "content": _REVISE_FEEDBACK_SYSTEM},
-                {
-                    "role": "user",
-                    "content": (
-                        f"章名：《{chapter_title}》\n\n"
-                        f"作者意见：\n{fb[:2000]}\n\n"
-                        + (f"{style_baseline}\n\n" if style_baseline else "")
-                        + f"上稿正文：\n{body}"
-                    ),
-                },
-            ],
-            cfg,
-            timeout=300,
-            max_tokens=LONG_FORM_MAX_TOKENS,
-            # 按作者意见修订同样是散文改写，关思考（理由见 stream_chapter_body 处的实测注释）
-            disable_reasoning=True,
-        )
+        from app.services.usage_tracker import usage_purpose
+
+        # 成本可视化：这次调用算「按意见改」，与「写」分开记账
+        with usage_purpose("revise"):
+            raw = await complete_chat(
+                [
+                    {"role": "system", "content": _REVISE_FEEDBACK_SYSTEM},
+                    {
+                        "role": "user",
+                        "content": (
+                            f"章名：《{chapter_title}》\n\n"
+                            f"作者意见：\n{fb[:2000]}\n\n"
+                            + (f"{style_baseline}\n\n" if style_baseline else "")
+                            + f"上稿正文：\n{body}"
+                        ),
+                    },
+                ],
+                cfg,
+                timeout=300,
+                max_tokens=LONG_FORM_MAX_TOKENS,
+                # 按作者意见修订同样是散文改写，关思考（理由见 stream_chapter_body 处的实测注释）
+                disable_reasoning=True,
+            )
         revised = _strip_code_fence(raw)
         return revised if len(revised) >= 200 else body
     except Exception as exc:
@@ -217,6 +221,7 @@ def build_revise_user_prompt(
     body: str,
     style_baseline: str = "",
     target_words: int | None = None,
+    extra_instruction: str = "",
     max_failures: int = 8,
 ) -> str:
     """修订请求的用户提示词（纯函数，便于测「字数口径有没有传到位」）。
@@ -228,6 +233,10 @@ def build_revise_user_prompt(
     """
     parts = [f"章名：《{chapter_title}》", "", "检查意见："]
     parts += [f"- {f}" for f in failures[:max_failures]]
+    if extra_instruction:
+        # 交付契约的定向指令（补章纲事件/埋回收伏笔/统一主角名…）——
+        # 比「- 某条不达标」更可执行，且明确允许为它腾地方（可压缩次要段落）。
+        parts += ["", "【本次定向修改要求（优先满足）】", extra_instruction]
     if target_words:
         lo, hi = target_words - 200, target_words + 200
         parts += [
@@ -253,31 +262,37 @@ async def revise_chapter_body(
     chapter_title: str,
     style_baseline: str = "",
     target_words: int | None = None,
+    extra_instruction: str = "",
 ) -> str:
     """按机械检查意见修订正文（去模具句/补感知/调字数），失败返回原稿。"""
     from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
 
     try:
-        raw = await complete_chat(
-            [
-                {"role": "system", "content": _REVISE_SYSTEM},
-                {
-                    "role": "user",
-                    "content": build_revise_user_prompt(
-                        chapter_title=chapter_title,
-                        failures=failures,
-                        body=body,
-                        style_baseline=style_baseline,
-                        target_words=target_words,
-                    ),
-                },
-            ],
-            cfg,
-            timeout=300,
-            max_tokens=LONG_FORM_MAX_TOKENS,
-            # 修订也是散文改写，同样关思考（理由见 stream_chapter_body 处的实测注释）
-            disable_reasoning=True,
-        )
+        from app.services.usage_tracker import usage_purpose
+
+        # 成本可视化：自动修（机械意见/一致性意见）与首次落稿分开记账
+        with usage_purpose("revise"):
+            raw = await complete_chat(
+                [
+                    {"role": "system", "content": _REVISE_SYSTEM},
+                    {
+                        "role": "user",
+                        "content": build_revise_user_prompt(
+                            chapter_title=chapter_title,
+                            failures=failures,
+                            body=body,
+                            style_baseline=style_baseline,
+                            extra_instruction=extra_instruction,
+                            target_words=target_words,
+                        ),
+                    },
+                ],
+                cfg,
+                timeout=300,
+                max_tokens=LONG_FORM_MAX_TOKENS,
+                # 修订也是散文改写，同样关思考（理由见 stream_chapter_body 处的实测注释）
+                disable_reasoning=True,
+            )
         revised = _strip_code_fence(raw)
         return revised if len(revised) >= 200 else body
     except Exception as exc:
@@ -395,16 +410,19 @@ async def generate_chapter_beats(
         # 流式生成（模型无关）：慢模型/思考型模型也能吐完，不受单次超时限制；
         # 与写正文同接口，不依赖任何模型专属参数（如「关思考」）。
         chunks: list[str] = []
-        async for delta in stream_with_system(
-            [{"role": "user", "content": user_content}],
-            cfg,
-            system_prompt=_BEATS_SYSTEM,
-            timeout=300,
-            max_tokens=1500,
-            # 节拍卡是几百字的结构化 JSON，推理思考纯属浪费
-            disable_reasoning=True,
-        ):
-            chunks.append(delta)
+        from app.services.usage_tracker import usage_purpose
+
+        with usage_purpose("draft"):
+            async for delta in stream_with_system(
+                [{"role": "user", "content": user_content}],
+                cfg,
+                system_prompt=_BEATS_SYSTEM,
+                timeout=300,
+                max_tokens=1500,
+                # 节拍卡是几百字的结构化 JSON，推理思考纯属浪费
+                disable_reasoning=True,
+            ):
+                chunks.append(delta)
         return "".join(chunks)
 
     # 失败重试一次：同调用直接再试一次，仍失败才降级直写（绝不阻断主流程）。
@@ -530,6 +548,7 @@ async def stream_chapter_body(
     mode_rules: str = "",
     literary: bool = False,
     target_words: int | None = None,
+    contract_block: str = "",
     on_chunk=None,
     run_quality_gate: bool = True,
 ) -> str:
@@ -563,6 +582,10 @@ async def stream_chapter_body(
             f"【本章目标字数：{target_words} 字（允许 {max(target_words - 200, 1)}~{target_words + 200} 字）】\n"
             "剧情量不足就借入下一拍的事件写满，不要用环境描写、回忆、设定解释或重复心理活动注水；不要写不足。"
         )
+    if contract_block:
+        # 交付清单紧挨着客观要求放（剧情/字数之后、节拍卡之前）：写手一开始就知道
+        # 这章会被逐条核对什么，而不是写完才发现钩子/伏笔/出场纪律没落实。
+        parts.append(contract_block)
     if is_first_chapter:
         if literary:
             # 文学模式不用黄金三章：改用建置与激励事件的文学开局要求
@@ -611,22 +634,26 @@ async def stream_chapter_body(
     )
 
     collected: list[str] = []
-    async for delta in stream_with_system(
-        [{"role": "user", "content": user_content}],
-        cfg,
-        system_prompt=system,
-        timeout=300,
-        # max_tokens 沿用 LONG_FORM_MAX_TOKENS 占位：章节目标字数可达 20000 字，按中文
-        # 1~2 token/字估算需 ~20000-40000 token，收紧到 16384 会截断长章，故不动。
-        max_tokens=LONG_FORM_MAX_TOKENS,
-        # 正文是散文，不需要推理：实测同模型同提示同字数，开思考 51.6s / 关思考 12.0s（4.3×），
-        # 文本质量相当（关掉后动作+对话更干脆）。端点不允许关思考时会自动降级为
-        # 「省略参数 + 限定预算」——见 text_model._apply_thinking_policy。
-        disable_reasoning=True,
-    ):
-        collected.append(delta)
-        if on_chunk:
-            on_chunk(delta)
+    from app.services.usage_tracker import usage_purpose
+
+    # 成本可视化：这是「写正文」，整章耗时最长的那一次调用（含内部重试与退避）
+    with usage_purpose("draft"):
+        async for delta in stream_with_system(
+            [{"role": "user", "content": user_content}],
+            cfg,
+            system_prompt=system,
+            timeout=300,
+            # max_tokens 沿用 LONG_FORM_MAX_TOKENS 占位：章节目标字数可达 20000 字，按中文
+            # 1~2 token/字估算需 ~20000-40000 token，收紧到 16384 会截断长章，故不动。
+            max_tokens=LONG_FORM_MAX_TOKENS,
+            # 正文是散文，不需要推理：实测同模型同提示同字数，开思考 51.6s / 关思考 12.0s（4.3×），
+            # 文本质量相当（关掉后动作+对话更干脆）。端点不允许关思考时会自动降级为
+            # 「省略参数 + 限定预算」——见 text_model._apply_thinking_policy。
+            disable_reasoning=True,
+        ):
+            collected.append(delta)
+            if on_chunk:
+                on_chunk(delta)
 
     raw_body = _strip_code_fence("".join(collected))
 

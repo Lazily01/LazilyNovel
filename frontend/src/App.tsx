@@ -158,6 +158,7 @@ function App() {
       onRenameChapter={ch.handleRenameChapter}
       onDeleteChapter={ch.handleDeleteChapterFromTree}
       onReplaceApplied={handleReplaceApplied}
+      onChapterRepaired={(chapterId) => void handleReplaceApplied([chapterId])}
       creating={ch.creatingChapter}
     />
   );

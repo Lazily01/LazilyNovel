@@ -35,8 +35,14 @@ class _ProseMode:
         from app.services.chapter_writer import stream_chapter_body
         from app.services.mode_rules import get_mode_rules, is_literary_platform
 
-        # 成本可视化：标记后续所有 LLM 调用归属于本章
-        usage_scope_ctx.set(UsageScope(story_id=ctx.deps.story_id, chapter_number=chapter_number))
+        # 成本可视化：标记后续所有 LLM 调用归属于本章（用途先按「写」，自动修订处再收窄）
+        usage_scope_ctx.set(
+            UsageScope(
+                story_id=ctx.deps.story_id,
+                chapter_number=chapter_number,
+                purpose="draft",
+            )
+        )
         platform = await _bible_platform(ctx.deps.story_id)
 
         # 两段式写作：先立节拍卡（时间/人物信息权限/道具状态/因果链锁定），
@@ -48,9 +54,23 @@ class _ProseMode:
             guidance=guidance,
         )
 
+        # 交付契约：节拍卡就绪后补上「章末钩子」项，然后把清单注入写手提示词 ——
+        # 写手一开始就知道这章要交什么（此前钩子/禁止提前/出场纪律只写在后半段锚点里，
+        # 且从不在写后被核对）。
+        from app.services.chapter_contract import (
+            check_contract,
+            render_for_writer,
+            summarize as summarize_contract,
+            with_beats,
+        )
+
+        contract = with_beats(info["contract"], beats) if info.get("contract") else None
+        contract_block = render_for_writer(contract) if contract else ""
+
         body = await stream_chapter_body(
             cfg,
             chapter_title=title,
+            contract_block=contract_block,
             chapter_summary=info["summary"],
             style_note=info["style_note"],
             style_profile=info["style_profile"],
@@ -89,20 +109,47 @@ class _ProseMode:
         # 就修；现在「值不值得修」交给 should_attempt_revision（硬伤 / 表达层批量），
         # 这里只留每章最多几轮 + 一次修订最多带几条意见。
         _REVISE_MAX_ITEMS = 6    # 问题太多时一次定向修订修不干净，改为只报告
-        _REVISE_MAX_ROUNDS = 2   # 每章最多两轮（进入循环才计）
 
         from app.services.chapter_quality import (
             TEMPLATE_PATTERN,
+            QualityItem,
             accept_revision,
             check_chapter_quality_items,
             severity_rank,
             should_attempt_revision,
         )
+        from app.services.chapter_tier_b import (
+            ChapterBudget,
+            author_asked_for_check,
+            semantic_check_reason,
+        )
         from app.services.chapter_writer import revise_chapter_body
+
+        # 本章 LLM 额度：机械修订闭环与 Tier B 语义修复共用一个计数器，
+        # 于是「修→检→再修」的天花板可算（见 chapter_tier_b 的预算说明）。
+        budget = ChapterBudget()
 
         target = await _bible_word_count(ctx.deps.story_id)
         hero = info["protagonist_name"]
-        _m1, items1 = check_chapter_quality_items(body, hero=hero, target=target)
+
+        def _pending(text: str):
+            """本章「还差什么」= 交付契约未达标项 + 机械指纹项（零 LLM）。
+
+            字数由契约判（`target=None` 传给机械检查，避免同一条算两遍）。
+            这样写手拿到的清单、写后核对、修复路由用的是**同一份清单**。
+            """
+            items: list[QualityItem] = []
+            verdict = None
+            if contract is not None:
+                verdict = check_contract(text, contract)
+                items += [
+                    QualityItem(code=r.item_id, severity=r.severity, message=r.detail)
+                    for r in verdict if not r.ok
+                ]
+            _m, mech = check_chapter_quality_items(text, hero=hero, target=None)
+            return items + mech, verdict
+
+        items1, verdict1 = _pending(body)
         rank1 = severity_rank(items1)
         quality_note = ""
         drift_rejected: float | None = None  # 因文风漂移被拒的那次修订距离
@@ -110,6 +157,22 @@ class _ProseMode:
         accepted = False                     # 是否真的采纳了修订稿（旧台账写死了 False）
         accept_reason = ""
         best_items = items1
+        best_verdict = verdict1
+
+        # ── 零成本先修（2026-09-23）：整章主角名写岔这类硬伤，确定性替换就能解决，
+        # 没有任何理由为它花一次 LLM 修订。命中就替换，然后只重跑零成本核对；
+        # 修不掉的部分照样走下面的付费链路（省的是这一次调用，不是这一章的检查）。
+        from app.services.chapter_repair import deterministic_name_fix
+
+        _free_fixed = deterministic_name_fix(
+            body, [r for r in verdict1 if not r.ok] if verdict1 else [], contract
+        )
+        if _free_fixed is not None:
+            body, _free_note = _free_fixed
+            items1, verdict1 = _pending(body)
+            best_items, best_verdict = items1, verdict1
+            quality_note += f"；{_free_note}"
+
         if items1:
             worth, why = should_attempt_revision(items1, max_items=_REVISE_MAX_ITEMS)
             if not worth:
@@ -122,7 +185,8 @@ class _ProseMode:
                 best_body = body
                 current_body, current_items = body, items1
                 first_body = body  # 累计漂移的锚 = 初稿（此前只对上一稿比，改着改着离初稿多远无人知晓）
-                while rounds < _REVISE_MAX_ROUNDS:
+                # 每轮开修前先领额度：领不到就停（预算见 chapter_tier_b）。
+                while budget.take_repair():
                     revised = await revise_chapter_body(
                         cfg,
                         current_body,
@@ -134,7 +198,7 @@ class _ProseMode:
                     rounds += 1
                     if not revised or revised == current_body:
                         break  # 修订无变化：终止（防死循环）
-                    _m2, items2 = check_chapter_quality_items(revised, hero=hero, target=target)
+                    items2, verdict2 = _pending(revised)
                     # 文风配对漂移：同一章「修订前→修订后」的指纹距离。
                     # 这是唯一能当硬门槛的口径（跨章比较会混入内容差异，无法区分
                     # 漂移与正常波动——实测人工章节自身对同一基准就有 0.08~0.24）。
@@ -156,6 +220,7 @@ class _ProseMode:
                         current_body, current_items = revised, items2
                         if severity_rank(current_items) < severity_rank(best_items):
                             best_body, best_items = current_body, current_items
+                            best_verdict = verdict2
                             accepted, accept_reason = True, reason
                     else:
                         if ok and not drift_ok:
@@ -205,26 +270,52 @@ class _ProseMode:
                 pass
 
         # ── 架构收口（2026-09-22）：LLM 一致性检查收进流水线 ──
-        # 此前由 agent 每章调 check_chapter（+20~60s/章 + 一个往返）；现在分级：
-        # 第 1 章与每 5 章（节奏节点）自动跑，发现问题用同一套修订闭环修一轮；
-        # 其余章省掉。作者明确要求时仍可单独调 check_chapter。
-        if chapter_number == 1 or chapter_number % 5 == 0:
+        # 此前由 agent 每章调 check_chapter（+20~60s/章 + 一个往返）。
+        # 2026-09-23 P2：触发条件从「第 1 章 + 每 5 章」改成**按风险**（章号取模与风险无关：
+        # 卷末高潮章不查、平庸的第 5 章每次都查），判据与预算见 chapter_tier_b；
+        # 语义检查与机械修订闭环共用同一个额度计数器，超预算停在报告态。
+        _hard_left = severity_rank(best_items)[0]
+        _tier_b_reason = semantic_check_reason(
+            chapter_number=chapter_number,
+            hard_failed=_hard_left,
+            key_chapters=info.get("key_chapters") or (),
+            author_requested=author_asked_for_check(guidance),
+        )
+        if not budget.can_check():
+            quality_note += "；语义检查已用满本章预算（每章 1 次），未再查"
+        elif _tier_b_reason is None:
+            quality_note += "；语义检查按风险跳过（非关键章且机械自检无硬伤）"
+        else:
             try:
                 from src.services.consistency_service import (
                     check_chapter_consistency,
                     load_world_state,
                 )
 
+                budget.take_check()
                 _ws = await load_world_state(str(ctx.deps.story_id))
-                findings = await check_chapter_consistency(body, _ws)
+                # 查错的钱单独记「查」：否则它混进「写」，作者会以为正文越写越贵。
+                from app.services.usage_tracker import usage_purpose
+
+                with usage_purpose("check"):
+                    findings = await check_chapter_consistency(body, _ws)
                 _issues = [
                     str(f.get("issue") or f.get("description") or f)[:120]
                     for f in (findings or [])[:5]
                 ]
-                if _issues:
+                if not _issues:
+                    quality_note += f"；语义检查通过（触发：{_tier_b_reason}）"
+                elif not budget.can_repair():
+                    # 预算已用满：如实报告，不再自动修（作者可点「修这一章」）
+                    quality_note += (
+                        f"；语义检查发现 {len(findings)} 处矛盾，"
+                        f"但本章自动修复预算已用满，未自动修（触发：{_tier_b_reason}）"
+                    )
+                else:
                     from app.services.chapter_writer import revise_chapter_body
                     from app.services.style_baseline import paired_drift
 
+                    budget.take_repair()
                     fixed = await revise_chapter_body(
                         cfg, body, [f"一致性：{x}" for x in _issues],
                         chapter_title=title,
@@ -237,35 +328,21 @@ class _ProseMode:
                     if _ok:
                         body = fixed
                     quality_note += (
-                        f"；一致性检查 {len(findings)} 处"
+                        f"；语义检查 {len(findings)} 处（触发：{_tier_b_reason}）"
                         + ("（已自动修订一轮）" if _ok else "（保留原稿，如实报告）")
                     )
-                else:
-                    quality_note += "；一致性检查通过"
             except Exception as exc:  # noqa: BLE001 检查失败不阻塞写作
                 logger.warning("流水线一致性检查跳过/失败: %s", exc)
 
-        # 连续性自检（零 LLM）：对照蓝图，本章该埋/该收的伏笔是否真的写了
-        consistency_warnings: list[str] = []
-        try:
-            from app.core.database import SessionLocal
-            from app.services import blueprint_service
-            from app.services.blueprint_service import (
-                check_chapter_consistency,
-                check_chapter_names,
-                check_chapter_story_adherence,
-            )
-
-            with SessionLocal() as _db:
-                _bp = blueprint_service.get_story_blueprint(_db, ctx.deps.story_id)
-            if _bp:
-                consistency_warnings = check_chapter_consistency(body, _bp, chapter_number)
-                consistency_warnings += check_chapter_story_adherence(body, _bp, chapter_number)
-                consistency_warnings += check_chapter_names(body, _bp, chapter_number)
-        except Exception as exc:  # noqa: BLE001 自检失败不阻塞写作
-            logger.debug("连续性自检跳过: %s", exc)
-        if consistency_warnings:
-            quality_note += f"；蓝图对照：{'；'.join(consistency_warnings[:3])}"
+        # 交付验收（零 LLM）：契约逐条核对 —— 字数/章纲事件/伏笔/主角名/钩子/出场/
+        # 禁止提前/视角。此前这些散在三处（伏笔、章纲、主角名），且只警告不修；
+        # 现在与修订闭环共用同一份清单（_pending），并在写章结果里如实汇报。
+        contract_summary = summarize_contract(best_verdict) if best_verdict else None
+        if contract_summary and not contract_summary["ok"]:
+            quality_note += f"；交付清单未达标 {len(contract_summary['failed'])} 项（{contract_summary['line']}）"
+        # 预算用满 + 仍有未达标项：明确告诉作者「还能再修，但要你点」——报告态不留悬空
+        if best_items and not budget.can_repair():
+            quality_note += budget.exhausted_note()
 
         _commit_chapter_html(ctx, chapter_number, _content_to_html(body), unit=self.unit, title=title)
         _after_write_sync(ctx, chapter_number, kind="chapter")
@@ -303,8 +380,14 @@ class _ScriptMode:
 
         from app.core.database import SessionLocal
 
-        # 成本可视化：标记后续所有 LLM 调用归属于本集
-        usage_scope_ctx.set(UsageScope(story_id=ctx.deps.story_id, chapter_number=chapter_number))
+        # 成本可视化：标记后续所有 LLM 调用归属于本集（用途先按「写」）
+        usage_scope_ctx.set(
+            UsageScope(
+                story_id=ctx.deps.story_id,
+                chapter_number=chapter_number,
+                purpose="draft",
+            )
+        )
         with SessionLocal() as db:
             outline = load_script_outline(db, ctx.deps.story_id)
         if outline is None:

@@ -37,7 +37,13 @@ async def write_chapter(
     try:
         from app.services.usage_tracker import UsageScope, usage_scope_ctx
 
-        usage_scope_ctx.set(UsageScope(story_id=ctx.deps.story_id, chapter_number=chapter_number))
+        usage_scope_ctx.set(
+            UsageScope(
+                story_id=ctx.deps.story_id,
+                chapter_number=chapter_number,
+                purpose="draft",
+            )
+        )
     except Exception:  # noqa: BLE001 归属失败不影响写作
         pass
 

@@ -122,3 +122,86 @@ def test_record_usage_image_kind(db):
     ut.record_usage(provider="p", model="img-model", prompt_tokens=0, completion_tokens=1, kind=UsageKind.image)
     row = _logs(db)[0]
     assert row.kind == UsageKind.image
+
+
+def test_record_usage_persists_purpose_and_duration(db):
+    """用途与耗时落库：只有它们能让「这章为什么花了这么久」可回答。"""
+    ut.record_usage(
+        provider="p", model="m", prompt_tokens=10, completion_tokens=5,
+        purpose="draft", duration_ms=12_345,
+    )
+    row = _logs(db)[0]
+    assert row.purpose == "draft"
+    assert row.duration_ms == 12_345
+
+
+def test_scope_purpose_used_when_caller_omits_it(db):
+    token = ut.usage_scope_ctx.set(
+        ut.UsageScope(story_id=None, chapter_number=None, purpose="assist")
+    )
+    try:
+        ut.record_usage(provider="p", model="m", prompt_tokens=10, completion_tokens=5)
+    finally:
+        ut.usage_scope_ctx.reset(token)
+    assert _logs(db)[0].purpose == "assist"
+
+
+def test_explicit_purpose_beats_scope_purpose(db):
+    token = ut.usage_scope_ctx.set(
+        ut.UsageScope(story_id=None, chapter_number=None, purpose="draft")
+    )
+    try:
+        ut.record_usage(
+            provider="p", model="m", prompt_tokens=10, completion_tokens=5, purpose="revise"
+        )
+    finally:
+        ut.usage_scope_ctx.reset(token)
+    assert _logs(db)[0].purpose == "revise"
+
+
+def test_zero_token_failure_is_still_recorded(db):
+    """失败必须落库：上游 429/超时一个 token 都没吐，但作者的时间真花了。"""
+    ut.record_usage(
+        provider="p", model="m", prompt_tokens=0, completion_tokens=0,
+        success=False, error="UpstreamError: 429", duration_ms=4_000,
+    )
+    row = _logs(db)[0]
+    assert row.tokens == 0
+    assert row.success is False
+    assert row.error == "UpstreamError: 429"
+    assert row.duration_ms == 4_000
+
+
+def test_zero_token_success_is_not_recorded(db):
+    """对照组：没有计费意义的空成功行不落库（否则失败率与调用次数都会被稀释）。"""
+    ut.record_usage(
+        provider="p", model="m", prompt_tokens=0, completion_tokens=0,
+        success=True, duration_ms=4_000,
+    )
+    assert _logs(db) == []
+
+
+def test_usage_purpose_nests_and_restores():
+    """usage_purpose 只改用途、不动归属，且退出后恢复外层用途。"""
+    token = ut.usage_scope_ctx.set(
+        ut.UsageScope(story_id=7, chapter_number=3, purpose="draft")
+    )
+    try:
+        with ut.usage_purpose("revise"):
+            inner = ut.usage_scope_ctx.get()
+            assert inner.purpose == "revise"
+            assert (inner.story_id, inner.chapter_number) == (7, 3)  # 归属不变
+        assert ut.usage_scope_ctx.get().purpose == "draft"  # 退出即还原
+    finally:
+        ut.usage_scope_ctx.reset(token)
+
+
+def test_usage_purpose_works_without_scope(db):
+    """没有章节归属时也能标用途（例如无章节上下文的助手调用）。"""
+    assert ut.usage_scope_ctx.get() is None
+    with ut.usage_purpose("chat"):
+        scope = ut.usage_scope_ctx.get()
+        assert scope is not None
+        assert (scope.story_id, scope.chapter_number) == (None, None)
+        assert scope.purpose == "chat"
+    assert ut.usage_scope_ctx.get() is None

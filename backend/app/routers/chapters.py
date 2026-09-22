@@ -69,10 +69,17 @@ def chapter_usage(
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
 ):
-    """本章的 AI 用量与耗时（作者可见的「这一章花了多少」）。
+    """本章的 AI 用量与耗时（作者可见的「这一章花了多少、等了多久」）。
 
     数据源 usage_logs（按 chapter_id 归属，2026-09-22 起写作链路开始写入归属）。
-    耗时用该章最早/最晚一条记录的时间跨度近似——够回答「刚才那章等多久、花了多少」。
+    回答三个问题：
+    - 花了多少：tokens / cost_cents，并按用途（写 / 改 / 助手）拆开；
+    - 等了多久：llm_seconds 是各次调用耗时的**加总**（真实在等模型的时间，含内部重试），
+      seconds 是最早/最晚一条的墙钟跨度（含排队与落库，只作参考）；
+    - 卡在哪：failed_calls 与最慢一次调用。
+
+    duration_ms 是本轮新增字段，早于它的历史行没有耗时数据：timed_calls 给出
+    「有耗时数据的调用数」，前端据此避免把不完整的分母当成全部。
     """
     from app.models.usage import UsageLog
 
@@ -90,17 +97,53 @@ def chapter_usage(
         .all()
     )
     if not rows:
-        return {"chapter_number": chapter_number, "calls": 0, "tokens": 0,
-                "cost_cents": 0, "seconds": 0, "models": []}
+        return {
+            "chapter_number": chapter_number, "calls": 0, "failed_calls": 0,
+            "tokens": 0, "cost_cents": 0, "seconds": 0, "llm_seconds": 0,
+            "slowest_ms": 0, "timed_calls": 0, "models": [], "by_purpose": [],
+        }
+
     span = (rows[-1].created_at - rows[0].created_at).total_seconds()
+    timed = [int(r.duration_ms) for r in rows if r.duration_ms]
     return {
         "chapter_number": chapter_number,
+        # calls 现在是「调用总数」（含失败）：失败以前根本不落库，账面上看不见重试的代价
         "calls": len(rows),
+        "failed_calls": sum(1 for r in rows if not r.success),
         "tokens": sum(int(r.tokens or 0) for r in rows),
         "cost_cents": sum(int(r.cost_estimate_cents or 0) for r in rows),
         "seconds": int(span),
+        "llm_seconds": round(sum(timed) / 1000, 1),
+        "slowest_ms": max(timed) if timed else 0,
+        "timed_calls": len(timed),
         "models": sorted({r.model for r in rows if r.model}),
+        "by_purpose": _usage_by_purpose(rows),
     }
+
+
+def _usage_by_purpose(rows: list) -> list[dict]:
+    """把本章调用按用途归堆（写 / 改 / 查 / 助手 / 对话；历史行可能没有用途）。"""
+    buckets: dict[str, dict] = {}
+    for r in rows:
+        key = r.purpose or "unlabeled"
+        b = buckets.setdefault(
+            key,
+            {"purpose": key, "calls": 0, "failed": 0, "tokens": 0,
+             "cost_cents": 0, "duration_ms": 0, "timed_calls": 0},
+        )
+        b["calls"] += 1
+        if not r.success:
+            b["failed"] += 1
+        b["tokens"] += int(r.tokens or 0)
+        b["cost_cents"] += int(r.cost_estimate_cents or 0)
+        if r.duration_ms:
+            b["duration_ms"] += int(r.duration_ms)
+            b["timed_calls"] += 1
+    order = ["draft", "revise", "check", "assist", "chat", "unlabeled"]
+    return sorted(
+        buckets.values(),
+        key=lambda b: (order.index(b["purpose"]) if b["purpose"] in order else len(order)),
+    )
 
 
 @router.get("/chapters/{chapter_id}", response_model=ChapterOut)
@@ -139,7 +182,7 @@ def get_story_usage(
     db: Session = Depends(get_db),
 ):
     """全书 LLM 用量汇总：总计 + 按章明细 + 按天趋势（作品健康数据源）。"""
-    from sqlalchemy import func, select
+    from sqlalchemy import case, func, select
 
     from app.models.usage import UsageLog
 
@@ -152,12 +195,22 @@ def get_story_usage(
     ).one()
 
     per_chapter = [
-        {"chapter_id": cid, "tokens": int(t), "cost_estimate_cents": int(c)}
-        for cid, t, c in db.execute(
+        {
+            "chapter_id": cid,
+            "tokens": int(t),
+            "cost_estimate_cents": int(c),
+            "calls": int(n),
+            "failed_calls": int(f),
+        }
+        for cid, t, c, n, f in db.execute(
             select(
                 UsageLog.chapter_id,
                 func.sum(UsageLog.tokens),
                 func.sum(UsageLog.cost_estimate_cents),
+                func.count(UsageLog.id),
+                func.coalesce(
+                    func.sum(case((UsageLog.success.is_(False), 1), else_=0)), 0
+                ),
             )
             .where(
                 UsageLog.chapter_id.in_(
