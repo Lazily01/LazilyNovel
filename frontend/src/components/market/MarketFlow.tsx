@@ -177,6 +177,42 @@ export default function MarketFlow({ onOpenApiKey, onBuilt }: Props) {
     setHistoryOpen(true);
   };
 
+  /** 从「扫榜记录」恢复一条存档（整行可点，右侧按钮是同一个动作的显式入口）。 */
+  const restoreHistory = (h: StoryDraftItem, kind: 'dissect' | 'candidates') => {
+    void (async () => {
+      try {
+        const d = await getStoryDraft(h.id);
+        const p = (d.payload ?? {}) as {
+          book?: BookDetail;
+          dissection?: Dissection;
+          candidates?: Candidate[];
+        };
+        if (kind === 'dissect') {
+          if (p.book?.title && p.dissection?.items) {
+            setStep({ name: 'benchmark', book: p.book, dissection: p.dissection });
+            setHistoryOpen(false);
+          } else {
+            toast.info('这份拆解记录不完整，无法恢复（可能是早期测试数据）');
+          }
+          return;
+        }
+        if (p.book && p.dissection && p.candidates) {
+          setStep({
+            name: 'candidates',
+            book: p.book,
+            dissection: p.dissection,
+            initial: { candidates: p.candidates, reasoning: '' },
+          });
+          setHistoryOpen(false);
+        } else {
+          toast.info('这份快照不完整，无法恢复');
+        }
+      } catch {
+        toast.error('恢复失败，请重试');
+      }
+    })();
+  };
+
   // 打开市场页：不强制跳进上次流程(用户觉得奇怪)——改为在排名页顶部显示提示条，点「恢复继续」才进入
   const [resumeDraft, setResumeDraft] = useState<{
     status?: string;
@@ -308,7 +344,20 @@ export default function MarketFlow({ onOpenApiKey, onBuilt }: Props) {
               {history
                 .filter((h) => (KIND_TAB[h.kind] ?? h.kind) === histKind)
                 .map((h) => (
-                  <div key={h.id} className="mk2-history-row">
+                  <div
+                    key={h.id}
+                    className="mk2-history-row clickable"
+                    role="button"
+                    tabIndex={0}
+                    title="点这一行恢复这份存档"
+                    onClick={() => restoreHistory(h, histKind)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        restoreHistory(h, histKind);
+                      }
+                    }}
+                  >
                     <span className={`mk2-htag ${h.status === 'created' ? 'done' : ''}`}>
                       {histKind === 'dissect' ? '拆解' : h.status === 'created' ? '已建书' : '待建书'}
                     </span>
@@ -316,39 +365,10 @@ export default function MarketFlow({ onOpenApiKey, onBuilt }: Props) {
                     <span className="mk2-history-time">{(h.updated_at ?? '').slice(0, 10)}</span>
                     <button
                       className="hv2-ghost mk2-sm"
-                      onClick={() => {
-                        void (async () => {
-                          try {
-                            const d = await getStoryDraft(h.id);
-                            const p = (d.payload ?? {}) as {
-                              book?: BookDetail;
-                              dissection?: Dissection;
-                              candidates?: Candidate[];
-                            };
-                            if (histKind === 'dissect') {
-                              if (p.book?.title && p.dissection?.items) {
-                                setStep({ name: 'benchmark', book: p.book, dissection: p.dissection });
-                                setHistoryOpen(false);
-                              } else {
-                                toast.info('这份拆解记录不完整，无法恢复（可能是早期测试数据）');
-                              }
-                              return;
-                            }
-                            if (p.book && p.dissection && p.candidates) {
-                              setStep({
-                                name: 'candidates',
-                                book: p.book,
-                                dissection: p.dissection,
-                                initial: { candidates: p.candidates, reasoning: '' },
-                              });
-                              setHistoryOpen(false);
-                            } else {
-                              toast.info('这份快照不完整，无法恢复');
-                            }
-                          } catch {
-                            toast.error('恢复失败，请重试');
-                          }
-                        })();
+                      onClick={(e) => {
+                        // 整行已是同一个动作，这里只是可见入口：别再冒泡触发第二次
+                        e.stopPropagation();
+                        restoreHistory(h, histKind);
                       }}
                     >
                       {histKind === 'dissect' ? '查看拆解' : h.status === 'created' ? '去写作' : '恢复候选'}
@@ -1355,7 +1375,17 @@ function CandidatesStep({
       </div>
 
       <div className="mk2-body">
-        {loading && <SkeletonCandidates />}
+        {loading && (
+          <>
+            {/* 清样是单次 LLM 调用，没有真实百分比 —— 只报「在做什么 + 真实已用时长」，
+                骨架屏在有计时的情况下就不再被误读成「已经出结果了」。 */}
+            <HonestProgress
+              compact
+              text="正在生成清样候选（书名 · 一句话钩子 · 主角反差 · 金手指 · 前 3 章钩子）…"
+            />
+            <SkeletonCandidates />
+          </>
+        )}
 
         {!loading && candidates && candidates.length === 0 && (
           <div className="mk2-empty">生成失败，请返回拆解页重试</div>
@@ -1469,9 +1499,12 @@ function CandidatesStep({
                     onClick={handleGeneratePlan}
                     className="hv2-cta mk2-sm"
                     disabled={!candidates?.[selected]}
+                    title={candidates?.[selected] ? undefined : '还没有清样：先点「生成新书候选」'}
                   >
                     <Sparkles size={14} />
-                    {`确认清样 ${['A', 'B', 'C'][selected] ?? ''} · 生成全书规划`}
+                    {candidates?.[selected]
+                      ? `确认清样 ${['A', 'B', 'C'][selected] ?? ''} · 生成全书规划`
+                      : '先出清样候选，再确认'}
                   </button>
                   <span className="hint">
                     点击后按「清样设定 + 规划参数」直接生成概要、圣经、大纲 —— 中间没有其他步骤。

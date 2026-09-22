@@ -199,7 +199,17 @@ export function GenWizardModal({
   // 小说概要已输出字符数（真实字数，副文本展示）
   const [outlineChars, setOutlineChars] = useState(0);
 
-  const ready = !!prompt.trim() && !!platform && !!genre && !!audience && !!length;
+  // 还差哪些必填项 —— 主按钮禁用时把原因写出来。
+  // 此前只把按钮置灰：标签是**开关**（再点一下即取消选中），作者点掉一个就再也
+  // 点不动生成，界面上没有任何解释（2026-09-22 实测连着卡了三次）。
+  const missing = [
+    !prompt.trim() && '一句话故事',
+    !length && '作品类型',
+    !platform && '平台/赛道',
+    !genre && '题材',
+    !audience && '读者',
+  ].filter(Boolean) as string[];
+  const ready = missing.length === 0;
 
   // ── 结果：概要+圣经+大纲 ──
   const [outline, setOutline] = useState<WizardOutline | null>(null);
@@ -976,8 +986,15 @@ export function GenWizardModal({
             </span>
           )}
           {view === 'form' && (
-            <button className="hv2-cta hwz-cta w-full" onClick={onNext} disabled={!ready}>
-              {isScript ? '生成短剧骨架（五件套）' : '生成全书规划（概要+圣经+大纲）'}
+            <button
+              className="hv2-cta hwz-cta w-full"
+              onClick={onNext}
+              disabled={!ready}
+              title={ready ? undefined : `还差：${missing.join('、')}`}
+            >
+              {ready
+                ? (isScript ? '生成短剧骨架（五件套）' : '生成全书规划（概要+圣经+大纲）')
+                : `还差：${missing.join('、')}`}
             </button>
           )}
           {view === 'result' && isScript && scriptOutline && (

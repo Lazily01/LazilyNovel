@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUpRight,
   Check,
   ChevronDown,
@@ -173,6 +174,8 @@ export default function AssistantChatPanel({
   // loadConversations 能读到（不打开旧会话），发送一次后 doneRef 防重。
   const autoSendRef = useRef<string | null>(null);
   const autoSendDoneRef = useRef(false);
+  // 自动开写两次都没写出正文 → 常驻横幅（含原消息，供一键重试）
+  const [autoWriteStuck, setAutoWriteStuck] = useState<string | null>(null);
   if (autoSend && !autoSendDoneRef.current) {
     autoSendRef.current = autoSend;
   }
@@ -292,6 +295,25 @@ export default function AssistantChatPanel({
   // 之后的章节由作者在对话里手动指挥（“生成第二章”“继续写”等），不自动接力。
   const send = chat.send;
   const autoRetryRef = useRef(false);
+
+  /** 第 1 章还是空的吗（自动开写自检用）。自检本身失败按「有内容」处理，不误报。
+   *
+   * 判据用章节列表的 novel_content（服务端已落库的正文）——**列表不带 word_count**，
+   * 之前这里读的是不存在的字段，恒为 0，等于只看编辑器内存里的文本。 */
+  const firstChapterEmpty = useCallback(async () => {
+    try {
+      const chs = await listChapters(storyId);
+      const hasText = chs.some(
+        (c) => String(c.novel_content ?? '').replace(/<[^>]+>/g, '').trim().length > 0,
+      );
+      if (hasText) return false;
+    } catch {
+      return false;
+    }
+    const text = String(getChapterContent?.() ?? '').replace(/<[^>]+>/g, '').trim();
+    return !text;
+  }, [storyId, getChapterContent]);
+
   useEffect(() => {
     // 不再等 loading（2026-09-22）：市场/一句话建书后跳进来时，会话列表请求
     // 可能与面板挂载竞态，loading 迟迟不落地 → 自动发送永不触发（实测书 111
@@ -307,26 +329,23 @@ export default function AssistantChatPanel({
     // 延后一拍再发（2026-09-22，点测发现）：自动开写此前与「写作页挂载/会话列表
     // 加载完成」抢跑，SSE 被中断 → 那轮被取消（后端日志有 messages 200 但无
     // conv turn done），作者落到写作页看到的是**第 1 章空着、副笔一句话没说**。
-    const timer = setTimeout(() => {
+    setTimeout(() => {
       void (async () => {
         await send(msg);
         // 发完自检：目标章仍是空的（生成长文被中断的典型表现）→ 自动重试一次
         if (autoRetryRef.current) return;
         autoRetryRef.current = true;
-        try {
-          const chs = await listChapters(storyId);
-          const hasContent = chs.some((c) => (c.word_count ?? 0) > 0);
-          const text = getChapterContent?.() ?? "";
-          if (!hasContent && !String(text).replace(/<[^>]+>/g, "").trim()) {
-            toast('第 1 章看来没写出来，正在重试一次…');
-            await send(msg);
-          }
-        } catch {
-          /* 自检失败不打扰作者：正文是否落库以编辑器为准 */
+        if (!(await firstChapterEmpty())) return;
+        toast('第 1 章看来没写出来，正在重试一次…');
+        await send(msg);
+        if (await firstChapterEmpty()) {
+          // 二次仍空：不再静默收场。横幅常驻输入框上方，作者一键重试或直接说句话
+          setAutoWriteStuck(msg);
+          toast.error('自动开写没能写出第 1 章正文，可在下方点「重试开写」');
         }
       })();
     }, 600);
-  }, [send, storyId, getChapterContent]);
+  }, [send, firstChapterEmpty]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -646,6 +665,32 @@ export default function AssistantChatPanel({
           </>
         )}
       </div>
+
+      {/* 自动开写兜底：两次都没写出第 1 章正文时，给作者一条能自己走通的路 */}
+      {autoWriteStuck && !sending && (
+        <div className="mx-3 mb-2 flex shrink-0 items-start gap-2 rounded-lg border border-[var(--c-warn-line,#e6c07b)] bg-[var(--c-warn-faint,#fdf6e8)] px-3 py-2">
+          <AlertTriangle size={12} className="mt-0.5 shrink-0 text-[var(--c-warn,#b8860b)]" />
+          <div className="min-w-0 flex-1 text-[11px] leading-relaxed text-[var(--c-text-soft)]">
+            <div className="font-semibold mb-0.5">第 1 章还没写出来</div>
+            <div>上游要么超时要么中断了。点「重试开写」再跑一次，或直接在下面说「请写第1章正文」。</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => { const m = autoWriteStuck; setAutoWriteStuck(null); void send(m); }}
+            className="shrink-0 rounded-md border border-[var(--c-brand-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--c-brand)] transition hover:bg-[var(--c-brand-faint)]"
+          >
+            重试开写
+          </button>
+          <button
+            type="button"
+            onClick={() => setAutoWriteStuck(null)}
+            className="shrink-0 text-[var(--c-text-mute)] transition hover:text-[var(--c-text)]"
+            title="知道了"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
 
       {/* 待处理的引用气泡 */}
       {activeQuote && (
