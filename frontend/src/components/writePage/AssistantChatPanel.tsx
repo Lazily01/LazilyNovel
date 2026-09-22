@@ -42,6 +42,7 @@ import { listChapters, type Chapter } from '../../lib/api/chapters';
 import { getOutline, type OutlineNode } from '../../lib/api/outlines';
 import StyleTemplateModal from './StyleTemplateModal';
 import ComposerBar from './assistant/ComposerBar';
+import WorkflowPresetModal from './WorkflowPresetModal';
 import MessageBubble from './assistant/MessageBubble';
 import OutlineModal from './assistant/OutlineModal';
 import { useChatSend } from './assistant/useChatSend';
@@ -127,6 +128,7 @@ export default function AssistantChatPanel({
   } | null>(null);
   // 风格模板弹窗
   const [styleModalOpen, setStyleModalOpen] = useState(false);
+  const [workflowModalOpen, setWorkflowModalOpen] = useState(false);
   // 当前风格模板名（选中后按钮展示）；挂载时若已有应用的模板，拉一次名字补上
   const [styleTemplateName, setStyleTemplateName] = useState<string | null>(null);
   useEffect(() => {
@@ -635,8 +637,16 @@ export default function AssistantChatPanel({
         hasQuote={Boolean(activeQuote)}
         styleTemplateName={styleTemplateName}
         onOpenStyle={() => setStyleModalOpen(true)}
+        onOpenWorkflow={() => setWorkflowModalOpen(true)}
         onKeyDown={onKeyDown}
       />
+
+      {workflowModalOpen && (
+        <WorkflowPresetModal
+          onPick={(content) => void send(content)}
+          onClose={() => setWorkflowModalOpen(false)}
+        />
+      )}
 
       {/* 大纲弹窗：卷分组 + 章节号 + 已写/未写状态 */}
       {outlineOpen && (

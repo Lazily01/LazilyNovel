@@ -20,11 +20,12 @@ interface ComposerBarProps {
   /** 风格模板名（选中后按钮展示） */
   styleTemplateName: string | null;
   onOpenStyle: () => void;
+  onOpenWorkflow: () => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
 }
 
 const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function ComposerBar(
-  { input, onInputChange, onSend, onStop, sending, hasQuote, styleTemplateName, onOpenStyle, onKeyDown },
+  { input, onInputChange, onSend, onStop, sending, hasQuote, styleTemplateName, onOpenStyle, onOpenWorkflow, onKeyDown },
   inputRef,
 ) {
   // 对话底部：模型切换器（agent 槽位）
@@ -100,6 +101,13 @@ const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function C
           >
             {styleTemplateName || '选择提示词'}
             <ChevronDown size={11} />
+          </button>
+          <button
+            onClick={onOpenWorkflow}
+            title="流程模板：一键成书 / 番茄爆款启动 / 补齐细纲 / 去 AI 味精修 等"
+            className="wp2-chat-model-btn"
+          >
+            流程模板
           </button>
           <div className="wp2-model-picker">
             <button
