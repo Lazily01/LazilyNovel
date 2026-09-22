@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>人物档案弹窗 · 打磨预览（前后对比）</title>
+<style>
+  :root{
+    --surface:#fdfcf7; --surface-soft:#f4efe4; --border:#e6dfcf; --border-strong:#d5ccb6;
+    --text:#23211d; --text-soft:#6b6557; --text-mute:#a49d8c;
+    --brand:#10b981; --brown:#8a5a32; --brown-soft:#f3e9dc; --mark:#a8563a;
+    --display:'Source Han Serif SC','Noto Serif SC','Songti SC','STSong',serif;
+    --sans:'PingFang SC','HarmonyOS Sans',system-ui,sans-serif;
+    --ease:cubic-bezier(.23,1,.32,1);
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;padding:30px 20px 44px;background:#eeeae1;color:var(--text);font-family:var(--sans);-webkit-font-smoothing:antialiased;}
+  .wrap{max-width:1200px;margin:0 auto;}
+  h1{font-family:var(--display);font-size:20px;font-weight:900;margin:0 0 6px;}
+  .lede{font-size:12.5px;color:var(--text-soft);margin:0 0 6px;line-height:1.8;}
+  .dials{font-size:11.5px;color:var(--text-mute);margin:0 0 24px;}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start;}
+  @media(max-width:920px){.cols{grid-template-columns:1fr;}}
+  .colhead{display:flex;align-items:center;gap:8px;margin-bottom:10px;}
+  .tag{font-size:10.5px;font-weight:700;padding:3px 10px;border-radius:999px;letter-spacing:.02em;}
+  .tag.now{background:#efe7db;color:#8a7f6b;border:1px solid var(--border);}
+  .tag.next{background:var(--brown-soft);color:var(--brown);border:1px solid #e3d3bd;}
+  .colhead small{font-size:11px;color:var(--text-mute);}
+
+  .pm-modal{border-radius:18px;background:var(--surface);border:1px solid var(--border);
+    box-shadow:0 4px 8px rgb(35 33 29/.08),0 32px 64px -20px rgb(35 33 29/.28);overflow:hidden;}
+  .pm-head{display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:16px 20px;border-bottom:1px solid var(--border);
+    background:linear-gradient(90deg,var(--surface),var(--surface-soft));}
+  .pm-id{display:flex;min-width:0;align-items:center;gap:12px;}
+  .ava{width:44px;height:44px;flex:0 0 44px;display:grid;place-items:center;border-radius:999px;
+    font-family:var(--display);font-size:18px;font-weight:700;color:#fff;}
+  .ava.now{background:linear-gradient(135deg,#1d4ed8,#3b82f6);}
+  .ava.new{background:#8a5a32;box-shadow:inset 0 0 0 1px rgb(255 255 255/.18);}
+  .name-row{display:flex;align-items:baseline;gap:8px;min-width:0;}
+  .pm-title{font-family:var(--display);font-size:18px;font-weight:900;line-height:1.2;}
+  .pm-aliases{font-size:11px;color:var(--text-mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .alias-row{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;}
+  .alias{font-size:11px;color:var(--text-soft);background:var(--brown-soft);
+    border:1px solid #e8d9c4;border-radius:6px;padding:1px 7px;line-height:1.5;}
+  .pm-sub{display:block;font-size:10.5px;color:var(--text-mute);margin-top:3px;}
+  .pm-actions{display:flex;gap:6px;align-items:center;flex-shrink:0;}
+  .pm-x{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--text-mute);}
+  .pm-x.boxed{border:1px solid var(--border);background:var(--surface);}
+  .pm-x.plain{border:none;background:transparent;}
+  .pm-tabs{display:flex;gap:2px;padding:0 14px;border-bottom:1px solid var(--border);}
+  .pm-tab{display:inline-flex;align-items:center;gap:5px;padding:9px 12px;font-size:12px;
+    color:var(--text-mute);border-bottom:2px solid transparent;}
+  .pm-tab.on{color:var(--brown);border-bottom-color:var(--brown);font-weight:600;}
+  .cnt{font-size:10px;background:var(--surface-soft);border-radius:999px;padding:0 6px;color:var(--text-soft);}
+  .pm-body{padding:16px 20px 18px;}
+  .sec{border:1px solid var(--border);border-radius:14px;padding:11px 15px 13px;
+    background:linear-gradient(170deg,var(--surface) 40%,var(--surface-soft));}
+  .sec-t{font-family:var(--display);font-size:12.5px;font-weight:700;color:#9a6a2f;margin-bottom:9px;
+    padding-bottom:5px;border-bottom:1px dashed #e8dcc4;}
+  .row{display:flex;gap:10px;font-size:12.5px;color:#33302a;line-height:1.75;padding:3px 0;}
+  .ch{flex:0 0 auto;font-size:10.5px;color:#8a5a32;background:#f6eee1;border:1px solid #e8dcc4;
+    border-radius:6px;height:20px;padding:0 6px;display:inline-flex;align-items:center;}
+  .empty{font-size:11.5px;color:var(--text-mute);padding:2px 0;}
+  .inline-note{font-size:11px;color:var(--text-mute);margin-top:10px;line-height:1.7;}
+  .mk{display:inline-grid;place-items:center;width:15px;height:15px;border-radius:999px;
+    background:var(--mark);color:#fff;font-size:9.5px;font-weight:700;vertical-align:1px;margin:0 2px;}
+
+  .palette{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;}
+  .sw{text-align:center;}
+  .sw i{display:grid;place-items:center;width:38px;height:38px;border-radius:999px;color:#fff;
+    font-family:var(--display);font-size:15px;font-weight:700;font-style:normal;
+    box-shadow:inset 0 0 0 1px rgb(35 33 29/.10);}
+  .sw b{display:block;font-size:11px;font-weight:600;color:var(--text-soft);margin-top:5px;}
+  .sw span{display:block;font-size:9.5px;color:var(--text-mute);}
+
+  .verdict{margin-top:30px;border-top:1px solid #ded7c8;padding-top:18px;
+    display:grid;grid-template-columns:repeat(4,1fr);gap:18px;}
+  @media(max-width:920px){.verdict{grid-template-columns:1fr;}}
+  .v h3{font-family:var(--display);font-size:13px;margin:0 0 8px;font-weight:900;}
+  .v ul{margin:0;padding:0;list-style:none;}
+  .v li{font-size:11.5px;color:#4a463d;line-height:1.75;margin:6px 0;padding-left:14px;position:relative;}
+  .v li::before{content:"";position:absolute;left:0;top:8px;width:5px;height:5px;border-radius:999px;background:var(--border-strong);}
+  .v.del h3{color:#a8563a;} .v.mod h3{color:#9a6a2f;} .v.keep h3{color:#5c7a52;} .v.ask h3{color:#5f6a7d;}
+  .v b{font-weight:600;color:var(--text);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>人物档案弹窗 · 打磨预览</h1>
+  <p class="lede">左侧 1:1 复刻线上真实渲染（截图核对过），右侧是建议改法。这是样式预览不是最终实现，你点头我再动代码，改完用真实数据在浏览器里截图验收。</p>
+  <p class="dials">拨盘（人话版）：视觉冒险度 3/10 —— 融进现有纸墨体系，不做激进改版；动效 2/10 —— 基本不动；信息密度 4/10 —— 只删不加。</p>
+
+  <div class="cols">
+    <div>
+      <div class="colhead"><span class="tag now">现状</span><small>许三观 · 真实数据</small></div>
+      <div class="pm-modal">
+        <div class="pm-head">
+          <div class="pm-id">
+            <span class="ava now">许<span class="mk" style="position:relative;left:-8px;top:-16px">3</span></span>
+            <div style="min-width:0">
+              <div class="name-row">
+                <span class="pm-title">许三观</span>
+                <span class="pm-aliases">「乌龟」「三观」「许炼钢」<span class="mk">2</span></span>
+              </div>
+              <span class="pm-sub">人物档案 · 分析引擎 · 数据随章节同步 <span class="mk">1</span></span>
+            </div>
+          </div>
+          <div class="pm-actions">
+            <span class="pm-x" style="border:none">···</span>
+            <span class="pm-x boxed"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="mk" style="position:relative;left:-8px;top:-16px">5</span></span>
+          </div>
+        </div>
+        <div class="pm-tabs">
+          <span class="pm-tab on">档案</span>
+          <span class="pm-tab">关系 <span class="cnt">18</span></span>
+          <span class="pm-tab">时间线 <span class="cnt">152</span></span>
+          <span class="pm-tab">数据</span>
+        </div>
+        <div class="pm-body">
+          <div class="sec">
+            <div class="sec-t">外貌特征</div>
+            <div class="row"><span class="ch">第1章</span><span>光着膀子笑嘻嘻，膀子上的肉看上去还不少</span></div>
+            <div class="row"><span class="ch">第26章</span><span>头发白了，样子变了很多；卖血后觉得累，身体发虚</span></div>
+          </div>
+          <div class="sec" style="margin-top:12px">
+            <div class="sec-t">能力</div>
+            <div class="empty">暂无数据 <span class="mk">4</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="colhead"><span class="tag next">建议</span><small>删两处 · 改三处 · Tab 结构不动</small></div>
+      <div class="pm-modal">
+        <div class="pm-head">
+          <div class="pm-id">
+            <span class="ava new">许</span>
+            <div style="min-width:0">
+              <div class="name-row"><span class="pm-title">许三观</span></div>
+              <span class="pm-sub">人物档案 · 出场 29 章 · 首现第 1 章</span>
+              <div class="alias-row">
+                <span class="alias">乌龟</span><span class="alias">三观</span><span class="alias">许炼钢</span>
+              </div>
+            </div>
+          </div>
+          <div class="pm-actions">
+            <span class="pm-x" style="border:none">···</span>
+            <span class="pm-x plain"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></span>
+          </div>
+        </div>
+        <div class="pm-tabs">
+          <span class="pm-tab on">档案</span>
+          <span class="pm-tab">关系 <span class="cnt">18</span></span>
+          <span class="pm-tab">时间线 <span class="cnt">152</span></span>
+          <span class="pm-tab">数据</span>
+        </div>
+        <div class="pm-body">
+          <div class="sec">
+            <div class="sec-t">外貌特征</div>
+            <div class="row"><span class="ch">第1章</span><span>光着膀子笑嘻嘻，膀子上的肉看上去还不少</span></div>
+            <div class="row"><span class="ch">第26章</span><span>头发白了，样子变了很多；卖血后觉得累，身体发虚</span></div>
+          </div>
+          <div class="inline-note">「能力」无数据 → 整块不渲染，由「数据」Tab 兜底</div>
+        </div>
+      </div>
+
+      <div class="inline-note" style="margin-top:16px">头像色板：纸墨暖色系，按名字哈希分配，同一人颜色恒定，白字对比度全部 ≥5:1 ——</div>
+      <div class="palette">
+        <div class="sw"><i style="background:#8a5a32">许</i><b>许三观</b><span>墨棕</span></div>
+        <div class="sw"><i style="background:#a8563a">玉</i><b>许玉兰</b><span>陶土</span></div>
+        <div class="sw"><i style="background:#8a6526">乐</i><b>许一乐</b><span>赭黄</span></div>
+        <div class="sw"><i style="background:#63703c">乐</i><b>许二乐</b><span>苔绿</span></div>
+        <div class="sw"><i style="background:#4f6b63">乐</i><b>许三乐</b><span>松墨</span></div>
+        <div class="sw"><i style="background:#5f6a7d">李</i><b>李血头</b><span>黛青</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="verdict">
+    <div class="v del">
+      <h3>该删（不该出现）</h3>
+      <ul>
+        <li><b>①「分析引擎 · 数据随章节同步」</b>——系统自言自语。作者打开弹窗是查人，不是查你的技术栈。同一行位置换成「出场 29 章 · 首现第 1 章」，元信息变成有用信息。</li>
+        <li><b>④「能力 / 暂无数据」整块</b>——空态不该占一整块版面，空白本身成了噪音。无数据就不渲染。</li>
+      </ul>
+    </div>
+    <div class="v mod">
+      <h3>该改</h3>
+      <ul>
+        <li><b>③ 头像</b>——亮蓝渐变是全弹窗唯一跳出暖纸体系的元素（蓝紫渐变也是最典型的 AI 味）。换纸墨暖色平涂 + 内描边。</li>
+        <li><b>② 别名</b>——三条别名已顶到行尾，再加就挤压标题。拆成独立 chips 行，别名可以无限长而不伤标题。</li>
+        <li><b>⑤ 关闭按钮</b>——带边框的 ✕ 视觉重量比标题还重。去边框淡色，hover 才显形。</li>
+      </ul>
+    </div>
+    <div class="v keep">
+      <h3>该留（别动）</h3>
+      <ul>
+        <li><b>四 Tab 结构</b>（档案/关系/时间线/数据）——检视工具的信息架构是对的。</li>
+        <li><b>外貌特征的「章 chip + 描述」行式</b>——上一轮工作台打磨出来的好东西，许三观从「光着膀子」到「牙齿掉了七颗」的人生就在这一列里。</li>
+      </ul>
+    </div>
+    <div class="v ask">
+      <h3>该问（这轮不动，值得想）</h3>
+      <ul>
+        <li><b>「···」是别名合并/拆分/改名的唯一入口</b>——可发现性很差，作者几乎不可能发现这里能写操作。以后应该按「写操作 → 小对话框」的规矩做成明确的「编辑」按钮。</li>
+        <li><b>弹窗 vs 工作台双查阅并存</b>——百科（独立档案页）点卡片弹窗、工作台右栏就地查，符合我们定的弹窗四分法，不用改。</li>
+      </ul>
+    </div>
+  </div>
+</div>
+</body>
+</html>
