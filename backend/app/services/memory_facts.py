@@ -20,6 +20,8 @@ app.core.analysis_engine.ensure_analysis_engine_importable 维护
 """
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import re
 
 from app.core.analysis_engine import ensure_analysis_engine_importable
@@ -1011,35 +1013,211 @@ async def resume_fact_extraction(task_id: str) -> bool:
         return False
 
 
-def spawn_single_chapter_extraction(story_id: int, chapter_number: int) -> None:
-    """写完一章后后台自动抽取该章事实（便宜模型，异步，不阻塞保存）。
+# ─── 单章事实同步：写完/改完一章的唯一入口（2026-09-22）───────────────
+#
+# 此前有两套各自实现、且都在无条件重抽的路径：
+#   - 保存正文接口（routers/chapters.py）：每次保存都起抽取任务，连内容没变
+#     的重复保存也一样（同一章相邻两行代码就能判出内容没变）。
+#   - 写章收尾（conversation_tools/writing/_commit.py）：自己判 active、自己挂
+#     等待者，重复实现一份。
+# 实测代价（书 118，9 章）：同一章被抽 2~7 次，单次 12~51s、约 1.4 万 token。
+# 引擎侧的「跳过已完成章节」在 force=True（重写要重抽，语义本身正确）时被绕过，
+# 所以去重只能由这一层记住「哪一版正文已经抽过」——即 chapters 的
+# facts_content_hash / facts_task_id 两列（见 alembic f1a4c8e2b7d3）。
 
-    供保存/生成章节后调用；幂等：任务冲突时静默跳过。
-    空章（预建占位/无正文）直接跳过——不产生无意义的记忆记录，也不浪费 LLM。
+
+def _chapter_facts_hash(novel_content: str | None) -> str:
+    """正文指纹：与引擎实际喂给模型的文本同源（剥 HTML + 抹平空白差异）。
+
+    抹掉全部空白是刻意的：HTML 重新序列化（<p> 前后换行、缩进）会变，但那是表示
+    差异而非内容差异，不该按重写重新掏一次抽取的钱。
     """
+    from src.db.main_app_bridge import html_to_plain
+
+    text = re.sub(r"\s+", "", html_to_plain(novel_content or ""))
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
+def _read_chapter_sync_state(story_id: int, chapter_number: int) -> tuple[str | None, str | None, str | None]:
+    """→ (novel_content, facts_content_hash, facts_task_id)；章节不存在时全 None。"""
     from app.core.database import SessionLocal
     from shared.models.chapter import Chapter
 
     with SessionLocal() as db:
-        chapter = (
-            db.query(Chapter)
+        row = (
+            db.query(
+                Chapter.novel_content,
+                Chapter.facts_content_hash,
+                Chapter.facts_task_id,
+            )
             .filter(
                 Chapter.story_id == story_id,
                 Chapter.chapter_number == chapter_number,
             )
             .first()
         )
-        if not chapter or not (chapter.novel_content or "").strip():
-            return
+    return (row[0], row[1], row[2]) if row else (None, None, None)
 
-    async def _run() -> None:
-        try:
-            await start_fact_extraction(
-                story_id, chapter_start=chapter_number, chapter_end=chapter_number, force=True
+
+def _write_chapter_sync_state(
+    story_id: int,
+    chapter_number: int,
+    *,
+    content_hash: str,
+    task_id: str | None,
+) -> None:
+    """记下「这一版正文已交给哪个任务抽取」。
+
+    先记账再抽取，是为了让同一版正文的后续保存立刻短路（抽取要 12~36s，期间作者
+    可能已保存好几次）。记账不代表抽取成功——任务结局由 facts_task_id 现查现判，
+    失败/中断/被放弃都不认账。
+    """
+    from app.core.database import SessionLocal
+    from shared.models.chapter import Chapter
+
+    try:
+        with SessionLocal() as db:
+            row = (
+                db.query(Chapter)
+                .filter(
+                    Chapter.story_id == story_id,
+                    Chapter.chapter_number == chapter_number,
+                )
+                .first()
             )
-        except Exception as exc:  # noqa: BLE001 抽取失败不阻塞主流程
-            logger.warning("章节 %s 事实抽取失败 story=%s: %s", chapter_number, story_id, exc)
+            if row is None:
+                return
+            row.facts_content_hash = content_hash
+            row.facts_task_id = task_id
+            db.commit()
+    except Exception as exc:  # noqa: BLE001 记账失败只影响去重，不影响主流程
+        logger.debug("事实同步记账失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
 
-    from app.core.background import spawn
 
-    spawn(_run())
+async def _extraction_covers_chapter(story_id: int, task_id: str, chapter_number: int) -> bool:
+    """那次任务是否真的把这一章抽完了（失败/中断/被取消都不算）。"""
+    try:
+        task = await get_extraction_task(task_id)
+    except Exception as exc:  # noqa: BLE001 查不到就不认账，宁可重抽
+        logger.debug("任务状态查询失败 task=%s: %s", task_id, exc)
+        return False
+    if not task:
+        return False
+    if str(task.get("status") or "") not in ("completed", "completed_with_errors"):
+        return False
+    start = int(task.get("chapter_start") or 0)
+    end = int(task.get("chapter_end") or 0)
+    if not (start <= chapter_number <= end):
+        return False
+    # 任务整体成功 ≠ 本章成功：completed_with_errors 时失败章要重抽
+    try:
+        from src.db import chapter_store
+
+        chapter = await chapter_store.get_chapter_content(str(story_id), chapter_number)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("章节分析状态查询失败 ch=%s: %s", chapter_number, exc)
+        return False
+    return str((chapter or {}).get("analysis_status") or "") in ("completed", "done")
+
+
+async def _deferred_sync_chapter_facts(story_id: int, chapter_number: int) -> None:
+    """等当前抽取任务结束后补抽该章（最多等 15 分钟）。
+
+    写章时若已有抽取任务在跑，事实同步会把该章标记回 pending 并返回 —— 此前没有
+    任何人再处理它（实测书 101 第 2~4 章因此从未抽取，记忆链从第 1 章起冻住）。
+    """
+    for _ in range(45):  # 45 × 20s = 15 分钟
+        await asyncio.sleep(20)
+        try:
+            active = await get_active_extraction(story_id)
+        except Exception:  # noqa: BLE001
+            active = None
+        if active:
+            continue
+        action, detail = await sync_chapter_facts(story_id, chapter_number, allow_defer=False)
+        logger.info("延迟补抽第%s章 story=%s → %s %s", chapter_number, story_id, action, detail)
+        return
+    logger.warning("延迟补抽放弃（抽取任务长时间占用）story=%s ch=%s", story_id, chapter_number)
+
+
+async def sync_chapter_facts(
+    story_id: int,
+    chapter_number: int,
+    *,
+    allow_defer: bool = True,
+) -> tuple[str, str]:
+    """让第 chapter_number 章的事实与它的正文对齐；已经对齐过就什么都不做。
+
+    写完/改完一章的**唯一**入口（保存接口、写作流水线、重写、修复都走这里）。
+    返回 (action, detail)：
+        skip_missing   章节不存在
+        skip_blank     空章不抽（无正文时 LLM 会抽提示词里的示例）
+        skip_unchanged 这一版正文已抽过，且那次抽取确实成功 → 省下一次抽取
+        started        已起抽取任务
+        deferred       已有任务在跑 → 标记 pending 并挂等待者，稍后补抽
+        failed         起任务失败（记账不写 hash，下次仍会重试）
+    """
+    content, recorded_hash, recorded_task = _read_chapter_sync_state(story_id, chapter_number)
+    if content is None:
+        return "skip_missing", "章节不存在"
+
+    from app.services.chapter_text import is_blank_chapter
+
+    if is_blank_chapter(content):
+        logger.info("事实同步跳过（空章）story=%s ch=%s", story_id, chapter_number)
+        return "skip_blank", "空章不抽取"
+
+    content_hash = _chapter_facts_hash(content)
+    if recorded_hash == content_hash and recorded_task:
+        if await _extraction_covers_chapter(story_id, recorded_task, chapter_number):
+            logger.info(
+                "事实同步跳过（正文未变，已由 task=%s 抽取）story=%s ch=%s",
+                recorded_task, story_id, chapter_number,
+            )
+            return "skip_unchanged", f"正文未变，已由 task={recorded_task} 抽取"
+
+    try:
+        active = await get_active_extraction(story_id)
+    except Exception as exc:  # noqa: BLE001 查不到就按「没有任务在跑」处理
+        logger.debug("活动任务查询失败 story=%s: %s", story_id, exc)
+        active = None
+
+    if active:
+        if not allow_defer:
+            return "deferred", f"仍有任务在跑（{active.get('task_id')}）"
+        try:
+            from src.db import analysis_task_store
+
+            await analysis_task_store.update_chapter_analysis_status(
+                str(story_id), chapter_number, "pending"
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("标记 pending 失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
+        # 记账但不记 task：这一版正文还没人抽，等待者补抽时不会误判为已抽过
+        _write_chapter_sync_state(
+            story_id, chapter_number, content_hash=content_hash, task_id=None
+        )
+        from app.core.background import spawn
+
+        spawn(
+            _deferred_sync_chapter_facts(story_id, chapter_number),
+            name=f"deferred-extract-{chapter_number}",
+        )
+        return "deferred", f"已有任务在跑（{active.get('task_id')}），已挂等待者"
+
+    try:
+        task_id, err = await start_fact_extraction(
+            story_id, chapter_start=chapter_number, chapter_end=chapter_number, force=True
+        )
+    except Exception as exc:  # noqa: BLE001 抽取失败不阻塞主流程
+        logger.warning("章节 %s 事实抽取失败 story=%s: %s", chapter_number, story_id, exc)
+        return "failed", str(exc)
+
+    if not task_id:
+        logger.info("章节 %s 事实抽取未起任务 story=%s: %s", chapter_number, story_id, err)
+        return "failed", err or "未起任务"
+
+    _write_chapter_sync_state(
+        story_id, chapter_number, content_hash=content_hash, task_id=task_id
+    )
+    return "started", f"task={task_id}"

@@ -51,6 +51,14 @@ class Chapter(Base):
     # NULL=尚未回填（读侧回退实时计算）；保存正文时同步写入，书架聚合 SUM 此列，避免拉全文。
     word_count: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
 
+    # 事实抽取去重账本（2026-09-22）：记录「哪一版正文已经抽过事实」，写完/改完一章
+    # 再同步时就不必重花一次 LLM（单章 12~36s、~1.4 万 token）。
+    # facts_content_hash = 上一次抽取所依据正文的指纹（见 memory_facts._chapter_facts_hash）
+    # facts_task_id      = 覆盖本章的引擎任务 id；靠它懒查询任务结局，任务失败/中断则不认账
+    # 两者都为 NULL = 没有任何「已抽过」记录 → 宁可多抽一次，也不敢据旧记录跳过。
+    facts_content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    facts_task_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
     character_profiles: Mapped[str | None] = mapped_column(Text, nullable=True)
     asset_group_id: Mapped[int | None] = mapped_column(
         ForeignKey("story_asset_groups.id", ondelete="SET NULL"), nullable=True, index=True

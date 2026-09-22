@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from shared.models.chapter import Chapter
 
-import re
 import time as _time
 
 
@@ -144,9 +143,10 @@ def _turn_budget_refusal(deps, kind: str) -> str | None:
 
 
 def _is_blank_chapter(content: str | None) -> bool:
-    """空章判定：去标签后为空或仅占位（如「（空）」）。"""
-    text = re.sub(r"<[^>]+>", "", content or "").strip()
-    return text in ("", "（空）", "-", "无") or len(text) <= 1
+    """空章判定：实现已收到 services.chapter_text（与字数口径同一处）。"""
+    from app.services.chapter_text import is_blank_chapter
+
+    return is_blank_chapter(content)
 
 
 

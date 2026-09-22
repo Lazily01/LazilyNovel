@@ -53,6 +53,17 @@ def count_content_words(html: str | None) -> int:
     return len(strip_html_tags(html))
 
 
+def is_blank_chapter(html: str | None) -> bool:
+    """空章判定：剥标签后为空或仅占位（「（空）」/「-」/「无」）。
+
+    使用方：写作守卫（不许重复写空章）、写后事实同步（不给空章抽事实，否则 LLM
+    会把提示词里的 few-shot 示例当正文抽出来污染事实库）。
+    放在这里是因为它和字数口径一样属于「章节正文的公共判定」，两处各自实现会漂移。
+    """
+    text = strip_html_tags(html).strip()
+    return text in ("", "（空）", "-", "无") or len(text) <= 1
+
+
 # ─── 章节版本快照（规范实现） ────────────────────────────
 # 策略：同一章相邻快照内容相同则跳过；同一章两次快照间隔小于该秒数则跳过；
 # 每章最多保留 REVISION_KEEP_PER_CHAPTER 条，超出裁剪最旧的。

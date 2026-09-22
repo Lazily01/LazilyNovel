@@ -335,11 +335,18 @@ def update_chapter_content(
             db.add(WritingLog(user_id=user.id, date=today, chars_written=delta_chars))
         db.commit()
 
-    # 写完一章 → 后台单章事实抽取（便宜模型，异步不阻塞；与蓝图滚动并行）
+    # 写完一章 → 后台同步该章事实（便宜模型，异步不阻塞；与蓝图滚动并行）。
+    # 这里**不再**无条件起抽取任务：改到改动内容才抽（sync_chapter_facts 按正文
+    # 指纹记账），否则每次自动保存都白掏一次 12~36s 的抽取（2026-09-22 实测
+    # 同一章被抽 2~7 次）。同步路由里只能 spawn 出去，不能在请求里 await。
     if chapter.story_id and chapter.chapter_number:
+        from app.core.background import spawn
         from app.services import memory_facts
 
-        memory_facts.spawn_single_chapter_extraction(chapter.story_id, chapter.chapter_number)
+        spawn(
+            memory_facts.sync_chapter_facts(chapter.story_id, chapter.chapter_number),
+            name=f"facts-sync-ch{chapter.chapter_number}",
+        )
 
     # utc_now() 返回 aware datetime，isoformat 自带 +00:00 后缀，无需手动拼 'Z'
     return {"ok": True, "saved_at": utc_now().isoformat()}
@@ -570,3 +577,93 @@ def restore_revision(
         db.commit()
 
     return {"ok": True, "restored_from": rev.id}
+
+
+# ─── 交付清单核对 / 定向修复（2026-09-23 P1+P2） ─────────────────────────
+# 契约写在 app/services/chapter_contract.py：把「这一章要交什么」变成显式清单，
+# 零 LLM 逐条核对。这里把结论暴露给前端（章节列表上的「未达标」标记 + 「修这一章」）。
+
+
+class ContractCheckIn(PydanticBaseModel):
+    """只核对指定章节（网页一次只看几章，避免整本正文来回搬）。"""
+
+    chapter_numbers: list[int] | None = None
+
+
+class RepairIn(PydanticBaseModel):
+    dry_run: bool = False
+
+
+@router.post("/stories/{story_id}/contract-check")
+async def contract_check(
+    payload: ContractCheckIn | None = None,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """取各章交付清单的核对结果（零 LLM、不花钱，可直接用于列表标记）。"""
+    from app.services import blueprint_service
+    from app.services.chapter_contract import (
+        build_chapter_contract,
+        check_contract,
+        summarize as summarize_contract,
+    )
+    from app.services.conversation_tools.anchors import _bible_word_count
+    from app.services.story_service import get_story_bible
+
+    numbers = (payload.chapter_numbers if payload else None) or None
+    query = db.query(Chapter).filter(Chapter.story_id == story.id)
+    if numbers:
+        query = query.filter(Chapter.chapter_number.in_(numbers))
+    chapters = query.order_by(Chapter.chapter_number).all()
+
+    bp = blueprint_service.get_story_blueprint(db, story.id) or {}
+    bible = get_story_bible(db, story.id) or {}
+    target = await _bible_word_count(story.id)   # 与写章同一口径
+
+    out = []
+    for ch in chapters:
+        text = strip_html_tags(ch.novel_content or "")
+        if not text.strip():
+            continue
+        contract = build_chapter_contract(
+            story_id=story.id, chapter_number=ch.chapter_number,
+            bp=bp, bible=bible, story=story, target_words=target,
+        )
+        summary = summarize_contract(check_contract(text, contract))
+        out.append({
+            "chapter_number": ch.chapter_number,
+            "ok": summary["ok"],
+            "failed": summary["failed"],
+        })
+    return {"chapters": out, "checked": len(out)}
+
+
+@router.post("/stories/{story_id}/chapters/{chapter_number}/repair")
+async def repair_chapter_endpoint(
+    chapter_number: int,
+    payload: RepairIn | None = None,
+    story: Story = Depends(get_owned_story),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """「修这一章」：按交付清单定向修复（硬伤最多一次 LLM 调用）。
+
+    与写章流水线共用同一份清单与验收判据（`chapter_repair` → `chapter_contract`
+    → `chapter_quality.accept_revision`），所以按钮修的和自动修的是一回事。
+    只变好才落盘（落盘走与对话路径同一个 `commit_chapter_html`，含快照）。
+    """
+    from app.deps import get_text_config_for_task
+    from app.services.chapter_repair import repair_chapter
+
+    try:
+        cfg = get_text_config_for_task(user, db)
+    except Exception as exc:  # noqa: BLE001 未配置模型
+        raise BadRequest(f"写作引擎不可用：{exc}") from exc
+
+    dry = bool(payload.dry_run) if payload else False
+    result = await repair_chapter(
+        story.id, chapter_number, cfg=cfg, user_id=user.id, dry_run=dry,
+    )
+    if not result.get("ok"):
+        raise BadRequest(str(result.get("error") or "修复失败"))
+    return result
