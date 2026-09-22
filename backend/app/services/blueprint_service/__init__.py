@@ -32,7 +32,7 @@ from ._chapter_story import (
     generate_chapter_story,
     save_chapter_story,
 )
-from ._consistency import check_chapter_consistency, check_chapter_story_adherence
+from ._consistency import check_chapter_consistency, check_chapter_names, check_chapter_story_adherence
 from ._generate import (
     _BLUEPRINT_SYSTEM,
     _collect_chapter_facts,
@@ -83,6 +83,7 @@ __all__ = [
     "save_chapter_story",
     # 自检 / 形态 / 材料 / 滚动 / 回填
     "check_chapter_consistency",
+    "check_chapter_names",
     "check_chapter_story_adherence",
     "upgrade_blueprint_to_long",
     "downgrade_blueprint_to_short",
