@@ -1,9 +1,10 @@
-/** 漫画工坊 / 分镜 API。*/
-import { request, streamSse } from './client';
-
-export const ALLOWED_IMAGE_COUNTS = [4, 6, 8, 10, 12, 15, 20] as const;
-export const DEFAULT_IMAGE_COUNT = 10;
-
+/**
+ * 漫画图片 URL 工具。
+ *
+ * 生成侧（分镜 / 流式出图 / 单张重绘）随实验室「漫画工坊」下线，只留下 URL 拼装：
+ * 书本封面与作品卡仍走 `/static/manga`（封面就是漫画出图目录里的一张）。
+ * 所以 `models/manga.py`、`/static/manga` 静态挂载与缩略图端点都必须留着。
+ */
 export interface MangaImage {
   id: number;
   image_number: number;
@@ -21,6 +22,7 @@ export function mangaImageUrl(imagePath: string | null | undefined): string {
   return `/static/manga/${rel}`;
 }
 
+/** 缩略图 URL：走 /static/manga/_thumb 动态缩略图（列表/书架用，省流量） */
 export function mangaThumbUrl(
   imagePath: string | null | undefined,
   width: number,
@@ -32,52 +34,4 @@ export function mangaThumbUrl(
   rel = rel.replace(/^\/+/, '');
   const bustParam = bust ? `&v=${encodeURIComponent(String(bust))}` : '';
   return `/static/manga/_thumb/${rel}?w=${width}${bustParam}`;
-}
-
-// ─── 分镜 ─────────────────────────────────────
-export function generateScenes(chapterId: number, signal?: AbortSignal): Promise<{ scenes?: string[]; cancelled?: boolean }> {
-  return request(`/api/chapters/${chapterId}/generate-scenes`, {
-    method: 'POST',
-    timeoutMs: 300_000,
-    signal,
-  });
-}
-
-export function getScenes(chapterId: number): Promise<{ scenes: string[] }> {
-  return request(`/api/chapters/${chapterId}/scenes`);
-}
-
-export function updateScenes(chapterId: number, scenes: string[]): Promise<{ ok: true }> {
-  return request(`/api/chapters/${chapterId}/scenes`, { method: 'PUT', body: { scenes } });
-}
-
-// ─── 漫画生成 SSE ─────────────────────────────
-// 事件：scenes / progress(current,total,prompt) / image(id,image_number,image_path,prompt) / done / error
-export async function* generateMangaStream(chapterId: number, signal?: AbortSignal) {
-  for await (const ev of streamSse(`/api/chapters/${chapterId}/generate-manga-stream`, {
-    method: 'POST',
-    signal,
-  })) {
-    yield ev;
-  }
-}
-
-// ─── 单张重绘 ─────────────────────────────────
-export interface RegeneratedImage {
-  id: number;
-  image_number: number;
-  image_path: string;
-  prompt: string;
-}
-
-export function regenerateImage(
-  chapterId: number,
-  imageNumber: number,
-  prompt: string,
-): Promise<RegeneratedImage> {
-  return request(`/api/chapters/${chapterId}/regenerate-image/${imageNumber}`, {
-    method: 'POST',
-    body: { prompt },
-    timeoutMs: 600_000,
-  });
 }

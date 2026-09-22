@@ -25,7 +25,6 @@ from app.core.ratelimit import RateLimitMiddleware
 from app.core.storage import storage
 from app.exceptions import AppError
 from app.routers import ALL_ROUTERS
-from app.services.manga_jobs import cleanup_stale_jobs
 
 setup_logging()
 logger = get_logger("main")
@@ -60,13 +59,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # 确保 storage 目录存在
     storage.root.mkdir(parents=True, exist_ok=True)
-
-    # 清理脏 job（上次进程崩溃留下的）
-    try:
-        cleanup_stale_jobs()
-    except SQLAlchemyError as exc:
-        # 数据库还没迁移过（首次启动）时，会因为表不存在跳过
-        logger.warning("cleanup_stale_jobs skipped: %s", exc)
 
     # 官方提示词模板 seed（幂等 upsert；读接口不再写库）
     try:

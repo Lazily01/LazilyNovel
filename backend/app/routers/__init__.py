@@ -4,7 +4,7 @@
 - 静态字面量路径必须先于同形参数路径注册（FastAPI 按注册顺序匹配）。
   例如 /api/stories/import 必须先于 /api/stories/{story_id}。
 - 因此所有 /api/stories 子资源 router（outlines/craft/style/analysis/
-  chapters_story/volumes_story/refs_story/audio_story/graph/import_export
+  chapters_story/volumes_story/graph/import_export
   等）一律排在 stories_router 之前；stories_router 恒放最后。
 - 顺序断言见 tests/test_router_order.py。
 """
@@ -12,7 +12,6 @@ from app.routers.ai import router as ai_router
 from app.routers.ai_conversations import router as ai_conversations_router
 from app.routers.analysis import router as analysis_router, chapter_router as analysis_chapter_router
 from app.routers.analysis_results import router as analysis_results_router
-from app.routers.audio import router as audio_router, story_router as audio_story_router
 from app.routers.auth import router as auth_router
 from app.routers.chapters import router as chapters_router, story_router as chapters_story_router
 from app.routers.craft import router as craft_router
@@ -23,11 +22,8 @@ from app.routers.generation_jobs import router as generation_jobs_router
 from app.routers.graph import router as graph_router
 from app.routers.import_export import router as import_export_router
 from app.routers.llm_endpoints import router as llm_endpoints_router
-from app.routers.manga import router as manga_router
 from app.routers.outlines import router as outlines_router
 from app.routers.prompt_templates import router as prompt_templates_router
-from app.routers.refs import router as refs_router, story_router as refs_story_router
-from app.routers.script import chapter_router as script_chapter_router, story_router as script_story_router
 from app.routers.script_writing import router as script_writing_router
 from app.routers.stories import router as stories_router
 from app.routers.story_drafts import router as story_drafts_router
@@ -51,18 +47,11 @@ ALL_ROUTERS = [
     story_drafts_router,    # /api/story-drafts 历史建书快照
     thumbnails_router,
     import_export_router,  # /api/stories/import 静态路径必须先于 /api/stories/{id}
-    refs_story_router,     # /api/stories/{id}/ref-images + asset-groups
-    refs_router,           # /api/chapters/{id}/ref-images + asset-group
-    manga_router,
     outlines_router,       # /api/stories/{id}/outline/*
     prompt_templates_router,  # /api/prompt-templates + /api/stories/{id}/style-template
     analysis_router,       # /api/stories/{id}/analysis/*
     analysis_results_router,  # /api/stories/{id}/analysis-results
     analysis_chapter_router,  # /api/chapters/{id}/consistency-check
-    script_story_router,      # /api/stories/{id}/convert-script
-    script_chapter_router,    # /api/chapters/{id}/storyboard-script
-    audio_story_router,       # /api/stories/{id}/audiobook
-    audio_router,             # /api/tts + /api/audio
     graph_router,             # /api/stories/{id}/build-graph 等
     memory_corrections_router,  # /api/stories/{id}/memory-facts + /memory-corrections
     ai_router,
