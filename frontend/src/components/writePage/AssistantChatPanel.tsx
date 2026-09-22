@@ -293,9 +293,15 @@ export default function AssistantChatPanel({
   const send = chat.send;
   const autoRetryRef = useRef(false);
   useEffect(() => {
-    if (loading || autoSendDoneRef.current) return;
+    // 不再等 loading（2026-09-22）：市场/一句话建书后跳进来时，会话列表请求
+    // 可能与面板挂载竞态，loading 迟迟不落地 → 自动发送永不触发（实测书 111
+    // 连会话都没建）。这里改为「拿到消息就发」，失败由下面的自检重试兜住。
+    if (autoSendDoneRef.current) return;
     const msg = autoSendRef.current;
     if (!msg) return;
+    // 认领放这里（同步），但**不在 effect 卸载时清掉定时器**：
+    // React 开发模式的双挂载会先 cleanup 再重跑，而标志位已置位 → 定时器被清、
+    // 第二次进不来 → 永不发送（实测书 111 连会话都没建）。
     autoSendDoneRef.current = true;
     autoSendRef.current = null;
     // 延后一拍再发（2026-09-22，点测发现）：自动开写此前与「写作页挂载/会话列表
@@ -320,8 +326,7 @@ export default function AssistantChatPanel({
         }
       })();
     }, 600);
-    return () => clearTimeout(timer);
-  }, [loading, send, storyId, getChapterContent]);
+  }, [send, storyId, getChapterContent]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
