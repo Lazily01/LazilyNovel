@@ -232,12 +232,70 @@ async def _active_endpoint_async(session, kind: str) -> dict[str, Any] | None:
 # ─── 同步查询（主应用 SessionLocal；供引擎同步上下文使用）────────
 
 
+def _task_slot_endpoint_sync(db):
+    """任务槽位（agent → write）指向的文本端点；没有或不可用返回 None。
+
+    槽位表 user_task_models(task, endpoint_id) 是主应用「任务分配」面板写下的
+    路由事实；引擎的抽取/检查属于写作链路的下游，跟随它才与写作用同一个模型。
+    """
+    try:
+        from app.models.task_model import UserTaskModel
+        from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+
+        for task in ("agent", "write", "check"):
+            row = (
+                db.query(UserTaskModel.endpoint_id)
+                .filter(UserTaskModel.task == task)
+                .first()
+            )
+            if not row or not row[0]:
+                continue
+            ep = (
+                db.query(LLMEndpoint)
+                .filter(
+                    LLMEndpoint.id == row[0],
+                    LLMEndpoint.kind == LLMEndpointKind.text,
+                )
+                .first()
+            )
+            if ep is not None:
+                return _endpoint_dict(
+                    ep, "text",
+                    thinking_budget=_user_thinking_budget_sync(db, ep.user_id),
+                )
+    except Exception:
+        return None
+    return None
+
+
+def _user_thinking_budget_sync(db, user_id) -> int:
+    try:
+        from shared.models.user import User
+
+        row = db.query(User.thinking_budget).filter(User.id == user_id).first()
+        return int(row[0]) if row and row[0] is not None else 2048
+    except Exception:
+        return 2048
+
+
 def _active_endpoint_sync(db, kind: str) -> dict[str, Any] | None:
     """读主应用激活的 LLM 端点（kind: text | embedding，同步上下文）。
 
     单用户本地版，不按 user_id 过滤——取 is_active 的对应类型端点。
+
+    文本类**优先取任务槽位端点**（agent → write，与写作链路的模型路由一致）：
+    2026-09-22 实测激活端点 glm-5.3-flash 不支持关闭思考（400
+    `thinking.type disabled is not supported`），引擎用它做抽取/一致性检查
+    时只能开思考 —— 单章抽取 12 分钟、频繁 300s 超时与「思考吃光预算正文为空」，
+    写后抽取任务卡死还会把整本书的记忆链冻住。任务槽位（deepseek）支持关思考，
+    故引擎跟随槽位；取不到槽位再回退激活端点。
     """
     from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+
+    if kind == "text":
+        preferred = _task_slot_endpoint_sync(db)
+        if preferred is not None:
+            return preferred
 
     kind_enum = LLMEndpointKind.text if kind == "text" else LLMEndpointKind.embedding
     ep = (

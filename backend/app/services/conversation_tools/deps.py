@@ -30,6 +30,9 @@ class _ConvDeps:
     turn_checks_used: int = 0
     turn_revises_used: int = 0
     turn_rewrites_used: int = 0
+    turn_reads_used: int = 0
+    # 本轮已写过的章节号（同一章一轮只写一次，防「写完再写一遍」）
+    turn_written_chapters: list[int] | None = None
 
     def cfg_for(self, task: str) -> TextModelConfig | None:
         """取任务槽位的模型配置，未配置回退默认。"""

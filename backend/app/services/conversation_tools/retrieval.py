@@ -184,10 +184,17 @@ async def search_chapter_content(
     """获取章节正文（纯文本）。可指定章节号，或用关键词定位包含该词的一章。
 
     使用场景：用户问某章写了什么、某个情节/场景在哪一章、想回忆剧情细节时。
+    **写章时不要逐章通读前文**：写章上下文里已带上一章结尾 + 人物状态锚点，
+    需要细节时最多读 1~2 章（每轮上限 2 次，超了会被拒）。
     chapter_number：章节号（第N章），不填则用 keyword 搜索。
     keyword：正文关键词，命中章节后返回该章开头部分。
     tail：为 True 时返回该章「结尾」部分（续写前一章时用它看停在哪儿）。
     """
+    from .writing._guard import _turn_budget_refusal
+
+    refusal = _turn_budget_refusal(ctx.deps, "read")
+    if refusal:
+        return refusal
     try:
         from app.core.database import SessionLocal
         from shared.models.chapter import Chapter

@@ -26,6 +26,11 @@ async def write_chapter(
     整体重写某一章）。chapter_number：目标章节号（从 1 开始）。
     guidance：作者对本章的额外要求（可选，如"多写打斗场面""用男主视角"）。
     """
+    from ._guard import _same_chapter_write_refusal
+
+    refusal = _same_chapter_write_refusal(ctx.deps, chapter_number)
+    if refusal:
+        return refusal
     try:
         cfg = ctx.deps.cfg_for(TASK_WRITE)
         if cfg is None:

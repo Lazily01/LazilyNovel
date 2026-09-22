@@ -66,6 +66,12 @@ class AnthropicClient:
             "content-type": "application/json",
         }
 
+    def _quirk(self, key: str):
+        """读服务商 quirk：capabilities 数据优先，回退 base_url 猜测（shared/llm/quirks）。"""
+        from shared.llm.quirks import resolve_quirk
+
+        return resolve_quirk(self.capabilities, self.base_url, key)
+
     def _make_client(self, timeout: float | httpx.Timeout) -> httpx.AsyncClient:
         """Create httpx client honoring env proxy (required for geo-restricted regions)."""
         return httpx.AsyncClient(trust_env=True, timeout=timeout)
@@ -103,9 +109,19 @@ class AnthropicClient:
                 "type": "enabled",
                 "budget_tokens": self.thinking_budget,
             }
+        elif self._quirk("disable_thinking"):
+            # 关了思考也必须显式声明：2026-09-22 实测，火山 anthropic 兼容端点
+            # 缺省开思考（不发 thinking 参数时返回块 ['thinking', 'text']），
+            # 于是「预算 0」形同虚设 —— 抽取/一致性检查因此出现 300s 超时与
+            # 「思考吃光输出预算、正文为空」。
+            payload["thinking"] = {"type": "disabled"}
 
         total_prompt_tokens = 0
         total_completion_tokens = 0
+        # 每次调用的耗时进日志（2026-09-22）：速度问题此前只能拼时间轴反推
+        import time as _tm
+
+        _t0 = _tm.monotonic()
         sem = _get_cloud_semaphore()
         async with sem:
             logger.debug("Anthropic semaphore acquired for generate()")
@@ -194,6 +210,11 @@ class AnthropicClient:
             completion_tokens=total_completion_tokens,
             total_tokens=total_prompt_tokens + total_completion_tokens,
         )
+        logger.info(
+            "引擎LLM调用 model=%s 总=%.1fs in=%d out=%d stop=%s",
+            self.model, _tm.monotonic() - _t0,
+            total_prompt_tokens, total_completion_tokens, stop_reason,
+        )
 
         if format is not None:
             if stop_reason == "max_tokens":
@@ -240,6 +261,12 @@ class AnthropicClient:
                 "type": "enabled",
                 "budget_tokens": self.thinking_budget,
             }
+        elif self._quirk("disable_thinking"):
+            # 关了思考也必须显式声明：2026-09-22 实测，火山 anthropic 兼容端点
+            # 缺省开思考（不发 thinking 参数时返回块 ['thinking', 'text']），
+            # 于是「预算 0」形同虚设 —— 抽取/一致性检查因此出现 300s 超时与
+            # 「思考吃光输出预算、正文为空」。
+            payload["thinking"] = {"type": "disabled"}
 
         logger.debug("Anthropic generate_stream() sending request (no semaphore)")
         async with self._make_client(
