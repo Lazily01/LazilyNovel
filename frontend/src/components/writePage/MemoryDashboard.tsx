@@ -284,7 +284,9 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
         onOpenForeshadowing={() => onOpenAnalysis?.('foreshadowing')}
       />
 
-      {chain && !chain.healthy && (
+      {/* 只有真的缺章才报警：追平后（missing=0）即使后台补抽任务还在收尾，
+          也不该继续显示告警 —— 点测发现文案会自相矛盾（「写到第28章，只抽取到第28章」） */}
+      {chain && chain.missing_count > 0 && (
         <div className="my-3 rounded-lg border border-amber-300/70 bg-amber-50/60 px-3 py-2.5 text-[11px] text-amber-900">
           <div className="flex items-center gap-2 font-semibold">
             <AlertTriangle size={12} />
