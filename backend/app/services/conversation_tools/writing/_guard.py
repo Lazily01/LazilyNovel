@@ -93,6 +93,37 @@ def _same_chapter_write_refusal(deps, chapter_number: int) -> str | None:
     return None
 
 
+def _release_chapter_slot(deps, chapter_number: int) -> None:
+    """放回「本章本轮已写过」的占位（写失败且**未落库**时调用）。
+
+    占位在调用前登记（防同一章一轮写两遍），但失败（上游断流等）并不产出正文 ——
+    不放回的话，模型在同一轮里的重试会被自己的护栏拒绝，这一章整轮就废了。
+    2026-09-22 实测：第 7 章首次调用遇到 `incomplete chunked read`（已流 2535 字
+    但未落库），第二次调用被拒「第7章本轮已经写过了」→ 作者看到
+    「第7章未能写入，请你回复重试第7章」。
+    """
+    used = getattr(deps, "turn_written_chapters", None)
+    if used and chapter_number in used:
+        used.remove(chapter_number)
+
+
+def _chapter_has_text(story_id: int, chapter_number: int) -> bool:
+    """该章是否已有正文（分辨失败是「没写出来」还是「写了但收尾报错」）。"""
+    try:
+        from app.core.database import SessionLocal
+        from shared.models.chapter import Chapter
+
+        with SessionLocal() as db:
+            row = (
+                db.query(Chapter)
+                .filter(Chapter.story_id == story_id, Chapter.chapter_number == chapter_number)
+                .first()
+            )
+            return bool(row) and not _is_blank_chapter(row.novel_content)
+    except Exception:  # noqa: BLE001 查不到时按「有内容」处理：宁可少放行一次，也不放行重复写
+        return True
+
+
 def _turn_budget_refusal(deps, kind: str) -> str | None:
     """每轮预算记账：None=放行；str=拒绝理由（工具直接返回给 agent）。
 
