@@ -129,6 +129,19 @@ class Rule:
     limit: float | tuple[float, float]
 
 
+# ─── 问题严重度（决定「要不要花 LLM 修」与「修完算不算更好」） ───────────
+SEVERITY_HARD = "hard"    # 交付层：字数越界（客观、必须达标）
+SEVERITY_STYLE = "style"  # 表达层：硬性 AI 指纹（产品卖点，但不阻断合格）
+
+
+@dataclass(frozen=True)
+class QualityItem:
+    """一条机械检查问题（带严重度，便于验收判据按严重度而非条数比较）。"""
+    code: str
+    severity: str
+    message: str
+
+
 # ─── 规则分层（架构原则：AI指纹=硬性，全风格通用；风格偏好=软性，只展示不判失败） ───
 # 硬性（出现即影响"合格"判定）：模板词、工整句式、金句收尾、破折号滥用、
 # 字数偏差、重复时间量词——这些是 AI 指纹，任何风格都不该有。
@@ -243,28 +256,116 @@ def _limit_text(rule: Rule) -> str:
     return f"{low}~{high}"
 
 
+def check_chapter_quality_items(
+    html: str, *, hero: str = "", target: int | None = None
+) -> tuple[dict, list[QualityItem]]:
+    """机械检查（结构化版）：每条问题带严重度，供「要不要修 / 修完算不算更好」判定。
+
+    严重度分两档（2026-09-23 定标，依据书 118 的 13 次真实修订调用）：
+    - hard：**字数越界**。客观、必须达标，且值得为它花一次 LLM 修订。
+    - style：**硬性 AI 指纹**（模板词/破折号/工整句式/重复量词…）。是产品卖点，
+      值得修，但**不阻断合格**，也不该单独触发修复（1 条破折号花 25 秒去修不值）。
+    修完择优时先比 hard、再比 style —— 旧实现只数总条数，导致「修好字数但多一条
+    AI 味」被判无改善而丢掉，而「修好一条 AI 味但字数仍超标」却算改善照收
+    （书 118 第 7 章 3354 字 vs 目标 2000 就是这样入的库）。
+    """
+    text = html_to_plain(html)
+    metrics = inspect_text(text, hero)
+    items: list[QualityItem] = []
+    if target is not None:
+        count = int(metrics["word_count"])
+        if not target - 200 <= count <= target + 200:
+            items.append(QualityItem(
+                code="length",
+                severity=SEVERITY_HARD,
+                message=f"字数={count}，要求 {target - 200}~{target + 200}",
+            ))
+    for rule in HARD_RULES:
+        value = float(metrics[rule.key])
+        if not _rule_passes(value, rule):
+            items.append(QualityItem(
+                code=rule.key,
+                severity=SEVERITY_STYLE,
+                message=f"{rule.label}={metrics[rule.key]}（要求 {_limit_text(rule)}）",
+            ))
+    repeated = metrics["repeated_units"]
+    if repeated:
+        items.append(QualityItem(
+            code="repeated_time_unit",
+            severity=SEVERITY_STYLE,
+            message=f"重复时间量词={repeated}",
+        ))
+    return metrics, items
+
+
 def check_chapter_quality(html: str, *, hero: str = "", target: int | None = None) -> tuple[dict, list[str]]:
     """机械检查章节质量。返回 (metrics, failures)。
 
     failures 只含**硬性 AI 指纹**（全风格通用：模板词/工整句式/破折号/字数）；
     风格性指标（感知句密度/句长/比喻等）在 metrics 里展示但不判失败——
     细节多少是风格模板的职责，检测器不越权。
+    需要区分严重度时用 `check_chapter_quality_items`。
     """
-    text = html_to_plain(html)
-    metrics = inspect_text(text, hero)
-    failures: list[str] = []
-    if target is not None:
-        count = int(metrics["word_count"])
-        if not target - 200 <= count <= target + 200:
-            failures.append(f"字数={count}，要求 {target - 200}~{target + 200}")
-    for rule in HARD_RULES:
-        value = float(metrics[rule.key])
-        if not _rule_passes(value, rule):
-            failures.append(f"{rule.label}={metrics[rule.key]}（要求 {_limit_text(rule)}）")
-    repeated = metrics["repeated_units"]
-    if repeated:
-        failures.append(f"重复时间量词={repeated}")
-    return metrics, failures
+    metrics, items = check_chapter_quality_items(html, hero=hero, target=target)
+    return metrics, [item.message for item in items]
+
+
+def severity_rank(items: list[QualityItem]) -> tuple[int, int]:
+    """(hard 条数, style 条数)。元组比较即「先看硬伤，再看表达层」。"""
+    hard = sum(1 for i in items if i.severity == SEVERITY_HARD)
+    style = sum(1 for i in items if i.severity == SEVERITY_STYLE)
+    return hard, style
+
+
+def should_attempt_revision(
+    items: list[QualityItem],
+    *,
+    max_items: int = 6,
+    style_trigger: int = 3,
+) -> tuple[bool, str]:
+    """值不值得花一次 LLM 修订（纯函数）。返回 (是否修, 理由)。
+
+    旧实现只看「有没有问题」，于是 1 条破折号也会调一次修订 —— 实测书 118 的
+    9 章里 4 次属于这种（~25 秒/次，且其中八成没有带来改善）。
+    """
+    if not items:
+        return False, "no-issue"
+    if len(items) > max_items:
+        return False, "too-many"
+    hard, style = severity_rank(items)
+    if hard > 0:
+        return True, "hard"
+    if style >= style_trigger:
+        return True, "style-batch"
+    return False, "below-threshold"
+
+
+def accept_revision(
+    *,
+    cand_items: list[QualityItem],
+    cur_items: list[QualityItem],
+    cand_template_count: int = 0,
+    cur_template_count: int = 0,
+) -> tuple[bool, str]:
+    """修订验收（纯函数）：候选稿是否比现稿更好。返回 (是否接受, 理由)。
+
+    判据（2026-09-23 重写，替换旧的「条数严格减少」）：
+    - 硬伤更少 → 接受（哪怕表达层变多：字数达标比少一条破折号重要）；
+    - 硬伤相同 → 表达层更少 且 未引入新模板词 → 接受；
+    - 硬伤变多 → 拒绝（拿字数达标去换表达层不划算）；
+    - 两项都没变 → 拒绝（无改善，别再花下一次调用）。
+    """
+    hard_c, style_c = severity_rank(cand_items)
+    hard_u, style_u = severity_rank(cur_items)
+    if hard_c < hard_u:
+        return True, "hard-improved"
+    if hard_c > hard_u:
+        return False, "hard-regressed"
+    if style_c < style_u and cand_template_count <= cur_template_count:
+        return True, "style-improved"
+    if style_c < style_u:
+        return False, "template-regressed"
+    return False, "no-improvement"
 
 
 def soft_warnings(metrics: dict) -> list[str]:
