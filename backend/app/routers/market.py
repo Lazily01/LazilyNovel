@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.core.background import spawn
 from app.core.logging import get_logger
-from app.deps import get_current_user, get_db, get_plan_config, get_text_config
+from app.deps import get_current_user, get_db, get_plan_config
 from app.exceptions import BadRequest, UpstreamError
 from shared.models.user import User
 from app.services import market_service

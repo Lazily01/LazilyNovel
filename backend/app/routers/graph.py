@@ -140,7 +140,7 @@ async def memory_chain(story: Story = Depends(get_owned_story)):
     （实测书 101 写了 4 章、事实库里只有第 1 章，记忆链冻死而无人知）。这里把
     缺口暴露出来，并给出一键补抽。
     """
-    from sqlalchemy import func as _func, select as _select
+    from sqlalchemy import select as _select
 
     from shared.models.analyzer import AnalyzerChapter
     from src.db.database import async_session
@@ -292,7 +292,6 @@ async def list_foreshadowing_transitions(story: Story = Depends(get_owned_story)
     历史：本接口一直硬编码 `return []`，同一时刻 `foreshadowing_transitions` 表也恒空
     （表有、UI 面有、身份规则有，唯独没人写入）。现在改成派生，三处一次接通。
     """
-    from app.core.database import SessionLocal
     from app.services import memory_facts
 
     return {"transitions": await memory_facts.get_foreshadowing_transitions(story.id)}

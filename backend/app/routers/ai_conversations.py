@@ -327,7 +327,7 @@ async def send_message(
         merge_event_streams,
         stream_agent,
     )
-    from app.services.conversation_tools import CONVERSATION_TOOLS, _ConvDeps
+    from app.services.conversation_tools import _ConvDeps
     from app.services.conversation_summary import format_summary_for_prompt
 
     system_prompt = (
