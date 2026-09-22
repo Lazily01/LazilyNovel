@@ -28,6 +28,7 @@ import { RightAssistant } from './writePage/AssistantPanels';
 import { useAssistantStore } from './writePage/assistantStore';
 import { textToHtml } from './writePage/AssistantChatPanel';
 import { useWritingRecall } from './writePage/useWritingRecall';
+import { canPourDelta, resolveChapterId, shouldReloadAfterWrite } from './writePage/liveWrite';
 import CharacterSnapshotPopover from './writePage/CharacterSnapshotPopover';
 import { CharacterListEditorPanel, CharacterEditPanel } from './writePage/CharacterPanels';
 import WritePageEditor from './writePage/WritePageEditor';
@@ -234,32 +235,61 @@ export default function WritePage({
       debouncedSave.cancel();
       setEditorReloadKey((k) => k + 1);
       toast.info(`第 ${info.chapterNumber} 章已被 AI 更新，编辑器已重新加载`);
+      return;
     }
-  }, [onChaptersChanged, debouncedSave]);
+    // AI 写的是另一章 → 跟过去让作者看成品。
+    // 原设计意图就是「切到目标章看正文流出来」，但当目标章在写入开始时还没进列表
+    // （AI 这一笔刚建出来的章）时切不过去；这里在**列表已刷新**的此刻补上。
+    // 不这么做，作者会停在旧章，以为「点了没反应」（2026-09-22 第 6 章实测）。
+    if (info.chapterId != null && info.chapterId !== currentIdRef.current) {
+      switchChapter(info.chapterId);
+    }
+  }, [onChaptersChanged, debouncedSave, switchChapter]);
 
   // ── 写引擎流式：正文实时流入编辑器（write_chapter 的 SSE 增量） ──
   // 节流 150ms 整段写入，避免每个 chunk 都重渲染编辑器；
   // 流入期间抑制自动保存，最终内容由工具落库 + 完成后重载接管。
-  const liveWriteRef = useRef<{ active: boolean; buffer: string; timer: number }>({
-    active: false,
-    buffer: '',
-    timer: 0,
-  });
+  //
+  // ⚠️ 2026-09-22 数据损坏事故（第 3 章整章变成第 4 章的内容）：目标章**还没进
+  // 前端章节列表**时（AI 刚建出来的那一章），原先「查不到 id 就不切章」，
+  // 但增量照样倒进当前编辑器 → 内容归属与「当前章节」脱钩 → 随后一次自动保存
+  // 把它写进当前章。现在用 liveWrite.ts 的判据把关：目标章未知/不是编辑器当前章
+  // 就不倒；倒过不属于当前章的内容则写完强制丢弃重载。
+  const liveWriteRef = useRef<{
+    active: boolean;
+    chapterNumber: number | null;
+    chapterId: number | null;
+    buffer: string;
+    timer: number;
+    poured: boolean;
+  }>({ active: false, chapterNumber: null, chapterId: null, buffer: '', timer: 0, poured: false });
 
   const handleWriteStart = useCallback((chapterNumber: number | null) => {
     if (chapterNumber == null) return;
-    const target = chaptersRef.current.find((c) => c.chapter_number === chapterNumber);
-    liveWriteRef.current = { active: true, buffer: '', timer: 0 };
-    // 切到目标章节，让作者在编辑器里看着正文流出来
-    if (target && target.id !== currentIdRef.current) {
-      switchChapter(target.id);
+    const targetId = resolveChapterId(chaptersRef.current, chapterNumber);
+    liveWriteRef.current = {
+      active: true, chapterNumber, chapterId: targetId, buffer: '', timer: 0, poured: false,
+    };
+    // 切到目标章节，让作者在编辑器里看着正文流出来（查不到就等增量里再解析）
+    if (targetId != null && targetId !== currentIdRef.current) {
+      switchChapter(targetId);
     }
   }, [switchChapter]);
 
   const handleWriteDelta = useCallback((text: string) => {
     const s = liveWriteRef.current;
     if (!s.active) return;
+    // 目标章可能刚被 AI 建出来、列表还没刷新：每次都试着再解析一次
+    if (s.chapterId == null) {
+      s.chapterId = resolveChapterId(chaptersRef.current, s.chapterNumber);
+      if (s.chapterId != null && s.chapterId !== currentIdRef.current && !s.poured) {
+        // 还没倒过任何内容 → 此刻切章是安全的（编辑器内容仍属于原章）
+        switchChapter(s.chapterId);
+      }
+    }
+    if (!canPourDelta(s.chapterId, currentIdRef.current)) return;
     s.buffer += text;
+    s.poured = true;
     if (s.timer) return;
     s.timer = window.setTimeout(() => {
       s.timer = 0;
@@ -268,22 +298,30 @@ export default function WritePage({
         ed.commands.setContent(textToHtml(s.buffer), false);
       }
     }, 150);
-  }, []);
+  }, [switchChapter]);
 
   const handleWriteEnd = useCallback((reload = false) => {
     const s = liveWriteRef.current;
+    const { chapterNumber, chapterId, poured } = s;
     s.active = false;
     if (s.timer) {
       clearTimeout(s.timer);
       s.timer = 0;
     }
     s.buffer = '';
-    // 写入失败：编辑器里是半截流式正文（未落库），重载回滚
-    if (reload) {
+    // 倒进去的内容不属于编辑器当前章（或目标章未知）→ 编辑器里有别章的正文，
+    // 必须丢弃重载，否则下一次自动保存就把它存进当前章。
+    if (shouldReloadAfterWrite({ failed: reload, poured, streamChapterId: chapterId, editorChapterId: currentIdRef.current })) {
       debouncedSave.cancel();
       setEditorReloadKey((k) => k + 1);
+      return;
     }
-  }, [debouncedSave]);
+    // 没倒进去（目标章当时不在列表）：现在列表刷新了，切过去让作者看到成品
+    if (!poured) {
+      const targetId = resolveChapterId(chaptersRef.current, chapterNumber);
+      if (targetId != null && targetId !== currentIdRef.current) switchChapter(targetId);
+    }
+  }, [debouncedSave, switchChapter]);
 
   // ── Editor callbacks ──
   const handleEditorUpdate = useCallback(({ editor }: { editor: EditorInstance }) => {
