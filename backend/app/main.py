@@ -75,6 +75,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         with SessionLocal() as _seed_db:
             ensure_official_presets(_seed_db)
+            # 流程模板（docs/WORKFLOW_TEMPLATES.md → prompt_templates，带「流程模板」标签）
+            from app.services.workflow_presets import ensure_workflow_presets
+
+            ensure_workflow_presets(_seed_db)
     except SQLAlchemyError as exc:
         logger.warning("prompt preset seed skipped: %s", exc)
 
