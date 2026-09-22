@@ -31,6 +31,16 @@ async def write_chapter(
     refusal = _same_chapter_write_refusal(ctx.deps, chapter_number)
     if refusal:
         return refusal
+    # 用量归属（2026-09-22）：本章的所有 LLM 调用（节拍/正文/修订/一致性检查）
+    # 都记到这一章头上。此前只有向导路径声明作用域 → 89/95 章没有成本归属，
+    # 「这章花了多少钱」根本查不到。
+    try:
+        from app.services.usage_tracker import UsageScope, usage_scope_ctx
+
+        usage_scope_ctx.set(UsageScope(story_id=ctx.deps.story_id, chapter_number=chapter_number))
+    except Exception:  # noqa: BLE001 归属失败不影响写作
+        pass
+
     if ctx.deps.progress:
         try:
             ctx.deps.progress(f"正在组装第{chapter_number}章上下文（大纲/人物状态/未收伏笔/上一章结尾）…")

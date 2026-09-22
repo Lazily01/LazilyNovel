@@ -18,7 +18,7 @@ from app.deps import (
     get_owned_chapter,
     get_owned_story,
 )
-from app.exceptions import BadRequest, Conflict
+from app.exceptions import BadRequest, Conflict, NotFound
 from shared.models.chapter import Chapter
 from shared.models.story import Story, Volume
 from shared.models.user import User
@@ -60,6 +60,47 @@ def list_chapters(
         .order_by(Chapter.chapter_number)
         .all()
     )
+
+
+@story_router.get("/{story_id}/chapters/{chapter_number}/usage")
+def chapter_usage(
+    story_id: int,
+    chapter_number: int,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """本章的 AI 用量与耗时（作者可见的「这一章花了多少」）。
+
+    数据源 usage_logs（按 chapter_id 归属，2026-09-22 起写作链路开始写入归属）。
+    耗时用该章最早/最晚一条记录的时间跨度近似——够回答「刚才那章等多久、花了多少」。
+    """
+    from app.models.usage import UsageLog
+
+    chapter = (
+        db.query(Chapter)
+        .filter(Chapter.story_id == story.id, Chapter.chapter_number == chapter_number)
+        .first()
+    )
+    if not chapter:
+        raise NotFound("章节不存在")
+    rows = (
+        db.query(UsageLog)
+        .filter(UsageLog.chapter_id == chapter.id)
+        .order_by(UsageLog.created_at)
+        .all()
+    )
+    if not rows:
+        return {"chapter_number": chapter_number, "calls": 0, "tokens": 0,
+                "cost_cents": 0, "seconds": 0, "models": []}
+    span = (rows[-1].created_at - rows[0].created_at).total_seconds()
+    return {
+        "chapter_number": chapter_number,
+        "calls": len(rows),
+        "tokens": sum(int(r.tokens or 0) for r in rows),
+        "cost_cents": sum(int(r.cost_estimate_cents or 0) for r in rows),
+        "seconds": int(span),
+        "models": sorted({r.model for r in rows if r.model}),
+    }
 
 
 @router.get("/chapters/{chapter_id}", response_model=ChapterOut)

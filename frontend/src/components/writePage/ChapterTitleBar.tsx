@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react';
 
 interface Props {
+  storyId?: number;
   chapterNumber: number;
   title: string;
   maxNumber: number;
@@ -21,6 +22,7 @@ interface Props {
 }
 
 export default function ChapterTitleBar({
+  storyId,
   chapterNumber,
   title,
   maxNumber,
@@ -30,6 +32,19 @@ export default function ChapterTitleBar({
   onChapterNumberCommit,
 }: Props) {
   const [titleDraft, setTitleDraft] = useState(title);
+  // 本章 AI 用量（2026-09-22）：调用次数 / token / 花费 / 耗时跨度 —— 作者可见的
+  // 「这一章花了多少」。数据源 /api/stories/{id}/chapters/{n}/usage。
+  const [usage, setUsage] = useState<{ calls: number; tokens: number; cost_cents: number; seconds: number } | null>(null);
+  useEffect(() => {
+    if (!storyId || !chapterNumber) return;
+    let cancelled = false;
+    void import('../../lib/api/client').then(({ request }) =>
+      request(`/api/stories/${storyId}/chapters/${chapterNumber}/usage`)
+        .then((u) => { if (!cancelled) setUsage(u as typeof usage); })
+        .catch(() => {}),
+    );
+    return () => { cancelled = true; };
+  }, [storyId, chapterNumber, title]);
   const [numDraft, setNumDraft] = useState(String(chapterNumber));
 
   useEffect(() => {
@@ -96,6 +111,12 @@ export default function ChapterTitleBar({
         placeholder="请输入标题…"
         className="wp2-chap-title-input"
       />
+      {usage && usage.calls > 0 && (
+        <span className="ml-2 shrink-0 text-[10px] tabular-nums text-[var(--c-text-mute)]" title="本章 AI 调用次数 / token / 花费 / 耗时">
+          {usage.calls} 次调用 · {(usage.tokens / 1000).toFixed(1)}k tok · ¥{(usage.cost_cents / 100).toFixed(2)}
+          {usage.seconds > 0 ? ` · ${usage.seconds}s` : ''}
+        </span>
+      )}
     </div>
   );
 }

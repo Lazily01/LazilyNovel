@@ -138,6 +138,7 @@ export default function WritePageEditor({
       <main ref={editorScrollRef} className="wp2-paper flex-1 overflow-y-auto flex flex-col">
         <div className="w-full max-w-[760px] mx-auto px-6 md:px-12 pt-10 pb-6 flex-1">
           <ChapterTitleBar
+            storyId={currentChapter.story_id}
             chapterNumber={currentChapter.chapter_number}
             title={currentChapter.title ?? ''}
             maxNumber={chaptersCount}
