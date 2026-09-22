@@ -26,6 +26,7 @@ import {
   Trash2,
   Undo2,
   X,
+  Layers,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { errorMessage } from '../../lib/errors';
@@ -420,6 +421,9 @@ export default function AssistantChatPanel({
               {[
                 ...(currentChapterNumber != null
                   ? [{ icon: FilePlus, text: '写下一章', delay: '0.06s', iconBg: 'bg-[var(--c-brand-faint)]', iconColor: 'text-[var(--c-brand)]', hot: true }]
+                  : []),
+                ...(currentChapterNumber != null
+                  ? [{ icon: Layers, text: '连写 3 章', delay: '0.10s', iconBg: 'bg-[var(--c-brand-faint)]', iconColor: 'text-[var(--c-brand)]', hot: false }]
                   : []),
                 { icon: ShieldCheck, text: currentChapterNumber != null ? `自检第 ${currentChapterNumber} 章` : '自检最新一章', delay: '0.16s', iconBg: 'bg-[color-mix(in_srgb,var(--c-warning)_8%,var(--c-surface))]', iconColor: 'text-amber-600', hot: false },
                 { icon: Target, text: '这个章节的核心冲突是什么？', delay: '0.26s', iconBg: 'bg-sky-50', iconColor: 'text-sky-600', hot: false },
