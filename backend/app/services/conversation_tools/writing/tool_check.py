@@ -26,6 +26,11 @@ async def check_chapter(
     检查内容：与全书记忆（角色/设定/伏笔/时间线）对照 + 正文内部逻辑自洽（时间/物品状态/因果/信息权限）。
     chapter_number：要检查的章节号（从 1 开始）。
     """
+    from ._guard import _intent_refusal
+
+    intent = _intent_refusal(ctx.deps, "一致性自检")
+    if intent:
+        return intent
     refusal = _turn_budget_refusal(ctx.deps, "check")
     if refusal:
         return refusal

@@ -24,6 +24,11 @@ async def plan_chapter(
     chapter_number：章节号（从 1 开始）。
     guidance：作者对本章的额外要求（可选）。
     """
+    from ._guard import _intent_refusal
+
+    intent = _intent_refusal(ctx.deps, "节拍规划")
+    if intent:
+        return intent
     cfg = ctx.deps.cfg_for(TASK_BEATS)
     if cfg is None:
         raise RuntimeError("写作引擎不可用：缺少模型配置")

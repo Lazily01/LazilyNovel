@@ -361,7 +361,10 @@ async def test_check_chapter_reports_findings(monkeypatch):
 
     story_id = _mk_story()
     await create_chapter(_ctx(story_id), title="第一章", content="正文内容")
-    result = await check_chapter(_ctx(story_id), chapter_number=1)
+    # 意图闸（2026-09-22）：自检已内置流水线，只有作者明确要求时才放行单独调用
+    ctx = _ctx(story_id)
+    ctx.deps.user_message = "帮我检查一下这一章"
+    result = await check_chapter(ctx, chapter_number=1)
 
     assert "票根" in result
     assert "严重" in result
@@ -391,7 +394,9 @@ async def test_check_chapter_passes(monkeypatch):
     line = "林墨听见巷口传来脚步声，心里一紧，手心发凉。"
     content = "\n".join(line for _ in range(60))
     await create_chapter(_ctx(story_id), title="第一章", content=content)
-    result = await check_chapter(_ctx(story_id), chapter_number=1)
+    ctx = _ctx(story_id)
+    ctx.deps.user_message = "自检一下"
+    result = await check_chapter(ctx, chapter_number=1)
     assert "自检通过" in result
 
 

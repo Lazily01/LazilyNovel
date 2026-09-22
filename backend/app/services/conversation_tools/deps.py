@@ -25,6 +25,9 @@ class _ConvDeps:
     progress: Callable[[str], None] | None = None
     # 写完后是否自动抽取该章事实进图谱（联动世界记忆，下一章锚点自动更新）
     auto_sync: bool = True
+    # 本轮用户消息原文（意图闸用：check/plan 这类「作者驱动的工具」只有
+    # 作者明确要求时才可用，agent 不能自作主张反复调 —— 2026-09-22 架构收口）
+    user_message: str = ""
     # 单轮自主打磨预算计数（_ConvDeps 每轮用户消息新建一次 → 天然按轮计；
     # 见 _guard._TURN_BUDGET_FIELD。跨轮即新预算 —— 作者主权不受限）
     turn_checks_used: int = 0

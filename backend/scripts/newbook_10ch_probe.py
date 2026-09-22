@@ -109,7 +109,9 @@ def write_chapter(conv_id: int, ch: int, log: dict) -> dict:
     info: dict = {"chapter": ch, "tools": [], "refusals": [], "drifts": [], "chars": 0,
                   "elapsed_s": 0, "error": ""}
     t0 = time.time()
-    body = {"content": f"请写第{ch}章，写完做自检并按需修订。"}
+    # 消息必须像真实作者：带「自检」等字眼会触发意图闸（工具全开），
+    # 那测的就不是默认路径了（2026-09-22 被自己的探针污染过一次）
+    body = {"content": f"请写第{ch}章"}
 
     def on_event(ev, data):
         try:
