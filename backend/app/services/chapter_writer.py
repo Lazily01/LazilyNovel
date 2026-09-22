@@ -205,6 +205,46 @@ _REVISE_SYSTEM = """你是网文编辑。按检查意见修订一章正文。只
 硬规则：只输出修订后的正文本身，不要输出任何说明、注释、修正清单或括号备注。"""
 
 
+def _plain_len(text: str) -> int:
+    """纯文本字数（与机械检查口径一致：去标签、去空白）。"""
+    return len(re.sub(r"\s", "", re.sub(r"<[^>]+>", "", text or "")))
+
+
+def build_revise_user_prompt(
+    *,
+    chapter_title: str,
+    failures: list[str],
+    body: str,
+    style_baseline: str = "",
+    target_words: int | None = None,
+    max_failures: int = 8,
+) -> str:
+    """修订请求的用户提示词（纯函数，便于测「字数口径有没有传到位」）。
+
+    2026-09-23 修：**修订者此前从不知道目标字数**（只在失败项里偶然看到一句
+    「字数=3354，要求 1800~2200」），而系统提示词又明确禁止改动剧情 —— 让它在
+    不改剧情的前提下去掉 1150 字，几乎不可能（书 118 第 7 章 3354 字就这么留下）。
+    这里把生成提示词里那段「超字数删除顺序」复用过来，并补上偏短的补足口径。
+    """
+    parts = [f"章名：《{chapter_title}》", "", "检查意见："]
+    parts += [f"- {f}" for f in failures[:max_failures]]
+    if target_words:
+        lo, hi = target_words - 200, target_words + 200
+        parts += [
+            "",
+            f"【本章字数硬要求：{lo}~{hi} 字，当前 {_plain_len(body)} 字】",
+            "超长时按此顺序删：纯环境描写 → 重复心理 → 重复情绪 → 解释性旁白；"
+            "不删核心冲突与对话，不改剧情与章末落点。",
+            "偏短时把缺的那一拍写足：用动作与对话推进；不要用环境描写、回忆或心理复述注水。",
+        ]
+    if style_baseline:
+        parts += ["", style_baseline]
+    # 修订者以前只有「改什么问题」，没有「改成什么样」——
+    # 于是它只能往「更规范、更平均」改，这就是「改多了没原来的味」。
+    parts += ["", "正文：", body]
+    return "\n".join(parts)
+
+
 async def revise_chapter_body(
     cfg,
     body: str,
@@ -212,6 +252,7 @@ async def revise_chapter_body(
     *,
     chapter_title: str,
     style_baseline: str = "",
+    target_words: int | None = None,
 ) -> str:
     """按机械检查意见修订正文（去模具句/补感知/调字数），失败返回原稿。"""
     from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
@@ -222,14 +263,12 @@ async def revise_chapter_body(
                 {"role": "system", "content": _REVISE_SYSTEM},
                 {
                     "role": "user",
-                    "content": (
-                        f"章名：《{chapter_title}》\n\n"
-                        "检查意见：\n"
-                        + "\n".join(f"- {f}" for f in failures[:8])
-                        # 修订者以前只有「改什么问题」，没有「改成什么样」——
-                        # 于是它只能往「更规范、更平均」改，这就是「改多了没原来的味」。
-                        + (f"\n\n{style_baseline}" if style_baseline else "")
-                        + f"\n\n正文：\n{body}"
+                    "content": build_revise_user_prompt(
+                        chapter_title=chapter_title,
+                        failures=failures,
+                        body=body,
+                        style_baseline=style_baseline,
+                        target_words=target_words,
                     ),
                 },
             ],

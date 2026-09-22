@@ -75,43 +75,66 @@ class _ProseMode:
 
         # 一稿机械自检（零成本）→ best-of-N 定向修订闭环：
         # 最多自动修订 2 轮（代码级硬顶，防「修→检→再修」死循环）；
-        # 每轮必须「失败项减少 且 未引入新硬模板」才推进，否则立即终止；
-        # 永远采纳失败项最少的那一稿（best-of-N，修坏了自动回退）。
-        from app.services.chapter_quality import TEMPLATE_PATTERN, check_chapter_quality
+        # 每轮必须「按严重度真的更好」才推进，否则立即终止；永远采纳最好的那一稿
+        # （best-of-N，修坏了自动回退）。
+        #
+        # 2026-09-23 重写（依据书 118 的 13 次真实修订调用）：
+        # · 旧判据只数「问题条数」→ 修好字数但多一条 AI 味被判无改善而丢掉，
+        #   修好一条 AI 味但字数仍超标却算改善照收（第 7 章 3354 字 vs 目标 2000
+        #   就是这样入的库）；现在先比硬伤、再比表达层（chapter_quality.accept_revision）。
+        # · 旧实现只要有问题就调一次修订（1 条破折号也调）→ 实测 9 章里 4 次白花
+        #   约 25 秒且没带来改善；现在按门槛触发（有硬伤 / 表达层 ≥3 条）。
+        # · 修订请求补上字数口径（此前修订者根本不知道目标字数）。
+        # 触发/验收常量（2026-09-23 P0）。旧实现把「问题条数上限」写成 6 且只要有问题
+        # 就修；现在「值不值得修」交给 should_attempt_revision（硬伤 / 表达层批量），
+        # 这里只留每章最多几轮 + 一次修订最多带几条意见。
+        _REVISE_MAX_ITEMS = 6    # 问题太多时一次定向修订修不干净，改为只报告
+        _REVISE_MAX_ROUNDS = 2   # 每章最多两轮（进入循环才计）
+
+        from app.services.chapter_quality import (
+            TEMPLATE_PATTERN,
+            accept_revision,
+            check_chapter_quality_items,
+            severity_rank,
+            should_attempt_revision,
+        )
         from app.services.chapter_writer import revise_chapter_body
 
         target = await _bible_word_count(ctx.deps.story_id)
         hero = info["protagonist_name"]
-        # 定向修订上限：问题太多时一次定向修订修不干净（反馈越杂越写坏），
-        # 超过上限改为在结果中如实报告，交给对话 agent 决定要不要重写。
-        _REVISE_MAX_FAILURES = 6
-        _REVISE_MAX_ROUNDS = 2
-        _m1, failures1 = check_chapter_quality(body, hero=hero, target=target)
+        _m1, items1 = check_chapter_quality_items(body, hero=hero, target=target)
+        rank1 = severity_rank(items1)
         quality_note = ""
         drift_rejected: float | None = None  # 因文风漂移被拒的那次修订距离
-        rounds = 0                           # 轨迹默认值（超上限分支不走循环）
-        if failures1:
-            if len(failures1) <= _REVISE_MAX_FAILURES:
-                best_body, best_failures = body, failures1
-                current_body, current_failures = body, failures1
+        rounds = 0                           # 轨迹默认值（不触发修订时为 0）
+        accepted = False                     # 是否真的采纳了修订稿（旧台账写死了 False）
+        accept_reason = ""
+        best_items = items1
+        if items1:
+            worth, why = should_attempt_revision(items1, max_items=_REVISE_MAX_ITEMS)
+            if not worth:
+                quality_note = (
+                    f"；机械自检发现 {len(items1)} 处表达层痕迹（未达自动修订门槛，如实报告）"
+                    if why == "below-threshold"
+                    else f"；机械自检发现 {len(items1)} 处问题（超出定向修订上限，未自动修）"
+                )
+            else:
+                best_body = body
+                current_body, current_items = body, items1
                 first_body = body  # 累计漂移的锚 = 初稿（此前只对上一稿比，改着改着离初稿多远无人知晓）
-                rounds = 0
                 while rounds < _REVISE_MAX_ROUNDS:
                     revised = await revise_chapter_body(
                         cfg,
                         current_body,
-                        current_failures,
+                        [i.message for i in current_items],
                         chapter_title=title,
                         style_baseline=info.get("style_baseline", ""),
+                        target_words=target,
                     )
                     rounds += 1
                     if not revised or revised == current_body:
                         break  # 修订无变化：终止（防死循环）
-                    _m2, failures2 = check_chapter_quality(
-                        revised, hero=hero, target=target
-                    )
-                    # 质量回归保护：失败项减少 且 未引入新硬模板 才推进；
-                    # 任一条件不满足 → 立即终止，采用当前最优稿
+                    _m2, items2 = check_chapter_quality_items(revised, hero=hero, target=target)
                     # 文风配对漂移：同一章「修订前→修订后」的指纹距离。
                     # 这是唯一能当硬门槛的口径（跨章比较会混入内容差异，无法区分
                     # 漂移与正常波动——实测人工章节自身对同一基准就有 0.08~0.24）。
@@ -122,55 +145,61 @@ class _ProseMode:
                     )
 
                     drift = paired_drift(current_body, revised)
-                    mechanical_ok = (
-                        len(failures2) < len(current_failures)
-                        and len(TEMPLATE_PATTERN.findall(revised))
-                        <= len(TEMPLATE_PATTERN.findall(current_body))
+                    ok, reason = accept_revision(
+                        cand_items=items2,
+                        cur_items=current_items,
+                        cand_template_count=len(TEMPLATE_PATTERN.findall(revised)),
+                        cur_template_count=len(TEMPLATE_PATTERN.findall(current_body)),
                     )
                     drift_ok = drift is None or drift <= REVISE_PAIR_DRIFT_LIMIT
-                    if mechanical_ok and drift_ok:
-                        current_body, current_failures = revised, failures2
-                        if len(current_failures) < len(best_failures):
-                            best_body, best_failures = current_body, current_failures
+                    if ok and drift_ok:
+                        current_body, current_items = revised, items2
+                        if severity_rank(current_items) < severity_rank(best_items):
+                            best_body, best_items = current_body, current_items
+                            accepted, accept_reason = True, reason
                     else:
-                        if mechanical_ok and not drift_ok:
-                            # 机械问题确实少了，但文风被改跑偏了 → 宁可保留原稿
+                        if ok and not drift_ok:
+                            # 问题确实少了，但文风被改跑偏了 → 宁可保留原稿
                             drift_rejected = drift
                         break
                 if best_body != body:
                     body = best_body
-                    # 累计漂移（B2 接线）：对初稿的距离。只可见不设闸 —— 跨版本
-                    # 阈值从未定标（配对阈值 0.18 只管相邻两稿），先让它被看见。
+                    # 累计漂移：对初稿的距离。只可见不设闸 —— 跨版本阈值从未定标
+                    # （配对阈值 0.18 只管相邻两稿），先让它被看见。
                     from app.services.style_baseline import paired_drift as _pd
 
                     _cum = _pd(first_body, body)
                     quality_note = (
-                        f"；机械自检 {len(failures1)} 处问题，自动修订 {rounds} 轮后剩 {len(best_failures)} 处"
+                        f"；机械自检 {len(items1)} 处（硬伤 {rank1[0]}），"
+                        f"自动修订 {rounds} 轮后剩 {len(best_items)} 处（{accept_reason}）"
                         + (f"，距初稿累计漂移 {_cum:.3f}" if _cum is not None else "")
                     )
                 elif drift_rejected is not None:
                     quality_note = (
-                        f"；机械自检 {len(failures1)} 处问题，但自动修订把文风改跑偏了"
+                        f"；机械自检 {len(items1)} 处问题，但自动修订把文风改跑偏了"
                         f"（配对距离 {drift_rejected:.3f} > 0.{int(REVISE_PAIR_DRIFT_LIMIT*1000):03d}），"
                         "已保留原稿并如实报告"
                     )
                 else:
                     quality_note = (
-                        f"；机械自检发现 {len(failures1)} 处问题（自动修订未改善，保留原稿，问题如实报告）"
+                        f"；机械自检发现 {len(items1)} 处问题（自动修订未改善，保留原稿，问题如实报告）"
                     )
-            else:
-                quality_note = f"；机械自检发现 {len(failures1)} 处问题（超出定向修订上限，未自动修）"
             # 修订轨迹落库（B3）：触发原因 + 每轮结果，离线诊断失败类用
             try:
                 from app.services.revise_trace import append_revise_trace
 
                 append_revise_trace(
                     kind="pipeline", story_id=ctx.deps.story_id, chapter=chapter_number,
-                    failures_first=[str(f)[:120] for f in failures1[:8]],
+                    failures_first=[str(i.message)[:120] for i in items1[:8]],
                     rounds=rounds,
-                    failures_best=len(failures1) if rounds == 0 else len(best_failures),
+                    failures_best=len(items1) if rounds == 0 else len(best_items),
                     drift_rejected=drift_rejected,
-                    accepted=bool(failures1) and rounds > 0 and best_body != body,
+                    # 旧写法在 body = best_body 之后才比 → 恒 False（0/92 条为真，
+                    # 台账因此回答不了「到底采纳了没有」）；这里用真实采纳标志。
+                    accepted=accepted,
+                    accept_reason=accept_reason,
+                    severity_first={"hard": rank1[0], "style": rank1[1]},
+                    severity_best={"hard": severity_rank(best_items)[0], "style": severity_rank(best_items)[1]},
                 )
             except Exception:  # noqa: BLE001 账本失败不影响写作
                 pass
