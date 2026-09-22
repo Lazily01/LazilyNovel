@@ -3,7 +3,7 @@
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, update, text
 
 from shared.models.analyzer import AnalyzerAnalysisTask, AnalyzerChapter, AnalyzerNovel
 from src.db.database import async_session, model_to_dict
@@ -58,6 +58,27 @@ async def create_task_if_idle(
         await session.execute(
             select(AnalyzerNovel.id).where(AnalyzerNovel.id == novel_id).with_for_update()
         )
+        # 卡死任务自动让路（2026-09-22）：服务重启会把 running 标记为 paused，
+        # 而 paused 也算「活跃」——于是该书的抽取从此永远被挡住（实测书 101
+        # 第 2~4 章从未抽取、记忆链冻死）。paused 说明没有事件循环在驱动它，
+        # 超时（默认 5 分钟）即视为放弃，让新任务继续。
+        stale = (
+            await session.execute(
+                select(*_TASK_COLUMNS_NO_TIMING).where(
+                    AnalyzerAnalysisTask.novel_id == novel_id,
+                    AnalyzerAnalysisTask.status == "paused",
+                    AnalyzerAnalysisTask.updated_at < func.now() - text("interval '5 minutes'"),
+                )
+            )
+        ).all()
+        for st in stale:
+            await session.execute(
+                update(AnalyzerAnalysisTask)
+                .where(AnalyzerAnalysisTask.id == st.id)
+                .values(status="abandoned", updated_at=func.now())
+            )
+            logger.info("放弃卡住的 paused 任务 %s（novel=%s），让新任务继续", st.id, novel_id)
+
         row = (
             await session.execute(
                 select(*_TASK_COLUMNS_NO_TIMING)

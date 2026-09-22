@@ -19,6 +19,7 @@ import {
   Users,
   Wrench,
   Zap,
+  AlertTriangle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import CharacterSnapshotPopover from './CharacterSnapshotPopover';
@@ -31,6 +32,8 @@ import {
   listMemoryFacts,
   saveMemoryCorrection,
   type MemoryFact,
+  getMemoryChain,
+  backfillMemoryChain,
 } from '../../lib/api/graph';
 import {
   getCharacterPresence,
@@ -72,8 +75,41 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
   // 本章增量同步：idle=空闲 / syncing=构建中
   const [syncState, setSyncState] = useState<'idle' | 'syncing'>('idle');
   const [syncProgress, setSyncProgress] = useState(0);
+  // 记忆链缺口（2026-09-22）：写了几章 vs 抽取到几章。此前这个缺口用户完全
+  // 看不见 —— 实测某书写了 23 章、记忆只到第 5 章，后面每章锚点都是过期状态。
+  const [chain, setChain] = useState<Awaited<ReturnType<typeof getMemoryChain>> | null>(null);
+  const [chainBusy, setChainBusy] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const loadTokenRef = useRef(0);
+
+  const loadChain = useCallback(async () => {
+    if (!storyId) return;
+    try {
+      setChain(await getMemoryChain(storyId));
+    } catch {
+      setChain(null);
+    }
+  }, [storyId]);
+
+  useEffect(() => {
+    void loadChain();
+    const t = setInterval(() => void loadChain(), 15000);
+    return () => clearInterval(t);
+  }, [loadChain, refreshKey]);
+
+  const handleBackfill = useCallback(async () => {
+    if (!storyId || chainBusy) return;
+    setChainBusy(true);
+    try {
+      const r = await backfillMemoryChain(storyId);
+      toast(r.started ? `已开始补抽（缺 ${r.missing} 章），几分钟内追平` : (r.message || '无需补抽'));
+      void loadChain();
+    } catch {
+      toast('补抽启动失败，请稍后重试');
+    } finally {
+      setChainBusy(false);
+    }
+  }, [storyId, chainBusy, loadChain]);
 
   const load = useCallback(async () => {
     // token 守卫：切章/手动刷新后旧请求回来直接丢弃，避免污染新数据
@@ -247,6 +283,29 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
         onOpenCharacter={(name) => onRecallCharacter?.(name)}
         onOpenForeshadowing={() => onOpenAnalysis?.('foreshadowing')}
       />
+
+      {chain && !chain.healthy && (
+        <div className="my-3 rounded-lg border border-amber-300/70 bg-amber-50/60 px-3 py-2.5 text-[11px] text-amber-900">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertTriangle size={12} />
+            记忆链缺 {chain.missing_count} 章
+          </div>
+          <p className="mt-1 leading-4 text-amber-800/90">
+            正文已写到第 {chain.latest_written} 章，记忆只抽取到第 {chain.latest_extracted} 章。
+            缺口期间的写作锚点会用到过期的人物状态。
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleBackfill()}
+            disabled={chainBusy || chain.active_task?.status === 'running'}
+            className="mt-2 rounded-md border border-amber-400 bg-white/70 px-2 py-1 font-semibold text-amber-800 transition hover:bg-white disabled:opacity-60"
+          >
+            {chain.active_task?.status === 'running'
+              ? '正在补抽…'
+              : chainBusy ? '启动中…' : `补抽缺失的 ${chain.missing_count} 章`}
+          </button>
+        </div>
+      )}
 
       <div className="flex items-start gap-3 border-b border-[var(--c-border)] pb-5">
         <div className="min-w-0 flex-1">

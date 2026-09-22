@@ -81,6 +81,23 @@ export function getActiveBuildTask(
   return request(`/api/stories/${storyId}/build-graph-active`);
 }
 
+export function getMemoryChain(storyId: number): Promise<{
+  written_chapters: number;
+  extracted_chapters: number;
+  missing_chapters: number[];
+  missing_count: number;
+  latest_written: number;
+  latest_extracted: number;
+  active_task?: { task_id?: string; status?: string; current_chapter?: number } | null;
+  healthy: boolean;
+}> {
+  return request(`/api/stories/${storyId}/memory-chain`);
+}
+
+export function backfillMemoryChain(storyId: number): Promise<{ started: boolean; missing?: number; message?: string }> {
+  return request(`/api/stories/${storyId}/memory-chain/backfill`, { method: 'POST' });
+}
+
 export function cancelGraphBuild(storyId: number): Promise<{ ok: boolean }> {
   return request(`/api/stories/${storyId}/cancel-graph-build`, { method: 'POST' });
 }

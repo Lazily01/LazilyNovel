@@ -100,6 +100,31 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             except Exception:
                 pass
             # 恢复上次进程遗留的 running 状态分析任务
+            # 序列自检（2026-09-22）：显式 id 插入（导入/克隆/测试脚本）不会推进
+            # PostgreSQL 序列，下一次自动分配就撞已有主键 —— 实测表现为「建书 409
+            # 数据冲突，请刷新后重试」，用户完全无法排查。启动时校准一次，根治。
+            try:
+                from sqlalchemy import text as _sql
+
+                with SessionLocal() as _db:
+                    fixed: list[str] = []
+                    for _t, _seq in (
+                        ("stories", "stories_id_seq"),
+                        ("chapters", "chapters_id_seq"),
+                        ("volumes", "volumes_id_seq"),
+                        ("ai_conversations", "ai_conversations_id_seq"),
+                    ):
+                        _mx = _db.execute(_sql(f"SELECT MAX(id) FROM {_t}")).scalar() or 1
+                        _lv = _db.execute(_sql(f"SELECT last_value FROM {_seq}")).scalar()
+                        if _lv is not None and _lv < _mx:
+                            _db.execute(_sql(f"SELECT setval('{_seq}', :m)"), {"m": _mx})
+                            fixed.append(f"{_seq}: {_lv}→{_mx}")
+                    if fixed:
+                        _db.commit()
+                        logger.warning("启动序列校准：%s", "；".join(fixed))
+            except Exception as exc:  # noqa: BLE001 自检失败不阻塞启动
+                logger.debug("序列自检跳过: %s", exc)
+
             from src.db.analysis_task_store import recover_stale_tasks
 
             await recover_stale_tasks()
@@ -194,11 +219,29 @@ def app_error_handler(request: Request, exc: AppError):
 
 @app.exception_handler(IntegrityError)
 def integrity_error_handler(request: Request, exc: IntegrityError):
-    logger.warning("IntegrityError: %s", exc)
-    return JSONResponse(
-        status_code=409,
-        content={"error": {"code": "DB_CONSTRAINT", "message": "数据冲突，请刷新后重试"}},
-    )
+    """数据库约束冲突 → 说人话 + 可行动（2026-09-22）。
+
+    此前一律返回「数据冲突，请刷新后重试」——用户无法排查，出事只能找人
+    （实测：序列错位导致的建书 409，真实原因只写在后端日志里）。
+    现在按已知模式给出具体原因与下一步动作。
+    """
+    detail = str(getattr(exc, "orig", exc))
+    logger.warning("IntegrityError: %s", detail)
+    if "stories_pkey" in detail:
+        msg = ("书籍编号冲突（多为导入/克隆遗留的序列错位，服务重启会自动修复）。"
+               "请再点一次「创建」；若仍失败，重启一次后端即可。")
+        code = "STORY_ID_CONFLICT"
+    elif "unique" in detail.lower() or "duplicate key" in detail.lower():
+        msg = ("这条数据已经存在（唯一约束冲突）。若是重复创建，请刷新列表查看已有条目；"
+               "若是修改，请刷新后重试一次。")
+        code = "DUPLICATE"
+    elif "foreign key" in detail.lower():
+        msg = "引用的数据不存在（可能刚被删除）。请刷新页面后重试。"
+        code = "MISSING_REFERENCE"
+    else:
+        msg = "数据写入冲突。请刷新后重试；若反复出现，请把这次操作告诉我。"
+        code = "DB_CONSTRAINT"
+    return JSONResponse(status_code=409, content={"error": {"code": code, "message": msg}})
 
 
 @app.exception_handler(OperationalError)

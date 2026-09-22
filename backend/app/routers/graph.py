@@ -20,6 +20,7 @@ from app.deps import get_current_user, get_db, get_owned_story
 from shared.models.chapter import Chapter
 from shared.models.story import Story
 from app.schemas.graph import ForeshadowingStatusIn
+from app.core.database import SessionLocal
 from app.services import memory_facts
 
 logger = get_logger("routers.graph")
@@ -131,6 +132,97 @@ async def build_graph_active(story: Story = Depends(get_owned_story)):
     }
 
 
+@router.get("/{story_id}/memory-chain")
+async def memory_chain(story: Story = Depends(get_owned_story)):
+    """记忆链健康度（写作页状态行用）：写了几章 / 抽取到几章 / 缺哪些。
+
+    2026-09-22 补：此前「写章后自动抽取被卡死任务挡住」这件事**用户完全看不见**
+    （实测书 101 写了 4 章、事实库里只有第 1 章，记忆链冻死而无人知）。这里把
+    缺口暴露出来，并给出一键补抽。
+    """
+    from sqlalchemy import func as _func, select as _select
+
+    from shared.models.analyzer import AnalyzerChapter
+    from src.db.database import async_session
+
+    with SessionLocal() as db:
+        chapters = (
+            db.query(Chapter.chapter_number)
+            .filter(Chapter.story_id == story.id, Chapter.novel_content.isnot(None))
+            .order_by(Chapter.chapter_number)
+            .all()
+        )
+    written = [c[0] for c in chapters if (c[0] or 0) > 0]
+
+    extracted: set[int] = set()
+    try:
+        async with async_session() as session:
+            rows = (
+                await session.execute(
+                    _select(AnalyzerChapter.chapter_num).where(
+                        AnalyzerChapter.novel_id == str(story.id),
+                        AnalyzerChapter.analysis_status == "completed",
+                    )
+                )
+            ).all()
+            extracted = {r[0] for r in rows}
+    except Exception as exc:  # noqa: BLE001 读不到就按「未抽取」呈现，不阻塞页面
+        logger.warning("记忆链查询失败 story=%s: %s", story.id, exc)
+
+    missing = [n for n in written if n not in extracted]
+    active = await memory_facts.get_active_extraction(story.id)
+    return {
+        "written_chapters": len(written),
+        "extracted_chapters": len([n for n in written if n in extracted]),
+        "missing_chapters": missing[:50],
+        "missing_count": len(missing),
+        "latest_written": max(written) if written else 0,
+        "latest_extracted": max([n for n in written if n in extracted], default=0),
+        "active_task": active,
+        "healthy": not missing and not active,
+    }
+
+
+@router.post("/{story_id}/memory-chain/backfill")
+async def memory_chain_backfill(story: Story = Depends(get_owned_story)):
+    """补抽缺失章节（记忆链缺口一键修复）。"""
+    from sqlalchemy import select as _select
+
+    from shared.models.analyzer import AnalyzerChapter
+    from src.db.database import async_session
+
+    with SessionLocal() as db:
+        written = [
+            c[0]
+            for c in db.query(Chapter.chapter_number)
+            .filter(Chapter.story_id == story.id, Chapter.novel_content.isnot(None))
+            .order_by(Chapter.chapter_number)
+            .all()
+            if (c[0] or 0) > 0
+        ]
+    extracted: set[int] = set()
+    try:
+        async with async_session() as session:
+            rows = (
+                await session.execute(
+                    _select(AnalyzerChapter.chapter_num).where(
+                        AnalyzerChapter.novel_id == str(story.id),
+                        AnalyzerChapter.analysis_status == "completed",
+                    )
+                )
+            ).all()
+            extracted = {r[0] for r in rows}
+    except Exception:  # noqa: BLE001
+        pass
+    missing = [n for n in written if n not in extracted]
+    if not missing:
+        return {"started": False, "message": "记忆链完整，无需补抽"}
+    task_id, err = await memory_facts.start_fact_extraction(
+        story.id, chapter_start=min(missing), chapter_end=max(missing), force=True,
+    )
+    return {"started": bool(task_id), "task_id": task_id, "error": err, "missing": len(missing)}
+
+
 @router.post("/{story_id}/cancel-graph-build")
 async def cancel_graph_build(story: Story = Depends(get_owned_story)):
     """中断进行中的分析任务（当前章节处理完后停止）。"""
@@ -200,6 +292,7 @@ async def list_foreshadowing_transitions(story: Story = Depends(get_owned_story)
     历史：本接口一直硬编码 `return []`，同一时刻 `foreshadowing_transitions` 表也恒空
     （表有、UI 面有、身份规则有，唯独没人写入）。现在改成派生，三处一次接通。
     """
+    from app.core.database import SessionLocal
     from app.services import memory_facts
 
     return {"transitions": await memory_facts.get_foreshadowing_transitions(story.id)}
