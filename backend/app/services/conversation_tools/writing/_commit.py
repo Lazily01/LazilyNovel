@@ -1,5 +1,7 @@
 """统一落盘与写后联动：快照->写 HTML->缓存失效->后台图谱同步。"""
 from __future__ import annotations
+
+import asyncio
 import re
 
 from app.exceptions import NotFound
@@ -53,6 +55,11 @@ async def _sync_written_chapter(story_id: int, chapter_number: int) -> None:
                 )
             except Exception as exc:
                 logger.debug("mark chapter pending failed story=%s ch=%s: %s", story_id, chapter_number, exc)
+            # 挂一个等待者：当前任务结束后自动补抽本章（否则该章事实永远缺失）
+            spawn(
+                _deferred_extract(story_id, chapter_number),
+                name=f"deferred-extract-{chapter_number}",
+            )
             return
         await memory_facts.start_fact_extraction(
             story_id,
@@ -134,6 +141,34 @@ def _after_write_sync(ctx: RunContext[_ConvDeps], chapter_number: int, kind: str
             _sync_written_chapter(ctx.deps.story_id, chapter_number),
             name=f"sync-written-{kind}-{chapter_number}",
         )
+
+
+async def _deferred_extract(story_id: int, chapter_number: int) -> None:
+    """等当前抽取任务结束后补抽该章（最多等 15 分钟）。
+
+    写章时若已有抽取任务在跑，_sync_written_chapter 会把该章标记回 pending 并
+    返回 —— 此前**没有任何人再处理它**（实测书 101 第 2~4 章因此从未抽取，
+    记忆链从第 1 章起冻住、后面每章锚点都是过期状态）。这里补上自愈等待。
+    """
+    from app.services import memory_facts
+
+    for _ in range(45):                      # 45 × 20s = 15 分钟
+        await asyncio.sleep(20)
+        try:
+            active = await memory_facts.get_active_extraction(story_id)
+        except Exception:
+            active = None
+        if active:
+            continue
+        try:
+            task_id, err = await memory_facts.start_fact_extraction(
+                story_id, chapter_start=chapter_number, chapter_end=chapter_number, force=True,
+            )
+            logger.info("延迟补抽第%s章 story=%s → task=%s %s", chapter_number, story_id, task_id, err or "")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("延迟补抽失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
+        return
+    logger.warning("延迟补抽放弃（抽取任务长时间占用）story=%s ch=%s", story_id, chapter_number)
 
 
 # ─── 文体策略：write_chapter 的编排骨架统一，差异只在「规划/生成/质检/修订」 ───
