@@ -57,6 +57,8 @@ MAX_REWRITES_PER_TURN = 1
 # agent 逐章读了 5 次前文（每次一个完整往返 ≈20s），而写章工具的上下文里
 # 已经有上一章结尾与锚点 —— 这是纯重复劳动，砍掉即省 ~100s/章。
 MAX_READS_PER_TURN = 1
+# 连写上限：一轮最多写几章（「连写 3 章」这类请求的护栏）
+MAX_WRITES_PER_TURN = 5
 
 _TURN_BUDGET_FIELD = {
     "check": ("turn_checks_used", MAX_CHECKS_PER_TURN, "检查"),
@@ -77,6 +79,11 @@ def _same_chapter_write_refusal(deps, chapter_number: int) -> str | None:
     if used is None:
         deps.turn_written_chapters = []
         used = deps.turn_written_chapters
+    if len(used) >= MAX_WRITES_PER_TURN:
+        return (
+            f"本轮已连写 {len(used)} 章（上限 {MAX_WRITES_PER_TURN} 章，防一次跑太久无反馈）。"
+            "请先把这几章交给作者看，作者说继续再写下一批。"
+        )
     if chapter_number in used:
         return (
             f"第{chapter_number}章本轮已经写过了。要改稿请用 revise_chapter（带漂移检查）"
