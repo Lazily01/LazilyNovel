@@ -291,14 +291,37 @@ export default function AssistantChatPanel({
   // AI 向导落地：会话列表加载完成后自动发送首条消息（新建会话 + 驱动对话写第1章）
   // 之后的章节由作者在对话里手动指挥（“生成第二章”“继续写”等），不自动接力。
   const send = chat.send;
+  const autoRetryRef = useRef(false);
   useEffect(() => {
     if (loading || autoSendDoneRef.current) return;
     const msg = autoSendRef.current;
     if (!msg) return;
     autoSendDoneRef.current = true;
     autoSendRef.current = null;
-    void send(msg);
-  }, [loading, send]);
+    // 延后一拍再发（2026-09-22，点测发现）：自动开写此前与「写作页挂载/会话列表
+    // 加载完成」抢跑，SSE 被中断 → 那轮被取消（后端日志有 messages 200 但无
+    // conv turn done），作者落到写作页看到的是**第 1 章空着、副笔一句话没说**。
+    const timer = setTimeout(() => {
+      void (async () => {
+        await send(msg);
+        // 发完自检：目标章仍是空的（生成长文被中断的典型表现）→ 自动重试一次
+        if (autoRetryRef.current) return;
+        autoRetryRef.current = true;
+        try {
+          const chs = await listChapters(storyId);
+          const hasContent = chs.some((c) => (c.word_count ?? 0) > 0);
+          const text = getChapterContent?.() ?? "";
+          if (!hasContent && !String(text).replace(/<[^>]+>/g, "").trim()) {
+            toast('第 1 章看来没写出来，正在重试一次…');
+            await send(msg);
+          }
+        } catch {
+          /* 自检失败不打扰作者：正文是否落库以编辑器为准 */
+        }
+      })();
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [loading, send, storyId, getChapterContent]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {

@@ -1317,7 +1317,7 @@ function CandidatesStep({
       // （不写的话作者面对空编辑器，不知道下一步干什么）
       lsSetJSON(LS_KEYS.pendingChatGen, {
         storyId: story_id,
-        message: '请按作品大纲撰写第1章正文：先调 get_story_outline 查看大纲，然后调 plan_chapter 规划本章节拍，再调 write_chapter 工具写第1章。',
+        message: '请写第1章正文'   // 写章工具内部已完成规划/自检（2026-09-22 架构收口）：不要再指挥模型逐工具调用，那样每章多花 2~3 次往返,
       });
       toast.dismiss(loadingId);
       onBuilt(story_id);
