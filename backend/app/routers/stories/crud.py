@@ -67,6 +67,34 @@ def create_story(
     db.add(chapter)
     db.commit()
     db.refresh(story)
+
+    # 建完就把规划排上（2026-09-22，UI 点击测试发现）：
+    # 向导建的书此前**没有任何规划产物**（无圣经/蓝图/章纲），于是作者点
+    # 「写下一章」时副笔静默无响应 —— 写章依赖等不到大纲。与「一句话创作」
+    # 路径对齐：登记后台补全（创作材料 → 完整蓝图 → 卷纲章纲 → 图谱种子），
+    # 任务中心可见进度。失败只记日志，绝不阻塞建书响应。
+    try:
+        # 惰性取配置：没有 API Key 的环境（如测试）下拿不到就跳过规划，
+        # 不能因为「建书后顺手排个规划」把建书本身卡住（曾因此在测试里 400）
+        from app.deps import get_text_config_for_task
+        from app.models.task_model import TASK_AGENT
+        from app.services.story_bootstrap import spawn_post_bootstrap
+
+        # 走快槽位（agent 槽位，deepseek + 关思考）：默认端点是 glm-5.3-flash，
+        # 规划链路（创作材料→完整蓝图→章纲）在它上面单步就要几分钟（实测书 104
+        # 的 bootstrap 卡在第一步 pending）。与 gen-outline / apply-outline 一致。
+        cfg = get_text_config_for_task(user, db, TASK_AGENT)
+        spawn_post_bootstrap(
+            story.id,
+            user.id,
+            cfg,
+            bible=None,
+            bp_volumes=[],
+            length_type=story.length_type or "long",
+        )
+    except Exception as exc:  # noqa: BLE001 规划登记失败不影响建书
+        logger.warning("建书后规划补全登记失败 story=%s: %s", story.id, exc)
+
     return story_service.serialize_story(story)
 
 
