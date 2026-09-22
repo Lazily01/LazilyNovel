@@ -14,6 +14,9 @@ from app.deps import (
     get_db,
     get_owned_chapter,
     get_text_config,
+    get_plan_config,
+    get_write_config,
+    get_revise_config,
 )
 from app.exceptions import BadRequest, Conflict, PayloadTooLarge
 from shared.models.chapter import Chapter, ChatMessage
@@ -71,6 +74,64 @@ def ai_assist(
         yield sse_event("done", "")
 
     return sse_response(gen())
+
+
+# ─── /api/ai/gen-element ──────────────────────────
+# 要素生成器矩阵（对标白梦/蛙蛙的素材生成器）：起名废的救命稻草。
+# 一个端点 + 每种要素一段短提示词，不新建管线，也不进写作链路。
+_ELEMENT_SPECS: dict[str, dict] = {
+    "book_title": {"label": "书名", "ask": "给这本小说起 8 个书名，两字到七字，要有记忆点和网文感，只列书名，每行一个"},
+    "person_name": {"label": "人名", "ask": "起 12 个人名（分男女各 6），符合题材气质，只列名字，每行一个"},
+    "place_name": {"label": "地名", "ask": "起 10 个地名（城市/街区/山头/建筑各若干），只列地名，每行一个"},
+    "item_name": {"label": "道具", "ask": "设计 8 件关键道具/物品，每行写「名称 —— 一句话作用与来历」"},
+    "faction": {"label": "势力", "ask": "设计 6 个势力/组织，每行写「名称 —— 立场、诉求、与主角的关系」"},
+    "scene": {"label": "场景", "ask": "写 6 段可直接使用的场景描写（每段 80~120 字），有具体感官细节，不要空泛抒情"},
+    "premise": {"label": "梗概", "ask": "写 5 个一句话故事梗概（30~50 字），每个含主角处境 + 冲突 + 钩子"},
+    "power_system": {"label": "力量体系", "ask": "设计一套力量体系：等级名、升级条件、代价与限制、可视化表现，200 字以内，条目式"},
+}
+
+
+class GenElementIn(BaseModel):
+    kind: str
+    hint: str = ""          # 题材/风格/已有设定，可空
+    count: int = 0          # 覆盖默认数量（0=用默认）
+
+
+@router.post("/ai/gen-element")
+def gen_element(
+    payload: GenElementIn,
+    cfg: TextModelConfig = Depends(get_plan_config),   # 快槽位：素材生成不该等模型
+):
+    """要素生成器：书名/人名/地名/道具/势力/场景/梗概/力量体系。
+
+    返回纯文本（SSE 流式，与其它生成端点一致），前端直接展示并可一键插入正文。
+    """
+    spec = _ELEMENT_SPECS.get((payload.kind or "").strip())
+    if spec is None:
+        raise BadRequest(f"未知要素类型：{payload.kind}（可选：{'、'.join(_ELEMENT_SPECS)}）")
+    ask = spec["ask"]
+    if payload.count > 0:
+        ask = ask.replace("8 个", f"{payload.count} 个").replace("12 个", f"{payload.count} 个").replace(
+            "10 个", f"{payload.count} 个").replace("6 个", f"{payload.count} 个").replace(
+            "5 个", f"{payload.count} 个")
+    hint = payload.hint.strip()
+    system = "你是网文策划，产出可直接使用的素材。只输出清单本身，不要解释、不要客套。"
+
+    async def gen():
+        async for delta in stream_with_system(
+            [{"role": "user", "content": (f"【题材/设定】{hint}\n\n" if hint else "") + f"任务：{ask}"}],
+            cfg, system_prompt=system, max_tokens=1200, disable_reasoning=True,
+        ):
+            yield sse_event("delta", delta)
+        yield sse_event("done", "")
+
+    return sse_response(gen())
+
+
+@router.get("/ai/gen-element/kinds")
+def gen_element_kinds():
+    """可用的要素类型（前端工具箱据此渲染按钮）。"""
+    return {"kinds": [{"key": k, "label": v["label"]} for k, v in _ELEMENT_SPECS.items()]}
 
 
 # ─── /api/ai/inline-complete ──────────────────────
@@ -425,7 +486,7 @@ _GEN_OUTLINE_SYSTEM = """你是一位资深网文策划编辑。根据用户的�
 @router.post("/ai/gen-outline")
 def gen_outline(
     payload: GenOutlineIn,
-    cfg: TextModelConfig = Depends(get_text_config),
+    cfg: TextModelConfig = Depends(get_plan_config),
     user: User = Depends(get_current_user),
 ):
     """一句话+5要素 → 概要+大纲（SSE 流式返回 JSON）。"""
@@ -534,7 +595,7 @@ _GEN_CHAPTER_SYSTEM = """你是网文作者。根据作品大纲，写指定章�
 @router.post("/ai/gen-chapter")
 def gen_chapter(
     payload: GenChapterIn,
-    cfg: TextModelConfig = Depends(get_text_config),
+    cfg: TextModelConfig = Depends(get_write_config),
 ):
     """按大纲写指定章节正文（SSE 流式）。"""
     if not payload.outline_json.strip():
@@ -581,7 +642,7 @@ _GEN_REVISE_SYSTEM = """你是网文改稿编辑。用户给你当前全文和�
 @router.post("/ai/gen-revise")
 def gen_revise(
     payload: GenReviseIn,
-    cfg: TextModelConfig = Depends(get_text_config),
+    cfg: TextModelConfig = Depends(get_revise_config),
 ):
     """改稿：按修改意见重写全文（SSE 流式）。"""
     if not payload.content.strip():
@@ -627,7 +688,7 @@ class GenMaterialsOut(BaseModel):
 @router.post("/ai/gen-materials")
 async def gen_materials(
     payload: GenMaterialsIn,
-    cfg: TextModelConfig = Depends(get_text_config),
+    cfg: TextModelConfig = Depends(get_plan_config),
 ):
     """从圣经+大纲生成创作材料（角色DNA档案+情绪节拍表），SSE 流式返回。
 
@@ -702,7 +763,7 @@ class ParseOutlineIn(BaseModel):
 @router.post("/ai/parse-outline")
 async def parse_outline(
     payload: ParseOutlineIn,
-    cfg: TextModelConfig = Depends(get_text_config),
+    cfg: TextModelConfig = Depends(get_plan_config),
 ):
     """把任意格式的大纲文本解析成卷章结构（LLM 结构化，无正则猜格式）。
 
@@ -726,7 +787,7 @@ class ParseBibleIn(BaseModel):
 @router.post("/ai/parse-bible")
 async def parse_bible(
     payload: ParseBibleIn,
-    cfg: TextModelConfig = Depends(get_text_config),
+    cfg: TextModelConfig = Depends(get_plan_config),
 ):
     """把任意格式的设定材料（宪章/角色/伏笔/世界观）整理成故事圣经 JSON。"""
     from app.services.outline_service import parse_bible_text
@@ -750,7 +811,7 @@ class ParseBlueprintIn(BaseModel):
 @router.post("/ai/parse-blueprint")
 async def parse_blueprint(
     payload: ParseBlueprintIn,
-    cfg: TextModelConfig = Depends(get_text_config),
+    cfg: TextModelConfig = Depends(get_plan_config),
 ):
     """把多份创作材料（总体结构/卷章大纲/节拍表/角色DNA/进度汇总）解析为完整蓝图 JSON。
 
@@ -797,7 +858,7 @@ class ApplyOutlineIn(BaseModel):
 @router.post("/ai/apply-outline")
 async def apply_outline(
     payload: ApplyOutlineIn,
-    cfg: TextModelConfig = Depends(get_text_config),
+    cfg: TextModelConfig = Depends(get_plan_config),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):

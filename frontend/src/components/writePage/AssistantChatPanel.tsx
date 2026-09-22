@@ -43,6 +43,7 @@ import { getOutline, type OutlineNode } from '../../lib/api/outlines';
 import StyleTemplateModal from './StyleTemplateModal';
 import ComposerBar from './assistant/ComposerBar';
 import WorkflowPresetModal from './WorkflowPresetModal';
+import ElementToolboxModal from './ElementToolboxModal';
 import MessageBubble from './assistant/MessageBubble';
 import OutlineModal from './assistant/OutlineModal';
 import { useChatSend } from './assistant/useChatSend';
@@ -129,6 +130,20 @@ export default function AssistantChatPanel({
   // 风格模板弹窗
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   const [workflowModalOpen, setWorkflowModalOpen] = useState(false);
+  const [toolboxOpen, setToolboxOpen] = useState(false);
+  // 要素生成器的题材提示（书名/人名要贴题材才可用，不能用通用款）
+  const [storyHint, setStoryHint] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    void import('../../lib/api/stories').then(({ getStory }) =>
+      getStory(storyId).then((st) => {
+        if (cancelled) return;
+        const bits = [st.genre, st.title, (st.description || '').slice(0, 80)].filter(Boolean);
+        setStoryHint(bits.join('｜'));
+      }).catch(() => {}),
+    );
+    return () => { cancelled = true; };
+  }, [storyId]);
   // 当前风格模板名（选中后按钮展示）；挂载时若已有应用的模板，拉一次名字补上
   const [styleTemplateName, setStyleTemplateName] = useState<string | null>(null);
   useEffect(() => {
@@ -638,8 +653,17 @@ export default function AssistantChatPanel({
         styleTemplateName={styleTemplateName}
         onOpenStyle={() => setStyleModalOpen(true)}
         onOpenWorkflow={() => setWorkflowModalOpen(true)}
+        onOpenToolbox={() => setToolboxOpen(true)}
         onKeyDown={onKeyDown}
       />
+
+      {toolboxOpen && (
+        <ElementToolboxModal
+          storyHint={storyHint}
+          onInsert={(text) => setInput((prev) => (prev ? `${prev}\n${text}` : text))}
+          onClose={() => setToolboxOpen(false)}
+        />
+      )}
 
       {workflowModalOpen && (
         <WorkflowPresetModal

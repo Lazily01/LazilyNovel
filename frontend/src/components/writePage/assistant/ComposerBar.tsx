@@ -21,11 +21,12 @@ interface ComposerBarProps {
   styleTemplateName: string | null;
   onOpenStyle: () => void;
   onOpenWorkflow: () => void;
+  onOpenToolbox: () => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
 }
 
 const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function ComposerBar(
-  { input, onInputChange, onSend, onStop, sending, hasQuote, styleTemplateName, onOpenStyle, onOpenWorkflow, onKeyDown },
+  { input, onInputChange, onSend, onStop, sending, hasQuote, styleTemplateName, onOpenStyle, onOpenWorkflow, onOpenToolbox, onKeyDown },
   inputRef,
 ) {
   // 对话底部：模型切换器（agent 槽位）
@@ -108,6 +109,13 @@ const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function C
             className="wp2-chat-model-btn"
           >
             流程模板
+          </button>
+          <button
+            onClick={onOpenToolbox}
+            title="要素生成器：书名/人名/地名/道具/势力/场景/梗概/力量体系"
+            className="wp2-chat-model-btn"
+          >
+            素材
           </button>
           <div className="wp2-model-picker">
             <button
