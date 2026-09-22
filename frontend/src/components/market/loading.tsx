@@ -28,18 +28,35 @@ export function Spinner({ size = 14 }: { size?: number }) {
   );
 }
 
-/**
- * 诚实进度：单次 LLM 请求无法得知真实进度时，不伪造百分比/不循环文案，
- * 只显示「正在做什么」+ 真实已用时长。
- */
-export function HonestProgress({ text }: { text: string }) {
+/** 真实已用秒数（挂在组件上就每秒自增；卸载即停）。 */
+export function useElapsed(): number {
   const [elapsed, setElapsed] = useState(0);
-
   useEffect(() => {
     const t0 = Date.now();
     const timer = setInterval(() => setElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
     return () => clearInterval(timer);
   }, []);
+  return elapsed;
+}
+
+/**
+ * 诚实进度：单次 LLM 请求无法得知真实进度时，不伪造百分比/不循环文案，
+ * 只显示「正在做什么」+ 真实已用时长。
+ *
+ * compact：贴在骨架屏/列表上方用的一行版（不占满整屏，避免两个加载指示打架）。
+ */
+export function HonestProgress({ text, compact = false }: { text: string; compact?: boolean }) {
+  const elapsed = useElapsed();
+
+  if (compact) {
+    return (
+      <div className="flex items-center gap-2 px-1 py-2 text-[12px] text-stone-600">
+        <Spinner size={13} />
+        <span className="font-medium">{text}</span>
+        <span className="text-[11px] text-stone-400 tabular-nums">已进行 {elapsed} 秒</span>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col items-center justify-center py-20 gap-6 animate-fade-in">

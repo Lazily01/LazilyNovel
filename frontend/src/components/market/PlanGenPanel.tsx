@@ -5,6 +5,7 @@
  */
 import { BookOpen, Check, Loader2 } from 'lucide-react';
 import type { WizardOutline } from '../homePage/genWizard/types';
+import { useElapsed } from './loading';
 
 export type PlanGenPhase = 'idle' | 'running' | 'done' | 'error';
 
@@ -23,6 +24,8 @@ interface Props {
 }
 
 export default function PlanGenPanel({ phase, label, chars, outline, entering, errorMessage, onEnter, onCancel }: Props) {
+  // 已用时长（真实计时）：与「已生成 N 字」配对，作者才知道这轮跑多久了
+  const elapsed = useElapsed();
   if (phase === 'idle') return null;
 
   if (phase === 'running') {
@@ -31,7 +34,10 @@ export default function PlanGenPanel({ phase, label, chars, outline, entering, e
         <Loader2 size={16} className="spin" />
         <div className="mk-plangen-label">
           <b>{label}</b>
-          <span>已生成 {chars.toLocaleString()} 字 · 全程无需再填表</span>
+          <span>
+            已生成 {chars.toLocaleString()} 字 · 已用 {elapsed} 秒
+            {elapsed >= 60 ? `（约 ${Math.floor(elapsed / 60)} 分钟）` : ''} · 全程无需再填表
+          </span>
         </div>
         <button className="mk-plangen-cancel" onClick={onCancel}>取消</button>
       </div>

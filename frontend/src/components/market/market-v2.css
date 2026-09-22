@@ -256,6 +256,10 @@ button.mk2-row:hover { background: var(--c-brand-faint); }
 .mk2-htag.done { background: var(--brand-faint); color: var(--brand-hover); }
 .mk2-history-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; font-weight: 700; color: var(--c-text); }
 .mk2-history-time { font-size: 10.5px; color: var(--c-text-mute); white-space: nowrap; }
+/* 整行可点（此前只有右侧小按钮能点，点行没反应） */
+.mk2-history-row.clickable { cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease; }
+.mk2-history-row.clickable:hover { border-color: var(--c-brand); background: var(--c-brand-faint); }
+.mk2-history-row.clickable:focus-visible { outline: 2px solid var(--c-brand); outline-offset: 1px; }
 
 /* 排名页恢复提示条 */
 .mk2-resume { display: flex; align-items: center; gap: 12px; padding: 10px 16px; margin-bottom: 8px; border: 1px dashed var(--c-brand); background: var(--c-brand-faint); border-radius: 10px; }

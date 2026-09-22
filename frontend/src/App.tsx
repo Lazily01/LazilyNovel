@@ -216,7 +216,7 @@ function App() {
       const story = await getStory(scriptStoryId);
       lsSetJSON(LS_KEYS.pendingChatGen, {
         storyId: scriptStoryId,
-        message: '请撰写第1集剧本正文：直接调 write_chapter(1) 写第1集。',
+        message: '请写第1集剧本正文',   // 与小说同口径：只说想要什么，不指挥模型调哪个工具
       });
       await nav.enterStory(story, 1);
       return;
@@ -386,16 +386,6 @@ function App() {
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
           onOpenWorldExp={(storyId, tab) => routerNavigate(`/world/${storyId}?tab=${tab}`)}
-          onOpenScriptStory={(storyId) => {
-            void (async () => {
-              try {
-                const story = await getStory(storyId);
-                await nav.enterStory(story, 1);
-              } catch {
-                toast.error('打开剧本作品失败');
-              }
-            })();
-          }}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
