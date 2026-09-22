@@ -161,3 +161,109 @@ class TestChapterStoryAdherence:
         bp = self._bp_with_story("林晚找到旧电台，确认来电来自十年前", length_type="short")
         warns = blueprint_service.check_chapter_story_adherence("林晚来到废弃的旧电台，确认那通来电来自十年前。", bp, 3)
         assert warns == []
+
+
+class TestBlueprintFromPlanNames:
+    """单人源：蓝图人物名单必须来自策划案圣经（人名分裂根因的结构性修复）。"""
+
+    BIBLE = {
+        "platform": "番茄",
+        "core_conflict": "调解员陈默在旧城改造里替人争一口气",
+        "golden_finger": "听得见当事人没说出口的那句话",
+        "world_rules": ["共情只能读情绪不能读事实"],
+        "protagonist": {"name": "陈默", "starting_state": "被停职的调解员"},
+        "supporting_cast": [{"name": "周惠兰", "role": "旧改钉子户"}],
+        "emotion_agents": [{"name": "老康", "feedback": "震惊传播"}],
+        "foreshadowing_plan": [{"seed": "录音笔里的空白三秒", "setup_chapter": 1, "payoff": "真凶露馅", "payoff_chapter": 9}],
+        "forbidden": ["第9章前不得揭晓录音笔来源"],
+        "style_notes": "短句推进，口语化",
+        "word_count": 2200,
+    }
+    VOLUMES = [{
+        "volume": "第一卷 旧城",
+        "goal": "陈默接下一桩没人敢碰的调解",
+        "opponents": "开发商刘经理",
+        "cost": "丢掉编制",
+        "climax": "卷末调解现场翻盘",
+        "chapters": [
+            {"number": 1, "name": "第一章 停职", "summary": "开场冲突"},
+            {"number": 2, "name": "第二章 上门", "summary": "接下委托"},
+        ],
+    }]
+
+    def _bp(self) -> dict:
+        return blueprint_from_materials(
+            self.BIBLE, self.VOLUMES, [], length_type="long", target_words=2200,
+        )
+
+    def test_names_come_from_bible_only(self):
+        """人物名单 = 主角 + 配角 + 情绪代理人，全部取自圣经原名。"""
+        bp = self._bp()
+        assert [c["name"] for c in bp["characters_state"]] == ["陈默", "周惠兰", "老康"]
+        assert bp["characters_state"][0]["state"] == "被停职的调解员"
+
+    def test_volume_fields_reach_blueprint(self):
+        """卷目标/对手/代价/爆点进蓝图（写手每章要读「本卷目标」）。"""
+        vol = self._bp()["acts"][0]["volumes"][0]
+        assert vol["goal"] == "陈默接下一桩没人敢碰的调解"
+        assert vol["climax"] == "卷末调解现场翻盘"
+        act = self._bp()["acts"][0]
+        assert act["opponents"] == "开发商刘经理"
+        assert act["cost"] == "丢掉编制"
+        assert act["line"].startswith("陈默接下")
+
+    def test_forbidden_discipline_ability(self):
+        """禁止提前 / 创作纪律 / 金手指一并带上，不再靠第二次 LLM 编。"""
+        bp = self._bp()
+        assert bp["progress"]["forbidden"] == ["第9章前不得揭晓录音笔来源"]
+        assert bp["discipline"] == ["短句推进，口语化"]
+        assert bp["ability_state"][0]["ability"].startswith("听得见当事人")
+
+    def test_names_deduped_and_style_becomes_discipline(self):
+        """重名只留一份；文风一句话 → 创作纪律（写手每章要读）。"""
+        bible = dict(self.BIBLE)
+        bible["style_notes"] = "短句推进，口语化"
+        bible["emotion_agents"] = self.BIBLE["emotion_agents"] + [
+            {"name": "周惠兰", "feedback": "重复出现的同一人"}
+        ]
+        bp = blueprint_from_materials(bible, self.VOLUMES, [], length_type="long")
+        names = [c["name"] for c in bp["characters_state"]]
+        assert names == ["陈默", "周惠兰", "老康"]
+        assert bp["discipline"] == ["短句推进，口语化"]
+
+    def test_detect_name_conflict_warns(self):
+        """护栏：主角名与其他角色高度相似时给出提醒。"""
+        from app.services.story_bootstrap import detect_name_conflicts
+
+        bp = self._bp()
+        bp["characters_state"] = [{"name": "林深"}, {"name": "林墨"}]
+        warns = detect_name_conflicts(bp)
+        assert len(warns) == 1 and "高度相似" in warns[0]
+
+    def test_detect_name_conflict_clean(self):
+        from app.services.story_bootstrap import detect_name_conflicts
+
+        assert detect_name_conflicts(self._bp()) == []
+
+
+class TestChapterNameGuard:
+    """写后护栏：正文里有没有按规划的人名写。"""
+
+    BP = {"characters_state": [{"name": "陈默"}, {"name": "周惠兰"}]}
+
+    def test_hero_present_ok(self):
+        body = "陈默把调解记录本合上，站起来。"
+        assert blueprint_service.check_chapter_names(body, self.BP, 1) == []
+
+    def test_hero_missing_warns(self):
+        """实测症状：规划「陈默」，正文写成「林墨」。"""
+        warns = blueprint_service.check_chapter_names("林墨把调解记录本合上，站起来。", self.BP, 1)
+        assert len(warns) == 1
+        assert "陈默" in warns[0]
+
+    def test_alias_counts_as_hit(self):
+        bp = {"characters_state": [{"name": "陈默"}], "aliases": {"陈默": ["老陈"]}}
+        assert blueprint_service.check_chapter_names("老陈把记录本合上。", bp, 1) == []
+
+    def test_no_cast_skips(self):
+        assert blueprint_service.check_chapter_names("随便一段正文。", {}, 1) == []

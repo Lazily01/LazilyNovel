@@ -126,6 +126,11 @@ async def create_story_from_outline(
     )
     length_type = "short" if "短" in (length_raw or "") else "long"
 
+    # 文风一句话也进圣经：它是「创作纪律」，蓝图由圣经确定性派生时才带得上
+    # （此前只写 story.style_constraint，蓝图 discipline 恒空 —— 写手每章读不到文风约束）。
+    if (style_note or "").strip() and not bible.get("style_notes"):
+        bible["style_notes"] = style_note.strip()
+
     story = Story(
         user_id=user.id,
         title=(title or "未命名故事").strip(),
@@ -159,7 +164,13 @@ async def create_story_from_outline(
         vid = f"n_v{vi}"
         outline_nodes.append({"id": vid, "text": volume_title, "order": node_order, "parentId": None})
         node_order += 1
-        bp_vol = {"volume": volume_title, "chapters": []}
+        bp_vol = {
+            k: vol.get(k)
+            for k in ("goal", "climax", "opponents", "cost", "theme", "next_entry")
+            if vol.get(k)
+        }
+        bp_vol["volume"] = volume_title
+        bp_vol["chapters"] = []
         bp_volumes.append(bp_vol)
         for ch in vol.get("chapters", []):
             chapter_index += 1
@@ -302,6 +313,7 @@ def spawn_post_bootstrap(
 
     async def _run() -> None:
         failures: list[str] = []
+        warnings: list[str] = []
         try:
             from app.core.database import SessionLocal
 
@@ -373,94 +385,62 @@ def spawn_post_bootstrap(
                 failures.append(f"创作材料: {exc}")
                 logger.warning("story_bootstrap 创作材料失败 story=%s: %s", story_id, exc)
 
-            # 1) 完整蓝图：骨架卷级 line 全空才需要跑（幂等：重试/重启后已完整则跳过）
+            # 1) 完整蓝图：**由策划案确定性转换，零 LLM**（幂等：已有章纲则跳过）
+            #
+            # 2026-09-22 砍掉了一次重复生成。此前这里无论有没有策划案，都再调一次
+            # LLM「把素材重新整理成蓝图」——那次调用的 schema 里也有 characters_state，
+            # 于是它自己给角色起名，与策划案的人名打架（实测同一本书里出现
+            # 陆沉/韩江/林深三个名字，写手拿着冲突名单只能自己编）。
+            # 现在：策划案（圣经 + 卷章大纲）只生成一次，蓝图由它确定性派生；
+            # 只有「连策划案都没有」时才退回三源合一的 LLM 生成。
             try:
                 from app.services.blueprint_service import (
+                    blueprint_from_materials,
                     get_story_blueprint,
-                    parse_blueprint_materials,
                     save_story_blueprint,
                 )
 
                 with SessionLocal() as db:
                     bp = get_story_blueprint(db, story_id)
-                    already_full = any(
-                        (a.get("line") or "").strip() for a in (bp or {}).get("acts") or []
-                    )
+                    already_full = _blueprint_has_chapters(bp)
+                # 命名护栏与「要不要重跑蓝图」无关：向导建的书蓝图在请求内就已
+                # 确定性派生好（already_full=True，本步直接跳过），名单照样要查。
+                warnings.extend(detect_name_conflicts(bp))
                 if already_full:
                     logger.info("story_bootstrap: story %s 蓝图已完整，跳过", story_id)
                 else:
-                    tm.update_task(task_id, message="正在生成完整蓝图…", progress=20)
-                    bible_txt = json.dumps(bible, ensure_ascii=False) if bible else ""
-                    outline_txt = "\n\n".join(
-                        f"### {v.get('volume', '')}\n" + "\n".join(
-                            f"- {c.get('name', '')}：{c.get('summary', '')}"
-                            for c in (v.get("chapters") or []) if isinstance(c, dict)
+                    tm.update_task(task_id, message="正在整理创作蓝图…", progress=20)
+                    full: dict | None = None
+
+                    if bible or bp_volumes:
+                        # 计划内：入口已给策划案（向导 / 一句话 / 市场 / 导入）
+                        full = blueprint_from_materials(
+                            bible or None, bp_volumes, [],
+                            length_type=length_type or "long",
+                            target_words=_bible_target_words(bible),
                         )
-                        for v in bp_volumes if isinstance(v, dict)
-                    )
-                    mats: dict[str, str] = {}
-                    if bible_txt:
-                        mats["总体结构"] = bible_txt
-                    if outline_txt:
-                        mats["卷章大纲"] = outline_txt
-                    if mats:
-                        full = await parse_blueprint_materials(mats, cfg, length_type or "long")
+                        logger.info(
+                            "story_bootstrap: story %s 蓝图由策划案派生（零 LLM）", story_id,
+                        )
                     else:
-                        # 向导建的书只有「书名 + 题材/标签」，没有圣经与大纲 —— 此前的
-                        # `if mats:` 直接跳过蓝图生成，于是下一步卷章补全必然失败
-                        # （实测书 105/106：任务报「蓝图不存在」或只落一个空壳蓝图，
-                        #  作者看到的是「建书后写不出第一章、也看不到规划」）。
-                        # 这里用**作品自身信息**（书名/题材/时空/读者/标签）当素材，
-                        # 走同一套规划生成器产真实卷章纲 + 人物卡；素材实在为空才退回
-                        # 三源合一（只出骨架）。
-                        brief = ""
-                        try:
-                            from shared.models.story import Story as _Story
-
-                            with SessionLocal() as _bdb:
-                                _st = _bdb.get(_Story, story_id)
-                                if _st is not None:
-                                    tags = [
-                                        str(p.get("text"))
-                                        for p in (_st.plots or [])
-                                        if isinstance(p, dict) and p.get("text")
-                                    ]
-                                    brief = "\n".join(
-                                        x for x in [
-                                            f"书名：{_st.title}",
-                                            f"题材：{_st.genre or '未指定'}",
-                                            f"时空：{_st.era or '未指定'}",
-                                            f"读者：{_st.audience or '全频'}",
-                                            f"视角：{_st.perspective or '第三人称'}",
-                                            f"标签：{'、'.join(tags) if tags else '无'}",
-                                            f"篇幅：{'长篇' if (length_type or 'long') == 'long' else '短篇'}",
-                                        ] if x
-                                    )
-                        except Exception as exc:  # noqa: BLE001
-                            logger.debug("story_bootstrap: 取作品简介失败 story=%s: %s", story_id, exc)
-
+                        # 计划外：书只有书名/题材（POST /stories 直建）→ 先跑**一次**
+                        # 策划生成，再走同一条确定性转换；素材实在为空才退回三源合一。
+                        brief = _story_brief(story_id)
                         if brief:
-                            # 只有书名/题材时，先让**向导同款策划器**出一份完整策划案
-                            # （故事圣经 + 卷章大纲），再喂给蓝图生成器 —— 实测直接拿
-                            # 简介当素材只会落一个空壳蓝图（书 107：acts/人物/伏笔全 0）。
-                            logger.info("story_bootstrap: story %s 用作品自身信息生成规划", story_id)
-                            bible_gen, outline_txt = await _plan_from_brief(brief, cfg)
-                            mats2: dict[str, str] = {}
-                            if bible_gen:
-                                mats2["总体结构"] = json.dumps(bible_gen, ensure_ascii=False)
-                            if outline_txt:
-                                mats2["卷章大纲"] = outline_txt
-                            if mats2:
-                                full = await parse_blueprint_materials(
-                                    mats2, cfg, length_type or "long",
+                            logger.info("story_bootstrap: story %s 用作品自身信息生成策划案", story_id)
+                            bible_gen, vols_gen = await _plan_from_brief(brief, cfg)
+                            if bible_gen or vols_gen:
+                                full = blueprint_from_materials(
+                                    bible_gen or None, vols_gen, [],
+                                    length_type=length_type or "long",
+                                    target_words=_bible_target_words(bible_gen),
                                 )
-                                # 顺便把圣经落库：写作锚点、蓝图三源都读它
                                 if bible_gen:
                                     try:
                                         _save_story_bible(story_id, bible_gen)
                                     except Exception as exc:  # noqa: BLE001
                                         logger.debug("story_bootstrap: 圣经落库失败 story=%s: %s", story_id, exc)
-                        else:
+                        if full is None:
                             logger.info("story_bootstrap: story %s 无素材，改用三源合一生成本蓝图", story_id)
                             from app.services.blueprint_service import generate_blueprint
 
@@ -470,6 +450,7 @@ def spawn_post_bootstrap(
                         with SessionLocal() as db:
                             save_story_blueprint(db, story_id, full)
                             db.commit()
+                        warnings.extend(detect_name_conflicts(full))
             except Exception as exc:  # noqa: BLE001 可降级：骨架蓝图仍可用
                 failures.append(f"完整蓝图: {exc}")
                 logger.warning("story_bootstrap 完整蓝图失败 story=%s: %s", story_id, exc)
@@ -522,7 +503,15 @@ def spawn_post_bootstrap(
                 # 补全可降级，但必须让失败可见（此前是纯静默）——标记任务失败
                 tm.fail_task(task_id, "；".join(failures))
             else:
-                tm.complete_task(task_id, result={"story_id": story_id})
+                result: dict = {"story_id": story_id}
+                warnings = list(dict.fromkeys(w for w in warnings if w))
+                if warnings:
+                    # 命名提醒：书是好的（不算失败），但作者需要看到 —— 挂任务信息与结果
+                    text = "；".join(warnings)
+                    tm.update_task(task_id, message=f"命名提醒：{text}"[:200])
+                    result["warnings"] = warnings
+                    logger.info("story_bootstrap: story %s 命名提醒：%s", story_id, text)
+                tm.complete_task(task_id, result=result)
         finally:
             _INFLIGHT.discard(story_id)
 
@@ -530,11 +519,14 @@ def spawn_post_bootstrap(
     return task_id
 
 
-async def _plan_from_brief(brief: str, cfg) -> tuple[dict, str]:
-    """用向导同款策划器，从「书名/题材/标签」出一份策划案 → (bible, 卷章大纲文本)。
+async def _plan_from_brief(brief: str, cfg) -> tuple[dict, list[dict]]:
+    """用向导同款策划器，从「书名/题材/标签」出一份策划案 → (bible, 卷章大纲)。
 
     复用 app.routers.ai 的 gen-outline 系统提示词，保证与「一句话创作」同一口径；
-    任何失败返回 ({}, "")，由调用方退回骨架蓝图，绝不抛给任务。
+    任何失败返回 ({}, [])，由调用方退回骨架蓝图，绝不抛给任务。
+
+    返回卷章结构（不是文本）——**同一份策划案直接转蓝图**，中间不再让第二次 LLM
+    重写一遍（重写是书名/人名分裂的病根，见 spawn_post_bootstrap 第 1 步注释）。
     """
     try:
         from app.services.text_model import stream_with_system
@@ -554,17 +546,131 @@ async def _plan_from_brief(brief: str, cfg) -> tuple[dict, str]:
         raw = "".join(chunks).strip()
         data = json.loads(raw[raw.index("{"): raw.rindex("}") + 1])
         bible = data.get("bible") or {}
-        vols = data.get("outline") or []
-        outline_txt = "\n\n".join(
-            f"### {v.get('volume', '')}\n"
-            + "\n".join(f"- {c.get('name', '')}：{c.get('summary', '')}" for c in (v.get("chapters") or []))
-            for v in vols
-            if isinstance(v, dict)
-        )
-        return bible, outline_txt
+        style_note = str(data.get("style_note") or "").strip()
+        if style_note and not bible.get("style_notes"):
+            # 文风一句话也进圣经：blueprint_from_materials 会把它转成「创作纪律」
+            bible["style_notes"] = style_note
+        vols: list[dict] = []
+        index = 0
+        for v in data.get("outline") or []:
+            if not isinstance(v, dict):
+                continue
+            chapters = []
+            for ch in v.get("chapters") or []:
+                if not isinstance(ch, dict):
+                    continue
+                index += 1
+                chapters.append({
+                    "number": index,
+                    "name": (ch.get("name") or f"第{index}章").strip(),
+                    "summary": (ch.get("summary") or "").strip(),
+                })
+            vol = {k: v.get(k) for k in ("goal", "climax", "opponents", "cost", "next_entry") if v.get(k)}
+            vol["volume"] = str(v.get("volume") or "").strip() or f"第{len(vols) + 1}卷"
+            vol["chapters"] = chapters
+            vols.append(vol)
+        return bible, vols
     except Exception as exc:  # noqa: BLE001 规划失败不致命：退回骨架
         logger.warning("story_bootstrap: 策划案生成失败：%s", exc)
-        return {}, ""
+        return {}, []
+
+
+def _story_brief(story_id: int) -> str:
+    """作品自身信息 → 策划输入（书名/题材/时空/读者/视角/标签/篇幅）。"""
+    from app.core.database import SessionLocal
+    from shared.models.story import Story as _Story
+
+    try:
+        with SessionLocal() as db:
+            st = db.get(_Story, story_id)
+            if st is None:
+                return ""
+            tags = [
+                str(p.get("text"))
+                for p in (st.plots or [])
+                if isinstance(p, dict) and p.get("text")
+            ]
+            length = "长篇" if (st.length_type or "long") == "long" else "短篇"
+            return "\n".join(
+                x for x in [
+                    f"书名：{st.title}",
+                    f"题材：{st.genre or '未指定'}",
+                    f"时空：{st.era or '未指定'}",
+                    f"读者：{st.audience or '全频'}",
+                    f"视角：{st.perspective or '第三人称'}",
+                    f"标签：{'、'.join(tags) if tags else '无'}",
+                    f"篇幅：{length}",
+                ] if x
+            )
+    except Exception as exc:  # noqa: BLE001 取不到就走三源合一，不阻断
+        logger.debug("story_bootstrap: 取作品简介失败 story=%s: %s", story_id, exc)
+        return ""
+
+
+def _bible_target_words(bible: dict | None) -> int | None:
+    """圣经里的每章目标字数（前端「每章 X 字」写进 bible.word_count）。"""
+    wc = (bible or {}).get("word_count")
+    if isinstance(wc, (int, float)) and wc > 0:
+        return int(wc)
+    return None
+
+
+def _blueprint_has_chapters(bp: dict | None) -> bool:
+    """蓝图是否已有可用章纲（幂等判据）。
+
+    旧判据是「篇级 line 非空」——那是蓝图 LLM 的产物；现在蓝图由策划案确定性
+    派生，line 只在策划案给了卷目标时才有，于是旧判据会让「已完整则跳过」永久
+    失效、每次重试/重启都白跑一遍。章纲才是真正要保的东西。
+    """
+    for act in (bp or {}).get("acts") or []:
+        if not isinstance(act, dict):
+            continue
+        if (act.get("line") or "").strip():
+            return True
+        for vol in act.get("volumes") or []:
+            if isinstance(vol, dict) and (vol.get("chapters") or []):
+                return True
+        if (act.get("chapters") or []):
+            return True
+    return False
+
+
+def detect_name_conflicts(bp: dict | None) -> list[str]:
+    """命名护栏：蓝图里的人和主角名字打架时给出可读提醒（加进任务失败信息）。
+
+    这次实测的病根是「两次生成各起一套名字」，已在结构上消除；这里守的是**残渣**
+    —— 策划模型自己把主角名写岔（同一姓氏的两个名字，如主角「林深」而卷目标写
+    「林墨」）。返回的每条都会进任务详情，作者不用翻日志就能看到。
+    """
+    names = [
+        str(c.get("name") or "").strip()
+        for c in (bp or {}).get("characters_state") or []
+        if isinstance(c, dict) and str(c.get("name") or "").strip()
+    ]
+    warnings: list[str] = []
+    if not names:
+        # 还没规划（空壳蓝图）不算问题；有计划却没人物卡才是 —— 写手只能自己编名字
+        if _blueprint_has_chapters(bp):
+            warnings.append("蓝图里没有任何角色名，写手会自己编人名——请补人物卡后重跑规划")
+        return warnings
+    seen: set[str] = set()
+    for n in names:
+        if n in seen:
+            warnings.append(f"角色名「{n}」在人物名单里重复出现，请确认是否为同一人")
+        seen.add(n)
+    hero = names[0]
+    clash = [
+        n for n in names[1:]
+        if n != hero and len(n) == len(hero) and n[0] == hero[0]
+        and n[1:] != hero[1:]
+    ]
+    if clash:
+        warnings.append(
+            f"主角「{hero}」与其他角色名字高度相似（{'、'.join(clash[:3])}）"
+            "——疑似策划时写岔，写手容易写混，建议改名区分"
+        )
+    return warnings
+
 
 
 def _save_story_bible(story_id: int, bible: dict) -> None:

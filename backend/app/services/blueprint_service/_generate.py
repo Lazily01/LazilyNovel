@@ -150,6 +150,17 @@ async def generate_blueprint(
     return normalize_blueprint(blueprint)
 
 
+def _character_entry(c: object) -> tuple[str, str]:
+    """圣经里的一张某类角色卡 → (规范名, 一句话状态)，取不到名字返回 ("", "")。"""
+    if not isinstance(c, dict):
+        return "", ""
+    name = str(c.get("name") or "").strip()[:40]
+    if not name:
+        return "", ""
+    state = c.get("starting_state") or c.get("role") or c.get("feedback") or ""
+    return name, str(state)[:200]
+
+
 def blueprint_from_materials(
     bible: dict | None,
     volumes: list[dict],
@@ -169,15 +180,26 @@ def blueprint_from_materials(
         blueprint["premise"] = str(bible.get("core_conflict") or "")[:300]
         blueprint["rules"] = [str(r)[:300] for r in (bible.get("world_rules") or [])][:30]
         blueprint["spec"]["genre"] = str(bible.get("platform") or "")[:40]
-        if protagonist.get("name"):
-            blueprint["characters_state"].append(
-                {"name": str(protagonist["name"])[:40], "state": str(protagonist.get("starting_state") or "")[:200]}
-            )
-        for c in (bible.get("supporting_cast") or []):
-            if isinstance(c, dict) and c.get("name"):
-                blueprint["characters_state"].append(
-                    {"name": str(c["name"])[:40], "state": str(c.get("role") or "")[:200]}
-                )
+        # 人物名单：全部来自同一份圣经，**一次生成、零改名**。
+        #
+        # 2026-09-22 实测的病根：蓝图原本由第二次 LLM 调用「重新整理」圣经与大纲，
+        # 那次调用的 schema 里也有 characters_state，于是它自己给角色起了名字
+        # —— 同一本书里出现三个人名（人物卡「陆沉」/ 卷目标「韩江」/ 主角人设
+        # 「林深」），写手拿着冲突的名单只能自己编。名单只从 bible 派生，
+        # 冲突从结构上不可能发生。
+        for c in (
+            [protagonist]
+            + list(bible.get("supporting_cast") or [])
+            + list(bible.get("emotion_agents") or [])
+        ):
+            name, state = _character_entry(c)
+            if name and name not in {x["name"] for x in blueprint["characters_state"]}:
+                blueprint["characters_state"].append({"name": name, "state": state})
+        if bible.get("golden_finger"):
+            blueprint["ability_state"].append({
+                "ability": str(bible["golden_finger"])[:200],
+                "limit": "", "cost": "", "status": "",
+            })
         for f in (bible.get("foreshadowing_plan") or []):
             if isinstance(f, dict) and f.get("seed"):
                 blueprint["foreshadowing"].append({
@@ -189,6 +211,10 @@ def blueprint_from_materials(
                 })
         if bible.get("style_notes"):
             blueprint["discipline"].append(str(bible["style_notes"])[:500])
+        # 禁止提前：策划案里由策划模型一次性给出（它是全书视野，比事后二次整理可靠）
+        blueprint["progress"]["forbidden"] = [
+            str(f)[:200] for f in (bible.get("forbidden") or []) if str(f).strip()
+        ][:6]
 
     # 卷章 → acts（长篇：卷即 act；短篇：章节平铺进一个 act）
     chapters_flat: list[dict] = []
@@ -208,19 +234,20 @@ def blueprint_from_materials(
         ]
         chapters_flat.extend(vol_chapters)
         if length_type == "long":
+            rng = [vol_chapters[0]["number"], vol_chapters[-1]["number"]] if vol_chapters else [0, 0]
             acts.append({
                 "name": str(vol.get("volume") or f"第{vi}卷"),
-                "range": [vol_chapters[0]["number"], vol_chapters[-1]["number"]] if vol_chapters else [0, 0],
-                "line": "",
-                "opponents": "",
-                "cost": "",
+                "range": rng,
+                "line": str(vol.get("theme") or vol.get("goal") or "")[:300],
+                "opponents": str(vol.get("opponents") or "")[:200],
+                "cost": str(vol.get("cost") or "")[:200],
                 "climax": str(vol.get("climax") or ""),
                 "volumes": [{
                     "name": str(vol.get("volume") or f"第{vi}卷"),
-                    "range": [vol_chapters[0]["number"], vol_chapters[-1]["number"]] if vol_chapters else [0, 0],
-                    "goal": "",
+                    "range": rng,
+                    "goal": str(vol.get("goal") or "")[:300],
                     "climax": str(vol.get("climax") or ""),
-                    "next_entry": "",
+                    "next_entry": str(vol.get("next_entry") or ""),
                     "chapters": vol_chapters,
                 }],
             })
