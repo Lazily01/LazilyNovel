@@ -52,12 +52,37 @@ def _revise_allowed(story_id: int, chapter_number: int) -> bool:
 MAX_CHECKS_PER_TURN = 2
 MAX_REVISES_PER_TURN = 2
 MAX_REWRITES_PER_TURN = 1
+# 读前文（search_chapter_content）≤2 次/轮：2026-09-22 实测第 11 章一轮里
+# agent 逐章读了 5 次前文（每次一个完整往返 ≈20s），而写章工具的上下文里
+# 已经有上一章结尾与锚点 —— 这是纯重复劳动，砍掉即省 ~100s/章。
+MAX_READS_PER_TURN = 2
 
 _TURN_BUDGET_FIELD = {
     "check": ("turn_checks_used", MAX_CHECKS_PER_TURN, "检查"),
     "revise": ("turn_revises_used", MAX_REVISES_PER_TURN, "自主修订"),
     "rewrite": ("turn_rewrites_used", MAX_REWRITES_PER_TURN, "整章重写"),
+    "read": ("turn_reads_used", MAX_READS_PER_TURN, "读前文"),
 }
+
+
+def _same_chapter_write_refusal(deps, chapter_number: int) -> str | None:
+    """同一章一轮内只允许 write_chapter 一次（None=放行，str=拒绝理由）。
+
+    2026-09-22 实测：agent 写完发现字数超目标，直接**再写一遍同一章**（一轮两次
+    写 = 多花一整次生成 + 一整次往返）。改写请走 revise_chapter / rewrite_chapter
+    —— 它们各有一轮预算，且 revise 带漂移检查，比「重写一遍」安全。
+    """
+    used = getattr(deps, "turn_written_chapters", None)
+    if used is None:
+        deps.turn_written_chapters = []
+        used = deps.turn_written_chapters
+    if chapter_number in used:
+        return (
+            f"第{chapter_number}章本轮已经写过了。要改稿请用 revise_chapter（带漂移检查）"
+            "或 rewrite_chapter（每轮 1 次）；不要重复调用 write_chapter。"
+        )
+    used.append(chapter_number)
+    return None
 
 
 def _turn_budget_refusal(deps, kind: str) -> str | None:

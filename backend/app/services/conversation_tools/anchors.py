@@ -597,12 +597,55 @@ async def _bible_platform(story_id: int) -> str:
         return ""
     return str(bible.get("platform") or "").strip()
 async def _bible_word_count(story_id: int) -> int | None:
-    """从最新《故事圣经》取每章目标字数（向导选择时固化），无则 None。"""
+    """每章目标字数：圣经 → 蓝图 spec → 规划文本「N字/章」→ 平台默认。
+
+    2026-09-22 实测：向导建的书 spec.target_words=0、圣经无 word_count，
+    而 spec 文本里明写着「2500字/章」——目标没注入，模型于是把 2500 写成
+    4100~5400 字，生成时间直接翻倍。这里补上兜底，保证目标总能拿到。
+    """
     bible = await _load_bible(story_id)
-    if not bible:
+    wc = (bible or {}).get("word_count")
+    if isinstance(wc, (int, float)) and wc > 0:
+        return int(wc)
+
+    bp = await _load_blueprint_spec(story_id)
+    if bp:
+        tw = bp.get("target_words")
+        if isinstance(tw, (int, float)) and tw > 0:
+            return int(tw)
+        blob = " ".join(str(v) for v in bp.values() if isinstance(v, str))
+        m = re.search(r"(\d{3,4})\s*字\s*/?\s*章", blob)
+        if m:
+            return int(m.group(1))
+    # 完全没有任何规划信息（老书/测试书）→ 不硬套默认值，保持原行为（无目标）
+    return None
+
+
+async def _load_blueprint_spec(story_id: int) -> dict | None:
+    """蓝图 spec（题材/总章数/每章字数）；失败返回 None。"""
+    try:
+        import json as _json
+
+        from app.core.database import SessionLocal
+        from app.models.analysis_result import AnalysisResult
+
+        with SessionLocal() as db:
+            row = (
+                db.query(AnalysisResult)
+                .filter(
+                    AnalysisResult.story_id == story_id,
+                    AnalysisResult.analysis_type == "story_blueprint",
+                )
+                .order_by(AnalysisResult.id.desc())
+                .first()
+            )
+            if not row or not row.payload:
+                return None
+            payload = _json.loads(row.payload)
+            spec = payload.get("spec")
+            return spec if isinstance(spec, dict) else None
+    except Exception:  # noqa: BLE001 取不到就走下一级兜底
         return None
-    wc = bible.get("word_count")
-    return int(wc) if isinstance(wc, (int, float)) and wc > 0 else None
 
 
 def _rel_counterpart(fact: str) -> str:

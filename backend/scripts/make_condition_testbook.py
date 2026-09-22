@@ -158,6 +158,13 @@ def cmd_clone() -> int:
             ))
             n_fact += 1
 
+        # 显式 id 插入不会推进 PostgreSQL 序列 → 下一次自动分配会撞已存在的 id
+        # （2026-09-22 实际事故：沙盒书 100 占了 id=100，此后建书 409 duplicate key）。
+        from sqlalchemy import text as _sql
+
+        for _t, _seq in (("stories", "stories_id_seq"),):
+            _mx = db.execute(_sql(f"SELECT MAX(id) FROM {_t}")).scalar() or 1
+            db.execute(_sql(f"SELECT setval('{_seq}', :m)"), {"m": _mx})
         db.commit()
         print(f"[i] 沙盒书 story_id={story.id} novel_id={new_novel_id}")
         print(f"    章节 {n_ch} / 书级分析结果 {n_ar} / analyzer章 {n_ac} / 事实 {n_fact}（appearance 已清空）")

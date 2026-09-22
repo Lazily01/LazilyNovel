@@ -879,6 +879,42 @@ async def stream_with_system(
     max_tokens: int | None = None,
     disable_reasoning: bool = False,
 ) -> AsyncGenerator[str, None]:
+    """（2026-09-22）外层计时：每次调用的首字/总耗时与输出量进日志。
+
+    速度问题此前只能靠拼时间轴反推（日志只有请求时刻）——加这一行后，
+    「这章为什么慢」可以直接从日志读出每次调用的耗时分布。
+    """
+    import time as _t
+
+    _t0 = _t.monotonic()
+    _first: float | None = None
+    _chars = 0
+    try:
+        async for _chunk in _stream_with_system_inner(
+            messages, cfg, system_prompt=system_prompt, timeout=timeout,
+            max_tokens=max_tokens, disable_reasoning=disable_reasoning,
+        ):
+            if _first is None:
+                _first = _t.monotonic() - _t0
+            _chars += len(_chunk)
+            yield _chunk
+    finally:
+        logger.info(
+            "llm调用 model=%s 首字=%.1fs 总=%.1fs 输出=%d字",
+            getattr(cfg, "model", "?"), _first if _first is not None else -1.0,
+            _t.monotonic() - _t0, _chars,
+        )
+
+
+async def _stream_with_system_inner(
+    messages: list[dict],
+    cfg: TextModelConfig,
+    *,
+    system_prompt: str,
+    timeout: float = 600,
+    max_tokens: int | None = None,
+    disable_reasoning: bool = False,
+) -> AsyncGenerator[str, None]:
     """通用流式调用，可定制 system prompt（用于 ai-assist / inline-complete）。
 
     max_tokens 给短任务设上限，能让推理模型主动收敛思考时间。
