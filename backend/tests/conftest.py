@@ -39,3 +39,21 @@ if os.environ.get("DATABASE_URL", "").startswith("sqlite:///:memory:"):
     from app.core.config import settings as _settings
 
     _settings.database_url = "postgresql+asyncpg://test:test@localhost:5432/test"
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolate_usage_scope():
+    """每个用例结束后清掉用量归属，别让它漏给下一个用例。
+
+    写作链路（tool_write/modes/chapter_repair）就是靠 contextvar 声明「这笔钱记在
+    哪一章」的，而它的生命周期是**整个任务**，没有人为它退出——同一进程里跑整套测试
+    时，上一个用例留下的归属会串到下一个用例的账上（表现为「无归属」断言莫名拿到
+    第 3 章的 scope）。这里替它兜底：用例边界即清空。
+    """
+    yield
+    from app.services.usage_tracker import usage_scope_ctx
+
+    usage_scope_ctx.set(None)

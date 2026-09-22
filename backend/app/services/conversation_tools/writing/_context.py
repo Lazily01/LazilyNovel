@@ -13,6 +13,7 @@ from pydantic_ai import RunContext
 from app.core.logging import get_logger
 
 from ..anchors import (
+    _bible_word_count,
     _build_bible_anchor,
     _build_cold_start_seed,
     _build_craft_anchor,
@@ -89,6 +90,13 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
             .first()
         )
         prev_ending = _html_to_text(prev.novel_content or "")[-1500:] if prev else ""
+        # 交付契约的数据源（零 LLM）：蓝图 + 圣经。审计发现很多要求「告诉了写手却不检查」
+        # 或「检查了却没告诉」（钩子/禁止提前/出场纪律/视角），契约把两边统一成一份清单。
+        from app.services import blueprint_service
+        from app.services.story_service import get_story_bible
+
+        bp = blueprint_service.get_story_blueprint(db, ctx.deps.story_id) or {}
+        bible = get_story_bible(db, ctx.deps.story_id) or ""
 
     # 写前锚点：蓝图主菜 → 图谱配菜 → 圣经基线 → 材料 → 冷启动种子。
     # 配额化（互不挤占）：蓝图+图谱 65%（其中蓝图在前）、圣经 20%、材料 15%。
@@ -116,8 +124,24 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
     # 动态预算：随章节进度温和扩容（3600 起、+4/章、4800 封顶），千章后期后排层不被整体截掉
     anchors = _fit_budget_weighted(anchor_parts, dynamic_anchor_budget(chapter_number))
 
+    from app.services.chapter_contract import build_chapter_contract, key_chapter_numbers
+
+    target_words = await _bible_word_count(ctx.deps.story_id)
+    contract = build_chapter_contract(
+        story_id=ctx.deps.story_id,
+        chapter_number=chapter_number,
+        bp=bp,
+        bible=bible,
+        story=story,
+        target_words=target_words,
+    )
+
     return {
         "story": story,
+        "contract": contract,
+        # 关键章（卷首/卷末）：Tier B 语义检查的触发依据之一，蓝图派生、零成本
+        "key_chapters": key_chapter_numbers(bp),
+        "target_words": target_words,
         "title": title,
         "summary": summary,
         "style_note": style_note,

@@ -1,0 +1,366 @@
+"""章节修复路由：把「交付契约未达标项」映射到**最省的手段**（零 LLM 优先）。
+
+## 分工
+
+- `chapter_contract` 负责「差什么」（零 LLM 逐条核对）；
+- 本模块负责「怎么补」：把未达标项翻成一条**定向指令**（只针对失败项，不整章重写），
+  并给出成本与预算判断；
+- 调用方（写章流水线 / 服务端「修这一章」入口）负责执行与验收。
+
+预算原则（2026-09-23 定标）：
+- **硬伤才修**：字数区间 / 章纲核心事件 / 伏笔该埋该收 / 主角规范名 —— 客观、值得花一次调用；
+- **风格项只报告**：钩子、出场、禁止提前可疑、视角、机械 AI 指纹 —— 主观或有歧义，
+  自动修容易越修越偏（去 AI 味那套已有自己的闭环）；
+- 每章**最多一次** LLM 修复，修完只重跑零成本核对，不达标就如实报告 + 让作者一键再修。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from app.services.chapter_contract import ChapterContract, ContractResult, SEVERITY_HARD
+from app.services.conversation_tools.writing._commit import commit_chapter_html
+
+# 每章最多一次 LLM 修复（跨轮由作者决定）——防「修→检→再修」把一章拖到十分钟
+MAX_LLM_REPAIRS_PER_CHAPTER = 1
+
+_INSTRUCTION_BY_ITEM: dict[str, str] = {
+    "length": (
+        "把字数压到 {lo}~{hi} 字：按此顺序删——纯环境描写 → 重复心理 → "
+        "重复情绪 → 解释性旁白；不删核心冲突与对话，不改剧情与章末落点。"
+        "若偏短，则把缺的那一拍用动作与对话写足，不要用环境描写或回忆注水。"
+    ),
+    "story_event": (
+        "本章必须真正写出这个核心事件：「{story}」。现在它没有落实——"
+        "用场景、动作和对白把它演出来（不要用旁白一句话交代），可以压缩其他次要段落给它腾地方。"
+    ),
+    "foreshadow_setup": "把伏笔「{seed}」自然埋进本章（一处即可，点到为止、不要点破）。",
+    "foreshadow_payoff": "把伏笔「{seed}」在本章回收：给出交代与后果，不必解释全部。",
+    "hero_name": "主角统一用规范名「{hero}」（含既定别名），不得换成别的名字。",
+    "hook": "章末两三句内补一个落到「{hook}」的钩子。",
+    "cast": "{names} 必须在正章里出场（章纲点了名），给他们实际动作或对白。",
+    "forbidden": "删掉/改写本章里提前揭晓的部分：{items}。",
+}
+
+
+@dataclass(frozen=True)
+class RepairPlan:
+    """一次修复的打算（可审计：为什么修、修哪几条、花不花钱）。"""
+    kind: str                       # "revise" | "none"
+    reason: str                     # "hard-failed" | "no-hard-failure" | "nothing-failed"
+    item_ids: tuple[str, ...] = ()
+    instruction: str = ""
+    cost: str = "free"              # "free" | "llm"
+    extra: dict = field(default_factory=dict)
+
+
+def plan_repair(
+    failed: list[ContractResult],
+    contract: ChapterContract | None = None,
+    body: str | None = None,
+) -> RepairPlan:
+    """按未达标项决定修不修、怎么修（纯函数，零 LLM）。
+
+    传了 `body` 才会尝试**零成本手段**：命中时 kind="rename"、cost="free"，修好的正文放在
+    `extra["body"]`（调用方直接落盘，一次 LLM 都不花）；不命中再退回 kind="revise"。
+    """
+    if not failed:
+        return RepairPlan(kind="none", reason="nothing-failed")
+    hard = [r for r in failed if r.severity == SEVERITY_HARD]
+    if not hard:
+        return RepairPlan(
+            kind="none", reason="no-hard-failure",
+            item_ids=tuple(r.item_id for r in failed),
+        )
+
+    if body is not None:
+        fixed = deterministic_name_fix(body, failed, contract)
+        if fixed is not None:
+            fixed_body, note = fixed
+            return RepairPlan(
+                kind="rename", reason="name-typo-deterministic", cost="free",
+                item_ids=("hero_name",), instruction=note,
+                extra={"body": fixed_body},
+            )
+
+    instruction = build_repair_instruction(hard, contract)
+    if not instruction:
+        return RepairPlan(kind="none", reason="no-instruction", item_ids=tuple(r.item_id for r in hard))
+    return RepairPlan(
+        kind="revise", reason="hard-failed",
+        item_ids=tuple(r.item_id for r in hard),
+        instruction=instruction, cost="llm",
+    )
+
+
+def build_repair_instruction(failed: list[ContractResult], contract: ChapterContract | None) -> str:
+    """把未达标项翻成定向指令（一条一项，只针对失败项）。"""
+    lines: list[str] = []
+    for r in failed:
+        template = _INSTRUCTION_BY_ITEM.get(_base_id(r.item_id))
+        if not template:
+            # 没有专用话术的条目：退回它的原始描述（宁可直接告诉修订者，也别静默丢掉一条硬伤）
+            lines.append(f"- {r.detail}")
+            continue
+        params = _params_for(r.item_id, contract)
+        try:
+            lines.append(f"- {template.format(**params)}")
+        except KeyError:
+            lines.append(f"- {r.detail}")  # 参数不全就退回原始描述（不猜）
+    return "\n".join(lines)
+
+
+def _base_id(item_id: str) -> str:
+    """`foreshadow_setup_3` → `foreshadow_setup`（契约 id 带序号）。"""
+    for prefix in ("foreshadow_setup", "foreshadow_payoff"):
+        if item_id.startswith(prefix):
+            return prefix
+    return item_id
+
+
+def _params_for(item_id: str, contract: ChapterContract | None) -> dict:
+    item = contract.by_id(item_id) if contract else None
+    if item is None:
+        return {}
+    p = dict(item.params)
+    if item_id == "hook":
+        p["hook"] = str(p.get("hook") or "")[:60]
+    if item_id == "cast":
+        p["names"] = "、".join(p.get("names") or [])
+    if item_id == "forbidden":
+        p["items"] = "；".join(p.get("items") or [])
+    return p
+
+
+def budget_allows(repairs_already: int, *, limit: int = MAX_LLM_REPAIRS_PER_CHAPTER) -> bool:
+    """每章 LLM 修复预算（默认 1 次）。"""
+    return repairs_already < limit
+
+
+# ─── 零成本手段①：主角名写岔（确定性替换，不花钱） ────────────────────────
+#
+# 判据同时满足才动手（三条都是「排除法」，宁可不动也不改错）：
+#  1. 正文里一个主角规范名（含别名）都没有 —— 这是契约里 hero_name 条目失败的含义；
+#  2. 存在一个**反复出现**（≥2 次）的等长串，与规范名只差一个字；
+#  3. 这个串不是任何登记角色名，也不与任何登记角色名互为子串。
+# 第 3 条是关键：同一个「林尘/林晨」若另一个角色真叫林晨，就绝不能替。此时退回 LLM 修订。
+
+_MIN_NAME_FIX_OCCURRENCES = 2
+
+
+def _cjk(ch: str) -> bool:
+    return "\u4e00" <= ch <= "\u9fff"
+
+
+def _single_char_variants(text: str, name: str) -> dict[str, int]:
+    """与 `name` 等长、只差一个汉字的滑动窗口计数（候选错名）。"""
+    n = len(name)
+    if n < 2:
+        return {}
+    counts: dict[str, int] = {}
+    for i in range(len(text) - n + 1):
+        win = text[i : i + n]
+        if win == name:
+            continue
+        diff = [j for j in range(n) if win[j] != name[j]]
+        if len(diff) == 1 and _cjk(win[diff[0]]):
+            counts[win] = counts.get(win, 0) + 1
+    return counts
+
+
+def _collides_with_registered(name: str, registered: list[str]) -> bool:
+    """候选错名与某个登记角色名重合/互为子串 → 不能替（可能是在写那个真角色）。"""
+    for r in registered:
+        if not r or r == name:
+            continue
+        if r in name or name in r:
+            return True
+    return False
+
+
+def deterministic_name_fix(
+    body: str, failed: list[ContractResult], contract: ChapterContract | None
+) -> tuple[str, str] | None:
+    """把「整章写岔的主角名」确定性替换回规范名。返回 `(新正文, 审计说明)` 或 None。
+
+    只处理 hero_name 一条（cast 成员写岔留 LLM —— 没有「哪一条失败=谁写岔」的强对应，
+    猜错代价比省一次调用高）。纯函数，零 LLM，可用单元测试钉住。
+    """
+    item = contract.by_id("hero_name") if contract else None
+    if item is None:
+        return None
+    if not any(r.item_id == "hero_name" and not r.ok for r in failed):
+        return None
+
+    hero = str(item.params.get("hero") or "").strip()
+    keys = [str(k) for k in item.params.get("keys") or []]
+    registered = [str(r) for r in item.params.get("registered") or []]
+    if not hero or len(hero) < 2:
+        return None
+    if any(k and k in body for k in keys):
+        return None  # 规范名/别名已出现 → 不是「整章写岔」，交给 LLM 判断局部用法
+
+    variants = _single_char_variants(body, hero)
+    if not variants:
+        return None
+    # 取出现最多的候选；并列时不猜（说明没有稳定写法）
+    top = sorted(variants.items(), key=lambda kv: (-kv[1], kv[0]))
+    wrong, count = top[0]
+    if count < _MIN_NAME_FIX_OCCURRENCES:
+        return None
+    if len(top) > 1 and top[1][1] == count:
+        return None
+    if wrong in registered or _collides_with_registered(wrong, registered):
+        return None
+
+    return (
+        body.replace(wrong, hero),
+        f"确定性改名「{wrong}」→「{hero}」（{count} 处；该串不是任何登记角色名）",
+    )
+
+
+# ─── 服务端修复入口（HTTP「修这一章」按钮 / 流水线复用） ──────────────────
+
+async def repair_chapter(
+    story_id: int,
+    chapter_number: int,
+    *,
+    cfg,
+    user_id: int,
+    dry_run: bool = False,
+) -> dict:
+    """按交付契约修一章：核对 → 路由 → 定向修订 → 复检 → （变好才）落盘。
+
+    最多花 1 次 LLM；`dry_run=True` 只回报差什么（给 UI 按钮显示用）。
+    返回审计字典（两个端点共用同一形状）。
+    """
+    from app.core.database import SessionLocal
+    from app.core.background import spawn
+    from app.services import blueprint_service
+    from app.services.chapter_contract import (
+        build_chapter_contract,
+        check_contract,
+        summarize as summarize_contract,
+    )
+    from app.services.chapter_quality import accept_revision
+    from app.services.chapter_writer import revise_chapter_body
+    from app.services.conversation_tools.textutils import _content_to_html
+    from app.services.story_service import get_story_bible
+    from shared.models.chapter import Chapter
+    from shared.models.story import Story
+
+    with SessionLocal() as db:
+        story = db.get(Story, story_id)
+        if story is None:
+            return {"ok": False, "error": "作品不存在"}
+        chapter = (
+            db.query(Chapter)
+            .filter(Chapter.story_id == story_id, Chapter.chapter_number == chapter_number)
+            .first()
+        )
+        body = _plain_text(chapter.novel_content if chapter else "")
+        title = (chapter.title if chapter else "") or f"第{chapter_number}章"
+        bp = blueprint_service.get_story_blueprint(db, story_id) or {}
+        bible = get_story_bible(db, story_id) or {}
+
+    # 与写章同一口径（作品圣经 word_count → 蓝图 spec → 平台默认），
+    # 不用 story.word_count（那是全书累计字数，语义不同）
+    from app.services.conversation_tools.anchors import _bible_word_count
+
+    target_words = await _bible_word_count(story_id)
+
+    if not body.strip():
+        return {"ok": False, "error": "该章还没有正文"}
+
+    contract = build_chapter_contract(
+        story_id=story_id, chapter_number=chapter_number, bp=bp, bible=bible,
+        story=story, target_words=target_words,
+    )
+    before = summarize_contract(check_contract(body, contract))
+    failed = [r for r in check_contract(body, contract) if not r.ok]
+    plan = plan_repair(failed, contract, body=body)
+
+    if dry_run or plan.kind == "none":
+        return {
+            "ok": True, "changed": False, "plan_reason": plan.reason,
+            "plan_kind": plan.kind, "cost": plan.cost,
+            "item_ids": list(plan.item_ids), "before": before,
+        }
+
+    if plan.kind == "rename":
+        # 零成本路径：确定性改名，不调 LLM
+        revised = str(plan.extra.get("body") or "")
+        if not revised or revised.strip() == body.strip():
+            return {
+                "ok": True, "changed": False, "plan_reason": "rename-unchanged",
+                "plan_kind": plan.kind, "cost": plan.cost,
+                "item_ids": list(plan.item_ids), "before": before,
+            }
+    else:
+        from app.services.usage_tracker import UsageScope, usage_scope_ctx
+
+        # 成本可视化：这条链路（写作流水线自动修 + UI「修这一章」按钮）此前只声明了
+        # 归属为空，账面上看不到它是哪一章花的钱。用途记「改」——这里花的每一分钱
+        # 都是在改既有的稿子，不是首次落稿。
+        usage_scope_ctx.set(
+            UsageScope(story_id=story_id, chapter_number=chapter_number, purpose="revise")
+        )
+        revised = await revise_chapter_body(
+            cfg,
+            body,
+            [r.detail for r in failed] or ["按交付清单补齐未达标项"],
+            chapter_title=title,
+            target_words=target_words,
+            extra_instruction=plan.instruction,
+        )
+        if not revised or revised.strip() == body.strip():
+            return {
+                "ok": True, "changed": False, "plan_reason": "revision-unchanged",
+                "plan_kind": plan.kind, "cost": plan.cost,
+                "item_ids": list(plan.item_ids), "before": before,
+            }
+
+    after = summarize_contract(check_contract(revised, contract))
+    accepted, reason = accept_revision(
+        cand_items=_as_quality_items(after), cur_items=_as_quality_items(before),
+    )
+    if not accepted:
+        return {
+            "ok": True, "changed": False, "plan_reason": reason,
+            "plan_kind": plan.kind, "cost": plan.cost,
+            "item_ids": list(plan.item_ids), "before": before, "after": after,
+        }
+
+    commit_chapter_html(
+        story_id=story_id, user_id=user_id, chapter_number=chapter_number,
+        html=_content_to_html(revised), title=title,
+    )
+    try:
+        from app.services.conversation_tools.writing._commit import (
+            _sync_written_chapter,
+        )
+
+        spawn(_sync_written_chapter(story_id, chapter_number), name=f"repair-sync-{chapter_number}")
+    except Exception:  # noqa: BLE001 同步失败不影响修复结果
+        pass
+    return {
+        "ok": True, "changed": True, "plan_reason": plan.reason,
+        "plan_kind": plan.kind, "cost": plan.cost,
+        "accept_reason": reason, "instruction": plan.instruction,
+        "item_ids": list(plan.item_ids), "before": before, "after": after,
+    }
+
+
+def _plain_text(html: str) -> str:
+    import re
+
+    return re.sub(r"<[^>]+>", "", (html or "").replace("<br>", "\n").replace("</p>", "\n\n")).strip()
+
+
+def _as_quality_items(summary: dict) -> list:
+    """把契约汇总转成 `chapter_quality.QualityItem`（复用既有验收判据，避免第二套标准）。"""
+    from app.services.chapter_quality import QualityItem
+
+    return [
+        QualityItem(code=f["item_id"], severity=f["severity"], message=f["detail"])
+        for f in summary.get("failed") or []
+    ]

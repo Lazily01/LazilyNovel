@@ -231,11 +231,15 @@ def chat(
     if chapter.content_source == "import":
         raise Conflict("This chapter was imported and cannot use AI chat")
 
-    # 成本可视化：对话里的 LLM 调用归属到当前章节
+    # 成本可视化：对话里的 LLM 调用归属到当前章节，用途记「助手」（不是写正文的钱）
     from app.services.usage_tracker import UsageScope, usage_scope_ctx
 
     usage_scope_ctx.set(
-        UsageScope(story_id=chapter.story_id, chapter_number=chapter.chapter_number)
+        UsageScope(
+            story_id=chapter.story_id,
+            chapter_number=chapter.chapter_number,
+            purpose="assist",
+        )
     )
 
     # content_source='chat' 在流式成功后才设置（M4）：提前设置并 commit 后，

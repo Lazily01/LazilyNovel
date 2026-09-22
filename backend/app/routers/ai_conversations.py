@@ -536,7 +536,14 @@ async def send_message(
             if "写" in (body.content or "") or "继续" in (body.content or ""):
                 target_ch = (last[0] + 1) if last else 1
         if target_ch:
-            usage_scope_ctx.set(UsageScope(story_id=conv.story_id, chapter_number=target_ch))
+            # 用途记「对话」：这里的工具调用可能顺手写/改章节，但花费本身是作者在聊天
+            usage_scope_ctx.set(
+                UsageScope(
+                    story_id=conv.story_id,
+                    chapter_number=target_ch,
+                    purpose="chat",
+                )
+            )
     except Exception:  # noqa: BLE001 归属失败不影响对话
         pass
 

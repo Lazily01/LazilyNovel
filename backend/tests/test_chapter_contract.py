@@ -1,0 +1,243 @@
+"""章节交付契约测试（2026-09-23 P1）。
+
+契约存在的意义是消灭「告诉了却不检查 / 检查了却没告诉」的不对称，所以测试也按这个来：
+- 告诉写手的清单里必须有这些条目（写手才知道要交什么）；
+- 写后核对必须真能判出达标/不达标（否则清单是装饰）；
+- 判据必须是零 LLM、可复算的（同一份正文两次核对结果一致）。
+"""
+from __future__ import annotations
+
+import sys
+import types
+from pathlib import Path
+
+_BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
+
+for stub_name in ("PIL", "PIL.Image", "sentence_transformers", "graphiti_core"):
+    if stub_name not in sys.modules:
+        try:
+            __import__(stub_name)
+        except Exception:
+            sys.modules[stub_name] = types.ModuleType("stub")  # type: ignore[arg-type]
+
+from app.services.chapter_contract import (  # noqa: E402
+    SEVERITY_HARD,
+    SEVERITY_STYLE,
+    build_chapter_contract,
+    check_contract,
+    extract_beat_field,
+    render_for_writer,
+    summarize,
+    with_beats,
+)
+
+
+class _Story:
+    def __init__(self, perspective: str = "第三人称"):
+        self.perspective = perspective
+
+
+BP = {
+    "length_type": "long",
+    "acts": [{
+        "name": "第一卷",
+        "range": [1, 12],
+        "volumes": [{
+            "name": "第一卷",
+            "range": [1, 12],
+            "chapters": [
+                {"number": 6, "name": "冷冻室的尸体", "summary": "主角潜入冷冻室",
+                 "story": "陈默撬开铁门进入冷冻室，发现一具与妹妹同名的遗体"},
+                {"number": 7, "name": "停职", "summary": "陈默被认定精神异常",
+                 "story": "反转：陈默被认定精神异常，失去工作"},
+            ],
+        }],
+    }],
+    "characters_state": [{"name": "陈默"}, {"name": "老赵"}, {"name": "周婷"}],
+    "aliases": {"陈默": ["老陈"]},
+    "foreshadowing": [
+        {"seed": "地下室冷冻室的门", "setup_chapter": 5, "payoff_chapter": 6, "status": "live"},
+        {"seed": "妹妹旧照与照片同底", "setup_chapter": 8, "payoff_chapter": 12, "status": "pending"},
+    ],
+    "progress": {"forbidden": ["第9章前不得揭晓周婷是卧底", "不得把老赵写成凶手"]},
+}
+
+BIBLE = {
+    "protagonist": {"name": "陈默"},
+    "word_count": 2000,
+    "foreshadowing_plan": [{"seed": "老赵的搪瓷缸子", "setup_chapter": 7, "payoff_chapter": 15}],
+    "forbidden": ["第10章前不得说明照片来源"],
+}
+
+
+def _contract(chapter: int = 7, *, perspective: str = "第三人称", beats: str = ""):
+    return build_chapter_contract(
+        story_id=118, chapter_number=chapter, bp=BP, bible=BIBLE,
+        story=_Story(perspective), target_words=2000, beats_text=beats,
+    )
+
+
+class TestContractShape:
+    def test_length_is_hard_and_exact(self):
+        c = _contract()
+        item = c.by_id("length")
+        assert item is not None and item.severity == SEVERITY_HARD
+        assert item.params == {"lo": 1800, "hi": 2200}
+
+    def test_story_event_from_blueprint(self):
+        item = _contract(7).by_id("story_event")
+        assert item is not None and "陈默被认定精神异常" in item.requirement
+        assert item.severity == SEVERITY_HARD
+
+    def test_bible_foreshadowing_merged_in(self):
+        """伏笔有两个来源（蓝图 + 圣经），契约必须合并 —— 第 7 章埋的是圣经里那条。"""
+        ids = [i.id for i in _contract(7).items if i.check == "seed_present"]
+        seeds = [i.params["seed"] for i in _contract(7).items if i.check == "seed_present"]
+        assert ids and any("搪瓷缸子" in s for s in seeds)
+        assert all(i.severity == SEVERITY_HARD for i in _contract(7).items if i.check == "seed_present")
+
+    def test_payoff_chapter_lists_seed(self):
+        seeds = [i.params["seed"] for i in _contract(6).items if i.check == "seed_present"]
+        assert any("冷冻室的门" in s for s in seeds)
+
+    def test_hero_name_uses_bible_with_aliases(self):
+        item = _contract().by_id("hero_name")
+        assert item is not None
+        assert item.params["hero"] == "陈默"
+        assert "老陈" in item.params["keys"]
+
+    def test_forbidden_scope_expires(self):
+        """第 9 章前不许揭周婷 → 第 7 章列；第 10 章不再列（禁令已过期）。"""
+        assert _contract(7).by_id("forbidden") is not None
+        late = _contract(10).by_id("forbidden")
+        assert late is None or "周婷" not in late.requirement
+
+    def test_pov_unknown_perspective_skipped(self):
+        assert _contract(perspective="").by_id("pov") is None
+        assert _contract(perspective="第三人称").by_id("pov") is not None
+
+    def test_cast_from_story_text(self):
+        """章纲点到、档案里有的角色要进清单（第 7 章章纲没点到别人 → 无此项）。"""
+        assert _contract(7).by_id("cast") is None
+        # 第 6 章章纲没点名，改成点名场景验证
+        bp = dict(BP)
+        bp["acts"][0]["volumes"][0]["chapters"][0]["story"] = "陈默与周婷一起撬开铁门"
+        c = build_chapter_contract(story_id=1, chapter_number=6, bp=bp, bible=BIBLE, target_words=2000)
+        item = c.by_id("cast")
+        assert item is not None and "周婷" in item.requirement
+
+    def test_beats_adds_hook_item(self):
+        c = with_beats(_contract(), "情绪·紧张\n章末钩子：老赵的反常让陈默决定夜里再回来\n")
+        item = c.by_id("hook")
+        assert item is not None and item.severity == SEVERITY_STYLE
+        assert "夜里再回来" in item.requirement
+
+    def test_beat_field_extraction(self):
+        assert extract_beat_field("章末钩子：他不知道该信谁\n其它：x", "章末钩子") == "他不知道该信谁"
+        assert extract_beat_field("没有这个字段", "章末钩子") == ""
+
+
+class TestWriterChecklist:
+    def test_renders_hard_requirements(self):
+        text = render_for_writer(_contract())
+        assert "本章交付清单" in text
+        assert "1800~2200 字" in text
+        assert "陈默被认定精神异常" in text        # 章纲核心事件（章纲原文，不是章名）
+        assert "陈默" in text                      # 主角规范名
+        assert "第三章" not in text and "第三人称" in text
+
+    def test_renders_forbidden(self):
+        assert "禁止提前" in render_for_writer(_contract(7))
+
+    def test_empty_contract_renders_nothing(self):
+        c = build_chapter_contract(story_id=1, chapter_number=99, bp={}, bible={})
+        assert render_for_writer(c) == ""
+
+
+class TestContractChecks:
+    """写后核对：每条都要真的判得出来。"""
+
+    def _body(self, *, words: int = 2000, extra: str = "") -> str:
+        """造一段约 words 字、含主角名与伏笔的正文。"""
+        base = "陈默推开门，冷风灌进来。他站了一会儿，老赵的搪瓷缸子放在桌上，里面还有半缸凉水。"
+        n = max(1, words // len(base))
+        return base * n + extra
+
+    def test_all_pass_when_requirements_met(self):
+        body = (
+            "陈默撬开铁门进入冷冻室，发现一具与妹妹同名的遗体。"
+            "陈默被认定精神异常，失去工作。"
+            "老赵的搪瓷缸子还在桌上，里面还有半缸凉水。"
+        ) * 33
+        results = check_contract(body, _contract(7))
+        summary = summarize(results)
+        assert summary["ok"] is True, summary
+
+    def test_length_failure_detected(self):
+        results = check_contract("陈默很累。" * 10, _contract(7))
+        failed = {r.item_id: r for r in results if not r.ok}
+        assert "length" in failed
+        assert failed["length"].severity == SEVERITY_HARD
+        assert "要求 1800~2200" in failed["length"].detail
+
+    def test_story_coverage_failure_detected(self):
+        body = ("陈默在街上买了个包子。老赵的搪瓷缸子放在桌上。" * 60)
+        failed = {r.item_id: r for r in check_contract(body, _contract(7)) if not r.ok}
+        assert "story_event" in failed
+        assert "精神异常" in failed["story_event"].detail
+
+    def test_hero_name_missing_detected(self):
+        body = ("老赵把缸子端起来，喝了口水，没说话。" * 60)
+        failed = {r.item_id: r for r in check_contract(body, _contract(7)) if not r.ok}
+        assert "hero_name" in failed
+
+    def test_hook_signal(self):
+        beats = "章末钩子：老赵的反常让陈默决定夜里再回来"
+        c = with_beats(_contract(), beats)
+        bad = ("陈默把搪瓷缸子放下，回宿舍睡了。" * 60)
+        failed = {r.item_id: r for r in check_contract(bad, c) if not r.ok}
+        assert "hook" in failed and failed["hook"].severity == SEVERITY_STYLE
+        good = bad + "夜里，他又走到了那扇铁门前。他决定夜里再回来一次。"
+        assert "hook" not in {r.item_id for r in check_contract(good, c) if not r.ok}
+
+    def test_pov_warns_on_first_person_in_third_person_book(self):
+        body = ("我心里发慌，我站起来，我推开门，我又想起妹妹。" * 40) + "老赵的搪瓷缸子还在。"
+        failed = {r.item_id: r for r in check_contract(body, _contract(7)) if not r.ok}
+        assert "pov" in failed and failed["pov"].severity == SEVERITY_STYLE
+
+    def test_dialogue_quotes_excluded_from_pov(self):
+        """第三人称书里对白中的「我」不算违规。"""
+        body = ("「我不知道。」老赵说。" * 40) + standalone_hook()
+        assert "pov" not in {r.item_id for r in check_contract(body, _contract(7)) if not r.ok}
+
+    def test_forbidden_signal_is_style_and_specific(self):
+        """「周婷是卧底」在第 7 章说出来 → 可疑信号（只报，不硬判）。"""
+        body = "陈默这才明白，原来周婷就是卧底。老赵的搪瓷缸子还在。"
+        failed = {r.item_id: r for r in check_contract(body, _contract(7)) if not r.ok}
+        assert "forbidden" in failed and failed["forbidden"].severity == SEVERITY_STYLE
+        assert "周婷" in failed["forbidden"].detail
+
+    def test_plain_mention_not_flagged(self):
+        body = "陈默问周婷有没有见过那扇门。老赵的搪瓷缸子还在桌上。"
+        assert "forbidden" not in {r.item_id for r in check_contract(body, _contract(7)) if not r.ok}
+
+    def test_checks_are_deterministic(self):
+        body = "陈默撬开铁门进入冷冻室，发现一具与妹妹同名的遗体。" * 30
+        first = summarize(check_contract(body, _contract(7)))
+        second = summarize(check_contract(body, _contract(7)))
+        assert first == second
+
+
+def standalone_hook() -> str:
+    return "陈默撬开铁门进入冷冻室。陈默被认定精神异常，失去工作。老赵的搪瓷缸子还在桌上。" * 30
+
+
+class TestSummarize:
+    def test_summary_splits_severity(self):
+        results = check_contract("陈默很累。" * 5, _contract(7))
+        s = summarize(results)
+        assert s["ok"] is False
+        assert "length" in s["hard_failed"]
+        assert s["line"]

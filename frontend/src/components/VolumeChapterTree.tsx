@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   DndContext,
@@ -33,6 +33,8 @@ import {
   BookOpen,
   Search,
   Loader2,
+  ShieldAlert,
+  Wrench,
 } from 'lucide-react';
 import type { Chapter, Volume } from '../lib/api';
 import {
@@ -41,6 +43,7 @@ import {
   type ChapterSearchResult,
   type ReplaceMode,
 } from '../lib/api/chapters';
+import { checkContracts, repairChapter, type ContractFailure } from '../lib/api/contracts';
 import { errorMessage } from "../lib/errors";
 
 interface Props {
@@ -72,7 +75,58 @@ interface Props {
   /** 查找替换已落库：通知上层刷新章节列表（被改的章节 id，编辑器据此重载） */
   onReplaceApplied?: (touchedChapterIds: number[]) => void;
 
+  /** 「修这一章」落盘后：通知上层重载这一章正文（与查找替换同一条刷新链路） */
+  onChapterRepaired?: (chapterId: number, chapterNumber: number) => void;
+
   creating?: boolean;
+}
+
+/** 目录内部管道：顶层持状态，逐级传给 ChapterRow（不对外暴露） */
+interface ContractUiProps {
+  /** 交付清单未达标项：章号 → 失败项（用于目录里的「未达标」标记） */
+  contractFailures?: Record<number, ContractFailure[]>;
+  /** 正在修复的章号（按钮转圈 + 防重复点击） */
+  repairingChapterNumber?: number | null;
+  /** 修这一章（点目录里的扳手） */
+  onRepairChapter?: (chapter: Chapter) => void;
+}
+
+/** 修复结论文案（作者只关心「修好了什么」和「为什么没修」） */
+export function describeRepair(res: {
+  changed?: boolean;
+  plan_reason?: string;
+  accept_reason?: string;
+  before?: { failed?: unknown[]; hard_failed?: string[] };
+  after?: { failed?: unknown[]; hard_failed?: string[] };
+}): string {
+  if (res.changed) {
+    const before = res.before?.failed?.length;
+    const after = res.after?.failed?.length;
+    if (typeof before === 'number' && typeof after === 'number') {
+      return after > 0
+        ? `未达标 ${before} → ${after} 项（剩余的改不动：多半是字数/风格类）`
+        : `未达标 ${before} → 0 项`;
+    }
+    return '已按交付清单补齐';
+  }
+  switch (res.plan_reason) {
+    case 'nothing-failed':
+      return '这一章已全部达标，无需修改';
+    case 'no-hard-failure':
+      return '只差风格项（钩子/视角等），不自动改写，免得把文风改平';
+    case 'no-instruction':
+      return '未达标项无法自动改写（如字数不达标），请手动补';
+    case 'revision-unchanged':
+      return '模型给的一稿与原稿一致，未改动';
+    case 'hard-regressed':
+      return '改后硬伤反而变多，已丢弃这一稿（原稿保留）';
+    case 'template-regressed':
+      return '改后模板词变多，已丢弃这一稿（原稿保留）';
+    case 'no-improvement':
+      return '改后没有变好，已丢弃这一稿（原稿保留）';
+    default:
+      return '未发现需要修的地方';
+  }
 }
 
 function chapterDisplayTitle(chapter: Chapter, unit = '章'): string {
@@ -145,6 +199,7 @@ export default function VolumeChapterTree(props: Props) {
     onReorderVolumes,
     onReorderChapters,
     onReplaceApplied,
+    onChapterRepaired,
     creating,
   } = props;
 
@@ -159,6 +214,91 @@ export default function VolumeChapterTree(props: Props) {
   // M20：搜索防抖 + 请求 ID，避免快输时旧结果覆盖新结果
   const searchReqId = useRef(0);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // 交付清单核对（后端零 LLM、不花钱）：结果只用于列表上标出未达标的章，
+  // 不阻塞任何编辑操作。只核对「正文长度变了的那几章」，避免每写一段就整本重算。
+  const [contractFailures, setContractFailures] = useState<Record<number, ContractFailure[]>>({});
+  const [repairingNo, setRepairingNo] = useState<number | null>(null);
+  /** 章号 → 上次核对时的正文长度（用来判断哪几章需要重核） */
+  const checkedLengths = useRef<Record<number, number>>({});
+
+  const runContractCheck = useCallback(
+    async (numbers?: number[]) => {
+      try {
+        const rows = await checkContracts(storyId, numbers);
+        setContractFailures((prev) => {
+          // 指定章号时只覆盖这几章（其余章节的结论保持上一次的，避免闪烁）
+          const next = numbers ? { ...prev } : {};
+          for (const row of rows) {
+            if (row.ok) delete next[row.chapter_number];
+            else next[row.chapter_number] = row.failed;
+          }
+          return next;
+        });
+      } catch {
+        // 核对失败静默：这只是提示，不该在写作时弹错误
+      }
+    },
+    [storyId],
+  );
+
+  // 正文长度变了（写完一段、保存、修复落盘、切章）→ 停顿一会儿再核对那几章。
+  // 延迟给得比较长：作者还在打字时不必反复核。
+  const pendingNumbers = useMemo(
+    () =>
+      chapters
+        .filter((c) => checkedLengths.current[c.chapter_number] !== (c.novel_content ?? '').length)
+        .map((c) => c.chapter_number),
+    [chapters],
+  );
+
+  useEffect(() => {
+    // 删掉的章：清掉核对记录，避免同一章号将来重用时被跳过
+    const alive = new Set(chapters.map((c) => c.chapter_number));
+    for (const key of Object.keys(checkedLengths.current)) {
+      if (!alive.has(Number(key))) delete checkedLengths.current[Number(key)];
+    }
+    if (pendingNumbers.length === 0) return;
+    const timer = setTimeout(() => {
+      for (const no of pendingNumbers) {
+        const chapter = chapters.find((c) => c.chapter_number === no);
+        if (chapter) checkedLengths.current[no] = (chapter.novel_content ?? '').length;
+      }
+      void runContractCheck(pendingNumbers);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [pendingNumbers, chapters, runContractCheck]);
+
+  const handleRepair = useCallback(
+    async (chapter: Chapter) => {
+      const no = chapter.chapter_number;
+      setRepairingNo(no);
+      try {
+        const res = await repairChapter(storyId, no);
+        const detail = describeRepair(res);
+        if (res.changed) {
+          toast.success(`第 ${no} 章已修好`, { description: detail });
+          onChapterRepaired?.(chapter.id, no);
+        } else {
+          toast.info(`第 ${no} 章未改动`, { description: detail });
+        }
+        // 无论改没改都重核这一章：列表标记立刻反映修复结果，
+        // 不等上层把新正文传回来（那次核对会再跑一遍，纯规则、不花钱，重了也无所谓）
+        await runContractCheck([no]);
+      } catch (err) {
+        toast.error('修复失败', { description: errorMessage(err, '未知错误') });
+      } finally {
+        setRepairingNo(null);
+      }
+    },
+    [storyId, onChapterRepaired, runContractCheck],
+  );
+
+  const repairProps = {
+    contractFailures,
+    repairingChapterNumber: repairingNo,
+    onRepairChapter: (chapter: Chapter) => void handleRepair(chapter),
+  };
 
   // 搜索中（有关键词）时结果区覆盖目录树，清空关键词后目录恢复
   const searchActive = searchOpen && searchQuery.trim().length > 0;
@@ -402,6 +542,9 @@ export default function VolumeChapterTree(props: Props) {
             onDeleteChapter={onDeleteChapter}
             onReorderVolumes={onReorderVolumes}
             onReorderChapters={onReorderChapters}
+            contractFailures={repairProps.contractFailures}
+            repairingChapterNumber={repairProps.repairingChapterNumber}
+            onRepairChapter={repairProps.onRepairChapter}
           />
         )}
         </div>
@@ -436,7 +579,11 @@ function SortableVolumeTree({
   onDeleteChapter,
   onReorderVolumes,
   onReorderChapters,
-}: Omit<Props, 'storyId' | 'collapsed' | 'onToggleCollapse' | 'onCreateVolume' | 'creating'>) {
+  contractFailures,
+  repairingChapterNumber,
+  onRepairChapter,
+}: Omit<Props, 'storyId' | 'collapsed' | 'onToggleCollapse' | 'onCreateVolume' | 'creating'> &
+  ContractUiProps) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 5 } }),
@@ -519,6 +666,9 @@ function SortableVolumeTree({
           onCreateChapter={onCreateChapter}
           onRenameChapter={onRenameChapter}
           onDeleteChapter={onDeleteChapter}
+          contractFailures={contractFailures}
+          repairingChapterNumber={repairingChapterNumber}
+          onRepairChapter={onRepairChapter}
         />
       </SortableContext>
       <DragOverlay dropAnimation={null}>
@@ -545,7 +695,11 @@ function VolumeList({
   onCreateChapter,
   onRenameChapter,
   onDeleteChapter,
-}: Omit<Props, 'collapsed' | 'onToggleCollapse' | 'onCreateVolume' | 'creating' | 'storyId' | 'onReorderVolumes' | 'onReorderChapters'>) {
+  contractFailures,
+  repairingChapterNumber,
+  onRepairChapter,
+}: Omit<Props, 'collapsed' | 'onToggleCollapse' | 'onCreateVolume' | 'creating' | 'storyId' | 'onReorderVolumes' | 'onReorderChapters'> &
+  ContractUiProps) {
   return (
     <div className="space-y-1">
       {volumes.map((volume) => (
@@ -562,6 +716,9 @@ function VolumeList({
           onCreateChapter={onCreateChapter}
           onRenameChapter={onRenameChapter}
           onDeleteChapter={onDeleteChapter}
+          contractFailures={contractFailures}
+          repairingChapterNumber={repairingChapterNumber}
+          onRepairChapter={onRepairChapter}
         />
       ))}
     </div>
@@ -580,19 +737,25 @@ function VolumeNode({
   onCreateChapter,
   onRenameChapter,
   onDeleteChapter,
+  contractFailures,
+  repairingChapterNumber,
+  onRepairChapter,
 }: {
   volume: Volume;
   chapters: Chapter[];
   unit?: string;
   currentChapterId: number | null;
   syncedChapters?: Set<number>;
+  contractFailures?: Record<number, ContractFailure[]>;
+  repairingChapterNumber?: number | null;
+  onRepairChapter?: (chapter: Chapter) => void;
   onPickChapter: (chapter: Chapter) => void;
   onRenameVolume: (volume: Volume, title: string) => void;
   onDeleteVolume: (volume: Volume) => void;
   onCreateChapter: (volumeId: number) => void;
   onRenameChapter: (chapter: Chapter, title: string) => void;
   onDeleteChapter: (chapter: Chapter) => void;
-}) {
+} & ContractUiProps) {
   const [open, setOpen] = useState(true);
   const [renaming, setRenaming] = useState(false);
   const [tmpTitle, setTmpTitle] = useState(volume.title);
@@ -727,6 +890,9 @@ function VolumeNode({
                       unit={unit}
                       active={chapter.id === currentChapterId}
                       synced={syncedChapters?.has(chapter.chapter_number) ?? false}
+                      failures={contractFailures?.[chapter.chapter_number]}
+                      repairing={repairingChapterNumber === chapter.chapter_number}
+                      onRepair={onRepairChapter ? () => onRepairChapter(chapter) : undefined}
                       onPick={onPickChapter}
                       onRename={onRenameChapter}
                       onDelete={onDeleteChapter}
@@ -747,6 +913,9 @@ function ChapterRow({
   unit = '章',
   active,
   synced,
+  failures,
+  repairing = false,
+  onRepair,
   onPick,
   onRename,
   onDelete,
@@ -755,6 +924,10 @@ function ChapterRow({
   unit?: string;
   active: boolean;
   synced: boolean;
+  /** 交付清单未达标项（后端核对结果，空 = 已达标或未核对） */
+  failures?: ContractFailure[];
+  repairing?: boolean;
+  onRepair?: () => void;
   onPick: (chapter: Chapter) => void;
   onRename: (chapter: Chapter, title: string) => void;
   onDelete: (chapter: Chapter) => void;
@@ -842,8 +1015,33 @@ function ChapterRow({
         </span>
       )}
 
+      {!renaming && failures && failures.length > 0 && (
+        <span
+          className="shrink-0 inline-flex items-center gap-0.5 text-[9px] leading-none px-1 py-0.5 rounded-full bg-amber-50 text-amber-700 font-medium"
+          title={`未达标（${failures.length} 项）：\n${failures.map((f) => `· ${f.detail}`).join('\n')}`}
+        >
+          <ShieldAlert size={9} />
+          未达标
+        </span>
+      )}
+
       {!renaming && (
         <div className="wp2-slip-ops opacity-0 group-hover:opacity-100 flex items-center gap-0.5 shrink-0">
+          {onRepair && (
+            <button
+              onClick={(event) => {
+                event.stopPropagation();
+                onRepair();
+              }}
+              disabled={repairing}
+              className={`p-1 rounded hover:bg-amber-50 hover:text-amber-700 disabled:opacity-60 ${
+                failures && failures.length > 0 ? 'text-amber-600' : 'text-stone-400'
+              }`}
+              title="修这一章：按交付清单定向修复（最多一次模型调用；只变好才落盘）"
+            >
+              {repairing ? <Loader2 size={11} className="animate-spin" /> : <Wrench size={11} />}
+            </button>
+          )}
           <button
             onClick={(event) => {
               event.stopPropagation();
