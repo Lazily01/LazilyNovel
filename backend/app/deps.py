@@ -2,7 +2,7 @@
 FastAPI 依赖注入。
 - get_db: 每请求一个 Session
 - get_current_user / get_optional_user: 单用户模式（无需登录）
-- 所有权依赖：get_owned_story / get_owned_chapter / get_owned_volume / get_owned_asset_group
+- 所有权依赖：get_owned_story / get_owned_chapter / get_owned_volume
 - LLM 端点依赖：从 llm_endpoints 表读用户当前激活的端点
 """
 from __future__ import annotations
@@ -18,7 +18,7 @@ from app.exceptions import Forbidden, MissingApiKey, NotFound, Unauthorized
 from shared.models.chapter import Chapter
 from app.models.general_draft import GeneralDraft
 from shared.models.llm_endpoint import LLMEndpointKind
-from shared.models.story import Story, StoryAssetGroup, Volume
+from shared.models.story import Story, Volume
 from shared.models.user import User
 from app.services import llm_endpoint_service
 from app.services.image_model import ImageModelConfig, build_image_config
@@ -99,18 +99,6 @@ def get_owned_chapter(
     return chapter
 
 
-def get_owned_asset_group(
-    story_id: int,
-    group_id: int,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> StoryAssetGroup:
-    g = db.get(StoryAssetGroup, group_id)
-    if not g or g.story_id != story_id:
-        raise NotFound("Asset group not found")
-    if not user.is_admin and g.user_id != user.id:
-        raise NotFound("Asset group not found")
-    return g
 
 
 def get_owned_general_draft(
