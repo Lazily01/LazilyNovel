@@ -405,6 +405,68 @@ def spawn_post_bootstrap(
                         mats["卷章大纲"] = outline_txt
                     if mats:
                         full = await parse_blueprint_materials(mats, cfg, length_type or "long")
+                    else:
+                        # 向导建的书只有「书名 + 题材/标签」，没有圣经与大纲 —— 此前的
+                        # `if mats:` 直接跳过蓝图生成，于是下一步卷章补全必然失败
+                        # （实测书 105/106：任务报「蓝图不存在」或只落一个空壳蓝图，
+                        #  作者看到的是「建书后写不出第一章、也看不到规划」）。
+                        # 这里用**作品自身信息**（书名/题材/时空/读者/标签）当素材，
+                        # 走同一套规划生成器产真实卷章纲 + 人物卡；素材实在为空才退回
+                        # 三源合一（只出骨架）。
+                        brief = ""
+                        try:
+                            from shared.models.story import Story as _Story
+
+                            with SessionLocal() as _bdb:
+                                _st = _bdb.get(_Story, story_id)
+                                if _st is not None:
+                                    tags = [
+                                        str(p.get("text"))
+                                        for p in (_st.plots or [])
+                                        if isinstance(p, dict) and p.get("text")
+                                    ]
+                                    brief = "\n".join(
+                                        x for x in [
+                                            f"书名：{_st.title}",
+                                            f"题材：{_st.genre or '未指定'}",
+                                            f"时空：{_st.era or '未指定'}",
+                                            f"读者：{_st.audience or '全频'}",
+                                            f"视角：{_st.perspective or '第三人称'}",
+                                            f"标签：{'、'.join(tags) if tags else '无'}",
+                                            f"篇幅：{'长篇' if (length_type or 'long') == 'long' else '短篇'}",
+                                        ] if x
+                                    )
+                        except Exception as exc:  # noqa: BLE001
+                            logger.debug("story_bootstrap: 取作品简介失败 story=%s: %s", story_id, exc)
+
+                        if brief:
+                            # 只有书名/题材时，先让**向导同款策划器**出一份完整策划案
+                            # （故事圣经 + 卷章大纲），再喂给蓝图生成器 —— 实测直接拿
+                            # 简介当素材只会落一个空壳蓝图（书 107：acts/人物/伏笔全 0）。
+                            logger.info("story_bootstrap: story %s 用作品自身信息生成规划", story_id)
+                            bible_gen, outline_txt = await _plan_from_brief(brief, cfg)
+                            mats2: dict[str, str] = {}
+                            if bible_gen:
+                                mats2["总体结构"] = json.dumps(bible_gen, ensure_ascii=False)
+                            if outline_txt:
+                                mats2["卷章大纲"] = outline_txt
+                            if mats2:
+                                full = await parse_blueprint_materials(
+                                    mats2, cfg, length_type or "long",
+                                )
+                                # 顺便把圣经落库：写作锚点、蓝图三源都读它
+                                if bible_gen:
+                                    try:
+                                        _save_story_bible(story_id, bible_gen)
+                                    except Exception as exc:  # noqa: BLE001
+                                        logger.debug("story_bootstrap: 圣经落库失败 story=%s: %s", story_id, exc)
+                        else:
+                            logger.info("story_bootstrap: story %s 无素材，改用三源合一生成本蓝图", story_id)
+                            from app.services.blueprint_service import generate_blueprint
+
+                            with SessionLocal() as _bdb:
+                                full = await generate_blueprint(_bdb, story_id, cfg, length_type or "long")
+                    if full:
                         with SessionLocal() as db:
                             save_story_blueprint(db, story_id, full)
                             db.commit()
@@ -466,3 +528,60 @@ def spawn_post_bootstrap(
 
     spawn(_run(), name=f"story-bootstrap-{story_id}")
     return task_id
+
+
+async def _plan_from_brief(brief: str, cfg) -> tuple[dict, str]:
+    """用向导同款策划器，从「书名/题材/标签」出一份策划案 → (bible, 卷章大纲文本)。
+
+    复用 app.routers.ai 的 gen-outline 系统提示词，保证与「一句话创作」同一口径；
+    任何失败返回 ({}, "")，由调用方退回骨架蓝图，绝不抛给任务。
+    """
+    try:
+        from app.services.text_model import stream_with_system
+
+        from app.routers.ai import _GEN_OUTLINE_SYSTEM
+
+        chunks = [
+            c
+            async for c in stream_with_system(
+                [{"role": "user", "content": brief}],
+                cfg,
+                system_prompt=_GEN_OUTLINE_SYSTEM,
+                max_tokens=8192,
+                disable_reasoning=True,
+            )
+        ]
+        raw = "".join(chunks).strip()
+        data = json.loads(raw[raw.index("{"): raw.rindex("}") + 1])
+        bible = data.get("bible") or {}
+        vols = data.get("outline") or []
+        outline_txt = "\n\n".join(
+            f"### {v.get('volume', '')}\n"
+            + "\n".join(f"- {c.get('name', '')}：{c.get('summary', '')}" for c in (v.get("chapters") or []))
+            for v in vols
+            if isinstance(v, dict)
+        )
+        return bible, outline_txt
+    except Exception as exc:  # noqa: BLE001 规划失败不致命：退回骨架
+        logger.warning("story_bootstrap: 策划案生成失败：%s", exc)
+        return {}, ""
+
+
+def _save_story_bible(story_id: int, bible: dict) -> None:
+    """把策划案里的「故事圣经」落库（分析结果 story_bible）。"""
+    import json as _json
+
+    from app.core.database import SessionLocal
+    from app.models.analysis_result import AnalysisResult
+
+    with SessionLocal() as db:
+        db.add(
+            AnalysisResult(
+                story_id=story_id,
+                analysis_type="story_bible",
+                summary=str(bible.get("premise") or bible.get("genre") or "建书策划案")[:200],
+                payload=_json.dumps(bible, ensure_ascii=False),
+                findings_count=len(bible.get("supporting_cast") or []),
+            )
+        )
+        db.commit()
