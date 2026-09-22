@@ -730,3 +730,43 @@ async def test_outline_cache_invalidated_after_write():
     # 写入章节 → 缓存清空
     await create_chapter(_ctx(story_id), title="第一章", content="内容")
     assert ct._cache_get(f"{story_id}:outline") is None
+
+
+class TestWriteSlotReleasedOnFailure:
+    """写失败（未落库）必须放回「本章本轮已写过」的占位，否则本轮重试被自己拒绝。
+
+    2026-09-22 实测：第 7 章首次调用遇上游断流（incomplete chunked read，已流 2535 字
+    但未落库），第二次调用被拒「第7章本轮已经写过了」→ 作者看到「第 7 章未能写入」。
+    """
+
+    class _Deps:
+        def __init__(self):
+            self.turn_written_chapters = []
+
+    def test_release_puts_slot_back(self):
+        from app.services.conversation_tools.writing._guard import (
+            _release_chapter_slot,
+            _same_chapter_write_refusal,
+        )
+
+        deps = self._Deps()
+        assert _same_chapter_write_refusal(deps, 7) is None       # 第一次放行并占位
+        assert _same_chapter_write_refusal(deps, 7) is not None   # 第二次被拒
+        _release_chapter_slot(deps, 7)                            # 失败 → 放回
+        assert _same_chapter_write_refusal(deps, 7) is None       # 重试放行
+
+    def test_release_is_idempotent(self):
+        from app.services.conversation_tools.writing._guard import _release_chapter_slot
+
+        deps = self._Deps()
+        _release_chapter_slot(deps, 7)   # 没占位也不炸
+        _release_chapter_slot(deps, 7)
+        assert deps.turn_written_chapters == []
+
+    def test_blank_chapter_detection(self):
+        """占位是否该放回，取决于「有没有真的写出正文」。"""
+        from app.services.conversation_tools.writing._guard import _is_blank_chapter
+
+        assert _is_blank_chapter("") is True
+        assert _is_blank_chapter("<p>（空）</p>") is True
+        assert _is_blank_chapter("<p>" + "正文" * 50 + "</p>") is False

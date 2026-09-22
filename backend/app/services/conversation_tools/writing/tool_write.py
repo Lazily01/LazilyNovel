@@ -57,9 +57,15 @@ async def write_chapter(
         return await mode.write(
             ctx, cfg, chapter_number, info, info["title"], (guidance or "").strip(),
         )
-    except (RuntimeError, AppError):
-        raise
-    except Exception as exc:
+    except BaseException as exc:
+        # 写失败且**确实没落库** → 放回「本章本轮已写过」的占位，让模型能在本轮重试。
+        # 落了库再报错（收尾环节出问题）则保留占位，避免同章一轮写两遍。
+        from ._guard import _chapter_has_text, _release_chapter_slot
+
+        if not _chapter_has_text(ctx.deps.story_id, chapter_number):
+            _release_chapter_slot(ctx.deps, chapter_number)
+        if isinstance(exc, (RuntimeError, AppError)):
+            raise
         logger.warning("write_chapter 失败: %s", exc)
         raise RuntimeError("章节写入失败") from exc
 
