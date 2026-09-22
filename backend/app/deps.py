@@ -178,6 +178,37 @@ def get_text_config(
     return get_text_config_for_task(user, db)
 
 
+def _task_config_dep(task: str):
+    """按任务槽位取配置的依赖工厂（建书/解析类端点用，见下方 get_plan_config）。"""
+    def _dep(
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> TextModelConfig:
+        return get_text_config_for_task(user, db, task)
+
+    return _dep
+
+
+def get_plan_config(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TextModelConfig:
+    """建书/规划/解析类调用的模型配置：走 agent 槽位。
+
+    2026-09-22 实测（同一份大纲提示词）：默认端点 glm-5.3-flash 首字
+    211~307 秒；deepseek-v4-flash 关思考 1~2 秒。这些端点原先落默认端点，
+    建书第一步体感全在等模型 —— 用户拍板「这些书都不开思考、速度优先」，
+    故建书路径统一走任务槽位（与写作链路同一套任务级路由）。
+    """
+    from app.models.task_model import TASK_AGENT
+
+    return get_text_config_for_task(user, db, TASK_AGENT)
+
+
+get_write_config = _task_config_dep("write")
+get_revise_config = _task_config_dep("revise")
+
+
 def build_task_config_map(user: User, db: Session) -> dict[str, TextModelConfig]:
     """一次性构建全部写作任务槽位的模型配置（对话 Agent 调用工具时按槽位分发）。"""
     from app.models.task_model import WRITING_TASKS

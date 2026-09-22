@@ -163,6 +163,28 @@ async def _build_writing_anchors(
                 for a in (c.get("aliases") or []):
                     if isinstance(a, str) and a.strip():
                         known.add(a.strip())
+        if not present_names:
+            # 事实层还没有角色时的兜底（2026-09-22）：新书首章、或空章被跳过抽取时，
+            # 事实为空 → 写手连人物名字都拿不到，只能自己编（实测书 108：规划里是
+            # 陈默，正文写成「林墨」）。这里只借**蓝图人物名单里的名字**，
+            # 不借状态 —— 状态仍以逐章事实为准，避免早前「终局快照泄未来」的老病。
+            try:
+                from app.core.database import SessionLocal as _SL
+                from app.services import blueprint_service as _bps
+
+                with _SL() as _db:
+                    _bp = _bps.get_story_blueprint(_db, story_id) or {}
+                bp_names = [
+                    str(c.get("name") or "").strip()
+                    for c in (_bp.get("characters_state") or [])
+                ]
+                bp_names = [n for n in bp_names if n and _usable_person_name(n)]
+                if protagonist_name and protagonist_name not in bp_names:
+                    bp_names.insert(0, protagonist_name)
+                present_names = bp_names[:10]
+            except Exception as exc:  # noqa: BLE001 兜底失败不影响其余锚点
+                logger.debug("蓝图人物名单兜底失败 story=%s: %s", story_id, exc)
+
         if present_names:
             lines.append(
                 "角色规范名（本章在场角色，正文必须用规范名，"

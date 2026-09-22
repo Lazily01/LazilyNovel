@@ -1,6 +1,8 @@
 """Chapter-by-chapter analysis pipeline (main loop)."""
 
-from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
+from __future__ import annotations
+
+import re  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import asyncio
 import logging
 import time
@@ -250,6 +252,30 @@ class PipelineMixin:
 
             # Get chapter content
             chapter = await analysis_task_store.get_chapter_content(novel_id, chapter_num)
+            # 空章不抽取（2026-09-22）：正文为空/占位时，抽取 LLM 会把**提示词里的
+            # few-shot 示例**当成章节内容「抽」出来（实测书 108 空的首章抽出
+            # 「韩立…七玄门」，污染事实库、写下一章时把示例人名写进正文）。
+            # 空章没有事实可抽，直接标记 completed 跳过，不进 LLM。
+            _raw = (chapter or {}).get("content") if chapter else None
+            _txt = re.sub(r"<[^>]+>", "", _raw or "").strip()
+            if chapter and (_txt in ("", "（空）", "-", "无") or len(_txt) <= 1):
+                logger.info("空章跳过抽取 novel=%s ch=%s", novel_id, chapter_num)
+                stats["skipped"] = stats.get("skipped", 0) + 1
+                try:
+                    await analysis_task_store.update_chapter_analysis_status(
+                        novel_id, chapter_num, "completed",
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+                done_count = chapter_num - chapter_start + 1
+                await manager.broadcast(novel_id, {
+                    "type": "progress",
+                    "chapter": chapter_num,
+                    "total": total,
+                    "done": done_count,
+                    "stats": stats,
+                })
+                continue
             if not chapter:
                 logger.warning("Chapter %d not found for novel %s, skipping", chapter_num, novel_id)
                 # Still broadcast progress so frontend updates
