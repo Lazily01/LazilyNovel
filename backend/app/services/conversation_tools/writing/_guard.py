@@ -42,20 +42,21 @@ def _revise_allowed(story_id: int, chapter_number: int) -> bool:
 #
 # 提示词承诺「最多 2 轮」但代码管不到（诊断结论：真停止条件是 request_limit=16）。
 # 计数器挂在 _ConvDeps 上（每轮用户消息新建）→ 天然按轮计、跨轮不累积：
-# - 检查 ≤2 次/轮（check_chapter / check_appeal 合计）
+# - 检查 ≤1 次/轮（check_chapter / check_appeal 合计）—— 2026-09-22 收紧：
+#   提示词要求「非关键章不自检」被模型无视（实测仍跑 2 次），改由代码闸保证
 # - 自主修订 ≤2 次/轮（revise_chapter）
 # - 整章重写 ≤1 次/轮（rewrite_chapter）—— 重型操作单独收紧；沙盒实测发现
 #   agent 会在 revise 被拒后用 rewrite 绕开（「修不动就整章重写」正是诊断里
 #   预言的无闸门之路）
 # 用户显式指令不受限 —— 限的是 agent 在**一轮里**自作主张的打磨次数：
 # 下一轮再说「再改一次/重写」，预算是新的（作者主权 = 跨轮）。
-MAX_CHECKS_PER_TURN = 2
+MAX_CHECKS_PER_TURN = 1
 MAX_REVISES_PER_TURN = 2
 MAX_REWRITES_PER_TURN = 1
-# 读前文（search_chapter_content）≤2 次/轮：2026-09-22 实测第 11 章一轮里
+# 读前文（search_chapter_content）≤1 次/轮：2026-09-22 实测第 11 章一轮里
 # agent 逐章读了 5 次前文（每次一个完整往返 ≈20s），而写章工具的上下文里
 # 已经有上一章结尾与锚点 —— 这是纯重复劳动，砍掉即省 ~100s/章。
-MAX_READS_PER_TURN = 2
+MAX_READS_PER_TURN = 1
 
 _TURN_BUDGET_FIELD = {
     "check": ("turn_checks_used", MAX_CHECKS_PER_TURN, "检查"),

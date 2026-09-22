@@ -31,6 +31,11 @@ async def write_chapter(
     refusal = _same_chapter_write_refusal(ctx.deps, chapter_number)
     if refusal:
         return refusal
+    if ctx.deps.progress:
+        try:
+            ctx.deps.progress(f"正在组装第{chapter_number}章上下文（大纲/人物状态/未收伏笔/上一章结尾）…")
+        except Exception:  # noqa: BLE001 进度推送失败不影响写作
+            pass
     try:
         cfg = ctx.deps.cfg_for(TASK_WRITE)
         if cfg is None:

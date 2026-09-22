@@ -460,7 +460,11 @@ async def test_search_world_state_renders(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_write_chapter_streams_progress(monkeypatch):
-    """写引擎流式生成时，增量通过 deps.progress 回调实时流出（前端实时预览通道）。"""
+    """写引擎流式生成时，增量通过 deps.progress 回调实时流出（前端实时预览通道）。
+
+    2026-09-22：写章开始前会先推一条「正在组装本章上下文…」进度（感知速度），
+    所以现在是 1 条前置提示 + 2 段正文增量。
+    """
     _mock_writer(monkeypatch)
     story_id = _mk_story()
     await create_chapter(_ctx(story_id), title="初识", content="旧内容")
@@ -471,8 +475,9 @@ async def test_write_chapter_streams_progress(monkeypatch):
     result = await write_chapter(ctx, chapter_number=1)
 
     assert "已写完第1章" in result
-    assert len(chunks) == 2  # 模拟流式引擎的两段增量
-    assert "".join(chunks) == "第一段正文。" * 60 + "\n\n" + "第二段正文。" * 60
+    assert len(chunks) == 3
+    assert "正在组装第1章上下文" in chunks[0]          # 前置进度提示
+    assert "".join(chunks[1:]) == "第一段正文。" * 60 + "\n\n" + "第二段正文。" * 60
 
 
 @pytest.mark.asyncio
