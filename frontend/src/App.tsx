@@ -206,11 +206,17 @@ function App() {
     materials: { dna: string; beats: string } | null,
     scriptOutline?: WizardScriptOutline,
     scriptStoryId?: number,
+    meta?: { genre?: string; audience?: string; length?: string },
   ) => {
     const w = genWizard;
     if (!w) return;
+    // 表单里选的值优先：genWizard 是弹窗打开时的快照（只有一句话 prompt），
+    // 读者/题材/篇幅都靠 meta 带出来（否则后端落「其他 / 全频」，见 onConfirm 注释）。
+    const genre = meta?.genre || w.genre;
+    const audience = meta?.audience || w.audience;
+    const length = meta?.length || w.length;
     // 短剧：作品在向导里已秒建（createScript），骨架已落盘——直接进入写作页并驱动写第1集
-    if (w.length === '短剧' || scriptOutline) {
+    if (length === '短剧' || scriptOutline) {
       if (scriptStoryId == null) return;
       setGenWizard(null);
       const story = await getStory(scriptStoryId);
@@ -238,9 +244,9 @@ function App() {
         title: outline.title,
         style_note: outline.style_note,
         premise: outline.premise,
-        genre: w.genre,
-        audience: w.audience,
-        length: w.length,
+        genre,
+        audience,
+        length,
         outline: outline.outline,
         bible: outline.bible ?? {},
         dna: materials?.dna ?? '',

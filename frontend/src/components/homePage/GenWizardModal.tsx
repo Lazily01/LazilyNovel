@@ -76,6 +76,15 @@ interface Props {
     materials: { dna: string; beats: string } | null,
     scriptOutline?: WizardScriptOutline,
     scriptStoryId?: number,
+    /**
+     * 表单里的建书参数（题材/读者/篇幅）。
+     *
+     * 2026-09-22 实测 bug：此前只传 outline+materials，App 只好去读打开弹窗时的
+     * genWizard 快照（里面只有一句话 prompt）→ genre/audience 恒为空，后端落
+     * 「其他 / 全频」。作者在向导里选完 悬疑 + 男频，书建成后却变成「全频·其他」，
+     * 而读者/题材是写作规则要用的（女频书被当全频写）。改为确认时显式带出。
+     */
+    meta?: { genre?: string; audience?: string; length?: string },
   ) => void | Promise<void>;
 }
 
@@ -607,8 +616,12 @@ export function GenWizardModal({
                   <span className="gl">作品类型</span>
                   {LENGTHS.map((l) =>
                     tag(l, length === l, () => {
-                      setLength(length === l ? '' : l);
-                      if (length !== l) setPlatform('');
+                      // 必填单选：再点已选中的那个 = 保持选中（不再取消）。
+                      // 这几项都是必填单选，取消只会让主按钮变灰 —— 而按钮此前不给原因，
+                      // 作者点掉默认项后完全不知道自己点坏了什么（2026-09-22 实测卡三次）。
+                      if (length === l) return;
+                      setLength(l);
+                      setPlatform('');
                     }),
                   )}
                   <span className="hwz-note" style={{ marginLeft: 8 }}>
@@ -620,14 +633,14 @@ export function GenWizardModal({
               <div className="hwz-row">
                 <div className="hwz-group">
                   <span className="gl">平台/赛道*</span>
-                  {(isScript ? SCRIPT_PLATFORMS : PLATFORMS).map((p) => tag(p, platform === p, () => setPlatform(platform === p ? '' : p)))}
+                  {(isScript ? SCRIPT_PLATFORMS : PLATFORMS).map((p) => tag(p, platform === p, () => setPlatform(p)))}
                 </div>
               </div>
 
               <div className="hwz-row">
                 <div className="hwz-group">
                   <span className="gl">题材*</span>
-                  {GENRES.map((g) => tag(g, genre === g, () => setGenre(genre === g ? '' : g)))}
+                  {GENRES.map((g) => tag(g, genre === g, () => setGenre(g)))}
                   {tag(customGenreVal || '自定义…', genre === customGenreVal && customGenreVal !== '', () =>
                     customGenreVal ? setGenre('') : setCustomGenreOpen(true),
                   )}
@@ -660,7 +673,7 @@ export function GenWizardModal({
               <div className="hwz-row">
                 <div className="hwz-group">
                   <span className="gl">读者*</span>
-                  {AUDIENCES.map((a) => tag(a, audience === a, () => setAudience(audience === a ? '' : a)))}
+                  {AUDIENCES.map((a) => tag(a, audience === a, () => setAudience(a)))}
                 </div>
               </div>
 
@@ -1033,6 +1046,9 @@ export function GenWizardModal({
                       referenceWork,
                     }),
                     mats,
+                    undefined,
+                    undefined,
+                    { genre, audience, length },
                   ),
                 ).finally(() => setCreating(false));
               }}
