@@ -13,7 +13,11 @@ class StoryCreate(BaseModel):
     perspective: str | None = "third"
     audience: str | None = "all"
     genre: str | None = ""
-    plots: list[str] = Field(default_factory=list)
+    # plots 有两种合法形态（2026-09-22 修）：大纲树结构化节点
+    # （{id,text,order,parentId}，新建向导提交的就是这种）或裸字符串。
+    # 此前只声明 list[str] → 向导提交结构化对象时 422、UI 只弹「创建失败」，
+    # 表现为「点『创建并开始写作』没反应」，从 UI 建书整条路径走不通。
+    plots: list[str | dict] = Field(default_factory=list)
     moods: list[str] = Field(default_factory=list)
     era: str | None = ""
 
@@ -25,7 +29,7 @@ class StoryUpdate(BaseModel):
     perspective: str | None = None
     audience: str | None = None
     genre: str | None = None
-    plots: list[str] | None = None
+    plots: list[str | dict] | None = None
     moods: list[str] | None = None
     era: str | None = None
 
