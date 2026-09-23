@@ -40,7 +40,6 @@ def pg_schema():
         entity_override_store,
         main_app_bridge,
         usage_event_store,
-        world_structure_override_store,
         world_structure_store,
     )
 
@@ -56,7 +55,6 @@ def pg_schema():
                 entity_override_store,
                 main_app_bridge,
                 usage_event_store,
-                world_structure_override_store,
                 world_structure_store,
             ],
         )
@@ -269,53 +267,3 @@ async def test_layer_layout_roundtrip(novel_id):
 
     await world_structure_store.delete_layer_layouts(novel_id)
     assert await world_structure_store.load_layer_layout(novel_id, "overworld", "hash1") is None
-
-
-# ─── world_structure_override_store ────────────────────
-
-
-async def test_ws_override_roundtrip(novel_id):
-    from src.db import world_structure_override_store
-
-    oid = await world_structure_override_store.save_override(
-        novel_id, "location_layer", "甲城", {"layer_id": "sky"}
-    )
-    assert oid > 0
-
-    # 同键 upsert 同一行
-    assert await world_structure_override_store.save_override(
-        novel_id, "location_layer", "甲城", {"layer_id": "underground"}
-    ) == oid
-
-    keys = await world_structure_override_store.get_overridden_keys(novel_id)
-    assert keys == {("location_layer", "甲城")}
-
-    overrides = await world_structure_override_store.load_overrides(novel_id)
-    assert len(overrides) == 1
-    assert overrides[0]["override_json"] == {"layer_id": "underground"}
-
-    assert await world_structure_override_store.delete_override(novel_id, oid) is True
-    assert await world_structure_override_store.load_overrides(novel_id) == []
-
-
-# ─── world_structure_store.load_with_overrides ─────────
-
-
-async def test_load_with_overrides(novel_id):
-    from src.db import world_structure_store
-    from src.models.world_structure import WorldStructure
-
-    ws = WorldStructure.create_default(novel_id)
-    await world_structure_store.save(novel_id, ws)
-
-    # 无覆写时原样返回
-    plain = await world_structure_store.load_with_overrides(novel_id)
-    assert "甲城" not in plain.location_layer_map
-
-    from src.db import world_structure_override_store
-
-    await world_structure_override_store.save_override(
-        novel_id, "location_layer", "甲城", {"layer_id": "sky"}
-    )
-    overridden = await world_structure_store.load_with_overrides(novel_id)
-    assert overridden.location_layer_map["甲城"] == "sky"
