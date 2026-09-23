@@ -39,6 +39,8 @@ class ChapterOut(BaseModel):
     content_source: str | None = None
     asset_group_id: int | None = None
     word_count: int | None = None
+    # 正文版本号：编辑器保存时把它当 base_version 回传，服务端据此判断手里那版是否已过期。
+    content_version: int = 1
     created_at: datetime.datetime
 
     model_config = {"from_attributes": True}
@@ -53,6 +55,19 @@ class ChapterUpdate(BaseModel):
 class ChapterReorderItem(BaseModel):
     id: int
     volume_id: int
+    chapter_number: int
+
+
+class ChapterOrderOut(BaseModel):
+    """重排后的顺序投影：只有前端合并顺序需要的三个字段。
+
+    刻意不回整章：前端 handleReorderChapters 拿到结果后只把这几个字段盖回本地
+    state，正文由本地保留；早先这里回整张章节表（含 novel_content），拖一次目录
+    就要把全书正文重传一遍（最大一本 114KB），纯带宽浪费。
+    """
+
+    id: int
+    volume_id: int | None = None
     chapter_number: int
 
 

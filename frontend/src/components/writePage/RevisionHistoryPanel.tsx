@@ -9,6 +9,7 @@ import {
   type Revision,
   type RevisionDetail,
 } from '../../lib/api/chapters';
+import { observeVersion } from './contentVersions';
 
 interface Props {
   chapterId: number;
@@ -47,7 +48,9 @@ export default function RevisionHistoryPanel({ chapterId, chapterTitle, onClose,
     if (!preview || restoring) return;
     setRestoring(true);
     try {
-      await restoreChapterRevision(chapterId, preview.id);
+      const res = await restoreChapterRevision(chapterId, preview.id);
+      // 恢复是服务端写入：把新版本记进账本，否则恢复后的第一次自动保存会拿旧令牌误报冲突
+      observeVersion(chapterId, res.content_version);
       if (preview.novel_content) {
         onRestore(preview.novel_content);
       }
