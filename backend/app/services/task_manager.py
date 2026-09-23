@@ -32,6 +32,24 @@ GC_STALE_DAYS = 7           # 完成/失败任务超过该天数删除
 # 2 小时完全无进展基本可判定执行已死。
 STALE_TIMEOUT = 2 * 60 * 60  # 2 小时
 
+# 启动回收用的固定说明（与 generation_jobs 同一口径的措辞）
+RECOVER_ERROR = "服务重启，任务已中断，请重新提交"
+STALE_ERROR = "任务超时（可能因服务重启中断），请重新提交"
+
+
+def is_stale(status: TaskStatus | str, updated_at: float, *, now: float | None = None) -> bool:
+    """非终态且超过 STALE_TIMEOUT 无更新 → 执行已死。
+
+    PENDING 也算：那是 create_task 到协程开跑之间的窗口，正常只有秒级；
+    卡了 2 小时的 PENDING 说明登记完进程就没了。此前只判 PROCESSING，
+    于是 4 个 pending 僵尸永久留在列表里（现网实测最老 109 天：_gc_tasks
+    不删非终态文件，等于既不回收也不清理）。
+    """
+    value = status.value if isinstance(status, TaskStatus) else str(status)
+    if value not in (TaskStatus.PENDING.value, TaskStatus.PROCESSING.value):
+        return False
+    return (now if now is not None else time.time()) - updated_at > STALE_TIMEOUT
+
 
 class TaskStatus(str, Enum):
     PENDING = "pending"
@@ -228,11 +246,11 @@ class TaskManager:
         task = self._read_task_raw(task_id)
         if task is None:
             return None
-        # 超时保护：PROCESSING 任务超过 STALE_TIMEOUT 无进展（如后端重启
-        # 中断了执行中的任务），标记为失败，避免前端永远显示"进行中"。
-        if task.status == TaskStatus.PROCESSING and time.time() - task.updated_at > STALE_TIMEOUT:
+        # 超时保护：非终态任务超过 STALE_TIMEOUT 无进展（如后端重启中断了
+        # 执行中的任务），标记为失败，避免前端永远显示"进行中"。
+        if is_stale(task.status, task.updated_at):
             task.status = TaskStatus.FAILED
-            task.error = "任务超时（可能因服务重启中断），请重新提交"
+            task.error = STALE_ERROR
             task.updated_at = time.time()
             self._save(task)
         return task
@@ -325,6 +343,7 @@ class TaskManager:
         user_id: str | None = None,
     ) -> list[AsyncTask]:
         tasks: list[AsyncTask] = []
+        now = time.time()
         for path in TASKS_DIR.glob("*.json"):
             try:
                 data = json.loads(path.read_text("utf-8"))
@@ -346,12 +365,47 @@ class TaskManager:
                     continue
                 if user_id is not None and task.user_id != user_id:
                     continue
+                # 超时保护（与 get_task 同一判定）：任务面板拉的是本接口，
+                # 原先只有 get_task 做超时转换，于是「进行中」的僵尸任务在面板里
+                # 无限期挂着——现网 35 个任务文件里 16 个是死的，最老 109 天。
+                # 这里只改这份返回值、不回写文件：本接口被前端轮询，读路径不该写盘
+                # （回写交给启动回收，一次性收敛）。
+                if is_stale(task.status, task.updated_at, now=now):
+                    task.status = TaskStatus.FAILED
+                    task.error = STALE_ERROR
                 tasks.append(task)
             except Exception:
                 continue
         # 按创建时间倒序（M33：原来按文件名随机 UUID 排序，limit 会截掉最近任务）
         tasks.sort(key=lambda t: t.created_at, reverse=True)
         return tasks[:limit]
+
+    def recover_stale_tasks(self) -> int:
+        """启动回收：把任何非终态任务改判失败，返回条数。
+
+        依据（与 analyzer 的 recover_stale_tasks 同一条）：任务协程活在进程内的
+        asyncio loop 里，新进程里没有任何一个还活着。所以这里不需要 STALE_TIMEOUT
+        那么长的观察窗口——刚被 kill 的任务也已经是死的。
+
+        幂等：条件筛选后逐个回写，重复启动不产生新副作用。不改结果数据，
+        只改状态字段，作者的创作内容不受影响（重提时各步骤会跳过已完成部分）。
+        """
+        recovered = 0
+        with self._lock:
+            for path in TASKS_DIR.glob("*.json"):
+                task = self._read_task_raw(path.stem)
+                if task is None:
+                    continue
+                if task.status not in (TaskStatus.PENDING, TaskStatus.PROCESSING):
+                    continue
+                task.status = TaskStatus.FAILED
+                task.error = RECOVER_ERROR
+                task.updated_at = time.time()
+                self._save(task)
+                recovered += 1
+        if recovered:
+            logger.warning("启动回收中断任务 %s 条（进程重启，协程已不存在）", recovered)
+        return recovered
 
     def _save(self, task: AsyncTask) -> None:
         with self._lock:
