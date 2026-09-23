@@ -12,7 +12,7 @@
   + visualization_service/{map.py 1,431, layout.py 357} + api/routes/map.py(旧版) + 地图测试
 - 前端侧 ~5,950 行：visualization/{NovelMap,GeoMap,MapLayerTabs,MapQualityPanel,novelMap/*}
   + mapPage/{exportMap,legend} + mapRenderer/* + lib/{mapDecor,edgeDistortion,spatialLabels,
-  labelAnnealing,hullTerritoryGenerator}
+  labelAnnealing,hullTerritoryGenerator,coastlineGenerator,terrainHints}
 - 保留（非地图）：visualization_service/{graph,timeline,factions}.py(626 行) 及其路由
   （分析页时间线/关系图/势力视图在用）、EntityRelationGraph/VisualizationLayout（人物档案
   /势力页用，误归档后已放回）、world_structure CRUD（世界观页在用）。
@@ -33,3 +33,10 @@
 
 - 世界观工作台的地图/轨迹视图不可用（用户拍板「太过了，得不偿失」）。
 - 层级布局数据不再生成，`layer_layouts` 表成为死表（暂留，未清理）。
+
+## 补记（2026-09-22）
+
+`coastlineGenerator.ts` 与 `terrainHints.ts` 是本次归档时漏掉的两个文件，遗留了近一天，
+被 `npm run check:dead` 抓到（它是前端 CI 的第一步，失败会连带跳过 lint/vitest/tsc，
+所以这两个漏网文件实际上让整条前端 CI 停摆）。教训：归档清单要以后端 `git grep` 的
+引用扫描结果为准，别靠人工列文件名。
