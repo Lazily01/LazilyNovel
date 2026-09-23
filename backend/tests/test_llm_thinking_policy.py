@@ -240,3 +240,123 @@ def test_parse_max_tokens_rejects_non_ceiling_numbers() -> None:
     assert f("max_tokens 262144 exceeds your tier limit 10000 TPM") is None
     assert f("max_tokens field is invalid") is None
     assert f("no numbers here") is None
+
+
+# ─── 思考吃光正文预算（2026-09-23 真实故障：摘要与打分在现网不可用） ────────
+# 现场：文本端点 glm-5.3-flash（火山 /api/coding，anthropic 协议）
+#   capabilities: {"thinks_by_default": true, "disable_thinking": false}
+#   users.thinking_budget = 0（用户没设思考预算）
+# → 策略既不注入 enabled（预算为 0）、也关不掉思考（端点拒绝 disabled），
+#   模型照样先思考，而 max_tokens 是「思考 + 正文」的总预算：
+#   - 摘要 POST /chapters/{id}/writing-context/summarize 用 max_tokens=300 →
+#     实测 4.3s 后抛 EmptyModelResponse，接口把 summary 填成 "" 返回 200，
+#     作者点「生成摘要」看到的是「转了一会，什么都没有」；
+#   - 五维打分 chapter_quality 用 max_tokens=600 → 同样空正文，
+#     接口返回 {"ok": false, "reason": "评估失败，请重试"}。
+# 这两个失败都是「200 + 空结果」的静默形态，只能在调用方看出来。
+#
+# 注意它是**概率**问题不是必然：短提示词下 300 也能过，输入越长思考越长、越容易被吃光。
+# 定标（真实章节长度的摘要提示词）：300/600 拿到空正文，1024/1200/1536 各 3/3 正常。
+# 抬到地板后必须再来一次「真实请求能出正文」的验收，而不是只看 payload 数字。
+# 反向约束同样重要：思考**有**显式预算上限（tb>0）时正文预算本就独立留好，
+# 不许白抬（tests/test_text_model_thinking_budget.py 锁着那条 300+2048=2348 的算法）。
+
+
+def _thinking_default_cfg(**kw) -> TextModelConfig:
+    """现网那条端点的真实能力声明：默认思考、且关不掉。"""
+    caps = {"thinks_by_default": True, "disable_thinking": False, "thinking_enabled_ok": True}
+    return _cfg(thinking_budget=0, capabilities=caps, **kw)
+
+
+def test_tight_budget_on_thinking_default_endpoint_is_raised_to_floor() -> None:
+    """摘要的 300 token 预算必须被抬到正文地板，否则正文一个 token 都剩不下。"""
+    cfg = _thinking_default_cfg()
+    payload: dict = {"max_tokens": 300}
+    _apply_thinking_policy(payload, cfg, disable_reasoning=False, max_tokens=300)
+    assert payload["max_tokens"] == 1500
+    # 关不掉思考就不许发 disabled（发了必然 400）
+    assert payload.get("thinking", {}).get("type") != "disabled"
+
+
+def test_tight_budget_raised_for_quality_rubric_too() -> None:
+    cfg = _thinking_default_cfg()
+    payload: dict = {"max_tokens": 600}
+    _apply_thinking_policy(payload, cfg, disable_reasoning=False, max_tokens=600)
+    assert payload["max_tokens"] == 1500
+
+
+def test_generous_budget_is_left_alone() -> None:
+    """调用方已经给够了就不动它（长章节正文生成走的就是这条）。"""
+    cfg = _thinking_default_cfg()
+    payload: dict = {"max_tokens": 9000}
+    _apply_thinking_policy(payload, cfg, disable_reasoning=False, max_tokens=9000)
+    assert payload["max_tokens"] == 9000
+
+
+def test_plain_model_keeps_tight_budget() -> None:
+    """不思考的端点不许白涨预算：连通性探测那类「回一个词」的调用要的就是小预算。"""
+    cfg = _cfg(capabilities={"thinks_by_default": False, "disable_thinking": False}, thinking_budget=0)
+    payload: dict = {"max_tokens": 20}
+    _apply_thinking_policy(payload, cfg, disable_reasoning=False, max_tokens=20)
+    assert payload["max_tokens"] == 20
+
+
+def test_unprobed_capability_keeps_tight_budget() -> None:
+    """未探测的端点维持历史行为（没证据就不改预算）。"""
+    cfg = _cfg(protocol="openai", capabilities=None)
+    payload: dict = {"max_tokens": 30}
+    _apply_thinking_policy(payload, cfg, disable_reasoning=False, max_tokens=30)
+    assert payload["max_tokens"] == 30
+
+
+def test_successfully_disabled_thinking_keeps_tight_budget() -> None:
+    """真关掉了思考 → 预算全归正文，调用方的紧预算照旧（300 够写 2-3 句话）。"""
+    cfg = _cfg(capabilities={"thinks_by_default": True, "disable_thinking": True})
+    payload: dict = {"max_tokens": 300}
+    _apply_thinking_policy(payload, cfg, disable_reasoning=True, max_tokens=300)
+    assert payload["thinking"] == {"type": "disabled"}
+    assert payload["max_tokens"] == 300
+
+
+def test_capped_thinking_keeps_caller_text_budget() -> None:
+    """思考有显式预算上限时不许抬：正文预算本来就独立留好了（300 就是 300 的正文）。"""
+    cfg = _cfg(
+        thinking_budget=2048,
+        capabilities={"thinks_by_default": True, "disable_thinking": False},
+    )
+    payload: dict = {"max_tokens": 300}
+    _apply_thinking_policy(payload, cfg, disable_reasoning=False, max_tokens=300)
+    assert payload["thinking"] == {"type": "enabled", "budget_tokens": 2048}
+    assert payload["max_tokens"] == 300 + 2048
+
+
+def test_raised_budget_never_exceeds_endpoint_output_cap() -> None:
+    """端点输出上限很小时不许抬超（防严格网关 400）。"""
+    cfg = _thinking_default_cfg(max_output_tokens=1024)
+    payload: dict = {"max_tokens": 300}
+    _apply_thinking_policy(payload, cfg, disable_reasoning=False, max_tokens=300)
+    assert payload["max_tokens"] == 1024
+
+
+def test_thinking_injectable_false_still_gets_text_room() -> None:
+    """端点连 enabled 都拒（thinking 全不发）也照样会思考 → 同样要留正文余量。"""
+    cfg = _cfg(
+        thinking_budget=0,
+        capabilities={
+            "thinks_by_default": True,
+            "thinking_enabled_ok": False,
+            "disable_thinking": False,
+        },
+    )
+    payload: dict = {"max_tokens": 300}
+    _apply_thinking_policy(payload, cfg, disable_reasoning=True, max_tokens=300)
+    assert "thinking" not in payload
+    assert payload["max_tokens"] == 1500
+
+
+def test_reserve_text_room_does_not_touch_total_that_is_none() -> None:
+    """调用方没给预算（max_tokens=None）时不动 payload，交给下游默认值。"""
+    cfg = _thinking_default_cfg()
+    payload: dict = {}
+    _apply_thinking_policy(payload, cfg, disable_reasoning=False, max_tokens=None)
+    assert "max_tokens" not in payload
