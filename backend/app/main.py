@@ -74,6 +74,40 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except SQLAlchemyError as exc:
         logger.warning("prompt preset seed skipped: %s", exc)
 
+    # word_count 缓存列兜底：只补 NULL 行（正常一条也查不到）。非空但对不上的存量
+    # 漂移要读正文才能发现，属于一次性脚本的事（scripts/backfill_word_count），
+    # 不放启动路径。
+    try:
+        from app.core.database import SessionLocal
+        from app.services.word_count_backfill import backfill_word_count
+
+        with SessionLocal() as _wc_db:
+            _wc_report = backfill_word_count(_wc_db, only_missing=True)
+        if _wc_report.total_fixed:
+            logger.warning("启动回填 word_count：%s", _wc_report)
+    except SQLAlchemyError as exc:
+        logger.warning("word_count 回填跳过: %s", exc)
+
+    # 生成任务账本回收：进程被 kill（部署/重启）时 SSE 生成器的收尾不会执行，
+    # running 行会永久留在表里，Feed 里的「全书规划生成中」挂几天。现网实测卡了 34 小时。
+    # 静默超过 REAP_AFTER_SECONDS 的 running 一律改判 failed（幂等条件 UPDATE）。
+    try:
+        from app.services.generation_job_service import reap_stale_jobs
+
+        reap_stale_jobs()
+    except Exception as exc:  # noqa: BLE001 回收失败不得阻塞启动
+        logger.warning("生成任务回收跳过: %s", exc)
+
+    # 任务面板（.tasks/*.json）里的僵尸：任务协程活在进程内的 asyncio loop 里，
+    # 新进程里没有一个还活着，所以任何非终态都要改判失败。现网 35 个任务文件里
+    # 16 个是死的（最老 109 天），而 _gc_tasks 不清理非终态 → 既不回收也不删除。
+    try:
+        from app.services.task_manager import TaskManager
+
+        TaskManager().recover_stale_tasks()
+    except Exception as exc:  # noqa: BLE001 回收失败不得阻塞启动
+        logger.warning("任务面板回收跳过: %s", exc)
+
     # 初始 admin 由 Alembic 迁移期间创建（见 scripts/init_admin.py）
 
     # 初始化作品分析引擎子应用（结构化数据在主应用 Postgres 的 analyzer_* 表,

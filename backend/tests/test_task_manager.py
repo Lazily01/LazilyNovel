@@ -127,3 +127,80 @@ def test_list_tasks_sorted_by_created_desc(tmp_path, monkeypatch):
 
     tasks = tm.list_tasks(limit=2)
     assert [t.task_id for t in tasks] == [id_c, id_b], "应按创建时间倒序（M33）"
+
+
+def test_list_tasks_reports_stale_as_failed(tmp_path, monkeypatch):
+    """任务面板拉的就是 list_tasks：僵尸任务必须显示为失败，不能无限期"进行中"。
+
+    现网实测 35 个任务文件里 16 个是死的（12 processing + 4 pending，最老 109 天），
+    根本原因是超时转换只写在 get_task 里，而面板走 list_tasks，从不经过 get_task。
+    """
+    import app.services.task_manager as tm_mod
+
+    monkeypatch.setattr(tm_mod, "TASKS_DIR", tmp_path)
+    monkeypatch.setattr(tm_mod, "STALE_TIMEOUT", 60)
+
+    tm = TaskManager()
+    for status, age in (
+        (TaskStatus.PROCESSING, 120),   # 死了的 processing
+        (TaskStatus.PENDING, 120),      # 死了的 pending（登记完进程就没了）
+        (TaskStatus.PROCESSING, 10),    # 真的在跑
+        (TaskStatus.COMPLETED, 9999),   # 终态不受影响
+    ):
+        task_id = tm.create_task(task_type="build_graph")
+        raw = tm._read_task_raw(task_id)
+        raw.status = status
+        raw.updated_at = time.time() - age
+        tm._save(raw)
+
+    seen = {t.task_id: t for t in tm.list_tasks()}
+    assert len(seen) == 4
+    statuses = sorted(t.status.value for t in seen.values())
+    assert statuses == ["completed", "failed", "failed", "processing"]
+    for t in seen.values():
+        if t.status == TaskStatus.FAILED:
+            assert "请重新提交" in (t.error or "")
+
+
+def test_list_tasks_does_not_rewrite_files(tmp_path, monkeypatch):
+    """list_tasks 被前端轮询：只改返回值，不写盘。"""
+    import app.services.task_manager as tm_mod
+
+    monkeypatch.setattr(tm_mod, "TASKS_DIR", tmp_path)
+    monkeypatch.setattr(tm_mod, "STALE_TIMEOUT", 60)
+
+    tm = TaskManager()
+    task_id = tm.create_task(task_type="build_graph")
+    raw = tm._read_task_raw(task_id)
+    raw.status = TaskStatus.PROCESSING
+    raw.updated_at = time.time() - 120
+    tm._save(raw)
+
+    tm.list_tasks()
+
+    assert tm._read_task_raw(task_id).status == TaskStatus.PROCESSING, "读路径不应回写文件"
+
+
+def test_recover_stale_tasks_fails_all_non_terminal(tmp_path, monkeypatch):
+    """启动回收：进程重启后任何非终态任务都是死的，一律改判失败（无需等超时）。"""
+    import app.services.task_manager as tm_mod
+
+    monkeypatch.setattr(tm_mod, "TASKS_DIR", tmp_path)
+    monkeypatch.setattr(tm_mod, "STALE_TIMEOUT", 2 * 60 * 60)
+
+    tm = TaskManager()
+    fresh_processing = tm._read_task_raw(tm.create_task(task_type="build_graph"))
+    fresh_processing.status = TaskStatus.PROCESSING
+    tm._save(fresh_processing)                      # 刚写、没超时，但进程已重启
+    pending = tm._read_task_raw(tm.create_task(task_type="story_bootstrap"))
+    assert pending.status == TaskStatus.PENDING
+    done = tm.create_task(task_type="build_graph")
+    tm.complete_task(done, {"ok": True})
+
+    assert tm.recover_stale_tasks() == 2
+
+    assert tm._read_task_raw(fresh_processing.task_id).status == TaskStatus.FAILED
+    assert "请重新提交" in tm._read_task_raw(fresh_processing.task_id).error
+    assert tm._read_task_raw(pending.task_id).status == TaskStatus.FAILED
+    assert tm._read_task_raw(done).status == TaskStatus.COMPLETED
+    assert tm.recover_stale_tasks() == 0, "重复启动必须是空操作"
