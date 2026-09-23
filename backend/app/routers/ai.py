@@ -26,7 +26,6 @@ from app.routers._sse import sse_event, sse_response
 from app.schemas.ai import AIAssistIn, AIChatIn, AIInlineCompleteIn, ImportNovelToChapterIn
 from app.schemas.chapter import ChatMessageIn
 from app.services.style_service import format_style_for_prompt
-from app.services.chapter_text import count_content_words
 from app.services import generation_job_service
 from app.models.generation_job import GenerationJobKind, GenerationJobStatus
 from app.services.text_model import (
@@ -327,6 +326,50 @@ def chat(
     return sse_response(gen())
 
 
+def _load_chapter_history(chapter_id: int) -> list[dict[str, str]]:
+    """该章对话历史（按 created_at）。同步函数，只在 to_thread 里调用。
+
+    与 `Chapter.messages` 关系同序；对话可能攒到几十轮，别在事件循环里读。
+    """
+    from app.core.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(ChatMessage)
+            .filter(ChatMessage.chapter_id == chapter_id)
+            .order_by(ChatMessage.created_at)
+            .all()
+        )
+        return [{"role": m.role, "content": m.content} for m in rows]
+    finally:
+        db.close()
+
+
+def _persist_generated_novel(chapter_id: int, user_id: int, novel_content: str) -> None:
+    """落库生成的正文 + 留一条 assistant 对话。同步函数，只在 to_thread 里调用。"""
+    from app.core.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        chapter = db.get(Chapter, chapter_id)
+        if chapter is None:
+            return
+        chapter.novel_content = novel_content
+        chapter.content_source = "chat"
+        db.add(
+            ChatMessage(
+                user_id=user_id,
+                chapter_id=chapter_id,
+                role="assistant",
+                content=novel_content,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
 @router.post("/chapters/{chapter_id}/generate-novel")
 async def generate_novel_endpoint(
     chapter: Chapter = Depends(get_owned_chapter),
@@ -337,23 +380,13 @@ async def generate_novel_endpoint(
     if chapter.content_source == "import":
         raise Conflict("Imported chapters cannot generate AI novel text")
 
-    history = [{"role": m.role, "content": m.content} for m in chapter.messages]
+    history = await asyncio.to_thread(_load_chapter_history, chapter.id)
     if not history:
         raise BadRequest("No chat history to generate novel from")
 
     novel_content = await generate_novel(history, cfg)
-    chapter.novel_content = novel_content
-    chapter.content_source = "chat"
-    chapter.word_count = count_content_words(novel_content)
-    db.add(
-        ChatMessage(
-            user_id=user.id,
-            chapter_id=chapter.id,
-            role="assistant",
-            content=novel_content,
-        )
-    )
-    db.commit()
+    await asyncio.to_thread(_persist_generated_novel, chapter.id, user.id, novel_content)
+    # 正文可能到几万字：落库走线程，这里只把请求 session 里的对象刷新成落库后的版本
     db.refresh(chapter)
     # 卷末自动续卷：写完卷末章则后台补生成下一卷节拍表（不阻塞响应）
     try:
