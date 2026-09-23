@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 from typing import Literal
 
 import httpx
@@ -28,6 +29,9 @@ from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
 from shared.models.user import User
 from app.services import llm_endpoint_service
 from app.services.text_model import normalize_text_protocol
+from shared.llm.errors import extract_error_reason
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/users/me/llm-endpoints",
@@ -364,6 +368,26 @@ async def test_(
     return await _test_image(e.base_url, key)
 
 
+def _upstream_failure_message(resp: httpx.Response) -> str:
+    """上游返回非预期状态码时的统一文案：只报状态码 + 上游自述原因。
+
+    base_url 由用户填写、可指向任意地址，因此不能把原始响应体回显给调用方
+    （SSRF 探测的读取通道）。完整响应体写服务端日志，便于作者自查配置。
+    """
+    reason = extract_error_reason(resp.text)
+    if reason:
+        return f"HTTP {resp.status_code}: {reason}"
+    ctype = (resp.headers.get("content-type") or "").split(";")[0].strip()
+    logger.warning(
+        "上游 %s 返回 HTTP %s，响应体非标准错误格式（content-type=%s）",
+        resp.url, resp.status_code, ctype or "无",
+    )
+    return (
+        f"HTTP {resp.status_code}：上游未返回标准错误信息"
+        f"（content-type={ctype or '无'}），详情见服务端日志"
+    )
+
+
 async def _test_text(base_url: str, model: str, api_key: str, protocol: str = "openai") -> dict:
     """测试文本端点连通性。支持 OpenAI 兼容和 Anthropic 原生协议。"""
     base_url = base_url.rstrip("/")
@@ -488,7 +512,7 @@ async def _test_text(base_url: str, model: str, api_key: str, protocol: str = "o
             return {"ok": False, "message": f"API Key 无效（HTTP {resp.status_code}）"}
         if resp.status_code == 404:
             return {"ok": False, "message": f"模型 {model} 不存在或接口路径错误"}
-        return {"ok": False, "message": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+        return {"ok": False, "message": _upstream_failure_message(resp)}
     except httpx.TimeoutException:
         return {"ok": False, "message": "请求超时（15s）"}
     except Exception as exc:  # noqa: BLE001
@@ -531,7 +555,7 @@ async def _test_embedding(base_url: str, model: str, api_key: str) -> dict:
             return {"ok": False, "message": f"API Key 无效（HTTP {resp.status_code}）"}
         if resp.status_code == 404:
             return {"ok": False, "message": f"模型 {model} 不存在或接口路径错误"}
-        return {"ok": False, "message": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+        return {"ok": False, "message": _upstream_failure_message(resp)}
     except httpx.TimeoutException:
         return {"ok": False, "message": "请求超时（15s）"}
     except Exception as exc:  # noqa: BLE001
@@ -549,7 +573,7 @@ async def _test_image(base_url: str, api_key: str) -> dict:
             return {"ok": False, "message": f"API Key 无效（HTTP {resp.status_code}）"}
         if resp.status_code == 404:
             return {"ok": True, "message": "Key 已发送，但接口不支持 /models 探测，无法 100% 确认有效性"}
-        return {"ok": False, "message": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+        return {"ok": False, "message": _upstream_failure_message(resp)}
     except httpx.TimeoutException:
         return {"ok": False, "message": "请求超时（15s）"}
     except Exception as exc:  # noqa: BLE001
@@ -595,7 +619,7 @@ async def _list_models(base_url: str, api_key: str, protocol: str = "openai") ->
             except Exception:
                 return {"ok": False, "message": "该服务商不支持模型列表接口（/models 返回 404），请手动填写模型名"}
         if resp.status_code != 200:
-            return {"ok": False, "message": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+            return {"ok": False, "message": _upstream_failure_message(resp)}
 
         data = resp.json()
         # OpenAI 兼容：{"data": [{"id": "..."}]}；Anthropic：{"data": [{"id": "..."}]}

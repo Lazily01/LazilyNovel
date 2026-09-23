@@ -29,6 +29,7 @@ import httpx
 
 from app.core.logging import get_logger
 from shared.constants import LONG_FORM_MAX_TOKENS
+from shared.llm.errors import extract_error_reason
 
 logger = get_logger("services.llm_probe")
 
@@ -182,10 +183,14 @@ async def probe_text_endpoint(
                 "max_output_tokens": None,
             }
         if status != 200:
+            # 只带上游自述原因，不回显响应体：base_url 是用户填的任意地址，
+            # 回显等于把内网服务的返回内容读给调用方（同 llm_endpoints 的约束）。
+            reason = extract_error_reason(err) or "上游未返回标准错误信息"
+            logger.warning("基础连通探测失败 HTTP %s: %s", status, err[:200])
             return {
                 "ok": False,
                 "capabilities": {},
-                "notes": [f"基础调用未通过（HTTP {status}）：{err[:200]}"],
+                "notes": [f"基础调用未通过（HTTP {status}）：{reason}"],
                 "max_output_floor": None,
                 "max_output_ceiling": None,
                 "max_output_tokens": None,
