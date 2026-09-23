@@ -122,7 +122,7 @@ export default function ChapterMapPage() {
     if (!storyId) return;
     let cancelled = false;
     setLoading(true);
-    Promise.all([getOutline(storyId), listChapters(storyId)])
+    Promise.all([getOutline(storyId), listChapters(storyId, { withContent: false })])
       .then(([o, chs]) => {
         if (cancelled) return;
         setNodes(o.nodes ?? []);
@@ -200,10 +200,8 @@ export default function ChapterMapPage() {
           const rawName = text.split(/[:：]/)[0] || '';
           const cleanName = stripChapterPrefix(rawName) || ch?.title || `第${idx}章`;
           const position = text.split(/[:：]/).slice(1).join('：').trim();
-          const written = !!(ch?.novel_content || '').trim();
-          const words = written
-            ? (ch!.novel_content || '').replace(/<[^>]+>/g, '').replace(/\s/g, '').length
-            : 0;
+          const words = ch?.word_count ?? 0;
+          const written = words > 0;
           let target = curGroup;
           if (!target) {
             if (!rootGroup) {
@@ -230,16 +228,15 @@ export default function ChapterMapPage() {
     if (groups.length === 0 && chapters.length > 0) {
       const g: VolumeGroup = { key: '__fallback__', title: '章节', volNumber: null, beat: undefined, items: [] };
       chapters.forEach((c) => {
-        const written = !!(c.novel_content || '').trim();
+        const words = c.word_count ?? 0;
+        const written = words > 0;
         g.items.push({
           chapter: c,
           number: c.chapter_number,
           cleanName: c.title || `第${c.chapter_number}章`,
           position: '',
           written,
-          words: written
-            ? (c.novel_content || '').replace(/<[^>]+>/g, '').replace(/\s/g, '').length
-            : 0,
+          words,
           beat: beatData.chs.get(c.chapter_number),
           foreshadowIn: foreshadowByChapter.into.get(c.chapter_number) ?? [],
           foreshadowOut: foreshadowByChapter.out.get(c.chapter_number) ?? [],
@@ -250,11 +247,11 @@ export default function ChapterMapPage() {
     return groups;
   }, [nodes, chapters, beatData, foreshadowByChapter]);
 
-  const writtenCount = chapters.filter((c) => (c.novel_content || '').trim()).length;
+  const writtenCount = chapters.filter((c) => (c.word_count ?? 0) > 0).length;
   const total = chapters.length;
   const pct = total ? Math.round((writtenCount / total) * 100) : 0;
   const latestWritten = useMemo(() => {
-    const written = chapters.filter((c) => (c.novel_content || '').trim());
+    const written = chapters.filter((c) => (c.word_count ?? 0) > 0);
     return written.length
       ? written.reduce((a, b) => (a.chapter_number > b.chapter_number ? a : b))
       : null;

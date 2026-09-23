@@ -971,7 +971,7 @@ function DraftStage({ story, onOpenWriter }: { story: Story; onOpenWriter: () =>
 
   useEffect(() => {
     let cancelled = false;
-    void listChapters(story.id)
+    void listChapters(story.id, { withContent: false })
       .then((chs) => {
         if (!cancelled) setChapters(chs);
       })
@@ -1023,7 +1023,7 @@ function DraftStage({ story, onOpenWriter }: { story: Story; onOpenWriter: () =>
         ) : (
           <ul className="divide-y divide-stone-50">
             {chapters.map((c) => {
-              const words = (c.novel_content || '').replace(/<[^>]+>/g, '').replace(/\s/g, '').length;
+              const words = c.word_count ?? 0;
               return (
                 <li key={c.id} className="flex items-center gap-3 py-2.5 text-[12.5px]">
                   <span className="text-stone-300 font-display w-8">{c.chapter_number}</span>
