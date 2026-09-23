@@ -9,7 +9,6 @@ import logging
 import time
 from dataclasses import dataclass, field, asdict
 
-import httpx
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
@@ -19,6 +18,7 @@ from shared.models.story import Story
 from shared.models.user import User
 from app.models.writing_log import WritingLog
 from app.models.writing_goal import WritingGoal
+from app.services.story_service import chapter_total_chars
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,9 @@ def get_dashboard_stats(
         chapters_q = chapters_q.filter(Chapter.user_id == user.id)
         stories_q = stories_q.filter(Story.user_id == user.id)
     chapters = chapters_q.all()
-    total_chars = sum(len((c.novel_content or "").strip()) for c in chapters)
+    # 与书架/详情同一口径（chapter_total_chars：优先 word_count 缓存列，回退剥 HTML）。
+    # 曾经这里写 len(novel_content)，把标签也当字，首页比逐本累加虚高 8 万字。
+    total_chars = sum(chapter_total_chars(c) for c in chapters)
 
     today = datetime.date.today()
 
@@ -218,13 +220,16 @@ SAMPLE_TEXT = """秦朝从面试公司里出来，一脸沮丧。他母亲难产
 
 
 @router.post("/diagnostics", response_model=dict)
-async def run_diagnostics(user: User = Depends(get_current_user)):
+async def run_diagnostics(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     """运行全链路诊断：文本LLM → 作品分析引擎。"""
     result = DiagnosticsResult()
 
     # 1. 文本 LLM 连通性
     t0 = time.monotonic()
-    result.text_llm = await _check_text_llm()
+    result.text_llm = await _check_text_llm(user, db)
     result.text_llm.latency_ms = round((time.monotonic() - t0) * 1000)
 
     # 2. 作品分析引擎（analyzer 表 + 事实库）
@@ -239,46 +244,36 @@ async def run_diagnostics(user: User = Depends(get_current_user)):
     return result.to_dict()
 
 
-async def _check_text_llm() -> CheckResult:
-    """用闲聊请求测试文本 LLM 连通性。"""
-    from app.core.database import SessionLocal
-    from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
-    from app.services import llm_endpoint_service
+async def _check_text_llm(user: User, db: Session) -> CheckResult:
+    """用一次最小调用测文本 LLM 连通性。
 
-    db = SessionLocal()
+    必须走 text_model.complete_chat，不能自己拼 AsyncOpenAI：
+    端点常是 anthropic 原生协议（POST /v1/messages），自己拼 /chat/completions 只会拿到
+    404 —— 实测现网端点被这个自检误报成「不通」，而写作链路一切正常；
+    而且「思考会吃光紧预算」的正文地板只在共享客户端里生效，
+    自拼请求时 20 token 的探测预算同样会被思考吃光，报出假的「返回空内容」。
+    """
+    from app.deps import get_text_config_for_task
+    from app.services.text_model import complete_chat
+    from app.exceptions import MissingApiKey
+
     try:
-        ep = db.query(LLMEndpoint).filter(
-            LLMEndpoint.is_active == True,  # noqa: E712
-            LLMEndpoint.kind == LLMEndpointKind.text,
-        ).first()
-        if not ep:
-            return CheckResult(name="文本LLM", ok=False, detail="未找到激活的文本端点")
-        api_key = llm_endpoint_service.decode_api_key(ep)
-    finally:
-        db.close()
+        cfg = get_text_config_for_task(user, db)
+    except MissingApiKey as exc:
+        return CheckResult(name="文本LLM", ok=False, detail=str(exc))
 
-    from openai import AsyncOpenAI
-    from app.utils.retry import call_with_retry
-
-    # trust_env=False：不走系统代理（国内端点经代理会超时，见 graphiti_compat 同款处理）
-    client = AsyncOpenAI(
-        api_key=api_key,
-        base_url=ep.base_url,
-        http_client=httpx.AsyncClient(trust_env=False),
-    )
     try:
-        resp = await call_with_retry(
-            lambda: client.chat.completions.create(
-                model=ep.model, messages=[{"role": "user", "content": "请回复一个词：测试成功"}], max_tokens=20,
-            ),
-            max_retries=1,
+        content = await complete_chat(
+            [{"role": "user", "content": "请回复一个词：测试成功"}],
+            cfg,
+            timeout=30,
+            max_tokens=20,
         )
-        content = (resp.choices[0].message.content or "").strip()
-        if content:
-            return CheckResult(name="文本LLM", ok=True, detail=f"模型 {ep.model} 响应正常")
-        return CheckResult(name="文本LLM", ok=False, detail=f"模型 {ep.model} 返回空内容")
     except Exception as e:
         return CheckResult(name="文本LLM", ok=False, detail=f"{type(e).__name__}: {e}")
+    if content.strip():
+        return CheckResult(name="文本LLM", ok=True, detail=f"模型 {cfg.model} 响应正常")
+    return CheckResult(name="文本LLM", ok=False, detail=f"模型 {cfg.model} 返回空内容")
 
 
 async def _check_analyzer() -> CheckResult:
