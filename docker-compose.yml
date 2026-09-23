@@ -5,9 +5,17 @@
 #   docker compose --profile prod up -d --build # 全栈（+ backend + frontend）
 #
 # 端口：
-#   :5173    frontend (nginx，对外入口)
+#   :5173    frontend (nginx，对外入口；只绑回环，见 FRONTEND_BIND 说明)
 #   :8000    backend  (uvicorn，仅绑定 127.0.0.1，经 nginx 反代访问)
 #   :5432    postgres (仅绑定 127.0.0.1，仅供宿主机调试；服务间走内部网络)
+#
+# 资源上限（2026-09-23 补）：Docker VM 只有 ~3.8G，此前三个服务都没有 mem_limit，
+# 一次跑飞的分析任务（或 json-file 日志无限增长）会把整个 VM 拖垮、连带 DB 一起挂。
+#
+# ⚠️ 本应用是「单用户模式、无登录鉴权」（app/deps.py: get_current_user 直接取
+# SINGLE_USER_ID，没有口令/token）。因此任何能访问前端端口的人都等于拥有全部权限：
+# 可读写所有作品、调用你的 LLM 额度。前端默认绑回环正是因为这个；若确需局域网访问
+# （如平板写作），先确认网络可信，再设 FRONTEND_BIND=0.0.0.0（并尽快补鉴权）。
 #
 # 凭据通过 .env.docker 注入（容器专用，已被 gitignore）；`.env.example` 列出全部字段。
 
@@ -23,14 +31,22 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      # 只绑回环：暴露给宿主机调试用，不向局域网开放；服务间通过内部网络访问
+      # 只绑回环：暴露给宿主机调试用，不向局域网开放；服务间通过内部网络访问。
+      # 2026-09-23：线上容器实际是 0.0.0.0:5432（本行早先已改成回环，但容器没 recreate，
+      # 配置漂移了近一个月），叠加 macOS 防火墙关闭 + 默认口令 postgres，等于同网段可直连。
       - "127.0.0.1:5432:5432"
     restart: unless-stopped
+    mem_limit: 1g
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres}"]
       interval: 10s
       timeout: 5s
       retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   # ─── 后端 ──────────────────────────────────────────
   backend:
@@ -60,6 +76,13 @@ services:
       timeout: 5s
       start_period: 30s
       retries: 3
+    # 长文本分析是本项目最吃内存的路径；给个上限，避免它把 VM 一起拖垮
+    mem_limit: 1500m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   # ─── 前端 ──────────────────────────────────────────
   frontend:
@@ -70,11 +93,19 @@ services:
         VITE_API_BASE: /api
     profiles: ["prod"]
     ports:
-      - "5173:80"
+      # 默认只绑回环。应用无鉴权，暴露到局域网 = 任何人都能读写你的作品并花你的 LLM 额度；
+      # 需要局域网访问时显式设 FRONTEND_BIND=0.0.0.0（端口可用 FRONTEND_PORT 改）。
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-5173}:80"
     depends_on:
       backend:
         condition: service_healthy
     restart: unless-stopped
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   postgres_data:

@@ -32,7 +32,11 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
   server: {
-    host: '0.0.0.0',
+    // 默认只绑回环。本应用是单用户、无鉴权（见 backend/app/deps.py），dev server
+    // 一旦绑 0.0.0.0，同网段任何人都能打开它读写全部作品、并花掉你的 LLM 额度；
+    // /api 又被这里反代到后端，等于把整条 API 也一起让出去了。
+    // 确需从平板/手机访问时显式开：VITE_DEV_HOST=0.0.0.0 npm run dev（先确认网络可信）。
+    host: process.env.VITE_DEV_HOST || '127.0.0.1',
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8000',
