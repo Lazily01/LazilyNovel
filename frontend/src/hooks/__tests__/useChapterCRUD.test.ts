@@ -10,6 +10,7 @@ import { renderHook, act } from '@testing-library/react';
 import { toast } from 'sonner';
 
 import { useChapterCRUD } from '../useChapterCRUD';
+import { reorderChapters } from '../../lib/api';
 import type { Chapter, Story } from '../../lib/api';
 
 vi.mock('sonner', () => ({
@@ -154,3 +155,44 @@ describe('useChapterCRUD.handleDeleteChapterFromTree 选中语义', () => {
     expect(setCurrentIdx).not.toHaveBeenCalled();
   });
 });
+
+describe('useChapterCRUD.handleReorderChapters 顺序合并语义', () => {
+  const reorderMock = vi.mocked(reorderChapters);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('后端只回顺序投影时：合并顺序字段，本地正文必须保住', async () => {
+    // 回归：接口从「整章列表」收窄成「顺序投影」后，若仍用整对象覆盖本地 state，
+    // novel_content 会被 undefined 抹掉，编辑器内容直接丢。
+    const local = [
+      { ...mkChapter(101, 1), novel_content: '<p>正文一</p>' },
+      { ...mkChapter(102, 2), novel_content: '<p>正文二</p>' },
+    ];
+    reorderMock.mockResolvedValue([
+      { id: 102, volume_id: 10, chapter_number: 1 },
+      { id: 101, volume_id: 10, chapter_number: 2 },
+    ] as never);
+
+    const { result, setChapters } = setup({ chapters: local, currentIdx: 0, currentChapter: local[0] });
+    await act(async () => {
+      await result.current.handleReorderChapters([local[1], local[0]]);
+    });
+
+    // 找到最后那次函数式更新，用 prev 跑一遍看真实合并结果
+    const updater = setChapters.mock.calls
+      .map((c) => c[0])
+      .filter((a) => typeof a === 'function')
+      .at(-1) as ((prev: Chapter[]) => Chapter[]) | undefined;
+    expect(updater, '重排成功应做一次函数式 setChapters').toBeTruthy();
+    const merged = updater!(local);
+    const byId = new Map(merged.map((c: Chapter) => [c.id, c]));
+    expect(byId.get(101)!.chapter_number).toBe(2);
+    expect(byId.get(102)!.chapter_number).toBe(1);
+    expect(byId.get(101)!.novel_content).toBe('<p>正文一</p>');
+    expect(byId.get(102)!.novel_content).toBe('<p>正文二</p>');
+    expect(byId.get(101)!.title).toBe('第1章');
+  });
+});
+

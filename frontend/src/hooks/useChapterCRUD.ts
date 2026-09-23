@@ -178,8 +178,12 @@ export function useChapterCRUD({
       const updated = await reorderChapters(story.id, next.map((c) => ({
         id: c.id, volume_id: c.volume_id ?? volumes[0]?.id, chapter_number: c.chapter_number,
       })));
+      // 只合并顺序字段：接口现在只回顺序投影，整对象覆盖会把本地正文抹成 undefined
       const map = new Map(updated.map((c) => [c.id, c]));
-      setChapters((prev) => prev.map((c) => map.get(c.id) ?? c));
+      setChapters((prev) => prev.map((c) => {
+        const order = map.get(c.id);
+        return order ? { ...c, volume_id: order.volume_id, chapter_number: order.chapter_number } : c;
+      }));
     } catch (err) {
       toast.error('排序失败', { description: errorMessage(err) });
       const chs = await listChapters(story.id);
