@@ -16,6 +16,7 @@ import {
   type Blueprint, type BlueprintChapter,
 } from '../../lib/api/blueprint';
 import { getChapterWordCount, updateChapterWordCount } from '../../lib/api/stories';
+import { ApiError } from '../../lib/api/client';
 import './blueprint-modal.css';
 
 const WORD_COUNT_PRESETS = [1500, 2000, 2500, 3000, 4000];
@@ -92,6 +93,8 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
   const [pendingBp, setPendingBp] = useState<Blueprint | null>(null);
   const [absorbDraft, setAbsorbDraft] = useState<Blueprint | null>(null);
   const [absorbDrifts, setAbsorbDrifts] = useState<Blueprint['drifts']>([]);
+  // 草案是基于哪一版蓝图生成的：应用时回传（条件更新），中途被改过就 409 而不是覆盖
+  const [absorbBaseVersion, setAbsorbBaseVersion] = useState<number | undefined>();
   // 写章前「本场戏」预览浮层
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewData, setPreviewData] = useState<{ chapter: number; summary: string; anchors: string } | null>(null);
@@ -152,6 +155,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
       const res = await absorbBlueprint(storyId);
       setAbsorbDraft(res.draft);
       setAbsorbDrifts(res.drifts ?? []);
+      setAbsorbBaseVersion(res.base_version);
       toast.success('回填草案已生成', { description: (res.drifts?.length ?? 0) > 0 ? `发现 ${res.drifts!.length} 处漂移，请过目确认` : '请确认后应用' });
     } catch (err: unknown) {
       toast.error('回填失败', { description: err instanceof Error ? err.message : '请重试' });
@@ -163,14 +167,24 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
   const commitAbsorb = async () => {
     if (!absorbDraft) return;
     try {
-      await saveBlueprint(storyId, absorbDraft);
+      await saveBlueprint(storyId, absorbDraft, absorbBaseVersion);
       setBp(absorbDraft);
       setAbsorbDraft(null);
       setAbsorbDrifts([]);
+      setAbsorbBaseVersion(undefined);
       toast.success('回填已应用');
       await load();
     } catch (err: unknown) {
-      toast.error('应用失败', { description: err instanceof Error ? err.message : '' });
+      // 409 = 生成草案到现在这段时间，蓝图被别处改过（AI 滚动 / 补全 / 另一个标签页）。
+      // 草案先留着别丢，重新生成一次即可拿到基于最新版的新草案。
+      const conflict = err instanceof ApiError && err.status === 409;
+      toast.error(conflict ? '蓝图已被别处更新' : '应用失败', {
+        description: conflict
+          ? '这份回填草案基于旧版本。已保留草案，请重新生成后再应用。'
+          : err instanceof Error
+            ? err.message
+            : '',
+      });
     }
   };
 
@@ -415,7 +429,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
             </div>
           )}
           <div className="row" style={{ marginTop: 10 }}>
-            <button className="btn" onClick={() => { setAbsorbDraft(null); setAbsorbDrifts([]); }}>丢弃</button>
+            <button className="btn" onClick={() => { setAbsorbDraft(null); setAbsorbDrifts([]); setAbsorbBaseVersion(undefined); }}>丢弃</button>
             <button className="btn primary" onClick={() => void commitAbsorb()}>确认应用（更新人物/伏笔状态）</button>
           </div>
         </div>

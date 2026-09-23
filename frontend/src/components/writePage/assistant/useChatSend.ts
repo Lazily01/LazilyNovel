@@ -20,6 +20,7 @@ import {
   saveChapterContent,
 } from '../../../lib/api/chapters';
 import { errorMessage } from '../../../lib/errors';
+import { getVersion, observeVersion } from '../contentVersions';
 import type { AiWriteInfo, ChatArtifact, ChatQuote, ToolStep } from './types';
 import { stripMarkdownHeadings, textToHtml } from './utils';
 
@@ -383,7 +384,9 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
       } else {
         const revs = await listChapterRevisions(info.chapterId);
         if (revs.length > 0) {
-          await restoreChapterRevision(info.chapterId, revs[0].id);
+          const res = await restoreChapterRevision(info.chapterId, revs[0].id);
+          // 撤销 = 服务端把正文改回去了：令牌跟着走，不然下次自动保存会拿旧令牌撞 409
+          observeVersion(info.chapterId, res.content_version);
         } else {
           toast.warning('该章没有历史版本可恢复');
         }
@@ -408,7 +411,8 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     try {
       const ch = await createNextChapter(storyId);
       createdId = ch.id;
-      await saveChapterContent(ch.id, textToHtml(reply));
+      const saved = await saveChapterContent(ch.id, textToHtml(reply));
+      observeVersion(ch.id, saved.content_version);
       toast.success(`已保存为第${ch.chapter_number}章`);
     } catch (err) {
       // 建章成功但写入正文失败：清理孤儿章，避免空章节残留
@@ -429,11 +433,16 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
       return;
     }
     const reply = draft.text;
-    setArtifacts((prev) => prev.filter((a) => a.id !== artifactId));
     try {
       const existing = (getChapterContent?.() ?? '').trim();
       const merged = existing ? `${existing}\n\n${reply}` : reply;
-      await saveChapterContent(currentChapterId, textToHtml(stripMarkdownHeadings(merged)));
+      // 参与合并的正文是编辑器里那一版 → 带上它的服务端版本做乐观锁：
+      // 期间别处改过这一章就别覆盖，宁可报错让用户决定（正文一个字不丢，工件也留着）。
+      const saved = await saveChapterContent(currentChapterId, textToHtml(stripMarkdownHeadings(merged)), undefined, {
+        baseVersion: getVersion(currentChapterId),
+      });
+      observeVersion(currentChapterId, saved.content_version);
+      setArtifacts((prev) => prev.filter((a) => a.id !== artifactId));
       toast.success('已追加到当前章节');
       if (currentChapterNumber != null) {
         // 当前章节内容已变：通知父级刷新编辑器（避免旧缓冲覆盖）

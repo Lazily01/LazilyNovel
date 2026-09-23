@@ -19,7 +19,7 @@ import type { AIAction } from '../../lib/api';
 export type AssistantTab = 'analysis' | 'chat';
 export type WriteMode = 'chapter' | 'characters' | 'characterEdit';
 export type CharacterRoleType = 'main' | 'secondary';
-export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+export type SaveState = 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
 
 export interface AssistantSettingItem {
   title: string;

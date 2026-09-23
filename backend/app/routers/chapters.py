@@ -1,11 +1,12 @@
 """章节 CRUD + 内容保存 + 排序。"""
 from __future__ import annotations
 
+import asyncio
 import datetime
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.exc import IntegrityError, OperationalError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -25,6 +26,7 @@ from shared.models.user import User
 from app.models.writing_log import WritingLog
 from app.models.chapter_revision import ChapterRevision
 from app.schemas.chapter import (
+    ChapterOrderOut,
     ChapterOut,
     ChapterReorderItem,
     ChapterReplaceIn,
@@ -32,7 +34,6 @@ from app.schemas.chapter import (
 )
 from app.services import blueprint_service, story_service
 from app.services.chapter_text import (
-    count_content_words,
     snapshot_chapter_revision,
     strip_html_tags,
 )
@@ -52,14 +53,42 @@ router = APIRouter(prefix="/api", tags=["chapters"], dependencies=[Depends(get_c
 def list_chapters(
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
+    with_content: bool = True,
 ):
-    return (
-        db.query(Chapter)
-        .options(selectinload(Chapter.messages), selectinload(Chapter.images))
+    """章节列表。默认带正文（写作页的编辑器正是从这里取 initialContent）。
+
+    with_content=false 走列投影、不回正文，供「只要目录/只要章节数」的调用方
+    使用（如分析页 WorldDirectory 只为取 chs.length）：最大一本全量正文 114KB，
+    这类调用方一个字都不读。slim 模式下 novel_content 恒为 null。
+
+    不再 selectinload messages/images：ChapterOut 刻意不含这两个关系（见 schema
+    注释），预热它们等于每次列表白付 2N 条查询。
+    """
+    if with_content:
+        return (
+            db.query(Chapter)
+            .filter(Chapter.story_id == story.id)
+            .order_by(Chapter.chapter_number)
+            .all()
+        )
+    rows = (
+        db.query(
+            Chapter.id,
+            Chapter.story_id,
+            Chapter.volume_id,
+            Chapter.chapter_number,
+            Chapter.title,
+            Chapter.content_source,
+            Chapter.asset_group_id,
+            Chapter.word_count,
+            Chapter.content_version,
+            Chapter.created_at,
+        )
         .filter(Chapter.story_id == story.id)
         .order_by(Chapter.chapter_number)
         .all()
     )
+    return [ChapterOut.model_validate(dict(row._mapping)) for row in rows]
 
 
 @story_router.get("/{story_id}/chapters/{chapter_number}/usage")
@@ -274,7 +303,6 @@ def replace_story_chapters(
         if old_text.strip() and old_text != new_text:
             snapshot_chapter_revision(db, chapter, old_content)
         chapter.novel_content = item["novel_content"]
-        chapter.word_count = count_content_words(item["novel_content"])
         if not chapter.content_source:
             chapter.content_source = "manual"
     if changed:
@@ -354,6 +382,16 @@ def update_chapter_content(
 ):
     novel_content = payload.novel_content
 
+    # 乐观锁：客户端回传了它读到的版本就必须匹配，否则说明正文已被别处改过
+    # （另一个标签页 / 还没关掉的旧编辑器 / 服务端就地改写）。此时**一个字都不写**——
+    # 版本快照、写作日志、事实抽取都不该以「手里这版已经过期」为前提记账。
+    # 不给 base_version（老客户端、或作者显式选「以本地为准」）走无条件覆盖，与旧行为一致。
+    if payload.base_version is not None and chapter.content_version != payload.base_version:
+        raise Conflict(
+            "这一章已在别处被修改，本地这一版没有保存",
+            detail={"current_version": chapter.content_version},
+        )
+
     # 计算新增字符数（用于写作统计）
     old_text = strip_html_tags(chapter.novel_content)
     new_text = strip_html_tags(novel_content)
@@ -362,8 +400,6 @@ def update_chapter_content(
     # 保存旧内容（用于版本历史快照）--必须在赋新值之前捕获
     old_novel_content = chapter.novel_content
     chapter.novel_content = novel_content
-    # 字数缓存列同步维护（书架聚合 SUM 此列，不再逐章拉全文剥 HTML）
-    chapter.word_count = count_content_words(novel_content)
     if payload.title is not None:
         chapter.title = payload.title
     if not chapter.content_source:
@@ -402,7 +438,13 @@ def update_chapter_content(
         )
 
     # utc_now() 返回 aware datetime，isoformat 自带 +00:00 后缀，无需手动拼 'Z'
-    return {"ok": True, "saved_at": utc_now().isoformat()}
+    # content_version 回给客户端当下一轮的 base_version：commit 前 ORM 钩子已在内存里
+    # +1 并写进同一条 UPDATE，不需要再 refresh。
+    return {
+        "ok": True,
+        "saved_at": utc_now().isoformat(),
+        "content_version": chapter.content_version,
+    }
 
 
 @router.patch("/chapters/{chapter_id}", response_model=ChapterOut)
@@ -440,12 +482,13 @@ def delete_chapter(
     return {"ok": True}
 
 
-@story_router.post("/{story_id}/chapters/reorder", response_model=list[ChapterOut])
+@story_router.post("/{story_id}/chapters/reorder", response_model=list[ChapterOrderOut])
 def reorder_chapters(
     items: list[ChapterReorderItem],
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
 ):
+    """重排章节，只回顺序投影（见 ChapterOrderOut）。"""
     story_service.reorder_chapters(
         db,
         story.id,
@@ -455,8 +498,7 @@ def reorder_chapters(
         ],
     )
     return (
-        db.query(Chapter)
-        .options(selectinload(Chapter.messages), selectinload(Chapter.images))
+        db.query(Chapter.id, Chapter.volume_id, Chapter.chapter_number)
         .filter(Chapter.story_id == story.id)
         .order_by(Chapter.chapter_number)
         .all()
@@ -626,10 +668,11 @@ def restore_revision(
             # 恢复是显式重要写入：throttle=False 保证当前内容一定先入快照（去重仍生效）
             snapshot_chapter_revision(db, chapter, old_content, throttle=False)
         chapter.novel_content = rev.novel_content
-        chapter.word_count = count_content_words(rev.novel_content)
         db.commit()
 
-    return {"ok": True, "restored_from": rev.id}
+    # content_version 回给客户端：恢复也是服务端写入，编辑器手里的令牌从这里开始才算新的
+    # （不回的话，恢复后第一次自动保存会拿旧令牌撞一次 409 误报）
+    return {"ok": True, "restored_from": rev.id, "content_version": chapter.content_version}
 
 
 # ─── 交付清单核对 / 定向修复（2026-09-23 P1+P2） ─────────────────────────
@@ -647,6 +690,47 @@ class RepairIn(PydanticBaseModel):
     dry_run: bool = False
 
 
+def _contract_check_sync(story_id: int, numbers: list[int] | None, target: int | None) -> list[dict]:
+    """同步核对各章交付清单（零 LLM）。只在 to_thread 里调用，自开 session。"""
+    from app.core.database import SessionLocal
+    from app.services import blueprint_service
+    from app.services.chapter_contract import (
+        build_chapter_contract,
+        check_contract,
+        summarize as summarize_contract,
+    )
+    from app.services.story_service import get_story_bible
+
+    with SessionLocal() as db:
+        story = db.get(Story, story_id)
+        if story is None:
+            return []
+        query = db.query(Chapter).filter(Chapter.story_id == story.id)
+        if numbers:
+            query = query.filter(Chapter.chapter_number.in_(numbers))
+        chapters = query.order_by(Chapter.chapter_number).all()
+
+        bp = blueprint_service.get_story_blueprint(db, story.id) or {}
+        bible = get_story_bible(db, story.id) or {}
+
+        out = []
+        for ch in chapters:
+            text = strip_html_tags(ch.novel_content or "")
+            if not text.strip():
+                continue
+            contract = build_chapter_contract(
+                story_id=story.id, chapter_number=ch.chapter_number,
+                bp=bp, bible=bible, story=story, target_words=target,
+            )
+            summary = summarize_contract(check_contract(text, contract))
+            out.append({
+                "chapter_number": ch.chapter_number,
+                "ok": summary["ok"],
+                "failed": summary["failed"],
+            })
+        return out
+
+
 @router.post("/stories/{story_id}/contract-check")
 async def contract_check(
     payload: ContractCheckIn | None = None,
@@ -654,40 +738,14 @@ async def contract_check(
     db: Session = Depends(get_db),
 ):
     """取各章交付清单的核对结果（零 LLM、不花钱，可直接用于列表标记）。"""
-    from app.services import blueprint_service
-    from app.services.chapter_contract import (
-        build_chapter_contract,
-        check_contract,
-        summarize as summarize_contract,
-    )
     from app.services.conversation_tools.anchors import _bible_word_count
-    from app.services.story_service import get_story_bible
 
     numbers = (payload.chapter_numbers if payload else None) or None
-    query = db.query(Chapter).filter(Chapter.story_id == story.id)
-    if numbers:
-        query = query.filter(Chapter.chapter_number.in_(numbers))
-    chapters = query.order_by(Chapter.chapter_number).all()
+    target = await _bible_word_count(story.id)   # 与写章同一口径（异步，先拿）
 
-    bp = blueprint_service.get_story_blueprint(db, story.id) or {}
-    bible = get_story_bible(db, story.id) or {}
-    target = await _bible_word_count(story.id)   # 与写章同一口径
-
-    out = []
-    for ch in chapters:
-        text = strip_html_tags(ch.novel_content or "")
-        if not text.strip():
-            continue
-        contract = build_chapter_contract(
-            story_id=story.id, chapter_number=ch.chapter_number,
-            bp=bp, bible=bible, story=story, target_words=target,
-        )
-        summary = summarize_contract(check_contract(text, contract))
-        out.append({
-            "chapter_number": ch.chapter_number,
-            "ok": summary["ok"],
-            "failed": summary["failed"],
-        })
+    # 全书章节正文（长篇 MB 级）+ 逐章去标签/契约核对全是同步 CPU：放线程池，
+    # 否则「交付清单核对」一次点击就把事件循环占满。
+    out = await asyncio.to_thread(_contract_check_sync, story.id, numbers, target)
     return {"chapters": out, "checked": len(out)}
 
 

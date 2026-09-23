@@ -53,6 +53,14 @@ class ChapterContentIn(BaseModel):
 
     novel_content: str = Field(..., max_length=10_000_000, description="HTML 正文，支持 ProseMirror 富文本")
     title: str | None = Field(None, max_length=200, description="章节标题；可选")
+    base_version: int | None = Field(
+        None,
+        ge=0,
+        description=(
+            "客户端读到的正文版本（ChapterOut.content_version）。给了就在版本不匹配时回 409，"
+            "一个字都不写；不给 = 无条件覆盖（老客户端，或作者显式选择「以本地为准」）。"
+        ),
+    )
 
 
 class ImportNovelToChapterIn(BaseModel):

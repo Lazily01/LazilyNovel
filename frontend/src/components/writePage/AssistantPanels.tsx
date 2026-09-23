@@ -56,6 +56,8 @@ export function TopBar({
     saving: { label: '保存中…', className: 'text-amber-600' },
     saved: { label: '已保存', className: 'text-[var(--c-brand-hover)]' },
     error: { label: '保存失败', className: 'text-rose-600' },
+    // 与保存失败区分：不是网络问题，是这章在别处被改过（见 useChapterSwitch 冲突处理）
+    conflict: { label: '有冲突', className: 'text-amber-700' },
   };
   const saveLabel = saveMeta[saveState];
   return (

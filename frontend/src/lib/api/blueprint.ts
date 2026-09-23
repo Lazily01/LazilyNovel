@@ -110,10 +110,16 @@ export function downgradeLength(storyId: number): Promise<{ ok: true; length_typ
   return request(`/api/stories/${storyId}/length-downgrade`, { method: 'POST' });
 }
 
-export function saveBlueprint(storyId: number, blueprint: Blueprint): Promise<{ ok: true }> {
+export function saveBlueprint(
+  storyId: number,
+  blueprint: Blueprint,
+  baseVersion?: number,
+): Promise<{ ok: true; version?: number }> {
   return request(`/api/stories/${storyId}/blueprint`, {
     method: 'PUT',
-    body: { blueprint },
+    // 不带 baseVersion = 无条件覆盖（规划页直接编辑就是「以我手里这份为准」）；
+    // 回填草案那种「基于某版生成、过一会儿才应用」的场景必须带上，中间被改过就 409。
+    body: { blueprint, base_version: baseVersion },
   });
 }
 
@@ -172,8 +178,11 @@ export function saveChapterStory(storyId: number, chapter: number, story: string
   });
 }
 
-/** 卷末 AI 回填：生成草案 + 漂移检测（不落库，作者过目后 PUT 落库） */
-export function absorbBlueprint(storyId: number): Promise<{ ok: true; draft: Blueprint; drifts: Blueprint['drifts'] }> {
+/** 卷末 AI 回填：生成草案 + 漂移检测（不落库，作者过目后 PUT 落库）。
+ *  base_version 是草案基于的蓝图版本，应用时要原样回传（见 commitAbsorb）。 */
+export function absorbBlueprint(
+  storyId: number,
+): Promise<{ ok: true; draft: Blueprint; drifts: Blueprint['drifts']; base_version?: number }> {
   return request(`/api/stories/${storyId}/blueprint/absorb`, {
     method: 'POST',
     timeoutMs: 300_000,

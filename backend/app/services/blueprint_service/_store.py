@@ -55,31 +55,48 @@ def get_story_blueprint(db: Session, story_id: int) -> dict | None:
     return out
 
 
-def save_story_blueprint(db: Session, story_id: int, blueprint: dict) -> None:
+def save_story_blueprint(
+    db: Session, story_id: int, blueprint: dict, *, base_version: int | None = None
+) -> int:
     """保存创作蓝图：更新当前最新行（单行原地，version 递增）。
 
     旧实现每次新增版本行——并发写（生成/补全/滚动）各请求基于不同旧基线
     整行覆盖，会互相丢字段（实测：第32章 story 被并发保存清掉）。
     单行更新 + 调用方事务内 get-latest，消除版本竞态；version 仍递增供锚点判断。
+
+    base_version = 作者编辑器回传的「我编辑的是哪一版」。给了就先对本行加锁再比对，
+    不匹配抛 Conflict（409，一个字都不写）——规划页手里那版过期时停手，而不是把
+    AI 滚动/补全刚落进去的字段整行顶掉。不给 = 无条件覆盖（服务端自己生成/补全/
+    滚动/导入都走这条，与旧行为一致）。
+
+    返回落库后的新 version，供调用方回给客户端当下一轮 base_version。
     """
 
+    from app.exceptions import Conflict
     from app.models.analysis_result import AnalysisResult
 
-    latest = (
-        db.query(AnalysisResult)
-        .filter(
-            AnalysisResult.story_id == story_id,
-            AnalysisResult.analysis_type == BLUEPRINT_TYPE,
-        )
-        .order_by(AnalysisResult.id.desc())
-        .first()
+    query = db.query(AnalysisResult).filter(
+        AnalysisResult.story_id == story_id,
+        AnalysisResult.analysis_type == BLUEPRINT_TYPE,
     )
+    if base_version is not None:
+        # 条件更新必须串行：并发的两个条件写若都读到同一旧版本，会各自 +1 后覆盖，
+        # 冲突检测就形同虚设（后到者该拿到 409）。SQLite 忽略 FOR UPDATE，
+        # 它本来就是库级写锁，语义等价。
+        query = query.with_for_update()
+    latest = query.order_by(AnalysisResult.id.desc()).first()
+
     prev_version = 0
     if latest:
         try:
             prev_version = int((json.loads(latest.payload) or {}).get("version") or 0)
         except (json.JSONDecodeError, TypeError, ValueError):
             prev_version = 0
+    if base_version is not None and base_version != prev_version:
+        raise Conflict(
+            "蓝图已在别处被更新，本地这一版没有保存",
+            detail={"current_version": prev_version},
+        )
     blueprint["version"] = prev_version + 1
 
     if latest:
@@ -95,6 +112,7 @@ def save_story_blueprint(db: Session, story_id: int, blueprint: dict) -> None:
             )
         )
     db.flush()
+    return blueprint["version"]
 
 
 def update_story_blueprint_inplace(db: Session, story_id: int, blueprint: dict) -> None:
