@@ -32,6 +32,8 @@ import { canPourDelta, resolveChapterId, shouldReloadAfterWrite } from './writeP
 import CharacterSnapshotPopover from './writePage/CharacterSnapshotPopover';
 import { CharacterListEditorPanel, CharacterEditPanel } from './writePage/CharacterPanels';
 import WritePageEditor from './writePage/WritePageEditor';
+import DraftRecoveryBanner from './writePage/DraftRecoveryBanner';
+import { useDraftRecovery } from './writePage/useDraftRecovery';
 import FindReplaceDialog from './writePage/FindReplaceDialog';
 import { type WriteMode } from './writePage/types';
 import type { SaveState } from './writePage/types';
@@ -177,6 +179,7 @@ export default function WritePage({
   const { debouncedSave, switchChapter } = useChapterSwitch({
     editorRef, currentIdRef, editorScrollRef,
     setCurrentId, setChapters,
+    chapters,
     onBeforeSwitch,
     onDraftChange,
     onCurrentChapterChange,
@@ -365,6 +368,32 @@ export default function WritePage({
     setWordCount(t.replace(/\s+/g, '').length);
   }, []);
 
+  // ── 未保存草稿恢复 ──
+  // 直接写回当前编辑器（setContent emitUpdate=false，不触发误保存），再走一次正常保存；
+  // 草稿本身不在这里删——由 useChapterSwitch 在该次保存被服务端确认后清除，
+  // 否则恢复动作自己失败、页面又关掉，内容就没了。
+  const handleRestoreDraft = useCallback((html: string, chapterId: number) => {
+    const editor = editorRef.current;
+    if (editor) {
+      try {
+        editor.commands.setContent(html, false);
+      } catch {
+        /* setContent 失败不阻塞：下面的保存仍会把内容落库，重开编辑器即可看到 */
+      }
+    }
+    onDraftChange?.(chapterId, html);
+    setChapters((prev) => prev.map((c) => (c.id === chapterId ? { ...c, novel_content: html } : c)));
+    debouncedSaveRef.current(chapterId, html);
+    handleContentSwitched();
+    toast.success('已恢复未保存的草稿');
+  }, [onDraftChange, setChapters, handleContentSwitched]);
+
+  const draftRecovery = useDraftRecovery({
+    chapter: currentChapter,
+    saveState,
+    onRestore: handleRestoreDraft,
+  });
+
   // ── Chapter actions ──
   const handleCreateChapter = async () => {
     if (onCreateNextChapter) {
@@ -467,6 +496,11 @@ export default function WritePage({
   return (
     <div className="h-full text-stone-800 pr-3 pb-3 pl-3 pt-3">
       <FactExtractionBanner storyId={story.id} />
+      <DraftRecoveryBanner
+        draft={draftRecovery.draft}
+        onRestore={draftRecovery.restore}
+        onDiscard={draftRecovery.discard}
+      />
       <PanelGroup direction="horizontal" autoSaveId="lazilynovel.write.layout.v2" className="h-full">
         {!focusMode && chapterNav ? (
           <>

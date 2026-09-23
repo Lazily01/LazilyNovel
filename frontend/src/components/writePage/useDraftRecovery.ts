@@ -1,0 +1,81 @@
+/**
+ * 检测某章是否存在"未确认落库"的本地草稿，交给用户决定是否恢复。
+ *
+ * 提示时机只有两个，都是为了不打扰正常写作：
+ *   - 章节加载后：本地草稿与当前内容不同 → 上一次保存没成功（保存成功时草稿已被删除）
+ *   - 保存报错时（saveState === 'error'）：此时草稿里一定写着服务端没有的内容
+ *
+ * 「恢复」不删除草稿：要等这次保存被服务端确认（persist 成功时才清），
+ * 否则恢复动作本身再失败、页面又关掉，内容就彻底没了。
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { clearDraft, readDraft, type Draft } from './draftStore';
+import type { SaveState } from './types';
+
+interface Opts {
+  /** 当前章节：读 id 与当前内容（novel_content）做比对 */
+  chapter: { id: number; novel_content?: string | null };
+  saveState: SaveState;
+  /** 用户确认恢复：调用方负责把 html 写回编辑器并触发一次保存 */
+  onRestore: (html: string, chapterId: number) => void;
+}
+
+export interface DraftRecovery {
+  /** 待用户处理的草稿，null 表示没有 */
+  draft: Draft | null;
+  restore: () => void;
+  discard: () => void;
+}
+
+export function useDraftRecovery({ chapter, saveState, onRestore }: Opts): DraftRecovery {
+  const [draft, setDraft] = useState<Draft | null>(null);
+  // 本次会话已处理过的章节：恢复或忽略后不再重复弹，避免反复打扰
+  const handledRef = useRef<Set<number>>(new Set());
+  // 供只在 chapter.id 变化时触发的 effect 读到最新内容，避免把 novel_content 放进依赖
+  const chapterRef = useRef(chapter);
+  chapterRef.current = chapter;
+
+  useEffect(() => {
+    const current = chapterRef.current;
+    if (handledRef.current.has(current.id)) {
+      setDraft(null);
+      return;
+    }
+    const found = readDraft(current.id);
+    // 草稿与当前内容一致说明服务器已经存下了（例如退出 flush 的请求其实送达了），不必打扰
+    if (!found || found.html.trim() === (current.novel_content ?? '').trim()) {
+      setDraft(null);
+      return;
+    }
+    setDraft(found);
+  }, [chapter.id]);
+
+  useEffect(() => {
+    if (saveState !== 'error') return;
+    const current = chapterRef.current;
+    if (handledRef.current.has(current.id)) return;
+    const found = readDraft(current.id);
+    if (found) setDraft(found);
+  }, [saveState, chapter.id]);
+
+  const restore = useCallback(() => {
+    const chapterId = chapterRef.current.id;
+    const found = readDraft(chapterId);
+    if (!found) {
+      setDraft(null);
+      return;
+    }
+    handledRef.current.add(chapterId);
+    onRestore(found.html, chapterId);
+    setDraft(null);
+  }, [onRestore]);
+
+  const discard = useCallback(() => {
+    const chapterId = chapterRef.current.id;
+    handledRef.current.add(chapterId);
+    clearDraft(chapterId);
+    setDraft(null);
+  }, []);
+
+  return { draft, restore, discard };
+}
