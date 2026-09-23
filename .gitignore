@@ -88,6 +88,7 @@ skills/
 # 这些文件硬编码了本机数据（story id、token、具体章节文本）或只是中间产物，
 # 换台机器即失效，不入库。有复用价值的验证工具（如 ab_deai_*）保留。
 .db-backup/
+backups/
 backend/scripts/ab_out/
 backend/scripts/ch36_test.txt
 backend/scripts/ch36_v2.txt
