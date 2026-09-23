@@ -24,7 +24,7 @@ class WritingLog(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     date: Mapped[datetime.date] = mapped_column(Date, nullable=False, index=True)
     chars_written: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
