@@ -53,8 +53,9 @@ export function useWorldDeskData(novelId: string) {
       },
     )
     // 实际章节数：主应用章节数据（删章后 total_chapters 会陈旧，不直接用）
+    // 只为取 length，别默认带正文：那会把全书正文整本传过来（最大一本 114KB），这里一个字不读
     import("../../../lib/api/chapters")
-      .then(({ listChapters }) => listChapters(Number(novelId)))
+      .then(({ listChapters }) => listChapters(Number(novelId), { withContent: false }))
       .then((chs) => { if (!cancelled) setData((prev) => ({ ...prev, actualTotal: chs.length })) })
       .catch(() => {})
     return () => { cancelled = true }
