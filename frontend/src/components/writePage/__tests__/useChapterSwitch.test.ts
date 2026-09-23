@@ -1,17 +1,23 @@
 import { act, renderHook } from '@testing-library/react';
+import { toast } from 'sonner';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EditorInstance } from 'novel';
 
-import { updateChapterContent } from '../../../lib/api';
+import { ApiError, updateChapterContent } from '../../../lib/api';
+import { resetVersions } from '../contentVersions';
+import { readDraft, writeDraft } from '../draftStore';
 import { useChapterSwitch } from '../useChapterSwitch';
 
-vi.mock('../../../lib/api', () => ({
+// 只替换请求函数，其它导出（ApiError）保持真实：409 分支要 instanceof ApiError
+vi.mock('../../../lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/api')>()),
   updateChapterContent: vi.fn(() => Promise.resolve()),
 }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), dismiss: vi.fn() } }));
 
 const chapters = [
-  { id: 1, story_id: 10, volume_id: 1, chapter_number: 1, title: '第一章', novel_content: '<p>old</p>', created_at: '', messages: [], images: [] },
-  { id: 2, story_id: 10, volume_id: 1, chapter_number: 2, title: '第二章', novel_content: '<p>next</p>', created_at: '', messages: [], images: [] },
+  { id: 1, story_id: 10, volume_id: 1, chapter_number: 1, title: '第一章', novel_content: '<p>old</p>', content_version: 7, created_at: '', messages: [], images: [] },
+  { id: 2, story_id: 10, volume_id: 1, chapter_number: 2, title: '第二章', novel_content: '<p>next</p>', content_version: 3, created_at: '', messages: [], images: [] },
 ];
 
 function createOptions(html = '<p></p>') {
@@ -28,16 +34,25 @@ function createOptions(html = '<p></p>') {
     editorScrollRef: { current: null },
     setCurrentId: vi.fn(),
     setChapters: vi.fn(),
+    chapters,
     setWordCount: vi.fn(),
     onBeforeSwitch: vi.fn(),
     onDraftChange: vi.fn(),
     onCurrentChapterChange: vi.fn(),
+    onSaveStateChange: vi.fn(),
     externalChapterId: 1,
   };
 }
 
 describe('useChapterSwitch', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    resetVersions();
+    vi.mocked(updateChapterContent).mockImplementation(() =>
+      Promise.resolve({ ok: true, saved_at: '', content_version: 8 }),
+    );
+  });
 
   it('persists an empty document before switching chapters', () => {
     const options = createOptions();
@@ -45,7 +60,7 @@ describe('useChapterSwitch', () => {
 
     act(() => result.current.switchChapter(2));
 
-    expect(updateChapterContent).toHaveBeenCalledWith(1, '<p></p>');
+    expect(updateChapterContent).toHaveBeenCalledWith(1, '<p></p>', { keepalive: undefined, baseVersion: 7 });
     expect(options.onDraftChange).toHaveBeenCalledWith(1, '<p></p>');
   });
 
@@ -55,6 +70,260 @@ describe('useChapterSwitch', () => {
 
     unmount();
 
-    expect(updateChapterContent).toHaveBeenCalledWith(1, '<p>latest</p>', { keepalive: true });
+    expect(updateChapterContent).toHaveBeenCalledWith(1, '<p>latest</p>', { keepalive: true, baseVersion: 7 });
+  });
+
+  it('连续输入不停顿时，maxWait(5s) 内至少落库一次', async () => {
+    vi.useFakeTimers();
+    try {
+      const options = createOptions('<p>t</p>');
+      const { result } = renderHook(() => useChapterSwitch(options));
+
+      // 每 600ms 敲一次：永远攒不满 1s 静默窗口，纯 trailing 防抖会一直不保存
+      for (let i = 0; i < 10; i += 1) {
+        // 注意用块体：debouncedSave 返回 promise，直接返回会让 act 变成 async act
+        act(() => {
+          result.current.debouncedSave(1, `<p>${i}</p>`);
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(600);
+        });
+      }
+
+      expect(updateChapterContent).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('pagehide 时以 keepalive 立即保存', () => {
+    const options = createOptions('<p>latest</p>');
+    renderHook(() => useChapterSwitch(options));
+
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+
+    expect(updateChapterContent).toHaveBeenCalledWith(1, '<p>latest</p>', { keepalive: true, baseVersion: 7 });
+  });
+
+  it('切后台（visibilitychange→hidden）时立即保存', () => {
+    const options = createOptions('<p>latest</p>');
+    renderHook(() => useChapterSwitch(options));
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    expect(updateChapterContent).toHaveBeenCalledWith(1, '<p>latest</p>', { keepalive: true, baseVersion: 7 });
+
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+  });
+
+  it('同内容多次退出事件只发一次请求（去重）', () => {
+    const options = createOptions('<p>latest</p>');
+    renderHook(() => useChapterSwitch(options));
+
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+      window.dispatchEvent(new Event('pagehide'));
+      window.dispatchEvent(new Event('pagehide'));
+    });
+
+    expect(updateChapterContent).toHaveBeenCalledTimes(1);
+  });
+
+  it('保存成功清除本地草稿', async () => {
+    const options = createOptions('<p>x</p>');
+    const { result } = renderHook(() => useChapterSwitch(options));
+
+    act(() => {
+      result.current.debouncedSave(1, '<p>x</p>');
+    });
+    await act(async () => {
+      await result.current.debouncedSave.flush();
+    });
+
+    expect(updateChapterContent).toHaveBeenCalledWith(1, '<p>x</p>', { keepalive: undefined, baseVersion: 7 });
+    expect(readDraft(1)).toBeNull();
+  });
+
+  it('保存失败保留本地草稿', async () => {
+    vi.mocked(updateChapterContent).mockImplementation(() => Promise.reject(new Error('network')));
+    const options = createOptions('<p>y</p>');
+    const { result } = renderHook(() => useChapterSwitch(options));
+
+    act(() => {
+      result.current.debouncedSave(1, '<p>y</p>');
+    });
+    await act(async () => {
+      await result.current.debouncedSave.flush();
+    });
+
+    expect(readDraft(1)?.html).toBe('<p>y</p>');
+  });
+
+  it('退出 flush 也会先写本地草稿', () => {
+    const options = createOptions('<p>bye</p>');
+    renderHook(() => useChapterSwitch(options));
+
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+
+    expect(readDraft(1)?.html).toBe('<p>bye</p>');
+  });
+
+  // 遗留草稿 = 上次会话保存失败留下的、用户还没决定要不要恢复的内容。
+  // 用户一个字没敲就关页/切章时，不能拿编辑器里那版旧稿去顶掉它。
+  describe('不动用户还没处理的遗留草稿', () => {
+    it('没输入过就关页：草稿原样保留', () => {
+      writeDraft(1, '<p>断网时写的新内容</p>');
+      const options = createOptions('<p>服务端旧稿</p>');
+      const { unmount } = renderHook(() => useChapterSwitch(options));
+
+      unmount();
+
+      expect(readDraft(1)?.html).toBe('<p>断网时写的新内容</p>');
+    });
+
+    it('没输入过就切章：草稿既不被覆盖也不被清掉', async () => {
+      writeDraft(1, '<p>断网时写的新内容</p>');
+      const options = createOptions('<p>服务端旧稿</p>');
+      const { result } = renderHook(() => useChapterSwitch(options));
+
+      await act(async () => {
+        await result.current.switchChapter(2);
+      });
+
+      expect(readDraft(1)?.html).toBe('<p>断网时写的新内容</p>');
+    });
+
+    it('用户敲过字后，退出 flush 仍以新内容为准', () => {
+      writeDraft(1, '<p>更早的遗留草稿</p>');
+      const options = createOptions('<p>刚敲的新内容</p>');
+      const { result, unmount } = renderHook(() => useChapterSwitch(options));
+
+      act(() => result.current.debouncedSave(1, '<p>刚敲的新内容</p>'));
+      unmount();
+
+      expect(readDraft(1)?.html).toBe('<p>刚敲的新内容</p>');
+    });
+  });
+
+  // 服务端乐观锁：客户端保存带「我这一版是服务端第几版」，对不上就 409 且服务端一个字不写。
+  // 这是本机三层兜底挡不住的那类覆盖——另一个标签页/另一台设备刚写进去的新内容。
+  describe('正文乐观锁（content_version）', () => {
+    it('章节列表带来的版本成为本次保存的 base_version', async () => {
+      const options = createOptions('<p>z</p>');
+      const { result } = renderHook(() => useChapterSwitch(options));
+
+      act(() => {
+        result.current.debouncedSave(1, '<p>z</p>');
+      });
+      await act(async () => {
+        await result.current.debouncedSave.flush();
+      });
+
+      expect(updateChapterContent).toHaveBeenCalledWith(1, '<p>z</p>', { keepalive: undefined, baseVersion: 7 });
+    });
+
+    it('保存响应里的新版本记回账本，下一次保存带上它', async () => {
+      vi.mocked(updateChapterContent).mockImplementation(() =>
+        Promise.resolve({ ok: true, saved_at: '', content_version: 42 }),
+      );
+      const options = createOptions('<p>z</p>');
+      const { result } = renderHook(() => useChapterSwitch(options));
+
+      act(() => {
+        result.current.debouncedSave(1, '<p>z1</p>');
+      });
+      await act(async () => {
+        await result.current.debouncedSave.flush();
+      });
+      act(() => {
+        result.current.debouncedSave(1, '<p>z2</p>');
+      });
+      await act(async () => {
+        await result.current.debouncedSave.flush();
+      });
+
+      // 第二次必须用服务端刚给的新版本，否则每次保存都会自撞 409
+      expect(vi.mocked(updateChapterContent).mock.calls[1][2]).toEqual({ keepalive: undefined, baseVersion: 42 });
+    });
+
+    it('409 时不重试、状态切 conflict、本地草稿保留', async () => {
+      vi.mocked(updateChapterContent).mockImplementation(() =>
+        Promise.reject(new ApiError(409, 'conflict', '这一章已在别处被修改')),
+      );
+      const options = createOptions('<p>我的新内容</p>');
+      const { result } = renderHook(() => useChapterSwitch(options));
+
+      act(() => {
+        result.current.debouncedSave(1, '<p>我的新内容</p>');
+      });
+      await act(async () => {
+        await result.current.debouncedSave.flush();
+      });
+
+      // 过期令牌重发必然还冲突：只发一次，不刷屏
+      expect(updateChapterContent).toHaveBeenCalledTimes(1);
+      expect(options.onSaveStateChange).toHaveBeenCalledWith('conflict');
+      expect(readDraft(1)?.html).toBe('<p>我的新内容</p>');
+    });
+
+    it('冲突提示里的「保留我的版本」丢掉令牌重发（以本地为准）', async () => {
+      vi.mocked(updateChapterContent).mockImplementationOnce(() =>
+        Promise.reject(new ApiError(409, 'conflict', '这一章已在别处被修改')),
+      );
+      const options = createOptions('<p>我的新内容</p>');
+      const { result } = renderHook(() => useChapterSwitch(options));
+
+      act(() => {
+        result.current.debouncedSave(1, '<p>我的新内容</p>');
+      });
+      await act(async () => {
+        await result.current.debouncedSave.flush();
+      });
+
+      const call = vi.mocked(toast.error).mock.calls.at(-1);
+      const action = (call?.[1] as { action?: { onClick: () => void } } | undefined)?.action;
+      expect(action).toBeTruthy();
+      await act(async () => {
+        action!.onClick();
+        await Promise.resolve();
+      });
+
+      // 第二次请求不带 base_version = 服务端按无条件覆盖处理；正文仍是本地这一版
+      expect(vi.mocked(updateChapterContent).mock.calls[1]).toEqual([
+        1,
+        '<p>我的新内容</p>',
+        { keepalive: undefined, baseVersion: undefined },
+      ]);
+    });
+
+    it('切章时 409：提示里重发的是被切走那一章的正文', async () => {
+      vi.mocked(updateChapterContent).mockImplementation(() =>
+        Promise.reject(new ApiError(409, 'conflict', '这一章已在别处被修改')),
+      );
+      const options = createOptions('<p>第一章最后一句</p>');
+      const { result } = renderHook(() => useChapterSwitch(options));
+
+      await act(async () => {
+        await result.current.switchChapter(2);
+      });
+
+      const call = vi.mocked(toast.error).mock.calls.at(-1);
+      const action = (call?.[1] as { action?: { onClick: () => void } } | undefined)?.action;
+      await act(async () => {
+        action!.onClick();
+        await Promise.resolve();
+      });
+
+      // 若这里存的是切换后的编辑器内容，就会把第二章正文写进第一章
+      expect(vi.mocked(updateChapterContent).mock.calls.at(-1)?.[0]).toBe(1);
+      expect(vi.mocked(updateChapterContent).mock.calls.at(-1)?.[1]).toBe('<p>第一章最后一句</p>');
+    });
   });
 });
