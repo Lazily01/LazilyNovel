@@ -22,7 +22,6 @@ from shared.models.chapter import Chapter
 from shared.models.story import Story, Volume
 from shared.models.user import User
 from app.services import blueprint_service, story_service
-from app.services.chapter_text import count_content_words
 
 from app.routers.stories._router import logger, router  # noqa: F401  (router 供装饰器使用)
 
@@ -178,7 +177,8 @@ async def _do_import_ebook(
     from app.services.ebook_parser import parse_ebook
 
     try:
-        parsed = parse_ebook(data, suffix)
+        # 解 epub/mobi = 解压 + 正则清洗 + 结构拆章，全程同步重活，放线程池
+        parsed = await _asyncio.to_thread(parse_ebook, data, suffix)
     except (ValueError, _zipfile.BadZipFile) as exc:
         raise BadRequest(f"无法解析电子书：{exc}") from exc
     except Exception as exc:
@@ -244,6 +244,8 @@ async def _import_chapters(
     """建库核心：章节列表 + 元信息 → Story/Volume/Chapters → 可选后台同步记忆。
 
     txt（正则拆章）与电子书（结构拆章）汇入同一条建库链路，下游无感知。
+    建库本身是纯同步重活（几百上千次 INSERT + 逐章 HTML 转义 + 蓝图骨架），
+    放线程池跑；这里只留元信息兜底与后台任务触发。
     """
     # 元信息自动填充：用户未填的字段，用从正文提取的值兜底
     extracted_title = metadata.get("title", "")
@@ -267,6 +269,35 @@ async def _import_chapters(
         description = "\n".join(desc_parts)[:2000]
 
     # 创建 Story（长短篇按拆章结果自动判定：软阈值，结构建议）
+    payload, graph_story_id = await _asyncio.to_thread(
+        _build_story_tree,
+        db, user, chapters_raw, title, description, genre, era, outline, bible,
+    )
+
+    if not build_graph:
+        return {**payload, "graph_building": False}
+
+    async def _build_graph_background():
+        from app.services import memory_facts
+
+        task_id, err = await memory_facts.start_fact_extraction(graph_story_id, force=False)
+        if task_id:
+            logger.info("导入后事实抽取已启动 story_id=%s task_id=%s", graph_story_id, task_id)
+        else:
+            logger.info("导入后事实抽取跳过 story_id=%s: %s", graph_story_id, err)
+
+    spawn(_build_graph_background())
+    return {**payload, "graph_building": True}
+
+
+def _build_story_tree(
+    db, user, chapters_raw: list[dict], title: str, description: str,
+    genre: str, era: str, outline: str, bible: dict | None,
+) -> tuple[dict, int]:
+    """同步建库：Story / 圣经 / 大纲 / Volume / Chapter 全量落库 + 蓝图骨架。
+
+    返回 (序列化后的故事 + 章节/卷计数, story_id)。只在 to_thread 里调用。
+    """
     _total_chars = sum(len(str(ch.get("content") or "")) for ch in chapters_raw)
     _detected_lt = story_service.detect_length_type(_total_chars, len(chapters_raw))
     story = Story(
@@ -365,7 +396,6 @@ async def _import_chapters(
             title=_clean_import_title(ch["title"]),
             novel_content=_text_to_html(ch["content"]),
             content_source="import",
-            word_count=count_content_words(ch["content"]),
         )
         db.add(chapter)
         chapter_meta.append({
@@ -404,34 +434,12 @@ async def _import_chapters(
     db.commit()
     db.refresh(story)
 
-    # 后台触发图谱构建（可选，会消耗 LLM token）
-    if not build_graph:
-        return {
-            **story_service.serialize_story(story),
-            "chapter_count": len(chapters_raw),
-            "volume_count": len(volume_groups),
-            "graph_building": False,
-        }
-
-    bg_story_id = story.id
-
-    async def _build_graph_background():
-        from app.services import memory_facts
-
-        task_id, err = await memory_facts.start_fact_extraction(bg_story_id, force=False)
-        if task_id:
-            logger.info("导入后事实抽取已启动 story_id=%s task_id=%s", bg_story_id, task_id)
-        else:
-            logger.info("导入后事实抽取跳过 story_id=%s: %s", bg_story_id, err)
-
-    spawn(_build_graph_background())
-
-    return {
+    payload = {
         **story_service.serialize_story(story),
         "chapter_count": len(chapters_raw),
         "volume_count": len(volume_groups),
-        "graph_building": True,
     }
+    return payload, story.id
 
 
 @router.post("/{story_id}/reformat")

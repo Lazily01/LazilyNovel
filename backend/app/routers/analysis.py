@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import html as _html
 import re
 
@@ -17,6 +18,7 @@ from app.deps import get_current_user, get_db, get_owned_chapter, get_owned_stor
 from shared.models.chapter import Chapter
 from shared.models.story import Story
 from app.services import memory_facts
+from app.services.chapter_text import count_content_words
 from app.services.text_model import TextModelConfig
 
 router = APIRouter(prefix="/api/stories", tags=["analysis"], dependencies=[Depends(get_current_user)])
@@ -68,6 +70,45 @@ class WritingContextResponse(BaseModel):
     pending_foreshadowing: list[PendingForeshadowingOut] = Field(default_factory=list)
 
 
+def _collect_writing_context(story_id: int, chapter_number: int) -> list[dict]:
+    """取最近章节元信息，并挂上已生成的章节摘要。同步函数，只在 to_thread 里调用。"""
+    from app.core.database import SessionLocal
+    from app.models.analysis_result import AnalysisResult
+    from app.services.writing_context import collect_recent_chapters
+
+    with SessionLocal() as db:
+        chapters = (
+            db.query(Chapter)
+            .filter(Chapter.story_id == story_id)
+            .order_by(Chapter.chapter_number)
+            .all()
+        )
+        recent = collect_recent_chapters(chapter_number, chapters)
+
+        # 已生成的章节摘要（analysis_type=chapter_summary，按章节号索引）
+        summaries: dict[int, str] = {}
+        summary_records = (
+            db.query(AnalysisResult)
+            .filter(
+                AnalysisResult.story_id == story_id,
+                AnalysisResult.analysis_type == "chapter_summary",
+                AnalysisResult.chapter_id.isnot(None),
+            )
+            .all()
+        )
+        for rec in summary_records:
+            if rec.chapter_id is not None and rec.summary:
+                summaries[rec.chapter_id] = rec.summary
+
+    # 把已生成摘要挂到对应章节（按 chapter_number 反查 chapter_id）
+    chapter_id_by_number = {c.chapter_number: c.id for c in chapters}
+    for r in recent:
+        cid = chapter_id_by_number.get(r["chapter_number"])
+        if cid is not None and cid in summaries:
+            r["summary"] = summaries[cid]
+    return recent
+
+
 @chapter_router.get("/{chapter_id}/writing-context", response_model=WritingContextResponse)
 async def chapter_writing_context(
     chapter: Chapter = Depends(get_owned_chapter),
@@ -81,42 +122,14 @@ async def chapter_writing_context(
     """
     from app.services.writing_context import (
         annotate_foreshadowing_age,
-        collect_recent_chapters,
         pick_current_characters,
     )
 
-    # 最近3章（按章节号升序取当前章之前的）
-    chapters = (
-        db.query(Chapter)
-        .filter(Chapter.story_id == chapter.story_id)
-        .order_by(Chapter.chapter_number)
-        .all()
+    # 全书章节 + 全书章节摘要两次全表读（都含正文/长文本）+ 匹配：切章时每章都打
+    # 一次这个接口，同步读落在事件循环里就是「每次切章都卡一下」，放线程池。
+    recent = await asyncio.to_thread(
+        _collect_writing_context, chapter.story_id, chapter.chapter_number or 0
     )
-    recent = collect_recent_chapters(chapter.chapter_number or 0, chapters)
-
-    # 已生成的章节摘要（analysis_type=chapter_summary，按章节号索引）
-    from app.models.analysis_result import AnalysisResult
-
-    summaries: dict[int, str] = {}
-    summary_records = (
-        db.query(AnalysisResult)
-        .filter(
-            AnalysisResult.story_id == chapter.story_id,
-            AnalysisResult.analysis_type == "chapter_summary",
-            AnalysisResult.chapter_id.isnot(None),
-        )
-        .all()
-    )
-    for rec in summary_records:
-        if rec.chapter_id is not None and rec.summary:
-            summaries[rec.chapter_id] = rec.summary
-
-    # 把已生成摘要挂到对应章节（按 chapter_number 反查 chapter_id）
-    chapter_id_by_number = {c.chapter_number: c.id for c in chapters}
-    for r in recent:
-        cid = chapter_id_by_number.get(r["chapter_number"])
-        if cid is not None and cid in summaries:
-            r["summary"] = summaries[cid]
 
     # 图谱数据（world_state 带 60s 缓存，避免每次切章重复检索）
     state = await memory_facts.get_story_world_state(chapter.story_id)
@@ -144,96 +157,135 @@ class SummarizeRecentResponse(BaseModel):
     summaries: list[RecentChapterOut] = Field(default_factory=list)
 
 
+def _load_summarize_targets(story_id: int, chapter_ids: list[int]) -> list[dict]:
+    """要生成摘要的章节：正文去标签并截到 3000 字，顺手带上已生成的摘要。
+
+    同步函数，只在 to_thread 里调用——整章正文的读、去标签、数字数都在库里线程里做完，
+    不让事件循环跟着正文长度一起卡。
+    """
+    from app.core.database import SessionLocal
+    from app.models.analysis_result import AnalysisResult
+
+    db = SessionLocal()
+    try:
+        chapters = (
+            db.query(Chapter)
+            .filter(Chapter.story_id == story_id, Chapter.id.in_(chapter_ids))
+            .order_by(Chapter.chapter_number)
+            .all()
+        )
+        if not chapters:
+            return []
+
+        # 同一章可能有多条摘要（历史重复生成）：取最早那条，与原 `.first()` 同口径
+        cached: dict[int, str] = {}
+        rows = (
+            db.query(AnalysisResult)
+            .filter(
+                AnalysisResult.story_id == story_id,
+                AnalysisResult.chapter_id.in_([ch.id for ch in chapters]),
+                AnalysisResult.analysis_type == "chapter_summary",
+            )
+            .order_by(AnalysisResult.id)
+            .all()
+        )
+        for row in rows:
+            if row.summary:
+                cached.setdefault(row.chapter_id, row.summary)
+
+        return [
+            {
+                "id": ch.id,
+                "chapter_number": ch.chapter_number,
+                "title": ch.title or f"第{ch.chapter_number}章",
+                "word_count": count_content_words(ch.novel_content),
+                "content": _strip_html(ch.novel_content or "")[:3000],
+                "cached_summary": cached.get(ch.id),
+            }
+            for ch in chapters
+        ]
+    finally:
+        db.close()
+
+
+def _save_chapter_summary(story_id: int, chapter_id: int, summary: str) -> None:
+    """摘要落库复用。同步函数，只在 to_thread 里调用。"""
+    from app.core.database import SessionLocal
+    from app.models.analysis_result import AnalysisResult
+
+    db = SessionLocal()
+    try:
+        db.add(
+            AnalysisResult(
+                story_id=story_id,
+                chapter_id=chapter_id,
+                analysis_type="chapter_summary",
+                summary=summary[:1000],
+                findings_count=0,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
 @chapter_router.post("/{chapter_id}/writing-context/summarize", response_model=SummarizeRecentResponse)
 async def summarize_recent_chapters(
     body: SummarizeRecentRequest,
     chapter: Chapter = Depends(get_owned_chapter),
     cfg: TextModelConfig = Depends(get_text_config),
-    db: Session = Depends(get_db),
 ):
     """按需生成最近章节的 LLM 摘要，存入 AnalysisResult 表复用。
 
     仅当用户主动点击「生成摘要」时调用（成本透明，不自动跑）。
     摘要缓存：同一章节已生成过则直接复用，不重复消耗 token。
     """
-    from app.models.analysis_result import AnalysisResult
     from app.services.text_model import complete_chat
 
-    chapters = (
-        db.query(Chapter)
-        .filter(Chapter.story_id == chapter.story_id, Chapter.id.in_(body.chapter_ids))
-        .order_by(Chapter.chapter_number)
-        .all()
-    )
-    if not chapters:
+    targets = await asyncio.to_thread(_load_summarize_targets, chapter.story_id, body.chapter_ids)
+    if not targets:
         from app.exceptions import BadRequest
         raise BadRequest("未找到指定章节")
 
     results: list[RecentChapterOut] = []
-    for ch in chapters:
+    for target in targets:
         # 已生成过 → 直接复用
-        existing = (
-            db.query(AnalysisResult)
-            .filter(
-                AnalysisResult.story_id == chapter.story_id,
-                AnalysisResult.chapter_id == ch.id,
-                AnalysisResult.analysis_type == "chapter_summary",
+        summary = target["cached_summary"]
+        if summary is None:
+            # 生成摘要：每章一次小调用（正文截断到 3000 字控制成本）
+            prompt = (
+                "请用 2-3 句话概括以下小说章节发生了什么，"
+                "包括：主要事件、涉及角色、留下的悬念。"
+                "直接输出摘要内容，不要任何前缀。\n\n"
+                f"章节标题：{target['title']}\n\n"
+                f"章节正文：\n{target['content']}"
             )
-            .first()
-        )
-        if existing and existing.summary:
-            results.append(
-                RecentChapterOut(
-                    chapter_number=ch.chapter_number,
-                    title=ch.title or f"第{ch.chapter_number}章",
-                    word_count=len(_strip_html(ch.novel_content or "")),
-                    summary=existing.summary,
+            try:
+                summary = await complete_chat(
+                    [
+                        {"role": "system", "content": "你是资深小说编辑，擅长写简洁有信息量的章节摘要。"},
+                        {"role": "user", "content": prompt},
+                    ],
+                    cfg,
+                    timeout=60,
+                    max_tokens=300,
                 )
-            )
-            continue
+                summary = (summary or "").strip()
+            except Exception as exc:
+                logger.warning("章节摘要生成失败 chapter_id=%s: %s", target["id"], exc)
+                summary = ""
 
-        # 生成摘要：每章一次小调用（正文截断到 3000 字控制成本）
-        plain = _strip_html(ch.novel_content or "")
-        content = plain[:3000]
-        prompt = (
-            "请用 2-3 句话概括以下小说章节发生了什么，"
-            "包括：主要事件、涉及角色、留下的悬念。"
-            "直接输出摘要内容，不要任何前缀。\n\n"
-            f"章节标题：{ch.title or f'第{ch.chapter_number}章'}\n\n"
-            f"章节正文：\n{content}"
-        )
-        try:
-            summary = await complete_chat(
-                [
-                    {"role": "system", "content": "你是资深小说编辑，擅长写简洁有信息量的章节摘要。"},
-                    {"role": "user", "content": prompt},
-                ],
-                cfg,
-                timeout=60,
-                max_tokens=300,
-            )
-            summary = (summary or "").strip()
-        except Exception as exc:
-            logger.warning("章节摘要生成失败 chapter_id=%s: %s", ch.id, exc)
-            summary = ""
-
-        if summary:
-            # 落库复用
-            db.add(
-                AnalysisResult(
-                    story_id=chapter.story_id,
-                    chapter_id=ch.id,
-                    analysis_type="chapter_summary",
-                    summary=summary[:1000],
-                    findings_count=0,
+            if summary:
+                # 落库复用
+                await asyncio.to_thread(
+                    _save_chapter_summary, chapter.story_id, target["id"], summary
                 )
-            )
-        db.commit()
+
         results.append(
             RecentChapterOut(
-                chapter_number=ch.chapter_number,
-                title=ch.title or f"第{ch.chapter_number}章",
-                word_count=len(plain),
+                chapter_number=target["chapter_number"],
+                title=target["title"],
+                word_count=target["word_count"],
                 summary=summary,
             )
         )
@@ -249,6 +301,65 @@ class CharacterSnapshotResponse(BaseModel):
     relationships: list[dict] = Field(default_factory=list)
     key_events: list[str] = Field(default_factory=list)
     pending_foreshadowing: list[str] = Field(default_factory=list)
+
+
+def _find_last_appearance(story_id: int, name: str) -> tuple[int | None, str]:
+    """倒序找角色最后一次出场：返回（章号，前后文摘录）。同步函数，只在 to_thread 里调用。"""
+    from app.core.database import SessionLocal
+
+    with SessionLocal() as db:
+        chapters = (
+            db.query(Chapter)
+            .filter(Chapter.story_id == story_id)
+            .order_by(Chapter.chapter_number.desc())
+            .all()
+        )
+        for ch in chapters:
+            plain = _strip_html(ch.novel_content or "")
+            if name in plain:
+                idx = plain.find(name)
+                if idx == -1:
+                    return ch.chapter_number, ""
+                start = max(0, idx - 60)
+                return (
+                    ch.chapter_number,
+                    plain[start:idx + len(name) + 60].replace("\n", " "),
+                )
+    return None, ""
+
+
+def _match_character_presence(
+    story_id: int, characters: list[dict],
+) -> tuple[list[dict], int | None]:
+    """每个角色最后一次出场的章节号。同步函数，只在 to_thread 里调用。"""
+    from app.core.database import SessionLocal
+
+    with SessionLocal() as db:
+        chapters = (
+            db.query(Chapter)
+            .filter(Chapter.story_id == story_id)
+            .order_by(Chapter.chapter_number.desc())
+            .all()
+        )
+        # 预处理章节正文（倒序），后续在内存中匹配角色名
+        chapter_texts = [
+            (ch.chapter_number, _strip_html(ch.novel_content or ""))
+            for ch in chapters
+        ]
+        current_chapter = chapters[0].chapter_number if chapters else None
+
+    result: list[dict] = []
+    for char in characters:
+        name = char.get("name", "")
+        if not name or len(name) < 2:
+            continue
+        last_chapter: int | None = None
+        for chapter_num, text in chapter_texts:
+            if name in text:
+                last_chapter = chapter_num
+                break
+        result.append({"name": name, "last_chapter": last_chapter})
+    return result, current_chapter
 
 
 @router.get("/{story_id}/character-snapshot", response_model=CharacterSnapshotResponse)
@@ -267,24 +378,10 @@ async def character_snapshot(
         from app.exceptions import BadRequest
         raise BadRequest("角色名不能为空")
 
-    # 最后一次出场：倒序找角色名
-    chapters = (
-        db.query(Chapter)
-        .filter(Chapter.story_id == story.id)
-        .order_by(Chapter.chapter_number.desc())
-        .all()
+    # 最后一次出场：倒序扫全书正文（含 strip 标签，长篇 MB 级 CPU）→ 线程池
+    last_chapter, last_appearance = await asyncio.to_thread(
+        _find_last_appearance, story.id, name
     )
-    last_chapter: int | None = None
-    last_appearance = ""
-    for ch in chapters:
-        plain = _strip_html(ch.novel_content or "")
-        if name in plain:
-            last_chapter = ch.chapter_number
-            idx = plain.find(name)
-            if idx != -1:
-                start = max(0, idx - 60)
-                last_appearance = plain[start:idx + len(name) + 60].replace("\n", " ")
-            break
 
     relationships = await memory_facts.get_character_relationships(story.id, name)
     events_search = await memory_facts.search_graph(story.id, f"{name} 事件 经历 遭遇", num_results=10)
@@ -323,30 +420,9 @@ async def character_presence(
     用于分析页面的「角色消失预警」：某角色上次出场是几章前。
     一次查询所有章节正文 + 内存匹配角色名，避免 N 次 character-snapshot 调用。
     """
-    chapters = (
-        db.query(Chapter)
-        .filter(Chapter.story_id == story.id)
-        .order_by(Chapter.chapter_number.desc())
-        .all()
-    )
-    # 预处理章节正文（倒序），后续在内存中匹配角色名
-    chapter_texts = [
-        (ch.chapter_number, _strip_html(ch.novel_content or ""))
-        for ch in chapters
-    ]
-    current_chapter = chapters[0].chapter_number if chapters else None
-
     characters = await memory_facts.get_all_characters(story.id)
-    result: list[CharacterPresenceItem] = []
-    for char in characters:
-        name = char.get("name", "")
-        if not name or len(name) < 2:
-            continue
-        last_chapter: int | None = None
-        for chapter_num, text in chapter_texts:
-            if name in text:
-                last_chapter = chapter_num
-                break
-        result.append(CharacterPresenceItem(name=name, last_chapter=last_chapter))
-
+    # 全书正文 strip + 角色×章节交叉匹配（N 角色 × M 章在 MB 级文本上扫）→ 线程池
+    result, current_chapter = await asyncio.to_thread(
+        _match_character_presence, story.id, characters
+    )
     return CharacterPresenceResponse(characters=result, current_chapter=current_chapter)

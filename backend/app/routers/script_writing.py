@@ -244,6 +244,86 @@ def validate_outline(story: Story = Depends(get_owned_story), db: Session = Depe
     return script_quality.validate_outline(outline)
 
 
+def _write_script_progress(story_id: int, value: int) -> None:
+    """进度锚点落库。同步函数，只在 to_thread 里调用。"""
+    from app.core.database import SessionLocal
+
+    with SessionLocal() as _db:
+        _row = _db.query(ScriptOutline).filter(ScriptOutline.story_id == story_id).first()
+        if _row is not None:
+            _row.progress = max(_row.progress or 0, value)
+            _db.commit()
+
+
+def _save_script_outline(story_id: int, data: dict) -> None:
+    """骨架五件套落盘（含剧名兜底）。同步函数，只在 to_thread 里调用。"""
+    from app.core.database import SessionLocal
+
+    with SessionLocal() as sdb:
+        story_row = sdb.get(Story, story_id)
+        if story_row is not None and story_row.title == "未命名短剧" and data.get("source"):
+            story_row.title = str(data["source"])[:255]
+        row = sdb.query(ScriptOutline).filter(ScriptOutline.story_id == story_id).first()
+        if row is not None:
+            row.outline = json.dumps(data, ensure_ascii=False)
+            row.progress = 100
+            sdb.commit()
+
+
+def _collect_source_material(source_id: int, user_id: int) -> str:
+    """改编原料：源作品简介 / 角色设定 / 前 10 章摘录。同步函数，只在 to_thread 里调用。
+
+    source_id 来自请求参数，在这里复用「只允许读自己作品」的归属校验。
+    """
+    from app.core.database import SessionLocal
+
+    with SessionLocal() as db:
+        src = db.query(Story).filter(Story.id == source_id, Story.user_id == user_id).first()
+        if src is None:
+            return ""
+        parts = [f"书名：《{src.title}》"]
+        if (src.description or "").strip():
+            parts.append((src.description or "").strip())
+        profiles = (src.character_profiles or "").strip()
+        if profiles:
+            parts.append("【角色设定】\n" + profiles[:1200])
+        src_chapters = (
+            db.query(Chapter)
+            .filter(Chapter.story_id == src.id)
+            .order_by(Chapter.chapter_number)
+            .limit(10)
+            .all()
+        )
+        excerpts = []
+        for ch in src_chapters:
+            plain = html_to_plain(ch.novel_content or "") or ""
+            if not plain.strip():
+                continue
+            excerpts.append(f"【{ch.title or f'第{ch.chapter_number}章'}】\n{plain[:400]}")
+        if excerpts:
+            parts.append("【前若干章摘录】\n" + "\n\n".join(excerpts))
+        return "\n\n".join(p for p in parts if p)
+
+
+def _save_episode_body(story_id: int, ep: int, body: str, to_html) -> None:
+    """把生成的这一集正文落盘到对应章。同步函数，只在 to_thread 里调用。
+
+    to_html 由调用方传入（它自带内容转义逻辑），避免这里重复一份实现。
+    """
+    from app.core.database import SessionLocal
+
+    with SessionLocal() as sdb:
+        ch = (
+            sdb.query(Chapter)
+            .filter(Chapter.story_id == story_id, Chapter.chapter_number == ep)
+            .first()
+        )
+        if ch is not None:
+            ch.novel_content = to_html(body)
+            ch.title = f"第{ep}集"
+            sdb.commit()
+
+
 async def _run_outline_generation(
     cfg: TextModelConfig,
     *,
@@ -261,16 +341,15 @@ async def _run_outline_generation(
     独立于 SSE 响应运行（客户端断开也不中断），事件经 emit(event, data) 输出。
     落盘用独立 Session：请求断开后请求级 db 已关闭。
     """
-    from app.core.database import SessionLocal
 
-    def set_progress(value: int) -> None:
-        """进度锚点落库（任务中心按此显示百分比）。失败不阻塞生成。"""
+    async def set_progress(value: int) -> None:
+        """进度锚点落库（任务中心按此显示百分比）。失败不阻塞生成。
+
+        落库放线程池：生成过程中每输出约 400 字就写一次，同步写落在事件循环里
+        会持续抢占——同一时间用户在页面上的任何请求都要排队等它。
+        """
         try:
-            with SessionLocal() as _db:
-                _row = _db.query(ScriptOutline).filter(ScriptOutline.story_id == story_id).first()
-                if _row is not None:
-                    _row.progress = max(_row.progress or 0, value)
-                    _db.commit()
+            await asyncio.to_thread(_write_script_progress, story_id, value)
         except Exception:
             logger.debug("update script outline progress failed story=%s", story_id, exc_info=True)
         try:
@@ -294,7 +373,7 @@ async def _run_outline_generation(
             # 每 ~400 字检查一次已输出的五件套组件（避免高频扫描长串）
             if len(acc) % 400 < len(delta):
                 done = sum(1 for k in OUTLINE_SECTIONS if f'"{k}"' in acc)
-                set_progress(min(70, 5 + done * 13))
+                await set_progress(min(70, 5 + done * 13))
         return acc
 
     def finalize(raw: dict) -> tuple[dict, dict]:
@@ -312,7 +391,7 @@ async def _run_outline_generation(
         return healed, script_quality.validate_outline(healed)
 
     emit("stage", {"stage": "generating", "text": "正在生成骨架五件套（人物表 / 场景表 / 爽点表 / 分集梗概）…"})
-    set_progress(5)
+    await set_progress(5)
 
     # 第一次生成；上游连接中断（长输出常见）就完整重试一次
     first_prompt = _user_prompt(prompt, genre, episodes, minutes, title_hint, source_desc)
@@ -324,7 +403,7 @@ async def _run_outline_generation(
         acc = await run_once(first_prompt)
 
     # JSON 损坏（多为输出截断）就紧凑重试一次
-    set_progress(75)
+    await set_progress(75)
     try:
         data, report = finalize(_extract_json(acc))
     except BadRequest:
@@ -336,7 +415,7 @@ async def _run_outline_generation(
         data, report = finalize(_extract_json(acc))
 
     # 自愈层没修掉的违规才交给 LLM 逐条修复（一次）
-    set_progress(80)
+    await set_progress(80)
     if not report["passed"]:
         emit("stage", {"stage": "retrying", "text": "质量门未过，按违规逐条修复重试…"})
         acc = await run_once(
@@ -349,17 +428,9 @@ async def _run_outline_generation(
         raise BadRequest(f"大纲未过质量门：{_violations_text(report)}")
 
     emit("stage", {"stage": "saving", "text": "质量门通过，正在写入作品…"})
-    set_progress(95)
+    await set_progress(95)
 
-    with SessionLocal() as sdb:
-        story_row = sdb.get(Story, story_id)
-        if story_row is not None and story_row.title == "未命名短剧" and data.get("source"):
-            story_row.title = str(data["source"])[:255]
-        row = sdb.query(ScriptOutline).filter(ScriptOutline.story_id == story_id).first()
-        if row is not None:
-            row.outline = json.dumps(data, ensure_ascii=False)
-            row.progress = 100
-            sdb.commit()
+    await asyncio.to_thread(_save_script_outline, story_id, data)
     emit("outline", data)
     emit("gates", report)
     emit("done", "")
@@ -389,31 +460,8 @@ async def stream_outline(
     source_desc = ""
     source_id = params.get("sourceStoryId")
     if source_id:
-        # 引用校验（body 参数驱动，无法走路径依赖）：只允许读自己的源作品
-        src = db.query(Story).filter(Story.id == source_id, Story.user_id == user.id).first()
-        if src is not None:
-            parts = [f"书名：《{src.title}》"]
-            if (src.description or "").strip():
-                parts.append((src.description or "").strip())
-            profiles = (src.character_profiles or "").strip()
-            if profiles:
-                parts.append("【角色设定】\n" + profiles[:1200])
-            src_chapters = (
-                db.query(Chapter)
-                .filter(Chapter.story_id == src.id)
-                .order_by(Chapter.chapter_number)
-                .limit(10)
-                .all()
-            )
-            excerpts = []
-            for ch in src_chapters:
-                plain = html_to_plain(ch.novel_content or "") or ""
-                if not plain.strip():
-                    continue
-                excerpts.append(f"【{ch.title or f'第{ch.chapter_number}章'}】\n{plain[:400]}")
-            if excerpts:
-                parts.append("【前若干章摘录】\n" + "\n\n".join(excerpts))
-            source_desc = "\n\n".join(p for p in parts if p)
+        # 读源作品 + 前 10 章正文 + 逐章去标签：同步重活，放线程池
+        source_desc = await asyncio.to_thread(_collect_source_material, source_id, user.id)
 
     async def gen():
         queue: asyncio.Queue = asyncio.Queue()
@@ -476,7 +524,6 @@ async def stream_episode(
     if outline.get("pending"):
         raise BadRequest("骨架尚未生成")
 
-    from app.core.database import SessionLocal
     from app.services.conversation_tools.textutils import _content_to_html
     from app.services.script_writer import generate_episode_with_quality
 
@@ -490,18 +537,12 @@ async def stream_episode(
                     cfg, outline, ep, payload.instruction, on_delta=queue.put_nowait,
                 )
                 holder["body"], holder["report"], holder["revised"] = body, report, revised
-                # 落盘用独立 Session：客户端断开后请求级 db 已关闭
+                # 落盘用独立 Session：客户端断开后请求级 db 已关闭；正文转 HTML + 写库
+                # 是同步重活，放线程池（这一集几千字，转义与写库都不该占事件循环）
                 if body.strip():
-                    with SessionLocal() as sdb:
-                        ch = (
-                            sdb.query(Chapter)
-                            .filter(Chapter.story_id == story_id, Chapter.chapter_number == ep)
-                            .first()
-                        )
-                        if ch is not None:
-                            ch.novel_content = _content_to_html(body.strip())
-                            ch.title = f"第{ep}集"
-                            sdb.commit()
+                    await asyncio.to_thread(
+                        _save_episode_body, story_id, ep, body.strip(), _content_to_html
+                    )
                     # 写后联动世界记忆：后台抽取本集事实进图谱（与 agent 写集一致）
                     spawn(
                         _extract_episode_facts(story_id, ep),

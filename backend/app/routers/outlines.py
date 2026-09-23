@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 
 from fastapi import APIRouter, Depends
@@ -27,6 +28,21 @@ from app.services.text_model import TextModelConfig, complete_chat
 logger = get_logger("routers.outlines")
 
 router = APIRouter(prefix="/api/stories", tags=["outlines"], dependencies=[Depends(get_current_user)])
+
+
+def _save_generated_outline(story_id: int, nodes: list[dict]) -> None:
+    """落库 + 蓝图骨架同步（同步 ORM，由调用方放进线程）。
+
+    用独立 Session：生成期间请求级 session 可能已被 FastAPI 关闭，且线程里不该复用
+    别的线程的 session。
+    """
+    from app.core.database import SessionLocal
+
+    with SessionLocal() as db:
+        story_row = db.get(Story, story_id)
+        story_row.plots = serialize_outline(nodes)
+        db.commit()
+        _sync_blueprint_acts(db, story_id)
 
 
 def _sync_blueprint_acts(db: Session, story_id: int) -> None:
@@ -139,11 +155,8 @@ async def generate_story_outline(
 
     nodes = await generate_outline(story_info, cfg)
 
-    # 保存到大纲字段
-    s = db.get(Story, story.id)
-    s.plots = serialize_outline(nodes)
-    db.commit()
-    _sync_blueprint_acts(db, story.id)
+    # 保存到大纲字段：同步 ORM + 蓝图骨架重建（几十条读写）放线程，别卡住事件循环
+    await asyncio.to_thread(_save_generated_outline, story.id, nodes)
 
     return OutlineGenerateResponse(nodes=nodes)
 
@@ -180,6 +193,31 @@ async def revise_outline(
     return OutlineGenerateResponse(nodes=nodes)
 
 
+def _collect_written_chapters(story_id: int) -> list[str]:
+    """取全书已写章节的「第N章《标题》：前600字」清单。同步函数，只在 to_thread 里调用。"""
+    from app.core.database import SessionLocal
+
+    with SessionLocal() as db:
+        chapters = (
+            db.query(Chapter)
+            .filter(Chapter.story_id == story_id)
+            .order_by(Chapter.chapter_number)
+            .all()
+        )
+        written: list[str] = []
+        for c in chapters:
+            text = (
+                (c.novel_content or "")
+                .replace("<p>", "")
+                .replace("</p>", "\n")
+                .replace("<br>", "\n")
+            )
+            plain = "".join(text.split("\n"))
+            if plain.strip():
+                written.append(f"第{c.chapter_number}章《{c.title or ''}》：{plain[:600]}")
+        return written
+
+
 @router.post("/{story_id}/outline/check", response_model=OutlineCheckResponse)
 async def check_outline(
     story: Story = Depends(get_owned_story),
@@ -201,18 +239,9 @@ async def check_outline(
                 lines.append(f"{indent}- {text[:120]}")
         return "\n".join(lines)[:4000]
 
-    chapters = (
-        db.query(Chapter)
-        .filter(Chapter.story_id == story.id)
-        .order_by(Chapter.chapter_number)
-        .all()
-    )
-    written = []
-    for c in chapters:
-        text = (c.novel_content or "").replace("<p>", "").replace("</p>", "\n").replace("<br>", "\n")
-        plain = "".join(text.split("\n"))
-        if plain.strip():
-            written.append(f"第{c.chapter_number}章《{c.title or ''}》：{plain[:600]}")
+    # 读全书章节（含正文，长篇可达数 MB）+ 逐章去标签是一次重同步读：放线程池，
+    # 别让这次「检查大纲」把同时进行的自动保存/翻页请求全卡住。
+    written = await asyncio.to_thread(_collect_written_chapters, story.id)
     if not written:
         return OutlineCheckResponse(summary="还没有已写正文，无法检查。", issues=[])
 

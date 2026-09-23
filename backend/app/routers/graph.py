@@ -11,6 +11,8 @@
 """
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -38,6 +40,39 @@ def _started(task_id: str | None, err: str) -> dict:
 # ─── 记忆同步（事实抽取） ────────────────────────────
 
 
+def _chapter_number_for_graph(story_id: int, chapter_id: int) -> int | None:
+    """该章章号；章节不存在返回 None，空正文占位章返回 0。同步函数，只在 to_thread 里调用。
+
+    这里要读整行（含正文）才能判空章，正文可能很长，所以不放在事件循环上。
+    """
+    with SessionLocal() as db:
+        chapter = (
+            db.query(Chapter)
+            .filter(Chapter.id == chapter_id, Chapter.story_id == story_id)
+            .first()
+        )
+        if chapter is None:
+            return None
+        if not (chapter.novel_content or "").strip():
+            return 0
+        return chapter.chapter_number
+
+
+def _volume_chapter_bounds(story_id: int, volume_id: int) -> tuple[int, int] | None:
+    """该卷首尾章号（章号序）。无章节返回 None。同步函数，只在 to_thread 里调用。"""
+    with SessionLocal() as db:
+        numbers = [
+            n
+            for (n,) in db.query(Chapter.chapter_number)
+            .filter(Chapter.story_id == story_id, Chapter.volume_id == volume_id)
+            .order_by(Chapter.chapter_number)
+            .all()
+        ]
+    if not numbers:
+        return None
+    return numbers[0], numbers[-1]
+
+
 @router.post("/{story_id}/build-graph")
 async def build_graph(
     story: Story = Depends(get_owned_story),
@@ -58,22 +93,18 @@ async def build_graph_chapter(
     db: Session = Depends(get_db),
 ):
     """单章同步：写完一章后单独重分析（force=True，内容已改必须重抽）。"""
-    chapter = (
-        db.query(Chapter)
-        .filter(Chapter.id == chapter_id, Chapter.story_id == story.id)
-        .first()
-    )
-    if not chapter:
+    chapter_number = await asyncio.to_thread(_chapter_number_for_graph, story.id, chapter_id)
+    if chapter_number is None:
         from app.exceptions import BadRequest
         raise BadRequest("章节不存在")
     # 空章（预建占位/无正文）无事实可抽，直接跳过——避免无意义记忆记录
-    if not (chapter.novel_content or "").strip():
+    if chapter_number == 0:
         return _started(None, "")
 
     task_id, err = await memory_facts.start_fact_extraction(
         story.id,
-        chapter_start=chapter.chapter_number,
-        chapter_end=chapter.chapter_number,
+        chapter_start=chapter_number,
+        chapter_end=chapter_number,
         force=True,
     )
     return _started(task_id, err)
@@ -88,19 +119,14 @@ async def build_graph_volume(
     """按卷同步：只分析该卷下的章节。"""
     from app.exceptions import BadRequest
 
-    chapters = (
-        db.query(Chapter)
-        .filter(Chapter.story_id == story.id, Chapter.volume_id == volume_id)
-        .order_by(Chapter.chapter_number)
-        .all()
-    )
-    if not chapters:
+    bounds = await asyncio.to_thread(_volume_chapter_bounds, story.id, volume_id)
+    if bounds is None:
         raise BadRequest("该卷下没有章节")
 
     task_id, err = await memory_facts.start_fact_extraction(
         story.id,
-        chapter_start=chapters[0].chapter_number,
-        chapter_end=chapters[-1].chapter_number,
+        chapter_start=bounds[0],
+        chapter_end=bounds[1],
         force=False,
     )
     return _started(task_id, err)
@@ -132,6 +158,18 @@ async def build_graph_active(story: Story = Depends(get_owned_story)):
     }
 
 
+def _written_chapter_numbers(story_id: int) -> list[int]:
+    """「写了正文的章节号」——同步 ORM 读，调用方放线程里跑（见下方 to_thread）。"""
+    with SessionLocal() as db:
+        rows = (
+            db.query(Chapter.chapter_number)
+            .filter(Chapter.story_id == story_id, Chapter.novel_content.isnot(None))
+            .order_by(Chapter.chapter_number)
+            .all()
+        )
+    return [r[0] for r in rows if (r[0] or 0) > 0]
+
+
 @router.get("/{story_id}/memory-chain")
 async def memory_chain(story: Story = Depends(get_owned_story)):
     """记忆链健康度（写作页状态行用）：写了几章 / 抽取到几章 / 缺哪些。
@@ -145,14 +183,7 @@ async def memory_chain(story: Story = Depends(get_owned_story)):
     from shared.models.analyzer import AnalyzerChapter
     from src.db.database import async_session
 
-    with SessionLocal() as db:
-        chapters = (
-            db.query(Chapter.chapter_number)
-            .filter(Chapter.story_id == story.id, Chapter.novel_content.isnot(None))
-            .order_by(Chapter.chapter_number)
-            .all()
-        )
-    written = [c[0] for c in chapters if (c[0] or 0) > 0]
+    written = await asyncio.to_thread(_written_chapter_numbers, story.id)
 
     extracted: set[int] = set()
     try:
@@ -191,15 +222,7 @@ async def memory_chain_backfill(story: Story = Depends(get_owned_story)):
     from shared.models.analyzer import AnalyzerChapter
     from src.db.database import async_session
 
-    with SessionLocal() as db:
-        written = [
-            c[0]
-            for c in db.query(Chapter.chapter_number)
-            .filter(Chapter.story_id == story.id, Chapter.novel_content.isnot(None))
-            .order_by(Chapter.chapter_number)
-            .all()
-            if (c[0] or 0) > 0
-        ]
+    written = await asyncio.to_thread(_written_chapter_numbers, story.id)
     extracted: set[int] = set()
     try:
         async with async_session() as session:
