@@ -54,6 +54,12 @@ class EmptyModelResponse(UpstreamError):
     """
 
 
+# 正文预算地板：思考与正文共享 max_tokens，短任务给的 300/600 会被思考整段吃掉。
+# 1500 的来历是实测（火山 coding plan + glm-5.3-flash，真实摘要提示词）：
+# 1024/1200/1536 各 3/3 都能出正文，300/600 必空；取 1500 留出余量。
+_THINKING_TEXT_FLOOR = 1500
+
+
 def _thinking_controllable(cfg: TextModelConfig) -> bool:
     """该端点的模型是否**接受** thinking 控制参数。
 
@@ -78,6 +84,35 @@ def _thinking_injectable(cfg: TextModelConfig) -> bool:
     return True
 
 
+def _thinks_by_default(cfg: TextModelConfig) -> bool:
+    """该端点的模型是否「不要求也先思考」（探测结果，未探测按 False）。
+
+    未探测时按 False —— 不给没证据的端点白涨输出预算。
+    """
+    return resolve_quirk(
+        getattr(cfg, "capabilities", None), cfg.base_url, "thinks_by_default"
+    ) is True
+
+
+def _reserve_text_room(payload: dict, cfg: TextModelConfig, text_budget: int | None) -> None:
+    """给正文留出独立余量 —— 思考与正文共享同一个 max_tokens。
+
+    短任务调用点给的预算很紧（摘要 300、五维打分 600），而**思考没有上限**的模型会先花掉
+    这部分：预算被思考吃光时上游返回的是「200 + 正文为空」，调用方只会看到一个空结果。
+    实测（火山 /api/coding + glm-5.3-flash，该端点关不掉思考、用户思考预算为 0）：
+    真实章节长度的摘要输入下 max_tokens=300/600 拿到空正文，1024~1536 连测 9 次全部正常；
+    而同一端点换成短提示词时 300 也能过 —— 输入越长思考越长，紧预算被吃光是概率问题，
+    不是必然。抬到地板就是把必然失败的面退回到「模型思考异常长时才失败」。
+
+    这里抬的是**上限**不是花费：模型不产出就不计费。思考**有**显式预算上限的调用
+    （tb>0）不经过本函数，那时正文预算本来就独立留好了。真正关掉了思考的调用同样不经过。
+    """
+    if text_budget is None or text_budget >= _THINKING_TEXT_FLOOR:
+        return
+    # 总预算不得超过端点输出上限（防严格网关 400）
+    payload["max_tokens"] = min(_THINKING_TEXT_FLOOR, _output_cap(cfg))
+
+
 def _apply_thinking_policy(
     payload: dict,
     cfg: TextModelConfig,
@@ -93,13 +128,17 @@ def _apply_thinking_policy(
     2. 端点**不能**关思考 → 绝不发 disabled（发了必然 400 + 多轮重试），
        但若协议支持「限定思考预算」仍然显式限定，避免思考无上限膨胀；
     3. anthropic 且用户思考预算 >0 → enabled + 预算，
-       并让 max_tokens 预留出正文的独立余量（思考不能吃掉正文预算）。
+       并让 max_tokens 预留出正文的独立余量（思考不能吃掉正文预算）；
+    4. 思考开着但**没有**预算上限（关不掉、或模型默认思考）→ 正文预算不足地板时抬到地板，
+       否则紧预算会被思考吃光，正文一个 token 都不剩。
     """
     if not _thinking_injectable(cfg):
         payload.pop("thinking", None)
         logger.debug(
             "端点 %s 拒绝一切 thinking 参数，已省略", cfg.display_name or cfg.model
         )
+        if _thinks_by_default(cfg):
+            _reserve_text_room(payload, cfg, max_tokens)
         return
     controllable = _thinking_controllable(cfg)
     if disable_reasoning and controllable:
@@ -117,8 +156,12 @@ def _apply_thinking_policy(
             if max_tokens is not None:
                 # max_tokens 含思考+输出；总额不得超过端点输出上限（防严格网关 400）
                 payload["max_tokens"] = min(max_tokens + tb, _output_cap(cfg))
-        elif controllable:
+            return
+        if controllable:
             payload["thinking"] = {"type": "disabled"}
+            return
+    if _thinks_by_default(cfg):
+        _reserve_text_room(payload, cfg, max_tokens)
 
 
 def _assert_text_yielded(cfg: TextModelConfig, yielded_any: bool) -> None:
@@ -272,7 +315,7 @@ from shared.llm.anthropic_protocol import (
     openai_payload_to_anthropic as _openai_payload_to_anthropic_shared,
 )
 from shared.llm.errors import LLMAuthError, LLMContentBlocked, LLMInvalidParams
-from shared.llm.errors import LLMQuotaError, classify_upstream_failure
+from shared.llm.errors import LLMQuotaError, classify_upstream_failure, extract_error_reason
 from shared.llm.errors import is_thinking_param_rejection as _is_thinking_param_rejection
 
 # 这几类 400 重试毫无意义（重试结果相同），应立即抛人话错误：
@@ -354,7 +397,8 @@ async def _stream_anthropic_messages(
                                 # 内容审核拦截/鉴权/欠费/参数非法：重试无用，直接抛人话错误
                                 raise UpstreamError(str(classified)) from classified
                         raise UpstreamError(
-                            f"Anthropic API 错误 HTTP {resp.status_code}: {err_text[:300]}"
+                            f"Anthropic API 错误 HTTP {resp.status_code}: "
+                            f"{extract_error_reason(err_text) or '上游未返回标准错误信息'}"
                         )
                     async for line in resp.aiter_lines():
                         now = time.monotonic()
@@ -466,7 +510,8 @@ async def _complete_anthropic_messages(
                     # 非 429 的 4xx 直接转 UpstreamError，不重试
                     if 400 <= status < 500 and status != 429:
                         raise UpstreamError(
-                            f"Anthropic API 错误 HTTP {status}: {err_text[:300]}"
+                            f"Anthropic API 错误 HTTP {status}: "
+                            f"{extract_error_reason(err_text) or '上游未返回标准错误信息'}"
                         ) from exc
                     last_exc = exc
                     logger.warning(
@@ -861,7 +906,8 @@ async def _complete_with_payload(
                         if isinstance(classified, _NO_RETRY_KINDS):
                             raise UpstreamError(str(classified)) from exc
                         raise UpstreamError(
-                            f"上游返回 {status}：{resp.text[:300]}"
+                            f"上游返回 HTTP {status}："
+                            f"{extract_error_reason(resp.text) or '上游未返回标准错误信息'}"
                         ) from exc
                     last_exc = exc
                     logger.warning(
