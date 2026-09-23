@@ -16,14 +16,35 @@ export interface Chapter {
   chapter_number: number;
   title: string | null;
   novel_content: string | null;
+  /**
+   * 服务端口径的字数（剥 HTML 标签后的字符长度）。列表的两种模式都带它，所以
+   * 任何要显示「N 字」「已写/空章」的地方一律读它，不要在本地再写一套正则——
+   * 历史上前后端各有 N 套实现，同一章能显示成两个数。
+   */
+  word_count?: number;
   content_source?: 'chat' | 'import' | 'manual' | null;
   asset_group_id?: number | null;
+  /**
+   * 服务端正文版本（乐观锁令牌）。保存正文时回传，服务端发现不一致就 409，
+   * 避免过期的一方无声顶掉刚写进去的新内容。
+   */
+  content_version?: number;
   created_at: string;
   messages: ChatMessage[];
 }
 
-export function listChapters(storyId: number): Promise<Chapter[]> {
-  return request(`/api/stories/${storyId}/chapters`);
+/**
+ * 章节列表。默认带正文——写作页编辑器正是从这里取 initialContent，不要随意关掉。
+ * withContent=false 供「只要目录/只要章节数」的调用方用（如分析页只取 length），
+ * 此时后端走列投影、novel_content 恒为 null。
+ */
+export function listChapters(
+  storyId: number,
+  opts: { withContent?: boolean } = {},
+): Promise<Chapter[]> {
+  return request(`/api/stories/${storyId}/chapters`, {
+    query: opts.withContent === false ? { with_content: false } : undefined,
+  });
 }
 
 export interface ChapterSearchResult {
@@ -102,15 +123,27 @@ export function updateChapterMeta(chapterId: number, payload: UpdateChapterMetaP
   return request(`/api/chapters/${chapterId}`, { method: 'PATCH', body: payload });
 }
 
+export interface SaveContentResult {
+  ok: true;
+  saved_at: string;
+  /** 保存后的新版本号，调用方存下来给下一次 base_version 用。 */
+  content_version?: number;
+}
+
 export function saveChapterContent(
   chapterId: number,
   novelContent: string,
   title?: string,
-  options: { keepalive?: boolean } = {},
-): Promise<{ ok: true; saved_at: string }> {
+  options: { keepalive?: boolean; baseVersion?: number } = {},
+): Promise<SaveContentResult> {
   return request(`/api/chapters/${chapterId}/content`, {
     method: 'PUT',
-    body: { novel_content: novelContent, title },
+    body: {
+      novel_content: novelContent,
+      title,
+      // 不带 baseVersion = 无条件覆盖（显式以本地为准 / 服务端没给过版本）
+      base_version: options.baseVersion,
+    },
     keepalive: options.keepalive,
   });
 }
@@ -119,15 +152,22 @@ export function saveChapterContent(
 export function updateChapterContent(
   chapterId: number,
   novelContent: string,
-  options: { keepalive?: boolean } = {},
-): Promise<{ ok: true; saved_at: string }> {
+  options: { keepalive?: boolean; baseVersion?: number } = {},
+): Promise<SaveContentResult> {
   return saveChapterContent(chapterId, novelContent, undefined, options);
+}
+
+/** 重排后的顺序投影：后端只回这三个字段（不回正文，见 ChapterOrderOut）。 */
+export interface ChapterOrder {
+  id: number;
+  volume_id: number | null;
+  chapter_number: number;
 }
 
 export function reorderChapters(
   storyId: number,
   items: { id: number; volume_id: number; chapter_number: number }[],
-): Promise<Chapter[]> {
+): Promise<ChapterOrder[]> {
   return request(`/api/stories/${storyId}/chapters/reorder`, { method: 'POST', body: items });
 }
 
@@ -265,7 +305,10 @@ export function getChapterRevision(chapterId: number, revisionId: number): Promi
   return request(`/api/chapters/${chapterId}/revisions/${revisionId}`);
 }
 
-export function restoreChapterRevision(chapterId: number, revisionId: number): Promise<{ ok: boolean; restored_from: number }> {
+export function restoreChapterRevision(
+  chapterId: number,
+  revisionId: number,
+): Promise<{ ok: boolean; restored_from: number; content_version?: number }> {
   return request(`/api/chapters/${chapterId}/revisions/${revisionId}/restore`, { method: 'POST' });
 }
 

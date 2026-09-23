@@ -32,7 +32,7 @@ class Story(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     # PR1 nullable，PR2 改 NOT NULL + 数据回填
     user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True
     )
 
     title: Mapped[str] = mapped_column(String(255), nullable=False, default="未命名故事")
@@ -105,7 +105,7 @@ class Volume(Base):
         ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
     )
     story_id: Mapped[int] = mapped_column(
-        ForeignKey("stories.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("stories.id", ondelete="CASCADE"), nullable=False
     )
     volume_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     title: Mapped[str] = mapped_column(String(255), nullable=False, default="未命名卷")

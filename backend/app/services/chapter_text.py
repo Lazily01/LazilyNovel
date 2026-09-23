@@ -1,7 +1,11 @@
-"""章节正文 HTML ↔ 纯文本 转换 + 字数口径 + 版本快照（全项目唯一实现）。
+"""章节正文 HTML ↔ 纯文本 转换 + 字数口径 + 版本快照。
 
 历史上有 3 处各自实现且行为不一致（conversation_tools 版会丢 HTML 实体、
 `<br>` 不换行），统一到此，消除漂移与 bug。
+
+字数口径（strip_html_tags / count_content_words）物理实现已移到
+shared/text_stats.py：ORM 钩子要用它，而 shared 不得反向 import app。本模块
+re-export，故对调用方仍是唯一入口。
 """
 from __future__ import annotations
 
@@ -13,6 +17,10 @@ from sqlalchemy.orm import Session
 from app.models.chapter_revision import ChapterRevision
 from app.utils.helpers import utc_now
 
+# 字数口径的实现物理位于 shared/text_stats（ORM 钩子要用它，shared 不得反向 import
+# app）；此处 re-export，调用方的 import 路径保持 app.services.chapter_text 不变。
+from shared.text_stats import count_content_words, strip_html_tags  # noqa: F401
+
 _ENTITY_MAP = {
     "&nbsp;": " ",
     "&lt;": "<",
@@ -20,8 +28,6 @@ _ENTITY_MAP = {
     "&amp;": "&",
     "&quot;": '"',
 }
-
-_TAG_RE = re.compile(r"<[^>]+>")
 
 
 def html_to_text(html: str) -> str:
@@ -36,21 +42,6 @@ def html_to_text(html: str) -> str:
     text = re.sub(r"[ \t]+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
-
-
-def strip_html_tags(html: str | None) -> str:
-    """只剥标签，不做空白/实体归一（与历史字数口径完全一致）。"""
-    return _TAG_RE.sub("", html or "")
-
-
-def count_content_words(html: str | None) -> int:
-    """章节字数唯一口径：剥 HTML 后的字符长度。
-
-    使用方：章节保存写 word_count 列（routers/chapters.py）、书架字数回退计算
-    （story_service.serialize_story）、迁移数据回填。任何新写入路径都要用它，
-    不得再各自 re.sub。
-    """
-    return len(strip_html_tags(html))
 
 
 def is_blank_chapter(html: str | None) -> bool:
@@ -82,8 +73,13 @@ def _as_naive_utc(dt: datetime.datetime | None) -> datetime.datetime | None:
 
 
 def _revision_word_count(source: str | None) -> int:
-    """快照字数口径：非空白字符数（历史行为，保持不变）。"""
-    return len(strip_html_tags(source).replace(" ", "").replace("\n", ""))
+    """快照字数：与正文同一口径。
+
+    历史上这里是「非空白字符数」，于是版本历史里某个版本显示 7,950 字、切回正文
+    却是 8,040 字，同一个「字」在界面上两个数。已随全项目统一（旧快照由
+    backfill_word_count 一并重算），面板上不再出现两套数。
+    """
+    return count_content_words(source)
 
 
 def snapshot_chapter_revision(

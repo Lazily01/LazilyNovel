@@ -485,15 +485,20 @@ def detect_length_type(total_chars: int, chapter_count: int) -> str:
     return "long"
 
 
-def story_total_chars(chapters: list) -> int:
-    """章节纯文本总字数（chapters 需带 novel_content）。
+def chapter_total_chars(chapter) -> int:
+    """单章纯文本字数 —— 全站唯一口径。
 
-    优先用 word_count 缓存列；NULL（未回填旧数据）回退实时剥 HTML。
+    优先用 word_count 缓存列；NULL（未回填旧数据）回退实时剥 HTML
+    （count_content_words，即 shared/text_stats 的规范实现）。
+
+    别在别处另写 `len(content)`：原文是 HTML，`len()` 把标签也算成字，
+    于是首页统计会比书架/详情页虚高（实测差 8 万字 / 176 章）。
     """
-    total = 0
-    for ch in chapters:
-        if ch.word_count is not None:
-            total += ch.word_count
-        else:
-            total += count_content_words(ch.novel_content)
-    return total
+    if chapter.word_count is not None:
+        return chapter.word_count
+    return count_content_words(chapter.novel_content)
+
+
+def story_total_chars(chapters: list) -> int:
+    """章节纯文本总字数（chapters 需带 novel_content）。"""
+    return sum(chapter_total_chars(ch) for ch in chapters)
