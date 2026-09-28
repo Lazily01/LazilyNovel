@@ -21,9 +21,10 @@ interface Props {
   errorMessage?: string | null;
   onEnter: () => void;
   onCancel: () => void;
+  onRetry: () => void;
 }
 
-export default function PlanGenPanel({ phase, label, chars, outline, entering, errorMessage, onEnter, onCancel }: Props) {
+export default function PlanGenPanel({ phase, label, chars, outline, entering, errorMessage, onEnter, onCancel, onRetry }: Props) {
   // 已用时长（真实计时）：与「已生成 N 字」配对，作者才知道这轮跑多久了
   const elapsed = useElapsed();
   if (phase === 'idle') return null;
@@ -50,6 +51,7 @@ export default function PlanGenPanel({ phase, label, chars, outline, entering, e
         <b>生成失败：</b>
         {errorMessage ? <span className="mk-plangen-err-detail">{errorMessage}</span> : null}
         <span className="mk-plangen-err-hint">（已拍板的设定与参数均保留，可调整后重试）</span>
+        <button className="hv2-cta mk2-sm" onClick={onRetry}>重试生成</button>
       </div>
     );
   }

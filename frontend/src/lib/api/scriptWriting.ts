@@ -36,6 +36,9 @@ export interface ScriptOutlineResult {
   violations: QualityGate[];
   /** 骨架生成进度 0-100（任务中心进度条用） */
   progress: number;
+  /** 服务重启杀掉骨架后台任务后，由启动回收器标记：任务区据此显示失败而非永远转圈 */
+  failed?: boolean;
+  error?: string | null;
 }
 
 export function getScriptOutline(storyId: number): Promise<ScriptOutlineResult> {

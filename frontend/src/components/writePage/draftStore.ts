@@ -16,6 +16,8 @@ const MAX_ENTRIES = 20;
 export interface Draft {
   html: string;
   at: number;
+  /** 写下这份草稿时的服务端版本；旧格式草稿没有此字段。 */
+  baseVersion?: number;
 }
 
 function storage(): Storage | null {
@@ -31,10 +33,11 @@ export function draftKey(chapterId: number): string {
 }
 
 /** 写入兜底草稿。调用点在发起保存请求之前，确保请求被中断也有本地副本。 */
-export function writeDraft(chapterId: number, html: string): void {
+export function writeDraft(chapterId: number, html: string, baseVersion?: number): void {
   const store = storage();
   if (!store || !html || html.length > MAX_HTML_CHARS) return;
   const entry: Draft = { html, at: Date.now() };
+  if (typeof baseVersion === 'number' && Number.isInteger(baseVersion) && baseVersion >= 0) entry.baseVersion = baseVersion;
   try {
     store.setItem(draftKey(chapterId), JSON.stringify(entry));
     prune(store, chapterId);
@@ -55,7 +58,11 @@ export function readDraft(chapterId: number): Draft | null {
       store.removeItem(draftKey(chapterId));
       return null;
     }
-    return { html: parsed.html, at: parsed.at };
+    const draft: Draft = { html: parsed.html, at: parsed.at };
+    if (typeof parsed.baseVersion === 'number' && Number.isInteger(parsed.baseVersion) && parsed.baseVersion >= 0) {
+      draft.baseVersion = parsed.baseVersion;
+    }
+    return draft;
   } catch {
     return null;
   }

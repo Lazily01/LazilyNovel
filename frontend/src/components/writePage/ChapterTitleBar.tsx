@@ -7,7 +7,7 @@
  * - 标题输入每次 onChange 时通过 onTitleInput 实时同步到左侧目录（仅前端状态，不存后端）
  * - 标题/章号变化时通过 useEffect 同步外部 prop（章节切换/重排引起）
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface Props {
   storyId?: number;
@@ -63,6 +63,7 @@ export default function ChapterTitleBar({
   onChapterNumberCommit,
 }: Props) {
   const [titleDraft, setTitleDraft] = useState(title);
+  const titleDirty = useRef(false);
   // 本章 AI 用量（2026-09-22）：调用次数 / token / 花费 / 按用途拆分 / 真实等待时长。
   // 作者要能回答「这章为什么等了这么久」——所以除了钱，还要看得见「改了几次、失败几次」。
   const [usage, setUsage] = useState<ChapterUsage | null>(null);
@@ -88,11 +89,15 @@ export default function ChapterTitleBar({
 
   const commitTitle = () => {
     const next = titleDraft.trim();
-    if (next !== (title ?? '').trim()) onTitleCommit(next);
-    else if (next !== titleDraft) setTitleDraft(next);
+    if (titleDirty.current) {
+      titleDirty.current = false;
+      onTitleCommit(next);
+    }
+    if (next !== titleDraft) setTitleDraft(next);
   };
 
   const handleTitleChange = (raw: string) => {
+    titleDirty.current = true;
     setTitleDraft(raw);
     onTitleInput?.(raw);
   };

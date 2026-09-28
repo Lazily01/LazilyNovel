@@ -391,7 +391,7 @@ function EntryCard({ e, featured, onOpen }: {
         <span className="mt-1 block truncate text-xs text-stone-500">{e.definition || "暂无描述"}</span>
         <span className="mt-2 flex gap-3 text-[10.5px] text-stone-400">
           <span>出场 <b className="font-medium text-stone-600">{count}</b> 章</span>
-          <span>首现 <b className="font-medium text-stone-600">第{e.first_chapter}章</b></span>
+          <span>首现 <b className="font-medium text-stone-600">{e.first_chapter > 0 ? `第${e.first_chapter}章` : "设定"}</b></span>
           <span>最近 <b className="font-medium text-stone-600">第{last}章</b></span>
         </span>
       </button>
@@ -409,8 +409,8 @@ function EntryCard({ e, featured, onOpen }: {
       </span>
       <span className="mt-1 block truncate text-[11.5px] text-stone-500">{e.definition || "暂无描述"}</span>
       <span className="mt-1.5 flex gap-2.5 text-[10px] text-stone-400">
-        <span>首现 第{e.first_chapter}章</span>
-        <span>出场 {count} 章</span>
+        <span>{e.first_chapter > 0 ? `首现 第${e.first_chapter}章` : "设定条目"}</span>
+        <span>{count > 0 ? `出场 ${count} 章` : "正文未出现"}</span>
       </span>
     </button>
   )

@@ -155,6 +155,9 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
   const [testLoading, setTestLoading] = useState(false);
   const [testResult, setTestResult] = useState<LLMTestResult | null>(null);
 
+  // 测试只针对已保存配置；表单字段一旦改动，旧连通性结果不再代表当前输入。
+  useEffect(() => setTestResult(null), [baseUrl, model, apiKey, protocol]);
+
   // 诊断
   const [diagRunning, setDiagRunning] = useState(false);
   const [diagChecks, setDiagChecks] = useState<DiagnosticsCheck[] | null>(null);
@@ -321,14 +324,18 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
       } else {
         return;
       }
-      toast.success('已保存');
-      // 同步 authStore.user 的 has_active_*_endpoint
-      const me = await fetchMe();
-      authStore.getState().setUser(me);
-      await reload();
       setCreatingKind(null);
       setSelectedId(result.id);
       setApiKey('');
+      toast.success('已保存');
+      // 端点已经落库；账号状态刷新失败不能误报成“保存失败”，诱导重复新建。
+      try {
+        const me = await fetchMe();
+        authStore.getState().setUser(me);
+      } catch {
+        toast.error('端点已保存，但账号状态刷新失败', { description: '重新打开设置即可刷新状态。' });
+      }
+      await reload();
     } catch (err: unknown) {
       toast.error('保存失败', { description: errorMessage(err, '未知错误') });
     } finally {
@@ -807,10 +814,10 @@ function ApiKeySettingsContent({ onClose }: { onClose: () => void }) {
                     type="button"
                     onClick={handleTest}
                     disabled={testLoading || !selected}
-                    title={selected ? '' : '请先保存再测试'}
+                    title={selected ? '仅测试已保存的端点设置；表单未保存修改不参与' : '请先保存再测试'}
                     className="px-4 py-2 rounded-lg bg-white border border-stone-200 text-stone-700 text-xs font-medium hover:bg-stone-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
                   >
-                    测试连接
+                    测试已保存连接
                   </button>
                   {selected && (
                     <button

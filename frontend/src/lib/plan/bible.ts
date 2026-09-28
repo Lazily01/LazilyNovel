@@ -23,6 +23,8 @@ import type { WizardOutline } from '../../components/homePage/genWizard/types';
 export interface BibleAssets {
   /** 每章目标字数。`<= 0` 或空 → 不写入（沿用 LLM 原本给的或默认值） */
   wordsPerChapter?: number | null;
+  /** 全书目标章数；首批生成的大纲可以只覆盖前几卷。 */
+  totalChapters?: number | null;
   /** 平台/赛道：番茄 / 七猫 / 起点 / 掌阅 / 纯文学 */
   platform?: string | null;
   /** 金手指（主角核心优势） */
@@ -44,6 +46,10 @@ export function finalizeBible(outline: WizardOutline, assets: BibleAssets): Wiza
   const words = assets.wordsPerChapter;
   if (typeof words === 'number' && Number.isFinite(words) && words > 0) {
     bible.word_count = words;
+  }
+  const total = assets.totalChapters;
+  if (typeof total === 'number' && Number.isInteger(total) && total > 0) {
+    bible.total_chapters = total;
   }
   if (assets.platform) {
     bible.platform = assets.platform;

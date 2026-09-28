@@ -47,7 +47,7 @@ export interface WritePageEditorProps {
   onEditorUpdate: ({ editor }: { editor: EditorInstance }) => void;
   /** 切章 setContent 成功（emitUpdate=false 不触发 onUpdate）：
    *  父级借此重算字数，避免字数停留在上一章。 */
-  onContentSwitched?: () => void;
+  onContentSwitched?: (chapterId: number) => void;
   onAiCardReplace: (text: string, range: { from: number; to: number }) => void;
   onAiCardInsertAfter: (text: string, range: { from: number; to: number }) => void;
   onAiCardClose: () => void;
@@ -116,7 +116,7 @@ export default function WritePageEditor({
         (currentChapter.novel_content ?? '<p></p>') as unknown as JSONContent,
         false,
       );
-      onContentSwitched?.();
+      onContentSwitched?.(currentChapter.id);
     } catch {
       /* setContent 失败不阻塞渲染（旧内容仍在，可手动切回） */
     }
@@ -138,6 +138,7 @@ export default function WritePageEditor({
       <main ref={editorScrollRef} className="wp2-paper flex-1 overflow-y-auto flex flex-col">
         <div className="w-full max-w-[760px] mx-auto px-6 md:px-12 pt-10 pb-6 flex-1">
           <ChapterTitleBar
+            key={currentChapter.id}
             storyId={currentChapter.story_id}
             chapterNumber={currentChapter.chapter_number}
             title={currentChapter.title ?? ''}

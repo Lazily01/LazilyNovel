@@ -33,5 +33,13 @@ export interface WizardOutline {
   style_note: string;
   premise: string;
   bible?: WizardBible;
-  outline: { volume: string; chapters: { name: string; summary: string }[] }[];
+  outline: {
+    volume: string;
+    goal?: string;
+    opponents?: string;
+    cost?: string;
+    climax?: string;
+    next_entry?: string;
+    chapters: { name: string; summary: string }[];
+  }[];
 }

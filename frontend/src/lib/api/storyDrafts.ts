@@ -25,6 +25,18 @@ export function saveStoryDraft(payload: {
   return request('/api/story-drafts', { method: 'POST', body: payload });
 }
 
+/** 补充/覆盖云端快照内容（花过 token 的产物必须落云端，不能只存浏览器本地）。
+ * status 缺省发 pending（快照在建书前始终是 pending）；不带的字段后端不改动。 */
+export function updateStoryDraft(
+  id: number,
+  body: { payload?: StoryDraftPayload; title?: string; status?: 'pending' | 'created' | 'discarded'; story_id?: number | null },
+): Promise<StoryDraftItem> {
+  return request(`/api/story-drafts/${id}`, {
+    method: 'PATCH',
+    body: { status: body.status ?? 'pending', ...(body.payload !== undefined ? { payload: body.payload } : {}), ...(body.title !== undefined ? { title: body.title } : {}), ...(body.story_id !== undefined ? { story_id: body.story_id } : {}) },
+  });
+}
+
 export function listStoryDrafts(kind?: StoryDraftKind): Promise<StoryDraftItem[]> {
   const q = kind ? `?kind=${kind}` : '';
   return request(`/api/story-drafts${q}`);

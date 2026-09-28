@@ -162,7 +162,7 @@ export function previewAnchors(storyId: number, chapter: number): Promise<{ chap
 }
 
 /** 生成第N章「要讲什么故事」（LLM 2~4句，缓存进蓝图；force=重新生成覆盖缓存） */
-export function generateChapterStory(storyId: number, chapter: number, force = false): Promise<{ chapter: number; story: string }> {
+export function generateChapterStory(storyId: number, chapter: number, force = false): Promise<{ chapter: number; story: string; version?: number }> {
   return request(`/api/stories/${storyId}/blueprint/chapter-story`, {
     method: 'POST',
     body: { chapter, force },
@@ -171,10 +171,10 @@ export function generateChapterStory(storyId: number, chapter: number, force = f
 }
 
 /** 保存作者编辑的单章故事（蓝图 chapter.story，服务端截断 600 字） */
-export function saveChapterStory(storyId: number, chapter: number, story: string): Promise<{ ok: true }> {
+export function saveChapterStory(storyId: number, chapter: number, story: string, baseVersion?: number): Promise<{ ok: true; version: number }> {
   return request(`/api/stories/${storyId}/blueprint/chapter-story`, {
     method: 'PUT',
-    body: { chapter, story },
+    body: { chapter, story, base_version: baseVersion },
   });
 }
 

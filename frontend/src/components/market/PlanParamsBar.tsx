@@ -42,8 +42,11 @@ export default function PlanParamsBar({ params, benchmark, onChange }: Props) {
 
   const toggle = (f: ManualField) => setOpen((v) => (v === f ? null : f));
 
+  // 云端恢复的旧快照可能没有 manualFields 字段——缺省空数组，别让恢复路径崩掉
+  const manualFields = params.manualFields ?? [];
+
   const manualTag = (f: ManualField) =>
-    params.manualFields.includes(f) ? <em className="mk-plan-manual">· 已手动调整</em> : null;
+    manualFields.includes(f) ? <em className="mk-plan-manual">· 已手动调整</em> : null;
 
   const setField = (f: ManualField, value: PlanParams[ManualField]) => {
     onChange(withManual(params, f, value));
@@ -63,9 +66,9 @@ export default function PlanParamsBar({ params, benchmark, onChange }: Props) {
   const switchType = (t: PlanType) => {
     // 类型切换：章节规划联动重置为该类型推荐值
     const chapterPlan = recommendChapterPlan(benchmark, params.platform, params.genre, t);
-    const manual = new Set<ManualField>(params.manualFields);
+    const manual = new Set<ManualField>(manualFields);
     manual.add('type');
-    if (!params.manualFields.includes('chapterPlan')) manual.add('chapterPlan');
+    if (!manualFields.includes('chapterPlan')) manual.add('chapterPlan');
     onChange({ ...params, type: t, chapterPlan, manualFields: [...manual], autoDetected: false });
     setOpen(null);
   };

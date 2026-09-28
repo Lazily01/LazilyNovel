@@ -17,6 +17,7 @@ import { type EditorInstance } from 'novel';
 import { Panel, PanelGroup } from 'react-resizable-panels';
 import {
   createNextChapter,
+  getChapter,
   listChapters,
   updateChapterMeta,
   type Chapter,
@@ -46,6 +47,7 @@ import { useCharacterCRUD } from './writePage/useCharacterCRUD';
 import { useInlineCompleteToggle } from '../hooks/useInlineCompleteToggle';
 import { useAIWriter } from '../hooks/useAIWriter';
 import { LS_KEYS, lsGetString, lsRemove } from '../lib/persist';
+import { getTaskStatus } from '../lib/api/graph';
 import './home/v2/home-v2.css';
 import './write-page-v2.css';
 
@@ -100,6 +102,7 @@ export default function WritePage({
   const setChapters = setChaptersFallback;
   const [currentId, setCurrentId] = useState<number>(initialChapter.id);
   const currentIdRef = useRef<number>(initialChapter.id);
+  const editorContentChapterIdRef = useRef<number>(initialChapter.id);
   useEffect(() => { currentIdRef.current = currentId; }, [currentId]);
 
   // ── UI state ──
@@ -115,21 +118,57 @@ export default function WritePage({
 
   // ── Editor refs ──
   const editorRef = useRef<EditorInstance | null>(null);
+  const aiLockedEditorRef = useRef<{ editor: EditorInstance; wasEditable: boolean } | null>(null);
+  const liveWriteRef = useRef<{
+    active: boolean;
+    chapterNumber: number | null;
+    chapterId: number | null;
+    buffer: string;
+    timer: number;
+    poured: boolean;
+  }>({ active: false, chapterNumber: null, chapterId: null, buffer: '', timer: 0, poured: false });
   const syncSelectionRef = useRef<() => void>(() => {});
   const [editorInstance, setEditorInstance] = useState<EditorInstance | null>(null);
   const lastPMSelectionRef = useRef<{ from: number; to: number } | null>(null);
   const getEditor = useCallback(() => editorRef.current, []);
+  const hasAIEditorPreview = useCallback(() => {
+    const preview = liveWriteRef.current;
+    return preview.chapterId === editorContentChapterIdRef.current
+      && (preview.active || preview.poured);
+  }, []);
+  const releaseAIEditorLock = useCallback(() => {
+    const held = aiLockedEditorRef.current;
+    if (!held) return;
+    aiLockedEditorRef.current = null;
+    if (!held.editor.isDestroyed) held.editor.setEditable(held.wasEditable, false);
+  }, []);
+  const lockAIEditor = useCallback(() => {
+    const editor = editorRef.current;
+    if (!editor || editor.isDestroyed || aiLockedEditorRef.current?.editor === editor) return;
+    releaseAIEditorLock();
+    aiLockedEditorRef.current = { editor, wasEditable: editor.isEditable };
+    editor.setEditable(false, false);
+    toast.info('AI 正在写入本章，编辑器暂时只读', {
+      id: 'ai-editor-preview-readonly',
+      description: '需要手动编辑时，可在右侧停止生成；结束后会自动恢复。',
+    });
+  }, [releaseAIEditorLock]);
 
   // ── AI 向导落地任务：进入写作页后自动打开 AI 对话，由对话 agent 撰写第一章 ──
   // （对话 agent 自带读大纲/读角色工具，写章节走 create/append/rewrite 工具落库，
   //   完成后通过 onChaptersChanged 刷新目录与编辑器，无需这里直接流式写编辑器）
   const setAutoSendChat = useAssistantStore((s) => s.setAutoSendChat);
   const chatAutoSendRef = useRef(false);
+  const autoSendStoryIdRef = useRef(story.id);
   useEffect(() => {
+    if (autoSendStoryIdRef.current !== story.id) {
+      autoSendStoryIdRef.current = story.id;
+      chatAutoSendRef.current = false;
+    }
     if (chatAutoSendRef.current) return;
     const raw = lsGetString(LS_KEYS.pendingChatGen);
     if (!raw) return;
-    let task: { storyId: number; message: string };
+    let task: { storyId: number; message: string; planningTaskId?: string };
     try {
       task = JSON.parse(raw);
     } catch {
@@ -137,10 +176,64 @@ export default function WritePage({
       return;
     }
     if (task.storyId !== story.id) return;
-    chatAutoSendRef.current = true;
-    lsRemove(LS_KEYS.pendingChatGen);
-    setAutoSendChat(task.message || '请写第1章正文');
-    setAiAssistantOpen(true);
+    const sendOnce = () => {
+      if (chatAutoSendRef.current || lsGetString(LS_KEYS.pendingChatGen) !== raw) return;
+      chatAutoSendRef.current = true;
+      lsRemove(LS_KEYS.pendingChatGen);
+      setAutoSendChat(task.message || '请写第1章正文');
+      setAiAssistantOpen(true);
+    };
+    if (!task.planningTaskId) {
+      sendOnce();
+      return;
+    }
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+    const poll = async () => {
+      try {
+        const state = await getTaskStatus(task.planningTaskId!);
+        if (cancelled) return;
+        failures = 0;
+        if (state.status === 'completed') {
+          // 等待期间作者可能已经手写首章；自动指令只能针对仍为空的首章。
+          const freshChapters = await listChapters(story.id);
+          const first = freshChapters.find((chapter) => chapter.chapter_number === 1);
+          const latest = first ? await getChapter(first.id) : null;
+          if (cancelled) return;
+          if (!latest || (latest.novel_content || '').trim()) {
+            if (lsGetString(LS_KEYS.pendingChatGen) === raw) {
+              lsRemove(LS_KEYS.pendingChatGen);
+              toast.info('自动写首章已跳过：首章不存在或已有正文，请按需手动让 AI 继续');
+            }
+            return;
+          }
+          sendOnce();
+          return;
+        }
+        if (state.status === 'failed') {
+          if (lsGetString(LS_KEYS.pendingChatGen) === raw) {
+            lsRemove(LS_KEYS.pendingChatGen);
+            toast.error('作品已创建，但自动规划失败；没有开始写第 1 章', {
+              description: state.error || '请在任务中心查看原因，确认蓝图后再写。',
+            });
+          }
+          return;
+        }
+      } catch {
+        if (cancelled) return;
+        failures += 1;
+        if (failures === 3) {
+          toast.error('暂时无法确认规划或首章状态；已保留待写任务，恢复连接后会继续检查');
+        }
+      }
+      timer = setTimeout(() => { void poll(); }, 3000);
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [story.id, setAutoSendChat]);
   const aiWriter = useAIWriter(getEditor);
   const editorScrollRef = useRef<HTMLElement>(null);
@@ -176,14 +269,15 @@ export default function WritePage({
     resetRecall();
   }, [inlineCleanup, aiCard.resetAIState, resetRecall]);
 
-  const { debouncedSave, switchChapter } = useChapterSwitch({
-    editorRef, currentIdRef, editorScrollRef,
+  const { debouncedSave, restoreDraft, switchChapter } = useChapterSwitch({
+    editorRef, currentIdRef, editorContentChapterIdRef, editorScrollRef,
     setCurrentId, setChapters,
     chapters,
     onBeforeSwitch,
     onDraftChange,
     onCurrentChapterChange,
     onSaveStateChange: setSaveState,
+    hasAIEditorPreview,
     externalChapterId: initialChapter.id,
   });
 
@@ -201,10 +295,6 @@ export default function WritePage({
   const prevChapter = currentIndex > 0 ? chapters[currentIndex - 1] : null;
   const nextChapter = currentIndex >= 0 && currentIndex < chapters.length - 1 ? chapters[currentIndex + 1] : null;
   const currentChapter = currentIndex >= 0 ? chapters[currentIndex] : initialChapter;
-  // 编辑器当前归属章节：自动保存以此为保存目标，不用滞后的 currentIdRef
-  // （切章瞬间 ref 还是旧章节，会把新内容存进旧章节）。
-  const activeChapterId = currentChapter?.id ?? initialChapter.id;
-
   // ── AI 对话写入当前章节后的编辑器重载 ──
   const [editorReloadKey, setEditorReloadKey] = useState(0);
   // 外部替换信号（目录面板查找替换改到了当前章）：重载编辑器加载服务器最新内容
@@ -240,14 +330,9 @@ export default function WritePage({
       toast.info(`第 ${info.chapterNumber} 章已被 AI 更新，编辑器已重新加载`);
       return;
     }
-    // AI 写的是另一章 → 跟过去让作者看成品。
-    // 原设计意图就是「切到目标章看正文流出来」，但当目标章在写入开始时还没进列表
-    // （AI 这一笔刚建出来的章）时切不过去；这里在**列表已刷新**的此刻补上。
-    // 不这么做，作者会停在旧章，以为「点了没反应」（2026-09-22 第 6 章实测）。
-    if (info.chapterId != null && info.chapterId !== currentIdRef.current) {
-      switchChapter(info.chapterId);
-    }
-  }, [onChaptersChanged, debouncedSave, switchChapter]);
+    // 新章由 App 在刷新章节列表时同步选中；不要在列表尚未提交渲染时
+    // 先把编辑器 currentId 改为新章，否则正文归属与目录/URL 会短暂分叉。
+  }, [onChaptersChanged, debouncedSave]);
 
   // ── 写引擎流式：正文实时流入编辑器（write_chapter 的 SSE 增量） ──
   // 节流 150ms 整段写入，避免每个 chunk 都重渲染编辑器；
@@ -258,26 +343,24 @@ export default function WritePage({
   // 但增量照样倒进当前编辑器 → 内容归属与「当前章节」脱钩 → 随后一次自动保存
   // 把它写进当前章。现在用 liveWrite.ts 的判据把关：目标章未知/不是编辑器当前章
   // 就不倒；倒过不属于当前章的内容则写完强制丢弃重载。
-  const liveWriteRef = useRef<{
-    active: boolean;
-    chapterNumber: number | null;
-    chapterId: number | null;
-    buffer: string;
-    timer: number;
-    poured: boolean;
-  }>({ active: false, chapterNumber: null, chapterId: null, buffer: '', timer: 0, poured: false });
-
   const handleWriteStart = useCallback((chapterNumber: number | null) => {
     if (chapterNumber == null) return;
     const targetId = resolveChapterId(chaptersRef.current, chapterNumber);
-    liveWriteRef.current = {
-      active: true, chapterNumber, chapterId: targetId, buffer: '', timer: 0, poured: false,
-    };
     // 切到目标章节，让作者在编辑器里看着正文流出来（查不到就等增量里再解析）
+    // 先保存并切走作者原章，再进入“预览不保存”状态。
     if (targetId != null && targetId !== currentIdRef.current) {
       switchChapter(targetId);
     }
-  }, [switchChapter]);
+    // 同章写作会用流预览替换编辑器内容；先把作者刚敲下、尚在防抖队列里的
+    // 正文发出（persist 会先留本地草稿）。与 AI 落库相撞时由双方版本 CAS 拒绝旧版。
+    if (targetId != null && targetId === currentIdRef.current && debouncedSave.isPending()) {
+      void debouncedSave.flush();
+    }
+    liveWriteRef.current = {
+      active: true, chapterNumber, chapterId: targetId, buffer: '', timer: 0, poured: false,
+    };
+    if (targetId != null && targetId === currentIdRef.current) lockAIEditor();
+  }, [switchChapter, lockAIEditor, debouncedSave]);
 
   const handleWriteDelta = useCallback((text: string) => {
     const s = liveWriteRef.current;
@@ -291,17 +374,19 @@ export default function WritePage({
       }
     }
     if (!canPourDelta(s.chapterId, currentIdRef.current)) return;
+    lockAIEditor();
     s.buffer += text;
     s.poured = true;
     if (s.timer) return;
     s.timer = window.setTimeout(() => {
       s.timer = 0;
       const ed = editorRef.current;
-      if (ed && !ed.isDestroyed) {
+      if (s.active && canPourDelta(s.chapterId, currentIdRef.current) && ed && !ed.isDestroyed) {
         ed.commands.setContent(textToHtml(s.buffer), false);
+        editorContentChapterIdRef.current = s.chapterId!;
       }
     }, 150);
-  }, [switchChapter]);
+  }, [switchChapter, lockAIEditor]);
 
   const handleWriteEnd = useCallback((reload = false) => {
     const s = liveWriteRef.current;
@@ -312,6 +397,7 @@ export default function WritePage({
       s.timer = 0;
     }
     s.buffer = '';
+    if (!poured) releaseAIEditorLock();
     // 倒进去的内容不属于编辑器当前章（或目标章未知）→ 编辑器里有别章的正文，
     // 必须丢弃重载，否则下一次自动保存就把它存进当前章。
     if (shouldReloadAfterWrite({ failed: reload, poured, streamChapterId: chapterId, editorChapterId: currentIdRef.current })) {
@@ -324,7 +410,7 @@ export default function WritePage({
       const targetId = resolveChapterId(chaptersRef.current, chapterNumber);
       if (targetId != null && targetId !== currentIdRef.current) switchChapter(targetId);
     }
-  }, [debouncedSave, switchChapter]);
+  }, [debouncedSave, switchChapter, releaseAIEditorLock]);
 
   // ── Editor callbacks ──
   const handleEditorUpdate = useCallback(({ editor }: { editor: EditorInstance }) => {
@@ -337,12 +423,12 @@ export default function WritePage({
     setWordCount(plainText.replace(/\s+/g, '').length);
     // 写引擎实时流入中：不触发自动保存（半截内容不能入库，落库由工具完成后的
     // 重载接管），也不触发内联补全。
-    if (liveWriteRef.current.active) return;
+    if (hasAIEditorPreview()) return;
     setSaveState('saving');
-    debouncedSave(activeChapterId, html);
+    debouncedSave(editorContentChapterIdRef.current, html);
     if (aiCard.aiBusy) return;  // L7：AI 续写插入 chunk 时不触发内联补全，避免并发请求
     triggerInlineComplete(editor);
-  }, [debouncedSave, triggerInlineComplete, aiCard.aiBusy, activeChapterId]);
+  }, [debouncedSave, triggerInlineComplete, aiCard.aiBusy, hasAIEditorPreview]);
 
   const handleEditorReady = useCallback((editor: EditorInstance | null) => {
     const prev = editorRef.current;
@@ -350,6 +436,12 @@ export default function WritePage({
     editorRef.current = editor;
     setEditorInstance(editor);
     if (!editor) return;
+    if (prev !== editor) {
+      editorContentChapterIdRef.current = currentIdRef.current;
+      if (!liveWriteRef.current.active) liveWriteRef.current.poured = false;
+    }
+    if (hasAIEditorPreview()) lockAIEditor();
+    else releaseAIEditorLock();
     const initialPlainText = editor.getText();
     setWordCount(initialPlainText.replace(/\s+/g, '').length);
     const syncSelection = () => {
@@ -360,19 +452,23 @@ export default function WritePage({
     syncSelectionRef.current = syncSelection;
     syncSelection();
     editor.on('selectionUpdate', syncSelection);
-  }, [aiCard.setHasSelection]);
+  }, [aiCard.setHasSelection, hasAIEditorPreview, lockAIEditor, releaseAIEditorLock]);
 
   // 切章 setContent（emitUpdate=false 不触发 onUpdate）：只重算字数，不触发保存
-  const handleContentSwitched = useCallback(() => {
+  const handleContentSwitched = useCallback((chapterId: number) => {
+    editorContentChapterIdRef.current = chapterId;
+    if (!liveWriteRef.current.active) liveWriteRef.current.poured = false;
+    if (hasAIEditorPreview()) lockAIEditor();
+    else releaseAIEditorLock();
     const t = editorRef.current?.getText() ?? '';
     setWordCount(t.replace(/\s+/g, '').length);
-  }, []);
+  }, [hasAIEditorPreview, lockAIEditor, releaseAIEditorLock]);
 
   // ── 未保存草稿恢复 ──
   // 直接写回当前编辑器（setContent emitUpdate=false，不触发误保存），再走一次正常保存；
   // 草稿本身不在这里删——由 useChapterSwitch 在该次保存被服务端确认后清除，
   // 否则恢复动作自己失败、页面又关掉，内容就没了。
-  const handleRestoreDraft = useCallback((html: string, chapterId: number) => {
+  const handleRestoreDraft = useCallback((html: string, chapterId: number, baseVersion?: number) => {
     const editor = editorRef.current;
     if (editor) {
       try {
@@ -383,10 +479,10 @@ export default function WritePage({
     }
     onDraftChange?.(chapterId, html);
     setChapters((prev) => prev.map((c) => (c.id === chapterId ? { ...c, novel_content: html } : c)));
-    debouncedSaveRef.current(chapterId, html);
-    handleContentSwitched();
+    restoreDraft(chapterId, html, baseVersion);
+    handleContentSwitched(chapterId);
     toast.success('已恢复未保存的草稿');
-  }, [onDraftChange, setChapters, handleContentSwitched]);
+  }, [onDraftChange, setChapters, handleContentSwitched, restoreDraft]);
 
   const draftRecovery = useDraftRecovery({
     chapter: currentChapter,

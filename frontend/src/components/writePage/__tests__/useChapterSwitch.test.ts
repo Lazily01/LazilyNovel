@@ -30,6 +30,7 @@ function createOptions(html = '<p></p>') {
     editorRef: { current: editor as unknown as EditorInstance },
     chaptersRef: { current: chapters },
     currentIdRef: { current: 1 },
+    editorContentChapterIdRef: { current: 1 },
     initialContentHTML: { current: '<p>old</p>' },
     editorScrollRef: { current: null },
     setCurrentId: vi.fn(),
@@ -40,6 +41,7 @@ function createOptions(html = '<p></p>') {
     onDraftChange: vi.fn(),
     onCurrentChapterChange: vi.fn(),
     onSaveStateChange: vi.fn(),
+    hasAIEditorPreview: () => false,
     externalChapterId: 1,
   };
 }
@@ -62,6 +64,59 @@ describe('useChapterSwitch', () => {
 
     expect(updateChapterContent).toHaveBeenCalledWith(1, '<p></p>', { keepalive: undefined, baseVersion: 7 });
     expect(options.onDraftChange).toHaveBeenCalledWith(1, '<p></p>');
+  });
+
+  it('does not save a chapter that was only opened and switched away from', () => {
+    const options = createOptions('<p>old</p>');
+    const { result } = renderHook(() => useChapterSwitch(options));
+
+    act(() => result.current.switchChapter(2));
+
+    expect(updateChapterContent).not.toHaveBeenCalled();
+  });
+
+  it('does not save the old editor body as the newly selected chapter during the content-switch gap', () => {
+    const options = createOptions('<p>first chapter edit</p>');
+    const { result } = renderHook(() => useChapterSwitch(options));
+
+    act(() => result.current.switchChapter(2));
+    act(() => window.dispatchEvent(new Event('pagehide')));
+
+    expect(updateChapterContent).toHaveBeenCalledWith(1, '<p>first chapter edit</p>', {
+      keepalive: undefined, baseVersion: 7,
+    });
+    expect(vi.mocked(updateChapterContent).mock.calls.every(([id]) => id === 1)).toBe(true);
+  });
+
+  it('does not misattribute the old editor body on rapid successive switches', () => {
+    const options = createOptions('<p>first chapter edit</p>');
+    const { result } = renderHook(() => useChapterSwitch(options));
+
+    act(() => result.current.switchChapter(2));
+    act(() => result.current.switchChapter(3));
+
+    expect(vi.mocked(updateChapterContent).mock.calls.every(([id]) => id === 1)).toBe(true);
+  });
+
+  it('does not persist an in-progress AI preview on switch or pagehide', () => {
+    const options = createOptions('<p>unfinished AI preview</p>');
+    options.hasAIEditorPreview = () => true;
+    const { result } = renderHook(() => useChapterSwitch(options));
+
+    act(() => result.current.switchChapter(2));
+    act(() => window.dispatchEvent(new Event('pagehide')));
+
+    expect(updateChapterContent).not.toHaveBeenCalled();
+  });
+
+  it('does not bump the version when an untouched blank chapter becomes hidden', () => {
+    const options = createOptions('<p></p>');
+    options.chapters = [{ ...chapters[0], novel_content: '' }, chapters[1]];
+    renderHook(() => useChapterSwitch(options));
+
+    act(() => window.dispatchEvent(new Event('pagehide')));
+
+    expect(updateChapterContent).not.toHaveBeenCalled();
   });
 
   it('uses a keepalive request for the final unmount save', () => {
@@ -271,6 +326,45 @@ describe('useChapterSwitch', () => {
       expect(updateChapterContent).toHaveBeenCalledTimes(1);
       expect(options.onSaveStateChange).toHaveBeenCalledWith('conflict');
       expect(readDraft(1)?.html).toBe('<p>我的新内容</p>');
+      expect(readDraft(1)?.baseVersion).toBe(7);
+    });
+
+    it('恢复旧草稿沿用草稿原版本，不能用刷新后的新版本覆盖别人正文', async () => {
+      let serverHtml = '<p>另一标签页的新正文</p>';
+      vi.mocked(updateChapterContent).mockImplementation((_id, html, opts) => {
+        if (opts?.baseVersion !== 7) return Promise.reject(new ApiError(409, 'conflict', '版本冲突'));
+        serverHtml = html;
+        return Promise.resolve({ ok: true, saved_at: '', content_version: 8 });
+      });
+      const options = createOptions(serverHtml);
+      const { result } = renderHook(() => useChapterSwitch(options));
+
+      act(() => result.current.restoreDraft(1, '<p>我上次未保存的旧稿</p>', 6));
+      await act(async () => {
+        await result.current.debouncedSave.flush();
+      });
+
+      expect(updateChapterContent).toHaveBeenCalledWith(1, '<p>我上次未保存的旧稿</p>', {
+        keepalive: undefined, baseVersion: 6,
+      });
+      expect(serverHtml).toBe('<p>另一标签页的新正文</p>');
+      expect(readDraft(1)?.baseVersion).toBe(6);
+      expect(options.onSaveStateChange).toHaveBeenCalledWith('conflict');
+    });
+
+    it('没有版本号的旧格式草稿不能无条件覆盖服务端', async () => {
+      vi.mocked(updateChapterContent).mockImplementation(() => Promise.reject(new ApiError(409, 'conflict', '版本冲突')));
+      const { result } = renderHook(() => useChapterSwitch(createOptions('<p>服务端正文</p>')));
+
+      act(() => result.current.restoreDraft(1, '<p>旧格式草稿</p>'));
+      await act(async () => {
+        await result.current.debouncedSave.flush();
+      });
+
+      expect(updateChapterContent).toHaveBeenCalledWith(1, '<p>旧格式草稿</p>', {
+        keepalive: undefined, baseVersion: -1,
+      });
+      expect(readDraft(1)?.html).toBe('<p>旧格式草稿</p>');
     });
 
     it('冲突提示里的「保留我的版本」丢掉令牌重发（以本地为准）', async () => {
@@ -324,6 +418,39 @@ describe('useChapterSwitch', () => {
       // 若这里存的是切换后的编辑器内容，就会把第二章正文写进第一章
       expect(vi.mocked(updateChapterContent).mock.calls.at(-1)?.[0]).toBe(1);
       expect(vi.mocked(updateChapterContent).mock.calls.at(-1)?.[1]).toBe('<p>第一章最后一句</p>');
+    });
+  });
+
+  // 服务端守卫：已有正文的章节不许被写空（chapters.py，reason='blank_content'）。
+  // 这类失败不是网络故障，重试永远不会成功，所以提示要换、空草稿要丢。
+  describe('空正文被拒（400 blank_content）', () => {
+    it('说清原因、不误导成网络问题，并清掉没有内容的空草稿', async () => {
+      vi.mocked(updateChapterContent).mockImplementation(() =>
+        Promise.reject(
+          new ApiError(400, 'BAD_REQUEST', '这一章已有正文，拒绝保存空正文（清空会丢失正文）', {
+            reason: 'blank_content',
+          }),
+        ),
+      );
+      const options = createOptions('<p></p>');
+      const { result } = renderHook(() => useChapterSwitch(options));
+
+      act(() => {
+        result.current.debouncedSave(1, '<p></p>');
+      });
+      await act(async () => {
+        await result.current.debouncedSave.flush();
+      });
+
+      const call = vi.mocked(toast.error).mock.calls.at(-1);
+      expect(String(call?.[0])).toContain('空正文');
+      expect(JSON.stringify(call?.[1])).not.toContain('网络');
+      // 空文档草稿没有可恢复的内容，留着只会反复弹「恢复草稿」横幅
+      expect(readDraft(1)).toBeNull();
+      // 状态仍是 error：编辑器里那份空文档确实没落库
+      expect(options.onSaveStateChange).toHaveBeenCalledWith('error');
+      // 空正文重发必然再被拒：只发一次
+      expect(updateChapterContent).toHaveBeenCalledTimes(1);
     });
   });
 });

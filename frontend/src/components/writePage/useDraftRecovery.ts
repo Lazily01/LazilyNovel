@@ -17,7 +17,7 @@ interface Opts {
   chapter: { id: number; novel_content?: string | null };
   saveState: SaveState;
   /** 用户确认恢复：调用方负责把 html 写回编辑器并触发一次保存 */
-  onRestore: (html: string, chapterId: number) => void;
+  onRestore: (html: string, chapterId: number, baseVersion?: number) => void;
 }
 
 export interface DraftRecovery {
@@ -25,6 +25,17 @@ export interface DraftRecovery {
   draft: Draft | null;
   restore: () => void;
   discard: () => void;
+}
+
+/**
+ * 草稿里一个字符都没有（`<p></p>` 这类空文档）。
+ *
+ * 这种草稿没有东西可恢复，而它出现的原因通常是服务端**拒绝**了一次清空正文
+ * （chapters.py 的空正文守卫：已有正文的章节不许被写空），重放它也照样被拒。
+ * 所以不进恢复提示 —— 否则作者看到的是「发现未保存草稿 · 0 字」，点恢复再失败一次。
+ */
+function isBlankDraft(html: string): boolean {
+  return html.replace(/<[^>]*>/g, '').trim() === '';
 }
 
 export function useDraftRecovery({ chapter, saveState, onRestore }: Opts): DraftRecovery {
@@ -43,7 +54,7 @@ export function useDraftRecovery({ chapter, saveState, onRestore }: Opts): Draft
     }
     const found = readDraft(current.id);
     // 草稿与当前内容一致说明服务器已经存下了（例如退出 flush 的请求其实送达了），不必打扰
-    if (!found || found.html.trim() === (current.novel_content ?? '').trim()) {
+    if (!found || isBlankDraft(found.html) || found.html.trim() === (current.novel_content ?? '').trim()) {
       setDraft(null);
       return;
     }
@@ -55,7 +66,7 @@ export function useDraftRecovery({ chapter, saveState, onRestore }: Opts): Draft
     const current = chapterRef.current;
     if (handledRef.current.has(current.id)) return;
     const found = readDraft(current.id);
-    if (found) setDraft(found);
+    if (found && !isBlankDraft(found.html)) setDraft(found);
   }, [saveState, chapter.id]);
 
   const restore = useCallback(() => {
@@ -66,7 +77,7 @@ export function useDraftRecovery({ chapter, saveState, onRestore }: Opts): Draft
       return;
     }
     handledRef.current.add(chapterId);
-    onRestore(found.html, chapterId);
+    onRestore(found.html, chapterId, found.baseVersion);
     setDraft(null);
   }, [onRestore]);
 

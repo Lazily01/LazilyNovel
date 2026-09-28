@@ -40,6 +40,7 @@ function conflictToastId(chapterId: number): string {
 interface Opts {
   editorRef: RefObject<EditorInstance | null>;
   currentIdRef: RefObject<number>;
+  editorContentChapterIdRef: RefObject<number>;
   editorScrollRef: RefObject<HTMLElement | null>;
   setCurrentId: (id: number) => void;
   setChapters: React.Dispatch<React.SetStateAction<Chapter[]>>;
@@ -50,6 +51,8 @@ interface Opts {
   onDraftChange?: (chapterId: number, html: string) => void;
   onCurrentChapterChange?: (chapterId: number) => void;
   onSaveStateChange?: (state: SaveState) => void;
+  /** 当前编辑器装着 AI 预览（生成中或等待重载）时，不得当成作者正文保存。 */
+  hasAIEditorPreview?: () => boolean;
   /** 外部传入的 initialChapter.id，变化时自动切换 */
   externalChapterId: number;
 }
@@ -57,6 +60,7 @@ interface Opts {
 export function useChapterSwitch({
   editorRef,
   currentIdRef,
+  editorContentChapterIdRef,
   editorScrollRef,
   setCurrentId,
   setChapters,
@@ -65,6 +69,7 @@ export function useChapterSwitch({
   onDraftChange,
   onCurrentChapterChange,
   onSaveStateChange,
+  hasAIEditorPreview,
   externalChapterId,
 }: Opts) {
   // ── 保存串行化 ──
@@ -85,6 +90,18 @@ export function useChapterSwitch({
   // 决定是否恢复的内容），就绝不能拿这一版去写草稿、也不能在保存成功后删草稿——
   // 那等于把用户还没处理的东西直接抹掉。在途保存同样算（防抖还没到 1s，用户已经敲过字）。
   const touchedChaptersRef = useRef(new Set<number>());
+  // 恢复草稿必须沿用写下草稿时的版本；409 后也冻结旧版本，直到作者明确强制覆盖。
+  // -1 表示旧格式草稿没有版本号：保守地让服务端返回 409，绝不无条件覆盖。
+  const draftBaseVersionsRef = useRef(new Map<number, number>());
+  const chaptersRef = useRef(chapters);
+  chaptersRef.current = chapters;
+
+  function isUnchanged(chapterId: number, html: string): boolean {
+    const saved = chaptersRef.current?.find((chapter) => chapter.id === chapterId)?.novel_content;
+    if (saved == null) return false;
+    if (saved === html) return true;
+    return !saved.trim() && (html === '<p></p>' || html === '<p><br></p>');
+  }
 
   /**
    * 这次落库是否该动本地草稿（写入 / 成功后清除）。
@@ -106,11 +123,18 @@ export function useChapterSwitch({
    */
   const sendSave = useCallback(
     (chapterId: number, html: string, opts: { keepalive?: boolean; force?: boolean } = {}) => {
-      const baseVersion = opts.force ? undefined : getVersion(chapterId);
+      const baseVersion = opts.force ? undefined : (draftBaseVersionsRef.current.get(chapterId) ?? getVersion(chapterId));
       return updateChapterContent(chapterId, html, { keepalive: opts.keepalive, baseVersion }).then(
         (res) => {
           observeVersion(chapterId, res?.content_version);
+          draftBaseVersionsRef.current.delete(chapterId);
           return res;
+        },
+        (error) => {
+          if (error instanceof ApiError && error.status === 409) {
+            draftBaseVersionsRef.current.set(chapterId, baseVersion ?? -1);
+          }
+          throw error;
         },
       );
     },
@@ -137,7 +161,7 @@ export function useChapterSwitch({
   const persist = useCallback(
     (chapterId: number, html: string, force = false): Promise<unknown> => {
       const touchDraft = shouldTouchDraft(chapterId);
-      if (touchDraft) writeDraft(chapterId, html);
+      if (touchDraft) writeDraft(chapterId, html, draftBaseVersionsRef.current.get(chapterId) ?? getVersion(chapterId));
       lastPersistedRef.current = { chapterId, html };
       const next = saveSerialized(chapterId, html, force);
       if (touchDraft) {
@@ -181,6 +205,9 @@ export function useChapterSwitch({
    *   - 状态置 'conflict'（徽标显示「有冲突」，与网络故障区分开）；
    *   - 同章的冲突提示复用固定 id，只留一条；
    *   - 草稿已在发请求前写本地，正文一个字不丢；再给一个「以本地为准」的出口。
+   *
+   * 400 blank_content（空正文守卫）也要单独对待：重试永远不会成功，说「请检查网络连接」
+   * 是把作者往错方向带；而草稿里就是一个空文档，留着它只会反复弹「恢复草稿」。
    */
   const handleSaveError = useCallback(
     (chapterId: number, html: string, error: unknown, fallbackMessage: string) => {
@@ -194,9 +221,19 @@ export function useChapterSwitch({
         });
         return;
       }
+      if (error instanceof ApiError && error.detail?.reason === 'blank_content') {
+        // 空文档草稿没有内容可救，清掉；服务端那一版正文原样保留
+        clearDraft(chapterId);
+        onSaveStateChange?.('error');
+        toast.error('这一章已有正文，空正文没有保存', {
+          description: '清空会让正文消失，服务端拒绝写入。旧正文仍在，重新载入即可取回。',
+          duration: 8000,
+        });
+        return;
+      }
       console.error(fallbackMessage, error);
       onSaveStateChange?.('error');
-      toast.error(fallbackMessage, { description: '已保留本地草稿，请检查网络连接' });
+      toast.error(fallbackMessage, { description: '已保留本地草稿，请检查网络连接', duration: 8000 });
     },
     [forceSave, onSaveStateChange],
   );
@@ -225,23 +262,34 @@ export function useChapterSwitch({
     { maxWait: 5000 },
   );
 
+  /** 重开后恢复草稿：先冻结草稿原版本，再进入现有自动保存与 409 确认流程。 */
+  const restoreDraft = useCallback((chapterId: number, html: string, baseVersion?: number) => {
+    draftBaseVersionsRef.current.set(chapterId, baseVersion ?? -1);
+    debouncedSave(chapterId, html);
+  }, [debouncedSave]);
+
   // ── 页面消失 / 卸载时立即保存 ──
   // 不串行化、不等防抖：页面正在销毁，必须立刻以 keepalive 发出。
   const flushOnExit = useCallback(() => {
+    if (hasAIEditorPreview?.()) return;
     const editor = editorRef.current;
-    const chapterId = currentIdRef.current;
+    const chapterId = editorContentChapterIdRef.current;
     if (!editor) return;
     const html = editor.getHTML();
     const last = lastPersistedRef.current;
     if (last && last.chapterId === chapterId && last.html === html) return; // 已发过，不重复
+    if (isUnchanged(chapterId, html)) {
+      debouncedSave.cancel();
+      return;
+    }
     const touchDraft = shouldTouchDraft(chapterId);
     debouncedSave.cancel();
-    if (touchDraft) writeDraft(chapterId, html);
+    if (touchDraft) writeDraft(chapterId, html, draftBaseVersionsRef.current.get(chapterId) ?? getVersion(chapterId));
     lastPersistedRef.current = { chapterId, html };
     sendSave(chapterId, html, { keepalive: true }).catch(() => {
       /* 请求可能随页面一起被中断，草稿已在本地 */
     });
-  }, [debouncedSave, editorRef, currentIdRef, sendSave]);
+  }, [debouncedSave, editorRef, editorContentChapterIdRef, hasAIEditorPreview, sendSave]);
 
   useEffect(() => {
     const onPageHide = () => flushOnExit();
@@ -270,14 +318,16 @@ export function useChapterSwitch({
 
     // 保存上一章（此刻编辑器内容必然属于 prevId）
     debouncedSave.cancel();
-    if (editor) {
+    if (editor && editorContentChapterIdRef.current === prevId && !hasAIEditorPreview?.()) {
       const html = editor.getHTML();
       onDraftChange?.(prevId, html);
       setChapters((prev) => prev.map((c) => (c.id === prevId ? { ...c, novel_content: html } : c)));
-      onSaveStateChange?.('saving');
-      persist(prevId, html)
-        .then(() => onSaveStateChange?.('saved'))
-        .catch((err) => handleSaveError(prevId, html, err, '切章保存失败'));
+      if (!isUnchanged(prevId, html)) {
+        onSaveStateChange?.('saving');
+        persist(prevId, html)
+          .then(() => onSaveStateChange?.('saved'))
+          .catch((err) => handleSaveError(prevId, html, err, '切章保存失败'));
+      }
     }
 
     // 目标章节内容由 WritePageEditor 的 setContent effect 加载，这里只更新章节归属状态。
@@ -287,7 +337,7 @@ export function useChapterSwitch({
     // 滚动容器（WritePageEditor 的 main）不随内容切换重建，需手动回顶
     requestAnimationFrame(() => { editorScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' }); });
     onCurrentChapterChange?.(targetId);
-  }, [debouncedSave, onBeforeSwitch, onCurrentChapterChange, onDraftChange, onSaveStateChange, setChapters, editorRef, currentIdRef, editorScrollRef, setCurrentId, persist, handleSaveError]);
+  }, [debouncedSave, onBeforeSwitch, onCurrentChapterChange, onDraftChange, onSaveStateChange, setChapters, editorRef, currentIdRef, editorContentChapterIdRef, editorScrollRef, setCurrentId, persist, handleSaveError, hasAIEditorPreview]);
 
   // ── 外部 initialChapter.id 变化时自动切换 ──
   // 用 ref 取最新 performSwitch：effect 只在 externalChapterId 真正变化时触发，
@@ -303,5 +353,5 @@ export function useChapterSwitch({
 
   const switchChapter = useCallback((chapterId: number) => performSwitchRef.current(chapterId), []);
 
-  return { debouncedSave, switchChapter };
+  return { debouncedSave, restoreDraft, switchChapter };
 }

@@ -7,10 +7,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   createConversation,
+  getConversation,
+  getLatestConversationTurn,
   listConversations,
-  streamConversationMessage,
+  startConversationTurn,
+  stopConversationTurn,
+  streamConversationTurn,
+  isActiveConversationTurn,
   type ConversationMessage,
   type ConversationSummary,
+  type ConversationTurn,
 } from '../../../lib/api/conversations';
 import {
   createNextChapter,
@@ -51,7 +57,9 @@ export interface UseChatSendResult {
   toolSteps: ToolStep[];
   /** 本轮产出的工件（章节/报告/草稿），下一轮发送时清空 */
   artifacts: ChatArtifact[];
-  send: (override?: string) => Promise<void>;
+  /** true 表示这一轮已完整结束；离页/停止/失败不得触发自动重试。 */
+  send: (override?: string) => Promise<boolean>;
+  resume: (conversationId: number, messages: ConversationMessage[]) => Promise<void>;
   stop: () => void;
   /** 故事切换时调用：作废进行中的请求并中断流 */
   reset: () => void;
@@ -88,6 +96,9 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
   // 发送状态 ref：防止并发发送（自动发送/手动发送竞态时 state 闭包来不及更新）
   const sendingRef = useRef(false);
   const streamCtrlRef = useRef<AbortController | null>(null);
+  const activeTurnRef = useRef<number | null>(null);
+  const stopRequestedRef = useRef(false);
+  const resumeLookupRef = useRef<number | null>(null);
   const requestTokenRef = useRef(0);
   const storyIdRef = useRef(storyId);
   storyIdRef.current = storyId;
@@ -100,7 +111,7 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
   const send = useCallback(
     async (override?: string) => {
       const trimmed = (override ?? '').trim();
-      if (!trimmed || sendingRef.current) return;
+      if (!trimmed || sendingRef.current) return false;
       const requestToken = ++requestTokenRef.current;
       const requestStoryId = storyIdRef.current;
       const isCurrentRequest = () =>
@@ -116,10 +127,10 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
           convId = conv.id;
         } catch (err) {
           toast.error(errorMessage(err, '新建对话失败'));
-          return;
+          return false;
         }
       }
-      if (!isCurrentRequest()) return;
+      if (!isCurrentRequest()) return false;
       const quote = getQuote();
       const userMsg: ConversationMessage = {
         id: -Date.now(),
@@ -143,6 +154,7 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
       setToolStatus('');
       setToolSteps([]);
       setArtifacts([]);
+      stopRequestedRef.current = false;
 
       const ctrl = new AbortController();
       streamCtrlRef.current = ctrl;
@@ -158,16 +170,36 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
       let collected = '';
       let failed = false;
       let cancelled = false;
+      let writePreviewActive = false;
       try {
-        for await (const ev of streamConversationMessage(
-          convId,
-          trimmed,
-          {
-            quote: quote?.text ?? undefined,
-            chapterContext: (getChapterContent?.() ?? '').slice(0, 6000),
-          },
-          ctrl.signal,
-        )) {
+        const requestId = crypto.randomUUID();
+        const options = {
+          quote: quote?.text ?? undefined,
+          chapterContext: (getChapterContent?.() ?? '').slice(0, 6000),
+        };
+        let turn: ConversationTurn | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            turn = await startConversationTurn(convId, trimmed, options, requestId, ctrl.signal);
+            break;
+          } catch (err) {
+            if (ctrl.signal.aborted) throw err;
+            const latest = await getLatestConversationTurn(convId).catch(() => null);
+            if (latest?.request_id === requestId) {
+              turn = latest;
+              break;
+            }
+            if (attempt === 2 || (err instanceof Error && 'status' in err && Number(err.status) < 500)) throw err;
+            await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+          }
+        }
+        if (!turn) throw new Error('任务未被服务端接受');
+        if (!isCurrentRequest()) return false;
+        activeTurnRef.current = turn.id;
+        if (stopRequestedRef.current) await stopConversationTurn(turn.id);
+        for await (const ev of streamConversationTurn(turn, ctrl.signal, (reconnecting) => {
+          if (isCurrentRequest()) setToolStatus(reconnecting ? '连接中断，正在重新连接…' : '');
+        })) {
           if (!isCurrentRequest()) break;
           if (ev.event === 'thinking') {
             // 首包：清空占位，MessageBubble 显示三点动画（豆包风格）
@@ -201,6 +233,7 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
               ]);
               // write_chapter 开始：通知父级切到目标章节，准备接收正文流
               if (payload.name === 'write_chapter') {
+                writePreviewActive = payload.chapter_number != null;
                 onWriteStart?.(payload.chapter_number ?? null);
               }
             } else if (payload.status === 'done') {
@@ -224,6 +257,7 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
               }
               // write_chapter 完成：先收流（编辑器停在完整正文上），再走落库通知
               if (payload.name === 'write_chapter') {
+                writePreviewActive = false;
                 onWriteEnd?.();
               }
               // 写作工具落库成功 → 章节工件（撤销/打开入口）
@@ -257,6 +291,7 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
               setToolStatus(payload.message || '');
               // 写引擎异常：编辑器里有半截流式正文，回滚重载
               if (payload.name === 'write_chapter') {
+                writePreviewActive = false;
                 onWriteEnd?.(true);
               }
             }
@@ -266,6 +301,9 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
           } else if (ev.event === 'delta') {
             setToolStatus('');
             collected += ev.data;
+            updatePlaceholder(collected);
+          } else if (ev.event === 'reply_snapshot') {
+            collected = ev.data;
             updatePlaceholder(collected);
           } else if (ev.event === 'done') {
             setToolStatus('');
@@ -280,6 +318,8 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
             setToolStatus('');
             failed = true;
             toast.error(ev.data || 'AI 回复失败');
+          } else if (ev.event === 'cancelled') {
+            cancelled = true;
           }
         }
       } catch (err) {
@@ -291,10 +331,17 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
           toast.error(errorMessage(err, '发送失败，请重试'));
         }
       } finally {
-        if (isCurrentRequest()) streamCtrlRef.current = null;
+        // 任务/连接结束但缺少 write_chapter 的 done/failed（停止、崩溃或断线）时，
+        // 必须丢弃半截预览并退出“写作中”，否则编辑器会一直拒绝作者保存。
+        if (writePreviewActive && storyIdRef.current === requestStoryId) onWriteEnd?.(true);
+        if (isCurrentRequest()) {
+          streamCtrlRef.current = null;
+          activeTurnRef.current = null;
+          stopRequestedRef.current = false;
+        }
       }
 
-      if (!isCurrentRequest()) return;
+      if (!isCurrentRequest()) return false;
 
       // 用最终内容替换占位（停止/失败时保留已生成部分）
       const wasCancelled = cancelled || ctrl.signal.aborted;
@@ -321,6 +368,16 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
       sendingRef.current = false;
       setToolStatus('');
 
+      // 服务端消息为准，避免断线恢复时把乐观占位当作真实历史保存。
+      try {
+        const detail = await getConversation(convId);
+        if (isCurrentRequest() && detail.messages.at(-1)?.role === 'assistant') {
+          setMessages(detail.messages);
+        }
+      } catch {
+        /* 局部内容仍保留在气泡中，稍后重进会重新拉取 */
+      }
+
       // 刷新会话列表（首条消息后后端异步生成标题，重拉以显示）
       try {
         const list = await listConversations(storyId);
@@ -328,6 +385,7 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
       } catch {
         /* 列表刷新失败不影响主流程 */
       }
+      return !failed && !wasCancelled;
     },
     [
       storyId,
@@ -345,9 +403,153 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     ],
   );
 
+  const resume = useCallback(async (conversationId: number, savedMessages: ConversationMessage[]) => {
+    if (sendingRef.current || resumeLookupRef.current === conversationId) return;
+    resumeLookupRef.current = conversationId;
+    const lookupToken = requestTokenRef.current;
+    const requestStoryId = storyIdRef.current;
+    let turn: ConversationTurn | null;
+    try {
+      turn = await getLatestConversationTurn(conversationId);
+    } catch {
+      if (resumeLookupRef.current === conversationId) resumeLookupRef.current = null;
+      return; // 会话消息已由调用者加载；服务恢复后再次打开可重新附着
+    }
+    if (resumeLookupRef.current === conversationId) resumeLookupRef.current = null;
+    if (sendingRef.current || requestTokenRef.current !== lookupToken
+      || storyIdRef.current !== requestStoryId || getActiveConvId() !== conversationId) return;
+    if (!turn || !isActiveConversationTurn(turn)) {
+      // 会话详情与任务终态可能在两个请求之间竞态；以最新消息为准。
+      if (turn) {
+        const detail = await getConversation(conversationId).catch(() => null);
+        if (detail && getActiveConvId() === conversationId) setMessages(detail.messages);
+      }
+      return;
+    }
+
+    const requestToken = ++requestTokenRef.current;
+    const isCurrentRequest = () =>
+      requestTokenRef.current === requestToken && storyIdRef.current === requestStoryId
+      && getActiveConvId() === conversationId;
+    const placeholderId = -(1_000_000_000 + turn.id);
+    setMessages((messages) => {
+      const base = messages.length ? messages : savedMessages;
+      const last = base.at(-1);
+      const userMessage: ConversationMessage[] = last?.role === 'user' && last.content === turn.content
+        ? []
+        : [{ id: placeholderId - 1, role: 'user', content: turn.content, quote: null, created_at: turn.created_at }];
+      return [...base, ...userMessage, {
+        id: placeholderId, role: 'assistant', content: turn.reply,
+        quote: null, created_at: turn.created_at,
+      }];
+    });
+    setSending(true);
+    sendingRef.current = true;
+    setToolStatus('');
+    setToolSteps([]);
+    setArtifacts([]);
+    stopRequestedRef.current = false;
+    activeTurnRef.current = turn.id;
+    const ctrl = new AbortController();
+    streamCtrlRef.current = ctrl;
+    let collected = '';
+    let failed = false;
+    let cancelled = false;
+    let writePreviewActive = false;
+    try {
+      for await (const ev of streamConversationTurn(turn, ctrl.signal, (reconnecting) => {
+        if (isCurrentRequest()) setToolStatus(reconnecting ? '连接中断，正在重新连接…' : '');
+      })) {
+        if (!isCurrentRequest()) return;
+        if (ev.event === 'tool') {
+          const tool = JSON.parse(ev.data) as ConversationTurn['tool_events'][number];
+          if (tool.status === 'start') {
+            setToolStatus(tool.message || '');
+            setToolSteps((prev) => [...prev, {
+              id: Date.now() + Math.random(), name: tool.name || '',
+              status: 'running', message: tool.message || '',
+            }]);
+            if (tool.name === 'write_chapter') {
+              writePreviewActive = tool.chapter_number != null;
+              onWriteStart?.(tool.chapter_number ?? null);
+            }
+          } else if (tool.status === 'done') {
+            setToolSteps((prev) => prev.map((step) => step.status === 'running'
+              ? { ...step, status: 'done', message: tool.message || '' } : step));
+            if (tool.name === 'write_chapter') {
+              writePreviewActive = false;
+              onWriteEnd?.();
+            }
+            if (tool.action && tool.chapter_id != null && tool.chapter_number != null) {
+              const info: AiWriteInfo = {
+                action: tool.action, chapterId: tool.chapter_id, chapterNumber: tool.chapter_number,
+              };
+              setArtifacts((prev) => [...prev, { id: Date.now() + Math.random(), kind: 'chapter', ...info }]);
+              onChaptersChanged?.(info);
+            }
+          } else if (tool.status === 'failed') {
+            setToolSteps((prev) => prev.map((step) => step.status === 'running'
+              ? { ...step, status: 'failed', message: tool.message || '工具执行失败' } : step));
+            if (tool.name === 'write_chapter') {
+              writePreviewActive = false;
+              onWriteEnd?.(true);
+            }
+          }
+        } else if (ev.event === 'chapter_delta') {
+          onWriteDelta?.(ev.data);
+        } else if (ev.event === 'delta') {
+          collected += ev.data;
+          setMessages((messages) => messages.map((message) =>
+            message.id === placeholderId ? { ...message, content: collected } : message));
+        } else if (ev.event === 'reply_snapshot' || ev.event === 'done') {
+          collected = ev.data;
+          setMessages((messages) => messages.map((message) =>
+            message.id === placeholderId ? { ...message, content: collected } : message));
+          if (ev.event === 'done' && ev.suggestSave && collected.trim()) {
+            setArtifacts((prev) => [...prev, { id: Date.now() + Math.random(), kind: 'draft', text: collected.trim() }]);
+          }
+        } else if (ev.event === 'cancelled') {
+          cancelled = true;
+        } else if (ev.event === 'error') {
+          failed = true;
+          toast.error(ev.data);
+        }
+      }
+    } catch (err) {
+      if (!ctrl.signal.aborted) {
+        failed = true;
+        toast.error(errorMessage(err, '恢复对话失败'));
+      }
+    } finally {
+      if (writePreviewActive && storyIdRef.current === requestStoryId) onWriteEnd?.(true);
+      if (isCurrentRequest()) {
+        streamCtrlRef.current = null;
+        activeTurnRef.current = null;
+        stopRequestedRef.current = false;
+      }
+    }
+    if (!isCurrentRequest()) return;
+    setSending(false);
+    sendingRef.current = false;
+    setToolStatus('');
+    const detail = await getConversation(conversationId).catch(() => null);
+    if (isCurrentRequest() && detail?.messages.at(-1)?.role === 'assistant') {
+      setMessages(detail.messages);
+    } else if (isCurrentRequest() && (failed || cancelled)) {
+      setMessages((messages) => messages.map((message) => message.id === placeholderId
+        ? { ...message, content: collected || (cancelled ? '（已停止生成）' : '（AI 回复失败）') }
+        : message));
+    }
+    const list = await listConversations(storyId).catch(() => null);
+    if (list && isCurrentRequest()) setConversations(list);
+  }, [getActiveConvId, onChaptersChanged, onWriteDelta, onWriteEnd, onWriteStart, setConversations, setMessages, storyId]);
+
   const stop = () => {
-    streamCtrlRef.current?.abort();
-    streamCtrlRef.current = null;
+    stopRequestedRef.current = true;
+    const turnId = activeTurnRef.current;
+    if (turnId != null) {
+      void stopConversationTurn(turnId).catch((err) => toast.error(errorMessage(err, '停止任务失败')));
+    }
   };
 
   // 故事/会话切换：作废进行中的请求、中断流，并清空本轮过程与工件状态
@@ -356,6 +558,9 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     requestTokenRef.current += 1;
     streamCtrlRef.current?.abort();
     streamCtrlRef.current = null;
+    activeTurnRef.current = null;
+    stopRequestedRef.current = false;
+    resumeLookupRef.current = null;
     sendingRef.current = false;
     setSending(false);
     setToolStatus('');
@@ -465,6 +670,7 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     toolSteps,
     artifacts,
     send,
+    resume,
     stop,
     reset,
     dismissDraft,

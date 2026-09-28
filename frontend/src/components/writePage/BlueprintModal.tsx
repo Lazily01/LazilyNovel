@@ -188,7 +188,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
     }
   };
 
-  const handleStorySaved = (chapter: number, story: string) => {
+  const handleStorySaved = (chapter: number, story: string, version?: number) => {
     setBp((prev) => {
       if (!prev) return prev;
       const isLong = prev.length_type === 'long';
@@ -203,7 +203,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
             }
           : { ...act, chapters: (act.chapters ?? []).map((c) => (c.number === chapter ? { ...c, story } : c)) },
       );
-      return { ...prev, acts };
+      return { ...prev, acts, version: version ?? prev.version };
     });
   };
 
@@ -492,7 +492,7 @@ function CardOps({ showSettings, onOpenWorld, onToggleSettings }: Omit<CardActio
   );
 }
 
-function TabContent({ tab, bp, ch, storyId, showSettings, onOpenWorld, onToggleSettings, onGoChapter, onStorySaved, onClose, onBpChange }: { tab: TabKey; bp: Blueprint; ch: number; storyId: number; showSettings: boolean; onOpenWorld: () => void; onToggleSettings: () => void; onGoChapter?: (chapterNumber: number) => void; onStorySaved?: (chapter: number, story: string) => void; onClose?: () => void; onBpChange?: (bp: Blueprint) => void }) {
+function TabContent({ tab, bp, ch, storyId, showSettings, onOpenWorld, onToggleSettings, onGoChapter, onStorySaved, onClose, onBpChange }: { tab: TabKey; bp: Blueprint; ch: number; storyId: number; showSettings: boolean; onOpenWorld: () => void; onToggleSettings: () => void; onGoChapter?: (chapterNumber: number) => void; onStorySaved?: (chapter: number, story: string, version?: number) => void; onClose?: () => void; onBpChange?: (bp: Blueprint) => void }) {
   const ops = <CardOps showSettings={showSettings} onOpenWorld={onOpenWorld} onToggleSettings={onToggleSettings} />;
   switch (tab) {
     case 'progress':
@@ -600,7 +600,7 @@ function TabContent({ tab, bp, ch, storyId, showSettings, onOpenWorld, onToggleS
   }
 }
 
-function ProgressCard({ bp, ch, storyId, showSettings, onOpenWorld, onToggleSettings, onGoChapter, onStorySaved, onClose, onBpChange }: { bp: Blueprint; ch: number; storyId: number; showSettings: boolean; onOpenWorld: () => void; onToggleSettings: () => void; onGoChapter?: (chapterNumber: number) => void; onStorySaved?: (chapter: number, story: string) => void; onClose?: () => void; onBpChange?: (bp: Blueprint) => void }) {
+function ProgressCard({ bp, ch, storyId, showSettings, onOpenWorld, onToggleSettings, onGoChapter, onStorySaved, onClose, onBpChange }: { bp: Blueprint; ch: number; storyId: number; showSettings: boolean; onOpenWorld: () => void; onToggleSettings: () => void; onGoChapter?: (chapterNumber: number) => void; onStorySaved?: (chapter: number, story: string, version?: number) => void; onClose?: () => void; onBpChange?: (bp: Blueprint) => void }) {
   const p = bp.progress ?? {};
   const written = p.written_chapters ?? 0;
   const target = bp.spec?.total_chapters ?? 0;
@@ -624,7 +624,7 @@ function ProgressCard({ bp, ch, storyId, showSettings, onOpenWorld, onToggleSett
   );
 }
 
-function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose, onBpChange }: { bp: Blueprint; ch: number; storyId: number; onGoChapter?: (n: number) => void; onStorySaved?: (chapter: number, story: string) => void; onClose?: () => void; onBpChange?: (bp: Blueprint) => void }) {
+function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose, onBpChange }: { bp: Blueprint; ch: number; storyId: number; onGoChapter?: (n: number) => void; onStorySaved?: (chapter: number, story: string, version?: number) => void; onClose?: () => void; onBpChange?: (bp: Blueprint) => void }) {
   const [preview, setPreview] = useState<BlueprintChapter | null>(null);
   const [anchors, setAnchors] = useState<string | null>(null);
   const [loadingAnchor, setLoadingAnchor] = useState(false);
@@ -634,6 +634,7 @@ function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose, 
   const trackRef = useRef<HTMLDivElement>(null);
   const curRef = useRef<HTMLDivElement>(null);
   const isLong = bp.length_type === 'long';
+  const cap = bp.spec?.total_chapters ?? 0;
   const chapters = useMemo(() => {
     const out: BlueprintChapter[] = [];
     for (const act of bp.acts ?? []) {
@@ -694,6 +695,7 @@ function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose, 
         try {
           const res = await generateChapterStory(storyId, num);
           setAnchors(res.story);
+          onStorySaved?.(num, res.story, res.version);
         } catch {
           setAnchors('（本章故事生成失败，请重试）');
         } finally {
@@ -706,15 +708,31 @@ function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose, 
     if (!preview || !editText.trim()) return;
     setSavingStory(true);
     try {
-      await saveChapterStory(storyId, preview.number!, editText.trim());
+      const res = await saveChapterStory(storyId, preview.number!, editText.trim(), bp.version);
       const story = editText.trim();
       setAnchors(story);
       setPreview({ ...preview, story });
       setEditing(false);
-      onStorySaved?.(preview.number!, story);
+      onStorySaved?.(preview.number!, story, res.version);
       toast.success('本章故事已保存');
-    } catch {
-      toast.error('保存失败');
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 409) {
+        toast.error('蓝图已更新，本次未覆盖', { description: '编辑文字仍在，请核对最新章节规划后重试。' });
+        try {
+          const latest = (await getBlueprint(storyId)).blueprint;
+          onBpChange?.(latest);
+          const current = latest.acts?.flatMap((act) =>
+            latest.length_type === 'long'
+              ? (act.volumes ?? []).flatMap((volume) => volume.chapters ?? [])
+              : (act.chapters ?? []),
+          ).find((chapter) => chapter.number === preview.number);
+          if (current) setPreview(current);
+        } catch {
+          // 编辑文字仍保留；下一次保存会继续按旧版本拒绝，不会误覆盖。
+        }
+      } else {
+        toast.error('保存失败');
+      }
     } finally {
       setSavingStory(false);
     }
@@ -734,6 +752,7 @@ function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose, 
       const res = await generateChapterStory(storyId, preview.number!, true);
       setAnchors(res.story);
       setPreview({ ...preview, story: res.story });
+      onStorySaved?.(preview.number!, res.story, res.version);
       toast.success('已重新生成本章故事');
     } catch {
       toast.error('重新生成失败，请重试');
@@ -801,7 +820,14 @@ function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose, 
         })}
       </div>
       <div className="bp-flow-nav">
-        {onGoChapter && <button className="pn-btn primary" onClick={() => { onGoChapter(ch + 1); onClose?.(); }}>去写作页写第 {ch + 1} 章</button>}
+        {/* 目标写满就不再往超写方向引（QA 132 十章写满仍推「写第 11 章」，2026-09-27 验收抓到）：
+            未声明目标或未写满才给 CTA；写满后改为明示，续写与否交作者决定 */}
+        {onGoChapter && !(cap > 0 && ch >= cap) && (
+          <button className="pn-btn primary" onClick={() => { onGoChapter(ch + 1); onClose?.(); }}>去写作页写第 {ch + 1} 章</button>
+        )}
+        {onGoChapter && cap > 0 && ch >= cap && (
+          <span className="bp-flow-hint">{`已写满目标 ${cap} 章，是否续写由你决定`}</span>
+        )}
       </div>
       {preview && (
         <div className="bp-brief">
