@@ -122,3 +122,23 @@ def test_usage_of_another_chapter_is_not_mixed_in(client):
     assert body["tokens"] == 8000
     assert body["calls"] == 1
     assert body["llm_seconds"] == 1.0
+
+
+def test_story_usage_includes_book_level_calls_without_double_counting_chapters(client):
+    with SessionLocal() as db:
+        db.add(Story(id=2, user_id=SINGLE_USER_ID, title="另一部书"))
+        db.commit()
+    _add(chapter_id=11, story_id=1, purpose="draft", tokens=3000, cost_estimate_cents=30)
+    _add(chapter_id=None, story_id=1, purpose="bootstrap", tokens=5000, cost_estimate_cents=50)
+    _add(chapter_id=None, story_id=2, purpose="bootstrap", tokens=9000, cost_estimate_cents=90)
+    _add(chapter_id=None, story_id=None, purpose=None, tokens=7000, cost_estimate_cents=70)
+
+    body = client.get("/api/stories/1/usage").json()
+
+    assert body["total_tokens"] == 8000
+    assert body["cost_estimate_cents"] == 80
+    assert body["calls"] == 2
+    assert body["per_chapter"] == [{
+        "chapter_id": 11, "tokens": 3000, "cost_estimate_cents": 30,
+        "calls": 1, "failed_calls": 0,
+    }]

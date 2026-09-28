@@ -46,6 +46,7 @@ from app.models.writing_goal import WritingGoal  # noqa: F401
 from app.models.story_draft import StoryDraft  # noqa: F401
 from app.models.chapter_revision import ChapterRevision  # noqa: F401
 from app.models.ai_conversation import AiConversation, AiMessage  # noqa: F401
+from app.models.conversation_turn import ConversationTurn  # noqa: F401
 from app.models.analysis_result import AnalysisResult  # noqa: F401
 from app.models.script_outline import ScriptOutline  # noqa: F401
 from app.models.prompt_template import PromptTemplate, PromptTemplateFavorite  # noqa: F401
@@ -74,6 +75,7 @@ __all__ = [
     "ChapterRevision",
     "AiConversation",
     "AiMessage",
+    "ConversationTurn",
     "AnalysisResult",
     "ScriptOutline",
     "PromptTemplate",

@@ -102,6 +102,14 @@ def record_usage(
         # 整行丢失（被下面的 except 吞掉），宁可截断也不要丢账。
         purpose_value = purpose or (scope.purpose if scope else None)
         with SessionLocal() as db:
+            # 作品可能在后台调用期间被删除；FK 不应让整条调用记录都丢掉。
+            from shared.models.story import Story
+
+            story_id = (
+                scope.story_id
+                if scope and scope.story_id and db.get(Story, scope.story_id)
+                else None
+            )
             db.add(
                 UsageLog(
                     user_id=1,
@@ -110,6 +118,12 @@ def record_usage(
                     model=(model or "")[:80],
                     tokens=tokens,
                     chapter_id=chapter_id,
+                    story_id=story_id,
+                    pending_chapter_number=(
+                        scope.chapter_number
+                        if scope and story_id and chapter_id is None
+                        else None
+                    ),
                     cost_estimate_cents=estimate_cost_cny_cents(
                         model or "", prompt_tokens, completion_tokens
                     ),

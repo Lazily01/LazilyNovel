@@ -10,6 +10,7 @@
 """
 from app.routers.ai import router as ai_router
 from app.routers.ai_conversations import router as ai_conversations_router
+from app.routers.conversation_turns import router as conversation_turns_router
 from app.routers.analysis import router as analysis_router, chapter_router as analysis_chapter_router
 from app.routers.analysis_results import router as analysis_results_router
 from app.routers.auth import router as auth_router
@@ -56,6 +57,7 @@ ALL_ROUTERS = [
     memory_corrections_router,  # /api/stories/{id}/memory-facts + /memory-corrections
     ai_router,
     ai_conversations_router,  # /api/stories/{id}/conversations + /api/conversations/{id}
+    conversation_turns_router,  # /api/conversations/{id}/turns + /api/conversation-turns/{id}
     market_router,           # /api/market 独立前缀，顺序无关
     craft_router,            # /api/stories/{id}/craft/*
     style_router,            # /api/stories/{id}/style-extract

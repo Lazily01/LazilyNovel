@@ -1,0 +1,87 @@
+"""Create, inspect and explicitly stop server-owned conversation turns."""
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.deps import get_current_user, get_db
+from app.exceptions import NotFound
+from app.models.ai_conversation import AiConversation
+from app.routers.ai_conversations import ChatSendIn
+from app.services import conversation_turns
+from shared.models.user import User
+
+router = APIRouter(prefix="/api", tags=["conversation-turns"], dependencies=[Depends(get_current_user)])
+
+
+class TurnCreateIn(ChatSendIn):
+    request_id: UUID
+
+
+class TurnOut(BaseModel):
+    id: int
+    conversation_id: int
+    request_id: str
+    content: str
+    status: str
+    stop_requested: bool
+    reply: str
+    chapter_preview: str
+    tool_events: list[dict]
+    suggest_save: bool
+    error: str | None
+    created_at: str
+    updated_at: str
+
+
+def _owned_conversation(conversation_id: int, db: Session, user: User) -> AiConversation:
+    conv = db.query(AiConversation).filter_by(id=conversation_id, user_id=user.id).first()
+    if conv is None:
+        raise NotFound("对话不存在")
+    return conv
+
+
+@router.post("/conversations/{conversation_id}/turns", response_model=TurnOut)
+async def start_turn(
+    conversation_id: int,
+    body: TurnCreateIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Accept once, then run independently of this HTTP request."""
+    _owned_conversation(conversation_id, db, user)
+    turn, created = conversation_turns.create_turn(
+        conversation_id=conversation_id, user_id=user.id,
+        request_id=str(body.request_id), content=body.content,
+        quote=body.quote, chapter_context=body.chapter_context,
+    )
+    if created:
+        conversation_turns.launch_turn(turn.id)
+    return conversation_turns.turn_out(turn)
+
+
+@router.get("/conversations/{conversation_id}/latest-turn", response_model=TurnOut | None)
+def latest_turn(
+    conversation_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _owned_conversation(conversation_id, db, user)
+    turn = conversation_turns.latest_turn(conversation_id, user.id)
+    return conversation_turns.turn_out(turn) if turn else None
+
+
+@router.get("/conversation-turns/{turn_id}", response_model=TurnOut)
+def get_turn(turn_id: int, since: str | None = None, user: User = Depends(get_current_user)):
+    turn = conversation_turns.get_owned_turn(turn_id, user.id)
+    if since == turn.updated_at.isoformat():
+        return Response(status_code=204)
+    return conversation_turns.turn_out(turn)
+
+
+@router.post("/conversation-turns/{turn_id}/stop", response_model=TurnOut)
+def stop_turn(turn_id: int, user: User = Depends(get_current_user)):
+    return conversation_turns.turn_out(conversation_turns.request_stop(turn_id, user.id))

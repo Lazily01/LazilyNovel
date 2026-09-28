@@ -13,6 +13,7 @@ from sqlalchemy import select
 from app.core import database
 from app.models.usage import UsageKind, UsageLog
 from app.services import usage_tracker as ut
+from app.services.conversation_tools.writing._commit import commit_chapter_html
 from shared.database import Base
 from shared.models.chapter import Chapter
 from shared.models.story import Story
@@ -82,6 +83,35 @@ def test_record_usage_resolves_chapter_id(db):
     assert row.chapter_id == ch.id
 
 
+def test_record_usage_book_scope_without_chapter(db):
+    story = Story(title="只有作品归属的规划任务")
+    db.add(story)
+    db.commit()
+
+    token = ut.usage_scope_ctx.set(ut.UsageScope(story_id=story.id, purpose="bootstrap"))
+    try:
+        ut.record_usage(provider="p", model="m", prompt_tokens=10, completion_tokens=5)
+    finally:
+        ut.usage_scope_ctx.reset(token)
+
+    row = _logs(db)[0]
+    assert row.story_id == story.id
+    assert row.chapter_id is None
+    assert row.purpose == "bootstrap"
+
+
+def test_invalid_story_scope_keeps_unattributed_usage(db):
+    token = ut.usage_scope_ctx.set(ut.UsageScope(story_id=99999, purpose="bootstrap"))
+    try:
+        ut.record_usage(provider="p", model="m", prompt_tokens=10, completion_tokens=5)
+    finally:
+        ut.usage_scope_ctx.reset(token)
+
+    row = _logs(db)[0]
+    assert row.story_id is None
+    assert row.chapter_id is None
+
+
 def test_record_usage_missing_chapter_resolves_none(db):
     """scope 指向不存在的章号：解析为 None，不抛、不落错 id。"""
     token = ut.usage_scope_ctx.set(ut.UsageScope(story_id=99999, chapter_number=42))
@@ -91,6 +121,36 @@ def test_record_usage_missing_chapter_resolves_none(db):
         ut.usage_scope_ctx.reset(token)
     row = _logs(db)[0]
     assert row.chapter_id is None
+    assert row.pending_chapter_number is None
+
+
+def test_usage_before_chapter_creation_is_attached_on_write(db):
+    story = Story(title="新章写作")
+    db.add(story)
+    db.commit()
+
+    token = ut.usage_scope_ctx.set(ut.UsageScope(story_id=story.id, chapter_number=3))
+    try:
+        ut.record_usage(provider="p", model="m", prompt_tokens=100, completion_tokens=50)
+    finally:
+        ut.usage_scope_ctx.reset(token)
+    row = _logs(db)[0]
+    assert row.story_id == story.id
+    assert row.chapter_id is None
+    assert row.pending_chapter_number == 3
+
+    chapter = Chapter(story_id=story.id, chapter_number=3)
+    db.add(chapter)
+    db.commit()
+    commit_chapter_html(
+        story_id=story.id, user_id=1, chapter_number=3,
+        html="<p>第3章正文。</p>", title="新章", expected_content_version=1,
+    )
+
+    db.expire_all()
+    row = _logs(db)[0]
+    assert row.chapter_id == chapter.id
+    assert row.pending_chapter_number is None
 
 
 def test_record_usage_never_raises_on_db_failure(db, monkeypatch):
