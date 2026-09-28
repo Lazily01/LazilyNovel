@@ -1,5 +1,8 @@
 """写章/规划上下文装载 + 写后状态速查。"""
 from __future__ import annotations
+import re
+
+from sqlalchemy import or_
 from app.exceptions import NotFound
 
 from app.core.database import SessionLocal
@@ -31,6 +34,164 @@ from ..textutils import (
 
 logger = get_logger("services.conversation_tools.writing")
 
+
+def _item_excerpts(text: str, item_name: str, *, limit: int = 900) -> str:
+    """优先保留道具首次出现及来历/去向原句，避免同名实物被合并。"""
+    positions = [match.start() for match in re.finditer(re.escape(item_name), text)]
+    if not positions:
+        return ""
+    cues = (
+        "旧", "新", "另一", "另外", "之前", "后来", "以前", "当年", "曾经",
+        "保存", "存放在", "放置", "收起", "携带", "取出", "带走", "捡到", "丢失",
+        "今晚", "今天", "当时",
+    )
+
+    def score(pos: int) -> int:
+        excerpt = text[max(0, pos - 110):min(len(text), pos + 270)]
+        return sum(cue in excerpt for cue in cues) + bool(re.search(r"[零一二三四五六七八九十\d]+年[前后]", excerpt))
+
+    selected = [positions[0]]
+    for pos in sorted(positions[1:], key=lambda pos: (-score(pos), pos)):
+        if all(abs(pos - prior) > 150 for prior in selected):
+            selected.append(pos)
+        if len(selected) == 3:
+            break
+    snippets: list[str] = []
+    for pos in sorted(selected):
+        excerpt = text[max(0, pos - 110):min(len(text), pos + 270)].strip()
+        if excerpt and not any(excerpt in prior for prior in snippets):
+            snippets.append(excerpt)
+    return " … ".join(snippets)[:limit]
+
+
+async def _prior_item_evidence(story_id: int, chapter_number: int, current_body: str) -> str:
+    """给语义检查补前文道具原句；仅按已抽取的同名道具检索，不增加 LLM 调用。"""
+    if chapter_number <= 1:
+        return ""
+    from app.core.analysis_engine import ensure_analysis_engine_importable
+
+    ensure_analysis_engine_importable()
+    from src.services.entity_aggregator import _load_chapter_facts
+
+    facts = await _load_chapter_facts(
+        str(story_id), chapter_end=chapter_number - 1, last_n=6,
+    )
+    names = {
+        event.item_name.strip()
+        for fact in facts for event in fact.item_events
+        if len(event.item_name.strip()) >= 2 and event.item_name.strip() in current_body
+    }
+    if not names:
+        return ""
+    item_names = sorted(names, key=lambda name: (-current_body.count(name), name))[:3]
+    with SessionLocal() as db:
+        chapters = (
+            db.query(Chapter.chapter_number, Chapter.novel_content)
+            .filter(
+                Chapter.story_id == story_id,
+                Chapter.chapter_number < chapter_number,
+                or_(Chapter.chapter_number == 1, Chapter.chapter_number >= chapter_number - 5),
+            )
+            .order_by(Chapter.chapter_number)
+            .all()
+        )
+    lines: list[str] = []
+    for number, html in chapters:
+        text = _html_to_text(html or "")
+        for name in item_names:
+            excerpt = _item_excerpts(text, name, limit=1000 if number == 1 else 650)
+            if excerpt:
+                lines.append(f"第{number}章「{name}」：{excerpt}")
+    return ("\n【前文同名道具原文（不同实物须分开核对）】\n" + "\n".join(lines))[:4000] if lines else ""
+
+
+async def _prewrite_item_anchor(story_id: int, chapter_number: int, source: str) -> str:
+    """写前保留相关道具的独立来历；只读前文事实，不为无关道具扩充提示词。"""
+    if chapter_number <= 1 or not source.strip():
+        return ""
+    from app.core.analysis_engine import ensure_analysis_engine_importable
+
+    ensure_analysis_engine_importable()
+    from src.services.entity_aggregator import _load_chapter_facts
+
+    facts = await _load_chapter_facts(
+        str(story_id), chapter_end=chapter_number - 1, last_n=6,
+    )
+    events: dict[str, list[tuple[int, str, str]]] = {}
+    for fact in facts:
+        if fact.chapter_id < 1:
+            continue  # 第 0 章是规划种子，不是已经发生的道具轨迹。
+        for event in fact.item_events:
+            name = (event.item_name or "").strip()
+            if len(name) < 2:
+                continue
+            action = " ".join((event.action or "").split())[:12]
+            description = " ".join((event.description or "").split())[:95]
+            if description:
+                events.setdefault(name, []).append((fact.chapter_id, action, description))
+
+    direct = {name for name in events if name in source}
+    if not direct:
+        return ""
+    # 存在前缀或派生命名时（如残片/旧物/同类物件），需分别独立呈现，不能按名字近似合成一件。
+    related = [
+        name for name in events
+        if any(name in matched or matched in name for matched in direct)
+    ][:4]
+    lines = ["相关道具（抽取线索；同名实物按来历/位置区分，与正文冲突时以原文为准）："]
+    for name in related:
+        chapter, action, description = events[name][0]
+        line = f"- {name}（第{chapter}章{action}）：{description}"
+        if sum(map(len, lines)) + len(line) > 500:
+            break
+        lines.append(line)
+    for name in related:
+        if len(events[name]) < 2:
+            continue
+        chapter, action, description = events[name][-1]
+        line = f"- {name}（第{chapter}章{action}）：{description}"
+        if sum(map(len, lines)) + len(line) > 500:
+            break
+        lines.append(line)
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
+def _render_world_rule_evidence(bp: dict, bible: dict) -> str:
+    """保留作者的固定世界规则原文；蓝图有规则时以最新蓝图为准。"""
+    blueprint_rules = bp.get("rules")
+    source = "蓝图" if isinstance(blueprint_rules, list) and blueprint_rules else "故事圣经"
+    raw = blueprint_rules if source == "蓝图" else bible.get("world_rules")
+    if not isinstance(raw, list):
+        return ""
+    lines: list[str] = []
+    total = 0
+    for value in raw:
+        rule = value.strip() if isinstance(value, str) else ""
+        if not rule or rule in lines or total + len(rule) > 4000:
+            continue
+        lines.append(rule)
+        total += len(rule)
+    if not lines:
+        return ""
+    return f"\n# 作者固定世界规则（{source}原文；与正文冲突时报告疑似矛盾）\n" + "\n".join(
+        f"- {rule}" for rule in lines
+    )
+
+
+def _world_rule_evidence(story_id: int) -> str:
+    try:
+        from app.services.blueprint_service import get_story_blueprint
+        from app.services.story_service import get_story_bible
+
+        with SessionLocal() as db:
+            bp = get_story_blueprint(db, story_id) or {}
+            bible = get_story_bible(db, story_id) or {}
+        return _render_world_rule_evidence(bp, bible)
+    except Exception as exc:
+        logger.warning("固定世界规则读取失败 story=%s: %s", story_id, exc)
+        return ""
+
+
 async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int) -> dict:
     """加载写章/规划章所需的上下文：章名/概要/文风/前文结尾/四层锚点/风格模板。"""
 
@@ -43,6 +204,7 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
             )
             .first()
         )
+        content_version = chapter.content_version if chapter else 0
         story = db.get(Story, ctx.deps.story_id)
         if not story:
             raise NotFound("作品不存在。")
@@ -97,6 +259,13 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
 
         bp = blueprint_service.get_story_blueprint(db, ctx.deps.story_id) or {}
         bible = get_story_bible(db, ctx.deps.story_id) or ""
+        # plots 决定章节结构/标题；蓝图 chapter.story 是作者可单独修改的详细剧情。
+        # 写手的主任务必须用最新 story，不能让旧 plots 概要与新蓝图同时下达冲突指令。
+        from app.services.chapter_contract import _chapter_node
+
+        chapter_story = str(_chapter_node(bp, chapter_number).get("story") or "").strip()
+        if chapter_story:
+            summary = chapter_story
 
     # 写前锚点：蓝图主菜 → 图谱配菜 → 圣经基线 → 材料 → 冷启动种子。
     # 配额化（互不挤占）：蓝图+图谱 65%（其中蓝图在前）、圣经 20%、材料 15%。
@@ -106,13 +275,32 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
     anchor_core, graph_anchor = await _build_writing_anchors(
         ctx.deps.story_id, summary, prev_ending, protagonist_name, chapter_number
     )
+    try:
+        item_anchor = await _prewrite_item_anchor(
+            ctx.deps.story_id, chapter_number, f"{summary}\n{prev_ending}",
+        )
+    except Exception as exc:
+        logger.warning("写前道具轨迹读取失败 story=%s ch=%s: %s", ctx.deps.story_id, chapter_number, exc)
+        item_anchor = ""
+    # A/B 实验观测件：记录锚点构成；B 组旗标命中 → 图谱两段置空（蓝图/圣经/材料保留）
+    from app.services import ab_memory
+
+    if ab_memory.memory_cut_enabled(ctx.deps.story_id):
+        ab_memory.log_event(
+            ctx.deps.story_id, "anchors_cut", chapter=chapter_number,
+            core_len=len(anchor_core), graph_len=len(graph_anchor),
+            bible_len=len(bible_anchor), craft_len=len(craft_anchor),
+        )
+        anchor_core, graph_anchor, item_anchor = "", "", ""
     # 两段各自配额（原合计 0.65 不变，所以蓝图/圣经/材料三档不受影响）：
     # 核心段（未收伏笔+活跃冲突）单独保底 —— 它排在图谱段内部时，
     # 满载情况下仍会被砍掉（2026-09-20 对抗审查 + 自测确认）。
     if anchor_core:
         anchor_parts.append((anchor_core, 0.15))
+    if item_anchor:
+        anchor_parts.append((item_anchor, 0.15))
     if graph_anchor:
-        anchor_parts.append((graph_anchor, 0.50))
+        anchor_parts.append((graph_anchor, 0.35 if item_anchor else 0.50))
     if bible_anchor:
         anchor_parts.append((bible_anchor, 0.20))
     if craft_anchor:
@@ -123,6 +311,10 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
             anchor_parts.append((cold, 1.0))
     # 动态预算：随章节进度温和扩容（3600 起、+4/章、4800 封顶），千章后期后排层不被整体截掉
     anchors = _fit_budget_weighted(anchor_parts, dynamic_anchor_budget(chapter_number))
+    ab_memory.log_event(
+        ctx.deps.story_id, "anchors_built", chapter=chapter_number,
+        anchors_len=len(anchors), parts=[n for n, _ in anchor_parts],
+    )
 
     from app.services.chapter_contract import build_chapter_contract, key_chapter_numbers
 
@@ -142,6 +334,7 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         # 关键章（卷首/卷末）：Tier B 语义检查的触发依据之一，蓝图派生、零成本
         "key_chapters": key_chapter_numbers(bp),
         "target_words": target_words,
+        "content_version": content_version,
         "title": title,
         "summary": summary,
         "style_note": style_note,
@@ -190,4 +383,3 @@ async def _write_precheck(ctx: RunContext[_ConvDeps]) -> str:
         "【作品状态速查：请核对刚写的内容与以下设定是否一致，不一致请在回复中明确指出】\n"
         + "\n\n".join(parts)
     )
-
