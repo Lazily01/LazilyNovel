@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EditorInstance } from 'novel';
 
 import { updateChapterContent, type Chapter } from '../../../lib/api';
+import { ApiError } from '../../../lib/api';
 import DraftRecoveryBanner from '../DraftRecoveryBanner';
+import { resetVersions } from '../contentVersions';
 import { readDraft, writeDraft } from '../draftStore';
 import { useChapterSwitch } from '../useChapterSwitch';
 import { useDraftRecovery } from '../useDraftRecovery';
@@ -26,6 +28,7 @@ const chapter: Chapter = {
   chapter_number: 1,
   title: '第一章',
   novel_content: SERVER_HTML,
+  content_version: 7,
   created_at: '',
   messages: [],
 };
@@ -34,7 +37,7 @@ const chapter: Chapter = {
  * 复刻 WritePage 里这段接线（useChapterSwitch + useDraftRecovery + 编辑器回写 + banner），
  * 用来验证"写到一半断网关页 → 重开 → 恢复"整条链路。serverContent 代表库里那版旧稿。
  */
-function Harness({ serverContent = SERVER_HTML }: { serverContent?: string }) {
+function Harness({ serverContent = SERVER_HTML, serverVersion = 7 }: { serverContent?: string; serverVersion?: number }) {
   // 编辑器内容放 ref：真实 TipTap 实例的 getHTML() 永远读最新内容，
   // 用 useState 闭包会退化成"永远返回首次渲染那一版"，把测试要验的场景测错。
   const editorHtmlRef = useRef(serverContent);
@@ -52,14 +55,17 @@ function Harness({ serverContent = SERVER_HTML }: { serverContent?: string }) {
     },
   } as unknown as EditorInstance);
   const currentIdRef = useRef(1);
+  const editorContentChapterIdRef = useRef(1);
   const [saveState, setSaveState] = useState<SaveState>('saved');
 
-  const { debouncedSave } = useChapterSwitch({
+  const { debouncedSave, restoreDraft } = useChapterSwitch({
     editorRef,
     currentIdRef,
+    editorContentChapterIdRef,
     editorScrollRef: { current: null },
     setCurrentId: vi.fn(),
     setChapters: vi.fn(),
+    chapters: [{ ...chapter, novel_content: serverContent, content_version: serverVersion }],
     onBeforeSwitch: vi.fn(),
     onDraftChange: vi.fn(),
     onCurrentChapterChange: vi.fn(),
@@ -67,10 +73,10 @@ function Harness({ serverContent = SERVER_HTML }: { serverContent?: string }) {
     externalChapterId: 1,
   });
 
-  const handleRestoreDraft = useCallback((nextHtml: string) => {
+  const handleRestoreDraft = useCallback((nextHtml: string, chapterId: number, baseVersion?: number) => {
     editorRef.current?.commands.setContent(nextHtml);
-    debouncedSave(1, nextHtml);
-  }, [debouncedSave]);
+    restoreDraft(chapterId, nextHtml, baseVersion);
+  }, [restoreDraft]);
 
   const draftRecovery = useDraftRecovery({
     chapter: { ...chapter, novel_content: serverContent },
@@ -105,6 +111,7 @@ function Harness({ serverContent = SERVER_HTML }: { serverContent?: string }) {
 describe('未保存草稿的端到端恢复', () => {
   beforeEach(() => {
     localStorage.clear();
+    resetVersions();
     vi.clearAllMocks();
     vi.mocked(updateChapterContent).mockImplementation(() => Promise.resolve({ ok: true, saved_at: '' }));
   });
@@ -126,6 +133,7 @@ describe('未保存草稿的端到端恢复', () => {
       });
       offline.unmount(); // 关页：unmount 会再 flush 一次，仍然失败
       expect(readDraft(1)?.html).toBe(TYPED_HTML);
+      expect(readDraft(1)?.baseVersion).toBe(7);
 
       // ③ 重新打开：编辑器里是服务端旧稿，同时提示有未保存内容
       const reopened = render(<Harness />);
@@ -141,7 +149,7 @@ describe('未保存草稿的端到端恢复', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1500);
       });
-      expect(updateChapterContent).toHaveBeenCalledWith(1, TYPED_HTML, { keepalive: undefined, baseVersion: undefined });
+      expect(updateChapterContent).toHaveBeenCalledWith(1, TYPED_HTML, { keepalive: undefined, baseVersion: 7 });
       expect(readDraft(1)).toBeNull();
       expect(screen.queryByText(/未保存/)).toBeNull();
       reopened.unmount();
@@ -149,6 +157,34 @@ describe('未保存草稿的端到端恢复', () => {
       // ⑥ 再开一次：本地草稿已清、内容已落库，不再打扰
       render(<Harness />);
       expect(screen.queryByText(/未保存/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('恢复旧稿时服务端已更新：不能静默覆盖，必须进入冲突确认', async () => {
+    vi.useFakeTimers();
+    try {
+      writeDraft(1, '<p>我的旧草稿</p>', 7);
+      let serverContent = '<p>另一标签页新写的正文</p>';
+      vi.mocked(updateChapterContent).mockImplementation((_id, html, opts) => {
+        if (opts?.baseVersion !== 8) return Promise.reject(new ApiError(409, 'conflict', '版本冲突'));
+        serverContent = html;
+        return Promise.resolve({ ok: true, saved_at: '', content_version: 9 });
+      });
+
+      render(<Harness serverContent={serverContent} serverVersion={8} />);
+      fireEvent.click(screen.getByText('恢复'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+
+      expect(updateChapterContent).toHaveBeenCalledWith(1, '<p>我的旧草稿</p>', {
+        keepalive: undefined, baseVersion: 7,
+      });
+      expect(serverContent).toBe('<p>另一标签页新写的正文</p>');
+      expect(readDraft(1)?.html).toBe('<p>我的旧草稿</p>');
+      expect(readDraft(1)?.baseVersion).toBe(7);
     } finally {
       vi.useRealTimers();
     }

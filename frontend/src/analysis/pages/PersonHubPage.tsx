@@ -41,6 +41,12 @@ const ROLE_LABELS: Record<PersonSummary["role"], string> = {
   minor: "配角",
 }
 
+function chapterSpanLabel(chapters: number[]): string {
+  const textChapters = chapters.filter((chapter) => chapter > 0)
+  if (textChapters.length === 0) return "设定关系"
+  return `第 ${textChapters[0]}–${textChapters[textChapters.length - 1]} 章`
+}
+
 export default function PersonHubPage() {
   const { novelId } = useParams<{ novelId: string }>()
   const navigate = useNavigate()
@@ -365,6 +371,7 @@ export default function PersonHubPage() {
   const rangeLabel = `${chapterStart}–${chapterEnd} 章`
   const rosterFiltered = persons.filter((p) => {
     if (roleFilter && p.role !== roleFilter) return false
+    if (roleFilter && roleFilter !== "main" && p.chapter_count === 0) return false
     const q = search.trim().toLowerCase()
     if (q && !p.name.toLowerCase().includes(q)
       && !p.aliases.some((a) => a.toLowerCase().includes(q))) return false
@@ -457,7 +464,9 @@ export default function PersonHubPage() {
                     {p.name}
                   </span>
                   <span className="block truncate text-[11px] leading-snug text-stone-400">
-                    {ROLE_LABELS[p.role]} · {p.chapter_count} 章{p.aliases.length > 0 ? ` · 别名 ${p.aliases.length}` : ""}
+                    {p.first_chapter === 0 && p.last_chapter === 0
+                      ? `${p.role === "main" ? "主角 · " : ""}设定人物`
+                      : `${ROLE_LABELS[p.role]} · ${p.chapter_count} 章`}{p.aliases.length > 0 ? ` · 别名 ${p.aliases.length}` : ""}
                   </span>
                 </span>
               </button>
@@ -484,13 +493,13 @@ export default function PersonHubPage() {
                 nodeRelSize={4}
                 nodeVal={(node: GraphNode) => Math.max(2, Math.sqrt(node.chapter_count) * 2)}
                 nodeCanvasObject={paintNode}
-                nodeLabel={(node: GraphNode) => `${node.name} · ${node.chapter_count} 章`}
+                nodeLabel={(node: GraphNode) => `${node.name} · ${node.chapter_count > 0 ? `${node.chapter_count} 章` : "设定人物"}`}
                 linkCanvasObject={paintLink}
                 linkColor={paintLinkColor}
                 linkWidth={paintLinkWidth}
                 linkLabel={(edge: GraphEdge) => {
                   const types = edge.all_types?.length ? edge.all_types.join(" / ") : edge.relation_type
-                  return `${types} · ${edge.chapters?.length ?? 0} 章`
+                  return `${types} · ${edge.chapters?.length ? `${edge.chapters.length} 章` : "设定关系"}`
                 }}
                 onNodeClick={(node: GraphNode) => setSelected(node.id)}
                 onEngineStop={handleEngineStop}
@@ -566,7 +575,7 @@ export default function PersonHubPage() {
                     >
                       <td className="px-4 py-2 font-medium text-stone-800">{n.name}</td>
                       <td className="px-3 py-2 text-stone-500">{n.org || "—"}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-stone-500">{n.chapter_count} 章</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-stone-500">{n.chapter_count > 0 ? `${n.chapter_count} 章` : "设定"}</td>
                       <td className="px-3 py-2 text-right tabular-nums text-stone-500">{degreeOf(n.id)}</td>
                     </tr>
                   ))}
@@ -670,7 +679,7 @@ function PersonProfilePanel({ name, summary, profile, loading, lookView, onLookV
       {/* 谁 */}
       <div className="flex items-center gap-2">
         <h2 className="font-display text-[17px] font-bold text-stone-900">{name}</h2>
-        {summary && (
+        {summary && (summary.chapter_count > 0 || summary.role === "main") && (
           <span className="rounded-full bg-[var(--c-brand-faint)] px-2 py-0.5 text-[11px] text-emerald-700">
             {ROLE_LABELS[summary.role]}
           </span>
@@ -694,7 +703,7 @@ function PersonProfilePanel({ name, summary, profile, loading, lookView, onLookV
         {summary && (
           <p className="flex gap-2">
             <span className="w-8 shrink-0 text-stone-400">出场</span>
-            <span className="tabular-nums text-stone-600">{summary.chapter_count} 章（第 {summary.first_chapter}–{summary.last_chapter} 章）</span>
+            <span className="tabular-nums text-stone-600">{summary.first_chapter === 0 && summary.last_chapter === 0 ? "正文未出场" : `${summary.chapter_count} 章（第 ${summary.first_chapter}–${summary.last_chapter} 章）`}</span>
           </p>
         )}
         {summary && (
@@ -731,7 +740,7 @@ function PersonProfilePanel({ name, summary, profile, loading, lookView, onLookV
             <>
               <p className="mt-1 font-display text-[13px] leading-[1.8] text-stone-800">{firstLook.description}</p>
               <p className="mt-1 text-[10.5px] text-stone-400">
-                第 {firstLook.chapters[0]} 章首次描写{firstLook.chapters.length > 1 ? ` · 同描写见 ${firstLook.chapters.length} 章` : ""}
+                {firstLook.chapters[0] === 0 ? "设定档案" : `第 ${firstLook.chapters[0]} 章首次描写`}{firstLook.chapters.length > 1 ? ` · 同描写见 ${firstLook.chapters.length} 章` : ""}
               </p>
             </>
           ) : (
@@ -739,7 +748,7 @@ function PersonProfilePanel({ name, summary, profile, loading, lookView, onLookV
               {appearances.map((a, i) => (
                 <div key={i} className="flex gap-2.5 border-t border-dashed border-[var(--c-border)] py-2 first:border-none first:pt-0">
                   <span className="h-fit shrink-0 rounded-full bg-[var(--c-brand-faint)] px-2 py-px text-[10.5px] font-semibold text-emerald-700">
-                    第{(a.chapters[0] ?? 0)}–{(a.chapters[a.chapters.length - 1] ?? 0)}章
+                    {a.chapters[0] === 0 ? "设定" : `第${a.chapters[0]}–${a.chapters[a.chapters.length - 1]}章`}
                   </span>
                   <p className="font-display text-[12.5px] leading-[1.75] text-stone-700">{a.description}</p>
                 </div>
@@ -764,10 +773,10 @@ function PersonProfilePanel({ name, summary, profile, loading, lookView, onLookV
               // 第二行：多段关系显示演变链；单段关系显示持续章节范围——每条都有，保持节奏一致
               const evoText = rel.stages.length > 1
                 ? rel.stages
-                    .map((s) => `${s.relation_type}（第 ${s.chapters[0] ?? "?"}–${s.chapters[s.chapters.length - 1] ?? "?"} 章）`)
+                    .map((s) => `${s.relation_type}（${chapterSpanLabel(s.chapters)}）`)
                     .join(" → ")
                 : rel.stages.length === 1 && (rel.stages[0].chapters?.length ?? 0) > 0
-                  ? `第 ${rel.stages[0].chapters[0]}–${rel.stages[0].chapters[rel.stages[0].chapters.length - 1]} 章`
+                  ? chapterSpanLabel(rel.stages[0].chapters)
                   : null
               return (
                 <button

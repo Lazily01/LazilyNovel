@@ -17,3 +17,7 @@ export interface GenerationJob {
 export function listGenerationJobs(limit = 20): Promise<GenerationJob[]> {
   return request<GenerationJob[]>('/api/generation-jobs', { query: { limit } });
 }
+
+export function getGenerationJob(jobId: number): Promise<GenerationJob> {
+  return request<GenerationJob>(`/api/generation-jobs/${jobId}`);
+}

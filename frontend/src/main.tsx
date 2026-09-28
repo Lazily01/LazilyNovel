@@ -71,7 +71,10 @@ function Root() {
   const [worldMode, setWorldMode] = useState(isWorldPath);
 
   useEffect(() => {
-    const sync = () => setWorldMode(isWorldPath());
+    let active = true;
+    const sync = () => {
+      if (active) setWorldMode(isWorldPath());
+    };
     window.addEventListener('popstate', sync);
     // react-router 的 useNavigate 走 history.pushState/replaceState，
     // 这俩不触发 popstate——包一层，主应用跳转到 /world/:id 时也能切到世界观。
@@ -79,13 +82,15 @@ function Root() {
     const origReplace = window.history.replaceState.bind(window.history);
     window.history.pushState = (...args: Parameters<History['pushState']>) => {
       origPush(...args);
-      sync();
+      // BrowserRouter 可能正处于渲染期；同步更新外层 Root 会触发跨组件 setState 警告。
+      queueMicrotask(sync);
     };
     window.history.replaceState = (...args: Parameters<History['replaceState']>) => {
       origReplace(...args);
-      sync();
+      queueMicrotask(sync);
     };
     return () => {
+      active = false;
       window.removeEventListener('popstate', sync);
       window.history.pushState = origPush;
       window.history.replaceState = origReplace;

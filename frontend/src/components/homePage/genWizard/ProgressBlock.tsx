@@ -70,3 +70,94 @@ export function ProgressBlock({ title, hint, progress, indeterminate, onAbort, a
     </div>
   );
 }
+
+/** 全书规划的生成中视图（2026-09-25 重设计，替代孤零零的 spinner）。
+
+与 ProgressBlock 的分工：短剧骨架有后端落库的真实百分比，走 ProgressBlock；
+规划流没有真实总量，这里只显示**真实信号步骤**（连接 → 首字 → 撰写 → 解析落盘，
+全部来自 progress/字数的真实跳变，不伪造百分比）+ 已输出字数主指标 + 用时锚点。
+
+按钮语义分家（此前混在一起）：
+- 转入后台 = 关弹窗不中止（与 ✕ 同义），任务在后台跑完自动落盘；
+- 取消生成 = 真正中止，花钱操作，需两次点击确认（防误触）。
+*/
+export function PlanProgress({
+  chars,
+  parsed,
+  onBackground,
+  onCancel,
+}: {
+  chars: number;
+  /** 流已结束、正在解析/落盘（progress ≥ 95 的真实跳变） */
+  parsed: boolean;
+  onBackground: () => void;
+  onCancel: () => void;
+}) {
+  const [elapsed, setElapsed] = useState(0);
+  // 两段式确认：第一次点只是武装（3 秒内再点才真取消），防止误触白花已生成的钱
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    const t = window.setInterval(() => setElapsed((s) => s + 1), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), 3000);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+
+  const started = chars > 0;
+  const steps: Array<{ label: string; state: 'done' | 'doing' | 'todo' }> = [
+    { label: '连接模型', state: started ? 'done' : 'doing' },
+    {
+      label: started ? `撰写规划正文（已 ${chars.toLocaleString()} 字）` : '等待首字输出',
+      state: parsed ? 'done' : started ? 'doing' : 'todo',
+    },
+    { label: '解析 & 落盘', state: parsed ? 'doing' : 'todo' },
+  ];
+
+  return (
+    <div className="flex flex-col items-center justify-center py-16 text-center">
+      <ul className="w-full max-w-sm text-left">
+        {steps.map((s) => (
+          <li key={s.label} className="flex items-center gap-3 py-2 text-[13.5px]">
+            <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">
+              {s.state === 'done' && (
+                <span className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><path d="M20 6 9 17l-5-5" /></svg>
+                </span>
+              )}
+              {s.state === 'doing' && (
+                <span className="relative flex h-[18px] w-[18px] items-center justify-center">
+                  <span className="absolute h-2 w-2 animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                </span>
+              )}
+              {s.state === 'todo' && <span className="h-[14px] w-[14px] rounded-full border-[1.5px] border-dashed border-stone-300" />}
+            </span>
+            <span className={s.state === 'todo' ? 'text-stone-400' : 'text-stone-700'}>{s.label}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-5 flex w-full max-w-sm items-baseline justify-between border-t border-stone-200/70 pt-4">
+        <div className="font-display text-3xl font-semibold tabular-nums text-stone-800">
+          {chars.toLocaleString()}
+          <span className="ml-1 text-sm font-normal text-stone-400">字已输出</span>
+        </div>
+        <div className="text-xs tabular-nums text-stone-400">已用时 {fmtElapsed(elapsed)} · 通常 1–3 分钟</div>
+      </div>
+      <div className="mt-7 flex w-full max-w-sm items-center gap-2">
+        <button type="button" className="hv2-ghost" onClick={onBackground}>
+          转入后台
+        </button>
+        <button
+          type="button"
+          className={`hv2-ghost ml-auto ${armed ? 'text-red-600' : 'text-stone-400'}`}
+          onClick={() => (armed ? onCancel() : setArmed(true))}
+        >
+          {armed ? '再点一次确认取消（已生成部分不退）' : '取消生成'}
+        </button>
+      </div>
+    </div>
+  );
+}

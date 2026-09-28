@@ -24,6 +24,8 @@ interface TaskItem {
   progress?: number;
   /** 进度说明（如 第 12/30 章） */
   progressNote?: string;
+  /** 行动入口（看进度/重试）——没有则该行纯展示不可点 */
+  action?: { text: string; onClick: () => void };
 }
 
 /** 弹窗用的统一行：任务/建书 */
@@ -149,7 +151,16 @@ export default function Feed({
         scriptStories.map(async (s) => {
             try {
               const o = await getScriptOutline(s.id);
-              if (o.pending) {
+              if (o.pending && o.failed) {
+                // 服务重启杀掉骨架后台任务后（启动回收器标记 failed），如实显示失败，
+                // 不再放进轮询名单——「生成中」挂几天比失败更吓人
+                collected.push({
+                  id: `script-${s.id}`,
+                  icon: <BookOpenCheck size={14} className="text-red-500" />,
+                  label: <>《{s.title}》短剧骨架生成失败{o.error ? `：${o.error}` : ''}</>,
+                  action: onOpenGenWrite ? { text: '去重试', onClick: () => onOpenGenWrite() } : undefined,
+                });
+              } else if (o.pending) {
                 nextPendingScriptIds.add(s.id);
                 collected.push({
                   id: `script-${s.id}`,
@@ -211,12 +222,15 @@ export default function Feed({
               id: `genjob-${job.id}`,
               icon: <BookOpenCheck size={14} className="text-emerald-600" />,
               label: <>《{job.title || '未命名'}》全书规划生成中（已 {job.chars} 字）</>,
+              action: onOpenGenWrite ? { text: '看进度', onClick: () => onOpenGenWrite() } : undefined,
             });
           } else if (job.status === 'failed' && new Date(job.created_at).getTime() > dayAgo) {
             collected.push({
               id: `genjob-${job.id}`,
               icon: <BookOpenCheck size={14} className="text-red-500" />,
               label: <>《{job.title || '未命名'}》规划生成失败{job.error ? `：${job.error}` : ''}</>,
+              // 重试 = 带着草稿里的原配置重开向导（不自动烧钱，生成仍需用户点）
+              action: onOpenGenWrite ? { text: '去重试', onClick: () => onOpenGenWrite() } : undefined,
             });
           }
         }
@@ -284,11 +298,12 @@ export default function Feed({
     progressNote: t.progressNote,
     spinner: t.progress === undefined,
     action:
-      t.id === 'market-draft'
+      t.action ??
+      (t.id === 'market-draft'
         ? { text: onOpenMarket ? '去处理' : '', onClick: onOpenMarket ?? (() => {}) }
         : t.id === 'wizard-draft'
           ? { text: onOpenGenWrite ? '继续' : '', onClick: onOpenGenWrite ?? (() => {}) }
-          : undefined,
+          : undefined),
   });
 
   /* 进行中任务 > 历史建书 */

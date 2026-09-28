@@ -336,7 +336,15 @@ export interface GenOutlinePayload {
 export async function* genMaterialsStream(payload: {
   title: string;
   bible: object;
-  outline: { volume: string; chapters: { name: string; summary: string }[] }[];
+  outline: {
+    volume: string;
+    goal?: string;
+    opponents?: string;
+    cost?: string;
+    climax?: string;
+    next_entry?: string;
+    chapters: { name: string; summary: string }[];
+  }[];
 }): AsyncGenerator<{ event: string; data: string }> {
   for await (const ev of streamSse('/api/ai/gen-materials', { body: payload })) {
     yield ev;
@@ -390,11 +398,18 @@ export function applyOutline(payload: {
   bible?: object;
   dna?: string;
   beats?: string;
+  author_prompt?: string;
   /**
-   * 建书来源的创作快照 id。传了则由服务端在建书成功后**同事务**标记为 created，
+   * 建书来源的创作快照 id。一句话向导草稿与作品同事务标记为 created；
+   * 市场候选草稿可能含多本书，不能作为单本书的幂等键，仅保留状态标记。
    * 不再依赖前端二次 PATCH（那条路要靠 localStorage 记住 id，丢了快照就永久卡 pending）。
    */
   draft_id?: number | null;
-}): Promise<{ story_id: number; chapter_count: number }> {
+}): Promise<{
+  story_id: number;
+  chapter_count: number;
+  planning_status: 'pending' | 'completed' | 'failed';
+  planning_task_id: string | null;
+}> {
   return request('/api/ai/apply-outline', { method: 'POST', body: payload });
 }

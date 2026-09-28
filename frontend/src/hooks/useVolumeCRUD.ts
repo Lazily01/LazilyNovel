@@ -34,6 +34,9 @@ export function useVolumeCRUD({ story, volumes, setVolumes, setChapters, setConf
     try {
       const v = await createVolume(story.id);
       setVolumes((prev) => [...prev, v]);
+      // 空卷在目录树里不渲染（没有章节可分组），不给反馈作者会以为没点上
+      // 而反复点击（2026-09-27 地毯式实测：连点 3 次静默建了 3 个空卷）
+      toast.success(`已创建${v.title || '新卷'}（空卷暂不显示在目录树，新建章节后出现）`);
     } catch (err) {
       toast.error('新建卷失败', { description: errorMessage(err) });
     }

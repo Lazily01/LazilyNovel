@@ -28,8 +28,14 @@ export interface ContractSummary {
 
 export interface ContractCheckResult {
   chapter_number: number;
+  /** 目录硬门槛是否达标；风格词面信号见 warnings。 */
   ok: boolean;
+  /** 客观硬伤，目录的“未达标”标记只依据此项。 */
   failed: ContractFailure[];
+  /** 启发式风格信号，须读正文复核，不能当作已证实的未达标。 */
+  warnings: ContractFailure[];
+  /** 包含风格信号的原始契约结果。 */
+  all_ok: boolean;
 }
 
 export interface RepairResult {

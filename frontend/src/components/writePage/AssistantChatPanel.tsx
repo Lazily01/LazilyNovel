@@ -113,6 +113,7 @@ export default function AssistantChatPanel({
 }: Props) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
+  const [resumeNonce, setResumeNonce] = useState(0);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [input, setInput] = useState('');
   const [activeQuote, setActiveQuote] = useState<ChatQuote | null>(null);
@@ -198,6 +199,8 @@ export default function AssistantChatPanel({
     onQuoteSent: () => setActiveQuote(null),
   });
   const { sending, toolStatus, toolSteps, artifacts, reset: resetChat } = chat;
+  const resumeChatRef = useRef(chat.resume);
+  resumeChatRef.current = chat.resume;
 
   const activeTitle = conversations.find((c) => c.id === activeConvId)?.title ?? '新对话';
 
@@ -209,6 +212,7 @@ export default function AssistantChatPanel({
       resetChat(); // 清空上一会话的流式状态与工件，避免残留污染
       setActiveConvId(detail.id);
       setMessages(detail.messages);
+      setResumeNonce((value) => value + 1);
       setConvListOpen(false);
     } catch (err) {
       toast.error(errorMessage(err, '加载对话失败'));
@@ -244,9 +248,17 @@ export default function AssistantChatPanel({
 
   }, [storyId, loadConversations]);
 
+  // 重新打开会话只重新附着观察者，不会重发模型请求。
+  useEffect(() => {
+    if (loading || activeConvId == null) return;
+    void resumeChatRef.current(activeConvId, messages);
+    // 消息内容更新不应重新附着；只在会话/故事切换或主动重开时运行。
+  }, [activeConvId, loading, resumeNonce, storyId]);
+
   const handleNewConversation = useCallback(async () => {
     try {
       const conv = await createConversation(storyId);
+      resetChat();
       setConversations((prev) => [conv, ...prev]);
       setActiveConvId(conv.id);
       setMessages([]);
@@ -254,7 +266,7 @@ export default function AssistantChatPanel({
     } catch (err) {
       toast.error(errorMessage(err, '新建对话失败'));
     }
-  }, [storyId]);
+  }, [storyId, resetChat]);
 
   const handleDeleteConversation = useCallback(
     async (convId: number) => {
@@ -331,13 +343,13 @@ export default function AssistantChatPanel({
     // conv turn done），作者落到写作页看到的是**第 1 章空着、副笔一句话没说**。
     setTimeout(() => {
       void (async () => {
-        await send(msg);
+        if (!(await send(msg))) return;
         // 发完自检：目标章仍是空的（生成长文被中断的典型表现）→ 自动重试一次
         if (autoRetryRef.current) return;
         autoRetryRef.current = true;
         if (!(await firstChapterEmpty())) return;
         toast('第 1 章看来没写出来，正在重试一次…');
-        await send(msg);
+        if (!(await send(msg))) return;
         if (await firstChapterEmpty()) {
           // 二次仍空：不再静默收场。横幅常驻输入框上方，作者一键重试或直接说句话
           setAutoWriteStuck(msg);

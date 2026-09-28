@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { BookOpenText } from 'lucide-react';
@@ -200,14 +200,21 @@ function App() {
     marketContext?: string;
     /** 扫榜候选云存档 id：建书成功后标记 created */
     marketDraftId?: number | null;
+    /** 同一次任务从后台返回时恢复草稿，市场预填首次进入仍优先。 */
+    resumeDraft?: boolean;
   } | null>(null);
+
+  // 关闭向导前记住配置：生成中关掉弹窗后，toast 的「回到进度」靠它原样重开
+  const lastWizardRef = useRef<{ prompt: string; genre: string; audience: string; length: string;
+    bookTitle?: string; protagonist?: string; goldenFinger?: string;
+    marketContext?: string; marketDraftId?: number | null; resumeDraft?: boolean } | null>(null);
 
   const handleOutlineConfirm = async (
     outline: WizardOutline,
     materials: { dna: string; beats: string } | null,
     scriptOutline?: WizardScriptOutline,
     scriptStoryId?: number,
-    meta?: { genre?: string; audience?: string; length?: string },
+    meta?: { genre?: string; audience?: string; length?: string; prompt?: string },
   ) => {
     const w = genWizard;
     if (!w) return;
@@ -252,6 +259,7 @@ function App() {
         bible: outline.bible ?? {},
         dna: materials?.dna ?? '',
         beats: materials?.beats ?? '',
+        author_prompt: meta?.prompt || w.prompt,
         draft_id: draftId,
       });
       createdId = res.story_id;
@@ -265,13 +273,23 @@ function App() {
       // 到这里才关弹窗：用户点完立刻关窗 + 只剩一个飘走的 toast，
       // 等待全程没有任何界面承载，才会觉得「点了没反应」。
       setGenWizard(null);
-      // 写入待生成任务：进入写作页后自动打开 AI 对话，由对话 agent 调度
-      // write_chapter 写作引擎写第1章；之后章节由作者在对话里手动指挥
-      lsSetJSON(LS_KEYS.pendingChatGen, {
-        storyId: createdId,
-        message: '请写第1章正文'   // 写章工具内部已完成规划/自检（2026-09-22 架构收口）：不要再指挥模型逐工具调用，那样每章多花 2~3 次往返,
-      });
+      // 作品落库与后台规划是两件事。任务登记失败时绝不能在空规划上直接自动写章；
+      // 也不能把已建成的书显示为“建书失败”，诱使作者重复创建。
+      const planningTrackable = res.planning_status === 'pending' && !!res.planning_task_id;
+      if (res.planning_status === 'completed' || planningTrackable) {
+        lsSetJSON(LS_KEYS.pendingChatGen, {
+          storyId: createdId,
+          message: '请写第1章正文',
+          ...(planningTrackable ? { planningTaskId: res.planning_task_id } : {}),
+        });
+      }
       await nav.enterStory(story, 1);
+      if (res.planning_status === 'failed' || (res.planning_status === 'pending' && !res.planning_task_id)) {
+        toast.error(`《${story.title}》已经建好，但自动规划未启动`, {
+          description: '作品已保存在书架；规划任务未能启动或追踪，请先检查蓝图，再让 AI 写正文。',
+          duration: 10000,
+        });
+      }
     } catch (err) {
       toast.dismiss(loadingId);
       const detail = err instanceof Error ? err.message : String(err);
@@ -318,7 +336,12 @@ function App() {
             : undefined
         }
         marketContext={genWizard.marketContext}
-        onClose={() => setGenWizard(null)}
+        resumeDraft={genWizard.resumeDraft}
+        onClose={() => {
+          lastWizardRef.current = { ...genWizard, resumeDraft: true };
+          setGenWizard(null);
+        }}
+        onReopen={() => setGenWizard(lastWizardRef.current)}
         onConfirm={handleOutlineConfirm}
     />
   ) : null;
@@ -503,8 +526,7 @@ function App() {
               }
             }}
             onCurrentChapterChange={(chapterId) => {
-              const idx = nav.chapters.findIndex((c) => c.id === chapterId);
-              if (idx >= 0) nav.setCurrentIdx(idx);
+              nav.selectChapterById(chapterId);
             }}
             onDraftChange={(chapterId, html) => {
               nav.setChapters((prev) =>
@@ -523,11 +545,14 @@ function App() {
             onOpenWorkflow={() => {
               if (nav.story) nav.enterWorkflow(nav.story);
             }}
-            onChaptersChanged={async () => {
+            onChaptersChanged={async (info) => {
               // AI 对话通过工具写入新章节后，重新拉取章节列表刷新目录
               if (!nav.story) return;
               try {
                 const chs = await listChapters(nav.story.id);
+                if (info?.chapterId != null && chs.some((chapter) => chapter.id === info.chapterId)) {
+                  nav.selectChapterById(info.chapterId);
+                }
                 nav.setChapters(chs);
               } catch {
                 /* 刷新失败不阻塞对话主流程 */

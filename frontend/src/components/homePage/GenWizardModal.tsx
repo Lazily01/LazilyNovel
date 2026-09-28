@@ -12,6 +12,7 @@ import { parseSseError } from '../../lib/api/client';
 import { extractJsonLoose } from '../../lib/jsonRepair';
 import { createScript, getScriptOutline, streamScriptOutline } from '../../lib/api/scriptWriting';
 import { saveStoryDraft } from '../../lib/api/storyDrafts';
+import { getGenerationJob } from '../../lib/api/generationJobs';
 import { LS_KEYS, lsSetString } from '../../lib/persist';
 import '../home/v2/home-v2.css';
 import {
@@ -26,7 +27,7 @@ import {
   VIEWPOINTS,
   WORD_COUNTS,
 } from './genWizard/constants';
-import { ProgressBlock } from './genWizard/ProgressBlock';
+import { ProgressBlock, PlanProgress } from './genWizard/ProgressBlock';
 import PlanResultView from './genWizard/PlanResultView';
 import type { WizardBible, WizardOutline } from './genWizard/types';
 import { finalizeBible } from '../../lib/plan/bible';
@@ -69,7 +70,11 @@ interface Props {
   initialExtras?: WizardInitialExtras;
   /** 市场拆解参考（爽感骨架 + 避坑结论）：生成全书规划时注入上下文 */
   marketContext?: string;
+  /** 同一次市场建书任务从后台返回时，允许恢复它自己的草稿。 */
+  resumeDraft?: boolean;
   onClose: () => void;
+  /** 关闭后从 toast「回到进度」重新打开弹窗（App 负责用上次配置再挂一次） */
+  onReopen?: () => void;
   /** 小说：outline+materials；短剧：scriptOutline+scriptStoryId（第三个/第四个参数） */
   onConfirm: (
     outline: WizardOutline,
@@ -84,7 +89,7 @@ interface Props {
      * 「其他 / 全频」。作者在向导里选完 悬疑 + 男频，书建成后却变成「全频·其他」，
      * 而读者/题材是写作规则要用的（女频书被当全频写）。改为确认时显式带出。
      */
-    meta?: { genre?: string; audience?: string; length?: string },
+    meta?: { genre?: string; audience?: string; length?: string; prompt?: string },
   ) => void | Promise<void>;
 }
 
@@ -96,7 +101,9 @@ export function GenWizardModal({
   length: initialLength,
   initialExtras,
   marketContext,
+  resumeDraft = false,
   onClose,
+  onReopen,
   onConfirm,
 }: Props) {
   // ── 步骤1：需求表单 ──
@@ -147,7 +154,7 @@ export function GenWizardModal({
   useEffect(() => {
     if (!open) return;
     // 扫榜候选预填入口：本次以预填为准，不恢复旧草稿（旧结果已云存档，不会丢）
-    if (marketContext || initialExtras) return;
+    if (!resumeDraft && (marketContext || initialExtras)) return;
     try {
       const raw = localStorage.getItem(DRAFT_KEY);
       if (!raw) return;
@@ -187,10 +194,19 @@ export function GenWizardModal({
         setDraftInfo(null);
         return;
       }
-      // 上次生成到一半被关闭：标记可继续，不自动重新生成（避免重复花钱）
+      // 上次生成到一半被关闭：小说规划接活视图（后台流还活着，轮询草稿显示实时
+      // 进度、跑完自动出结果）；短剧走服务端任务，保持「继续生成」入口。
       if (d.generating) {
-        setResumePartial(true);
-        setResumeChars(typeof d.chars === 'number' ? d.chars : 0);
+        if (d.length === '短剧') {
+          setResumePartial(true);
+          setResumeChars(typeof d.chars === 'number' ? d.chars : 0);
+        } else {
+          if (typeof d.jobId === 'number') {
+            jobIdRef.current = d.jobId;
+            setJobId(d.jobId);
+          }
+          setBg(true);
+        }
         return;
       }
     } catch { /* 草稿损坏直接忽略 */ }
@@ -231,6 +247,8 @@ export function GenWizardModal({
   // 短剧分集梗概折叠
   const [expandedEp, setExpandedEp] = useState<Set<number>>(new Set());
   const abortRef = useRef<AbortController | null>(null);
+  const [jobId, setJobId] = useState<number | null>(null);
+  const jobIdRef = useRef<number | null>(null);
   const matsRunRef = useRef(0);
 
   // ── 创作材料（角色DNA + 情绪节拍表）：大纲生成完自动后台预生成，随确认提交 ──
@@ -247,32 +265,130 @@ export function GenWizardModal({
   // 状态变化即存草稿（含表单值与结果），关闭/刷新不丢。
   // 注意：必须放在上述所有 state 声明之后，依赖数组在渲染期求值，先于声明会触发 TDZ。
   useEffect(() => {
-    if (!open) return;
+    // bgPoll 期间草稿由仍在跑的后台流接管（它每秒落活字数），
+    // 本实例的状态（generating=false）会把它写成 false、毁掉「还在跑」标记
+    if (!open || bgPoll || bgPollRef.current) return;
     const draft = {
       prompt, genre, audience, length, platform, style, viewpoint, wordCount,
       protagonist, bookTitle, goldenFinger, referenceWork, totalChapters,
       scriptDuration, scriptEpisodes, scriptStoryId,
       outline, scriptOutline,
       // 生成中途关闭也能找回：记录进行中标记与已生成字数
-      generating: generating || !!outlineChars || !!scriptChars,
+      generating,
       chars: Math.max(outlineChars, scriptChars),
+      jobId,
     };
     localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
   }, [open, prompt, genre, audience, length, platform, style, viewpoint, wordCount,
       protagonist, bookTitle, goldenFinger, referenceWork, totalChapters,
       scriptDuration, scriptEpisodes, scriptStoryId, outline, scriptOutline,
-      generating, outlineChars, scriptChars]);
+      generating, outlineChars, scriptChars, jobId]);
 
+  const [bgPoll, setBgPoll] = useState(false);
+  const [bgChars, setBgChars] = useState(0);
+  // ref 是同镜相的：挂载同一帧里「恢复草稿 effect」先置 true，「写草稿 effect」
+  // 后执行时就能看到它，不会把后台流刚写下的 generating:true 冲掉（实测踩过：
+  // state 版本要下一帧才生效，草稿标记先被洗掉，轮询起来就断了）
+  const bgPollRef = useRef(false);
+  const setBg = (v: boolean) => {
+    bgPollRef.current = v;
+    setBgPoll(v);
+  };
   // 生成中点击 X / 遮罩：只关闭弹窗，不中止任务。
   // 流与组件生命周期解耦，会继续在后台跑完并直接落盘草稿；
-  // 重开时自动恢复结果（后台仍在跑则提示可继续/可等待）。
+  // 关闭瞬间给一条 toast 告知去向 + 「回到进度」直达入口（此前是无声消失，
+  // 用户不知道任务还在跑、也不知道去哪看——2026-09-25 用户实测反馈）。
   const handleClose = useCallback(() => {
+    if (generating || bgPoll) {
+      toast.info(`已转入后台，正在继续生成《${bookTitle.trim() || prompt.slice(0, 12) || '新书'}》的规划`, {
+        description: '关闭弹窗后会继续；请保持网页打开，刷新或关闭标签页可能中断结果保存',
+        action: onReopen ? { label: '回到进度', onClick: () => onReopen() } : undefined,
+      });
+    }
     onClose();
-  }, [onClose]);
+  }, [onClose, generating, bgPoll, bookTitle, prompt, onReopen]);
 
-  // 上次生成到一半被关闭 → 重开时给「继续生成」入口
+  // 「弹窗已不在前台」信号：父组件关闭 = 卸载，effect 清理里置位。
+  // 仍在跑的流靠它知道自己该接管草稿的活进度落盘（挂载期间由下方草稿 effect 负责）。
+  const detachedRef = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      detachedRef.current = true;
+      return;
+    }
+    return () => {
+      detachedRef.current = true;
+    };
+  }, [open]);
+  const lastLiveRef = useRef(0);
+
+  // 上次生成到一半被关闭 → 重开时给「继续生成」入口（短剧 / 流已死两种情况）
   const [resumePartial, setResumePartial] = useState(false);
   const [resumeChars, setResumeChars] = useState(0);
+
+  // 小说规划的「后台仍在跑」接活视图：重开弹窗时轮询草稿（流每秒节流落盘字数，
+  // 跑完落 outline）——还在跑就显示实时字数并自动收尾到结果页。不能以字数停顿
+  // 推断失败：模型思考/排队时可能许久没有 delta，误判后重试会并发扣费。
+  // 此前重开只有一句静态提示，
+  // 后台跑完了它也不会变（2026-09-25 用户实测反馈）。
+  useEffect(() => {
+    if (!bgPoll) return;
+    let active = true;
+    let checking = false;
+    let finishedAt = 0;
+    const check = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const raw = localStorage.getItem(DRAFT_KEY);
+        const d = raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
+        if (d?.outline) {
+          const restored = d.outline as WizardOutline;
+          setOutline(restored);
+          startMaterials(restored); // 后台跑完的结果照样补跑材料预生成
+          setBg(false);
+          return;
+        }
+        const chars = d && typeof d.chars === 'number' ? d.chars : 0;
+        setBgChars(chars);
+        const id = d && typeof d.jobId === 'number' ? d.jobId : null;
+        if (id !== null) {
+          const job = await getGenerationJob(id);
+          if (!active) return;
+          if (job.status === 'failed' || job.status === 'cancelled') {
+            setBg(false);
+            setResumePartial(true);
+            setResumeChars(chars);
+            if (job.error) setGenError(job.error);
+            return;
+          }
+          if (job.status === 'succeeded') {
+            // SSE 已在服务端结束，但旧弹窗还可能正在解析/落草稿；给它短暂收尾时间。
+            if (!finishedAt) finishedAt = Date.now();
+            if (Date.now() - finishedAt > 10_000) {
+              setBg(false);
+              setResumePartial(true);
+              setResumeChars(chars);
+              setGenError('模型已完成，但本机未保存到规划结果，请重新生成');
+            }
+          } else {
+            finishedAt = 0;
+          }
+        } else if (d && d.generating === false) {
+          // 老版无任务 ID 的草稿：只信流主动写下的结束状态，不猜字数停顿。
+          setBg(false);
+          setResumePartial(true);
+          setResumeChars(chars);
+        }
+      } catch {
+        // 状态接口或 localStorage 暂时不可用，不能把「查询失败」当成「任务停止」。
+      } finally {
+        checking = false;
+      }
+    };
+    const timer = window.setInterval(() => { void check(); }, 1500);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [bgPoll]);
 
   // ESC 关闭（生成中不关，防误触丢失观看进度；生成任务后端继续跑+草稿可恢复）
   useEffect(() => {
@@ -286,8 +402,9 @@ export function GenWizardModal({
 
   if (!open) return null;
 
-  // 视图：点击生成后立刻进入结果页（转圈在结果页内，完成即填充）
-  const view = outline || scriptOutline || generating ? 'result' : 'form';
+  // 视图：点击生成后立刻进入结果页（转圈在结果页内，完成即填充）；
+  // 重开时后台仍在跑（bgPoll）也直接进结果页——那里是接活的进度视图
+  const view = outline || scriptOutline || generating || bgPoll ? 'result' : 'form';
 
   // ── 短剧：秒建作品 → 流式生成骨架五件套 → 填充预览 ──
   const genScriptOutline = async () => {
@@ -339,8 +456,9 @@ export function GenWizardModal({
             scriptDuration, scriptEpisodes, scriptStoryId: storyId,
             scriptOutline: so.outline as unknown as WizardScriptOutline,
           }));
-          // 后台跑完了：通知用户（toast 为全局，组件卸载后也能弹）
-          toast.success('短剧骨架已生成完成，重新打开向导即可查看');
+          if (detachedRef.current) {
+            toast.success('短剧骨架已生成完成，重新打开向导即可查看');
+          }
           return;
         }
         await new Promise((r) => setTimeout(r, 3000));
@@ -360,6 +478,8 @@ export function GenWizardModal({
   const genOutline = async (adjustText: string) => {
     setGenerating(true);
     setGenError(null);
+    jobIdRef.current = null;
+    setJobId(null);
     // 取消可能仍在后台跑的旧流（用户重开后又点生成时），避免双流互覆
     abortRef.current?.abort();
     const ctrl = new AbortController();
@@ -388,11 +508,39 @@ export function GenWizardModal({
         total_chapters: totalChapters,
         signal: ctrl.signal,
       })) {
-        if (ev.event === 'delta' && ev.data) {
+        if (ev.event === 'job') {
+          const id = Number(ev.data);
+          if (Number.isSafeInteger(id) && id > 0) {
+            jobIdRef.current = id;
+            setJobId(id);
+            // 收到服务端 ID 当场落盘：若用户此刻关闭弹窗，不能等 React 的 effect
+            // 下一帧才记住它，否则重开后无法查询精确任务状态。
+            localStorage.setItem(DRAFT_KEY, JSON.stringify({
+              prompt, genre, audience, length, platform, style, viewpoint, wordCount,
+              protagonist, bookTitle, goldenFinger, referenceWork, totalChapters,
+              scriptDuration, scriptEpisodes, scriptStoryId,
+              generating: true, chars: acc.length, jobId: id,
+            }));
+          }
+        } else if (ev.event === 'delta' && ev.data) {
           acc += ev.data;
           setOutlineChars(acc.length);
           // 真实信号：首token后停在 10%（无真实总量不瞎涨），解析/落盘再跳
           setProgress((prev) => Math.max(prev, 10));
+          // 弹窗已关闭/卸载时，把活进度节流落盘——重开的弹窗轮询草稿就能
+          // 显示实时字数、跑完自动出结果（挂载期间草稿 effect 已在写，无需重复）
+          if (detachedRef.current) {
+            const now = Date.now();
+            if (now - lastLiveRef.current > 800) {
+              lastLiveRef.current = now;
+              localStorage.setItem(DRAFT_KEY, JSON.stringify({
+                prompt, genre, audience, length, platform, style, viewpoint, wordCount,
+                protagonist, bookTitle, goldenFinger, referenceWork, totalChapters,
+                scriptDuration, scriptEpisodes, scriptStoryId,
+                generating: true, chars: acc.length, jobId: jobIdRef.current,
+              }));
+            }
+          }
         } else if (ev.event === 'error') {
           // 上游错误（如内容审核拦截/欠费）解析为用户可读消息透出
           throw new Error(parseSseError(ev.data));
@@ -426,17 +574,33 @@ export function GenWizardModal({
         });
         lsSetString(LS_KEYS.genWizardDraftId, String(saved.id));
       } catch { /* 存档失败不阻塞 */ }
-      // 后台跑完了：通知用户（toast 为全局，组件卸载后也能弹）
-      toast.success('《' + (data.title || '全书规划') + '》已生成完成，重新打开向导即可查看');
+      // 后台跑完了：通知用户（toast 为全局，组件卸载后也能弹）。
+      // 弹窗开着（作者正看着接活的进度页）时不再提示「重新打开」——
+      // 结果已经自动出现在眼前，这句话自相矛盾
+      if (detachedRef.current) {
+        toast.success('《' + (data.title || '全书规划') + '》已生成完成，重新打开向导即可查看');
+      }
       // 创作材料：大纲出稿即后台预生成（DNA+节拍表），确认时随 apply-outline 提交，
       // 服务端不再重复生成；失败/过短时确认传 null 由服务端兜底。
-      startMaterials(data);
+      // 旧弹窗已卸载时，由重开后的实例负责预生成材料；否则两份实例
+      // 会为同一份规划各发一次付费请求。
+      if (!detachedRef.current) startMaterials(data);
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') {
         // 内联常驻错误卡（含真实上游原因）+ toast 双通道，用户不再只见「解析失败」
         const msg = (err as Error)?.message || '生成失败，请稍后重试';
         setGenError(msg);
         toast.error('概要生成失败', { description: msg });
+        // 关闭状态下失败的：把「还在跑」标记摘掉，否则重开的弹窗会一直等一个
+        // 已经死掉的流（轮询 20s 才超时回落，白等）
+        if (detachedRef.current) {
+          localStorage.setItem(DRAFT_KEY, JSON.stringify({
+            prompt, genre, audience, length, platform, style, viewpoint, wordCount,
+            protagonist, bookTitle, goldenFinger, referenceWork, totalChapters,
+            scriptDuration, scriptEpisodes, scriptStoryId,
+            generating: false,
+          }));
+        }
       }
     } finally {
       setGenerating(false);
@@ -507,7 +671,7 @@ export function GenWizardModal({
   };
 
   const tag = (label: string | number, on: boolean, onClick: () => void) => (
-    <button type="button" onClick={onClick} className={`hwz-tag${on ? ' on' : ''}`}>
+    <button key={label} type="button" onClick={onClick} className={`hwz-tag${on ? ' on' : ''}`}>
       {label}
     </button>
   );
@@ -561,8 +725,10 @@ export function GenWizardModal({
               {resumePartial && (
                 <div className="hwz-draftbar" role="status">
                   <span>
-                    上次《{bookTitle || prompt.slice(0, 12) || '你的规划'}》的生成还在后台进行
-                    {resumeChars > 0 ? `，已输出 ${resumeChars.toLocaleString()} 字` : ''}，稍后重开即可看到结果
+                    {isScript
+                      ? `上次《${bookTitle || prompt.slice(0, 12) || '你的规划'}》的生成可能仍在后台进行，请先确认任务状态`
+                      : `上次《${bookTitle || prompt.slice(0, 12) || '你的规划'}》的任务已结束，但没有可恢复的结果`}
+                    {resumeChars > 0 ? `（已输出 ${resumeChars.toLocaleString()} 字）` : ''}
                   </span>
                   <button
                     className="hwz-draft-btn"
@@ -781,7 +947,7 @@ export function GenWizardModal({
                               className="h-7 w-20 rounded-lg border border-stone-200 bg-white px-2 text-xs outline-none transition focus:border-emerald-400"
                             />
                             <span className="hwz-note" style={{ marginLeft: 6 }}>
-                              AI 按每章 {wordCount || '未设'} 字 ±10% 执行（可后改）
+                              AI 按每章 {wordCount || '未设'} 字 ±200 字执行（可后改）
                             </span>
                           </div>
                           {length === '长篇' && (
@@ -929,19 +1095,54 @@ export function GenWizardModal({
                   </div>
                 )
               ) : !outline ? (
-                <ProgressBlock
-                  title="AI 正在创作你的全书规划"
-                  hint={outlineChars > 0
-                    ? `已生成 ${outlineChars.toLocaleString()} 字 · 无真实总量不显示百分比（解析/落盘自动完成）`
-                    : '正在连接模型…（首次约 1-3 分钟，可放心关闭弹窗，后台继续）'}
-                  indeterminate
-                  onAbort={() => {
-                    abortRef.current?.abort();
-                    setGenerating(false);
-                  }}
-                />
+                bgPoll ? (
+                  // 重开接活：后台流还在跑，实时字数来自轮询草稿；跑完自动切换到结果
+                  <div className="flex flex-col items-center justify-center py-16 text-center">
+                    <div className="flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-4 py-1.5 text-xs font-medium text-emerald-700">
+                      <span className="relative flex h-2 w-2">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                        <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                      </span>
+                      后台仍在生成
+                    </div>
+                    <div className="font-display mt-5 text-3xl font-semibold tabular-nums text-stone-800">
+                      {bgChars.toLocaleString()}
+                      <span className="ml-1 text-sm font-normal text-stone-400">字</span>
+                    </div>
+                    <p className="mt-3 text-xs text-stone-400">关闭弹窗后继续生成 · 请保持网页打开</p>
+                    <button type="button" className="hv2-ghost mt-6" onClick={handleClose}>
+                      再转入后台
+                    </button>
+                  </div>
+                ) : (
+                  <PlanProgress
+                    chars={outlineChars}
+                    parsed={progress >= 95}
+                    onBackground={handleClose}
+                    onCancel={() => {
+                      abortRef.current?.abort();
+                      setGenerating(false);
+                    }}
+                  />
+                )
               ) : (
                 <>
+                  {/* 结果页再生成失败也要有常驻反馈：错误卡此前只在表单视图渲染，
+                      作者在结果页点「带着调整重新生成」失败时对着旧结果一无所知
+                      （2026-09-27 浏览器实测抓到）。失败不清旧结果，可原地重试。 */}
+                  {genError && (
+                    <div className="mb-3 w-full rounded-xl border border-red-200 bg-red-50 px-4 py-3">
+                      <div className="text-sm font-semibold text-red-700">全书规划生成失败</div>
+                      <div className="mt-1 text-xs leading-relaxed text-red-600">{genError}</div>
+                      <button
+                        type="button"
+                        className="mt-2 text-xs font-medium text-red-700 underline underline-offset-2 hover:text-red-800"
+                        onClick={() => { setGenError(null); void genOutline(adjust); }}
+                      >
+                        重试生成
+                      </button>
+                    </div>
+                  )}
                   <PlanResultView
                     outline={outline}
                     meta={{ length, genre, audience, viewpoint, platform, wordsPerChapter: wordCount }}
@@ -1041,6 +1242,7 @@ export function GenWizardModal({
                   onConfirm(
                     finalizeBible(outline, {
                       wordsPerChapter: wordCount,
+                      totalChapters: length === '长篇' ? totalChapters : 0,
                       platform,
                       goldenFinger,
                       referenceWork,
@@ -1048,7 +1250,7 @@ export function GenWizardModal({
                     mats,
                     undefined,
                     undefined,
-                    { genre, audience, length },
+                    { genre, audience, length, prompt },
                   ),
                 ).finally(() => setCreating(false));
               }}
