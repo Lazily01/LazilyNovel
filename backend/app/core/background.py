@@ -71,18 +71,25 @@ def _reap(task: asyncio.Task) -> None:
 def cancel_by_name(name: str) -> int:
     """按协程名取消运行中的后台任务（尽力而为）。
 
-    只能取消事件循环线程内的 asyncio.Task；跨线程 run_coroutine_threadsafe
-    提交的 concurrent.futures.Future 无法安全取消（正在执行的协程无视取消），
-    这里不处理。返回实际发出取消请求的数量。
+    sync 路由在线程池里执行；跨线程须把 cancel 调度回任务所属事件循环。
+    run_coroutine_threadsafe 返回的 Future 不在 _tasks 内，仍由任务心跳
+    观察 stop_requested 兜底。返回已发出取消请求的数量。
     """
     if not name:
         return 0
+    try:
+        current_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
     hit = 0
     for t in list(_tasks):
         try:
             if t.get_name() == name and not t.done():
-                cancelled = t.cancel()
-                if cancelled:
+                if t.get_loop() is current_loop:
+                    if t.cancel():
+                        hit += 1
+                else:
+                    t.get_loop().call_soon_threadsafe(t.cancel)
                     hit += 1
         except RuntimeError:
             # 事件循环已随任务关闭等边缘情况，跳过

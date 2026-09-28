@@ -28,6 +28,11 @@ if TYPE_CHECKING:
     # MangaImage 在 app 侧：relationship 用注册表字符串解析，运行时无需 import
 
 
+# 正文已提交、后台事实同步尚未记下任务时的持久标记。首次写章也能在重启时被找回；
+# 它不是 SHA-1，sync_chapter_facts 会将其视为待同步并换成真实正文指纹。
+FACTS_SYNC_PENDING_HASH = "pending"
+
+
 class Chapter(Base):
     __tablename__ = "chapters"
     __table_args__ = (
@@ -68,7 +73,8 @@ class Chapter(Base):
 
     # 事实抽取去重账本（2026-09-22）：记录「哪一版正文已经抽过事实」，写完/改完一章
     # 再同步时就不必重花一次 LLM（单章 12~36s、~1.4 万 token）。
-    # facts_content_hash = 上一次抽取所依据正文的指纹（见 memory_facts._chapter_facts_hash）
+    # facts_content_hash = 上一次抽取所依据正文的指纹（见 memory_facts._chapter_facts_hash），
+    #                      或首次写入后等待后台同步的 pending 标记
     # facts_task_id      = 覆盖本章的引擎任务 id；靠它懒查询任务结局，任务失败/中断则不认账
     # 两者都为 NULL = 没有任何「已抽过」记录 → 宁可多抽一次，也不敢据旧记录跳过。
     facts_content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)

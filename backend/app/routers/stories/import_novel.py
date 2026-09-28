@@ -428,6 +428,7 @@ def _build_story_tree(
         [len(str(m["content"] or "")) for m in chapter_meta],
         length_type=story.length_type or "long",
         target_words=_bp_target,
+        genre=story.genre or "",
     )
     blueprint_service.save_story_blueprint(db, story.id, _bp)
 

@@ -96,10 +96,26 @@ class FactValidator(CharacterMixin, RelationshipMixin, LocationMixin, EventMixin
                 for evt in events
             ]
 
+        present_characters = None
+        if fact.present_characters is not None:
+            valid_names = {ch.name for ch in characters}
+            alias_to_name = {
+                alias: ch.name for ch in characters for alias in ch.new_aliases
+            }
+            present_characters = list(dict.fromkeys(
+                canonical for raw in fact.present_characters
+                if isinstance(raw, str)
+                for corrected in [self._name_corrections.get(raw.strip(), raw.strip())]
+                for renamed in [person_rename_map.get(corrected, corrected)]
+                for canonical in [alias_to_name.get(renamed, renamed)]
+                if canonical in valid_names
+            ))
+
         return ChapterFact(
             chapter_id=fact.chapter_id,
             novel_id=fact.novel_id,
             characters=characters,
+            present_characters=present_characters,
             relationships=relationships,
             locations=locations,
             spatial_relationships=spatial_relationships,

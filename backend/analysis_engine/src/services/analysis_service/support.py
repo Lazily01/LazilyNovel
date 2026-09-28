@@ -20,6 +20,18 @@ def _current_model_name() -> str:
     return ep["model"] if ep else ""
 
 
+async def _chapter_content_matches(novel_id: str, chapter_num: int, expected: str) -> bool:
+    """Only persist facts extracted from the chapter's current text."""
+    from src.db import chapter_store
+
+    current = await chapter_store.get_chapter_content(novel_id, chapter_num)
+    return bool(
+        current
+        and not current.get("is_excluded")
+        and current.get("content") == expected
+    )
+
+
 # Front/back matter keywords — generic title-based detection. Chapters titled
 # 自序/再版自序/韩文版自序/后记/跋 etc. are not narrative content and are
 # skipped during analysis (unless the user explicitly included them).
@@ -75,5 +87,4 @@ def _classify_error(exc: Exception) -> tuple[str, str]:
     if isinstance(exc, EmbeddingDimensionError):
         return "embedding_dimension", msg[:500]
     return "unknown", msg[:500]
-
 

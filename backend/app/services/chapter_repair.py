@@ -8,8 +8,8 @@
 - 调用方（写章流水线 / 服务端「修这一章」入口）负责执行与验收。
 
 预算原则（2026-09-23 定标）：
-- **硬伤才修**：字数区间 / 章纲核心事件 / 伏笔该埋该收 / 主角规范名 —— 客观、值得花一次调用；
-- **风格项只报告**：钩子、出场、禁止提前可疑、视角、机械 AI 指纹 —— 主观或有歧义，
+- **硬伤才修**：字数区间 / 主角规范名 —— 客观、值得花一次调用；
+- **启发式项只报告**：章纲和伏笔的词面线索、钩子、出场、禁止提前可疑、视角、机械 AI 指纹 —— 主观或有歧义，
   自动修容易越修越偏（去 AI 味那套已有自己的闭环）；
 - 每章**最多一次** LLM 修复，修完只重跑零成本核对，不达标就如实报告 + 让作者一键再修。
 """
@@ -258,6 +258,7 @@ async def repair_chapter(
             .first()
         )
         body = _plain_text(chapter.novel_content if chapter else "")
+        content_version = chapter.content_version if chapter else 0
         title = (chapter.title if chapter else "") or f"第{chapter_number}章"
         bp = blueprint_service.get_story_blueprint(db, story_id) or {}
         bible = get_story_bible(db, story_id) or {}
@@ -333,6 +334,7 @@ async def repair_chapter(
     commit_chapter_html(
         story_id=story_id, user_id=user_id, chapter_number=chapter_number,
         html=_content_to_html(revised), title=title,
+        expected_content_version=content_version,
     )
     try:
         from app.services.conversation_tools.writing._commit import (

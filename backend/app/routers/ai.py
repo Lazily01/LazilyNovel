@@ -504,13 +504,16 @@ _GEN_OUTLINE_SYSTEM = """你是一位资深网文策划编辑。根据用户的�
      "cost": "主角在本卷付出的代价",
      "climax": "卷末爆点/大反转（20-40字）",
      "chapters": [
-      {"name": "章节名（4-10字）", "summary": "本章阶段定位（如：铺垫/冲突爆发/高潮/反转），可为空；不要编具体剧情——具体剧情写每章前结合前文现场规划"}
+      {"name": "章节名（4-10字）", "summary": "本章阶段定位与推进目标（须非空；不编具体桥段，正文写前结合前文现场规划）"}
     ]}
   ]
 }
 
 规则：
-- 短篇：1卷3-6章；长篇：2-4卷，每卷4-8章
+- 短篇：1卷3-6章；长篇：首批规划2-4卷、每卷4-8章且总计至少10章，后续卷章会增量扩展
+- 用户指定总章数时，那是全书目标而不是本次 JSON 必须列满的章数；若目标不足10章，首批须覆盖全部目标章数；按第1章起连续编号
+- 首批前10章（目标不足10章时为全部）必须有非空章名及阶段摘要，不能用空占位凑数；摘要说明本章推动什么冲突，不提前锁死具体剧情
+- 覆盖首批前10章的每卷 goal 必须非空，写清这一卷的冲突推进方向；不能只列章名
 - 大纲只定方向和节奏：章节名+阶段定位即可，禁止编造具体剧情细节（建书时还没有前文，
   拍脑袋写的剧情必然空洞重复；具体剧情由写作时结合前文现场规划）
 - 每卷必须写清 goal/opponents/cost/climax：写手每章都要读「本卷目标」，缺了就会自己另起方向
@@ -576,7 +579,7 @@ def gen_outline(
     if payload.reference_work.strip():
         parts.append(f"参考作品（写法与气质参照，必须遵循）：{payload.reference_work.strip()}")
     if payload.total_chapters > 0:
-        parts.append(f"总章数规格：约{payload.total_chapters}章（大纲的卷章数必须与此对齐）")
+        parts.append(f"全书目标章数：{payload.total_chapters}章（本次只产出首批卷章，不要一次列满；后续增量规划）")
     if payload.adjust.strip():
         parts.append(f"用户调整意见（必须遵循）：{payload.adjust.strip()}")
     user_content = "\n".join(parts)
@@ -584,6 +587,8 @@ def gen_outline(
     async def gen():
         nonlocal job_chars, job_flushed
         try:
+            if job_id is not None:
+                yield sse_event("job", str(job_id))
             async for delta in stream_with_system(
                 [{"role": "user", "content": user_content}],
                 cfg,
@@ -893,11 +898,38 @@ class ApplyOutlineIn(BaseModel):
     bible: dict = {}  # 故事圣经（主角卡/核心冲突/世界观规则/配角/伏笔计划）
     dna: str = ""    # 向导已生成的角色DNA档案（原文）；空则服务端生成
     beats: str = ""  # 向导已生成的情绪节拍表（原文）；空则服务端生成
+    author_prompt: str = Field(default="", max_length=50_000)
     # 建书来源的创作快照 id（向导/扫榜各自的云端草稿）。
     # 传了就由**本端点在建书成功后同事务标记为 created** —— 不依赖前端
     # 二次 PATCH，因为那条路要靠 localStorage 记住 draftId，一旦丢失
     # （清缓存/换标签页/刷新）快照就永远卡在 pending（2026-09-12 实测 12 条全 pending）。
     draft_id: int | None = None
+
+
+def _matching_wizard_prompt(payload: ApplyOutlineIn, draft: object | None) -> str | None:
+    """只有完整匹配本次策划案的一句话草稿可用于建书幂等。"""
+    if draft is not None and getattr(draft, "kind", None) == "gen_wizard":
+        import json
+
+        try:
+            saved = json.loads(draft.payload)
+            saved_outline = saved.get("outline") or {}
+            if (
+                isinstance(saved_outline, dict)
+                and saved_outline.get("title") == payload.title
+                and saved_outline.get("outline") == payload.outline
+                and isinstance(saved.get("prompt"), str)
+            ):
+                return saved["prompt"]
+        except (TypeError, ValueError, AttributeError):
+            pass
+    return None
+
+
+def _author_prompt_for_apply(payload: ApplyOutlineIn, draft: object | None) -> str:
+    """保留原提示词契约：匹配的服务端草稿优先，否则用本次请求。"""
+    matched = _matching_wizard_prompt(payload, draft)
+    return matched if matched is not None else payload.author_prompt
 
 
 @router.post("/ai/apply-outline")
@@ -914,8 +946,85 @@ async def apply_outline(
     """
     if not payload.outline:
         raise BadRequest("大纲不能为空")
+    if payload.length in ("长篇", "long"):
+        planned = [ch for vol in payload.outline if isinstance(vol, dict)
+                   for ch in (vol.get("chapters") or [])]
+        target = (payload.bible or {}).get("total_chapters")
+        required = min(10, target) if isinstance(target, int) and not isinstance(target, bool) and target > 0 else 10
+        if len(planned) < required:
+            raise BadRequest(f"长篇首批需至少规划{required}章，当前只有{len(planned)}章；请让 AI 补齐后再建书")
+        for index, chapter in enumerate(planned[:required], 1):
+            if not isinstance(chapter, dict) or not str(chapter.get("name") or "").strip() or not str(chapter.get("summary") or "").strip():
+                raise BadRequest(f"第{index}章缺少章名或阶段摘要，请补齐后再建书")
+        covered = 0
+        for volume in payload.outline:
+            if not isinstance(volume, dict):
+                continue
+            chapters = volume.get("chapters") or []
+            if covered < required and chapters and not str(volume.get("goal") or "").strip():
+                raise BadRequest(f"覆盖第{covered + 1}章的卷缺少卷目标，请补齐后再建书")
+            covered += len(chapters)
 
     from app.services.story_bootstrap import create_story_from_outline, spawn_post_bootstrap
+
+    def queue_bootstrap(story: Story, bp_volumes: list[dict]) -> tuple[str, str | None]:
+        try:
+            task_id = spawn_post_bootstrap(
+                story.id, user.id, cfg, bible=payload.bible or None,
+                bp_volumes=bp_volumes, length_type=story.length_type or "long",
+            )
+            return "pending", task_id
+        except Exception as exc:  # noqa: BLE001 已提交的作品不能伪装成建书失败
+            logger.warning("作品 %s 已建成，但规划任务登记失败: %s", story.id, exc, exc_info=True)
+            return "failed", None
+
+    draft = None
+    if payload.draft_id:
+        from app.models.story_draft import StoryDraft
+
+        draft = (
+            db.query(StoryDraft)
+            .filter(StoryDraft.id == payload.draft_id, StoryDraft.user_id == user.id)
+            .populate_existing()
+            .with_for_update()
+            .first()
+        )
+    wizard_prompt = _matching_wizard_prompt(payload, draft)
+    wizard_draft = draft if wizard_prompt is not None else None
+    if wizard_draft is not None:
+        if draft.status == "created" and draft.story_id:
+            existing = db.query(Story).filter(Story.id == draft.story_id, Story.user_id == user.id).first()
+            if existing is None:
+                raise Conflict("创作快照已标记建书，但对应作品不存在，请检查书架")
+            from app.services.story_service import get_story_bible
+
+            expected_bible = dict(payload.bible or {})
+            if wizard_prompt.strip():
+                expected_bible["author_prompt"] = wizard_prompt.strip()
+            if payload.style_note.strip() and not expected_bible.get("style_notes"):
+                expected_bible["style_notes"] = payload.style_note.strip()
+            if (
+                existing.title != (payload.title or "未命名故事").strip()
+                or existing.description != payload.premise.strip()[:500]
+                or (get_story_bible(db, existing.id) or {}) != expected_bible
+            ):
+                raise Conflict("这份创作快照已建书，但本次规划与原作品不同；请打开原作品或生成新快照")
+            from app.services.task_manager import TaskManager, TaskStatus
+
+            tasks = TaskManager().list_tasks("story_bootstrap", limit=1000, user_id=str(user.id))
+            latest = next((task for task in tasks if task.metadata.get("story_id") == existing.id), None)
+            if latest is None or latest.status == TaskStatus.FAILED:
+                planning_status, planning_task_id = queue_bootstrap(existing, [])
+            elif latest.status == TaskStatus.COMPLETED:
+                planning_status, planning_task_id = "completed", latest.task_id
+            else:
+                planning_status, planning_task_id = "pending", latest.task_id
+            return {
+                "story_id": existing.id, "chapter_count": 1,
+                "planning_status": planning_status, "planning_task_id": planning_task_id,
+            }
+        if draft.status != "pending":
+            raise Conflict("这份创作快照不能再次建书")
 
     story, bp_volumes = await create_story_from_outline(
         db,
@@ -930,33 +1039,22 @@ async def apply_outline(
         bible=payload.bible or None,
         dna=payload.dna,
         beats=payload.beats,
+        author_prompt=wizard_prompt if wizard_prompt is not None else payload.author_prompt,
+        source_draft=wizard_draft,
     )
-    # 后台补全（完整蓝图→卷章补全→图谱种子）：登记任务可观测，不再裸 spawn
-    spawn_post_bootstrap(
-        story.id,
-        user.id,
-        cfg,
-        bible=payload.bible or None,
-        bp_volumes=bp_volumes,
-        length_type=story.length_type or "long",
-    )
+    # 后台补全失败不能把已提交的作品伪装成“建书失败”。
+    planning_status, planning_task_id = queue_bootstrap(story, bp_volumes)
 
-    # 建书成功后，在同一请求内把来源创作快照标记为已建书。
+    # 一句话草稿与作品已由 create_story_from_outline 同事务落库；市场候选旧快照
+    # 可能代表一组候选，不能当作单本书的幂等键，这里仅保留它原有的状态标记。
     #
     # 为什么放服务端而不是让前端再发一次 PATCH：前端那条路依赖 localStorage
     # 记住 draftId（App.tsx 读 LS_KEYS.genWizardDraftId / MarketFlow 用 draftId），
     # 一旦 localStorage 丢失（清缓存/换标签页/刷新），建书照常成功但快照永远卡在
     # pending —— 首页「创作动态」会持续堆积"未完成"记录，用户以为什么都没建成。
     # 2026-09-12 实测：/api/story-drafts 12 条全部 pending，含同一本书的 3 条重复草稿。
-    if payload.draft_id:
+    if payload.draft_id and wizard_draft is None and draft is not None and draft.kind != "gen_wizard":
         try:
-            from app.models.story_draft import StoryDraft
-
-            draft = (
-                db.query(StoryDraft)
-                .filter(StoryDraft.id == payload.draft_id, StoryDraft.user_id == user.id)
-                .first()
-            )
             if draft is not None:
                 draft.status = "created"
                 draft.story_id = story.id
@@ -974,4 +1072,7 @@ async def apply_outline(
     actual_chapters = (
         db.query(ChapterModelCount).filter(ChapterModelCount.story_id == story.id).count()
     )
-    return {"story_id": story.id, "chapter_count": actual_chapters}
+    return {
+        "story_id": story.id, "chapter_count": actual_chapters,
+        "planning_status": planning_status, "planning_task_id": planning_task_id,
+    }

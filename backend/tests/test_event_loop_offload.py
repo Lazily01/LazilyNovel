@@ -68,10 +68,18 @@ def test_writing_context_still_returns_recent_chapters(seeded):
     db.commit()
     db.close()
 
-    async def fake_world_state(story_id):
+    async def fake_world_state(story_id, *, chapter_end, include_planned_foreshadowing):
+        assert story_id == 1
+        assert chapter_end == 2
+        assert include_planned_foreshadowing is False
         return {"characters": []}
 
-    with patch("app.services.memory_facts.get_story_world_state", fake_world_state):
+    async def unknown_presence(story_id, chapter_number):
+        assert (story_id, chapter_number) == (1, 2)
+        return None
+
+    with patch("app.services.memory_facts.get_story_world_state", fake_world_state), \
+         patch("app.services.memory_facts.get_explicit_chapter_presence", unknown_presence):
         resp = c.get(f"/api/chapters/{ids['ch2']}/writing-context")
     assert resp.status_code == 200, resp.text
     data = resp.json()

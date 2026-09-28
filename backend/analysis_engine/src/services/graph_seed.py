@@ -35,6 +35,7 @@ from src.models.chapter_fact import (
 )
 
 SETTING_CHAPTER = 0  # 设定层章节号（作者设定，非正文事实）
+_KINSHIP_PATTERN = "哥哥|姐姐|弟弟|妹妹|父亲|母亲|祖父|祖母|儿子|女儿|叔叔|舅舅|姑姑|阿姨"
 
 _PERSONA_FIELDS = (
     ("性格", "personality"),
@@ -58,8 +59,17 @@ def _persona_text(p: dict) -> str:
 def _relation_type(role: str) -> str:
     if any(k in role for k in ("敌", "反派", "宿敌")):
         return "敌对"
-    if any(k in role for k in ("盟友", "恋人", "暗恋", "旧识")):
+    # “哥哥的旧识”不是主角的哥哥；只认明确指向该角色的亲属称谓。
+    if re.search(rf"(?:^|的)(?:{_KINSHIP_PATTERN})(?!的)", role):
+        return "亲属"
+    if "恋人" in role:
+        return "恋人"
+    if "暗恋" in role:
+        return "爱慕"
+    if "盟友" in role:
         return "盟友"
+    if "旧识" in role:
+        return "旧识"
     return "关联"
 
 
@@ -70,6 +80,7 @@ def _build_fact(novel_id: str, bible: dict) -> ChapterFact:
     agents = bible.get("emotion_agents") or []
 
     characters: list[CharacterFact] = []
+    relative_names: dict[str, str] = {}
     if protagonist_name:
         abilities: list[AbilityGained] = []
         if bible.get("golden_finger"):
@@ -87,6 +98,13 @@ def _build_fact(novel_id: str, bible: dict) -> ChapterFact:
         name = str(c.get("name") or "").strip()
         if not name:
             continue
+        role = str(c.get("role") or "")
+        if protagonist_name:
+            relative = re.search(
+                rf"(?:{re.escape(protagonist_name)}|主角)的({_KINSHIP_PATTERN})(?!的)", role,
+            )
+            if relative:
+                relative_names[relative.group(1)] = name
         bits = []
         if c.get("role"):
             bits.append(f"身份：{c['role']}")
@@ -111,12 +129,17 @@ def _build_fact(novel_id: str, bible: dict) -> ChapterFact:
         for c in cast:
             name = str(c.get("name") or "").strip()
             if name:
+                role = str(c.get("role") or "")
+                referenced_relative = re.search(rf"({_KINSHIP_PATTERN})的", role)
+                owner = relative_names.get(referenced_relative.group(1)) if referenced_relative else protagonist_name
+                if not owner or owner == name:
+                    continue
                 relationships.append(RelationshipFact(
-                    person_a=protagonist_name,
+                    person_a=owner,
                     person_b=name,
-                    relation_type=_relation_type(str(c.get("role") or "")),
+                    relation_type=_relation_type(role),
                     is_new=True,
-                    evidence=str(c.get("role") or "")[:60],
+                    evidence=role[:60],
                 ))
 
     concepts: list[ConceptFact] = []
@@ -216,7 +239,11 @@ async def _ensure_setting_chapter_row(novel_id: str) -> int:
 _logger = logging.getLogger("analysis_engine.graph_seed")
 
 
-async def _seed_fact(novel_id: str, fact: ChapterFact, model_label: str) -> bool:
+async def _seed_fact(
+    novel_id: str, fact: ChapterFact, model_label: str, *,
+    expected_blueprint_version: int | None = None,
+    expected_bible_signature: str | None = None,
+) -> bool:
     """把一条第0章设定事实写入图谱（幂等）：ensure novel → ensure 设定章 → insert。
 
     两个 seed 函数（圣经 / 扫榜）共用此样板，零成本参数集中在一处。
@@ -226,7 +253,7 @@ async def _seed_fact(novel_id: str, fact: ChapterFact, model_label: str) -> bool
         pk = await _ensure_setting_chapter_row(novel_id)
         if not pk:
             return False
-        await insert_chapter_fact(
+        return await insert_chapter_fact(
             novel_id,
             pk,
             fact,
@@ -238,19 +265,28 @@ async def _seed_fact(novel_id: str, fact: ChapterFact, model_label: str) -> bool
             cost_cny=0.0,
             is_truncated=False,
             segment_count=0,
+            expected_blueprint_version=expected_blueprint_version,
+            expected_bible_signature=expected_bible_signature,
         )
-        return True
     except Exception:
         _logger.exception("%s→图谱种子失败 novel=%s", model_label, novel_id)
         return False
 
 
-async def seed_bible_to_graph(novel_id: str, bible: dict) -> bool:
+async def seed_bible_to_graph(
+    novel_id: str, bible: dict, *,
+    expected_blueprint_version: int | None = None,
+    expected_bible_signature: str | None = None,
+) -> bool:
     """把故事圣经写入图谱（第0章设定事实，幂等）。返回是否成功。"""
     if not bible or not (bible.get("protagonist") or bible.get("world_rules")
                         or bible.get("foreshadowing_plan")):
         return False
-    return await _seed_fact(novel_id, _build_fact(novel_id, bible), "bible-seed")
+    return await _seed_fact(
+        novel_id, _build_fact(novel_id, bible), "bible-seed",
+        expected_blueprint_version=expected_blueprint_version,
+        expected_bible_signature=expected_bible_signature,
+    )
 
 
 async def seed_candidate_to_graph(

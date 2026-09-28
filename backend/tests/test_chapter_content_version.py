@@ -198,6 +198,34 @@ def test_fresh_base_version_saves_and_advances(env):
     assert env.content(env.ch1) == "接着写下去"
 
 
+def test_save_rechecks_version_after_chapter_was_loaded(env):
+    """请求已加载章节后，另一会话先写入时，旧请求不能覆盖它。"""
+    from app.exceptions import Conflict
+    from app.routers.chapters import update_chapter_content
+    from app.schemas.ai import ChapterContentIn
+    from shared.models.user import User
+
+    with SessionLocal() as stale_db:
+        chapter = stale_db.get(Chapter, env.ch1)
+        user = stale_db.get(User, 1)
+        stale_version = chapter.content_version
+
+        with SessionLocal() as writer_db:
+            writer_db.get(Chapter, env.ch1).novel_content = "另一会话先保存的正文"
+            writer_db.commit()
+
+        with pytest.raises(Conflict) as err:
+            update_chapter_content(
+                ChapterContentIn(novel_content="迟到的旧正文", base_version=stale_version),
+                chapter,
+                stale_db,
+                user,
+            )
+        assert err.value.detail["current_version"] == stale_version + 1
+
+    assert env.content(env.ch1) == "另一会话先保存的正文"
+
+
 def test_missing_base_version_overwrites_but_returns_new_version(env):
     """不带 base_version = 无条件覆盖（老客户端/显式以本地为准）。
 
@@ -303,6 +331,40 @@ def test_blueprint_route_returns_version_and_409_on_stale(env):
     assert latest.json()["blueprint"]["premise"] == "路由第二版"
 
 
+def test_blueprint_inplace_write_invalidates_stale_editor_version(env):
+    """滚动/伏笔回写也是写入，必须让旧编辑器的令牌失效。"""
+    from app.services.blueprint_service._store import (
+        get_story_blueprint,
+        save_story_blueprint,
+        update_story_blueprint_inplace,
+    )
+
+    with SessionLocal() as db:
+        editor_version = save_story_blueprint(
+            db, env.story_id, {"premise": "初稿", "length_type": "short"}
+        )
+        db.commit()
+
+        update_story_blueprint_inplace(
+            db, env.story_id, {"premise": "滚动后的规划", "length_type": "short"}
+        )
+        db.commit()
+        latest = get_story_blueprint(db, env.story_id)
+        assert latest is not None
+        assert latest["version"] == editor_version + 1
+
+        with pytest.raises(Exception) as err:
+            save_story_blueprint(
+                db,
+                env.story_id,
+                {"premise": "旧编辑器整行提交", "length_type": "short"},
+                base_version=editor_version,
+            )
+        assert getattr(err.value, "status_code", None) == 409
+        db.rollback()
+        assert get_story_blueprint(db, env.story_id)["premise"] == "滚动后的规划"
+
+
 # ─── 恢复历史版本：令牌也要跟着走 ─────────────────────────
 
 def test_restore_revision_returns_new_version(env):
@@ -327,3 +389,80 @@ def test_restore_revision_returns_new_version(env):
     # 拿这个版本号接着写：不算冲突
     again = env.put(env.ch2, {"novel_content": "恢复后又写了一版", "base_version": version_now})
     assert again.status_code == 200, again.text
+
+
+# ─── 空正文守卫：已有正文不许被静默清空 ────────────────────
+
+def test_blank_content_rejected_and_nothing_written(env):
+    """已有正文的章节提交空正文 → 400，且正文/版本/快照全都没动。
+
+    2026-09-23 沙盒书 124 第 5 章出过事故：正文变成空、且没有任何快照可回滚
+    （置空方绕过了快照路径）。空正文不是「保存」，是正文丢失，所以默认拒收。
+    """
+    before_v = env.version(env.ch1)
+    before_revs = env.revision_count(env.ch1)
+
+    for blank in ("", "<p></p>", "   \n  "):
+        resp = env.put(env.ch1, {"novel_content": blank})
+        assert resp.status_code == 400, f"{blank!r} 应被拒：{resp.status_code} {resp.text}"
+        assert resp.json()["error"]["code"] == "BAD_REQUEST"
+        # reason 是给前端分流用的（区分「空正文被拒」与网络故障），不能随手改
+        assert resp.json()["error"]["detail"]["reason"] == "blank_content"
+        assert resp.json()["error"]["detail"]["current_chars"] == len("原始正文")
+
+    assert env.content(env.ch1) == "原始正文"
+    assert env.version(env.ch1) == before_v
+    assert env.revision_count(env.ch1) == before_revs
+
+
+def test_blank_content_allowed_with_explicit_flag_and_leaves_rollback(env):
+    """显式 allow_blank=true 才允许清空 —— 但那一版旧正文必须留下快照。
+
+    清空本身可以是正当操作（实验设施重置、作者要重写），代价是正文消失，
+    所以「可回滚」是这条路径的硬要求：清空前那一版不吃 30s 限频。
+    """
+    assert env.put(env.ch1, {"novel_content": "清空前的一版"}).status_code == 200
+
+    resp = env.put(env.ch1, {"novel_content": "", "allow_blank": True})
+    assert resp.status_code == 200, resp.text
+    assert env.content(env.ch1) == ""
+
+    revs = env.client.get(f"/api/chapters/{env.ch1}/revisions")
+    assert revs.status_code == 200, revs.text
+    # 列表接口只给 id/word_count/created_at，正文要逐条取详情
+    texts = []
+    for row in revs.json():
+        detail = env.client.get(f"/api/chapters/{env.ch1}/revisions/{row['id']}")
+        assert detail.status_code == 200, detail.text
+        texts.append(detail.json()["novel_content"])
+    assert "清空前的一版" in texts, f"清空后应能回滚到清空前那一版，实际快照 {texts}"
+
+
+def test_blank_put_on_already_blank_chapter_still_ok(env):
+    """本来就空的章节再存空：没有正文可丢，不算清空，照常 200。
+
+    否则「新建空章后编辑器自动保存一次」会被自己的守卫打成 400。
+    """
+    with SessionLocal() as db:
+        blank = Chapter(story_id=env.story_id, chapter_number=3, title="第3章", novel_content="")
+        db.add(blank)
+        db.commit()
+        blank_id = blank.id
+
+    resp = env.put(blank_id, {"novel_content": ""})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["ok"] is True
+
+
+def test_nul_bytes_stripped_not_500(env):
+    """正文/标题里的 NUL 字节：剥掉入库，而不是让 Postgres 把请求打成 500。
+
+    Postgres 的 text 拒绝 \\x00，schema 不处理的话一条污染剪贴板就能打出
+    INTERNAL_ERROR（2026-09-25 极端测试抓到）。
+    """
+    resp = env.put(env.ch1, {"novel_content": "<p>a\x00b</p>", "title": "标\x00题"})
+    assert resp.status_code == 200, resp.text
+    stored = env.content(env.ch1)
+    assert "\x00" not in (stored or "")
+    with SessionLocal() as db:
+        assert "\x00" not in (db.get(Chapter, env.ch1).title or "")

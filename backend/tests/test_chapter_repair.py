@@ -12,6 +12,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app.core.database import Base, SessionLocal, engine
+from app.exceptions import Conflict
+from app.models.chapter_revision import ChapterRevision
 from app.services.chapter_contract import (
     SEVERITY_HARD,
     SEVERITY_STYLE,
@@ -193,6 +195,31 @@ class TestRepairChapter:
             assert "门锁被人动过" in (saved.novel_content or ""), "修好的稿要真的落库"
         # 修前修后的结论都在返回值里（前端据此显示「修好了什么」）
         assert result["after"]["hard_failed"] < result["before"]["hard_failed"]
+
+    @pytest.mark.asyncio
+    async def test_repair_rejects_author_edit_during_model_call(self):
+        from app.services import chapter_repair
+
+        self._seed("陈默在街上走。" * 40)
+
+        async def revise_and_edit(*args, **kwargs):
+            with SessionLocal() as db:
+                chapter = db.query(Chapter).filter_by(story_id=1, chapter_number=3).one()
+                chapter.novel_content = "<p>作者在修复期间保存的新稿</p>"
+                db.commit()
+            return _clean_body()
+
+        with patch("app.services.chapter_writer.revise_chapter_body", side_effect=revise_and_edit), \
+             patch("app.services.conversation_tools.anchors._bible_word_count", AsyncMock(return_value=2000)), \
+             patch("app.services.blueprint_service.get_story_blueprint", return_value=BP), \
+             patch("app.services.story_service.get_story_bible", return_value=BIBLE):
+            with pytest.raises(Conflict):
+                await chapter_repair.repair_chapter(1, 3, cfg=object(), user_id=1)
+
+        with SessionLocal() as db:
+            chapter = db.query(Chapter).filter_by(story_id=1, chapter_number=3).one()
+            assert chapter.novel_content == "<p>作者在修复期间保存的新稿</p>"
+            assert db.query(ChapterRevision).filter_by(chapter_id=chapter.id).count() == 0
 
     @pytest.mark.asyncio
     async def test_repair_discards_worse_revision(self):

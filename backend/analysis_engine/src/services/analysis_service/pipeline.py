@@ -22,9 +22,24 @@ from src.services.cost_service import (
 )
 
 from .connection import manager
-from .support import _classify_error, _current_model_name, _is_cloud_endpoint, _is_front_back_matter
+from .support import (
+    _chapter_content_matches,
+    _classify_error,
+    _current_model_name,
+    _is_cloud_endpoint,
+    _is_front_back_matter,
+)
 
 logger = logging.getLogger(__name__)
+
+
+class _StaleChapterContent(Exception):
+    """The chapter changed while its facts were being extracted."""
+
+
+def _is_blank_analysis_text(content: str | None) -> bool:
+    text = re.sub(r"<[^>]+>", "", content or "").strip()
+    return text in ("", "（空）", "-", "无") or len(text) <= 1
 
 
 class PipelineMixin:
@@ -52,13 +67,14 @@ class PipelineMixin:
             location_parents=_loc_parents,
             location_tiers=_loc_tiers,
         )
-        return await self.extractor.extract(
+        fact, usage, meta = await self.extractor.extract(
             novel_id=novel_id,
             chapter_id=chapter_num,
             chapter_text=chapter_text,
             context_summary=context,
             genre_hint=genre,
         )
+        return chapter_text, fact, usage, meta
 
     async def _run_loop(
         self,
@@ -67,11 +83,15 @@ class PipelineMixin:
         chapter_start: int,
         chapter_end: int,
         force: bool = False,
+        task_chapter_start: int | None = None,
     ) -> None:
         """Main analysis loop. Runs as a background asyncio task."""
         self._active_loops.add(task_id)
         try:
-            await self._run_loop_inner(task_id, novel_id, chapter_start, chapter_end, force)
+            await self._run_loop_inner(
+                task_id, novel_id, chapter_start, chapter_end, force,
+                task_chapter_start=task_chapter_start,
+            )
         except Exception as e:
             # 兜底：循环体之外的异常（DB 错误、后处理 KeyError 等）不应让任务卡死为 running
             logger.error("Analysis loop crashed for task %s: %s", task_id, e, exc_info=True)
@@ -100,6 +120,7 @@ class PipelineMixin:
         chapter_start: int,
         chapter_end: int,
         force: bool = False,
+        task_chapter_start: int | None = None,
     ) -> None:
         """Inner analysis loop body."""
         total = chapter_end - chapter_start + 1
@@ -215,6 +236,11 @@ class PipelineMixin:
         _prefetch: dict[int, asyncio.Task | None] = {}
         _genre = ws.novel_genre_hint if ws else None
 
+        def cancel_prefetch(chapter_num: int) -> None:
+            task = _prefetch.pop(chapter_num, None)
+            if task is not None and not task.done():
+                task.cancel()
+
         for chapter_num in range(chapter_start, chapter_end + 1):
             # Check for pause/cancel signal
             signal = self._task_signals.get(task_id, "running")
@@ -241,7 +267,14 @@ class PipelineMixin:
                     _nch = await analysis_task_store.get_chapter_content(novel_id, _n)
                 except Exception:
                     _nch = None
-                if _nch and not _nch.get("is_excluded"):
+                _extractable = (
+                    _nch
+                    and not _is_blank_analysis_text(_nch.get("content"))
+                    and not _nch.get("is_excluded")
+                    and not _is_front_back_matter(_nch.get("title", ""))
+                    and (force or _nch.get("analysis_status") != "completed")
+                )
+                if _extractable:
                     _prefetch[_n] = asyncio.create_task(
                         self._prefetch_extract(
                             novel_id, _n, _nch["content"], _genre, ws,
@@ -257,8 +290,8 @@ class PipelineMixin:
             # 「韩立…七玄门」，污染事实库、写下一章时把示例人名写进正文）。
             # 空章没有事实可抽，直接标记 completed 跳过，不进 LLM。
             _raw = (chapter or {}).get("content") if chapter else None
-            _txt = re.sub(r"<[^>]+>", "", _raw or "").strip()
-            if chapter and (_txt in ("", "（空）", "-", "无") or len(_txt) <= 1):
+            if chapter and _is_blank_analysis_text(_raw):
+                cancel_prefetch(chapter_num)
                 logger.info("空章跳过抽取 novel=%s ch=%s", novel_id, chapter_num)
                 stats["skipped"] = stats.get("skipped", 0) + 1
                 try:
@@ -277,6 +310,7 @@ class PipelineMixin:
                 })
                 continue
             if not chapter:
+                cancel_prefetch(chapter_num)
                 logger.warning("Chapter %d not found for novel %s, skipping", chapter_num, novel_id)
                 # Still broadcast progress so frontend updates
                 done_count = chapter_num - chapter_start + 1
@@ -291,6 +325,7 @@ class PipelineMixin:
 
             # Skip excluded chapters (user decision — always skip, even with force)
             if chapter.get("is_excluded") or _is_front_back_matter(chapter.get("title", "")):
+                cancel_prefetch(chapter_num)
                 _reason = "用户排除" if chapter.get("is_excluded") else "序言/后记"
                 logger.info(
                     "Skipping chapter %d (%s): %s", chapter_num, _reason,
@@ -309,6 +344,7 @@ class PipelineMixin:
 
             # Skip already-completed chapters unless force=True
             if not force and chapter["analysis_status"] == "completed":
+                cancel_prefetch(chapter_num)
                 logger.debug("Skipping already-completed chapter %d", chapter_num)
                 await analysis_task_store.update_task_progress(task_id, chapter_num)
                 done_count = chapter_num - chapter_start + 1
@@ -349,12 +385,13 @@ class PipelineMixin:
                 # Extract facts (pipelined prefetch hides the LLM latency)
                 await self._broadcast_stage(novel_id, chapter_num, "AI 提取中")
                 if _prefetched:
-                    fact, chapter_usage, extraction_meta = await _prefetch.pop(chapter_num)
+                    extracted_content, fact, chapter_usage, extraction_meta = await _prefetch.pop(chapter_num)
                 else:
+                    extracted_content = chapter["content"]
                     fact, chapter_usage, extraction_meta = await self.extractor.extract(
                         novel_id=novel_id,
                         chapter_id=chapter_num,
-                        chapter_text=chapter["content"],
+                        chapter_text=extracted_content,
                         context_summary=context,
                         genre_hint=_genre,
                     )
@@ -403,13 +440,17 @@ class PipelineMixin:
                     _monthly_budget = await get_monthly_budget()
                     cost_stats["monthly_budget_cny"] = _monthly_budget
 
+                # 预取窗口持有的是启动时的正文；模型返回前作者可能改写或清空章节。
+                # 旧结果不能覆盖新版本，最新版本由保存路径的延迟同步接手。
+                if not await _chapter_content_matches(novel_id, chapter_num, extracted_content):
+                    raise _StaleChapterContent
+
                 # Validate
                 await self._broadcast_stage(novel_id, chapter_num, "验证数据")
                 fact = validator.validate(fact)
 
                 # Resolve name variants → canonical (upstream alias unification)
                 fact = name_resolver.resolve(fact)
-                name_resolver.accumulate_from_chapter(fact)
 
                 # 2026-09-19 归档：逐章 process_chapter 已移除 —— 它在前 5 章每章必调 LLM，
                 # 且与「分析完成的自动重建」背靠背往同一份数据里写两种结果。
@@ -433,7 +474,7 @@ class PipelineMixin:
                     _ch_cost_cny = round(_ch_cost_usd * 7.2, 4)
 
                 # Store fact first (upsert on (novel_id, chapter_id) creates the row)
-                await chapter_fact_store.insert_chapter_fact(
+                saved = await chapter_fact_store.insert_chapter_fact(
                     novel_id=novel_id,
                     chapter_id=chapter_pk,
                     fact=fact,
@@ -445,7 +486,11 @@ class PipelineMixin:
                     cost_cny=_ch_cost_cny,
                     is_truncated=extraction_meta.is_truncated,
                     segment_count=extraction_meta.segment_count,
+                    expected_content=extracted_content,
                 )
+                if not saved:
+                    raise _StaleChapterContent
+                name_resolver.accumulate_from_chapter(fact)
 
                 # Scene extraction —— 2026-09-15 起改为「按需」，不再随分析每章自动跑。
                 #
@@ -501,6 +546,16 @@ class PipelineMixin:
                     "chapter": chapter_num,
                     "status": "completed",
                     "world_structure_updated": world_structure_updated,
+                })
+
+            except _StaleChapterContent:
+                logger.info("丢弃过期事实 novel=%s ch=%s", novel_id, chapter_num)
+                await analysis_task_store.update_chapter_analysis_status(
+                    novel_id, chapter_num, "pending"
+                )
+                stats["skipped"] = stats.get("skipped", 0) + 1
+                await manager.broadcast(novel_id, {
+                    "type": "chapter_done", "chapter": chapter_num, "status": "pending",
                 })
 
             except ExtractionError as e:
@@ -604,9 +659,15 @@ class PipelineMixin:
                         chapter_text=retry_ch["content"],
                         context_summary=ctx,
                     )
+                    if not await _chapter_content_matches(novel_id, retry_num, retry_ch["content"]):
+                        logger.info("跳过过期事实重试 novel=%s ch=%s", novel_id, retry_num)
+                        await analysis_task_store.update_chapter_analysis_status(
+                            novel_id, retry_num, "pending"
+                        )
+                        continue
                     fact = validator.validate(fact)
                     retry_elapsed = int(time.time() * 1000) - retry_start
-                    await chapter_fact_store.insert_chapter_fact(
+                    saved = await chapter_fact_store.insert_chapter_fact(
                         novel_id=novel_id,
                         chapter_id=retry_ch["id"],
                         fact=fact,
@@ -616,7 +677,14 @@ class PipelineMixin:
                         output_tokens=usage.completion_tokens,
                         cost_usd=0.0,
                         cost_cny=0.0,
+                        expected_content=retry_ch["content"],
                     )
+                    if not saved:
+                        logger.info("重试落库时正文已变 novel=%s ch=%s", novel_id, retry_num)
+                        await analysis_task_store.update_chapter_analysis_status(
+                            novel_id, retry_num, "pending"
+                        )
+                        continue
                     await analysis_task_store.update_chapter_analysis_status(
                         novel_id, retry_num, "completed"
                     )
@@ -722,7 +790,11 @@ class PipelineMixin:
             self._task_signals.pop(task_id, None)
             self._live_timing.pop(novel_id, None)
             return
-        remaining_failures = await analysis_task_store.get_failed_chapters(novel_id)
+        original_start = task_chapter_start if task_chapter_start is not None else chapter_start
+        remaining_failures = [
+            chapter for chapter in await analysis_task_store.get_failed_chapters(novel_id)
+            if original_start <= chapter["chapter_num"] <= chapter_end
+        ]
         final_status = "completed_with_errors" if remaining_failures else "completed"
         await analysis_task_store.update_task_status(task_id, final_status)
         # 分析完成：失效别名缓存与实体档案缓存，让后续聚合/百科/图谱读到最新别名组

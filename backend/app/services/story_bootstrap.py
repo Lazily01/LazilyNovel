@@ -7,7 +7,7 @@
 本服务收敛为单一实现：
 - create_story_from_outline()  同步落库：Story / 卷 / 首章 / 大纲树(story.plots) /
   圣经(AnalysisResult) / 蓝图骨架 / 确认表 / 角色DNA + 情绪节拍表(CraftDoc)
-- spawn_post_bootstrap()        后台补全：完整蓝图(LLM) → 卷章补全(LLM) → 图谱种子，
+- spawn_post_bootstrap()        后台补全：策划案/蓝图 → 创作材料 → 卷章补全 → 图谱种子，
   登记 TaskManager(kind=story_bootstrap) 可查可追踪；步骤失败标记任务失败（不再静默），
   已完成部分不回滚（可降级，材料齐就行）。
 
@@ -104,18 +104,57 @@ async def create_story_from_outline(
     bible: dict | None = None,
     dna: str = "",
     beats: str = "",
+    author_prompt: str = "",
+    source_draft: Any | None = None,
 ):
     """按大纲创建作品（Story + 卷 + 首章 + 圣经 + 蓝图骨架）。
 
     创作材料（角色DNA/情绪节拍表）**只在入口传了才落库**；没传则由
-    spawn_post_bootstrap 的第 0 步后台补生成 —— 本函数不再跑任何 LLM
+    spawn_post_bootstrap 在规划蓝图后补生成 —— 本函数不再跑任何 LLM
     （改因见下方「创作材料」段的注释：请求内跑 600s 的调用会被前端 60s 超时截断）。
     返回 (story, bp_volumes)；bp_volumes 传给后台补全做完整蓝图材料。
     事务边界：本函数末尾统一 commit（任一步异常由调用方 rollback）。
     """
     if not outline_vols:
         raise BadRequest("大纲不能为空")
-    bible = bible or {}
+    bible = dict(bible or {})
+    chapter_count = 0
+    for vi, vol in enumerate(outline_vols, 1):
+        if not isinstance(vol, dict):
+            raise BadRequest(f"第{vi}卷格式错误")
+        chapters = vol.get("chapters")
+        if not isinstance(chapters, list) or not chapters:
+            raise BadRequest(f"第{vi}卷没有章节规划")
+        if not isinstance(vol.get("volume") or "", str):
+            raise BadRequest(f"第{vi}卷名称格式错误")
+        for ci, chapter in enumerate(chapters, 1):
+            if not isinstance(chapter, dict) or any(
+                not isinstance(chapter.get(key) or "", str) for key in ("name", "summary")
+            ):
+                raise BadRequest(f"第{vi}卷第{ci}章格式错误")
+            chapter_count += 1
+    requested_chapters = bible.get("total_chapters")
+    if requested_chapters is not None:
+        if (isinstance(requested_chapters, bool) or not isinstance(requested_chapters, int)
+                or requested_chapters < 1 or requested_chapters > 3000):
+            raise BadRequest("总章数须为 1–3000 的整数")
+        if chapter_count > requested_chapters:
+            raise BadRequest(f"首批大纲已有{chapter_count}章，超过设定的总章数{requested_chapters}章")
+
+    from app.services.planning_guard import validate_plan_consistency
+
+    findings = validate_plan_consistency(
+        bible=bible, outline=outline_vols, premise=premise, author_prompt=author_prompt,
+    )
+    errors = [item for item in findings if item["severity"] == "error"]
+    if errors:
+        raise BadRequest(
+            f"规划与硬规则冲突：{errors[0]['message']}",
+            detail={"findings": findings},
+        )
+    if author_prompt.strip():
+        # 原始作者输入随作品圣经持久化，供每章写前锚点取回；不靠草稿仍留在客户端。
+        bible["author_prompt"] = author_prompt.strip()
 
     from shared.models.story import Volume as VolumeModel
     from app.services.outline_service import serialize_outline
@@ -226,8 +265,11 @@ async def create_story_from_outline(
         [],
         length_type=length_type,
         target_words=target_words,
+        genre=story.genre or "",
     )
-    bp["spec"]["total_chapters"] = chapter_index
+    # 长篇可以只规划前几卷；总章数是作者的长期目标，不等于首批章纲数。
+    bp["spec"]["total_chapters"] = requested_chapters or chapter_index
+    bp["spec"]["planned_chapters"] = chapter_index
     bp["progress"]["written_chapters"] = 0
     bp["progress"]["next_entry"] = "第1章"
     if bp_volumes and bp_volumes[0]["chapters"]:
@@ -270,6 +312,9 @@ async def create_story_from_outline(
                 content=content,
             ))
 
+    if source_draft is not None:
+        source_draft.status = "created"
+        source_draft.story_id = story.id
     db.commit()
     logger.info(
         "story_bootstrap: created story %s (source) for user %s", story.id, user.id
@@ -293,12 +338,21 @@ def spawn_post_bootstrap(
 ) -> str | None:
     """登记 TaskManager 任务并后台执行补全；返回 task_id（去重命中返回 None）。
 
-    步骤：创作材料(LLM，仅缺失时) → 完整蓝图(LLM) → 卷纲/章纲补全(LLM) → 图谱种子(圣经→图谱)。
+    步骤：完整蓝图 → 创作材料(LLM，仅缺失时) → 卷纲/章纲补全 → 图谱种子(圣经→图谱)。
     任一步失败：任务标记 failed（任务中心可见），但后续步骤继续尝试。
     """
     if story_id in _INFLIGHT:
         logger.info("story_bootstrap: story %s 补全已在进行，跳过重复 spawn", story_id)
         return None
+    from app.core.database import SessionLocal
+    from app.services.blueprint_service import get_story_blueprint
+    from app.services.story_service import get_story_bible
+
+    with SessionLocal() as db:
+        queued_bp = get_story_blueprint(db, story_id) or {}
+        queued_bible = get_story_bible(db, story_id)
+    queued_version = int(queued_bp.get("version") or 0)
+    queued_bible_signature = _bible_signature(queued_bible)
     _INFLIGHT.add(story_id)
 
     from app.core.background import spawn
@@ -307,83 +361,24 @@ def spawn_post_bootstrap(
     tm = TaskManager()
     task_id = tm.create_task(
         "story_bootstrap",
-        metadata={"story_id": story_id, "steps": ["craft_materials", "blueprint_full", "complete_chapters", "graph_seed", "outline_sync"]},
+        metadata={"story_id": story_id, "steps": ["blueprint_full", "craft_materials", "complete_chapters", "graph_seed", "outline_sync"]},
         user_id=str(user_id),
     )
 
     async def _run() -> None:
         failures: list[str] = []
         warnings: list[str] = []
+        from app.services.usage_tracker import UsageScope, usage_scope_ctx
+
+        usage_token = usage_scope_ctx.set(UsageScope(story_id=story_id, purpose="bootstrap"))
         try:
             from app.core.database import SessionLocal
-
-            # 0) 创作材料（角色DNA / 情绪节拍表）：入口没传时由这里补生成。
-            #
-            # ⚠️ 2026-09-17 从 create_story_from_outline 挪来（为什么挪见该函数的注释）：
-            # 它原先在**建书请求内** await，单次 LLM timeout=600s，而前端默认请求超时只有 60s
-            # → 前端断连报「创建失败」、后端继续跑完并建成书，用户重试就多出重复的书。
-            # 放在第一步：写作锚点（anchors._build_craft_anchor）立刻要用 dna/beats，越早越好；
-            # 本步幂等 —— 只补 content 为空的 kind，已齐备则直接跳过。
-            try:
-                from app.models.craft_doc import CraftDoc
-                from app.services.craft_material_generator import generate_craft_materials
-                from shared.models.story import Story
-
-                with SessionLocal() as db:
-                    story_row = db.get(Story, story_id)
-                    title = (story_row.title if story_row else "") or ""
-                    present = {
-                        r.kind
-                        for r in db.query(CraftDoc)
-                        .filter(
-                            CraftDoc.story_id == story_id,
-                            CraftDoc.kind.in_(("dna", "beats")),
-                        )
-                        .all()
-                        if (r.content or "").strip()
-                    }
-                missing = [k for k in ("dna", "beats") if k not in present]
-                if not missing:
-                    logger.info("story_bootstrap: story %s 创作材料已齐备，跳过", story_id)
-                else:
-                    tm.update_task(
-                        task_id,
-                        message="正在生成创作材料（角色DNA / 情绪节拍表）…",
-                        progress=10,
-                    )
-                    gen = await generate_craft_materials(
-                        cfg,
-                        title=title,
-                        bible=bible or {},
-                        outline=bp_volumes,
-                    )
-                    with SessionLocal() as db:
-                        for kind, label in (("dna", "角色DNA档案"), ("beats", "情绪节拍表")):
-                            if kind not in missing:
-                                continue
-                            content = (gen.get(kind) or "").strip()
-                            if not content:
-                                continue
-                            row = (
-                                db.query(CraftDoc)
-                                .filter(CraftDoc.story_id == story_id, CraftDoc.kind == kind)
-                                .first()
-                            )
-                            if row:
-                                row.content = content
-                                row.title = label
-                            else:
-                                db.add(CraftDoc(
-                                    user_id=user_id,
-                                    story_id=story_id,
-                                    kind=kind,
-                                    title=label,
-                                    content=content,
-                                ))
-                        db.commit()
-            except Exception as exc:  # noqa: BLE001 可降级：材料缺失不阻断写作
-                failures.append(f"创作材料: {exc}")
-                logger.warning("story_bootstrap 创作材料失败 story=%s: %s", story_id, exc)
+            from app.exceptions import Conflict
+            material_bible: dict = {}
+            material_volumes: list[dict] = []
+            plan_superseded = False
+            plan_version = 0
+            bible_signature = queued_bible_signature
 
             # 1) 完整蓝图：**由策划案确定性转换，零 LLM**（幂等：已有章纲则跳过）
             #
@@ -403,21 +398,34 @@ def spawn_post_bootstrap(
                 with SessionLocal() as db:
                     bp = get_story_blueprint(db, story_id)
                     already_full = _blueprint_has_chapters(bp)
+                    plan_version = int((bp or {}).get("version") or 0)
+                    material_bible = get_story_bible(db, story_id) or {}
+                    story_row = db.get(Story, story_id)
+                    story_genre = (story_row.genre or "") if story_row else ""
+                material_volumes = _material_volumes_from_blueprint(bp)
+                bible_signature = _bible_signature(material_bible)
+                if plan_version != queued_version or bible_signature != queued_bible_signature:
+                    plan_superseded = True
+                    warnings.append("作者已修改规划，旧建书输入的自动补全已跳过")
                 # 命名护栏与「要不要重跑蓝图」无关：向导建的书蓝图在请求内就已
                 # 确定性派生好（already_full=True，本步直接跳过），名单照样要查。
                 warnings.extend(detect_name_conflicts(bp))
-                if already_full:
+                if plan_superseded:
+                    logger.info("story_bootstrap: 建书后规划已更新 story=%s，旧输入跳过", story_id)
+                elif already_full:
                     logger.info("story_bootstrap: story %s 蓝图已完整，跳过", story_id)
                 else:
                     tm.update_task(task_id, message="正在整理创作蓝图…", progress=20)
                     full: dict | None = None
+                    generated_bible: dict = {}
 
-                    if bible or bp_volumes:
+                    if material_bible or material_volumes:
                         # 计划内：入口已给策划案（向导 / 一句话 / 市场 / 导入）
                         full = blueprint_from_materials(
-                            bible or None, bp_volumes, [],
+                            material_bible or None, material_volumes, [],
                             length_type=length_type or "long",
-                            target_words=_bible_target_words(bible),
+                            target_words=_bible_target_words(material_bible),
+                            genre=story_genre,
                         )
                         logger.info(
                             "story_bootstrap: story %s 蓝图由策划案派生（零 LLM）", story_id,
@@ -429,54 +437,149 @@ def spawn_post_bootstrap(
                         if brief:
                             logger.info("story_bootstrap: story %s 用作品自身信息生成策划案", story_id)
                             bible_gen, vols_gen = await _plan_from_brief(brief, cfg)
-                            if bible_gen or vols_gen:
+                            with SessionLocal() as db:
+                                current_bible = get_story_bible(db, story_id)
+                            if (
+                                _bible_signature(current_bible) != bible_signature
+                                or _story_brief(story_id) != brief
+                            ):
+                                plan_superseded = True
+                                warnings.append("作者已修改建书资料，过期的自动策划已跳过")
+                            elif bible_gen or vols_gen:
+                                generated_bible = bible_gen or {}
                                 full = blueprint_from_materials(
                                     bible_gen or None, vols_gen, [],
                                     length_type=length_type or "long",
                                     target_words=_bible_target_words(bible_gen),
+                                    genre=story_genre,
                                 )
-                                if bible_gen:
-                                    try:
-                                        _save_story_bible(story_id, bible_gen)
-                                    except Exception as exc:  # noqa: BLE001
-                                        logger.debug("story_bootstrap: 圣经落库失败 story=%s: %s", story_id, exc)
-                        if full is None:
-                            logger.info("story_bootstrap: story %s 无素材，改用三源合一生成本蓝图", story_id)
-                            from app.services.blueprint_service import generate_blueprint
+                    if full is not None and not _blueprint_has_chapters(full):
+                        full = None
+                    if full is None and not plan_superseded:
+                        logger.info("story_bootstrap: story %s 策划案无可用章纲，改用三源合一补全", story_id)
+                        from app.services.blueprint_service import generate_blueprint
 
-                            with SessionLocal() as _bdb:
-                                full = await generate_blueprint(_bdb, story_id, cfg, length_type or "long")
+                        with SessionLocal() as _bdb:
+                            full = await generate_blueprint(_bdb, story_id, cfg, length_type or "long")
                     if full:
-                        with SessionLocal() as db:
-                            save_story_blueprint(db, story_id, full)
-                            db.commit()
-                        warnings.extend(detect_name_conflicts(full))
+                        try:
+                            with SessionLocal() as db:
+                                if generated_bible:
+                                    # 第0章 CAS 先锁 Story 再锁规划行；本事务也按同一
+                                    # 顺序，避免「蓝图锁 → 新圣经 FK」与种图互等死锁。
+                                    db.query(Story.id).filter(Story.id == story_id).with_for_update().one()
+                                if _bible_signature(get_story_bible(db, story_id)) != bible_signature:
+                                    raise Conflict("故事圣经已更新，过期的自动策划已跳过")
+                                plan_version = save_story_blueprint(
+                                    db, story_id, full, base_version=plan_version,
+                                )
+                                # 必须在 CAS 后、事务提交前校验。作者若在模型等待期间改了
+                                # 蓝图，版本冲突优先，不应把旧候选的质量问题算作任务失败。
+                                if not _blueprint_has_chapters(full):
+                                    raise BadRequest("自动规划未生成可用章纲，请在任务中心重试或手动补齐")
+                                if length_type == "long":
+                                    first_chapters = [ch for vol in _material_volumes_from_blueprint(full)
+                                                      for ch in vol["chapters"]][:10]
+                                    if len(first_chapters) < 10 or any(
+                                        not ch["name"].strip() or not ch["summary"].strip()
+                                        for ch in first_chapters
+                                    ):
+                                        raise BadRequest("长篇自动规划未生成前10章完整章纲，请在任务中心重试或手动补齐")
+                                    covered = 0
+                                    for act in full.get("acts") or []:
+                                        for volume in act.get("volumes") or []:
+                                            chapters = volume.get("chapters") or []
+                                            if covered < 10 and chapters and not str(volume.get("goal") or "").strip():
+                                                raise BadRequest("长篇自动规划缺少前10章所在卷的卷目标，请补齐后再写")
+                                            covered += len(chapters)
+                                if generated_bible:
+                                    _save_story_bible(db, story_id, generated_bible)
+                                db.commit()
+                        except Conflict:
+                            plan_superseded = True
+                            material_bible, material_volumes = {}, []
+                            warnings.append("作者已修改蓝图，过期的自动策划及后续材料已跳过")
+                            logger.info("story_bootstrap: 作者蓝图优先 story=%s", story_id)
+                        else:
+                            with SessionLocal() as db:
+                                saved_bp = get_story_blueprint(db, story_id)
+                                material_bible = get_story_bible(db, story_id) or {}
+                            material_volumes = _material_volumes_from_blueprint(saved_bp)
+                            bible_signature = _bible_signature(material_bible)
+                            warnings.extend(detect_name_conflicts(full))
             except Exception as exc:  # noqa: BLE001 可降级：骨架蓝图仍可用
                 failures.append(f"完整蓝图: {exc}")
                 logger.warning("story_bootstrap 完整蓝图失败 story=%s: %s", story_id, exc)
 
-            # 2) 卷纲/章纲补全（addon 自身只补缺失卷，天然幂等）
+            # 先定策划案再补 DNA/节拍：直建书入口原先先用**书名**生成材料，
+            # 另一次模型调用才生成圣经/章纲，导致角色姓名和题材两套互相打架。
+            # 已有材料由 helper 幂等跳过；策划失败时不凭书名硬编一套。
             try:
-                from app.services.blueprint_service_addon import complete_missing_chapters
+                if not plan_superseded and not material_bible and not material_volumes:
+                    with SessionLocal() as db:
+                        material_bible = get_story_bible(db, story_id) or {}
+                if plan_superseded:
+                    logger.info("story_bootstrap: 作者已更新蓝图，跳过旧策划材料 story=%s", story_id)
+                elif material_bible or material_volumes:
+                    tm.update_task(task_id, message="正在生成创作材料（角色DNA / 情绪节拍表）…", progress=40)
+                    current = await _complete_craft_materials(
+                        story_id, user_id, cfg, material_bible, material_volumes,
+                        expected_blueprint_version=plan_version,
+                        expected_bible_signature=bible_signature,
+                    )
+                    if current is False:
+                        plan_superseded = True
+                        warnings.append("作者已修改蓝图，过期的自动创作材料与设定种图已跳过")
+                else:
+                    logger.info("story_bootstrap: story %s 无可靠策划素材，跳过创作材料", story_id)
+            except Exception as exc:  # noqa: BLE001 可降级：材料缺失不阻断写作
+                failures.append(f"创作材料: {exc}")
+                logger.warning("story_bootstrap 创作材料失败 story=%s: %s", story_id, exc)
 
-                tm.update_task(task_id, message="正在补全卷纲与章纲…", progress=55)
-                with SessionLocal() as db:
-                    await complete_missing_chapters(db, story_id, cfg)
-                    db.commit()
-            except Exception as exc:  # noqa: BLE001 可降级
-                failures.append(f"卷章补全: {exc}")
-                logger.warning("story_bootstrap 卷章补全失败 story=%s: %s", story_id, exc)
-
-            # 3) 图谱种子：圣经 → 分析引擎图谱（失败不阻断，世界观页仍可用圣经兜底）
-            if bible:
+            # 2) 卷纲/章纲补全（addon 自身只补缺失卷，天然幂等）
+            if not plan_superseded:
                 try:
-                    tm.update_task(task_id, message="正在写入世界观图谱…", progress=85)
-                    from app.core.analysis_engine import ensure_analysis_engine_importable
+                    from app.services.blueprint_service_addon import complete_missing_chapters
 
-                    ensure_analysis_engine_importable()
-                    from src.services.graph_seed import seed_bible_to_graph
+                    tm.update_task(task_id, message="正在补全卷纲与章纲…", progress=55)
+                    with SessionLocal() as db:
+                        completed = await complete_missing_chapters(
+                            db, story_id, cfg, expected_version=plan_version,
+                        )
+                        db.commit()
+                    plan_version = int((completed or {}).get("version") or plan_version)
+                except Conflict:
+                    plan_superseded = True
+                    warnings.append("作者已修改蓝图，过期的自动章纲与设定种图已跳过")
+                except Exception as exc:  # noqa: BLE001 可降级
+                    failures.append(f"卷章补全: {exc}")
+                    logger.warning("story_bootstrap 卷章补全失败 story=%s: %s", story_id, exc)
 
-                    await seed_bible_to_graph(str(story_id), bible)
+            # 3) 图谱种子：使用最终策划圣经（含直建书后台生成的圣经），
+            # 写为第 0 章设定事实；失败不阻断，世界观页仍可用圣经兜底。
+            if material_bible and not plan_superseded:
+                try:
+                    with SessionLocal() as db:
+                        current_bp = get_story_blueprint(db, story_id) or {}
+                        current_bible = get_story_bible(db, story_id)
+                    if (
+                        int(current_bp.get("version") or 0) != plan_version
+                        or _bible_signature(current_bible) != bible_signature
+                    ):
+                        warnings.append("作者已修改规划，过期的设定种图已跳过")
+                        plan_superseded = True
+                    else:
+                        tm.update_task(task_id, message="正在写入世界观图谱…", progress=85)
+                        from app.core.analysis_engine import ensure_analysis_engine_importable
+
+                        ensure_analysis_engine_importable()
+                        from src.services.graph_seed import seed_bible_to_graph
+
+                        await seed_bible_to_graph(
+                            str(story_id), material_bible,
+                            expected_blueprint_version=plan_version,
+                            expected_bible_signature=bible_signature,
+                        )
                 except Exception as exc:  # noqa: BLE001 可降级
                     failures.append(f"图谱种子: {exc}")
                     logger.warning("story_bootstrap 图谱种子失败 story=%s: %s", story_id, exc)
@@ -508,15 +611,117 @@ def spawn_post_bootstrap(
                 if warnings:
                     # 命名提醒：书是好的（不算失败），但作者需要看到 —— 挂任务信息与结果
                     text = "；".join(warnings)
-                    tm.update_task(task_id, message=f"命名提醒：{text}"[:200])
+                    tm.update_task(task_id, message=f"规划提醒：{text}"[:200])
                     result["warnings"] = warnings
                     logger.info("story_bootstrap: story %s 命名提醒：%s", story_id, text)
                 tm.complete_task(task_id, result=result)
         finally:
+            usage_scope_ctx.reset(usage_token)
             _INFLIGHT.discard(story_id)
 
     spawn(_run(), name=f"story-bootstrap-{story_id}")
     return task_id
+
+
+async def _complete_craft_materials(
+    story_id: int, user_id: int, cfg: Any, bible: dict, outline: list[dict],
+    *, expected_blueprint_version: int | None = None,
+    expected_bible_signature: str | None = None,
+) -> bool:
+    """只补缺失的 DNA/节拍；输入必须来自已确定的策划材料。"""
+    from app.core.database import SessionLocal
+    from app.models.analysis_result import AnalysisResult
+    from app.models.craft_doc import CraftDoc
+    from app.services.blueprint_service._store import BLUEPRINT_TYPE
+    from app.services.craft_material_generator import generate_craft_materials
+    from sqlalchemy.exc import IntegrityError
+    from shared.models.story import Story
+
+    with SessionLocal() as db:
+        story = db.get(Story, story_id)
+        if story is None:
+            return False
+        title = story.title or ""
+        initial = {
+            row.kind: (row.id, row.content or "")
+            for row in db.query(CraftDoc).filter(
+                CraftDoc.story_id == story_id,
+                CraftDoc.kind.in_(("dna", "beats")),
+            ).all()
+        }
+    missing = [kind for kind in ("dna", "beats") if not initial.get(kind, (0, ""))[1].strip()]
+    if not missing:
+        logger.info("story_bootstrap: story %s 创作材料已齐备，跳过", story_id)
+        return True
+
+    generated = await generate_craft_materials(cfg, title=title, bible=bible, outline=outline)
+    with SessionLocal() as db:
+        if expected_blueprint_version is not None:
+            blueprint_row = (
+                db.query(AnalysisResult)
+                .filter(
+                    AnalysisResult.story_id == story_id,
+                    AnalysisResult.analysis_type == BLUEPRINT_TYPE,
+                )
+                .order_by(AnalysisResult.id.desc())
+                .with_for_update()
+                .first()
+            )
+            current_version = int((json.loads(blueprint_row.payload) or {}).get("version") or 0) if blueprint_row else 0
+            if current_version != expected_blueprint_version:
+                logger.info("story_bootstrap: 蓝图已更新，跳过过期创作材料 story=%s", story_id)
+                return False
+        if expected_bible_signature is not None:
+            bible_row = (
+                db.query(AnalysisResult)
+                .filter(
+                    AnalysisResult.story_id == story_id,
+                    AnalysisResult.analysis_type == "story_bible",
+                )
+                .order_by(AnalysisResult.id.desc())
+                .with_for_update()
+                .first()
+            )
+            current_bible = json.loads(bible_row.payload) if bible_row else {}
+            if _bible_signature(current_bible) != expected_bible_signature:
+                logger.info("story_bootstrap: 圣经已更新，跳过过期创作材料 story=%s", story_id)
+                return False
+        for kind, label in (("dna", "角色DNA档案"), ("beats", "情绪节拍表")):
+            if kind not in missing:
+                continue
+            content = (generated.get(kind) or "").strip()
+            if not content:
+                continue
+            row = (
+                db.query(CraftDoc)
+                .filter(CraftDoc.story_id == story_id, CraftDoc.kind == kind)
+                .populate_existing()
+                .with_for_update()
+                .first()
+            )
+            if row:
+                if (row.id, row.content or "") != initial.get(kind):
+                    # 模型等待期间作者编辑或新建了材料；迟到结果不能覆盖作者稿。
+                    continue
+                row.content = content
+                row.title = label
+            else:
+                if kind in initial:
+                    continue  # 原行被删除；尊重作者操作，不把它重新生成回来。
+                try:
+                    with db.begin_nested():
+                        db.add(CraftDoc(
+                            user_id=user_id, story_id=story_id, kind=kind, title=label, content=content,
+                        ))
+                        db.flush()
+                except IntegrityError:
+                    # 另一事务刚插入同 kind；唯一约束仲裁，保留先落库的内容。
+                    if db.query(CraftDoc.id).filter(
+                        CraftDoc.story_id == story_id, CraftDoc.kind == kind,
+                    ).first() is None:
+                        raise
+        db.commit()
+    return True
 
 
 async def _plan_from_brief(brief: str, cfg) -> tuple[dict, list[dict]]:
@@ -545,7 +750,11 @@ async def _plan_from_brief(brief: str, cfg) -> tuple[dict, list[dict]]:
         ]
         raw = "".join(chunks).strip()
         data = json.loads(raw[raw.index("{"): raw.rindex("}") + 1])
+        if not isinstance(data, dict):
+            return {}, []
         bible = data.get("bible") or {}
+        if not isinstance(bible, dict):
+            bible = {}
         style_note = str(data.get("style_note") or "").strip()
         if style_note and not bible.get("style_notes"):
             # 文风一句话也进圣经：blueprint_from_materials 会把它转成「创作纪律」
@@ -569,6 +778,19 @@ async def _plan_from_brief(brief: str, cfg) -> tuple[dict, list[dict]]:
             vol["volume"] = str(v.get("volume") or "").strip() or f"第{len(vols) + 1}卷"
             vol["chapters"] = chapters
             vols.append(vol)
+        if not any(vol["chapters"] for vol in vols):
+            return {}, []
+        first_chapters = [ch for vol in vols for ch in vol["chapters"]][:10]
+        if "篇幅：长篇" in brief and (len(first_chapters) < 10 or any(
+            not ch["name"] or not ch["summary"] for ch in first_chapters
+        )):
+            return {}, []
+        if "篇幅：长篇" in brief:
+            covered = 0
+            for vol in vols:
+                if covered < 10 and vol["chapters"] and not str(vol.get("goal") or "").strip():
+                    return {}, []
+                covered += len(vol["chapters"])
         return bible, vols
     except Exception as exc:  # noqa: BLE001 规划失败不致命：退回骨架
         logger.warning("story_bootstrap: 策划案生成失败：%s", exc)
@@ -576,7 +798,7 @@ async def _plan_from_brief(brief: str, cfg) -> tuple[dict, list[dict]]:
 
 
 def _story_brief(story_id: int) -> str:
-    """作品自身信息 → 策划输入（书名/题材/时空/读者/视角/标签/篇幅）。"""
+    """作品自身信息 → 策划输入（作者简介 + 书名/题材/时空/标签等）。"""
     from app.core.database import SessionLocal
     from shared.models.story import Story as _Story
 
@@ -591,9 +813,11 @@ def _story_brief(story_id: int) -> str:
                 if isinstance(p, dict) and p.get("text")
             ]
             length = "长篇" if (st.length_type or "long") == "long" else "短篇"
+            description = (st.description or "").strip()
             return "\n".join(
                 x for x in [
                     f"书名：{st.title}",
+                    f"故事简介：{description}" if description else "",
                     f"题材：{st.genre or '未指定'}",
                     f"时空：{st.era or '未指定'}",
                     f"读者：{st.audience or '全频'}",
@@ -625,8 +849,6 @@ def _blueprint_has_chapters(bp: dict | None) -> bool:
     for act in (bp or {}).get("acts") or []:
         if not isinstance(act, dict):
             continue
-        if (act.get("line") or "").strip():
-            return True
         for vol in act.get("volumes") or []:
             if isinstance(vol, dict) and (vol.get("chapters") or []):
                 return True
@@ -635,12 +857,37 @@ def _blueprint_has_chapters(bp: dict | None) -> bool:
     return False
 
 
-def detect_name_conflicts(bp: dict | None) -> list[str]:
-    """命名护栏：蓝图里的人和主角名字打架时给出可读提醒（加进任务失败信息）。
+def _material_volumes_from_blueprint(bp: dict | None) -> list[dict]:
+    """Use the persisted blueprint's chapter plan as craft-generation input."""
+    volumes: list[dict] = []
+    for act in (bp or {}).get("acts") or []:
+        if not isinstance(act, dict):
+            continue
+        for vol in (act.get("volumes") or [act]):
+            if not isinstance(vol, dict):
+                continue
+            volumes.append({
+                "volume": str(vol.get("name") or act.get("name") or ""),
+                "chapters": [
+                    {
+                        "name": str(ch.get("name") or ""),
+                        "summary": str(ch.get("summary") or ch.get("story") or ""),
+                    }
+                    for ch in (vol.get("chapters") or [])
+                    if isinstance(ch, dict)
+                ],
+            })
+    return volumes
 
-    这次实测的病根是「两次生成各起一套名字」，已在结构上消除；这里守的是**残渣**
-    —— 策划模型自己把主角名写岔（同一姓氏的两个名字，如主角「林深」而卷目标写
-    「林墨」）。返回的每条都会进任务详情，作者不用翻日志就能看到。
+
+def _bible_signature(bible: dict | None) -> str:
+    return json.dumps(bible or {}, ensure_ascii=False, sort_keys=True)
+
+
+def detect_name_conflicts(bp: dict | None) -> list[str]:
+    """命名护栏：只报告名单缺失或完全重名等可确认的问题。
+
+    共享姓氏不是姓名冲突的证据：兄妹、家族人物都可能合理同姓。
     """
     names = [
         str(c.get("name") or "").strip()
@@ -658,36 +905,22 @@ def detect_name_conflicts(bp: dict | None) -> list[str]:
         if n in seen:
             warnings.append(f"角色名「{n}」在人物名单里重复出现，请确认是否为同一人")
         seen.add(n)
-    hero = names[0]
-    clash = [
-        n for n in names[1:]
-        if n != hero and len(n) == len(hero) and n[0] == hero[0]
-        and n[1:] != hero[1:]
-    ]
-    if clash:
-        warnings.append(
-            f"主角「{hero}」与其他角色名字高度相似（{'、'.join(clash[:3])}）"
-            "——疑似策划时写岔，写手容易写混，建议改名区分"
-        )
     return warnings
 
 
 
-def _save_story_bible(story_id: int, bible: dict) -> None:
-    """把策划案里的「故事圣经」落库（分析结果 story_bible）。"""
+def _save_story_bible(db: Session, story_id: int, bible: dict) -> None:
+    """把策划圣经加入蓝图保存的同一事务，避免半新半旧的规划。"""
     import json as _json
 
-    from app.core.database import SessionLocal
     from app.models.analysis_result import AnalysisResult
 
-    with SessionLocal() as db:
-        db.add(
-            AnalysisResult(
-                story_id=story_id,
-                analysis_type="story_bible",
-                summary=str(bible.get("premise") or bible.get("genre") or "建书策划案")[:200],
-                payload=_json.dumps(bible, ensure_ascii=False),
-                findings_count=len(bible.get("supporting_cast") or []),
-            )
+    db.add(
+        AnalysisResult(
+            story_id=story_id,
+            analysis_type="story_bible",
+            summary=str(bible.get("premise") or bible.get("genre") or "建书策划案")[:200],
+            payload=_json.dumps(bible, ensure_ascii=False),
+            findings_count=len(bible.get("supporting_cast") or []),
         )
-        db.commit()
+    )

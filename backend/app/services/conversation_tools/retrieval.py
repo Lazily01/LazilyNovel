@@ -61,9 +61,15 @@ async def search_character(ctx: RunContext[_ConvDeps], name: str = "") -> str:
         if hit is not None:
             return hit
         try:
-            from app.services import memory_facts
+            from app.services import ab_memory, memory_facts
 
+            if ab_memory.memory_cut_enabled(ctx.deps.story_id):
+                ab_memory.log_event(ctx.deps.story_id, "tool_search_character_cut", name="")
+                return "作品记忆中还没有角色。"
             characters = await memory_facts.get_all_characters(ctx.deps.story_id)
+            ab_memory.log_event(
+                ctx.deps.story_id, "tool_search_character", chars=len(characters), name=""
+            )
             if not characters:
                 return "作品记忆中还没有角色。"
             lines = []
@@ -128,13 +134,14 @@ def _render_outline_status(nodes: list[dict], chapters: list) -> str:
     （apply_outline 创建顺序保证）；用户手动建章且无大纲时回退为平铺章节列表。
     """
     from shared.models.chapter import Chapter
+    from shared.text_stats import count_content_words
 
     by_num = {c.chapter_number: c for c in chapters}
     lines: list[str] = []
 
     def status_of(ch: Chapter) -> str:
-        text = _html_to_text(ch.novel_content or "").strip() if ch.novel_content else ""
-        return f"已写{len(text)}字" if text else "未写"
+        count = count_content_words(ch.novel_content)
+        return f"已写{count}字" if count else "未写"
 
     if not nodes:
         return "\n".join(
@@ -185,16 +192,22 @@ async def search_chapter_content(
 
     使用场景：用户问某章写了什么、某个情节/场景在哪一章、想回忆剧情细节时。
     **写章时不要逐章通读前文**：写章上下文里已带上一章结尾 + 人物状态锚点，
-    需要细节时最多读 1~2 章（每轮上限 2 次，超了会被拒）。
+    需要细节时通常只读上一章（普通写作每轮上限 1 次）；作者明确要求
+    跨章修稿时最多可读 4 次，纯只读核对最多 8 次；超过应分轮核对并说明未读范围。
     chapter_number：章节号（第N章），不填则用 keyword 搜索。
     keyword：正文关键词，命中章节后返回该章开头部分。
     tail：为 True 时返回该章「结尾」部分（续写前一章时用它看停在哪儿）。
+    整章重写前须明确传 chapter_number、保持 keyword 为空且 tail=False；
+    仅全文不超过 6000 字时返回正文版本回执，可传给 rewrite_chapter.base_version。
+    片段、关键词和结尾检索不能作为整章覆盖的依据。
     """
     from .writing._guard import _turn_budget_refusal
 
     refusal = _turn_budget_refusal(ctx.deps, "read")
     if refusal:
         return refusal
+    if chapter_number is not None:
+        ctx.deps.chapter_read_receipts.pop((ctx.deps.story_id, chapter_number), None)
     try:
         from app.core.database import SessionLocal
         from shared.models.chapter import Chapter
@@ -232,6 +245,15 @@ async def search_chapter_content(
             for ch in matches[:3]:
                 text = _html_to_text(ch.novel_content or "")
                 title = ch.title or f"第{ch.chapter_number}章"
+                # 只给明确章号、无关键词/结尾截断的全文读取颁发本轮重写回执。
+                full_rewrite_read = (
+                    chapter_number == ch.chapter_number
+                    and not kw and not tail and len(text) <= _CHAPTER_TEXT_MAX
+                )
+                if full_rewrite_read:
+                    ctx.deps.chapter_read_receipts[(ctx.deps.story_id, ch.chapter_number)] = (
+                        ch.id, ch.content_version,
+                    )
                 if tail:
                     head = text[-_CHAPTER_TEXT_MAX:]
                     lines.append(f"## 第{ch.chapter_number}章 {title}（结尾部分）")
@@ -243,9 +265,13 @@ async def search_chapter_content(
                 else:
                     head = text[: _CHAPTER_TEXT_MAX]
                     lines.append(f"## 第{ch.chapter_number}章 {title}")
+                if full_rewrite_read:
+                    lines.append(f"正文版本：{ch.content_version}（仅本轮整章重写可用）")
                 lines.append(head)
                 if len(text) > len(head):
                     lines.append("…（章节较长，以上为相关片段）")
+                    if chapter_number == ch.chapter_number and not kw and not tail:
+                        lines.append("此片段不可用于整章重写；请改用定向修订，避免覆盖未读正文。")
             return "\n\n".join(lines)[: _CHAPTER_TEXT_MAX * 3]
     except Exception as exc:
         logger.warning("search_chapter_content 失败: %s", exc)
@@ -260,8 +286,11 @@ async def search_world_state(ctx: RunContext[_ConvDeps]) -> str:
     if hit is not None:
         return hit
     try:
-        from app.services import memory_facts
+        from app.services import ab_memory, memory_facts
 
+        if ab_memory.memory_cut_enabled(ctx.deps.story_id):
+            ab_memory.log_event(ctx.deps.story_id, "tool_search_world_cut")
+            return "作品记忆中暂无可用的世界状态（可能还没有跑过记忆同步）。"
         world = await memory_facts.get_story_world_state(ctx.deps.story_id)
         lines: list[str] = []
         pending = [
@@ -318,10 +347,8 @@ async def get_story_outline(ctx: RunContext[_ConvDeps]) -> str:
 
     使用场景：写新章节、续写前先读大纲对齐情节计划；判断接下来该写哪一章时。
     """
-    key = f"{ctx.deps.story_id}:outline"
-    hit = _cache_get(key)
-    if hit is not None:
-        return hit
+    # 规划和已写状态会由其他请求甚至其他 worker 更新；本次读库很轻，
+    # 不能用进程内五分钟缓存把作者刚改的大纲继续报成旧版本。
     try:
         from app.core.database import SessionLocal
         from shared.models.chapter import Chapter
@@ -367,7 +394,6 @@ async def get_story_outline(ctx: RunContext[_ConvDeps]) -> str:
         planned = _count_outline_leaves(nodes)
         total = planned or len(chapters)
         result = f"作品《{story.title}》的大纲（全书共 {total} 章，已写 {written} 章）：\n{tree}"
-        _cache_set(key, result)
         return result
     except Exception as exc:
         logger.warning("get_story_outline 失败: %s", exc)

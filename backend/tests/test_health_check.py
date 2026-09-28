@@ -170,6 +170,56 @@ def test_chapter_gaps(monkeypatch):
     assert report["summary"]["red"] == 2  # 两个缺口红
 
 
+def test_foreshadowing_deadline_uses_latest_written_chapter_number(monkeypatch):
+    """章节号有缺口时，第 3 章已写就应判定第 3 章期限已到。"""
+    bp = _bp_with()
+    bp["foreshadowing"] = [
+        {"seed": "第三章该收的伏笔", "setup_chapter": 1, "payoff_chapter": 3, "status": "live"},
+    ]
+    db = _FakeDb([
+        _FakeChapter(1, "第一章", "<p>开端</p>"),
+        _FakeChapter(3, "第三章", "<p>故事已经写到第三章</p>"),
+    ], bp)
+    monkeypatch.setattr(health_check.blueprint_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
+
+    report = health_check.build_health_report(db, 1)
+
+    assert report["summary"]["written"] == 2
+    assert report["foreshadowing"][0]["level"] == "red"
+
+
+def test_character_gap_counts_only_written_chapters_after_last_appearance(monkeypatch):
+    bp = _bp_with()
+    bp["characters_state"] = [{"name": "林晚"}]
+    db = _FakeDb([
+        _FakeChapter(1, "第一章", "<p>林晚登场</p>"),
+        _FakeChapter(21, "第二十一章", "<p>其他人物</p>"),
+    ], bp)
+    monkeypatch.setattr(health_check.blueprint_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
+
+    report = health_check.build_health_report(db, 1)
+
+    assert report["characters"][0]["gap"] == 1
+    assert report["characters"][0]["level"] == "green"
+
+
+def test_character_gap_still_warns_after_twenty_written_chapters_with_sparse_numbers(monkeypatch):
+    bp = _bp_with()
+    bp["characters_state"] = [{"name": "林晚"}]
+    chapters = [_FakeChapter(5, "第五章", "<p>林晚登场</p>")]
+    chapters.extend(_FakeChapter(n, f"第{n}章", "<p>其他人物</p>") for n in range(100, 120))
+    db = _FakeDb(chapters, bp)
+    monkeypatch.setattr(health_check.blueprint_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
+
+    report = health_check.build_health_report(db, 1)
+
+    assert report["characters"][0]["gap"] == 20
+    assert report["characters"][0]["level"] == "red"
+
+
 def test_no_blueprint_still_works(monkeypatch):
     """无蓝图 → 不炸，返回空分区。"""
     db = _FakeDb([_FakeChapter(1, "一", "<p>正文</p>")], None)

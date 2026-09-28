@@ -239,3 +239,38 @@ def test_analysis_client_uses_endpoint_max_output_tokens(monkeypatch):
     client = llm_client.get_llm_client()
     assert client.max_output_tokens == 32768
     llm_client.invalidate_llm_client()
+
+
+@pytest.mark.asyncio
+async def test_anthropic_client_does_not_retry_same_budget_at_cap(monkeypatch):
+    """思考吃满硬上限时，同额度重试只会重复扣费。"""
+    from app.core.analysis_engine import ensure_analysis_engine_importable
+
+    ensure_analysis_engine_importable()
+    from src.infra import anthropic_client
+
+    sent_budgets = []
+    recorded = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent_budgets.append(__import__("json").loads(request.content)["max_tokens"])
+        return httpx.Response(200, json={
+            "content": [{"type": "thinking", "thinking": "long"}],
+            "stop_reason": "max_tokens",
+            "usage": {"input_tokens": 10, "output_tokens": 2048},
+        })
+
+    client = anthropic_client.AnthropicClient(
+        "https://example.invalid", "key", "glm-test",
+        thinking_budget=1024, max_output_tokens=2048,
+    )
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(client, "_make_client", lambda timeout: httpx.AsyncClient(transport=transport, timeout=timeout))
+    monkeypatch.setattr(anthropic_client, "_record_analysis_usage", lambda *args, **kwargs: recorded.append((args, kwargs)))
+
+    with pytest.raises(anthropic_client.LLMError, match="Empty text"):
+        await client.generate(system="system", prompt="prompt", max_tokens=1024)
+
+    assert sent_budgets == [2048]
+    assert recorded[0][0][2].completion_tokens == 2048
+    assert recorded[0][1]["success"] is False

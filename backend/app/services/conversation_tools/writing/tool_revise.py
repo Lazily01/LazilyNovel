@@ -63,6 +63,7 @@ async def revise_chapter(
             if not old.strip():
                 raise RuntimeError(f"第{chapter_number}章还没有正文，无法修订。")
             title = chapter.title or f"第{chapter_number}章"
+            content_version = chapter.content_version
 
         # 作者意见修订同样注入文风基准：否则「按意见改」会把文风一起改掉
         # （这条路径以前完全没有文风标准，只有作者的一句话意见）。
@@ -83,7 +84,10 @@ async def revise_chapter(
         if revised == old or len(revised) < 200:
             raise UpstreamError("修订失败：生成内容无效")
 
-        _commit_chapter_html(ctx, chapter_number, _content_to_html(revised))
+        _commit_chapter_html(
+            ctx, chapter_number, _content_to_html(revised),
+            expected_content_version=content_version,
+        )
         _after_write_sync(ctx, chapter_number, kind="revise")
         # 累计漂移（B2）：修订只对上一稿比看不见「离初稿多远」。初稿 = 该章
         # 最早的历史快照（保存前自动落 chapter_revisions，天然有）。只可见不设闸
@@ -127,4 +131,3 @@ async def revise_chapter(
     except Exception as exc:
         logger.warning("revise_chapter 失败: %s", exc)
         raise BadRequest("章节修订失败") from exc
-

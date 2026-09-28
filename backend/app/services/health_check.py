@@ -42,6 +42,8 @@ def build_health_report(db: Session, story_id: int) -> dict:
     """全书体检：返回 {foreshadowing, characters, chapters, gaps, summary}。"""
     bp = blueprint_service.get_story_blueprint(db, story_id) or {}
     stats, written, texts = _chapter_stats(db, story_id)
+    written_numbers = [s["number"] for s in stats if s["chars"] > 0]
+    latest_written_number = max(written_numbers, default=0)
 
     target_words = (bp.get("spec") or {}).get("target_words")
     if not target_words:
@@ -59,9 +61,9 @@ def build_health_report(db: Session, story_id: int) -> dict:
         status = str(f.get("status") or "")
         if status == "resolved":
             level, label = "green", "已收"
-        elif payoff is not None and int(payoff) <= written:
+        elif payoff is not None and int(payoff) <= latest_written_number:
             level, label = "red", f"超期未收（第{payoff}章应回收）"
-        elif setup is not None and int(setup) <= written:
+        elif setup is not None and int(setup) <= latest_written_number:
             level, label = "green", f"已埋未收（第{payoff or '?'}章回收）"
         else:
             level, label = "blue", f"未埋（计划第{setup or '?'}章埋）"
@@ -85,7 +87,8 @@ def build_health_report(db: Session, story_id: int) -> dict:
         for s in stats:
             if s["chars"] > 0 and name in texts.get(s["number"], ""):
                 last = s["number"]
-        gap = written - last
+        # “未出场 N 章”只数实际已写的章节；编号缺口另在 gaps 分区报告。
+        gap = sum(number > last for number in written_numbers)
         if gap >= 20:
             level, label = "red", f"已消失 {gap} 章未出场"
         elif gap >= 10:

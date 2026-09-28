@@ -9,10 +9,12 @@ from pydantic_ai import RunContext
 
 from app.core.logging import get_logger
 from app.services.chapter_text import snapshot_chapter_revision
+from app.services.blueprint_service import sync_blueprint_progress_after_commit
+from app.services.conversation_turns import fence_turn_write
 
 from ..deps import _ConvDeps
 from ..textutils import _content_to_html
-from ._commit import _finish_write
+from ._commit import _after_write_sync, _finish_write
 
 logger = get_logger("services.conversation_tools.writing")
 
@@ -33,12 +35,14 @@ async def append_to_chapter(
     try:
 
         with SessionLocal() as db:
+            fence_turn_write(db, ctx.deps.turn_id)
             chapter = (
                 db.query(Chapter)
                 .filter(
                     Chapter.story_id == ctx.deps.story_id,
                     Chapter.chapter_number == chapter_number,
                 )
+                .with_for_update()
                 .first()
             )
             if not chapter:
@@ -48,14 +52,17 @@ async def append_to_chapter(
             snapshot_chapter_revision(db, chapter, chapter.novel_content, throttle=False)
             addition = _content_to_html(content)
             chapter.novel_content = existing + addition if existing else addition
-            if not chapter.content_source:
-                chapter.content_source = "chat"
+            chapter.content_source = "chat"
             db.commit()
             result = f"已追加到第{chapter_number}章（本次新增 {len(content)} 字）。"
+        try:
+            _after_write_sync(ctx, chapter_number, kind="append")
+        except Exception as exc:  # noqa: BLE001 正文已提交，后台事实同步失败不可误报写入失败
+            logger.warning("写后事实同步调度失败 story=%s ch=%s: %s", ctx.deps.story_id, chapter_number, exc)
+        await sync_blueprint_progress_after_commit(ctx.deps.story_id)
         return await _finish_write(ctx, result)
     except (RuntimeError, AppError):
         raise
     except Exception as exc:
         logger.warning("append_to_chapter 失败: %s", exc)
         raise RuntimeError("章节写入失败") from exc
-

@@ -9,16 +9,16 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_cache: dict[tuple[str, str, str], Any] = {}  # (novel_id, type, name) -> profile
-_cache_order: list[tuple[str, str, str]] = []
+_cache: dict[tuple[str, str, str] | tuple[str, str, str, int | None], Any] = {}
+_cache_order: list[tuple[str, str, str] | tuple[str, str, str, int | None]] = []
 _MAX_CACHE = 500
 
 
-def _cache_get(key: tuple[str, str, str]) -> Any | None:
+def _cache_get(key: tuple[str, str, str] | tuple[str, str, str, int | None]) -> Any | None:
     return _cache.get(key)
 
 
-def _cache_set(key: tuple[str, str, str], value: Any) -> None:
+def _cache_set(key: tuple[str, str, str] | tuple[str, str, str, int | None], value: Any) -> None:
     if key in _cache:
         return
     _cache[key] = value
@@ -51,5 +51,4 @@ def invalidate_cache(novel_id: str) -> None:
     except Exception:
         pass
     invalidate_hallucination_cache(novel_id)
-
 

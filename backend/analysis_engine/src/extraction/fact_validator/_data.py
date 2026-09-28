@@ -1,6 +1,6 @@
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-_VALID_ITEM_ACTIONS = {"出现", "获得", "使用", "赠予", "消耗", "丢失", "损毁"}
+_VALID_ITEM_ACTIONS = {"出现", "发现", "获得", "保存", "使用", "赠予", "消耗", "丢失", "损毁"}
 _VALID_ORG_ACTIONS = {"加入", "离开", "晋升", "阵亡", "叛出", "逐出"}
 _VALID_EVENT_TYPES = {"战斗", "成长", "社交", "旅行", "其他"}
 _VALID_IMPORTANCE = {"high", "medium", "low"}

@@ -369,6 +369,41 @@ async def delete_novel_collections(novel_id: str) -> None:
         await session.commit()
 
 
+async def delete_chapter_vectors(novel_id: str, chapter_num: int) -> None:
+    """移除空章向量，并清掉全书事实已不再引用的实体向量。"""
+    from src.db import chapter_fact_store
+
+    valid_eids: set[str] = set()
+    for row in await chapter_fact_store.get_all_chapter_facts(str(novel_id)):
+        fact = row.get("fact") or {}
+        for key, prefix, name_key in (
+            ("characters", "person_", "name"),
+            ("locations", "location_", "name"),
+            ("new_concepts", "concept_", "name"),
+            ("org_events", "org_", "org_name"),
+        ):
+            valid_eids.update(
+                f"{prefix}{name}"
+                for item in fact.get(key, [])
+                if (name := item.get(name_key))
+            )
+
+    async with async_session() as session:
+        await session.execute(
+            sa_delete(AnalyzerChapterEmbedding).where(
+                AnalyzerChapterEmbedding.novel_id == str(novel_id),
+                AnalyzerChapterEmbedding.chapter_num == chapter_num,
+            )
+        )
+        orphan_query = sa_delete(AnalyzerEntityEmbedding).where(
+            AnalyzerEntityEmbedding.novel_id == str(novel_id),
+        )
+        if valid_eids:
+            orphan_query = orphan_query.where(AnalyzerEntityEmbedding.eid.not_in(valid_eids))
+        await session.execute(orphan_query)
+        await session.commit()
+
+
 def build_fact_summary(fact_data: dict) -> str:
     """Build a text summary of a ChapterFact for embedding."""
     parts: list[str] = []

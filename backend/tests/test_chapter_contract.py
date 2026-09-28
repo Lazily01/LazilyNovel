@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 import types
 from pathlib import Path
+from types import SimpleNamespace
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(_BACKEND_DIR) not in sys.path:
@@ -27,6 +28,7 @@ from app.services.chapter_contract import (  # noqa: E402
     SEVERITY_STYLE,
     build_chapter_contract,
     check_contract,
+    coverage_ratio,
     extract_beat_field,
     render_for_writer,
     summarize,
@@ -89,14 +91,14 @@ class TestContractShape:
     def test_story_event_from_blueprint(self):
         item = _contract(7).by_id("story_event")
         assert item is not None and "陈默被认定精神异常" in item.requirement
-        assert item.severity == SEVERITY_HARD
+        assert item.severity == SEVERITY_STYLE
 
     def test_bible_foreshadowing_merged_in(self):
         """伏笔有两个来源（蓝图 + 圣经），契约必须合并 —— 第 7 章埋的是圣经里那条。"""
         ids = [i.id for i in _contract(7).items if i.check == "seed_present"]
         seeds = [i.params["seed"] for i in _contract(7).items if i.check == "seed_present"]
         assert ids and any("搪瓷缸子" in s for s in seeds)
-        assert all(i.severity == SEVERITY_HARD for i in _contract(7).items if i.check == "seed_present")
+        assert all(i.severity == SEVERITY_STYLE for i in _contract(7).items if i.check == "seed_present")
 
     def test_payoff_chapter_lists_seed(self):
         seeds = [i.params["seed"] for i in _contract(6).items if i.check == "seed_present"]
@@ -187,6 +189,29 @@ class TestContractChecks:
         failed = {r.item_id: r for r in check_contract(body, _contract(7)) if not r.ok}
         assert "story_event" in failed
         assert "精神异常" in failed["story_event"].detail
+        assert "不能证明情节缺失" in failed["story_event"].detail
+
+    def test_paraphrased_story_event_is_not_reported_as_missing(self):
+        """QA 130：车票、明日、红线都写出时，不能因没照抄章纲而报 0%。"""
+        outline = "铺垫与钩子：秦岚捡到明日车票，红线引起注意。"
+        body = (
+            "秦岚在月台排水沟边抽出一张纸片。是车票。"
+            "她翻过票面，乘车日期那栏写着：明日。"
+            "秦岚注意到老陈袖口的一根红线，与票边那根颜色一样。"
+        )
+        assert coverage_ratio(outline, body) >= 0.6
+
+    def test_story_coverage_is_a_signal_not_an_objective_hard_failure(self):
+        """词面覆盖无法判断否定、因果，不能拿来驱动昂贵的硬伤修订。"""
+        assert _contract(7).by_id("story_event").severity == SEVERITY_STYLE
+
+    def test_foreshadow_description_is_not_a_hard_failure(self):
+        """计划写法不等于正文用词；漏命中不能单独触发昂贵修订。"""
+        body = "钟针一直没走，广播却报出了不存在的时间。"
+        failed = [r for r in check_contract(body, _contract(7)) if r.item_id.startswith("foreshadow_") and not r.ok]
+        assert failed
+        assert all(r.severity == SEVERITY_STYLE for r in failed)
+        assert all("不能证明" in r.detail for r in failed)
 
     def test_hero_name_missing_detected(self):
         body = ("老赵把缸子端起来，喝了口水，没说话。" * 60)
@@ -241,3 +266,57 @@ class TestSummarize:
         assert s["ok"] is False
         assert "length" in s["hard_failed"]
         assert s["line"]
+
+
+def test_directory_contract_separates_style_signal_from_hard_failure(monkeypatch):
+    """1363/1500 字已达硬门槛；章纲词面未命中只能提示待复核。"""
+    from app.core import database
+    from app.routers.chapters import _contract_check_sync
+    from app.services import blueprint_service, story_service
+
+    chapter = SimpleNamespace(chapter_number=1, novel_content="路" * 1363)
+
+    class FakeQuery:
+        def filter(self, *_args):
+            return self
+
+        def order_by(self, *_args):
+            return self
+
+        def all(self):
+            return [chapter]
+
+    class FakeDb:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def get(self, *_args):
+            return SimpleNamespace(id=131, perspective="")
+
+        def query(self, *_args):
+            return FakeQuery()
+
+    blueprint = {
+        "length_type": "short",
+        "acts": [{"chapters": [{
+            "number": 1,
+            "story": "秦岚发现旧车票和新车票的日期相同，决定追查车站时钟的秘密",
+        }]}],
+    }
+    monkeypatch.setattr(database, "SessionLocal", FakeDb)
+    monkeypatch.setattr(blueprint_service, "get_story_blueprint", lambda *_args: blueprint)
+    monkeypatch.setattr(story_service, "get_story_bible", lambda *_args: {})
+
+    passed = _contract_check_sync(131, [1], 1500)[0]
+    assert passed["ok"] is True
+    assert passed["failed"] == []
+    assert [w["item_id"] for w in passed["warnings"]] == ["story_event"]
+
+    chapter.novel_content = "路" * 1000
+    short = _contract_check_sync(131, [1], 1500)[0]
+    assert short["ok"] is False
+    assert [f["item_id"] for f in short["failed"]] == ["length"]
+    assert [w["item_id"] for w in short["warnings"]] == ["story_event"]

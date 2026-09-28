@@ -67,6 +67,12 @@ def _merge_chapter_facts(
             else:
                 char_map[ch.name] = ch
 
+    present_characters = None
+    if any(fact.present_characters is not None for fact in facts):
+        present_characters = list(dict.fromkeys(
+            name for fact in facts for name in (fact.present_characters or [])
+        ))
+
     # Relationships: deduplicate by (person_a, person_b, relation_type)
     rel_seen: set[tuple[str, str, str]] = set()
     relationships = []
@@ -144,6 +150,7 @@ def _merge_chapter_facts(
         chapter_id=chapter_id,
         novel_id=novel_id,
         characters=list(char_map.values()),
+        present_characters=present_characters,
         relationships=relationships,
         locations=list(loc_map.values()),
         spatial_relationships=spatial_relationships,

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -20,6 +20,7 @@ class _ConvDeps:
 
     story_id: int
     user_id: int | None = None
+    turn_id: int | None = None
     cfg: TextModelConfig | None = None
     cfg_map: dict[str, TextModelConfig] | None = None
     progress: Callable[[str], None] | None = None
@@ -34,8 +35,15 @@ class _ConvDeps:
     turn_revises_used: int = 0
     turn_rewrites_used: int = 0
     turn_reads_used: int = 0
+    # 仅本轮 write_chapter 已对“这份入库正文”完成内置语义检查时，才拒绝重复自检。
+    # 改稿后正文不同，自然失效；不把 rewrite/revise 误当作内置检查已运行。
+    turn_builtin_checked_content: dict[tuple[int, int], str] = field(default_factory=dict)
+    # 仅本轮明确读取的完整章节可用于整章重写；下一轮创建新 deps 后自然失效。
+    chapter_read_receipts: dict[tuple[int, int], tuple[int, int]] = field(default_factory=dict)
     # 本轮已写过的章节号（同一章一轮只写一次，防「写完再写一遍」）
     turn_written_chapters: list[int] | None = None
+    # 仅确定性的「写到第 N 章」流水线放宽到 10；普通 agent 仍最多写 5 章。
+    turn_write_limit: int = 5
 
     def cfg_for(self, task: str) -> TextModelConfig | None:
         """取任务槽位的模型配置，未配置回退默认。"""

@@ -292,7 +292,14 @@ async def get_encyclopedia_entries(
         from src.services.hallucination_filter import get_ungrounded_persons
 
         person_names = [e["name"] for e in entries.values() if e["type"] == "person"]
-        ungrounded = await get_ungrounded_persons(novel_id, person_names, alias_map)
+        seeded_persons = {
+            alias_map.get(ch.get("name", ""), ch.get("name", ""))
+            for row in facts if row["fact"].get("chapter_id") == 0
+            for ch in row["fact"].get("characters", [])
+        }
+        ungrounded = await get_ungrounded_persons(
+            novel_id, [name for name in person_names if name not in seeded_persons], alias_map,
+        )
         for name in ungrounded:
             entries.pop(name, None)
             entry_chapters.pop(name, None)
@@ -315,9 +322,10 @@ async def get_encyclopedia_entries(
     # Inject chapter_count and variant hints into every entry
     from src.extraction.fact_validator import get_name_variant_hint
     for name, entry in entries.items():
-        chapters = entry_chapters.get(name, set())
-        entry["chapter_count"] = len(chapters)
-        entry["last_chapter"] = max(chapters) if chapters else entry.get("first_chapter", 0)
+        text_chapters = {chapter for chapter in entry_chapters.get(name, set()) if chapter > 0}
+        entry["chapter_count"] = len(text_chapters)
+        entry["first_chapter"] = min(text_chapters) if text_chapters else 0
+        entry["last_chapter"] = max(text_chapters) if text_chapters else 0
         hint = get_name_variant_hint(name)
         if hint:
             entry["variant_hint"] = hint
@@ -367,7 +375,7 @@ async def get_encyclopedia_entries(
                 })
         result = _sort_by_hierarchy(result)
     elif sort_by == "mentions":
-        result.sort(key=lambda e: -len(entry_chapters.get(e["name"], set())))
+        result.sort(key=lambda e: -e["chapter_count"])
     elif sort_by == "chapter":
         result.sort(key=lambda e: e["first_chapter"])
     else:

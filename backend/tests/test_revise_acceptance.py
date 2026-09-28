@@ -99,6 +99,11 @@ class TestReviseTrigger:
     def test_hard_triggers_even_alone(self):
         assert should_attempt_revision([_item("length", SEVERITY_HARD)]) == (True, "hard")
 
+    def test_hard_is_not_hidden_by_many_style_items(self):
+        items = [_item(f"s{i}", SEVERITY_STYLE) for i in range(7)]
+        items.append(_item("length", SEVERITY_HARD))
+        assert should_attempt_revision(items) == (True, "hard")
+
     def test_too_many_skipped(self):
         items = [_item(f"s{i}", SEVERITY_STYLE) for i in range(7)]
         assert should_attempt_revision(items) == (False, "too-many")
@@ -140,6 +145,26 @@ class TestAcceptRevision:
         ok, reason = accept_revision(cand_items=self.CH7_INITIAL, cur_items=self.CH7_INITIAL)
         assert ok is False and reason == "no-improvement"
 
+    def test_partial_length_reduction_can_continue_to_next_round(self):
+        current = [_item("length", SEVERITY_HARD), _item("dash", SEVERITY_STYLE)]
+        ok, reason = accept_revision(
+            cand_items=current, cur_items=current,
+            cand_length_distance=100, cur_length_distance=500,
+        )
+        assert ok is True and reason == "length-closer"
+
+    def test_partial_length_reduction_cannot_hide_new_hard_or_style_regression(self):
+        current = [_item("length", SEVERITY_HARD)]
+        for candidate in (
+            [_item("length", SEVERITY_HARD), _item("hero_name", SEVERITY_HARD)],
+            [_item("length", SEVERITY_HARD), _item("dash", SEVERITY_STYLE)],
+        ):
+            ok, _ = accept_revision(
+                cand_items=candidate, cur_items=current,
+                cand_length_distance=100, cur_length_distance=500,
+            )
+            assert ok is False
+
     def test_template_regression_rejected(self):
         """表达层条数少了，但把模板词引回来了 → 不收。"""
         cur = [_item("dash", SEVERITY_STYLE), _item("flavor", SEVERITY_STYLE)]
@@ -171,6 +196,15 @@ class TestRevisePromptCarriesLengthMandate:
             chapter_title="停职", failures=["破折号=10（要求 ≤5）"], body=_body(10),
         )
         assert "字数硬要求" not in prompt
+
+    def test_overlength_revision_requires_explicit_net_cut_without_expansion(self):
+        prompt = build_revise_user_prompt(
+            chapter_title="废土诬陷", failures=["字数超出上限"],
+            body="字" * 1800, target_words=1200,
+        )
+        assert "本轮至少净删 400 字" in prompt
+        assert "压缩到 1400 字以内之前" in prompt
+        assert "不要补感知、心理、环境或新桥段" in prompt
 
     def test_failures_and_body_included(self):
         prompt = build_revise_user_prompt(

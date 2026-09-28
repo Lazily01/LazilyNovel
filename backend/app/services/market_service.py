@@ -101,6 +101,26 @@ def _cache_put(key: str, value: Any) -> None:
         _persist()
 
 
+def _valid_rank(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and isinstance(value.get("books"), list)
+        and bool(value["books"])
+        and all(isinstance(book, dict) and book.get("book_id") and book.get("title") for book in value["books"])
+    )
+
+
+def _valid_book(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and bool(value.get("title"))
+        and isinstance(value.get("chapters"), list)
+        and bool(value["chapters"])
+        and all(isinstance(chapter, dict) and isinstance(chapter.get("text"), str)
+                and chapter["text"].strip() for chapter in value["chapters"])
+    )
+
+
 async def _run_script(*args: str) -> Any:
     """运行 node 脚本并解析其 stdout JSON。非零退出 → UpstreamError。"""
     try:
@@ -138,9 +158,11 @@ async def fetch_rank(
         # double-check：拿到锁后可能已被并发请求填好缓存
         if not force:
             cached = _cache_get(key)
-            if cached is not None:
+            if cached is not None and _valid_rank(cached):
                 return cached
         result = await _run_script("rank", f"--sex={sex}", f"--type={type_}", f"--time={time_}", f"--top={top}", "--json")
+        if not _valid_rank(result):
+            raise UpstreamError("七猫榜单为空或格式异常，请稍后重新扫榜")
         _cache_put(key, result)
         return result
     finally:
@@ -155,9 +177,11 @@ async def fetch_book(book_id: str, *, chapters: int = 3, force: bool = False) ->
     try:
         if not force:
             cached = _cache_get(key)
-            if cached is not None:
+            if cached is not None and _valid_book(cached):
                 return cached
         result = await _run_script("book", book_id, f"--chapters={chapters}", "--json")
+        if not _valid_book(result):
+            raise UpstreamError("七猫书籍正文抓取不完整，请稍后重试或更换标杆书")
         _cache_put(key, result)
         return result
     finally:

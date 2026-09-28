@@ -74,7 +74,7 @@ async def _get_earlier_location_names(
 
 
 async def get_analyzed_range(novel_id: str) -> tuple[int, int]:
-    """Get the first and last analyzed chapter numbers."""
+    """Get the first and last analyzed正文 chapters (chapter 0 is planning only)."""
     from sqlalchemy import func, select
 
     from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
@@ -93,7 +93,10 @@ async def get_analyzed_range(novel_id: str) -> tuple[int, int]:
                     (AnalyzerChapterFact.chapter_id == AnalyzerChapter.id)
                     & (AnalyzerChapterFact.novel_id == AnalyzerChapter.novel_id),
                 )
-                .where(AnalyzerChapterFact.novel_id == novel_id)
+                .where(
+                    AnalyzerChapterFact.novel_id == novel_id,
+                    AnalyzerChapter.chapter_num > 0,
+                )
             )
         ).one()
     if first_ch is not None:

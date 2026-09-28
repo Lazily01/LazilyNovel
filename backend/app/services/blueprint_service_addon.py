@@ -44,6 +44,8 @@ async def complete_missing_chapters(
     db: Session,
     story_id: int,
     cfg: TextModelConfig,
+    *,
+    expected_version: int | None = None,
 ) -> dict:
     """补全缺失卷纲+章纲（LLM，只补缺失卷；已写章不覆盖）。返回更新后的蓝图。"""
 
@@ -57,6 +59,11 @@ async def complete_missing_chapters(
     bp = get_story_blueprint(db, story_id)
     if not bp:
         raise UpstreamError("蓝图不存在，请先生成创作蓝图")
+    base_version = int(bp.get("version") or 0)
+    if expected_version is not None and base_version != expected_version:
+        from app.exceptions import Conflict
+
+        raise Conflict("蓝图已被作者更新，过期的自动章纲已跳过")
 
     progress = bp.get("progress") or {}
     written = int(progress.get("written_chapters") or 0)
@@ -92,7 +99,7 @@ async def complete_missing_chapters(
         bp["_debug"] = {"missing": [], "hint": "no-missing"}
         return bp
 
-    bible = get_story_bible(db, story_id)
+    bible = get_story_bible(db, story_id) or {}
     premise = str(bp.get("premise") or "" or (bible.get("core_conflict") or "") if bible else "")
     rules = "；".join(str(r) for r in (bp.get("rules") or [])[:8])
     facts = _collect_chapter_facts(db, story_id, str(bp.get("length_type") or "long"))
@@ -209,7 +216,12 @@ async def complete_missing_chapters(
                 act["chapters"] = [existing[k] for k in sorted(existing)]
                 filled += 1
 
-    save_story_blueprint(db, story_id, bp)
+    # 模型等待期间作者可能已修改蓝图；旧结果不得整行盖回去。
+    if (get_story_bible(db, story_id) or {}) != bible:
+        from app.exceptions import Conflict
+
+        raise Conflict("故事圣经已更新，过期的自动章纲已跳过")
+    save_story_blueprint(db, story_id, bp, base_version=base_version)
     db.commit()
     bp["_debug"] = {"filled": filled, "missing": [m["name"] for m in missing]}
     return bp

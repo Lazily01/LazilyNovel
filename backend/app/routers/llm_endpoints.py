@@ -247,6 +247,14 @@ async def list_models(
     key = body.api_key
     if not key and body.endpoint_id:
         e = llm_endpoint_service.get_owned(db, user.id, body.endpoint_id)
+        # 表单允许先改 URL/协议再拉模型；此时不能把旧服务商的已存密钥
+        # 自动发送到新地址。换服务商必须显式输入对应的新密钥。
+        if (
+            body.base_url.strip().rstrip("/") != e.base_url.strip().rstrip("/")
+            or normalize_text_protocol(body.protocol)
+            != normalize_text_protocol(getattr(e, "protocol", "openai"))
+        ):
+            return {"ok": False, "message": "端点地址或协议已更改，请填写对应的 API Key"}
         key = llm_endpoint_service.decode_api_key(e)
     if not key:
         return {"ok": False, "message": "缺少 API Key，请填写或选择已保存的端点"}
@@ -593,6 +601,9 @@ async def _list_models(base_url: str, api_key: str, protocol: str = "openai") ->
         return {"ok": False, "message": str(exc)}
 
     # Anthropic 模型列表在 /v1/models（base_url 通常不带 /v1）
+    # Anthropic 的 base_url 允许已带 /v1；与主调用 /v1/messages 的规整口径一致。
+    if protocol == "anthropic" and base_url.endswith("/v1"):
+        base_url = base_url[:-3]
     url = f"{base_url}/v1/models" if protocol == "anthropic" else f"{base_url}/models"
     if protocol == "anthropic":
         headers = {

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import uuid
+import asyncio
 
 import pytest
 from sqlalchemy.pool import NullPool
@@ -40,6 +41,7 @@ def _pg_env(monkeypatch):
 
     ensure_analysis_engine_importable()
     from src.db import analysis_task_store, chapter_fact_store, chapter_store, novel_store
+    from src.services import embedding_service
 
     monkeypatch.setattr(settings, "database_url", TEST_POSTGRES_URL)
     cfg = Config()
@@ -57,6 +59,7 @@ def _pg_env(monkeypatch):
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     for mod in (analysis_task_store, chapter_fact_store, chapter_store, novel_store):
         monkeypatch.setattr(mod, "async_session", session_factory)
+    monkeypatch.setattr(embedding_service, "async_session", session_factory)
     # database 模块的 async_session 也被测试代码直接 import，一并重绑到测试库
     from src.db import database as _db_mod
 
@@ -117,6 +120,311 @@ async def test_task_lifecycle():
     assert await store.get_running_task(novel_id) is None  # completed 不再是 running/paused
 
 
+async def test_force_task_is_pending_before_crash_and_only_running_tasks_recover():
+    from sqlalchemy import select
+
+    from shared.models.analyzer import AnalyzerAnalysisTask, AnalyzerChapter
+    from src.db import analysis_task_store as store
+    from src.db.database import async_session
+
+    novel_id = await _seed_novel()
+    async with async_session() as session:
+        await session.execute(
+            AnalyzerChapter.__table__.update()
+            .where(AnalyzerChapter.novel_id == novel_id)
+            .values(analysis_status="completed")
+        )
+        await session.commit()
+
+    running_id = f"force-{uuid.uuid4().hex[:12]}"
+    paused_id = f"manual-pause-{uuid.uuid4().hex[:12]}"
+    assert await store.create_task_if_idle(running_id, novel_id, 1, 2, force=True) is None
+    async with async_session() as session:
+        states = (
+            await session.execute(
+                select(AnalyzerChapter.analysis_status)
+                .where(AnalyzerChapter.novel_id == novel_id)
+                .order_by(AnalyzerChapter.chapter_num)
+            )
+        ).scalars().all()
+        assert states == ["pending", "pending"]
+        session.add(AnalyzerAnalysisTask(
+            id=paused_id, novel_id=novel_id, status="paused",
+            chapter_start=1, chapter_end=2,
+        ))
+        await session.commit()
+
+    recovered_ids = await store.recover_stale_tasks()
+    assert running_id in recovered_ids
+    assert paused_id not in recovered_ids
+    assert (await store.get_task(running_id))["status"] == "paused"
+    assert (await store.get_task(paused_id))["status"] == "paused"
+
+
+async def test_killed_analysis_process_is_resumed_on_api_restart():
+    """Process death leaves a running row; a fresh API process resumes only it."""
+    import selectors
+    import socket
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    import httpx
+
+    from shared.models.analyzer import AnalyzerAnalysisTask, AnalyzerChapter, AnalyzerNovel
+    from src.db import analysis_task_store as store
+    from src.db.database import async_session
+
+    def wait_marker(process: subprocess.Popen[str], marker: str) -> None:
+        assert process.stdout is not None
+        lines: list[str] = []
+        deadline = time.monotonic() + 20
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    lines.extend(process.stdout.readlines())
+                    break
+                if selector.select(timeout=0.5):
+                    line = process.stdout.readline()
+                    lines.append(line)
+                    if marker in line:
+                        return
+        pytest.fail(f"测试子进程未出现 {marker}: {''.join(lines)[-2000:]}")
+
+    novel_id = await _seed_novel()
+    paused_novel_id = await _seed_novel()
+    running_id = f"crash-{uuid.uuid4().hex[:12]}"
+    paused_id = f"user-pause-{uuid.uuid4().hex[:12]}"
+    async with async_session() as session:
+        await session.execute(
+            AnalyzerChapter.__table__.update()
+            .where(AnalyzerChapter.novel_id == novel_id)
+            .values(analysis_status="completed")
+        )
+        session.add(AnalyzerAnalysisTask(
+            id=paused_id, novel_id=paused_novel_id, status="paused",
+            chapter_start=1, chapter_end=2,
+        ))
+        await session.commit()
+
+    child_env = {
+        **os.environ,
+        "DATABASE_URL": TEST_POSTGRES_URL,
+        "APP_ENV": "dev",
+        "SELFCHECK_ENABLED": "0",
+        "PYTHONUNBUFFERED": "1",
+    }
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    first_code = f"""
+import asyncio
+from app import models
+from src.db import analysis_task_store
+
+async def main():
+    assert await analysis_task_store.create_task_if_idle(
+        {running_id!r}, {novel_id!r}, 1, 2, force=True,
+    ) is None
+    print('MODEL_ENTERED', flush=True)
+    await asyncio.Event().wait()
+
+asyncio.run(main())
+"""
+    second_code = f"""
+import uvicorn
+from app.services.task_manager import TaskManager
+from app.services import memory_facts
+from src.db import analysis_task_store
+
+# Only the isolated analyzer DB is in scope; do not recover workspace .tasks files.
+TaskManager.recover_stale_tasks = lambda self: 0
+
+async def fake_resume(task_id):
+    await analysis_task_store.update_task_status(task_id, 'running')
+    print('RESUMED_TASK:' + task_id, flush=True)
+
+memory_facts.resume_fact_extraction = fake_resume
+uvicorn.run('app.main:app', host='127.0.0.1', port={port}, log_level='warning')
+"""
+    processes: list[subprocess.Popen[str]] = []
+    try:
+        first = subprocess.Popen(
+            [sys.executable, "-c", first_code],
+            cwd=Path(__file__).resolve().parent.parent,
+            env=child_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        processes.append(first)
+        wait_marker(first, "MODEL_ENTERED")
+        assert (await store.get_task(running_id))["status"] == "running"
+        first.kill()  # 只终止本测试创建的精确子进程
+        first.wait(timeout=5)
+        assert (await store.get_task(running_id))["status"] == "running"
+
+        second = subprocess.Popen(
+            [sys.executable, "-c", second_code],
+            cwd=Path(__file__).resolve().parent.parent,
+            env=child_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        processes.append(second)
+        wait_marker(second, f"RESUMED_TASK:{running_id}")
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            assert second.poll() is None, "恢复调用后 API 进程提前退出"
+            try:
+                response = httpx.get(f"http://127.0.0.1:{port}/readyz", timeout=1)
+                checks = response.json().get("checks", {})
+                if checks.get("db") and checks.get("storage"):
+                    break
+            except (httpx.RequestError, ValueError):
+                pass
+            await asyncio.sleep(0.1)
+        else:
+            pytest.fail("恢复调用后 API 未完成启动")
+        assert (await store.get_task(running_id))["status"] == "running"
+        assert (await store.get_task(paused_id))["status"] == "paused"
+        async with async_session() as session:
+            states = (
+                await session.execute(
+                    AnalyzerChapter.__table__.select().where(
+                        AnalyzerChapter.novel_id == novel_id
+                    )
+                )
+            ).all()
+            assert all(row.analysis_status == "pending" for row in states)
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+            if process.stdout is not None:
+                process.stdout.close()
+        async with async_session() as session:
+            await session.execute(
+                AnalyzerNovel.__table__.delete().where(
+                    AnalyzerNovel.id.in_((novel_id, paused_novel_id))
+                )
+            )
+            await session.commit()
+
+
+async def test_second_api_instance_cannot_recover_a_live_analysis_task():
+    """A second API process must not pause a task owned by the first process."""
+    import socket
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    import httpx
+
+    from shared.models.analyzer import AnalyzerNovel
+    from src.db import analysis_task_store as store
+    from src.db.database import async_session
+
+    def free_port() -> int:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            return sock.getsockname()[1]
+
+    child_env = {
+        **os.environ,
+        "DATABASE_URL": TEST_POSTGRES_URL,
+        "APP_ENV": "dev",
+        "SELFCHECK_ENABLED": "0",
+        "PYTHONUNBUFFERED": "1",
+    }
+    child_code = """
+import uvicorn
+from app.services.task_manager import TaskManager
+from app.services import memory_facts
+from src.db import analysis_task_store
+TaskManager.recover_stale_tasks = lambda self: 0
+async def fake_resume(task_id):
+    await analysis_task_store.update_task_status(task_id, 'running')
+    await analysis_task_store.save_timing_summary(task_id, {'resumed_in_test': True})
+memory_facts.resume_fact_extraction = fake_resume
+uvicorn.run('app.main:app', host='127.0.0.1', port=PORT, log_level='warning')
+"""
+    novel_id = None
+    first = None
+    restarted = None
+    try:
+        first_port = free_port()
+        first = subprocess.Popen(
+            [sys.executable, "-c", f"PORT = {first_port}\n{child_code}"],
+            cwd=Path(__file__).resolve().parent.parent,
+            env=child_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            assert first.poll() is None, "第一个 API 实例启动失败"
+            try:
+                if httpx.get(f"http://127.0.0.1:{first_port}/readyz", timeout=1).status_code == 200:
+                    break
+            except httpx.RequestError:
+                pass
+            await asyncio.sleep(0.1)
+        else:
+            pytest.fail("第一个 API 实例未就绪")
+
+        novel_id = await _seed_novel()
+        task_id = f"live-{uuid.uuid4().hex[:12]}"
+        await store.create_task(task_id, novel_id, 1, 2)
+
+        second_port = free_port()
+        second = subprocess.run(
+            [sys.executable, "-c", f"PORT = {second_port}\n{child_code}"],
+            cwd=Path(__file__).resolve().parent.parent,
+            env=child_env, capture_output=True, text=True, timeout=20,
+        )
+        assert second.returncode != 0
+        assert "同一数据库已有后端实例在运行" in second.stdout + second.stderr
+        assert first.poll() is None
+        assert (await store.get_task(task_id))["status"] == "running"
+
+        first.kill()
+        first.wait(timeout=5)
+        first.stdout.close()
+        first = None
+
+        restart_port = free_port()
+        restarted = subprocess.Popen(
+            [sys.executable, "-c", f"PORT = {restart_port}\n{child_code}"],
+            cwd=Path(__file__).resolve().parent.parent,
+            env=child_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            assert restarted.poll() is None, "后端重启失败"
+            try:
+                if httpx.get(f"http://127.0.0.1:{restart_port}/readyz", timeout=1).status_code == 200:
+                    break
+            except httpx.RequestError:
+                pass
+            await asyncio.sleep(0.1)
+        else:
+            pytest.fail("旧实例退出后，新实例未就绪")
+        assert (await store.get_task(task_id))["status"] == "running"
+        assert (await store.get_latest_task(novel_id))["timing_summary"] == {
+            "resumed_in_test": True,
+        }
+    finally:
+        for process in (first, restarted):
+            if process is not None:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
+                if process.stdout is not None:
+                    process.stdout.close()
+        if novel_id is not None:
+            async with async_session() as session:
+                await session.execute(AnalyzerNovel.__table__.delete().where(AnalyzerNovel.id == novel_id))
+                await session.commit()
+
+
 async def test_chapter_fact_upsert_and_scenes():
     from src.db import analysis_task_store, chapter_fact_store as store
     from src.models.chapter_fact import ChapterFact, CharacterFact, LocationFact
@@ -152,6 +460,417 @@ async def test_chapter_fact_upsert_and_scenes():
 
     await store.delete_chapter_facts(novel_id, [chapter_id])
     assert await store.get_chapter_fact(novel_id, chapter_id) is None
+
+
+async def test_fact_insert_rechecks_main_chapter_under_row_lock():
+    """An edit committed while extraction runs must win over the stale fact."""
+    from sqlalchemy import func, select
+
+    from shared.models.analyzer import AnalyzerChapter, AnalyzerNovel
+    from shared.models.chapter import Chapter
+    from shared.models.story import Story
+    from shared.models.user import User, UserRole, UserStatus
+    from src.db import chapter_fact_store as store
+    from src.db.database import async_session
+    from src.models.chapter_fact import ChapterFact
+
+    async with async_session() as session:
+        user = User(
+            id=(await session.scalar(select(func.max(User.id))) or 0) + 1000,
+            username=f"fact-lock-{uuid.uuid4().hex[:12]}",
+            password_hash="x", role=UserRole.admin, status=UserStatus.active,
+        )
+        session.add(user)
+        await session.flush()
+        story = Story(
+            id=(await session.scalar(select(func.max(Story.id))) or 0) + 1000,
+            title="事实落库锁测试", user_id=user.id,
+        )
+        session.add(story)
+        await session.flush()
+        chapter = Chapter(
+            id=(await session.scalar(select(func.max(Chapter.id))) or 0) + 1000,
+            story_id=story.id, chapter_number=1, title="第一章",
+            novel_content="<p>旧正文</p>",
+        )
+        session.add(chapter)
+        session.add(AnalyzerNovel(id=str(story.id), story_id=story.id, title=story.title))
+        await session.flush()
+        analyzer_chapter = AnalyzerChapter(
+            id=(await session.scalar(select(func.max(AnalyzerChapter.id))) or 0) + 1000,
+            novel_id=str(story.id), chapter_num=1, title="第一章"
+        )
+        session.add(analyzer_chapter)
+        await session.commit()
+        story_id, chapter_id, analyzer_id = story.id, chapter.id, analyzer_chapter.id
+
+    fact = ChapterFact(chapter_id=analyzer_id, novel_id=str(story_id))
+    assert await store.insert_chapter_fact(
+        str(story_id), analyzer_id, fact, "test-model", 1,
+        expected_content="旧正文",
+    )
+
+    async with async_session() as editor:
+        locked = (
+            await editor.execute(
+                select(Chapter).where(Chapter.id == chapter_id).with_for_update()
+            )
+        ).scalar_one()
+        locked.novel_content = "<p>新正文</p>"
+        late_insert = asyncio.create_task(store.insert_chapter_fact(
+            str(story_id), analyzer_id, fact, "test-model", 2,
+            expected_content="旧正文",
+        ))
+        await asyncio.sleep(0.05)
+        assert not late_insert.done(), "正文行被锁住时，旧事实写入应等待"
+        await editor.commit()
+
+    assert await asyncio.wait_for(late_insert, timeout=5) is False
+    assert (await store.get_chapter_fact(str(story_id), analyzer_id))["extraction_ms"] == 1
+    assert await store.insert_chapter_fact(
+        str(story_id), analyzer_id, fact, "test-model", 3,
+        expected_content="新正文",
+    )
+    assert (await store.get_chapter_fact(str(story_id), analyzer_id))["extraction_ms"] == 3
+
+
+@pytest.mark.parametrize("editor_mode", ["update", "append"])
+async def test_setting_fact_write_waits_for_bible_edit_then_rejects_old_source(
+    monkeypatch, editor_mode,
+):
+    """Real PG row/FK locks serialize an old chapter-0 upsert with Bible edits."""
+    import json
+
+    from sqlalchemy import func, select, text
+
+    from app.models.analysis_result import AnalysisResult
+    from app.services.story_bootstrap import _bible_signature
+    from shared.models.analyzer import AnalyzerChapter, AnalyzerNovel
+    from shared.models.story import Story
+    from shared.models.user import User, UserRole, UserStatus
+    from src.db import chapter_fact_store as store
+    from src.db.database import async_session
+    from src.models.chapter_fact import ChapterFact, CharacterFact
+
+    old_bible = {"protagonist": {"name": "旧角色"}}
+    new_bible = {"protagonist": {"name": "作者新角色"}}
+    async with async_session() as session:
+        user = User(
+            id=(await session.scalar(select(func.max(User.id))) or 0) + 1000,
+            username=f"setting-cas-{uuid.uuid4().hex[:12]}",
+            password_hash="x", role=UserRole.admin, status=UserStatus.active,
+        )
+        session.add(user)
+        await session.flush()
+        story = Story(
+            id=(await session.scalar(select(func.max(Story.id))) or 0) + 1000,
+            user_id=user.id, title="第0章来源锁测试",
+        )
+        session.add(story)
+        await session.flush()
+        novel_id = str(story.id)
+        session.add_all([
+            AnalysisResult(
+                story_id=story.id, analysis_type="story_blueprint",
+                payload='{"version": 1, "premise": "旧规划"}', findings_count=0,
+            ),
+            AnalysisResult(
+                story_id=story.id, analysis_type="story_bible",
+                payload=json.dumps(old_bible, ensure_ascii=False), findings_count=0,
+            ),
+            AnalyzerNovel(id=novel_id, story_id=story.id, title=story.title),
+        ])
+        await session.flush()
+        chapter = AnalyzerChapter(novel_id=novel_id, chapter_num=0, title="设定", is_excluded=True)
+        session.add(chapter)
+        await session.commit()
+        analyzer_id = chapter.id
+
+    new_fact = ChapterFact(
+        chapter_id=0, novel_id=novel_id, characters=[CharacterFact(name="作者新角色")],
+    )
+    old_fact = ChapterFact(
+        chapter_id=0, novel_id=novel_id, characters=[CharacterFact(name="旧角色")],
+    )
+    assert await store.insert_chapter_fact(novel_id, analyzer_id, new_fact, "new-seed", 1)
+
+    original_check = store._planning_source_is_current
+    entered = asyncio.Event()
+    seed_pid = 0
+
+    async def observed_check(session, *args):
+        nonlocal seed_pid
+        seed_pid = await session.scalar(text("SELECT pg_backend_pid()"))
+        entered.set()
+        return await original_check(session, *args)
+
+    monkeypatch.setattr(store, "_planning_source_is_current", observed_check)
+    async with async_session() as editor:
+        if editor_mode == "update":
+            row = await editor.scalar(
+                select(AnalysisResult)
+                .where(
+                    AnalysisResult.story_id == story.id,
+                    AnalysisResult.analysis_type == "story_bible",
+                )
+                .with_for_update()
+            )
+            row.payload = json.dumps(new_bible, ensure_ascii=False)
+        else:
+            editor.add(AnalysisResult(
+                story_id=story.id, analysis_type="story_bible",
+                payload=json.dumps(new_bible, ensure_ascii=False), findings_count=0,
+            ))
+        await editor.flush()  # Hold the latest row or the parent Story FK KEY SHARE lock.
+
+        late_insert = asyncio.create_task(store.insert_chapter_fact(
+            novel_id, analyzer_id, old_fact, "old-seed", 2,
+            expected_blueprint_version=1,
+            expected_bible_signature=_bible_signature(old_bible),
+        ))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            for _ in range(100):
+                async with async_session() as observer:
+                    wait_type = await observer.scalar(
+                        text("SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"),
+                        {"pid": seed_pid},
+                    )
+                if wait_type == "Lock":
+                    break
+                await asyncio.sleep(0.02)
+            else:
+                pytest.fail("旧事实写入没有等待 PostgreSQL 来源锁")
+            assert not late_insert.done()
+            await editor.commit()
+        finally:
+            if editor.in_transaction():
+                await editor.rollback()
+
+    assert await asyncio.wait_for(late_insert, timeout=5) is False
+    saved = await store.get_chapter_fact(novel_id, analyzer_id)
+    assert saved["fact"]["characters"][0]["name"] == "作者新角色"
+    assert saved["llm_model"] == "new-seed"
+
+
+async def test_restart_reconciles_saved_chapter_before_background_sync(monkeypatch):
+    """A committed edit survives a crash even if its background sync never ran."""
+    from sqlalchemy import create_engine, delete, func
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core import database as app_database
+    from app.services import memory_facts
+    from shared.models.analyzer import (
+        AnalyzerAnalysisTask, AnalyzerChapter, AnalyzerNovel,
+    )
+    from shared.models.chapter import Chapter
+    from shared.models.story import Story
+    from shared.models.user import User, UserRole, UserStatus
+    from src.db import chapter_fact_store
+    from src.models.chapter_fact import ChapterFact
+    from src.services import embedding_service
+
+    sync_engine = create_engine(TEST_POSTGRES_URL)
+    TestSession = sessionmaker(bind=sync_engine, expire_on_commit=False)
+    monkeypatch.setattr(app_database, "SessionLocal", TestSession)
+    starts = []
+
+    async def fake_start(story_id, chapter_start=None, chapter_end=None, force=False):
+        starts.append((story_id, chapter_start, chapter_end, force))
+        return "recovered-task", None
+
+    async def no_active(_story_id):
+        return None
+
+    async def no_vectors(_novel_id, _chapter_num):
+        pass
+
+    monkeypatch.setattr(memory_facts, "start_fact_extraction", fake_start)
+    monkeypatch.setattr(memory_facts, "get_active_extraction", no_active)
+    monkeypatch.setattr(embedding_service, "delete_chapter_vectors", no_vectors)
+
+    story_id = user_id = None
+    try:
+        completed_task_id = f"completed-{uuid.uuid4().hex[:12]}"
+        with TestSession() as db:
+            db.execute(delete(Story).where(Story.title == "中断恢复测试"))
+            db.commit()
+            user = User(
+                id=(db.query(func.max(User.id)).scalar() or 0) + 1000,
+                username=f"fact-recover-{uuid.uuid4().hex[:12]}",
+                password_hash="x", role=UserRole.admin, status=UserStatus.active,
+            )
+            db.add(user)
+            db.flush()
+            story = Story(
+                id=(db.query(func.max(Story.id)).scalar() or 0) + 1000,
+                title="中断恢复测试", user_id=user.id,
+            )
+            db.add(story)
+            db.flush()
+            chapter = Chapter(
+                id=(db.query(func.max(Chapter.id)).scalar() or 0) + 1000,
+                story_id=story.id, chapter_number=1, title="第一章",
+                novel_content="<p>旧正文</p>",
+                facts_content_hash=memory_facts._chapter_facts_hash("<p>旧正文</p>"),
+                facts_task_id=completed_task_id,
+            )
+            db.add(chapter)
+            db.add(AnalyzerNovel(id=str(story.id), story_id=story.id, title=story.title))
+            db.flush()
+            analyzer_chapter = AnalyzerChapter(
+                id=(db.query(func.max(AnalyzerChapter.id)).scalar() or 0) + 1000,
+                novel_id=str(story.id), chapter_num=1, title="第一章",
+                analysis_status="completed",
+            )
+            db.add(analyzer_chapter)
+            db.add(AnalyzerAnalysisTask(
+                id=completed_task_id, novel_id=str(story.id), status="completed",
+                chapter_start=1, chapter_end=1,
+            ))
+            db.commit()
+            story_id, chapter_id, analyzer_id = story.id, chapter.id, analyzer_chapter.id
+            user_id = user.id
+
+        fact = ChapterFact(chapter_id=analyzer_id, novel_id=str(story_id))
+        assert await chapter_fact_store.insert_chapter_fact(
+            str(story_id), analyzer_id, fact, "test-model", 1,
+        )
+        with TestSession() as db:
+            db.get(AnalyzerAnalysisTask, completed_task_id).status = "paused"
+            db.commit()
+        assert await memory_facts.recover_interrupted_fact_syncs() == 0
+        assert starts == []
+        with TestSession() as db:
+            db.get(Chapter, chapter_id).novel_content = "<p>暂停时新正文</p>"
+            db.commit()
+        assert await memory_facts.recover_interrupted_fact_syncs() == 0
+        assert starts == []
+        assert await chapter_fact_store.get_chapter_fact(str(story_id), analyzer_id) is None
+        with TestSession() as db:
+            current = db.get(Chapter, chapter_id)
+            assert current.facts_content_hash == memory_facts._chapter_facts_hash(
+                current.novel_content
+            )
+            assert current.facts_task_id == completed_task_id
+            assert db.get(AnalyzerChapter, analyzer_id).analysis_status == "pending"
+            db.get(AnalyzerAnalysisTask, completed_task_id).status = "completed"
+            db.get(AnalyzerChapter, analyzer_id).analysis_status = "completed"
+            db.commit()
+        assert await chapter_fact_store.insert_chapter_fact(
+            str(story_id), analyzer_id, fact, "test-model", 1,
+        )
+        with TestSession() as db:
+            db.get(Chapter, chapter_id).novel_content = "<p>重启后正文</p>"
+            db.commit()
+
+        assert await memory_facts.recover_interrupted_fact_syncs() == 1
+        assert starts == [(story_id, 1, 1, True)]
+        assert await chapter_fact_store.get_chapter_fact(str(story_id), analyzer_id) is None
+        with TestSession() as db:
+            current = db.get(Chapter, chapter_id)
+            assert current.facts_task_id == "recovered-task"
+            assert current.facts_content_hash == memory_facts._chapter_facts_hash(
+                current.novel_content
+            )
+
+        # 旧版本没有同步指纹的空章，也不能保留历史事实。
+        with TestSession() as db:
+            current = db.get(Chapter, chapter_id)
+            current.novel_content = ""
+            current.facts_content_hash = None
+            current.facts_task_id = None
+            db.commit()
+        assert await chapter_fact_store.insert_chapter_fact(
+            str(story_id), analyzer_id, fact, "test-model", 1,
+        )
+        assert await memory_facts.recover_interrupted_fact_syncs() == 1
+        assert await chapter_fact_store.get_chapter_fact(str(story_id), analyzer_id) is None
+        assert starts == [(story_id, 1, 1, True)]
+    finally:
+        if story_id is not None:
+            with TestSession() as db:
+                db.execute(delete(Story).where(Story.id == story_id))
+                db.execute(delete(User).where(User.id == user_id))
+                db.commit()
+        sync_engine.dispose()
+
+
+async def test_first_save_pending_marker_recovers_without_sweeping_imports(monkeypatch):
+    """A first save has no previous hash or task; its commit marker is recoverable."""
+    from sqlalchemy import create_engine, delete, func
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core import database as app_database
+    from app.services import memory_facts
+    from shared.models.chapter import Chapter, FACTS_SYNC_PENDING_HASH
+    from shared.models.story import Story
+    from shared.models.user import User, UserRole, UserStatus
+
+    sync_engine = create_engine(TEST_POSTGRES_URL)
+    TestSession = sessionmaker(bind=sync_engine, expire_on_commit=False)
+    monkeypatch.setattr(app_database, "SessionLocal", TestSession)
+    starts = []
+
+    async def fake_start(story_id, chapter_start=None, chapter_end=None, force=False):
+        starts.append((story_id, chapter_start, chapter_end, force))
+        return "first-save-recovered", None
+
+    async def no_active(_story_id):
+        return None
+
+    monkeypatch.setattr(memory_facts, "start_fact_extraction", fake_start)
+    monkeypatch.setattr(memory_facts, "get_active_extraction", no_active)
+
+    story_id = user_id = None
+    try:
+        with TestSession() as db:
+            user = User(
+                id=(db.query(func.max(User.id)).scalar() or 0) + 1000,
+                username=f"first-save-{uuid.uuid4().hex[:12]}",
+                password_hash="x", role=UserRole.admin, status=UserStatus.active,
+            )
+            db.add(user)
+            db.flush()
+            story = Story(
+                id=(db.query(func.max(Story.id)).scalar() or 0) + 1000,
+                title="首次保存中断测试", user_id=user.id,
+            )
+            db.add(story)
+            db.flush()
+            db.add_all([
+                Chapter(
+                    story_id=story.id, chapter_number=1, title="待恢复章",
+                    novel_content="<p>首次提交的正文。</p>",
+                    facts_content_hash=FACTS_SYNC_PENDING_HASH,
+                ),
+                Chapter(
+                    story_id=story.id, chapter_number=2, title="导入章",
+                    novel_content="<p>导入正文暂不自动抽取。</p>",
+                ),
+            ])
+            db.commit()
+            story_id, user_id = story.id, user.id
+
+        assert await memory_facts.recover_interrupted_fact_syncs() == 1
+        assert starts == [(story_id, 1, 1, True)]
+        with TestSession() as db:
+            chapters = db.query(Chapter).filter(Chapter.story_id == story_id).order_by(
+                Chapter.chapter_number
+            ).all()
+            assert chapters[0].facts_content_hash == memory_facts._chapter_facts_hash(
+                chapters[0].novel_content
+            )
+            assert chapters[0].facts_task_id == "first-save-recovered"
+            assert chapters[1].facts_content_hash is None
+            assert chapters[1].facts_task_id is None
+    finally:
+        if story_id is not None:
+            with TestSession() as db:
+                db.execute(delete(Story).where(Story.id == story_id))
+                db.execute(delete(User).where(User.id == user_id))
+                db.commit()
+        sync_engine.dispose()
 
 
 async def test_chapter_legacy_paths_and_user_state():

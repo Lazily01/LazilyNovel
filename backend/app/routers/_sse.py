@@ -28,6 +28,12 @@ async def safe_sse(gen: AsyncIterable[dict]) -> AsyncGenerator[dict, None]:
     except Exception as exc:
         logger.exception("SSE handler crashed")
         yield sse_event("error", {"error": f"{type(exc).__name__}: {exc}"})
+    finally:
+        # EventSourceResponse 关闭外层流时，async for 不会自动关闭内层生成器。
+        # 显式传播 aclose，才能释放模型任务并记录本轮中断状态。
+        close = getattr(gen, "aclose", None)
+        if close is not None:
+            await close()
 
 
 def sse_response(gen: AsyncIterable[dict], *, ping: int | None = None) -> EventSourceResponse:

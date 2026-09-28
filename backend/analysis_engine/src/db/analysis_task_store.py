@@ -48,6 +48,7 @@ async def create_task_if_idle(
     novel_id: str,
     chapter_start: int,
     chapter_end: int,
+    force: bool = False,
 ) -> dict | None:
     """Atomically create a running task, or return the existing active task.
 
@@ -104,6 +105,18 @@ async def create_task_if_idle(
                 current_chapter=chapter_start,
             )
         )
+        if force:
+            # 强制重抽与任务创建同事务标记 pending。进程若在模型调用中退出，
+            # resume(force=False) 不能把上一轮的 completed 误当作本轮完成。
+            await session.execute(
+                update(AnalyzerChapter)
+                .where(
+                    AnalyzerChapter.novel_id == novel_id,
+                    AnalyzerChapter.chapter_num >= chapter_start,
+                    AnalyzerChapter.chapter_num <= chapter_end,
+                )
+                .values(analysis_status="pending")
+            )
         await session.commit()
         return None
 
@@ -267,23 +280,25 @@ async def get_latest_task(novel_id: str) -> dict | None:
         return model_to_dict(task) if task else None
 
 
-async def recover_stale_tasks() -> int:
+async def recover_stale_tasks() -> list[str]:
     """Mark any 'running' tasks as 'paused' on server startup.
 
     If the server was restarted (crash, manual restart, etc.), any tasks left
     in 'running' state have no active asyncio loop driving them. Mark them
-    as 'paused' so the user can resume from where they left off.
+    as 'paused' first, then return their IDs so startup can resume only those
+    tasks; an intentional user pause was already 'paused' and stays untouched.
 
-    Returns the number of tasks recovered.
+    Returns the IDs of tasks interrupted by the process exit.
     """
     async with async_session() as session:
         result = await session.execute(
             update(AnalyzerAnalysisTask)
             .where(AnalyzerAnalysisTask.status == "running")
             .values(status="paused", updated_at=func.now())
+            .returning(AnalyzerAnalysisTask.id)
         )
+        task_ids = list(result.scalars())
         await session.commit()
-        count = result.rowcount or 0
-        if count > 0:
-            logger.info("Recovered %d stale running task(s) → paused", count)
-        return count
+        if task_ids:
+            logger.info("Recovered %d stale running task(s) → paused", len(task_ids))
+        return task_ids

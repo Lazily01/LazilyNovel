@@ -330,11 +330,11 @@ def should_attempt_revision(
     """
     if not items:
         return False, "no-issue"
-    if len(items) > max_items:
-        return False, "too-many"
     hard, style = severity_rank(items)
     if hard > 0:
         return True, "hard"
+    if len(items) > max_items:
+        return False, "too-many"
     if style >= style_trigger:
         return True, "style-batch"
     return False, "below-threshold"
@@ -346,12 +346,15 @@ def accept_revision(
     cur_items: list[QualityItem],
     cand_template_count: int = 0,
     cur_template_count: int = 0,
+    cand_length_distance: int = 0,
+    cur_length_distance: int = 0,
 ) -> tuple[bool, str]:
     """修订验收（纯函数）：候选稿是否比现稿更好。返回 (是否接受, 理由)。
 
     判据（2026-09-23 重写，替换旧的「条数严格减少」）：
     - 硬伤更少 → 接受（哪怕表达层变多：字数达标比少一条破折号重要）；
-    - 硬伤相同 → 表达层更少 且 未引入新模板词 → 接受；
+    - 硬伤相同、字数仍越界 → 若净向区间靠近且没有新增硬伤、表达层或模板词，接受以允许下一轮继续压缩；
+    - 其余硬伤相同 → 表达层更少 且 未引入新模板词 → 接受；
     - 硬伤变多 → 拒绝（拿字数达标去换表达层不划算）；
     - 两项都没变 → 拒绝（无改善，别再花下一次调用）。
     """
@@ -361,6 +364,17 @@ def accept_revision(
         return True, "hard-improved"
     if hard_c > hard_u:
         return False, "hard-regressed"
+    cur_hard_codes = {item.code for item in cur_items if item.severity == SEVERITY_HARD}
+    cand_hard_codes = {item.code for item in cand_items if item.severity == SEVERITY_HARD}
+    if (
+        "length" in cur_hard_codes
+        and "length" in cand_hard_codes
+        and cand_hard_codes <= cur_hard_codes
+        and 0 < cand_length_distance < cur_length_distance
+        and style_c <= style_u
+        and cand_template_count <= cur_template_count
+    ):
+        return True, "length-closer"
     if style_c < style_u and cand_template_count <= cur_template_count:
         return True, "style-improved"
     if style_c < style_u:

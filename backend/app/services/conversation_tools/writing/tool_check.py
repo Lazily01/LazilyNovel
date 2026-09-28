@@ -12,6 +12,7 @@ from app.core.logging import get_logger
 
 from ..anchors import _build_bible_anchor, _bible_word_count
 from ..deps import _ConvDeps
+from ._context import _prior_item_evidence, _world_rule_evidence
 from ._guard import _turn_budget_refusal
 
 logger = get_logger("services.conversation_tools.writing")
@@ -20,20 +21,15 @@ async def check_chapter(
     ctx: RunContext[_ConvDeps],
     chapter_number: int,
 ) -> str:
-    """对第 N 章做一致性检查（写完章后自检用）。
+    """对第 N 章做一次独立一致性检查。
 
-    使用场景：write_chapter 写完一章后必须调用本工具自检，并把发现的问题如实报告给作者。
+    使用场景：手工重写/修订正文后，或内置语义检查跳过/失败时核对入库稿；
+    write_chapter 已对当前正文完成内置检查时无需重复调用。
     检查内容：与全书记忆（角色/设定/伏笔/时间线）对照 + 正文内部逻辑自洽（时间/物品状态/因果/信息权限）。
     chapter_number：要检查的章节号（从 1 开始）。
     """
     from ._guard import _intent_refusal
 
-    intent = _intent_refusal(ctx.deps, "一致性自检")
-    if intent:
-        return intent
-    refusal = _turn_budget_refusal(ctx.deps, "check")
-    if refusal:
-        return refusal
     try:
         import json as _json
 
@@ -62,8 +58,26 @@ async def check_chapter(
             chapter_text = chapter.novel_content
             chapter_id = chapter.id
 
-        world_state = await load_world_state(str(ctx.deps.story_id))
+        # 只有本轮 write_chapter 确实检查过“当前这份”正文，才拒绝重复自检。
+        # rewrite/revise/manual save 后正文不同；或写章 Tier B 跳过/失败时，应允许
+        # agent 在同轮用一次独立检查。次数仍受下方 check 预算限制。
+        checked = getattr(ctx.deps, "turn_builtin_checked_content", {})
+        if checked.get((ctx.deps.story_id, chapter_number)) == chapter_text:
+            intent = _intent_refusal(ctx.deps, "一致性自检")
+            if intent:
+                return intent
+        refusal = _turn_budget_refusal(ctx.deps, "check")
+        if refusal:
+            return refusal
+
+        world_state = await load_world_state(
+            str(ctx.deps.story_id), chapter_end=chapter_number - 1, focus_text=chapter_text,
+        )
+        world_state += await _prior_item_evidence(ctx.deps.story_id, chapter_number, chapter_text)
+        world_state += _world_rule_evidence(ctx.deps.story_id)
         findings = await check_chapter_consistency(chapter_text, world_state)
+        confirmed = [f for f in findings if f.get("status") == "confirmed"]
+        uncertain = [f for f in findings if f.get("status") != "confirmed"]
 
         # 机械质量检查（确定性，零 LLM 成本）：感知密度/身体感官/AI 味模具句/字数
         from app.services.chapter_quality import check_chapter_quality
@@ -81,13 +95,15 @@ async def check_chapter(
                 {k: str(v)[:300] for k, v in f.items()}
                 for f in findings[:10]
             ]
-            total = len(findings) + len(mech_failures)
+            total = len(confirmed) + len(mech_failures)
             with SessionLocal() as db:
                 db.add(AnalysisResult(
                     story_id=ctx.deps.story_id,
                     chapter_id=chapter_id,
                     analysis_type="consistency",
-                    summary=f"第{chapter_number}章发现 {total} 处问题（设定 {len(findings)} + 机械 {len(mech_failures)}）",
+                    summary=(f"第{chapter_number}章确认 {total} 处问题"
+                             f"（逻辑 {len(confirmed)} + 机械 {len(mech_failures)}；"
+                             f"另有 {len(uncertain)} 处待核线索）"),
                     payload=_json.dumps(
                         {"logic": payload, "mechanical": mech_failures[:10]},
                         ensure_ascii=False,
@@ -100,22 +116,35 @@ async def check_chapter(
 
         # 汇报：逻辑矛盾 + 机械指标，分开列
         lines: list[str] = []
-        if findings:
-            lines.append(f"第{chapter_number}章发现 {len(findings)} 处疑似矛盾：")
-            for f in findings[:8]:
+        if confirmed:
+            lines.append(f"第{chapter_number}章确认 {len(confirmed)} 处高置信矛盾（仍建议作者核对）：")
+            for f in confirmed[:8]:
                 sev = {"high": "严重", "medium": "中", "low": "轻"}.get(
                     str(f.get("severity")), "中"
                 )
-                sentence = str(f.get("sentence") or "")[:60]
-                issue = str(f.get("issue") or "")[:80]
-                lines.append(f"- [{sev}] {sentence}{('：' + issue) if issue else ''}")
+                sentence = str(f.get("sentence") or "")[:80]
+                issue = str(f.get("issue") or "")[:160]
+                evidence = str(f.get("evidence") or "")[:120]
+                detail = f"- [{sev}] {sentence}{('：' + issue) if issue else ''}"
+                lines.append(f"{detail}{('（依据：' + evidence + '）') if evidence else ''}")
+            if len(confirmed) > 8:
+                lines.append(f"- 另有 {len(confirmed) - 8} 项详见最近分析结果。")
+        if uncertain:
+            lines.append(f"另有 {len(uncertain)} 处模型线索不确定，未计入确认矛盾：")
+            for f in uncertain[:5]:
+                sentence = str(f.get("sentence") or "")[:80]
+                note = str(f.get("verification_note") or f.get("issue") or "")[:140]
+                lines.append(f"- {sentence}：{note}")
         if mech_failures:
             lines.append(f"机械指标未通过 {len(mech_failures)} 项（AI 味/代入感）：")
             for f in mech_failures[:10]:
                 lines.append(f"- {f}")
         if not lines:
-            return f"第{chapter_number}章自检通过：无逻辑矛盾，机械指标全部达标。"
-        return "\n".join(lines)[:1800]
+            return f"第{chapter_number}章本次自检未检出疑似矛盾，机械指标全部达标；模型检查不能保证没有遗漏。"
+        report = "\n".join(lines)
+        if len(report) > 4000:
+            return report[:3940] + "\n…报告过长，完整结果见最近分析结果。"
+        return report
     except (RuntimeError, AppError):
         raise
     except Exception as exc:
@@ -124,4 +153,3 @@ async def check_chapter(
 
 
 # ─── 商业验收：写完章后从读者视角判定爽感质量 ──────────────
-

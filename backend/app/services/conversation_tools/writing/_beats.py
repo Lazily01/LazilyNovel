@@ -7,7 +7,7 @@ from pydantic_ai import RunContext
 
 from app.core.logging import get_logger
 
-from ..cache import _BEATS_CACHE, _BEATS_TTL
+from ..cache import _BEATS_CACHE, _BEATS_TTL, _CACHE_MAX_ENTRIES
 from ..deps import _ConvDeps
 
 logger = get_logger("services.conversation_tools.writing")
@@ -23,7 +23,13 @@ async def _get_or_generate_beats(
     """取节拍卡：plan_chapter 已规划过的直接复用缓存，否则现场生成。"""
     from app.services.chapter_writer import generate_chapter_beats
 
-    key = (ctx.deps.story_id, chapter_number, (guidance or "").strip())
+    prompt_fields = ("title", "summary", "style_note", "prev_ending", "genre", "audience", "anchors")
+    key = (
+        ctx.deps.story_id,
+        chapter_number,
+        (guidance or "").strip(),
+        tuple(info[field] for field in prompt_fields),
+    )
     item = _BEATS_CACHE.get(key)
     if item and _time.monotonic() - item[0] < _BEATS_TTL:
         return item[1]
@@ -44,5 +50,7 @@ async def _get_or_generate_beats(
         return ""
     if beats:
         _BEATS_CACHE[key] = (_time.monotonic(), beats)
+        if len(_BEATS_CACHE) > _CACHE_MAX_ENTRIES:
+            oldest = min(_BEATS_CACHE, key=lambda cached: _BEATS_CACHE[cached][0])
+            _BEATS_CACHE.pop(oldest, None)
     return beats
-

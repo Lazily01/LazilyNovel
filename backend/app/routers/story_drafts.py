@@ -27,6 +27,11 @@ class StoryDraftIn(BaseModel):
 class StoryDraftMarkIn(BaseModel):
     status: str = "created"
     story_id: int | None = None
+    # 2026-09-27：允许补充 payload/title。花过 token 的产物（如市场全书规划）
+    # 不得只存浏览器本地——生成完成后前端把 planOutline 补进云端快照，
+    # 换浏览器/清缓存也能恢复，不再让作者为同一段规划花第二次钱。
+    payload: dict | None = None
+    title: str | None = None
 
 
 def _out(d: StoryDraft) -> dict:
@@ -105,7 +110,7 @@ def get_draft(draft_id: int, db: Session = Depends(get_db), user: User = Depends
 
 @router.patch("/{draft_id}")
 def mark_draft(draft_id: int, body: StoryDraftMarkIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """标记建书完成（status=created + story_id）或废弃。"""
+    """标记建书完成（status=created + story_id）、废弃，或补充/覆盖 payload（云端补规划）。"""
     d = db.query(StoryDraft).filter(
         StoryDraft.id == draft_id, StoryDraft.user_id == user.id
     ).first()
@@ -114,5 +119,10 @@ def mark_draft(draft_id: int, body: StoryDraftMarkIn, db: Session = Depends(get_
     d.status = body.status
     if body.story_id is not None:
         d.story_id = body.story_id
+    if body.payload is not None:
+        d.payload = json.dumps(body.payload, ensure_ascii=False)
+    if body.title is not None and body.title.strip():
+        d.title = body.title.strip()[:255]
     db.commit()
+    db.refresh(d)
     return _out(d)
