@@ -76,6 +76,40 @@ async def get_chapter_participants(story_id: int, chapter_number: int) -> set[st
     return names
 
 
+async def get_explicit_chapter_presence(story_id: int, chapter_number: int) -> set[str] | None:
+    """Live-scene attendees from this chapter's explicit extraction field.
+
+    None means unsynced or legacy facts did not classify presence; never infer
+    attendance from a name mention, relationship, or recounted event.
+    """
+    if chapter_number <= 0:
+        return None
+    from sqlalchemy import select
+
+    from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
+    from src.db.database import async_session
+
+    async with async_session() as session:
+        payload = await session.scalar(
+            select(AnalyzerChapterFact.fact_json)
+            .join(
+                AnalyzerChapter,
+                (AnalyzerChapterFact.chapter_id == AnalyzerChapter.id)
+                & (AnalyzerChapterFact.novel_id == AnalyzerChapter.novel_id),
+            )
+            .where(
+                AnalyzerChapter.novel_id == str(story_id),
+                AnalyzerChapter.chapter_num == chapter_number,
+            )
+        )
+    if not isinstance(payload, dict) or not isinstance(payload.get("present_characters"), list):
+        return None
+    return {
+        name.strip() for name in payload["present_characters"]
+        if isinstance(name, str) and name.strip()
+    }
+
+
 async def get_character_event_history(
     story_id: int,
     names: list[str] | None = None,
@@ -309,6 +343,7 @@ async def get_story_world_state(
     story_id: int,
     last_n: int | None = None,
     chapter_end: int | None = None,
+    include_planned_foreshadowing: bool = True,
 ) -> dict:
     """聚合全书事实，返回写作侧消费的形状。
 
@@ -327,9 +362,21 @@ async def get_story_world_state(
     同文件的 ``get_character_event_history`` 与 ``get_chapter_participants`` 一直
     是按章号切片的，这里是唯一漏掉的一处。
     """
+    # A/B 实验观测件：B 组旗标命中 → 事实层返回空集（模拟无作品记忆）
+    from app.services import ab_memory
+
+    if ab_memory.memory_cut_enabled(story_id):
+        ab_memory.log_event(
+            story_id, "world_state_cut", last_n=last_n, chapter_end=chapter_end
+        )
+        return ab_memory.empty_world_state()
     novel_id = str(story_id)
     facts = await _load_chapter_facts(
         novel_id, last_n=last_n, chapter_end=chapter_end
+    )
+    ab_memory.log_event(
+        story_id, "world_state_loaded", facts=len(facts),
+        last_n=last_n, chapter_end=chapter_end,
     )
 
     people: dict[str, dict] = {}
@@ -384,7 +431,11 @@ async def get_story_world_state(
 
     from src.services.foreshadowing_service import get_foreshadowing_list
 
-    fs_raw = await get_foreshadowing_list(novel_id)
+    fs_raw = await get_foreshadowing_list(
+        novel_id,
+        include_planned=include_planned_foreshadowing,
+        chapter_end=chapter_end,
+    )
     latest_chapter = max((f.chapter_id for f in facts), default=0)
     foreshadowing = []
     for f in fs_raw:
@@ -410,10 +461,12 @@ async def get_story_world_state(
             "age_chapters": latest_chapter - last_ch if latest_chapter and last_ch else None,
         })
 
-    # 读时对账：蓝图里作者已标「已收」的伏笔，图谱侧按已收呈现（状态单一事实源）
+    # 兼容调用点：蓝图是规划，旧版还会按计划章号自动标「已收」；图谱事实状态不再被其覆盖。
     from app.services.foreshadow_sync import reconcile_with_blueprint
 
-    foreshadowing = reconcile_with_blueprint(story_id, foreshadowing)
+    foreshadowing = reconcile_with_blueprint(
+        story_id, foreshadowing, chapter_end=chapter_end,
+    )
 
     recent_events: list[dict] = []
     concepts: list[dict] = []
@@ -551,15 +604,23 @@ async def get_character_relationships(story_id: int, name: str) -> list[dict]:
     return out
 
 
-async def get_character_profile(story_id: int, name: str) -> dict | None:
+async def get_character_profile(
+    story_id: int, name: str, *, chapter_end: int | None = None,
+) -> dict | None:
     """单个角色的聚合档案 → {name, summary, properties, relationships}。"""
+    # A/B 实验观测件：B 组旗标命中 → 角色档案返回 None
+    from app.services import ab_memory
+
+    if ab_memory.memory_cut_enabled(story_id):
+        ab_memory.log_event(story_id, "char_profile_cut", name=name)
+        return None
     novel_id = str(story_id)
     from src.services.alias_resolver import build_alias_map
     from src.services.entity_aggregator import aggregate_person
 
     alias_map = await build_alias_map(novel_id)
     resolved = alias_map.get(name.strip(), name.strip())
-    profile = await aggregate_person(novel_id, resolved)
+    profile = await aggregate_person(novel_id, resolved, chapter_end=chapter_end)
     d = profile.model_dump()
 
     props = {"personality": "", "motivation": "", "current_state": "", "role_type": ""}
@@ -603,10 +664,32 @@ async def get_character_profile(story_id: int, name: str) -> dict | None:
 # ─── 伏笔 ───────────────────────────────────────────
 
 
-async def get_foreshadowing(story_id: int) -> list[dict]:
+async def get_foreshadowing(
+    story_id: int, *, include_planned: bool = True
+) -> list[dict]:
     """伏笔列表（含手动状态覆盖）。形状兼容旧图谱接口。"""
-    world = await get_story_world_state(story_id)
+    world = await get_story_world_state(
+        story_id, include_planned_foreshadowing=include_planned
+    )
     return world.get("foreshadowing") or []
+
+
+def _align_transition_entries_to_list(entries: list[dict], listed: list[dict]) -> list[dict]:
+    """展示投影：列表未确认回收的同名伏笔，流转也不能声称已收。"""
+    pending_names = {
+        item["name"] for item in listed
+        if item.get("status") == "pending" and item.get("name")
+    }
+    pending_ids = {
+        item["canonical_id"] for item in listed
+        if item.get("status") == "pending" and item.get("canonical_id")
+    }
+    return [
+        {**entry, "status": "pending"}
+        if entry["status"] == "paid_off" and (entry["name"] in pending_names or entry.get("canonical_id") in pending_ids)
+        else entry.copy()
+        for entry in entries
+    ]
 
 
 async def get_foreshadowing_transitions(story_id: int) -> list[dict]:
@@ -653,7 +736,8 @@ async def get_foreshadowing_transitions(story_id: int) -> list[dict]:
                     _text(
                         "select c.chapter_num, f.fact_json from analyzer_chapter_facts f "
                         "join analyzer_chapters c on c.id = f.chapter_id "
-                        "where c.novel_id = :n order by c.chapter_num"
+                        "where c.novel_id = :n and c.chapter_num > 0 "
+                        "order by c.chapter_num"
                     ),
                     {"n": str(story_id)},
                 )
@@ -675,6 +759,13 @@ async def get_foreshadowing_transitions(story_id: int) -> list[dict]:
                     "status": (f.get("status") or "pending"),
                     "content": f.get("content") or "",
                 })
+
+    # 列表会把“同章首提即 paid_off”等无前章正文证据的模型判断降为 pending。
+    # 流转也是展示视图，须复用列表最终状态；仅按精确名称投影，不猜相似票据身份。
+    from src.services.foreshadowing_service import get_foreshadowing_list
+
+    listed = await get_foreshadowing_list(str(story_id), include_planned=False)
+    entries = _align_transition_entries_to_list(entries, listed)
 
     # 归并成线程：归一化名相等，或互为包含，或 content 关键词 Jaccard ≥ 0.5
     threads: list[dict] = []
@@ -710,6 +801,7 @@ async def get_foreshadowing_transitions(story_id: int) -> list[dict]:
             out.append({
                 "chapter": e["chapter"],
                 "name": e["name"],
+                "canonical_id": f"{story_id}:{t['items'][0]['chapter']}:{t['norm']}",
                 "status": e["status"],
                 "prev_status": prev_status,
                 "kind": kind,
@@ -722,7 +814,7 @@ async def get_foreshadowing_transitions(story_id: int) -> list[dict]:
 async def set_foreshadowing_status_manual(story_id: int, uuid: str, status: str) -> dict:
     """作者手动判定伏笔状态：写入覆盖层，聚合时优先于自动状态。
 
-    同时回写蓝图对应条目（状态单一事实源，见 foreshadow_sync）。
+    同时回写蓝图对应条目；若蓝图冲突，覆盖层保留并向客户端报告部分成功。
     """
     novel_id = str(story_id)
     from src.db import entity_override_store
@@ -751,6 +843,12 @@ async def search_graph(story_id: int, query: str, num_results: int = 20) -> dict
     返回 {nodes: [{name, summary, labels}], edges: [{fact}], episodes: [{name}]}，
     形状与原图谱检索兼容（memory_inject / conversation_tools 消费）。
     """
+    # A/B 实验观测件：B 组旗标命中 → 检索返回空
+    from app.services import ab_memory
+
+    if ab_memory.memory_cut_enabled(story_id):
+        ab_memory.log_event(story_id, "search_graph_cut", query=query[:60])
+        return {"nodes": [], "edges": [], "episodes": []}
     novel_id = str(story_id)
     terms = _split_query_terms(query)
     if not terms:
@@ -820,19 +918,49 @@ async def search_graph(story_id: int, query: str, num_results: int = 20) -> dict
 
 
 async def get_memory_status(story_id: int) -> dict:
-    """记忆同步状态：基于分析任务与 ChapterFact 统计。"""
+    """记忆同步状态：仅把当前正文确实已完成抽取的章节报为已同步。"""
     novel_id = str(story_id)
+    from app.core.database import SessionLocal
+    from app.services.chapter_text import is_blank_chapter
+    from shared.models.analyzer import AnalyzerAnalysisTask
+    from shared.models.chapter import Chapter
     from src.db import chapter_store
     from src.db import analysis_task_store
     from src.services.entity_aggregator import get_all_entities
     from src.services.foreshadowing_service import get_foreshadowing_list
 
     chapters = await chapter_store.list_chapters(novel_id)
-    synced = [
-        c["chapter_num"]
-        for c in chapters
-        if c.get("analysis_status") == "completed"
-    ]
+    completed = {c["chapter_num"] for c in chapters if c.get("analysis_status") == "completed"}
+    synced: list[int] = []
+    if completed:
+        with SessionLocal() as db:
+            rows = (
+                db.query(
+                    Chapter.chapter_number,
+                    Chapter.novel_content,
+                    Chapter.facts_content_hash,
+                    Chapter.facts_task_id,
+                    AnalyzerAnalysisTask.status,
+                    AnalyzerAnalysisTask.chapter_start,
+                    AnalyzerAnalysisTask.chapter_end,
+                )
+                .outerjoin(AnalyzerAnalysisTask, AnalyzerAnalysisTask.id == Chapter.facts_task_id)
+                .filter(Chapter.story_id == story_id, Chapter.chapter_number.in_(completed))
+                .all()
+            )
+        for row in rows:
+            if is_blank_chapter(row.novel_content):
+                continue
+            if row.facts_content_hash is None and row.facts_task_id is None:
+                # 兼容旧版或手动全书分析：当时不写章节同步账本。
+                synced.append(row.chapter_number)
+            elif (
+                row.facts_content_hash == _chapter_facts_hash(row.novel_content)
+                and row.facts_task_id
+                and row.status in ("completed", "completed_with_errors")
+                and row.chapter_start <= row.chapter_number <= row.chapter_end
+            ):
+                synced.append(row.chapter_number)
     entities = await get_all_entities(novel_id)
     fs = await get_foreshadowing_list(novel_id)
     chars = sum(1 for e in entities if e.type == "person")
@@ -1063,7 +1191,7 @@ def _write_chapter_sync_state(
     story_id: int,
     chapter_number: int,
     *,
-    content_hash: str,
+    content_hash: str | None,
     task_id: str | None,
 ) -> None:
     """记下「这一版正文已交给哪个任务抽取」。
@@ -1136,8 +1264,24 @@ async def _deferred_sync_chapter_facts(story_id: int, chapter_number: int) -> No
             continue
         action, detail = await sync_chapter_facts(story_id, chapter_number, allow_defer=False)
         logger.info("延迟补抽第%s章 story=%s → %s %s", chapter_number, story_id, action, detail)
-        return
+        if action != "deferred":
+            return
     logger.warning("延迟补抽放弃（抽取任务长时间占用）story=%s ch=%s", story_id, chapter_number)
+
+
+async def _clear_chapter_memory(story_id: int, chapter_number: int) -> int:
+    """Remove superseded facts and vectors before another extraction can use them."""
+    from src.db import chapter_store
+    from src.services import embedding_service, entity_aggregator
+    from src.services.foreshadowing_service import invalidate_fs_cache
+    from app.services.conversation_tools.cache import _invalidate_story_cache
+
+    deleted = await chapter_store.delete_chapter_facts(str(story_id), [chapter_number])
+    await embedding_service.delete_chapter_vectors(str(story_id), chapter_number)
+    invalidate_fs_cache(str(story_id))
+    entity_aggregator.invalidate_cache(str(story_id))
+    _invalidate_story_cache(story_id)
+    return deleted
 
 
 async def sync_chapter_facts(
@@ -1164,17 +1308,54 @@ async def sync_chapter_facts(
     from app.services.chapter_text import is_blank_chapter
 
     if is_blank_chapter(content):
-        logger.info("事实同步跳过（空章）story=%s ch=%s", story_id, chapter_number)
-        return "skip_blank", "空章不抽取"
+        # 清空正文不能只跳过抽取：旧 ChapterFact 和章节向量仍会被写作记忆召回。
+        # 同时清除抽取指纹，否则重写回旧正文时会误以为那次任务仍覆盖本章。
+        try:
+            deleted = await _clear_chapter_memory(story_id, chapter_number)
+            _write_chapter_sync_state(story_id, chapter_number, content_hash=None, task_id=None)
+        except Exception as exc:
+            logger.warning("空章旧记忆清理失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
+            return "failed", str(exc)
+
+        # 若旧正文的抽取还在跑，它可能晚于本次清理落库；任务结束后再清一次。
+        try:
+            active = await get_active_extraction(story_id)
+        except Exception as exc:
+            logger.debug("空章活动任务查询失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
+            active = None
+        if active:
+            if not allow_defer:
+                return "deferred", f"仍有任务在跑（{active.get('task_id')}）"
+            from app.core.background import spawn
+
+            spawn(
+                _deferred_sync_chapter_facts(story_id, chapter_number),
+                name=f"deferred-clear-facts-{chapter_number}",
+            )
+            return "deferred", f"已清除 {deleted} 条旧事实，待任务结束后复核"
+        logger.info("空章旧记忆已清理 story=%s ch=%s facts=%s", story_id, chapter_number, deleted)
+        return "skip_blank", f"空章不抽取，已清除 {deleted} 条旧事实"
 
     content_hash = _chapter_facts_hash(content)
+    covered = False
     if recorded_hash == content_hash and recorded_task:
-        if await _extraction_covers_chapter(story_id, recorded_task, chapter_number):
+        covered = await _extraction_covers_chapter(story_id, recorded_task, chapter_number)
+        if covered:
             logger.info(
                 "事实同步跳过（正文未变，已由 task=%s 抽取）story=%s ch=%s",
                 recorded_task, story_id, chapter_number,
             )
             return "skip_unchanged", f"正文未变，已由 task={recorded_task} 抽取"
+
+    if recorded_hash is not None and (
+        recorded_hash != content_hash or (recorded_task and not covered)
+    ):
+        try:
+            deleted = await _clear_chapter_memory(story_id, chapter_number)
+            logger.info("旧章节事实已失效 story=%s ch=%s facts=%s", story_id, chapter_number, deleted)
+        except Exception as exc:
+            logger.warning("旧章节事实清理失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
+            return "failed", str(exc)
 
     try:
         active = await get_active_extraction(story_id)
@@ -1205,6 +1386,15 @@ async def sync_chapter_facts(
         )
         return "deferred", f"已有任务在跑（{active.get('task_id')}），已挂等待者"
 
+    if recorded_hash == content_hash and recorded_task is None:
+        # 编辑期间旧任务可能在首次清理后才写完向量；等它结束再清一次，
+        # 然后才允许新版任务开始，避免旧实体被语义检索召回。
+        try:
+            await _clear_chapter_memory(story_id, chapter_number)
+        except Exception as exc:
+            logger.warning("延迟补抽前清理失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
+            return "failed", str(exc)
+
     try:
         task_id, err = await start_fact_extraction(
             story_id, chapter_start=chapter_number, chapter_end=chapter_number, force=True
@@ -1221,3 +1411,120 @@ async def sync_chapter_facts(
         story_id, chapter_number, content_hash=content_hash, task_id=task_id
     )
     return "started", f"task={task_id}"
+
+
+async def recover_interrupted_fact_syncs() -> int:
+    """Resume only tracked chapters left unsynced by an interrupted process."""
+    from sqlalchemy import String, and_, cast, or_
+
+    from app.core.database import SessionLocal
+    from app.services.chapter_text import is_blank_chapter
+    from shared.models.analyzer import (
+        AnalyzerAnalysisTask,
+        AnalyzerChapter,
+        AnalyzerChapterEmbedding,
+        AnalyzerChapterFact,
+    )
+    from shared.models.chapter import Chapter
+
+    with SessionLocal() as db:
+        rows = (
+            db.query(
+                Chapter.story_id,
+                Chapter.chapter_number,
+                Chapter.novel_content,
+                Chapter.facts_content_hash,
+                Chapter.facts_task_id,
+                AnalyzerAnalysisTask.status,
+                AnalyzerAnalysisTask.chapter_start,
+                AnalyzerAnalysisTask.chapter_end,
+                AnalyzerChapter.analysis_status,
+            )
+            .outerjoin(AnalyzerAnalysisTask, AnalyzerAnalysisTask.id == Chapter.facts_task_id)
+            .outerjoin(
+                AnalyzerChapter,
+                and_(
+                    AnalyzerChapter.novel_id == cast(Chapter.story_id, String),
+                    AnalyzerChapter.chapter_num == Chapter.chapter_number,
+                ),
+            )
+            .outerjoin(
+                AnalyzerChapterFact,
+                and_(
+                    AnalyzerChapterFact.novel_id == AnalyzerChapter.novel_id,
+                    AnalyzerChapterFact.chapter_id == AnalyzerChapter.id,
+                ),
+            )
+            .outerjoin(
+                AnalyzerChapterEmbedding,
+                and_(
+                    AnalyzerChapterEmbedding.novel_id == cast(Chapter.story_id, String),
+                    AnalyzerChapterEmbedding.chapter_num == Chapter.chapter_number,
+                ),
+            )
+            .filter(or_(
+                Chapter.facts_content_hash.isnot(None),
+                AnalyzerChapterFact.id.isnot(None),
+                AnalyzerChapterEmbedding.novel_id.isnot(None),
+            ))
+            .all()
+        )
+
+    pending: list[tuple[int, int]] = []
+    for row in rows:
+        blank = is_blank_chapter(row.novel_content)
+        changed = (
+            row.facts_content_hash is not None
+            and row.facts_content_hash != _chapter_facts_hash(row.novel_content)
+        )
+        if row.status == "paused":
+            # 用户主动暂停与崩溃恢复后的暂停不能混为一谈。保留任务供继续，
+            # 但正文已变/已清空时先移走旧记忆，防止写作侧召回过期事实。
+            if blank or changed:
+                try:
+                    await _clear_chapter_memory(row.story_id, row.chapter_number)
+                    if blank:
+                        _write_chapter_sync_state(
+                            row.story_id, row.chapter_number,
+                            content_hash=None, task_id=None,
+                        )
+                    else:
+                        from src.db import analysis_task_store
+
+                        await analysis_task_store.update_chapter_analysis_status(
+                            str(row.story_id), row.chapter_number, "pending"
+                        )
+                        _write_chapter_sync_state(
+                            row.story_id, row.chapter_number,
+                            content_hash=_chapter_facts_hash(row.novel_content),
+                            task_id=row.facts_task_id,
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        "暂停任务的旧事实清理失败 story=%s ch=%s: %s",
+                        row.story_id, row.chapter_number, exc,
+                    )
+            continue
+        task_covers = (
+            row.facts_task_id
+            and row.status in ("completed", "completed_with_errors")
+            and row.chapter_start <= row.chapter_number <= row.chapter_end
+            and row.analysis_status in ("completed", "done")
+        )
+        if (
+            blank
+            or (
+                row.facts_content_hash is not None
+                and (
+                    changed
+                    or not task_covers
+                )
+            )
+        ):
+            pending.append((row.story_id, row.chapter_number))
+
+    for story_id, chapter_number in pending:
+        action, detail = await sync_chapter_facts(story_id, chapter_number)
+        logger.info("启动事实恢复 story=%s ch=%s → %s %s", story_id, chapter_number, action, detail)
+
+    return len(pending)
