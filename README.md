@@ -2,7 +2,7 @@
 
 > 中文长篇小说的 AI 记忆与一致性助手。
 
-**当前状态**：单用户本地版（鉴权暂未启用，仅限本机使用）。核心是长篇写作与作品记忆，其他创作能力收纳在实验室。
+**当前状态**：单用户本地版；没有真正的登录鉴权，只能在可信本机使用，不能直接暴露到公网。核心是章节写作与作品记忆。仓库正在做开源前整理，尚未达到[公开发布门槛](docs/OPEN_SOURCE_READINESS.md)。
 
 ---
 
@@ -14,9 +14,9 @@
 - **三皮肤写作环境**：默认（白底翠绿点缀）/ 羊皮纸 / 夜读黑，正文走衬线（Source Han Serif）+ 首行缩进 2em + 1.85 行高。中文长文阅读舒适。
 - **作品记忆**：在后台整理角色 / 地点 / 势力 / 物品 / 伏笔，默认界面只呈现作者需要的结果。
 - **章节级分析**：大纲偏离度 / 伏笔追踪 / 时间线 / 情节脑图。
-- **实验室**：通用写作、独立创作工具和漫画工坊继续可用，但不与核心长篇工作流竞争。
+- **实验室**：大纲规划、文风指纹、场景库三个世界观实验。漫画工坊、有声书、小说改短剧入口已移除；短剧仍可作为作品类型创作。
 
-完整产品边界、指标和 12 周方向见 [docs/PRODUCT_STRATEGY.md](docs/PRODUCT_STRATEGY.md)。
+当前代码边界见 [架构与逻辑审阅](docs/reviews/13-current-architecture-audit-2026-09-26.md)；[2026-08 产品策略](docs/PRODUCT_STRATEGY.md)保留为历史决策记录，部分导航和实验室描述已过时。
 
 ---
 
@@ -30,14 +30,13 @@ LazilyNovel/
 │   │   ├── core/               config / logging / ratelimit / storage
 │   │   ├── models/             SQLAlchemy 模型
 │   │   ├── schemas/            Pydantic 请求/响应 schema
-│   │   ├── routers/            29 个路由文件（注册 35 个 router 对象）
-│   │   ├── services/           43 个服务模块（作品记忆 / 拆书 / AI 对话 / 漫画 ...）
+│   │   ├── routers/            HTTP / SSE 接口
+│   │   ├── services/           作品记忆 / 蓝图 / AI 对话等业务服务
 │   │   ├── deps.py             依赖注入（鉴权 / ownership 校验）
 │   │   ├── exceptions.py       AppError 统一异常体系
 │   │   └── utils/              工具函数（base64 / utc_now / ...）
-│   ├── analysis_engine/        作品分析子系统（4.2 万行，同进程挂载于 /api/analysis）
-│   │   └── src/                extraction（事实抽取）/ services（聚合·地图·可视化）
-│   │                           / db（13 个 store）/ api（20 个路由）/ infra（LLM 客户端）
+│   ├── analysis_engine/        作品分析子系统（同进程挂载于 /api/analysis）
+│   │   └── src/                事实抽取 / 聚合 / 数据存取 / API
 │   ├── alembic/                数据库迁移
 │   ├── scripts/                运维脚本
 │   ├── var/backups/            数据库备份（不入 git）
@@ -49,7 +48,7 @@ LazilyNovel/
 │   │   ├── App.tsx             应用外壳（Sidebar + 页面容器）
 │   │   ├── hooks/              业务 hooks；路由在 useStoryNavigation.ts
 │   │   ├── lib/api/            API 封装（client.ts 统一 request / SSE）
-│   │   ├── analysis/           世界观工作台子系统（119 文件，自成一体）
+│   │   ├── analysis/           世界观工作台
 │   │   ├── components/         主 UI 组件（页面都在 components/ 下）
 │   │   ├── useSkin.ts          皮肤切换
 │   │   └── index.css           Tailwind 入口 + 皮肤变量 + utility
@@ -70,9 +69,8 @@ LazilyNovel/
 
 ### 0. 前置依赖
 
-- **Python 3.11+**（已知兼容 3.12）
-- **Node 18+**（前端 Vite 8 + React 19）
-- **Docker**（可选：用容器跑 Postgres；本机已有 Postgres 或临时用 SQLite 则不需要）
+- **Python 3.12**、**Node 22**（本轮验证环境分别为 3.12.13、22.23.1）
+- **PostgreSQL 15 + pgvector**（完整作品分析功能需要；可用 Docker 启动）
 
 ### 1. 拉代码 & 配置环境变量
 
@@ -83,7 +81,7 @@ cp .env.example backend/.env
 
 # 至少要改：
 #   SECRET_KEY  ← Fernet 密钥，生成方式见下文
-#   DATABASE_URL  ← 默认 Postgres，本机离线开发可改 sqlite:///./lazilynovel.db
+#   DATABASE_URL  ← 指向 PostgreSQL + pgvector；SQLite 只用于部分测试，不支持完整作品分析
 ```
 
 生成 `SECRET_KEY`：
@@ -95,6 +93,9 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 ### 2. 启动后端
 
 ```bash
+# 若本机没有 PostgreSQL + pgvector，在仓库根目录启动容器
+docker compose up -d postgres
+
 cd backend
 python3 -m venv .venv
 source .venv/bin/activate  # Windows: .venv\Scripts\activate
@@ -175,9 +176,11 @@ alembic downgrade -1
 ## 主导航（产品视角）
 
 ```
-📚 作品              书架 / 作品记忆状态 / 写作进度 / 导入
-✍️ 长篇写作          新建 / 导入 / 继续长篇作品
-🧪 实验室            通用写作 / 创作工具 / 漫画工坊
+工作台    继续写 / 作品列表 / 最近任务
+写作      新建、导入与编辑作品
+市场扫榜  榜单分析与建书候选
+世界观    作品记忆、人物、伏笔与时间线
+实验室    大纲规划 / 文风指纹 / 场景库
 ```
 
 ---
@@ -186,18 +189,19 @@ alembic downgrade -1
 
 ```bash
 cd backend
-pytest               # 单元测试（纯函数/服务层）
-pytest -k auth       # 只跑鉴权相关
+DATABASE_URL=sqlite:///:memory: .venv/bin/python -m pytest tests -q
+# PostgreSQL 集成/迁移测试需设置 TEST_POSTGRES_URL，目标必须是一次性专用库：
+# 测试会执行 DROP SCHEMA public CASCADE，绝不能指向正在使用的数据库。
 
 cd frontend
 npm run build        # tsc 类型检查 + vite 构建
 npm run lint         # eslint
-npx vitest run       # 组件/单元测试
+npm test             # 组件/单元测试
+node --test scripts/smoke-test.node-check.mjs  # 只读冒烟脚本的契约测试
+# 前后端在本机启动后：node scripts/smoke-test.mjs（只发 GET，不修改作品）
 ```
 
-测试覆盖：鉴权依赖 / Fernet 加解密 / 限流滑动窗口 / 拆书核心正则 / AppError 体系（后端），组件渲染 / hooks 行为（前端）。
-
-> 注意：目前后端测试为单元测试，尚未覆盖 HTTP 端点 / SSE / LLM 调用 / 事实抽取等集成路径。
+测试包含服务层、HTTP/SSE 契约、前端组件与 PostgreSQL 集成用例；它们不能替代真实模型流式生成和隔离作品上的浏览器端到端验证。
 
 ---
 
@@ -211,7 +215,7 @@ npx vitest run       # 组件/单元测试
 
 ## 当前产品阶段
 
-- ✅ 三层主导航：作品 / 长篇写作 / 实验室
+- ✅ 五个主入口：工作台 / 写作 / 市场扫榜 / 世界观 / 实验室
 - ✅ 长篇 TXT 导入与备份恢复分离
 - ✅ 作品记忆、一致性、伏笔、时间线和角色设定主链路
 - 🚧 导入后十分钟内呈现第一条可验证的作品洞察
@@ -221,4 +225,4 @@ npx vitest run       # 组件/单元测试
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE)。该许可允许他人商用与分发；公开前请先确认这符合你的开源边界，并完成 [SECURITY.md](SECURITY.md) 中的历史敏感值处置。
