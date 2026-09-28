@@ -103,6 +103,12 @@ class ForeshadowingFact(BaseModel):
     content: str = ""
     status: str = "pending"  # pending=已埋未收 / paid_off=已回收 / dropped=已废弃
     related: list[str] = []  # 关联的角色/事件名
+    # FORESHADOW_PAYOFF_CONTRACT.md 契约字段（可选向后兼容）
+    source_chapter: int | None = None  # 首次埋下的正文章节号（>0）
+    canonical_id: str | None = None  # 稳定标识 (story_id:source_chapter:canonical_name)
+    payoff_of: str | None = None  # 若当前章回收，指向原伏笔的 canonical_id 或原始名称
+    payoff_evidence: str = ""  # 本章回收的原文逐字引句
+    resolution: str = ""  # 回收说明（解答了什么核心问题）
 
 
 class SpatialRelationship(BaseModel):
@@ -140,6 +146,9 @@ class ChapterFact(BaseModel):
     chapter_id: int
     novel_id: str
     characters: list[CharacterFact] = []
+    # None = legacy extraction did not classify presence; [] = classified, nobody on scene.
+    # Keep characters broad for relationships/foreshadowing; this is live-scene attendance only.
+    present_characters: list[str] | None = None
     relationships: list[RelationshipFact] = []
     locations: list[LocationFact] = []
     spatial_relationships: list[SpatialRelationship] = []

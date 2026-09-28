@@ -21,7 +21,8 @@ async def get_foreshadowing(
     if not novel:
         raise NotFound("小说不存在")
 
-    items = await get_foreshadowing_list(novel_id)
+    # 第 0 章是蓝图规划，不是正文已埋下的伏笔；规划供写作上下文另行读取。
+    items = await get_foreshadowing_list(novel_id, include_planned=False)
 
     # 章节范围过滤：埋设(first_chapter)或回收(last_chapter)任一落在范围内即保留
     if chapter_start is not None:

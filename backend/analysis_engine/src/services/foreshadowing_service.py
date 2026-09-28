@@ -1,7 +1,8 @@
 """伏笔聚合：从 ChapterFact 汇总全书伏笔，标注状态与章节跨度。
 
 与 entity_aggregator 同源：按章读取 ChapterFact，按伏笔名聚合，
-状态随章节演进（最新章节的状态为准），待回收的排最前、埋得越久越靠前。
+状态随章节演进；自动「已收」至少需要更早正文中的同一伏笔提及。
+待回收的排最前、埋得越久越靠前。
 """
 
 
@@ -19,17 +20,18 @@ _FS_NAME_SUFFIXES = (
     "的秘密", "的真相", "的来历", "的结局", "的后续", "的影响", "的问题",
     "的进展", "的发展", "的身份", "的去向", "的归宿", "的约定", "的压力",
     "的后果", "的威胁", "之谜", "的谜团", "的身世", "的病情", "的争议",
-    "的后续发展", "的动向",
+    "的后续发展", "的动向", "的内容", "的线索", "的含义", "的指示",
 )
 _FS_NAME_PREFIXES = ("神秘的", "关于", "有关于")
 
 
-_fs_cache: dict[str, list[dict]] = {}
+_fs_cache: dict[tuple[str, bool], list[dict]] = {}
 
 
 def invalidate_fs_cache(novel_id: str) -> None:
     """分析完成/数据变化后调用：清伏笔聚合缓存。"""
-    _fs_cache.pop(novel_id, None)
+    _fs_cache.pop((novel_id, True), None)
+    _fs_cache.pop((novel_id, False), None)
 
 
 def _merge_fs_entry(entry: dict, other: dict, preserve_name: bool = False) -> None:
@@ -47,8 +49,18 @@ def _merge_fs_entry(entry: dict, other: dict, preserve_name: bool = False) -> No
         entry["status"] = "paid_off"
     if other.get("status") == "dropped" and entry.get("status") == "pending":
         entry["status"] = "dropped"
+    earlier, later = entry.get("first_written_chapter"), other.get("first_written_chapter")
+    if later is not None and (earlier is None or later < earlier):
+        entry["first_written_chapter"] = later
+    earlier, later = entry.get("last_payoff_chapter"), other.get("last_payoff_chapter")
+    if later is not None and (earlier is None or later > earlier):
+        entry["last_payoff_chapter"] = later
     if other.get("content") and not entry.get("content"):
         entry["content"] = other["content"]
+    if other.get("payoff_evidence") and not entry.get("payoff_evidence"):
+        entry["payoff_evidence"] = other["payoff_evidence"]
+    if other.get("resolution") and not entry.get("resolution"):
+        entry["resolution"] = other["resolution"]
     if other_first:
         entry["first_chapter"] = min(entry["first_chapter"], other_first)
     if other_last:
@@ -84,12 +96,16 @@ def _content_keywords(content: str) -> set[str]:
 
 
 def _jaccard(a: set[str], b: set[str]) -> float:
-    if not a or not b:
+    # 极短模板句（如“计划第1章埋下”）共享多数 2-gram，但并非同一伏笔。
+    # 名字归一化已覆盖短文本的确定性合并；模糊合并只处理有足够信息量的描述。
+    if len(a) < 8 or len(b) < 8:
         return 0.0
     return len(a & b) / len(a | b)
 
 
-async def get_foreshadowing_list(novel_id: str) -> list[dict]:
+async def get_foreshadowing_list(
+    novel_id: str, *, include_planned: bool = True, chapter_end: int | None = None,
+) -> list[dict]:
     """聚合全书伏笔，返回列表（待回收在前）。
 
     每条：{name, content, status, first_chapter, last_chapter, related, chapter_count}
@@ -99,12 +115,15 @@ async def get_foreshadowing_list(novel_id: str) -> list[dict]:
     1. 名字归一化（去"的秘密/的后续"等后缀、"萧炎的"等前缀）
     2. 归一化名包含关系（"三年之约"⊂"萧炎的三年之约"）
     3. content 2-gram Jaccard 相似度 ≥ 0.5 兜底合并
-    status 合并：paid_off 优先于 pending（任一变体标回收=已回收）。
+    status 合并：只有更早的已写章确有提及，后章 paid_off 才算自动回收；
+    第 0 章规划不算正文证据。同章首次提及即回收先保守显示 pending，
+    但若后章真正回收仍可升级。作者手动状态覆盖不受此门槛限制。
     """
-    if novel_id in _fs_cache:
-        return _fs_cache[novel_id]
+    cache_key = (novel_id, include_planned)
+    if chapter_end is None and cache_key in _fs_cache:
+        return _fs_cache[cache_key]
 
-    facts = await _load_chapter_facts(novel_id)
+    facts = await _load_chapter_facts(novel_id, chapter_end=chapter_end)
     if not facts:
         return []
 
@@ -112,16 +131,26 @@ async def get_foreshadowing_list(novel_id: str) -> list[dict]:
     items: list[dict] = []
     for fact in facts:
         ch = fact.chapter_id
+        if ch == 0 and not include_planned:
+            continue
         for fs in fact.foreshadowing:
             name = (fs.name or "").strip()
             if not name:
                 continue
+            status = fs.status or "pending"
+            norm = _normalize_fs_name(name)
+            source_ch = ch if ch > 0 and status != "dropped" else getattr(fs, "source_chapter", None)
             items.append({
                 "name": name,
-                "norm": _normalize_fs_name(name),
+                "norm": norm,
+                "canonical_id": f"{novel_id}:{source_ch or 0}:{norm}",
                 "content": fs.content or "",
-                "status": fs.status or "pending",
+                "status": status,
                 "chapter": ch,
+                "first_written_chapter": ch if ch > 0 and status != "dropped" else None,
+                "last_payoff_chapter": ch if ch > 0 and status == "paid_off" else None,
+                "payoff_evidence": getattr(fs, "payoff_evidence", "") or "",
+                "resolution": getattr(fs, "resolution", "") or "",
                 "related": fs.related or [],
             })
 
@@ -134,10 +163,15 @@ async def get_foreshadowing_list(novel_id: str) -> list[dict]:
             agg[key] = entry = {
                 "name": it["name"],
                 "norm": it["norm"],
+                "canonical_id": it["canonical_id"],
                 "content": it["content"],
                 "status": it["status"],
                 "first_chapter": it["chapter"],
                 "last_chapter": it["chapter"],
+                "first_written_chapter": it["first_written_chapter"],
+                "last_payoff_chapter": it["last_payoff_chapter"],
+                "payoff_evidence": it["payoff_evidence"],
+                "resolution": it["resolution"],
                 "related": set(it["related"]),
                 "chapter_count": 1,
                 "contents": [it["content"]],
@@ -178,12 +212,31 @@ async def get_foreshadowing_list(novel_id: str) -> list[dict]:
 
     result: list[dict] = []
     for e in final:
+        status = e["status"]
+        first, payoff = e["first_written_chapter"], e["last_payoff_chapter"]
+        source_chapter = first if first is not None else (e["first_chapter"] if e["first_chapter"] > 0 else None)
+        canonical_id = f"{novel_id}:{source_chapter or 0}:{e['norm']}"
+
+        # 契约约束：
+        # 1. 只有更早正文（first < payoff）明确埋下，后章 paid_off 才算自动回收
+        # 2. 同章首提或来源章 >= 回收章一律保守降级为 pending，防止误收
+        if status == "paid_off":
+            if first is None or payoff is None or first >= payoff:
+                status = "pending"
+
         result.append({
             "name": e["name"],
+            "canonical_name": e["norm"],
+            "canonical_id": canonical_id,
+            "source_chapter": source_chapter,
             "content": e["content"],
-            "status": e["status"],
+            "status": status,
             "first_chapter": e["first_chapter"],
             "last_chapter": e["last_chapter"],
+            "first_written_chapter": e["first_written_chapter"],
+            "last_payoff_chapter": e["last_payoff_chapter"],
+            "payoff_evidence": e.get("payoff_evidence", ""),
+            "resolution": e.get("resolution", ""),
             "related": sorted(e["related"]),
             "chapter_count": e["chapter_count"],
         })
@@ -204,8 +257,11 @@ async def get_foreshadowing_list(novel_id: str) -> list[dict]:
         for item in result:
             if item["name"] in manual:
                 item["status"] = manual[item["name"]]
+            elif item.get("canonical_id") and item["canonical_id"] in manual:
+                item["status"] = manual[item["canonical_id"]]
 
     # 待回收排最前（最需要提醒），同状态埋得越久越靠前
     result.sort(key=lambda e: (0 if e["status"] == "pending" else 1, -e["last_chapter"]))
-    _fs_cache[novel_id] = result
+    if chapter_end is None:
+        _fs_cache[cache_key] = result
     return result
