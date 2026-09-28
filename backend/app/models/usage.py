@@ -37,6 +37,11 @@ class UsageLog(Base):
     chapter_id: Mapped[int | None] = mapped_column(
         ForeignKey("chapters.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    story_id: Mapped[int | None] = mapped_column(
+        ForeignKey("stories.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # 章节尚未创建时暂存章号；正文落库时原子回填 chapter_id 并清空本列。
+    pending_chapter_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cost_estimate_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     # 「这次调用在干什么」：draft / revise / check / assist / chat（见 usage_tracker.usage_purpose）。
@@ -55,3 +60,4 @@ class UsageLog(Base):
 
 # 高频查询：当日某用户的用量
 Index("ix_usage_logs_user_kind_created", UsageLog.user_id, UsageLog.kind, UsageLog.created_at)
+Index("ix_usage_logs_story_pending_chapter", UsageLog.story_id, UsageLog.pending_chapter_number)

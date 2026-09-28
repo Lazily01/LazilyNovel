@@ -16,6 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -46,9 +47,46 @@ def _validate_prod_settings() -> None:
         raise RuntimeError("prod 配置校验失败:\n  - " + "\n  - ".join(errors))
 
 
+@contextlib.contextmanager
+def _single_backend_instance():
+    """Keep the current in-process task runners exclusive to one backend instance."""
+    if settings.app_env == "test" or settings.is_sqlite:
+        yield
+        return
+
+    from app.core.database import engine
+
+    # ponytail: 当前任务循环/暂停信号驻留在进程内；多实例需先改成分布式租约与写入隔离。
+    lock_args = {"namespace": 1279348300, "instance": 1}
+    connection = engine.connect()
+    acquired = False
+    try:
+        acquired = bool(connection.execute(
+            text("SELECT pg_try_advisory_lock(:namespace, :instance)"), lock_args,
+        ).scalar_one())
+        connection.commit()  # 会话级锁在事务结束后仍保留，直到显式解锁/连接断开。
+        if not acquired:
+            raise RuntimeError(
+                "同一数据库已有后端实例在运行；当前分析任务只支持单实例。"
+                "请先停止旧实例，再启动新实例。"
+            )
+        yield
+    finally:
+        if acquired:
+            try:
+                connection.execute(
+                    text("SELECT pg_advisory_unlock(:namespace, :instance)"), lock_args,
+                )
+                connection.commit()
+            except SQLAlchemyError:
+                logger.warning("后端实例锁释放失败，数据库连接关闭后将自动释放", exc_info=True)
+        connection.close()
+
+
 @contextlib.asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+async def _lifespan_body(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("starting up env=%s db=%s", settings.app_env, settings.database_url.split("@")[-1])
+    app.state.analysis_initialized = False
 
     # 登记主事件循环：sync 路由（线程池）里的 spawn 跨线程提交到这里
     from app.core.background import register_main_loop
@@ -97,6 +135,39 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         reap_stale_jobs()
     except Exception as exc:  # noqa: BLE001 回收失败不得阻塞启动
         logger.warning("生成任务回收跳过: %s", exc)
+
+    # 短剧骨架同类回收：骨架生成也挂在进程里，重启后 pending 行永远停在低进度，
+    # 前端轮询永远转圈（generation_jobs 回收覆盖不到 script_outlines 表）。
+    try:
+        from app.services.script_service import reap_stale_script_outlines
+
+        reaped_scripts = reap_stale_script_outlines()
+        if reaped_scripts:
+            logger.warning("短剧骨架僵尸回收：%s 行改判 failed", reaped_scripts)
+    except Exception as exc:  # noqa: BLE001 回收失败不得阻塞启动
+        logger.warning("短剧骨架回收跳过: %s", exc)
+
+    # 对话轮次在服务端运行，进程崩溃后不能自动重放可能已落库的写章动作。
+    # 仅将过期心跳标为中断；仍活着的其它 worker 心跳不受影响。
+    turn_reaper: asyncio.Task[None] | None = None
+    try:
+        from app.services.conversation_turns import reap_stale_turns
+
+        reap_stale_turns()
+
+        async def _reap_conversation_turns_periodically() -> None:
+            # 崩溃后立即重启时，上一进程的心跳尚未超时；只在启动时查一次会
+            # 留下永久 running，既误导界面也挡住新一轮提交。
+            while True:
+                await asyncio.sleep(10)
+                try:
+                    await asyncio.to_thread(reap_stale_turns)
+                except Exception as exc:  # noqa: BLE001 定期巡检不能影响主服务
+                    logger.warning("对话任务定期回收失败: %s", exc)
+
+        turn_reaper = asyncio.create_task(_reap_conversation_turns_periodically())
+    except Exception as exc:  # noqa: BLE001 回收失败不阻塞启动
+        logger.warning("对话任务回收跳过: %s", exc)
 
     # 任务面板（.tasks/*.json）里的僵尸：任务协程活在进程内的 asyncio loop 里，
     # 新进程里没有一个还活着，所以任何非终态都要改判失败。现网 35 个任务文件里
@@ -157,7 +228,26 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
             from src.db.analysis_task_store import recover_stale_tasks
 
-            await recover_stale_tasks()
+            stale_task_ids = await recover_stale_tasks()
+            try:
+                from app.services.memory_facts import recover_interrupted_fact_syncs
+
+                pending_count = await recover_interrupted_fact_syncs()
+                if pending_count:
+                    logger.warning("启动检查到待恢复章节事实：%s 章", pending_count)
+            except Exception as exc:  # noqa: BLE001 恢复失败不阻塞写作入口
+                logger.warning("章节事实恢复跳过: %s", exc)
+            # 旧事实清理必须先于续跑：否则恢复的任务可能刚写入新事实，就被清理扫描删掉。
+            if stale_task_ids:
+                from app.services.memory_facts import resume_fact_extraction
+
+                for task_id in stale_task_ids:
+                    try:
+                        if not await resume_fact_extraction(task_id):
+                            logger.warning("中断分析任务未能自动恢复 task=%s", task_id)
+                    except Exception as exc:  # noqa: BLE001 逐任务恢复，不让一个失败挡住其它任务
+                        logger.warning("中断分析任务恢复失败 task=%s: %s", task_id, exc)
+        app.state.analysis_initialized = True
         logger.info("作品分析引擎初始化完成")
     except Exception as exc:
         logger.warning("作品分析引擎初始化失败（分析功能不可用）: %s", exc)
@@ -183,10 +273,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         yield
     finally:
+        if turn_reaper is not None:
+            turn_reaper.cancel()
+            await asyncio.gather(turn_reaper, return_exceptions=True)
         from app.core.background import drain_background_tasks
 
         await drain_background_tasks()
         logger.info("shutting down")
+
+
+@contextlib.asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    with _single_backend_instance():
+        async with _lifespan_body(app):
+            yield
 
 
 app = FastAPI(
@@ -354,6 +454,8 @@ app.mount(
 # 方向 A：作品分析引擎（提取/关系图/地图/时间线/百科/问答/伏笔/一致性/场景）
 # 已从独立子应用并入主应用路由，统一前缀 /api/analysis。
 # 结构化数据在主应用 Postgres 的 analyzer_* 表，向量在 Postgres pgvector。
+# 开发模式只监控 app/；修改 analysis_engine/ 后需在无运行任务时重启服务才能载入新代码。
+ANALYSIS_ROUTES_READY = False
 try:
     from app.core.analysis_engine import ensure_analysis_engine_importable
 
@@ -411,6 +513,7 @@ try:
         from app.deps import get_current_user
 
         app.include_router(_r, prefix="/api/analysis", dependencies=[Depends(get_current_user)])
+    ANALYSIS_ROUTES_READY = True
     logger.info("作品分析引擎路由已并入 /api/analysis")
 except Exception as exc:
     logger.warning("作品分析引擎路由并入失败: %s", exc)
@@ -425,7 +528,7 @@ def healthz():
 
 @app.get("/readyz", include_in_schema=False)
 def readyz():
-    """readiness：数据库可访问 + storage 目录可写时才认为就绪。"""
+    """readiness：数据库、存储和作品分析能力均可用才认为就绪。"""
     from sqlalchemy import text
 
     from app.core.database import SessionLocal
@@ -448,6 +551,12 @@ def readyz():
             overall = False
     except Exception:  # noqa: BLE001
         checks["storage"] = False
+        overall = False
+
+    checks["analysis"] = ANALYSIS_ROUTES_READY and bool(
+        getattr(app.state, "analysis_initialized", False)
+    )
+    if not checks["analysis"]:
         overall = False
 
     return JSONResponse(status_code=200 if overall else 503, content={"ok": overall, "checks": checks})

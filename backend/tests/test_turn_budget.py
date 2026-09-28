@@ -12,6 +12,9 @@ from app.services.conversation_tools.writing._guard import (
     MAX_CHECKS_PER_TURN,
     MAX_REVISES_PER_TURN,
     MAX_REWRITES_PER_TURN,
+    MAX_AUDIT_READS_PER_TURN,
+    MAX_CROSS_CHAPTER_EDIT_READS_PER_TURN,
+    MAX_READS_PER_TURN,
     _turn_budget_refusal,
 )
 
@@ -66,3 +69,40 @@ def test_rewrite_budget_closes_the_revise_detour():
     assert _turn_budget_refusal(d, "rewrite") is None      # 修订耗尽≠重写被封
     assert _turn_budget_refusal(d, "rewrite") is not None  # 但重写只有 1 发
     assert MAX_REWRITES_PER_TURN == 1
+
+
+def test_explicit_cross_chapter_audit_can_read_multiple_chapters():
+    d = _deps()
+    d.user_message = "只读不改，请对照第1章和第4章的车票原句"
+    for _ in range(MAX_AUDIT_READS_PER_TURN):
+        assert _turn_budget_refusal(d, "read") is None
+    assert _turn_budget_refusal(d, "read") is not None
+
+
+def test_ordinary_writing_still_has_one_read_budget():
+    d = _deps()
+    d.user_message = "请写第5章，先看看上一章结尾"
+    for _ in range(MAX_READS_PER_TURN):
+        assert _turn_budget_refusal(d, "read") is None
+    assert _turn_budget_refusal(d, "read") is not None
+
+
+def test_explicit_cross_chapter_revision_can_read_target_and_two_prior_chapters():
+    d = _deps()
+    # QA131 会话129 turn21 的实际意图：目标章与两章前文同轮并发读取。
+    d.user_message = "请先完整读取第3章正文、章纲和前两章必要事实，再仅修订第3章，不新建章节。"
+    for _ in range(MAX_CROSS_CHAPTER_EDIT_READS_PER_TURN):
+        assert _turn_budget_refusal(d, "read") is None
+    refusal = _turn_budget_refusal(d, "read")
+    assert refusal is not None
+    assert f"上限 {MAX_CROSS_CHAPTER_EDIT_READS_PER_TURN} 次" in refusal
+    assert d.turn_reads_used == MAX_CROSS_CHAPTER_EDIT_READS_PER_TURN
+    assert _turn_budget_refusal(d, "revise") is None
+    assert _turn_budget_refusal(d, "check") is None
+
+
+def test_revising_one_chapter_does_not_unlock_multi_chapter_reading():
+    d = _deps()
+    d.user_message = "请修订第3章，先看一下本章原稿。"
+    assert _turn_budget_refusal(d, "read") is None
+    assert _turn_budget_refusal(d, "read") is not None
