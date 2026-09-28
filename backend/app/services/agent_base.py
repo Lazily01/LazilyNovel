@@ -223,7 +223,9 @@ async def stream_agent(
                     yield {
                         "type": "tool_result",
                         "name": tool_name,
-                        "content": str(content)[:400],
+                        # 普通工具只展示摘要；检测报告要完整交给前端工件。
+                        # 否则报告写「7 处问题」却只露前三条，作者无从核对。
+                        "content": content[:4000 if tool_name in ("check_chapter", "check_appeal") else 400],
                         "failed": failed,
                     }
                 elif name == "PartStartEvent":

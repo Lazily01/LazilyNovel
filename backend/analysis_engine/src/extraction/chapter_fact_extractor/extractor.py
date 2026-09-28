@@ -48,6 +48,7 @@ class ChapterFactExtractor:
             f"## 第 {chapter_id} 章{segment_hint}\n\n{chapter_text}\n\n"
             "【关键要求】\n"
             "1. characters：宁多勿漏！包含所有有名字或固定称呼的人物。种族/物种名称作为称呼且有具体行为的角色也算（如赤尻马猴、通背猿猴）\n"
+            "1a. present_characters：只列本章现实时线中亲自行动、说话或被现场看见的人物，名字必须来自 characters；仅被提及、回忆、引语、转述往事或作为物品所属者的人不在场。例如拿着哥哥旧票、别人讲述哥哥往事，哥哥可进 characters，但不得进 present_characters；无人实际出场则填 []\n"
             "2. relationships：任何两个人物有互动或提及关系都必须提取，evidence 引用原文。命令/差遣/听令也是关系\n"
             "3. locations：宁多勿漏！所有具体地名都必须提取，即使只被简短提及也不可跳过\n"
             "4. events：每个事件的 participants 列出参与者姓名，location 填写地点，都不可为空\n"
@@ -55,7 +56,8 @@ class ChapterFactExtractor:
             "6. world_declarations：当文中有世界宏观结构描述时必须提取（区域划分region_division、区域方位region_position、空间层layer_exists如天界/地府/海底、传送通道portal），没有则输出空列表\n"
             "7. new_concepts：功法、丹药、修炼体系、世界观规则等首次出现或有详细介绍的概念，definition 必须详细（2-5句话）\n"
             "8. foreshadowing：⚠️必须认真提取本章埋下的伏笔/悬念/预言/反常细节（如神秘物件、意味深长的话、反常行为）。每章通常有1-3条。没有才输出空数组。status: pending=刚埋下/paid_off=本章回收了前文伏笔\n"
-            "9. 只提取原文明确出现的内容，禁止编造\n"
+            "9. item_events：同名但不同实物分别提取，description 写清各自来历、取得时间、状态与存放位置；重要的回忆物品不能漏掉\n"
+            "10. 只提取原文明确出现的内容，禁止编造\n"
         )
 
     async def extract(
@@ -349,4 +351,3 @@ class ChapterFactExtractor:
         apply_deterministic_fixes(fact, source_text)
 
         return fact, usage
-

@@ -60,7 +60,7 @@ class TaskControlMixin:
 
         task_id = str(uuid.uuid4())
         existing = await analysis_task_store.create_task_if_idle(
-            task_id, novel_id, chapter_start, chapter_end
+            task_id, novel_id, chapter_start, chapter_end, force=force
         )
         if existing:
             raise ValueError(f"Novel {novel_id} already has an active task: {existing['id']}")
@@ -95,7 +95,10 @@ class TaskControlMixin:
             # 不 +1，依赖主循环「跳过已完成章节」逻辑：首章未完成则重做，已完成则跳过。
             resume_from = task["current_chapter"]
             chapter_end = task["chapter_end"]
-            spawn(self._run_loop(task_id, novel_id, resume_from, chapter_end),
+            spawn(self._run_loop(
+                task_id, novel_id, resume_from, chapter_end,
+                task_chapter_start=task["chapter_start"],
+            ),
                   name=f"analysis-resume-{task_id[:8]}")
 
     async def pause(self, task_id: str) -> None:

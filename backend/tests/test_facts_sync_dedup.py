@@ -71,6 +71,7 @@ def env(monkeypatch):
     from app.core import background
     from app.services import memory_facts
     from src.db import analysis_task_store, chapter_store
+    from src.services import embedding_service
     from shared.models.story import Story
 
     Base.metadata.create_all(bind=engine)
@@ -101,6 +102,8 @@ def env(monkeypatch):
         "task": {"status": "completed", "chapter_start": 1, "chapter_end": 1},
         "analysis_status": "completed",
         "pending_marks": [],
+        "deleted_facts": [],
+        "deleted_embeddings": [],
     }
 
     async def fake_start(_story_id, chapter_start=None, chapter_end=None, force=False):
@@ -119,6 +122,13 @@ def env(monkeypatch):
     async def fake_update_status(novel_id, chapter_number, status):
         state["pending_marks"].append((novel_id, chapter_number, status))
 
+    async def fake_delete_facts(novel_id, chapter_numbers):
+        state["deleted_facts"].append((novel_id, chapter_numbers))
+        return 1
+
+    async def fake_delete_embedding(novel_id, chapter_number):
+        state["deleted_embeddings"].append((novel_id, chapter_number))
+
     def fake_spawn(coro, name=None):
         spawned.append((name, coro))
 
@@ -127,6 +137,8 @@ def env(monkeypatch):
     monkeypatch.setattr(memory_facts, "get_extraction_task", fake_task)
     monkeypatch.setattr(background, "spawn", fake_spawn)
     monkeypatch.setattr(chapter_store, "get_chapter_content", fake_chapter_content)
+    monkeypatch.setattr(chapter_store, "delete_chapter_facts", fake_delete_facts)
+    monkeypatch.setattr(embedding_service, "delete_chapter_vectors", fake_delete_embedding)
     monkeypatch.setattr(analysis_task_store, "update_chapter_analysis_status", fake_update_status)
 
     e = Env(story_id, chapter_id, started, spawned, state)
@@ -141,6 +153,9 @@ def env(monkeypatch):
 
 def test_first_save_extracts_once_and_records_bookkeeping(env):
     env.save("<p>第一章正文。</p>")
+    from shared.models.chapter import FACTS_SYNC_PENDING_HASH
+
+    assert env.bookkeeping() == (FACTS_SYNC_PENDING_HASH, None)
     env.drain()
 
     assert len(env.started) == 1, "首次保存应起一次抽取"
@@ -149,15 +164,68 @@ def test_first_save_extracts_once_and_records_bookkeeping(env):
     assert recorded_hash and recorded_task == "task-1", "应记下「这一版已交给 task-1」"
 
 
+def test_first_save_is_recovered_if_process_stops_before_background_sync(env):
+    from app.services.memory_facts import recover_interrupted_fact_syncs
+
+    env.save("<p>第一章正文。</p>")
+    env.drop()  # commit 已完成，但后台协程一次也没执行
+
+    assert asyncio.run(recover_interrupted_fact_syncs()) == 1
+    assert env.started == [(1, 1, True)]
+    assert env.bookkeeping()[1] == "task-1"
+
+
+def test_memory_status_does_not_claim_blank_pending_or_edited_chapter_is_synced(env, monkeypatch):
+    from app.services import memory_facts
+    from app.services.memory_facts import get_memory_status
+    from shared.models.analyzer import AnalyzerAnalysisTask, AnalyzerNovel
+    from src.db import analysis_task_store, chapter_store
+    from src.services import entity_aggregator, foreshadowing_service
+
+    async def completed_chapters(_novel_id):
+        return [{"chapter_num": 1, "analysis_status": "completed"}]
+
+    async def no_entities(_novel_id):
+        return []
+
+    async def no_latest(_novel_id):
+        return None
+
+    monkeypatch.setattr(chapter_store, "list_chapters", completed_chapters)
+    monkeypatch.setattr(entity_aggregator, "get_all_entities", no_entities)
+    monkeypatch.setattr(foreshadowing_service, "get_foreshadowing_list", no_entities)
+    monkeypatch.setattr(analysis_task_store, "get_latest_task", no_latest)
+    monkeypatch.setattr(memory_facts, "_get_running_task", no_latest)
+
+    assert asyncio.run(get_memory_status(env.story_id))["synced_chapter_numbers"] == []
+    env.save("<p>首次正文。</p>")
+    assert asyncio.run(get_memory_status(env.story_id))["synced_chapter_numbers"] == []
+    env.drain()
+
+    with SessionLocal() as db:
+        db.add(AnalyzerNovel(id=str(env.story_id), story_id=env.story_id, title=TITLE))
+        db.add(AnalyzerAnalysisTask(
+            id="task-1", novel_id=str(env.story_id), status="completed",
+            chapter_start=1, chapter_end=1,
+        ))
+        db.commit()
+    assert asyncio.run(get_memory_status(env.story_id))["synced_chapter_numbers"] == [1]
+
+    env.save("<p>改过的正文。</p>")
+    assert asyncio.run(get_memory_status(env.story_id))["synced_chapter_numbers"] == []
+
+
 def test_saving_same_content_again_does_not_extract(env):
     """回归主体：连点保存 / 自动保存不该再掏一次 12~36s 的抽取。"""
     env.save("<p>第一章正文。</p>")
     env.drain()
     assert len(env.started) == 1
+    cleared_before_repeat = list(env.state["deleted_facts"])
 
     env.save("<p>第一章正文。</p>")
     env.drain()
     assert len(env.started) == 1, "内容没变不该重抽（旧行为：每次保存都抽）"
+    assert env.state["deleted_facts"] == cleared_before_repeat
 
 
 def test_html_reserialization_alone_is_not_a_content_change(env):
@@ -173,10 +241,31 @@ def test_html_reserialization_alone_is_not_a_content_change(env):
 def test_editing_content_extracts_again(env):
     env.save("<p>第一章正文。</p>")
     env.drain()
+    initial_clears = len(env.state["deleted_facts"])
 
     env.save("<p>第一章正文，改了。</p>")
     env.drain()
     assert len(env.started) == 2, "正文真的变了就必须重抽（图谱要跟着更新）"
+    assert env.state["deleted_facts"][initial_clears:] == [(str(env.story_id), [1])]
+    assert env.state["deleted_embeddings"][initial_clears:] == [(str(env.story_id), 1)]
+
+
+def test_restart_recovers_save_committed_before_background_sync(env):
+    """服务在正文 commit 后、spawn 的同步任务运行前退出。"""
+    from app.services.memory_facts import recover_interrupted_fact_syncs
+
+    env.save("<p>第一章正文。</p>")
+    env.drain()
+    initial_clears = len(env.state["deleted_facts"])
+    with SessionLocal() as db:
+        chapter = db.get(Chapter, env.chapter_id)
+        chapter.novel_content = "<p>重启前的新正文。</p>"
+        db.commit()
+
+    assert asyncio.run(recover_interrupted_fact_syncs()) == 1
+    assert len(env.started) == 2
+    assert env.state["deleted_facts"][initial_clears:] == [(str(env.story_id), [1])]
+    assert env.bookkeeping()[1] == "task-2"
 
 
 def test_failed_previous_task_is_not_trusted(env):
@@ -219,6 +308,78 @@ def test_blank_chapter_is_never_extracted(env):
     env.drain()
     assert env.started == []
     assert env.bookkeeping() == (None, None)
+
+
+def test_clearing_chapter_removes_old_facts_and_allows_reextract(env):
+    env.save("<p>第一章正文。</p>")
+    env.drain()
+    assert len(env.started) == 1
+    initial_clears = len(env.state["deleted_facts"])
+
+    response = env.client.put(
+        f"/api/chapters/{env.chapter_id}/content",
+        json={"novel_content": "", "allow_blank": True},
+    )
+    assert response.status_code == 200, response.text
+    env.drain()
+    assert env.state["deleted_facts"][initial_clears:] == [(str(env.story_id), [1])]
+    assert env.state["deleted_embeddings"][initial_clears:] == [(str(env.story_id), 1)]
+    assert env.bookkeeping() == (None, None)
+
+    env.save("<p>第一章正文。</p>")
+    env.drain()
+    assert len(env.started) == 2, "清空后重写原文也必须重新抽取"
+
+
+def test_clearing_during_extraction_cleans_again_after_task_finishes(env):
+    env.save("<p>第一章正文。</p>")
+    env.drain()
+    initial_clears = len(env.state["deleted_facts"])
+    env.state["active"] = {"task_id": "running-task"}
+
+    response = env.client.put(
+        f"/api/chapters/{env.chapter_id}/content",
+        json={"novel_content": "", "allow_blank": True},
+    )
+    assert response.status_code == 200, response.text
+    env.drain()
+    assert len(env.state["deleted_facts"]) == initial_clears + 1
+    assert [name for name, _ in env.spawned] == ["deferred-clear-facts-1"]
+
+    env.state["active"] = None
+    real_sleep = asyncio.sleep
+    monkey_ctx = pytest.MonkeyPatch()
+    monkey_ctx.setattr(asyncio, "sleep", lambda _s: real_sleep(0))
+    try:
+        env.drain()
+    finally:
+        monkey_ctx.undo()
+    assert len(env.state["deleted_facts"]) == initial_clears + 2
+    assert env.bookkeeping() == (None, None)
+
+
+def test_edit_during_extraction_cleans_late_vectors_before_new_task(env):
+    env.save("<p>旧正文。</p>")
+    env.drain()
+    initial_clears = len(env.state["deleted_embeddings"])
+    env.state["active"] = {"task_id": "running-task"}
+
+    env.save("<p>新版正文。</p>")
+    env.drain()
+    assert len(env.state["deleted_embeddings"]) == initial_clears + 1
+    assert len(env.started) == 1
+
+    env.state["active"] = None
+    real_sleep = asyncio.sleep
+    monkey_ctx = pytest.MonkeyPatch()
+    monkey_ctx.setattr(asyncio, "sleep", lambda _s: real_sleep(0))
+    try:
+        env.drain()
+    finally:
+        monkey_ctx.undo()
+
+    assert len(env.state["deleted_embeddings"]) == initial_clears + 2
+    assert len(env.started) == 2
 
 
 def test_active_task_defers_then_self_heals(env):

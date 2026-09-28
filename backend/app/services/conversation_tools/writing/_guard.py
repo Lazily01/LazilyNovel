@@ -4,6 +4,7 @@ from __future__ import annotations
 from shared.models.chapter import Chapter
 
 import time as _time
+import re
 
 
 def _next_chapter_number(db, story_id: int) -> int:
@@ -56,6 +57,10 @@ MAX_REWRITES_PER_TURN = 1
 # agent 逐章读了 5 次前文（每次一个完整往返 ≈20s），而写章工具的上下文里
 # 已经有上一章结尾与锚点 —— 这是纯重复劳动，砍掉即省 ~100s/章。
 MAX_READS_PER_TURN = 1
+# 作者明确要求跨章修稿：目标章 + 最多 3 章前文，仍比纯只读审计更紧。
+MAX_CROSS_CHAPTER_EDIT_READS_PER_TURN = 4
+# 作者明确要求跨章核对时，1 次检索不足以取得两章原文；仍设硬顶防无限逐章读取。
+MAX_AUDIT_READS_PER_TURN = 8
 # 连写上限：一轮最多写几章（「连写 3 章」这类请求的护栏）
 MAX_WRITES_PER_TURN = 5
 
@@ -65,6 +70,21 @@ _TURN_BUDGET_FIELD = {
     "rewrite": ("turn_rewrites_used", MAX_REWRITES_PER_TURN, "整章重写"),
     "read": ("turn_reads_used", MAX_READS_PER_TURN, "读前文"),
 }
+
+_CROSS_CHAPTER_SCOPE = re.compile(
+    r"前[两二三四五六七八九十\d]+章|前几章|多章|跨章|全书|"
+    r"第[一二三四五六七八九十\d]+章.{0,30}第[一二三四五六七八九十\d]+章"
+)
+_READ_INTENT = ("读取", "读", "核对", "核查", "对照", "比对", "检索", "查阅", "回看", "参考", "参照")
+_EDIT_INTENT = ("修订", "修改", "修第", "改第", "重写", "改写", "润色", "纠正", "续写", "写第", "生成第")
+
+
+def _cross_chapter_edit_request(message: str) -> bool:
+    return bool(
+        _CROSS_CHAPTER_SCOPE.search(message)
+        and any(word in message for word in _READ_INTENT)
+        and any(word in message for word in _EDIT_INTENT)
+    )
 
 
 def _same_chapter_write_refusal(deps, chapter_number: int) -> str | None:
@@ -78,9 +98,10 @@ def _same_chapter_write_refusal(deps, chapter_number: int) -> str | None:
     if used is None:
         deps.turn_written_chapters = []
         used = deps.turn_written_chapters
-    if len(used) >= MAX_WRITES_PER_TURN:
+    limit = min(max(int(getattr(deps, "turn_write_limit", MAX_WRITES_PER_TURN)), 1), 10)
+    if len(used) >= limit:
         return (
-            f"本轮已连写 {len(used)} 章（上限 {MAX_WRITES_PER_TURN} 章，防一次跑太久无反馈）。"
+            f"本轮已连写 {len(used)} 章（上限 {limit} 章，防一次跑太久无反馈）。"
             "请先把这几章交给作者看，作者说继续再写下一批。"
         )
     if chapter_number in used:
@@ -126,14 +147,30 @@ def _chapter_has_text(story_id: int, chapter_number: int) -> bool:
 def _turn_budget_refusal(deps, kind: str) -> str | None:
     """每轮预算记账：None=放行；str=拒绝理由（工具直接返回给 agent）。
 
-    kind: "check"（检查类工具）| "revise"（自主修订）| "rewrite"（整章重写）。
+    kind: "check"（检查类工具）| "revise"（自主修订）| "rewrite"（整章重写）| "read"（前文读取）。
     其他值一律 ValueError —— 调用点打错字必须炸出来，不能静默滑进默认分支。
     """
     if kind not in _TURN_BUDGET_FIELD:
         raise ValueError(f"未知预算类型: {kind!r}")
     field, limit, label = _TURN_BUDGET_FIELD[kind]
+    if kind == "read":
+        message = str(getattr(deps, "user_message", "") or "")
+        if _cross_chapter_edit_request(message):
+            limit = MAX_CROSS_CHAPTER_EDIT_READS_PER_TURN
+        # 纯只读跨章审计可读更多；普通写章/单章修订仍只读 1 次。
+        elif (
+            ("章" in message or "全书" in message)
+            and any(word in message for word in ("只读", "核对", "核查", "对照", "比对", "逐章", "检索", "读取"))
+            and not any(word in message for word in ("写第", "续写", "生成第", "重写", "改写", "修订", "润色"))
+        ):
+            limit = MAX_AUDIT_READS_PER_TURN
     used = getattr(deps, field, 0)
     if used >= limit:
+        if kind == "read":
+            return (
+                f"本轮的{label}预算已用完（每轮上限 {limit} 次）。"
+                "请用已读章节完成核对；若还需更多前文，请说明未读范围并请作者分轮继续。"
+            )
         return (
             f"本轮的{label}预算已用完（每轮上限 {limit} 次，防「修→检→再修」死循环）。"
             "请把已发现的问题如实汇总给作者，由作者决定下一步；不要自行继续打磨。"
@@ -158,7 +195,7 @@ def _is_blank_chapter(content: str | None) -> bool:
 # 否则返回说明。这样「一章要跑几个 LLM 调用」由作者的意图决定，不由 agent 的
 # 心情决定。
 _USER_INTENT_HINTS = (
-    "检查", "自检", "验收", "规划", "节拍", "看看", "看一下", "查一下", "复核", "审",
+    "检查", "自检", "验收", "规划", "节拍", "看看", "看一下", "查一下", "核查", "复核", "审",
 )
 
 

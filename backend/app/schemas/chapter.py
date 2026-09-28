@@ -54,7 +54,9 @@ class ChapterUpdate(BaseModel):
 
 class ChapterReorderItem(BaseModel):
     id: int
-    volume_id: int
+    # 可空：导入的小说章节不强制挂卷（volume_id=NULL），拖拽排序同样要能用。
+    # 必填 int 会让导入书在 UI 拖拽排序必然 422（2026-09-27 地毯式搜查抓到）。
+    volume_id: int | None
     chapter_number: int
 
 

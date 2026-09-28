@@ -67,6 +67,7 @@ class WritingContextResponse(BaseModel):
     chapter_title: str
     recent_chapters: list[RecentChapterOut] = Field(default_factory=list)
     current_characters: list[CurrentCharacterOut] = Field(default_factory=list)
+    current_characters_known: bool = False
     pending_foreshadowing: list[PendingForeshadowingOut] = Field(default_factory=list)
 
 
@@ -132,8 +133,15 @@ async def chapter_writing_context(
     )
 
     # 图谱数据（world_state 带 60s 缓存，避免每次切章重复检索）
-    state = await memory_facts.get_story_world_state(chapter.story_id)
-    characters = pick_current_characters(chapter.novel_content, state.get("characters") or [])
+    state = await memory_facts.get_story_world_state(
+        chapter.story_id,
+        chapter_end=chapter.chapter_number,
+        include_planned_foreshadowing=False,
+    )
+    present_names = await memory_facts.get_explicit_chapter_presence(
+        chapter.story_id, chapter.chapter_number or 0,
+    )
+    characters = pick_current_characters(state.get("characters") or [], present_names)
     foreshadowing = annotate_foreshadowing_age(
         state.get("foreshadowing") or [],
         chapter.chapter_number or 0,
@@ -144,6 +152,7 @@ async def chapter_writing_context(
         chapter_title=chapter.title or f"第{chapter.chapter_number}章",
         recent_chapters=[RecentChapterOut(**r) for r in recent],
         current_characters=[CurrentCharacterOut(**c) for c in characters],
+        current_characters_known=present_names is not None,
         pending_foreshadowing=[PendingForeshadowingOut(**f) for f in foreshadowing],
     )
 

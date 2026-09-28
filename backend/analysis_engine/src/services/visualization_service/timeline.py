@@ -11,7 +11,9 @@ from .graph import _load_facts_in_range
 async def get_timeline_data(
     novel_id: str, chapter_start: int, chapter_end: int
 ) -> dict:
-    facts = await _load_facts_in_range(novel_id, chapter_start, chapter_end)
+    # 图谱加载器会附带第 0 章规划种子；时间线只展示已写正文中发生的事。
+    loaded_facts = await _load_facts_in_range(novel_id, chapter_start, chapter_end)
+    facts = [fact for fact in loaded_facts if fact.chapter_id > 0]
 
     events: list[dict] = []
     swimlanes: dict[str, list[int]] = defaultdict(list)
@@ -51,6 +53,12 @@ async def get_timeline_data(
 
     # ── Pre-compute relationship history for change detection ──
     prev_relations: dict[tuple[str, str], str] = {}  # (a, b) → last relation_type
+    for fact in loaded_facts:
+        if fact.chapter_id != 0:
+            continue
+        for rel in fact.relationships:
+            key = (min(rel.person_a, rel.person_b), max(rel.person_a, rel.person_b))
+            prev_relations[key] = rel.relation_type
 
     # ── Load scene data for emotional_tone linking ──
     from src.db import chapter_fact_store
@@ -145,7 +153,6 @@ async def get_timeline_data(
                      [rel.person_a, rel.person_b], None, ch)
 
     # ── Compute suggested defaults ──
-    total = len(events)
     suggested_hidden_types = ["角色登场", "物品交接"]
     suggested_min_swimlane = 5 if len(swimlanes) > 100 else 3 if len(swimlanes) > 30 else 1
 

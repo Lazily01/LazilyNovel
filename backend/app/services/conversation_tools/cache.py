@@ -31,6 +31,6 @@ def _invalidate_story_cache(story_id: int) -> None:
 
 
 # ─── 检索工具 ─────────────────────────────────────────
-_BEATS_CACHE: dict[tuple[int, int], tuple[float, str]] = {}
+_BEATS_CACHE: dict[tuple[int, int, str, tuple[str, ...]], tuple[float, str]] = {}
 _CACHE_TTL_SECONDS = 300
 _TOOL_CACHE: dict[str, tuple[float, str]] = {}

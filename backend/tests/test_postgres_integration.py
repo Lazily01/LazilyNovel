@@ -116,6 +116,307 @@ def _volume_numbers(db, story_id: int) -> list[int]:
     )
 
 
+def test_conversation_turn_claim_is_atomic_across_postgres_connections(pg_session, monkeypatch):
+    """两个 worker 同时认领同一轮时，真实 PG 只能放行一个。"""
+    from concurrent.futures import ThreadPoolExecutor
+    import uuid
+
+    from app.models.ai_conversation import AiConversation
+    from app.services import conversation_turns
+
+    db = pg_session
+    story, _, _ = _seed(db)
+    conv = AiConversation(user_id=1, story_id=story.id, title="并发测试")
+    db.add(conv)
+    db.commit()
+    monkeypatch.setattr(
+        conversation_turns, "SessionLocal",
+        sessionmaker(bind=db.bind, expire_on_commit=False),
+    )
+    turn, _ = conversation_turns.create_turn(
+        conversation_id=conv.id, user_id=1, request_id=str(uuid.uuid4()),
+        content="只读核查", quote=None, chapter_context=None,
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        claims = list(pool.map(conversation_turns._claim_running, [turn.id, turn.id]))
+    assert sorted(claims) == [False, True]
+    assert conversation_turns.get_owned_turn(turn.id, 1).status == "running"
+
+
+def test_turn_write_fence_serializes_with_reaper_in_postgres(pg_session, monkeypatch):
+    """写入事务占住轮次行时，回收器等提交后必须重新检查心跳。"""
+    import datetime
+    import uuid
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, current_thread, main_thread
+
+    from sqlalchemy import event
+
+    from app.models.ai_conversation import AiConversation
+    from app.models.conversation_turn import ConversationTurn
+    from app.services import conversation_turns
+
+    db = pg_session
+    story, _, _ = _seed(db)
+    conv = AiConversation(user_id=1, story_id=story.id, title="回收竞态")
+    db.add(conv)
+    db.commit()
+    monkeypatch.setattr(
+        conversation_turns, "SessionLocal",
+        sessionmaker(bind=db.bind, expire_on_commit=False),
+    )
+    turn, _ = conversation_turns.create_turn(
+        conversation_id=conv.id, user_id=1, request_id=str(uuid.uuid4()),
+        content="写第2章", quote=None, chapter_context=None,
+    )
+    row = db.get(ConversationTurn, turn.id)
+    row.status = "running"
+    row.updated_at = conversation_turns._utc_naive_now() - datetime.timedelta(minutes=2)
+    db.commit()
+
+    conversation_turns.fence_turn_write(db, turn.id)
+    reaper_started = Event()
+
+    def observe_update(conn, cursor, statement, parameters, context, executemany):
+        if current_thread() is not main_thread() and "UPDATE conversation_turns" in statement:
+            reaper_started.set()
+
+    event.listen(db.bind, "before_cursor_execute", observe_update)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(conversation_turns.reap_stale_turns)
+            assert reaper_started.wait(timeout=5), "回收器未尝试更新轮次"
+            assert not future.done(), "回收器不应越过写入事务的行锁"
+            db.commit()
+            assert future.result(timeout=5) == 0
+    finally:
+        event.remove(db.bind, "before_cursor_execute", observe_update)
+    db.expire_all()
+    assert db.get(ConversationTurn, turn.id).status == "running"
+
+
+def test_chapter_save_rechecks_version_after_waiting_for_row_lock(pg_session):
+    """真实 PG 并发：B 先读 v1，等 A 提交 v2 后必须收到 409。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, current_thread, main_thread
+
+    from sqlalchemy import event
+    from sqlalchemy.orm import sessionmaker
+
+    from app.exceptions import Conflict
+    from app.routers.chapters import update_chapter_content
+    from app.schemas.ai import ChapterContentIn
+
+    db = pg_session
+    _, _, chapters = _seed(db)
+    chapter_id = chapters[0].id
+    original_version = chapters[0].content_version
+    db.query(Chapter).filter(Chapter.id == chapter_id).with_for_update().one()
+    chapters[0].novel_content = "A 先提交的正文"
+
+    loaded = Event()
+    trying_lock = Event()
+
+    def observe_lock(conn, cursor, statement, parameters, context, executemany):
+        if current_thread() is not main_thread() and "FOR UPDATE" in statement.upper():
+            trying_lock.set()
+
+    def late_save():
+        Session = sessionmaker(bind=db.bind, expire_on_commit=False)
+        with Session() as late_db:
+            stale = late_db.get(Chapter, chapter_id)
+            user = late_db.get(User, 1)
+            loaded.set()
+            try:
+                update_chapter_content(
+                    ChapterContentIn(novel_content="B 迟到的正文", base_version=original_version),
+                    stale,
+                    late_db,
+                    user,
+                )
+            except Conflict as exc:
+                return exc.detail["current_version"]
+            return None
+
+    event.listen(db.bind, "before_cursor_execute", observe_lock)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(late_save)
+            assert loaded.wait(timeout=5), "B 未读到旧版"
+            assert trying_lock.wait(timeout=5), "B 未进入数据库行锁"
+            db.commit()
+            assert future.result(timeout=5) == original_version + 1
+    finally:
+        event.remove(db.bind, "before_cursor_execute", observe_lock)
+
+    db.expire_all()
+    assert db.get(Chapter, chapter_id).novel_content == "A 先提交的正文"
+
+
+def test_ai_commit_rechecks_existing_chapter_after_postgres_lock_wait(pg_session, monkeypatch):
+    """作者保存先占住 Chapter 锁时，迟到的 AI 不能用旧版本覆盖正文。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, current_thread, main_thread
+
+    from sqlalchemy import event
+
+    from app.exceptions import Conflict
+    from app.models.chapter_revision import ChapterRevision
+    from app.services.conversation_tools.writing import _commit
+
+    db = pg_session
+    _, _, chapters = _seed(db)
+    chapter = chapters[0]
+    original_version = chapter.content_version
+    db.query(Chapter).filter(Chapter.id == chapter.id).with_for_update().one()
+    chapter.novel_content = "<p>作者刚保存的新稿</p>"
+    monkeypatch.setattr(_commit, "SessionLocal", sessionmaker(bind=db.bind, expire_on_commit=False))
+    trying_lock = Event()
+
+    def observe_lock(conn, cursor, statement, parameters, context, executemany):
+        if current_thread() is not main_thread() and "FOR UPDATE" in statement.upper():
+            trying_lock.set()
+
+    def stale_ai_commit():
+        try:
+            _commit.commit_chapter_html(
+                story_id=chapter.story_id, user_id=1, chapter_number=chapter.chapter_number,
+                html="<p>迟到的 AI 结果</p>", expected_content_version=original_version,
+            )
+        except Conflict as exc:
+            return exc.detail["current_version"]
+        return None
+
+    event.listen(db.bind, "before_cursor_execute", observe_lock)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(stale_ai_commit)
+            assert trying_lock.wait(timeout=5), "AI 未尝试锁定章节"
+            assert not future.done(), "AI 不应越过作者持有的章节锁"
+            db.commit()
+            assert future.result(timeout=5) == original_version + 1
+    finally:
+        event.remove(db.bind, "before_cursor_execute", observe_lock)
+
+    db.expire_all()
+    assert db.get(Chapter, chapter.id).novel_content == "<p>作者刚保存的新稿</p>"
+    assert db.query(ChapterRevision).filter_by(chapter_id=chapter.id).count() == 0
+
+
+def test_ai_commit_rechecks_absent_chapter_after_postgres_story_lock_wait(pg_session, monkeypatch):
+    """两个任务同时写新章时，后到者等 Story 锁后须看见已创建的章。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, current_thread, main_thread
+
+    from sqlalchemy import event
+
+    from app.exceptions import Conflict
+    from app.services.conversation_tools.writing import _commit
+
+    db = pg_session
+    story, volumes, _ = _seed(db)
+    chapter_number = 7
+    db.query(Story).filter(Story.id == story.id).with_for_update().one()
+    db.add(Chapter(
+        story_id=story.id, volume_id=volumes[0].id, chapter_number=chapter_number,
+        novel_content="<p>先提交的新章</p>",
+    ))
+    monkeypatch.setattr(_commit, "SessionLocal", sessionmaker(bind=db.bind, expire_on_commit=False))
+    trying_lock = Event()
+
+    def observe_lock(conn, cursor, statement, parameters, context, executemany):
+        if current_thread() is not main_thread() and "FOR UPDATE" in statement.upper():
+            trying_lock.set()
+
+    def stale_ai_commit():
+        try:
+            _commit.commit_chapter_html(
+                story_id=story.id, user_id=1, chapter_number=chapter_number,
+                html="<p>迟到的新章结果</p>", expected_content_version=0,
+            )
+        except Conflict as exc:
+            return exc.detail["current_version"]
+        return None
+
+    event.listen(db.bind, "before_cursor_execute", observe_lock)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(stale_ai_commit)
+            assert trying_lock.wait(timeout=5), "AI 未尝试锁定作品"
+            assert not future.done(), "AI 不应越过新章创建事务"
+            db.commit()
+            assert future.result(timeout=5) == 1
+    finally:
+        event.remove(db.bind, "before_cursor_execute", observe_lock)
+
+    db.expire_all()
+    chapter = db.query(Chapter).filter_by(story_id=story.id, chapter_number=chapter_number).one()
+    assert chapter.novel_content == "<p>先提交的新章</p>"
+
+
+def test_blueprint_inplace_write_blocks_stale_editor_in_postgres(pg_session):
+    """真实 PG 并发：后台滚动先写，等待中的作者旧版整行保存必须 409。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, current_thread, main_thread
+
+    from sqlalchemy import event
+    from sqlalchemy.orm import sessionmaker
+
+    from app.exceptions import Conflict
+    from app.models.analysis_result import AnalysisResult
+    from app.services.blueprint_service._store import (
+        BLUEPRINT_TYPE,
+        get_story_blueprint,
+        save_story_blueprint,
+        update_story_blueprint_inplace,
+    )
+
+    db = pg_session
+    story, _, _ = _seed(db)
+    version = save_story_blueprint(db, story.id, {"premise": "第一版", "length_type": "short"})
+    db.commit()
+    db.query(AnalysisResult).filter(
+        AnalysisResult.story_id == story.id,
+        AnalysisResult.analysis_type == BLUEPRINT_TYPE,
+    ).with_for_update().one()
+    update_story_blueprint_inplace(
+        db, story.id, {"premise": "后台滚动已写", "length_type": "short"}
+    )
+
+    trying_lock = Event()
+
+    def observe_lock(conn, cursor, statement, parameters, context, executemany):
+        if current_thread() is not main_thread() and "FOR UPDATE" in statement.upper():
+            trying_lock.set()
+
+    def stale_editor():
+        Session = sessionmaker(bind=db.bind, expire_on_commit=False)
+        with Session() as editor_db:
+            try:
+                save_story_blueprint(
+                    editor_db,
+                    story.id,
+                    {"premise": "作者手里的过期整行", "length_type": "short"},
+                    base_version=version,
+                )
+            except Conflict as exc:
+                return exc.detail["current_version"]
+            return None
+
+    event.listen(db.bind, "before_cursor_execute", observe_lock)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(stale_editor)
+            assert trying_lock.wait(timeout=5), "作者保存未进入数据库行锁"
+            db.commit()
+            assert future.result(timeout=5) == version + 1
+    finally:
+        event.remove(db.bind, "before_cursor_execute", observe_lock)
+
+    db.expire_all()
+    assert get_story_blueprint(db, story.id)["premise"] == "后台滚动已写"
+
+
 def test_reorder_volumes_single_pass_no_dirty_numbers(pg_session):
     """乱序重排 → 编号连续 1..N，无 100000+ 两阶段写残留。"""
     db = pg_session

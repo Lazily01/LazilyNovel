@@ -5,11 +5,12 @@ from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块�
 import asyncio
 import json
 import logging
+import time
 from collections.abc import AsyncIterator
 
 import httpx
 
-from src.infra.llm_client import LLMError, LLMTimeoutError, LlmUsage, _extract_json
+from src.infra.llm_client import LLMError, LLMTimeoutError, LlmUsage, _extract_json, _record_analysis_usage
 
 logger = logging.getLogger(__name__)
 
@@ -265,6 +266,7 @@ class OpenAICompatibleClient:
         if self._quirk("disable_thinking"):
             payload["thinking"] = {"type": "disabled"}
 
+        started_at = time.monotonic()
         sem = _get_cloud_semaphore()
         async with sem:
             logger.debug("Cloud semaphore acquired for generate()")
@@ -308,24 +310,30 @@ class OpenAICompatibleClient:
             total_tokens=usage_data.get("total_tokens", 0),
         )
 
-        if format is not None:
-            if finish_reason == "length":
-                logger.warning(
-                    "Cloud API output truncated (finish_reason=length), "
-                    "attempting to repair JSON (%d chars)", len(content),
-                )
-                content = _repair_truncated_json(content)
+        try:
+            if format is not None:
+                if finish_reason == "length":
+                    logger.warning(
+                        "Cloud API output truncated (finish_reason=length), "
+                        "attempting to repair JSON (%d chars)", len(content),
+                    )
+                    content = _repair_truncated_json(content)
 
-            # Strip <think> blocks that some models emit despite not being requested
-            from src.infra.llm_client import _strip_thinking
-            content = _strip_thinking(content).strip()
+                # Strip <think> blocks that some models emit despite not being requested
+                from src.infra.llm_client import _strip_thinking
+                content = _strip_thinking(content).strip()
 
-            try:
-                return json.loads(content), usage
-            except json.JSONDecodeError:
-                return _extract_json(content), usage
-
-        return content, usage
+                try:
+                    result = json.loads(content)
+                except json.JSONDecodeError:
+                    result = _extract_json(content)
+            else:
+                result = content
+        except Exception as exc:
+            _record_analysis_usage("openai", self.model, usage, started_at, success=False, error=str(exc))
+            raise
+        _record_analysis_usage("openai", self.model, usage, started_at)
+        return result, usage
 
     async def generate_stream(
         self,
@@ -348,35 +356,56 @@ class OpenAICompatibleClient:
             "model": self.model,
             "messages": messages,
             "stream": True,
+            "stream_options": {"include_usage": True},
         }
         # 火山方舟 doubao 深度思考关闭（与 generate 一致）
         if self._quirk("disable_thinking"):
             payload["thinking"] = {"type": "disabled"}
 
         logger.debug("generate_stream() sending request to cloud API (no semaphore)")
-        async with self._make_client(
-            httpx.Timeout(timeout, connect=10.0)
-        ) as client:
-            async with client.stream(
-                "POST",
-                f"{self.base_url}/chat/completions",
-                json=payload,
-                headers=self._headers(),
-            ) as resp:
-                resp.raise_for_status()
-                async for line in resp.aiter_lines():
-                    if not line:
-                        continue
-                    # SSE format: "data: {json}" or "data: [DONE]"
-                    if line.startswith("data: "):
-                        line = line[6:]
-                    if line.strip() == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    delta = chunk.get("choices", [{}])[0].get("delta", {})
-                    token = delta.get("content", "")
-                    if token:
-                        yield token
+        started_at = time.monotonic()
+        usage = LlmUsage()
+        completed = False
+        try:
+            async with self._make_client(
+                httpx.Timeout(timeout, connect=10.0)
+            ) as client:
+                async with client.stream(
+                    "POST",
+                    f"{self.base_url}/chat/completions",
+                    json=payload,
+                    headers=self._headers(),
+                ) as resp:
+                    resp.raise_for_status()
+                    async for line in resp.aiter_lines():
+                        if not line:
+                            continue
+                        # SSE format: "data: {json}" or "data: [DONE]"
+                        if line.startswith("data: "):
+                            line = line[6:]
+                        if line.strip() == "[DONE]":
+                            completed = True
+                            break
+                        try:
+                            chunk = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if chunk.get("usage"):
+                            data = chunk["usage"]
+                            usage = LlmUsage(
+                                prompt_tokens=data.get("prompt_tokens", 0),
+                                completion_tokens=data.get("completion_tokens", 0),
+                                total_tokens=data.get("total_tokens", 0),
+                            )
+                        choices = chunk.get("choices") or []
+                        delta = choices[0].get("delta", {}) if choices else {}
+                        token = delta.get("content", "")
+                        if token:
+                            yield token
+                    else:
+                        completed = True
+        finally:
+            _record_analysis_usage(
+                "openai", self.model, usage, started_at,
+                success=completed, error=None if completed else "Stream interrupted",
+            )

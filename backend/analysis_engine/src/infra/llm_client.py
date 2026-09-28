@@ -10,6 +10,7 @@ from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块�
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -27,6 +28,26 @@ class LlmUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
+
+
+def _record_analysis_usage(
+    protocol: str, model: str, usage: LlmUsage, started_at: float,
+    *, success: bool = True, error: str | None = None,
+) -> None:
+    """把分析引擎的模型费用记入主应用账本；独立运行时不依赖主应用。"""
+    try:
+        from app.services.usage_tracker import record_usage
+    except ImportError:
+        return
+    record_usage(
+        provider=protocol,
+        model=model,
+        prompt_tokens=usage.prompt_tokens,
+        completion_tokens=usage.completion_tokens,
+        duration_ms=int((time.monotonic() - started_at) * 1000),
+        success=success,
+        error=error,
+    )
 
 
 class LLMError(Exception):

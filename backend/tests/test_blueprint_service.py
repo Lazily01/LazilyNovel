@@ -11,10 +11,13 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import types
 from pathlib import Path
+
+import pytest
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
 
@@ -37,6 +40,15 @@ CFG = TextModelConfig(base_url="http://test.local/v1", model="test-model", api_k
 
 class TestBlueprintFromMaterials:
     """零 LLM 确定性路径：材料里的一句话剧情直接成为 story。"""
+
+    def test_genre_does_not_take_platform(self):
+        bp = blueprint_from_materials(
+            {"platform": "七猫", "genre": "模型猜的题材"}, [], [], genre="玄幻",
+        )
+        assert bp["spec"]["genre"] == "玄幻"
+
+        fallback = blueprint_from_materials({"platform": "七猫"}, [], [])
+        assert fallback["spec"]["genre"] == ""
 
     def test_story_taken_from_material_summary(self):
         """卷章大纲每章带一句话剧情 → acts[].volumes[].chapters[].story 等于它。"""
@@ -231,14 +243,23 @@ class TestBlueprintFromPlanNames:
         assert names == ["陈默", "周惠兰", "老康"]
         assert bp["discipline"] == ["短句推进，口语化"]
 
-    def test_detect_name_conflict_warns(self):
-        """护栏：主角名与其他角色高度相似时给出提醒。"""
+    def test_detect_name_conflict_allows_shared_surname(self):
+        """同姓角色可能是亲属，不能只凭姓氏要求作者改名。"""
         from app.services.story_bootstrap import detect_name_conflicts
 
         bp = self._bp()
-        bp["characters_state"] = [{"name": "林深"}, {"name": "林墨"}]
-        warns = detect_name_conflicts(bp)
-        assert len(warns) == 1 and "高度相似" in warns[0]
+        bp["characters_state"] = [
+            {"name": "秦岚", "state": "寻找失踪的哥哥"},
+            {"name": "秦川", "state": "秦岚的哥哥"},
+        ]
+        assert detect_name_conflicts(bp) == []
+
+    def test_detect_name_conflict_warns_on_duplicate(self):
+        from app.services.story_bootstrap import detect_name_conflicts
+
+        bp = self._bp()
+        bp["characters_state"] = [{"name": "林深"}, {"name": "林深"}]
+        assert "重复出现" in detect_name_conflicts(bp)[0]
 
     def test_detect_name_conflict_clean(self):
         from app.services.story_bootstrap import detect_name_conflicts
@@ -267,3 +288,127 @@ class TestChapterNameGuard:
 
     def test_no_cast_skips(self):
         assert blueprint_service.check_chapter_names("随便一段正文。", {}, 1) == []
+
+
+@pytest.mark.asyncio
+async def test_late_chapter_plan_completion_rejects_stale_blueprint(monkeypatch):
+    """A model result based on an older blueprint must not replace an author's edit."""
+    import app.models  # noqa: F401
+    from app.core import database
+    from app.exceptions import Conflict
+    from app.services import blueprint_service_addon
+    from shared.models.story import Story
+
+    database.Base.metadata.create_all(database.engine)
+    story_id = 63004
+    with database.SessionLocal() as db:
+        db.add(Story(id=story_id, user_id=1, title="卷章补全并发测试书"))
+        db.flush()
+        blueprint_service.save_story_blueprint(db, story_id, {
+            "premise": "旧主线", "acts": [{
+                "name": "第一卷", "range": [1, 1],
+                "volumes": [{"name": "第一卷", "range": [1, 1], "chapters": []}],
+            }],
+        })
+        db.commit()
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fake_complete(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return json.dumps({"第一卷": {"chapters": [{
+            "number": 1, "name": "迟到模型章", "summary": "旧主线的章纲",
+        }]}})
+
+    monkeypatch.setattr(blueprint_service_addon, "complete_chat", fake_complete)
+    try:
+        async def run_completion():
+            with database.SessionLocal() as db:
+                return await blueprint_service_addon.complete_missing_chapters(db, story_id, CFG)
+
+        job = asyncio.create_task(run_completion())
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        with database.SessionLocal() as db:
+            blueprint_service.save_story_blueprint(db, story_id, {
+                "premise": "作者新主线", "acts": [{
+                    "name": "第一卷", "range": [1, 1],
+                    "volumes": [{"name": "第一卷", "range": [1, 1], "chapters": [{
+                        "number": 1, "name": "作者章", "summary": "作者手写章纲",
+                    }]}],
+                }],
+            }, base_version=1)
+            db.commit()
+        release.set()
+        with pytest.raises(Conflict):
+            await job
+        with database.SessionLocal() as db:
+            current = blueprint_service.get_story_blueprint(db, story_id)
+        assert current["premise"] == "作者新主线"
+        assert current["acts"][0]["volumes"][0]["chapters"][0]["name"] == "作者章"
+    finally:
+        release.set()
+        database.Base.metadata.drop_all(database.engine)
+
+
+@pytest.mark.asyncio
+async def test_late_chapter_plan_completion_rejects_changed_bible(monkeypatch):
+    """A Bible update invalidates a generated chapter plan even without a BP version bump."""
+    import app.models  # noqa: F401
+    from app.core import database
+    from app.exceptions import Conflict
+    from app.models.analysis_result import AnalysisResult
+    from app.services import blueprint_service_addon
+    from shared.models.story import Story
+
+    database.Base.metadata.create_all(database.engine)
+    story_id = 63008
+    with database.SessionLocal() as db:
+        db.add(Story(id=story_id, user_id=1, title="圣经章纲并发测试书"))
+        db.add(AnalysisResult(
+            story_id=story_id, analysis_type="story_bible", summary="旧圣经",
+            payload='{"core_conflict": "旧主线"}', findings_count=0,
+        ))
+        db.flush()
+        blueprint_service.save_story_blueprint(db, story_id, {
+            "premise": "", "acts": [{
+                "name": "第一卷", "range": [1, 1],
+                "volumes": [{"name": "第一卷", "range": [1, 1], "chapters": []}],
+            }],
+        })
+        db.commit()
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fake_complete(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return json.dumps({"第一卷": {"chapters": [{
+            "number": 1, "name": "旧主线章", "summary": "旧故事",
+        }]}})
+
+    monkeypatch.setattr(blueprint_service_addon, "complete_chat", fake_complete)
+    try:
+        async def run_completion():
+            with database.SessionLocal() as db:
+                return await blueprint_service_addon.complete_missing_chapters(db, story_id, CFG)
+
+        job = asyncio.create_task(run_completion())
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        with database.SessionLocal() as db:
+            db.add(AnalysisResult(
+                story_id=story_id, analysis_type="story_bible", summary="新圣经",
+                payload='{"core_conflict": "作者新主线"}', findings_count=0,
+            ))
+            db.commit()
+        release.set()
+        with pytest.raises(Conflict):
+            await job
+        with database.SessionLocal() as db:
+            current = blueprint_service.get_story_blueprint(db, story_id)
+        assert current["acts"][0]["volumes"][0]["chapters"] == []
+    finally:
+        release.set()
+        database.Base.metadata.drop_all(database.engine)

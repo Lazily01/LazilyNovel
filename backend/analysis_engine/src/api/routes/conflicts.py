@@ -36,10 +36,8 @@ async def run_conflict_check(novel_id: str, body: ConflictCheckRequest | None = 
     default_end = novel.get("total_chapters") or max(ch["chapter_num"] for ch in chapters)
     end = body.chapter_end if body and body.chapter_end else default_end
 
-    # 世界状态加载一次，多章复用（含伏笔/角色/关系/事件）
-    world_state = await load_world_state(novel_id)
-
     conflicts: list[dict] = []
+    unverified: list[dict] = []
     checked: list[int] = []
     for ch in chapters:
         num = ch["chapter_num"]
@@ -47,10 +45,11 @@ async def run_conflict_check(novel_id: str, body: ConflictCheckRequest | None = 
             continue
         content = await chapter_store.get_chapter_content(novel_id, num)
         text = (content or {}).get("content", "") or ""
+        world_state = await load_world_state(novel_id, chapter_end=num - 1, focus_text=text)
         findings = await check_chapter_consistency(text, world_state=world_state)
         checked.append(num)
         for f in findings:
-            conflicts.append({
+            item = {
                 "type": "consistency",
                 "severity": {"high": "严重", "medium": "一般", "low": "提示"}.get(f.get("severity", ""), "提示"),
                 "description": f"{f.get('sentence', '')}：{f.get('issue', '')}",
@@ -60,10 +59,19 @@ async def run_conflict_check(novel_id: str, body: ConflictCheckRequest | None = 
                     "sentence": f.get("sentence", ""),
                     "issue": f.get("issue", ""),
                     "evidence": f.get("evidence", ""),
+                    "verification_note": f.get("verification_note", ""),
                 },
-            })
+            }
+            if f.get("status") == "confirmed":
+                conflicts.append(item)
+            else:
+                item["severity"] = "待核"
+                unverified.append(item)
 
-    return _result(conflicts, checked)
+    result = _result(conflicts, checked)
+    result["unverified"] = unverified
+    result["unverified_total"] = len(unverified)
+    return result
 
 
 @router.get("")
@@ -79,6 +87,8 @@ def _empty_result() -> dict:
         "severity_counts": {"严重": 0, "一般": 0, "提示": 0},
         "type_counts": {},
         "checked_chapters": [],
+        "unverified": [],
+        "unverified_total": 0,
     }
 
 

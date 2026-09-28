@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.exceptions import AppError, BadRequest
 
 from app.core.database import SessionLocal
+from app.services.conversation_turns import fence_turn_write
 from app.models.craft_doc import CraftDoc
 
 from pydantic_ai import RunContext
@@ -34,6 +35,7 @@ async def update_progress(
 
         entry = f"## 进度更新\n{summary[:2500]}"
         with SessionLocal() as db:
+            fence_turn_write(db, ctx.deps.turn_id)
             row = (
                 db.query(CraftDoc)
                 .filter(
@@ -62,4 +64,3 @@ async def update_progress(
     except Exception as exc:
         logger.warning("update_progress 失败: %s", exc)
         raise BadRequest("进度更新失败") from exc
-

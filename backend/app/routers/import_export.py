@@ -141,6 +141,8 @@ def export_story(story: Story = Depends(get_owned_story)):
             scenes = parse_scenes_text(chapter.scenes_text)
             cm = {
                 "chapter_number": chapter.chapter_number,
+                # 2026-09-27：清单此前漏了 title，导出→导入后全部章节变无名
+                "title": chapter.title,
                 "novel_content": chapter.novel_content or "",
                 "content_source": chapter.content_source,
                 "scenes_text": serialize_scenes(scenes) if scenes else "",
@@ -340,6 +342,7 @@ def _import_story_sync(body: bytes, user_id: int) -> dict:
                         user_id=user_id,
                         story_id=story.id,
                         chapter_number=chapter_number,
+                        title=str(cd.get("title") or "")[:255],
                         novel_content=str(cd.get("novel_content") or ""),
                         content_source=cd.get("content_source"),
                         scenes_text=str(cd.get("scenes_text") or ""),

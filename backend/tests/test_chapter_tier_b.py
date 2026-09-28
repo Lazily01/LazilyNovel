@@ -4,7 +4,7 @@
 - 触发与**章号取模无关**：卷末高潮章（如第 20 章）要查，平庸的第 5/10 章不查；
 - 硬伤优先：机械自检还剩硬伤时必须查（这一条比关键章更早命中）；
 - 作者明确要求最高优先；
-- 预算共用：机械修订闭环 + 语义修复花的是同一个计数器，一章最多 2 次修复调用。
+- 预算共用：机械修订闭环 + 语义修复花的是同一个计数器，通常 2 次，只有字数持续改善可到 3 次。
 """
 from __future__ import annotations
 
@@ -58,6 +58,16 @@ def test_budget_shares_counter_between_mechanical_loop_and_semantic_repair() -> 
     b = ChapterBudget()
     assert [b.take_repair() for _ in range(3)] == [True, True, False]
     assert b.repair_calls == MAX_LLM_REPAIR_CALLS_PER_CHAPTER
+    assert b.can_repair() is False
+
+
+def test_budget_allows_one_extra_only_for_progressive_length_repair() -> None:
+    b = ChapterBudget()
+    assert b.take_repair() is True
+    assert b.take_repair() is True
+    assert b.take_repair() is False
+    assert b.take_repair(progressive_length=True) is True
+    assert b.take_repair(progressive_length=True) is False
     assert b.can_repair() is False
 
 

@@ -41,7 +41,7 @@ from ._generate import (
     generate_blueprint,
 )
 from ._materials import _BLUEPRINT_PARSE_SYSTEM, _alias_match_keys, parse_blueprint_materials
-from ._roll import roll_blueprint
+from ._roll import roll_blueprint, sync_blueprint_progress, sync_blueprint_progress_after_commit
 from ._schema import (
     _contract_chapters,
     _merge_blueprint,
@@ -89,6 +89,8 @@ __all__ = [
     "downgrade_blueprint_to_short",
     "parse_blueprint_materials",
     "roll_blueprint",
+    "sync_blueprint_progress",
+    "sync_blueprint_progress_after_commit",
     "absorb_volume_facts",
     # 大纲树 ↔ 蓝图同步
     "sync_acts_from_outline",

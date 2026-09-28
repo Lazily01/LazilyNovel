@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class AIAssistIn(BaseModel):
@@ -61,6 +61,23 @@ class ChapterContentIn(BaseModel):
             "一个字都不写；不给 = 无条件覆盖（老客户端，或作者显式选择「以本地为准」）。"
         ),
     )
+    allow_blank: bool = Field(
+        False,
+        description=(
+            "显式允许把已有正文清空。缺省 False：章节当前有正文、而本次提交的正文为空时回 400，"
+            "不静默清空（清空是正文丢失，且不总是有版本可回滚）。"
+            "确实要清空的调用方（实验设施/脚本）显式传 true。"
+        ),
+    )
+
+    @field_validator("novel_content", "title")
+    @classmethod
+    def _strip_nul(cls, v: str | None) -> str | None:
+        # Postgres 的 text 拒绝 \x00，漏一个就是 500。正文/标题里的 NUL 只可能是
+        # 剪贴板或二进制污染，对文本没有意义，直接剥掉（2026-09-25 极端测试抓到）。
+        if isinstance(v, str) and "\x00" in v:
+            return v.replace("\x00", "")
+        return v
 
 
 class ImportNovelToChapterIn(BaseModel):

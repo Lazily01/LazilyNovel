@@ -58,7 +58,7 @@ async def list_persons(
     total_chapters = novel.get("total_chapters") or 1
     # 角色分量分母用「已分析章数」：全书未分析完时，出场占比按已有事实算
     # （萧炎出场298/300章应是主角；若用全书1724章做分母会被稀释成配角）
-    analyzed_chapters = max(len(facts), 1)
+    analyzed_chapters = max(sum(fact.chapter_id > 0 for fact in facts), 1)
     role_denominator = min(total_chapters, analyzed_chapters)
 
     chapters: dict[str, set[int]] = defaultdict(set)
@@ -127,10 +127,11 @@ async def list_persons(
         chapters = {name: ch_set for name, ch_set in chapters.items() if name in filtered_names}
 
     persons = []
-    for name in sorted(chapters.keys(), key=lambda n: -len(all_chapters[n])):
-        total_appearances = len(all_chapters[name])
-        first = min(all_chapters[name])
-        last = max(all_chapters[name])
+    for name in sorted(chapters.keys(), key=lambda n: -len({ch for ch in all_chapters[n] if ch > 0})):
+        text_chapters = {ch for ch in all_chapters[name] if ch > 0}
+        total_appearances = len(text_chapters)
+        first = min(text_chapters) if text_chapters else 0
+        last = max(text_chapters) if text_chapters else 0
         # 角色分量（双信号）：
         # 主角 = 事件主语占比 ≥20%（行动中心，萧炎74%）；若无人达标，
         # 退化为出场率最高的角色（防群像/心理小说无明确主语的情况）。

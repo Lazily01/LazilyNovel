@@ -6,7 +6,7 @@ import json
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.exceptions import UpstreamError
+from app.exceptions import Conflict, UpstreamError
 from app.services.text_model import EmptyModelResponse, TextModelConfig, complete_chat
 
 from ._generate import _collect_outline_text
@@ -160,7 +160,7 @@ async def backfill_chapter_stories(
             done += 1
 
     if done:
-        save_story_blueprint(db, story_id, bp)
+        save_story_blueprint(db, story_id, bp, base_version=int(bp.get("version") or 0))
     return done
 
 
@@ -240,24 +240,31 @@ async def generate_chapter_story(
         for c in _contract_chapters(act, length_type):
             if c.get("number") == chapter:
                 c["story"] = story_text[:600]
-                save_story_blueprint(db, story_id, bp)
+                save_story_blueprint(db, story_id, bp, base_version=int(bp.get("version") or 0))
                 break
     return story_text
 
 
-def save_chapter_story(db: Session, story_id: int, chapter: int, story: str) -> bool:
-    """作者编辑的单章故事写入蓝图（契约形态定位，story 截断 600）。"""
+def save_chapter_story(
+    db: Session, story_id: int, chapter: int, story: str, *, base_version: int | None = None,
+) -> int | None:
+    """按作者看到的版本保存单章故事；冲突时保留新蓝图，不整行覆盖。"""
     bp = get_story_blueprint(db, story_id)
     if not bp:
-        return False
+        return None
+    current_version = int(bp.get("version") or 0)
+    if base_version is not None and base_version != current_version:
+        raise Conflict(
+            "蓝图已在别处被更新，本地这一版没有保存",
+            detail={"current_version": current_version},
+        )
     length_type = bp.get("length_type") or "long"
     for act in bp.get("acts") or []:
         for c in _contract_chapters(act, length_type):
             if c.get("number") == chapter:
                 c["story"] = story[:600]
-                save_story_blueprint(db, story_id, bp)
-                return True
-    return False
+                return save_story_blueprint(db, story_id, bp, base_version=current_version)
+    return None
 
 
 def _range_contains(rng: str | list | tuple | None, chapter: int) -> bool:

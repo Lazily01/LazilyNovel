@@ -12,7 +12,7 @@ from src.db.database import async_session
 from src.extraction.fact_validator import FactValidator
 
 from .connection import manager
-from .support import _classify_error, _current_model_name
+from .support import _chapter_content_matches, _classify_error, _current_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -110,9 +110,19 @@ class RetryMixin:
                     chapter_text=ch_content,
                     context_summary=ctx,
                 )
+                if not await _chapter_content_matches(novel_id, ch_num, ch_content):
+                    logger.info("跳过过期手动重试 novel=%s ch=%s", novel_id, ch_num)
+                    await analysis_task_store.update_chapter_analysis_status(
+                        novel_id, ch_num, "pending"
+                    )
+                    await manager.broadcast(novel_id, {
+                        "type": "chapter_done", "chapter": ch_num, "status": "pending",
+                    })
+                    failed_count += 1
+                    continue
                 fact = _retry_validator.validate(fact)
 
-                await chapter_fact_store.insert_chapter_fact(
+                saved = await chapter_fact_store.insert_chapter_fact(
                     novel_id=novel_id,
                     chapter_id=ch_id,
                     fact=fact,
@@ -122,7 +132,18 @@ class RetryMixin:
                     output_tokens=usage.completion_tokens,
                     cost_usd=0.0,
                     cost_cny=0.0,
+                    expected_content=ch_content,
                 )
+                if not saved:
+                    logger.info("手动重试落库时正文已变 novel=%s ch=%s", novel_id, ch_num)
+                    await analysis_task_store.update_chapter_analysis_status(
+                        novel_id, ch_num, "pending"
+                    )
+                    await manager.broadcast(novel_id, {
+                        "type": "chapter_done", "chapter": ch_num, "status": "pending",
+                    })
+                    failed_count += 1
+                    continue
                 await analysis_task_store.update_chapter_analysis_status(
                     novel_id, ch_num, "completed"
                 )

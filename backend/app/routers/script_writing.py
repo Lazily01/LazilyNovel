@@ -232,7 +232,18 @@ def get_outline(story: Story = Depends(get_owned_story), db: Session = Depends(g
         .scalar()
     ) or 0
     if outline.get("pending"):
-        return {"outline": outline, "pending": True, "passed": False, "gates": [], "violations": [], "progress": progress}
+        # failed 标记由启动回收器写入（script_service.reap_stale_script_outlines）：
+        # 服务重启杀掉骨架后台任务后，前端要能显示「生成失败」而不是永远转圈
+        return {
+            "outline": outline,
+            "pending": True,
+            "failed": bool(outline.get("failed")),
+            "error": outline.get("error"),
+            "passed": False,
+            "gates": [],
+            "violations": [],
+            "progress": progress,
+        }
     return {"outline": outline, "pending": False, "progress": progress, **script_quality.validate_outline(outline)}
 
 
@@ -311,6 +322,7 @@ def _save_episode_body(story_id: int, ep: int, body: str, to_html) -> None:
     to_html 由调用方传入（它自带内容转义逻辑），避免这里重复一份实现。
     """
     from app.core.database import SessionLocal
+    from app.services.chapter_text import snapshot_chapter_revision
 
     with SessionLocal() as sdb:
         ch = (
@@ -319,6 +331,11 @@ def _save_episode_body(story_id: int, ep: int, body: str, to_html) -> None:
             .first()
         )
         if ch is not None:
+            # 与其他全部正文写入口同一纪律：覆盖前先快照旧稿，重新生成某一集
+            # 也不得无痕抹掉上一版（后台任务模式 throttle=False，必留）。
+            # 旧稿为空（首写）无可恢复的东西，不建空快照——与 PUT/替换入口一致。
+            if (ch.novel_content or "").strip():
+                snapshot_chapter_revision(sdb, ch, ch.novel_content, throttle=False)
             ch.novel_content = to_html(body)
             ch.title = f"第{ep}集"
             sdb.commit()

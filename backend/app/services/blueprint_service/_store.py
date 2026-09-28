@@ -79,12 +79,14 @@ def save_story_blueprint(
         AnalysisResult.story_id == story_id,
         AnalysisResult.analysis_type == BLUEPRINT_TYPE,
     )
-    if base_version is not None:
-        # 条件更新必须串行：并发的两个条件写若都读到同一旧版本，会各自 +1 后覆盖，
-        # 冲突检测就形同虚设（后到者该拿到 409）。SQLite 忽略 FOR UPDATE，
-        # 它本来就是库级写锁，语义等价。
-        query = query.with_for_update()
-    latest = query.order_by(AnalysisResult.id.desc()).first()
+    # 无条件的后台写也必须参与同一行的版本串行化，否则它会绕过前端的条件保存。
+    # populate_existing 避免本 Session 之前读过的旧 payload 留在 identity map。
+    latest = (
+        query.order_by(AnalysisResult.id.desc())
+        .populate_existing()
+        .with_for_update()
+        .first()
+    )
 
     prev_version = 0
     if latest:
@@ -115,22 +117,8 @@ def save_story_blueprint(
     return blueprint["version"]
 
 
-def update_story_blueprint_inplace(db: Session, story_id: int, blueprint: dict) -> None:
-    """原地更新最新蓝图版本（roll 等高频滚动用，不堆版本历史）。"""
-
-    from app.models.analysis_result import AnalysisResult
-
-    row = (
-        db.query(AnalysisResult)
-        .filter(
-            AnalysisResult.story_id == story_id,
-            AnalysisResult.analysis_type == BLUEPRINT_TYPE,
-        )
-        .order_by(AnalysisResult.id.desc())
-        .first()
-    )
-    if row is None:
-        save_story_blueprint(db, story_id, blueprint)
-        return
-    row.payload = json.dumps(blueprint, ensure_ascii=False)
-    row.summary = str(blueprint.get("premise") or "创作蓝图")[:80]
+def update_story_blueprint_inplace(
+    db: Session, story_id: int, blueprint: dict, *, base_version: int | None = None,
+) -> None:
+    """滚动/伏笔回写走统一版本入口；旧快照可用 base_version 防覆盖。"""
+    save_story_blueprint(db, story_id, blueprint, base_version=base_version)

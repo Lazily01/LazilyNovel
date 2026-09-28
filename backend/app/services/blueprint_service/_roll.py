@@ -1,9 +1,16 @@
-"""写完一章后零 LLM 推进蓝图：进度/当前卷/伏笔状态/章纲补全。"""
+"""写完一章后零 LLM 推进蓝图：进度/当前卷/章纲补全。"""
 from __future__ import annotations
+
+import asyncio
+from copy import deepcopy
 
 from sqlalchemy.orm import Session
 
+from app.core.logging import get_logger
+
 from ._materials import _plain_text
+
+logger = get_logger("services.blueprint.roll")
 
 
 def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
@@ -12,7 +19,7 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
     - written_chapters：按数据库实际章节数
     - current_act / current_volume：按最新章号定位 acts
     - next_entry：当前卷内下一章（有章级数据）或卷末提示
-    - 伏笔状态：setup ≤ 当前 → live；payoff ≤ 当前 → resolved
+    - 伏笔状态：保留现值；计划章号不能证明正文已埋或已收
     - characters_state / ability_state：不在此滚动（属卷末 AI 回填），仅保持
     """
     from shared.models.chapter import Chapter
@@ -50,9 +57,10 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
             }]
             vols = act["volumes"]
         for vol in vols:
-            if not vol.get("chapters") and rng and rng[1] >= rng[0] > 0:
+            vol_range = vol.get("range") or rng
+            if not vol.get("chapters") and vol_range and vol_range[1] >= vol_range[0] > 0:
                 chs = []
-                for n in range(rng[0], rng[1] + 1):
+                for n in range(vol_range[0], vol_range[1] + 1):
                     ch = chapters_by_num.get(n)
                     chs.append({
                         "number": n,
@@ -61,16 +69,18 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
                     })
                 vol["chapters"] = chs
 
-    # spec.total_chapters 与蓝图实际规划章数对齐（蓝图章纲是唯一事实源，
-    # 目录/目标显示不应出现与章纲不符的数字）
+    # 全书目标与首批已规划章数不是一回事。长篇先规划 10 章、目标 100 章时，
+    # 写后滚动不能把作者的 100 章目标悄悄改成 10 章。
     planned = sum(
         len((vol.get("chapters") or []))
         for act in bp.get("acts") or []
         for vol in (act.get("volumes") or [])
     )
     spec = bp.setdefault("spec", {})
-    if planned and spec.get("total_chapters") != planned:
-        spec["total_chapters"] = planned
+    if planned:
+        spec["planned_chapters"] = planned
+        if not isinstance(spec.get("total_chapters"), int) or spec["total_chapters"] < planned:
+            spec["total_chapters"] = planned
 
     # 定位当前 act / volume（acts 三层：act.volumes[].chapters；两层：act.chapters）
     current_act_name = ""
@@ -81,7 +91,7 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
         if volumes:
             for vol in volumes:
                 rng = vol.get("range") or [0, 0]
-                if rng[0] <= cur_ch <= rng[1] or (cur_ch == 0 and rng == [0, 0]):
+                if rng[0] <= cur_ch <= rng[1] or (cur_ch == 0 and rng[0] == 1):
                     current_act_name = str(act.get("name") or "")
                     current_volume_name = str(vol.get("name") or "")
                     nxt = _next_chapter_entry(vol.get("chapters") or [], cur_ch)
@@ -92,7 +102,7 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
                 break
         else:
             rng = act.get("range") or [0, 0]
-            if rng[0] <= cur_ch <= rng[1] or (cur_ch == 0 and rng == [0, 0]):
+            if rng[0] <= cur_ch <= rng[1] or (cur_ch == 0 and rng[0] == 1):
                 current_act_name = str(act.get("name") or "")
                 current_volume_name = current_act_name
                 nxt = _next_chapter_entry(act.get("chapters") or [], cur_ch)
@@ -114,23 +124,52 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
     if next_entry:
         progress["next_entry"] = next_entry
     elif cur_ch:
-        # 当前卷无章级大纲（新规划卷）：按章号推进入口
-        progress["next_entry"] = f"第{cur_ch + 1}章"
-    if next_entry:
-        progress["next_entry"] = next_entry
-
-    # 伏笔状态归一：无条件按章号校正（LLM 解析常误标 status，不信它）
-    # 规则：payoff ≤ 当前 → resolved；setup ≤ 当前 → live；否则 unset（未埋/计划）
-    for f in bp.get("foreshadowing") or []:
-        setup = f.get("setup_chapter")
-        payoff = f.get("payoff_chapter")
-        if payoff is not None and cur_ch >= int(payoff):
-            f["status"] = "resolved"
-        elif setup is not None and cur_ch >= int(setup):
-            f["status"] = "live"
+        if planned and cur_ch >= planned:
+            progress["next_entry"] = (
+                f"待规划第{planned + 1}章"
+                if spec.get("total_chapters", planned) > planned
+                else "规划章节已写完，结局待核"
+            )
         else:
-            f["status"] = "unset"
+            progress["next_entry"] = f"第{cur_ch + 1}章"
     return bp
+
+
+def sync_blueprint_progress(story_id: int) -> dict | None:
+    """写章提交后独立事务滚动进度；冲突时从最新版重算，不覆盖作者修改。"""
+    from app.core.database import SessionLocal
+    from app.exceptions import Conflict
+
+    from ._store import get_story_blueprint, save_story_blueprint
+
+    for attempt in range(3):
+        with SessionLocal() as db:
+            bp = get_story_blueprint(db, story_id)
+            if bp is None:
+                return None
+            before = deepcopy(bp)
+            rolled = roll_blueprint(db, story_id, bp)
+            if rolled == before:
+                return rolled
+            try:
+                save_story_blueprint(
+                    db, story_id, rolled, base_version=int(before.get("version") or 0),
+                )
+                db.commit()
+                return rolled
+            except Conflict:
+                db.rollback()
+                if attempt == 2:
+                    raise
+    return None
+
+
+async def sync_blueprint_progress_after_commit(story_id: int) -> None:
+    """异步写工具提交正文后调用；派生进度失败不可误报正文保存失败。"""
+    try:
+        await asyncio.to_thread(sync_blueprint_progress, story_id)
+    except Exception as exc:  # noqa: BLE001 正文已提交，弹窗加载时仍可兜底刷新
+        logger.warning("写后蓝图进度同步失败 story=%s: %s", story_id, exc)
 
 
 def _next_chapter_entry(chapters: list, cur_ch: int) -> str:

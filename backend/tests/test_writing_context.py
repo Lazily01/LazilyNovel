@@ -1,6 +1,10 @@
 """开写状态卡服务测试：章节元信息 / 在场角色 / 伏笔年龄（纯规则，不消耗 LLM）。"""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
+
 from app.services.writing_context import (
     annotate_foreshadowing_age,
     collect_recent_chapters,
@@ -33,14 +37,45 @@ def test_collect_recent_chapters_returns_meta_only():
     assert "summary" not in recent[0]
 
 
-def test_pick_current_characters_matches_text():
-    """角色名出现在本章正文 → 在场。"""
-    chars = [{"name": "林晓"}, {"name": "陈默"}, {"name": "路人甲"}]
-    present = pick_current_characters("<p>林晓在码头等船，陈默站在一旁。</p>", chars)
+def test_pick_current_characters_requires_explicit_presence():
+    """Only confirmed live-scene names count; mention-only characters stay in memory."""
+    chars = [{"name": "秦岚"}, {"name": "老陈"}, {"name": "哥哥"}]
+    present = pick_current_characters(chars, {"秦岚", "老陈"})
     names = [c["name"] for c in present]
-    assert "林晓" in names
-    assert "陈默" in names
-    assert "路人甲" not in names
+    assert names == ["秦岚", "老陈"]
+    assert pick_current_characters(chars, None) == []
+
+
+@pytest.mark.asyncio
+async def test_writing_context_does_not_guess_presence_from_legacy_mentions(monkeypatch):
+    from app.routers import analysis
+    from app.services import memory_facts
+
+    async def fake_world(*args, **kwargs):
+        return {"characters": [{"name": "秦岚"}, {"name": "老陈"}, {"name": "哥哥"}], "foreshadowing": []}
+
+    async def unknown_presence(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(analysis, "_collect_writing_context", lambda *args: [])
+    monkeypatch.setattr(memory_facts, "get_story_world_state", fake_world)
+    monkeypatch.setattr(memory_facts, "get_explicit_chapter_presence", unknown_presence, raising=False)
+    chapter = SimpleNamespace(
+        id=7172, story_id=131, chapter_number=1, title="新票与旧票",
+        novel_content="<p>秦岚想起哥哥的票，老陈坐在门口。</p>",
+    )
+
+    unknown = await analysis.chapter_writing_context(chapter=chapter, db=None)
+    assert unknown.current_characters == []
+    assert unknown.current_characters_known is False
+
+    async def confirmed_presence(*args, **kwargs):
+        return {"秦岚", "老陈"}
+
+    monkeypatch.setattr(memory_facts, "get_explicit_chapter_presence", confirmed_presence)
+    known = await analysis.chapter_writing_context(chapter=chapter, db=None)
+    assert [c.name for c in known.current_characters] == ["秦岚", "老陈"]
+    assert known.current_characters_known is True
 
 
 def test_annotate_foreshadowing_age():

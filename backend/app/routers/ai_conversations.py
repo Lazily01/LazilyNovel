@@ -19,8 +19,9 @@ from sqlalchemy.orm import Session
 from app.core.background import spawn
 from app.core.logging import get_logger
 from app.deps import get_current_user, get_db, get_owned_story
-from app.exceptions import NotFound
+from app.exceptions import Conflict, NotFound
 from app.models.ai_conversation import AiConversation, AiMessage
+from app.models.conversation_turn import ConversationTurn
 from shared.models.chapter import Chapter
 from shared.models.story import Story
 from shared.models.user import User
@@ -64,6 +65,24 @@ class ChatSendIn(BaseModel):
     content: str = Field(..., min_length=1, max_length=20000)
     quote: str | None = Field(None, max_length=2000)
     chapter_context: str | None = Field(None, max_length=12000)
+
+
+def _usage_scope_for_chat(story_id: int, message: str, db: Session):
+    """Charge multi-chapter/read-only chat to the story, not an arbitrary first chapter."""
+    from app.services.usage_tracker import UsageScope
+
+    chapters = {int(number) for number in re.findall(r"第\s*(\d+)\s*[章集]", message)}
+    chapter_number = next(iter(chapters)) if len(chapters) == 1 else None
+    if not chapters and any(phrase in message for phrase in ("下一章", "下一集", "继续写", "再写一章")):
+        if not any(phrase in message for phrase in ("只读", "不改", "不要写入")):
+            last = (
+                db.query(Chapter.chapter_number)
+                .filter(Chapter.story_id == story_id)
+                .order_by(Chapter.chapter_number.desc())
+                .first()
+            )
+            chapter_number = (last[0] + 1) if last else 1
+    return UsageScope(story_id=story_id, chapter_number=chapter_number, purpose="chat")
 
 
 def _conv_out(c: AiConversation, message_count: int = 0) -> ConversationSummaryOut:
@@ -140,11 +159,36 @@ def get_conversation(
     )
     if not conv:
         raise NotFound("对话不存在")
+    messages = [_msg_out(m) for m in conv.messages]
+    latest = (
+        db.query(ConversationTurn)
+        .filter_by(conversation_id=conv.id, user_id=user.id)
+        .order_by(ConversationTurn.id.desc())
+        .first()
+    )
+    # 进程被 kill 时生成器的消息收尾不会运行。轮次账本仍可查，给旧页面
+    # 合成一条只读提示；不伪造模型回复，也不在 GET 中写库。
+    # ponytail: AiMessage 暂无 turn_id，只能处理最新一轮；后续若要精确关联
+    # 每轮消息，应在数据模型加 turn_id，而不是按时间猜历史消息。
+    if latest and latest.status == "interrupted" and (
+        not messages
+        or messages[-1].role != "assistant"
+        or "本轮对话已中断" not in messages[-1].content
+    ):
+        notice = _interrupted_reply([latest.reply] if latest.reply else [])
+        if not messages or messages[-1].role == "assistant":
+            notice = f"上次请求：{latest.content[:100]}\n\n{notice}"
+        messages.append(MessageOut(
+            id=-latest.id,
+            role="assistant",
+            content=notice,
+            created_at=latest.updated_at.isoformat(),
+        ))
     return ConversationDetailOut(
         id=conv.id,
         story_id=conv.story_id,
         title=conv.title or "新对话",
-        messages=[_msg_out(m) for m in conv.messages],
+        messages=messages,
     )
 
 
@@ -162,6 +206,11 @@ def delete_conversation(
     )
     if not conv:
         raise NotFound("对话不存在")
+    if db.query(ConversationTurn.id).filter(
+        ConversationTurn.conversation_id == conversation_id,
+        ConversationTurn.status.in_(("pending", "running")),
+    ).first():
+        raise Conflict("此对话仍在生成，请先停止任务，再删除对话")
     db.delete(conv)
     db.commit()
     return {"ok": True}
@@ -201,6 +250,13 @@ def _save_assistant_message(conversation_id: int, reply: str) -> None:
             db.commit()
 
 
+def _interrupted_reply(collected: list[str]) -> str:
+    """断线时保留已输出内容，并明确提示工具可能已经写入。"""
+    partial = "".join(collected).strip()
+    notice = "（本轮对话已中断。章节可能已写入，请先查看章节；若未入库，再重新发起。）"
+    return f"{partial}\n\n{notice}" if partial else notice
+
+
 def _set_conversation_title(conversation_id: int, title: str) -> None:
     """后台总结完标题后写回（线程池执行）。"""
     from app.core.database import SessionLocal
@@ -235,6 +291,22 @@ _TITLE_PROMPT = """请给下面这段对话起一个简短的标题（10 字以�
 
 
 @router.post("/conversations/{conversation_id}/messages")
+async def send_message_route(
+    conversation_id: int,
+    body: ChatSendIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Retired direct SSE route; external writes must use idempotent turns."""
+    conv = db.query(AiConversation.id).filter(
+        AiConversation.id == conversation_id,
+        AiConversation.user_id == user.id,
+    ).first()
+    if conv is None:
+        raise NotFound("对话不存在")
+    raise Conflict("直接发送接口已停用，请通过对话轮次接口发送")
+
+
 async def send_message(
     conversation_id: int,
     body: ChatSendIn,
@@ -278,22 +350,30 @@ async def send_message(
     if is_first and conv.title in ("", "新对话"):
 
         async def _summarize_title():
+            from app.services.usage_tracker import UsageScope, usage_scope_ctx
+
+            token = usage_scope_ctx.set(
+                UsageScope(story_id=conv.story_id, purpose="conversation_title")
+            )
             try:
-                raw = await complete_chat(
-                    [{"role": "user", "content": _TITLE_PROMPT.format(first_message=body.content[:200])}],
-                    cfg,
-                    timeout=30,
-                    max_tokens=30,
-                )
-                title = (raw or "").strip().strip('"').strip("「」").strip()
-                if not title or len(title) > 30:
-                    raise ValueError("标题生成无效")
-            except Exception as exc:
-                logger.debug("标题总结失败，用首条消息兜底: %s", exc)
-                # 兜底：取首条消息前几个字作标题，保证可辨识
-                title = body.content.strip().replace("\n", " ")[:8]
-            if title:
-                await asyncio.to_thread(_set_conversation_title, conv.id, title)
+                try:
+                    raw = await complete_chat(
+                        [{"role": "user", "content": _TITLE_PROMPT.format(first_message=body.content[:200])}],
+                        cfg,
+                        timeout=30,
+                        max_tokens=30,
+                    )
+                    title = (raw or "").strip().strip('"').strip("「」").strip()
+                    if not title or len(title) > 30:
+                        raise ValueError("标题生成无效")
+                except Exception as exc:
+                    logger.debug("标题总结失败，用首条消息兜底: %s", exc)
+                    # 兜底：取首条消息前几个字作标题，保证可辨识
+                    title = body.content.strip().replace("\n", " ")[:8]
+                if title:
+                    await asyncio.to_thread(_set_conversation_title, conv.id, title)
+            finally:
+                usage_scope_ctx.reset(token)
 
         spawn(_summarize_title(), name="summarize-title")
 
@@ -328,6 +408,7 @@ async def send_message(
         stream_agent,
     )
     from app.services.conversation_tools import _ConvDeps
+    from app.services.conversation_turns import current_turn_id
     from app.services.conversation_summary import format_summary_for_prompt
 
     system_prompt = (
@@ -349,14 +430,21 @@ async def send_message(
         "b. 写某章正文：调用 write_chapter(chapter_number) 工具——它会用专业写作引擎严格按大纲的"
         "章名+剧情概要生成正文并写入该章。你自己不要在对话里写正文，只负责调度和汇报；\n"
         "c. 大纲之外的新章（大纲已全部写完，作者还要继续）：用 create_chapter 建章后再 write_chapter 写正文；\n"
-        "d. 小段续写/补写已有章：用 append_to_chapter；整体重写已有章：用 write_chapter；\n"
-        "e. 最后在回复里简述写了什么、埋了哪些伏笔，几句以内（正文已入库，不要重复粘贴）；"
-        "并在回复结尾提示一句「回复『继续』即可写下一章」。\n"
+        "d. 小段续写/补写已有章：用 append_to_chapter；整体重写已有章：先完整读取正文并取得版本，"
+        "再用 rewrite_chapter 落库，不能用 write_chapter 绕过版本校验；\n"
+        "e. 写章工具的回执只证明已落库及质检结果，不包含最终正文。写完后只确认章号、"
+        "章名、回执字数和未达标项；不要根据章纲、节拍卡或写前记忆推测正文实际写了什么、"
+        "埋了哪些伏笔。只有作者明确要本章内容摘要时，才先用 search_chapter_content 读取"
+        "入库正文再概述；不要重复粘贴正文。大纲末章已落库不等于终章剧情已兑现，"
+        "未经原文核实必须报告『故事闭环待核』，不得宣称真相已揭、伏笔已收或故事闭环。"
+        "回复结尾可提示「回复『继续』即可写下一章」。\n"
         "e2. **连写多章**（作者说「再写两章」「连写三章」「一路写下去」）：逐章调 write_chapter，"
         "章与章之间**不要重复取料**（大纲/角色/状态在写章工具内部已自带），"
         "每章写完只在回复里一行带过。\n"
         "f. **自检已内置**：write_chapter 内部已跑机械检查（字数/模具句/感官密度，零 LLM）"
         "与关键章（第 1、5、10…章）的一致性检查，结果随工具返回、你如实转述即可。"
+        "其中章纲词面覆盖、钩子等启发式信号只是待复核线索，不等于正文确实缺失；"
+        "未经阅读最终正文，不得解释为剧情未写足或建议据此修改。"
         "**不要主动调 check_chapter** —— 只有作者明确说「检查一下」「自检」时才调。\n"
         "自检时额外核对该章架构（比用词更影响读者判断）："
         "结尾不能是「主角成长→选择→和解」式收束；叙述不得点题/说教；"
@@ -364,7 +452,8 @@ async def send_message(
         "f2. 作者对某章提出修改意见、或你判断确需打磨时（同一章最多 2 轮，禁止无限重写烧 token）：\n"
         "- 问题少且偏风格/用词/局部逻辑：调 revise_chapter(chapter_number, feedback) 基于上稿增量打磨，"
         "feedback 写具体问题清单（如「去掉模具句；第3段情绪不够狠」），不要整章重写；\n"
-        "- 问题多或结构性问题：调 write_chapter(chapter_number, guidance) 重写该章；\n"
+        "- 问题多或结构性问题：先用 search_chapter_content 完整读取该章，再调 "
+        "rewrite_chapter(chapter_number, content, base_version) 写入整章修订稿；不得仅在聊天里贴草稿。\n"
         "- 打磨/重写后再调 check_chapter 复检一次；复检仍有残留问题就如实报告，交作者决定。\n"
         "g. 商业验收 check_appeal 只在作者明确要求时调用（「验收」「看爽点」）；"
         "报告里出现「文风漂移警告」时原样转述给作者。\n"
@@ -452,7 +541,7 @@ async def send_message(
                 _wc = _b.get("word_count")
                 if isinstance(_wc, (int, float)) and _wc > 0:
                     system_prompt += (
-                        f"\n\n【每章字数（硬要求）】本作品每章目标 {int(_wc)} 字（±10%）。"
+                        f"\n\n【每章字数（硬要求）】本作品每章目标 {int(_wc)} 字（允许 {max(int(_wc) - 200, 1)}~{int(_wc) + 200} 字）。"
                         f"任何写入作品的正文章节——包括用 create_chapter 直接落库——"
                         f"都必须控制在此范围内，禁止超长或过短。"
                     )
@@ -509,7 +598,13 @@ async def send_message(
             "d. 汇报时说「第N集」而非「第N章」；结尾提示「回复『继续』即可写下一集」。\n"
         )
     if body.chapter_context:
-        system_prompt += f"\n\n【作者正在写的章节正文（仅供参考）】\n{body.chapter_context}"
+        system_prompt += (
+            "\n\n【编辑器自动附带的当前章节快照（仅供参考）】\n"
+            "这不是作者在本轮消息里粘贴的原文，也不能证明已保存到数据库；"
+            "需要逐字核对入库正文时，必须用 search_chapter_content 读取，"
+            "未读到的章节须如实标明。\n"
+            f"{body.chapter_context}"
+        )
     if body.quote:
         system_prompt += f"\n\n【作者选中的引用片段】\n{body.quote}"
 
@@ -517,37 +612,21 @@ async def send_message(
     # contextvar 在 agent/HTTP 链路里传不到 LLM 调用所在的任务（实测归属为 None，
     # 写作链路 89/95 章没有成本归属的根因之一）。入口设置后，本轮所有调用
     # （agent 决策 + 写章 + 修订 + 检查）都归到这一章头上。
+    from app.services.usage_tracker import UsageScope, usage_scope_ctx
+
     try:
-        import re as _re
-
-        from app.services.usage_tracker import UsageScope, usage_scope_ctx
-
-        m = _re.search(r"第\s*(\d+)\s*[章集]", body.content or "")
-        target_ch = int(m.group(1)) if m else None
-        if target_ch is None:
-            from shared.models.chapter import Chapter as _Ch
-
-            last = (
-                db.query(_Ch.chapter_number)
-                .filter(_Ch.story_id == conv.story_id)
-                .order_by(_Ch.chapter_number.desc())
-                .first()
-            )
-            if "写" in (body.content or "") or "继续" in (body.content or ""):
-                target_ch = (last[0] + 1) if last else 1
-        if target_ch:
-            # 用途记「对话」：这里的工具调用可能顺手写/改章节，但花费本身是作者在聊天
-            usage_scope_ctx.set(
-                UsageScope(
-                    story_id=conv.story_id,
-                    chapter_number=target_ch,
-                    purpose="chat",
-                )
-            )
-    except Exception:  # noqa: BLE001 归属失败不影响对话
-        pass
+        scope = _usage_scope_for_chat(conv.story_id, body.content, db)
+    except Exception:  # noqa: BLE001 章号识别失败仍保留作品级费用归属
+        scope = UsageScope(story_id=conv.story_id, purpose="chat")
+    usage_scope_ctx.set(scope)
 
     from app.services.conversation_tools import tools_for_message
+    from app.services.conversation_tools.write_through import (
+        parse_write_through_target,
+        stream_write_through,
+    )
+
+    through_target = parse_write_through_target(body.content)
 
     agent = create_agent(
         cfg,
@@ -563,8 +642,8 @@ async def send_message(
             return await request.is_disconnected() if request is not None else False
 
         if await client_disconnected():
+            await asyncio.to_thread(_save_assistant_message, conv_id, _interrupted_reply([]))
             return
-        yield sse_event("thinking", {"message": "正在思考…"})
 
         t0 = time.monotonic()
         collected: list[str] = []
@@ -577,22 +656,28 @@ async def send_message(
         async def agent_events():
             nonlocal wrote_ok
             try:
-                async for ev in stream_agent(
-                    agent,
-                    body.content,
-                    deps=_ConvDeps(
-                        story_id=conv.story_id,
-                        user_id=user.id,
-                        cfg=cfg,
-                        cfg_map=cfg_map,
-                        progress=progress_q.put_nowait,
-                        user_message=body.content,   # 意图闸判据（见 _guard._intent_refusal）
-                    ),
-                    history_text=_format_history_text(history),
-                    cancel_check=client_disconnected,
-                    # 写作链路会多调几次工具（读大纲→读前文→写→落库→重写），上限放宽到 16
-                    request_limit=16,
-                ):
+                deps = _ConvDeps(
+                    story_id=conv.story_id,
+                    user_id=user.id,
+                    turn_id=current_turn_id.get(),
+                    cfg=cfg,
+                    cfg_map=cfg_map,
+                    progress=progress_q.put_nowait,
+                    user_message=body.content,
+                )
+                events = (
+                    stream_write_through(deps, through_target)
+                    if through_target is not None else stream_agent(
+                        agent,
+                        body.content,
+                        deps=deps,
+                        history_text=_format_history_text(history),
+                        cancel_check=client_disconnected,
+                        # 普通 agent 写作链路可多调几次工具，但写章数仍受守卫限制。
+                        request_limit=16,
+                    )
+                )
+                async for ev in events:
                     if ev["type"] == "tool_start":
                         name = ev.get("name", "")
                         used_tools.append(name)
@@ -636,7 +721,7 @@ async def send_message(
                         # 检测类工具（自检/验收）：完整报告直接给前端渲染成「朱批·检测报告」卡片，
                         # 不依赖 agent 转述（agent 回复失败时作者也能看到检测结果）
                         if not failed and name in ("check_chapter", "check_appeal"):
-                            payload["report"] = content[:2000]
+                            payload["report"] = content[:4000]
                         # 写作工具落库成功：附带目标章节信息，前端据此刷新目录/当前编辑器
                         # （小说工具回报「第N章」，剧本工具回报「第N集」，都要能解析）
                         if not failed and name in _WRITE_TOOL_ACTIONS:
@@ -675,6 +760,8 @@ async def send_message(
         # 并发细节（终止竞态/任务重建挂死）封装在 agent_base.merge_event_streams，有单测覆盖。
         aborted = False
         try:
+            # thinking 已发出后也可能立刻关页，必须与后续事件受同一取消处理保护。
+            yield sse_event("thinking", {"message": "正在思考…"})
             async for item in merge_event_streams(agent_events(), progress_events()):
                 if item.get("abort"):
                     aborted = True
@@ -684,20 +771,16 @@ async def send_message(
             # 客户端断开（含用户点「停止」）有两种终止方式：任务被取消
             # （CancelledError）或 SSE 响应被 aclose（GeneratorExit）。
             # 都到不了 agent_events 的 abort 分支；这里同步落库已生成的
-            # 半截回复（不能 await：取消路径上不允许挂起），保证重开
-            # 会话时问答完整，不会只剩用户提问。
+            # 半截回复和中断说明（不能 await：取消路径上不允许挂起）。
             logger.debug("对话流被终止 conv=%s", conv_id)
-            partial = "".join(collected).strip()
-            if partial:
-                _save_assistant_message(conv_id, partial)
+            _save_assistant_message(conv_id, _interrupted_reply(collected))
             raise
 
         if aborted:
-            # 客户端断开/主动停止：前端会保留已生成的部分展示，
-            # 这里把半截回复也落库，否则重开会话只剩用户提问没有回答。
-            partial = "".join(collected).strip()
-            if partial:
-                await asyncio.to_thread(_save_assistant_message, conv_id, partial)
+            # 客户端断开/主动停止：即使工具尚未输出文本，也保留中断状态。
+            await asyncio.to_thread(
+                _save_assistant_message, conv_id, _interrupted_reply(collected)
+            )
             return
 
         # 流结束：保存完整回复到会话

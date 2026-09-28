@@ -52,6 +52,7 @@ class ChapterStorySaveIn(BaseModel):
 
     chapter: int = Field(ge=1)
     story: str
+    base_version: int | None = Field(default=None, ge=0)
 
 
 class StoryOut(BaseModel):

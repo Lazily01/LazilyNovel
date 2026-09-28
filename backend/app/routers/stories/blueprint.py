@@ -6,6 +6,7 @@
 
 
 import asyncio
+from copy import deepcopy
 
 from fastapi import Depends
 from pydantic import BaseModel as _BM
@@ -125,18 +126,24 @@ def roll_blueprint_progress(
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
 ):
-    """确定性滚动（零 LLM）：已写章数/当前卷/下一章入口/伏笔状态/人物状态随章节推进。
+    """确定性滚动（零 LLM）：仅同步已写章数/当前卷/下一章入口。
 
-    写完一章后由前端调用；蓝图不存在时静默跳过（不报错、不阻塞）。
+    弹窗读取前兜底刷新；人物/伏笔状态仍须正文证据或作者确认。
     """
     from app.services.blueprint_service import roll_blueprint
 
     blueprint = blueprint_service.get_story_blueprint(db, story.id)
     if blueprint is None:
         return {"ok": True, "skipped": True}
+    base_version = int(blueprint.get("version") or 0)
+    before = deepcopy(blueprint)
     rolled = roll_blueprint(db, story.id, blueprint)
+    if rolled == before:
+        return {"ok": True, "blueprint": rolled}
     # 高频滚动：原地更新（不堆版本历史，历史由 absorb/generate/导入 保留）
-    blueprint_service.update_story_blueprint_inplace(db, story.id, rolled)
+    blueprint_service.update_story_blueprint_inplace(
+        db, story.id, rolled, base_version=base_version,
+    )
     db.commit()
     return {"ok": True, "blueprint": rolled}
 
@@ -323,8 +330,9 @@ async def generate_chapter_story(
     from app.services.blueprint_service import generate_chapter_story
 
     story_text = await generate_chapter_story(db, story.id, body.chapter, cfg, story.length_type or "long", force=body.force)
+    current = blueprint_service.get_story_blueprint(db, story.id)
     db.commit()
-    return {"chapter": body.chapter, "story": story_text}
+    return {"chapter": body.chapter, "story": story_text, "version": (current or {}).get("version")}
 
 
 @router.put("/{story_id}/blueprint/chapter-story")
@@ -337,10 +345,13 @@ def save_chapter_story(
     from app.exceptions import BadRequest
     from app.services.blueprint_service import save_chapter_story
 
-    if not save_chapter_story(db, story.id, body.chapter, body.story):
+    version = save_chapter_story(
+        db, story.id, body.chapter, body.story, base_version=body.base_version,
+    )
+    if version is None:
         raise BadRequest("蓝图未找到该章节")
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "version": version}
 
 
 def _chapter_plain_body(story_id: int, chapter_number: int) -> tuple[str | None, str]:

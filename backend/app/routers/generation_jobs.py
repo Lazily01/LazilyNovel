@@ -6,9 +6,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.deps import get_current_user
+from app.deps import get_current_user, get_db
+from app.exceptions import NotFound
 from app.models.generation_job import GenerationJob
 from app.services import generation_job_service
 from shared.models.user import User
@@ -62,3 +64,20 @@ def list_jobs(
             d["error"] = d.get("error") or "超时未完成（服务重启或上游中断），可重新发起"
         out.append(d)
     return out
+
+
+@router.get("/{job_id}", response_model=GenerationJobOut)
+def get_job(
+    job_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """向导按精确任务 ID 查询状态；不把静默误判为可安全重试。"""
+    job = (
+        db.query(GenerationJob)
+        .filter(GenerationJob.id == job_id, GenerationJob.user_id == user.id)
+        .first()
+    )
+    if job is None:
+        raise NotFound("Generation job not found")
+    return GenerationJobOut.of(job)

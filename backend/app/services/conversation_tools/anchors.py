@@ -107,11 +107,12 @@ async def _build_writing_anchors(
         from app.services import memory_facts
 
         # 图谱配菜：近 100 章事实（窗口化，防 1200 章全量膨胀）
-        # + chapter_end 时间切片：写第 N 章就只取第 N 章之前的事实。
+        # + chapter_end 时间切片：写第 N 章只取第 N-1 章及以前的事实。
         # 2026-09-16 补：此前不传 chapter_end，回改旧章时会把后面章节的伏笔与事件
-        # 一起注进去 —— AI 于是知道「未来」、会写出尚未发生的情节。
+        # 一起注进去；传 N 仍会把本章旧稿的抽取结果反喂给重写任务。
         world = await memory_facts.get_story_world_state(
-            story_id, last_n=100, chapter_end=chapter_number
+            story_id, last_n=100,
+            chapter_end=chapter_number - 1 if chapter_number else None,
         )
         characters = world.get("characters") or []
         if not any([
@@ -127,7 +128,7 @@ async def _build_writing_anchors(
             return "", "\n".join(f"- {ln}" for ln in blueprint_lines)[:_MAX_ANCHOR_CHARS]
 
         lines: list[str] = []
-        # 0. 世界观规则/核心冲突（建书种子 + 正文抽取的概念，图谱单一来源）
+        # 0. 图谱概念是抽取线索；蓝图/圣经固定规则原文已在 blueprint_lines 中优先注入。
         concepts = world.get("concepts") or []
         rule_bits = [
             f"{c.get('name')}：{(c.get('definition') or '')[:80]}"
@@ -207,7 +208,7 @@ async def _build_writing_anchors(
                 story_id,
                 names=sorted(present_set),
                 per_person=3,
-                chapter_end=chapter_number,
+                chapter_end=chapter_number - 1 if chapter_number else None,
             )
             hist_lines = [
                 f"人物·{h['name']}：" + "；".join(e[:50] for e in h["events"])
@@ -274,7 +275,10 @@ async def _build_writing_anchors(
         if protagonist_name and protagonist_name not in present:
             present = [protagonist_name, *present][:4]
         for name in present:
-            profile = await memory_facts.get_character_profile(story_id, name)
+            profile = await memory_facts.get_character_profile(
+                story_id, name,
+                chapter_end=chapter_number - 1 if chapter_number else None,
+            )
             if not profile:
                 continue
             bits = [name]
@@ -317,7 +321,7 @@ async def _build_writing_anchors(
         )[:_MAX_ANCHOR_CHARS]
     except Exception as exc:
         logger.warning("写作锚点构建失败 story=%s: %s", story_id, exc)
-        return "", ""
+        return "", "\n".join(f"- {ln}" for ln in blueprint_lines)[:_MAX_ANCHOR_CHARS]
 
 
 def _range_bounds(rng) -> tuple[int, int]:
@@ -351,6 +355,67 @@ def _append_beat_lines(lines: list[str], chapters: list[dict], chapter_number: i
         lines.append(f"章节节拍：{text}")
 
 
+def _fixed_rule_lines(blueprint: dict, bible: dict) -> list[str]:
+    """把作者固定规则原文放在锚点最前；超预算时明示还有规则未注入。"""
+    from app.services.planning_guard import extract_author_hard_rules
+
+    author_rules = extract_author_hard_rules(str(bible.get("author_prompt") or ""))
+    bp_rules = blueprint.get("rules")
+    valid_bp_rules = (
+        [r.strip() for r in bp_rules if isinstance(r, str) and r.strip()]
+        if isinstance(bp_rules, list) else []
+    )
+    source = "蓝图" if valid_bp_rules else "故事圣经"
+    raw = valid_bp_rules if valid_bp_rules else bible.get("world_rules") or []
+    if not isinstance(raw, list):
+        raw = []
+    candidates = [(rule, "作者原始输入") for rule in author_rules]
+    candidates.extend((rule, source) for rule in raw)
+
+    lines: list[str] = []
+    seen: set[str] = set()
+    used = 0
+    omitted = 0
+    # 规则占主锚点的一小段，不挤掉人物、伏笔和近期事件；余量留给省略提示。
+    rule_budget = 560
+    for value, source in candidates:
+        rule = value.strip() if isinstance(value, str) else ""
+        if not rule or rule in seen:
+            continue
+        seen.add(rule)
+        line = f"固定世界规则（{source}原文）：{rule}"
+        if used + len(line) + 1 <= rule_budget:
+            lines.append(line)
+            used += len(line) + 1
+        else:
+            omitted += 1
+    if omitted:
+        lines.append(f"固定世界规则：另有 {omitted} 条未全部注入，请核对蓝图或故事圣经。")
+    return lines
+
+
+def _linked_draft_author_prompt(db, story_id: int) -> str:
+    """旧作品兜底：只认已与同一作品关联的一句话向导快照。"""
+    import json
+
+    from app.models.story_draft import StoryDraft
+
+    draft = (
+        db.query(StoryDraft)
+        .filter(
+            StoryDraft.story_id == story_id,
+            StoryDraft.kind == "gen_wizard",
+            StoryDraft.status == "created",
+        )
+        .order_by(StoryDraft.id.desc())
+        .first()
+    )
+    if draft is None:
+        return ""
+    saved = json.loads(draft.payload)
+    return saved.get("prompt", "") if isinstance(saved, dict) and isinstance(saved.get("prompt"), str) else ""
+
+
 async def _build_blueprint_anchor(
     story_id: int,
     chapter_number: int | None,
@@ -368,11 +433,27 @@ async def _build_blueprint_anchor(
     from app.services import blueprint_service
 
     with SessionLocal() as db:
-        bp = blueprint_service.get_story_blueprint(db, story_id)
-    if not bp:
+        bp = blueprint_service.get_story_blueprint(db, story_id) or {}
+        from app.services.story_service import get_story_bible
+
+        try:
+            bible = get_story_bible(db, story_id) or {}
+            if not isinstance(bible, dict):
+                bible = {}
+        except Exception as exc:
+            logger.warning("故事圣经固定规则读取失败 story=%s: %s", story_id, exc)
+            bible = {}
+        if not bible.get("author_prompt"):
+            try:
+                legacy_prompt = _linked_draft_author_prompt(db, story_id)
+                if legacy_prompt:
+                    bible["author_prompt"] = legacy_prompt
+            except Exception as exc:
+                logger.debug("旧向导原始输入读取失败 story=%s: %s", story_id, exc)
+    if not bp and not bible:
         return []
 
-    lines: list[str] = []
+    lines = _fixed_rule_lines(bp, bible)
     progress = bp.get("progress") or {}
 
     # 蓝图版本标记：对话历史里旧蓝图信息可能残留，此标记告诉 AI 以当前版本为准
@@ -394,10 +475,12 @@ async def _build_blueprint_anchor(
         is_long = (bp.get("length_type") or "long") == "long"
         for act in bp.get("acts") or []:
             if is_long:
+                matched_volume = False
                 for vol in act.get("volumes") or []:
                     lo, hi = _range_bounds(vol.get("range"))
                     if not (lo <= chapter_number <= hi):
                         continue
+                    matched_volume = True
                     for c in (vol.get("chapters") or []):
                         if c.get("number") == chapter_number and c.get("story"):
                             lines.append(f"本章要讲的故事：{str(c['story'])[:200]}")
@@ -406,7 +489,9 @@ async def _build_blueprint_anchor(
                         lines.append(f"本卷目标：{str(vol['goal'])[:100]}")
                     _append_beat_lines(lines, vol.get("chapters") or [], chapter_number)
                     break
-                break
+                if matched_volume:
+                    break
+                continue
             act_lo, act_hi = _range_bounds(act.get("range"))
             if not (act_lo <= chapter_number <= act_hi):
                 continue
@@ -569,7 +654,7 @@ async def _build_bible_anchor(story_id: int, chapter_number: int | None = None) 
     """读《故事圣经》生成锚点（已收敛为「本章伏笔埋收」单一职责）。
 
     主角人设/情绪代理人 → 图谱种子（第0章）+ 角色DNA档案覆盖；
-    核心冲突/世界观规则 → 图谱概念（graph anchor 注入）；
+    核心冲突 → 图谱概念；固定世界规则原文由 _build_blueprint_anchor 优先注入；
     圣经锚点只保留图谱没有的精确逻辑：按章过滤「本章要埋/要回收」的伏笔计划。
     返回 (锚点文本, 主角名)；圣经不存在时返回 ("", "")。
     """

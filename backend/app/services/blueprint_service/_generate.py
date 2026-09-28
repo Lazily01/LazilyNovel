@@ -167,6 +167,7 @@ def blueprint_from_materials(
     chapter_lengths: list[int],
     length_type: str = "long",
     target_words: int | None = None,
+    genre: str = "",
 ) -> dict:
     """零 LLM 的确定性同步：把已有素材（圣经/大纲卷章/章节字数）填进蓝图骨架。
 
@@ -179,7 +180,7 @@ def blueprint_from_materials(
         protagonist = bible.get("protagonist") or {}
         blueprint["premise"] = str(bible.get("core_conflict") or "")[:300]
         blueprint["rules"] = [str(r)[:300] for r in (bible.get("world_rules") or [])][:30]
-        blueprint["spec"]["genre"] = str(bible.get("platform") or "")[:40]
+        blueprint["spec"]["genre"] = str(genre or bible.get("genre") or "")[:40]
         # 人物名单：全部来自同一份圣经，**一次生成、零改名**。
         #
         # 2026-09-22 实测的病根：蓝图原本由第二次 LLM 调用「重新整理」圣经与大纲，
@@ -273,4 +274,3 @@ def blueprint_from_materials(
     blueprint["spec"]["target_words"] = target_words or 0
     blueprint["progress"]["written_chapters"] = len(chapter_lengths)
     return blueprint
-

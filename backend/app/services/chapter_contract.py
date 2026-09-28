@@ -18,8 +18,8 @@
 3. 驱动修复路由（`chapter_repair`：哪条没达标 → 用最省的手段补哪条）。
 
 严重度沿用 `chapter_quality` 的两档语义：
-- **hard**：客观、无歧义、值得花一次 LLM 修复（字数区间、章纲核心事件、该埋/该收的伏笔、主角规范名）；
-- **style**：启发式信号（钩子是否落在计划上、应出场人物是否缺席、禁止提前可疑、
+- **hard**：客观、无歧义、值得花一次 LLM 修复（字数区间、主角规范名）；
+- **style**：启发式信号（章纲事件和伏笔描述的词面覆盖、钩子是否落在计划上、应出场人物是否缺席、禁止提前可疑、
   视角人称、机械 AI 指纹）—— 只报告 + 交给语义检查复核，不单独触发修复。
 """
 from __future__ import annotations
@@ -87,7 +87,7 @@ class ChapterContract:
 # ─── 低层判据（与 blueprint_service._consistency 共用同一套实现） ───────────
 
 def seed_hit(body: str, seed: str) -> bool:
-    """伏笔关键词是否出现在正文（3-gram 滑动，容忍轻微改写）。"""
+    """伏笔描述的词面线索是否出现在正文（不能证明语义落实）。"""
     for i in range(0, max(1, len(seed) - 2)):
         gram = seed[i:i + 3]
         if len(gram) >= 2 and gram in body:
@@ -96,14 +96,20 @@ def seed_hit(body: str, seed: str) -> bool:
 
 
 def coverage_ratio(story: str, body: str) -> float:
-    """章纲故事要点在正文里的命中率（句子级 3-gram）。"""
+    """章纲要点的词面线索命中率；改写后只要有分散线索也可命中。"""
+    story = re.sub(r"^(?:铺垫与钩子|核心事件|反转|转折|高潮)[：:]\s*", "", story.strip())
     sentences = [s for s in re.split(r"[，。！？；、\n]", story) if len(s.strip()) >= 3]
     if not sentences:
         return 1.0
-    hit = sum(
-        1 for s in sentences
-        if any(s[i:i + 3] in body for i in range(0, max(1, len(s) - 2)))
-    )
+    def _hit(sentence: str) -> bool:
+        if any(sentence[i:i + 3] in body for i in range(len(sentence) - 2)):
+            return True
+        # 同义叙述常把「明日车票」拆为「车票……日期写着明日」。
+        # 两处相隔的双字线索仅作词面信号，不能据此证明事件语义成立。
+        offsets = [i for i in range(len(sentence) - 1) if sentence[i:i + 2] in body]
+        return bool(offsets and offsets[-1] - offsets[0] >= 3)
+
+    hit = sum(_hit(s.strip()) for s in sentences)
     return hit / len(sentences)
 
 
@@ -117,6 +123,11 @@ def _plain(text: str) -> str:
 
 def _word_count(text: str) -> int:
     return len(re.sub(r"\s", "", _plain(text)))
+
+
+def word_range_bounds(target_words: int) -> tuple[int, int]:
+    """交付契约与写入前校验共用同一目标字数区间。"""
+    return target_words - 200, target_words + 200
 
 
 def extract_beat_field(beats_text: str, label: str) -> str:
@@ -191,7 +202,7 @@ def build_chapter_contract(
 
     # 1) 字数（hard）
     if target_words:
-        lo, hi = target_words - 200, target_words + 200
+        lo, hi = word_range_bounds(target_words)
         items.append(ContractItem(
             id="length", kind="delivery", severity=SEVERITY_HARD,
             source="作品圣经·每章字数" if (bible.get("word_count")) else "蓝图 spec",
@@ -201,17 +212,19 @@ def build_chapter_contract(
 
     node = _chapter_node(bp, chapter_number)
 
-    # 2) 章纲核心事件（hard）。两个来源取其一：蓝图 chapter.story 优先，其次 summary。
+    # 2) 章纲核心事件（style）：词面覆盖不能判断否定和因果，不能触发昂贵的硬伤修订。
     story_text = str(node.get("story") or "").strip() or str(node.get("summary") or "").strip()
     if len(story_text) >= 6:
         items.append(ContractItem(
-            id="story_event", kind="delivery", severity=SEVERITY_HARD,
+            id="story_event", kind="delivery", severity=SEVERITY_STYLE,
             source=f"蓝图·第{chapter_number}章章纲",
             requirement=story_text,
             check="story_coverage", params={"story": story_text, "min": STORY_COVERAGE_MIN},
         ))
 
-    # 3) 伏笔埋/收（hard）——两个来源合并（蓝图 foreshadowing + 圣经 foreshadowing_plan）
+    # 3) 伏笔埋/收（style）：seed 常是一句描述而非正文必用原词，词面未命中
+    # 不能证明未落实。QA 130 第 4 章实际写出时钟停摆与时间异常，却被误判
+    # 为硬伤并触发昂贵修订；保留为待复核信号，不能独立驱动硬性修复。
     plans: list[dict] = []
     for f in (bp.get("foreshadowing") or []):
         if isinstance(f, dict) and f.get("seed"):
@@ -226,13 +239,13 @@ def build_chapter_contract(
     for idx, p in enumerate(plans):
         if p["setup"] == chapter_number:
             items.append(ContractItem(
-                id=f"foreshadow_setup_{idx}", kind="delivery", severity=SEVERITY_HARD,
+                id=f"foreshadow_setup_{idx}", kind="delivery", severity=SEVERITY_STYLE,
                 source="伏笔账本", requirement=f"埋设伏笔：{p['seed']}",
                 check="seed_present", params={"seed": p["seed"]},
             ))
         if p["payoff"] == chapter_number and p["status"] != "resolved":
             items.append(ContractItem(
-                id=f"foreshadow_payoff_{idx}", kind="delivery", severity=SEVERITY_HARD,
+                id=f"foreshadow_payoff_{idx}", kind="delivery", severity=SEVERITY_STYLE,
                 source="伏笔账本", requirement=f"回收伏笔：{p['seed']}",
                 check="seed_present", params={"seed": p["seed"]},
             ))
@@ -396,11 +409,14 @@ def _check_item(item: ContractItem, text: str, compact: str) -> tuple[bool, str]
     if item.check == "story_coverage":
         ratio = coverage_ratio(str(p["story"]), text)
         return ratio >= float(p["min"]), (
-            f"章纲核心事件「{str(p['story'])[:40]}」在正文中的落实度 {ratio:.0%}"
-            f"（要求 ≥{p['min']:.0%}）"
+            f"章纲核心事件「{str(p['story'])[:40]}」的词面线索覆盖率 {ratio:.0%}"
+            f"（参考阈值 ≥{p['min']:.0%}；仅为词面信号，不能证明情节缺失，需读正文复核）"
         )
     if item.check == "seed_present":
-        return seed_hit(text, str(p["seed"])), f"伏笔「{str(p['seed'])[:24]}」未见落实"
+        return seed_hit(text, str(p["seed"])), (
+            f"伏笔「{str(p['seed'])[:24]}」未见词面线索"
+            "（仅提示复核，不能证明未埋设或未回收）"
+        )
     if item.check == "name_present":
         keys = [str(k) for k in p.get("keys") or []]
         hero = str(p.get("hero") or "")

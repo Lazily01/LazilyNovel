@@ -20,7 +20,7 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from src.infra.llm_client import LLMError, LLMTimeoutError, LlmUsage, _extract_json
+from src.infra.llm_client import LLMError, LLMTimeoutError, LlmUsage, _extract_json, _record_analysis_usage
 from src.infra.openai_client import _repair_truncated_json
 
 logger = logging.getLogger(__name__)
@@ -182,22 +182,31 @@ class AnthropicClient:
                     break
 
                 if attempt == 0 and data.get("stop_reason") == "max_tokens":
-                    payload["max_tokens"] = min(
+                    next_budget = min(
                         max(
                             payload["max_tokens"] * 2,
                             max_tokens + _THINKING_RETRY_HEADROOM,
                         ),
                         self.max_output_tokens,
                     )
-                    logger.warning(
-                        "Anthropic reasoning exhausted the response budget before text; "
-                        "retrying once with max_tokens=%d",
-                        payload["max_tokens"],
-                    )
-                    continue
+                    if next_budget > payload["max_tokens"]:
+                        payload["max_tokens"] = next_budget
+                        logger.warning(
+                            "Anthropic reasoning exhausted the response budget before text; "
+                            "retrying once with max_tokens=%d",
+                            next_budget,
+                        )
+                        continue
 
+                failed_usage = LlmUsage(
+                    prompt_tokens=total_prompt_tokens,
+                    completion_tokens=total_completion_tokens,
+                    total_tokens=total_prompt_tokens + total_completion_tokens,
+                )
                 if not content_blocks:
+                    _record_analysis_usage("anthropic", self.model, failed_usage, _t0, success=False, error="Empty content")
                     raise LLMError("Empty content in Anthropic API response")
+                _record_analysis_usage("anthropic", self.model, failed_usage, _t0, success=False, error="Empty text")
                 raise LLMError(
                     "Empty text in Anthropic API response "
                     f"(block types: {[b.get('type') for b in content_blocks]}; "
@@ -216,20 +225,26 @@ class AnthropicClient:
             total_prompt_tokens, total_completion_tokens, stop_reason,
         )
 
-        if format is not None:
-            if stop_reason == "max_tokens":
-                logger.warning(
-                    "Anthropic output truncated (stop_reason=max_tokens), "
-                    "attempting to repair JSON (%d chars)", len(content),
-                )
-                content = _repair_truncated_json(content)
+        try:
+            if format is not None:
+                if stop_reason == "max_tokens":
+                    logger.warning(
+                        "Anthropic output truncated (stop_reason=max_tokens), "
+                        "attempting to repair JSON (%d chars)", len(content),
+                    )
+                    content = _repair_truncated_json(content)
 
-            try:
-                return json.loads(content), usage
-            except json.JSONDecodeError:
-                return _extract_json(content), usage
-
-        return content, usage
+                try:
+                    result = json.loads(content)
+                except json.JSONDecodeError:
+                    result = _extract_json(content)
+            else:
+                result = content
+        except Exception as exc:
+            _record_analysis_usage("anthropic", self.model, usage, _t0, success=False, error=str(exc))
+            raise
+        _record_analysis_usage("anthropic", self.model, usage, _t0)
+        return result, usage
 
     async def generate_stream(
         self,
@@ -269,30 +284,37 @@ class AnthropicClient:
             payload["thinking"] = {"type": "disabled"}
 
         logger.debug("Anthropic generate_stream() sending request (no semaphore)")
-        async with self._make_client(
-            httpx.Timeout(timeout, connect=10.0)
-        ) as client:
-            async with client.stream(
-                "POST",
-                f"{self.base_url}/v1/messages",
-                json=payload,
-                headers=self._headers(),
-            ) as resp:
-                resp.raise_for_status()
-                async for line in resp.aiter_lines():
-                    if not line:
-                        continue
-                    # SSE lines: "event: ..." or "data: ..."
-                    if line.startswith("data: "):
-                        raw = line[6:].strip()
-                        if not raw:
+        import time as _tm
+        from shared.llm.usage import anthropic_input_tokens, anthropic_output_tokens
+
+        started_at = _tm.monotonic()
+        usage = LlmUsage()
+        completed = False
+        try:
+            async with self._make_client(
+                httpx.Timeout(timeout, connect=10.0)
+            ) as client:
+                async with client.stream(
+                    "POST",
+                    f"{self.base_url}/v1/messages",
+                    json=payload,
+                    headers=self._headers(),
+                ) as resp:
+                    resp.raise_for_status()
+                    async for line in resp.aiter_lines():
+                        if not line or not line.startswith("data: "):
                             continue
                         try:
-                            chunk = json.loads(raw)
+                            chunk = json.loads(line[6:].strip())
                         except json.JSONDecodeError:
                             continue
 
                         chunk_type = chunk.get("type", "")
+                        data = chunk.get("usage") or chunk.get("message", {}).get("usage") or {}
+                        if data:
+                            usage.prompt_tokens = max(usage.prompt_tokens, anthropic_input_tokens(data))
+                            usage.completion_tokens = max(usage.completion_tokens, anthropic_output_tokens(data))
+                            usage.total_tokens = usage.prompt_tokens + usage.completion_tokens
                         if chunk_type == "content_block_delta":
                             delta = chunk.get("delta", {})
                             if delta.get("type") == "text_delta":
@@ -300,8 +322,15 @@ class AnthropicClient:
                                 if token:
                                     yield token
                         elif chunk_type == "message_stop":
+                            completed = True
                             break
-                        elif chunk_type == "message_delta":
-                            # Check if finished
-                            if chunk.get("delta", {}).get("stop_reason"):
-                                break
+                        elif chunk_type == "message_delta" and chunk.get("delta", {}).get("stop_reason"):
+                            completed = True
+                            break
+                    else:
+                        completed = True
+        finally:
+            _record_analysis_usage(
+                "anthropic", self.model, usage, started_at,
+                success=completed, error=None if completed else "Stream interrupted",
+            )

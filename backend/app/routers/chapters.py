@@ -20,7 +20,7 @@ from app.deps import (
     get_owned_story,
 )
 from app.exceptions import BadRequest, Conflict, NotFound
-from shared.models.chapter import Chapter
+from shared.models.chapter import Chapter, FACTS_SYNC_PENDING_HASH
 from shared.models.story import Story, Volume
 from shared.models.user import User
 from app.models.writing_log import WritingLog
@@ -34,11 +34,24 @@ from app.schemas.chapter import (
 )
 from app.services import blueprint_service, story_service
 from app.services.chapter_text import (
+    is_blank_chapter,
     snapshot_chapter_revision,
     strip_html_tags,
 )
 
 logger = get_logger("routers.chapters")
+
+
+def _schedule_blueprint_progress(story_id: int) -> None:
+    """正文已提交后的尽力同步；调度失败不把已保存正文报成失败。"""
+    from app.core.background import spawn
+
+    task = asyncio.to_thread(blueprint_service.sync_blueprint_progress, story_id)
+    try:
+        spawn(task, name=f"blueprint-progress-story{story_id}")
+    except Exception as exc:  # noqa: BLE001 正文已提交，进度可由下次弹窗兜底刷新
+        task.close()
+        logger.warning("蓝图进度同步调度失败 story=%s: %s", story_id, exc)
 
 # 子资源前缀纪律：/api/stories 下的章节子资源挂 story_router；
 # 章条目级（/api/chapters/{id}）留在 router。URL 形状不变。
@@ -211,16 +224,23 @@ def get_story_usage(
     db: Session = Depends(get_db),
 ):
     """全书 LLM 用量汇总：总计 + 按章明细 + 按天趋势（作品健康数据源）。"""
-    from sqlalchemy import case, func, select
+    from sqlalchemy import and_, case, func, or_, select
 
     from app.models.usage import UsageLog
+
+    chapter_ids = select(Chapter.id).where(Chapter.story_id == story.id)
+    # 新记录直接挂作品；旧记录只有 chapter_id 时沿用章节归属，不靠时间猜测。
+    story_usage = or_(
+        UsageLog.story_id == story.id,
+        and_(UsageLog.story_id.is_(None), UsageLog.chapter_id.in_(chapter_ids)),
+    )
 
     totals, cost, calls = db.execute(
         select(
             func.coalesce(func.sum(UsageLog.tokens), 0),
             func.coalesce(func.sum(UsageLog.cost_estimate_cents), 0),
             func.count(UsageLog.id),
-        ).where(UsageLog.chapter_id.in_(select(Chapter.id).where(Chapter.story_id == story.id)))
+        ).where(story_usage)
     ).one()
 
     per_chapter = [
@@ -242,9 +262,8 @@ def get_story_usage(
                 ),
             )
             .where(
-                UsageLog.chapter_id.in_(
-                    select(Chapter.id).where(Chapter.story_id == story.id)
-                )
+                UsageLog.chapter_id.in_(chapter_ids),
+                or_(UsageLog.story_id == story.id, UsageLog.story_id.is_(None)),
             )
             .group_by(UsageLog.chapter_id)
             .order_by(UsageLog.chapter_id)
@@ -307,6 +326,7 @@ def replace_story_chapters(
             chapter.content_source = "manual"
     if changed:
         db.commit()
+        _schedule_blueprint_progress(story.id)
 
     return result
 
@@ -382,6 +402,18 @@ def update_chapter_content(
 ):
     novel_content = payload.novel_content
 
+    # 所有权依赖取到章节后，另一个请求仍可能先提交正文。重新锁定并刷新同一行，
+    # 让版本比较、旧正文快照和最终 UPDATE 都处于同一事务内。
+    chapter = (
+        db.query(Chapter)
+        .filter(Chapter.id == chapter.id)
+        .populate_existing()
+        .with_for_update()
+        .one_or_none()
+    )
+    if chapter is None:
+        raise NotFound("Chapter not found")
+
     # 乐观锁：客户端回传了它读到的版本就必须匹配，否则说明正文已被别处改过
     # （另一个标签页 / 还没关掉的旧编辑器 / 服务端就地改写）。此时**一个字都不写**——
     # 版本快照、写作日志、事实抽取都不该以「手里这版已经过期」为前提记账。
@@ -397,18 +429,44 @@ def update_chapter_content(
     new_text = strip_html_tags(novel_content)
     delta_chars = max(0, len(new_text) - len(old_text))
 
+    # 空正文守卫：已有正文的章节不允许被静默清空。2026-09-23 沙盒书 124 第 5 章
+    # 出过「正文变空、且没有任何版本快照可回滚」的事故（置空方绕过了快照路径）。
+    # 清空是正文丢失、不是普通保存，所以要么显式声明 allow_blank，要么拒掉。
+    if old_text.strip() and not new_text.strip() and not payload.allow_blank:
+        raise BadRequest(
+            "这一章已有正文，拒绝保存空正文（清空会丢失正文）",
+            detail={
+                # 机器可读标记：前端要靠它把「空正文被拒」和网络故障分开处理
+                "reason": "blank_content",
+                "current_chars": len(old_text.strip()),
+                "hint": "确实要清空，请在请求里带 allow_blank=true",
+            },
+        )
+
     # 保存旧内容（用于版本历史快照）--必须在赋新值之前捕获
     old_novel_content = chapter.novel_content
     chapter.novel_content = novel_content
+    # 首次保存时原本两项同步账本都是 NULL；若进程在 commit 后、后台协程启动前退出，
+    # 启动恢复无法辨认这章。与正文同事务留下标记，不改变已有任务或导入路径的行为。
+    if (
+        chapter.facts_content_hash is None
+        and chapter.facts_task_id is None
+        and not is_blank_chapter(novel_content)
+    ):
+        chapter.facts_content_hash = FACTS_SYNC_PENDING_HASH
     if payload.title is not None:
         chapter.title = payload.title
     if not chapter.content_source:
         chapter.content_source = "manual"
 
-    # 版本历史：每次保存前自动创建一个快照（保存旧版本）
+    # 版本历史：每次保存前自动创建一个快照（保存旧版本）。
+    # 清空正文这一刀不吃 30s 限频 —— 它最需要可恢复（否则 30s 内的连续保存
+    # 会把「清空前的那一版」整段漏掉，事故现场就是这样没有可回滚版本）。
     if old_text.strip() and old_text != new_text:
-        snapshot_chapter_revision(db, chapter, old_novel_content)
+        snapshot_chapter_revision(db, chapter, old_novel_content, throttle=bool(new_text.strip()))
     db.commit()
+    if old_novel_content != novel_content:
+        _schedule_blueprint_progress(chapter.story_id)
 
     # 写作日志：记录当日新增字符数
     if delta_chars > 0 and user.id:
@@ -432,10 +490,12 @@ def update_chapter_content(
         from app.core.background import spawn
         from app.services import memory_facts
 
-        spawn(
-            memory_facts.sync_chapter_facts(chapter.story_id, chapter.chapter_number),
-            name=f"facts-sync-ch{chapter.chapter_number}",
-        )
+        task = memory_facts.sync_chapter_facts(chapter.story_id, chapter.chapter_number)
+        try:
+            spawn(task, name=f"facts-sync-ch{chapter.chapter_number}")
+        except Exception as exc:  # noqa: BLE001 正文已提交，后台同步调度不可误报保存失败
+            task.close()
+            logger.warning("写后事实同步调度失败 story=%s ch=%s: %s", chapter.story_id, chapter.chapter_number, exc)
 
     # utc_now() 返回 aware datetime，isoformat 自带 +00:00 后缀，无需手动拼 'Z'
     # content_version 回给客户端当下一轮的 base_version：commit 前 ORM 钩子已在内存里
@@ -669,6 +729,7 @@ def restore_revision(
             snapshot_chapter_revision(db, chapter, old_content, throttle=False)
         chapter.novel_content = rev.novel_content
         db.commit()
+        _schedule_blueprint_progress(chapter.story_id)
 
     # content_version 回给客户端：恢复也是服务端写入，编辑器手里的令牌从这里开始才算新的
     # （不回的话，恢复后第一次自动保存会拿旧令牌撞一次 409 误报）
@@ -723,10 +784,16 @@ def _contract_check_sync(story_id: int, numbers: list[int] | None, target: int |
                 bp=bp, bible=bible, story=story, target_words=target,
             )
             summary = summarize_contract(check_contract(text, contract))
+            hard_failed = [f for f in summary["failed"] if f["severity"] == "hard"]
+            style_warnings = [f for f in summary["failed"] if f["severity"] == "style"]
             out.append({
                 "chapter_number": ch.chapter_number,
-                "ok": summary["ok"],
-                "failed": summary["failed"],
+                # 目录的「未达标」只表示客观硬门槛。词面匹配是待复核信号，
+                # 不能把字数已合格的章节也标成未达标；仍单独返回给后续 UX。
+                "ok": not hard_failed,
+                "failed": hard_failed,
+                "warnings": style_warnings,
+                "all_ok": summary["ok"],
             })
         return out
 

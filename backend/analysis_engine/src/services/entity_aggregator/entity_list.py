@@ -14,12 +14,16 @@ logger = logging.getLogger("src.services.entity_aggregator")
 # ── Entity List ───────────────────────────────────
 
 
-async def get_all_entities(novel_id: str) -> list[EntitySummary]:
+async def get_all_entities(
+    novel_id: str, *, chapter_end: int | None = None,
+) -> list[EntitySummary]:
     """Scan all ChapterFacts and return a deduplicated entity list.
 
     Uses alias_map to merge entities that are aliases of the same canonical name.
     """
-    facts = await _load_chapter_facts(novel_id)
+    facts = await _load_chapter_facts(novel_id, chapter_end=chapter_end)
+    if chapter_end is not None:
+        facts = [fact for fact in facts if fact.chapter_id > 0]
     alias_map = await build_alias_map(novel_id)
 
     entity_map: dict[tuple[str, str], set[int]] = defaultdict(set)
@@ -73,7 +77,7 @@ async def get_all_entities(novel_id: str) -> list[EntitySummary]:
     # both person and item), keep only the type with the most chapter appearances.
     _name_type_votes: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for (name, etype), chapters in entity_map.items():
-        _name_type_votes[name][etype] = len(chapters)
+        _name_type_votes[name][etype] = sum(chapter > 0 for chapter in chapters)
 
     _name_winning_type: dict[str, str] = {}
     # Type priority for tie-breaking: person > org > location > item > concept
@@ -112,12 +116,13 @@ async def get_all_entities(novel_id: str) -> list[EntitySummary]:
             # Person: check if any multi-char person shares this surname prefix
             if not any(p.startswith(name) for p in multi_char_persons):
                 continue  # no matching full-name entity → drop
+        text_chapters = {chapter for chapter in chapters if chapter > 0}
         entities.append(
             EntitySummary(
                 name=name,
                 type=etype,
-                chapter_count=len(chapters),
-                first_chapter=min(chapters) if chapters else 0,
+                chapter_count=len(text_chapters),
+                first_chapter=min(text_chapters) if text_chapters else 0,
             )
         )
 

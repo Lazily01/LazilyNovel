@@ -140,3 +140,49 @@ def test_endpoint_reports_stale_running_as_interrupted(db):
 
     db.expire_all()
     assert db.get(GenerationJob, zombie.id).status == GenerationJobStatus.running
+
+
+def test_job_detail_reports_real_status_only_to_owner(db):
+    """向导按 ID 接活，不能把一次静默误报当成已停止，也不能跨用户读取。"""
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    job = mk_job(db, age_seconds=1200)
+    other = GenerationJob(
+        user_id=999, kind=GenerationJobKind.plan_novel, title="别人的任务",
+        status=GenerationJobStatus.running,
+    )
+    db.add(other)
+    db.commit()
+
+    with TestClient(app) as client:
+        response = client.get(f"/api/generation-jobs/{job.id}")
+        hidden = client.get(f"/api/generation-jobs/{other.id}")
+
+    assert response.status_code == 200
+    assert response.json()["id"] == job.id
+    assert response.json()["status"] == "running"
+    assert hidden.status_code == 404
+
+
+def test_outline_stream_identifies_its_generation_job(monkeypatch):
+    """前端必须拿到精确 job ID，不能靠书名或全局最近任务猜测。"""
+    import asyncio
+    from types import SimpleNamespace
+    from app.routers import ai
+
+    async def fake_stream(*args, **kwargs):
+        yield "规划正文"
+
+    monkeypatch.setattr(ai, "stream_with_system", fake_stream)
+    monkeypatch.setattr(ai.generation_job_service, "start_job", lambda *args, **kwargs: 42)
+    monkeypatch.setattr(ai.generation_job_service, "finish_job", lambda *args, **kwargs: None)
+
+    response = ai.gen_outline(ai.GenOutlineIn(prompt="测试"), object(), SimpleNamespace(id=1))
+
+    async def collect():
+        return [event async for event in response.body_iterator]
+
+    events = asyncio.run(collect())
+    assert events[0] == {"event": "job", "data": "42"}
+    assert any(event == {"event": "delta", "data": "规划正文"} for event in events)

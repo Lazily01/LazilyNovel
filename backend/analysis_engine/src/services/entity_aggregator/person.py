@@ -66,11 +66,9 @@ def _build_relation_chains(
         type_counts: dict[str, int] = defaultdict(int)
         all_chapters: list[int] = []
         all_evidences: list[str] = []
-        first_blood_type: str | None = None
 
         for ch, rtype, evidence in raw_stages:
             normalized = normalize_relation_type(rtype)
-            cat = classify_relation_category(normalized)
             type_counts[normalized] += 1
             all_chapters.append(ch)
             if evidence and evidence not in all_evidences:
@@ -157,13 +155,15 @@ def _merge_appearances(raw_appearances: list[tuple[int, str]]) -> list[Appearanc
     return appearances
 
 
-async def aggregate_person(novel_id: str, person_name: str) -> PersonProfile:
-    cache_key = (novel_id, "person", person_name)
+async def aggregate_person(
+    novel_id: str, person_name: str, *, chapter_end: int | None = None,
+) -> PersonProfile:
+    cache_key = (novel_id, "person", person_name, chapter_end)
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
 
-    facts = await _load_chapter_facts(novel_id)
+    facts = await _load_chapter_facts(novel_id, chapter_end=chapter_end)
     alias_map = await build_alias_map(novel_id)
     from src.services.alias_resolver import get_detached_aliases
     from src.services.name_authority import CANONICAL_BLOCKLIST
@@ -188,7 +188,6 @@ async def aggregate_person(novel_id: str, person_name: str) -> PersonProfile:
     items: list[ItemAssociation] = []
     experiences: list[PersonExperience] = []
     chapter_set: set[int] = set()
-    first_chapter = 0
 
     # Pre-seed aliases from alias_map (names other than canonical)
     for alt_name in name_set:
@@ -204,8 +203,6 @@ async def aggregate_person(novel_id: str, person_name: str) -> PersonProfile:
             if char.name not in name_set:
                 continue
             chapter_set.add(ch)
-            if not first_chapter:
-                first_chapter = ch
 
             # Update first_chapter for alias entries seeded from alias_map
             if char.name != person_name:
@@ -287,6 +284,7 @@ async def aggregate_person(novel_id: str, person_name: str) -> PersonProfile:
 
     relation_chains = _build_relation_chains(_raw_relations, person_name)
     appearances = _merge_appearances(_raw_appearances)
+    text_chapters = {chapter for chapter in chapter_set if chapter > 0}
 
     profile = PersonProfile(
         name=person_name,
@@ -297,9 +295,9 @@ async def aggregate_person(novel_id: str, person_name: str) -> PersonProfile:
         items=items,
         experiences=experiences,
         stats={
-            "chapter_count": len(chapter_set),
-            "first_chapter": first_chapter,
-            "last_chapter": max(chapter_set) if chapter_set else 0,
+            "chapter_count": len(text_chapters),
+            "first_chapter": min(text_chapters) if text_chapters else 0,
+            "last_chapter": max(text_chapters) if text_chapters else 0,
             "relation_count": len(relation_chains),
         },
     )

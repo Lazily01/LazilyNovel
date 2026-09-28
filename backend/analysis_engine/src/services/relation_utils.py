@@ -56,7 +56,7 @@ _RELATION_TYPE_NORM: dict[str, str] = {
     "同学": "同学",
     "同事": "同事", "邻居": "邻居", "邻里": "邻居",
     "搭档": "搭档", "伙伴": "搭档", "同侪": "同僚",
-    "同僚": "同僚", "盟友": "盟友",
+    "同僚": "同僚", "盟友": "盟友", "旧识": "旧识",
     "知己": "朋友", "密友": "朋友", "至交": "朋友",
     # Hostile
     "敌人": "敌对", "仇人": "敌对", "死敌": "敌对", "对手": "敌对",
@@ -104,7 +104,7 @@ _RELATION_CATEGORY: dict[str, str] = {
     # Social — horizontal peer bonds (same-teacher siblings are peers, not hierarchy)
     "朋友": "social", "同学": "social",
     "同事": "social", "邻居": "social", "搭档": "social",
-    "同僚": "social", "盟友": "social", "世交": "social",
+    "同僚": "social", "盟友": "social", "旧识": "social", "世交": "social",
     "恩人": "social", "奇遇": "social",
     "同门": "social", "师兄弟": "social",
     # Hostile

@@ -43,6 +43,8 @@ _WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指
 - 蓝图是最新权威：锚点里「下一章方向/章节节拍/近期目标」指明的场景、地点、
   人物与事件，本章正文必须出现；与蓝图冲突时以蓝图为准，不得另起炉灶
 - 「节拍卡」与「世界观锚点」是事实依据：时间、物品状态、人物关系、信息权限必须一致
+- 若节拍卡的新情节与已发生正文或世界规则冲突，以已发生正文和世界规则为准；不得把永久不变的设定当作章末反转擅自改写
+- 与上一章同场景接续时保持当下时间；跨日或跳时必须写出过渡，不能把“明天”的约定写成当晚即将发生
 - 锁定主角视角：只写主角看得见听得到推断得出的；角色只说其知道的事
 - 角色出场纪律：只写节拍卡与大纲中本章出场的角色
 - 角色命名：已命名角色只能用规范名（见世界观锚点的「角色规范名」清单），禁止用「女孩/男人/老人/年轻人」等泛称替代；要引入新角色必须给出明确的新名字
@@ -95,6 +97,9 @@ _BEATS_SYSTEM = """你是网文策划。在动笔前，为本章立一份「节�
 - items 必须列出会影响剧情的关键物件及其准确状态，避免"未使用的票写成票根"这类自相矛盾
 - 情绪强度曲线商业网文锯齿上行；ending_hook 类型不得与上一章相同
 - 所有内容必须与给定的章名/剧情概要/前文/锚点一致
+- 前文已发生事实和锚点中的固定规则优先于你新构思的转折、伏笔和章末钩子；没有明确变更要求时，不得让“永远停住”的钟走针等
+- 与上一章同场景接续时，先锁定当下时间；若事件安排在次日，必须交代从当晚到次日的过渡，不得把“明天”的约定改成当晚倒计时
+- 名称相近但来源、位置或状态不同的道具须分开列，不能合并成同一件
 """
 
 
@@ -239,13 +244,20 @@ def build_revise_user_prompt(
         parts += ["", "【本次定向修改要求（优先满足）】", extra_instruction]
     if target_words:
         lo, hi = target_words - 200, target_words + 200
+        current_words = _plain_len(body)
         parts += [
             "",
-            f"【本章字数硬要求：{lo}~{hi} 字，当前 {_plain_len(body)} 字】",
+            f"【本章字数硬要求：{lo}~{hi} 字，当前 {current_words} 字】",
             "超长时按此顺序删：纯环境描写 → 重复心理 → 重复情绪 → 解释性旁白；"
             "不删核心冲突与对话，不改剧情与章末落点。",
             "偏短时把缺的那一拍写足：用动作与对话推进；不要用环境描写、回忆或心理复述注水。",
         ]
+        if current_words > hi:
+            parts += [
+                f"本轮至少净删 {current_words - hi} 字；压缩到 {hi} 字以内之前，"
+                "不要补感知、心理、环境或新桥段。若局部删改不够，合并重复场景和对话，"
+                "但保留核心事件的因果与章末落点。",
+            ]
     if style_baseline:
         parts += ["", style_baseline]
     # 修订者以前只有「改什么问题」，没有「改成什么样」——
@@ -270,11 +282,18 @@ async def revise_chapter_body(
     try:
         from app.services.usage_tracker import usage_purpose
 
+        system_prompt = _REVISE_SYSTEM
+        if target_words and _plain_len(body) > target_words + 200:
+            system_prompt += (
+                "\n\n本章已超出硬性字数上限。本轮先做减法，不执行第一层的补感知或其他扩写；"
+                "净删到上限以内后，才处理其余表达问题。保留剧情因果与章末落点。"
+            )
+
         # 成本可视化：自动修（机械意见/一致性意见）与首次落稿分开记账
         with usage_purpose("revise"):
             raw = await complete_chat(
                 [
-                    {"role": "system", "content": _REVISE_SYSTEM},
+                    {"role": "system", "content": system_prompt},
                     {
                         "role": "user",
                         "content": build_revise_user_prompt(
@@ -312,30 +331,30 @@ def _render_beats(data: dict) -> str:
     """节拍卡 dict → 注入正文的硬约束文本。"""
     lines: list[str] = []
     if data.get("timeline"):
-        lines.append(f"时间：{str(data['timeline'])[:80]}")
+        lines.append(f"时间：{data['timeline']}")
     emotion = data.get("emotion") or {}
     if emotion.get("start") or emotion.get("end"):
         parts = []
         if emotion.get("start"):
-            parts.append(f"起始：{str(emotion['start'])[:40]}")
+            parts.append(f"起始：{emotion['start']}")
         if emotion.get("end"):
-            parts.append(f"结束：{str(emotion['end'])[:40]}")
+            parts.append(f"结束：{emotion['end']}")
         lines.append("情绪·" + "，".join(parts))
     if data.get("value_shift"):
-        lines.append(f"价值转折：{str(data['value_shift'])[:60]}")
+        lines.append(f"价值转折：{data['value_shift']}")
     if data.get("must_choice"):
-        lines.append(f"必须的选择与代价：{str(data['must_choice'])[:60]}")
+        lines.append(f"必须的选择与代价：{data['must_choice']}")
     if data.get("info_change"):
-        lines.append(f"信息变化：{str(data['info_change'])[:60]}")
+        lines.append(f"信息变化：{data['info_change']}")
     for c in (data.get("characters") or [])[:8]:
         name = (c or {}).get("name")
         if not name:
             continue
         bits = [str(name)]
         if c.get("relation"):
-            bits.append(f"关系：{str(c['relation'])[:40]}")
+            bits.append(f"关系：{c['relation']}")
         if c.get("knows"):
-            bits.append(f"已知信息：{str(c['knows'])[:60]}")
+            bits.append(f"已知信息：{c['knows']}")
         lines.append("人物·" + "，".join(bits))
     for it in (data.get("items") or [])[:6]:
         name = (it or {}).get("name")
@@ -343,16 +362,16 @@ def _render_beats(data: dict) -> str:
             continue
         bits = [str(name)]
         if it.get("state"):
-            bits.append(f"状态：{str(it['state'])[:60]}")
+            bits.append(f"状态：{it['state']}")
         lines.append("道具·" + "，".join(bits))
     if data.get("key_senses"):
-        lines.append(f"关键感官：{str(data['key_senses'])[:80]}")
+        lines.append(f"关键感官：{data['key_senses']}")
     if data.get("causality"):
-        lines.append(f"因果链：{str(data['causality'])[:100]}")
+        lines.append(f"因果链：{data['causality']}")
     if data.get("foreshadow"):
-        lines.append(f"伏笔：{str(data['foreshadow'])[:80]}")
+        lines.append(f"伏笔：{data['foreshadow']}")
     if data.get("ending_hook"):
-        lines.append(f"章末钩子：{str(data['ending_hook'])[:60]}")
+        lines.append(f"章末钩子：{data['ending_hook']}")
     if not lines:
         return ""
     return "\n".join(f"- {ln}" for ln in lines)
@@ -626,9 +645,11 @@ async def stream_chapter_body(
         parts.append(f"作者对本章的额外要求：{guidance}")
 
     user_content = "\n\n".join(parts)
+    min_words = max(target_words - 200, 1) if target_words and target_words > 0 else WRITER_WORD_TARGET_MIN
+    max_words = target_words + 200 if target_words and target_words > 0 else WRITER_WORD_TARGET_MAX
     system = _WRITER_SYSTEM.format(
-        min_words=WRITER_WORD_TARGET_MIN,
-        max_words=WRITER_WORD_TARGET_MAX,
+        min_words=min_words,
+        max_words=max_words,
         narrative=NARRATIVE_RULES,
         deai_style=STYLE_RULES,
     )

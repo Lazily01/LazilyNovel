@@ -10,10 +10,10 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 from sqlalchemy.orm import Session
 
 from app.core.background import spawn
@@ -64,6 +64,38 @@ class CreateStoryIn(BaseModel):
     outline: str = ""
 
 
+_NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class _DissectItem(BaseModel):
+    key: _NonBlank
+    label: _NonBlank
+    passed: bool
+    conclusion: _NonBlank
+    detail: _NonBlank
+
+
+class _Dissection(BaseModel):
+    items: list[_DissectItem] = Field(min_length=6, max_length=6)
+    skeleton: _NonBlank
+    avoid: str
+
+
+class _Candidate(BaseModel):
+    genre: _NonBlank
+    title: _NonBlank
+    hook: _NonBlank
+    hero: _NonBlank
+    golden_finger: _NonBlank
+    supporting: _NonBlank
+    chapters: list[_NonBlank] = Field(min_length=3, max_length=3)
+
+
+class _Candidates(BaseModel):
+    candidates: list[_Candidate]
+    reasoning: str = ""
+
+
 # ─── LLM JSON 解析（容错管线：围栏 / 前后缀文字 / 截断 / 非法转义） ──
 
 def _parse_llm_json(raw: str, label: str) -> Any:
@@ -71,6 +103,26 @@ def _parse_llm_json(raw: str, label: str) -> Any:
         return parse_llm_json(raw)
     except LLMJSONParseError as exc:
         raise UpstreamError(f"{label} 返回的不是合法 JSON") from exc
+
+
+def _parse_dissection(raw: str) -> dict[str, Any]:
+    try:
+        data = _Dissection.model_validate(_parse_llm_json(raw, "拆解"))
+    except ValidationError as exc:
+        raise UpstreamError("拆解结果缺少必要的六项批注，请重试") from exc
+    if len(data.items) != 6 or len({item.key for item in data.items}) != 6:
+        raise UpstreamError("拆解结果不是六项独立批注，请重试")
+    return data.model_dump()
+
+
+def _parse_candidates(raw: str, expected_count: int) -> dict[str, Any]:
+    try:
+        data = _Candidates.model_validate(_parse_llm_json(raw, "新书设定候选"))
+    except ValidationError as exc:
+        raise UpstreamError("新书候选缺少必要设定或前三章钩子，请重试") from exc
+    if len(data.candidates) != expected_count:
+        raise UpstreamError(f"模型只返回 {len(data.candidates)} 份候选，要求 {expected_count} 份，请重试")
+    return data.model_dump()
 
 
 def _chapter_block(chapters: list[dict]) -> str:
@@ -119,8 +171,8 @@ async def dissect_book(
     user: User = Depends(get_current_user),
 ):
     """拆解标杆书（后台任务）：立即返回 task_id，完成后任务 result.dissection。"""
-    if not body.chapters:
-        raise BadRequest("缺少章节原文，请先抓取标杆书")
+    if not body.chapters or any(not isinstance(c.get("text"), str) or not c["text"].strip() for c in body.chapters):
+        raise BadRequest("章节原文不完整，请重新抓取标杆书后再拆解")
     from app.services.task_manager import TaskManager, TaskStatus
 
     tm = TaskManager()
@@ -153,7 +205,7 @@ async def dissect_book(
                 max_tokens=4096,
                 disable_reasoning=True,
             )
-            data = _parse_llm_json(raw, "拆解")
+            data = _parse_dissection(raw)
             tm.complete_task(task_id, result={"dissection": data})
         except Exception as exc:
             logger.warning("market dissect failed: %s", exc)
@@ -211,7 +263,7 @@ async def generate_candidates(
                 max_tokens=4096,
                 disable_reasoning=True,
             )
-            data = _parse_llm_json(raw, "新书设定候选")
+            data = _parse_candidates(raw, body.candidate_count)
 
             # 展示级防抄袭相似度：候选 vs 标杆（不阻断；embedding 不可用降级为 null）
             try:

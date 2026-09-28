@@ -2,7 +2,7 @@
 
 一次接口调用返回四个维度的数据，供右侧栏「开写状态卡」展示：
 1. recent_chapters  — 最近章节元信息（标题/字数），摘要按需生成后从库中读取
-2. current_characters — 最新章节中出现的角色（图谱检索 + 本章正文命中）
+2. current_characters — 本章事实明确确认在现实时线出场的角色
 3. pending_foreshadowing — 待回收伏笔，标注已隔章节数（"隔了41章"）
 
 摘要策略：**不做规则截取**（开头+结尾拼贴不是摘要，对作者无价值）。
@@ -55,24 +55,17 @@ def collect_recent_chapters(
 
 
 def pick_current_characters(
-    chapter_html: str | None,
     all_characters: list[dict],
+    present_names: set[str] | None,
     limit: int = 8,
 ) -> list[dict]:
-    """当前章节在正文中实际出现的角色：图谱角色名与本章正文做匹配。
-
-    纯文本匹配（角色名出现在本章即算在场），不消耗 LLM。
-    """
-    plain = html_to_plain(chapter_html)
-    if not plain:
+    """只展示明确分类的在场角色；旧事实未知时不猜测。"""
+    if present_names is None:
         return []
     present: list[dict] = []
     for node in all_characters:
         name = node.get("name", "")
-        if not name or len(name) < 2:
-            continue
-        # 角色名出现在本章正文 → 在场（忽略 2 字以内的常见词误判风险由长度兜底）
-        if name in plain:
+        if name in present_names:
             present.append(node)
         if len(present) >= limit:
             break

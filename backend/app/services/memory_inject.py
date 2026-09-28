@@ -106,6 +106,13 @@ async def build_memory_injection(
     if not user_message.strip():
         return ""
 
+    # A/B 实验观测件：B 组旗标命中 → 不注入记忆
+    from app.services import ab_memory
+
+    if ab_memory.memory_cut_enabled(story_id):
+        ab_memory.log_event(story_id, "inject_cut", message=user_message[:60])
+        return ""
+
     import asyncio
 
     # 1) 语义检索优先：能抓住语义类问题（"主角和反派的矛盾怎么激化的"）

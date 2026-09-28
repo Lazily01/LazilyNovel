@@ -302,8 +302,8 @@ async def recall_story(
 
 @router.get("/{story_id}/foreshadowing")
 async def list_foreshadowing(story: Story = Depends(get_owned_story)):
-    """伏笔列表（含手动状态覆盖）。"""
-    items = await memory_facts.get_foreshadowing(story.id)
+    """正文已埋伏笔列表（规划种子另在蓝图展示）。"""
+    items = await memory_facts.get_foreshadowing(story.id, include_planned=False)
     transitions = await memory_facts.get_foreshadowing_transitions(story.id)
     return {"foreshadowing": items, "transitions": transitions}
 

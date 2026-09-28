@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.exceptions import BadRequest, UpstreamError
 
 from pydantic_ai import RunContext
+from shared.text_stats import count_content_words
 
 from app.core.logging import get_logger
 from app.services.usage_tracker import UsageScope, usage_scope_ctx
@@ -12,6 +13,7 @@ from ..deps import _ConvDeps
 from ..textutils import _content_to_html, _html_to_text
 from ._beats import _get_or_generate_beats
 from ._commit import _after_write_sync, _commit_chapter_html
+from ._context import _prior_item_evidence, _world_rule_evidence
 
 logger = get_logger("services.conversation_tools.writing")
 
@@ -62,6 +64,7 @@ class _ProseMode:
             render_for_writer,
             summarize as summarize_contract,
             with_beats,
+            word_range_bounds,
         )
 
         contract = with_beats(info["contract"], beats) if info.get("contract") else None
@@ -108,7 +111,7 @@ class _ProseMode:
         # 触发/验收常量（2026-09-23 P0）。旧实现把「问题条数上限」写成 6 且只要有问题
         # 就修；现在「值不值得修」交给 should_attempt_revision（硬伤 / 表达层批量），
         # 这里只留每章最多几轮 + 一次修订最多带几条意见。
-        _REVISE_MAX_ITEMS = 6    # 问题太多时一次定向修订修不干净，改为只报告
+        _REVISE_MAX_ITEMS = 6    # 一次只修最重要的 6 项；硬伤不能被风格噪声挤掉
 
         from app.services.chapter_quality import (
             TEMPLATE_PATTERN,
@@ -131,6 +134,17 @@ class _ProseMode:
 
         target = await _bible_word_count(ctx.deps.story_id)
         hero = info["protagonist_name"]
+
+        def _length_distance(text: str) -> int:
+            if not target:
+                return 0
+            lo, hi = word_range_bounds(target)
+            words = count_content_words(text)
+            return max(lo - words, words - hi, 0)
+
+        def _revision_score(items: list[QualityItem], text: str) -> tuple[int, int, int]:
+            hard, style = severity_rank(items)
+            return hard, _length_distance(text), style
 
         def _pending(text: str):
             """本章「还差什么」= 交付契约未达标项 + 机械指纹项（零 LLM）。
@@ -186,11 +200,17 @@ class _ProseMode:
                 current_body, current_items = body, items1
                 first_body = body  # 累计漂移的锚 = 初稿（此前只对上一稿比，改着改着离初稿多远无人知晓）
                 # 每轮开修前先领额度：领不到就停（预算见 chapter_tier_b）。
-                while budget.take_repair():
+                while budget.take_repair(
+                    progressive_length=(accept_reason == "length-closer" and _length_distance(current_body) > 0)
+                ):
                     revised = await revise_chapter_body(
                         cfg,
                         current_body,
-                        [i.message for i in current_items],
+                        [
+                            item.message for item in sorted(
+                                current_items, key=lambda item: item.severity != "hard"
+                            )[:_REVISE_MAX_ITEMS]
+                        ],
                         chapter_title=title,
                         style_baseline=info.get("style_baseline", ""),
                         target_words=target,
@@ -214,11 +234,13 @@ class _ProseMode:
                         cur_items=current_items,
                         cand_template_count=len(TEMPLATE_PATTERN.findall(revised)),
                         cur_template_count=len(TEMPLATE_PATTERN.findall(current_body)),
+                        cand_length_distance=_length_distance(revised),
+                        cur_length_distance=_length_distance(current_body),
                     )
                     drift_ok = drift is None or drift <= REVISE_PAIR_DRIFT_LIMIT
                     if ok and drift_ok:
                         current_body, current_items = revised, items2
-                        if severity_rank(current_items) < severity_rank(best_items):
+                        if _revision_score(current_items, current_body) < _revision_score(best_items, best_body):
                             best_body, best_items = current_body, current_items
                             best_verdict = verdict2
                             accepted, accept_reason = True, reason
@@ -273,8 +295,10 @@ class _ProseMode:
         # 此前由 agent 每章调 check_chapter（+20~60s/章 + 一个往返）。
         # 2026-09-23 P2：触发条件从「第 1 章 + 每 5 章」改成**按风险**（章号取模与风险无关：
         # 卷末高潮章不查、平庸的第 5 章每次都查），判据与预算见 chapter_tier_b；
-        # 语义检查与机械修订闭环共用同一个额度计数器，超预算停在报告态。
+        # 语义检查只给作者待复核报告：模型可能误判同名道具或时间写法，
+        # 不能让未经核实的疑似结论自动改动已生成正文。
         _hard_left = severity_rank(best_items)[0]
+        _tier_b_completed = False
         _tier_b_reason = semantic_check_reason(
             chapter_number=chapter_number,
             hard_failed=_hard_left,
@@ -293,66 +317,107 @@ class _ProseMode:
                 )
 
                 budget.take_check()
-                _ws = await load_world_state(str(ctx.deps.story_id))
+                _ws = await load_world_state(
+                    str(ctx.deps.story_id), chapter_end=chapter_number - 1, focus_text=body,
+                )
+                _ws += await _prior_item_evidence(ctx.deps.story_id, chapter_number, body)
+                _ws += _world_rule_evidence(ctx.deps.story_id)
                 # 查错的钱单独记「查」：否则它混进「写」，作者会以为正文越写越贵。
                 from app.services.usage_tracker import usage_purpose
 
                 with usage_purpose("check"):
                     findings = await check_chapter_consistency(body, _ws)
-                _issues = [
-                    str(f.get("issue") or f.get("description") or f)[:120]
-                    for f in (findings or [])[:5]
-                ]
-                if not _issues:
-                    quality_note += f"；语义检查通过（触发：{_tier_b_reason}）"
-                elif not budget.can_repair():
-                    # 预算已用满：如实报告，不再自动修（作者可点「修这一章」）
+                _tier_b_completed = True
+                confirmed = [f for f in findings if f.get("status") == "confirmed"]
+                uncertain = [f for f in findings if f.get("status") != "confirmed"]
+                if not confirmed and not uncertain:
+                    quality_note += f"；语义检查未检出疑似矛盾（不保证无误；触发：{_tier_b_reason}）"
+                if confirmed:
+                    examples = "；".join(
+                        f"{str(f.get('sentence') or '')[:45]}：{str(f.get('issue') or '')[:75]}"
+                        for f in confirmed[:3]
+                    )
                     quality_note += (
-                        f"；语义检查发现 {len(findings)} 处矛盾，"
-                        f"但本章自动修复预算已用满，未自动修（触发：{_tier_b_reason}）"
+                        f"；语义检查确认 {len(confirmed)} 处高置信矛盾，"
+                        f"未自动修改正文，需作者核对（触发：{_tier_b_reason}；"
+                        f"原句与问题：{examples}）"
                     )
-                else:
-                    from app.services.chapter_writer import revise_chapter_body
-                    from app.services.style_baseline import paired_drift
-
-                    budget.take_repair()
-                    fixed = await revise_chapter_body(
-                        cfg, body, [f"一致性：{x}" for x in _issues],
-                        chapter_title=title,
-                        style_baseline=info.get("style_baseline", ""),
+                if uncertain:
+                    examples = "；".join(
+                        f"{str(f.get('sentence') or '')[:45]}：{str(f.get('verification_note') or f.get('issue') or '')[:75]}"
+                        for f in uncertain[:3]
                     )
-                    _drift = paired_drift(body, fixed) if fixed else None
-                    _ok = bool(fixed) and fixed != body and (
-                        _drift is None or _drift <= 0.18
-                    )
-                    if _ok:
-                        body = fixed
                     quality_note += (
-                        f"；语义检查 {len(findings)} 处（触发：{_tier_b_reason}）"
-                        + ("（已自动修订一轮）" if _ok else "（保留原稿，如实报告）")
+                        f"；另有 {len(uncertain)} 处模型线索不确定，未计入确认矛盾，"
+                        f"请按原文核对（{examples}）"
                     )
             except Exception as exc:  # noqa: BLE001 检查失败不阻塞写作
                 logger.warning("流水线一致性检查跳过/失败: %s", exc)
+                quality_note += "；语义检查失败，未完成逻辑核对，请稍后单独重试"
 
         # 交付验收（零 LLM）：契约逐条核对 —— 字数/章纲事件/伏笔/主角名/钩子/出场/
         # 禁止提前/视角。此前这些散在三处（伏笔、章纲、主角名），且只警告不修；
         # 现在与修订闭环共用同一份清单（_pending），并在写章结果里如实汇报。
+        # Tier B 可能已替换正文；必须对最终入库稿重算，不能汇报初稿的旧判定。
+        best_items, best_verdict = _pending(body)
         contract_summary = summarize_contract(best_verdict) if best_verdict else None
         if contract_summary and not contract_summary["ok"]:
-            quality_note += f"；交付清单未达标 {len(contract_summary['failed'])} 项（{contract_summary['line']}）"
+            hard = [item["detail"] for item in contract_summary["failed"] if item["severity"] == "hard"]
+            style = [item["detail"] for item in contract_summary["failed"] if item["severity"] == "style"]
+            if hard:
+                quality_note += f"；交付清单硬性未达标 {len(hard)} 项（{'；'.join(hard[:3])}）"
+            if style:
+                quality_note += f"；启发式信号待复核 {len(style)} 项（{'；'.join(style[:3])}）"
         # 预算用满 + 仍有未达标项：明确告诉作者「还能再修，但要你点」——报告态不留悬空
         if best_items and not budget.can_repair():
             quality_note += budget.exhausted_note()
 
-        _commit_chapter_html(ctx, chapter_number, _content_to_html(body), unit=self.unit, title=title)
+        final_chapter_note = ""
+        if info.get("leaf_texts") and chapter_number == len(info["leaf_texts"]):
+            # Tier B 查矛盾、契约查词面；两者都不能证明终章关键事件已经兑现。
+            # 独立只读审查最终稿，最多额外两次短模型调用，记入 check 用量；
+            # 要求逐项引用正文原句，失败一律待核，不自动改稿。
+            from app.models.task_model import TASK_CHECK
+            from app.services.final_chapter_review import review_final_chapter
+            from app.services.usage_tracker import usage_purpose
+
+            try:
+                with usage_purpose("check"):
+                    final_review = await review_final_chapter(
+                        info.get("summary") or "", body, ctx.deps.cfg_for(TASK_CHECK) or cfg,
+                        premise=getattr(info.get("story"), "description", "") or "",
+                    )
+                final_chapter_note = (
+                    "；终章目标有原文证据（仍待人工复核），全书闭环待核"
+                    if final_review.confirmed else "；终章目标未证实/待修订，全书闭环待核"
+                )
+                quality_note += f"；{final_review.receipt()}"
+            except Exception as exc:  # noqa: BLE001 审查失败不丢稿，也不能冒充通过
+                logger.warning("终章目标审查失败 story=%s ch=%s: %s", ctx.deps.story_id, chapter_number, exc)
+                final_chapter_note = "；终章目标未证实/待复核（审查失败），全书闭环待核"
+
+        chapter_html = _content_to_html(body)
+        _commit_chapter_html(
+            ctx, chapter_number, chapter_html,
+            expected_content_version=info["content_version"], unit=self.unit, title=title,
+        )
+        if _tier_b_completed:
+            checked = getattr(ctx.deps, "turn_builtin_checked_content", None)
+            if checked is None:
+                checked = {}
+                ctx.deps.turn_builtin_checked_content = checked
+            checked[(ctx.deps.story_id, chapter_number)] = chapter_html
         _after_write_sync(ctx, chapter_number, kind="chapter")
         # 收工信号：正文已落库，本轮不该再有工具调用。
         # 2026-09-22 实测书 113：写完后模型又调 get_story_outline + 再写一次同章
         # （第二次被「同章只写一次」拦下），白白多两轮往返 ≈ 26 秒。
         # 系统提示词里说「不需要预先调工具」压不住，把这句话放在**它刚拿到结果的地方**才管用。
         return (
-            f"已写完第{chapter_number}{self.unit}《{title}》（{len(body)} 字{quality_note}）。"
-            "本章已完成，直接回复作者一句话即可，不要再调用任何工具。"
+            f"已写完第{chapter_number}{self.unit}《{title}》（{count_content_words(chapter_html)} 字"
+            f"{final_chapter_note}{quality_note}）。"
+            "这是落库回执，不含最终正文；不要根据章纲或节拍卡推测已写情节、时间线、道具去向或伏笔。"
+            "直接按回执确认完成及未达标项，不要再调用工具；若作者明确要求内容摘要，"
+            "须先读取入库正文再概述。"
         )
 
 
@@ -455,9 +520,13 @@ class _ScriptMode:
         if revised:
             gate_note = "；初稿未过质量门，已自动定向修订一次" + gate_note
 
-        _commit_chapter_html(ctx, chapter_number, _content_to_html(body), unit=self.unit)
+        chapter_html = _content_to_html(body)
+        _commit_chapter_html(
+            ctx, chapter_number, chapter_html,
+            expected_content_version=info["content_version"], unit=self.unit,
+        )
         _after_write_sync(ctx, chapter_number, kind="episode")
-        return f"已写完第{chapter_number}{self.unit}《{title}》（{len(body)} 字{gate_note}）。"
+        return f"已写完第{chapter_number}{self.unit}《{title}》（{count_content_words(chapter_html)} 字{gate_note}）。"
 
 
 _WRITE_MODES = (_ProseMode(), _ScriptMode())
@@ -468,4 +537,3 @@ def _mode_for(story) -> _ProseMode | _ScriptMode:
         if mode.matches(story):
             return mode
     return _WRITE_MODES[0]
-

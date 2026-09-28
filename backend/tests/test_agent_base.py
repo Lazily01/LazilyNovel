@@ -142,6 +142,36 @@ class ThinkingPartDelta:
         self.content_delta = text
 
 
+class FunctionToolResultEvent:
+    def __init__(self, name: str, content: str):
+        from types import SimpleNamespace
+
+        self.part = SimpleNamespace(tool_name=name, content=content)
+
+
+@pytest.mark.asyncio
+async def test_stream_agent_keeps_check_report_but_summarizes_other_tools():
+    report = "疑似问题：" + "原句与证据。" * 140
+    events = [
+        FunctionToolResultEvent("check_chapter", report),
+        FunctionToolResultEvent("get_story_outline", report),
+    ]
+    output = [event async for event in stream_agent(_FakeAgent(events), "hi")]
+    results = [event for event in output if event["type"] == "tool_result"]
+    assert results[0]["content"] == report
+    assert len(results[1]["content"]) == 400
+
+
+@pytest.mark.asyncio
+async def test_stream_agent_marks_recoverable_rewrite_refusal_as_failed():
+    refusal = "⚠ 重写失败：候选正文 1657 字，要求 1500～1600 字；未写入，可调整后重试。"
+    events = [FunctionToolResultEvent("rewrite_chapter", refusal)]
+    output = [event async for event in stream_agent(_FakeAgent(events), "hi")]
+    result = next(event for event in output if event["type"] == "tool_result")
+    assert result["failed"] is True
+    assert "1657 字，要求 1500～1600 字" in result["content"]
+
+
 @pytest.mark.asyncio
 async def test_stream_agent_does_not_emit_internal_thinking():
     events = [

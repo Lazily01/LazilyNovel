@@ -49,10 +49,17 @@ def _build_extraction_schema() -> dict:
 
     # Patch ChapterFact: require non-empty characters, relationships, locations, events
     root_props = schema.get("properties", {})
+    if "present_characters" in root_props:
+        # New extractions must state attendance explicitly; legacy stored facts
+        # may still omit the field and remain distinguishable from an empty list.
+        root_props["present_characters"].pop("anyOf", None)
+        root_props["present_characters"].pop("default", None)
+        root_props["present_characters"]["type"] = "array"
+        root_props["present_characters"]["items"] = {"type": "string"}
+        schema.setdefault("required", []).append("present_characters")
     for field in ("characters", "relationships", "locations", "events"):
         if field in root_props:
             root_props[field]["minItems"] = 1
             root_props[field].pop("default", None)
 
     return schema
-

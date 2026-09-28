@@ -1,10 +1,14 @@
 """CRUD operations for analyzer_chapter_facts table (ORM)."""
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
+import json
+
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
+from shared.models.chapter import Chapter
+from src.db import main_app_bridge
 from src.db.database import async_session
 from src.models.chapter_fact import ChapterFact
 
@@ -21,8 +25,11 @@ async def insert_chapter_fact(
     cost_cny: float = 0.0,
     is_truncated: bool = False,
     segment_count: int = 1,
-) -> None:
-    """Insert or replace a chapter fact record."""
+    expected_content: str | None = None,
+    expected_blueprint_version: int | None = None,
+    expected_bible_signature: str | None = None,
+) -> bool:
+    """Insert or replace facts; reject stale chapter or planning sources when supplied."""
     values = {
         "novel_id": novel_id,
         "chapter_id": chapter_id,
@@ -53,8 +60,102 @@ async def insert_chapter_fact(
         },
     )
     async with async_session() as session:
+        if expected_blueprint_version is not None or expected_bible_signature is not None:
+            if not await _planning_source_is_current(
+                session, novel_id, expected_blueprint_version, expected_bible_signature,
+            ):
+                return False
+        if expected_content is not None:
+            source = (
+                await session.execute(
+                    select(
+                        AnalyzerChapter.chapter_num,
+                        AnalyzerChapter.content,
+                        AnalyzerChapter.is_excluded,
+                    )
+                    .where(
+                        AnalyzerChapter.id == chapter_id,
+                        AnalyzerChapter.novel_id == novel_id,
+                    )
+                    .with_for_update()
+                )
+            ).first()
+            if not source or source.is_excluded or not expected_content.strip():
+                return False
+
+            story_id = main_app_bridge.to_main_story_id(novel_id)
+            if story_id is None:
+                current_content = source.content or ""
+            else:
+                current_html = (
+                    await session.execute(
+                        select(Chapter.novel_content)
+                        .where(
+                            Chapter.story_id == story_id,
+                            Chapter.chapter_number == source.chapter_num,
+                        )
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+                current_content = main_app_bridge.html_to_plain(current_html)
+            if current_content != expected_content:
+                return False
+
         await session.execute(stmt)
         await session.commit()
+    return True
+
+
+async def _planning_source_is_current(
+    session, novel_id: str, blueprint_version: int | None, bible_signature: str | None,
+) -> bool:
+    """Lock the source rows until the fact upsert commits, including new Bible inserts.
+
+    Locking Story FOR UPDATE also blocks a new analysis_results row's FK KEY SHARE
+    lock in Postgres. Locking the latest source rows blocks in-place author edits.
+    """
+    from app.models.analysis_result import AnalysisResult
+    from shared.models.story import Story
+
+    story_id = main_app_bridge.to_main_story_id(novel_id)
+    if story_id is None:
+        return False
+    parent = await session.scalar(
+        select(Story.id).where(Story.id == story_id).with_for_update()
+    )
+    if parent is None:
+        return False
+
+    for analysis_type, expected in (
+        ("story_blueprint", blueprint_version),
+        ("story_bible", bible_signature),
+    ):
+        if expected is None:
+            continue
+        payload = await session.scalar(
+            select(AnalysisResult.payload)
+            .where(
+                AnalysisResult.story_id == story_id,
+                AnalysisResult.analysis_type == analysis_type,
+            )
+            .order_by(AnalysisResult.id.desc())
+            .limit(1)
+            .with_for_update()
+        )
+        try:
+            source = json.loads(payload) if payload else {}
+            if not isinstance(source, dict):
+                return False
+            current = (
+                int(source.get("version") or 0)
+                if analysis_type == "story_blueprint"
+                else json.dumps(source, ensure_ascii=False, sort_keys=True)
+            )
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return False
+        if current != expected:
+            return False
+    return True
 
 
 async def get_chapter_fact(novel_id: str, chapter_id: int) -> dict | None:
