@@ -175,7 +175,11 @@ jobs:
       postgres:
         image: pgvector/pgvector:pg15
         env:
-          POSTGRES_DB: lazilynovel_test
+          # 库名必须以 lazilynovel_codex_audit_ 开头：向量重建类集成测试
+          # （test_embedding_model_spaces / _source_freshness / _vector_coverage）
+          # 带安全锁断言，防止误连真实库把别人的向量清掉。CI 的库是一次性的，
+          # 按同一约定命名即可满足该锁——不要去放宽断言。
+          POSTGRES_DB: lazilynovel_codex_audit_ci
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
         ports:
@@ -208,7 +212,7 @@ jobs:
         working-directory: backend
         env:
           APP_ENV: test
-          TEST_POSTGRES_URL: 'postgresql://postgres:postgres@127.0.0.1:5432/lazilynovel_test'
+          TEST_POSTGRES_URL: 'postgresql://postgres:postgres@127.0.0.1:5432/lazilynovel_codex_audit_ci'
           SECRET_KEY: 'ci-secret-key-do-not-deploy'
         run: |
           source .venv/bin/activate

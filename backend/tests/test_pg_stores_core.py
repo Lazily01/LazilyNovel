@@ -211,12 +211,22 @@ async def test_killed_analysis_process_is_resumed_on_api_restart():
         ))
         await session.commit()
 
+    # 子进程不继承父进程的 sys.path：ensure_analysis_engine_importable() 只在当前进程
+    # 生效，而 analysis_engine 未必以可编辑包安装（CI 就没装）——不显式给出引擎路径，
+    # 子进程 `from src.db import ...` 会直接 ModuleNotFoundError。backend/ 一并加上，
+    # 免得子进程还得依赖 cwd。
+    backend_root = Path(__file__).resolve().parents[1]
     child_env = {
         **os.environ,
         "DATABASE_URL": TEST_POSTGRES_URL,
         "APP_ENV": "dev",
         "SELFCHECK_ENABLED": "0",
         "PYTHONUNBUFFERED": "1",
+        "PYTHONPATH": os.pathsep.join(filter(None, [
+            str(backend_root),
+            str(backend_root / "analysis_engine"),
+            os.environ.get("PYTHONPATH"),
+        ])),
     }
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -331,12 +341,20 @@ async def test_second_api_instance_cannot_recover_a_live_analysis_task():
             sock.bind(("127.0.0.1", 0))
             return sock.getsockname()[1]
 
+    # 同 test_killed_analysis_process_is_resumed_on_api_restart：子进程不继承父进程的
+    # sys.path 注入，引擎路径必须显式给出（CI 未以可编辑包安装 analysis_engine）。
+    backend_root = Path(__file__).resolve().parents[1]
     child_env = {
         **os.environ,
         "DATABASE_URL": TEST_POSTGRES_URL,
         "APP_ENV": "dev",
         "SELFCHECK_ENABLED": "0",
         "PYTHONUNBUFFERED": "1",
+        "PYTHONPATH": os.pathsep.join(filter(None, [
+            str(backend_root),
+            str(backend_root / "analysis_engine"),
+            os.environ.get("PYTHONPATH"),
+        ])),
     }
     child_code = """
 import uvicorn
