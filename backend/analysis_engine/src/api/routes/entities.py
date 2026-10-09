@@ -94,9 +94,8 @@ async def list_persons(
                 foreshadow[canon(r)] += 1
         for ev in fact.events:
             total_events += 1
-            parts = ev.participants or []
-            if parts:
-                event_subject[canon(parts[0])] += 1
+            if ev.actor:
+                event_subject[canon(ev.actor)] += 1
 
     # 保存全书出场数据用于统计（role/出场章数/首次最后出场都用全书口径，区间筛选只决定是否入选）
     all_chapters = dict(chapters)

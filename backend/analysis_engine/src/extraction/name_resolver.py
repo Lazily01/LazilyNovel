@@ -23,6 +23,8 @@ import logging
 from collections import Counter
 
 from src.models.chapter_fact import ChapterFact
+from src.extraction.name_references import apply_person_names
+from src.extraction.diagnostics import record
 from src.services.name_authority import (
     alias_safety_level,
     is_blocked_name,
@@ -118,42 +120,15 @@ class NameResolver:
         if not self._canonical_map:
             return fact
 
-        mapped = self._canonical_map
-        resolved_count = 0
-
-        # 1. Resolve character names
-        for char in fact.characters:
-            canonical = mapped.get(char.name)
-            if canonical:
-                char.name = canonical
-                resolved_count += 1
-
-        # 2. Resolve relationship person_a / person_b
-        for rel in fact.relationships:
-            ca = mapped.get(rel.person_a)
-            if ca:
-                rel.person_a = ca
-                resolved_count += 1
-            cb = mapped.get(rel.person_b)
-            if cb:
-                rel.person_b = cb
-                resolved_count += 1
-
-        # 3. Resolve event participants
-        for evt in fact.events:
-            evt.participants = [mapped.get(p, p) for p in evt.participants]
-
-        # 4. Resolve item_events / org_events character references
-        for ie in fact.item_events:
-            if hasattr(ie, 'character') and ie.character:
-                c = mapped.get(ie.character)
-                if c:
-                    ie.character = c
-        for oe in fact.org_events:
-            if hasattr(oe, 'character') and oe.character:
-                c = mapped.get(oe.character)
-                if c:
-                    oe.character = c
+        distinct = {frozenset((rel.person_a, rel.person_b)) for rel in fact.relationships
+                    if rel.person_a != rel.person_b and rel.evidence.strip()}
+        mapped = {alias: canonical for alias, canonical in self._canonical_map.items()
+                  if frozenset((alias, canonical)) not in distinct}
+        for alias in self._canonical_map.keys() - mapped.keys():
+            record("name_resolver.alias_conflict", name=alias,
+                   reason="sourced_relationship_between_distinct_people")
+        resolved_count = sum(character.name in mapped for character in fact.characters)
+        apply_person_names(fact, mapped)
 
         # 5. Clean new_aliases: remove blocked names
         for char in fact.characters:

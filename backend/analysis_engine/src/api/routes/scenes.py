@@ -31,12 +31,13 @@ async def get_chapter_scenes(
         llm_scenes = await chapter_fact_store.get_chapter_scenes(
             novel_id, chapter["id"],
         )
-        if llm_scenes:
+        if llm_scenes is not None:
             return {
                 "chapter": chapter_num,
                 "scenes": llm_scenes,
                 "scene_count": len(llm_scenes),
                 "source": "llm",
+                "verified_empty": len(llm_scenes) == 0,
             }
 
     # Fallback to rule-based extraction
@@ -130,4 +131,5 @@ async def extract_chapter_scenes(
         "scenes": scenes,
         "scene_count": len(scenes),
         "source": "llm",
+        "verified_empty": len(scenes) == 0,
     }

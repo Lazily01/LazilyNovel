@@ -76,8 +76,12 @@ class LedgerMixin:
         budget = get_budget()
         limit = 40 if budget.context_window > 16384 else 20
         top = [name for name, _ in freq.most_common(limit)]
+        from src.extraction.local_participants import participation_quote, display_local_name
+        latest = max(chapter_facts, key=lambda value: value.chapter_id)
+        local_notes = [f"- 第{latest.chapter_id}章未实名 {display_local_name(value.name)}：{participation_quote(latest, value)[:100]}"
+                       for value in latest.local_participants if participation_quote(latest, value)]
         if not top:
-            return ""
+            return "\n".join(["### 上章未实名参与者（不能按同称呼认定跨章身份，不编造姓名）", *local_notes[:6]]) if local_notes else ""
 
         lines = ["### 已登记人物（请复用这些名称，不要为新角色发明新称呼）"]
         for name in top:
@@ -86,10 +90,12 @@ class LedgerMixin:
                 lines.append(f"- {name}（别名：{alias_str}）")
             else:
                 lines.append(f"- {name}")
+        if local_notes:
+            lines.extend(["### 上章未实名参与者（不能按同称呼认定跨章身份，不编造姓名）", *local_notes[:6]])
         return "\n".join(lines)
 
     def _build_foreshadowing_ledger_section(
-        self, chapter_facts: list[ChapterFact],
+        self, chapter_facts: list[ChapterFact], *, verified: list[dict] | None = None,
     ) -> str:
         """Build the open-foreshadowing ledger for context injection.
 
@@ -101,49 +107,32 @@ class LedgerMixin:
         if not chapter_facts:
             return ""
 
-        ledger: dict[str, dict] = {}
-        for fact in chapter_facts:
-            for fs in fact.foreshadowing:
-                name = (fs.name or "").strip()
-                if not name:
-                    continue
-                ch = fact.chapter_id
-                entry = ledger.get(name)
-                if entry is None:
-                    ledger[name] = {
-                        "content": (fs.content or "").strip(),
-                        "status": fs.status or "pending",
-                        "first_chapter": ch,
-                        "last_chapter": ch,
-                    }
-                elif ch >= entry["last_chapter"]:
-                    entry.update({
-                        "content": (fs.content or "").strip(),
-                        "status": fs.status or "pending",
-                        "last_chapter": ch,
-                    })
+        import json
 
-        open_items = [
-            (name, info) for name, info in ledger.items()
-            if info["status"] == "pending"
-        ]
-        if not open_items:
+        from src.services.foreshadowing_service import _project_foreshadowing
+
+        # Reuse the same identities as the visible memory projection. A name
+        # can refer to distinct objects; reconstructing IDs from names loses
+        # same-name seeds and the evidence suffix used within one chapter.
+        projected, _ = _project_foreshadowing(chapter_facts[0].novel_id, chapter_facts, {})
+        sources = {fact.chapter_id: fact.source_digest for fact in chapter_facts}
+        ledger = {
+            item["canonical_id"]: {
+                "id": item["canonical_id"], "name": item["name"],
+                "source_chapter": item["source_chapter"],
+                "source_digest": sources.get(item["source_chapter"], ""),
+                "content": item["content"][:500], "truncated": len(item["content"]) > 500,
+            }
+            for item in projected if item["source_chapter"] is not None
+        }
+        if verified is not None:
+            pending_ids = {item["canonical_id"] for item in verified if item["status"] == "pending"}
+            ledger = {identity: item for identity, item in ledger.items() if identity in pending_ids}
+        if not ledger:
             return ""
-
-        # Order by EARLIEST-planted first (not most recent): resolutions in
-        # later chapters overwhelmingly pay off old threads (一乐的身世 was
-        # planted in the opening chapters and resolved near the end), while
-        # recently-planted threads are usually still developing. Capping to 10
-        # with "recent first" meant the very threads due for payoff were
-        # pushed out of the ledger.
-        open_items.sort(key=lambda x: x[1]["first_chapter"])
-        limit = 10
-        lines = [
-            "### 未回收伏笔（若本章揭晓了其中某条，请输出同名伏笔且 status=paid_off）"
-        ]
-        for name, info in open_items[:limit]:
-            content = info["content"][:60]
-            lines.append(f"- {name}：{content}")
+        lines = ["### 待核伏笔候选（只可引用下列完整 ID；候选未列出时不得自动回收）"]
+        for item in list(ledger.values())[:10]:
+            lines.append("FS_CANDIDATE " + json.dumps(item, ensure_ascii=False))
         return "\n".join(lines)
 
     def _aggregate_characters(
@@ -226,19 +215,19 @@ class LedgerMixin:
     def _aggregate_items(
         self, all_facts: list[ChapterFact], recent_facts: list[ChapterFact]
     ) -> dict[str, dict]:
-        """Aggregate item info with latest holder."""
+        """Keep sourced actions; names and actors do not prove unique custody."""
         items: dict[str, dict] = {}
         for fact in all_facts:
             for ie in fact.item_events:
                 if ie.item_name not in items:
-                    items[ie.item_name] = {"type": ie.item_type, "holder": ie.actor}
-                # Update holder based on action
-                if ie.action in ("获得", "赠予") and ie.recipient:
-                    items[ie.item_name]["holder"] = ie.recipient
-                elif ie.action == "获得":
-                    items[ie.item_name]["holder"] = ie.actor
-                elif ie.action in ("丢失", "损毁", "消耗"):
-                    items[ie.item_name]["holder"] = "无"
+                    items[ie.item_name] = {"type": ie.item_type, "records": []}
+                records = items[ie.item_name]['records']
+                records.append({'chapter': fact.chapter_id, 'action': ie.action,
+                    'actor': ie.actor, 'recipient': ie.recipient, 'description': ie.description})
+                # Preserve the first source plus recent changes without a
+                # separate ownership state machine or unbounded prompt growth.
+                if len(records) > 4:
+                    del records[1]
 
         # Filter to recently mentioned items
         recent_item_names = set()

@@ -5,13 +5,17 @@ from src.models.chapter_fact import (
 from ._data import _GENERIC_PERSON_CANDIDATES, _NAME_MIN_LEN
 from ._functions import _clamp_name, _is_generic_person
 import logging
+from src.extraction.diagnostics import record
+from src.extraction.affect import merge_observations
 logger = logging.getLogger("src.extraction/fact_validator")
 class CharacterMixin:
     def _validate_characters(
-        self, chars: list[CharacterFact]
+        self, chars: list[CharacterFact], *, distinct_pairs: set[frozenset] | None = None,
     ) -> list[CharacterFact]:
         """Remove empty names, deduplicate by name, clamp name length."""
         seen: dict[str, CharacterFact] = {}
+        known_names = {_clamp_name(ch.name) for ch in chars}
+        known_names.update(alias for ch in chars for alias in ch.new_aliases)
         for ch in chars:
             name = _clamp_name(ch.name)
             # Apply name corrections (e.g., 愣子 → 二愣子)
@@ -22,13 +26,15 @@ class CharacterMixin:
                 )
                 name = corrected
             if len(name) < _NAME_MIN_LEN:
+                record("validator.character_removed", name=ch.name, reason="name_too_short")
                 continue
             # Drop generic person references and pure titles
             # Exception: _GENERIC_PERSON_CANDIDATES are kept for later disambiguation
             # (e.g., "樵夫" → "灵台方寸山·樵夫" in validate() post-processing)
             if name not in _GENERIC_PERSON_CANDIDATES:
-                reason = _is_generic_person(name, self._genre)
+                reason = _is_generic_person(name, self._genre, known_names=known_names)
                 if reason:
+                    record("validator.character_removed", name=ch.name, reason=reason)
                     logger.debug("Dropping person '%s': %s", name, reason)
                     continue
             if name in seen:
@@ -43,13 +49,16 @@ class CharacterMixin:
                     )
                 )
                 merged_abilities = existing.abilities_gained + ch.abilities_gained
-                seen[name] = CharacterFact(
-                    name=name,
-                    new_aliases=merged_aliases,
-                    appearance=existing.appearance or ch.appearance,
-                    abilities_gained=merged_abilities,
-                    locations_in_chapter=merged_locations,
-                )
+                state = ch if ch.appearance and (
+                    ch.appearance_frame == "current" or existing.appearance_frame != "current"
+                ) else existing
+                seen[name] = state.model_copy(update={
+                    "name": name, "new_aliases": merged_aliases,
+                    "abilities_gained": merged_abilities, "locations_in_chapter": merged_locations,
+                    **merge_observations(existing, ch),
+                    "location_observations": (None if existing.location_observations is None and ch.location_observations is None
+                                               else [*(existing.location_observations or []), *(ch.location_observations or [])]),
+                })
             else:
                 seen[name] = ch.model_copy(update={"name": name})
 
@@ -62,6 +71,10 @@ class CharacterMixin:
         for name, ch in seen.items():
             for alias in ch.new_aliases:
                 if alias in seen and alias != name:
+                    if distinct_pairs and frozenset((name, alias)) in distinct_pairs:
+                        record("validator.alias_conflict", name=name, alias=alias,
+                               reason="sourced_relationship_between_distinct_people")
+                        continue
                     if alias not in merge_targets and name not in merge_targets:
                         merge_targets[alias] = name
 
@@ -78,13 +91,16 @@ class CharacterMixin:
                 keeper_ch.locations_in_chapter + target_ch.locations_in_chapter
             ))
             merged_abilities = keeper_ch.abilities_gained + target_ch.abilities_gained
-            seen[keeper] = CharacterFact(
-                name=keeper,
-                new_aliases=merged_aliases,
-                appearance=keeper_ch.appearance or target_ch.appearance,
-                abilities_gained=merged_abilities,
-                locations_in_chapter=merged_locations,
-            )
+            state = keeper_ch if keeper_ch.appearance and (
+                keeper_ch.appearance_frame == "current" or target_ch.appearance_frame != "current"
+            ) else target_ch
+            seen[keeper] = state.model_copy(update={
+                "name": keeper, "new_aliases": merged_aliases,
+                "abilities_gained": merged_abilities, "locations_in_chapter": merged_locations,
+                **merge_observations(keeper_ch, target_ch),
+                "location_observations": (None if keeper_ch.location_observations is None and target_ch.location_observations is None
+                                           else [*(keeper_ch.location_observations or []), *(target_ch.location_observations or [])]),
+            })
             logger.debug(
                 "Merged character '%s' into '%s' via explicit alias link",
                 target, keeper,

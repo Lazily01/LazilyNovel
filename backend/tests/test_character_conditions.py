@@ -25,6 +25,7 @@ def _fact(ch: int, *chars: tuple[str, str]) -> ChapterFact:
         chapter_id=ch,
         novel_id="69",
         characters=[CharacterFact(name=n, appearance=a) for n, a in chars],
+        present_characters=[name for name, _ in chars],
     )
 
 
@@ -35,6 +36,14 @@ _FAKE_FACTS = [
     _fact(14, ("林渊", "能下地走动")),           # 状态转变：新起点 14
     _fact(15, ("男人", "满脸横肉")),             # 泛称：派生层不过滤（注入层管）
 ]
+
+
+@pytest.fixture(autouse=True)
+def _no_author_corrections(monkeypatch):
+    async def empty(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(memory_facts, "_load_fact_corrections", empty)
 
 
 @pytest.fixture
@@ -91,6 +100,126 @@ async def test_load_failure_returns_empty(monkeypatch):
     assert await memory_facts.get_character_conditions(69) == []
 
 
+@pytest.mark.asyncio
+async def test_recalled_or_planned_state_cannot_replace_current_state(monkeypatch):
+    facts = [
+        ChapterFact(chapter_id=1, novel_id="69", characters=[CharacterFact(
+            name="阿青", appearance="已经成年，在车站工作", appearance_frame="current", appearance_evidence="已经成年，在车站工作",
+        )], present_characters=["阿青"]),
+        ChapterFact(chapter_id=2, novel_id="69", characters=[CharacterFact(
+            name="阿青", appearance="七岁时躺在病床上", appearance_frame="flashback",
+        )], present_characters=["阿青"]),
+        ChapterFact(chapter_id=3, novel_id="69", characters=[CharacterFact(
+            name="阿青", appearance="明年打算辞职", appearance_frame="planned",
+        )], present_characters=["阿青"]),
+        ChapterFact(chapter_id=4, novel_id="69", characters=[CharacterFact(
+            name="阿青", appearance="无法确定年代", appearance_frame="unknown",
+        )], present_characters=["阿青"]),
+        ChapterFact(chapter_id=5, novel_id="69", characters=[CharacterFact(
+            name="阿青", appearance="前年住过院", appearance_frame="reported", appearance_evidence="同事说阿青前年住过院。",
+        )], present_characters=["阿青"]),
+    ]
+
+    async def load(*args, **kwargs):
+        return facts
+
+    monkeypatch.setattr(memory_facts, "_load_chapter_facts", load)
+    assert await memory_facts.get_character_conditions(69) == [
+        {"name": "阿青", "chapter": 1, "condition": "已经成年，在车站工作"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_known_absent_legacy_character_does_not_update_condition(monkeypatch):
+    facts = [_fact(1, ("阿青", "已经成年")), _fact(2, ("阿青", "幼时失明"))]
+    facts[1].present_characters = []
+
+    async def load(*args, **kwargs):
+        return facts
+
+    monkeypatch.setattr(memory_facts, "_load_chapter_facts", load)
+    assert await memory_facts.get_character_conditions(69) == [
+        {"name": "阿青", "chapter": 1, "condition": "已经成年"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_unknown_presence_in_legacy_facts_is_not_a_current_condition(monkeypatch):
+    fact = _fact(1, ("阿青", "可能是被转述的旧状态"))
+    fact.present_characters = None
+
+    async def load(*args, **kwargs):
+        return [fact]
+
+    monkeypatch.setattr(memory_facts, "_load_chapter_facts", load)
+    assert await memory_facts.get_character_conditions(69) == []
+
+
+@pytest.mark.asyncio
+async def test_planning_seed_and_unquoted_new_state_are_not_current_conditions(monkeypatch):
+    facts = [
+        _fact(0, ("阿青", "规划终局中成为城主")),
+        ChapterFact(novel_id="69", chapter_id=1, present_characters=["阿青"], characters=[
+            CharacterFact(name="阿青", appearance="缺少原文quote的现状", appearance_frame="current"),
+        ]),
+    ]
+
+    async def load(*args, **kwargs):
+        return facts
+
+    monkeypatch.setattr(memory_facts, "_load_chapter_facts", load)
+    assert await memory_facts.get_character_conditions(69) == []
+
+
+@pytest.mark.asyncio
+async def test_world_state_does_not_fall_back_to_flashback_summary(monkeypatch):
+    from src.services import foreshadowing_service
+
+    async def load(*args, **kwargs):
+        return [ChapterFact(chapter_id=1, novel_id="69", present_characters=[], characters=[
+            CharacterFact(name="阿青", appearance="童年时卧床不起", appearance_frame="flashback"),
+        ])]
+
+    async def empty(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(memory_facts, "_load_chapter_facts", load)
+    monkeypatch.setattr(memory_facts, "_load_fact_corrections", empty)
+    monkeypatch.setattr(foreshadowing_service, "get_foreshadowing_list", empty)
+    world = await memory_facts.get_story_world_state(69, include_planned_foreshadowing=False)
+    assert world["characters"][0]["summary"] == "童年时卧床不起"
+    assert world["characters"][0]["attributes"]["current_state"] == ""
+
+
+@pytest.mark.asyncio
+async def test_profile_current_state_uses_classified_condition_not_last_recounted_event(monkeypatch):
+    from types import SimpleNamespace
+    from src.services import alias_resolver, entity_aggregator
+
+    async def no_aliases(*args, **kwargs):
+        return {}
+
+    async def profile(*args, **kwargs):
+        return SimpleNamespace(model_dump=lambda: {
+            "name": "阿青", "relations": [], "experiences": [{"summary": "七岁那年失明"}],
+        })
+
+    async def facts(*args, **kwargs):
+        return [ChapterFact(chapter_id=2, novel_id="69", present_characters=["阿青"], characters=[
+            CharacterFact(name="阿青", appearance="现在恢复视力", appearance_frame="current", appearance_evidence="现在恢复视力"),
+        ])]
+
+    async def no_corrections(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(alias_resolver, "build_alias_map", no_aliases)
+    monkeypatch.setattr(entity_aggregator, "aggregate_person", profile)
+    monkeypatch.setattr(memory_facts, "_load_chapter_facts", facts)
+    monkeypatch.setattr(memory_facts, "_load_fact_corrections", no_corrections)
+    result = await memory_facts.get_character_profile(69, "阿青", chapter_end=2)
+    assert result["properties"]["current_state"] == "现在恢复视力"
+
+
 # ── 注入层：在场过滤 + 排序 + 格式 ──
 
 def _conds(*items: tuple[str, int, str]) -> list[dict]:
@@ -105,9 +234,11 @@ def test_condition_lines_protagonist_first_and_generic_filtered():
         source_text="林渊醒来时苏晚晴正守在床边",
         aliases={},
     )
-    assert lines[0] == "人物状态（正文必须延续，除非本章写出转变过程）："
-    assert lines[1] == "  - 林渊（截至第12章）：卧床不起"
-    assert lines[2] == "  - 赵敏（截至第11章）：守在别院"
+    assert lines[0] == "人物最近状态（截至所列章的写作起点）："
+    assert [line for line in lines if "（截至第" in line] == [
+        "  - 林渊（截至第12章）：卧床不起",
+        "  - 赵敏（截至第11章）：守在别院",
+    ]
     assert "男人" not in "".join(lines)          # 泛称全路径过滤
     assert "苏晚晴" not in "".join(lines)        # 只点名但图谱无状态记录 → 不出现
 
@@ -133,7 +264,7 @@ def test_condition_lines_empty_when_nothing_present():
 def test_condition_lines_cap_six():
     conds = _conds(*[(f"角色{i}", 5, "某状态") for i in range(9)])
     lines = _condition_lines(conds, "角色0", set(), " ".join(f"角色{i}" for i in range(9)), {})
-    assert len(lines) == 1 + 6
+    assert len([line for line in lines if line.startswith("  - ")]) == 6
 
 
 # ── 抽取层：appearance 必须被指示为「外貌+处境状态」 ──

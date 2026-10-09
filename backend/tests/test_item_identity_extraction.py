@@ -48,7 +48,7 @@ async def test_entity_list_keeps_tickets_with_distinct_names(monkeypatch):
     async def facts(*_args, **_kwargs):
         return [fact]
 
-    async def no_aliases(*_args):
+    async def no_aliases(*_args, **_kwargs):
         return {}
 
     async def no_edit_markers(*_args):

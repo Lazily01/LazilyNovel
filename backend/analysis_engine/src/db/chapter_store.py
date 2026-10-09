@@ -29,6 +29,7 @@ _LEGACY_COLUMNS = (
     AnalyzerChapter.analysis_status,
     AnalyzerChapter.analyzed_at,
     AnalyzerChapter.is_excluded,
+    AnalyzerChapter.error_type,
 )
 
 
@@ -86,6 +87,7 @@ async def list_chapters(novel_id: str) -> list[dict]:
                     AnalyzerChapter.analysis_status,
                     AnalyzerChapter.analyzed_at,
                     AnalyzerChapter.is_excluded,
+                    AnalyzerChapter.error_type,
                 ).where(AnalyzerChapter.novel_id == novel_id)
             )
         ).all()
@@ -163,6 +165,7 @@ async def _ensure_chapter_row(
                     AnalyzerChapter.analysis_status,
                     AnalyzerChapter.analyzed_at,
                     AnalyzerChapter.is_excluded,
+                    AnalyzerChapter.error_type,
                 ).where(
                     AnalyzerChapter.novel_id == novel_id,
                     AnalyzerChapter.chapter_num == pg["chapter_number"],
@@ -523,20 +526,47 @@ async def delete_bookmark(bookmark_id: int) -> bool:
 async def delete_chapter_facts(
     novel_id: str,
     chapter_nums: list[int],
+    *, expected_content: str | None = None,
 ) -> int:
-    """Delete chapter_facts for specified chapters. Returns number deleted."""
+    """Archive paid facts atomically before clearing their active projection."""
     if not chapter_nums:
         return 0
+    if expected_content is not None and len(chapter_nums) != 1:
+        raise ValueError("源版本保护只用于单章清理")
     async with async_session() as session:
+        chapter_ids = list((await session.scalars(select(AnalyzerChapter.id).where(
+            AnalyzerChapter.novel_id == novel_id, AnalyzerChapter.chapter_num.in_(chapter_nums),
+        ).order_by(AnalyzerChapter.id).with_for_update())).all())
+        if not chapter_ids:
+            return 0
+        if expected_content is not None:
+            story_id = main_app_bridge.to_main_story_id(novel_id)
+            if story_id is None:
+                live = await session.scalar(select(AnalyzerChapter.content).where(
+                    AnalyzerChapter.id == chapter_ids[0]))
+            else:
+                from shared.models.chapter import Chapter
+                live_html = await session.scalar(select(Chapter.novel_content).where(
+                    Chapter.story_id == story_id, Chapter.chapter_number == chapter_nums[0],
+                ).with_for_update())
+                live = main_app_bridge.html_to_plain(live_html)
+            if live != expected_content:
+                raise ValueError("正文在旧记忆清理前已经变化，未清理当前事实")
+        facts = list((await session.scalars(select(AnalyzerChapterFact).where(
+            AnalyzerChapterFact.novel_id == novel_id, AnalyzerChapterFact.chapter_id.in_(chapter_ids),
+        ).order_by(AnalyzerChapterFact.id).with_for_update())).all())
+        from src.db.fact_revision_store import archive_snapshot
+
+        for fact in facts:
+            snapshot = {column.name: getattr(fact, column.name) for column in AnalyzerChapterFact.__table__.columns}
+            # An unversioned legacy result is still recoverable for inspection;
+            # do not invent a current-source hash that would authorize restore.
+            digest = (fact.fact_json.get("source_digest") or "") if isinstance(fact.fact_json, dict) else ""
+            await archive_snapshot(session, novel_id, fact.chapter_id, snapshot, digest)
         result = await session.execute(
             delete(AnalyzerChapterFact).where(
                 AnalyzerChapterFact.novel_id == novel_id,
-                AnalyzerChapterFact.chapter_id.in_(
-                    select(AnalyzerChapter.id).where(
-                        AnalyzerChapter.novel_id == novel_id,
-                        AnalyzerChapter.chapter_num.in_(chapter_nums),
-                    )
-                ),
+                AnalyzerChapterFact.chapter_id.in_(chapter_ids),
             )
         )
         await session.commit()

@@ -77,9 +77,9 @@ def test_foreshadowing_ledger_pending_only():
         }),
     ]
     section = builder._build_foreshadowing_ledger_section(facts)
-    assert "未回收伏笔" in section
+    assert "待核伏笔候选" in section
     assert "玉佩来历" in section
-    assert "旧事" not in section  # paid_off 不注入
+    assert "旧事" not in section  # 孤立的 paid_off 不制造新的待回收问题
 
 
 def test_foreshadowing_ledger_empty():

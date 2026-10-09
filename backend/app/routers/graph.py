@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -21,6 +21,7 @@ from app.core.logging import get_logger
 from app.deps import get_current_user, get_db, get_owned_story
 from shared.models.chapter import Chapter
 from shared.models.story import Story
+from shared.plain_text import html_to_plain
 from app.schemas.graph import ForeshadowingStatusIn
 from app.core.database import SessionLocal
 from app.services import memory_facts
@@ -40,6 +41,26 @@ def _started(task_id: str | None, err: str) -> dict:
 # ─── 记忆同步（事实抽取） ────────────────────────────
 
 
+@router.post("/{story_id}/reindex-vectors")
+async def reindex_vectors(
+    story: Story = Depends(get_owned_story),
+    chapter_start: int = Query(default=1, ge=1),
+    chapter_end: int | None = Query(default=None, ge=1),
+):
+    """仅重建当前向量模型的索引，不重新调用文本模型或改写正文事实。"""
+    from app.exceptions import BadRequest
+    from src.services import embedding_service
+
+    if chapter_end is not None and chapter_end < chapter_start:
+        raise BadRequest("结束章号不能小于开始章号")
+    try:
+        return await embedding_service.rebuild_vectors_from_facts(
+            str(story.id), chapter_start=chapter_start, chapter_end=chapter_end,
+        )
+    except embedding_service.EmbeddingDimensionError as exc:
+        raise BadRequest(str(exc)) from exc
+
+
 def _chapter_number_for_graph(story_id: int, chapter_id: int) -> int | None:
     """该章章号；章节不存在返回 None，空正文占位章返回 0。同步函数，只在 to_thread 里调用。
 
@@ -53,7 +74,7 @@ def _chapter_number_for_graph(story_id: int, chapter_id: int) -> int | None:
         )
         if chapter is None:
             return None
-        if not (chapter.novel_content or "").strip():
+        if not html_to_plain(chapter.novel_content).strip():
             return 0
         return chapter.chapter_number
 
@@ -162,12 +183,13 @@ def _written_chapter_numbers(story_id: int) -> list[int]:
     """「写了正文的章节号」——同步 ORM 读，调用方放线程里跑（见下方 to_thread）。"""
     with SessionLocal() as db:
         rows = (
-            db.query(Chapter.chapter_number)
+            db.query(Chapter.chapter_number, Chapter.novel_content)
             .filter(Chapter.story_id == story_id, Chapter.novel_content.isnot(None))
             .order_by(Chapter.chapter_number)
             .all()
         )
-    return [r[0] for r in rows if (r[0] or 0) > 0]
+    return [r.chapter_number for r in rows
+            if r.chapter_number > 0 and html_to_plain(r.novel_content).strip()]
 
 
 @router.get("/{story_id}/memory-chain")
@@ -197,6 +219,11 @@ async def memory_chain(story: Story = Depends(get_owned_story)):
                 )
             ).all()
             extracted = {r[0] for r in rows}
+        # Re-extraction can mark a leaf processing while its old, same-source
+        # paid facts remain active. That is an upgrade, not a missing memory.
+        from src.services.entity_aggregator.chapter_facts import _load_chapter_facts
+        retained = await _load_chapter_facts(str(story.id))
+        extracted.update(fact.chapter_id for fact in retained if fact.chapter_id > 0 and fact.source_digest)
     except Exception as exc:  # noqa: BLE001 读不到就按「未抽取」呈现，不阻塞页面
         logger.warning("记忆链查询失败 story=%s: %s", story.id, exc)
 

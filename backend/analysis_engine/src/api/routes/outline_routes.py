@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 from src.db import novel_store
 from src.infra.llm_client import get_llm_client
+from src.services.entity_aggregator.chapter_facts import _load_chapter_facts
 
 logger = logging.getLogger(__name__)
 
@@ -307,16 +308,16 @@ async def beat_check(novel_id: str, chapter: int):
     beats = await _kv_get(_L3_KEY.format(id=novel_id)) or []
     beat = next((b for b in beats if b.get("chapter") == chapter), None)
     if not beat:
-        return {"drifted": False, "reason": "本章无节拍计划", "beat": None}
+        return {"drifted": False, "checked": False, "reason": "本章无节拍计划", "beat": None}
 
-    from src.db.chapter_fact_store import get_all_chapter_facts
-    facts = await get_all_chapter_facts(novel_id)
-    fact = next((f for f in facts if f.get("chapter_id") == chapter), None)
+    facts = await _load_chapter_facts(novel_id, chapter_end=chapter, last_n=1)
+    fact = next((f for f in facts if f.chapter_id == chapter), None)
     if not fact:
-        return {"drifted": False, "reason": "本章尚未分析", "beat": beat}
+        return {"drifted": False, "checked": False, "reason": "本章当前正文尚未分析", "beat": beat}
 
-    events = (fact.get("fact") or {}).get("events", []) or []
-    event_text = "；".join(e.get("summary", "") for e in events[:6])
+    event_text = "；".join(event.summary for event in fact.events[:6])
+    if not event_text.strip():
+        return {"drifted": False, "checked": False, "reason": "本章暂无可比较的已同步事件", "beat": beat}
 
     llm = get_llm_client()
     try:
@@ -345,4 +346,4 @@ async def beat_check(novel_id: str, chapter: int):
     if start == -1 or end <= start:
         raise AppError("校验输出解析失败")
     verdict = json.loads(text[start:end + 1])
-    return {**verdict, "beat": beat}
+    return {**verdict, "checked": True, "beat": beat}
