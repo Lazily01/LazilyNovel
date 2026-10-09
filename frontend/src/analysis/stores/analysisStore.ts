@@ -29,7 +29,7 @@ interface AnalysisState {
   stats: AnalysisStats
   stageLabel: string | null
   llmModel: string | null
-  llmProvider: string | null // "openai" | "anthropic" | "none"（主应用激活端点协议）
+  llmProvider: string | null // "openai" | "none"（主应用激活端点协议）
   failedChapters: FailedChapter[]
   retryProgress: RetryProgress | null
   ws: WebSocket | null

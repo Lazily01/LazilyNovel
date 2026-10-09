@@ -121,12 +121,13 @@ createRoot(document.getElementById('root')!).render(
       </AuthInit>
     </ErrorBoundary>
     <Toaster
-      position="top-center"
-      richColors
+      position="bottom-right"
+      className="app-toaster"
       closeButton
-      duration={2600}
+      duration={5000}
       toastOptions={{
-        className: 'rounded-xl text-sm',
+        className: 'app-toast',
+        closeButtonAriaLabel: '关闭提示',
       }}
     />
   </StrictMode>,

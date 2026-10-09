@@ -3,7 +3,7 @@ import { checkEnvironment } from "@/api/client"
 
 interface LlmInfoState {
   model: string | null
-  provider: string | null // "openai" | "anthropic" | "none"（主应用激活端点协议）
+  provider: string | null // "openai" | "none"（主应用激活端点协议）
   loading: boolean
   /** Fetch LLM info from backend health-check. Cached — only fetches once per session unless force=true. */
   fetch: (force?: boolean) => Promise<void>
@@ -39,6 +39,6 @@ export function formatLlmLabel(
 ): string {
   if (!model) return ""
   if (!provider || provider === "none") return model
-  const suffix = provider === "anthropic" ? "Claude" : "云端"
+  const suffix = "云端"
   return `${model}（${suffix}）`
 }

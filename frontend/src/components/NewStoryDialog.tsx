@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChevronRight, ChevronLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import AppModal from './shared/AppModal';
+import PandaCompanion, { PopupSteps } from './shared/PandaCompanion';
 import {
   PERSPECTIVE_OPTIONS,
   AUDIENCE_OPTIONS,
@@ -47,12 +48,14 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
   const [step, setStep] = useState<Step>(1);
   const [draft, setDraft] = useState<Draft>(INITIAL_DRAFT);
   const [busy, setBusy] = useState(false);
+  const [titleError, setTitleError] = useState(false);
 
   useEffect(() => {
     if (open) {
       setStep(1);
       setDraft(INITIAL_DRAFT);
       setBusy(false);
+      setTitleError(false);
     }
   }, [open]);
 
@@ -76,7 +79,7 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
   };
 
   const submit = async () => {
-    if (!canSubmit) return;
+    if (!canSubmit || busy) return;
     setBusy(true);
     try {
       await onCreate({
@@ -107,13 +110,16 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
 
   return (
     <AppModal
-      title="创建小说"
+      title="故事，从这里开始"
+      description="先给故事一个名字，再选它的方向。"
+      mascot
       size="3xl"
       onClose={onClose}
-      actions={<span className="text-xs text-stone-400">第 {step} / 2 步</span>}
+      closeDisabled={busy}
+      actions={<span className="text-xs text-[var(--c-text-soft)]">第 {step} / 2 步</span>}
       footer={
         <div className="flex justify-between items-center gap-2">
-          <div className="text-xs text-stone-400">
+          <div className="text-xs text-[var(--c-text-soft)]">
             {step === 2 && (
               <>
                 题材 {draft.genre ? '1' : '0'}/1 · 情节 {draft.plots.length}/3 · 情绪 {draft.moods.length}/3 · 时空 {draft.era ? '1' : '0'}/1
@@ -122,16 +128,15 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
           </div>
           <div className="flex items-center gap-2">
             {step === 2 && (
-              <button onClick={() => setStep(1)} className="ghost-button px-3 py-2 text-sm inline-flex items-center gap-1">
+              <button disabled={busy} onClick={() => setStep(1)} className="popup-secondary">
                 <ChevronLeft size={14} /> 上一步
               </button>
             )}
-            <button onClick={onClose} className="ghost-button px-4 py-2 text-sm">取消</button>
+            <button disabled={busy} onClick={onClose} className="popup-secondary">取消</button>
             {step === 1 ? (
               <button
-                onClick={() => canNext && setStep(2)}
-                disabled={!canNext}
-                className="brand-button px-5 py-2 text-sm inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+                onClick={() => { if (canNext) setStep(2); else setTitleError(true); }}
+                className="popup-primary"
               >
                 下一步 <ChevronRight size={14} />
               </button>
@@ -139,7 +144,7 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
               <button
                 onClick={submit}
                 disabled={!canSubmit || busy}
-                className="brand-button px-5 py-2 text-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                className="popup-primary"
               >
                 {busy ? '创建中…' : '创建并开始写作'}
               </button>
@@ -148,8 +153,15 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
         </div>
       }
     >
-      <div className="p-6">
-        {step === 1 ? <StepBasic draft={draft} setDraft={setDraft} /> : <StepTags draft={draft} setDraft={setDraft} togglePick={togglePick} />}
+      <div className="popup-compose">
+        <PandaCompanion scene="welcome" title="先写下一个开始">
+          名字和方向慢慢想。<br />副笔陪你把故事写下去。
+        </PandaCompanion>
+        <div className="popup-form">
+          <PopupSteps step={step} labels={['基本信息', '故事方向']} />
+          {step === 1 ? <StepBasic draft={draft} setDraft={setDraft} titleError={titleError} /> : <StepTags draft={draft} setDraft={setDraft} togglePick={togglePick} />}
+          {step === 2 && <p className="mt-5 text-xs leading-6 text-stone-500">题材和时空必选；情节与情绪各可选 3 项。</p>}
+        </div>
       </div>
     </AppModal>
   );
@@ -157,17 +169,22 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
 
 // ─── Step 1：基础 ──────────────────────────────────────
 
-function StepBasic({ draft, setDraft }: { draft: Draft; setDraft: (fn: (d: Draft) => Draft) => void }) {
+function StepBasic({ draft, setDraft, titleError }: { draft: Draft; setDraft: (fn: (d: Draft) => Draft) => void; titleError: boolean }) {
   return (
     <div className="space-y-5 max-w-xl mx-auto">
-      <Field label="故事名称">
+      <Field label="故事名称" htmlFor="new-story-title">
         <input
+          id="new-story-title"
           autoFocus
+          maxLength={120}
           value={draft.title}
           onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
           placeholder="请输入故事名称"
-          className="w-full px-3 py-2 rounded-lg border border-emerald-400 text-sm text-stone-900 placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+          aria-invalid={titleError && !draft.title.trim()}
+          aria-describedby={titleError && !draft.title.trim() ? 'new-story-title-error' : undefined}
+          className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm text-stone-900 placeholder-stone-400"
         />
+        {titleError && !draft.title.trim() && <p id="new-story-title-error" className="popup-field-error" role="alert">先给故事起个名字。</p>}
       </Field>
 
       <Field label="作品视角">
@@ -223,10 +240,10 @@ function StepTags({
 
 // ─── 通用小组件 ────────────────────────────────────────
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, children, htmlFor }: { label: string; children: React.ReactNode; htmlFor?: string }) {
   return (
     <div className="flex items-start gap-4">
-      <label className="w-24 shrink-0 pt-2 text-sm text-stone-700">{label}：</label>
+      <label htmlFor={htmlFor} className="w-24 shrink-0 pt-2 text-sm text-stone-700">{label}：</label>
       <div className="flex-1 min-w-0">{children}</div>
     </div>
   );
@@ -249,15 +266,16 @@ function RadioRow({
           <button
             key={opt.value}
             type="button"
+            aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className="inline-flex items-center gap-2 text-sm text-stone-700"
           >
             <span
               className={`w-4 h-4 rounded-full border-2 flex items-center justify-center transition ${
-                active ? 'border-emerald-500' : 'border-stone-300'
+                active ? 'border-[var(--popup-accent)]' : 'border-stone-300'
               }`}
             >
-              {active && <span className="w-2 h-2 rounded-full bg-emerald-500" />}
+              {active && <span className="w-2 h-2 rounded-full bg-[var(--popup-accent)]" />}
             </span>
             {opt.label}
           </button>
@@ -283,7 +301,7 @@ function TagSection({
     <div>
       <div className="flex items-baseline gap-2 mb-2.5">
         <span className="text-sm font-bold text-stone-800">{title}</span>
-        <span className={`text-xs ${reached ? 'text-emerald-600' : 'text-stone-400'}`}>
+        <span className={`text-xs ${reached ? 'text-[var(--popup-accent)]' : 'text-stone-500'}`}>
           {count} / {max}
         </span>
       </div>
@@ -309,11 +327,12 @@ function Tags({
           <button
             key={tag}
             type="button"
+            aria-pressed={isActive}
             onClick={() => onClick(tag)}
             className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition border ${
               isActive
-                ? 'bg-emerald-500 text-white border-emerald-500 shadow-sm'
-                : 'bg-white text-stone-600 border-stone-200 hover:border-emerald-300 hover:text-emerald-700'
+                ? 'bg-[var(--popup-accent-soft)] text-[var(--popup-accent)] border-[var(--popup-accent)]'
+                : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
             }`}
           >
             {tag}

@@ -2,8 +2,56 @@
    原稿房 · Write Hub v2（写作页）
    隐喻：进行中的稿子。作品 = 插着书签的案卷；
    新建入口 = 三种稿纸；字数章节 = 油墨小字。
-   token 依赖 home-v2.css（hv2-* / --c-* / --hv2-*）。
+   使用全局 --c-*；旧版共用的 hv2 样式由本文件持有，避免首页改版或刷新时丢失。
    ============================================================ */
+
+/* 写作页仍在使用的基础样式，不再依赖首页样式。 */
+:root {
+  --hv2-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --hv2-amber: #b45309;
+  --hv2-amber-faint: #fdf3e3;
+  --hv2-shadow-2: 0 2px 4px rgb(35 33 29 / 0.05), 0 10px 24px -12px rgb(35 33 29 / 0.18);
+  --hv2-shadow-3: 0 4px 8px rgb(35 33 29 / 0.06), 0 24px 48px -16px rgb(35 33 29 / 0.28);
+}
+
+.hv2-shell { position: relative; background: linear-gradient(180deg, var(--c-bg) 0%, var(--c-surface-soft) 100%); }
+.hv2-noise {
+  position: absolute; inset: 0; pointer-events: none; z-index: 5; opacity: 0.035;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+.hv2-orb { position: absolute; border-radius: 50%; filter: blur(90px); pointer-events: none; z-index: 0; }
+.hv2-orb-a { width: 480px; height: 480px; background: rgb(134 239 172 / 0.14); top: -140px; right: 4%; animation: hv2-drift1 22s ease-in-out infinite alternate; }
+.hv2-orb-b { width: 400px; height: 400px; background: rgb(253 230 190 / 0.4); bottom: -120px; left: 16%; animation: hv2-drift2 28s ease-in-out infinite alternate; }
+@keyframes hv2-drift1 { to { transform: translate(-70px, 60px) scale(1.12); } }
+@keyframes hv2-drift2 { to { transform: translate(90px, -50px) scale(0.92); } }
+
+.hv2-cta {
+  display: inline-flex; align-items: center; gap: 9px; border: none; cursor: pointer;
+  background: linear-gradient(150deg, var(--c-brand-hover), var(--c-brand));
+  color: #f0fdf4; font-size: 14px; font-weight: 600; padding: 12px 24px; border-radius: 12px;
+  box-shadow: 0 8px 20px -8px rgb(5 150 105 / 0.4); position: relative; overflow: hidden;
+  transition: transform 0.22s var(--hv2-ease), box-shadow 0.22s var(--hv2-ease);
+}
+.hv2-cta:hover { transform: translateY(-2px); box-shadow: 0 14px 28px -8px rgb(5 150 105 / 0.45); }
+.hv2-cta::after {
+  content: ''; position: absolute; top: 0; bottom: 0; width: 44%; left: -60%;
+  background: linear-gradient(100deg, transparent, rgb(255 255 255 / 0.38), transparent);
+  transform: skewX(-18deg); transition: left 0.7s var(--hv2-ease);
+}
+.hv2-cta:hover::after { left: 130%; }
+.hv2-ghost {
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+  background: var(--c-surface); color: var(--c-text-soft); border: 1px solid var(--c-border);
+  font-size: 13px; font-weight: 500; padding: 11px 20px; border-radius: 12px;
+  transition: all 0.2s var(--hv2-ease);
+}
+.hv2-ghost:hover { color: var(--c-text); border-color: var(--c-border-strong); transform: translateY(-1px); }
+.hv2-c0 { background: linear-gradient(160deg, #14532d, #1c7a46); }
+.hv2-c1 { background: linear-gradient(160deg, #3f2d1d, #7c5330); }
+.hv2-c2 { background: linear-gradient(160deg, #1e2a44, #3d537e); }
+.hv2-c3 { background: linear-gradient(160deg, #4c1d24, #8a3a44); }
+.hv2-c4 { background: linear-gradient(160deg, #2b2340, #5a4a80); }
+.hv2-c5 { background: linear-gradient(160deg, #0f3a3a, #20706c); }
 
 .wr2-inner { position: relative; z-index: 1; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .wr2-scroll { flex: 1; overflow-y: auto; padding: 26px 40px 60px; }
@@ -167,3 +215,8 @@
 }
 .wr2-input:focus { border-color: var(--c-brand); box-shadow: 0 0 0 3px var(--c-brand-faint); }
 textarea.wr2-input { resize: none; line-height: 1.7; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hv2-orb, .wr2-file, .wr2-menu { animation: none; }
+  .wr2-file, .wr2-sheet, .hv2-ghost, .hv2-cta { transition: none; }
+}

@@ -8,6 +8,8 @@
  * 状态全部由父组件传入（本组件只渲染、不持久化任何 state）。
  */
 import { useState } from 'react';
+import { DropdownMenu } from 'radix-ui';
+import './shared/app-modal.css';
 import { Check, Focus, LogOut, Palette, Lock, X, Map, Activity } from 'lucide-react';
 import { type Chapter, type Story } from '../lib/api';
 import { metaLabel } from '../storyMeta';
@@ -170,45 +172,25 @@ export default function WorkspaceHeader({
           </button>
         )}
         {view === 'write' && (
-          <div className="relative">
-            <button
-              onClick={() => onToggleSkinMenu(!skinMenuOpen)}
-              className="wp2-ghost"
-              title="切换皮肤"
-            >
-              <Palette size={13} />
-              {!isMobile && '皮肤'}
-            </button>
-            {skinMenuOpen && (
-              <>
-                <div className="fixed inset-0 z-30" onClick={() => onToggleSkinMenu(false)} />
-                <div className="wp2-skin-menu">
-                  {SKIN_OPTIONS.map((opt) => {
-                    const active = skin === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        onClick={() => {
-                          onSkinChange(opt.value as Skin);
-                          onToggleSkinMenu(false);
-                        }}
-                        className={`wp2-skin-item ${active ? 'on' : ''}`}
-                      >
-                        <span className="flex items-center gap-2">
-                          <span
-                            className="w-4 h-4 rounded-md border border-stone-200"
-                            style={{ background: opt.preview }}
-                          />
-                          {opt.label}
-                        </span>
-                        {active && <Check size={12} />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </div>
+          <DropdownMenu.Root open={skinMenuOpen} onOpenChange={onToggleSkinMenu} modal={false}>
+            <DropdownMenu.Trigger asChild>
+              <button className="wp2-ghost" title="切换皮肤" aria-label="切换皮肤">
+                <Palette size={13} />{!isMobile && '皮肤'}
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content className="popup-skin-menu" align="end" sideOffset={8} aria-label="写作皮肤" aria-labelledby={undefined}>
+                <DropdownMenu.RadioGroup value={skin} onValueChange={(value) => onSkinChange(value as Skin)}>
+                  {SKIN_OPTIONS.map((opt) => (
+                    <DropdownMenu.RadioItem key={opt.value} value={opt.value} className="popup-menu-item">
+                      <span className="flex items-center gap-2"><span className="w-4 h-4 rounded-md border border-stone-200" style={{ background: opt.preview }} />{opt.label}</span>
+                      <DropdownMenu.ItemIndicator><Check size={13} /></DropdownMenu.ItemIndicator>
+                    </DropdownMenu.RadioItem>
+                  ))}
+                </DropdownMenu.RadioGroup>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
         )}
 
         <button

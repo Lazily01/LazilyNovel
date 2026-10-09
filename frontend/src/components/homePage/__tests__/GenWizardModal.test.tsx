@@ -88,6 +88,7 @@ describe('GenWizardModal background generation', () => {
     fireEvent.click(screen.getByRole('button', { name: '生成全书规划（概要+圣经+大纲）' }));
     await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('10字已输出'));
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
     finishOutline();
     await waitFor(() => expect(saveStoryDraft).toHaveBeenCalledTimes(1));
@@ -157,6 +158,7 @@ describe('GenWizardModal background generation', () => {
       fireEvent.click(screen.getByRole('button', { name: '生成全书规划（概要+圣经+大纲）' }));
       await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('12字已输出'));
       fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
       fireEvent.click(screen.getByRole('button', { name: '重新打开向导' }));
       await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('后台仍在生成'));
       await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('12字'), { timeout: 3000 });

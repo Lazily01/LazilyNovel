@@ -10,6 +10,7 @@ import { importNovelFile, importNovelText, uploadStoryCover } from '../lib/api/s
 import { generateOutline, parseOutlineText, parseBibleText } from '../lib/api/outlines';
 import type { Story } from '../lib/api';
 import AppModal from './shared/AppModal';
+import PandaCompanion, { PopupSteps } from './shared/PandaCompanion';
 
 interface Props {
   open: boolean;
@@ -72,6 +73,8 @@ function titleFromFilename(filename: string): string {
 
 export default function ImportNovelDialog({ open, onClose, onImported }: Props) {
   const [text, setText] = useState('');
+  const [step, setStep] = useState<1 | 2>(1);
+  const [inputError, setInputError] = useState(false);
   const [title, setTitle] = useState('');
   const [genre, setGenre] = useState('');
   const [era, setEra] = useState('');
@@ -102,7 +105,14 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
   // 重开时 titleTouched 仍为 true 会使标题自动填充失效）
   useEffect(() => {
     if (!open) return;
+    setStep(1);
+    setInputError(false);
     setText('');
+    setBibleMaterials('');
+    setParsedBible(null);
+    setParsedBibleSummary('');
+    setParsedOutlineJson(null);
+    setParsedOutlineSummary('');
     setTitle('');
     setGenre('');
     setEra('');
@@ -204,6 +214,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
           toast.error(`文本过长：${content.length.toLocaleString()} 字，上限 ${MAX_IMPORT_CHARS.toLocaleString()} 字`);
         }
       };
+      reader.onerror = () => toast.error('读取文件失败，请重试或粘贴正文');
       reader.readAsText(file, encoding);
     };
 
@@ -245,6 +256,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
       toast.error(`文本过长：${text.length.toLocaleString()} 字，上限 ${MAX_IMPORT_CHARS.toLocaleString()} 字`);
       return;
     }
+    if (submitting) return;
     setSubmitting(true);
     try {
       const common = {
@@ -320,7 +332,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
     } finally {
       setSubmitting(false);
     }
-  }, [text, title, titleTouched, genre, era, description, ebookFile, buildGraph, outline, parsedOutlineJson, parsedBible, autoGenOutline, coverDataUrl, onImported, onClose]);
+  }, [text, title, titleTouched, genre, era, description, ebookFile, buildGraph, outline, parsedOutlineJson, parsedBible, autoGenOutline, coverDataUrl, onImported, onClose, submitting]);
 
   if (!open) return null;
 
@@ -329,29 +341,40 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
 
   return (
     <AppModal
-      title="导入长篇"
+      title="把已有的稿子带进来"
+      description={step === 1 ? '先放入正文，下一步核对导入信息。' : '核对作品信息，再开始导入。'}
+      mascot
       onClose={onClose}
-      size="2xl"
+      closeDisabled={submitting}
+      size="3xl"
       footer={
-        <div className="flex items-center justify-end gap-3">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 text-sm text-stone-500 hover:text-stone-700 rounded-lg hover:bg-stone-50"
-          >
-            取消
-          </button>
-          <button
-            onClick={handleSubmit}
-            disabled={submitting || (!text.trim() && !ebookFile) || exceedsLimit}
-            className="inline-flex items-center gap-1.5 px-5 py-2 text-sm font-medium text-white bg-rose-600 rounded-lg hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed transition"
-          >
-            {submitting ? <Loader2 size={14} className="animate-spin" /> : <BookOpen size={14} />}
-            {submitting ? '导入中…' : '开始导入'}
-          </button>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs text-stone-500">{step === 1 ? '支持文本与电子书，原文件会保留。' : '导入后按章节标题或原书目录拆章。'}</span>
+          <div className="flex items-center gap-2">
+            {step === 2 && <button disabled={submitting} onClick={() => setStep(1)} className="popup-secondary">上一步</button>}
+            <button disabled={submitting} onClick={onClose} className="popup-secondary">取消</button>
+            {step === 1 ? (
+              <button className="popup-primary" disabled={exceedsLimit} onClick={() => {
+                if (text.trim() || ebookFile) { setStep(2); setInputError(false); }
+                else setInputError(true);
+              }}>核对导入信息</button>
+            ) : (
+              <button onClick={handleSubmit} disabled={submitting || parsingOutline || parsingBible || (!text.trim() && !ebookFile) || exceedsLimit} className="popup-primary">
+                {submitting ? <Loader2 size={14} className="animate-spin" /> : <BookOpen size={14} />}
+                {submitting ? '导入中…' : '开始导入'}
+              </button>
+            )}
+          </div>
         </div>
       }
     >
-      <div className="px-6 py-4 space-y-4">
+      <div className="popup-compose">
+        <PandaCompanion scene="import" title="一起理顺稿子">
+          先整理，再写进作品。<br />你的原稿会留在原处。
+        </PandaCompanion>
+        <div className="popup-form space-y-4">
+          <PopupSteps step={step} labels={['放入稿件', '核对信息']} />
+          {step === 1 && <>
           {/* 文本输入区 */}
           <div>
             <label htmlFor="import-novel-text" className="block text-sm font-medium text-stone-600 mb-1.5">
@@ -362,11 +385,16 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
             </label>
             <textarea
               id="import-novel-text"
+              aria-label="小说文本"
+              autoFocus
+              aria-invalid={inputError && !text.trim() && !ebookFile}
+              aria-describedby={inputError && !text.trim() && !ebookFile ? 'import-input-error' : undefined}
               value={text}
               onChange={(e) => { setText(e.target.value); if (ebookFile) setEbookFile(null); }}
               placeholder={'粘贴小说全文，或点击下方按钮上传 .txt / .epub / .mobi / .azw3 文件…\n\n系统会自动识别章节标题（如"第一章 xxx"）进行拆分；电子书则按原书目录结构拆章'}
-              className="w-full h-48 px-3 py-2.5 text-sm border border-stone-200 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-rose-200 focus:border-rose-400 placeholder:text-stone-300"
+              className="w-full h-48 px-3 py-2.5 text-sm border border-stone-200 rounded-lg resize-none focus:outline-none focus:ring-1 focus:ring-[var(--popup-accent)] focus:border-[var(--popup-accent)] placeholder:text-stone-300"
             />
+            {inputError && !text.trim() && !ebookFile && <p id="import-input-error" className="popup-field-error" role="alert">先粘贴正文，或选择一个文件。</p>}
             <input
               ref={fileRef}
               type="file"
@@ -410,6 +438,11 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
             )}
           </div>
 
+          </>}
+          {step === 2 && <>
+          <div className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2.5 text-xs leading-6 text-stone-600">
+            {ebookFile ? <>文件：{ebookFile.name} · 按原书目录拆章</> : <>正文 {charCount.toLocaleString()} 字 · 正式导入时识别章节标题</>}
+          </div>
           {/* 基本信息 */}
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -419,7 +452,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
                 value={title}
                 onChange={(e) => { setTitle(e.target.value); setTitleTouched(true); }}
                 placeholder="小说名称"
-                className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-200 focus:border-rose-400 placeholder:text-stone-300"
+                className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[var(--popup-accent)] focus:border-[var(--popup-accent)] placeholder:text-stone-300"
               />
             </div>
             <div>
@@ -428,7 +461,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
                 value={era}
                 onChange={(e) => setEra(e.target.value)}
                 placeholder="如：现代、古代、未来"
-                className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-200 focus:border-rose-400 placeholder:text-stone-300"
+                className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[var(--popup-accent)] focus:border-[var(--popup-accent)] placeholder:text-stone-300"
               />
             </div>
           </div>
@@ -442,7 +475,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
                   onClick={() => setGenre(genre === g ? '' : g)}
                   className={`px-3 py-1.5 text-xs rounded-full border transition ${
                     genre === g
-                      ? 'bg-rose-50 border-rose-300 text-rose-700'
+                      ? 'bg-[var(--popup-accent-soft)] border-[var(--popup-accent)] text-[var(--popup-accent)]'
                       : 'border-stone-200 text-stone-500 hover:border-stone-300'
                   }`}
                 >
@@ -458,7 +491,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="可选，帮助 AI 更好地理解小说"
-              className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-200 focus:border-rose-400 placeholder:text-stone-300"
+              className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[var(--popup-accent)] focus:border-[var(--popup-accent)] placeholder:text-stone-300"
             />
           </div>
 
@@ -472,7 +505,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
               <button
                 onClick={() => void handleParseOutline()}
                 disabled={!outline.trim() || parsingOutline}
-                className="inline-flex items-center gap-1 text-xs text-rose-600 hover:text-rose-700 disabled:opacity-40"
+                className="inline-flex items-center gap-1 text-xs text-[var(--popup-accent)] hover:underline disabled:opacity-40"
                 title="用 AI 把任意格式大纲解析成结构化卷章（导入后「大纲偏离」检测更准）"
               >
                 {parsingOutline ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
@@ -488,7 +521,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
                 setParsedOutlineSummary('');
               }}
               placeholder={'可选，粘贴大纲文本（任意格式）…\n如：\n第一卷 觉醒\n  第1章 主角发现身世秘密\n  第2章 与反派初次交锋\n第二卷 风云\n  …\n\n点击「AI 解析」识别为卷章结构；不解析则按行导入'}
-              className="w-full h-24 px-3 py-2.5 text-sm border border-stone-200 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-rose-200 focus:border-rose-400 placeholder:text-stone-300"
+              className="w-full h-24 px-3 py-2.5 text-sm border border-stone-200 rounded-lg resize-none focus:outline-none focus:ring-1 focus:ring-[var(--popup-accent)] focus:border-[var(--popup-accent)] placeholder:text-stone-300"
             />
             {parsedOutlineSummary && (
               <div className="mt-2 flex items-center gap-1.5 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800">
@@ -502,7 +535,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
                 checked={autoGenOutline}
                 onChange={(e) => setAutoGenOutline(e.target.checked)}
                 disabled={!!outline.trim()}
-                className="mt-0.5 accent-rose-600"
+                className="mt-0.5 accent-[var(--popup-accent)]"
               />
               <span className={`text-xs ${outline.trim() ? 'text-stone-300' : 'text-stone-500'}`}>
                 导入后用 AI 自动生成大纲
@@ -521,7 +554,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
               <button
                 onClick={() => void handleParseBible()}
                 disabled={!bibleMaterials.trim() || parsingBible}
-                className="inline-flex items-center gap-1 text-xs text-rose-600 hover:text-rose-700 disabled:opacity-40"
+                className="inline-flex items-center gap-1 text-xs text-[var(--popup-accent)] hover:underline disabled:opacity-40"
                 title="用 AI 把设定材料整理成故事圣经（续写时自动注入防跑偏）"
               >
                 {parsingBible ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
@@ -537,7 +570,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
                 setParsedBibleSummary('');
               }}
               placeholder={'可选，粘贴设定材料（任意格式）…\n如：设定宪章、角色DNA档案、伏笔账本、世界观规则。\n点击「AI 整理」结构化后随书导入，续写时自动注入'}
-              className="w-full h-20 px-3 py-2.5 text-sm border border-stone-200 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-rose-200 focus:border-rose-400 placeholder:text-stone-300"
+              className="w-full h-20 px-3 py-2.5 text-sm border border-stone-200 rounded-lg resize-none focus:outline-none focus:ring-1 focus:ring-[var(--popup-accent)] focus:border-[var(--popup-accent)] placeholder:text-stone-300"
             />
             {parsedBibleSummary && (
               <div className="mt-2 flex items-center gap-1.5 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800">
@@ -583,7 +616,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
               <button
                 type="button"
                 onClick={() => coverRef.current?.click()}
-                className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-stone-300 px-3 py-3 text-xs text-stone-500 transition hover:border-rose-300 hover:bg-rose-50/40 hover:text-rose-700"
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-stone-300 px-3 py-3 text-xs text-stone-500 transition hover:border-[var(--popup-accent)] hover:bg-[var(--popup-accent-soft)] hover:text-[var(--popup-accent)]"
               >
                 <ImagePlus size={15} />
                 上传小说封面（PNG / JPG / WEBP，最大 10MB）
@@ -591,6 +624,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
             )}
           </div>
 
+          </>}
           {/* 字数超限警告 */}
           {exceedsLimit && (
             <div className="flex items-center gap-2 px-4 py-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
@@ -600,7 +634,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
           )}
 
           {/* 流程说明 */}
-          <div className="bg-stone-50 rounded-lg px-4 py-3 text-xs text-stone-500 space-y-1">
+          {step === 2 && <div className="bg-stone-50 rounded-lg px-4 py-3 text-xs text-stone-500 space-y-1">
             <p className="font-medium text-stone-600">导入后将自动完成：</p>
             <p>1. 智能拆章 — 识别"第X章"等章节标题自动分段</p>
             <p>2. 排版规范化 — 合并碎行、清理多余标点、段落缩进</p>
@@ -617,7 +651,8 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
                 <span className="block text-stone-400">整理角色、关系、地点与伏笔（会调用已配置的文本模型）</span>
               </span>
             </label>
-          </div>
+          </div>}
+        </div>
       </div>
     </AppModal>
   );

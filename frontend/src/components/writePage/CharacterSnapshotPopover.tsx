@@ -9,7 +9,7 @@
  *
  * 数据源：GET /api/stories/{id}/character-snapshot?name=xxx（图谱检索，不消耗 LLM）。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, UserRound, X } from 'lucide-react';
 import { getCharacterSnapshot, type CharacterSnapshot } from '../../lib/api/stories';
 
@@ -17,28 +17,33 @@ interface Props {
   storyId: number;
   name: string;
   onClose: () => void;
+  chapterNumber?: number | null;
 }
 
-export default function CharacterSnapshotPopover({ storyId, name, onClose }: Props) {
+export default function CharacterSnapshotPopover({ storyId, name, onClose, chapterNumber }: Props) {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<CharacterSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const requestRef = useRef(0);
 
   const load = useCallback(async () => {
+    const token = ++requestRef.current;
     setLoading(true);
     setError(null);
     try {
-      const snap = await getCharacterSnapshot(storyId, name);
+      const snap = await getCharacterSnapshot(storyId, name, chapterNumber);
+      if (token !== requestRef.current) return;
       setData(snap);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (token === requestRef.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (token === requestRef.current) setLoading(false);
     }
-  }, [storyId, name]);
+  }, [storyId, name, chapterNumber]);
 
   useEffect(() => {
     void load();
+    return () => { requestRef.current += 1; };
   }, [load]);
 
   return (
@@ -59,7 +64,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose }: Pro
             </span>
             <div>
               <div className="text-sm font-bold text-stone-900">{name}</div>
-              <div className="text-[10px] text-stone-400">角色现状快照</div>
+              <div className="text-[10px] text-stone-400">{chapterNumber ? `截至第 ${chapterNumber} 章的角色快照` : '角色现状快照'}</div>
             </div>
           </div>
           <button
@@ -86,6 +91,11 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose }: Pro
 
           {data && !loading && (
             <>
+              {(data.author_current_state || data.author_settings?.length) && <section>
+                <div className="mb-1 text-[11px] font-semibold text-stone-600">作者纠正与固定设定</div>
+                {data.author_current_state && <p className="text-[12px] leading-5 text-stone-700">本章纠正：{data.author_current_state}</p>}
+                {data.author_settings?.map((setting, index) => <p key={index} className="text-[12px] leading-5 text-stone-700">永久设定：{setting}</p>)}
+              </section>}
               {/* 最后一次出场 */}
               <section>
                 <div className="text-[10px] font-semibold text-stone-400 uppercase tracking-wide mb-1">

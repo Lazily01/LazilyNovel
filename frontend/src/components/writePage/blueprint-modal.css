@@ -18,10 +18,10 @@
 .bp-modal-card .nav-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 12px; border: none; background: transparent; border-radius: 9px; font-size: 12.5px; color: var(--c-text-soft); cursor: pointer; letter-spacing: .02em; text-align: left; }
 .bp-modal-card .nav-item svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--c-text-mute); }
 .bp-modal-card .nav-item:hover { background: rgb(35 33 29/.05); color: var(--c-text); }
-.bp-modal-card .nav-item.on { background: var(--c-surface); color: var(--c-text); font-weight: 600; box-shadow: 0 1px 3px rgb(35 33 29/.08); }
+.bp-modal-card .nav-item.on { background: var(--popup-accent-soft); color: var(--c-text); font-weight: 600; box-shadow: 0 1px 3px rgb(35 33 29/.08); }
 .bp-modal-card .nav-item.on svg { color: var(--c-text); }
 .bp-modal-card .nav-item .count { margin-left: auto; font-size: 10px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
-.bp-modal-card .nav-item.on .count { color: var(--c-brand); font-weight: 700; }
+.bp-modal-card .nav-item.on .count { color: var(--popup-accent); font-weight: 700; }
 .bp-modal-card .content { padding: 22px 26px 26px; overflow-y: auto; max-height: 600px; }
 
 /* 卡头 */
@@ -52,15 +52,15 @@
 .bp-modal-card .bp-flow-box .tag { display: inline-block; margin-top: 8px; font-size: 9px; letter-spacing: .06em; padding: 2px 7px; border-radius: 999px; }
 .bp-modal-card .bp-flow-box.done { border-color: var(--c-brand); background: linear-gradient(180deg, #fbfffd, #f2fbf7); }
 .bp-modal-card .bp-flow-box.done .tag { background: var(--c-brand-soft); color: var(--c-brand); }
-.bp-modal-card .bp-flow-box.cur { border-color: var(--c-text); background: var(--c-text); }
-.bp-modal-card .bp-flow-box.cur .num, .bp-modal-card .bp-flow-box.cur .name, .bp-modal-card .bp-flow-box.cur .sum { color: #f6f4ef; }
-.bp-modal-card .bp-flow-box.cur .tag { background: rgba(255,255,255,.14); color: #f6f4ef; }
+.bp-modal-card .bp-flow-box.cur { border-color: var(--popup-accent); background: var(--popup-accent-soft); }
+.bp-modal-card .bp-flow-box.cur .num, .bp-modal-card .bp-flow-box.cur .name, .bp-modal-card .bp-flow-box.cur .sum { color: var(--c-text); }
+.bp-modal-card .bp-flow-box.cur .tag { background: var(--c-surface); color: var(--popup-accent); }
 .bp-modal-card .bp-flow-box.future .tag { background: var(--c-surface-soft); color: var(--c-text-mute); border: 1px solid var(--c-border); }
 .bp-modal-card .bp-flow-nav { display: flex; gap: 10px; margin-top: 14px; }
 .bp-modal-card .pn-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border: 1px solid var(--c-border-strong); border-radius: 999px; background: var(--c-surface); font-size: 12px; color: var(--c-text-soft); cursor: pointer; }
 .bp-modal-card .pn-btn:hover:not(:disabled) { border-color: var(--c-text); color: var(--c-text); }
 .bp-modal-card .pn-btn:disabled { opacity: .4; cursor: default; }
-.bp-modal-card .pn-btn.primary { background: var(--c-text); color: #f6f4ef; border-color: var(--c-text); }
+.bp-modal-card .pn-btn.primary { background: var(--popup-accent); color: #fff; border-color: var(--popup-accent); }
 /* 选中标记 */
 .bp-modal-card .bp-flow-box .sel-mark { position: absolute; top: -7px; right: -7px; width: 18px; height: 18px; border-radius: 50%; background: var(--c-text); color: #f6f4ef; font-size: 9px; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
 .bp-modal-card .bp-flow-box { position: relative; }
@@ -303,3 +303,11 @@
 .bp-modal-card .bp-flow-row::-webkit-scrollbar { height: 6px; }
 .bp-modal-card .bp-flow-row::-webkit-scrollbar-thumb { background: var(--c-border-strong); border-radius: 999px; }
 .bp-modal-card .bp-flow-row::-webkit-scrollbar-track { background: transparent; }
+
+/* 分栏各自滚动，轻量操作与草案确认留在页脚。 */
+.bp-modal-card .app-modal-content { display: flex; flex-direction: column; overflow: hidden; height: 520px; }
+.bp-modal-card .split { flex: 1; min-height: 0; }
+.bp-modal-card .side { overflow-y: auto; }
+.bp-modal-card .content { min-width: 0; max-height: none; }
+.bp-modal-card .app-modal-footer { padding: 0; }
+.bp-modal-card .bp5-footer { border-top: 0; }

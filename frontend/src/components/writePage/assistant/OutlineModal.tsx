@@ -2,7 +2,9 @@
  * 作品大纲弹窗：卷分组 + 章节号 + 已写/未写状态。
  * 从 AssistantChatPanel 拆出：纯渲染 + 数据加载在父组件。
  */
-import { ListTree, Loader2, X } from 'lucide-react';
+import { ListTree } from 'lucide-react';
+import AppModal from '../../shared/AppModal';
+import { PopupProgress } from '../../shared/PandaCompanion';
 import type { Chapter } from '../../../lib/api/chapters';
 import type { OutlineNode } from '../../../lib/api/outlines';
 
@@ -16,54 +18,18 @@ interface OutlineModalProps {
 
 export default function OutlineModal({ data, onClose, onOpenWorkflow }: OutlineModalProps) {
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 p-4"
-      onClick={onClose}
+    <AppModal title="作品大纲" description={data ? `${data.chapters.length} 章 · 已写 ${data.chapters.filter((c) => (c.novel_content || '').trim()).length} 章` : '正在读取章节与大纲'} onClose={onClose} size="lg"
+      footer={onOpenWorkflow && (
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-xs text-[var(--c-text-soft)]">大纲可在创作工作流中编辑。</span>
+          <button onClick={() => { onClose(); onOpenWorkflow(); }} className="popup-primary"><ListTree size={14} />去工作流编辑</button>
+        </div>
+      )}
     >
-      <div
-        className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border border-[var(--c-border)] bg-[var(--c-surface,#fdfcf7)] shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex h-12 shrink-0 items-center gap-3 border-b border-[var(--c-border)] px-5">
-          <ListTree size={15} className="text-[var(--c-brand)]" />
-          <span className="text-sm font-semibold text-[var(--c-text)]">作品大纲</span>
-          <span className="text-[11px] text-[var(--c-text-mute)]">
-            {data
-              ? `${data.chapters.length} 章 · 已写 ${data.chapters.filter((c) => (c.novel_content || '').trim()).length} 章`
-              : ''}
-          </span>
-          <button
-            onClick={onClose}
-            className="ml-auto text-[var(--c-text-mute)] transition hover:text-[var(--c-text-soft)]"
-          >
-            <X size={16} />
-          </button>
-        </div>
-        <div className="flex-1 overflow-y-auto px-5 py-4">
-          {data === null ? (
-            <div className="flex h-32 items-center justify-center text-[var(--c-text-mute)]">
-              <Loader2 size={16} className="animate-spin" />
-            </div>
-          ) : (
-            <OutlineTree nodes={data.nodes} chapters={data.chapters} />
-          )}
-        </div>
-        {onOpenWorkflow && (
-          <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-[var(--c-border)] px-5">
-            <span className="mr-auto text-[10px] text-[var(--c-text-mute)]">大纲在创作工作流里可编辑、可让 AI 修改</span>
-            <button
-              onClick={() => {
-                onClose();
-                onOpenWorkflow();
-              }}
-              className="brand-button inline-flex items-center gap-1 px-3 py-1.5 text-xs"
-            >
-              <ListTree size={12} /> 去工作流编辑
-            </button>
-          </div>
-        )}
+      <div className="px-7 py-6">
+        {data === null ? <PopupProgress label="正在读取作品大纲…" /> : <OutlineTree nodes={data.nodes} chapters={data.chapters} />}
       </div>
-    </div>
+    </AppModal>
   );
 }
 
@@ -82,7 +48,7 @@ function OutlineTree({ nodes, chapters }: { nodes: OutlineNode[]; chapters: Chap
             <li key={c.id} className="flex items-center gap-2 text-xs">
               <span className="text-[var(--c-text-mute)] tabular-nums">第{c.chapter_number}章</span>
               <span className="font-medium text-[var(--c-text)]">《{c.title}》</span>
-              <span className={`ml-auto shrink-0 ${written ? 'text-[var(--c-brand-hover)]' : 'text-[var(--c-warning)]'}`}>
+              <span className={`ml-auto shrink-0 ${written ? 'text-[var(--c-brand-hover)]' : 'text-[var(--c-text-mute)]'}`}>
                 {written ? '已写' : '未写'}
               </span>
             </li>
@@ -129,7 +95,7 @@ function OutlineTree({ nodes, chapters }: { nodes: OutlineNode[]; chapters: Chap
               <span className="text-xs font-medium text-[var(--c-text)]">《{title}》</span>
               {summary && <span className="ml-1.5 text-[11px] text-[var(--c-text-mute)]">{summary.slice(0, 40)}</span>}
             </span>
-            <span className={`mt-0.5 shrink-0 text-[10px] ${written ? 'text-[var(--c-brand-hover)]' : 'text-[var(--c-warning)]'}`}>
+            <span className={`mt-0.5 shrink-0 text-[10px] ${written ? 'text-[var(--c-brand-hover)]' : 'text-[var(--c-text-mute)]'}`}>
               {written ? '已写' : '未写'}
             </span>
           </div>,

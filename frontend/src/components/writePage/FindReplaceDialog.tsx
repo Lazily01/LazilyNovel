@@ -4,11 +4,12 @@
  * 作用于当前编辑器章节：查找内容实时计数，上一处/下一处在编辑器里
  * 高亮跳转，替换与全部替换直接改写正文（触发正常自动保存）。
  */
-import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Dialog } from 'radix-ui';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Editor as EditorInstance } from '@tiptap/core';
+import '../shared/app-modal.css';
 
 interface Props {
   editor: EditorInstance | null;
@@ -17,23 +18,25 @@ interface Props {
 }
 
 interface Match {
-  /** ProseMirror 位置（纯文本字符索引 + 1） */
+  /** ProseMirror 文档位置 */
   from: number;
   to: number;
 }
 
-/** 收集当前文档里 needle 的全部命中位置。
- *  textBetween 的块分隔符 '\n' 与段落间 1 位 gap 一一对应，
- *  因此纯文本字符索引 + 1 即 PM position（纯段落正文成立）。 */
+/** 在各文本块内计算真实位置；段落边界不能用一个换行符代替。 */
 function collectMatches(editor: EditorInstance, needle: string): Match[] {
-  const docSize = editor.state.doc.content.size;
-  const plain = editor.state.doc.textBetween(0, docSize, '\n');
   const matches: Match[] = [];
-  let idx = 0;
-  while ((idx = plain.indexOf(needle, idx)) !== -1) {
-    matches.push({ from: idx + 1, to: idx + 1 + needle.length });
-    idx += Math.max(1, needle.length);
-  }
+  if (!needle) return matches;
+  editor.state.doc.descendants((node, pos) => {
+    if (!node.isTextblock) return;
+    const plain = node.textBetween(0, node.content.size, '', '\uFFFC');
+    let idx = 0;
+    while ((idx = plain.indexOf(needle, idx)) !== -1) {
+      matches.push({ from: pos + 1 + idx, to: pos + 1 + idx + needle.length });
+      idx += needle.length;
+    }
+    return false;
+  });
   return matches;
 }
 
@@ -43,6 +46,8 @@ export default function FindReplaceDialog({ editor, open, onClose }: Props) {
   const [replaceText, setReplaceText] = useState('');
   const [matches, setMatches] = useState<Match[]>([]);
   const [active, setActive] = useState<Match | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
 
   // 每次打开都从干净状态开始
   useEffect(() => {
@@ -54,21 +59,16 @@ export default function FindReplaceDialog({ editor, open, onClose }: Props) {
     setActive(null);
   }, [open]);
 
-  // Esc 关闭
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
   // 查找内容变化 → 实时搜索计数
   useEffect(() => {
     if (!open || !editor) return;
-    setMatches(findText ? collectMatches(editor, findText) : []);
-    setActive(null);
+    const refresh = () => {
+      setMatches(collectMatches(editor, findText));
+      setActive(null);
+    };
+    refresh();
+    editor.on('update', refresh);
+    return () => { editor.off('update', refresh); };
   }, [findText, open, editor]);
 
   const focusMatch = (m: Match) => {
@@ -115,47 +115,55 @@ export default function FindReplaceDialog({ editor, open, onClose }: Props) {
     }
     // 从后往前替换，前面的位置不受影响
     const sorted = [...matches].sort((a, b) => b.from - a.from);
-    editor.chain().focus();
+    const chain = editor.chain().focus();
     for (const m of sorted) {
-      editor.commands.insertContentAt({ from: m.from, to: m.to }, replaceText);
+      chain.insertContentAt({ from: m.from, to: m.to }, replaceText);
     }
-    editor.commands.blur();
-    setMatches([]);
+    chain.run();
+    setMatches(collectMatches(editor, findText));
     setActive(null);
   };
 
   if (!open) return null;
 
   const inputCls =
-    'flex-1 min-w-0 rounded-lg bg-stone-100 px-3 py-2 text-sm text-stone-800 placeholder:text-stone-400 outline-none focus:bg-white focus:ring-1 focus:ring-emerald-400 transition';
+    'flex-1 min-w-0 rounded-lg bg-[var(--c-surface-soft)] px-3 py-2 text-sm text-[var(--c-text)] placeholder:text-stone-400 outline-none focus:ring-1 focus:ring-[var(--popup-accent)] transition';
   const btnCls =
     'px-4 py-1.5 rounded-lg bg-stone-100 text-stone-800 text-sm hover:bg-stone-200 active:bg-stone-300 transition';
 
-  return createPortal(
-    <div
-      className="fixed z-[80] top-[16%] left-1/2 -translate-x-1/2 w-[430px] max-w-[calc(100vw-24px)]"
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <div className="app-modal-panel bg-white rounded-2xl shadow-2xl">
+  return (
+    <Dialog.Root open modal={false} onOpenChange={(value) => { if (!value) onClose(); }}>
+      <Dialog.Portal>
+      <Dialog.Content
+        aria-describedby={undefined}
+        className="popup-find app-modal-panel"
+        onInteractOutside={(e) => e.preventDefault()}
+        onOpenAutoFocus={(e) => { e.preventDefault(); previousFocus.current = document.activeElement as HTMLElement | null; inputRef.current?.focus(); }}
+        onCloseAutoFocus={(e) => { e.preventDefault(); if (previousFocus.current?.isConnected) previousFocus.current.focus(); }}
+      >
+      <Dialog.Title className="sr-only">查找替换</Dialog.Title>
       {/* 选项卡 + 关闭 */}
       <div className="relative flex items-center gap-6 px-6 pt-4 border-b border-stone-100">
         <button
           onClick={() => setTab('search')}
+          aria-pressed={tab === 'search'}
           className={`relative pb-2.5 text-sm ${tab === 'search' ? 'font-semibold text-stone-900' : 'text-stone-400 hover:text-stone-600'}`}
         >
           搜索
-          {tab === 'search' && <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-emerald-500 rounded-full" />}
+          {tab === 'search' && <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[var(--popup-accent)] rounded-full" />}
         </button>
         <button
           onClick={() => setTab('replace')}
+          aria-pressed={tab === 'replace'}
           className={`relative pb-2.5 text-sm ${tab === 'replace' ? 'font-semibold text-stone-900' : 'text-stone-400 hover:text-stone-600'}`}
         >
           替换
-          {tab === 'replace' && <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-emerald-500 rounded-full" />}
+          {tab === 'replace' && <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[var(--popup-accent)] rounded-full" />}
         </button>
         <button
           onClick={onClose}
           title="关闭 (Esc)"
+          aria-label="关闭查找替换"
           className="absolute right-3 top-2.5 p-1.5 rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition"
         >
           <X size={15} />
@@ -165,10 +173,11 @@ export default function FindReplaceDialog({ editor, open, onClose }: Props) {
       {/* 输入区 */}
       <div className="px-6 py-4 space-y-3">
         <div className="flex items-center gap-2">
-          <span className="text-sm text-stone-600 whitespace-nowrap">查找内容：</span>
+          <label htmlFor="popup-find-text" className="text-sm text-stone-600 whitespace-nowrap">查找内容：</label>
           <div className="relative flex-1 min-w-0">
             <input
-              autoFocus
+              id="popup-find-text"
+              ref={inputRef}
               value={findText}
               onChange={(e) => setFindText(e.target.value)}
               onKeyDown={(e) => {
@@ -187,8 +196,9 @@ export default function FindReplaceDialog({ editor, open, onClose }: Props) {
         </div>
         {tab === 'replace' && (
           <div className="flex items-center gap-2">
-            <span className="text-sm text-stone-600 whitespace-nowrap">替换为：</span>
+            <label htmlFor="popup-replace-text" className="text-sm text-stone-600 whitespace-nowrap">替换为：</label>
             <input
+              id="popup-replace-text"
               value={replaceText}
               onChange={(e) => setReplaceText(e.target.value)}
               onKeyDown={(e) => {
@@ -218,8 +228,8 @@ export default function FindReplaceDialog({ editor, open, onClose }: Props) {
           </>
         )}
       </div>
-      </div>
-    </div>,
-    document.body,
+      </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

@@ -3,8 +3,10 @@
  * 伏笔埋收 / 角色消失 / 字数异常 / 章节缺口，红黄绿三色。
  */
 import { useEffect, useState } from 'react';
-import { Activity, BookOpen, CircleCheck, Flag, Loader2, Users, X, Zap } from 'lucide-react';
+import { BookOpen, CircleCheck, Flag, Users, Zap } from 'lucide-react';
 import AppModal from '../shared/AppModal';
+import PandaCompanion, { PopupProgress } from '../shared/PandaCompanion';
+import { errorMessage } from '../../lib/errors';
 import { getHealthReport, type HealthReport } from '../../lib/api/health';
 
 interface Props {
@@ -39,33 +41,42 @@ function Section({ icon, title, count, children }: { icon: React.ReactNode; titl
 
 export default function HealthReportModal({ open, storyId, onClose }: Props) {
   const [report, setReport] = useState<HealthReport | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     if (!open) return;
+    let active = true;
     setLoading(true);
+    setError('');
+    setReport(null);
     getHealthReport(storyId)
-      .then(setReport)
-      .catch(() => setReport(null))
-      .finally(() => setLoading(false));
-  }, [open, storyId]);
+      .then((data) => { if (active) setReport(data); })
+      .catch((err: unknown) => { if (active) setError(errorMessage(err, '暂时无法读取体检数据')); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [open, storyId, retry]);
 
+  if (!open) return null;
   const s = report?.summary;
   return (
-    <AppModal onClose={onClose} className="hl-modal">
-      <div className="hl-head">
-        <div className="hl-head-title">
-          <Activity size={16} />
-          <span>作品体检</span>
-          {s && <span className="hl-head-sub">已写 {s.written} 章 · 目标 {s.target_words} 字/章</span>}
-        </div>
-        <button className="hl-close" onClick={onClose}><X size={16} /></button>
-      </div>
-
+    <AppModal title="作品体检" description={s ? `已写 ${s.written} 章 · 目标 ${s.target_words} 字/章` : '核对章节记录、角色出场与伏笔计划。'} mascot onClose={onClose} size="3xl" className="hl-modal"
+      footer={<div className="flex items-center justify-between gap-3"><span className="text-xs text-stone-500">根据作品记录检查，不调用模型。</span><button className="popup-secondary" onClick={onClose}>关闭</button></div>}
+    >
+      <div className="popup-compose">
+        <PandaCompanion scene="review" title="一起检查稿子">
+          提示是检查线索。<br />结合正文，决定如何修改。
+        </PandaCompanion>
+        <div className="min-w-0">
       {loading ? (
-        <div className="hl-loading"><Loader2 size={18} className="animate-spin" /> 正在体检全书…</div>
+        <PopupProgress label="正在核对全书记录…" />
+      ) : error ? (
+        <div className="p-7" role="alert"><h3 className="text-base font-medium text-stone-800">这次检查没有完成</h3><p className="mt-3 text-sm leading-7 text-stone-600">{error}</p><button className="popup-secondary mt-5" onClick={() => setRetry((n) => n + 1)}>重新检查</button></div>
       ) : !report ? (
-        <div className="hl-empty">体检失败或没有蓝图数据</div>
+        <div className="p-7 text-sm text-stone-600">尚未读取到检查结果。</div>
+      ) : report.summary.written === 0 ? (
+        <div className="p-7"><h3 className="text-base font-medium text-stone-800">先有正文，再做检查</h3><p className="mt-3 text-sm leading-7 text-stone-600">写下第一章后，再核对字数、角色出场和伏笔进度。</p></div>
       ) : (
         <>
           <div className="hl-summary">
@@ -73,8 +84,8 @@ export default function HealthReportModal({ open, storyId, onClose }: Props) {
             <div className="hl-stat yellow"><b>{s!.yellow}</b><span>黄 · 预警</span></div>
             <div className="hl-stat green"><b>{s!.green}</b><span>绿 · 正常</span></div>
           </div>
-          {s!.red === 0 && s!.yellow === 0 && (
-            <div className="hl-allgood"><CircleCheck size={15} /> 体检全绿，继续保持</div>
+          {s!.total > 0 && s!.red === 0 && s!.yellow === 0 && (
+            <div className="hl-allgood"><CircleCheck size={15} className="popup-success-mark" /> 本次检查未发现预警</div>
           )}
 
           <div className="hl-body">
@@ -94,7 +105,7 @@ export default function HealthReportModal({ open, storyId, onClose }: Props) {
 
             <Section icon={<Users size={13} />} title="角色出场" count={report.characters.length}>
               {report.characters.filter((c) => c.level !== 'green').length === 0 ? (
-                <div className="hl-none">所有角色出场正常</div>
+                <div className="hl-none">{report.characters.length === 0 ? '暂无角色出场记录' : '未发现角色出场预警'}</div>
               ) : (
                 report.characters.filter((c) => c.level !== 'green').map((c, i) => (
                   <div key={i} className={`hl-item ${c.level}`}>
@@ -133,6 +144,8 @@ export default function HealthReportModal({ open, storyId, onClose }: Props) {
           </div>
         </>
       )}
+        </div>
+      </div>
     </AppModal>
   );
 }

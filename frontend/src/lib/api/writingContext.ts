@@ -10,9 +10,32 @@ export interface RecentChapter {
   summary: string;
 }
 
+export interface CharacterObservation {
+  label: string;
+  evidence: string;
+  basis: 'explicit' | 'behavior' | 'author';
+  target?: string | null;
+  author_note?: string;
+}
+
 export interface CurrentCharacter {
   name: string;
   summary: string;
+  role_tag?: string;
+  display_summary?: string;
+  profile_tags?: string[];
+  emotions?: CharacterObservation[];
+  attitudes?: CharacterObservation[];
+  observations_known?: boolean;
+  observations_review_needed?: boolean;
+  is_local_unresolved?: boolean;
+  display_name?: string;
+  local_evidence?: string;
+  local_aliases?: string[];
+  author_settings?: string[];
+  state_source?: string;
+  author_observation_corrected?: boolean;
+  author_observation_notes?: string[];
 }
 
 export interface PendingForeshadowing {
@@ -23,12 +46,27 @@ export interface PendingForeshadowing {
   age_chapters: number | null;
 }
 
+export interface ChapterScene {
+  time: string;
+  location: string;
+  environment: string;
+  time_evidence: string;
+  location_evidence: string;
+  environment_evidence: string;
+}
+
 export interface WritingContext {
   chapter_id: number;
   chapter_title: string;
   recent_chapters: RecentChapter[];
   current_characters: CurrentCharacter[];
+  current_characters_known?: boolean;
+  presence_review_needed?: boolean;
   pending_foreshadowing: PendingForeshadowing[];
+  chapter_setting?: { time: string; location: string; environment: string; source: string; scenes?: ChapterScene[] };
+  source_digest?: string;
+  memory_status?: 'missing' | 'legacy' | 'current' | 'source_changed' | 'review_pending' | 'unreadable';
+  semantic_review_counts?: Record<string, number>;
 }
 
 export function getWritingContext(chapterId: number): Promise<WritingContext> {
@@ -44,10 +82,14 @@ export interface CharacterSnapshot {
   relationships: { target_name: string; fact: string }[];
   key_events: string[];
   pending_foreshadowing: string[];
+  author_settings?: string[];
+  author_current_state?: string;
+  chapter_observations?: { emotions?: CharacterObservation[]; attitudes?: CharacterObservation[] };
+  chapter_end?: number | null;
 }
 
-export function getCharacterSnapshot(storyId: number, name: string): Promise<CharacterSnapshot> {
-  return request(`/api/stories/${storyId}/character-snapshot?name=${encodeURIComponent(name)}`);
+export function getCharacterSnapshot(storyId: number, name: string, chapter?: number | null): Promise<CharacterSnapshot> {
+  return request(`/api/stories/${storyId}/character-snapshot?name=${encodeURIComponent(name)}${chapter ? `&chapter=${chapter}` : ''}`);
 }
 
 // ─── 角色出场（批量） ────────────────────────────────

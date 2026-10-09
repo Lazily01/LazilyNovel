@@ -1,0 +1,22 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import ComposerBar from '../ComposerBar';
+import { listLLMEndpoints } from '../../../../lib/api';
+vi.mock('../../../../lib/api',()=>({listLLMEndpoints:vi.fn()}));
+vi.mock('sonner',()=>({toast:{error:vi.fn()}}));
+it('lists all service models and keeps the chosen conversation model when services refresh',async()=>{
+ const eps=[{id:18,name:'DeepSeek',model:'deepseek',kind:'text',service_name:'A'},{id:20,name:'Kimi',model:'kimi',kind:'text',service_name:'B'}];
+ vi.mocked(listLLMEndpoints).mockResolvedValue(eps as Awaited<ReturnType<typeof listLLMEndpoints>>);
+ const onChange=vi.fn();
+ const props={hasQuote:false,input:'',onInputChange:vi.fn(),onSend:vi.fn(),onStop:vi.fn(),sending:false,styleTemplateName:null,onOpenStyle:vi.fn(),onOpenWorkflow:vi.fn(),onOpenToolbox:vi.fn(),onKeyDown:vi.fn(),onModelEndpointChange:onChange};
+ const {rerender}=render(<ComposerBar {...props} modelEndpointId={null}/>);
+ await waitFor(()=>expect(onChange).toHaveBeenCalledWith(18));
+ rerender(<ComposerBar {...props} modelEndpointId={20}/>);
+ onChange.mockClear();
+ fireEvent.click(screen.getByTitle('切换当前对话模型'));
+ expect(screen.getByText('A / DeepSeek')).toBeInTheDocument();
+ expect(screen.getByText('B / Kimi')).toBeInTheDocument();
+ window.dispatchEvent(new Event('llm-endpoints-updated'));
+ await waitFor(()=>expect(listLLMEndpoints).toHaveBeenCalledTimes(2));
+ expect(onChange).not.toHaveBeenCalled();
+});

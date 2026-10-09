@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { Flame, X } from 'lucide-react';
 import { fetchMarketBook, type BookDetail, type RankBook } from '../../lib/api/market';
 import { Spinner } from './loading';
+import AppModal from '../shared/AppModal';
 import '../home/v2/home-v2.css';
 import './market-v2.css';
 
@@ -36,6 +37,8 @@ interface Props {
 export default function BookPreviewModal({ bookId, meta, initialBook, onClose, onBenchmark }: Props) {
   const [book, setBook] = useState<BookDetail | null>(initialBook ?? null);
   const [chapters, setChapters] = useState(initialBook?.chapters.length ?? 3);
+  const [tab, setTab] = useState<'intro' | 'text'>('intro');
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(!initialBook);
   const [switching, setSwitching] = useState(false);
   const loadRef = useRef(0);
@@ -43,6 +46,7 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
   const load = useCallback(
     async (n: number, silent = false) => {
       const token = ++loadRef.current;
+      setError('');
       if (!silent) setLoading(true);
       else setSwitching(true);
       try {
@@ -52,7 +56,9 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
         setChapters(n);
       } catch (err) {
         if (token !== loadRef.current) return;
-        toast.error('抓取失败', { description: err instanceof Error ? err.message : '未知错误' });
+        const message = err instanceof Error ? err.message : '未知错误';
+        setError(message);
+        toast.error('抓取失败', { description: message });
       } finally {
         if (token === loadRef.current) {
           setLoading(false);
@@ -65,8 +71,8 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
 
   useEffect(() => {
     if (!initialBook) void load(chapters);
-    // 仅首次挂载抓取；章数切换由用户点击触发
-     
+    // 仅首次挂载抓取；章数切换由用户点击触发。忽略卸载后的响应。
+    return () => { loadRef.current += 1; };
   }, []);
 
   const handleChaptersChange = (n: number) => {
@@ -86,21 +92,15 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
   const author = book?.author ?? meta?.author ?? '';
 
   return (
-    <div
-      className="hwz-overlay"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="hwz-panel mk2-wide" role="dialog" aria-modal="true">
-        {/* 头部：迷你精装封面 + 标题 + 榜单信息 */}
+    <AppModal onClose={onClose} size="4xl" ariaLabel={'标杆书预览 · ' + title} className="popup-book"
+      header={
         <div className="hwz-head" style={{ alignItems: 'flex-start' }}>
           <div className={`mk2-thumb ${coverClass(bookId)}`}>
             {title.slice(0, 1)}
           </div>
           <div className="min-w-0" style={{ flex: 1 }}>
             <span className="hwz-step">标杆书预览</span>
-            <div className="t" style={{ fontSize: 17 }}>{title}</div>
+            <h2 className="app-modal-title">{title}</h2>
             {meta ? (
               <div className="mk2-meta">
                 <span>{author}</span>
@@ -116,15 +116,39 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
               author && <div className="mk2-meta"><span>{author}</span></div>
             )}
           </div>
-          <button onClick={onClose} className="hwz-x" title="关闭">
+          <button onClick={onClose} className="app-modal-close" title="关闭" aria-label="关闭">
             <X size={15} />
           </button>
         </div>
-
+      }
+      footer={
+        <div className="hwz-foot mk2-foot-r">
+          <span className="note">
+            预览仅用于选题学习；对标遵循「换皮不换骨」边界。
+          </span>
+          <button onClick={onClose} className="popup-secondary">
+            关闭
+          </button>
+          <button
+            onClick={handleBenchmark}
+            disabled={loading || !book}
+            className="popup-primary"
+          >
+            {loading ? <Spinner size={12} /> : <Flame size={13} />}
+            设为标杆并拆解
+          </button>
+        </div>
+      }
+    >
+        <nav className="popup-book-tabs" aria-label="阅读内容">
+          <button type="button" aria-pressed={tab === 'intro'} onClick={() => setTab('intro')}>简介</button>
+          <button type="button" aria-pressed={tab === 'text'} onClick={() => setTab('text')}>正文</button>
+        </nav>
+        {error && <div className="px-7 py-3 text-sm text-red-700" role="alert">读取失败：{error}<button className="ml-3 underline" onClick={() => void load(chapters)}>重新获取</button></div>}
         {/* 内容 */}
         <div className="hwz-body">
           {/* 简介 */}
-          <div>
+          {tab === 'intro' && <div>
             <div className="hwz-label">简介</div>
             {loading && !book ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -133,11 +157,13 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
                 ))}
               </div>
             ) : (
-              <p className="mk2-intro">{book?.intro || '（无简介）'}</p>
+              <p className="mk2-intro">{book ? (book.intro || '暂无简介') : (error ? '简介尚未读取成功' : '正在读取简介…')}</p>
             )}
           </div>
 
+          }
           {/* 章数切换 + 原文 */}
+          {tab === 'text' &&
           <div>
             <div className="mk2-labelrow" style={{ marginBottom: 12 }}>
               <div className="hwz-label" style={{ marginBottom: 0 }}>原文预览</div>
@@ -146,7 +172,7 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
                   <button
                     key={n}
                     onClick={() => handleChaptersChange(n)}
-                    disabled={switching}
+                    disabled={switching || loading}
                     className={chapters === n && book?.chapters.length === n ? 'on' : ''}
                   >
                     前{n}章
@@ -180,27 +206,10 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
                 ))}
               </div>
             )}
-          </div>
+          </div>}
         </div>
 
         {/* 底部操作 */}
-        <div className="hwz-foot mk2-foot-r">
-          <span className="note">
-            预览仅用于选题学习；对标遵循「换皮不换骨」边界。
-          </span>
-          <button onClick={onClose} className="hv2-ghost mk2-sm">
-            关闭
-          </button>
-          <button
-            onClick={handleBenchmark}
-            disabled={loading || !book}
-            className="hv2-cta mk2-sm"
-          >
-            {loading ? <Spinner size={12} /> : <Flame size={13} />}
-            设为标杆并拆解
-          </button>
-        </div>
-      </div>
-    </div>
+    </AppModal>
   );
 }

@@ -7,7 +7,6 @@ interface SidebarItem {
   key: SidebarKey;
   label: string;
   icon: React.ComponentType<{ size?: number; className?: string }>;
-  badge?: string;
   disabled?: boolean;
 }
 
@@ -30,62 +29,71 @@ export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps
 
   return (
     <>
-      <aside className="hidden md:flex w-56 shrink-0 rounded-xl bg-white border border-stone-200/80 shadow-sm flex-col overflow-hidden">
+      <aside className="hidden md:flex w-52 shrink-0 rounded-xl bg-[#f8f6f1] border border-[#e4dfd5] shadow-sm flex-col overflow-hidden select-none">
+        {/* 顶部官方 Logo */}
         <button
           onClick={() => onChange('home')}
           title="回到工作台"
-          className="px-4 py-4 border-b border-stone-100 flex items-center shrink-0 w-full text-left hover:opacity-80 transition-opacity"
+          className="px-4 pt-5 pb-3 flex items-center shrink-0 w-full text-left hover:opacity-85 transition-opacity"
         >
           <img
-            src="/icons/lazily-logo-wordmark-sm.png"
+            src="/assets/wordmark.png"
             alt="懒人写作"
-            className="w-44 object-contain"
+            className="w-38 h-auto object-contain"
           />
         </button>
 
-        <nav className="flex-1 px-2.5 py-4 space-y-0.5">
-          {SIDEBAR_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = item.key === visibleActive;
-            return (
-              <button
-                key={item.key}
-                onClick={() => !item.disabled && onChange(item.key)}
-                disabled={item.disabled}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm transition-all ${
-                  isActive
-                    ? 'bg-emerald-50 text-emerald-700 font-semibold'
-                    : item.disabled
-                      ? 'text-stone-400 cursor-not-allowed'
-                      : 'text-stone-600 hover:bg-stone-50 hover:text-stone-900'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Icon size={16} className="shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {item.badge && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-stone-100 text-stone-500 font-medium shrink-0">
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
+        {/* 导航菜单 */}
+        <div className="flex-1 px-3 py-2 flex flex-col">
+          <p className="px-2 pb-2 text-[11px] text-[#746c63] tracking-wider font-medium">我的创作空间</p>
+          <nav className="space-y-1">
+            {SIDEBAR_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive = item.key === visibleActive;
+              return (
+                <button
+                  key={item.key}
+                  onClick={() => !item.disabled && onChange(item.key)}
+                  disabled={item.disabled}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] transition-colors ${
+                    isActive
+                      ? 'bg-[#eee6db] text-[#725039] font-semibold shadow-xs'
+                      : item.disabled
+                        ? 'text-[#a49a8b] cursor-not-allowed'
+                        : 'text-[#6e665d] hover:bg-[#eee8df] hover:text-[#342f29]'
+                  }`}
+                >
+                  <Icon size={16} className={`shrink-0 ${isActive ? 'stroke-[#725039]' : 'stroke-current'}`} />
+                  <span className="shrink-0 whitespace-nowrap" translate="no">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
 
-        <div className="px-3 py-3 border-t border-stone-100">
+        {/* 底部副笔卡与模型设置 */}
+        <div className="mt-auto px-3 pb-3 flex flex-col gap-1">
+          <div className="px-2 py-3 text-center border-t border-[#e4dfd5]">
+            <img
+              src="/assets/panda-writing.png"
+              alt="趴在电脑前的熊猫副笔"
+              className="w-28 h-auto max-h-14 object-contain mx-auto"
+            />
+            <p className="text-[11px] text-[#6e665d] mt-1.5 font-normal">你管故事，细节我来记。</p>
+          </div>
+
           <button
             onClick={onOpenApiKey}
-            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-stone-500 hover:bg-stone-50 hover:text-stone-900 transition"
+            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs text-[#6e665d] hover:bg-[#eee8df] hover:text-[#342f29] transition"
           >
-            <KeyRound size={14} />
+            <KeyRound size={15} />
             模型设置
           </button>
         </div>
       </aside>
 
-      <nav className="md:hidden h-14 shrink-0 rounded-xl bg-white border border-stone-200/80 shadow-sm grid grid-cols-6 overflow-hidden">
+      {/* 移动端底部导航 */}
+      <nav className="md:hidden h-14 shrink-0 rounded-xl bg-[#f8f6f1] border border-[#e4dfd5] shadow-sm grid grid-cols-6 overflow-hidden">
         {SIDEBAR_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = item.key === visibleActive;
@@ -94,7 +102,7 @@ export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps
               key={item.key}
               onClick={() => onChange(item.key)}
               className={`flex flex-col items-center justify-center gap-0.5 text-[10px] transition ${
-                isActive ? 'text-emerald-700 bg-emerald-50' : 'text-stone-500'
+                isActive ? 'text-[#725039] bg-[#eee6db] font-semibold' : 'text-[#6e665d]'
               }`}
             >
               <Icon size={16} />
@@ -104,7 +112,7 @@ export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps
         })}
         <button
           onClick={onOpenApiKey}
-          className="flex flex-col items-center justify-center gap-0.5 text-[10px] text-stone-500 transition"
+          className="flex flex-col items-center justify-center gap-0.5 text-[10px] text-[#6e665d] hover:text-[#342f29] transition"
         >
           <KeyRound size={16} />
           设置

@@ -282,15 +282,39 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
   const sealText = `${LENGTH_LABEL[lengthType] ?? '长篇'}${totalWords > 0 ? ` · ${(totalWords / 10000).toFixed(1)}万字` : ''}`;
 
   return (
-    <AppModal title="" onClose={onClose} size="3xl" className="bp-modal-card">
-      <div className="modal-bar">
-        <span className="title">创作蓝图</span>
-        <span className="sub">未来规划 · 写作时注入 · 卷末自动滚动</span>
-        <button className="modal-close" onClick={onClose} title="关闭">
-          <X size={15} />
-        </button>
-      </div>
+    <AppModal title="创作蓝图" description="把接下来的故事、角色与伏笔理清楚。" mascot onClose={onClose} size="3xl" className="bp-modal-card"
+      footer={<>
+      {/* 卷末回填草案确认条（AI 起草 → 作者过目 → 才落库） */}
+      {absorbDraft && (
+        <div className="bp5-absorb">
+          <span className="pop-msg" style={{ margin: 0 }}>
+            卷末回填草案已生成{(absorbDrifts?.length ?? 0) > 0 ? ` · 发现 ${absorbDrifts!.length} 处漂移` : ''}
+          </span>
+          {(absorbDrifts?.length ?? 0) > 0 && (
+            <div className="bp5-drifts">
+              {absorbDrifts!.slice(0, 3).map((d, i) => (
+                <div key={i}>第{d.chapter ?? '?'}章：{d.rule} → 实际 {d.actual}</div>
+              ))}
+            </div>
+          )}
+          <div className="row" style={{ marginTop: 10 }}>
+            <button className="btn" onClick={() => { setAbsorbDraft(null); setAbsorbDrifts([]); setAbsorbBaseVersion(undefined); }}>丢弃</button>
+            <button className="btn primary" onClick={() => void commitAbsorb()}>确认应用（更新人物/伏笔状态）</button>
+          </div>
+        </div>
+      )}
 
+      {/* 底部轻量操作条 */}
+      <div className="bp5-footer">
+        <span className="seal">{sealText}</span>
+        {lengthType === 'short' && totalWords > SHORT_MAX_CHARS && (
+          <button className="ghost" onClick={() => void handleUpgrade()} disabled={migrating}>
+            {migrating ? '升级中…' : '超出短篇范围 · 升级为长篇'}
+          </button>
+        )}
+      </div>
+      </>}
+    >
       <div className="split">
         <aside className="side">
           {Object.entries(groups).map(([group, keys]) => (
@@ -415,35 +439,6 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
         </div>
       </div>
 
-      {/* 卷末回填草案确认条（AI 起草 → 作者过目 → 才落库） */}
-      {absorbDraft && (
-        <div className="bp5-absorb">
-          <span className="pop-msg" style={{ margin: 0 }}>
-            卷末回填草案已生成{(absorbDrifts?.length ?? 0) > 0 ? ` · 发现 ${absorbDrifts!.length} 处漂移` : ''}
-          </span>
-          {(absorbDrifts?.length ?? 0) > 0 && (
-            <div className="bp5-drifts">
-              {absorbDrifts!.slice(0, 3).map((d, i) => (
-                <div key={i}>第{d.chapter ?? '?'}章：{d.rule} → 实际 {d.actual}</div>
-              ))}
-            </div>
-          )}
-          <div className="row" style={{ marginTop: 10 }}>
-            <button className="btn" onClick={() => { setAbsorbDraft(null); setAbsorbDrifts([]); setAbsorbBaseVersion(undefined); }}>丢弃</button>
-            <button className="btn primary" onClick={() => void commitAbsorb()}>确认应用（更新人物/伏笔状态）</button>
-          </div>
-        </div>
-      )}
-
-      {/* 底部轻量操作条 */}
-      <div className="bp5-footer">
-        <span className="seal">{sealText}</span>
-        {lengthType === 'short' && totalWords > SHORT_MAX_CHARS && (
-          <button className="ghost" onClick={() => void handleUpgrade()} disabled={migrating}>
-            {migrating ? '升级中…' : '超出短篇范围 · 升级为长篇'}
-          </button>
-        )}
-      </div>
     </AppModal>
   );
 }

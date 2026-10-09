@@ -373,34 +373,6 @@ h1, h2, h3, h4 {
   animation: message-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* ─── 通用弹窗动效：遮罩淡入淡出 + 卡片上浮，支持出场动画与 reduced-motion ─── */
-.app-modal-mask {
-  position: fixed; inset: 0; z-index: 50;
-  display: flex; align-items: center; justify-content: center;
-  background: rgb(0 0 0 / 0.3); backdrop-filter: blur(2px);
-  padding: 16px;
-  animation: modal-mask-in 0.18s ease both;
-}
-.app-modal-mask.closing { animation: modal-mask-out 0.18s ease both; }
-.app-modal-panel {
-  animation: modal-panel-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-.app-modal-panel.closing { animation: modal-panel-out 0.18s ease both; }
-@keyframes modal-mask-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes modal-mask-out { from { opacity: 1; } to { opacity: 0; } }
-@keyframes modal-panel-in {
-  from { opacity: 0; transform: translateY(14px) scale(0.985); }
-  to   { opacity: 1; transform: translateY(0) scale(1); }
-}
-@keyframes modal-panel-out {
-  from { opacity: 1; transform: translateY(0) scale(1); }
-  to   { opacity: 0; transform: translateY(8px) scale(0.99); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .app-modal-mask, .app-modal-mask.closing,
-  .app-modal-panel, .app-modal-panel.closing { animation: none; }
-}
-
 /* ─── 空状态示例问题：依次错峰淡入上移 ─── */
 @keyframes prompt-in {
   from { opacity: 0; transform: translateY(8px); }
@@ -901,3 +873,18 @@ body {
 #root {
   min-width: var(--desktop-min-width);
 }
+
+/* 全局反馈：关闭按钮位于卡片内，不悬在左上角。 */
+[data-sonner-toaster].app-toaster { font-family: var(--font-sans); --width: 360px; }
+[data-sonner-toaster] [data-sonner-toast].app-toast {
+  background: var(--c-surface); color: var(--c-text); border: 1px solid var(--c-border);
+  border-radius: 12px; padding: 16px 44px 16px 16px; gap: 10px;
+  box-shadow: 0 8px 28px rgb(35 33 29 / .12); font-size: 13px;
+}
+[data-sonner-toaster] .app-toast [data-close-button] {
+  left: auto; right: 10px; top: 10px; transform: none;
+  width: 24px; height: 24px; border: 0; background: transparent; color: var(--c-text-soft);
+}
+[data-sonner-toaster] .app-toast [data-description] { color: var(--c-text-soft); line-height: 1.7; }
+[data-sonner-toaster] .app-toast[data-type="success"] [data-icon] { color: #257857; }
+[data-sonner-toaster] .app-toast[data-type="error"] [data-icon] { color: #9d4238; }

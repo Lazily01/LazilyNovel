@@ -268,58 +268,152 @@
 .wp2-page-btn.go:hover { color: var(--c-brand); }
 .wp2-page-btn:disabled { opacity: 0.3; cursor: not-allowed; }
 
-/* ─── 右：朱批案（AI 助手） ──────────────────────── */.wp2-seal-ai {
-  width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex-shrink: 0;
-  background: linear-gradient(160deg, var(--c-brand-hover), var(--c-brand)); color: #ecfdf5;
-  box-shadow: 0 4px 12px rgb(10 122 77 / 0.3);
+/* ─── 右：懒懒 · 沿用已确认 HTML 示例的纸面布局 ─── */
+.assistant-shell.wp2-assistant {
+  --c-surface: #fffdf9;
+  --c-surface-soft: #f0ece3;
+  --c-border: #e4ded3;
+  --c-border-strong: #c8beb0;
+  --c-text: #302a24;
+  --c-text-soft: #756b60;
+  --c-text-mute: #756b60;
+  --c-brand: #087f5b;
+  --c-brand-hover: #056347;
+  --c-brand-soft: #b9dfca;
+  --c-brand-faint: #ecf8f1;
+  --wp2-reply-paper: #fbf9f4;
+  --wp2-character-paper: #eff6ff;
+  --wp2-character-line: #bfdbfe;
+  --wp2-character-ink: #1e40af;
+  --wp2-clue-paper: #fef2f2;
+  --wp2-clue-line: #fecaca;
+  --wp2-clue-ink: #991b1b;
+  --wp2-setting-paper: #fffbeb;
+  --wp2-setting-line: #fde68a;
+  --wp2-setting-ink: #92400e;
+  min-width: 0;
+  container-type: inline-size;
+  container-name: writing-assistant;
+  border-radius: 15px;
+  box-shadow: 0 2px 8px rgb(48 42 36 / 0.025);
 }
-.wp2-ai-sub { font-size: 10.5px; color: var(--c-text-mute); margin-top: 2px; }
-.wp2-tabs { display: flex; gap: 4px; padding: 10px 14px 0; flex-shrink: 0; }
+.wp2-assistant .wp2-p-head {
+  height: 64px; padding: 12px 16px; gap: 10px;
+}
+.wp2-assistant .popup-panda-blink { width: 36px; height: 36px; border: 1px solid var(--c-border); border-radius: 9px; }
+.wp2-assistant .wp2-p-title { font-size: 17px; font-weight: 600; }
+.wp2-assistant-rail-name {
+  writing-mode: vertical-rl; font-size: 12px; letter-spacing: 0.15em;
+  color: var(--c-text-mute); margin-top: 12px;
+}
+.wp2-ai-sub { font-size: 12px; color: var(--c-text-mute); margin-top: 2px; }
+.wp2-tabs { display: flex; gap: 8px; padding: 8px 12px 0; background: var(--c-surface-soft); border-bottom: 1px solid var(--c-border); flex-shrink: 0; }
 .wp2-tab {
   flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-  border: none; background: transparent; border-radius: 9px 9px 0 0;
-  padding: 9px 0 10px; font-size: 12.5px; font-weight: 600; color: var(--c-text-mute);
+  height: 41px; border: none; background: transparent; border-radius: 8px 8px 0 0;
+  padding: 9px 0 10px; font-size: 14px; font-weight: 400; color: var(--c-text-mute);
   border-bottom: 2px solid transparent;
   transition: color 0.2s, background 0.2s, border-color 0.2s;
 }
 .wp2-tab.on {
-  color: var(--c-brand); font-weight: 800; border-bottom-color: var(--c-brand);
-  background: linear-gradient(180deg, var(--c-brand-faint), transparent);
+  color: var(--c-brand); font-weight: 600; border-bottom-color: var(--c-brand);
+  background: var(--c-surface);
 }
+.wp2-chat-context {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 40px; padding: 8px 14px; flex-shrink: 0;
+  background: color-mix(in srgb, var(--c-surface-soft) 35%, var(--c-surface));
+  border-bottom: 1px solid var(--c-border); color: var(--c-text-soft); font-size: 12px;
+}
+.wp2-chat-context > span:first-child { min-width: 0; white-space: nowrap; }
+.wp2-chat-model-badge {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 52%;
+  padding: 3px 7px; border: 1px solid var(--c-border); border-radius: 5px;
+  background: var(--c-surface); font-size: 11px;
+}
+.wp2-chat-model-badge i { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--c-brand); }
+.wp2-chat-model-badge > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wp2-chat-bar {
-  display: flex; align-items: center; gap: 10px; padding: 10px 16px;
-  border-bottom: 1px solid var(--c-border); font-size: 11.5px; color: var(--c-text-soft); flex-shrink: 0;
+  display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 16px;
+  border-bottom: 1px solid var(--c-border); font-size: 12px; color: var(--c-text-soft); flex-shrink: 0;
 }
 .wp2-chat-bar-btn {
   border: none; background: transparent; display: inline-flex; align-items: center; gap: 5px;
-  font-size: 11.5px; color: var(--c-text-soft); transition: color 0.15s;
+  min-height: 30px; font-size: 12px; color: var(--c-text-soft); transition: color 0.15s;
 }
 .wp2-chat-bar-btn:hover { color: var(--c-text); }
-.wp2-chat-bar-btn.new { color: var(--c-brand); font-weight: 700; }
-/* 用户：纸签；AI：朱批眉批 */
-.wp2-msg-user {
-  background: var(--c-surface-soft); border: 1px solid var(--c-border);
-  border-radius: 12px 12px 3px 12px;
-  padding: 10px 14px; font-size: 12.5px; line-height: 1.8; color: var(--c-text);
+.wp2-chat-bar-btn.new { color: var(--c-text-soft); }
+.wp2-chat-bar-btn[aria-label] { width: 30px; justify-content: center; }
+.wp2-chat-messages {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 18px 16px 22px;
+  scrollbar-width: thin; overflow-wrap: anywhere;
 }
+.wp2-chat-messages > * + * { margin-top: 24px; }
+/* 用户暖色纸签；懒懒回复使用暖白卡片与正常墨色。 */
+.wp2-msg-user {
+  background: color-mix(in srgb, var(--c-surface-soft) 85%, var(--c-surface));
+  border: 1px solid var(--c-border); border-radius: 10px;
+  padding: 10px 12px; font-size: 13px; line-height: 1.8; color: var(--c-text);
+}
+.wp2-msg-user-text { font-size: 13px; line-height: 1.8; }
 .wp2-msg-ai {
-  position: relative;
-  background: var(--wp2-verm-faint); border: 1px solid rgb(185 28 28 / 0.14);
-  border-left: 3px solid var(--wp2-verm); border-radius: 4px 12px 12px 4px;
-  padding: 12px 14px 12px 16px;
+  color: var(--c-text); font-size: 14px; line-height: 1.8;
+  padding: 14px; border: 1px solid var(--c-border); border-left: 3.5px solid var(--c-border-strong); border-radius: 4px 11px 11px 4px;
+  background: var(--wp2-reply-paper);
 }
 .wp2-msg-who {
-  display: flex; align-items: center; gap: 6px;
-  font-size: 10px; font-weight: 800; letter-spacing: 0.18em; color: var(--wp2-verm); margin-bottom: 7px;
+  display: flex; align-items: center; gap: 7px;
+  font-size: 12px; font-weight: 600; color: var(--c-text-soft); margin-bottom: 10px;
 }
-.wp2-msg-stamp {
-  position: absolute; right: 10px; bottom: 8px;
-  font-size: 9px; letter-spacing: 0.14em; color: var(--wp2-verm);
-  border: 1px solid rgb(185 28 28 / 0.5); border-radius: 4px; padding: 2px 5px;
-  transform: rotate(-3deg); opacity: 0.75; pointer-events: none;
+.wp2-msg-who img { width: 24px; height: 24px; object-fit: contain; border: 1px solid var(--c-border); border-radius: 50%; background: var(--c-surface); }
+.wp2-msg-quote { border-left: 2px solid var(--c-brand); padding: 4px 9px; margin-bottom: 9px; font-size: 11px; line-height: 1.7; color: var(--c-text-soft); }
+.wp2-msg-ai .chat-markdown { color: var(--c-text); font-family: inherit; line-height: 1.8; }
+.wp2-msg-ai .chat-markdown strong { color: var(--c-text); font-weight: 600; }
+.wp2-msg-ai .chat-markdown p { margin: 0 0 10px; }
+.wp2-msg-ai .chat-markdown :is(h1, h2, h3, h4) {
+  font-size: 14px; line-height: 1.8; font-weight: 600; margin: 23px 0 11px;
 }
-.wp2-msg-ai .chat-markdown { color: var(--wp2-verm-ink); font-family: var(--font-display); }
-.wp2-msg-ai .chat-markdown strong { color: #7c2d12; }
+.wp2-msg-ai .chat-markdown :is(ul, ol) { margin: 0 0 16px; padding-left: 19px; }
+.wp2-msg-ai .chat-markdown li { margin-bottom: 10px; }
+.wp2-msg-ai .chat-markdown > :last-child { margin-bottom: 0; }
+.wp2-chat-quick { display: flex; gap: 5px; padding: 4px 14px 0; flex-shrink: 0; flex-wrap: wrap; }
+.wp2-chat-quick button { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; min-height: 28px; border: 1px solid var(--c-border); border-radius: 16px; background: var(--c-surface-soft); color: var(--c-text-soft); font-size: 11px; transition: border-color .15s, color .15s; }
+.wp2-chat-quick button:hover { color: var(--c-brand-hover); border-color: var(--c-brand-soft); }
+.wp2-chat-quick button:disabled { opacity: .45; cursor: default; }
+.wp2-chat-quick button:focus-visible, .wp2-memory button:focus-visible { outline: 2px solid var(--c-brand); outline-offset: 2px; }
+.wp2-memory-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 2px; color: var(--c-text-soft); }
+.wp2-memory-heading h2 { margin: 0; font-size: 12px; font-weight: 400; }
+.wp2-memory-heading > span { font-size: 11px; }
+.wp2-memory-card { margin-top: 14px; padding: 14px; border: 1px solid var(--c-border); border-radius: 10px; background: #fff; box-shadow: 0 1px 3px rgb(48 42 36 / .04); }
+.wp2-memory-card-head { display: flex; align-items: center; gap: 7px; color: var(--c-text-soft); margin-bottom: 9px; }
+.wp2-memory-card-head h3 { margin: 0; color: var(--c-text); font-size: 13px; font-weight: 600; }
+.wp2-memory-card-head > span { margin-left: auto; font-size: 11px; white-space: nowrap; }
+.wp2-memory-character, .wp2-memory-row { display: flex; align-items: flex-start; gap: 7px; width: 100%; padding: 6px 0; text-align: left; }
+.wp2-memory-character:hover strong { color: var(--wp2-character-ink); text-decoration: underline; text-underline-offset: 3px; }
+.wp2-memory-tag { flex-shrink: 0; white-space: nowrap; padding: 1px 5px; border: 1px solid; border-radius: 4px; font-size: 11px; font-weight: 600; line-height: 1.8; }
+.wp2-memory-tag.character { border-color: var(--wp2-character-line); background: var(--wp2-character-paper); color: var(--wp2-character-ink); }
+.wp2-memory-tag.clue { border-color: var(--wp2-clue-line); background: var(--wp2-clue-paper); color: var(--wp2-clue-ink); }
+.wp2-memory-tag.setting { border-color: var(--wp2-setting-line); background: var(--wp2-setting-paper); color: var(--wp2-setting-ink); }
+.wp2-memory-copy { flex: 1; min-width: 0; color: var(--c-text); font-size: 12px; line-height: 1.85; overflow-wrap: anywhere; }
+.wp2-memory-copy strong { font-weight: 600; }
+.wp2-affect-block { margin: 0 0 10px 44px; font-size: 11px; line-height: 1.65; }
+.wp2-affect-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.wp2-affect-tag { display: inline-flex; gap: 5px; align-items: center; max-width: 100%; padding: 2px 7px; border: 1px solid var(--c-border); border-radius: 5px; background: var(--c-surface-soft); color: var(--c-text); text-align: left; overflow-wrap: anywhere; }
+.wp2-affect-tag span { color: var(--c-text-mute); }
+.wp2-affect-tag strong { font-weight: 500; }
+.wp2-affect-tag:focus-visible { outline: 2px solid var(--c-brand); outline-offset: 2px; }
+.wp2-affect-proof { margin: 8px 0 0; padding-left: 9px; border-left: 2px solid var(--c-border); color: var(--c-text-soft); }
+.wp2-affect-proof small { color: var(--c-text-mute); }
+.wp2-affect-proof p { margin: 3px 0 0; }
+.wp2-affect-empty, .wp2-affect-profile { margin: 3px 0 0; color: var(--c-text-mute); }
+.wp2-scene-choice { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; }
+.wp2-scene-choice select { min-width: 0; flex: 1; padding: 3px 5px; border: 1px solid var(--c-border); border-radius: 5px; background: var(--c-surface-soft); color: var(--c-text); }
+.wp2-scene-choice select:focus-visible { outline: 2px solid var(--c-brand); outline-offset: 2px; }
+.wp2-scene-proof summary { cursor: pointer; }
+.wp2-scene-proof p { margin: 5px 0; color: var(--c-text-soft); }
+.wp2-memory-age { display: inline-block; margin-left: 5px; padding: 0 4px; border-radius: 4px; font-size: 9px; white-space: nowrap; }
+.wp2-memory-source { margin: 8px 0 0; color: var(--c-text-soft); font-size: 10px; line-height: 1.6; }
+.wp2-memory-empty { font-size: 11px; line-height: 1.8; color: var(--c-text-soft); padding: 8px 0; }
 /* 空状态推荐问题 */
 .wp2-sug {
   display: flex; align-items: center; gap: 9px; width: 100%; text-align: left;
@@ -329,17 +423,26 @@
     background 0.2s var(--hv2-ease), transform 0.2s var(--hv2-ease);
 }
 .wp2-sug:hover {
-  border-color: rgb(185 28 28 / 0.35); color: var(--wp2-verm);
-  background: var(--wp2-verm-faint); transform: translateX(3px);
+  border-color: var(--c-brand-soft); color: var(--c-brand);
+  background: var(--c-brand-faint); transform: translateX(3px);
 }
 /* 输入区（内部携带工具行：选择提示词/模型/发送） */
 .wp2-chat-input {
-  display: flex; flex-direction: column; gap: 7px;
-  border: 1.5px solid var(--c-border); border-radius: 14px; background: #fbfaf4;
-  padding: 10px 12px 7px 15px;
+  display: flex; flex-direction: column; gap: 5px;
+  border: 1px solid var(--c-border); border-radius: 11px; background: var(--c-surface);
+  padding: 10px 12px;
   transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
 }
-.wp2-chat-input:focus-within { border-color: var(--c-brand); background: var(--c-surface); box-shadow: 0 0 0 3px var(--c-brand-faint); }
+.wp2-chat-input:focus-within { border-color: var(--c-brand); }
+.wp2-composer-wrap {
+  flex-shrink: 0; padding: 12px 14px 14px;
+}
+.wp2-composer-textarea {
+  display: block; width: 100%; min-height: 63px; max-height: 140px;
+  resize: none; border: 0; background: transparent; outline: none;
+  font-size: 14px; line-height: 1.8; color: var(--c-text);
+}
+.wp2-composer-textarea::placeholder { color: var(--c-text-mute); }
 .wp2-send {
   width: 30px; height: 30px; border: none; border-radius: 9px; display: grid; place-items: center;
   background: linear-gradient(160deg, var(--c-brand-hover), var(--c-brand)); color: #ecfdf5;
@@ -658,42 +761,72 @@
 
 /* ─── 输入框内工具行：选择提示词 + 模型切换器 + 发送 ─── */
 .wp2-chat-model-row {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding-right: 4px;
+  display: flex; align-items: stretch; gap: 7px; margin-top: 5px;
 }
 .wp2-chat-model-btn {
   display: inline-flex; align-items: center; gap: 6px;
-  border: 1px solid var(--c-border); background: var(--c-surface); border-radius: 999px;
-  padding: 4px 12px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.02em;
+  min-height: 38px; border: 1px solid var(--c-border); background: var(--c-surface); border-radius: 7px;
+  padding: 5px 8px; font-size: 12px; font-weight: 400; letter-spacing: 0.02em;
   color: var(--c-text-soft); cursor: pointer; font-family: inherit;
   transition: color 0.16s var(--hv2-ease), border-color 0.16s var(--hv2-ease);
 }
 .wp2-chat-model-btn:hover { color: var(--c-text); border-color: var(--c-border-strong); }
-.wp2-chat-model-btn.model { background: var(--c-surface-soft); }
-.wp2-model-picker { position: relative; }
-.wp2-model-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-brand); flex: 0 0 auto; }
+.wp2-prompt-button { min-width: 0; max-width: 144px; padding: 0; gap: 0; }
+.wp2-prompt-label { padding: 0 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wp2-prompt-chevron {
+  display: grid; place-items: center; align-self: stretch; flex: 0 0 27px;
+  border-left: 1px solid var(--c-border);
+}
+.wp2-chat-model-btn.model {
+  width: 100%; text-align: left;
+  background: color-mix(in srgb, var(--c-brand) 5%, var(--c-surface));
+  border-color: color-mix(in srgb, var(--c-brand) 20%, var(--c-border));
+}
+.wp2-chat-model-btn.model[aria-expanded='true'] {
+  background: var(--c-brand-faint); border-color: var(--c-brand);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-brand) 8%, transparent);
+}
+.wp2-chat-model-btn:focus-visible, .wp2-model-menu button:focus-visible,
+.wp2-assistant .wp2-chat-bar-btn:focus-visible, .wp2-assistant .wp2-tab:focus-visible,
+.wp2-chat-send:focus-visible {
+  outline: 2px solid var(--c-brand); outline-offset: 2px;
+}
+.wp2-model-picker { position: relative; flex: 0 0 128px; width: 128px; min-width: 0; }
+.wp2-model-trigger-text {
+  flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: var(--c-brand-hover);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .wp2-model-menu {
-  position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 30;
-  min-width: 230px; background: var(--c-surface); border: 1px solid var(--c-border-strong);
+  position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 30;
+  width: 240px; max-width: calc(100cqi - 52px); background: var(--c-surface); border: 1px solid var(--c-border);
   border-radius: 10px; box-shadow: var(--hv2-shadow-3);
-  overflow: hidden; padding: 5px 0; max-height: 260px; overflow-y: auto;
+  padding: 7px; max-height: 300px; overflow-y: auto;
 }
 .wp2-model-menu-t {
-  padding: 6px 14px 4px; font-size: 10.5px; color: var(--c-text-mute); letter-spacing: 0.04em;
+  padding: 4px 6px 8px; font-size: 12px; font-weight: 600; color: var(--c-text-soft);
 }
 .wp2-model-menu button {
-  width: 100%; display: flex; align-items: center; gap: 9px;
-  padding: 8px 14px; font-size: 12px; color: var(--c-text-soft); background: none; border: none;
+  width: 100%; display: flex; align-items: center; gap: 9px; border-radius: 7px;
+  padding: 9px 10px; font-size: 13px; color: var(--c-text-soft); background: none; border: 1px solid transparent;
   cursor: pointer; text-align: left; font-family: inherit;
 }
 .wp2-model-menu button:hover { background: var(--c-surface-soft); color: var(--c-text); }
-.wp2-model-menu button.on { color: var(--c-brand-hover); font-weight: 600; }
-.wp2-model-menu-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wp2-model-menu-model { font-size: 10.5px; color: var(--c-text-mute); }
+.wp2-model-menu button.on { color: var(--c-brand-hover); border-color: var(--c-brand-soft); background: var(--c-brand-faint); }
+.wp2-model-option-text { flex: 1; min-width: 0; }
+.wp2-model-menu-name { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.wp2-model-menu-model { display: block; font-size: 11px; color: var(--c-text-soft); overflow-wrap: anywhere; }
+.wp2-model-menu button svg { flex-shrink: 0; }
+.wp2-model-menu-note { margin-top: 5px; padding: 7px 6px 2px; border-top: 1px solid var(--c-border); font-size: 11px; color: var(--c-text-soft); }
+@container writing-assistant (max-width: 340px) {
+  .wp2-prompt-button { max-width: 109px; }
+  .wp2-prompt-label { padding: 0 7px; font-size: 11px; }
+  .wp2-prompt-chevron { flex-basis: 22px; }
+  .wp2-model-picker { flex-basis: 104px; width: 104px; }
+}
 
-/* 圆形发送按钮 */
+/* 发送按钮与提示词、模型框保持同一行高。 */
 .wp2-chat-send {
-  flex: 0 0 auto; width: 34px; height: 34px; border-radius: 50%; border: none;
+  flex: 0 0 34px; width: 34px; height: 38px; margin-left: auto; border-radius: 8px; border: none;
   background: var(--c-brand); color: #fff;
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
   transition: background 0.16s var(--hv2-ease), transform 0.16s var(--hv2-ease), opacity 0.16s;
@@ -820,3 +953,41 @@
   border-color: transparent; background: var(--c-brand); color: #fff; font-weight: 600;
 }
 .dr-btn.primary:hover { background: var(--c-brand-hover); color: #fff; }
+
+.wp2-affect-tag em {
+  font-style: normal;
+  font-size: 0.85em;
+  color: var(--c-text-mute);
+  padding-left: 5px;
+  border-left: 1px solid var(--c-border);
+}
+.wp2-memory-upgrade-note {
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--c-border);
+  border-radius: 9px;
+  background: var(--c-surface-soft);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--c-text-soft);
+}
+.wp2-memory-history-entry {
+  display: flex;
+  gap: 14px;
+  font-size: 11px;
+  color: var(--c-text-mute);
+  margin: -4px 0 12px;
+}
+.wp2-memory-history-entry button, .wp2-memory-correct-link {
+  min-height: 28px;
+  text-underline-offset: 3px;
+}
+.wp2-memory-history-entry button:hover, .wp2-memory-correct-link:hover {
+  text-decoration: underline;
+}
+.wp2-memory-correct-link {
+  margin-left: 34px;
+  margin-bottom: 8px;
+  color: var(--c-text-mute);
+  font-size: 11px;
+}

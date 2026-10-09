@@ -16,7 +16,6 @@ import {
   Search,
   Star,
   Trash2,
-  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { errorMessage } from '../../lib/errors';
@@ -78,6 +77,7 @@ export default function StyleTemplateModal({
     favorites: false,
     mine: false,
   });
+  const [loadErrors, setLoadErrors] = useState<Record<TemplateScope, boolean>>({ public: false, favorites: false, mine: false });
   const [appliedId, setAppliedId] = useState<number | null>(currentTemplateId);
   const [query, setQuery] = useState('');
   const [formOpen, setFormOpen] = useState(false);
@@ -91,13 +91,14 @@ export default function StyleTemplateModal({
     // 否则后发的请求会覆盖先发请求的检查，导致数据被丢弃且 loading 永远为 true
     const token = ++loadTokenRef.current[scope];
     setLoading((l) => ({ ...l, [scope]: true }));
+    setLoadErrors((e) => ({ ...e, [scope]: false }));
     try {
       const rows = await listPromptTemplates(scope);
       if (token === loadTokenRef.current[scope]) {
         setItems((prev) => ({ ...prev, [scope]: rows }));
       }
     } catch {
-      /* 加载失败静默，空态兜底 */
+      if (token === loadTokenRef.current[scope]) setLoadErrors((e) => ({ ...e, [scope]: true }));
     } finally {
       if (token === loadTokenRef.current[scope]) {
         setLoading((l) => ({ ...l, [scope]: false }));
@@ -295,23 +296,20 @@ export default function StyleTemplateModal({
   };
 
   return (
-    <AppModal onClose={onClose} size="3xl" className="stm-modal">
-      {/* 头部 */}
-      <div className="stm-hd">
-        <span className="stm-hd-icon" aria-hidden="true">
-          <Pencil size={16} strokeWidth={1.8} />
+    <AppModal title="风格模板" description="选择适合这本书的表达方式，点击模板即可应用。" mascot onClose={onClose} size="3xl" className="stm-modal" closeDisabled={saving}
+      footer={<div className="stm-ft">
+        <span className="stm-ft-note">
+          <b>没有选中模板？</b> 默认只用内置去AI味规则写作，不叠加风格指令。
         </span>
-        <div className="min-w-0">
-          <div className="stm-hd-t">风格模板</div>
-          <div className="stm-hd-s">
-            模板作为<b>风格层</b>注入写作引擎，叠加在视角锁定、出场纪律、节拍卡之上；去AI味规则始终生效。
-          </div>
-        </div>
-        <button onClick={onClose} className="stm-hd-x" aria-label="关闭">
-          <X size={15} />
+        <span className="flex-1" />
+        <button className="stm-btn ghost-danger" onClick={handleUnset} disabled={appliedId == null}>
+          取消当前模板
         </button>
-      </div>
-
+        <button className="stm-btn primary" onClick={handleDone}>
+          完成
+        </button>
+      </div>}
+    >
       {/* Tab */}
       <div className="stm-tabs" role="tablist" aria-label="模板栏目">
         {TABS.map((t) => (
@@ -342,9 +340,7 @@ export default function StyleTemplateModal({
                 aria-label="搜索模板"
               />
             </span>
-            <button className="stm-sort" title="按使用次数排序">
-              最热 <ChevronDown size={11} />
-            </button>
+            <span className="stm-sort">按使用次数</span>
           </div>
         )}
 
@@ -352,6 +348,8 @@ export default function StyleTemplateModal({
           <div className="stm-empty">
             <Loader2 size={16} className="animate-spin text-[var(--c-text-mute)]" />
           </div>
+        ) : loadErrors[tab] ? (
+          <div className="stm-empty" role="alert"><p className="text-sm text-red-700">模板加载失败。</p><button className="popup-secondary mt-4" onClick={() => refreshScope(tab)}>重新读取</button></div>
         ) : filtered(items[tab]).length === 0 ? (
           <div className="stm-empty bordered">
             <div className="stm-empty-t1">
@@ -454,19 +452,6 @@ export default function StyleTemplateModal({
         )}
       </div>
 
-      {/* 底部 */}
-      <div className="stm-ft">
-        <span className="stm-ft-note">
-          <b>没有选中模板？</b> 默认只用内置去AI味规则写作，不叠加风格指令。
-        </span>
-        <span className="flex-1" />
-        <button className="stm-btn ghost-danger" onClick={handleUnset} disabled={appliedId == null}>
-          取消当前模板
-        </button>
-        <button className="stm-btn primary" onClick={handleDone}>
-          完成
-        </button>
-      </div>
     </AppModal>
   );
 }

@@ -56,33 +56,25 @@ describe('ConfirmDialog', () => {
     render(
       <ConfirmDialog open message="test" onConfirm={vi.fn()} onCancel={onCancel} />,
     );
-    fireEvent.keyDown(window, { key: 'Escape' });
+    await userEvent.keyboard('{Escape}');
     // AppModal 带 180ms 退场动画，实际 onCancel 在动画触发后调用
     await waitFor(() => expect(onCancel).toHaveBeenCalledOnce());
   });
 
-  it('calls onConfirm on Enter key', () => {
+  it('starts on cancel and Enter never confirms a destructive operation', async () => {
     const onConfirm = vi.fn();
-    render(
-      <ConfirmDialog open message="test" onConfirm={onConfirm} onCancel={vi.fn()} />,
-    );
+    const onCancel = vi.fn();
+    render(<ConfirmDialog open danger message="删除当前作品" onConfirm={onConfirm} onCancel={onCancel} />);
+    expect(screen.getByRole('button', { name: '取消' })).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('does not treat a global Enter as approval', () => {
+    const onConfirm = vi.fn();
+    render(<ConfirmDialog open message="test" onConfirm={onConfirm} onCancel={vi.fn()} />);
     fireEvent.keyDown(window, { key: 'Enter' });
-    expect(onConfirm).toHaveBeenCalledOnce();
-  });
-
-  it('uses danger styling when danger=true', () => {
-    render(
-      <ConfirmDialog open danger message="test" onConfirm={vi.fn()} onCancel={vi.fn()} />,
-    );
-    const button = screen.getByText('确定');
-    expect(button.className).toContain('rose');
-  });
-
-  it('uses default styling when danger=false', () => {
-    render(
-      <ConfirmDialog open message="test" onConfirm={vi.fn()} onCancel={vi.fn()} />,
-    );
-    const button = screen.getByText('确定');
-    expect(button.className).toContain('emerald');
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 });

@@ -38,10 +38,11 @@ export interface ConversationTurn {
     status?: string;
     name?: string;
     message?: string;
-    action?: 'create' | 'append' | 'rewrite' | 'revise';
+    action?: 'create' | 'append' | 'rewrite' | 'revise' | 'fill';
     chapter_id?: number;
     chapter_number?: number;
     report?: string;
+    draft?: { chapter_number: number; text: string; reason?: string };
   }>;
   suggest_save: boolean;
   error: string | null;
@@ -53,7 +54,7 @@ export interface ConversationTurn {
 export function startConversationTurn(
   conversationId: number,
   content: string,
-  options: { quote?: string; chapterContext?: string },
+  options: { quote?: string; chapterContext?: string; endpointId?: number; chapterNumber?: number },
   requestId: string,
   signal?: AbortSignal,
 ): Promise<ConversationTurn> {
@@ -61,9 +62,11 @@ export function startConversationTurn(
     method: 'POST',
     body: {
       request_id: requestId,
+      endpoint_id: options.endpointId,
       content,
       quote: options.quote,
       chapter_context: options.chapterContext,
+      chapter_number: options.chapterNumber,
     },
     signal,
   });

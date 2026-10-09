@@ -2,7 +2,7 @@
  * 写作页 v2「原稿房」：进行中的稿子都收在这里。
  * 概念：新建入口 = 三种稿纸（长篇卷宗 / 短篇单页 / 剧本脚本册）；
  * 作品库 = 桌上一叠插着书签的案卷（见 homePage/Bookshelf）。
- * 样式层：write-hub-v2.css（token 依赖 home-v2.css）。
+ * 样式层：write-hub-v2.css（独立持有写作页基础样式）。
  */
 import { useMemo } from 'react';
 import { ArrowRight, Loader2, Plus, Upload } from 'lucide-react';
