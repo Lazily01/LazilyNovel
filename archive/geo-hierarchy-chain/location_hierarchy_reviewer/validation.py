@@ -140,8 +140,7 @@ class ValidationMixin:
 
         # Determine cloud vs local mode for concurrency
         from src.infra.openai_client import OpenAICompatibleClient
-        from src.infra.anthropic_client import AnthropicClient
-        is_cloud = isinstance(self.llm, (OpenAICompatibleClient, AnthropicClient))
+        is_cloud = isinstance(self.llm, OpenAICompatibleClient)
 
         # Build coroutines for each slice
         async def _run_slice(label: str, sp: dict[str, str]) -> list[dict]:
