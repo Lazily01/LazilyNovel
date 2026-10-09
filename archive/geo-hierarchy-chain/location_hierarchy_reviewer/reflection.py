@@ -43,8 +43,7 @@ class ReflectionMixin:
     def _reflection_max_batches(self) -> int:
         """Return batch limit based on LLM provider (local vs cloud)."""
         from src.infra.openai_client import OpenAICompatibleClient
-        from src.infra.anthropic_client import AnthropicClient
-        if isinstance(self.llm, (OpenAICompatibleClient, AnthropicClient)):
+        if isinstance(self.llm, OpenAICompatibleClient):
             return self._REFLECTION_MAX_BATCHES_CLOUD
         return self._REFLECTION_MAX_BATCHES_LOCAL
 
