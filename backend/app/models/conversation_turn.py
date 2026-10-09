@@ -17,10 +17,12 @@ class ConversationTurn(Base):
         ForeignKey("ai_conversations.id", ondelete="CASCADE"), nullable=False
     )
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    endpoint_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     request_id: Mapped[str] = mapped_column(String(64), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     quote: Mapped[str | None] = mapped_column(Text, nullable=True)
     chapter_context: Mapped[str | None] = mapped_column(Text, nullable=True)
+    chapter_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     stop_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     reply: Mapped[str] = mapped_column(Text, nullable=False, default="")

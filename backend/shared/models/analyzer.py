@@ -108,6 +108,25 @@ class AnalyzerChapterFact(Base):
     scenes_json: Mapped[dict | None] = mapped_column(JSONB_V)
     is_truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     segment_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    extraction_trace: Mapped[dict | None] = mapped_column(JSONB_V)
+
+
+class AnalyzerChapterFactRevision(Base):
+    """Paid fact backups and recoverable candidates; manuscript text stays separate."""
+    __tablename__ = "analyzer_chapter_fact_revisions"
+    __table_args__ = (
+        UniqueConstraint("novel_id", "chapter_id", "kind", "fingerprint", name="uq_analyzer_fact_revision_snapshot"),
+        Index("ix_analyzer_fact_revisions_chapter", "novel_id", "chapter_id", "created_at"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    novel_id: Mapped[str] = mapped_column(Text, ForeignKey("analyzer_novels.id", ondelete="CASCADE"), nullable=False)
+    chapter_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("analyzer_chapters.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False, server_default="backup")
+    source_digest: Mapped[str] = mapped_column(Text, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
+    snapshot_json: Mapped[dict] = mapped_column(JSONB_V, nullable=False)
+    origin_task_id: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 class AnalyzerConversation(Base):
@@ -359,6 +378,8 @@ class AnalyzerChapterEmbedding(Base):
     novel_id: Mapped[str] = mapped_column(String(16), primary_key=True)
     chapter_num: Mapped[int] = mapped_column(Integer, primary_key=True)
     doc: Mapped[str] = mapped_column(Text, nullable=False)
+    source_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    embedding_space_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     embedding: Mapped[list[float] | None] = mapped_column(Vector(1024).with_variant(JSON(), "sqlite"))
     updated_at: Mapped[object] = mapped_column(DateTime, nullable=False, server_default=func.now())
 
@@ -381,6 +402,10 @@ class AnalyzerEntityEmbedding(Base):
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     type: Mapped[str] = mapped_column(String(20), nullable=False)
     first_chapter: Mapped[int | None] = mapped_column(Integer)
+    # doc 为最近一次章节事实的描述，first_chapter 不是该描述的版本来源。
+    source_chapter: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    embedding_space_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     doc: Mapped[str] = mapped_column(Text, nullable=False)
     embedding: Mapped[list[float] | None] = mapped_column(Vector(1024).with_variant(JSON(), "sqlite"))
     updated_at: Mapped[object] = mapped_column(DateTime, nullable=False, server_default=func.now())

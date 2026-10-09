@@ -62,6 +62,8 @@ class ConversationCreateIn(BaseModel):
 
 
 class ChatSendIn(BaseModel):
+    endpoint_id: int | None = Field(None, gt=0)
+    chapter_number: int | None = Field(None, gt=0)
     content: str = Field(..., min_length=1, max_length=20000)
     quote: str | None = Field(None, max_length=2000)
     chapter_context: str | None = Field(None, max_length=12000)
@@ -330,7 +332,7 @@ async def send_message(
     from app.deps import build_task_config_map, get_text_config_for_task
     from app.models.task_model import TASK_AGENT
 
-    cfg = get_text_config_for_task(user, db, task=TASK_AGENT)
+    cfg = get_text_config_for_task(user, db, task=TASK_AGENT, endpoint_id=body.endpoint_id)
     cfg_map = build_task_config_map(user, db)
 
     # 保存用户消息
@@ -495,7 +497,9 @@ async def send_message(
     try:
         from app.services.memory_inject import build_memory_injection
 
-        memory_text = await build_memory_injection(body.content, conv.story_id)
+        memory_text = await build_memory_injection(
+            body.content, conv.story_id, chapter_end=body.chapter_number,
+        )
         if memory_text:
             system_prompt += memory_text
     except Exception as exc:
@@ -555,7 +559,10 @@ async def send_message(
         from app.services import memory_facts
 
         roster_parts: list[str] = []
-        characters = await memory_facts.get_all_characters(conv.story_id)
+        world = await memory_facts.get_story_world_state(
+            conv.story_id, chapter_end=body.chapter_number, include_planned_foreshadowing=False,
+        )
+        characters = world.get("characters") or []
         if characters:
             names = [
                 f"{str(c.get('name') or '').strip()}{('（' + str(c.get('summary') or '').strip()[:30] + '）') if c.get('summary') else ''}"
@@ -564,7 +571,7 @@ async def send_message(
             ]
             if names:
                 roster_parts.append("在册角色：" + "、".join(names))
-        fs = await memory_facts.get_foreshadowing(conv.story_id)
+        fs = world.get("foreshadowing") or []
         if fs:
             # latest_status 是机器值（pending/paid_off/dropped），不是中文标签；
             # 过滤必须用机器值，否则已回收/已废弃的伏笔会被当「未收」注入，
@@ -580,7 +587,7 @@ async def send_message(
         if roster_parts:
             system_prompt += (
                 "\n\n【作品设定总览（防编造纪律）】\n" + "\n".join(roster_parts)
-                + "\n写作纪律：以上是作品的全部在册角色与未收伏笔。写正文时：\n"
+                + "\n写作纪律：以上是当前检索范围内已确认的在册角色与未收伏笔。写正文时：\n"
                 "- 只允许使用在册角色；需要引入新角色时必须先在回复中向作者说明并征得同意，禁止自行创造；\n"
                 "- 已有角色的人名、身份、关系不得更改或另起别名；\n"
                 "- 未收伏笔不得遗忘：该回收时回收，不能凭空丢弃或另造设定。"
@@ -649,15 +656,18 @@ async def send_message(
         collected: list[str] = []
         used_tools: list[str] = []
         wrote_ok = False  # 本轮是否有写入工具成功落库（仅成功才抑制兑底保存提示）
+        write_receipts: list[str] = []
         # 写引擎流式进度通道：write_chapter 边生成边把增量放进队列，
         # 由 progress_events 转成 chapter_delta 事件与 agent 事件交织输出。
         progress_q: asyncio.Queue[str] = asyncio.Queue()
 
         async def agent_events():
             nonlocal wrote_ok
+            emitted_drafts: set[int] = set()
             try:
                 deps = _ConvDeps(
                     story_id=conv.story_id,
+                    chapter_end=body.chapter_number,
                     user_id=user.id,
                     turn_id=current_turn_id.get(),
                     cfg=cfg,
@@ -701,7 +711,8 @@ async def send_message(
                         # 写入成功判定：写工具失败时现在会抛异常（框架标记 failed），
                         # 结构化判断，不再猜成功文案。
                         if name in _WRITE_TOOL_ACTIONS:
-                            wrote_ok = not failed
+                            wrote_ok |= not failed
+                            write_receipts.append(content)
                         payload = {
                             "status": "failed" if failed else "done",
                             "name": name,
@@ -718,6 +729,14 @@ async def send_message(
                                 else ""
                             ),
                         }
+                        if failed and name in _WRITE_TOOL_ACTIONS:
+                            for number, draft_text in deps.turn_retained_drafts.items():
+                                if number not in emitted_drafts:
+                                    reason = deps.turn_draft_reasons.get(number) or f"第{number}章生成稿未写入正文，已保留可恢复草稿。"
+                                    payload["draft"] = {"chapter_number": number, "text": draft_text, "reason": reason}
+                                    payload["message"] = reason[:120]
+                                    emitted_drafts.add(number)
+                                    break
                         # 检测类工具（自检/验收）：完整报告直接给前端渲染成「朱批·检测报告」卡片，
                         # 不依赖 agent 转述（agent 回复失败时作者也能看到检测结果）
                         if not failed and name in ("check_chapter", "check_appeal"):
@@ -735,6 +754,14 @@ async def send_message(
                                 if ch_id is not None:
                                     payload["chapter_id"] = ch_id
                         yield {"event": "tool", "data": payload}
+                        if payload.get("draft"):
+                            # 通用工具包装可能把业务拒绝改成服务异常。质量门已有
+                            # 确切回执时直接收尾，避免模型误报没生成并自动再扣一次。
+                            reply = payload["draft"]["reason"]
+                            collected.append(reply)
+                            yield {"event": "delta", "data": reply}
+                            await events.aclose()
+                            return
                     elif ev["type"] == "delta":
                         collected.append(ev.get("text", ""))
                         yield {"event": "delta", "data": ev.get("text", "")}
@@ -785,6 +812,10 @@ async def send_message(
 
         # 流结束：保存完整回复到会话
         reply = "".join(collected).strip()
+        if wrote_ok and write_receipts:
+            # The write tool knows the committed result and pending sync.
+            # A model's planned plot or closing guesses are not a receipt.
+            reply = "\n\n".join(write_receipts)
         if not reply:
             # 工具调用完成后模型未生成收尾文本（如用完请求预算）：
             # 本轮有成功落库时给一句兜底总结，而不是"没有返回内容"。

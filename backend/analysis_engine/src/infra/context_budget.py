@@ -147,7 +147,6 @@ async def detect_and_update_context_window() -> int:
     endpoint, read via get_llm_client), not a local config flag:
 
     1. No endpoint configured -> 8192 (conservative fallback)
-    2. Anthropic protocol -> 200000
     3. Local Ollama endpoint (base_url contains 11434) -> POST /api/show,
        capped at _OLLAMA_CTX_CAP
     4. Other OpenAI-compatible cloud -> 131072
@@ -169,11 +168,7 @@ async def detect_and_update_context_window() -> int:
     else:
         model = ep.get("model", "")
         base_url = ep.get("base_url", "") or ""
-        protocol = ep.get("protocol", "openai")
-        if protocol == "anthropic":
-            ctx = 200000
-            logger.info("Context window: %d (Anthropic/Claude, model=%s)", ctx, model)
-        elif "11434" in base_url:
+        if "11434" in base_url:
             # 本地 Ollama：端点可能是 OpenAI 兼容的 /v1，但 /api/show 要用
             # Ollama 原生端口（同 host，路径剥掉）。
             from urllib.parse import urlparse

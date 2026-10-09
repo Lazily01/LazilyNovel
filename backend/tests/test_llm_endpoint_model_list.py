@@ -1,4 +1,4 @@
-"""模型列表：Anthropic URL 规整与已存密钥的接收地址边界。"""
+"""模型列表：OpenAI URL 规整与已存密钥的接收地址边界。"""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -11,9 +11,9 @@ from app.routers import llm_endpoints as route
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "base_url",
-    ["https://api.example.com", "https://api.example.com/v1/"],
+    ["https://api.example.com/v1", "https://api.example.com/v1/"],
 )
-async def test_anthropic_model_list_uses_one_v1(monkeypatch, base_url):
+async def test_openai_model_list_uses_one_version(monkeypatch, base_url):
     seen: list[str] = []
 
     class FakeClient:
@@ -32,7 +32,7 @@ async def test_anthropic_model_list_uses_one_v1(monkeypatch, base_url):
 
     monkeypatch.setattr(route.httpx, "AsyncClient", FakeClient)
 
-    result = await route._list_models(base_url, "test-key", "anthropic")
+    result = await route._list_models(base_url, "test-key", "openai")
 
     assert result == {"ok": True, "models": ["test-model"], "count": 1}
     assert seen == ["https://api.example.com/v1/models"]
@@ -43,7 +43,7 @@ async def test_anthropic_model_list_uses_one_v1(monkeypatch, base_url):
     ("base_url", "protocol"),
     [
         ("https://other.example.com/v1", "openai"),
-        ("https://api.example.com/v1", "anthropic"),
+        ("https://api.example.com/v2", "openai"),
     ],
 )
 async def test_saved_key_is_not_reused_for_different_address_or_protocol(
@@ -74,7 +74,7 @@ async def test_saved_key_is_not_reused_for_different_address_or_protocol(
 
 @pytest.mark.asyncio
 async def test_saved_key_can_be_reused_for_same_address_and_protocol(monkeypatch):
-    endpoint = SimpleNamespace(base_url="https://api.example.com/v1", protocol="anthropic")
+    endpoint = SimpleNamespace(base_url="https://api.example.com/v1", protocol="openai")
     monkeypatch.setattr(route.llm_endpoint_service, "get_owned", lambda *_args: endpoint)
     monkeypatch.setattr(route.llm_endpoint_service, "decode_api_key", lambda _endpoint: "test-key")
     received = []
@@ -87,13 +87,13 @@ async def test_saved_key_can_be_reused_for_same_address_and_protocol(monkeypatch
 
     result = await route.list_models(
         route.ListModelsRequest(
-            base_url="https://api.example.com/v1/", endpoint_id=7, protocol="anthropic",
+            base_url="https://api.example.com/v1/", endpoint_id=7, protocol="openai",
         ),
         user=SimpleNamespace(id=1), db=object(),
     )
 
     assert result["ok"] is True
-    assert received == [("https://api.example.com/v1/", "test-key", "anthropic")]
+    assert received == [("https://api.example.com/v1/", "test-key", "openai")]
 
 
 @pytest.mark.asyncio
@@ -113,10 +113,10 @@ async def test_new_key_can_be_used_with_changed_address(monkeypatch):
     result = await route.list_models(
         route.ListModelsRequest(
             base_url="https://other.example.com", api_key="new-test-key",
-            endpoint_id=7, protocol="anthropic",
+            endpoint_id=7, protocol="openai",
         ),
         user=SimpleNamespace(id=1), db=object(),
     )
 
     assert result["ok"] is True
-    assert received == [("https://other.example.com", "new-test-key", "anthropic")]
+    assert received == [("https://other.example.com", "new-test-key", "openai")]

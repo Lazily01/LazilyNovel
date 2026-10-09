@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import decode_secret_safe, encrypt_secret
 from app.exceptions import BadRequest, NotFound
-from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
+from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind, LLMService
 from app.services.text_model import normalize_text_protocol
 
 
@@ -20,7 +20,7 @@ def list_endpoints(db: Session, user_id: int, kind: LLMEndpointKind | None = Non
     q = db.query(LLMEndpoint).filter(LLMEndpoint.user_id == user_id)
     if kind is not None:
         q = q.filter(LLMEndpoint.kind == kind)
-    return q.order_by(LLMEndpoint.kind, LLMEndpoint.sort_order, LLMEndpoint.id).all()
+    return q.order_by(LLMEndpoint.kind, LLMEndpoint.service_id, LLMEndpoint.sort_order, LLMEndpoint.id).all()
 
 
 def get_active(db: Session, user_id: int, kind: LLMEndpointKind) -> LLMEndpoint | None:
@@ -73,6 +73,7 @@ def create(
     extraction_mode: str = "json_schema",
     protocol: str = "openai",
     max_output_tokens: int | None = None,
+    service: LLMService | None = None,
 ) -> LLMEndpoint:
     name = (name or "").strip() or "未命名端点"
     base_url = (base_url or "").strip().rstrip("/")
@@ -91,13 +92,18 @@ def create(
         # 取消同 kind 其它激活
         _deactivate_others(db, user_id, kind, except_id=None)
 
+    if service is None:
+        service = LLMService(user_id=user_id, name=name, kind=kind.value,
+                             base_url=base_url, api_key_enc=encrypt_secret(api_key))
+        db.add(service)
+        db.flush()
+    service.revision = (service.revision or 0) + 1
     e = LLMEndpoint(
         user_id=user_id,
         kind=kind,
         name=name,
-        base_url=base_url,
+        service=service,
         model=model,
-        api_key_enc=encrypt_secret(api_key),
         is_active=is_active,
         sort_order=_next_sort_order(db, user_id, kind),
         extraction_mode=extraction_mode,
@@ -130,6 +136,10 @@ def update(
     max_output_tokens: int | None = None,
 ) -> LLMEndpoint:
     e = get_owned(db, user_id, endpoint_id)
+    old_identity = (e.base_url, e.model, e.protocol)
+    if base_url is not None and base_url.strip().rstrip("/") != e.base_url and not (api_key and api_key.strip()):
+        raise BadRequest("更换地址时请填写对应的 API Key")
+
     if name is not None:
         n = name.strip()
         if not n:
@@ -152,7 +162,6 @@ def update(
         if api_key.strip():
             e.api_key_enc = encrypt_secret(api_key.strip())
     if extraction_mode is not None:
-        # 允许 auto/prompt：anthropic 协议没有 response_format，
         # 真实的「结构化能力」由 /probe 探出后写回，见 llm_probe.structured_output。
         if extraction_mode not in ("json_schema", "json_object", "prompt", "auto"):
             raise BadRequest("提取模式只支持 json_schema 或 json_object")
@@ -162,6 +171,13 @@ def update(
     if max_output_tokens is not None:
         # 0 = 清除（回退到全局兜底上限）；正数 = 按模型实际输出上限配置
         e.max_output_tokens = max_output_tokens or None
+    if old_identity != (e.base_url, e.model, e.protocol) or (api_key and api_key.strip()):
+        e.capabilities = None
+    if e.service:
+        e.service.revision += 1
+        if old_identity[0] != e.base_url or (api_key and api_key.strip()):
+            for sibling in db.query(LLMEndpoint).filter_by(service_id=e.service_id):
+                sibling.capabilities = None
     db.commit()
     db.refresh(e)
     return e
@@ -169,6 +185,9 @@ def update(
 
 def delete(db: Session, user_id: int, endpoint_id: int) -> None:
     e = get_owned(db, user_id, endpoint_id)
+    from app.models.task_model import UserTaskModel
+    db.query(UserTaskModel).filter_by(user_id=user_id, endpoint_id=e.id).delete(synchronize_session=False)
+    if e.service: e.service.revision += 1
     was_active = e.is_active
     kind = e.kind
     db.delete(e)

@@ -106,3 +106,10 @@ def test_revising_one_chapter_does_not_unlock_multi_chapter_reading():
     d.user_message = "请修订第3章，先看一下本章原稿。"
     assert _turn_budget_refusal(d, "read") is None
     assert _turn_budget_refusal(d, "read") is not None
+def test_approximate_word_target_ignores_quoted_or_previous_prose_counts():
+    from app.services.conversation_tools.writing._guard import _requested_word_target
+
+    assert _requested_word_target("请写第3章，约1800字。") == 1800
+    assert _requested_word_target("请写第3章，上一章原文约2800字。") is None
+    assert _requested_word_target('请写第3章，角色说“约2800字”。') is None
+    assert _requested_word_target("请写第3章，1800字左右。") == 1800

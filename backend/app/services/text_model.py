@@ -1,16 +1,4 @@
-"""
-文本模型客户端：支持两种接口协议。
-
-1. OpenAI 兼容协议（默认）：任意 /chat/completions 端点
-2. Anthropic 原生协议：/v1/messages 端点（Claude 系列）
-
-设计：
-- TextModelConfig 记录 (base_url, model, api_key, protocol, display_name)
-  —— protocol="openai" 时不关心是 deepseek 还是 qwen；
-     protocol="anthropic" 时走原生 Messages API
-- 端点配置由 deps 层从 llm_endpoints 表读出激活的那条
-- 每次请求一个独立 httpx.AsyncClient（多人并发不共享连接池）
-"""
+"""OpenAI 兼容文本客户端：配置由端点管理读取，支持流式与非流式调用。"""
 from __future__ import annotations
 
 import contextvars
@@ -125,11 +113,8 @@ def _apply_thinking_policy(
     策略（按优先级）：
     0. 端点连 enabled 都拒绝 → 一律不注入（省掉必然的 400）；
     1. 调用方要求关思考 + 端点支持关 → disabled（短任务/结构化任务不需要思考）；
-    2. 端点**不能**关思考 → 绝不发 disabled（发了必然 400 + 多轮重试），
-       但若协议支持「限定思考预算」仍然显式限定，避免思考无上限膨胀；
-    3. anthropic 且用户思考预算 >0 → enabled + 预算，
-       并让 max_tokens 预留出正文的独立余量（思考不能吃掉正文预算）；
-    4. 思考开着但**没有**预算上限（关不掉、或模型默认思考）→ 正文预算不足地板时抬到地板，
+    2. 端点**不能**关思考 → 不发 disabled，避免上游拒绝；
+    3. 思考开着但**没有**预算上限（关不掉、或模型默认思考）→ 正文预算不足地板时抬到地板，
        否则紧预算会被思考吃光，正文一个 token 都不剩。
     """
     if not _thinking_injectable(cfg):
@@ -149,17 +134,6 @@ def _apply_thinking_policy(
             "端点 %s 的模型不支持关闭思考，跳过 disabled（避免上游 400）",
             cfg.display_name or cfg.model,
         )
-    if cfg.protocol == "anthropic":
-        tb = getattr(cfg, "thinking_budget", 2048)
-        if tb > 0:
-            payload["thinking"] = {"type": "enabled", "budget_tokens": tb}
-            if max_tokens is not None:
-                # max_tokens 含思考+输出；总额不得超过端点输出上限（防严格网关 400）
-                payload["max_tokens"] = min(max_tokens + tb, _output_cap(cfg))
-            return
-        if controllable:
-            payload["thinking"] = {"type": "disabled"}
-            return
     if _thinks_by_default(cfg):
         _reserve_text_room(payload, cfg, max_tokens)
 
@@ -189,8 +163,8 @@ def normalize_text_protocol(protocol: str | None) -> str:
             value = value[1:-1].strip()
         else:
             break
-    if value not in {"openai", "anthropic"}:
-        raise BadRequest(f"不支持的协议类型: {protocol}")
+    if value != "openai":
+        raise BadRequest("不支持的协议类型，仅支持 OpenAI 兼容格式")
     return value
 
 
@@ -200,7 +174,7 @@ class TextModelConfig:
     """一次调用所需的全部参数。
 
     base_url 会在构造时被规整：去重 trailing slash。
-    protocol: "openai"（/chat/completions 兼容）或 "anthropic"（/v1/messages 原生）。
+    protocol 固定为 "openai"（/chat/completions 兼容）。
     """
 
     base_url: str
@@ -211,24 +185,20 @@ class TextModelConfig:
     # 思考模式(用户设置)：>0=思考强度预算(如2048/4096/8192), 0=禁用
     thinking_budget: int = 2048
     # 端点级「单次最大输出 tokens」（输出+思考共享）。None=用全局兜底上限。
-    # 严格网关（Anthropic 原生协议等）会硬校验 max_tokens ≤ 模型输出上限，超限直接 400。
+    # 严格网关会硬校验 max_tokens ≤ 模型输出上限，超限直接 400。
     max_output_tokens: int | None = None
     # 端点探测出的模型能力（见 shared/llm/quirks.py）。None=未探测，按 base_url 猜。
     capabilities: dict | None = None
 
     def __post_init__(self) -> None:
+        normalize_text_protocol(self.protocol)
         if not self.api_key:
             raise MissingApiKey(self.display_name or "文本模型")
         if not self.base_url:
             raise BadRequest("文本模型 Base URL 不能为空")
         if not self.model:
             raise BadRequest("文本模型 model 不能为空")
-        if self.protocol not in ("openai", "anthropic"):
-            raise BadRequest(f"不支持的协议类型: {self.protocol}")
 
-    @property
-    def is_anthropic(self) -> bool:
-        return self.protocol == "anthropic"
 
 
 def _is_allowed_base_url(base_url: str) -> bool:
@@ -304,16 +274,6 @@ def _clamp_output_tokens(payload: dict, cfg: TextModelConfig) -> None:
         payload["max_tokens"] = min(int(mt), _output_cap(cfg))
 
 
-# ─── Anthropic 原生协议支持（协议层下沉到 shared/llm，两栈共用） ──
-from shared.llm.anthropic_protocol import (
-    headers as _anthropic_headers_raw,
-)
-from shared.llm.anthropic_protocol import (
-    messages_url as _anthropic_base_url,
-)
-from shared.llm.anthropic_protocol import (
-    openai_payload_to_anthropic as _openai_payload_to_anthropic_shared,
-)
 from shared.llm.errors import LLMAuthError, LLMContentBlocked, LLMInvalidParams
 from shared.llm.errors import LLMQuotaError, classify_upstream_failure, extract_error_reason
 from shared.llm.errors import is_thinking_param_rejection as _is_thinking_param_rejection
@@ -323,16 +283,10 @@ from shared.llm.errors import is_thinking_param_rejection as _is_thinking_param_
 _NO_RETRY_KINDS = (LLMContentBlocked, LLMAuthError, LLMQuotaError, LLMInvalidParams)
 
 
-def _anthropic_headers(cfg: TextModelConfig) -> dict[str, str]:
-    return _anthropic_headers_raw(cfg.api_key)
 
 
-def _anthropic_messages_url(cfg: TextModelConfig) -> str:
-    return _anthropic_base_url(cfg.base_url)
 
 
-def _openai_payload_to_anthropic(payload: dict) -> dict:
-    return _openai_payload_to_anthropic_shared(payload)
 
 
 def _raise_classified(status: int, body_text: str):
@@ -341,238 +295,8 @@ def _raise_classified(status: int, body_text: str):
     raise UpstreamError(str(classified)) from classified
 
 
-async def _stream_anthropic_messages(
-    payload: dict,
-    cfg: TextModelConfig,
-    *,
-    timeout: float = 600,
-) -> AsyncGenerator[str, None]:
-    """带重试和空闲超时的流式 Anthropic /v1/messages 调用。
-
-    SSE 事件格式：
-    - content_block_delta + delta.type=text_delta → 正文增量
-    - content_block_delta + delta.type=thinking_delta → 思考增量（不下发）
-    - message_stop → 结束
-    """
-    import time
-
-    body = _openai_payload_to_anthropic(payload)
-    body["stream"] = True
-    _clamp_output_tokens(body, cfg)
-    url = _anthropic_messages_url(cfg)
-
-    last_exc: Exception | None = None
-    yielded_any = False  # H7：已下发内容后断连不重试，避免客户端收到重复内容
-    for attempt in range(1, _STREAM_RETRIES + 2):
-        try:
-            last_activity_time = time.monotonic()
-            _usage_in = 0
-            _usage_out = 0
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                async with client.stream(
-                    "POST", url, json=body, headers=_anthropic_headers(cfg),
-                ) as resp:
-                    if resp.status_code >= 400:
-                        err_body = await resp.aread()
-                        err_text = err_body.decode("utf-8", errors="replace")
-                        # 400 先分类：只有「thinking 参数被拒」才值得调整 thinking 重试
-                        if resp.status_code == 400 and _is_thinking_param_rejection(err_text):
-                            logger.warning(
-                                "Anthropic 网关拒绝 thinking 参数，调整 thinking 策略重试: %s",
-                                err_text[:200],
-                            )
-                            if body.get("thinking", {}).get("type") == "disabled":
-                                requested_output_tokens = body.get("max_tokens", 800)
-                                body["thinking"] = {"type": "enabled", "budget_tokens": 1024}
-                                body["max_tokens"] = min(
-                                    1024 + requested_output_tokens, _output_cap(cfg)
-                                )
-                                continue
-                            if "thinking" in body:
-                                body.pop("thinking", None)
-                                continue
-                        if resp.status_code == 400:
-                            classified = classify_upstream_failure(400, err_text)
-                            if isinstance(classified, _NO_RETRY_KINDS):
-                                # 内容审核拦截/鉴权/欠费/参数非法：重试无用，直接抛人话错误
-                                raise UpstreamError(str(classified)) from classified
-                        raise UpstreamError(
-                            f"Anthropic API 错误 HTTP {resp.status_code}: "
-                            f"{extract_error_reason(err_text) or '上游未返回标准错误信息'}"
-                        )
-                    async for line in resp.aiter_lines():
-                        now = time.monotonic()
-                        if now - last_activity_time > _STREAM_IDLE_TIMEOUT:
-                            raise UpstreamError(
-                                f"上游 {cfg.display_name} 连续 {_STREAM_IDLE_TIMEOUT:.0f} 秒未返回有效内容"
-                            )
-                        if not line.startswith("data: "):
-                            continue
-                        data_str = line[6:]
-                        try:
-                            data = json.loads(data_str)
-                        except json.JSONDecodeError:
-                            continue
-                        event_type = data.get("type", "")
-                        if event_type == "message_start":
-                            # 含 cache_read/cache_creation：命中 prompt 缓存时
-                            # input_tokens 只报未缓存的那部分（实测 12,608 被报成 53）。
-                            from shared.llm.usage import anthropic_input_tokens
-
-                            _usage_in = anthropic_input_tokens(
-                                (data.get("message") or {}).get("usage")
-                            )
-                        elif event_type == "message_delta":
-                            _usage_out = (data.get("usage") or {}).get("output_tokens") or 0
-                        elif event_type == "content_block_delta":
-                            delta = data.get("delta", {})
-                            if delta.get("type") == "text_delta":
-                                text = delta.get("text", "")
-                                if text:
-                                    yielded_any = True
-                                    yield text
-                                    last_activity_time = now
-                            elif delta.get("type") == "thinking_delta":
-                                # 思考过程算存活信号，但绝不下发
-                                last_activity_time = now
-                        elif event_type == "message_stop":
-                            # 流结束但一个字正文都没吐 → 明确报错（可能只回了思考块）
-                            _assert_text_yielded(cfg, yielded_any)
-                            # break 而非 return：让流程走到下面的 _record_usage，
-                            # 否则 message_stop 这条正常收尾路径永远不记用量（成本漏记）。
-                            break
-                        elif event_type == "ping":
-                            last_activity_time = now
-            _record_usage(cfg, _usage_in, _usage_out)
-            _assert_text_yielded(cfg, yielded_any)
-            return
-        except httpx.RemoteProtocolError as exc:
-            last_exc = exc
-            logger.warning(
-                "anthropic stream attempt %d/%d failed: %s",
-                attempt, _STREAM_RETRIES + 1, exc,
-            )
-            # H7：已下发过内容则不重试（从头重发会让客户端收到重复内容并存入数据库）
-            if yielded_any:
-                raise UpstreamError(
-                    f"上游连接中断（已输出部分内容，不重试以免重复）: {exc}"
-                ) from exc
-            if attempt <= _STREAM_RETRIES:
-                await asyncio.sleep(_STREAM_RETRY_DELAY)
-            continue
-        except UpstreamError:
-            raise
-    raise UpstreamError(f"上游连接中断（已重试 {_STREAM_RETRIES} 次）: {last_exc}")
 
 
-async def _complete_anthropic_messages(
-    payload: dict,
-    cfg: TextModelConfig,
-    *,
-    timeout: float = 180,
-) -> str:
-    """非流式 Anthropic /v1/messages 调用，返回完整响应文本。"""
-    body = _openai_payload_to_anthropic(payload)
-    body["stream"] = False
-    _clamp_output_tokens(body, cfg)
-    url = _anthropic_messages_url(cfg)
-
-    last_exc: Exception | None = None
-    for attempt in range(1, _COMPLETE_RETRIES + 2):
-        try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                resp = await client.post(url, json=body, headers=_anthropic_headers(cfg))
-                try:
-                    resp.raise_for_status()
-                except httpx.HTTPStatusError as exc:
-                    status = resp.status_code
-                    err_text = resp.text
-                    if status == 400 and _is_thinking_param_rejection(err_text):
-                        logger.warning(
-                            "Anthropic 网关拒绝 thinking 参数，调整 thinking 策略重试: %s",
-                            err_text[:200],
-                        )
-                        if body.get("thinking", {}).get("type") == "disabled":
-                            requested_output_tokens = body.get("max_tokens", 4096)
-                            body["thinking"] = {"type": "enabled", "budget_tokens": 1024}
-                            body["max_tokens"] = min(
-                                1024 + requested_output_tokens, _output_cap(cfg)
-                            )
-                            continue
-                        if "thinking" in body:
-                            body.pop("thinking", None)
-                            continue
-                    if status == 400:
-                        classified = classify_upstream_failure(400, err_text)
-                        if isinstance(classified, _NO_RETRY_KINDS):
-                            # 内容审核拦截/鉴权/欠费/参数非法：重试无用，直接抛人话错误
-                            raise UpstreamError(str(classified)) from classified
-                    # 非 429 的 4xx 直接转 UpstreamError，不重试
-                    if 400 <= status < 500 and status != 429:
-                        raise UpstreamError(
-                            f"Anthropic API 错误 HTTP {status}: "
-                            f"{extract_error_reason(err_text) or '上游未返回标准错误信息'}"
-                        ) from exc
-                    last_exc = exc
-                    logger.warning(
-                        "anthropic complete attempt %d/%d HTTP %d: %s",
-                        attempt, _COMPLETE_RETRIES + 1, status, resp.text[:200],
-                    )
-                    if attempt <= _COMPLETE_RETRIES:
-                        await asyncio.sleep(_COMPLETE_BACKOFF[attempt - 1])
-                    continue
-                data = resp.json()
-                _record_usage(cfg, (data.get("usage") or {}).get("input_tokens") or 0,
-                              (data.get("usage") or {}).get("output_tokens") or 0)
-                # content 是 block 数组，拼接所有 text block
-                parts = [
-                    block.get("text", "")
-                    for block in data.get("content", [])
-                    if block.get("type") == "text"
-                ]
-                text = "".join(parts)
-                if not text.strip():
-                    # 只有 thinking block、没有 text block 时走到这里 —— 不许静默返回空串
-                    raise EmptyModelResponse(
-                        f"{cfg.display_name or cfg.model} 返回了空正文"
-                        "（可能只回了思考块或输出预算不足）。请重试。"
-                    )
-                return text
-        except httpx.TimeoutException as exc:
-            last_exc = exc
-            logger.warning(
-                "anthropic complete attempt %d/%d timeout: %s",
-                attempt, _COMPLETE_RETRIES + 1, exc,
-            )
-            if attempt <= _COMPLETE_RETRIES:
-                await asyncio.sleep(_COMPLETE_BACKOFF[attempt - 1])
-            continue
-        except asyncio.TimeoutError as exc:
-            last_exc = exc
-            logger.warning(
-                "anthropic complete attempt %d/%d timeout: %s",
-                attempt, _COMPLETE_RETRIES + 1, exc,
-            )
-            if attempt <= _COMPLETE_RETRIES:
-                await asyncio.sleep(_COMPLETE_BACKOFF[attempt - 1])
-            continue
-        except httpx.RemoteProtocolError as exc:
-            last_exc = exc
-            logger.warning(
-                "anthropic complete attempt %d/%d failed: %s",
-                attempt, _COMPLETE_RETRIES + 1, exc,
-            )
-            if attempt <= _COMPLETE_RETRIES:
-                await asyncio.sleep(_COMPLETE_BACKOFF[attempt - 1])
-            continue
-        except UpstreamError:
-            raise
-    if isinstance(last_exc, (httpx.TimeoutException, asyncio.TimeoutError)):
-        raise UpstreamError("上游超时（已重试 2 次）") from last_exc
-    if isinstance(last_exc, httpx.HTTPStatusError):
-        status = last_exc.response.status_code
-        raise UpstreamError(f"上游返回 {status}（已重试 2 次）") from last_exc
-    raise UpstreamError(f"上游连接中断（已重试 2 次）: {last_exc}") from last_exc
 
 
 def _extract_content(delta: dict) -> str:
@@ -731,7 +455,6 @@ async def _stream_chat_completions(
     """带重试和空闲超时的流式调用（协议调度器）。
 
     - OpenAI 兼容：POST {base_url}/chat/completions
-    - Anthropic 原生：POST {base_url}/v1/messages
 
     心跳口径：只要上游还在持续吐 SSE 行（content 或 reasoning_content），
     就视为存活；推理模型（mimo / deepseek-r1 等）思考阶段没有 content 但
@@ -744,11 +467,6 @@ async def _stream_chat_completions(
     _strip_reasoning_params: 内部使用，当上游 API 不识别禁用推理的参数
     返回 400 时，自动去掉这些参数重试一次。
     """
-    # Anthropic 原生协议：走专用实现
-    if cfg.is_anthropic:
-        async for token in _stream_anthropic_messages(payload, cfg, timeout=timeout):
-            yield token
-        return
 
     # OpenAI 兼容协议
     last_exc: Exception | None = None
@@ -879,8 +597,6 @@ async def _complete_with_payload(
     timeout: float = 180,
 ) -> str:
     """非流式调用调度器：根据协议分发到对应实现。"""
-    if cfg.is_anthropic:
-        return await _complete_anthropic_messages(payload, cfg, timeout=timeout)
 
     # OpenAI 兼容协议：输出上限钳制（防严格端点对超限 max_tokens 返回 400）
     _clamp_output_tokens(payload, cfg)
@@ -979,7 +695,7 @@ async def complete_chat(
     """非流式调用，直接返回完整响应文本。
 
     用于大纲生成、偏离检测等不需要流式输出的短任务。
-    支持 OpenAI 兼容和 Anthropic 原生两种协议。
+    仅支持 OpenAI 兼容协议。
     """
     payload = {
         "model": cfg.model,

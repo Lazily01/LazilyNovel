@@ -29,7 +29,7 @@ def _cfg(**kw) -> TextModelConfig:
         base_url="https://ark.cn-beijing.volces.com/api/coding",
         model="glm-5.3-flash",
         api_key="test-key",
-        protocol="anthropic",
+        protocol="openai",
         thinking_budget=2048,
     )
     base.update(kw)
@@ -52,13 +52,12 @@ def test_unprobed_endpoint_keeps_legacy_behaviour() -> None:
     assert payload["thinking"] == {"type": "disabled"}
 
 
-def test_enabled_budget_preserves_text_headroom() -> None:
-    """不能关思考时仍要限定预算，且正文预算不被思考吃掉。"""
+def test_openai_does_not_inject_native_budget_fields() -> None:
     cfg = _cfg(capabilities={"disable_thinking": False}, max_output_tokens=8192)
-    payload: dict = {"max_tokens": 1500}
+    payload = {"max_tokens": 1500}
     _apply_thinking_policy(payload, cfg, disable_reasoning=True, max_tokens=1500)
-    assert payload["thinking"] == {"type": "enabled", "budget_tokens": 2048}
-    assert payload["max_tokens"] == 1500 + 2048
+    assert "budget_tokens" not in payload.get("thinking", {})
+    assert payload["max_tokens"] <= 8192
 
 
 def test_openai_protocol_without_request_does_not_inject() -> None:
@@ -243,7 +242,7 @@ def test_parse_max_tokens_rejects_non_ceiling_numbers() -> None:
 
 
 # ─── 思考吃光正文预算（2026-09-23 真实故障：摘要与打分在现网不可用） ────────
-# 现场：文本端点 glm-5.3-flash（火山 /api/coding，anthropic 协议）
+# 现场：文本端点 glm-5.3-flash（火山 /api/coding，旧网关）
 #   capabilities: {"thinks_by_default": true, "disable_thinking": false}
 #   users.thinking_budget = 0（用户没设思考预算）
 # → 策略既不注入 enabled（预算为 0）、也关不掉思考（端点拒绝 disabled），
@@ -318,16 +317,16 @@ def test_successfully_disabled_thinking_keeps_tight_budget() -> None:
     assert payload["max_tokens"] == 300
 
 
-def test_capped_thinking_keeps_caller_text_budget() -> None:
-    """思考有显式预算上限时不许抬：正文预算本来就独立留好了（300 就是 300 的正文）。"""
+def test_legacy_thinking_budget_does_not_add_native_fields() -> None:
+    """旧预算设置不能向 OpenAI 请求注入原生协议字段。"""
     cfg = _cfg(
         thinking_budget=2048,
         capabilities={"thinks_by_default": True, "disable_thinking": False},
     )
     payload: dict = {"max_tokens": 300}
     _apply_thinking_policy(payload, cfg, disable_reasoning=False, max_tokens=300)
-    assert payload["thinking"] == {"type": "enabled", "budget_tokens": 2048}
-    assert payload["max_tokens"] == 300 + 2048
+    assert "thinking" not in payload
+    assert payload["max_tokens"] >= 300
 
 
 def test_raised_budget_never_exceeds_endpoint_output_cap() -> None:

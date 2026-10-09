@@ -1,10 +1,12 @@
-/** LLM 端点（OpenAI 兼容 / Anthropic 原生）CRUD API。 */
+/** LLM 端点（OpenAI 兼容）CRUD API。 */
 import { request } from './client';
 
 export type LLMEndpointKind = 'text' | 'image' | 'embedding';
-export type LLMProtocol = 'openai' | 'anthropic';
+export type LLMProtocol = 'openai';
 
 export interface LLMEndpoint {
+  service_id?: number | null;
+  service_name?: string | null;
   id: number;
   kind: LLMEndpointKind;
   name: string;
@@ -29,7 +31,8 @@ export interface LLMEndpointCreatePayload {
   name: string;
   base_url: string;
   model: string;
-  api_key: string;
+  api_key?: string;
+  source_endpoint_id?: number;
   is_active?: boolean;
   extraction_mode?: string;
   protocol?: LLMProtocol;
@@ -96,7 +99,7 @@ export function activateLLMEndpoint(id: number): Promise<LLMEndpoint> {
 export function testLLMEndpoint(id: number): Promise<LLMTestResult> {
   return request<LLMTestResult>(`/api/users/me/llm-endpoints/${id}/test`, {
     method: 'POST',
-    timeoutMs: 25_000,
+    timeoutMs: 150_000,
   });
 }
 
@@ -105,12 +108,15 @@ export function testLLMEndpointInline(params: {
   kind: LLMEndpointKind;
   base_url: string;
   model: string;
-  api_key: string;
+  api_key?: string;
+  endpoint_id?: number;
+  service_id?: number;
+  protocol?: LLMProtocol;
 }): Promise<LLMTestResult> {
   return request<LLMTestResult>(`/api/users/me/llm-endpoints/test-connection`, {
     method: 'POST',
     body: params,
-    timeoutMs: 25_000,
+    timeoutMs: 150_000,
   });
 }
 
@@ -119,6 +125,7 @@ export function listModels(params: {
   base_url: string;
   api_key?: string;
   endpoint_id?: number;
+  service_id?: number;
   protocol?: LLMProtocol;
 }): Promise<{ ok: boolean; models: string[]; count: number; message?: string }> {
   return request(`/api/users/me/llm-endpoints/list-models`, {

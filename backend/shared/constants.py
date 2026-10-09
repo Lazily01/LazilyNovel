@@ -1,6 +1,6 @@
 """主应用与分析引擎共用的 LLM 常量（单一真相源）。
 
-背景：Anthropic 原生协议等严格网关会硬校验 max_tokens ≤ 模型输出上限，
+背景：严格网关会硬校验 max_tokens ≤ 模型输出上限，
 超限直接 400。调用侧按「最大需求」请求大值，发出前必须统一钳制。
 """
 from __future__ import annotations

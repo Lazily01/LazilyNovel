@@ -45,30 +45,18 @@ _PING = [{"role": "user", "content": "ping"}]
 _MAX_OUTPUT_PROBE = LONG_FORM_MAX_TOKENS
 
 
-def _anthropic_url(base_url: str) -> str:
-    base = base_url.rstrip("/")
-    return f"{base[:-3]}/v1/messages" if base.endswith("/v1") else f"{base}/v1/messages"
 
 
 def _openai_url(base_url: str) -> str:
     return f"{base_url.rstrip('/')}/chat/completions"
 
 
-def _headers(api_key: str, protocol: str) -> dict[str, str]:
-    if protocol == "anthropic":
-        return {
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-            "Content-Type": "application/json",
-        }
+def _headers(api_key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 
 
 def _extract_blocks(data: dict) -> list[str]:
     """取出响应里的 block / 消息类型序列（用于判断是否先思考）。"""
-    content = data.get("content")
-    if isinstance(content, list):  # anthropic
-        return [b.get("type", "") for b in content if isinstance(b, dict)]
     choices = data.get("choices") or []
     if choices and isinstance(choices[0], dict):
         msg = choices[0].get("message") or {}
@@ -78,9 +66,6 @@ def _extract_blocks(data: dict) -> list[str]:
 
 
 def _first_text(data: dict) -> str:
-    content = data.get("content")
-    if isinstance(content, list):
-        return "".join(b.get("text", "") for b in content if isinstance(b, dict))
     choices = data.get("choices") or []
     if choices and isinstance(choices[0], dict):
         return (choices[0].get("message") or {}).get("content") or ""
@@ -154,7 +139,7 @@ async def probe_text_endpoint(
     base_url: str,
     model: str,
     api_key: str,
-    protocol: str = "anthropic",
+    protocol: str = "openai",
 ) -> dict[str, Any]:
     """探测文本端点的模型能力，返回能力字典 + 人话说明。
 
@@ -164,8 +149,10 @@ async def probe_text_endpoint(
     """
     caps: dict[str, Any] = {}
     notes: list[str] = []
-    url = _anthropic_url(base_url) if protocol == "anthropic" else _openai_url(base_url)
-    headers = _headers(api_key, protocol)
+    url = _openai_url(base_url)
+    if protocol != "openai":
+        raise ValueError("仅支持 OpenAI 兼容格式")
+    headers = _headers(api_key)
 
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         # ── 探测 1：基础连通 + 是否「默认先思考」 ──
@@ -270,11 +257,7 @@ async def probe_text_endpoint(
 
         # ── 探测 4：模型列表是否可拉 ──
         try:
-            list_url = (
-                f"{base_url.rstrip('/')}/v1/models"
-                if protocol == "anthropic"
-                else f"{base_url.rstrip('/')}/models"
-            )
+            list_url = f"{base_url.rstrip('/')}/models"
             resp = await client.get(list_url, headers=headers)
             caps["list_models"] = resp.status_code == 200
             if resp.status_code != 200:
@@ -283,44 +266,40 @@ async def probe_text_endpoint(
             caps["list_models"] = False
 
         # ── 探测 5：结构化输出等级（仅 OpenAI 兼容面有 response_format） ──
-        if protocol == "anthropic":
-            caps["structured_output"] = "prompt"
-            notes.append("Anthropic 面无 response_format → 结构化靠提示词 + 容错解析")
-        else:
-            level = "prompt"
-            for mode in ("json_schema", "json_object"):
-                try:
-                    rf: dict[str, Any] = {"type": mode}
-                    if mode == "json_schema":
-                        rf["json_schema"] = {
-                            "name": "probe",
-                            "schema": {
-                                "type": "object",
-                                "properties": {"ok": {"type": "boolean"}},
-                                "required": ["ok"],
-                                "additionalProperties": False,
-                            },
-                            "strict": True,
-                        }
-                    status, _, body = await _post(
-                        client,
-                        url,
-                        {"model": model, "max_tokens": 256, "messages": _PING,
-                         "response_format": rf, "stream": False},
-                        headers,
-                    )
-                    if status == 200:
-                        try:
-                            parsed = json.loads(_first_text(body or ""))
-                            if parsed.get("ok") is True:
-                                level = mode
-                                break
-                        except (ValueError, TypeError, AttributeError):
-                            pass
-                except Exception:
-                    continue
-            caps["structured_output"] = level
-            notes.append(f"结构化输出支持等级：{level}")
+        level = "prompt"
+        for mode in ("json_schema", "json_object"):
+            try:
+                rf: dict[str, Any] = {"type": mode}
+                if mode == "json_schema":
+                    rf["json_schema"] = {
+                        "name": "probe",
+                        "schema": {
+                            "type": "object",
+                            "properties": {"ok": {"type": "boolean"}},
+                            "required": ["ok"],
+                            "additionalProperties": False,
+                        },
+                        "strict": True,
+                    }
+                status, _, body = await _post(
+                    client,
+                    url,
+                    {"model": model, "max_tokens": 256, "messages": _PING,
+                     "response_format": rf, "stream": False},
+                    headers,
+                )
+                if status == 200:
+                    try:
+                        parsed = json.loads(_first_text(body or ""))
+                        if parsed.get("ok") is True:
+                            level = mode
+                            break
+                    except (ValueError, TypeError, AttributeError):
+                        pass
+            except Exception:
+                continue
+        caps["structured_output"] = level
+        notes.append(f"结构化输出支持等级：{level}")
 
     caps["probed_at"] = __import__("datetime").datetime.now(
         __import__("datetime").timezone.utc
