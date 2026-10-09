@@ -88,7 +88,6 @@ def character_role_tags(profiles: str, bible: dict) -> dict[str, str]:
         if not isinstance(character, dict) or not isinstance(character.get("name"), str):
             continue
         name = character["name"].strip()
-        tag = character.get("tag")
         role = character.get("roleType")
         if name and role == "main":
             tags[name] = "主角"
