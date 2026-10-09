@@ -70,9 +70,9 @@ mobi==0.4.1
 beautifulsoup4==4.15.0
 
 # ─── Agent 框架（ReACT 工具循环 / 结构化输出，替代手写文本协议） ─
-# pydantic-ai V2（2026-06 GA）：capabilities/harness 原语，支持 OpenAI 兼容端点 + Anthropic
+# pydantic-ai V2（2026-06 GA）：capabilities/harness 原语，支持 OpenAI 兼容端点
 # 锁版本：2.x 小版本会改事件形状（如 FunctionToolResultEvent 字段），升级需跑 e2e 契约测试
-pydantic-ai==2.43.0
+pydantic-ai-slim[openai]==2.43.0
 
 # ─── 图算法（层级重建的 Edmonds 求解器）────────────────────
 # edmonds_resolver.py 在**模块级** import networkx（用 maximum_spanning_arborescence）。
