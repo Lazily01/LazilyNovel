@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from src.infra.anthropic_client import AnthropicClient
     from src.infra.openai_client import OpenAICompatibleClient
 
 logger = logging.getLogger(__name__)
@@ -62,6 +61,10 @@ class LLMParseError(LLMError):
     """Raised when JSON parsing of LLM response fails."""
 
 
+class LLMOutputTruncatedError(LLMError):
+    """Structured output reached the provider limit and cannot be trusted."""
+
+
 def _strip_thinking(text: str) -> str:
     """Strip <think>...</think> blocks, including unclosed ones (truncated responses)."""
     # First strip closed <think>...</think> blocks
@@ -71,7 +74,7 @@ def _strip_thinking(text: str) -> str:
     return result
 
 
-def _extract_json(text: str) -> dict:
+def _extract_json(text: str, *, allow_repair: bool = True) -> dict:
     """Try to extract JSON from text that may contain markdown fences or extra text."""
     # Strip <think>...</think> blocks (reasoning/thinking mode output from some LLMs)
     cleaned = _strip_thinking(text)
@@ -82,6 +85,18 @@ def _extract_json(text: str) -> dict:
         return json.loads(cleaned)
     except json.JSONDecodeError:
         pass
+
+    if not allow_repair:
+        # Decode the first top-level object, never salvage an inner array from
+        # an incomplete outer object (that can turn a character into a fact).
+        start = re.search(r"[\{\[]", cleaned)
+        if start:
+            try:
+                value, _ = json.JSONDecoder().raw_decode(cleaned[start.start():])
+                return value
+            except json.JSONDecodeError:
+                pass
+        raise LLMParseError("Incomplete or invalid structured JSON response")
 
     # Try to find JSON object {...} or array [{...}]
     for pattern in (r"\{[\s\S]*\}", r"\[[\s\S]*\]"):
@@ -100,7 +115,7 @@ def _extract_json(text: str) -> dict:
 
     # Try to repair truncated JSON (output hit max_tokens limit)
     # Find the last valid JSON object by progressively closing brackets
-    if cleaned.startswith("{") or cleaned.startswith("["):
+    if allow_repair and (cleaned.startswith("{") or cleaned.startswith("[")):
         repair_text = cleaned
         for attempt in range(10):
             # Count unclosed brackets and try to close them
@@ -151,7 +166,7 @@ def _extract_json(text: str) -> dict:
 
 
 # Module-level singleton
-_client: OpenAICompatibleClient | AnthropicClient | None = None
+_client: OpenAICompatibleClient | None = None
 _client_endpoint_id: int | None = None
 _client_thinking_budget: int | None = None
 
@@ -168,7 +183,7 @@ def invalidate_llm_client() -> None:
     _client_thinking_budget = None
 
 
-def get_llm_client() -> OpenAICompatibleClient | AnthropicClient:
+def get_llm_client() -> OpenAICompatibleClient:
     """Return LLM client configured from the main app's active text endpoint.
 
     主应用切换激活端点后（endpoint id 变化），下一次取自动重建 client。
@@ -197,18 +212,9 @@ def get_llm_client() -> OpenAICompatibleClient | AnthropicClient:
 
 
 def _construct(cfg: dict, thinking_budget: int):
-    """按端点配置造一个客户端（协议分支只此一处）。"""
-    if cfg["protocol"] == "anthropic":
-        from src.infra.anthropic_client import AnthropicClient
-
-        return AnthropicClient(
-            base_url=cfg["base_url"],
-            api_key=cfg["api_key"],
-            model=cfg["model"],
-            thinking_budget=thinking_budget,
-            max_output_tokens=cfg.get("max_output_tokens"),
-            capabilities=cfg.get("capabilities"),
-        )
+    """按 OpenAI 兼容端点配置构造客户端。"""
+    if cfg.get("protocol", "openai") != "openai":
+        raise ValueError("仅支持 OpenAI 兼容格式，请重新配置端点")
     from src.infra.openai_client import OpenAICompatibleClient
 
     return OpenAICompatibleClient(
@@ -217,6 +223,7 @@ def _construct(cfg: dict, thinking_budget: int):
         model=cfg["model"],
         max_output_tokens=cfg.get("max_output_tokens"),
         capabilities=cfg.get("capabilities"),
+        thinking_budget=thinking_budget,
     )
 
 

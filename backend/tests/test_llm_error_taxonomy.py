@@ -52,72 +52,8 @@ def test_thinking_rejection_detection():
 # ─── text_model：敏感词 400 不再剥参重试 ────────────────
 
 
-@pytest.mark.asyncio
-async def test_anthropic_stream_content_blocked_raises_without_retry(monkeypatch):
-    """内容审核 400 必须 0 次重试直接抛人话错误（回归 2026-09 误判事故）。"""
-    from app.services import text_model
-
-    calls = {"n": 0}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls["n"] += 1
-        return httpx.Response(
-            400,
-            json={"error": {"code": "SensitiveContentDetected",
-                            "message": "input may contain sensitive information"}},
-        )
-
-    cfg = text_model.TextModelConfig(
-        api_key="k", base_url="https://example.invalid", model="m", protocol="anthropic",
-    )
-    payload = {"model": "m", "messages": [{"role": "user", "content": "x"}],
-               "thinking": {"type": "enabled", "budget_tokens": 2048}, "max_tokens": 8000}
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        text_model.httpx, "AsyncClient",
-        lambda *a, **kw: real_client(transport=httpx.MockTransport(handler)),
-    )
-
-    with pytest.raises(text_model.UpstreamError) as ei:
-        async for _ in text_model._stream_anthropic_messages(payload, cfg):
-            pass
-
-    assert calls["n"] == 1, "内容审核 400 不应触发任何重试"
-    assert "敏感" in str(ei.value) or "审核" in str(ei.value)
 
 
-@pytest.mark.asyncio
-async def test_anthropic_stream_thinking_rejection_still_retries(monkeypatch):
-    """thinking 参数被拒时保留剥参重试行为（既有兼容）。"""
-    from app.services import text_model
-
-    attempts: list[dict] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content)
-        attempts.append(body)
-        if "thinking" in body:
-            return httpx.Response(400, json={"error": {"message": "Unknown parameter: thinking"}})
-        sse = (
-            'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"}}\n\n'
-            'data: {"type":"message_stop"}\n\n'
-        )
-        return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
-
-    cfg = text_model.TextModelConfig(
-        api_key="k", base_url="https://example.invalid", model="m", protocol="anthropic",
-    )
-    payload = {"model": "m", "messages": [{"role": "user", "content": "x"}],
-               "thinking": {"type": "enabled", "budget_tokens": 2048}, "max_tokens": 8000}
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        text_model.httpx, "AsyncClient",
-        lambda *a, **kw: real_client(transport=httpx.MockTransport(handler)),
-    )
-
-    chunks = [c async for c in text_model._stream_anthropic_messages(payload, cfg)]
-    assert chunks == ["ok"]
-    assert len(attempts) == 2 and "thinking" not in attempts[-1]
 
 
 # ─── safe_sse：异常 → error 事件契约 ───────────────────

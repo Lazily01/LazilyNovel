@@ -92,7 +92,7 @@ def extract_error_reason(body_text: str, limit: int = 200) -> str:
     为什么不能直接回显响应体：端点的 base_url 由用户填写，可以是任意地址。
     把原始响应体塞进 API 错误信息，等于给 SSRF 探测开了一条读取通道——把
     base_url 指向内网服务，错误信息里就带回了内网返回的 HTML/纯文本/元数据。
-    真实上游网关（OpenAI/Anthropic/DeepSeek/各类中转）的报错原因都在 JSON 的
+    真实上游网关（OpenAI/DeepSeek/各类中转）的报错原因都在 JSON 的
     message/code/detail 字段里，取这个足够定位问题；取不到就返回空串，
     由调用方只报状态码。诊断所需的完整响应体请写服务端日志。
     """

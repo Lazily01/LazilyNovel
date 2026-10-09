@@ -75,6 +75,9 @@ def set_task_model(
     else:
         db.add(UserTaskModel(user_id=user.id, task=body.task, endpoint_id=body.endpoint_id))
     db.commit()
+    if body.task == "analysis":
+        from app.routers.llm_endpoints import _invalidate_analyzer_llm
+        _invalidate_analyzer_llm()
     return TaskModelOut(
         task=body.task,
         label=TASK_LABELS[body.task],

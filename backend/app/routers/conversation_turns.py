@@ -52,11 +52,19 @@ async def start_turn(
     user: User = Depends(get_current_user),
 ):
     """Accept once, then run independently of this HTTP request."""
-    _owned_conversation(conversation_id, db, user)
+    conv = _owned_conversation(conversation_id, db, user)
+    if body.chapter_number is not None:
+        from shared.models.chapter import Chapter
+        if db.query(Chapter.id).filter_by(story_id=conv.story_id, chapter_number=body.chapter_number).first() is None:
+            raise NotFound("当前章节不存在")
+    if body.endpoint_id is not None:
+        from app.deps import get_text_config_for_task
+        get_text_config_for_task(user, db, endpoint_id=body.endpoint_id)
     turn, created = conversation_turns.create_turn(
         conversation_id=conversation_id, user_id=user.id,
         request_id=str(body.request_id), content=body.content,
-        quote=body.quote, chapter_context=body.chapter_context,
+        quote=body.quote, chapter_context=body.chapter_context, endpoint_id=body.endpoint_id,
+        chapter_number=body.chapter_number,
     )
     if created:
         conversation_turns.launch_turn(turn.id)

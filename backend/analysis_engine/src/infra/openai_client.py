@@ -10,159 +10,9 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from src.infra.llm_client import LLMError, LLMTimeoutError, LlmUsage, _extract_json, _record_analysis_usage
+from src.infra.llm_client import LLMError, LLMTimeoutError, LLMOutputTruncatedError, LlmUsage, _extract_json, _record_analysis_usage
 
 logger = logging.getLogger(__name__)
-
-
-def _repair_truncated_json(text: str) -> str:
-    """Attempt to repair truncated JSON by closing open brackets/braces.
-
-    When the API hits max_tokens, the JSON output is cut mid-stream.
-    Strategy: find the last position that ends a complete JSON value at the
-    array/object element level (i.e. after `}`, `]`, a quoted string value,
-    number, true/false/null that follows a `:`), trim there, close brackets.
-    """
-    text = text.rstrip()
-
-    # Scan the string to find "safe cut points" — positions after which we
-    # could trim and still have all preceding elements be complete.
-    # A safe cut point is right after a complete value that is an element in
-    # an array or the value side of a key-value pair in an object.
-    safe_cuts: list[int] = []
-    stack: list[str] = []  # '{' or '['
-    in_string = False
-    escape = False
-    after_colon = False  # True when we've seen ':' and awaiting value
-
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if escape:
-            escape = False
-            i += 1
-            continue
-        if ch == "\\" and in_string:
-            escape = True
-            i += 1
-            continue
-        if ch == '"':
-            if in_string:
-                in_string = False
-                if after_colon or (stack and stack[-1] == "["):
-                    safe_cuts.append(i + 1)
-                    after_colon = False
-            else:
-                in_string = True
-            i += 1
-            continue
-        if in_string:
-            i += 1
-            continue
-
-        # Skip whitespace outside strings
-        if ch in (" ", "\n", "\r", "\t"):
-            i += 1
-            continue
-
-        if ch in ("{", "["):
-            stack.append(ch)
-            after_colon = False
-        elif ch == "}":
-            if stack and stack[-1] == "{":
-                stack.pop()
-            safe_cuts.append(i + 1)
-            after_colon = False
-        elif ch == "]":
-            if stack and stack[-1] == "[":
-                stack.pop()
-            safe_cuts.append(i + 1)
-            after_colon = False
-        elif ch == ":":
-            after_colon = True
-        elif ch == ",":
-            after_colon = False
-        elif after_colon or (stack and stack[-1] == "["):
-            # Numbers, true, false, null
-            j = i
-            while j < len(text) and text[j] not in (",", "}", "]", " ", "\n", "\r", "\t"):
-                j += 1
-            safe_cuts.append(j)
-            after_colon = False
-            i = j
-            continue
-        i += 1
-
-    # Pick the last safe cut point
-    if safe_cuts:
-        text = text[:safe_cuts[-1]]
-
-    # Remove trailing comma
-    text = text.rstrip().rstrip(",")
-
-    # Remove trailing incomplete primitive values (e.g. "fal" from "false")
-    # by checking if text ends with a non-quoted non-bracket token
-    stripped = text.rstrip()
-    if stripped and stripped[-1] not in ('"', '}', ']', '{', '['):
-        # Might be a truncated number/literal — check if it's valid
-        # Find start of the trailing token
-        j = len(stripped) - 1
-        while j > 0 and stripped[j - 1] not in (':', ',', '[', '{', ' ', '\n'):
-            j -= 1
-        trailing = stripped[j:]
-        # Valid primitives: true, false, null, or a complete number
-        valid_primitives = {"true", "false", "null"}
-        try:
-            float(trailing)
-            is_valid = True
-        except ValueError:
-            is_valid = trailing in valid_primitives
-        if not is_valid:
-            # Remove the incomplete primitive and the preceding ':'
-            text = stripped[:j].rstrip().rstrip(":").rstrip().rstrip(",")
-
-    # Remove trailing orphaned key (key without value)
-    # Patterns: ..., "key" or ..., "key": or ...{"key" or ...{"key":
-    import re
-    # Remove ,"key": or ,"key" at end
-    text = re.sub(r',\s*"[^"]*"\s*:?\s*$', '', text)
-    # Remove orphaned key right after opening brace: {"key": → {
-    text = re.sub(r'(\{)\s*"[^"]*"\s*:?\s*$', r'\1', text)
-    text = text.rstrip().rstrip(",")
-
-    # Re-scan to find unclosed brackets
-    stack = []
-    in_string = False
-    escape = False
-    for ch in text:
-        if escape:
-            escape = False
-            continue
-        if ch == "\\" and in_string:
-            escape = True
-            continue
-        if ch == '"':
-            in_string = not in_string
-            continue
-        if in_string:
-            continue
-        if ch in ("{", "["):
-            stack.append(ch)
-        elif ch == "}":
-            if stack and stack[-1] == "{":
-                stack.pop()
-        elif ch == "]":
-            if stack and stack[-1] == "[":
-                stack.pop()
-
-    closers = ""
-    for opener in reversed(stack):
-        closers += "]" if opener == "[" else "}"
-
-    repaired = text + closers
-    logger.info("Repaired truncated JSON: trimmed to %d chars, added %d closers",
-                len(text), len(closers))
-    return repaired
 
 
 # Cloud APIs can handle parallel requests — allow up to 3 concurrent calls.
@@ -187,13 +37,17 @@ class OpenAICompatibleClient:
         model: str,
         max_output_tokens: int | None = None,
         capabilities: dict | None = None,
+        thinking_budget: int | None = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
         # 端点探测出的能力数据（llm_endpoints.capabilities），未探测按 base_url 猜测
         self.capabilities = capabilities
-        # 与 AnthropicClient 同源的上限钳制（OpenAI 兼容端点大多宽容，但严格
+        self.thinking_budget = thinking_budget
+        self._thinking_rejected = False
+        self._reasoning_reserve_tokens = 0
+        # 输出上限钳制（OpenAI 兼容端点大多宽容，但严格
         # 实现（vLLM/部分网关）对超限 max_tokens 同样 400）
         from shared.constants import DEFAULT_MAX_OUTPUT_TOKENS_CAP
         self.max_output_tokens = max_output_tokens or DEFAULT_MAX_OUTPUT_TOKENS_CAP
@@ -202,6 +56,8 @@ class OpenAICompatibleClient:
         """读服务商 quirk：capabilities 数据优先，回退 base_url 猜测（shared/llm/quirks）。"""
         from shared.llm.quirks import resolve_quirk
 
+        if key == "disable_thinking" and self._thinking_rejected:
+            return False
         return resolve_quirk(self.capabilities, self.base_url, key)
 
     def _headers(self) -> dict[str, str]:
@@ -214,7 +70,7 @@ class OpenAICompatibleClient:
         """Create httpx client honoring system proxy env vars.
 
         trust_env=True is required for users in geo-restricted regions who
-        reach Anthropic/OpenAI via Clash/V2Ray. If proxy is down, requests
+        reach OpenAI-compatible services via Clash/V2Ray. If proxy is down, requests
         fail with a clear ConnectError (preferable to silent 403 geo-block).
         """
         return httpx.AsyncClient(trust_env=True, timeout=timeout)
@@ -231,6 +87,7 @@ class OpenAICompatibleClient:
         max_tokens: int = 4096,
         timeout: int = 120,
         num_ctx: int | None = None,  # ignored, Ollama-only
+        _reasoning_retry: bool = True,
     ) -> tuple[str | dict, LlmUsage]:
         """Call OpenAI-compatible chat completions API.
 
@@ -244,7 +101,8 @@ class OpenAICompatibleClient:
             {"role": "user", "content": prompt},
         ]
         # Cap max_tokens to provider limit（capabilities 数据优先，回退服务商猜测）
-        effective_max = max_tokens
+        thinking_room = self.thinking_budget if self.thinking_budget and self.thinking_budget > 0 else 0
+        effective_max = max_tokens + thinking_room + self._reasoning_reserve_tokens
         provider_cap = self._quirk("max_output_tokens")
         if provider_cap:
             effective_max = min(effective_max, int(provider_cap))
@@ -263,7 +121,7 @@ class OpenAICompatibleClient:
                 payload["response_format"] = {"type": "json_object"}
 
         # 火山方舟 doubao seed 系列默认深度思考，先想后答极慢。关闭 thinking 提速
-        if self._quirk("disable_thinking"):
+        if self._quirk("disable_thinking") and not thinking_room:
             payload["thinking"] = {"type": "disabled"}
 
         started_at = time.monotonic()
@@ -279,45 +137,73 @@ class OpenAICompatibleClient:
                         json=payload,
                         headers=self._headers(),
                     )
+                    # OpenAI 兼容中转站可接多家模型，不能把主机能力当成模型能力。
+                    # 仅对明确拒绝 thinking:disabled 的 400 移除此可选参数重试一次。
+                    error_text = resp.text.lower() if resp.status_code == 400 else ""
+                    if "thinking" in payload and "thinking" in error_text and "disabled" in error_text and "not supported" in error_text:
+                        _record_analysis_usage("openai", self.model, LlmUsage(), started_at, success=False,
+                                               error="Provider rejected optional thinking parameter")
+                        self._thinking_rejected = True
+                        payload.pop("thinking")
+                        resp = await client.post(
+                            f"{self.base_url}/chat/completions", json=payload, headers=self._headers(),
+                        )
                     resp.raise_for_status()
             except httpx.TimeoutException as exc:
+                _record_analysis_usage("openai", self.model, LlmUsage(), started_at, success=False, error=type(exc).__name__)
                 raise LLMTimeoutError(
                     f"Cloud API request timed out after {timeout}s"
                 ) from exc
             except httpx.HTTPStatusError as exc:
+                _record_analysis_usage("openai", self.model, LlmUsage(), started_at, success=False,
+                                       error=f"HTTP {exc.response.status_code}")
                 raise LLMError(
                     f"Cloud API HTTP error {exc.response.status_code}: "
                     f"{exc.response.text[:300]}"
                 ) from exc
+            except httpx.RequestError as exc:
+                _record_analysis_usage("openai", self.model, LlmUsage(), started_at, success=False, error=type(exc).__name__)
+                raise
 
-        data = resp.json()
-        choices = data.get("choices", [])
-        if not choices:
-            raise LLMError("Empty choices in cloud API response")
-
-        choice = choices[0]
-        content: str = choice.get("message", {}).get("content", "")
-        if not content:
-            raise LLMError("Empty content in cloud API response")
-
-        finish_reason = choice.get("finish_reason", "")
-
-        # Parse token usage from OpenAI-compatible response
-        usage_data = data.get("usage", {})
-        usage = LlmUsage(
-            prompt_tokens=usage_data.get("prompt_tokens", 0),
-            completion_tokens=usage_data.get("completion_tokens", 0),
-            total_tokens=usage_data.get("total_tokens", 0),
-        )
-
+        usage = LlmUsage()
         try:
+            data = resp.json()
+            usage_data = data.get("usage") or {}
+            usage = LlmUsage(
+                prompt_tokens=usage_data.get("prompt_tokens", 0),
+                completion_tokens=usage_data.get("completion_tokens", 0),
+                total_tokens=usage_data.get("total_tokens", 0),
+            )
+            choices = data.get("choices") or []
+            if not choices:
+                raise LLMError("Empty choices in cloud API response")
+            choice = choices[0]
+            message = choice.get("message") or {}
+            content = message.get("content") or ""
+            from src.extraction.diagnostics import record
+            record("transport.content", content, model=self.model,
+                   finish_reason=choice.get("finish_reason", ""))
+            finish_reason = choice.get("finish_reason", "")
+            if finish_reason == "length":
+                # Some relay models cannot disable reasoning. Repeating the
+                # same total budget starves visible JSON on every retry. Only
+                # reserve extra room after observed reasoning consumed it;
+                # keep the caller's bounded retry and the endpoint output cap.
+                details = usage_data.get("completion_tokens_details") or {}
+                reasoning = details.get("reasoning_tokens", 0)
+                if not reasoning and not content and message.get("reasoning_content"):
+                    reasoning = usage.completion_tokens
+                if isinstance(reasoning, int) and reasoning > 0:
+                    self._reasoning_reserve_tokens = max(self._reasoning_reserve_tokens, reasoning)
+            if not content:
+                if finish_reason == "length":
+                    raise LLMOutputTruncatedError("Output budget exhausted before visible content")
+                raise LLMError("Empty content in cloud API response")
             if format is not None:
                 if finish_reason == "length":
-                    logger.warning(
-                        "Cloud API output truncated (finish_reason=length), "
-                        "attempting to repair JSON (%d chars)", len(content),
+                    raise LLMOutputTruncatedError(
+                        "Structured output reached max_tokens; incomplete facts rejected"
                     )
-                    content = _repair_truncated_json(content)
 
                 # Strip <think> blocks that some models emit despite not being requested
                 from src.infra.llm_client import _strip_thinking
@@ -326,11 +212,30 @@ class OpenAICompatibleClient:
                 try:
                     result = json.loads(content)
                 except json.JSONDecodeError:
-                    result = _extract_json(content)
+                    result = _extract_json(content, allow_repair=False)
             else:
                 result = content
         except Exception as exc:
+            # The application ledger already records this call. Expose the
+            # provider's returned usage to the bounded caller retry too, so a
+            # failed structured response is not omitted from extraction totals.
+            exc.usage = usage
             _record_analysis_usage("openai", self.model, usage, started_at, success=False, error=str(exc))
+            next_max = min(max_tokens + thinking_room + self._reasoning_reserve_tokens, self.max_output_tokens)
+            if provider_cap:
+                next_max = min(next_max, int(provider_cap))
+            if (isinstance(exc, LLMOutputTruncatedError) and _reasoning_retry
+                    and self._reasoning_reserve_tokens > 0 and next_max > effective_max):
+                try:
+                    result, retry_usage = await self.generate(system, prompt, format=format,
+                        temperature=temperature, max_tokens=max_tokens, timeout=timeout, _reasoning_retry=False)
+                except Exception as retry_error:
+                    paid_retry = getattr(retry_error, "usage", None) or LlmUsage()
+                    retry_error.usage = LlmUsage(usage.prompt_tokens + paid_retry.prompt_tokens,
+                        usage.completion_tokens + paid_retry.completion_tokens, usage.total_tokens + paid_retry.total_tokens)
+                    raise
+                return result, LlmUsage(usage.prompt_tokens + retry_usage.prompt_tokens,
+                    usage.completion_tokens + retry_usage.completion_tokens, usage.total_tokens + retry_usage.total_tokens)
             raise
         _record_analysis_usage("openai", self.model, usage, started_at)
         return result, usage
@@ -359,7 +264,7 @@ class OpenAICompatibleClient:
             "stream_options": {"include_usage": True},
         }
         # 火山方舟 doubao 深度思考关闭（与 generate 一致）
-        if self._quirk("disable_thinking"):
+        if self._quirk("disable_thinking") and not (self.thinking_budget and self.thinking_budget > 0):
             payload["thinking"] = {"type": "disabled"}
 
         logger.debug("generate_stream() sending request to cloud API (no semaphore)")

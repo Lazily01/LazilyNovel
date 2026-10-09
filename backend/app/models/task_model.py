@@ -18,12 +18,14 @@ TASK_AGENT = "agent"      # AI 对话编排（对话 Agent）
 TASK_BEATS = "beats"      # 节拍卡规划（plan_chapter）
 TASK_WRITE = "write"      # 正文写作（write_chapter）
 TASK_REVISE = "revise"    # 修订打磨（revise_chapter / 机械修订）
+TASK_ANALYSIS = "analysis"
 TASK_CHECK = "check"      # 检测验收（check_chapter / check_appeal）
 
-WRITING_TASKS: tuple[str, ...] = (TASK_AGENT, TASK_BEATS, TASK_WRITE, TASK_REVISE, TASK_CHECK)
+WRITING_TASKS: tuple[str, ...] = (TASK_AGENT, TASK_BEATS, TASK_WRITE, TASK_REVISE, TASK_CHECK, TASK_ANALYSIS)
 
 TASK_LABELS: dict[str, str] = {
     TASK_AGENT: "AI 对话",
+    TASK_ANALYSIS: "图书分析 / 记忆提取",
     TASK_BEATS: "节拍规划",
     TASK_WRITE: "正文写作",
     TASK_REVISE: "修订打磨",

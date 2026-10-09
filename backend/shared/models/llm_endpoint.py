@@ -2,7 +2,7 @@
 
 设计：
 - 一行 = 一个端点（kind=text/image/embedding）
-- protocol 区分接口协议：openai（/chat/completions 兼容）或 anthropic（/v1/messages 原生）
+- protocol 固定为 openai（/chat/completions 兼容）
 - 每个用户每个 kind 同时只能有一个 is_active=true（业务层保证，DB 不加部分唯一索引以兼容 SQLite）
 - 端点之间互不干扰，用户随时切换激活
 """
@@ -12,7 +12,7 @@ import datetime
 import enum
 
 from sqlalchemy import JSON, Boolean, DateTime, Enum, ForeignKey, Index, Integer, LargeBinary, String, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from shared.database import Base
 
@@ -21,6 +21,18 @@ class LLMEndpointKind(str, enum.Enum):
     text = "text"
     image = "image"
     embedding = "embedding"
+
+
+class LLMService(Base):
+    """一份服务连接；同类型模型共享地址与密钥。"""
+    __tablename__ = "llm_services"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    kind: Mapped[str] = mapped_column(String(20))
+    base_url: Mapped[str] = mapped_column(String(255))
+    api_key_enc: Mapped[bytes] = mapped_column(LargeBinary)
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
 
 class LLMEndpoint(Base):
@@ -38,14 +50,38 @@ class LLMEndpoint(Base):
     )
 
     name: Mapped[str] = mapped_column(String(60), nullable=False)
-    base_url: Mapped[str] = mapped_column(String(255), nullable=False)
+    legacy_base_url: Mapped[str] = mapped_column("base_url", String(255), nullable=False, default="")
     model: Mapped[str] = mapped_column(String(120), nullable=False)
-    api_key_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    legacy_api_key_enc: Mapped[bytes] = mapped_column("api_key_enc", LargeBinary, nullable=False, default=b"")
+
+    service_id: Mapped[int | None] = mapped_column(ForeignKey("llm_services.id", ondelete="RESTRICT"), nullable=True, index=True)
+    service: Mapped[LLMService | None] = relationship(lazy="joined")
+
+    @property
+    def base_url(self) -> str:
+        return self.service.base_url if self.service else self.legacy_base_url
+
+    @base_url.setter
+    def base_url(self, value: str) -> None:
+        if self.service:
+            self.service.base_url = value
+        else:
+            self.legacy_base_url = value
+
+    @property
+    def api_key_enc(self) -> bytes:
+        return self.service.api_key_enc if self.service else self.legacy_api_key_enc
+
+    @api_key_enc.setter
+    def api_key_enc(self, value: bytes) -> None:
+        if self.service:
+            self.service.api_key_enc = value
+        else:
+            self.legacy_api_key_enc = value
 
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
-    # 接口协议：openai = /chat/completions 兼容；anthropic = /v1/messages 原生
     protocol: Mapped[str] = mapped_column(
         String(20), nullable=False, default="openai", server_default="openai"
     )

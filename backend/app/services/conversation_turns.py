@@ -84,7 +84,8 @@ def latest_turn(conversation_id: int, user_id: int) -> ConversationTurn | None:
 
 def create_turn(
     *, conversation_id: int, user_id: int, request_id: str,
-    content: str, quote: str | None, chapter_context: str | None,
+    content: str, quote: str | None, chapter_context: str | None, endpoint_id: int | None = None,
+    chapter_number: int | None = None,
 ) -> tuple[ConversationTurn, bool]:
     """One accepted request ID starts at most one worker, even across workers."""
     with SessionLocal() as db:
@@ -92,7 +93,7 @@ def create_turn(
             conversation_id=conversation_id, request_id=request_id,
         ).first()
         if existing is not None:
-            if (existing.content, existing.quote, existing.chapter_context) != (content, quote, chapter_context):
+            if (existing.content, existing.quote, existing.chapter_context, existing.endpoint_id, existing.chapter_number) != (content, quote, chapter_context, endpoint_id, chapter_number):
                 raise Conflict("相同请求 ID 的内容不一致")
             db.expunge(existing)
             return existing, False
@@ -100,7 +101,7 @@ def create_turn(
         turn = ConversationTurn(
             conversation_id=conversation_id, user_id=user_id,
             request_id=request_id, content=content, quote=quote,
-            chapter_context=chapter_context, status="pending",
+            chapter_context=chapter_context, endpoint_id=endpoint_id, chapter_number=chapter_number, status="pending",
         )
         db.add(turn)
         try:
@@ -111,7 +112,7 @@ def create_turn(
                 conversation_id=conversation_id, request_id=request_id,
             ).first()
             if duplicate is not None:
-                if (duplicate.content, duplicate.quote, duplicate.chapter_context) != (content, quote, chapter_context):
+                if (duplicate.content, duplicate.quote, duplicate.chapter_context, duplicate.endpoint_id, duplicate.chapter_number) != (content, quote, chapter_context, endpoint_id, chapter_number):
                     raise Conflict("相同请求 ID 的内容不一致") from exc
                 db.expunge(duplicate)
                 return duplicate, False
@@ -264,7 +265,8 @@ async def run_turn(turn_id: int) -> None:
                 turn.conversation_id,
                 ChatSendIn(
                     content=turn.content, quote=turn.quote,
-                    chapter_context=turn.chapter_context,
+                    chapter_context=turn.chapter_context, endpoint_id=turn.endpoint_id,
+                    chapter_number=turn.chapter_number,
                 ),
                 request=None, db=db, user=user,
             )
@@ -285,6 +287,9 @@ async def run_turn(turn_id: int) -> None:
                     tool = {"message": str(data)}
                 if tool.get("name") == "write_chapter" and tool.get("status") == "start":
                     chapter_preview = ""
+                draft = tool.get("draft")
+                if isinstance(draft, dict) and isinstance(draft.get("text"), str):
+                    chapter_preview = draft["text"]
                 tool_events.append(tool)
             elif kind == "done":
                 try:
