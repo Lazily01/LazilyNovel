@@ -216,6 +216,7 @@ def test_replace_and_revision_restore_schedule_after_committed_content(story_id,
     from app.schemas.chapter import ChapterReplaceIn
 
     saved: list[str] = []
+    synced: list[tuple[int, int, str]] = []
 
     def capture_committed_content(ident):
         assert ident == story_id
@@ -224,6 +225,14 @@ def test_replace_and_revision_restore_schedule_after_committed_content(story_id,
             saved.append(chapter.novel_content or "")
 
     monkeypatch.setattr(routes, "_schedule_blueprint_progress", capture_committed_content)
+    def capture_facts(ident, chapter_number):
+        with database.SessionLocal() as check_db:
+            chapter = check_db.query(Chapter).filter_by(
+                story_id=ident, chapter_number=chapter_number,
+            ).one()
+            synced.append((ident, chapter_number, chapter.novel_content))
+
+    monkeypatch.setattr(routes, "_schedule_chapter_facts", capture_facts)
     with database.SessionLocal() as db:
         chapter = db.query(Chapter).filter_by(story_id=story_id, chapter_number=1).one()
         restored = ChapterRevision(chapter_id=chapter.id, novel_content="<p>历史正文。</p>", word_count=5)
@@ -243,6 +252,7 @@ def test_replace_and_revision_restore_schedule_after_committed_content(story_id,
         chapter = db.get(Chapter, chapter_id)
         routes.restore_revision(revision_id, chapter, db)
     assert saved == ["<p>阿青看见新钟。</p>", "<p>历史正文。</p>"]
+    assert synced == [(story_id, 1, text) for text in saved]
 
 
 @pytest.mark.asyncio

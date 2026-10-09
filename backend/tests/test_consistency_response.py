@@ -119,6 +119,63 @@ async def test_missing_exact_evidence_is_uncertain_not_confirmed(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("verdict", ["confirmed", "compatible", "uncertain"])
+async def test_invalid_evidence_gets_one_literal_repair_then_independent_verdict(monkeypatch, verdict):
+    import json
+    body = "沈宁记得亲眼看到来客进了仓库。" * 4
+    world = "她当晚只在值班室看了仓库录像，并未到仓库现场。"
+
+    class Model:
+        calls = []
+
+        async def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            if len(self.calls) == 1:
+                return json.dumps([{"sentence": "沈宁记得亲眼看到来客进了仓库。", "issue": "录像观察被改为亲眼现场", "evidence": "第二章说她只是看录像（不是现场）"}], ensure_ascii=False), None
+            if len(self.calls) == 2:
+                return json.dumps([{"index": 0, "evidence": world}], ensure_ascii=False), None
+            return json.dumps([{"index": 0, "verdict": verdict, "reason": "核对观察来源"}], ensure_ascii=False), None
+
+    model = Model()
+    monkeypatch.setattr(consistency_service, "get_llm_client", lambda: model)
+    findings = await consistency_service.check_chapter_consistency(body, world)
+    assert len(model.calls) == 3
+    assert "原句" in model.calls[1]["prompt"]
+    if verdict == "compatible":
+        assert findings == []
+    else:
+        assert len(findings) == 1 and findings[0]["status"] == verdict
+        assert findings[0]["evidence"] == world
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repair", [
+    [{"index": True, "evidence": "她在家。"}],
+    [{"index": 9, "evidence": "她在家。"}],
+    [{"index": 0, "evidence": "她在家。", "confirmed": True}],
+    [{"index": 0, "evidence": "凭空编造的句子。"}],
+])
+async def test_literal_repair_cannot_confirm_or_retarget_a_finding(monkeypatch, repair):
+    import json
+    body = "她声称在仓库看到了来客。" * 5
+
+    class Model:
+        calls = 0
+
+        async def generate(self, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return json.dumps([{"sentence": "她声称在仓库看到了来客。", "issue": "来源冲突", "evidence": "前文明确写在家"}], ensure_ascii=False), None
+            return json.dumps(repair, ensure_ascii=False), None
+
+    model = Model()
+    monkeypatch.setattr(consistency_service, "get_llm_client", lambda: model)
+    result = await consistency_service.check_chapter_consistency(body, "她在家。")
+    assert model.calls == 2 and result[0]["status"] == "uncertain"
+    assert "未找到" in result[0]["verification_note"]
+
+
+@pytest.mark.asyncio
 async def test_exact_evidence_still_needs_explicit_entailment_verdict(monkeypatch):
     import json
 
@@ -145,6 +202,53 @@ async def test_exact_evidence_still_needs_explicit_entailment_verdict(monkeypatc
     assert len(findings) == 1
     assert findings[0]["status"] == "confirmed"
     assert findings[0]["evidence"] == world
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prior,new_sentence,verdict", [
+    ("宁岚昨夜穿着睡袍。", "次日下午，宁岚穿好外套走向校门。", "compatible"),
+    ("宁岚刚才紧张地拽着衣角。", "得知孩子已平安脱险，宁岚松开衣角，舒了口气。", "compatible"),
+    ("薛安骨折，不能下地。", "治疗三个月后医生拆掉石膏，薛安慢慢走到院里。", "compatible"),
+    ("薛安被羁押在看守所。", "判决撤销后，薛安办完释放手续走出看守所。", "compatible"),
+    ("薛安重伤卧床，不能下地。", "当天，薛安独自搬起石磨，跑上山坡。", "confirmed"),
+    ("薛安仍被羁押在看守所。", "天刚亮，薛安独自驾车离开城门。", "confirmed"),
+    ("薛安昨夜已经死亡。", "第二天，薛安照常来到食堂吃饭。", "confirmed"),
+])
+async def test_state_transition_policy_reaches_detector_and_verifier_with_source_context(monkeypatch, prior, new_sentence, verdict):
+    import json
+
+    body = new_sentence + "街上开始有人走动，门边的木椅还是原来的位置。" * 4
+    prompts = []
+
+    class SourceFixtureModel:
+        async def generate(self, **kwargs):
+            prompts.append(kwargs["prompt"])
+            if len(prompts) == 1:
+                return json.dumps([{
+                    "sentence": new_sentence, "evidence": prior,
+                    "issue": "人物状态改变，需要核对时间与转变依据", "severity": "high",
+                }], ensure_ascii=False), None
+            return json.dumps([{
+                "index": 0, "verdict": verdict,
+                "reason": "原文中的过渡成立" if verdict == "compatible" else "原文未提供改变持续处境的依据",
+            }], ensure_ascii=False), None
+
+    monkeypatch.setattr(consistency_service, "get_llm_client", SourceFixtureModel)
+    findings = await consistency_service.check_chapter_consistency(body, prior)
+
+    assert len(prompts) == 2
+    for prompt in prompts:
+        assert new_sentence in prompt
+        assert prior in prompt
+        assert "衣着、动作和临时情绪" in prompt
+        assert "死亡、羁押、重伤" in prompt
+        assert "作者明确的永久规则仍优先" in prompt
+    if verdict == "compatible":
+        assert findings == []
+    else:
+        assert len(findings) == 1
+        assert findings[0]["status"] == "confirmed"
+        assert findings[0]["sentence"] == new_sentence
 
 
 @pytest.mark.asyncio
@@ -178,6 +282,16 @@ def test_world_state_keeps_recent_events_and_relationships():
     assert "事件20" in state
     assert "关系0" not in state
     assert "关系20" in state
+
+
+def test_world_state_keeps_event_source_chapter_and_literal_evidence():
+    evidence = "她请值班员回放，屏幕上那个人走进了仓库。"
+    state = consistency_service._format_world_state([], [], [
+        {"chapter": 2, "summary": "她通过录像看到有人进仓库", "actor": "沈宁", "evidence": evidence},
+    ], [])
+    assert "第2章" in state
+    assert evidence in state
+    assert "原句" in state
 
 
 @pytest.mark.parametrize("raw", ["", "[{\"sentence\": \"原句\"", "not JSON"])
@@ -219,17 +333,20 @@ async def test_world_state_uses_only_prior_written_facts(monkeypatch):
         ),
     ]
 
-    async def entities(_novel_id, *, chapter_end):
+    async def entities(_novel_id, *, chapter_end, verified_only):
         assert chapter_end == 3
+        assert verified_only is True
         return []
 
-    async def foreshadowing(_novel_id, *, include_planned, chapter_end):
+    async def foreshadowing(_novel_id, *, include_planned, chapter_end, verified_only):
         assert include_planned is False
         assert chapter_end == 3
+        assert verified_only is True
         return []
 
-    async def load_facts(_novel_id, *, chapter_end):
+    async def load_facts(_novel_id, *, chapter_end, verified_only):
         assert chapter_end == 3
+        assert verified_only is True
         return facts
 
     monkeypatch.setattr(consistency_service, "get_all_entities", entities)

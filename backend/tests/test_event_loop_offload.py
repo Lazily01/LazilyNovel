@@ -78,8 +78,13 @@ def test_writing_context_still_returns_recent_chapters(seeded):
         assert (story_id, chapter_number) == (1, 2)
         return None
 
+    async def no_corrections(*args, **kwargs):
+        return []
+
     with patch("app.services.memory_facts.get_story_world_state", fake_world_state), \
-         patch("app.services.memory_facts.get_explicit_chapter_presence", unknown_presence):
+         patch("app.services.memory_facts.get_explicit_chapter_presence", unknown_presence), \
+         patch("app.services.memory_facts.get_chapter_memory_fact", unknown_presence), \
+         patch("app.services.memory_facts._load_fact_corrections", no_corrections):
         resp = c.get(f"/api/chapters/{ids['ch2']}/writing-context")
     assert resp.status_code == 200, resp.text
     data = resp.json()
@@ -207,17 +212,15 @@ def test_character_presence_reports_last_appearance(seeded):
 
 
 def test_character_snapshot_finds_latest_context(seeded):
-    """角色现状快照：倒序找命中章 + 摘录前后文。"""
+    """角色现状快照沿用已核实的服务投影，不再猜测名字首次提及的上下文。"""
     c, _ids = seeded
 
-    async def fake_relationships(story_id, name):
-        return []
+    async def fake_snapshot(story_id, name):
+        assert (story_id, name) == (1, "陈默")
+        return {"name": name, "last_chapter": 2, "last_appearance": "陈默在雨后的小巷里等了很久。",
+                "relationships": [], "key_events": [], "pending_foreshadowing": []}
 
-    async def fake_search(story_id, query, num_results=10):
-        return {"edges": []}
-
-    with patch("app.services.memory_facts.get_character_relationships", fake_relationships), \
-         patch("app.services.memory_facts.search_graph", fake_search):
+    with patch("app.services.memory_facts.get_character_snapshot", fake_snapshot):
         resp = c.get("/api/stories/1/character-snapshot", params={"name": "陈默"})
 
     assert resp.status_code == 200, resp.text

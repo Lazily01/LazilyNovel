@@ -24,11 +24,15 @@ async def _get_or_generate_beats(
     from app.services.chapter_writer import generate_chapter_beats
 
     prompt_fields = ("title", "summary", "style_note", "prev_ending", "genre", "audience", "anchors")
+    author_request = (getattr(ctx.deps, "user_message", "") or "").strip()
+    previous_source = info.get("prev_source_excerpt") or ""
     key = (
         ctx.deps.story_id,
         chapter_number,
         (guidance or "").strip(),
         tuple(info[field] for field in prompt_fields),
+        author_request,
+        previous_source,
     )
     item = _BEATS_CACHE.get(key)
     if item and _time.monotonic() - item[0] < _BEATS_TTL:
@@ -40,6 +44,8 @@ async def _get_or_generate_beats(
             chapter_summary=info["summary"],
             style_note=info["style_note"],
             prev_ending=info["prev_ending"],
+            prev_source_excerpt=previous_source,
+            author_request=author_request,
             guidance=guidance,
             genre=info["genre"],
             audience=info["audience"],

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.chapter_contract import ChapterContract, ContractItem
+from app.services.conversation_tools.deps import _ConvDeps
 from app.services.conversation_tools.writing import modes
 from app.services.final_chapter_review import FinalChapterReview, FinalGoal
 from shared.text_stats import count_content_words
@@ -13,7 +14,8 @@ from shared.text_stats import count_content_words
 @pytest.mark.parametrize("check_fails", [False, True])
 @pytest.mark.parametrize("final_chapter", [False, True])
 async def test_semantic_findings_are_reported_without_rewriting_chapter(monkeypatch, check_fails, final_chapter):
-    original = "\n".join(["秦岚在空荡的旧站台上来回走动。"] * 20)
+    original = "秦岚在空荡的旧站台上来回走动。" * 140
+    assert count_content_words(original) == 2100
     saved = {}
 
     async def platform(*_args):
@@ -26,6 +28,8 @@ async def test_semantic_findings_are_reported_without_rewriting_chapter(monkeypa
         return ""
 
     async def write(*_args, **_kwargs):
+        assert _kwargs["author_request"] == "请保留前章清晨时间，写完检查，不自动改稿。"
+        assert _kwargs["prev_source_excerpt"] == "清晨六点四十，秦岚走到旧站。"
         return original
 
     async def world_state(*_args, **kwargs):
@@ -73,12 +77,14 @@ async def test_semantic_findings_are_reported_without_rewriting_chapter(monkeypa
         "anchors": "", "protagonist_name": "秦岚", "key_chapters": (1,),
         "leaf_texts": ["第一章"] if final_chapter else ["第一章", "第二章"],
         "content_version": 0,
+        "prev_source_excerpt": "清晨六点四十，秦岚走到旧站。",
     }
-    ctx = SimpleNamespace(deps=SimpleNamespace(story_id=130, progress=None, cfg_for=lambda _task: None))
+    ctx = SimpleNamespace(deps=_ConvDeps(story_id=130, auto_sync=False,
+        user_message="请保留前章清晨时间，写完检查，不自动改稿。"))
 
     result = await modes._ProseMode().write(ctx, object(), 1, info, "旧站拾票", "")
 
-    assert saved["html"].count("秦岚在空荡的旧站台") == 20
+    assert saved["html"].count("秦岚在空荡的旧站台") == 140
     assert "启发式信号待复核 1 项" in result
     if check_fails:
         assert "语义检查失败，未完成逻辑核对" in result

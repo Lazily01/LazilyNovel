@@ -42,8 +42,14 @@ class _ConvDeps:
     chapter_read_receipts: dict[tuple[int, int], tuple[int, int]] = field(default_factory=dict)
     # 本轮已写过的章节号（同一章一轮只写一次，防「写完再写一遍」）
     turn_written_chapters: list[int] | None = None
+    # 仅正文事务成功提交后登记；尝试写入的占位不能授权读取未来章。
+    turn_committed_chapters: set[int] = field(default_factory=set)
+    # 质量门拒绝正式入库的最佳稿；由工具事件持久化，下一次打开对话可恢复。
+    turn_retained_drafts: dict[int, str] = field(default_factory=dict)
+    turn_draft_reasons: dict[int, str] = field(default_factory=dict)
     # 仅确定性的「写到第 N 章」流水线放宽到 10；普通 agent 仍最多写 5 章。
     turn_write_limit: int = 5
+    chapter_end: int | None = None
 
     def cfg_for(self, task: str) -> TextModelConfig | None:
         """取任务槽位的模型配置，未配置回退默认。"""

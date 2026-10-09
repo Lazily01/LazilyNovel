@@ -74,7 +74,7 @@ async def _prior_item_evidence(story_id: int, chapter_number: int, current_body:
     from src.services.entity_aggregator import _load_chapter_facts
 
     facts = await _load_chapter_facts(
-        str(story_id), chapter_end=chapter_number - 1, last_n=6,
+        str(story_id), chapter_end=chapter_number - 1, last_n=6, verified_only=True,
     )
     names = {
         event.item_name.strip()
@@ -115,7 +115,7 @@ async def _prewrite_item_anchor(story_id: int, chapter_number: int, source: str)
     from src.services.entity_aggregator import _load_chapter_facts
 
     facts = await _load_chapter_facts(
-        str(story_id), chapter_end=chapter_number - 1, last_n=6,
+        str(story_id), chapter_end=chapter_number - 1, last_n=6, verified_only=True,
     )
     events: dict[str, list[tuple[int, str, str]]] = {}
     for fact in facts:
@@ -251,7 +251,10 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
             )
             .first()
         )
-        prev_ending = _html_to_text(prev.novel_content or "")[-1500:] if prev else ""
+        prev_text = _html_to_text(prev.novel_content or "") if prev else ""
+        prev_ending = prev_text[-1500:]
+        prev_excerpt = prev_text if len(prev_text) <= 12000 else prev_text[:6000] + "\n【中段省略】\n" + prev_text[-6000:]
+        prev_content_version = prev.content_version if prev else 0
         # 交付契约的数据源（零 LLM）：蓝图 + 圣经。审计发现很多要求「告诉了写手却不检查」
         # 或「检查了却没告诉」（钩子/禁止提前/出场纪律/视角），契约把两边统一成一份清单。
         from app.services import blueprint_service
@@ -318,7 +321,10 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
 
     from app.services.chapter_contract import build_chapter_contract, key_chapter_numbers
 
-    target_words = await _bible_word_count(ctx.deps.story_id)
+    from ._guard import _requested_word_target
+    target_words = _requested_word_target(ctx.deps.user_message)
+    if target_words is None:
+        target_words = await _bible_word_count(ctx.deps.story_id)
     contract = build_chapter_contract(
         story_id=ctx.deps.story_id,
         chapter_number=chapter_number,
@@ -344,6 +350,8 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         "genre": genre,
         "audience": audience,
         "prev_ending": prev_ending,
+        "prev_source_excerpt": prev_excerpt,
+        "prev_content_version": prev_content_version,
         "protagonist_name": protagonist_name,
         "anchors": anchors,
         "leaf_texts": leaf_texts,

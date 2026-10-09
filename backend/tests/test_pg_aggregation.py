@@ -80,7 +80,9 @@ async def seeded(pg_schema) -> str:
     )
     from src.db.database import async_session
 
-    nid = f"9{uuid.uuid4().hex[:8]}"  # 数字型 id：幻觉守卫按主应用 story_id 校验
+    # This fixture has analyzer rows only. An occasionally all-digit random
+    # hex suffix would select the main-app Story path without a Story seed.
+    nid = f"qa-pg-aggregation-{uuid.uuid4().hex[:8]}"
     async with async_session() as session:
         session.add(AnalyzerNovel(id=nid, title="聚合测试", total_chapters=2))
         await session.flush()

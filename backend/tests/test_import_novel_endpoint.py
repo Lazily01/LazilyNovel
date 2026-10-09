@@ -95,3 +95,29 @@ def test_import_novel_creates_story_tree(client):
         assert chapters[0].title == "第一章 雪夜归人"
     finally:
         db.close()
+
+
+def test_import_bare_arabic_markers_creates_exactly_three_source_chapters(client):
+    bodies = ["甲正文开头。\n甲正文尾句。", "乙正文必须独立。", "丙正文最后一字。"]
+    text = "\n\n".join(f"第{number}章\n{body}" for number, body in enumerate(bodies, 1))
+    response = client.post("/api/stories/import-novel", json={
+        "text": text, "title": "QA纯章号导入", "build_graph": False,
+    })
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    chapters = client.get(f"/api/stories/{payload['id']}/chapters").json()
+    assert payload["chapter_count"] == len(chapters) == 3
+    assert [chapter["chapter_number"] for chapter in chapters] == [1, 2, 3]
+    assert all(chapter["title"] == "" for chapter in chapters)
+    for chapter, expected in zip(chapters, bodies):
+        assert chapter["content_source"] == "import"
+        assert expected.replace("\n", "") in chapter["novel_content"].replace("</p><p>", "")
+
+
+def test_import_marker_without_body_does_not_create_a_fake_book(client):
+    before = client.get("/api/stories").json()
+    response = client.post("/api/stories/import-novel", json={
+        "text": "第1章", "title": "没有正文的章节标签", "build_graph": False,
+    })
+    assert response.status_code == 400
+    assert client.get("/api/stories").json() == before

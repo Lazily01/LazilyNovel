@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.services.conversation_tools.writing import tool_append
+from app.services.conversation_tools.deps import _ConvDeps
 
 
 @pytest.mark.asyncio
@@ -26,7 +27,7 @@ async def test_append_locks_chapter_before_read_modify_write(monkeypatch):
         return result
 
     monkeypatch.setattr(tool_append, "_finish_write", finish)
-    ctx = SimpleNamespace(deps=SimpleNamespace(story_id=9, turn_id=None))
+    ctx = SimpleNamespace(deps=_ConvDeps(story_id=9, turn_id=None, auto_sync=False))
 
     result = await tool_append.append_to_chapter(ctx, 4, "续写")
 

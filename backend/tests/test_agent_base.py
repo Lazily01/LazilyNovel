@@ -25,6 +25,20 @@ class _Out(BaseModel):
     tools_used: list[str] = Field(default_factory=list, description="用过的工具")
 
 
+def test_agent_respects_saved_no_thinking_preference_and_endpoint_output_cap(monkeypatch):
+    from app.services import agent_base
+    from app.services.text_model import TextModelConfig
+    captured = {}
+    monkeypatch.setattr(agent_base, 'build_agent_model', lambda cfg: 'test')
+    monkeypatch.setattr(agent_base, 'Agent', lambda *args, **kwargs: captured.update(kwargs))
+    cfg = TextModelConfig(api_key='test', base_url='https://example.com/v1', model='test',
+        thinking_budget=0, max_output_tokens=4096,
+        capabilities={'disable_thinking': True, 'thinking_enabled_ok': True, 'thinks_by_default': True})
+    agent_base.create_agent(cfg, enable_tool_guard=False, max_tokens=8192)
+    assert captured['model_settings']['max_tokens'] == 4096
+    assert captured['model_settings']['extra_body']['thinking'] == {'type': 'disabled'}
+
+
 async def _tool_lookup(ctx: RunContext, query: str = "") -> str:
     """查询角色信息。"""
     return "角色张三：性格谨慎，动机复仇"

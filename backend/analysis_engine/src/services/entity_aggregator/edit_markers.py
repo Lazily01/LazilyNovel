@@ -4,7 +4,7 @@ from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块�
 from typing import Any
 
 
-async def _apply_edit_markers(profile: Any, novel_id: str) -> Any:
+async def _apply_edit_markers(profile: Any, novel_id: str, *, chapter_end: int | None = None) -> Any:
     """Stamp edit_status/conflict (and per-alias `edited`) from user overrides.
 
     A profile is "edited" when a user override attributed any alias to this
@@ -14,7 +14,7 @@ async def _apply_edit_markers(profile: Any, novel_id: str) -> Any:
     """
     from src.services.alias_resolver import get_alias_conflicts, get_override_targets
 
-    targets = await get_override_targets(novel_id)
+    targets = await get_override_targets(novel_id, chapter_end=chapter_end)
     edited_aliases = targets.get(profile.name, set())
     if not edited_aliases:
         return profile
@@ -25,9 +25,8 @@ async def _apply_edit_markers(profile: Any, novel_id: str) -> Any:
         for ae in aliases:
             if ae.name in edited_aliases:
                 ae.edited = True
-    conflicts = get_alias_conflicts(novel_id)
+    conflicts = get_alias_conflicts(novel_id, chapter_end=chapter_end)
     if conflicts & (edited_aliases | {profile.name}):
         profile.conflict = True
     return profile
-
 

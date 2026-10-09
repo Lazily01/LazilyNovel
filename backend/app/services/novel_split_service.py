@@ -40,7 +40,8 @@ _CHAPTER_PATTERNS = [
     # 序章/楔子/引子/终章/尾声/番外/后记 → 特殊章节
     r"^(?:序章|楔子|引子|前言|终章|尾声|大结局|番外[零一二三四五六七八九十百千万\d]*|后记|完结感言|上架感言)",
     # 第X章 无空格紧随标题 → 日轻/台轻常见
-    r"^第[\s　]*[零一二三四五六七八九十百千万\d]+[\s　]*章(?=\S)",
+    # 无空格章名可带问号，但带句号的叙事句（如“第三章之后，他回家了。”）留在正文。
+    r"^第[\s　]*[零一二三四五六七八九十百千万\d]+[\s　]*章(?=\S)(?!.*。)",
     # 零一二三...（纯中文数字开头的行，很可能是章节标题）
     r"^[零一二三四五六七八九十百千万]{2,}(?:[\s　].*)?$",
 ]
@@ -60,12 +61,6 @@ _BOOK_TITLE_RE = _re.compile(r"《([^》]{1,60})》")
 _AUTHOR_RE = _re.compile(r"(?:作者|著者|作\s*者)\s*[:：]\s*([^\s,，。；;\n]{1,30})")
 # 简介起始标记
 _DESC_MARKERS = ("内容简介", "内容介绍", "简介", "作品简介", "故事简介", "内容梗概")
-# 元信息行特征词（这些行属于书籍信息，不是正文）
-_META_KEYWORDS = (
-    "作者", "著", "下载", "整理", "论坛", "免责声明", "版权", "仅供",
-    "txt", "TXT", "更新", "字数", "分类", "状态", "最新章节", "本书",
-    "声明", "转载", "电子书", "首发", "书友", "扫描", "校对",
-)
 
 
 def _extract_book_metadata(preamble: str) -> dict:
@@ -125,18 +120,25 @@ def _extract_book_metadata(preamble: str) -> dict:
 def _looks_like_metadata(preamble: str) -> bool:
     """判断开头段落是否为书籍元信息（而非真正的序章正文）。
 
-    元信息特征：篇幅短 + 含书名/作者/下载等关键词，没有正常的叙事段落。
+    元信息特征：篇幅短，以独立书名或明确元信息标签开头。
     """
     if not preamble:
         return False
     # 含「序章/楔子」等明确章节词 → 是真序章，不是元信息
     if any(kw in preamble[:50] for kw in ("序章", "楔子", "引子", "前言")):
         return False
-    # 短文本 + 含元信息关键词
+    # 必须以独立书名或明确元信息标签开头；叙事里提到《书名》、
+    # “作者”“本书”不是删除整段正文的依据。不确定时按序章保留。
     if len(preamble) < 600:
-        hits = sum(1 for kw in _META_KEYWORDS if kw in preamble)
-        if hits >= 2 or _BOOK_TITLE_RE.search(preamble):
+        first = next((line.strip() for line in preamble.splitlines() if line.strip()), "")
+        if _AUTHOR_RE.match(first) or _re.match(r"^书名\s*[:：]", first):
             return True
+        if any(first == marker or first.startswith((marker + "：", marker + ":")) for marker in _DESC_MARKERS):
+            return True
+        title = _BOOK_TITLE_RE.match(first)
+        if title:
+            suffix = first[title.end():].strip()
+            return not suffix or _re.fullmatch(r"[（(][^）)]*[）)]", suffix) is not None
     return False
 
 
@@ -145,11 +147,14 @@ def _is_chapter_title(line: str) -> bool:
 
     过滤规则：
     - 特殊短标题（序章/楔子等）直接放行
-    - 太短的行（<4字符）不作为章节
+    - 明确章号标记先放行，其余太短的行（<4字符）不作为章节
     - 小节标记（如「【第一卷】」）不作为章节
     - 以引号或省略号开头的不作为章节（可能是截断的对话）
     """
     if line in _SHORT_SPECIAL_TITLES:
+        return True
+    # 明确的章号标记（第1章/第二回等）常只有三个字，不是短正文。
+    if _re.fullmatch(_CHAPTER_PATTERNS[0], line):
         return True
     if len(line) < _MIN_CHAPTER_TITLE_LEN:
         return False
@@ -407,7 +412,17 @@ def split_novel_chapters(text: str) -> tuple[list[dict], dict]:
                 splits.append((i, stripped))
                 break
 
-    if len(splits) < 2:
+    # 开头已明确给出单章标题时，保留该章边界；不能把标题塞进正文，
+    # 更不能因正文超过 8000 字就凭空拆成多章。正文中仅一次提到章节
+    # 的模糊匹配仍走原来的保字降级，不裁掉前文。
+    single_opening_chapter = (
+        len(splits) == 1 and all(not line.strip() for line in lines[:splits[0][0]])
+        and (
+            any(_re.match(pattern, splits[0][1]) for pattern in _CHAPTER_PATTERNS[:2])
+            or splits[0][1] in _SHORT_SPECIAL_TITLES
+        )
+    )
+    if len(splits) < 2 and not single_opening_chapter:
         # 拆不出章节 → 整本作为1章，每约8000字切一段
         chunks: list[dict] = []
         chunk_size = 8000

@@ -1,11 +1,13 @@
 """检索工具：按需查作品记忆（角色 / 世界状态 / 正文 / 大纲）。"""
 from __future__ import annotations
 
+import re
+
 from pydantic_ai import RunContext
 
 from app.core.logging import get_logger
 
-from .cache import _cache_get, _cache_set
+from .cache import _cache_epoch, _cache_get, _cache_set
 from .deps import _ConvDeps
 from .textutils import _html_to_text, _snippet_around, _sorted_children, _split_chapter_node
 
@@ -14,6 +16,9 @@ logger = get_logger("services.conversation_tools.retrieval")
 
 async def _semantic_entities(ctx: RunContext[_ConvDeps], query: str, entity_type: str | None = None) -> str:
     """pgvector 语义检索实体。"""
+    # 实体向量文档是全书聚合，first_chapter 过滤也挡不住后续状态泄漏。
+    if ctx.deps.chapter_end is not None:
+        return ""
     try:
         from src.services import embedding_service
 
@@ -37,7 +42,7 @@ async def _semantic_chapters(ctx: RunContext[_ConvDeps], query: str, n: int = 3)
         from src.services import embedding_service
 
         matches = await embedding_service.search_chapters(
-            str(ctx.deps.story_id), query, n
+            str(ctx.deps.story_id), query, n, chapter_end=ctx.deps.chapter_end,
         )
         if not matches:
             return ""
@@ -55,8 +60,9 @@ async def search_character(ctx: RunContext[_ConvDeps], name: str = "") -> str:
 
     使用场景：写新章节前确认角色名单（不传 name）、用户问某个角色的设定/动机/处境/关系时（传 name）。
     """
+    epoch = _cache_epoch()
     if not name.strip():
-        key = f"{ctx.deps.story_id}:characters"
+        key = f"{ctx.deps.story_id}:characters:{ctx.deps.chapter_end}"
         hit = _cache_get(key)
         if hit is not None:
             return hit
@@ -66,7 +72,8 @@ async def search_character(ctx: RunContext[_ConvDeps], name: str = "") -> str:
             if ab_memory.memory_cut_enabled(ctx.deps.story_id):
                 ab_memory.log_event(ctx.deps.story_id, "tool_search_character_cut", name="")
                 return "作品记忆中还没有角色。"
-            characters = await memory_facts.get_all_characters(ctx.deps.story_id)
+            characters = await memory_facts.get_all_characters(ctx.deps.story_id, chapter_end=ctx.deps.chapter_end,
+                verified_only=True)
             ab_memory.log_event(
                 ctx.deps.story_id, "tool_search_character", chars=len(characters), name=""
             )
@@ -80,33 +87,39 @@ async def search_character(ctx: RunContext[_ConvDeps], name: str = "") -> str:
                 summary = str(c.get("summary") or "").strip()[:40]
                 lines.append(f"- {cname}{('：' + summary) if summary else ''}")
             result = "\n".join(lines) if lines else "作品记忆中还没有角色。"
-            _cache_set(key, result)
+            _cache_set(key, result, epoch=epoch)
             return result
         except Exception as exc:
             logger.warning("search_character(名单) 失败: %s", exc)
             return "（图谱检索失败）"
 
-    key = f"{ctx.deps.story_id}:character:{name.strip()}"
+    key = f"{ctx.deps.story_id}:character:{name.strip()}:{ctx.deps.chapter_end}"
     hit = _cache_get(key)
     if hit is not None:
         return hit
     try:
         from app.services import memory_facts
 
-        characters = await memory_facts.get_all_characters(ctx.deps.story_id)
-        match = None
-        for c in characters:
-            cname = c.get("name", "")
-            if cname and (cname == name or name in cname or cname in name):
-                match = c
-                break
+        characters = await memory_facts.get_all_characters(ctx.deps.story_id, chapter_end=ctx.deps.chapter_end,
+            verified_only=True)
+        requested = name.strip()
+        match = next((c for c in characters if c.get("name") == requested), None)
+        if match is None:
+            partial = {c["name"]: c for c in characters if c.get("name")
+                       and (requested in c["name"] or c["name"] in requested)}
+            if len(partial) > 1:
+                return f"角色「{requested}」匹配多个名字：{'、'.join(sorted(partial))}。请使用完整角色名核对，暂不采用任何人的档案。"
+            match = next(iter(partial.values()), None)
         if not match:
             # 语义兜底（pgvector）：结构化名单没匹配到时按语义召回最近实体
             sem = await _semantic_entities(ctx, name, "person")
             if sem:
                 return f"角色「{name}」未在在册名单中，但记忆里检索到相近实体：\n" + sem
             return f"作品记忆中未找到角色「{name}」。"
-        profile = await memory_facts.get_character_profile(ctx.deps.story_id, match.get("name", name))
+        profile = await memory_facts.get_character_profile(
+            ctx.deps.story_id, match.get("name", name), chapter_end=ctx.deps.chapter_end,
+            verified_only=True,
+        )
         if not profile:
             return f"作品记忆中未找到角色「{name}」。"
         props = profile.get("properties", {}) or {}
@@ -122,7 +135,7 @@ async def search_character(ctx: RunContext[_ConvDeps], name: str = "") -> str:
             for r in rels[:8]:
                 lines.append(f"- {r.get('fact', '')[:150]}")
         result = "\n".join(lines)[:1500]
-        _cache_set(key, result)
+        _cache_set(key, result, epoch=epoch)
         return result
     except Exception as exc:
         logger.warning("search_character 失败: %s", exc)
@@ -182,6 +195,40 @@ def _render_outline_status(nodes: list[dict], chapters: list) -> str:
 
 # ─── 写作工具：AI 通过工具把正文落库到作品 ───────────────────
 _CHAPTER_TEXT_MAX = 6000
+
+
+def _author_read_chapters(message: str) -> set[int]:
+    """只认作者本轮直接读取命令中的章号，引用/例句不扩大当前章节边界。"""
+    from app.services.novel_split_service import _cn_to_int
+
+    message = re.sub(r"""```[\s\S]*?```|“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|"[^"]*"|'[^']*'""", "", message)
+    chapter = r"第\s*[零一二三四五六七八九十百千\d]+\s*[章集]"
+    commands = re.finditer(
+        r"(?:^|[，,。；;\n])\s*(?:(?:请|帮我|先|再|完整|只读|不改)\s*)*"
+        r"(?:读取|核对|核查|对照|比对|查阅|回看|检索|检查|自检|验收|复核)\s*(?:一下|完整)?\s*"
+        rf"({chapter}(?:\s*(?:和|与|及|、|跟)\s*{chapter})*)",
+        message,
+    )
+    return {
+        number for command in commands
+        for raw in re.findall(r"第\s*([零一二三四五六七八九十百千\d]+)\s*[章集]", command.group(1))
+        if (number := _cn_to_int(raw)) is not None
+    }
+
+
+def _chapter_read_refusal(deps: _ConvDeps, chapter_number: int) -> str | None:
+    if (
+        deps.chapter_end is None or chapter_number <= deps.chapter_end
+        or chapter_number in _author_read_chapters(deps.user_message)
+        or chapter_number in deps.turn_committed_chapters
+    ):
+        return None
+    return (
+        f"第{chapter_number}章超出当前章节边界（第{deps.chapter_end}章）。"
+        "请先切换当前章节，或由作者明确给出本轮要读取的章号。"
+    )
+
+
 async def search_chapter_content(
     ctx: RunContext[_ConvDeps],
     chapter_number: int | None = None,
@@ -203,6 +250,10 @@ async def search_chapter_content(
     """
     from .writing._guard import _turn_budget_refusal
 
+    if chapter_number is not None:
+        scope_refusal = _chapter_read_refusal(ctx.deps, chapter_number)
+        if scope_refusal:
+            return scope_refusal
     refusal = _turn_budget_refusal(ctx.deps, "read")
     if refusal:
         return refusal
@@ -215,6 +266,8 @@ async def search_chapter_content(
         kw = keyword.strip()
         with SessionLocal() as db:
             query = db.query(Chapter).filter(Chapter.story_id == ctx.deps.story_id)
+            if chapter_number is None and ctx.deps.chapter_end is not None:
+                query = query.filter(Chapter.chapter_number <= ctx.deps.chapter_end)
             if chapter_number is not None:
                 chapter = query.filter(Chapter.chapter_number == chapter_number).first()
                 if not chapter:
@@ -281,7 +334,8 @@ async def search_world_state(ctx: RunContext[_ConvDeps]) -> str:
 
     使用场景：写新章节前了解有哪些线要收、哪些矛盾在推进、剧情走到哪了；用户问伏笔/矛盾/最近剧情时。
     """
-    key = f"{ctx.deps.story_id}:world_state"
+    epoch = _cache_epoch()
+    key = f"{ctx.deps.story_id}:world_state:{ctx.deps.chapter_end}"
     hit = _cache_get(key)
     if hit is not None:
         return hit
@@ -291,7 +345,10 @@ async def search_world_state(ctx: RunContext[_ConvDeps]) -> str:
         if ab_memory.memory_cut_enabled(ctx.deps.story_id):
             ab_memory.log_event(ctx.deps.story_id, "tool_search_world_cut")
             return "作品记忆中暂无可用的世界状态（可能还没有跑过记忆同步）。"
-        world = await memory_facts.get_story_world_state(ctx.deps.story_id)
+        world = await memory_facts.get_story_world_state(
+            ctx.deps.story_id, chapter_end=ctx.deps.chapter_end, include_planned_foreshadowing=False,
+            verified_only=True,
+        )
         lines: list[str] = []
         pending = [
             f for f in (world.get("foreshadowing") or [])
@@ -314,7 +371,7 @@ async def search_world_state(ctx: RunContext[_ConvDeps]) -> str:
         if not lines:
             return "作品记忆中暂无可用的世界状态（可能还没有跑过记忆同步）。"
         result = "\n".join(lines)[:2000]
-        _cache_set(key, result)
+        _cache_set(key, result, epoch=epoch)
         return result
     except Exception as exc:
         logger.warning("search_world_state 失败: %s", exc)
@@ -387,13 +444,19 @@ async def get_story_outline(ctx: RunContext[_ConvDeps]) -> str:
             tree = _render_outline_status(nodes, chapters)
         if not tree:
             return "这部作品还没有大纲。"
-        written = sum(1 for c in chapters if (c.novel_content or "").strip())
+        from shared.plain_text import html_to_plain
+        written = sum(1 for c in chapters if html_to_plain(c.novel_content).strip())
         # 总章数按大纲树的叶子（章）计，而不是 chapters 表行数——
         # 规划与实体分离后，未写的章不会在 chapters 表里建行，
         # 用行数会让 agent 误以为全书只有已写的几章。
         planned = _count_outline_leaves(nodes)
-        total = planned or len(chapters)
+        total = max(planned, max((c.chapter_number for c in chapters), default=0))
         result = f"作品《{story.title}》的大纲（全书共 {total} 章，已写 {written} 章）：\n{tree}"
+        unplanned = [c for c in chapters if c.chapter_number > planned]
+        if planned and unplanned:
+            result += "\n已有但未纳入大纲的章节（实际章节仍可按作者指令写入）：\n" + "\n".join(
+                f"- 第{c.chapter_number}章 {c.title or '未命名'} [{'有正文' if html_to_plain(c.novel_content).strip() else '正文为空'}]"
+                for c in unplanned)
         return result
     except Exception as exc:
         logger.warning("get_story_outline 失败: %s", exc)

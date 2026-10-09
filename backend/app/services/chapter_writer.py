@@ -44,6 +44,7 @@ _WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指
   人物与事件，本章正文必须出现；与蓝图冲突时以蓝图为准，不得另起炉灶
 - 「节拍卡」与「世界观锚点」是事实依据：时间、物品状态、人物关系、信息权限必须一致
 - 若节拍卡的新情节与已发生正文或世界规则冲突，以已发生正文和世界规则为准；不得把永久不变的设定当作章末反转擅自改写
+- 人物最近状态是写作起点；衣着、动作和临时情绪可随场景、合理时间过渡或相应事件自然变化，无需全章维持或复述。死亡、羁押、重伤等持续处境不能无依据消失，转变须有合理原因、经过及时间支撑；作者明确的永久规则仍优先
 - 与上一章同场景接续时保持当下时间；跨日或跳时必须写出过渡，不能把“明天”的约定写成当晚即将发生
 - 锁定主角视角：只写主角看得见听得到推断得出的；角色只说其知道的事
 - 角色出场纪律：只写节拍卡与大纲中本章出场的角色
@@ -98,6 +99,7 @@ _BEATS_SYSTEM = """你是网文策划。在动笔前，为本章立一份「节�
 - 情绪强度曲线商业网文锯齿上行；ending_hook 类型不得与上一章相同
 - 所有内容必须与给定的章名/剧情概要/前文/锚点一致
 - 前文已发生事实和锚点中的固定规则优先于你新构思的转折、伏笔和章末钩子；没有明确变更要求时，不得让“永远停住”的钟走针等
+- 人物最近状态是本章起点；衣着、动作和临时情绪可随场景、合理时间过渡或相应事件自然变化，不要锁成全章恒定属性。死亡、羁押、重伤等持续处境的变化须安排合理原因、经过及时间支撑；作者明确的永久规则仍优先
 - 与上一章同场景接续时，先锁定当下时间；若事件安排在次日，必须交代从当晚到次日的过渡，不得把“明天”的约定改成当晚倒计时
 - 名称相近但来源、位置或状态不同的道具须分开列，不能合并成同一件
 """
@@ -109,6 +111,7 @@ _REVISE_FEEDBACK_SYSTEM = """你是网文编辑。作者对一章已完成的正
 - 保留上稿的剧情走向、人物关系、事件顺序与章末落点，只针对作者意见做局部修改；
 - 意见是风格/情绪类的（如「再狠一点」「太素了」「节奏慢」），用同剧情改写对应段落的强度与节奏，不新增剧情；
 - 意见是事实/设定类的（如「他这时候不该知道这件事」），按作品逻辑修正对应细节与信息权限；
+- 前文未说明某事，不等于明确没有发生。删除无据细节后保持未知，不反向肯定没进门/没见过等结论，不新增旧对话、站位或动作填补；新证据必须由本章真正揭示。
 - 没提到的段落尽量保持原句，不要重写全章；
 - 同时顺手清除 AI 模具句（见检查意见里的禁用词）与比喻句；
 - 只输出修订后的完整正文本身，不要输出任何说明、注释、修改清单或括号备注。"""
@@ -121,6 +124,9 @@ async def revise_with_feedback(
     *,
     chapter_title: str,
     style_baseline: str = "",
+    continuity_context: str = "",
+    author_request: str = "",
+    target_words: int | None = None,
 ) -> str:
     """按作者意见在上稿基础上增量打磨（不推翻剧情结构），失败返回原稿。"""
     from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
@@ -130,6 +136,11 @@ async def revise_with_feedback(
         return body
     try:
         from app.services.usage_tracker import usage_purpose
+        length_note = ""
+        if target_words:
+            from app.services.chapter_contract import word_range_bounds
+            lo, hi = word_range_bounds(target_words)
+            length_note = f"本次作者指定修订字数：{target_words}字，允许{lo}～{hi}字。只在原稿范围内修复，不扩写无据往事。\n\n"
 
         # 成本可视化：这次调用算「按意见改」，与「写」分开记账
         with usage_purpose("revise"):
@@ -141,6 +152,9 @@ async def revise_with_feedback(
                         "content": (
                             f"章名：《{chapter_title}》\n\n"
                             f"作者意见：\n{fb[:2000]}\n\n"
+                            + length_note
+                            + (f"作者原始请求（优先于概述意见）：\n{author_request}\n\n" if author_request else "")
+                            + (f"只读连续性源证据（不得混同转述、录像和亲眼现场）：\n{continuity_context}\n\n" if continuity_context else "")
                             + (f"{style_baseline}\n\n" if style_baseline else "")
                             + f"上稿正文：\n{body}"
                         ),
@@ -384,6 +398,8 @@ async def generate_chapter_beats(
     chapter_summary: str,
     style_note: str = "",
     prev_ending: str = "",
+    prev_source_excerpt: str = "",
+    author_request: str = "",
     guidance: str = "",
     genre: str = "",
     audience: str = "",
@@ -412,7 +428,9 @@ async def generate_chapter_beats(
         # 同一个坑项目已经踩过并记录过一次（anchors.py 内部的 1800 上限
         # 「把调用方的预算白白卡掉」，结论：预算交给调用方）—— 这里是同一层，补上。
         parts.append(f"世界观锚点：\n{anchors}")
-    if prev_ending:
+    if prev_source_excerpt:
+        parts.append(f"上一章已保存原文（核对时间、信息来源及物证；节拍不得覆盖原文）：\n{prev_source_excerpt}")
+    elif prev_ending:
         parts.append(f"上一章结尾：\n{prev_ending[-800:]}")
     if style_note:
         parts.append(f"文风：{style_note}")
@@ -422,6 +440,8 @@ async def generate_chapter_beats(
         parts.append(f"读者：{audience}")
     if guidance:
         parts.append(f"作者额外要求：{guidance}")
+    if author_request:
+        parts.append(f"作者原始请求（本章内容约束优先；工具操作由调用方执行，不写入正文）：\n{author_request}")
 
     user_content = "\n\n".join(parts)
 
@@ -556,6 +576,8 @@ async def stream_chapter_body(
     chapter_summary: str,
     style_note: str = "",
     prev_ending: str = "",
+    prev_source_excerpt: str = "",
+    author_request: str = "",
     guidance: str = "",
     genre: str = "",
     audience: str = "",
@@ -625,11 +647,14 @@ async def stream_chapter_body(
         parts.append(f"【本章节拍卡（硬约束：以下事实已锁定，正文不得违背）】\n{beats}")
     if anchors:
         parts.append(
-            "【世界观锚点（硬设定必须一致：人设/关系/世界观规则/时间线不得矛盾；"
+            "【世界观锚点（作者固定规则必须一致；人物最近状态作为连续性起点，允许有依据的变化；"
+            "人设/关系/世界观规则/时间线不得矛盾；"
             "锚点之外可自由发挥：新配角可加入、伏笔可提前/延后回收，但不可遗忘）】\n"
             f"{anchors}"
         )
-    if prev_ending:
+    if prev_source_excerpt:
+        parts.append(f"上一章已保存原文（核对时间、信息来源及物证；节拍不得覆盖原文，承接变化须有经过）：\n{prev_source_excerpt}")
+    elif prev_ending:
         parts.append(f"上一章结尾（务必无缝衔接）：\n{prev_ending[-1500:]}")
     if style_note:
         parts.append(f"文风要求：{style_note}")
@@ -643,6 +668,8 @@ async def stream_chapter_body(
         parts.append(f"目标读者：{audience}")
     if guidance:
         parts.append(f"作者对本章的额外要求：{guidance}")
+    if author_request:
+        parts.append(f"作者原始请求（本章内容约束优先；工具操作由调用方执行，不写入正文）：\n{author_request}")
 
     user_content = "\n\n".join(parts)
     min_words = max(target_words - 200, 1) if target_words and target_words > 0 else WRITER_WORD_TARGET_MIN

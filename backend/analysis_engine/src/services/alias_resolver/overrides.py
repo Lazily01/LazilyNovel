@@ -3,7 +3,7 @@
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
 
-from .cache import _alias_conflicts, _alias_detached, _alias_override_targets
+from .cache import _alias_cache_key, _alias_generation, _set_alias_metadata
 
 logger = logging.getLogger("src.services.alias_resolver")
 
@@ -16,7 +16,10 @@ logger = logging.getLogger("src.services.alias_resolver")
 # the gold-standard baseline is unaffected.
 
 
-async def _apply_user_overrides(novel_id: str, alias_map: dict[str, str]) -> dict[str, str]:
+async def _apply_user_overrides(
+    novel_id: str, alias_map: dict[str, str], *, chapter_end: int | None = None,
+    generation: int | None = None, verified_only: bool = False,
+) -> dict[str, str]:
     """Overlay user alias merge/split overrides onto the automatic alias_map.
 
     Also records, into ``_alias_conflicts[novel_id]``, any alias whose automatic
@@ -26,6 +29,8 @@ async def _apply_user_overrides(novel_id: str, alias_map: dict[str, str]) -> dic
     """
     from src.db import entity_override_store
 
+    if generation is None:
+        generation = _alias_generation(novel_id)
     overrides = await entity_override_store.load_overrides(novel_id)
     conflicts: set[str] = set()
     targets: dict[str, set[str]] = {}
@@ -51,6 +56,9 @@ async def _apply_user_overrides(novel_id: str, alias_map: dict[str, str]) -> dic
                 else:
                     alias_map[member] = canon
                     targets.setdefault(canon, set()).add(member)
+            # Sparse author records may omit the canonical from members. The
+            # chosen canonical must still stop resolving to an automatic owner.
+            alias_map.pop(canon, None)
 
         elif ov["override_type"] == "alias_split":
             to = j.get("to")  # None => detach into a new independent entity
@@ -96,9 +104,8 @@ async def _apply_user_overrides(novel_id: str, alias_map: dict[str, str]) -> dic
             alias_map.pop(new, None)      # new is canonical, must not map to itself
             targets.setdefault(new, set()).add(old)
 
-    _alias_conflicts[novel_id] = conflicts
-    _alias_override_targets[novel_id] = targets
-    _alias_detached[novel_id] = detached
+    _set_alias_metadata(novel_id, _alias_cache_key(novel_id, chapter_end, verified_only=verified_only),
+                        conflicts, targets, detached, generation)
     if conflicts:
         logger.info(
             "Alias overrides for novel %s: %d conflict(s) with auto resolution",
@@ -106,5 +113,3 @@ async def _apply_user_overrides(novel_id: str, alias_map: dict[str, str]) -> dic
             len(conflicts),
         )
     return alias_map
-
-

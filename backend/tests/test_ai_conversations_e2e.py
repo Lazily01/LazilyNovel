@@ -273,6 +273,28 @@ async def test_rewrite_length_refusal_does_not_emit_write_artifact(monkeypatch):
     assert "正文已写入作品" not in body
 
 
+async def test_successful_write_final_message_uses_receipt_not_agent_invented_summary(monkeypatch):
+    from app.services import agent_base
+    from app.models.ai_conversation import AiMessage
+
+    receipt = "已写完第3章（2696 字）。事实同步已排入后台，尚未确认完成。"
+
+    async def writing_agent(*_args, **_kwargs):
+        yield {"type": "tool_result", "name": "write_chapter", "failed": False, "content": receipt}
+        yield {"type": "tool_result", "name": "rewrite_chapter", "failed": True, "content": "修订未写入"}
+        yield {"type": "delta", "text": "虚构收尾：主角已到未出现在正文的仓库，同步已经完成。"}
+        yield {"type": "done", "answer": "虚构收尾：主角已到未出现在正文的仓库，同步已经完成。"}
+
+    monkeypatch.setattr(agent_base, "stream_agent", writing_agent)
+    _, cid = await _create_story_and_conv()
+    await _send(cid, "请写第3章")
+    with SessionLocal() as db:
+        reply = db.query(AiMessage).filter_by(conversation_id=cid, role="assistant").one().content
+    assert receipt in reply
+    assert "仓库" not in reply and "同步已经完成" not in reply
+    assert "修订未写入" in reply
+
+
 async def test_editor_context_is_not_presented_as_saved_chapter(monkeypatch):
     from app.routers import ai_conversations
     from app.services import agent_base
@@ -388,6 +410,130 @@ async def test_server_owned_turn_passes_write_fence_to_agent_tools(monkeypatch):
     finished = await _wait_turn(accepted["id"])
     assert finished.status == "succeeded"
     assert seen == [(accepted["id"], accepted["id"])]
+
+
+async def test_idempotent_turn_rejects_a_changed_chapter_boundary(monkeypatch):
+    from app.exceptions import Conflict
+    from app.routers.conversation_turns import TurnCreateIn, start_turn
+    from app.services import conversation_turns
+    from shared.models.chapter import Chapter
+
+    monkeypatch.setattr(conversation_turns, "launch_turn", lambda _turn_id: None)
+    story_id, cid = await _create_story_and_conv()
+    request_id = uuid.uuid4()
+    with SessionLocal() as db:
+        db.add_all([Chapter(story_id=story_id, chapter_number=n, title=f"第{n}章") for n in (1, 2)])
+        db.commit()
+        user = db.get(User, 1)
+        original = TurnCreateIn(content="核对人物", request_id=request_id, chapter_number=1)
+        first = await start_turn(cid, original, db=db, user=user)
+        duplicate = await start_turn(cid, original, db=db, user=user)
+        assert duplicate["id"] == first["id"]
+        with pytest.raises(Conflict, match="相同请求 ID 的内容不一致"):
+            await start_turn(cid, TurnCreateIn(
+                content="核对人物", request_id=request_id, chapter_number=2,
+            ), db=db, user=user)
+    assert conversation_turns.get_owned_turn(first["id"], 1).chapter_number == 1
+
+
+async def test_persisted_turn_restores_chapter_and_selected_model_when_worker_starts_later(monkeypatch, mock_llm_server):
+    from app.models.ai_conversation import AiConversation
+    from app.routers.conversation_turns import TurnCreateIn, start_turn
+    from app.services import agent_base, conversation_turns, memory_inject
+    from shared.models.chapter import Chapter
+
+    monkeypatch.setattr(conversation_turns, "launch_turn", lambda _turn_id: None)
+    seen = []
+
+    async def inspect_agent(*_args, **kwargs):
+        deps = kwargs["deps"]
+        seen.append((deps.chapter_end, deps.cfg.model, deps.user_message))
+        yield {"type": "done", "answer": "已核对"}
+
+    async def inspect_memory(_message, _story_id, **kwargs):
+        seen.append(("memory", kwargs["chapter_end"]))
+        return ""
+
+    monkeypatch.setattr(agent_base, "stream_agent", inspect_agent)
+    monkeypatch.setattr(memory_inject, "build_memory_injection", inspect_memory)
+    story_id, cid = await _create_story_and_conv()
+    with SessionLocal() as db:
+        db.get(AiConversation, cid).title = "已命名"
+        db.add(Chapter(story_id=story_id, chapter_number=3, title="第三章"))
+        chosen = LLMEndpoint(
+            user_id=1, name="selected", kind=LLMEndpointKind.text,
+            base_url=mock_llm_server, model="selected-model",
+            api_key_enc=encrypt_secret("test-key"), is_active=False,
+        )
+        db.add(chosen)
+        db.commit()
+        selected_id = chosen.id
+        first = await start_turn(cid, TurnCreateIn(
+            content="只读核对人物", request_id=uuid.uuid4(),
+            chapter_number=3, endpoint_id=selected_id,
+        ), db=db, user=db.get(User, 1))
+        db.query(LLMEndpoint).filter(LLMEndpoint.id != selected_id).update({"model": "changed-default-model"})
+        db.commit()
+    # 模拟新 worker 仅从已落库的 turn_id 取回请求，不能借用浏览器当前选择。
+    await conversation_turns.run_turn(first["id"])
+    restored = conversation_turns.get_owned_turn(first["id"], 1)
+    assert restored.chapter_number == 3
+    assert restored.endpoint_id == selected_id
+    assert restored.status == "succeeded"
+    assert seen == [("memory", 3), (3, "selected-model", "只读核对人物")]
+
+
+async def test_every_automatic_roster_injection_obeys_current_chapter(monkeypatch):
+    from app.routers import ai_conversations
+    from app.services import agent_base, memory_facts, memory_inject
+
+    captured = {}
+    reads = []
+    original = agent_base.create_agent
+
+    def capture_agent(*args, **kwargs):
+        captured["instructions"] = kwargs["instructions"]
+        return original(*args, **kwargs)
+
+    async def fake_world(_story_id, **kwargs):
+        reads.append(kwargs)
+        bounded = kwargs.get("chapter_end") == 3 and kwargs.get("include_planned_foreshadowing") is False
+        return {
+            "characters": [{"name": "当前人物" if bounded else "未来人物_第9章", "summary": "身份"}],
+            "foreshadowing": [{"name": "当前伏笔" if bounded else "未来伏笔_第9章", "summary": "线索"}],
+        }
+
+    async def fake_characters(_story_id, **kwargs):
+        return (await fake_world(_story_id, **kwargs))["characters"]
+
+    async def fake_foreshadowing(_story_id, **kwargs):
+        return (await fake_world(_story_id, **kwargs))["foreshadowing"]
+
+    async def no_injection(*_args, **_kwargs):
+        return ""
+
+    async def finished_agent(*_args, **_kwargs):
+        yield {"type": "done", "answer": "完成"}
+
+    monkeypatch.setattr(agent_base, "create_agent", capture_agent)
+    monkeypatch.setattr(agent_base, "stream_agent", finished_agent)
+    monkeypatch.setattr(memory_facts, "get_story_world_state", fake_world)
+    monkeypatch.setattr(memory_facts, "get_all_characters", fake_characters)
+    monkeypatch.setattr(memory_facts, "get_foreshadowing", fake_foreshadowing)
+    monkeypatch.setattr(memory_inject, "build_memory_injection", no_injection)
+    _, cid = await _create_story_and_conv()
+    with SessionLocal() as db:
+        response = await ai_conversations.send_message(
+            cid, ai_conversations.ChatSendIn(content="聊聊人物与伏笔", chapter_number=3),
+            db=db, user=db.get(User, 1),
+        )
+    async for _event in response.body_iterator:
+        pass
+    assert "当前人物" in captured["instructions"]
+    assert "当前伏笔" in captured["instructions"]
+    assert "未来人物_第9章" not in captured["instructions"]
+    assert "未来伏笔_第9章" not in captured["instructions"]
+    assert all(read.get("chapter_end") == 3 for read in reads)
 
 
 async def test_server_owned_turn_rejects_parallel_send_and_supports_stop(monkeypatch):
@@ -538,6 +684,43 @@ async def test_server_owned_turn_preserves_failed_status_after_error_event(monke
     assert "上游测试故障" in (finished.error or "")
 
 
+async def test_rejected_generated_draft_survives_worker_snapshot_and_latest_turn(monkeypatch):
+    from app.routers.conversation_turns import latest_turn
+    from app.services import agent_base, conversation_turns
+    from shared.models.chapter import Chapter
+
+    draft = "最终最佳生成稿，字数未达标但不能丢失。" * 40
+    reason = "第4章生成稿字数=2800，要求3100~3500，未写入正文。已保留可恢复草稿。"
+    continued = False
+
+    async def rejected_agent(*_args, deps, **_kwargs):
+        nonlocal continued
+        deps.turn_retained_drafts[4] = draft
+        deps.turn_draft_reasons[4] = reason
+        yield {"type": "tool_start", "name": "write_chapter", "args": '{"chapter_number":4}'}
+        yield {"type": "tool_result", "name": "write_chapter", "failed": True, "content": "检索失败：服务异常"}
+        continued = True
+        raise AssertionError("已有真实拒绝回执不该继续付费决策或虚报没有生成")
+
+    monkeypatch.setattr(agent_base, "stream_agent", rejected_agent)
+    story_id, cid = await _create_story_and_conv()
+    turn, _ = conversation_turns.create_turn(
+        conversation_id=cid, user_id=1, request_id=str(uuid.uuid4()),
+        content="只写新第4章，不改前三章。", quote=None, chapter_context=None,
+    )
+    await conversation_turns.run_turn(turn.id)
+    with SessionLocal() as db:
+        snapshot = latest_turn(cid, user=db.get(User, 1), db=db)
+        assert db.query(Chapter).filter_by(story_id=story_id).count() == 0
+    assert snapshot["chapter_preview"] == draft
+    failures = [event for event in snapshot["tool_events"] if event["status"] == "failed"]
+    assert failures[0]["draft"] == {"chapter_number": 4, "text": draft, "reason": reason}
+    assert failures[0]["message"] == reason
+    assert "action" not in failures[0] and "chapter_id" not in failures[0]
+    assert snapshot["reply"] == reason
+    assert not continued
+
+
 async def test_stale_turn_is_interrupted_without_replaying_a_write():
     import datetime
 
@@ -684,7 +867,7 @@ async def test_killed_worker_turn_is_reaped_without_restart():
     _, cid = await _create_story_and_conv()
     turn, _ = create_turn(
         conversation_id=cid, user_id=1, request_id=str(uuid.uuid4()),
-        content="写第2章", quote=None, chapter_context=None,
+        content="写第2章", quote=None, chapter_context=None, chapter_number=2,
     )
     child_code = f"""
 import asyncio
@@ -692,7 +875,7 @@ from app.services import agent_base
 from app.services.conversation_turns import run_turn
 
 async def slow_agent(*args, **kwargs):
-    print("STREAM_ENTERED", flush=True)
+    print("STREAM_ENTERED:" + str(kwargs["deps"].chapter_end), flush=True)
     await asyncio.Event().wait()
     yield {{"type": "done", "answer": "不应完成"}}
 
@@ -712,7 +895,7 @@ asyncio.run(run_turn({turn.id}))
         with selectors.DefaultSelector() as selector:
             selector.register(child.stdout, selectors.EVENT_READ)
             assert selector.select(timeout=15), "隔离子进程未进入模型流"
-        assert child.stdout.readline().strip() == "STREAM_ENTERED"
+        assert child.stdout.readline().strip() == "STREAM_ENTERED:2"
         child.kill()  # 只杀本测试启动的精确子进程，模拟 worker 突然消失
         child.wait(timeout=5)
         with SessionLocal() as db:
@@ -725,6 +908,7 @@ asyncio.run(run_turn({turn.id}))
         with SessionLocal() as db:
             row = db.get(ConversationTurn, turn.id)
             assert row.status == "interrupted"
+            assert row.chapter_number == 2
             assert "先核对章节" in row.error
             assert [m.role for m in db.query(AiMessage).filter_by(conversation_id=cid).all()] == ["user"]
     finally:

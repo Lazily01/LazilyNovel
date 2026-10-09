@@ -7,14 +7,14 @@ from shared.models.chapter import Chapter
 from pydantic_ai import RunContext
 
 from app.core.logging import get_logger
-from app.exceptions import Conflict, NotFound
+from app.exceptions import AppError, Conflict, NotFound
 from app.services.blueprint_service import sync_blueprint_progress_after_commit
 from app.services.conversation_turns import fence_turn_write
 
 from ..deps import _ConvDeps
 from ..textutils import _content_to_html
 from ._commit import _after_write_sync, _finish_write
-from ._guard import _is_blank_chapter, _next_chapter_number
+from ._guard import _author_write_refusal, _hard_length_gate, _is_blank_chapter, _next_chapter_number
 
 logger = get_logger("services.conversation_tools.writing")
 
@@ -37,6 +37,9 @@ async def create_chapter(
     content = (content or "").strip()
     if not content:
         raise RuntimeError("正文为空，未创建章节。")
+    from ..anchors import _bible_word_count
+
+    target = await _bible_word_count(ctx.deps.story_id)
     try:
         from sqlalchemy.exc import IntegrityError, OperationalError
 
@@ -61,8 +64,15 @@ async def create_chapter(
                 .first()
             )
             chapter = bottom_blank if bottom_blank and _is_blank_chapter(bottom_blank.novel_content) else None
+            if chapter is not None and _author_write_refusal(ctx.deps, chapter.chapter_number):
+                chapter = None
 
             if chapter is None:
+                next_num = _next_chapter_number(db, story.id)
+                refusal = _author_write_refusal(ctx.deps, next_num)
+                if refusal:
+                    return refusal
+                _hard_length_gate(ctx.deps, next_num, content, target)
                 volume = (
                     db.query(Volume)
                     .filter(Volume.story_id == story.id)
@@ -77,6 +87,9 @@ async def create_chapter(
                 for _ in range(3):
                     fence_turn_write(db, ctx.deps.turn_id)
                     next_num = _next_chapter_number(db, story.id)
+                    refusal = _author_write_refusal(ctx.deps, next_num)
+                    if refusal:
+                        return refusal
                     chapter = Chapter(
                         user_id=ctx.deps.user_id,
                         story_id=story.id,
@@ -89,6 +102,7 @@ async def create_chapter(
                     db.add(chapter)
                     try:
                         db.commit()
+                        ctx.deps.turn_committed_chapters.add(next_num)
                         break
                     except (IntegrityError, OperationalError) as exc:
                         db.rollback()
@@ -101,9 +115,11 @@ async def create_chapter(
                     f"》（{len(content)} 字）。"
                 )
             else:
+                _hard_length_gate(ctx.deps, chapter.chapter_number, content, target)
                 chapter.title = (title or "").strip()[:255] or chapter.title
                 chapter.novel_content = _content_to_html(content)
                 db.commit()
+                ctx.deps.turn_committed_chapters.add(chapter.chapter_number)
                 result = (
                     f"已写入第{chapter.chapter_number}章《{chapter.title}"
                     f"》（{len(content)} 字）。"
@@ -115,7 +131,7 @@ async def create_chapter(
             logger.warning("写后事实同步调度失败 story=%s ch=%s: %s", ctx.deps.story_id, committed_chapter_number, exc)
         await sync_blueprint_progress_after_commit(ctx.deps.story_id)
         return await _finish_write(ctx, result)
-    except RuntimeError as exc:
+    except (RuntimeError, AppError) as exc:
         logger.warning("create_chapter RuntimeError: %s", exc)
         raise
     except Exception as exc:

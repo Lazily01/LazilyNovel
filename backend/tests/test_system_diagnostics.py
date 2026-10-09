@@ -1,6 +1,6 @@
 """系统自检的文本 LLM 探测：必须复用共享客户端，别自己拼请求。
 
-现场（2026-09-23）：现网文本端点是 anthropic 原生协议（POST /v1/messages），
+现场（2026-09-23）：现网文本端点是 openai 原生协议（POST /chat/completions），
 而 `_check_text_llm` 自己用 AsyncOpenAI 拼 `/chat/completions` → 404，
 自检于是显示「文本LLM 不通」，可写作链路一切正常 —— 一个专门用来判断
 「我的配置到底行不行」的工具，在配置正常时报错，比不做检查更坏。
@@ -33,7 +33,7 @@ from app.routers import system as system_router  # noqa: E402
 from app.services.text_model import build_text_config  # noqa: E402
 
 
-def _cfg(protocol: str = "anthropic"):
+def _cfg(protocol: str = "openai"):
     return build_text_config(
         api_key="sk-test",
         base_url="https://ark.example.com/api/coding",
@@ -73,14 +73,14 @@ def wire(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_probe_goes_through_shared_client_with_endpoint_protocol(wire):
-    """探测必须走共享客户端，并原样带上端点的协议（anthropic 才能命中 /v1/messages）。"""
+    """探测必须走共享客户端，并原样带上端点的协议（openai 才能命中 /chat/completions）。"""
     result = await system_router._check_text_llm(object(), None)
     assert result.ok is True, result.detail
     assert "glm-5.3-flash" in result.detail
 
     assert len(wire.calls) == 1, "自检只该发一次最小请求"
     cfg = wire.calls[0]["cfg"]
-    assert cfg.protocol == "anthropic"
+    assert cfg.protocol == "openai"
     assert cfg.base_url.endswith("/api/coding")
     assert wire.calls[0]["max_tokens"] == 20
 

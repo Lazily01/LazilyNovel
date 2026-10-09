@@ -75,31 +75,18 @@ def tools_for_message(message: str) -> list:
     - 新写意图（写/继续/下一章/再写…）→ 只给「看大纲 / 建章 / 写章」
     - 改稿意图（修订/修改/重写…）→ 保留读正文和修订/重写工具
     - 检查意图（检查/自检/验收/复核…）→ 只给检查类 + 读正文
-    - 其他（问答/讨论/改稿意见）→ 全部工具（保持原有能力）
+    - 其他（问答/讨论/改稿意见）→ 检索和检查，不授予正文写入
     """
-    msg = message or ""
+    from .writing._guard import _author_request_text, _author_write_intent
+
+    msg = _author_request_text(message)
     check_intent = any(w in msg for w in (
         "检查", "自检", "验收", "复核", "审稿", "看看有没有问题",
         "核查", "核对", "对照", "比对", "逐章", "只读",
     ))
-    draft_intent = any(w in msg for w in (
-        "写第", "写一", "写两", "写三", "下一章", "下一集",
-        "再写", "接着写", "往下写", "写下去", "多写", "连写", "补写",
-    ))
-    edit_request = msg
-    for phrase in ("修订建议", "修改建议", "改稿建议", "重写建议", "修正建议"):
-        edit_request = edit_request.replace(phrase, "")
-    edit_intent = any(w in edit_request for w in (
-        "修订", "修改", "改稿", "改写", "重写", "修正", "补足",
-    ))
-    write_intent = draft_intent or edit_intent or ("继续" in msg and not check_intent)
-    # 作者明确要求只读时，不把写入工具交给模型；提示词约束不能代替工具边界。
-    if any(w in msg for w in (
-        "只读", "不改", "不要修改", "无需修改", "不需要修改", "不必修改",
-        "不要写入", "不写入", "不要落库", "不落库",
-    )):
-        write_intent = False
-        edit_intent = False
+    draft_intent, edit_intent, targets = _author_write_intent(message)
+    write_intent = draft_intent or edit_intent
+    if targets == set():
         check_intent = True
     if edit_intent and not draft_intent:
         return [
@@ -112,12 +99,19 @@ def tools_for_message(message: str) -> list:
             check_chapter,
             check_appeal,
         ]
-    if write_intent and not check_intent and not edit_intent:
-        return [
+    if write_intent and not edit_intent:
+        tools = [
             get_story_outline,
             create_chapter,
             write_chapter,
         ]
+        if check_intent:
+            tools.extend([search_chapter_content, check_chapter, check_appeal])
+        if any(word in msg for word in ("记忆", "查询", "查阅", "物品轨迹", "人物状态", "未解伏笔")):
+            tools.extend([search_world_state, search_character])
+            if search_chapter_content not in tools:
+                tools.append(search_chapter_content)
+        return tools
     if check_intent and not write_intent:
         return [
             get_story_outline,
@@ -127,7 +121,10 @@ def tools_for_message(message: str) -> list:
             check_chapter,
             check_appeal,
         ]
-    return list(CONVERSATION_TOOLS)
+    if write_intent:
+        return list(CONVERSATION_TOOLS)
+    body_writers = {create_chapter, write_chapter, append_to_chapter, revise_chapter, rewrite_chapter}
+    return [tool for tool in CONVERSATION_TOOLS if tool not in body_writers]
 
 
 __all__ = [

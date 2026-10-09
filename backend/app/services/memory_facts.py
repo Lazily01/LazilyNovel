@@ -22,7 +22,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
+
+from sqlalchemy import event, inspect
+from sqlalchemy.orm import Session
 
 from app.core.analysis_engine import ensure_analysis_engine_importable
 
@@ -32,7 +36,104 @@ from app.core.logging import get_logger  # noqa: E402
 
 logger = get_logger("services.memory_facts")
 
+_CHANGED_MEMORY_STORIES = "changed_chapter_memory_stories"
+
+
+def _invalidate_story_memory_cache(story_id: int) -> None:
+    """正文提交后立即移除派生缓存，不等待后台抽取或删除作者数据。"""
+    from src.services.entity_aggregator import invalidate_cache
+    from app.services.conversation_tools.cache import _invalidate_story_cache
+
+    invalidate_cache(str(story_id))
+    _invalidate_story_cache(story_id)
+
+
+@event.listens_for(Session, "before_flush")
+def _remember_changed_chapter_memory(session, flush_context, instances) -> None:
+    from shared.models.chapter import Chapter
+
+    for chapter in set(session.new) | set(session.dirty) | set(session.deleted):
+        if not isinstance(chapter, Chapter):
+            continue
+        state = inspect(chapter)
+        changed = (
+            chapter in session.new or chapter in session.deleted
+            or state.attrs.novel_content.history.has_changes()
+            or state.attrs.chapter_number.history.has_changes()
+            or state.attrs.story_id.history.has_changes()
+        )
+        if not changed:
+            continue
+        # 已经参与事实同步的章节，正文真变化时与正文同事务留下待同步标记。
+        # 不给首次导入/auto_sync=False 的写入自行开启付费抽取。
+        if state.attrs.novel_content.history.has_changes() and (
+            chapter.facts_content_hash is not None or chapter.facts_task_id is not None
+        ):
+            history = state.attrs.novel_content.history
+            old_content = history.deleted[0] if history.deleted else None
+            if _chapter_facts_hash(old_content) != _chapter_facts_hash(chapter.novel_content):
+                from shared.models.chapter import FACTS_SYNC_PENDING_HASH
+
+                chapter.facts_content_hash = FACTS_SYNC_PENDING_HASH
+        stories = session.info.setdefault(_CHANGED_MEMORY_STORIES, set())
+        if chapter.story_id is not None:
+            stories.add(chapter.story_id)
+        stories.update(state.attrs.story_id.history.deleted)
+
+
+@event.listens_for(Session, "after_commit")
+def _invalidate_committed_chapter_memory(session) -> None:
+    # SAVEPOINT 的提交尚不是正文提交；保留集合直到最外层事务提交。
+    if session.in_nested_transaction():
+        return
+    for story_id in session.info.pop(_CHANGED_MEMORY_STORIES, set()):
+        try:
+            _invalidate_story_memory_cache(story_id)
+        except Exception as exc:
+            # 正文已提交，缓存清理失败不能把保存响应改成失败。
+            logger.warning("正文提交后的记忆缓存清理失败 story=%s: %s", story_id, exc)
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _discard_rolled_back_chapter_memory(session, previous_transaction) -> None:
+    if previous_transaction.parent is None:
+        session.info.pop(_CHANGED_MEMORY_STORIES, None)
+
+
+def _is_current_character_state(fact, character) -> bool:
+    """新记录按叙事时层判断；旧记录只沿用明确在场的状态。"""
+    if fact.chapter_id <= 0:
+        return False  # 人设种子有独立写作注入渠道，不是已发生章节状态。
+    frame = getattr(character, "appearance_frame", None)
+    if frame is not None:
+        if frame != 'current' or not (character.appearance_evidence or '').strip():
+            return False
+        from src.extraction.semantic_review import is_reviewed_projection, verdict_for
+        if is_reviewed_projection(fact):
+            # Directly verified current custody/injury/death can be narrated
+            # off scene. Attendance and current condition are different claims.
+            return verdict_for(fact, 'state', character.appearance, character.appearance_evidence,
+                               character.name, narrative_frame='current') == 'supported'
+        return character.name in (fact.present_characters or [])
+    return character.name in (fact.present_characters or [])
+
 _PUNCT_RE = re.compile(r"[，。！？、；：\s\n,.!?;:'\"(){}\[\]【】《》“”‘’]")
+
+# 事件叙事时层的注入标记（CB-02）：梦境/回忆/转述/计划不是当前现实，
+# 检索输出必须保留这层归属，否则对话会把「梦见/听说」当成「发生」。
+_EVENT_FRAME_LABELS = {
+    "flashback": "回忆",
+    "reported": "转述",
+    "dream": "梦境",
+    "planned": "计划",
+    "unknown": "时层待核",
+}
+
+
+def _event_frame_prefix(frame: str | None) -> str:
+    if frame == "current":
+        return ""
+    return f"【{_EVENT_FRAME_LABELS.get(frame or '', '时层待核')}】"
 
 
 # ─── 内部工具 ────────────────────────────────────────
@@ -43,6 +144,7 @@ async def _load_chapter_facts(
     *,
     chapter_end: int | None = None,
     last_n: int | None = None,
+    verified_only: bool = False,
 ):
     """加载作品 ChapterFact（按章节号排序；可按章号上限/最近 N 章裁剪）。
 
@@ -51,10 +153,11 @@ async def _load_chapter_facts(
     """
     from src.services.entity_aggregator import _load_chapter_facts as load
 
-    return await load(novel_id, chapter_end=chapter_end, last_n=last_n)
+    return await load(novel_id, chapter_end=chapter_end, last_n=last_n,
+                      **({"verified_only": True} if verified_only else {}))
 
 
-async def get_chapter_participants(story_id: int, chapter_number: int) -> set[str]:
+async def get_chapter_participants(story_id: int, chapter_number: int, *, verified_only: bool = False) -> set[str]:
     """某章实际在场的人物名单（事实抽取结果，零 LLM）。
 
     出场纪律用：比"上章结尾1500字子串匹配"准——上章中段出场、结尾没点名
@@ -62,18 +165,29 @@ async def get_chapter_participants(story_id: int, chapter_number: int) -> set[st
     """
     try:
         # 只取本章事实：长书全量加载是纯浪费（事实按章入库，本章即是全集）
-        facts = await _load_chapter_facts(str(story_id), chapter_end=chapter_number)
+        facts = await _load_chapter_facts(str(story_id), chapter_end=chapter_number,
+            **({"verified_only": True} if verified_only else {}))
     except Exception as exc:
         logger.warning("章节出场角色读取失败（回退文本匹配）story=%s: %s", story_id, exc)
         return set()
     names: set[str] = set()
     for fact in facts:
         if getattr(fact, "chapter_id", None) == chapter_number:
-            for c in getattr(fact, "characters", None) or []:
-                nm = (getattr(c, "name", "") or "").strip()
-                if len(nm) >= 2:
+            covered = await _covered_chapter_groups(fact, story_id, chapter_number)
+            for name in fact.present_characters or []:
+                nm = name.strip()
+                if len(nm) >= 2 and name not in covered:
                     names.add(nm)
     return names
+
+
+async def _covered_chapter_groups(fact, story_id: int, chapter_number: int) -> set[str]:
+    if not any(proof.kind == 'group_coverage' for proof in fact.semantic_reviews or []):
+        return set()
+    from src.extraction.local_participants import covered_groups
+    from src.services.foreshadowing_service import _load_source_texts
+    texts = await _load_source_texts(str(story_id), {chapter_number})
+    return covered_groups(fact, texts.get(chapter_number, ''))
 
 
 async def get_explicit_chapter_presence(story_id: int, chapter_number: int) -> set[str] | None:
@@ -84,30 +198,17 @@ async def get_explicit_chapter_presence(story_id: int, chapter_number: int) -> s
     """
     if chapter_number <= 0:
         return None
-    from sqlalchemy import select
-
-    from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
-    from src.db.database import async_session
-
-    async with async_session() as session:
-        payload = await session.scalar(
-            select(AnalyzerChapterFact.fact_json)
-            .join(
-                AnalyzerChapter,
-                (AnalyzerChapterFact.chapter_id == AnalyzerChapter.id)
-                & (AnalyzerChapterFact.novel_id == AnalyzerChapter.novel_id),
-            )
-            .where(
-                AnalyzerChapter.novel_id == str(story_id),
-                AnalyzerChapter.chapter_num == chapter_number,
-            )
-        )
-    if not isinstance(payload, dict) or not isinstance(payload.get("present_characters"), list):
+    fact = await get_chapter_memory_fact(story_id, chapter_number)
+    if fact is None or not fact.source_digest or fact.present_characters is None:
         return None
-    return {
-        name.strip() for name in payload["present_characters"]
-        if isinstance(name, str) and name.strip()
-    }
+    covered = await _covered_chapter_groups(fact, story_id, chapter_number)
+    return {name.strip() for name in fact.present_characters if name.strip() and name not in covered}
+
+
+async def get_chapter_memory_fact(story_id: int, chapter_number: int):
+    """读取本章完整且正文版本仍匹配的事实；旧版本没有指纹，不能声称已同步。"""
+    facts = await _load_chapter_facts(str(story_id), chapter_end=chapter_number, last_n=1)
+    return next((fact for fact in facts if fact.chapter_id == chapter_number), None)
 
 
 async def get_character_event_history(
@@ -115,6 +216,8 @@ async def get_character_event_history(
     names: list[str] | None = None,
     per_person: int = 3,
     chapter_end: int | None = None,
+    *,
+    verified_only: bool = False,
 ) -> list[dict]:
     """人物关键事件史（全作品通用，零 LLM）。
 
@@ -123,41 +226,41 @@ async def get_character_event_history(
     防止张冠李戴（如把「林建国坠楼」安到另一个角色的父亲头上）。
     names：只关心这些角色（None = 全部角色）；失败返回 []。
     """
+    name_set = {n.strip() for n in names if n and n.strip()} if names is not None else None
+    if name_set is not None and not name_set:
+        return []
     try:
         # chapter_end 下沉 SQL：写前锚点只允许用已写章的事实（未来章无事实，
         # 但早期写作时长书全量加载是纯浪费）
-        facts = await _load_chapter_facts(str(story_id), chapter_end=chapter_end)
+        facts = await _load_chapter_facts(str(story_id), chapter_end=chapter_end,
+            **({'verified_only': True} if verified_only else {}))
     except Exception as exc:
         logger.warning("写前锚点事实读取失败 story=%s: %s", story_id, exc)
         return []
-    name_set = {n.strip() for n in names if n and n.strip()} if names else None
     by_person: dict[str, list[str]] = {}
     seen_events: set[str] = set()
     for fact in facts:
+        from src.extraction.semantic_review import is_reviewed_projection
+        if verified_only and (fact.chapter_id <= 0 or not fact.source_digest or not is_reviewed_projection(fact)):
+            continue
         for ev in getattr(fact, "events", None) or []:
             if str(getattr(ev, "importance", "") or "") not in ("high", "major"):
                 continue
             summary = (getattr(ev, "summary", "") or "").strip()
+            if summary:
+                summary = _event_frame_prefix(ev.narrative_frame) + summary
             if not summary:
                 continue
-            # 全局去重（2026-09-16）：一条多角色事件原先会出现在**每个**参与者名下
-            # ——实测「许玉兰赶到五星桥安慰许三观」在 5 个角色下各来一遍，白占约
-            # 250 字符的锚点配额，还会让模型以为许一乐也在场（张冠李戴的反面）。
-            # 现在只归给第一个匹配到的参与者（通常即主语），且每人仍保留自己的
-            # 独立事件。key 用「章号+摘要」而不是纯摘要：同摘要跨章复现仍各算一条。
+            # One action anchor belongs to its explicit actor. Shared events
+            # remain available through recent events/timeline; their unordered
+            # participants cannot identify who performed the action.
             key = f"{getattr(fact, 'chapter_id', '')}|{summary}"
             if key in seen_events:
                 continue
-            hit = None
-            for p in getattr(ev, "participants", None) or []:
-                p = str(p).strip()
-                if not p or p in ("未知", "旁白"):
-                    continue
-                if name_set is not None and p not in name_set:
-                    continue
-                hit = p
-                break
-            if hit is None:
+            hit = ev.actor
+            # participants is unordered. A legacy unknown actor cannot be
+            # assigned to its first participant as a personal action anchor.
+            if not hit or hit in ("未知", "旁白") or (name_set is not None and hit not in name_set):
                 continue
             seen_events.add(key)
             by_person.setdefault(hit, []).append(
@@ -170,10 +273,134 @@ async def get_character_event_history(
     return out
 
 
+async def get_character_snapshot(story_id: int, name: str, *, chapter_end: int | None = None) -> dict:
+    """按事实类型投影人物快照，不把名字提及、关系或事件冒充出场/伏笔。"""
+    from src.services.alias_resolver import build_alias_map
+    from src.services.foreshadowing_service import get_foreshadowing_list
+
+    novel_id = str(story_id)
+    bound = {"chapter_end": chapter_end} if chapter_end is not None else {}
+    alias_map = await build_alias_map(novel_id, **bound)
+    resolved = alias_map.get(name.strip(), name.strip())
+    facts = [fact for fact in await _load_chapter_facts(novel_id, **bound)
+             if fact.chapter_id > 0 and fact.source_digest]
+    last_chapter = None
+    last_appearance = ""
+    for fact in reversed(facts):
+        if resolved not in (fact.present_characters or []):
+            continue
+        last_chapter = fact.chapter_id
+        for character in fact.characters:
+            if character.name == resolved and _is_current_character_state(fact, character):
+                from src.extraction.semantic_review import is_reviewed_projection
+                last_appearance = (character.appearance or "").strip() if is_reviewed_projection(fact) else character.appearance_evidence.strip()
+                break
+        break
+
+    relationships = await get_character_relationships(story_id, resolved, **bound)
+    history = await get_character_event_history(
+        story_id, names=[resolved], per_person=5, verified_only=True, **bound,
+    )
+    key_events = [text for row in history for text in row["events"]]
+    verified_chapters = {fact.chapter_id for fact in facts}
+    pending = []
+    for item in await get_foreshadowing_list(novel_id, include_planned=False, **bound):
+        if item.get("status") != "pending" or item.get("source_chapter") not in verified_chapters:
+            continue
+        related = {alias_map.get(str(person).strip(), str(person).strip())
+                   for person in item.get("related") or []}
+        if resolved not in related:
+            continue
+        text = f"{item.get('name') or ''}：{item.get('content') or ''}".strip("：")
+        if text and text not in pending:
+            pending.append(text)
+    result = {
+        "name": resolved,
+        "last_chapter": last_chapter,
+        "last_appearance": last_appearance,
+        "relationships": relationships[:10],
+        "key_events": key_events[:5],
+        "pending_foreshadowing": pending[:3],
+    }
+    if chapter_end is not None:
+        rows = await _load_fact_corrections(novel_id)
+        source = await _correction_source(story_id, chapter_end)
+        projected = {"name": resolved, "summary": "", "properties": {"current_state": ""}}
+        _apply_corrections_to_world({"characters": [projected]}, rows, source)
+        entries = await get_chapter_observation_entries(story_id, chapter_end)
+        result.update(author_settings=projected.get("author_settings", []),
+                      author_current_state=projected["properties"]["current_state"] if projected.get("state_source") == "author" else "",
+                      chapter_observations=entries.get(resolved, {}), chapter_end=chapter_end)
+    return result
+
+
+async def get_chapter_affect_hints(story_id: int, chapter_number: int, *, verified_only: bool = False) -> list[dict]:
+    """Chapter affect is a recent observation, never a permanent identity rule."""
+    fact = await get_chapter_memory_fact(story_id, chapter_number)
+    from src.extraction.semantic_review import is_reviewed_projection
+    if verified_only and fact is not None and not is_reviewed_projection(fact):
+        fact = None
+    if chapter_number <= 0:
+        return []
+    entries = await get_chapter_observation_entries(story_id, chapter_number, fact=fact, verified_only=verified_only)
+    result = []
+    present = set(fact.present_characters or []) | {c.name for c in fact.local_participants} if fact else set()
+    for name, entry in entries.items():
+        if name not in present and not entry.get("author_observation_corrected"):
+            continue
+        if entry["emotions"] or entry["attitudes"] or entry.get("author_observation_notes"):
+            result.append({"name": name, "chapter": chapter_number, **entry})
+    return result
+
+
+async def get_chapter_observation_entries(story_id: int, chapter_number: int, *, fact=None,
+                                          content: str | None = None, chapter_id: int | None = None,
+                                          verified_only: bool = False) -> dict:
+    from app.services.writing_context import chapter_character_observations
+    from app.services.scoped_memory_corrections import ChapterCorrectionSource, apply_observation_corrections
+    if chapter_number <= 0:
+        return {}
+    if content is not None and chapter_id is not None:
+        from src.db.main_app_bridge import html_to_plain
+        plain = html_to_plain(content)
+        source = ChapterCorrectionSource(story_id, chapter_id, chapter_number, hashlib.sha256(plain.encode()).hexdigest(), plain, content)
+    else:
+        source = await _correction_source(story_id, chapter_number)
+    if source is None:
+        return {}
+    if fact is None:
+        fact = await get_chapter_memory_fact(story_id, chapter_number)
+    from src.extraction.semantic_review import is_reviewed_projection
+    if verified_only and fact is not None and not is_reviewed_projection(fact):
+        fact = None
+    entries = chapter_character_observations(source.html_content, fact)
+    rows = await _load_fact_corrections(str(story_id))
+    return apply_observation_corrections(entries, rows, source)
+
+
+async def get_local_participant_hints(story_id: int, chapter_number: int, *, verified_only: bool = False) -> list[dict]:
+    from src.extraction.local_participants import participation_quote, display_local_name, covered_groups
+    fact = await get_chapter_memory_fact(story_id, chapter_number)
+    from src.extraction.semantic_review import is_reviewed_projection
+    if verified_only and fact is not None and not is_reviewed_projection(fact):
+        return []
+    if fact is None or chapter_number <= 0:
+        return []
+    from src.services.foreshadowing_service import _load_source_texts
+    texts = await _load_source_texts(str(story_id), {chapter_number}) if fact.local_participants else {}
+    body = texts.get(chapter_number, "")
+    covered=covered_groups(fact,body)
+    return [{"name": display_local_name(character.name), "chapter": chapter_number,
+             "evidence": participation_quote(fact, character),
+             "aliases": list(character.new_aliases)} for character in fact.local_participants
+            if character.name not in covered and participation_quote(fact, character) and participation_quote(fact, character) in body]
+
+
 async def get_character_conditions(
     story_id: int,
     names: list[str] | None = None,
     chapter_end: int | None = None,
+    *, verified_only: bool = False,
 ) -> list[dict]:
     """按章派生的人物处境状态（写前硬约束用，零 LLM）。
 
@@ -187,22 +414,56 @@ async def get_character_conditions(
     第12章」才知道这个状态已经持续多久）；文本变了开新段。
     返回 [{name, chapter, condition}]，失败返回 []。
     """
+    name_set = {n.strip() for n in names if n and n.strip()} if names is not None else None
+    if name_set is not None and not name_set:
+        return []
     try:
-        facts = await _load_chapter_facts(str(story_id), chapter_end=chapter_end)
+        facts = await _load_chapter_facts(str(story_id), chapter_end=chapter_end,
+            **({'verified_only': True} if verified_only else {}))
     except Exception as exc:
         logger.warning("人物状态事实读取失败 story=%s: %s", story_id, exc)
         return []
-    name_set = {n.strip() for n in names if n and n.strip()} if names else None
+    try:
+        from app.services.scoped_memory_corrections import describe_correction
+        correction_rows = await _load_fact_corrections(str(story_id))
+        state_rows = [row for row in correction_rows
+            if (correction := describe_correction(row)) is not None
+            and correction["kind"] == "character" and correction["field"] == "state"]
+        correction_sources = {}
+        for row in state_rows:
+            correction = describe_correction(row)
+            if correction["scope"] != "chapter":
+                continue
+            source = await _correction_source(story_id, chapter_id=correction["chapter_id"])
+            if source is not None:
+                correction_sources[source.chapter_number] = source
+    except Exception as exc:
+        logger.warning("人物状态勘误读取失败 story=%s: %s", story_id, exc)
+        return []
     runs: dict[str, tuple[int, str]] = {}
     for fact in facts:
+        from src.extraction.semantic_review import is_reviewed_projection
+        if verified_only and not is_reviewed_projection(fact):
+            continue
         ch = getattr(fact, "chapter_id", None)
         if ch is None:
             continue
+        observations = []
         for c in getattr(fact, "characters", None) or []:
             nm = (getattr(c, "name", "") or "").strip()
             text = (getattr(c, "appearance", "") or "").strip()
             if not nm or not text or (name_set is not None and nm not in name_set):
                 continue
+            if not _is_current_character_state(fact, c):
+                continue
+            observations.append({"name": nm, "summary": text})
+        if state_rows:
+            # Correct the source observation before deriving its persistence
+            # run. Applying only to the final profile left this hard snapshot
+            # contradicting the same author's version-bound correction.
+            _apply_corrections_to_world({"characters": observations}, state_rows, correction_sources.get(ch))
+        for observation in observations:
+            nm, text = observation["name"], observation["summary"]
             prev = runs.get(nm)
             if prev and prev[1] == text:
                 continue  # 同一状态延续：起点章不变
@@ -255,7 +516,9 @@ async def _load_fact_corrections(novel_id: str) -> list[dict]:
     return [
         o for o in overrides
         if o.get("override_type") == "fact_correction"
-        and ((o.get("override_json") or {}).get("corrected_text") or "").strip()
+        and not (o.get("override_json") or {}).get("superseded_by")
+        and (((o.get("override_json") or {}).get("corrected_text") or "").strip()
+             or (o.get("override_json") or {}).get("operation") == "clear")
     ]
 
 
@@ -263,77 +526,127 @@ async def list_fact_corrections(story_id: int) -> list[dict]:
     """勘误列表（前端展示用）。"""
     rows = await _load_fact_corrections(str(story_id))
     out = []
+    from app.services.scoped_memory_corrections import describe_correction
     for r in rows:
-        key = r.get("override_key") or ""
-        kind = "character" if key.startswith("char:") else "foreshadowing"
-        out.append({
-            "id": r.get("id"),
-            "kind": kind,
-            "key": key[5:] if key.startswith(("char:", "fs:")) else key,
-            "corrected_text": (r.get("override_json") or {}).get("corrected_text", ""),
-        })
+        correction = describe_correction(r)
+        if correction is None:
+            continue
+        correction["status"] = "active"
+        if correction["scope"] == "chapter":
+            source = await _correction_source(story_id, chapter_id=correction["chapter_id"])
+            correction["status"] = "active" if source and source.source_digest == correction["source_digest"] else "source_changed"
+            if source:
+                correction["chapter_number"] = source.chapter_number
+        out.append(correction)
     return out
 
 
-async def save_fact_correction(story_id: int, kind: str, key: str, corrected_text: str) -> dict:
+def _read_correction_source(story_id: int, chapter_number: int | None = None, chapter_id: int | None = None):
+    from sqlalchemy import select
+    from app.core.database import SessionLocal
+    from shared.models.chapter import Chapter
+    from src.db.main_app_bridge import html_to_plain
+    from app.services.scoped_memory_corrections import ChapterCorrectionSource
+
+    if chapter_number is not None and chapter_number <= 0:
+        return None
+    query = select(Chapter.id, Chapter.chapter_number, Chapter.novel_content).where(Chapter.story_id == story_id)
+    if chapter_id is not None:
+        query = query.where(Chapter.id == chapter_id)
+    elif chapter_number is not None:
+        query = query.where(Chapter.chapter_number == chapter_number)
+    else:
+        query = query.order_by(Chapter.chapter_number.desc()).limit(1)
+    with SessionLocal() as db:
+        row = db.execute(query).first()
+        if row is None:
+            return None
+        plain = html_to_plain(row.novel_content)
+        return ChapterCorrectionSource(story_id, row.id, row.chapter_number,
+            hashlib.sha256(plain.encode()).hexdigest(), plain, row.novel_content or "")
+
+
+async def _correction_source(story_id: int, chapter_number: int | None = None, *, chapter_id: int | None = None):
+    return await asyncio.to_thread(_read_correction_source, story_id, chapter_number, chapter_id)
+
+
+async def save_fact_correction(story_id: int, kind: str, key: str, corrected_text: str, *,
+                               scope: str | None = None, field: str = "state", chapter_id: int | None = None,
+                               target: str = "", operation: str = "replace", author_note: str = "",
+                               expected_source_digest: str | None = None, supersedes_id: int | None = None) -> dict:
     """保存一条勘误：character → char:{name}，foreshadowing → fs:{uuid}（同 key upsert）。"""
     if kind not in ("character", "foreshadowing"):
         raise ValueError(f"不支持的勘误类型：{kind}")
     from src.db import entity_override_store
-    from src.services.entity_aggregator import invalidate_cache
 
-    prefix = "char:" if kind == "character" else "fs:"
-    override_key = f"{prefix}{key.strip()}"
     if not key.strip():
         raise ValueError("勘误对象不能为空")
-    await entity_override_store.save_override(
+    if not corrected_text.strip() and operation != "clear":
+        raise ValueError("勘误内容不能为空")
+    if scope is None and operation != "replace":
+        raise ValueError("清除标签需要明确的本章范围")
+    from app.services.scoped_memory_corrections import correction_key, describe_correction
+    source = None
+    payload = {"kind": kind, "corrected_text": corrected_text.strip()}
+    extra = {}
+    if scope is not None:
+        if scope not in ("chapter", "story"):
+            raise ValueError("请选择本章纠正或永久设定")
+        if kind == "foreshadowing":
+            field = "foreshadowing"
+        if field in ("emotion", "attitude") and len(corrected_text.strip()) > 20:
+            raise ValueError("情绪和态度标签最多20字")
+        payload.update(scope=scope, entity_key=key.strip(), field=field, target=target.strip(),
+                       operation=operation, author_note=author_note.strip())
+        if scope == "chapter":
+            if type(chapter_id) is not int or chapter_id <= 0:
+                raise ValueError("本章纠正需要明确的章节")
+            if expected_source_digest is None:
+                raise ValueError("本章纠正需要当前正文版本，请刷新后再保存")
+            source = await _correction_source(story_id, chapter_id=chapter_id)
+            if source is None or not source.content.strip():
+                raise ValueError("本章尚无正文，不能保存章内纠正")
+            if expected_source_digest is not None and expected_source_digest != source.source_digest:
+                raise ValueError("本章正文已改变，请重新打开勘误后再保存")
+            payload.update(chapter_id=source.chapter_id, chapter_number=source.chapter_number,
+                           source_digest=source.source_digest)
+            extra["expected_source"] = (story_id, source.chapter_id, source.source_digest)
+        if describe_correction({"override_json": payload}) is None:
+            raise ValueError("本章可纠正现状、情绪和对象化态度；永久设定请使用人设字段")
+    if supersedes_id is not None:
+        if type(supersedes_id) is not int or supersedes_id <= 0:
+            raise ValueError("原勘误标识无效")
+        extra["supersedes_id"] = supersedes_id
+    override_key = correction_key(kind, key.strip(), scope or "legacy", field,
+                                  chapter_id=source.chapter_id if source else None, target=target.strip())
+    correction_id = await entity_override_store.save_override(
         novel_id=str(story_id),
         override_type="fact_correction",
         override_key=override_key,
-        override_json={"kind": kind, "corrected_text": corrected_text.strip()},
+        override_json=payload,
+        **extra,
     )
-    invalidate_cache(str(story_id))
-    return {"ok": True}
+    _invalidate_story_memory_cache(story_id)
+    return {"ok": True, "correction_id": correction_id} if scope is not None else {"ok": True}
 
 
 async def delete_fact_correction(story_id: int, override_id: int) -> bool:
     """删除一条勘误（恢复自动抽取的事实）。"""
     from src.db import entity_override_store
-    from src.services.entity_aggregator import invalidate_cache
 
     ok = await entity_override_store.delete_override(str(story_id), override_id)
-    invalidate_cache(str(story_id))
+    _invalidate_story_memory_cache(story_id)
     return ok
 
 
-def _apply_corrections_to_world(world: dict, corrections: list[dict]) -> dict:
+def _apply_corrections_to_world(world: dict, corrections: list[dict], source=None) -> dict:
     """把勘误覆盖应用到世界状态（纯函数：读取路径复用 + 单测直测）。
 
     character 勘误覆盖角色 summary；foreshadowing 勘误覆盖伏笔 summary。
     被覆盖的条目附加 corrected / correction_id 标记（前端展示修正态）。
     """
-    for cor in corrections:
-        key = cor.get("override_key") or ""
-        corrected = (cor.get("override_json") or {}).get("corrected_text", "").strip()
-        if not corrected:
-            continue
-        if key.startswith("char:"):
-            name = key[5:]
-            for ch in world.get("characters") or []:
-                if ch.get("name") == name:
-                    ch["summary"] = corrected
-                    ch["corrected"] = True
-                    ch["correction_id"] = cor.get("id")
-                    break
-        elif key.startswith("fs:"):
-            fs_uuid = key[3:]
-            for f in world.get("foreshadowing") or []:
-                if f.get("uuid") == fs_uuid:
-                    f["summary"] = corrected
-                    f["corrected"] = True
-                    f["correction_id"] = cor.get("id")
-                    break
-    return world
+    from app.services.scoped_memory_corrections import apply_world_corrections
+    return apply_world_corrections(world, corrections, source)
 
 
 # ─── 世界状态 ────────────────────────────────────────
@@ -344,13 +657,14 @@ async def get_story_world_state(
     last_n: int | None = None,
     chapter_end: int | None = None,
     include_planned_foreshadowing: bool = True,
+    *, verified_only: bool = False,
 ) -> dict:
     """聚合全书事实，返回写作侧消费的形状。
 
     characters: [{name, summary, attributes, properties}]
     foreshadowing: [{uuid, name, summary, attributes, properties, latest_status}]
     conflicts: [{fact}]
-    recent_events: [{fact}]
+    recent_events: [{fact, evidence}]
     locations: [{name, type, parent, description, chapter}]
 
     last_n：只取最近 N 章的事实（写章锚点用，防 1200 章全量膨胀；
@@ -372,7 +686,8 @@ async def get_story_world_state(
         return ab_memory.empty_world_state()
     novel_id = str(story_id)
     facts = await _load_chapter_facts(
-        novel_id, last_n=last_n, chapter_end=chapter_end
+        novel_id, last_n=last_n, chapter_end=chapter_end,
+        **({"verified_only": True} if verified_only else {}),
     )
     ab_memory.log_event(
         story_id, "world_state_loaded", facts=len(facts),
@@ -380,7 +695,10 @@ async def get_story_world_state(
     )
 
     people: dict[str, dict] = {}
+    from src.extraction.semantic_review import is_reviewed_projection
     for fact in facts:
+        if verified_only and fact.chapter_id > 0 and not fact.source_digest:
+            continue
         for c in fact.characters:
             name = (c.name or "").strip()
             if not name:
@@ -393,6 +711,8 @@ async def get_story_world_state(
                 "latest": "",
             })
             entry["appearances"] += 1
+            if verified_only and fact.chapter_id > 0 and not is_reviewed_projection(fact):
+                continue  # Keep source-bound names, never turn legacy state into a hard rule.
             for ab in c.abilities_gained:
                 entry["abilities"].append(f"{ab.dimension or '能力'}：{ab.name}")
             if c.appearance:
@@ -403,7 +723,8 @@ async def get_story_world_state(
                     # 圣经种子的角色设定整条顶掉（回归：story #94 沈确）。
                     if ap not in entry["summary"]:
                         entry["summary"] = f"{entry['summary']}；{ap}" if entry["summary"] else ap
-                    entry["latest"] = ap  # current_state 语义：最新一次外貌/状态
+                    if _is_current_character_state(fact, c):
+                        entry["latest"] = ap
 
     characters = []
     for name, e in people.items():
@@ -419,7 +740,7 @@ async def get_story_world_state(
             "role_type": "",
             "personality": "",
             "motivation": "",
-            "current_state": e["latest"] or e["summary"][:200],
+            "current_state": e["latest"],
             "appearance_count": e["appearances"],
         }
         characters.append({
@@ -449,12 +770,16 @@ async def get_story_world_state(
         attrs = {"status": f.get("status") or "pending"}
         last_ch = f.get("last_chapter") or 0
         foreshadowing.append({
-            "uuid": f.get("name", ""),
+            "uuid": f.get("canonical_id") or f.get("name", ""),
             "name": f.get("name", ""),
             "summary": f"第{f.get('first_chapter')}章埋下：{f.get('content') or f.get('name')}",
             "attributes": attrs,
             "properties": attrs,
             "latest_status": f.get("status") or "pending",
+            "canonical_id": f.get("canonical_id"),
+            "source_chapter": f.get("source_chapter"),
+            "status_source": f.get("status_source", "extraction"),
+            "review_reasons": f.get("review_reasons", []),
             "first_chapter": f.get("first_chapter"),
             "last_chapter": last_ch,
             # 年龄：距最新已分析章多久（记忆面板的色标用）
@@ -468,6 +793,11 @@ async def get_story_world_state(
         story_id, foreshadowing, chapter_end=chapter_end,
     )
 
+    if verified_only:
+        facts = [fact for fact in facts if fact.chapter_id <= 0 or is_reviewed_projection(fact)]
+        known_source_chapters = {fact.chapter_id for fact in facts if fact.chapter_id > 0}
+        foreshadowing = [item for item in foreshadowing
+            if item.get("source_chapter") in known_source_chapters or item.get("status_source") == "author"]
     recent_events: list[dict] = []
     concepts: list[dict] = []
     seen_concepts: set[str] = set()
@@ -484,9 +814,12 @@ async def get_story_world_state(
                     "fact": key + (f"（{rel.evidence[:60]}）" if rel.evidence else ""),
                 }
         for ev in fact.events:
+            frame = _event_frame_prefix(ev.narrative_frame)
+            summary = f"{frame}{ev.summary}" if frame else ev.summary
             recent_events.append({
-                "fact": f"第{fact.chapter_id}章：{ev.summary}"
+                "fact": f"第{fact.chapter_id}章：{summary}"
                         + (f"（{ev.location}）" if ev.location else ""),
+                "evidence": ev.evidence,
             })
         for c in fact.new_concepts:
             name = (c.name or "").strip()
@@ -521,8 +854,20 @@ async def get_story_world_state(
 
     # 记忆勘误：应用 fact_correction 覆盖层（作者修正优先于自动抽取）
     corrections = await _load_fact_corrections(novel_id)
+    if verified_only:
+        from app.services.scoped_memory_corrections import describe_correction
+        existing_names = {item["name"] for item in characters}
+        for row in corrections:
+            correction = describe_correction(row)
+            if correction and correction["kind"] == "character" and correction["key"] not in existing_names:
+                name = correction["key"]
+                characters.append({"name": name, "summary": "", "properties": {"current_state": ""},
+                                   "attributes": {"current_state": ""}})
+                existing_names.add(name)
+    correction_source = (await _correction_source(story_id, chapter_end)
+        if any((r.get("override_json") or {}).get("scope") == "chapter" for r in corrections) else None)
     _apply_corrections_to_world(
-        {"characters": characters, "foreshadowing": foreshadowing}, corrections
+        {"characters": characters, "foreshadowing": foreshadowing}, corrections, correction_source,
     )
 
     return {
@@ -535,12 +880,13 @@ async def get_story_world_state(
     }
 
 
-async def get_all_characters(story_id: int) -> list[dict]:
+async def get_all_characters(story_id: int, *, chapter_end: int | None = None, verified_only: bool = False) -> list[dict]:
     """全部人物实体（含外观摘要），供「从作品记忆发现角色」使用。
 
     形状兼容旧图谱接口：{uuid, name, labels, summary, attributes}。
     """
-    world = await get_story_world_state(story_id)
+    world = await get_story_world_state(story_id, chapter_end=chapter_end,
+        **({"verified_only": True} if verified_only else {}))
     out = []
     for c in world.get("characters") or []:
         out.append({
@@ -577,14 +923,15 @@ def _relation_state(stages: list[dict]) -> str:
     return "亲密" if last in _INTIMATE_REL_TYPES else "稳定"
 
 
-async def get_character_relationships(story_id: int, name: str) -> list[dict]:
+async def get_character_relationships(story_id: int, name: str, *, chapter_end: int | None = None) -> list[dict]:
     """某人物的全部关系 → [{target_name, relation_type, state, fact}]。"""
     novel_id = str(story_id)
     from src.services.alias_resolver import build_alias_map
     from src.services.entity_aggregator import aggregate_person
-    alias_map = await build_alias_map(novel_id)
+    bound = {"chapter_end": chapter_end} if chapter_end is not None else {}
+    alias_map = await build_alias_map(novel_id, **bound)
     resolved = alias_map.get(name.strip(), name.strip())
-    profile = await aggregate_person(novel_id, resolved)
+    profile = await aggregate_person(novel_id, resolved, **bound)
     out = []
     for r in profile.relations:
         other = r.other_person
@@ -605,7 +952,7 @@ async def get_character_relationships(story_id: int, name: str) -> list[dict]:
 
 
 async def get_character_profile(
-    story_id: int, name: str, *, chapter_end: int | None = None,
+    story_id: int, name: str, *, chapter_end: int | None = None, verified_only: bool = False,
 ) -> dict | None:
     """单个角色的聚合档案 → {name, summary, properties, relationships}。"""
     # A/B 实验观测件：B 组旗标命中 → 角色档案返回 None
@@ -618,15 +965,19 @@ async def get_character_profile(
     from src.services.alias_resolver import build_alias_map
     from src.services.entity_aggregator import aggregate_person
 
-    alias_map = await build_alias_map(novel_id)
+    alias_map = await build_alias_map(novel_id, chapter_end=chapter_end,
+        **({"verified_only": True} if verified_only else {}))
     resolved = alias_map.get(name.strip(), name.strip())
-    profile = await aggregate_person(novel_id, resolved, chapter_end=chapter_end)
+    profile = await aggregate_person(novel_id, resolved, chapter_end=chapter_end,
+        **({"verified_only": True} if verified_only else {}))
     d = profile.model_dump()
 
     props = {"personality": "", "motivation": "", "current_state": "", "role_type": ""}
-    exps = d.get("experiences") or []
-    if exps:
-        props["current_state"] = (exps[-1].get("summary") or "").strip()
+    # 经历可包含回忆、梦境或转述，不能把最后一条经历当作当前处境。
+    conditions = await get_character_conditions(story_id, [resolved], chapter_end,
+        **({"verified_only": True} if verified_only else {}))
+    if conditions:
+        props["current_state"] = conditions[-1]["condition"]
 
     relationships = []
     for r in d.get("relations") or []:
@@ -644,21 +995,18 @@ async def get_character_profile(
 
     # 记忆勘误：作者修正优先于自动聚合的现状（写作锚点走此路径消费）
     summary = _person_summary(d)
-    for cor in await _load_fact_corrections(novel_id):
-        if (cor.get("override_key") or "") == f"char:{resolved}":
-            corrected = (cor.get("override_json") or {}).get("corrected_text", "").strip()
-            if corrected:
-                props["current_state"] = corrected
-                summary = corrected
-            break
-
-    return {
+    profile_result = {
         "name": resolved,
         "summary": summary,
         "properties": props,
         "attributes": props,
         "relationships": relationships,
     }
+    corrections = await _load_fact_corrections(novel_id)
+    correction_source = (await _correction_source(story_id, chapter_end)
+        if any((r.get("override_json") or {}).get("scope") == "chapter" for r in corrections) else None)
+    _apply_corrections_to_world({"characters": [profile_result]}, corrections, correction_source)
+    return profile_result
 
 
 # ─── 伏笔 ───────────────────────────────────────────
@@ -693,122 +1041,11 @@ def _align_transition_entries_to_list(entries: list[dict], listed: list[dict]) -
 
 
 async def get_foreshadowing_transitions(story_id: int) -> list[dict]:
-    """伏笔状态流转 —— **从章节事实派生**，不读 `foreshadowing_transitions` 表。
-
-    为什么派生而不是让抽取管线写入那张表（2026-09-20 对抗审查后定的方向）：
-
-    - 那张表**恒空**且没有写入方（`foreshadowing_transitions_id_seq.last_value=91`
-      说明它历史上被写过 91 行，写入方随被移除的 Graphiti/Neo4j 栈一起没了）；
-    - 但**上游确实在产生可流转的事件**：全库 384 条记录实测有 10 条线程 / 11 次
-      pending→paid_off 翻转（书 96 九次、书 71 两次，`extraction_system.txt` 规则 4/5
-      明确要求「前序 pending 伏笔在本章被回应 → 标 paid_off 且**同名**」）；
-    - 建第二份事实源与 `chapter_facts` 重叠，正是这个仓库反复吃过的亏。
-      所以这里做**派生视图**：身份规则直接复用引擎那份（归一化名 + 包含 + Jaccard≥0.5），
-      不再抄一遍（榜单上「多套实现互相覆盖」已经够多了）。
-
-    返回按章号升序的流转事件：`{chapter, name, status, prev_status, kind}`。
-    kind：`planted`（首次出现）/ `advanced`（同线程再次出现但状态未变）/ `paid_off`（状态变为回收）。
-    """
+    """列表和历史流转共用同一身份/证据校验，不另外按相似度收账。"""
     from app.core.analysis_engine import ensure_analysis_engine_importable
-
-    try:
-        ensure_analysis_engine_importable()
-        from src.extraction.fact_validator._data import _GENERIC_PERSON_WORDS  # noqa: F401
-        from src.services.foreshadowing_service import (
-            _content_keywords,
-            _jaccard,
-            _normalize_fs_name,
-        )
-    except Exception as exc:  # noqa: BLE001 引擎不可用时不阻塞图谱接口
-        logger.debug("伏笔流转派生跳过（引擎不可用）: %s", exc)
-        return []
-
-    try:
-        import json as _json
-
-        from sqlalchemy import text as _text
-
-        from src.db.database import async_session
-
-        async with async_session() as session:
-            rows = (
-                await session.execute(
-                    _text(
-                        "select c.chapter_num, f.fact_json from analyzer_chapter_facts f "
-                        "join analyzer_chapters c on c.id = f.chapter_id "
-                        "where c.novel_id = :n and c.chapter_num > 0 "
-                        "order by c.chapter_num"
-                    ),
-                    {"n": str(story_id)},
-                )
-            ).all()
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("伏笔流转派生失败 story=%s: %s", story_id, exc)
-        return []
-
-    # 按章收集伏笔条目
-    entries: list[dict] = []
-    for chapter_num, fact_json in rows:
-        d = _json.loads(fact_json) if isinstance(fact_json, str) else fact_json
-        for f in (d.get("foreshadowing") or []):
-            nm = (f.get("name") or "").strip()
-            if nm:
-                entries.append({
-                    "chapter": chapter_num,
-                    "name": nm,
-                    "status": (f.get("status") or "pending"),
-                    "content": f.get("content") or "",
-                })
-
-    # 列表会把“同章首提即 paid_off”等无前章正文证据的模型判断降为 pending。
-    # 流转也是展示视图，须复用列表最终状态；仅按精确名称投影，不猜相似票据身份。
-    from src.services.foreshadowing_service import get_foreshadowing_list
-
-    listed = await get_foreshadowing_list(str(story_id), include_planned=False)
-    entries = _align_transition_entries_to_list(entries, listed)
-
-    # 归并成线程：归一化名相等，或互为包含，或 content 关键词 Jaccard ≥ 0.5
-    threads: list[dict] = []
-    for e in entries:
-        norm = _normalize_fs_name(e["name"])
-        keywords = _content_keywords(e["content"])
-        for t in threads:
-            same = (
-                t["norm"] == norm
-                or norm in t["norm"] or t["norm"] in norm
-                or _jaccard(keywords, t["keywords"]) >= 0.5
-            )
-            if same:
-                t["items"].append(e)
-                t["keywords"] |= keywords
-                break
-        else:
-            threads.append({"norm": norm, "keywords": keywords, "items": [e]})
-
-    # 逐线程出流转事件
-    out: list[dict] = []
-    for t in threads:
-        prev_status: str | None = None
-        for i, e in enumerate(t["items"]):
-            if i == 0:
-                kind = "planted"
-            elif e["status"] != prev_status and e["status"] == "paid_off":
-                kind = "paid_off"
-            elif e["status"] != prev_status:
-                kind = "changed"
-            else:
-                kind = "advanced"
-            out.append({
-                "chapter": e["chapter"],
-                "name": e["name"],
-                "canonical_id": f"{story_id}:{t['items'][0]['chapter']}:{t['norm']}",
-                "status": e["status"],
-                "prev_status": prev_status,
-                "kind": kind,
-            })
-            prev_status = e["status"]
-    out.sort(key=lambda x: (x["chapter"], x["name"]))
-    return out
+    ensure_analysis_engine_importable()
+    from src.services.foreshadowing_service import get_foreshadowing_events
+    return await get_foreshadowing_events(str(story_id))
 
 
 async def set_foreshadowing_status_manual(story_id: int, uuid: str, status: str) -> dict:
@@ -837,7 +1074,9 @@ async def set_foreshadowing_status_manual(story_id: int, uuid: str, status: str)
 # ─── 检索（文本匹配 ChapterFact，代替原语义检索） ────
 
 
-async def search_graph(story_id: int, query: str, num_results: int = 20) -> dict:
+async def search_graph(
+    story_id: int, query: str, num_results: int = 20, *, chapter_end: int | None = None,
+) -> dict:
     """在全书事实中做关键词匹配检索。
 
     返回 {nodes: [{name, summary, labels}], edges: [{fact}], episodes: [{name}]}，
@@ -854,7 +1093,19 @@ async def search_graph(story_id: int, query: str, num_results: int = 20) -> dict
     if not terms:
         return {"nodes": [], "edges": [], "episodes": []}
 
-    facts = await _load_chapter_facts(novel_id)
+    # CB-02：对话检索与写作锚点同一信任边界——未过审的事实不许以「基于事实」
+    # 名义注入（作者勘误层在下方统一覆盖）。
+    facts = await _load_chapter_facts(novel_id, chapter_end=chapter_end, verified_only=True)
+    correction_rows = await _load_fact_corrections(novel_id)
+    from app.services.scoped_memory_corrections import apply_world_corrections, describe_correction
+
+    chapter_state_ids = {c["chapter_id"] for row in correction_rows
+        if (c := describe_correction(row)) and c["scope"] == "chapter" and c["field"] == "state"}
+    correction_sources = {}
+    for chapter_id in chapter_state_ids:
+        source = await _correction_source(story_id, chapter_id=chapter_id)
+        if source and (chapter_end is None or source.chapter_number <= chapter_end):
+            correction_sources[source.chapter_number] = source
 
     def score(text: str) -> int:
         return sum(1 for t in terms if t in text)
@@ -865,13 +1116,24 @@ async def search_graph(story_id: int, query: str, num_results: int = 20) -> dict
 
     for fact in facts:
         ch = fact.chapter_id
+        character_view = {"characters": [{"name": c.name, "summary": c.appearance or ""}
+            for c in fact.characters if _is_current_character_state(fact, c)]}
+        # Correct each source observation before selecting its latest state.
+        # A correction to an old chapter must not replace a later new state.
+        apply_world_corrections(character_view, correction_rows, correction_sources.get(ch))
+        chapter_states = {c["name"]: c["summary"] for c in character_view["characters"]}
         for c in fact.characters:
             name = (c.name or "").strip()
             if not name:
                 continue
-            s = score(f"{name} {c.appearance or ''} {' '.join(a.name for a in c.abilities_gained)}")
-            if s:
-                nodes[name] = {"name": name, "summary": c.appearance or "", "labels": ["Character"], "_score": s}
+            previous = nodes.get(name, {})
+            summary = chapter_states.get(name) or previous.get("summary", "")
+            if ch <= 0 and c.appearance:
+                summary = "作者设定：" + c.appearance
+            abilities = previous.get("_abilities", [])
+            abilities = list(dict.fromkeys([*abilities, *(a.name for a in c.abilities_gained)]))
+            nodes[name] = {"name": name, "summary": summary, "labels": ["Character"], "_score": 0,
+                           "_abilities": abilities}
         for rel in fact.relationships:
             text = f"{rel.person_a} {rel.person_b} {rel.relation_type} {rel.evidence or ''}"
             if score(text):
@@ -883,26 +1145,60 @@ async def search_graph(story_id: int, query: str, num_results: int = 20) -> dict
         for ev in fact.events:
             text = f"{ev.summary} {ev.location or ''} {' '.join(ev.participants)}"
             if score(text):
-                edges.append({"fact": f"第{ch}章：{ev.summary}", "_score": score(text)})
+                frame = _event_frame_prefix(ev.narrative_frame)
+                edges.append({"fact": f"第{ch}章：{frame}{ev.summary}", "_score": score(text)})
                 episodes.add(f"第{ch}章")
         for fs in fact.foreshadowing:
             text = f"{fs.name} {fs.content}"
-            if score(text):
-                nodes[fs.name] = {
+            nodes[fs.name] = {
                     "name": fs.name,
                     "summary": fs.content or "",
                     "labels": ["Foreshadowing"],
+                    "canonical_id": fs.canonical_id,
                     "_score": score(text),
-                }
+            }
+            if score(text):
                 episodes.add(f"第{ch}章")
         for loc in fact.locations:
             text = f"{loc.name} {loc.description or ''}"
             if score(text):
                 nodes[loc.name] = {"name": loc.name, "summary": loc.description or "", "labels": ["Location"], "_score": score(text)}
 
-    sorted_nodes = sorted(nodes.values(), key=lambda n: -n["_score"])[:num_results]
+    # 作者勘误优先于抽取（与 get_story_world_state 共用同一覆盖层，不另起信任逻辑）。
+    if correction_rows:
+        # Explicit permanent author settings need no automatic extraction
+        # candidate, and should be searchable by their corrected content.
+        for row in correction_rows:
+            correction = describe_correction(row)
+            if correction and correction["kind"] == "character" and correction["scope"] in ("story", "legacy"):
+                name = correction["key"]
+                nodes.setdefault(name, {"name": name, "summary": "", "labels": ["Character"], "_score": 0})
+        char_items = [n for n in nodes.values() if "Character" in (n.get("labels") or [])]
+        fs_items = [n for n in nodes.values() if "Foreshadowing" in (n.get("labels") or [])]
+        world_view = {
+            "characters": [{"name": n["name"], "summary": n["summary"] or ""} for n in char_items],
+            "foreshadowing": [
+                {"uuid": n.get("canonical_id") or n["name"], "name": n["name"], "summary": n["summary"] or ""}
+                for n in fs_items
+            ],
+        }
+        apply_world_corrections(world_view, correction_rows)
+        for node, item in zip(char_items, world_view["characters"]):
+            node["summary"] = item["summary"]
+            if item.get("author_settings"):
+                node["summary"] += "；作者设定：" + "；".join(item["author_settings"])
+        for node, item in zip(fs_items, world_view["foreshadowing"]):
+            node["summary"] = item["summary"]
+
+    for node in nodes.values():
+        if node.get("_abilities"):
+            node["summary"] += "；能力：" + "、".join(node["_abilities"][:5])
+        node["_score"] = score(f"{node['name']} {node['summary']}")
+    sorted_nodes = sorted((n for n in nodes.values() if n["_score"]), key=lambda n: -n["_score"])[:num_results]
     for n in sorted_nodes:
         n.pop("_score", None)
+        n.pop("canonical_id", None)
+        n.pop("_abilities", None)
     sorted_edges = sorted(edges, key=lambda e: -e["_score"])[:num_results]
     for e in sorted_edges:
         e.pop("_score", None)
@@ -968,6 +1264,16 @@ async def get_memory_status(story_id: int) -> dict:
     active_task = await _get_running_task(novel_id)
     latest = await analysis_task_store.get_latest_task(novel_id)
     latest_status = latest.get("status") if latest else None
+    from src.services.entity_aggregator.chapter_facts import _load_chapter_facts
+
+    # Counts cannot detect re-extraction of an existing chapter. Fingerprint
+    # the current, source-validated payload; a same-body correction must refresh
+    # consumers too. The heavy diagnostic column is excluded by this reader.
+    facts = await _load_chapter_facts(novel_id)
+    revision = hashlib.sha256(json.dumps(
+        [fact.model_dump(mode="json") for fact in facts],
+        sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+    ).encode()).hexdigest()
 
     return {
         "built": bool(synced),
@@ -976,6 +1282,7 @@ async def get_memory_status(story_id: int) -> dict:
         "total_entities": len(entities),
         "edge_count": 0,  # 关系走人物档案，不再单独计边
         "synced_chapter_numbers": synced,
+        "memory_revision": revision,
         # paused 不算“分析中”：那是被搁置/崩溃恢复的死任务，不代表正在跑
         "analyzing": bool(active_task and active_task.get("status") == "running"),
         "task_status": (active_task or {}).get("status"),
@@ -1155,15 +1462,15 @@ async def resume_fact_extraction(task_id: str) -> bool:
 
 
 def _chapter_facts_hash(novel_content: str | None) -> str:
-    """正文指纹：与引擎实际喂给模型的文本同源（剥 HTML + 抹平空白差异）。
+    """与 ChapterFact.source_digest 使用同一份纯文本 SHA-256。
 
-    抹掉全部空白是刻意的：HTML 重新序列化（<p> 前后换行、缩进）会变，但那是表示
-    差异而非内容差异，不该按重写重新掏一次抽取的钱。
+    HTML 样式变化不影响纯文本；段落/空白变化会改变原文证据版本，必须同步。
+    不能用去空白的 SHA-1 判为未变、同时用逐字 SHA-256 拒绝读取旧事实。
     """
     from src.db.main_app_bridge import html_to_plain
 
-    text = re.sub(r"\s+", "", html_to_plain(novel_content or ""))
-    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+    text = html_to_plain(novel_content or "")
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _read_chapter_sync_state(story_id: int, chapter_number: int) -> tuple[str | None, str | None, str | None]:
@@ -1193,6 +1500,7 @@ def _write_chapter_sync_state(
     *,
     content_hash: str | None,
     task_id: str | None,
+    expected_content: str | None = None,
 ) -> None:
     """记下「这一版正文已交给哪个任务抽取」。
 
@@ -1211,9 +1519,12 @@ def _write_chapter_sync_state(
                     Chapter.story_id == story_id,
                     Chapter.chapter_number == chapter_number,
                 )
+                .with_for_update()
                 .first()
             )
             if row is None:
+                return
+            if expected_content is not None and _chapter_facts_hash(row.novel_content) != _chapter_facts_hash(expected_content):
                 return
             row.facts_content_hash = content_hash
             row.facts_task_id = task_id
@@ -1222,8 +1533,10 @@ def _write_chapter_sync_state(
         logger.debug("事实同步记账失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
 
 
-async def _extraction_covers_chapter(story_id: int, task_id: str, chapter_number: int) -> bool:
-    """那次任务是否真的把这一章抽完了（失败/中断/被取消都不算）。"""
+async def _extraction_covers_chapter(
+    story_id: int, task_id: str, chapter_number: int, expected_digest: str | None = None,
+) -> bool:
+    """复用该任务已完成且仍匹配当前原文的叶，不改变整体任务状态。"""
     try:
         task = await get_extraction_task(task_id)
     except Exception as exc:  # noqa: BLE001 查不到就不认账，宁可重抽
@@ -1231,13 +1544,16 @@ async def _extraction_covers_chapter(story_id: int, task_id: str, chapter_number
         return False
     if not task:
         return False
-    if str(task.get("status") or "") not in ("completed", "completed_with_errors"):
+    if str(task.get("status") or "") not in (
+        "running", "processing", "paused", "completed", "completed_with_errors",
+    ):
         return False
     start = int(task.get("chapter_start") or 0)
     end = int(task.get("chapter_end") or 0)
     if not (start <= chapter_number <= end):
         return False
-    # 任务整体成功 ≠ 本章成功：completed_with_errors 时失败章要重抽
+    # 整体任务仍运行/暂停时也可复用已经完成的本章；实际叶失败、截断或
+    # 版本过期仍不能复用。不清掉已付费事实，也不推进作者暂停的整体任务。
     try:
         from src.db import chapter_store
 
@@ -1245,7 +1561,20 @@ async def _extraction_covers_chapter(story_id: int, task_id: str, chapter_number
     except Exception as exc:  # noqa: BLE001
         logger.debug("章节分析状态查询失败 ch=%s: %s", chapter_number, exc)
         return False
-    return str((chapter or {}).get("analysis_status") or "") in ("completed", "done")
+    if str((chapter or {}).get("analysis_status") or "") not in ("completed", "done"):
+        return False
+    try:
+        fact = await get_chapter_memory_fact(story_id, chapter_number)
+        if expected_digest is None:
+            content, _, _ = _read_chapter_sync_state(story_id, chapter_number)
+            if content is None:
+                return False
+            expected_digest = _chapter_facts_hash(content)
+        # 任务状态不等于事实仍存在。集中读取已拒绝截断、排除和旧正文版本。
+        return fact is not None and bool(fact.source_digest) and fact.source_digest == expected_digest
+    except Exception as exc:
+        logger.debug("任务覆盖的当前事实检查失败 ch=%s: %s", chapter_number, exc)
+        return False
 
 
 async def _deferred_sync_chapter_facts(story_id: int, chapter_number: int) -> None:
@@ -1269,18 +1598,17 @@ async def _deferred_sync_chapter_facts(story_id: int, chapter_number: int) -> No
     logger.warning("延迟补抽放弃（抽取任务长时间占用）story=%s ch=%s", story_id, chapter_number)
 
 
-async def _clear_chapter_memory(story_id: int, chapter_number: int) -> int:
+async def _clear_chapter_memory(story_id: int, chapter_number: int, *, expected_content: str | None = None) -> int:
     """Remove superseded facts and vectors before another extraction can use them."""
     from src.db import chapter_store
-    from src.services import embedding_service, entity_aggregator
-    from src.services.foreshadowing_service import invalidate_fs_cache
-    from app.services.conversation_tools.cache import _invalidate_story_cache
+    from src.services import embedding_service
 
-    deleted = await chapter_store.delete_chapter_facts(str(story_id), [chapter_number])
-    await embedding_service.delete_chapter_vectors(str(story_id), chapter_number)
-    invalidate_fs_cache(str(story_id))
-    entity_aggregator.invalidate_cache(str(story_id))
-    _invalidate_story_cache(story_id)
+    from src.db.main_app_bridge import html_to_plain
+    deleted = await chapter_store.delete_chapter_facts(str(story_id), [chapter_number],
+        **({"expected_content": html_to_plain(expected_content)} if expected_content is not None else {}))
+    await embedding_service.delete_chapter_vectors(str(story_id), chapter_number,
+        **({"expected_source_digest": _chapter_facts_hash(expected_content)} if expected_content is not None else {}))
+    _invalidate_story_memory_cache(story_id)
     return deleted
 
 
@@ -1311,8 +1639,8 @@ async def sync_chapter_facts(
         # 清空正文不能只跳过抽取：旧 ChapterFact 和章节向量仍会被写作记忆召回。
         # 同时清除抽取指纹，否则重写回旧正文时会误以为那次任务仍覆盖本章。
         try:
-            deleted = await _clear_chapter_memory(story_id, chapter_number)
-            _write_chapter_sync_state(story_id, chapter_number, content_hash=None, task_id=None)
+            deleted = await _clear_chapter_memory(story_id, chapter_number, expected_content=content)
+            _write_chapter_sync_state(story_id, chapter_number, content_hash=None, task_id=None, expected_content=content)
         except Exception as exc:
             logger.warning("空章旧记忆清理失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
             return "failed", str(exc)
@@ -1338,8 +1666,23 @@ async def sync_chapter_facts(
 
     content_hash = _chapter_facts_hash(content)
     covered = False
+    if recorded_task and recorded_hash != content_hash:
+        # 旧 SHA-1 账本或编辑后恢复到相同正文：源指纹已逐字匹配的完成事实
+        # 可直接迁移账本，避免配置升级/无内容变化导致全书重新付费。
+        try:
+            fact = await get_chapter_memory_fact(story_id, chapter_number)
+            if fact and fact.source_digest == content_hash:
+                covered = await _extraction_covers_chapter(story_id, recorded_task, chapter_number, content_hash)
+                if covered:
+                    _write_chapter_sync_state(
+                        story_id, chapter_number, content_hash=content_hash, task_id=recorded_task,
+                        expected_content=content,
+                    )
+                    return "skip_unchanged", f"原文事实仍匹配，已更新 task={recorded_task} 的指纹账本"
+        except Exception as exc:
+            logger.debug("旧事实指纹迁移检查失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
     if recorded_hash == content_hash and recorded_task:
-        covered = await _extraction_covers_chapter(story_id, recorded_task, chapter_number)
+        covered = await _extraction_covers_chapter(story_id, recorded_task, chapter_number, content_hash)
         if covered:
             logger.info(
                 "事实同步跳过（正文未变，已由 task=%s 抽取）story=%s ch=%s",
@@ -1347,11 +1690,18 @@ async def sync_chapter_facts(
             )
             return "skip_unchanged", f"正文未变，已由 task={recorded_task} 抽取"
 
+    try:
+        retained_fact = await get_chapter_memory_fact(story_id, chapter_number)
+        retains_current_source = bool(retained_fact and retained_fact.source_digest == content_hash)
+    except Exception as exc:
+        logger.warning("同步前旧事实版本查询失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
+        return "failed", str(exc)
+
     if recorded_hash is not None and (
         recorded_hash != content_hash or (recorded_task and not covered)
-    ):
+    ) and not retains_current_source:
         try:
-            deleted = await _clear_chapter_memory(story_id, chapter_number)
+            deleted = await _clear_chapter_memory(story_id, chapter_number, expected_content=content)
             logger.info("旧章节事实已失效 story=%s ch=%s facts=%s", story_id, chapter_number, deleted)
         except Exception as exc:
             logger.warning("旧章节事实清理失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
@@ -1366,6 +1716,21 @@ async def sync_chapter_facts(
     if active:
         if not allow_defer:
             return "deferred", f"仍有任务在跑（{active.get('task_id')}）"
+        from src.db import chapter_store
+
+        same_assignment = recorded_hash == content_hash and recorded_task == active.get("task_id")
+        active_leaf = (await chapter_store.get_chapter_content(str(story_id), chapter_number)
+                       if same_assignment or retains_current_source else None)
+        if active_leaf and ((same_assignment and active_leaf.get("analysis_status") in ("pending", "processing"))
+                or (retains_current_source and active_leaf.get("error_type") == "semantic_review")):
+            # This exact source is already assigned to the live task. Clearing
+            # its ledger/status on a repeated save loses the completed result
+            # and makes the waiter pay for a second extraction.
+            from app.core.background import spawn
+
+            spawn(_deferred_sync_chapter_facts(story_id, chapter_number),
+                name=f"deferred-extract-{chapter_number}")
+            return "deferred", "已有任务在跑，保留同版结果与复核状态，完成后继续核对"
         try:
             from src.db import analysis_task_store
 
@@ -1376,7 +1741,8 @@ async def sync_chapter_facts(
             logger.debug("标记 pending 失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
         # 记账但不记 task：这一版正文还没人抽，等待者补抽时不会误判为已抽过
         _write_chapter_sync_state(
-            story_id, chapter_number, content_hash=content_hash, task_id=None
+            story_id, chapter_number, content_hash=content_hash, task_id=None,
+            expected_content=content,
         )
         from app.core.background import spawn
 
@@ -1386,11 +1752,11 @@ async def sync_chapter_facts(
         )
         return "deferred", f"已有任务在跑（{active.get('task_id')}），已挂等待者"
 
-    if recorded_hash == content_hash and recorded_task is None:
+    if recorded_hash == content_hash and recorded_task is None and not retains_current_source:
         # 编辑期间旧任务可能在首次清理后才写完向量；等它结束再清一次，
         # 然后才允许新版任务开始，避免旧实体被语义检索召回。
         try:
-            await _clear_chapter_memory(story_id, chapter_number)
+            await _clear_chapter_memory(story_id, chapter_number, expected_content=content)
         except Exception as exc:
             logger.warning("延迟补抽前清理失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
             return "failed", str(exc)
@@ -1408,7 +1774,8 @@ async def sync_chapter_facts(
         return "failed", err or "未起任务"
 
     _write_chapter_sync_state(
-        story_id, chapter_number, content_hash=content_hash, task_id=task_id
+        story_id, chapter_number, content_hash=content_hash, task_id=task_id,
+        expected_content=content,
     )
     return "started", f"task={task_id}"
 
@@ -1439,6 +1806,10 @@ async def recover_interrupted_fact_syncs() -> int:
                 AnalyzerAnalysisTask.chapter_start,
                 AnalyzerAnalysisTask.chapter_end,
                 AnalyzerChapter.analysis_status,
+                AnalyzerChapter.error_type,
+                AnalyzerChapterFact.id.label("fact_id"),
+                AnalyzerChapterFact.is_truncated,
+                AnalyzerChapterFact.fact_json,
             )
             .outerjoin(AnalyzerAnalysisTask, AnalyzerAnalysisTask.id == Chapter.facts_task_id)
             .outerjoin(
@@ -1482,11 +1853,12 @@ async def recover_interrupted_fact_syncs() -> int:
             # 但正文已变/已清空时先移走旧记忆，防止写作侧召回过期事实。
             if blank or changed:
                 try:
-                    await _clear_chapter_memory(row.story_id, row.chapter_number)
+                    await _clear_chapter_memory(row.story_id, row.chapter_number, expected_content=row.novel_content)
                     if blank:
                         _write_chapter_sync_state(
                             row.story_id, row.chapter_number,
                             content_hash=None, task_id=None,
+                            expected_content=row.novel_content,
                         )
                     else:
                         from src.db import analysis_task_store
@@ -1498,6 +1870,7 @@ async def recover_interrupted_fact_syncs() -> int:
                             row.story_id, row.chapter_number,
                             content_hash=_chapter_facts_hash(row.novel_content),
                             task_id=row.facts_task_id,
+                            expected_content=row.novel_content,
                         )
                 except Exception as exc:
                     logger.warning(
@@ -1505,11 +1878,22 @@ async def recover_interrupted_fact_syncs() -> int:
                         row.story_id, row.chapter_number, exc,
                     )
             continue
+        if (not blank and not changed and row.analysis_status == "failed"
+                and row.error_type == "semantic_review"
+                and row.status in ("failed", "completed", "completed_with_errors")):
+            # A terminal review failure is not an interrupted save. Keep its
+            # paid candidate for an explicit review/upgrade retry; restarting
+            # the app must not repeatedly pay for the same failed protocol.
+            continue
         task_covers = (
             row.facts_task_id
             and row.status in ("completed", "completed_with_errors")
             and row.chapter_start <= row.chapter_number <= row.chapter_end
             and row.analysis_status in ("completed", "done")
+            and row.fact_id is not None
+            and not row.is_truncated
+            and isinstance(row.fact_json, dict)
+            and row.fact_json.get("source_digest") == _chapter_facts_hash(row.novel_content)
         )
         if (
             blank

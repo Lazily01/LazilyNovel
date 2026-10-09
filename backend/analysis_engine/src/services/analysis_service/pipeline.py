@@ -6,14 +6,19 @@ import re  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import asyncio
 import logging
 import time
+import hashlib
+from copy import deepcopy
 
-from src.db import analysis_task_store, chapter_fact_store, entity_dictionary_store
+from src.db import analysis_task_store, chapter_fact_store
 from src.db import novel_store, world_structure_store
 from src.db.database import async_session
 from src.extraction.chapter_fact_extractor import ExtractionError
 from src.extraction.fact_validator import FactValidator
+from src.extraction.diagnostics import recording, record
 from src.extraction.name_resolver import NameResolver
 from src.services import embedding_service
+from src.services.entity_aggregator.chapter_facts import _load_chapter_facts
+from src.services.foreshadowing_service import source_digest
 from src.services.cost_service import (
     add_monthly_usage,
     get_monthly_budget,
@@ -44,6 +49,35 @@ def _is_blank_analysis_text(content: str | None) -> bool:
 
 class PipelineMixin:
 
+    @staticmethod
+    async def _ensure_fact_vectors(
+        novel_id: str, chapter_num: int, fact, *, chapter_text: str | None = None,
+    ) -> dict | None:
+        """Ensure derived indexes without turning a saved text fact into failure."""
+        try:
+            data = fact.model_dump()
+            if await embedding_service.vectors_cover_fact(novel_id, chapter_num, fact.source_digest, data):
+                return None
+            if chapter_text is None:
+                await embedding_service.rebuild_vectors_from_facts(
+                    novel_id, chapter_start=chapter_num, chapter_end=chapter_num,
+                )
+            else:
+                await embedding_service.index_chapter(
+                    novel_id, chapter_num, chapter_text, embedding_service.build_fact_summary(data),
+                )
+                await embedding_service.index_entities_from_fact(novel_id, chapter_num, data)
+            if not await embedding_service.vectors_cover_fact(novel_id, chapter_num, fact.source_digest, data):
+                raise RuntimeError("当前模型空间的同源向量索引尚未可用")
+        except Exception as error:
+            warning = {"chapter": chapter_num, "stage": "embedding",
+                "error_type": ("embedding_dimension" if isinstance(error, embedding_service.EmbeddingDimensionError)
+                               else "embedding_error"), "error": str(error)[:500]}
+            logger.warning("Text facts saved; embedding unavailable for chapter %d [%s]: %s",
+                chapter_num, warning["error_type"], error)
+            return warning
+        return None
+
     async def _prefetch_extract(
         self,
         novel_id: str,
@@ -51,13 +85,9 @@ class PipelineMixin:
         chapter_text: str,
         genre: str | None,
         ws,
+        *, chapter_meta: dict | None = None,
     ):
-        """Build context + run LLM extract for the next chapter in advance.
-
-        Runs as a background task while the current chapter's post-processing
-        is still in flight. Context is built from the DB state before the
-        current chapter lands, so it misses at most one chapter of increment.
-        """
+        """Build context and extract one chapter after its predecessor commits."""
         # 2026-09-19 归档后：ws 直接来自 world_structure_store（原来由 WorldStructureAgent 持有）。
         # 数据与注入行为不变（context_summary_builder 对 None/{} 同样按 `if not ...` 处理）。
         _loc_parents = ws.location_parents if ws else None
@@ -67,6 +97,60 @@ class PipelineMixin:
             location_parents=_loc_parents,
             location_tiers=_loc_tiers,
         )
+        context_digest = hashlib.sha256((context or "").encode()).hexdigest()
+        current = chapter_meta
+        upgrading = False
+        if current and current.get("analysis_status") == "pending" and not current.get("error_type"):
+            from src.extraction.semantic_review import MEMORY_CONTRACT_VERSION
+            active = await chapter_fact_store.get_chapter_fact(novel_id, current["id"])
+            active_data = active.get("fact") if active else None
+            upgrading = (isinstance(active_data, dict)
+                and type(active_data.get("memory_contract_version", 0)) is int
+                and active_data.get("memory_contract_version", 0) < MEMORY_CONTRACT_VERSION
+                and active_data.get("source_digest") == source_digest(chapter_text))
+        if current and (upgrading or current.get("analysis_status") == "failed"
+                or current.get("analysis_status") == "pending" and current.get("error_type") == "semantic_review"):
+            from src.db import fact_revision_store
+            from src.models.chapter_fact import ChapterFact
+            from src.infra.llm_client import LlmUsage
+            from src.extraction.chapter_fact_extractor.types import ExtractionMeta
+            candidate = await fact_revision_store.get_candidate(novel_id, current["id"], source_digest(chapter_text))
+            if upgrading and not candidate:
+                previous = await chapter_fact_store.get_extraction_trace(novel_id, chapter_num)
+                if previous and previous["source_digest"] == source_digest(chapter_text):
+                    trace = previous["trace"]
+                    candidate = {"fact_json": active_data, "extraction_trace": trace,
+                        "context_digest": trace.get("context_digest"), "segment_count": 1}
+            if candidate and candidate.get("context_digest") == context_digest:
+                data = candidate["fact_json"]
+                trace = candidate.get("extraction_trace")
+                from src.extraction.semantic_review import MEMORY_CONTRACT_VERSION
+                if (4 <= data.get("memory_contract_version", 0) < MEMORY_CONTRACT_VERSION
+                        and isinstance(trace, dict)
+                        and trace.get("source_sha256") == source_digest(chapter_text)
+                        and trace.get("context_digest") == context_digest):
+                    # A previous review may have folded identities. Recover its
+                    # paid pre-review proposal, not that destructive projection.
+                    for stage in trace.get("stages", []):
+                        proposal = stage.get("data") if stage.get("stage") == "source_grounding.input" else None
+                        if isinstance(proposal, dict):
+                            data = deepcopy(proposal)
+                            data["source_digest"] = source_digest(chapter_text)
+                            break
+                    else:
+                        data = None
+                elif 4 <= data.get("memory_contract_version", 0) < MEMORY_CONTRACT_VERSION:
+                    data = None
+                if data is None:
+                    record("candidate.upgrade_reuse_unavailable", reason="missing_paid_pre_review_source_snapshot")
+                else:
+                    restored = ChapterFact.model_validate(data)
+                    if restored.source_digest == source_digest(chapter_text):
+                        meta = ExtractionMeta(trace=deepcopy(candidate.get("extraction_trace")),
+                            segment_count=candidate.get("segment_count", 1), context_digest=context_digest)
+                        with recording(meta.trace):
+                            record("candidate.reused", previous_paid_primary=True)
+                        return chapter_text, restored, LlmUsage(), meta
         fact, usage, meta = await self.extractor.extract(
             novel_id=novel_id,
             chapter_id=chapter_num,
@@ -74,6 +158,10 @@ class PipelineMixin:
             context_summary=context,
             genre_hint=genre,
         )
+        if hasattr(meta, "context_digest"):
+            meta.context_digest = context_digest
+        if getattr(meta, "trace", None) is not None:
+            meta.trace["context_digest"] = context_digest
         return chapter_text, fact, usage, meta
 
     async def _run_loop(
@@ -84,6 +172,7 @@ class PipelineMixin:
         chapter_end: int,
         force: bool = False,
         task_chapter_start: int | None = None,
+        target_chapters: list[int] | None = None,
     ) -> None:
         """Main analysis loop. Runs as a background asyncio task."""
         self._active_loops.add(task_id)
@@ -91,12 +180,14 @@ class PipelineMixin:
             await self._run_loop_inner(
                 task_id, novel_id, chapter_start, chapter_end, force,
                 task_chapter_start=task_chapter_start,
+                target_chapters=target_chapters,
             )
         except Exception as e:
             # 兜底：循环体之外的异常（DB 错误、后处理 KeyError 等）不应让任务卡死为 running
             logger.error("Analysis loop crashed for task %s: %s", task_id, e, exc_info=True)
             try:
-                await analysis_task_store.update_task_status(task_id, "completed_with_errors")
+                if not await analysis_task_store.finalize_task_if_running(task_id, "completed_with_errors"):
+                    return
                 # 崩溃详情落库：只有状态没有详情，排查只能靠翻日志
                 _err_type, _err_msg = _classify_error(e)
                 await analysis_task_store.append_timing_errors(task_id, [{
@@ -112,6 +203,37 @@ class PipelineMixin:
             self._active_loops.discard(task_id)
             self._task_signals.pop(task_id, None)
             self._live_timing.pop(novel_id, None)
+            if target_chapters is not None:
+                progress = getattr(self, "_retry_progress", {}).get(novel_id, {})
+                if progress.get("task_id") == task_id:
+                    self._retry_progress.pop(novel_id, None)
+                try:
+                    task = await analysis_task_store.get_task(task_id)
+                    if task and task["status"] in ("completed", "completed_with_errors"):
+                        valid = {fact.chapter_id: fact.source_digest for fact in await _load_chapter_facts(
+                            novel_id, chapter_end=chapter_end,
+                        ) if fact.source_digest}
+                        succeeded, failed, incomplete, skipped = 0, 0, 0, 0
+                        for number in sorted(set(target_chapters)):
+                            chapter = await analysis_task_store.get_chapter_content(novel_id, number)
+                            if (not chapter or chapter.get("is_excluded")
+                                    or _is_front_back_matter(chapter.get("title"))
+                                    or _is_blank_analysis_text(chapter.get("content"))):
+                                skipped += 1
+                            elif (chapter.get("analysis_status") in ("completed", "done")
+                                    and valid.get(number) == source_digest(chapter["content"])):
+                                succeeded += 1
+                            elif chapter.get("analysis_status") == "failed":
+                                failed += 1
+                            else:
+                                incomplete += 1
+                        await manager.broadcast(novel_id, {
+                            "type": "retry_done", "task_id": task_id,
+                            "total": len(set(target_chapters)), "succeeded": succeeded,
+                            "failed": failed, "incomplete": incomplete, "skipped": skipped,
+                        })
+                except Exception:
+                    logger.warning("Failed to finalize retry progress for task %s", task_id, exc_info=True)
 
     async def _run_loop_inner(
         self,
@@ -121,10 +243,22 @@ class PipelineMixin:
         chapter_end: int,
         force: bool = False,
         task_chapter_start: int | None = None,
+        target_chapters: list[int] | None = None,
     ) -> None:
         """Inner analysis loop body."""
-        total = chapter_end - chapter_start + 1
+        if target_chapters is not None and (
+            not isinstance(target_chapters, list)
+            or any(type(number) is not int or number <= 0 or not chapter_start <= number <= chapter_end
+                   for number in target_chapters)
+        ):
+            raise ValueError("Invalid retry chapter selection")
+        chapter_numbers = (list(range(chapter_start, chapter_end + 1))
+                           if target_chapters is None else sorted(set(target_chapters)))
+        selected_chapters = set(chapter_numbers)
+        total = len(chapter_numbers)
         stats = {"entities": 0, "relations": 0, "events": 0}
+        existing_counts: dict[int, tuple[int, int, int]] = {}
+        existing_facts_by_chapter = {}
 
         # Timing tracking
         _chapter_times: list[int] = []
@@ -133,6 +267,7 @@ class PipelineMixin:
         _failed_in_run: list[dict] = []
         # Error details for timing_summary (completed_with_errors 必须可查因)
         _run_errors: list[dict] = []
+        _run_warnings: list[dict] = []
         # Quality tracking
         _quality_stats = {"truncated_count": 0, "segmented_count": 0, "total_segments": 0}
 
@@ -160,17 +295,49 @@ class PipelineMixin:
             _input_price, _output_price = 0.0, 0.0
         _chapters_done_with_cost = 0
 
+        async def record_analysis_usage(usage, remaining: int, *, count_chapter: bool = True) -> tuple[float, float]:
+            nonlocal _chapters_done_with_cost
+            if not is_cloud:
+                return 0.0, 0.0
+            spent_usd = (
+                (usage.prompt_tokens / 1_000_000) * _input_price
+                + (usage.completion_tokens / 1_000_000) * _output_price
+            )
+            spent_cny = spent_usd * 7.2
+            cost_stats["total_input_tokens"] += usage.prompt_tokens
+            cost_stats["total_output_tokens"] += usage.completion_tokens
+            cost_stats["total_cost_usd"] = round(cost_stats["total_cost_usd"] + spent_usd, 4)
+            cost_stats["total_cost_cny"] = round(cost_stats["total_cost_usd"] * 7.2, 2)
+            if count_chapter:
+                _chapters_done_with_cost += 1
+            if remaining > 0:
+                average = cost_stats["total_cost_usd"] / _chapters_done_with_cost
+                cost_stats["estimated_remaining_usd"] = round(average * remaining, 4)
+                cost_stats["estimated_remaining_cny"] = round(average * remaining * 7.2, 2)
+            else:
+                cost_stats["estimated_remaining_usd"] = 0.0
+                cost_stats["estimated_remaining_cny"] = 0.0
+            # This updates the analyzer's estimate in app_settings. The provider
+            # separately writes its per-request UsageLog; no second charge is made.
+            monthly = await add_monthly_usage(
+                spent_usd, spent_cny, usage.prompt_tokens, usage.completion_tokens,
+            )
+            cost_stats["monthly_used_cny"] = monthly.get("cny", 0.0)
+            cost_stats["monthly_budget_cny"] = await get_monthly_budget()
+            return round(spent_usd, 6), round(spent_cny, 4)
+
         # Pre-compute stats from existing chapter facts so resumed analysis
         # shows cumulative counts (not zeros) for already-completed chapters.
         if not force:
-            existing_facts = await chapter_fact_store.get_all_chapter_facts(novel_id)
-            for ef in existing_facts:
-                ch_id = ef.get("chapter_id", 0)
-                if chapter_start <= ch_id <= chapter_end:
-                    fact_data = ef.get("fact", {})
-                    stats["entities"] += len(fact_data.get("characters", [])) + len(fact_data.get("locations", []))
-                    stats["relations"] += len(fact_data.get("relationships", []))
-                    stats["events"] += len(fact_data.get("events", []))
+            existing_facts = await _load_chapter_facts(novel_id, chapter_end=chapter_end)
+            for fact in existing_facts:
+                existing_facts_by_chapter[fact.chapter_id] = fact
+                if fact.chapter_id in selected_chapters:
+                    counts = (len(fact.characters) + len(fact.locations),
+                              len(fact.relationships), len(fact.events))
+                    existing_counts[fact.chapter_id] = counts
+                    for key, count in zip(("entities", "relations", "events"), counts):
+                        stats[key] += count
 
         # ws 由 store 直读（2026-09-19 归档后不再有 WorldStructureAgent）：
         # 只有「层级重建链」需要 agent，而它的产出仍留在库里，这里读同一份数据。
@@ -190,49 +357,16 @@ class PipelineMixin:
             "stats": stats,
         })
 
-        # Build name corrections from entity dictionary (numeric-prefix fix).
-        # E.g., if dictionary has "二愣子" and LLM extracts "愣子", correct it.
-        _NUM_PREFIXES = frozenset("一二三四五六七八九十")
-        try:
-            _dict_entries = await entity_dictionary_store.get_all(novel_id)
-            _corrections: dict[str, str] = {}
-            _dict_names = {e.name for e in _dict_entries}
-            for entry in _dict_entries:
-                name = entry.name
-                if (
-                    len(name) >= 3
-                    and name[0] in _NUM_PREFIXES
-                    and entry.entity_type == "person"
-                ):
-                    short_form = name[1:]
-                    # Only correct if the short form is NOT itself a
-                    # legitimate entity in the dictionary
-                    if short_form not in _dict_names:
-                        _corrections[short_form] = name
-            if _corrections:
-                validator.set_name_corrections(_corrections)
-                logger.info(
-                    "Name corrections loaded: %s",
-                    ", ".join(f"{k}→{v}" for k, v in _corrections.items()),
-                )
-        except Exception as e:
-            logger.warning("Failed to build name corrections: %s", e)
-
-        # NameResolver: unify character name variants at extraction time.
-        # This prevents alias fragmentation (行者/孙悟空 → 孙悟空 everywhere).
+        # Chapter identity only learns from committed predecessors. A whole-book
+        # prescan can contain a later reveal, and dropping a numeric prefix is
+        # a spelling guess, not alias evidence.
         name_resolver = NameResolver()
-        try:
-            _dict_entries_for_resolver = await entity_dictionary_store.get_all(novel_id)
-            name_resolver.load_from_entity_dictionary(_dict_entries_for_resolver)
-        except Exception as e:
-            logger.warning("Failed to load NameResolver from entity_dictionary: %s", e)
+        for preceding_fact in await _load_chapter_facts(novel_id, chapter_end=chapter_start - 1):
+            name_resolver.accumulate_from_chapter(preceding_fact)
 
-        # Pipeline prefetch window: up to _CONCURRENT_WINDOW chapters have their
-        # (context build + LLM extract) in flight concurrently, hiding the
-        # dominant ~30s LLM latency. Chapters inside the window build context
-        # from the DB state at launch time, so they miss at most (window-1)
-        # chapters of increment — an accepted quality tradeoff for speed.
-        _CONCURRENT_WINDOW = 3
+        # Each chapter must see its predecessor's committed facts/foreshadowing.
+        # Different books may run concurrently; causally dependent chapters may not.
+        _CONCURRENT_WINDOW = 1
         _prefetch: dict[int, asyncio.Task | None] = {}
         _genre = ws.novel_genre_hint if ws else None
 
@@ -241,7 +375,7 @@ class PipelineMixin:
             if task is not None and not task.done():
                 task.cancel()
 
-        for chapter_num in range(chapter_start, chapter_end + 1):
+        for done_count, chapter_num in enumerate(chapter_numbers, 1):
             # Check for pause/cancel signal
             signal = self._task_signals.get(task_id, "running")
             if signal in ("paused", "cancelled"):
@@ -258,8 +392,19 @@ class PipelineMixin:
                     logger.info("Task %s loop stopping (paused) at chapter %d", task_id, chapter_num)
                 return
 
-            # Fill the concurrency window: launch (context + extract) for the
-            # next few chapters in parallel.
+            if target_chapters is not None:
+                self._retry_progress[novel_id] = {"task_id": task_id, "total": total,
+                    "done": done_count - 1, "current_chapter": chapter_num}
+                await manager.broadcast(novel_id, {"type": "retry_progress", "task_id": task_id,
+                    "chapter": chapter_num, "done": done_count - 1, "total": total})
+                # Sparse retries skip completed gaps. Their canonical aliases
+                # must still be available, and may only come from predecessors.
+                name_resolver = NameResolver()
+                for preceding_fact in await _load_chapter_facts(novel_id, chapter_end=chapter_num - 1):
+                    name_resolver.accumulate_from_chapter(preceding_fact)
+
+            # Start only this chapter: the next context must see this one's
+            # committed facts and any verified foreshadowing resolution.
             for _n in range(chapter_num, min(chapter_num + _CONCURRENT_WINDOW, chapter_end + 1)):
                 if _n in _prefetch:
                     continue
@@ -272,12 +417,14 @@ class PipelineMixin:
                     and not _is_blank_analysis_text(_nch.get("content"))
                     and not _nch.get("is_excluded")
                     and not _is_front_back_matter(_nch.get("title", ""))
-                    and (force or _nch.get("analysis_status") != "completed")
+                    and (force or _nch.get("analysis_status") != "completed"
+                         or _n not in existing_facts_by_chapter)
                 )
                 if _extractable:
                     _prefetch[_n] = asyncio.create_task(
                         self._prefetch_extract(
                             novel_id, _n, _nch["content"], _genre, ws,
+                            chapter_meta=_nch,
                         )
                     )
                 else:
@@ -300,7 +447,6 @@ class PipelineMixin:
                     )
                 except Exception:  # noqa: BLE001
                     pass
-                done_count = chapter_num - chapter_start + 1
                 await manager.broadcast(novel_id, {
                     "type": "progress",
                     "chapter": chapter_num,
@@ -313,7 +459,6 @@ class PipelineMixin:
                 cancel_prefetch(chapter_num)
                 logger.warning("Chapter %d not found for novel %s, skipping", chapter_num, novel_id)
                 # Still broadcast progress so frontend updates
-                done_count = chapter_num - chapter_start + 1
                 await manager.broadcast(novel_id, {
                     "type": "progress",
                     "chapter": chapter_num,
@@ -332,7 +477,6 @@ class PipelineMixin:
                     chapter.get("title"),
                 )
                 await analysis_task_store.update_task_progress(task_id, chapter_num)
-                done_count = chapter_num - chapter_start + 1
                 await manager.broadcast(novel_id, {
                     "type": "progress",
                     "chapter": chapter_num,
@@ -343,11 +487,23 @@ class PipelineMixin:
                 continue
 
             # Skip already-completed chapters unless force=True
-            if not force and chapter["analysis_status"] == "completed":
+            if (not force and chapter["analysis_status"] == "completed"
+                    and chapter_num in existing_facts_by_chapter):
                 cancel_prefetch(chapter_num)
+                existing_fact = existing_facts_by_chapter[chapter_num]
+                name_resolver.accumulate_from_chapter(existing_fact)
+                if existing_fact.source_digest:
+                    warning = await self._ensure_fact_vectors(novel_id, chapter_num, existing_fact)
+                    if warning:
+                        _run_warnings.append(warning)
+                    current = await _chapter_content_matches(novel_id, chapter_num, chapter["content"])
+                    await analysis_task_store.update_chapter_analysis_status(
+                        novel_id, chapter_num, "completed" if current else "pending",
+                        **({"error_msg": warning["error"], "error_type": warning["error_type"]}
+                           if warning and current else {}),
+                    )
                 logger.debug("Skipping already-completed chapter %d", chapter_num)
                 await analysis_task_store.update_task_progress(task_id, chapter_num)
-                done_count = chapter_num - chapter_start + 1
                 await manager.broadcast(novel_id, {
                     "type": "progress",
                     "chapter": chapter_num,
@@ -367,6 +523,8 @@ class PipelineMixin:
 
             chapter_pk = chapter["id"]
             start_ms = int(time.time() * 1000)
+            primary_usage_recorded = False
+            support_usage_recorded = False
 
             try:
                 # Build context summary (inject location hierarchy if available)
@@ -374,26 +532,15 @@ class PipelineMixin:
                 _prefetched = chapter_num in _prefetch and _prefetch[chapter_num] is not None
                 if not _prefetched:
                     await self._broadcast_stage(novel_id, chapter_num, "构建上下文")
-                    _loc_parents = ws.location_parents if ws else None
-                    _loc_tiers = dict(ws.location_tiers) if ws and ws.location_tiers else None
-                    context = await self.context_builder.build(
-                        novel_id, chapter_num,
-                        location_parents=_loc_parents,
-                        location_tiers=_loc_tiers,
-                    )
 
-                # Extract facts (pipelined prefetch hides the LLM latency)
+                # Extract facts for this chapter's captured source version.
                 await self._broadcast_stage(novel_id, chapter_num, "AI 提取中")
                 if _prefetched:
                     extracted_content, fact, chapter_usage, extraction_meta = await _prefetch.pop(chapter_num)
                 else:
-                    extracted_content = chapter["content"]
-                    fact, chapter_usage, extraction_meta = await self.extractor.extract(
-                        novel_id=novel_id,
-                        chapter_id=chapter_num,
-                        chapter_text=extracted_content,
-                        context_summary=context,
-                        genre_hint=_genre,
+                    extracted_content, fact, chapter_usage, extraction_meta = await self._prefetch_extract(
+                        novel_id, chapter_num, chapter["content"], _genre, ws,
+                        chapter_meta=chapter,
                     )
                 # Track quality stats
                 if extraction_meta.is_truncated:
@@ -402,43 +549,10 @@ class PipelineMixin:
                     _quality_stats["segmented_count"] += 1
                 _quality_stats["total_segments"] += extraction_meta.segment_count
 
-                # Accumulate cost (cloud mode)
-                if is_cloud:
-                    cost_stats["total_input_tokens"] += chapter_usage.prompt_tokens
-                    cost_stats["total_output_tokens"] += chapter_usage.completion_tokens
-                    spent_usd = (
-                        (chapter_usage.prompt_tokens / 1_000_000) * _input_price
-                        + (chapter_usage.completion_tokens / 1_000_000) * _output_price
-                    )
-                    spent_cny = spent_usd * 7.2
-                    cost_stats["total_cost_usd"] = round(
-                        cost_stats["total_cost_usd"] + spent_usd, 4
-                    )
-                    cost_stats["total_cost_cny"] = round(
-                        cost_stats["total_cost_usd"] * 7.2, 2
-                    )
-                    _chapters_done_with_cost += 1
-                    remaining = total - (chapter_num - chapter_start + 1)
-                    if _chapters_done_with_cost > 0 and remaining > 0:
-                        avg_cost = cost_stats["total_cost_usd"] / _chapters_done_with_cost
-                        cost_stats["estimated_remaining_usd"] = round(avg_cost * remaining, 4)
-                        cost_stats["estimated_remaining_cny"] = round(
-                            cost_stats["estimated_remaining_usd"] * 7.2, 2
-                        )
-                    else:
-                        cost_stats["estimated_remaining_usd"] = 0.0
-                        cost_stats["estimated_remaining_cny"] = 0.0
-
-                    # Persist to monthly usage
-                    updated = await add_monthly_usage(
-                        spent_usd, spent_cny,
-                        chapter_usage.prompt_tokens,
-                        chapter_usage.completion_tokens,
-                    )
-                    cost_stats["monthly_used_cny"] = updated.get("cny", 0.0)
-                    # Refresh budget from DB (user may have changed it mid-analysis)
-                    _monthly_budget = await get_monthly_budget()
-                    cost_stats["monthly_budget_cny"] = _monthly_budget
+                _ch_cost_usd, _ch_cost_cny = await record_analysis_usage(
+                    chapter_usage, total - done_count,
+                )
+                primary_usage_recorded = True
 
                 # 预取窗口持有的是启动时的正文；模型返回前作者可能改写或清空章节。
                 # 旧结果不能覆盖新版本，最新版本由保存路径的延迟同步接手。
@@ -447,10 +561,49 @@ class PipelineMixin:
 
                 # Validate
                 await self._broadcast_stage(novel_id, chapter_num, "验证数据")
-                fact = validator.validate(fact)
-
-                # Resolve name variants → canonical (upstream alias unification)
-                fact = name_resolver.resolve(fact)
+                extraction_trace = getattr(extraction_meta, "trace", None)
+                with recording(extraction_trace):
+                    record("validator.input", fact)
+                    fact = validator.validate(fact)
+                    record("validator.output", fact)
+                    # Resolve name variants → canonical (upstream alias unification)
+                    fact = name_resolver.resolve(fact)
+                    record("name_resolver.output", fact)
+                fact = fact.model_copy(update={"source_digest": source_digest(extracted_content)})
+                support_review = getattr(self.extractor, "review_support", None)
+                if support_review is not None:
+                    await self._broadcast_stage(novel_id, chapter_num, "复核原文支持")
+                    with recording(extraction_trace):
+                        support_usage = await support_review(fact, extracted_content)
+                    support_usd, support_cny = await record_analysis_usage(
+                        support_usage, total - done_count, count_chapter=False,
+                    )
+                    support_usage_recorded = True
+                    chapter_usage.prompt_tokens += support_usage.prompt_tokens
+                    chapter_usage.completion_tokens += support_usage.completion_tokens
+                    chapter_usage.total_tokens += support_usage.total_tokens
+                    _ch_cost_usd += support_usd
+                    _ch_cost_cny += support_cny
+                    if not await _chapter_content_matches(novel_id, chapter_num, extracted_content):
+                        raise _StaleChapterContent
+                    from src.extraction.semantic_review import review_complete
+                    if not review_complete(fact):
+                        from src.db import fact_revision_store
+                        candidate_id = await fact_revision_store.save_candidate(novel_id, chapter_pk, {
+                            "fact_json": fact.model_dump(), "llm_model": extraction_trace.get("model") if extraction_trace else _current_model_name(),
+                            "extraction_trace": extraction_trace, "segment_count": extraction_meta.segment_count,
+                            "context_digest": getattr(extraction_meta, "context_digest", ""),
+                            "input_tokens": chapter_usage.prompt_tokens, "output_tokens": chapter_usage.completion_tokens,
+                            "cost_usd": _ch_cost_usd, "cost_cny": _ch_cost_cny,
+                        }, extracted_content, task_id)
+                        if candidate_id is None:
+                            raise _StaleChapterContent
+                        failure = ExtractionError("语义复核未完成，已保留付费候选和旧记忆；重试将优先复核候选")
+                        failure.error_type = "semantic_review"
+                        failure.extraction_trace = extraction_trace
+                        raise failure
+                with recording(extraction_trace):
+                    record("store.input", fact)
 
                 # 2026-09-19 归档：逐章 process_chapter 已移除 —— 它在前 5 章每章必调 LLM，
                 # 且与「分析完成的自动重建」背靠背往同一份数据里写两种结果。
@@ -460,25 +613,15 @@ class PipelineMixin:
                 await self._broadcast_stage(novel_id, chapter_num, "保存数据")
                 elapsed_ms = int(time.time() * 1000) - start_ms
                 _chapter_times.append(elapsed_ms)
-                self._update_live_timing(novel_id, _chapter_times, _analysis_start_ms, total, chapter_num - chapter_start + 1)
-
-                # Per-chapter cost (cloud mode)
-                _ch_cost_usd = 0.0
-                _ch_cost_cny = 0.0
-                if is_cloud:
-                    _ch_cost_usd = round(
-                        (chapter_usage.prompt_tokens / 1_000_000) * _input_price
-                        + (chapter_usage.completion_tokens / 1_000_000) * _output_price,
-                        6,
-                    )
-                    _ch_cost_cny = round(_ch_cost_usd * 7.2, 4)
+                self._update_live_timing(novel_id, _chapter_times, _analysis_start_ms, total, done_count)
 
                 # Store fact first (upsert on (novel_id, chapter_id) creates the row)
                 saved = await chapter_fact_store.insert_chapter_fact(
                     novel_id=novel_id,
                     chapter_id=chapter_pk,
                     fact=fact,
-                    llm_model=_current_model_name(),
+                    llm_model=(extraction_trace.get("model") if extraction_trace and extraction_trace.get("model")
+                               else _current_model_name()),
                     extraction_ms=elapsed_ms,
                     input_tokens=chapter_usage.prompt_tokens,
                     output_tokens=chapter_usage.completion_tokens,
@@ -487,6 +630,8 @@ class PipelineMixin:
                     is_truncated=extraction_meta.is_truncated,
                     segment_count=extraction_meta.segment_count,
                     expected_content=extracted_content,
+                    task_id=task_id,
+                    extraction_trace=extraction_trace,
                 )
                 if not saved:
                     raise _StaleChapterContent
@@ -513,32 +658,29 @@ class PipelineMixin:
                 # _run_scene_extraction 的实现，已搬到 scene_extractor/api.py
                 # 供按需端点共用（此时需自行 create_task 并持有引用防 GC）。
 
-                # Index embeddings in pgvector
-                try:
-                    fact_data = fact.model_dump()
-                    fact_summary = embedding_service.build_fact_summary(fact_data)
-                    await embedding_service.index_chapter(
-                        novel_id, chapter_num, chapter["content"], fact_summary
-                    )
-                    await embedding_service.index_entities_from_fact(
-                        novel_id, chapter_num, fact_data
-                    )
-                except embedding_service.EmbeddingDimensionError:
-                    # 维度不匹配是配置级错误（embedding 模型与 pgvector 列不兼容），
-                    # 静默跳过会让语义检索无数据且用户无感知；重新抛给章节失败路径。
-                    raise
-                except Exception as e:
-                    logger.warning("Embedding indexing failed for chapter %d: %s", chapter_num, e)
+                warning = await self._ensure_fact_vectors(
+                    novel_id, chapter_num, fact, chapter_text=extracted_content,
+                )
+                if warning:
+                    _run_warnings.append(warning)
+                if not await _chapter_content_matches(novel_id, chapter_num, extracted_content):
+                    raise _StaleChapterContent
 
                 # Update chapter status
                 await analysis_task_store.update_chapter_analysis_status(
-                    novel_id, chapter_num, "completed"
+                    novel_id, chapter_num, "completed",
+                    **({"error_msg": warning["error"], "error_type": warning["error_type"]} if warning else {}),
                 )
 
                 # Update cumulative stats
-                stats["entities"] += len(fact.characters) + len(fact.locations)
-                stats["relations"] += len(fact.relationships)
-                stats["events"] += len(fact.events)
+                prior_counts = existing_counts.get(chapter_num, (0, 0, 0))
+                current_counts = (len(fact.characters) + len(fact.locations),
+                                  len(fact.relationships), len(fact.events))
+                for key, old_count, new_count in zip(
+                    ("entities", "relations", "events"), prior_counts, current_counts,
+                ):
+                    stats[key] += new_count - old_count
+                existing_counts[chapter_num] = current_counts
 
                 # Broadcast chapter done
                 await manager.broadcast(novel_id, {
@@ -546,6 +688,7 @@ class PipelineMixin:
                     "chapter": chapter_num,
                     "status": "completed",
                     "world_structure_updated": world_structure_updated,
+                    **({"embedding_warning": warning} if warning else {}),
                 })
 
             except _StaleChapterContent:
@@ -559,10 +702,12 @@ class PipelineMixin:
                 })
 
             except ExtractionError as e:
+                if getattr(e, "usage", None) is not None and not primary_usage_recorded:
+                    await record_analysis_usage(e.usage, 0, count_chapter=False)
                 elapsed_ms = int(time.time() * 1000) - start_ms
                 _chapter_times.append(elapsed_ms)
-                self._update_live_timing(novel_id, _chapter_times, _analysis_start_ms, total, chapter_num - chapter_start + 1)
-                err_type, err_msg = "parse_error", str(e)[:500]
+                self._update_live_timing(novel_id, _chapter_times, _analysis_start_ms, total, done_count)
+                err_type, err_msg = getattr(e, "error_type", "parse_error"), str(e)[:500]
                 logger.error("Extraction failed for chapter %d [%s]: %s", chapter_num, err_type, e)
                 await analysis_task_store.update_chapter_analysis_status(
                     novel_id, chapter_num, "failed",
@@ -572,6 +717,7 @@ class PipelineMixin:
                 _run_errors.append({
                     "chapter": chapter_num, "stage": "extract",
                     "error_type": err_type, "error": err_msg[:200],
+                    "extraction_trace": getattr(e, "extraction_trace", None),
                 })
                 await manager.broadcast(novel_id, {
                     "type": "chapter_done",
@@ -582,9 +728,11 @@ class PipelineMixin:
                 })
 
             except Exception as e:
+                if getattr(e, "usage", None) is not None and (not primary_usage_recorded or not support_usage_recorded):
+                    await record_analysis_usage(e.usage, 0, count_chapter=False)
                 elapsed_ms = int(time.time() * 1000) - start_ms
                 _chapter_times.append(elapsed_ms)
-                self._update_live_timing(novel_id, _chapter_times, _analysis_start_ms, total, chapter_num - chapter_start + 1)
+                self._update_live_timing(novel_id, _chapter_times, _analysis_start_ms, total, done_count)
                 err_type, err_msg = _classify_error(e)
                 logger.error("Unexpected error for chapter %d [%s]: %s", chapter_num, err_type, e)
                 await analysis_task_store.update_chapter_analysis_status(
@@ -595,6 +743,7 @@ class PipelineMixin:
                 _run_errors.append({
                     "chapter": chapter_num, "stage": "extract",
                     "error_type": err_type, "error": err_msg[:200],
+                    "extraction_trace": getattr(e, "extraction_trace", None),
                 })
                 await manager.broadcast(novel_id, {
                     "type": "chapter_done",
@@ -608,7 +757,6 @@ class PipelineMixin:
             await analysis_task_store.update_task_progress(task_id, chapter_num)
 
             # Broadcast overall progress
-            done_count = chapter_num - chapter_start + 1
             progress_msg: dict = {
                 "type": "progress",
                 "chapter": chapter_num,
@@ -634,50 +782,91 @@ class PipelineMixin:
             logger.info("Auto-retrying %d failed chapters", len(_failed_in_run))
             await self._broadcast_stage(novel_id, chapter_end, f"重试 {len(_failed_in_run)} 个失败章节")
             for retry_ch in _failed_in_run:
+                if self._task_signals.get(task_id, "running") in ("paused", "cancelled"):
+                    return
                 # chapter dict comes from get_chapter_content (column: chapter_num);
                 # accept both key spellings to avoid KeyError crashing the run loop
                 retry_num = retry_ch.get("chapter_number") or retry_ch["chapter_num"]
                 # N28.3: content_policy chapters will always be rejected — skip retry
-                if retry_ch.get("error_type") in ("content_policy", "embedding_dimension"):
+                if retry_ch.get("error_type") in ("content_policy", "embedding_dimension", "semantic_review"):
                     logger.info(
                         "Skipping retry for chapter %d: %s (config-level, retry won't help)",
                         retry_num, retry_ch.get("error_type"),
                     )
                     continue
                 retry_start = int(time.time() * 1000)
+                retry_primary_recorded = False
+                retry_support_recorded = False
                 try:
-                    _loc_parents = ws.location_parents if ws else None
-                    _loc_tiers = dict(ws.location_tiers) if ws and ws.location_tiers else None
-                    ctx = await self.context_builder.build(
-                        novel_id, retry_num,
-                        location_parents=_loc_parents,
-                        location_tiers=_loc_tiers,
+                    _, fact, usage, retry_meta = await self._prefetch_extract(
+                        novel_id, retry_num, retry_ch["content"], _genre, ws,
+                        chapter_meta=retry_ch,
                     )
-                    fact, usage, _retry_meta = await self.extractor.extract(
-                        novel_id=novel_id,
-                        chapter_id=retry_num,
-                        chapter_text=retry_ch["content"],
-                        context_summary=ctx,
-                    )
+                    retry_trace = getattr(retry_meta, "trace", None)
+                    retry_cost_usd, retry_cost_cny = await record_analysis_usage(usage, 0)
+                    retry_primary_recorded = True
                     if not await _chapter_content_matches(novel_id, retry_num, retry_ch["content"]):
                         logger.info("跳过过期事实重试 novel=%s ch=%s", novel_id, retry_num)
                         await analysis_task_store.update_chapter_analysis_status(
                             novel_id, retry_num, "pending"
                         )
                         continue
-                    fact = validator.validate(fact)
+                    with recording(retry_trace):
+                        record("validator.input", fact)
+                        fact = validator.validate(fact)
+                        record("validator.output", fact)
+                    # The normal resolver has already seen later chapters.
+                    # Rebuild from valid predecessors so a retry cannot learn
+                    # aliases or identity decisions from the future.
+                    retry_name_resolver = NameResolver()
+                    for preceding_fact in await _load_chapter_facts(novel_id, chapter_end=retry_num - 1):
+                        retry_name_resolver.accumulate_from_chapter(preceding_fact)
+                    with recording(retry_trace):
+                        fact = retry_name_resolver.resolve(fact)
+                        record("name_resolver.output", fact)
+                    fact = fact.model_copy(update={"source_digest": source_digest(retry_ch["content"])})
+                    support_review = getattr(self.extractor, "review_support", None)
+                    if support_review is not None:
+                        with recording(retry_trace):
+                            extra = await support_review(fact, retry_ch["content"])
+                        extra_usd, extra_cny = await record_analysis_usage(extra, 0, count_chapter=False)
+                        retry_support_recorded = True
+                        usage.prompt_tokens += extra.prompt_tokens
+                        usage.completion_tokens += extra.completion_tokens
+                        usage.total_tokens += extra.total_tokens
+                        retry_cost_usd += extra_usd
+                        retry_cost_cny += extra_cny
+                        from src.extraction.semantic_review import review_complete
+                        if not review_complete(fact):
+                            from src.db import fact_revision_store
+                            await fact_revision_store.save_candidate(novel_id, retry_ch["id"], {
+                                "fact_json": fact.model_dump(), "llm_model": (retry_trace or {}).get("model") or _current_model_name(),
+                                "extraction_trace": retry_trace, "segment_count": retry_meta.segment_count,
+                                "context_digest": getattr(retry_meta, "context_digest", ""),
+                                "input_tokens": usage.prompt_tokens, "output_tokens": usage.completion_tokens,
+                                "cost_usd": retry_cost_usd, "cost_cny": retry_cost_cny,
+                            }, retry_ch["content"], task_id)
+                            error = ExtractionError("自动重试的语义复核仍未完成，保留旧记忆和候选")
+                            error.error_type = "semantic_review"
+                            raise error
+                    with recording(retry_trace):
+                        record("store.input", fact)
                     retry_elapsed = int(time.time() * 1000) - retry_start
                     saved = await chapter_fact_store.insert_chapter_fact(
                         novel_id=novel_id,
                         chapter_id=retry_ch["id"],
                         fact=fact,
-                        llm_model=_current_model_name(),
+                        llm_model=(retry_trace or {}).get("model") or _current_model_name(),
                         extraction_ms=retry_elapsed,
                         input_tokens=usage.prompt_tokens,
                         output_tokens=usage.completion_tokens,
-                        cost_usd=0.0,
-                        cost_cny=0.0,
+                        cost_usd=retry_cost_usd,
+                        cost_cny=retry_cost_cny,
+                        is_truncated=retry_meta.is_truncated,
+                        segment_count=retry_meta.segment_count,
                         expected_content=retry_ch["content"],
+                        task_id=task_id,
+                        extraction_trace=retry_trace,
                     )
                     if not saved:
                         logger.info("重试落库时正文已变 novel=%s ch=%s", novel_id, retry_num)
@@ -685,20 +874,39 @@ class PipelineMixin:
                             novel_id, retry_num, "pending"
                         )
                         continue
-                    await analysis_task_store.update_chapter_analysis_status(
-                        novel_id, retry_num, "completed"
+                    retry_name_resolver.accumulate_from_chapter(fact)
+                    warning = await self._ensure_fact_vectors(
+                        novel_id, retry_num, fact, chapter_text=retry_ch["content"],
                     )
-                    stats["entities"] += len(fact.characters) + len(fact.locations)
-                    stats["relations"] += len(fact.relationships)
-                    stats["events"] += len(fact.events)
+                    if warning:
+                        _run_warnings.append(warning)
+                    if not await _chapter_content_matches(novel_id, retry_num, retry_ch["content"]):
+                        await analysis_task_store.update_chapter_analysis_status(novel_id, retry_num, "pending")
+                        continue
+                    await analysis_task_store.update_chapter_analysis_status(
+                        novel_id, retry_num, "completed",
+                        **({"error_msg": warning["error"], "error_type": warning["error_type"]} if warning else {}),
+                    )
+                    prior_counts = existing_counts.get(retry_num, (0, 0, 0))
+                    current_counts = (len(fact.characters) + len(fact.locations),
+                                      len(fact.relationships), len(fact.events))
+                    for key, old_count, new_count in zip(
+                        ("entities", "relations", "events"), prior_counts, current_counts,
+                    ):
+                        stats[key] += new_count - old_count
+                    existing_counts[retry_num] = current_counts
                     await manager.broadcast(novel_id, {
                         "type": "chapter_done",
                         "chapter": retry_num,
                         "status": "retry_success",
+                        **({"embedding_warning": warning} if warning else {}),
                     })
                     logger.info("Auto-retry succeeded for chapter %d", retry_num)
                 except Exception as e:
+                    if getattr(e, "usage", None) is not None and (not retry_primary_recorded or not retry_support_recorded):
+                        await record_analysis_usage(e.usage, 0, count_chapter=False)
                     err_type, err_msg = _classify_error(e)
+                    err_type = getattr(e, "error_type", err_type)
                     logger.warning("Auto-retry failed for chapter %d [%s]: %s", retry_num, err_type, e)
                     await analysis_task_store.update_chapter_analysis_status(
                         novel_id, retry_num, "failed",
@@ -710,17 +918,20 @@ class PipelineMixin:
                     })
 
         # ── Persist timing summary ──
-        if _chapter_times:
+        if _chapter_times or _run_warnings:
             timing_summary = {
                 "total_ms": int(time.time() * 1000) - _analysis_start_ms,
-                "avg_chapter_ms": sum(_chapter_times) // len(_chapter_times),
-                "min_chapter_ms": min(_chapter_times),
-                "max_chapter_ms": max(_chapter_times),
+                "avg_chapter_ms": sum(_chapter_times) // len(_chapter_times) if _chapter_times else 0,
+                "min_chapter_ms": min(_chapter_times) if _chapter_times else 0,
+                "max_chapter_ms": max(_chapter_times) if _chapter_times else 0,
                 "chapters_processed": len(_chapter_times),
                 # 失败章节详情：completed_with_errors 时可从任务接口直接看到原因
                 "errors": _run_errors,
                 "failed_chapters": sorted({e["chapter"] for e in _run_errors}),
+                "warnings": _run_warnings,
             }
+            if target_chapters is not None:
+                timing_summary["target_chapters"] = sorted(set(target_chapters))
             await analysis_task_store.save_timing_summary(task_id, timing_summary)
 
         # ── 2026-09-19 归档：分析尾的「层级增强」整块已移除 ──
@@ -735,34 +946,19 @@ class PipelineMixin:
             if novel_row and not novel_row.get("synopsis"):
                 from src.extraction.synopsis_generator import SynopsisGenerator
 
-                from sqlalchemy import select
+                from shared.models.analyzer import AnalyzerNovel
 
-                from shared.models.analyzer import AnalyzerChapterFact, AnalyzerNovel
+                fact_rows = await _load_chapter_facts(novel_id)
+                events, characters, locations = [], set(), set()
+                for fact in fact_rows:
+                    if fact.chapter_id <= 0:
+                        continue
+                    events.extend(event.summary for event in fact.events
+                        if event.importance in ("high", "medium"))
+                    characters.update(character.name for character in fact.characters if character.name)
+                    locations.update(location.name for location in fact.locations if location.name)
 
-                async with async_session() as session:
-                    cur = await session.execute(
-                        select(AnalyzerChapterFact.fact_json).where(
-                            AnalyzerChapterFact.novel_id == novel_id
-                        )
-                    )
-                    fact_rows = cur.fetchall()
-                    events, characters, locations = [], set(), set()
-                    for r in fact_rows:
-                        fact = r[0]  # JSONB 直接是对象
-                        if not fact:
-                            continue
-                        for evt in fact.get("events", []):
-                            if evt.get("importance") in ("high", "medium"):
-                                events.append(evt.get("summary", ""))
-                        for ch in fact.get("characters", []):
-                            name = ch.get("name", "")
-                            if name:
-                                characters.add(name)
-                        for loc in fact.get("locations", []):
-                            name = loc.get("name", "")
-                            if name:
-                                locations.add(name)
-
+                if events or characters or locations:
                     gen = SynopsisGenerator(llm=self.extractor.llm)
                     synopsis = await asyncio.wait_for(gen.generate(
                         title=novel_row["title"],
@@ -771,12 +967,15 @@ class PipelineMixin:
                         main_characters=sorted(characters)[:20],
                         main_locations=sorted(locations)[:15],
                     ), timeout=120)
-                    if synopsis:
-                        novel = await session.get(AnalyzerNovel, novel_id)
-                        if novel:
-                            novel.synopsis = synopsis
-                            await session.commit()
-                            logger.info("Synopsis auto-generated for novel %s", novel_id)
+                    # An edit during generation must not publish a synopsis made
+                    # from the old facts. Don't hold a DB session during the LLM call.
+                    if synopsis and fact_rows == await _load_chapter_facts(novel_id):
+                        async with async_session() as session:
+                            novel = await session.get(AnalyzerNovel, novel_id)
+                            if novel and not novel.synopsis:
+                                novel.synopsis = synopsis
+                                await session.commit()
+                                logger.info("Synopsis auto-generated for novel %s", novel_id)
         except asyncio.TimeoutError:
             logger.warning("Synopsis auto-generation timed out (>120s), skipping")
         except Exception as e:
@@ -791,12 +990,31 @@ class PipelineMixin:
             self._live_timing.pop(novel_id, None)
             return
         original_start = task_chapter_start if task_chapter_start is not None else chapter_start
-        remaining_failures = [
-            chapter for chapter in await analysis_task_store.get_failed_chapters(novel_id)
-            if original_start <= chapter["chapter_num"] <= chapter_end
-        ]
-        final_status = "completed_with_errors" if remaining_failures else "completed"
-        await analysis_task_store.update_task_status(task_id, final_status)
+        unfinished = []
+        for row in await analysis_task_store.get_unfinished_chapters(novel_id, original_start, chapter_end):
+            number = row["chapter_num"]
+            if target_chapters is not None and number not in target_chapters:
+                continue
+            # Blank, excluded, removed and front/back matter chapters are
+            # deliberate skips. Recheck live text so an author edit during the
+            # model call cannot turn a pending source version into success.
+            current = await analysis_task_store.get_chapter_content(novel_id, number)
+            if (not current or current.get("is_excluded")
+                    or _is_front_back_matter(current.get("title"))
+                    or _is_blank_analysis_text(current.get("content"))):
+                continue
+            if current.get("analysis_status") not in ("completed", "done"):
+                unfinished.append({**row, "analysis_status": current.get("analysis_status")})
+        pending = [row for row in unfinished if row["analysis_status"] != "failed"]
+        if pending:
+            await analysis_task_store.append_timing_errors(task_id, [{
+                "chapter": row["chapter_num"], "stage": "source_sync",
+                "error_type": "incomplete", "error": "当前正文版本的事实尚未完成同步",
+            } for row in pending])
+        final_status = "completed_with_errors" if unfinished else "completed"
+        if not await analysis_task_store.finalize_task_if_running(task_id, final_status):
+            logger.info("Task %s no longer running; leave its user-selected status intact", task_id)
+            return
         # 分析完成：失效别名缓存与实体档案缓存，让后续聚合/百科/图谱读到最新别名组
         try:
             from src.services.alias_resolver import invalidate_alias_cache
@@ -813,6 +1031,7 @@ class PipelineMixin:
             "type": "task_status",
             "status": final_status,
             "stats": stats,
+            **({"warnings": _run_warnings} if _run_warnings else {}),
         }
         if is_cloud:
             completed_msg["cost"] = cost_stats

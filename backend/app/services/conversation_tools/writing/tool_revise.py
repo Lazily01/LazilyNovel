@@ -5,6 +5,7 @@ from app.core.database import SessionLocal
 from app.models.chapter_revision import ChapterRevision
 from shared.models.chapter import Chapter
 from shared.models.story import Story
+from shared.text_stats import count_content_words
 
 from pydantic_ai import RunContext
 
@@ -15,7 +16,7 @@ from app.models.task_model import TASK_REVISE
 from ..deps import _ConvDeps
 from ..textutils import _content_to_html, _html_to_text
 from ._commit import _after_write_sync, _commit_chapter_html
-from ._guard import _revise_allowed, _turn_budget_refusal
+from ._guard import _author_write_refusal, _hard_length_gate, _requested_word_target, _revise_allowed, _turn_budget_refusal
 
 logger = get_logger("services.conversation_tools.writing")
 
@@ -31,6 +32,9 @@ async def revise_chapter(
     chapter_number：目标章节号（从 1 开始）。
     feedback：作者的修改意见或检查结果要点（自然语言，可多条）。
     """
+    refusal = _author_write_refusal(ctx.deps, chapter_number)
+    if refusal:
+        return refusal
     per_turn = _turn_budget_refusal(ctx.deps, "revise")
     if per_turn:
         return per_turn
@@ -65,6 +69,14 @@ async def revise_chapter(
             title = chapter.title or f"第{chapter_number}章"
             content_version = chapter.content_version
 
+        from ._context import _load_chapter_context
+        info = await _load_chapter_context(ctx, chapter_number)
+        previous_source = info.get("prev_source_excerpt") or ""
+        continuity_context = (
+            (f"第{chapter_number - 1}章已保存原文：\n{previous_source}\n\n" if previous_source else "")
+            + (info.get("anchors") or "")
+        )
+
         # 作者意见修订同样注入文风基准：否则「按意见改」会把文风一起改掉
         # （这条路径以前完全没有文风标准，只有作者的一句话意见）。
         style_baseline = ""
@@ -78,16 +90,27 @@ async def revise_chapter(
         except Exception as exc:
             logger.warning("文风基准获取失败（不影响修订）: %s", exc)
 
+        explicit_target = _requested_word_target(ctx.deps.user_message)
         revised = await revise_with_feedback(
-            cfg, old, feedback, chapter_title=title, style_baseline=style_baseline
+            cfg, old, feedback, chapter_title=title, style_baseline=style_baseline,
+            continuity_context=continuity_context,
+            author_request=(getattr(ctx.deps, "user_message", "") or "").strip(),
+            target_words=explicit_target,
         )
         if revised == old or len(revised) < 200:
             raise UpstreamError("修订失败：生成内容无效")
+        _hard_length_gate(ctx.deps, chapter_number, revised, explicit_target)
 
-        _commit_chapter_html(
-            ctx, chapter_number, _content_to_html(revised),
-            expected_content_version=content_version,
-        )
+        try:
+            _commit_chapter_html(
+                ctx, chapter_number, _content_to_html(revised),
+                expected_content_version=content_version,
+                expected_previous_content_version=info.get("prev_content_version"),
+            )
+        except AppError as exc:
+            ctx.deps.turn_retained_drafts[chapter_number] = revised
+            ctx.deps.turn_draft_reasons[chapter_number] = str(exc)
+            raise
         _after_write_sync(ctx, chapter_number, kind="revise")
         # 累计漂移（B2）：修订只对上一稿比看不见「离初稿多远」。初稿 = 该章
         # 最早的历史快照（保存前自动落 chapter_revisions，天然有）。只可见不设闸
@@ -125,7 +148,10 @@ async def revise_chapter(
             )
         except Exception:  # noqa: BLE001 账本失败不影响写作
             pass
-        return f"已基于上稿修订第{chapter_number}章《{title}》（{len(revised)} 字{drift_note}），剧情结构保留，针对意见做了局部打磨。"
+        sync_note = ("事实同步已排入后台，尚未确认完成。" if ctx.deps.auto_sync
+                     else "本轮未启用自动事实同步。")
+        return (f"已基于上稿修订第{chapter_number}章《{title}》（{count_content_words(_content_to_html(revised))} 字{drift_note}）。"
+                + sync_note)
     except (RuntimeError, AppError):
         raise
     except Exception as exc:

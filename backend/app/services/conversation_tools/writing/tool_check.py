@@ -29,7 +29,11 @@ async def check_chapter(
     chapter_number：要检查的章节号（从 1 开始）。
     """
     from ._guard import _intent_refusal
+    from ..retrieval import _chapter_read_refusal
 
+    scope_refusal = _chapter_read_refusal(ctx.deps, chapter_number)
+    if scope_refusal:
+        return scope_refusal
     try:
         import json as _json
 

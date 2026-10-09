@@ -15,7 +15,7 @@ from app.services.chapter_contract import _chapter_node
 from app.services.conversation_tools.deps import _ConvDeps
 from app.services.conversation_tools.textutils import _leaf_texts, _split_chapter_node
 from app.services.conversation_tools.writing import write_chapter
-from app.services.conversation_tools.writing._guard import _is_blank_chapter
+from app.services.conversation_tools.writing._guard import _author_request_text, _author_write_intent, _is_blank_chapter
 from app.services.novel_split_service import _cn_to_int
 from app.services.outline_service import parse_outline
 from shared.models.chapter import Chapter
@@ -31,6 +31,10 @@ MAX_BATCH_WRITES = 10
 
 def parse_write_through_target(message: str) -> int | None:
     """只识别明确的正式写作命令，不把询问能力或否定句变成落库操作。"""
+    draft, _, _ = _author_write_intent(message)
+    if not draft:
+        return None
+    message = _author_request_text(message)
     match = _THROUGH_COMMAND.search(message)
     if match is None:
         return None

@@ -5,16 +5,16 @@
 """
 from __future__ import annotations
 
-import re
-
 from sqlalchemy.orm import Session
 
 from shared.models.chapter import Chapter
+from shared.text_stats import count_content_words
 from app.services import blueprint_service, story_service
 
 
 def _html_to_text(html: str) -> str:
-    return re.sub(r"<[^>]+>", "", html or "")
+    from shared.plain_text import html_to_plain
+    return html_to_plain(html)
 
 
 def _chapter_stats(db: Session, story_id: int) -> tuple[list[dict], int, dict[int, str]]:
@@ -30,7 +30,7 @@ def _chapter_stats(db: Session, story_id: int) -> tuple[list[dict], int, dict[in
     written = 0
     for c in rows:
         text = _html_to_text(c.novel_content or "").strip()
-        chars = len(text)
+        chars = count_content_words(c.novel_content)
         stats.append({"number": c.chapter_number, "title": c.title or "", "chars": chars})
         texts[c.chapter_number] = text
         if chars > 0:

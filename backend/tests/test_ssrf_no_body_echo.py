@@ -31,7 +31,7 @@ def test_extracts_reason_from_openai_shape():
     assert extract_error_reason(body) == "Incorrect API key provided"
 
 
-def test_extracts_reason_from_anthropic_shape():
+def test_extracts_reason_from_nested_error_shape():
     body = json.dumps({"type": "error", "error": {"type": "invalid_request_error",
                                                  "message": "max_tokens: must be greater than 0"}})
     assert extract_error_reason(body) == "max_tokens: must be greater than 0"

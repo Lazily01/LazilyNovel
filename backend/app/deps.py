@@ -120,6 +120,7 @@ def get_text_config_for_task(
     user: User,
     db: Session,
     task: str | None = None,
+    endpoint_id: int | None = None,
 ) -> TextModelConfig:
     """按任务槽位构建文本模型配置。
 
@@ -144,6 +145,11 @@ def get_text_config_for_task(
                 and routed.kind == LLMEndpointKind.text
             ):
                 endpoint = routed
+    if endpoint_id is not None:
+        endpoint = llm_endpoint_service.get_owned(db, user.id, endpoint_id)
+        if endpoint.kind != LLMEndpointKind.text:
+            from app.exceptions import BadRequest
+            raise BadRequest("AI 对话只能选择文本模型")
     if not endpoint:
         raise MissingApiKey("文本模型")
     return build_text_config(

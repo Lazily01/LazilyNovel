@@ -29,6 +29,11 @@ async def append_to_chapter(
     chapter_number：目标章节号（从 1 开始）。
     content：要追加的正文（纯文本）。
     """
+    from ._guard import _author_write_refusal
+
+    refusal = _author_write_refusal(ctx.deps, chapter_number)
+    if refusal:
+        return refusal
     content = (content or "").strip()
     if not content:
         raise RuntimeError("正文为空，未写入。")
@@ -54,6 +59,7 @@ async def append_to_chapter(
             chapter.novel_content = existing + addition if existing else addition
             chapter.content_source = "chat"
             db.commit()
+            ctx.deps.turn_committed_chapters.add(chapter_number)
             result = f"已追加到第{chapter_number}章（本次新增 {len(content)} 字）。"
         try:
             _after_write_sync(ctx, chapter_number, kind="append")

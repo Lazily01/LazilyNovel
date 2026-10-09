@@ -15,16 +15,17 @@ logger = logging.getLogger("src.services.entity_aggregator")
 
 
 async def get_all_entities(
-    novel_id: str, *, chapter_end: int | None = None,
+    novel_id: str, *, chapter_end: int | None = None, verified_only: bool = False,
 ) -> list[EntitySummary]:
     """Scan all ChapterFacts and return a deduplicated entity list.
 
     Uses alias_map to merge entities that are aliases of the same canonical name.
     """
-    facts = await _load_chapter_facts(novel_id, chapter_end=chapter_end)
+    mode = {'verified_only': True} if verified_only else {}
+    facts = await _load_chapter_facts(novel_id, chapter_end=chapter_end, **mode)
     if chapter_end is not None:
         facts = [fact for fact in facts if fact.chapter_id > 0]
-    alias_map = await build_alias_map(novel_id)
+    alias_map = await build_alias_map(novel_id, chapter_end=chapter_end, **mode)
 
     entity_map: dict[tuple[str, str], set[int]] = defaultdict(set)
 
@@ -108,7 +109,7 @@ async def get_all_entities(
         # Skip losing types in cross-type conflicts
         if name in _name_winning_type and etype != _name_winning_type[name]:
             continue
-        if etype == "person" and _is_generic_person(name):
+        if etype == "person" and _is_generic_person(name, known_names=person_names):
             continue  # collective/generic reference, not a real character
         if len(name) < 2:
             if etype != "person":

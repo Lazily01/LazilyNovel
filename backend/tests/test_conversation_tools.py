@@ -66,6 +66,8 @@ def _empty_analysis_facts(monkeypatch):
     monkeypatch.setattr(memory_facts, "get_all_characters", empty_list)
     monkeypatch.setattr(memory_facts, "get_character_profile", empty_value)
     monkeypatch.setattr(memory_facts, "get_character_event_history", empty_list)
+    monkeypatch.setattr(memory_facts, "get_chapter_affect_hints", empty_list)
+    monkeypatch.setattr(memory_facts, "get_local_participant_hints", empty_list)
     monkeypatch.setattr(memory_facts, "get_active_extraction", empty_value)
 
 
@@ -84,6 +86,44 @@ def _ctx(story_id: int) -> RunContext[_ConvDeps]:
         model=TestModel(),
         usage=RunUsage(),
     )
+
+
+@pytest.mark.asyncio
+async def test_character_search_prefers_exact_name_before_a_shorter_substring(monkeypatch):
+    from app.services import memory_facts
+    queried = []
+
+    async def characters(*_args, **_kwargs):
+        return [{"name": "林悦"}, {"name": "林悦宁"}]
+
+    async def profile(_sid, name, **_kwargs):
+        queried.append(name)
+        return {"name": name, "properties": {}}
+
+    monkeypatch.setattr(memory_facts, "get_all_characters", characters)
+    monkeypatch.setattr(memory_facts, "get_character_profile", profile)
+    result = await search_character(_ctx(_mk_story()), "林悦宁")
+    assert queried == ["林悦宁"]
+    assert "角色：林悦宁" in result
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_character_fragment_does_not_pick_the_first_person(monkeypatch):
+    from app.services import memory_facts
+    queried = []
+
+    async def characters(*_args, **_kwargs):
+        return [{"name": "林悦宁"}, {"name": "林悦安"}]
+
+    async def profile(_sid, name, **_kwargs):
+        queried.append(name)
+        return {"name": name, "properties": {}}
+
+    monkeypatch.setattr(memory_facts, "get_all_characters", characters)
+    monkeypatch.setattr(memory_facts, "get_character_profile", profile)
+    result = await search_character(_ctx(_mk_story()), "林悦")
+    assert queried == []
+    assert "林悦宁" in result and "林悦安" in result
 
 
 def test_explicit_read_only_audit_does_not_expose_write_tools():
@@ -122,6 +162,96 @@ def test_edit_suggestions_without_write_permission_stay_read_only():
     assert "search_chapter_content" in names
     assert "rewrite_chapter" not in names
     assert "revise_chapter" not in names
+
+
+@pytest.mark.parametrize("message", [
+    "只写新第4章，保持角色，不改原有3章。",
+    "前3章只读；请继续写第4章。",
+    "不要修改前三章，请续写新第四章。",
+    "仅生成新的第 4 章，旧章保持原样。",
+    "请写第4章。全部正文写入仅限定新第4章；前3章仅提供参考。",
+    "请正式写入已有的空第4章。第1、2、3章及其他作品、设定只读不改。",
+    "请填充已有空第4章，第1章只读不改。",
+])
+def test_new_chapter_command_preserves_old_chapter_read_only_scope(message):
+    from app.services.conversation_tools import tools_for_message
+    from app.services.conversation_tools.writing._guard import _author_write_refusal
+
+    names = {tool.__name__ for tool in tools_for_message(message)}
+    assert "write_chapter" in names
+    assert "revise_chapter" not in names
+    deps = _ConvDeps(story_id=1, user_message=message)
+    assert _author_write_refusal(deps, 4) is None
+    assert "未获授权" in _author_write_refusal(deps, 3)
+    assert "未获授权" in _author_write_refusal(deps, 5)
+
+
+def test_writing_request_can_read_explicitly_requested_memory_before_writing():
+    from app.services.conversation_tools import tools_for_message
+
+    names = {tool.__name__ for tool in tools_for_message("请写第3章，先查询当前记忆和重要物品轨迹。")}
+    assert {"write_chapter", "search_world_state", "search_character", "search_chapter_content"} <= names
+
+
+@pytest.mark.parametrize("message", [
+    "只分析第4章，不写正文。",
+    "请写第4章，但不要写入，只分析。",
+    "请写第4章。第1、2、4章只读不改。",
+    "请分析这段原文：“继续写第4章。”",
+    "请解释小说里‘继续写作’的含义。",
+    "只读核查例子：```\n写到第10章\n```",
+    "这段台词是「请修改第3章」，给我分析人物意图。",
+])
+def test_analysis_or_quoted_commands_do_not_authorize_body_writers(message):
+    from app.services.conversation_tools import tools_for_message
+    from app.services.conversation_tools.writing._guard import _author_write_refusal
+
+    names = {tool.__name__ for tool in tools_for_message(message)}
+    assert not {"write_chapter", "create_chapter", "append_to_chapter", "rewrite_chapter", "revise_chapter"} & names
+    assert _author_write_refusal(_ConvDeps(story_id=1, user_message=message), 4)
+
+
+@pytest.mark.asyncio
+async def test_scoped_new_chapter_writes_never_touch_protected_old_chapter(monkeypatch):
+    from app.services.conversation_tools.writing._commit import _commit_chapter_html
+    from app.services.conversation_tools.writing.tool_revise import revise_chapter
+
+    story_id = _mk_story()
+    with SessionLocal() as db:
+        db.add(Chapter(user_id=1, story_id=story_id, chapter_number=3, title="旧章", novel_content="<p>原文必须保留。</p>", content_source="chat"))
+        db.commit()
+    ctx = _ctx(story_id)
+    ctx.deps.user_message = "只写新第4章，不改原有3章。"
+    assert "未获授权" in await write_chapter(ctx, 3)
+    assert "未获授权" in await append_to_chapter(ctx, 3, "模型错误参数")
+    assert "未获授权" in await revise_chapter(ctx, 3, "修改旧章")
+    assert "未获授权" in await rewrite_chapter(ctx, 3, "重写旧章", base_version=1)
+    with pytest.raises(Conflict, match="未获授权"):
+        _commit_chapter_html(ctx, 3, "<p>迟到的错误旧章。</p>", expected_content_version=1)
+    assert ctx.deps.turn_written_chapters is None
+    assert ctx.deps.turn_revises_used == ctx.deps.turn_rewrites_used == 0
+    result = await create_chapter(ctx, "新章", "仅写第四章的正文。")
+    assert "第4章" in result
+    assert "未获授权" in await create_chapter(ctx, "错误第五章", "模型自行连写。")
+    with SessionLocal() as db:
+        rows = db.query(Chapter).filter(Chapter.story_id == story_id).order_by(Chapter.chapter_number).all()
+        assert [row.chapter_number for row in rows] == [3, 4]
+        assert rows[0].novel_content == "<p>原文必须保留。</p>"
+    assert ctx.deps.turn_committed_chapters == {4}
+
+
+@pytest.mark.asyncio
+async def test_scoped_new_chapter_does_not_reuse_protected_old_blank():
+    story_id = _mk_story()
+    with SessionLocal() as db:
+        db.add(Chapter(user_id=1, story_id=story_id, chapter_number=3, title="旧占位", novel_content="", content_source="chat"))
+        db.commit()
+    ctx = _ctx(story_id)
+    ctx.deps.user_message = "前3章只读，请写新第4章。"
+    assert "第4章" in await create_chapter(ctx, "新章", "第四章正文。")
+    with SessionLocal() as db:
+        old = db.query(Chapter).filter(Chapter.story_id == story_id, Chapter.chapter_number == 3).one()
+        assert old.title == "旧占位" and old.novel_content == ""
 
 
 def test_author_can_explicitly_request_recheck_with_核查():
@@ -178,7 +308,8 @@ async def test_prewrite_item_anchor_separates_related_objects_before_generation(
 
     requested = []
 
-    async def facts(_novel_id, *, chapter_end, last_n):
+    async def facts(_novel_id, *, chapter_end, last_n, verified_only):
+        assert verified_only
         requested.append((chapter_end, last_n))
         return [SimpleNamespace(chapter_id=1, item_events=[
             SimpleNamespace(item_name="车票", action="发现", description="今晚新捡到的干燥车票，随身携带"),
@@ -198,7 +329,9 @@ async def test_prewrite_item_anchor_separates_related_objects_before_generation(
     anchors = info["anchors"]
     assert "车票" in anchors and "今晚新捡到" in anchors
     assert "旧车票" in anchors and "床头柜抽屉" in anchors
-    assert requested == [(3, 6)]
+    # 人物章内线索会独立读取；物品仍只取前序章节的六章窗口。
+    assert requested.count((3, 6)) == 1
+    assert all(chapter_end == 3 for chapter_end, _last_n in requested)
 
 
 @pytest.mark.asyncio
@@ -241,15 +374,18 @@ async def test_writing_anchors_only_read_chapters_before_the_one_being_written(m
 
     requested = []
 
-    async def world(_story_id, *, last_n, chapter_end):
+    async def world(_story_id, *, last_n, chapter_end, verified_only):
+        assert verified_only
         requested.append(("world", chapter_end))
         return {"characters": [{"name": "秦岚"}]}
 
-    async def history(_story_id, *, names, per_person, chapter_end):
+    async def history(_story_id, *, names, per_person, chapter_end, verified_only):
+        assert verified_only
         requested.append(("history", chapter_end))
         return []
 
-    async def profile(_story_id, _name, *, chapter_end=None):
+    async def profile(_story_id, _name, *, chapter_end=None, verified_only=False):
+        assert verified_only
         requested.append(("profile", chapter_end))
         return None
 
@@ -258,6 +394,35 @@ async def test_writing_anchors_only_read_chapters_before_the_one_being_written(m
     monkeypatch.setattr(memory_facts, "get_character_profile", profile)
     await _build_writing_anchors(999, "本章概要", "上一章结尾", "秦岚", 4)
     assert requested == [("world", 3), ("history", 3), ("profile", 3)]
+
+
+@pytest.mark.asyncio
+async def test_writing_anchors_keep_relevant_prior_observation_source_beyond_newest_five(monkeypatch):
+    from app.services import memory_facts
+    from app.services.conversation_tools.anchors import _build_writing_anchors
+
+    evidence = "沈宁请值班员回放录像，画面里那个人提着纸袋走进仓库。"
+
+    async def world(*_args, **kwargs):
+        assert kwargs["chapter_end"] == 3 and kwargs["verified_only"]
+        return {"recent_events": [
+            {"fact": f"第3章：她与朋友讨论晚饭{i}"} for i in range(5)
+        ] + [{"fact": "第2章：沈宁在录像里看到仓库访客", "evidence": evidence}],
+            "foreshadowing": [{"name": f"待查线索{i}", "status": "pending", "content": "尚未确认的来客和票据来源" * 2,
+                                "source_chapter": 1} for i in range(4)]}
+
+    monkeypatch.setattr(memory_facts, "get_story_world_state", world)
+    async def empty(*_args, **_kwargs):
+        return []
+    monkeypatch.setattr(memory_facts, "get_character_conditions", empty)
+    monkeypatch.setattr(memory_facts, "get_character_event_history", empty)
+    monkeypatch.setattr(memory_facts, "get_chapter_participants", empty)
+    core, _main = await _build_writing_anchors(999, "回仓库核验录像里的纸袋", "她准备回仓库", "沈宁", 4)
+    assert evidence in core
+    assert "原句" in core and "第2章" in core
+    from app.services.conversation_tools.textutils import _fit_budget_weighted, dynamic_anchor_budget
+    fitted = _fit_budget_weighted([(core, 0.15), ("其他已知事实。" * 700, 0.85)], dynamic_anchor_budget(4))
+    assert evidence in fitted
 
 
 @pytest.mark.asyncio
@@ -277,7 +442,7 @@ async def test_semantic_retrieval_awaits_async_embedding_service(monkeypatch):
         calls.append(("entities", novel_id, query, n_results, entity_type))
         return [{"name": "林墨", "type": "person", "document": "主角"}]
 
-    async def fake_chapters(novel_id, query, n_results):
+    async def fake_chapters(novel_id, query, n_results, **kwargs):
         calls.append(("chapters", novel_id, query, n_results))
         return [{"chapter_num": 3, "document": "觉醒玄脉"}]
 
@@ -482,6 +647,99 @@ async def test_revise_chapter_rejects_author_edit_during_model_call(monkeypatch)
         assert db.query(ChapterRevision).filter_by(chapter_id=chapter.id).count() == 0
 
 
+@pytest.mark.asyncio
+async def test_revision_receives_author_original_previous_source_and_fences_previous_edit(monkeypatch):
+    from app.services.conversation_tools.writing.tool_revise import revise_chapter
+
+    story_id = _mk_story()
+    prior = "<p>沈宁只在录像里看到来客，未去仓库现场。</p>"
+    with SessionLocal() as db:
+        db.add_all([Chapter(story_id=story_id, chapter_number=1, title="前章", novel_content=prior),
+                    Chapter(story_id=story_id, chapter_number=2, title="续章", novel_content="<p>续章旧稿。</p>" * 100)])
+        db.commit()
+    ctx = _ctx_with_cfg(story_id)
+    ctx.deps.user_message = "请正式修订第2章的信息来源，先核对第1章原文，保持录像来源。第1章只读不改。"
+
+    async def revise(_cfg, old, feedback, **kwargs):
+        assert ctx.deps.user_message in kwargs["author_request"]
+        assert "只在录像里看到来客" in kwargs["continuity_context"]
+        with SessionLocal() as db:
+            ch = db.query(Chapter).filter_by(story_id=story_id, chapter_number=1).one()
+            ch.novel_content = "<p>作者修订了前章。</p>"
+            db.commit()
+        return "沈宁核对录像后继续追查来客。" * 60
+
+    monkeypatch.setattr("app.services.chapter_writer.revise_with_feedback", revise)
+    with pytest.raises(Conflict):
+        await revise_chapter(ctx, 2, "改正来源")
+    with SessionLocal() as db:
+        assert db.query(Chapter).filter_by(story_id=story_id, chapter_number=2).one().novel_content == "<p>续章旧稿。</p>" * 100
+
+
+@pytest.mark.asyncio
+async def test_revision_receipt_matches_saved_word_count_and_does_not_certify_plot_structure(monkeypatch):
+    from app.services.conversation_tools.writing.tool_revise import revise_chapter
+    story_id = _mk_story()
+    with SessionLocal() as db:
+        db.add(Chapter(story_id=story_id, chapter_number=1, title="原章", novel_content="<p>原有正文。</p>" * 60))
+        db.commit()
+
+    async def revise(*_args, **_kwargs):
+        return "沈宁到门边停下来。\n\n" * 30 + "她核对了 2 张收据。\n" * 10
+
+    monkeypatch.setattr("app.services.chapter_writer.revise_with_feedback", revise)
+    ctx = _ctx_with_cfg(story_id)
+    ctx.deps.user_message = "请修订第1章，保留其他章节。"
+    result = await revise_chapter(ctx, 1, "只修改核验动作")
+    with SessionLocal() as db:
+        saved = db.query(Chapter).filter_by(story_id=story_id, chapter_number=1).one()
+        assert f"{saved.word_count} 字" in result
+    assert "剧情结构保留" not in result
+    assert "本轮未启用自动事实同步" in result
+
+
+@pytest.mark.parametrize("message", [
+    "请只局部修订已保存第4章，前3章只读不改。",
+    "帮我局部修改已保存的第4章，其他章节和设定只读。",
+    "请只局部修订已保存第4章，前3章只读不改，不改其未知身份。",
+])
+def test_local_revision_modifiers_keep_explicit_author_target(message):
+    from app.services.conversation_tools.writing._guard import _author_write_refusal
+    deps = _ConvDeps(story_id=1, user_message=message)
+    assert _author_write_refusal(deps, 4) is None
+    assert _author_write_refusal(deps, 3)
+
+
+def test_local_revision_modifier_never_overrides_explicit_no_prose_write():
+    from app.services.conversation_tools.writing._guard import _author_write_refusal
+    deps = _ConvDeps(story_id=1, user_message="请局部修订第4章，但不要修改正文，只分析。")
+    assert _author_write_refusal(deps, 4)
+
+
+@pytest.mark.asyncio
+async def test_explicit_revision_word_target_blocks_oversized_draft_without_overwrite(monkeypatch):
+    from app.exceptions import BadRequest
+    from app.services.conversation_tools.writing.tool_revise import revise_chapter
+    story_id = _mk_story()
+    old = "<p>作者原有版本。</p>" * 200
+    with SessionLocal() as db:
+        db.add(Chapter(story_id=story_id, chapter_number=1, title="原章", novel_content=old))
+        db.commit()
+
+    async def revise(*_args, **kwargs):
+        assert kwargs["target_words"] == 1800
+        return "甲" * 2329
+
+    monkeypatch.setattr("app.services.chapter_writer.revise_with_feedback", revise)
+    ctx = _ctx_with_cfg(story_id)
+    ctx.deps.user_message = "请局部修订第1章，约1800字。"
+    with pytest.raises(BadRequest):
+        await revise_chapter(ctx, 1, "只修来源，不新增往事")
+    with SessionLocal() as db:
+        assert db.query(Chapter).filter_by(story_id=story_id, chapter_number=1).one().novel_content == old
+    assert ctx.deps.turn_retained_drafts[1] == "甲" * 2329
+
+
 # ─── write_chapter（写作引擎工具，mock LLM） ────────────
 
 
@@ -532,6 +790,156 @@ def _ctx_with_cfg(story_id: int) -> RunContext[_ConvDeps]:
         model=TestModel(),
         usage=RunUsage(),
     )
+
+
+@pytest.mark.asyncio
+async def test_explicit_turn_word_target_owns_contract_and_generator_target(monkeypatch):
+    from app.services.conversation_tools.writing._context import _load_chapter_context
+    story_id = _mk_story()
+    _set_generated_word_target(monkeypatch, 2800)
+    ctx = _ctx_with_cfg(story_id)
+    ctx.deps.user_message = "请正式写入已有空第3章，约1800字。前两章只读不改。"
+    info = await _load_chapter_context(ctx, 3)
+    assert info["target_words"] == 1800
+    assert info["contract"].target_words == 1800
+
+
+def _set_generated_word_target(monkeypatch, target):
+    from app.services.conversation_tools import anchors
+    from app.services.conversation_tools.writing import _context, modes
+
+    async def value(*_args):
+        return target
+
+    for module in (anchors, _context, modes):
+        monkeypatch.setattr(module, "_bible_word_count", value)
+
+
+@pytest.mark.asyncio
+async def test_underlength_generation_retains_best_final_draft_without_overwriting(monkeypatch):
+    from app.exceptions import BadRequest
+    from app.services.conversation_tools.writing.tool_revise import revise_chapter
+
+    story_id = _mk_story()
+    await create_chapter(_ctx(story_id), "原章", "作者原文，不可覆盖。")
+    original = _chapter_rows(story_id)[0].novel_content
+    _mock_writer(monkeypatch, body="甲" * 1200)
+    _set_generated_word_target(monkeypatch, 1500)
+    repairs = []
+
+    async def repair(_cfg, body, *_args, **_kwargs):
+        repairs.append(body)
+        return "甲" * 1250
+
+    monkeypatch.setattr("app.services.chapter_writer.revise_chapter_body", repair)
+    ctx = _ctx_with_cfg(story_id)
+    ctx.deps.user_message = "请写第1章。"
+    with pytest.raises(BadRequest, match="未写入正文"):
+        await write_chapter(ctx, 1)
+    assert ctx.deps.turn_retained_drafts == {1: "甲" * 1250}
+    assert _chapter_rows(story_id)[0].novel_content == original
+    assert not ctx.deps.turn_committed_chapters
+    before = len(repairs)
+    assert "本轮不再" in await write_chapter(ctx, 1)
+    assert "写入失败" in await create_chapter(ctx, "旁路", "甲" * 1400)
+    assert "本轮不再" in await append_to_chapter(ctx, 1, "旁路追加")
+    assert "本轮不再" in await revise_chapter(ctx, 1, "自动再修")
+    assert len(repairs) == before
+    assert len(_chapter_rows(story_id)) == 1
+
+
+@pytest.mark.asyncio
+async def test_length_repair_that_reaches_range_is_committed(monkeypatch):
+    story_id = _mk_story()
+    _mock_writer(monkeypatch, body="甲" * 1200)
+    _set_generated_word_target(monkeypatch, 1500)
+
+    async def repair(*_args, **_kwargs):
+        return "甲" * 1300
+
+    monkeypatch.setattr("app.services.chapter_writer.revise_chapter_body", repair)
+    ctx = _ctx_with_cfg(story_id)
+    receipt = await write_chapter(ctx, 1)
+    assert "已写完" in receipt
+    assert _chapter_rows(story_id)[0].word_count == 1300
+    assert ctx.deps.turn_committed_chapters == {1}
+    assert not ctx.deps.turn_retained_drafts
+
+
+@pytest.mark.asyncio
+async def test_direct_create_cannot_bypass_hard_word_range_or_leave_empty_chapter(monkeypatch):
+    from app.exceptions import BadRequest
+
+    story_id = _mk_story()
+    _set_generated_word_target(monkeypatch, 1500)
+    ctx = _ctx(story_id)
+    ctx.deps.user_message = "请写新第1章。"
+    with pytest.raises(BadRequest, match="字数=1800"):
+        await create_chapter(ctx, "超长", "甲" * 1800)
+    assert _chapter_rows(story_id) == []
+    assert ctx.deps.turn_retained_drafts == {1: "甲" * 1800}
+    assert "本轮不再" in await create_chapter(ctx, "换工具", "甲" * 1500)
+    assert _chapter_rows(story_id) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("check_in_author_message", [False, True])
+async def test_consistency_checker_receives_canonical_previous_source_and_version(monkeypatch, check_in_author_message):
+    from app.services.memory_facts import ensure_analysis_engine_importable
+    from app.services.conversation_tools.writing import modes
+
+    ensure_analysis_engine_importable()
+    from src.services import consistency_service as cs
+
+    story_id = _mk_story()
+    previous = "阳光从窗外斜进来。账本只有最后一页缺了一角，边缘齐整，不是撕的。"
+    await create_chapter(_ctx(story_id), "物证", previous)
+    version = _chapter_rows(story_id)[0].content_version
+    _mock_writer(monkeypatch)
+    received = []
+
+    async def world(*_args, **_kwargs):
+        return "仅有概括记忆"
+
+    async def check(body, world_state):
+        received.append(world_state)
+        return []
+
+    async def empty_items(*_args, **_kwargs):
+        return ""
+
+    monkeypatch.setattr(cs, "load_world_state", world)
+    monkeypatch.setattr(cs, "check_chapter_consistency", check)
+    monkeypatch.setattr(modes, "_prior_item_evidence", empty_items)
+    ctx = _ctx_with_cfg(story_id)
+    if check_in_author_message:
+        ctx.deps.user_message = "请写第2章，写完核对前后有没有矛盾。"
+    await write_chapter(ctx, 2, guidance="" if check_in_author_message else "请检查本章一致性")
+    assert len(received) == 1
+    assert previous in received[0]
+    assert f"第1章已保存原文（版本{version}）" in received[0]
+
+
+@pytest.mark.asyncio
+async def test_previous_source_edit_during_generation_rejects_stale_continuation(monkeypatch):
+    story_id = _mk_story()
+    await create_chapter(_ctx(story_id), "上章", "原本阳光下的物证。")
+    _mock_writer(monkeypatch)
+
+    async def stream(_cfg, **_kwargs):
+        with SessionLocal() as db:
+            old = db.query(Chapter).filter_by(story_id=story_id, chapter_number=1).one()
+            old.novel_content = "<p>作者已经改成夜晚，物证也已校正。</p>"
+            db.commit()
+        return "新续章。" * 100
+
+    monkeypatch.setattr("app.services.chapter_writer.stream_chapter_body", stream)
+    ctx = _ctx_with_cfg(story_id)
+    with pytest.raises(Conflict, match="上一章"):
+        await write_chapter(ctx, 2)
+    assert [c.chapter_number for c in _chapter_rows(story_id)] == [1]
+    assert "作者已经改成夜晚" in _chapter_rows(story_id)[0].novel_content
+    assert ctx.deps.turn_retained_drafts == {2: "新续章。" * 100}
 
 
 @pytest.mark.asyncio
@@ -908,13 +1316,50 @@ async def test_write_chapter_missing_chapter(monkeypatch):
     assert rows[0].chapter_number == 3
 
 
+@pytest.mark.asyncio
+async def test_continue_pipeline_commits_next_chapter_before_followup_checks(monkeypatch):
+    from app.core.analysis_engine import ensure_analysis_engine_importable
+
+    ensure_analysis_engine_importable()
+    from src.services import consistency_service
+    _mock_writer(monkeypatch)
+    inspected = []
+
+    async def check(body, _world):
+        inspected.append(body)
+        return []
+
+    monkeypatch.setattr(consistency_service, "load_world_state", _async_return("已有事实"))
+    monkeypatch.setattr(consistency_service, "check_chapter_consistency", check)
+    for module in ("_context", "modes", "tool_check"):
+        monkeypatch.setattr(
+            f"app.services.conversation_tools.writing.{module}._prior_item_evidence",
+            lambda *_args: _async_return("")(),
+        )
+    story_id = _mk_story()
+    await create_chapter(_ctx(story_id), title="当前章", content="已有正文")
+    ctx = _ctx_with_cfg(story_id)
+    ctx.deps.chapter_end = 1
+    ctx.deps.user_message = "继续写下一章并检查"
+    assert "当前章节边界" in await check_chapter(ctx, chapter_number=2)
+
+    receipt = await write_chapter(ctx, chapter_number=2, guidance="请检查本章一致性")
+    assert "已写完第2章" in receipt
+    assert ctx.deps.turn_committed_chapters == {2}
+    assert len(inspected) == 1  # 流水线内置语义检查已完成
+    report = await check_chapter(ctx, chapter_number=2)
+    assert "当前章节边界" not in report
+    assert len(inspected) == 2
+    assert "第一段正文" in inspected[-1]
+
+
 # ─── 合并后的检索工具 ───────────────────────────────
 
 
 @pytest.mark.asyncio
 async def test_search_character_empty_name_lists_all(monkeypatch):
     """name 为空：列出全部角色名单（写前确认角色名单的场景）。"""
-    async def fake_all(story_id):
+    async def fake_all(story_id, **kwargs):
         return [
             {"name": "林墨", "summary": "炼气三层"},
             {"name": "柳如月", "summary": "筑基七层"},
@@ -930,7 +1375,7 @@ async def test_search_character_empty_name_lists_all(monkeypatch):
 @pytest.mark.asyncio
 async def test_search_world_state_renders(monkeypatch):
     """世界状态三件套：未收伏笔 + 活跃冲突 + 时间线；已收束伏笔不列。"""
-    async def fake_world(story_id):
+    async def fake_world(story_id, **kwargs):
         return {
             "characters": [],
             "foreshadowing": [
@@ -1102,6 +1547,178 @@ async def test_search_tail_empty_story():
     assert "还没有章节" in result
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message,allowed", [
+    ("聊聊当前人物", False),
+    ("第2章有秘密，先聊本章人物", False),
+    ("请解释小说里的这句话：‘读取第2章’", False),
+    ("请解释小说里的这句话：'核对第1章,读取第2章'", False),
+    ("不要读取第2章，只核对第1章", False),
+    ("只读不改，核对第1章和第2章", True),
+    ("请先完整读取第二章正文，再给出建议", True),
+])
+async def test_explicit_chapter_read_requires_author_scope_beyond_current_chapter(message, allowed):
+    story_id = _mk_story()
+    await create_chapter(_ctx(story_id), title="当前章", content="当前章证据")
+    await create_chapter(_ctx(story_id), title="未来章", content="未来章秘密")
+    ctx = _ctx(story_id)
+    ctx.deps.chapter_end = 1
+    ctx.deps.user_message = message
+
+    result = await search_chapter_content(ctx, chapter_number=2)
+
+    assert ("未来章秘密" in result) is allowed
+    assert ((story_id, 2) in ctx.deps.chapter_read_receipts) is allowed
+    if not allowed:
+        assert "当前章节边界" in result
+        assert ctx.deps.turn_reads_used == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("options", [{"keyword": "秘密"}, {"tail": True}])
+async def test_implicit_content_search_keeps_current_chapter_boundary(options):
+    story_id = _mk_story()
+    await create_chapter(_ctx(story_id), title="当前章", content="当前章秘密")
+    await create_chapter(_ctx(story_id), title="未来章", content="未来章秘密")
+    ctx = _ctx(story_id)
+    ctx.deps.chapter_end = 1
+    ctx.deps.user_message = "核对第1章和第2章"
+
+    result = await search_chapter_content(ctx, **options)
+
+    assert "当前章秘密" in result
+    assert "未来章秘密" not in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["check_chapter", "check_appeal"])
+async def test_check_tool_cannot_read_a_model_selected_future_chapter(tool_name):
+    from app.services.conversation_tools.writing import check_appeal
+
+    story_id = _mk_story()
+    await create_chapter(_ctx(story_id), title="当前章", content="当前章证据")
+    await create_chapter(_ctx(story_id), title="未来章", content="未来章秘密")
+    ctx = _ctx(story_id)
+    ctx.deps.chapter_end = 1
+    ctx.deps.user_message = "检查一下人物一致性"
+    ctx.deps.turn_written_chapters = [2]  # 尝试写入的占位不等于提交成功
+    tool = check_chapter if tool_name == "check_chapter" else check_appeal
+
+    result = await tool(ctx, chapter_number=2)
+
+    assert "当前章节边界" in result
+    assert "未来章秘密" not in result
+    assert ctx.deps.turn_checks_used == 0
+
+
+@pytest.mark.asyncio
+async def test_check_scope_preserves_author_requested_chapter():
+    story_id = _mk_story()
+    with SessionLocal() as db:
+        db.add(Chapter(story_id=story_id, chapter_number=2, title="空章", novel_content=""))
+        db.commit()
+    ctx = _ctx(story_id)
+    ctx.deps.chapter_end = 1
+    ctx.deps.user_message = "检查第2章"
+
+    assert "还没有正文" in await check_chapter(ctx, chapter_number=2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write_path", ["commit", "create"])
+@pytest.mark.parametrize("tool_name", ["check_chapter", "check_appeal"])
+async def test_only_a_real_committed_write_allows_future_chapter_checks(monkeypatch, write_path, tool_name):
+    from app.core.analysis_engine import ensure_analysis_engine_importable
+    from app.services.conversation_tools.writing import check_appeal
+    from app.services.conversation_tools.writing._commit import _commit_chapter_html
+    from app.services.text_model import TextModelConfig
+    from app.services import text_model
+
+    ensure_analysis_engine_importable()
+    from src.services import consistency_service
+    inspected = []
+
+    async def consistency(body, _world):
+        inspected.append(body)
+        return []
+
+    async def appeal(messages, *_args, **_kwargs):
+        inspected.append(messages[-1]["content"])
+        return "检查完成"
+
+    monkeypatch.setattr(consistency_service, "load_world_state", _async_return(""))
+    monkeypatch.setattr(consistency_service, "check_chapter_consistency", consistency)
+    monkeypatch.setattr(text_model, "complete_chat", appeal)
+    monkeypatch.setattr(
+        "app.services.conversation_tools.writing.tool_check._prior_item_evidence",
+        lambda *_args: _async_return("")(),
+    )
+    story_id = _mk_story()
+    await create_chapter(_ctx(story_id), title="当前章", content="当前章内容")
+    ctx = _ctx(story_id)
+    ctx.deps.chapter_end = 1
+    ctx.deps.user_message = "写下一章并检查"
+    ctx.deps.turn_written_chapters = [2]
+    ctx.deps.cfg = TextModelConfig(base_url="http://127.0.0.1", model="mock", api_key="test-key")
+    tool = check_chapter if tool_name == "check_chapter" else check_appeal
+    with pytest.raises(RuntimeError, match="正文为空"):
+        _commit_chapter_html(ctx, 2, "", expected_content_version=0)
+    assert not ctx.deps.turn_committed_chapters
+    assert "当前章节边界" in await tool(ctx, chapter_number=2)
+    assert not inspected
+
+    if write_path == "commit":
+        _commit_chapter_html(ctx, 2, "<p>本轮成功提交的正文</p>", expected_content_version=0)
+    else:
+        await create_chapter(ctx, title="下一章", content="本轮成功提交的正文")
+    assert ctx.deps.turn_committed_chapters == {2}
+    assert "当前章节边界" not in await tool(ctx, chapter_number=2)
+    assert len(inspected) == 1
+    assert "本轮成功提交的正文" in inspected[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lookup", ["list", "profile", "world"])
+async def test_retrieval_does_not_recache_result_completed_after_invalidation(monkeypatch, lookup):
+    import asyncio
+
+    from app.services import memory_facts
+    from app.services.conversation_tools import cache
+
+    started, release = asyncio.Event(), asyncio.Event()
+    story_id = _mk_story()
+
+    async def delayed(*_args, **_kwargs):
+        started.set()
+        await release.wait()
+        if lookup == "world":
+            return {"recent_events": [{"fact": "旧世界状态"}]}
+        if lookup == "profile":
+            return {"name": "林墨", "properties": {"current_state": "旧人物状态"}}
+        return [{"name": "林墨", "summary": "旧人物名单"}]
+
+    if lookup == "world":
+        monkeypatch.setattr(memory_facts, "get_story_world_state", delayed)
+        pending = asyncio.create_task(search_world_state(_ctx(story_id)))
+        key = f"{story_id}:world_state:None"
+    elif lookup == "profile":
+        async def characters(*_args, **_kwargs):
+            return [{"name": "林墨"}]
+        monkeypatch.setattr(memory_facts, "get_all_characters", characters)
+        monkeypatch.setattr(memory_facts, "get_character_profile", delayed)
+        pending = asyncio.create_task(search_character(_ctx(story_id), "林墨"))
+        key = f"{story_id}:character:林墨:None"
+    else:
+        monkeypatch.setattr(memory_facts, "get_all_characters", delayed)
+        pending = asyncio.create_task(search_character(_ctx(story_id)))
+        key = f"{story_id}:characters:None"
+    await started.wait()
+    cache._invalidate_story_cache(story_id)
+    release.set()
+    assert "旧" in await pending
+    assert cache._cache_get(key) is None
+
+
 # ─── get_story_outline ──────────────────────────────
 
 
@@ -1111,6 +1728,26 @@ async def test_get_story_outline_empty():
     story_id = _mk_story()
     result = await get_story_outline(_ctx(story_id))
     assert "还没有大纲" in result
+
+
+@pytest.mark.asyncio
+async def test_outline_keeps_existing_blank_chapter_outside_old_plan_visible():
+    from app.services.outline_service import serialize_outline
+
+    story_id = _mk_story()
+    with SessionLocal() as db:
+        db.get(Story, story_id).plots = serialize_outline([
+            {"id": "n1", "text": "第1章 旧计划", "order": 0, "parentId": None},
+        ])
+        db.add_all([
+            Chapter(story_id=story_id, chapter_number=1, title="旧计划", novel_content="<p>已写。</p>"),
+            Chapter(story_id=story_id, chapter_number=2, title="新空章", novel_content="<p><br></p>"),
+        ])
+        db.commit()
+    result = await get_story_outline(_ctx(story_id))
+    assert "已写 1 章" in result
+    assert "第2章 新空章" in result
+    assert "正文为空" in result
 
 
 @pytest.mark.asyncio

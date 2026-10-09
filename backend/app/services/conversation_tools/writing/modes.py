@@ -1,6 +1,6 @@
 """文体策略：write_chapter 的编排骨架统一，差异只在「规划/生成/质检/修订」。"""
 from __future__ import annotations
-from app.exceptions import BadRequest, UpstreamError
+from app.exceptions import AppError, BadRequest, UpstreamError
 
 from pydantic_ai import RunContext
 from shared.text_stats import count_content_words
@@ -69,6 +69,7 @@ class _ProseMode:
 
         contract = with_beats(info["contract"], beats) if info.get("contract") else None
         contract_block = render_for_writer(contract) if contract else ""
+        target = info["target_words"] if "target_words" in info else await _bible_word_count(ctx.deps.story_id)
 
         body = await stream_chapter_body(
             cfg,
@@ -79,6 +80,8 @@ class _ProseMode:
             style_profile=info["style_profile"],
             style_layer=info["style_layer"],
             prev_ending=info["prev_ending"],
+            prev_source_excerpt=info.get("prev_source_excerpt") or "",
+            author_request=(getattr(ctx.deps, "user_message", "") or "").strip(),
             guidance=guidance,
             genre=info["genre"],
             audience=info["audience"],
@@ -87,7 +90,7 @@ class _ProseMode:
             is_first_chapter=(chapter_number == 1),
             mode_rules=get_mode_rules(platform),
             literary=is_literary_platform(platform),
-            target_words=await _bible_word_count(ctx.deps.story_id),
+            target_words=target,
             on_chunk=ctx.deps.progress,
             # 本层自带 best-of-2 机械修订闭环（下方），关闭 writer 内质量门防双重修订烧 token
             run_quality_gate=False,
@@ -132,7 +135,6 @@ class _ProseMode:
         # 于是「修→检→再修」的天花板可算（见 chapter_tier_b 的预算说明）。
         budget = ChapterBudget()
 
-        target = await _bible_word_count(ctx.deps.story_id)
         hero = info["protagonist_name"]
 
         def _length_distance(text: str) -> int:
@@ -291,6 +293,10 @@ class _ProseMode:
             except Exception:  # noqa: BLE001 账本失败不影响写作
                 pass
 
+        from ._guard import _hard_length_gate
+
+        _hard_length_gate(ctx.deps, chapter_number, body, target)
+
         # ── 架构收口（2026-09-22）：LLM 一致性检查收进流水线 ──
         # 此前由 agent 每章调 check_chapter（+20~60s/章 + 一个往返）。
         # 2026-09-23 P2：触发条件从「第 1 章 + 每 5 章」改成**按风险**（章号取模与风险无关：
@@ -303,7 +309,8 @@ class _ProseMode:
             chapter_number=chapter_number,
             hard_failed=_hard_left,
             key_chapters=info.get("key_chapters") or (),
-            author_requested=author_asked_for_check(guidance),
+            author_requested=(author_asked_for_check(guidance)
+                or author_asked_for_check(getattr(ctx.deps, "user_message", ""))),
         )
         if not budget.can_check():
             quality_note += "；语义检查已用满本章预算（每章 1 次），未再查"
@@ -320,6 +327,13 @@ class _ProseMode:
                 _ws = await load_world_state(
                     str(ctx.deps.story_id), chapter_end=chapter_number - 1, focus_text=body,
                 )
+                previous_source = info.get("prev_source_excerpt") or info.get("prev_ending") or ""
+                if previous_source:
+                    _ws = (
+                        f"【第{chapter_number - 1}章已保存原文（版本{info.get('prev_content_version', '未知')}）】\n"
+                        "核对承接时间、信息权限、伤情及物证。变化须有合理经过；引用/猜测不提升为已验证事实。\n"
+                        + previous_source + "\n\n【提取记忆与设定】\n" + _ws
+                    )
                 _ws += await _prior_item_evidence(ctx.deps.story_id, chapter_number, body)
                 _ws += _world_rule_evidence(ctx.deps.story_id)
                 # 查错的钱单独记「查」：否则它混进「写」，作者会以为正文越写越贵。
@@ -397,10 +411,16 @@ class _ProseMode:
                 final_chapter_note = "；终章目标未证实/待复核（审查失败），全书闭环待核"
 
         chapter_html = _content_to_html(body)
-        _commit_chapter_html(
-            ctx, chapter_number, chapter_html,
-            expected_content_version=info["content_version"], unit=self.unit, title=title,
-        )
+        try:
+            _commit_chapter_html(
+                ctx, chapter_number, chapter_html,
+                expected_content_version=info["content_version"], unit=self.unit, title=title,
+                expected_previous_content_version=info.get("prev_content_version"),
+            )
+        except AppError as exc:
+            ctx.deps.turn_retained_drafts[chapter_number] = body
+            ctx.deps.turn_draft_reasons[chapter_number] = str(exc)
+            raise
         if _tier_b_completed:
             checked = getattr(ctx.deps, "turn_builtin_checked_content", None)
             if checked is None:
@@ -415,6 +435,8 @@ class _ProseMode:
         return (
             f"已写完第{chapter_number}{self.unit}《{title}》（{count_content_words(chapter_html)} 字"
             f"{final_chapter_note}{quality_note}）。"
+            + ("事实同步已排入后台，尚未确认完成；请以章节记忆同步状态为准。" if ctx.deps.auto_sync
+               else "本轮未启用自动事实同步。") +
             "这是落库回执，不含最终正文；不要根据章纲或节拍卡推测已写情节、时间线、道具去向或伏笔。"
             "直接按回执确认完成及未达标项，不要再调用工具；若作者明确要求内容摘要，"
             "须先读取入库正文再概述。"
@@ -526,7 +548,9 @@ class _ScriptMode:
             expected_content_version=info["content_version"], unit=self.unit,
         )
         _after_write_sync(ctx, chapter_number, kind="episode")
-        return f"已写完第{chapter_number}{self.unit}《{title}》（{count_content_words(chapter_html)} 字{gate_note}）。"
+        return (f"已写完第{chapter_number}{self.unit}《{title}》（{count_content_words(chapter_html)} 字{gate_note}）。"
+            + ("事实同步已排入后台，尚未确认完成；请以章节记忆同步状态为准。" if ctx.deps.auto_sync
+               else "本轮未启用自动事实同步。"))
 
 
 _WRITE_MODES = (_ProseMode(), _ScriptMode())

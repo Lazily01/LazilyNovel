@@ -5,10 +5,11 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator
-from src.db import chapter_fact_store, chapter_store, conversation_store
+from src.db import chapter_store, conversation_store
 from src.infra.llm_client import get_llm_client
 from src.services import embedding_service, entity_aggregator
 from src.services.alias_resolver import build_alias_map
+from src.services.entity_aggregator.chapter_facts import _load_chapter_facts
 
 logger = logging.getLogger(__name__)
 
@@ -227,8 +228,9 @@ async def _build_profile_context(
         parts: list[str] = [f"## 人物「{profile.name}」"]
 
         if profile.aliases:
-            alias_names = [a.name for a in profile.aliases[:10]]
-            parts.append(f"别名: {', '.join(alias_names)}")
+            alias_names = [a.name for a in profile.aliases if a.first_chapter > 0][:10]
+            if alias_names:
+                parts.append(f"别名: {', '.join(alias_names)}")
 
         if profile.relations:
             if relation_filter:
@@ -238,19 +240,20 @@ async def _build_profile_context(
                 for rc in profile.relations:
                     matching_stages = [
                         s for s in rc.stages
-                        if any(kw in s.relation_type for kw in relation_filter)
+                        if any(chapter > 0 for chapter in s.chapters)
+                        and any(kw in s.relation_type for kw in relation_filter)
                     ]
                     if matching_stages:
                         for stage in matching_stages:
                             ch_refs = ", ".join(
-                                f"第{c}章" for c in stage.chapters[:5]
+                                f"第{c}章" for c in [chapter for chapter in stage.chapters if chapter > 0][:5]
                             )
                             ev = stage.evidences[0][:100] if stage.evidences else ""
                             parts.append(
                                 f"  {rc.other_person}: {stage.relation_type} "
                                 f"[{ch_refs}] {ev}"
                             )
-                            source_chapters.update(stage.chapters)
+                            source_chapters.update(c for c in stage.chapters if c > 0)
                         matched_count += 1
                     if matched_count >= 20:
                         break
@@ -260,10 +263,11 @@ async def _build_profile_context(
                 for rc in profile.relations:
                     cat = rc.category or "other"
                     # Only include the most recent / representative stage
-                    stage = rc.stages[-1] if rc.stages else None
+                    written_stages = [s for s in rc.stages if any(c > 0 for c in s.chapters)]
+                    stage = written_stages[-1] if written_stages else None
                     if stage:
                         ch_refs = ", ".join(
-                            f"第{c}章" for c in stage.chapters[:3]
+                            f"第{c}章" for c in [chapter for chapter in stage.chapters if chapter > 0][:3]
                         )
                         ev = stage.evidences[0][:80] if stage.evidences else ""
                         line = (
@@ -271,6 +275,7 @@ async def _build_profile_context(
                             f"[{ch_refs}] {ev}"
                         )
                         cat_groups.setdefault(cat, []).append(line)
+                        source_chapters.update(c for c in stage.chapters if c > 0)
 
                 cat_labels = {
                     "family": "亲属关系",
@@ -290,9 +295,11 @@ async def _build_profile_context(
 
         if profile.abilities:
             ab_strs = [
-                f"{a.name}({a.dimension})" for a in profile.abilities[:5]
+                f"{a.name}({a.dimension})" for a in profile.abilities if a.chapter > 0
             ]
-            parts.append(f"能力: {', '.join(ab_strs)}")
+            if ab_strs:
+                parts.append(f"能力: {', '.join(ab_strs[:5])}")
+                source_chapters.update(a.chapter for a in profile.abilities if a.chapter > 0)
 
         block = "\n".join(parts)
         if total + len(block) > max_chars:
@@ -382,7 +389,8 @@ async def query_stream(
     llm = get_llm_client()
 
     # 1. Load all chapter facts for the novel
-    all_facts = await chapter_fact_store.get_all_chapter_facts(novel_id)
+    all_facts = [{"fact": fact.model_dump()}
+                 for fact in await _load_chapter_facts(novel_id) if fact.chapter_id > 0]
     if not all_facts:
         yield {"type": "token", "content": "该小说尚未进行分析，请先分析后再提问。"}
         yield {"type": "sources", "chapters": []}
@@ -396,7 +404,7 @@ async def query_stream(
     except Exception:
         alias_map = {}
     # Add alias keys to entity name pool so aliases in questions get matched
-    all_entity_names.update(alias_map.keys())
+    all_entity_names.update({alias for alias, canonical in alias_map.items() if canonical in all_entity_names})
     question_entities = _resolve_question_entities(
         question, all_entity_names, alias_map,
     )
@@ -490,10 +498,12 @@ async def query_stream(
         yield {"type": "token", "content": error_msg}
         full_answer = error_msg
 
-    # 7. Extract source chapters from answer
-    answer_sources = _extract_source_chapters(full_answer)
-    # Merge with retrieval sources
-    final_sources = sorted(set(answer_sources) | all_source_chapters)
+    # A model-authored chapter number is not proof of retrieval. Return only
+    # chapters actually supplied in the current context.
+    unsupported_sources = set(_extract_source_chapters(full_answer)) - all_source_chapters
+    if unsupported_sources:
+        logger.warning("QA returned ungrounded chapter references: %s", sorted(unsupported_sources))
+    final_sources = sorted(all_source_chapters)
 
     yield {"type": "sources", "chapters": final_sources}
     yield {"type": "done"}

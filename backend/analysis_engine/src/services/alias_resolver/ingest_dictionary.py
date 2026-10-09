@@ -23,7 +23,7 @@ def ingest_entity_dictionary(dict_rows, uf, freq, dict_primary_names, alias_to_d
     for row in dict_rows:
         entity_type = row["entity_type"] or "unknown"
         frequency = row["frequency"] or 0
-        if entity_type == "unknown" and frequency < _UNKNOWN_RESCUE_MIN_FREQ:
+        if entity_type not in {"person", "unknown"} or (entity_type == "unknown" and frequency < _UNKNOWN_RESCUE_MIN_FREQ):
             continue
         name = _normalize_char_variants(row["name"])
         level = _alias_safety_level(name)
@@ -48,7 +48,7 @@ def ingest_entity_dictionary(dict_rows, uf, freq, dict_primary_names, alias_to_d
         # v0.71.1: allow unknown-type entries through if freq is high enough,
         # so their alias groups (e.g. 齐天大圣 → {齐天大圣, 大圣, 猴王, 老孙})
         # get rescued via the blocked-name branch below.
-        if entity_type == "unknown" and frequency < _UNKNOWN_RESCUE_MIN_FREQ:
+        if entity_type not in {"person", "unknown"} or (entity_type == "unknown" and frequency < _UNKNOWN_RESCUE_MIN_FREQ):
             continue
 
         name = _normalize_char_variants(row["name"])
@@ -90,4 +90,3 @@ def ingest_entity_dictionary(dict_rows, uf, freq, dict_primary_names, alias_to_d
                 freq[alias] = max(freq.get(alias, 0), 0)
                 alias_to_dict_primary.setdefault(alias, name)  # track which primary this alias belongs to
                 safe_union(name, alias, "dict")
-

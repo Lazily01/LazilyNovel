@@ -117,6 +117,8 @@ _CHECK_PROMPT = """你是一位严谨的小说编辑，正在检查一章正文�
 （例如夜里十一点四十一分与 23:41）是同一时刻，不能报矛盾。
 同一物件不同表面可有不同磨损；物品在衣服下面且衣服在抽屉里，同时也在抽屉里。
 悬疑作品有意保留的谜团、人物未解的疑问，不等于已证实的逻辑矛盾。
+人物最近状态是对应章节的起点快照。衣着、动作和临时情绪可随场景、合理时间过渡或相应事件自然变化，无需全章逐项维持或复述，不能仅因穿衣或情绪不同就报冲突。
+死亡、羁押、重伤等持续处境不能无依据消失；先查正文是否给出合理原因、经过及时间支撑。时间过去或未再提及不自动证明复生、释放或康复；作者明确的永久规则仍优先。
 证据不足时宁可不报；每条问题必须说明哪两处原文无法同时成立。
 sentence 和 evidence 必须分别逐字引用正文与已有设定中的短原句，不得改写、拼接或概述。
 
@@ -129,7 +131,9 @@ severity 只能是 "high" / "medium" / "low"。
 
 _VERIFY_PROMPT = """你只负责复核下列候选矛盾，不增加新问题。对每项寻找一个能让两句原文同时为真的合理解释。
 同一物件不同表面、容器与其内部物件的嵌套位置、不同时间或不同实物，均可并存。
-仅当同一实物在同一时刻的同一属性明确互斥、且上下文不能消解时判 confirmed；
+人物起点快照中的衣着、动作和临时情绪可随场景、合理时间过渡或相应事件自然变化，不要求全章恒定；有依据的变化判 compatible。
+死亡、羁押、重伤等持续处境需要合理原因、经过及时间支撑，不能仅以时间过去或未再提及就消解冲突。作者明确的永久规则仍优先；转变依据或时间范围不明时判 uncertain。
+同一实物在同一时刻的同一属性互斥，或同一经历的观察来源、人物知识、因果及时间条件明确互斥，且上下文不能消解时判 confirmed；
 可并存判 compatible；时间/指代/范围不明判 uncertain。不可把模型概述当事实。
 
 【候选与原文上下文】
@@ -175,7 +179,11 @@ def _format_world_state(
     if events:
         lines.append("\n# 关键事件")
         for ev in events[-20:]:
-            lines.append(f"- {ev.get('summary')}")
+            chapter = ev.get("chapter")
+            source = f"第{chapter}章 " if type(chapter) is int and chapter > 0 else ""
+            lines.append(f"- {source}{ev.get('summary')}")
+            if ev.get("evidence"):
+                lines.append(f"  原句：{ev['evidence']}")
 
     if item_events:
         lines.append(f"\n{_ITEM_HEADING}")
@@ -192,11 +200,11 @@ async def load_world_state(
     novel_id: str, *, chapter_end: int | None = None, focus_text: str = "",
 ) -> str:
     """聚合世界状态；指定 chapter_end 时只取该章及以前已发生的正文事实。"""
-    entities = await get_all_entities(novel_id, chapter_end=chapter_end)
+    entities = await get_all_entities(novel_id, chapter_end=chapter_end, verified_only=True)
     foreshadowing = await get_foreshadowing_list(
-        novel_id, include_planned=chapter_end is None, chapter_end=chapter_end,
+        novel_id, include_planned=chapter_end is None, chapter_end=chapter_end, verified_only=True,
     )
-    facts = await _load_chapter_facts(novel_id, chapter_end=chapter_end)
+    facts = await _load_chapter_facts(novel_id, chapter_end=chapter_end, verified_only=True)
     if chapter_end is not None:
         facts = [fact for fact in facts if fact.chapter_id > 0]
 
@@ -206,7 +214,11 @@ async def load_world_state(
     focus = _strip_html(focus_text)
     for fact in facts:
         for ev in fact.events:
-            events.append({"summary": ev.summary, "chapter": fact.chapter_id})
+            frame = (None if ev.narrative_frame == 'current' else
+                {"flashback": "回忆", "reported": "转述", "dream": "梦境", "planned": "计划"}.get(ev.narrative_frame, '时层待核'))
+            summary = f"【{frame}】{ev.summary}" if frame else ev.summary
+            events.append({"summary": summary, "chapter": fact.chapter_id,
+                           "actor": ev.actor, "evidence": ev.evidence})
         for rel in fact.relationships:
             relationships.append({
                 "person_a": rel.person_a,
@@ -344,6 +356,43 @@ async def _verify_findings(llm, findings: list[dict], chapter_text: str, world_s
     return kept
 
 
+async def _repair_finding_evidence(llm, findings: list[dict], chapter_text: str, world_state: str) -> None:
+    """只修复已发现候选的引用协议；不新增问题，也不确认矛盾。"""
+    pending = [{"index": index, "sentence": finding["sentence"], "claimed_issue": finding["issue"],
+                "invalid_evidence": finding.get("evidence", "")}
+               for index, finding in enumerate(findings) if "verification_note" in finding]
+    if not pending:
+        return
+    try:
+        raw, _usage = await llm.generate(
+            system="你只从给定源文定位已有候选的依据原句，不判断矛盾，不增加问题。",
+            prompt=("以下候选的evidence混入了概述、拼接或解释，无法按原文校验。逐项选一个连续的短原句，"
+                    "逐字复制，不加章号前缀、引号包装或解释。找不到就填null。原句仍会独立复核，不能凭此确认问题。\n"
+                    f"【候选】\n{json.dumps(pending, ensure_ascii=False)}\n【正文】\n{chapter_text}\n"
+                    f"【已有设定/源证据】\n{world_state}\n"
+                    '严格输出JSON数组，每项仅有index和evidence，不能新增或重复index。'),
+            temperature=0.0, max_tokens=1800, timeout=180,
+        )
+        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip())
+        values = json.loads(raw)
+        ids = {item["index"] for item in pending}
+        if (not isinstance(values, list) or len(values) != len(pending)
+            or any(not isinstance(v, dict) or set(v) != {"index", "evidence"}
+                   or type(v["index"]) is not int for v in values)
+            or {v["index"] for v in values} != ids):
+            return
+        for value in values:
+            evidence = value["evidence"]
+            if isinstance(evidence, str) and (
+                _quote_present(evidence, chapter_text) or _quote_present(evidence, world_state)
+            ):
+                finding = findings[value["index"]]
+                finding["evidence"] = evidence
+                finding.pop("verification_note", None)
+    except Exception as exc:
+        logger.warning("一致性引用修复失败，保留待核候选: %s", exc)
+
+
 async def check_chapter_consistency(
     chapter_text: str,
     world_state: str,
@@ -374,6 +423,7 @@ async def check_chapter_consistency(
         findings = _parse_findings(result, text, world_state)
     except ValueError as exc:
         raise RuntimeError("一致性模型回复不完整，未能完成检查，请重试") from exc
+    await _repair_finding_evidence(llm, findings, text, world_state)
     findings = await _verify_findings(llm, findings, text, world_state)
     # 零模型成本的钟面校验覆盖整章；模型输入仍保持 8k 上限。
     clock = _clock_geometry_findings(full_text)

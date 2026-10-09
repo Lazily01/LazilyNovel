@@ -10,7 +10,6 @@ re-export，故对调用方仍是唯一入口。
 from __future__ import annotations
 
 import datetime
-import re
 
 from sqlalchemy.orm import Session
 
@@ -21,27 +20,10 @@ from app.utils.helpers import utc_now
 # app）；此处 re-export，调用方的 import 路径保持 app.services.chapter_text 不变。
 from shared.text_stats import count_content_words, strip_html_tags  # noqa: F401
 
-_ENTITY_MAP = {
-    "&nbsp;": " ",
-    "&lt;": "<",
-    "&gt;": ">",
-    "&amp;": "&",
-    "&quot;": '"',
-}
-
-
 def html_to_text(html: str) -> str:
-    """HTML → 纯文本：块级标签/`<br>` 换行，剥标签，还原常见实体。"""
-    if not html:
-        return ""
-    text = re.sub(r"</(?:p|div|h[1-6]|li|blockquote|tr)>", "\n", html)
-    text = re.sub(r"<br\s*/?>", "\n", text)
-    text = re.sub(r"<[^>]+>", "", text)
-    for entity, char in _ENTITY_MAP.items():
-        text = text.replace(entity, char)
-    text = re.sub(r"[ \t]+\n", "\n", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text.strip()
+    """Use the same source text as analyzer, search and writing references."""
+    from shared.plain_text import html_to_plain
+    return html_to_plain(html)
 
 
 def is_blank_chapter(html: str | None) -> bool:
