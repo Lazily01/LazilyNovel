@@ -27,7 +27,10 @@ async def test_current_coverage_is_free_and_old_rebuild_keeps_latest_entity(monk
     from src.services.entity_aggregator import chapter_facts
 
     url = make_url(os.environ["TEST_POSTGRES_URL"])
-    assert url.database.startswith("lazilynovel_codex_audit_")
+    assert url.database.startswith("lazilynovel_codex_audit_"), (
+        "向量重建测试会清改向量数据，必须指向一次性库：TEST_POSTGRES_URL 的库名需以 "
+        "lazilynovel_codex_audit_ 开头（CI 的库名见 .github/workflows/ci.yml 的 backend-pg）"
+    )
     engine = create_async_engine(url.set(drivername="postgresql+asyncpg").render_as_string(hide_password=False), poolclass=NullPool)
     maker = async_sessionmaker(engine, expire_on_commit=False)
     for module in (embedding_service, chapter_facts, database):

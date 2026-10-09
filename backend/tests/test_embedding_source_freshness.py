@@ -50,7 +50,10 @@ async def test_vectors_follow_source_version_exclusion_and_chapter_boundary(monk
 
     url = os.environ["TEST_POSTGRES_URL"]
     from sqlalchemy.engine import make_url
-    assert make_url(url).database.startswith("lazilynovel_codex_audit_")
+    assert make_url(url).database.startswith("lazilynovel_codex_audit_"), (
+        "向量重建测试会清改向量数据，必须指向一次性库：TEST_POSTGRES_URL 的库名需以 "
+        "lazilynovel_codex_audit_ 开头（CI 的库名见 .github/workflows/ci.yml 的 backend-pg）"
+    )
     url = str(make_url(url).set(drivername="postgresql+asyncpg").render_as_string(hide_password=False))
     engine = create_async_engine(url, poolclass=NullPool)
     maker = async_sessionmaker(engine, expire_on_commit=False)
