@@ -10,6 +10,9 @@ from app.services.writing_context import (
     collect_recent_chapters,
     html_to_plain,
     pick_current_characters,
+    character_role_tags,
+    character_profile_tags,
+    chapter_setting,
 )
 
 
@@ -52,14 +55,22 @@ async def test_writing_context_does_not_guess_presence_from_legacy_mentions(monk
     from app.services import memory_facts
 
     async def fake_world(*args, **kwargs):
-        return {"characters": [{"name": "秦岚"}, {"name": "老陈"}, {"name": "哥哥"}], "foreshadowing": []}
+        return {"characters": [{"name": "秦岚", "summary": "回忆里童年受伤", "attributes": {"current_state": ""}},
+            {"name": "老陈"}, {"name": "哥哥"}], "foreshadowing": []}
 
     async def unknown_presence(*args, **kwargs):
         return None
 
+    async def no_corrections(*args, **kwargs):
+        return []
+
     monkeypatch.setattr(analysis, "_collect_writing_context", lambda *args: [])
+    monkeypatch.setattr(analysis, "_load_character_tags", lambda *args: {"秦岚": "主角"})
+    monkeypatch.setattr(analysis, "_load_character_profile_tags", lambda *args: {})
     monkeypatch.setattr(memory_facts, "get_story_world_state", fake_world)
     monkeypatch.setattr(memory_facts, "get_explicit_chapter_presence", unknown_presence, raising=False)
+    monkeypatch.setattr(memory_facts, "get_chapter_memory_fact", unknown_presence)
+    monkeypatch.setattr(memory_facts, "_load_fact_corrections", no_corrections)
     chapter = SimpleNamespace(
         id=7172, story_id=131, chapter_number=1, title="新票与旧票",
         novel_content="<p>秦岚想起哥哥的票，老陈坐在门口。</p>",
@@ -76,6 +87,99 @@ async def test_writing_context_does_not_guess_presence_from_legacy_mentions(monk
     known = await analysis.chapter_writing_context(chapter=chapter, db=None)
     assert [c.name for c in known.current_characters] == ["秦岚", "老陈"]
     assert known.current_characters_known is True
+    assert known.current_characters[0].role_tag == "主角"
+    assert known.current_characters[0].display_summary == ""
+    assert known.current_characters[1].role_tag == "角色"
+
+
+def test_character_roles_use_saved_settings_and_keep_unknown_unknown():
+    tags = character_role_tags(
+        '{"characters":[{"name":"许宁","roleType":"main","tag":"沉稳"},'
+        '{"name":"老陈","roleType":"secondary","tag":"故人"}]}',
+        {"protagonist": {"name": "旧主角"}, "supporting_cast": [{"name": "副手"}]},
+    )
+    assert tags == {"旧主角": "主角", "副手": "配角", "许宁": "主角", "老陈": "配角"}
+    assert character_profile_tags('{"characters":[{"name":"老陈","roleType":"secondary","tag":"冷漠"}]}') == {"老陈": ["冷漠"]}
+    assert character_role_tags("某人被经常提起，可能是主角", {}) == {}
+
+
+def test_setting_keeps_main_scene_separate_from_recollections_and_plans():
+    import hashlib
+    from src.models.chapter_fact import ChapterFact
+
+    content = "<p>清晨，宁安坐在屋里。</p><p>他记得昨晚的暴雨，明天要去停车场。</p>"
+    plain = html_to_plain(content)
+    fact = ChapterFact(novel_id="qa", chapter_id=3,
+        source_digest=hashlib.sha256(plain.encode()).hexdigest(), scene_contexts=[
+            {"narrative_frame": "current", "time": "清晨", "time_evidence": "清晨，宁安坐在屋里。",
+             "location": "屋里", "location_evidence": "清晨，宁安坐在屋里。"},
+            {"narrative_frame": "flashback", "environment": "暴雨", "environment_evidence": "昨晚的暴雨"},
+            {"narrative_frame": "planned", "time": "明天", "time_evidence": "明天要去停车场",
+             "location": "停车场", "location_evidence": "明天要去停车场"},
+        ])
+    result = chapter_setting(content, fact)
+    assert result == {"time": "清晨", "location": "屋里", "environment": "", "source": "extraction"}
+    assert chapter_setting("<p>新正文</p>", fact)["source"] == "unsynced"
+    assert chapter_setting(content, None)["time"] == ""
+
+
+def test_all_current_characters_are_counted():
+    characters = [{"name": f"人物{i}"} for i in range(12)]
+    assert len(pick_current_characters(characters, {c["name"] for c in characters})) == 12
+
+
+def test_visible_distant_building_does_not_replace_verified_participant_scene():
+    import hashlib
+    from src.models.chapter_fact import ChapterFact
+
+    plain = "宁安在渡口等人。隔河的钟楼亮着灯。"
+    fact = ChapterFact(novel_id="qa", chapter_id=3,
+        source_digest=hashlib.sha256(plain.encode()).hexdigest(), characters=[{
+            "name": "宁安", "location_observations": [{"location": "渡口",
+                "evidence": "宁安在渡口等人。", "narrative_frame": "current"}],
+        }], scene_contexts=[
+            {"narrative_frame": "current", "location": "渡口", "location_evidence": "宁安在渡口等人。"},
+            {"narrative_frame": "current", "location": "钟楼", "location_evidence": "隔河的钟楼亮着灯。",
+                "environment": "亮着灯", "environment_evidence": "隔河的钟楼亮着灯。"},
+        ])
+    assert chapter_setting(plain, fact)["location"] == "渡口"
+
+
+def test_participant_room_keeps_its_sourced_parent_building_scene():
+    import hashlib
+    from src.models.chapter_fact import ChapterFact
+
+    plain = "宁安在值班室等人。医院已经熄灯。"
+    fact = ChapterFact(novel_id="qa", chapter_id=3,
+        source_digest=hashlib.sha256(plain.encode()).hexdigest(), characters=[{
+            "name": "宁安", "location_observations": [{"location": "值班室",
+                "evidence": "宁安在值班室等人。", "narrative_frame": "current"}],
+        }], locations=[{"name": "值班室", "type": "房间", "parent": "医院"}],
+        scene_contexts=[{"narrative_frame": "current", "location": "医院",
+            "location_evidence": "医院已经熄灯。", "environment": "熄灯",
+            "environment_evidence": "医院已经熄灯。"}])
+    assert chapter_setting(plain, fact)["location"] == "医院"
+
+
+def test_reported_offscreen_event_does_not_replace_current_conversation_setting():
+    import hashlib
+    from src.models.chapter_fact import ChapterFact
+    from src.extraction.post_validate import apply_deterministic_fixes
+
+    content = "<p>清晨，宁安在屋里接电话。</p><p>医生说父亲昨夜在城北医院醒过一次。</p>"
+    plain = html_to_plain(content)
+    fact = ChapterFact(novel_id="qa", chapter_id=3,
+        source_digest=hashlib.sha256(plain.encode()).hexdigest(), scene_contexts=[
+            {"narrative_frame": "current", "time": "清晨", "time_evidence": "清晨，宁安在屋里接电话。",
+             "location": "屋里", "location_evidence": "清晨，宁安在屋里接电话。"},
+            {"narrative_frame": "reported", "time": "昨夜", "time_evidence": "医生说父亲昨夜在城北医院醒过一次。",
+             "location": "城北医院", "location_evidence": "医生说父亲昨夜在城北医院醒过一次。"},
+        ])
+    cleaned = apply_deterministic_fixes(fact, plain)
+    assert cleaned.scene_contexts[1].narrative_frame == "reported"
+    assert chapter_setting(content, cleaned) == {
+        "time": "清晨", "location": "屋里", "environment": "", "source": "extraction",
+    }
 
 
 def test_annotate_foreshadowing_age():

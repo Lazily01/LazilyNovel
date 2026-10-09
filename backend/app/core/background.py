@@ -56,7 +56,13 @@ def spawn(coro: Coroutine[Any, Any, Any], *, name: str | None = None) -> Any:
         asyncio.get_running_loop()
     except RuntimeError:
         # sync 路由（线程池线程）：跨线程提交到主事件循环
-        return asyncio.run_coroutine_threadsafe(_logged(coro, name), _get_main_loop())
+        loop = _get_main_loop()
+        wrapped = _logged(coro, name)
+        try:
+            return asyncio.run_coroutine_threadsafe(wrapped, loop)
+        except Exception:
+            wrapped.close()
+            raise
 
     task = asyncio.create_task(_logged(coro, name), name=name)
     _tasks.add(task)

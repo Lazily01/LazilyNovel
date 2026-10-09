@@ -28,7 +28,11 @@ async def check_appeal(
     chapter_number：要验收的章节号（从 1 开始）。
     """
     from ._guard import _intent_refusal, _turn_budget_refusal
+    from ..retrieval import _chapter_read_refusal
 
+    scope_refusal = _chapter_read_refusal(ctx.deps, chapter_number)
+    if scope_refusal:
+        return scope_refusal
     intent = _intent_refusal(ctx.deps, "商业验收")
     if intent:
         return intent
@@ -117,4 +121,3 @@ _APPEAL_SYSTEM = """你是资深网文编辑，从商业读者视角验收一章
 总评：{一句话}
 
 不写正文、不给修改建议细节，只做验收判断。评价要具体到本章内容，不要空泛套话。"""
-

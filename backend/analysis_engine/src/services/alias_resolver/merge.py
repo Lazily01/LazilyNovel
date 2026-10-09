@@ -6,7 +6,7 @@ from collections import defaultdict
 
 from sqlalchemy import select
 
-from shared.models.analyzer import AnalyzerChapterFact, AnalyzerEntityDictionary, AnalyzerNovel
+from shared.models.analyzer import AnalyzerEntityDictionary, AnalyzerNovel
 from src.db.database import async_session
 
 from .canonical import _groups_to_map
@@ -20,52 +20,67 @@ logger = logging.getLogger("src.services.alias_resolver")
 _MAX_GROUP_SIZE = 20  # absolute cap — no character should have 20+ aliases
 
 
-async def _load_alias_sources(novel_id: str):
+async def _load_alias_sources(novel_id: str, *, chapter_end: int | None = None, verified_only: bool = False):
     """Load entity_dictionary rows, chapter fact rows and novel title."""
-    async with async_session() as session:
-        # Source 1: entity_dictionary
-        dict_result = await session.execute(
-            select(
-                AnalyzerEntityDictionary.name,
-                AnalyzerEntityDictionary.frequency,
-                AnalyzerEntityDictionary.aliases,
-                AnalyzerEntityDictionary.entity_type,
+    dict_rows = []
+    novel_title = ""
+    if chapter_end is None and not verified_only:
+        async with async_session() as session:
+            # 预扫字典/作品名先验只用于全书档案，不进入逐章事实的身份边界。
+            dict_result = await session.execute(
+                select(
+                    AnalyzerEntityDictionary.name,
+                    AnalyzerEntityDictionary.frequency,
+                    AnalyzerEntityDictionary.aliases,
+                    AnalyzerEntityDictionary.entity_type,
+                )
+                .where(AnalyzerEntityDictionary.novel_id == novel_id)
+                .order_by(AnalyzerEntityDictionary.frequency.desc())
             )
-            .where(AnalyzerEntityDictionary.novel_id == novel_id)
-            .order_by(AnalyzerEntityDictionary.frequency.desc())
-        )
-        dict_rows = [
-            {"name": name, "frequency": frequency, "aliases": aliases, "entity_type": entity_type}
-            for name, frequency, aliases, entity_type in dict_result.all()
-        ]
-
-        # Source 2: chapter_facts
-        fact_result = await session.execute(
-            select(AnalyzerChapterFact.fact_json).where(
-                AnalyzerChapterFact.novel_id == novel_id
+            dict_rows = [
+                {"name": name, "frequency": frequency, "aliases": aliases, "entity_type": entity_type}
+                for name, frequency, aliases, entity_type in dict_result.all()
+            ]
+            title_row = await session.execute(
+                select(AnalyzerNovel.title).where(AnalyzerNovel.id == novel_id)
             )
-        )
-        fact_rows = [{"fact_json": fact_json} for (fact_json,) in fact_result.all()]
+            novel_title = title_row.scalar_one_or_none() or ""
+    from src.services.entity_aggregator.chapter_facts import _load_chapter_facts
 
-        # Source 3 (v0.71.1): novel title → knowledge prior lookup
-        title_row = await session.execute(
-            select(AnalyzerNovel.title).where(AnalyzerNovel.id == novel_id)
-        )
-        novel_title = title_row.scalar_one_or_none() or ""
+    facts = await _load_chapter_facts(novel_id, chapter_end=chapter_end,
+        **({"verified_only": True} if verified_only else {}))
+    fact_rows = [{"fact_json": fact.model_dump()} for fact in facts
+                 if verified_only or chapter_end is None or fact.chapter_id > 0]
     return dict_rows, fact_rows, novel_title
 
 
-async def _build_merged(novel_id: str) -> tuple[dict[str, str], dict[str, int]]:
+async def _build_merged(novel_id: str, *, chapter_end: int | None = None,
+                        verified_only: bool = False) -> tuple[dict[str, str], dict[str, int]]:
     """Build alias map by merging entity_dictionary AND chapter_facts sources.
 
     Returns ``(alias_map, freq)``. 早退分支必须返回同构的二元组 —— 调用方
     ``map_builder.build_alias_map`` 按元组解包；此处曾 ``return {}``，导致
     新书/未分析书籍调用时 ``ValueError: not enough values to unpack``。
     """
-    dict_rows, fact_rows, novel_title = await _load_alias_sources(novel_id)
+    dict_rows, fact_rows, novel_title = await _load_alias_sources(novel_id, chapter_end=chapter_end,
+        **({"verified_only": True} if verified_only else {}))
 
     if not dict_rows and not fact_rows:
         return {}, {}
+
+    # Concrete anonymous labels refer to the selected chapter's participants,
+    # not permanent aliases. Block old automatic aliases and prescan guesses
+    # from reviving a merge that a newer source review explicitly separated.
+    # Author overrides are still applied afterwards by build_alias_map.
+    from src.extraction.local_participants import display_local_name
+    from src.extraction.fact_validator import _normalize_char_variants
+    local_labels = {_normalize_char_variants(display_local_name(label))
+                    for row in fact_rows for value in row["fact_json"].get("local_participants", [])
+                    if isinstance(value, dict) for label in [value.get("name"), *(value.get("new_aliases") or [])]
+                    if isinstance(label, str)}
+    dict_rows = [{**row, "aliases": [alias for alias in row.get("aliases") or []
+                                   if not alias or _normalize_char_variants(alias) not in local_labels]}
+                 for row in dict_rows if _normalize_char_variants(row["name"]) not in local_labels]
 
     uf = _UnionFind()
     freq: dict[str, int] = defaultdict(int)
@@ -194,8 +209,14 @@ async def _build_merged(novel_id: str) -> tuple[dict[str, str], dict[str, int]]:
 
 
     ingest_entity_dictionary(dict_rows, uf, freq, dict_primary_names, _alias_to_dict_primary, _safe_union)
-    ingest_chapter_facts(fact_rows, uf, freq, dict_primary_names, _alias_to_dict_primary, _primary_pair_evidence, _safe_union)
+    ingest_chapter_facts(fact_rows, uf, freq, dict_primary_names, _alias_to_dict_primary, _primary_pair_evidence, _safe_union,
+                        local_labels=local_labels)
     apply_knowledge_prior(novel_title, uf, freq, dict_primary_names, _alias_to_dict_primary)
     merge_deferred_evidence(_primary_pair_evidence, uf, freq)
 
-    return _groups_to_map(uf, freq, dict_primary_names), dict(freq)
+    aliases = _groups_to_map(uf, freq, dict_primary_names)
+    # Global title priors bypass normal ingest safety. They also cannot turn
+    # a source-local label back into either side of an automatic identity map.
+    aliases = {alias: canonical for alias, canonical in aliases.items()
+               if alias not in local_labels and canonical not in local_labels}
+    return aliases, dict(freq)

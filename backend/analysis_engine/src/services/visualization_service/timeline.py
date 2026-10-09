@@ -100,7 +100,8 @@ async def get_timeline_data(
             tone = _match_scene_tone(ch, ev.participants)
             _add(ev.summary, ev.type, ev.importance,
                  ev.participants, ev.location, ch,
-                 {"emotional_tone": tone} if tone else None)
+                 {"actor": ev.actor, "evidence": ev.evidence, "narrative_frame": ev.narrative_frame,
+                  **({"emotional_tone": tone} if tone else {})})
 
         # ── Derived: 角色登场 (character first appearance) ──
         # Only emit for characters appearing in ≥ N chapters (filters one-timers)
@@ -108,7 +109,9 @@ async def get_timeline_data(
             if char.name not in seen_characters:
                 seen_characters.add(char.name)
                 if len(char_chapters.get(char.name, set())) >= _MIN_APPEARANCE_CHAPTERS:
-                    loc = char.locations_in_chapter[0] if char.locations_in_chapter else None
+                    from src.extraction.character_locations import current_locations
+                    places = current_locations(char)
+                    loc = places[0] if places else None
                     _add(f"{char.name} 首次登场", "角色登场", "medium",
                          [char.name], loc, ch)
 

@@ -58,6 +58,9 @@ def _char_summary(c: dict) -> str:
         parts.append(f"动机:{motivation}")
     if current:
         parts.append(f"现状:{current}")
+    settings = c.get("author_settings") or []
+    if settings:
+        parts.append("作者设定:" + "；".join(settings))
     return "，".join(parts)
 
 
@@ -87,12 +90,21 @@ def _format_semantic_results(result: dict, max_lines: int = 8) -> list[str]:
     return lines
 
 
+def _frame_disclaimer(lines: list[str]) -> str:
+    """非当前时层的事件（梦境/回忆/转述/计划）随事实一起声明，防止对话把「梦见/听说」当「发生」。"""
+    if any(marker in line for line in lines for marker in
+           ("【梦境】", "【回忆】", "【转述】", "【计划】", "【时层待核】")):
+        return "\n注意：带【】前缀的事件属于梦境/回忆/转述/计划等叙事层，不是当前已发生的现实，不要当作事实引用。"
+    return ""
+
+
 async def build_memory_injection(
     user_message: str,
     story_id: int,
     *,
     max_chars: int = 2000,
     timeout: float = 1.5,
+    chapter_end: int | None = None,
 ) -> str:
     """从作品记忆中检索与当前消息相关的角色/伏笔/事件，返回注入文本（空串=无匹配）。
 
@@ -120,13 +132,16 @@ async def build_memory_injection(
         from app.services import memory_facts
 
         sem_result = await asyncio.wait_for(
-            memory_facts.search_graph(story_id, user_message, num_results=10),
+            memory_facts.search_graph(story_id, user_message, num_results=10, chapter_end=chapter_end),
             timeout=timeout,
         )
         sem_lines = _format_semantic_results(sem_result)
         if sem_lines:
             text = "\n".join(sem_lines)[:max_chars]
-            return f"\n\n## 作品记忆（基于作品事实检索）\n以下是与当前问题相关的作品设定，请基于这些事实回答，不要编造：\n{text}"
+            return (
+                f"\n\n## 作品记忆（基于作品事实检索）\n以下是与当前问题相关的作品设定，请基于这些事实回答，不要编造："
+                f"{_frame_disclaimer(sem_lines)}\n{text}"
+            )
     except Exception as exc:
         logger.debug("事实检索降级（超时/不可用）: %s", exc)
 
@@ -135,7 +150,10 @@ async def build_memory_injection(
         from app.services import memory_facts
 
         world = await asyncio.wait_for(
-            memory_facts.get_story_world_state(story_id),
+            memory_facts.get_story_world_state(
+                story_id, chapter_end=chapter_end, include_planned_foreshadowing=False,
+                verified_only=True,
+            ),
             timeout=timeout,
         )
     except Exception as exc:
@@ -186,4 +204,7 @@ async def build_memory_injection(
         return ""
 
     text = "\n".join(lines)[:max_chars]
-    return f"\n\n## 作品记忆（基于当前对话匹配）\n以下是与当前问题相关的作品设定，请基于这些事实回答，不要编造：\n{text}"
+    return (
+        f"\n\n## 作品记忆（基于当前对话匹配）\n以下是与当前问题相关的作品设定，请基于这些事实回答，不要编造："
+        f"{_frame_disclaimer(lines)}\n{text}"
+    )

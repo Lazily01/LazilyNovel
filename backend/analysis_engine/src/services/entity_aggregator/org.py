@@ -4,7 +4,7 @@ from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块�
 from src.models.entity_profiles import OrgMemberEvent, OrgProfile, OrgRelationEntry
 from src.services.alias_resolver import build_alias_map
 
-from .cache import _cache_get, _cache_set
+from .cache import _cache_generation, _cache_get, _cache_set
 from .chapter_facts import _load_chapter_facts
 from .edit_markers import _apply_edit_markers
 
@@ -14,6 +14,7 @@ from .edit_markers import _apply_edit_markers
 
 async def aggregate_org(novel_id: str, org_name: str) -> OrgProfile:
     cache_key = (novel_id, "org", org_name)
+    generation = _cache_generation(novel_id)
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
@@ -73,7 +74,6 @@ async def aggregate_org(novel_id: str, org_name: str) -> OrgProfile:
     )
 
     await _apply_edit_markers(profile, novel_id)
-    _cache_set(cache_key, profile)
+    _cache_set(cache_key, profile, generation=generation)
     return profile
-
 

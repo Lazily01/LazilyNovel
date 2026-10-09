@@ -9,13 +9,14 @@ from .safety import _alias_safety_level, _is_unsafe_alias
 
 logger = logging.getLogger("src.services.alias_resolver")
 
-def ingest_chapter_facts(fact_rows, uf, freq, dict_primary_names, alias_to_dict_primary, primary_pair_evidence, safe_union) -> None:
+def ingest_chapter_facts(fact_rows, uf, freq, dict_primary_names, alias_to_dict_primary, primary_pair_evidence, safe_union,
+                        *, local_labels=frozenset()) -> None:
     # ── Ingest chapter_facts new_aliases ──
     for row in fact_rows:
         data = row["fact_json"]
         for char in data.get("characters", []):
             name = _normalize_char_variants(char.get("name", ""))
-            if not name:
+            if not name or name in local_labels:
                 continue
 
             # If name is an unsafe generic (大汉, 后生, 和尚, 妖精, etc.):
@@ -36,7 +37,7 @@ def ingest_chapter_facts(fact_rows, uf, freq, dict_primary_names, alias_to_dict_
 
             for raw_alias in char.get("new_aliases", []):
                 alias = _normalize_char_variants(raw_alias) if raw_alias else ""
-                if alias and alias != name:
+                if alias and alias != name and alias not in local_labels:
                     level = _alias_safety_level(alias)
                     if level < 2:
                         logger.debug("Alias blocked (L%d) from fact: %s → %s", level, name, alias)
@@ -51,4 +52,3 @@ def ingest_chapter_facts(fact_rows, uf, freq, dict_primary_names, alias_to_dict_
                     # First character to claim an alias "owns" it — later conflicts are blocked
                     alias_to_dict_primary.setdefault(alias, name)
                     safe_union(name, alias, "fact")
-

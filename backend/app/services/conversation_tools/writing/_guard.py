@@ -7,6 +7,118 @@ import time as _time
 import re
 
 
+def _author_request_text(message: str) -> str:
+    """正文引用和代码示例不能授予本轮写入权限。"""
+    return re.sub(r"""```[\s\S]*?```|“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|"[^"]*"|'[^']*'""", "", message or "")
+
+
+def _requested_word_target(message: str) -> int | None:
+    """Read an explicit approximate chapter target, never quoted prose counts."""
+    from app.exceptions import BadRequest
+    from app.services.story_service import BIBLE_WORD_COUNT_MIN, BIBLE_WORD_COUNT_MAX
+
+    text = _author_request_text(message)
+    values = set()
+    for clause in re.split(r"[，,。；;\n]", text):
+        if re.search(r"(?:上章|前章|原文|样章|字数统计|已写).{0,12}\d", clause):
+            continue
+        values.update(int(a or b) for a, b in re.findall(
+            r"(?:约|大约|目标(?:字数)?(?:为|是)?|字数(?:为|是)?|篇幅(?:为|是)?)\s*(\d{3,5})\s*字|(\d{3,5})\s*字左右", clause))
+    if not values:
+        return None
+    if len(values) != 1 or not BIBLE_WORD_COUNT_MIN <= next(iter(values)) <= BIBLE_WORD_COUNT_MAX:
+        raise BadRequest(f"请指定一个{BIBLE_WORD_COUNT_MIN}～{BIBLE_WORD_COUNT_MAX}字的本章目标。")
+    return values.pop()
+
+
+def _author_write_intent(message: str) -> tuple[bool, bool, set[int] | None]:
+    """直接写作命令和目标章；旧章局部只读不能吞掉明确的新章命令。"""
+    from app.services.novel_split_service import _cn_to_int
+
+    text = _author_request_text(message)
+    chapter = r"第\s*([零一二三四五六七八九十百千\d]+)\s*[章集]"
+    commands = re.finditer(
+        r"(?:^|[，,。；;：:\n])\s*"
+        r"(?:(?:请|帮我|先|再|仅|只|局部|正式|现在|直接|继续|按(?:照)?(?:蓝图|大纲|章纲|规划))\s*)*"
+        r"(续写|补写|连写|多写|撰写|写作|写入|生成|创作|填充|追加|修订|修改|改稿|改写|重写|修正|润色|补足|写|改)"
+        r"([^，,。；;\n]*)", text,
+    )
+    draft = edit = False
+    targets: set[int] = set()
+    for command in commands:
+        verb, rest = command.groups()
+        if rest.lstrip().startswith("建议"):
+            continue
+        is_edit = verb in {"修订", "修改", "改稿", "改写", "重写", "修正", "润色", "补足", "改"}
+        edit |= is_edit
+        draft |= not is_edit
+        leading = re.match(rf"\s*(?:(?:新(?:的)?|已有(?:的)?|已保存(?:的)?|预留(?:的)?|空(?:白)?|现有(?:的)?)\s*)*({chapter}(?:\s*(?:和|与|及|、)\s*{chapter})*)", rest)
+        if leading:
+            targets.update(n for raw in re.findall(chapter, leading.group()) if (n := _cn_to_int(raw)) is not None)
+        elif not is_edit:
+            through = re.match(rf"(?:完|正文|章节)?(?:一直|一路|连续|直接)?(?:到|至){chapter}", rest.strip())
+            if through and (end := _cn_to_int(through.group(1))) is not None and 1 <= end <= 1000:
+                targets.update(range(1, end + 1))
+    if re.fullmatch(r"\s*(?:请|帮我)?\s*(?:继续|下一章|下一集|再写|接着写|往下写|写下去)\s*[。！!]?\s*", text):
+        draft = True
+    for clause in re.split(r"[，,。；;\n]|但(?:是)?", text):
+        if not any(word in clause for word in (
+            "只读", "只分析", "不改", "不要修改", "无需修改", "不需要修改", "不必修改",
+            "不要写", "不写", "不要落库", "不落库",
+        )):
+            continue
+        protected = {n for raw in re.findall(chapter, clause) if (n := _cn_to_int(raw)) is not None}
+        for group in re.findall(r"第\s*([零一二三四五六七八九十百千\d]+(?:\s*、\s*[零一二三四五六七八九十百千\d]+)+)\s*[章集]", clause):
+            protected.update(n for raw in group.split("、") if (n := _cn_to_int(raw.strip())) is not None)
+        localized = bool(protected) or bool(re.search(r"(?:前|旧|已有|原有|原来|其他|其余)[^，。；\n]{0,12}(?:章|作品|设定)", clause))
+        property_only = (not protected and bool(re.search(
+            r"(?:不改|不要修改|无需修改|不需要修改|不必修改)[^，。；\n]{0,8}"
+            r"(?:身份|人设|人物关系|设定|情节|剧情|故事背景)", clause)))
+        if targets and property_only and not re.search(r"正文|文本|章节内容", clause):
+            continue  # Preserving canon is a constraint on an authorized edit, not a global no-write order.
+        if targets and localized and not (protected & targets):
+            continue
+        return False, False, set()
+    return draft, edit, targets or None
+
+
+def _author_write_refusal(deps, chapter_number: int) -> str | None:
+    if chapter_number in getattr(deps, "turn_retained_drafts", {}):
+        return f"⚠ 写入失败：第{chapter_number}章未达写作质量门，已保留草稿；本轮不再自动生成或换工具写入，请交作者决定。"
+    message = str(getattr(deps, "user_message", "") or "")
+    # 非对话内部调用没有作者消息；生产对话入口始终传本轮原始content。
+    if not message.strip():
+        return None
+    draft, edit, targets = _author_write_intent(message)
+    if not (draft or edit):
+        return "⚠ 写入失败：本轮没有正文写入授权，请只分析或核查，不要写入章节。"
+    if targets is not None and chapter_number not in targets:
+        allowed = "、".join(str(number) for number in sorted(targets))
+        return f"⚠ 写入失败：本轮正文写入仅限第{allowed}章，第{chapter_number}章未获授权，正文未修改。"
+    return None
+
+
+def _hard_length_gate(deps, chapter_number: int, body: str, target: int | None) -> None:
+    """自动生成稿的客观字数门；失败留稿，不能成为正式正文或换工具旁路。"""
+    if not target:
+        return
+    from app.exceptions import BadRequest
+    from app.services.chapter_contract import word_range_bounds
+    from shared.text_stats import count_content_words
+
+    low, high = word_range_bounds(target)
+    words = count_content_words(body)
+    if low <= words <= high:
+        return
+    deps.turn_retained_drafts[chapter_number] = body
+    reason = (
+        f"第{chapter_number}章生成稿字数={words}，要求{low}~{high}，未写入正文。"
+        "已保留可恢复草稿，本轮不再自动生成或换工具写入；请作者核对后决定如何修订。"
+    )
+    deps.turn_draft_reasons[chapter_number] = reason
+    raise BadRequest(reason)
+
+
 def _next_chapter_number(db, story_id: int) -> int:
 
     row = (
@@ -94,6 +206,9 @@ def _same_chapter_write_refusal(deps, chapter_number: int) -> str | None:
     写 = 多花一整次生成 + 一整次往返）。改写请走 revise_chapter / rewrite_chapter
     —— 它们各有一轮预算，且 revise 带漂移检查，比「重写一遍」安全。
     """
+    refusal = _author_write_refusal(deps, chapter_number)
+    if refusal:
+        return refusal
     used = getattr(deps, "turn_written_chapters", None)
     if used is None:
         deps.turn_written_chapters = []

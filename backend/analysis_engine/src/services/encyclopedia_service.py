@@ -2,64 +2,15 @@
 
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-from sqlalchemy import select
-
-from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
 from src.db import chapter_fact_store
-from src.db.database import async_session
 from src.extraction.fact_validator import _is_generic_person
+from src.services.entity_aggregator.chapter_facts import _load_chapter_facts
 
 
 async def _load_facts_with_chapter_num(novel_id: str) -> list[dict]:
-    """加载章节事实，chapter_id 字段替换为真正的章节号（chapter_num）。
-
-    get_all_chapter_facts 返回的 chapter_id 是 analyzer_chapters 自增主键，
-    而百科的 first_chapter / chapter_count / 章节范围筛选都需要章节号。
-    这里 JOIN analyzer_chapters 拿到 chapter_num，其余字段保持不变。
-    """
-    stmt = (
-        select(
-            AnalyzerChapterFact.fact_json,
-            AnalyzerChapterFact.llm_model,
-            AnalyzerChapterFact.extracted_at,
-            AnalyzerChapterFact.extraction_ms,
-            AnalyzerChapterFact.input_tokens,
-            AnalyzerChapterFact.output_tokens,
-            AnalyzerChapterFact.cost_usd,
-            AnalyzerChapterFact.cost_cny,
-            AnalyzerChapterFact.is_truncated,
-            AnalyzerChapterFact.segment_count,
-            AnalyzerChapter.chapter_num,
-        )
-        .join(
-            AnalyzerChapter,
-            (AnalyzerChapterFact.chapter_id == AnalyzerChapter.id)
-            & (AnalyzerChapterFact.novel_id == AnalyzerChapter.novel_id),
-        )
-        .where(AnalyzerChapterFact.novel_id == novel_id)
-        .order_by(AnalyzerChapter.chapter_num)
-    )
-    async with async_session() as session:
-        rows = (await session.execute(stmt)).all()
-
-    out = []
-    for d in rows:
-        out.append(
-            {
-                "chapter_id": d.chapter_num,
-                "fact": d.fact_json,
-                "llm_model": d.llm_model,
-                "extracted_at": d.extracted_at,
-                "extraction_ms": d.extraction_ms,
-                "input_tokens": d.input_tokens or 0,
-                "output_tokens": d.output_tokens or 0,
-                "cost_usd": d.cost_usd or 0.0,
-                "cost_cny": d.cost_cny or 0.0,
-                "is_truncated": bool(d.is_truncated) if d.is_truncated is not None else False,
-                "segment_count": d.segment_count or 1,
-            }
-        )
-    return out
+    """Load usable source versions with the current reader-facing chapter numbers."""
+    return [{"chapter_id": fact.chapter_id, "fact": fact.model_dump()}
+            for fact in await _load_chapter_facts(novel_id)]
 
 
 async def _load_concept_overrides(
@@ -92,7 +43,7 @@ async def _load_concept_overrides(
 
 async def get_category_stats(novel_id: str) -> dict:
     """Get entity/concept counts by category."""
-    facts = await chapter_fact_store.get_all_chapter_facts(novel_id)
+    facts = await _load_facts_with_chapter_num(novel_id)
     c_renames, c_recat, c_deleted = await _load_concept_overrides(novel_id)
 
     persons: set[str] = set()
@@ -507,7 +458,7 @@ async def get_concept_detail(novel_id: str, name: str) -> dict | None:
 
 async def get_location_spatial_summary(novel_id: str, name: str) -> list[dict]:
     """Get spatial relationships involving a location, aggregated across chapters."""
-    facts = await chapter_fact_store.get_all_chapter_facts(novel_id)
+    facts = await _load_facts_with_chapter_num(novel_id)
 
     # (source, target, relation_type, value) → set of chapter_ids
     agg: dict[tuple[str, str, str, str], set[int]] = {}
@@ -590,7 +541,7 @@ async def get_entity_scenes(novel_id: str, entity_name: str) -> list[dict]:
 async def get_location_conflicts_summary(novel_id: str) -> dict[str, list[dict]]:
     """Get location conflicts grouped by location name."""
     from src.services.conflict_detector import _detect_location_conflicts
-    facts = await chapter_fact_store.get_all_chapter_facts(novel_id)
+    facts = await _load_facts_with_chapter_num(novel_id)
 
     parsed: list[tuple[int, dict]] = []
     for fact_row in facts:

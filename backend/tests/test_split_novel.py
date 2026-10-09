@@ -6,6 +6,8 @@ G1 重构后这些函数已经从 routers/stories.py 移到 app/services/novel_s
 """
 from __future__ import annotations
 
+import pytest
+
 from app.services.novel_split_service import (
     _cn_to_int,
     _is_chapter_title,
@@ -134,6 +136,74 @@ class TestIsChapterTitle:
 
 
 class TestSplitNovelChapters:
+    @pytest.mark.parametrize("headings", [
+        ["第1章", "第2章", "第3章"],
+        ["第一章", "第二章", "第三章"],
+        ["第1回", "第2回", "第3回"],
+        ["第1集", "第2集", "第3集"],
+        ["第 1 章", "第　2　章", "第 3 章"],
+        ["第1章 1", "第2章 2", "第3章 3"],
+        ["第一章开篇", "第二章转折", "第三章结尾"],
+        ["Chapter 1", "Chapter 2", "Chapter 3"],
+    ])
+    def test_explicit_markers_preserve_three_chapters_and_all_body_text(self, headings):
+        bodies = ["甲章正文。" * 1700 + "甲章尾句。", "乙章正文。", "丙章正文及最后一句。"]
+        text = "\n\n".join(f"{heading}\n{body}" for heading, body in zip(headings, bodies))
+
+        chapters, _ = split_novel_chapters(text)
+
+        assert [chapter["title"] for chapter in chapters] == headings
+        assert [chapter["content"] for chapter in chapters] == [normalize_novel_text(body) for body in bodies]
+
+    @pytest.mark.parametrize("heading", ["第1章", "第一章 开篇", "Chapter 1", "Chapter 1 Opening", "序章", "楔子"])
+    def test_one_explicit_opening_chapter_does_not_become_arbitrary_chunks(self, heading):
+        body = "完整正文。" * 1700 + "最后一句必须保留。"
+        chapters, _ = split_novel_chapters(f"{heading}\n{body}")
+        assert chapters == [{"title": heading, "content": normalize_novel_text(body)}]
+
+    @pytest.mark.parametrize("heading", ["第1章", "序章", "尾声", "后记", "Chapter 1"])
+    def test_only_explicit_marker_has_no_body_chapter(self, heading):
+        assert split_novel_chapters(heading)[0] == []
+
+    def test_one_ambiguous_internal_heading_keeps_original_text(self):
+        text = "这段正文不能消失。\nChapter 1 is mentioned in the note\n后续正文也不能消失。"
+        chapters, _ = split_novel_chapters(text)
+        assert "".join(chapters[0]["content"].split()) == "".join(text.split())
+
+    @pytest.mark.parametrize("preamble", [
+        "他把《夜航记》放下，作者的字迹他很熟。",
+        "作者坐在窗边，本书的最后一页还没有写完。",
+    ])
+    def test_narrative_preamble_is_not_discarded_as_book_metadata(self, preamble):
+        text = f"{preamble}\n第1章 开始\n正文甲。\n第2章 后来\n正文乙。"
+        chapters, _ = split_novel_chapters(text)
+        assert [chapter["title"] for chapter in chapters] == ["序章", "第1章 开始", "第2章 后来"]
+        assert chapters[0]["content"] == preamble
+
+    @pytest.mark.parametrize("metadata", [
+        "《夜航记》（校对版全本）\n作者：测试作者",
+        "作者：测试作者\n内容简介：城里的故事。",
+        "书名：夜航记\n作者：测试作者",
+    ])
+    def test_explicit_metadata_prefix_still_does_not_create_a_fake_preface(self, metadata):
+        chapters, _ = split_novel_chapters(f"{metadata}\n第1章 开始\n正文甲。\n第2章 后来\n正文乙。")
+        assert len(chapters) == 2
+
+    def test_sentence_about_a_chapter_is_kept_as_body(self):
+        sentence = "第三章之后，他来到新房子。"
+        text = f"第1章 开始\n正文前句。\n{sentence}\n正文后句。\n第2章 下一天\n后文。"
+        chapters, _ = split_novel_chapters(text)
+        assert len(chapters) == 2
+        assert sentence in chapters[0]["content"]
+
+    def test_unspaced_question_heading_and_punctuated_spaced_heading_still_split(self):
+        chapters, _ = split_novel_chapters("第一章谁来了？\n正文甲。\n第二章 你好，世界。\n正文乙。")
+        assert [chapter["title"] for chapter in chapters] == ["第一章谁来了？", "第二章 你好，世界。"]
+
+    def test_single_opening_marker_after_blank_lines_still_uses_its_body(self):
+        chapters, _ = split_novel_chapters("\n\n第1章\n正文。")
+        assert chapters == [{"title": "第1章", "content": "正文。"}]
+
     def test_basic_two_chapters(self):
         text = "第一章 开端\n\n这是第一章正文。\n\n第二章 发展\n\n这是第二章正文。\n"
         chapters, meta = split_novel_chapters(text)

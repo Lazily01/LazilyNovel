@@ -18,7 +18,7 @@ from src.models.entity_profiles import (
 from src.services.alias_resolver import build_alias_map
 from src.services.relation_utils import classify_relation_category, normalize_relation_type
 
-from .cache import _cache_get, _cache_set
+from .cache import _cache_generation, _cache_get, _cache_set
 from .chapter_facts import _load_chapter_facts
 from .edit_markers import _apply_edit_markers
 
@@ -156,18 +156,22 @@ def _merge_appearances(raw_appearances: list[tuple[int, str]]) -> list[Appearanc
 
 
 async def aggregate_person(
-    novel_id: str, person_name: str, *, chapter_end: int | None = None,
+    novel_id: str, person_name: str, *, chapter_end: int | None = None, verified_only: bool = False,
 ) -> PersonProfile:
-    cache_key = (novel_id, "person", person_name, chapter_end)
+    cache_key = (novel_id, "person", person_name, chapter_end, True) if verified_only else (novel_id, "person", person_name, chapter_end)
+    generation = _cache_generation(novel_id)
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
 
-    facts = await _load_chapter_facts(novel_id, chapter_end=chapter_end)
-    alias_map = await build_alias_map(novel_id)
+    facts = await _load_chapter_facts(novel_id, chapter_end=chapter_end,
+        **({"verified_only": True} if verified_only else {}))
+    alias_map = await build_alias_map(novel_id, chapter_end=chapter_end,
+        **({"verified_only": True} if verified_only else {}))
     from src.services.alias_resolver import get_detached_aliases
     from src.services.name_authority import CANONICAL_BLOCKLIST
-    detached = get_detached_aliases(novel_id).get(person_name, set())
+    detached = get_detached_aliases(novel_id, chapter_end=chapter_end,
+        **({"verified_only": True} if verified_only else {})).get(person_name, set())
     # Names that are themselves a canonical entity — must not be folded in as
     # another entity's alias (e.g. 沙僧 mis-extracted as a 八戒 new_alias).
     other_canonicals = set(alias_map.values())
@@ -321,6 +325,6 @@ async def aggregate_person(
             ", ".join(f.finding_type for f in quality_findings),
         )
 
-    await _apply_edit_markers(profile, novel_id)
-    _cache_set(cache_key, profile)
+    await _apply_edit_markers(profile, novel_id, chapter_end=chapter_end)
+    _cache_set(cache_key, profile, generation=generation)
     return profile

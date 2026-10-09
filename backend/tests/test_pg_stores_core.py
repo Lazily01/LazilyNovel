@@ -42,6 +42,7 @@ def _pg_env(monkeypatch):
     ensure_analysis_engine_importable()
     from src.db import analysis_task_store, chapter_fact_store, chapter_store, novel_store
     from src.services import embedding_service
+    from src.services.entity_aggregator import chapter_facts
 
     monkeypatch.setattr(settings, "database_url", TEST_POSTGRES_URL)
     cfg = Config()
@@ -60,6 +61,7 @@ def _pg_env(monkeypatch):
     for mod in (analysis_task_store, chapter_fact_store, chapter_store, novel_store):
         monkeypatch.setattr(mod, "async_session", session_factory)
     monkeypatch.setattr(embedding_service, "async_session", session_factory)
+    monkeypatch.setattr(chapter_facts, "async_session", session_factory)
     # database 模块的 async_session 也被测试代码直接 import，一并重绑到测试库
     from src.db import database as _db_mod
 
@@ -436,30 +438,146 @@ async def test_chapter_fact_upsert_and_scenes():
 
     fact = ChapterFact(chapter_id=chapter_id, novel_id=novel_id)
     fact.characters.append(CharacterFact(name="主角"))
-    await store.insert_chapter_fact(novel_id, chapter_id, fact, "test-model", 100)
+    await store.insert_chapter_fact(novel_id, chapter_id, fact, "test-model", 100,
+        expected_content=chapter["content"])
     # 再 upsert 一次：仍是 1 行且内容更新
     fact2 = ChapterFact(chapter_id=chapter_id, novel_id=novel_id)
     fact2.locations.append(LocationFact(name="山门", type="地点"))
-    await store.insert_chapter_fact(novel_id, chapter_id, fact2, "test-model", 200)
+    await store.insert_chapter_fact(novel_id, chapter_id, fact2, "test-model", 200,
+        expected_content=chapter["content"], extraction_trace={"version": 1,
+            "source_sha256": __import__("hashlib").sha256(chapter["content"].encode()).hexdigest(),
+            "model": "test-model", "stages": [{"stage": "store.input", "data": fact2.model_dump()}]})
 
     got = await store.get_chapter_fact(novel_id, chapter_id)
     assert got is not None
     assert got["llm_model"] == "test-model"
     assert got["extraction_ms"] == 200
     assert "locations" in got["fact"] and got["fact"]["characters"] == []
+    trace = await store.get_extraction_trace(novel_id, 1)
+    assert trace["trace"]["stages"][0]["stage"] == "store.input"
+    assert trace["source_digest"] == trace["trace"]["source_sha256"]
 
     all_facts = await store.get_all_chapter_facts(novel_id)
     assert len(all_facts) == 1 and all_facts[0]["chapter_id"] == chapter_id
+    assert all_facts[0]["chapter_number"] == 1
 
     # scenes
-    await store.update_scenes(novel_id, chapter_id, [{"summary": "场景A"}])
+    from src.services.foreshadowing_service import source_digest
+    await store.update_scenes(novel_id, chapter_id, [{"summary": "场景A"}],
+        expected_source_digest=source_digest(chapter["content"]),
+        expected_fact_json=got["fact"], expected_content=chapter["content"])
     scenes = await store.get_chapter_scenes(novel_id, chapter_id)
     assert scenes == [{"summary": "场景A"}]
     all_scenes = await store.get_all_scenes(novel_id)
     assert len(all_scenes) == 1 and all_scenes[0]["chapter"] == 1
 
+    from sqlalchemy import update
+    from shared.models.analyzer import AnalyzerChapter
+    async with store.async_session() as session:
+        await session.execute(update(AnalyzerChapter).where(AnalyzerChapter.id == chapter_id).values(chapter_num=29))
+        await session.commit()
+    assert await store.get_extraction_trace(novel_id, 1) is None
+    assert (await store.get_extraction_trace(novel_id, 29))["trace"] == trace["trace"]
+
     await store.delete_chapter_facts(novel_id, [chapter_id])
     assert await store.get_chapter_fact(novel_id, chapter_id) is None
+
+
+async def test_fact_replace_preserves_only_scenes_of_the_same_manuscript():
+    from sqlalchemy import update
+    from shared.models.analyzer import AnalyzerChapter
+    from src.db import analysis_task_store, chapter_fact_store as store
+    from src.db.database import async_session
+    from src.models.chapter_fact import ChapterFact
+    from src.services.foreshadowing_service import source_digest
+
+    novel_id = await _seed_novel()
+    chapter = await analysis_task_store.get_chapter_content(novel_id, 1)
+    chapter_id = chapter["id"]
+    body = chapter["content"]
+    fact = ChapterFact(chapter_id=1, novel_id=novel_id)
+    assert await store.insert_chapter_fact(novel_id, chapter_id, fact, "m", 1,
+        expected_content=body)
+    scenes = [{"summary": "当前正文的付费精修"}]
+    snapshot = (await store.get_chapter_fact(novel_id, chapter_id))["fact"]
+    assert await store.update_scenes(novel_id, chapter_id, scenes,
+        expected_source_digest=source_digest(body), expected_fact_json=snapshot, expected_content=body)
+    # A re-analysis of unchanged text should not throw away a valid refinement.
+    assert await store.insert_chapter_fact(novel_id, chapter_id, fact, "m", 2,
+        expected_content=body)
+    assert await store.get_chapter_scenes(novel_id, chapter_id) == scenes
+
+    changed_body = "<p>正文一已经改写。</p>"
+    async with async_session() as db:
+        await db.execute(update(AnalyzerChapter).where(AnalyzerChapter.id == chapter_id)
+            .values(content=changed_body))
+        await db.commit()
+    assert await store.insert_chapter_fact(novel_id, chapter_id, fact, "m", 3,
+        expected_content=changed_body)
+    assert await store.get_chapter_scenes(novel_id, chapter_id) is None
+    # An older refinement still finishing after the upsert cannot attach itself.
+    assert not await store.update_scenes(novel_id, chapter_id, scenes,
+        expected_source_digest=source_digest(body))
+
+
+async def test_scene_write_waits_for_current_body_lock_and_rejects_late_result():
+    from sqlalchemy import select
+    from shared.models.analyzer import AnalyzerChapter
+    from src.db import analysis_task_store, chapter_fact_store as store
+    from src.db.database import async_session
+    from src.models.chapter_fact import ChapterFact
+    from src.services.foreshadowing_service import source_digest
+
+    novel_id = await _seed_novel()
+    chapter = await analysis_task_store.get_chapter_content(novel_id, 1)
+    body, chapter_id = chapter["content"], chapter["id"]
+    assert await store.insert_chapter_fact(novel_id, chapter_id,
+        ChapterFact(chapter_id=1, novel_id=novel_id), "m", 1, expected_content=body)
+    snapshot = (await store.get_chapter_fact(novel_id, chapter_id))["fact"]
+    async with async_session() as editor:
+        row = await editor.scalar(select(AnalyzerChapter)
+            .where(AnalyzerChapter.id == chapter_id).with_for_update())
+        row.content = "<p>作者正在改稿，旧事实还未同步。</p>"
+        old_result = asyncio.create_task(store.update_scenes(novel_id, chapter_id,
+            [{"summary": "迟到精修"}], expected_source_digest=source_digest(body),
+            expected_fact_json=snapshot, expected_content=body))
+        await asyncio.sleep(0.05)
+        assert not old_result.done(), "精修写入必须等待当前源正文锁"
+        await editor.commit()
+    assert await asyncio.wait_for(old_result, timeout=5) is False
+    assert await store.get_chapter_scenes(novel_id, chapter_id) is None
+
+
+async def test_sparse_retry_targets_are_atomic_owned_and_share_normal_task_mutex():
+    from shared.models.analyzer import AnalyzerChapter
+    from src.db import analysis_task_store as store
+    from src.db.database import async_session
+
+    novel_id = await _seed_novel()
+    other_novel_id = await _seed_novel()
+    async with async_session() as db:
+        db.add(AnalyzerChapter(novel_id=novel_id, chapter_num=3, title="第三章", content="正文三"))
+        await db.commit()
+    bad_id = f"bad-target-{uuid.uuid4().hex[:12]}"
+    with pytest.raises(ValueError, match="no longer belong"):
+        await store.create_task_if_idle(bad_id, other_novel_id, 1, 3,
+            timing_summary={"target_chapters": [1, 3]})
+    assert await store.get_task(bad_id) is None
+
+    manual_id, normal_id = f"manual-{uuid.uuid4().hex[:12]}", f"normal-{uuid.uuid4().hex[:12]}"
+    manual, normal = await asyncio.gather(
+        store.create_task_if_idle(manual_id, novel_id, 1, 3,
+            timing_summary={"target_chapters": [1, 3]}),
+        store.create_task_if_idle(normal_id, novel_id, 1, 3),
+    )
+    assert (manual is None) != (normal is None)
+    winner = await store.get_task(manual_id if manual is None else normal_id, include_timing=True)
+    assert winner["status"] == "running"
+    assert winner["timing_summary"] == ({"target_chapters": [1, 3]} if manual is None else None)
+    await store.update_task_status(winner["id"], "paused")
+    first, second = await asyncio.gather(store.resume_task_if_paused(winner["id"]),
+        store.resume_task_if_paused(winner["id"]))
+    assert sorted((first, second)) == [False, True]
 
 
 async def test_fact_insert_rechecks_main_chapter_under_row_lock():
@@ -507,8 +625,12 @@ async def test_fact_insert_rechecks_main_chapter_under_row_lock():
     fact = ChapterFact(chapter_id=analyzer_id, novel_id=str(story_id))
     assert await store.insert_chapter_fact(
         str(story_id), analyzer_id, fact, "test-model", 1,
-        expected_content="旧正文",
+        expected_content="旧正文", task_id="task-old",
     )
+    from src.services.foreshadowing_service import source_digest
+    async with async_session() as check:
+        chapter = await check.get(Chapter, chapter_id)
+        assert (chapter.facts_content_hash, chapter.facts_task_id) == (source_digest("旧正文"), "task-old")
 
     async with async_session() as editor:
         locked = (
@@ -519,7 +641,7 @@ async def test_fact_insert_rechecks_main_chapter_under_row_lock():
         locked.novel_content = "<p>新正文</p>"
         late_insert = asyncio.create_task(store.insert_chapter_fact(
             str(story_id), analyzer_id, fact, "test-model", 2,
-            expected_content="旧正文",
+            expected_content="旧正文", task_id="task-late",
         ))
         await asyncio.sleep(0.05)
         assert not late_insert.done(), "正文行被锁住时，旧事实写入应等待"
@@ -529,9 +651,18 @@ async def test_fact_insert_rechecks_main_chapter_under_row_lock():
     assert (await store.get_chapter_fact(str(story_id), analyzer_id))["extraction_ms"] == 1
     assert await store.insert_chapter_fact(
         str(story_id), analyzer_id, fact, "test-model", 3,
-        expected_content="新正文",
+        expected_content="新正文", task_id="task-current",
     )
     assert (await store.get_chapter_fact(str(story_id), analyzer_id))["extraction_ms"] == 3
+    async with async_session() as check:
+        chapter = await check.get(Chapter, chapter_id)
+        assert chapter.novel_content == "<p>新正文</p>"
+        assert (chapter.facts_content_hash, chapter.facts_task_id) == (source_digest("新正文"), "task-current")
+        # This test's synthetic task IDs must not look like interrupted jobs to
+        # the later whole-library recovery test.
+        await check.execute(Story.__table__.delete().where(Story.id == story_id))
+        await check.execute(User.__table__.delete().where(User.id == user.id))
+        await check.commit()
 
 
 @pytest.mark.parametrize("editor_mode", ["update", "append"])
@@ -682,7 +813,7 @@ async def test_restart_reconciles_saved_chapter_before_background_sync(monkeypat
     async def no_active(_story_id):
         return None
 
-    async def no_vectors(_novel_id, _chapter_num):
+    async def no_vectors(_novel_id, _chapter_num, **_kwargs):
         pass
 
     monkeypatch.setattr(memory_facts, "start_fact_extraction", fake_start)
@@ -735,17 +866,20 @@ async def test_restart_reconciles_saved_chapter_before_background_sync(monkeypat
         fact = ChapterFact(chapter_id=analyzer_id, novel_id=str(story_id))
         assert await chapter_fact_store.insert_chapter_fact(
             str(story_id), analyzer_id, fact, "test-model", 1,
+            expected_content="旧正文", task_id=completed_task_id,
         )
+        await memory_facts.recover_interrupted_fact_syncs()
+        assert [call for call in starts if call[0] == story_id] == []
         with TestSession() as db:
             db.get(AnalyzerAnalysisTask, completed_task_id).status = "paused"
             db.commit()
-        assert await memory_facts.recover_interrupted_fact_syncs() == 0
-        assert starts == []
+        await memory_facts.recover_interrupted_fact_syncs()
+        assert [call for call in starts if call[0] == story_id] == []
         with TestSession() as db:
             db.get(Chapter, chapter_id).novel_content = "<p>暂停时新正文</p>"
             db.commit()
-        assert await memory_facts.recover_interrupted_fact_syncs() == 0
-        assert starts == []
+        await memory_facts.recover_interrupted_fact_syncs()
+        assert [call for call in starts if call[0] == story_id] == []
         assert await chapter_fact_store.get_chapter_fact(str(story_id), analyzer_id) is None
         with TestSession() as db:
             current = db.get(Chapter, chapter_id)
@@ -759,13 +893,14 @@ async def test_restart_reconciles_saved_chapter_before_background_sync(monkeypat
             db.commit()
         assert await chapter_fact_store.insert_chapter_fact(
             str(story_id), analyzer_id, fact, "test-model", 1,
+            expected_content="暂停时新正文", task_id=completed_task_id,
         )
         with TestSession() as db:
             db.get(Chapter, chapter_id).novel_content = "<p>重启后正文</p>"
             db.commit()
 
-        assert await memory_facts.recover_interrupted_fact_syncs() == 1
-        assert starts == [(story_id, 1, 1, True)]
+        await memory_facts.recover_interrupted_fact_syncs()
+        assert [call for call in starts if call[0] == story_id] == [(story_id, 1, 1, True)]
         assert await chapter_fact_store.get_chapter_fact(str(story_id), analyzer_id) is None
         with TestSession() as db:
             current = db.get(Chapter, chapter_id)
@@ -784,9 +919,9 @@ async def test_restart_reconciles_saved_chapter_before_background_sync(monkeypat
         assert await chapter_fact_store.insert_chapter_fact(
             str(story_id), analyzer_id, fact, "test-model", 1,
         )
-        assert await memory_facts.recover_interrupted_fact_syncs() == 1
+        await memory_facts.recover_interrupted_fact_syncs()
         assert await chapter_fact_store.get_chapter_fact(str(story_id), analyzer_id) is None
-        assert starts == [(story_id, 1, 1, True)]
+        assert [call for call in starts if call[0] == story_id] == [(story_id, 1, 1, True)]
     finally:
         if story_id is not None:
             with TestSession() as db:
@@ -852,8 +987,8 @@ async def test_first_save_pending_marker_recovers_without_sweeping_imports(monke
             db.commit()
             story_id, user_id = story.id, user.id
 
-        assert await memory_facts.recover_interrupted_fact_syncs() == 1
-        assert starts == [(story_id, 1, 1, True)]
+        await memory_facts.recover_interrupted_fact_syncs()
+        assert [call for call in starts if call[0] == story_id] == [(story_id, 1, 1, True)]
         with TestSession() as db:
             chapters = db.query(Chapter).filter(Chapter.story_id == story_id).order_by(
                 Chapter.chapter_number

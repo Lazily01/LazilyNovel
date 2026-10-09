@@ -22,6 +22,7 @@ from app.routers.general_drafts import router as general_drafts_router
 from app.routers.generation_jobs import router as generation_jobs_router
 from app.routers.graph import router as graph_router
 from app.routers.import_export import router as import_export_router
+from app.routers.llm_services import router as llm_services_router
 from app.routers.llm_endpoints import router as llm_endpoints_router
 from app.routers.outlines import router as outlines_router
 from app.routers.prompt_templates import router as prompt_templates_router
@@ -38,6 +39,7 @@ from app.routers.volumes import router as volumes_router, story_router as volume
 
 ALL_ROUTERS = [
     auth_router,
+    llm_services_router,
     llm_endpoints_router,  # /api/users/me/llm-endpoints 必须先于 /api/users/* 通用路由
     task_models_router,    # /api/users/me/task-models 任务模型路由
     users_router,

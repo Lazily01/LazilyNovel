@@ -2,7 +2,7 @@
 
 设计目标：
 - 从项目的 TextModelConfig（llm_endpoints 表）构造 pydantic-ai 模型，
-  支持 OpenAI 兼容端点（DeepSeek/Ollama/任意中转）与 Anthropic 原生协议。
+  支持 OpenAI 兼容端点（DeepSeek/Ollama/任意中转）。
 - 用 pydantic-ai 的原生 function calling 替代手写文本协议 ReACT。
 - 统一错误包装：LLM/工具异常 → UpstreamError，与现有异常体系一致。
 - 保留 ReactStep trace 结构（前端 PredictionPanel 依赖），从消息历史还原。
@@ -19,9 +19,7 @@ from pydantic import BaseModel
 from pydantic_ai import Agent
 from pydantic_ai.capabilities import Capability
 from pydantic_ai.messages import RetryPromptPart
-from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.models.openai import OpenAIChatModel
-from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from app.core.logging import get_logger
@@ -57,11 +55,6 @@ class AgentRunResult:
 # ─── 模型构造 ─────────────────────────────────────────
 def build_agent_model(cfg: TextModelConfig):
     """从项目 TextModelConfig 构造 pydantic-ai 模型。"""
-    if cfg.is_anthropic:
-        return AnthropicModel(
-            cfg.model,
-            provider=AnthropicProvider(api_key=cfg.api_key, base_url=cfg.base_url),
-        )
     return OpenAIChatModel(
         cfg.model,
         provider=OpenAIProvider(base_url=cfg.base_url, api_key=cfg.api_key),
@@ -93,6 +86,14 @@ def create_agent(
     （每次 model request 算一步）。
     """
     from app.services.tool_guard import make_tool_guard_capability
+    from app.services.text_model import _apply_thinking_policy, _output_cap
+
+    payload = {'max_tokens': min(max_tokens, _output_cap(cfg))}
+    _apply_thinking_policy(payload, cfg, disable_reasoning=cfg.thinking_budget <= 0,
+                           max_tokens=payload['max_tokens'])
+    model_settings = {'max_tokens': payload.pop('max_tokens')}
+    if payload:
+        model_settings['extra_body'] = payload
 
     model = build_agent_model(cfg)
     caps: list[Capability] = list(capabilities or [])
@@ -106,9 +107,7 @@ def create_agent(
         instructions=instructions,
         deps_type=deps_type or object,
         retries=retries,
-        model_settings={
-            "max_tokens": max_tokens,
-        },
+        model_settings=model_settings,
         capabilities=caps or None,
     )
 

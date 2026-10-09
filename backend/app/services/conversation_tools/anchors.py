@@ -27,7 +27,7 @@ def _condition_lines(
     aliases: dict,
     cap: int = 6,
 ) -> list[str]:
-    """人物状态硬约束行（每行带章号来源）；空输入/无在场角色返回 []。
+    """人物连续性起点（每行带章号来源）；空输入/无在场角色返回 []。
 
     在场过滤与排序同规范名清单的纪律：主角 → 上章参与者 → 概要/上章结尾
     点名（含别名）；泛称（男人/老人）不进 —— 泛称全路径过滤。
@@ -50,7 +50,11 @@ def _condition_lines(
     ]
     if not lines:
         return []
-    return ["人物状态（正文必须延续，除非本章写出转变过程）："] + [
+    return [
+        "人物最近状态（截至所列章的写作起点）：",
+        "  肖像供辨认；衣着、动作和临时情绪可随场景、合理时间过渡或相应事件自然变化，无需全章逐项维持或复述。",
+        "  死亡、羁押、重伤等持续处境不能无依据消失；转变须有合理原因、经过及时间支撑，作者明确的永久规则仍优先。",
+    ] + [
         f"  - {ln}" for ln in lines
     ]
 
@@ -93,7 +97,7 @@ async def _build_writing_anchors(
         try:
             from app.services import memory_facts as _mf
 
-            participants = await _mf.get_chapter_participants(story_id, chapter_number - 1)
+            participants = await _mf.get_chapter_participants(story_id, chapter_number - 1, verified_only=True)
         except Exception:
             participants = set()
     try:
@@ -113,6 +117,7 @@ async def _build_writing_anchors(
         world = await memory_facts.get_story_world_state(
             story_id, last_n=100,
             chapter_end=chapter_number - 1 if chapter_number else None,
+            verified_only=True,
         )
         characters = world.get("characters") or []
         if not any([
@@ -179,7 +184,8 @@ async def _build_writing_anchors(
                     str(c.get("name") or "").strip()
                     for c in (_bp.get("characters_state") or [])
                 ]
-                bp_names = [n for n in bp_names if n and _usable_person_name(n)]
+                bp_names = [n for n in bp_names if n and _usable_person_name(n)
+                            and (n == protagonist_name or n in present_set or n in source)]
                 if protagonist_name and protagonist_name not in bp_names:
                     bp_names.insert(0, protagonist_name)
                 present_names = bp_names[:10]
@@ -188,8 +194,8 @@ async def _build_writing_anchors(
 
         if present_names:
             lines.append(
-                "角色规范名（本章在场角色，正文必须用规范名，"
-                "禁止用「女孩/男人/老人」等泛称替代已命名角色；要引入新角色必须给出明确的新名字）："
+                "角色规范名（本章涉及的已命名角色，不代表必须出场；正文沿用规范名，"
+                "未实名角色沿用原文明确定的称呼，不凭空起名，不因同职业合并身份）："
                 + "、".join(present_names)
             )
         # 2. 伏笔锚与冲突锚 —— **不放进 lines，单独成段返回**（2026-09-20 修）。
@@ -199,6 +205,25 @@ async def _build_writing_anchors(
         # 机制本来就是给这种情况用的（蓝图/圣经/材料各占权重），
         # 塞在图谱段内部就享受不到保底。调用方按 (core 0.15 / main 0.50) 两段提交。
         core_lines: list[str] = _foreshadow_lines(world)
+        # 前文观察的来源不能只保留概述：录像/转述与亲眼现场有不同的信息权限。
+        # 仅从已验证的近期事件取与当前请求匹配的原句，不读取未来章或猜身份。
+        source_terms = set(re.findall(r"(?=([\u4e00-\u9fff]{2}))", source))
+        source_terms.update(re.findall(r"[A-Za-z0-9]{2,}", source))
+        prior_events = sorted(world.get("recent_events") or [], key=lambda event:
+            -sum(term in ((event.get("fact") or "") + (event.get("evidence") or ""))
+                 for term in source_terms))
+        evidence_lines = []
+        for event in prior_events:
+            evidence = (event.get("evidence") or "").strip()
+            if not evidence or len(evidence) > 400:
+                continue
+            if not any(term in ((event.get("fact") or "") + evidence) for term in source_terms):
+                continue
+            evidence_lines.append(f"{event.get('fact') or ''}；原句：{evidence}")
+            if len(evidence_lines) == 2:
+                break
+        if evidence_lines:
+            core_lines.extend(["前文相关事件来源（原句优先，观察/转述不改为亲眼现场）：", *evidence_lines])
         # 1.5 角色关键事件史（防张冠李戴）：谁做过什么（死因/关键行动）直接钉进上下文，
         # 模型就无法把「林建国坠楼」安到另一个角色的父亲头上。
         # 2026-09-16 由末尾**上移**至此：原先它排在最后，被 [:1800] 从尾部截断整段丢弃，
@@ -209,6 +234,7 @@ async def _build_writing_anchors(
                 names=sorted(present_set),
                 per_person=3,
                 chapter_end=chapter_number - 1 if chapter_number else None,
+                verified_only=True,
             )
             hist_lines = [
                 f"人物·{h['name']}：" + "；".join(e[:50] for e in h["events"])
@@ -278,6 +304,7 @@ async def _build_writing_anchors(
             profile = await memory_facts.get_character_profile(
                 story_id, name,
                 chapter_end=chapter_number - 1 if chapter_number else None,
+                verified_only=True,
             )
             if not profile:
                 continue
@@ -288,6 +315,8 @@ async def _build_writing_anchors(
                 bits.append(f"现状：{state[:60]}")
             if name in trait_map:
                 bits.append(f"作者设定：{trait_map[name][:80]}")
+            for setting in (profile.get("author_settings") or [])[:4]:
+                bits.append(f"作者固定设定：{setting[:160]}")
             rels = (profile.get("relationships") or [])[:4]
             if rels:
                 # 引证从 40 字压到 24 字（2026-09-16）：约束「人物关系」靠的是
@@ -427,7 +456,7 @@ async def _build_blueprint_anchor(
 
     人物出场纪律：只注入「主角 + 本章概要/上一章结尾实际出现」的角色——
     蓝图人物状态是全书全集（含未来人物），全量注入会让 AI 提前写出未登场角色
-    （孙姨/陈四海等），漫画生图也会被带偏。零 LLM 成本；蓝图不存在返回空列表。
+    （孙姨/陈四海等），漫画生图也会被带偏。零 LLM 成本；缺少规划时仍保留上章事实线索。
     """
     from app.core.database import SessionLocal
     from app.services import blueprint_service
@@ -450,7 +479,8 @@ async def _build_blueprint_anchor(
                     bible["author_prompt"] = legacy_prompt
             except Exception as exc:
                 logger.debug("旧向导原始输入读取失败 story=%s: %s", story_id, exc)
-    if not bp and not bible:
+    # 导入书可没有规划；章内状态、情绪和未实名参与者不依赖蓝图存在。
+    if not bp and not bible and not chapter_number:
         return []
 
     lines = _fixed_rule_lines(bp, bible)
@@ -521,7 +551,7 @@ async def _build_blueprint_anchor(
     for f in (progress.get("forbidden") or [])[:4]:
         lines.append(f"禁止提前：{str(f)[:100]}")
 
-    # 人物处境状态（硬约束区，与「禁止提前」同级；2026-09-21 重构数据源）：
+    # 人物连续性起点（带来源章，允许有依据的状态变化；2026-09-21 重构数据源）：
     # 旧注入读蓝图 characters_state —— 无章号的建书/分析终局快照，实测第 9 章
     # 的锚点里就写着「周天豪——判刑」（第 25 章才发生）：早期章节泄未来、
     # 后期章节恒过期。新源 = chapter_facts 逐章 appearance 按章派生，带章号，
@@ -530,7 +560,7 @@ async def _build_blueprint_anchor(
         try:
             from app.services import memory_facts as _mf
 
-            conds = await _mf.get_character_conditions(story_id, None, chapter_number - 1)
+            conds = await _mf.get_character_conditions(story_id, None, chapter_number - 1, verified_only=True)
         except Exception as exc:
             logger.warning("人物状态读取失败 story=%s: %s", story_id, exc)
             conds = []
@@ -538,6 +568,35 @@ async def _build_blueprint_anchor(
             conds, protagonist_name, participants or set(), source_text,
             bp.get("aliases") or {},
         ))
+        try:
+            affect = await _mf.get_chapter_affect_hints(story_id, chapter_number - 1, verified_only=True)
+        except Exception as exc:
+            logger.warning("本章情绪线索读取失败 story=%s: %s", story_id, exc)
+            affect = []
+        if affect:
+            lines.append("最近章情绪／态度是有出处的起点线索，本章可随事件自然变化，不是永久性格或善恶规则：")
+            for entry in affect[:6]:
+                emotions = entry["emotions"][-1:]
+                attitudes = entry["attitudes"][-2:]
+                for observation in (*emotions, *attitudes):
+                    target = f"对{observation['target']}" if observation.get("target") else "情绪"
+                    if observation.get("basis") == "author":
+                        lines.append(f"作者纠正（仅第{entry['chapter']}章） {entry['name']} {target}：{observation['label']}"
+                            + (f"；作者说明：{observation['author_note'][:100]}" if observation.get("author_note") else ""))
+                    else:
+                        basis = "行为推断" if observation.get("basis") == "behavior" else "原文词句"
+                        lines.append(f"第{entry['chapter']}章 {entry['name']} {target}：{observation['label']}（{basis}）；原句：{observation['evidence'][:100]}")
+                for note in entry.get("author_observation_notes") or []:
+                    lines.append(f"第{entry['chapter']}章 {entry['name']}：{note}；不将被清除的标签当成确定状态。")
+        try:
+            local = await _mf.get_local_participant_hints(story_id, chapter_number - 1, verified_only=True)
+        except Exception as exc:
+            logger.warning("未实名参与者读取失败 story=%s: %s", story_id, exc)
+            local = []
+        if local:
+            lines.append("上章未实名参与者（保留具体行为，不因同职业/称呼就认定跨章同一人，不编造姓名）：")
+            for entry in local[:6]:
+                lines.append(f"第{entry['chapter']}章 {entry['name']}；原句：{entry['evidence'][:100]}")
 
     # 创作纪律（前3条）
     for d in (bp.get("discipline") or [])[:3]:

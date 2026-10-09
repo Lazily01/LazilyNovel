@@ -77,16 +77,19 @@ async def test_first_written_mention_cannot_auto_pay_off_a_planned_foreshadow(mo
         rows = await foreshadowing_service.get_foreshadowing_list(
             "131", include_planned=include_planned,
         )
-        assert [(r["name"], r["status"]) for r in rows] == [(name, "pending")]
+        # Keep an existing planning seed when requested, but do not fabricate a
+        # prose seed solely from a paid_off record with no valid prior target.
+        expected = [(name, "pending")] if include_planned else []
+        assert [(r["name"], r["status"]) for r in rows] == expected
 
-    # 第 2 章即使原始状态误写 paid_off，其正文提及仍可作为第 3 章回收的先前证据。
+    # 只有先前提及仍不足以证明回收：旧事实缺少目标、版本和引句时必须待核。
     facts.append(ChapterFact(
         novel_id="131", chapter_id=3,
         foreshadowing=[{"name": name, "content": "第3章确认了报时与失踪的因果", "status": "paid_off"}],
     ))
     foreshadowing_service.invalidate_fs_cache("131")
     rows = await foreshadowing_service.get_foreshadowing_list("131", include_planned=False)
-    assert rows[0]["status"] == "paid_off"
+    assert rows == []
     facts.pop()
 
     # 有更早的正文埋设才允许后续章节的自动 paid_off；作者手动判定不受门槛限制。
@@ -96,9 +99,7 @@ async def test_first_written_mention_cannot_auto_pay_off_a_planned_foreshadow(mo
     ))
     foreshadowing_service.invalidate_fs_cache("131")
     rows = await foreshadowing_service.get_foreshadowing_list("131", include_planned=False)
-    assert rows[0]["status"] == "paid_off"
-
-    facts.pop(1)
+    assert rows[0]["status"] == "pending"
 
     async def manual_payoff(*_args):
         return [{
@@ -111,10 +112,11 @@ async def test_first_written_mention_cannot_auto_pay_off_a_planned_foreshadow(mo
     foreshadowing_service.invalidate_fs_cache("131")
     rows = await foreshadowing_service.get_foreshadowing_list("131", include_planned=False)
     assert rows[0]["status"] == "paid_off"
+    facts.pop(1)
 
 
 @pytest.mark.asyncio
-async def test_long_descriptions_still_merge_name_drift(monkeypatch):
+async def test_long_descriptions_do_not_merge_identity_without_explicit_reference(monkeypatch):
     description = "旧车站时钟停在三点十七分，暗示哥哥失踪与时间异常有关"
     facts = [
         ChapterFact(
@@ -138,8 +140,8 @@ async def test_long_descriptions_still_merge_name_drift(monkeypatch):
     foreshadowing_service.invalidate_fs_cache("131")
 
     written = await foreshadowing_service.get_foreshadowing_list("131", include_planned=False)
-    assert len(written) == 1
-    assert (written[0]["first_chapter"], written[0]["last_chapter"]) == (1, 2)
+    assert len(written) == 2
+    assert {item["canonical_id"] for item in written} == {"131:1:停摆的钟", "131:2:车站时间线索"}
 
     prior = await foreshadowing_service.get_foreshadowing_list(
         "131", include_planned=False, chapter_end=1,
@@ -161,6 +163,19 @@ async def test_world_state_at_old_chapter_does_not_use_future_payoff(monkeypatch
             foreshadowing=[{"name": "密信", "content": "打开密信", "status": "paid_off"}],
         ),
     ]
+
+    texts = {1: "拾到密信", 2: "打开密信，信中解释了身世。"}
+    for fact in facts:
+        fact.source_digest = foreshadowing_service.source_digest(texts[fact.chapter_id])
+    fs = facts[1].foreshadowing[0]
+    fs.payoff_of = "132:1:密信"
+    fs.payoff_evidence = texts[2]
+    fs.resolution = "解答身世"
+    fs.payoff_reviewed = True
+    fs.payoff_source_digest = facts[0].source_digest
+    async def source_texts(*_args):
+        return texts
+    monkeypatch.setattr(foreshadowing_service, "_load_source_texts", source_texts)
 
     async def load_facts(*_args, chapter_end=None, **_kwargs):
         return [f for f in facts if chapter_end is None or f.chapter_id <= chapter_end]

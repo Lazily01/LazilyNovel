@@ -10,17 +10,16 @@ reliably, without any extra LLM calls.
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import logging
+import hashlib
+import json
+import re
 from collections.abc import Iterable
 
 
 logger = logging.getLogger(__name__)
 
-# novel_id -> (chapter_count, corpus)
-_corpus_cache: dict[str, tuple[int, str]] = {}
-_MAX_CORPUS_CACHE = 3
-
-# (novel_id, chapter_count, names_frozenset_hash) -> ungrounded set
-_result_cache: dict[tuple[str, int, int], set[str]] = {}
+# Cache identity includes current source, alias content and sourced identities.
+_result_cache: dict[tuple, set[str]] = {}
 _MAX_RESULT_CACHE = 64
 
 # Names shorter than this cannot be verified reliably (too many spurious
@@ -41,18 +40,10 @@ async def _get_corpus(novel_id: str) -> tuple[int, str]:
     if count == 0:
         return (0, "")
 
-    cached = _corpus_cache.get(novel_id)
-    if cached and cached[0] == count:
-        return cached
-
     corpus = "\n".join(
-        f"{ch.get('title') or ''}\n{main_app_bridge.html_to_plain(ch.get('novel_content'))}"
+        main_app_bridge.html_to_plain(ch.get('novel_content'))
         for ch in chapters
     )
-
-    if len(_corpus_cache) >= _MAX_CORPUS_CACHE:
-        _corpus_cache.pop(next(iter(_corpus_cache)))
-    _corpus_cache[novel_id] = (count, corpus)
     return (count, corpus)
 
 
@@ -94,7 +85,21 @@ async def get_ungrounded_persons(
     if not corpus:
         return set()
 
-    cache_key = (novel_id, count, hash(frozenset(names)))
+    from src.services.entity_aggregator.chapter_facts import _load_chapter_facts
+    supported = set()
+    for fact in await _load_chapter_facts(novel_id):
+        if not fact.source_digest:
+            continue
+        for name in names:
+            match = re.fullmatch(r"(.+)的(父亲|母亲|爸爸|妈妈|继父|继母|哥哥|姐姐|弟弟|妹妹|妻子|丈夫|爷爷|奶奶|祖父|祖母|叔叔|舅舅|姨妈|姑姑)", name)
+            if match and any(
+                {relationship.person_a, relationship.person_b} == {name, match[1]}
+                and relationship.evidence.strip() and relationship.evidence.strip() in corpus
+                for relationship in fact.relationships
+            ):
+                supported.add(name)
+    cache_key = (novel_id, hashlib.sha256(corpus.encode()).hexdigest(),
+                 tuple(sorted(names)), tuple(sorted(alias_map.items())), tuple(sorted(supported)))
     cached = _result_cache.get(cache_key)
     if cached is not None:
         return set(cached)
@@ -104,7 +109,7 @@ async def get_ungrounded_persons(
         if canonical in names_aliases:
             names_aliases[canonical].add(alias)
 
-    ungrounded = find_ungrounded_names(corpus, names_aliases)
+    ungrounded = find_ungrounded_names(corpus, names_aliases) - supported
     if ungrounded:
         logger.info(
             "novel %s: filtered %d ungrounded person entities (issue #30): %s",
@@ -121,6 +126,5 @@ async def get_ungrounded_persons(
 
 def invalidate_cache(novel_id: str) -> None:
     """Drop cached corpus/results for a novel (e.g. after re-import)."""
-    _corpus_cache.pop(novel_id, None)
     for key in [k for k in _result_cache if k[0] == novel_id]:
         _result_cache.pop(key, None)

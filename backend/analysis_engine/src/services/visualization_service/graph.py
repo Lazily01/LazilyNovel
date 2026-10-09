@@ -23,40 +23,9 @@ async def _load_facts_in_range(
     novel_id: str, chapter_start: int, chapter_end: int
 ) -> list[ChapterFact]:
     """Load ChapterFacts within the given chapter range."""
-    from sqlalchemy import or_, select
-
-    from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact
-    from src.db.database import async_session
-
-    async with async_session() as session:
-        rows = (
-            await session.execute(
-                select(AnalyzerChapterFact.fact_json, AnalyzerChapter.chapter_num)
-                .join(
-                    AnalyzerChapter,
-                    (AnalyzerChapterFact.chapter_id == AnalyzerChapter.id)
-                    & (AnalyzerChapterFact.novel_id == AnalyzerChapter.novel_id),
-                )
-                .where(
-                    AnalyzerChapterFact.novel_id == novel_id,
-                    or_(
-                        AnalyzerChapter.chapter_num == 0,
-                        (
-                            (AnalyzerChapter.chapter_num >= chapter_start)
-                            & (AnalyzerChapter.chapter_num <= chapter_end)
-                        ),
-                    ),
-                )
-                .order_by(AnalyzerChapter.chapter_num)
-            )
-        ).all()
-    facts: list[ChapterFact] = []
-    for fact_json, chapter_num in rows:
-        data = dict(fact_json)
-        data["chapter_id"] = chapter_num
-        data["novel_id"] = novel_id
-        facts.append(ChapterFact.model_validate(data))
-    return facts
+    from src.services.entity_aggregator.chapter_facts import _load_chapter_facts
+    return [fact for fact in await _load_chapter_facts(novel_id, chapter_end=chapter_end)
+            if fact.chapter_id == 0 or chapter_start <= fact.chapter_id <= chapter_end]
 
 
 async def _get_earlier_location_names(
@@ -119,12 +88,13 @@ async def get_graph_data(
     from src.extraction.fact_validator import _is_generic_person
 
     facts = await _load_facts_in_range(novel_id, chapter_start, chapter_end)
-    alias_map = await build_alias_map(novel_id)
+    alias_map = await build_alias_map(novel_id, chapter_end=chapter_end)
 
     # Build the set of "known canonical names" — names that appear as values
     # in alias_map. Override-rescued primaries (e.g. 薛姨妈, 王夫人 in 红楼梦)
     # are dict-registered characters.
     known_canonicals = set(alias_map.values())
+    source_names = {character.name for fact in facts for character in fact.characters}
 
     def _skip_person_name(name: str) -> bool:
         """v0.71.1: narrow post-aggregation filter for generic names that
@@ -140,7 +110,7 @@ async def get_graph_data(
         # a canonical with aliases merged in (e.g. 群妖). _is_generic_person
         # ignores structural level-0, so override-rescued primaries (王夫人/
         # 薛姨妈) are unaffected.
-        if _is_generic_person(name) is not None:
+        if _is_generic_person(name, known_names=source_names) is not None:
             return True
         if name in alias_map or name in known_canonicals:
             return False  # known entity — trust alias_map
@@ -158,8 +128,6 @@ async def get_graph_data(
         if len(name) >= 3 and name.endswith("等"):
             return True
         # 长描述性名称 (飞东洋游普世感恩行孝黄毛红嘴白鹦哥)
-        if len(name) >= 10:
-            return True
         return False
 
     # Collect person nodes
@@ -172,9 +140,7 @@ async def get_graph_data(
     edge_map: dict[tuple[str, str], dict] = {}
 
     # ── Org attribution: collect from org_events + org-type locations ──
-    _ORG_ACTION_JOIN = {"加入", "晋升", "出现", "创建", "成立"}
-    org_locations: set[str] = set()  # location names that are org-like
-    person_org_visits: dict[str, Counter] = defaultdict(Counter)  # person → org → visit count
+    _ORG_ACTION_JOIN = {"加入", "晋升", "创建", "成立"}
 
     for fact in facts:
         ch = fact.chapter_id
@@ -191,24 +157,11 @@ async def get_graph_data(
         for oe in fact.org_events:
             if oe.member and oe.action in _ORG_ACTION_JOIN:
                 member = alias_map.get(oe.member, oe.member)
-                org = alias_map.get(oe.org_name, oe.org_name)
-                person_org[member] = org
-
-        # Identify org-type locations
-        for loc in fact.locations:
-            loc_canonical = alias_map.get(loc.name, loc.name)
-            if _is_org_type(loc.type):
-                org_locations.add(loc_canonical)
-
-        # Track character visits to org-type locations
-        for char in fact.characters:
-            if _skip_person_name(char.name):
-                continue
-            canonical = alias_map.get(char.name, char.name)
-            for loc_name in char.locations_in_chapter:
-                loc_canonical = alias_map.get(loc_name, loc_name)
-                if loc_canonical in org_locations:
-                    person_org_visits[canonical][loc_canonical] += 1
+                person_org[member] = oe.org_name
+            elif oe.member and oe.action in {"离开", "叛出", "逐出", "阵亡"}:
+                member = alias_map.get(oe.member, oe.member)
+                if person_org.get(member) == oe.org_name:
+                    person_org.pop(member)
 
         for rel in fact.relationships:
             if _skip_person_name(rel.person_a) or _skip_person_name(rel.person_b):
@@ -229,13 +182,8 @@ async def get_graph_data(
             normalized = normalize_relation_type(rel.relation_type)
             edge_map[key]["type_counts"][normalized] += 1
 
-    # ── Fallback org attribution from location visits ──
-    for person, org_counts in person_org_visits.items():
-        if person not in person_org and org_counts:
-            # Assign to the org-location visited most frequently
-            best_org = org_counts.most_common(1)[0][0]
-            if org_counts[best_org] >= 2:  # require ≥ 2 visits
-                person_org[person] = best_org
+    # Visits do not prove membership: visitors and frequent customers are not
+    # employees/disciples merely because they appear at an organization twice.
 
     from src.services.alias_resolver import get_override_targets
     from src.services.hallucination_filter import get_ungrounded_persons

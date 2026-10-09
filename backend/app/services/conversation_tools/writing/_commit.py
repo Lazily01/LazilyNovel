@@ -60,6 +60,7 @@ def commit_chapter_html(
     title: str = "",
     turn_id: int | None = None,
     auto_sync: bool = True,
+    expected_previous_content_version: int | None = None,
 ) -> None:
     """落盘核心（不依赖 RunContext）：核对正文版本 → 快照 → 写 HTML → commit。
 
@@ -90,6 +91,16 @@ def commit_chapter_html(
             story = db.query(Story).filter(Story.id == story_id).with_for_update().one_or_none()
             if story is None:
                 raise NotFound("作品不存在。")
+        if expected_previous_content_version is not None and chapter_number > 1:
+            previous = (
+                db.query(Chapter)
+                .filter(Chapter.story_id == story_id, Chapter.chapter_number == chapter_number - 1)
+                .with_for_update()
+                .first()
+            )
+            previous_version = previous.content_version if previous else 0
+            if previous_version != expected_previous_content_version:
+                raise Conflict("上一章在 AI 生成期间已被修改，续章未写入；请先核对已保存原文。")
         chapter = (
             db.query(Chapter)
             .filter(
@@ -190,8 +201,14 @@ def commit_chapter_html(
 def _commit_chapter_html(
     ctx: RunContext[_ConvDeps], chapter_number: int, html: str,
     *, expected_content_version: int, unit: str = "章", title: str = "",
+    expected_previous_content_version: int | None = None,
 ) -> None:
     """对话 agent 路径的落盘包装（委托 `commit_chapter_html`，行为完全一致）。"""
+    from ._guard import _author_write_refusal
+
+    refusal = _author_write_refusal(ctx.deps, chapter_number)
+    if refusal:
+        raise Conflict(refusal)
     commit_chapter_html(
         story_id=ctx.deps.story_id,
         user_id=ctx.deps.user_id,
@@ -202,7 +219,9 @@ def _commit_chapter_html(
         title=title,
         turn_id=ctx.deps.turn_id,
         auto_sync=ctx.deps.auto_sync,
+        expected_previous_content_version=expected_previous_content_version,
     )
+    ctx.deps.turn_committed_chapters.add(chapter_number)
 
 
 def _after_write_sync(ctx: RunContext[_ConvDeps], chapter_number: int, kind: str = "chapter") -> None:

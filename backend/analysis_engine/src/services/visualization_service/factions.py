@@ -14,7 +14,7 @@ async def get_factions_data(
     novel_id: str, chapter_start: int, chapter_end: int
 ) -> dict:
     facts = await _load_facts_in_range(novel_id, chapter_start, chapter_end)
-    alias_map = await build_alias_map(novel_id)
+    alias_map = await build_alias_map(novel_id, chapter_end=chapter_end)
 
     # org_name -> {name, type}
     org_info: dict[str, dict] = {}
@@ -27,23 +27,21 @@ async def get_factions_data(
         ch = fact.chapter_id
 
         for oe in fact.org_events:
-            org_name = alias_map.get(oe.org_name, oe.org_name)
+            org_name = oe.org_name
             if org_name not in org_info:
                 org_info[org_name] = {"name": org_name, "type": oe.org_type}
 
             if oe.member:
                 member = alias_map.get(oe.member, oe.member)
                 existing = org_members[org_name].get(member)
-                # Keep the latest action; prefer explicit role over None
-                if existing is None or oe.role:
-                    org_members[org_name][member] = {
-                        "person": member,
-                        "role": oe.role or (existing["role"] if existing else ""),
-                        "status": oe.action,
-                    }
+                org_members[org_name][member] = {
+                    "person": member,
+                    "role": oe.role or (existing["role"] if existing else ""),
+                    "status": oe.action,
+                }
 
             if oe.org_relation:
-                other = alias_map.get(oe.org_relation.other_org, oe.org_relation.other_org)
+                other = oe.org_relation.other_org
                 org_relations.append({
                     "source": org_name,
                     "target": other,
@@ -60,28 +58,14 @@ async def get_factions_data(
     # ── Source 2: locations with org-like types ──
     # Many sects/factions appear as locations (type="门派"/"帮派" etc.)
     # Characters visiting these locations are associated as members.
-    org_locations: set[str] = set()  # canonical location names that are orgs
     for fact in facts:
         for loc in fact.locations:
-            loc_canonical = alias_map.get(loc.name, loc.name)
+            loc_canonical = loc.name
             if _is_org_type(loc.type) and loc_canonical not in org_info:
                 org_info[loc_canonical] = {"name": loc_canonical, "type": loc.type}
-            if _is_org_type(loc.type):
-                org_locations.add(loc_canonical)
 
-    # ── Source 3: characters at org-locations ──
-    for fact in facts:
-        for char in fact.characters:
-            char_canonical = alias_map.get(char.name, char.name)
-            for loc_name in char.locations_in_chapter:
-                loc_canonical = alias_map.get(loc_name, loc_name)
-                if loc_canonical in org_locations:
-                    if char_canonical not in org_members[loc_canonical]:
-                        org_members[loc_canonical][char_canonical] = {
-                            "person": char_canonical,
-                            "role": "",
-                            "status": "出现",
-                        }
+    # Visitors do not establish membership. Locations still establish the org
+    # itself; only explicit org_events contribute people or member counts.
 
     # ── Source 4: new_concepts about org systems ──
     for fact in facts:

@@ -188,3 +188,55 @@ async def test_later_act_chapter_receives_its_own_story_goal_and_beats(monkeypat
     assert "本章要讲的故事：第十章独有故事" in rendered
     assert "本卷目标：第二卷独有目标" in rendered
     assert "第一篇结局" not in rendered
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("world", [{}, {"characters": [{"name": "林夏"}]}])
+async def test_chapter_observations_reach_writer_without_blueprint_or_bible(monkeypatch, world):
+    from app.services.conversation_tools import anchors
+
+    _stub_sources(monkeypatch, None, {})
+    monkeypatch.setattr(anchors, "_linked_draft_author_prompt", lambda *_args: "")
+    reads = []
+
+    async def previous_participants(*_args, **_kwargs):
+        return {"林夏"}
+
+    async def saved_world(*_args, **_kwargs):
+        return world
+
+    async def no_conditions(*_args, **_kwargs):
+        return []
+
+    async def no_profile(*_args, **_kwargs):
+        return None
+
+    async def previous_affect(story_id, chapter, *, verified_only):
+        assert verified_only
+        reads.append(("affect", story_id, chapter))
+        return [{"name": "林夏", "chapter": chapter, "emotions": [], "attitudes": [{
+            "target": "乔然", "label": "戒备", "basis": "behavior",
+            "evidence": "林夏没有把钥匙交给乔然。",
+        }]}]
+
+    async def previous_local(story_id, chapter, *, verified_only):
+        assert verified_only
+        reads.append(("local", story_id, chapter))
+        return [{"name": "司机", "chapter": chapter, "evidence": "司机靠在车门边等候。"}]
+
+    monkeypatch.setattr(memory_facts, "get_chapter_participants", previous_participants)
+    monkeypatch.setattr(memory_facts, "get_story_world_state", saved_world)
+    monkeypatch.setattr(memory_facts, "get_character_conditions", no_conditions)
+    monkeypatch.setattr(memory_facts, "get_character_profile", no_profile)
+    monkeypatch.setattr(memory_facts, "get_character_event_history", no_conditions)
+    monkeypatch.setattr(memory_facts, "get_chapter_affect_hints", previous_affect)
+    monkeypatch.setattr(memory_facts, "get_local_participant_hints", previous_local)
+
+    _core, main = await _build_writing_anchors(9999, "林夏等候", "", "林夏", chapter_number=5)
+
+    assert "第4章 林夏 对乔然：戒备" in main
+    assert "林夏没有把钥匙交给乔然。" in main
+    assert "第4章 司机；原句：司机靠在车门边等候。" in main
+    assert "不是永久性格或善恶规则" in main
+    assert "不因同职业/称呼就认定跨章同一人" in main
+    assert reads == [("affect", 9999, 4), ("local", 9999, 4)]

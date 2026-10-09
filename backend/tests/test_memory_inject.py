@@ -26,10 +26,10 @@ _FAKE_WORLD = {
 
 @pytest.fixture(autouse=True)
 def _mock_world(monkeypatch):
-    async def fake_world(story_id):
+    async def fake_world(story_id, **kwargs):
         return _FAKE_WORLD
 
-    async def fake_search(story_id, query, num_results=20):
+    async def fake_search(story_id, query, num_results=20, **kwargs):
         return {"nodes": [], "edges": [], "episodes": []}
 
     monkeypatch.setattr(memory_facts, "get_story_world_state", fake_world)
@@ -67,3 +67,22 @@ async def test_no_inject_for_unrelated():
 async def test_empty_message_no_inject():
     out = await memory_inject.build_memory_injection("", 1)
     assert out == ""
+
+
+@pytest.mark.asyncio
+async def test_both_retrieval_paths_obey_reading_chapter(monkeypatch):
+    seen = []
+
+    async def search(story_id, query, **kwargs):
+        seen.append(("search", kwargs["chapter_end"]))
+        return {"nodes": [], "edges": []}
+
+    async def world(story_id, **kwargs):
+        seen.append(("world", kwargs["chapter_end"]))
+        assert kwargs["include_planned_foreshadowing"] is False
+        return _FAKE_WORLD
+
+    monkeypatch.setattr(memory_facts, "search_graph", search)
+    monkeypatch.setattr(memory_facts, "get_story_world_state", world)
+    assert "张三" in await memory_inject.build_memory_injection("张三", 1, chapter_end=3)
+    assert seen == [("search", 3), ("world", 3)]

@@ -24,7 +24,7 @@ from ..anchors import _bible_word_count
 from ..deps import _ConvDeps
 from ..textutils import _content_to_html, _leaf_texts, _split_chapter_node
 from ._commit import _after_write_sync, _finish_write
-from ._guard import _turn_budget_refusal
+from ._guard import _author_write_refusal, _turn_budget_refusal
 
 logger = get_logger("services.conversation_tools.writing")
 
@@ -56,6 +56,9 @@ async def rewrite_chapter(
     base_version：读取工具返回的「正文版本」，必填；过期版本会拒绝覆盖。
     title：可选，新章节标题；不传则保留原标题。
     """
+    refusal = _author_write_refusal(ctx.deps, chapter_number)
+    if refusal:
+        return refusal
     content = (content or "").strip()
     if not content:
         raise RuntimeError("正文为空，未写入。")
@@ -125,6 +128,7 @@ async def rewrite_chapter(
                 chapter.title = title.strip()[:255]
             chapter.content_source = "chat"
             db.commit()
+            ctx.deps.turn_committed_chapters.add(chapter_number)
             ctx.deps.chapter_read_receipts.pop((ctx.deps.story_id, chapter_number), None)
             chapter_title = chapter.title
         # 与新写/增量修订走同一写后入口：立即失效缓存并安排新版正文事实重抽。

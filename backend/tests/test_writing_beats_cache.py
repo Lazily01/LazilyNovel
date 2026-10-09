@@ -59,3 +59,29 @@ async def test_beats_cache_is_bounded(monkeypatch):
         assert len(_BEATS_CACHE) <= 200
     finally:
         _BEATS_CACHE.clear()
+
+
+@pytest.mark.asyncio
+async def test_beats_cache_tracks_original_author_and_full_prior_source(monkeypatch):
+    calls = []
+
+    async def generate(_cfg, **kwargs):
+        calls.append(kwargs)
+        return f"节拍{len(calls)}"
+
+    monkeypatch.setattr("app.services.chapter_writer.generate_chapter_beats", generate)
+    ctx = SimpleNamespace(deps=SimpleNamespace(story_id=993, user_message="本章保持清晨。"))
+    _BEATS_CACHE.clear()
+    try:
+        info = _info(prev_source_excerpt="清晨六点离家。老陈说：明天再来。")
+        first = await _get_or_generate_beats(ctx, object(), chapter_number=4, info=info, guidance="")
+        same = await _get_or_generate_beats(ctx, object(), chapter_number=4, info=info, guidance="")
+        ctx.deps.user_message = "明确经过一天后，再写晚间。"
+        changed_author = await _get_or_generate_beats(ctx, object(), chapter_number=4, info=info, guidance="")
+        changed_source = await _get_or_generate_beats(ctx, object(), chapter_number=4,
+            info=info | {"prev_source_excerpt": "下午六点离家。老陈说：明天再来。"}, guidance="")
+        assert (first, same, changed_author, changed_source) == ("节拍1", "节拍1", "节拍2", "节拍3")
+        assert calls[0]["author_request"] == "本章保持清晨。"
+        assert calls[2]["prev_source_excerpt"].startswith("下午六点")
+    finally:
+        _BEATS_CACHE.clear()

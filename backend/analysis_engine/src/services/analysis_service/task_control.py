@@ -48,39 +48,63 @@ class TaskControlMixin:
         chapter_start: int,
         chapter_end: int,
         force: bool = False,
+        *, target_chapters: list[int] | None = None,
     ) -> str:
         """Start analysis, returns task_id. The analysis loop runs as a background task.
 
         If force=True, re-analyze even already-completed chapters.
         If force=False (default), skip chapters with analysis_status='completed'.
         """
-        # Ensure pre-scan is done before analysis (skip on force re-analyze)
-        if not force:
-            await self._ensure_prescan(novel_id)
-
         task_id = str(uuid.uuid4())
+        if target_chapters is not None and (not target_chapters
+                or any(type(number) is not int or not chapter_start <= number <= chapter_end for number in target_chapters)):
+            raise ValueError("升级章节选择无效")
+        selection = sorted(set(target_chapters)) if target_chapters is not None else None
         existing = await analysis_task_store.create_task_if_idle(
-            task_id, novel_id, chapter_start, chapter_end, force=force
+            task_id, novel_id, chapter_start, chapter_end, force=force,
+            **({"timing_summary": {"target_chapters": selection, "memory_upgrade": True}} if selection is not None else {}),
         )
         if existing:
             raise ValueError(f"Novel {novel_id} already has an active task: {existing['id']}")
         self._task_signals[task_id] = "running"
 
+        # Take the same persistent book mutex as manual retry before any paid
+        # pre-scan. A rejected concurrent start must not make model calls.
+        if not force:
+            try:
+                await self._ensure_prescan(novel_id)
+            except BaseException as error:
+                self._task_signals.pop(task_id, None)
+                status = "cancelled" if isinstance(error, asyncio.CancelledError) else "completed_with_errors"
+                await analysis_task_store.update_task_status(task_id, status)
+                raise
+
         # Launch background analysis loop
-        spawn(self._run_loop(task_id, novel_id, chapter_start, chapter_end, force),
+        spawn(self._run_loop(task_id, novel_id, chapter_start, chapter_end, force,
+              **({"target_chapters": selection} if selection is not None else {})),
               name=f"analysis-loop-{task_id[:8]}")
 
         return task_id
 
     async def resume(self, task_id: str) -> None:
         """Resume a paused task."""
-        task = await analysis_task_store.get_task(task_id)
+        task = await analysis_task_store.get_task(task_id, include_timing=True)
         if not task:
             raise ValueError(f"Task {task_id} not found")
         if task["status"] != "paused":
             raise ValueError(f"Task {task_id} is not paused (status={task['status']})")
 
-        await analysis_task_store.update_task_status(task_id, "running")
+        selection = (task.get("timing_summary") or {}).get("target_chapters")
+        targets = None
+        if selection is not None:
+            if (not isinstance(selection, list) or not selection
+                    or any(type(number) is not int or number <= 0 or not task["chapter_start"] <= number <= task["chapter_end"]
+                           for number in selection)):
+                raise ValueError("Invalid stored retry chapter selection")
+            targets = sorted(set(selection))
+
+        if not await analysis_task_store.resume_task_if_paused(task_id):
+            raise ValueError("该任务已恢复，或本书已有其他活动任务")
         self._task_signals[task_id] = "running"
 
         novel_id = task["novel_id"]
@@ -95,9 +119,17 @@ class TaskControlMixin:
             # 不 +1，依赖主循环「跳过已完成章节」逻辑：首章未完成则重做，已完成则跳过。
             resume_from = task["current_chapter"]
             chapter_end = task["chapter_end"]
+            if targets is not None:
+                # Completed targets are skipped by source/version, so replaying
+                # the original sparse list preserves earlier failures and never
+                # expands into the non-target chapters between them.
+                resume_from = min(targets)
+                self._retry_progress[novel_id] = {"task_id": task_id, "total": len(targets),
+                    "done": 0, "current_chapter": 0}
             spawn(self._run_loop(
                 task_id, novel_id, resume_from, chapter_end,
                 task_chapter_start=task["chapter_start"],
+                target_chapters=targets,
             ),
                   name=f"analysis-resume-{task_id[:8]}")
 
