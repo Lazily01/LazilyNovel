@@ -1,13 +1,6 @@
-"""重启后端后一键验证 check_chapter 修复（Anthropic thinking 块解析）。
+"""通过当前配置验证世界状态加载与章节一致性检查。
 
-用法（backend 目录下）：
-    ./.venv/bin/python scripts/verify_consistency_fix.py [story_id]
-
-原理：修复前 analysis_engine 的 anthropic_client 只取 content_blocks[0]，
-thinking 模式下首块是思考块（无 text 字段）→ 恒抛 "Empty text"。
-修复后拼接全部 type=text 块。本脚本直接在当前进程（加载的是磁盘上的
-新代码）跑通 load_world_state + check_chapter_consistency 即证明修复有效；
-后端服务重启后其进程内同样加载新代码，check_chapter 工具即恢复。
+用法（backend 目录）：python scripts/verify_consistency_fix.py [story_id]
 """
 from __future__ import annotations
 
