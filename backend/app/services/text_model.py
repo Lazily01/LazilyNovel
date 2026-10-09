@@ -276,17 +276,10 @@ def _clamp_output_tokens(payload: dict, cfg: TextModelConfig) -> None:
 
 from shared.llm.errors import LLMAuthError, LLMContentBlocked, LLMInvalidParams
 from shared.llm.errors import LLMQuotaError, classify_upstream_failure, extract_error_reason
-from shared.llm.errors import is_thinking_param_rejection as _is_thinking_param_rejection
 
 # 这几类 400 重试毫无意义（重试结果相同），应立即抛人话错误：
 # 内容审核拦截 / 鉴权失败 / 欠费 / 参数非法
 _NO_RETRY_KINDS = (LLMContentBlocked, LLMAuthError, LLMQuotaError, LLMInvalidParams)
-
-
-
-
-
-
 
 
 def _raise_classified(status: int, body_text: str):

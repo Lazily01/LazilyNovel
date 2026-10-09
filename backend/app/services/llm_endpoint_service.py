@@ -187,7 +187,8 @@ def delete(db: Session, user_id: int, endpoint_id: int) -> None:
     e = get_owned(db, user_id, endpoint_id)
     from app.models.task_model import UserTaskModel
     db.query(UserTaskModel).filter_by(user_id=user_id, endpoint_id=e.id).delete(synchronize_session=False)
-    if e.service: e.service.revision += 1
+    if e.service:
+        e.service.revision += 1
     was_active = e.is_active
     kind = e.kind
     db.delete(e)

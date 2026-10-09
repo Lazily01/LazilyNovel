@@ -190,7 +190,6 @@ async def chapter_writing_context(
         annotate_foreshadowing_age,
         pick_current_characters,
         chapter_setting,
-        chapter_character_observations,
         chapter_scene_settings,
     )
 
