@@ -248,8 +248,6 @@ async def _check_text_llm(user: User, db: Session) -> CheckResult:
     """用一次最小调用测文本 LLM 连通性。
 
     必须走 text_model.complete_chat，不能自己拼 AsyncOpenAI：
-    端点常是 anthropic 原生协议（POST /v1/messages），自己拼 /chat/completions 只会拿到
-    404 —— 实测现网端点被这个自检误报成「不通」，而写作链路一切正常；
     而且「思考会吃光紧预算」的正文地板只在共享客户端里生效，
     自拼请求时 20 token 的探测预算同样会被思考吃光，报出假的「返回空内容」。
     """

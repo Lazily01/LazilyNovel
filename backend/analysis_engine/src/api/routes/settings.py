@@ -479,14 +479,13 @@ async def run_model_benchmark():
     from src.infra.context_budget import get_budget
     from src.infra.llm_client import get_llm_client, LLMError
     from src.infra.openai_client import OpenAICompatibleClient
-    from src.infra.anthropic_client import AnthropicClient
 
     # 当前实际使用的模型 = 主应用激活文本端点
     client = get_llm_client()
     model = client.model
-    provider = "anthropic" if isinstance(client, AnthropicClient) else "openai"
+    provider = "openai"
 
-    is_cloud = isinstance(client, (OpenAICompatibleClient, AnthropicClient))
+    is_cloud = isinstance(client, OpenAICompatibleClient)
     budget = get_budget()
 
     # ── Build real extraction prompt ──

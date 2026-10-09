@@ -3,6 +3,7 @@
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import csv
 import io
+from urllib.parse import quote
 
 from fastapi import APIRouter
 from shared.exceptions import BadRequest, Conflict, NotFound
@@ -28,6 +29,7 @@ from src.db import (
 )
 from src.db.database import async_session
 from src.services.analysis_service import get_analysis_service
+from src.services.entity_aggregator.chapter_facts import _load_chapter_facts
 
 router = APIRouter(prefix="", tags=["analysis"])
 
@@ -142,19 +144,21 @@ async def get_latest_task(novel_id: str):
             "retry_progress": None,
         }
 
-    # Compute cumulative stats from existing chapter facts.
-    # Note: get_all_chapter_facts already filters by novel_id, and chapter_id
-    # is the DB row ID (not chapter_num), so we count all facts without
-    # range filtering to avoid a chapter_id vs chapter_num mismatch.
+    # Present current usable prose counts; quality remains an audit of actual
+    # extraction attempts, including incomplete results and old source versions.
     stats = {"entities": 0, "relations": 0, "events": 0}
     quality = {"truncated_chapters": 0, "segmented_chapters": 0, "total_segments": 0}
     if task["status"] in ("running", "paused", "completed", "completed_with_errors"):
         all_facts = await chapter_fact_store.get_all_chapter_facts(novel_id)
+        for fact in await _load_chapter_facts(novel_id):
+            if fact.chapter_id <= 0:
+                continue
+            stats["entities"] += len(fact.characters) + len(fact.locations)
+            stats["relations"] += len(fact.relationships)
+            stats["events"] += len(fact.events)
         for ef in all_facts:
-            fact = ef.get("fact", {})
-            stats["entities"] += len(fact.get("characters", [])) + len(fact.get("locations", []))
-            stats["relations"] += len(fact.get("relationships", []))
-            stats["events"] += len(fact.get("events", []))
+            if ef["chapter_number"] <= 0:
+                continue
             if ef.get("is_truncated"):
                 quality["truncated_chapters"] += 1
             seg = ef.get("segment_count", 1)
@@ -193,7 +197,10 @@ async def retry_failed_chapters(novel_id: str):
         raise NotFound("小说不存在")
 
     service = get_analysis_service()
-    result = await service.retry_failed_chapters(novel_id)
+    try:
+        result = await service.retry_failed_chapters(novel_id)
+    except ValueError as error:
+        raise Conflict(str(error)) from error
     return result
 
 
@@ -260,7 +267,7 @@ async def get_cost_detail(novel_id: str):
     total_segments = 0
 
     for ef in all_facts:
-        fact = ef.get("fact", {})
+        fact = ef.get("fact") if isinstance(ef.get("fact"), dict) else {}
         entity_count = (
             len(fact.get("characters", []))
             + len(fact.get("locations", []))
@@ -290,6 +297,7 @@ async def get_cost_detail(novel_id: str):
 
         chapters.append({
             "chapter_id": ef["chapter_id"],
+            "chapter_number": ef["chapter_number"],
             "input_tokens": inp,
             "output_tokens": out,
             "cost_usd": round(c_usd, 6),
@@ -348,7 +356,7 @@ async def export_cost_csv(novel_id: str):
     total_ent = 0
 
     for ef in all_facts:
-        fact = ef.get("fact", {})
+        fact = ef.get("fact") if isinstance(ef.get("fact"), dict) else {}
         ent = (
             len(fact.get("characters", []))
             + len(fact.get("locations", []))
@@ -367,7 +375,7 @@ async def export_cost_csv(novel_id: str):
         total_ent += ent
 
         writer.writerow([
-            ef["chapter_id"],
+            ef["chapter_number"],
             inp,
             out,
             round(c_usd, 6),
@@ -396,7 +404,7 @@ async def export_cost_csv(novel_id: str):
     return StreamingResponse(
         iter([buf.getvalue()]),
         media_type="text/csv; charset=utf-8-sig",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}"},
     )
 
 
@@ -435,10 +443,13 @@ async def get_analysis_records():
                         func.coalesce(func.sum(AnalyzerChapterFact.cost_usd), 0),
                         func.coalesce(func.sum(AnalyzerChapterFact.cost_cny), 0),
                         func.count(),
+                    ).join(AnalyzerChapter,
+                        (AnalyzerChapterFact.chapter_id == AnalyzerChapter.id)
+                        & (AnalyzerChapterFact.novel_id == AnalyzerChapter.novel_id)
                     ).where(
                         AnalyzerChapterFact.novel_id == d["novel_id"],
-                        AnalyzerChapterFact.chapter_id >= d["chapter_start"],
-                        AnalyzerChapterFact.chapter_id <= d["chapter_end"],
+                        AnalyzerChapter.chapter_num >= d["chapter_start"],
+                        AnalyzerChapter.chapter_num <= d["chapter_end"],
                     )
                 )
             ).one()

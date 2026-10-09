@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html as _html
 import re
 
@@ -20,6 +21,7 @@ from shared.models.story import Story
 from app.services import memory_facts
 from app.services.chapter_text import count_content_words
 from app.services.text_model import TextModelConfig
+from app.services.writing_context import html_to_plain
 
 router = APIRouter(prefix="/api/stories", tags=["analysis"], dependencies=[Depends(get_current_user)])
 chapter_router = APIRouter(prefix="/api/chapters", tags=["analysis"], dependencies=[Depends(get_current_user)])
@@ -49,9 +51,49 @@ class RecentChapterOut(BaseModel):
     summary: str = ""
 
 
+class CharacterObservationOut(BaseModel):
+    label: str
+    evidence: str
+    basis: str = "behavior"
+    target: str | None = None
+    author_note: str = ""
+
+
 class CurrentCharacterOut(BaseModel):
     name: str
     summary: str = ""
+    role_tag: str = "角色"
+    display_summary: str = ""
+    profile_tags: list[str] = Field(default_factory=list)
+    emotions: list[CharacterObservationOut] = Field(default_factory=list)
+    attitudes: list[CharacterObservationOut] = Field(default_factory=list)
+    observations_known: bool = False
+    observations_review_needed: bool = False
+    is_local_unresolved: bool = False
+    display_name: str = ""
+    local_evidence: str = ""
+    local_aliases: list[str] = Field(default_factory=list)
+    author_settings: list[str] = Field(default_factory=list)
+    state_source: str = "extraction"
+    author_observation_corrected: bool = False
+    author_observation_notes: list[str] = Field(default_factory=list)
+
+
+class ChapterSceneOut(BaseModel):
+    time: str = ""
+    location: str = ""
+    environment: str = ""
+    time_evidence: str = ""
+    location_evidence: str = ""
+    environment_evidence: str = ""
+
+
+class ChapterSettingOut(BaseModel):
+    time: str = ""
+    location: str = ""
+    environment: str = ""
+    source: str = "unsynced"
+    scenes: list[ChapterSceneOut] = Field(default_factory=list)
 
 
 class PendingForeshadowingOut(BaseModel):
@@ -68,7 +110,22 @@ class WritingContextResponse(BaseModel):
     recent_chapters: list[RecentChapterOut] = Field(default_factory=list)
     current_characters: list[CurrentCharacterOut] = Field(default_factory=list)
     current_characters_known: bool = False
+    presence_review_needed: bool = False
     pending_foreshadowing: list[PendingForeshadowingOut] = Field(default_factory=list)
+    chapter_setting: ChapterSettingOut = Field(default_factory=ChapterSettingOut)
+    source_digest: str = ""
+    memory_status: str = "missing"
+    semantic_review_counts: dict[str, int] = Field(default_factory=dict)
+
+
+def _load_character_tags(story_id: int) -> dict[str, str]:
+    from app.core.database import SessionLocal
+    from app.services.story_service import get_story_bible
+    from app.services.writing_context import character_role_tags
+
+    with SessionLocal() as db:
+        story = db.get(Story, story_id)
+        return character_role_tags(story.character_profiles if story else "", get_story_bible(db, story_id) or {})
 
 
 def _collect_writing_context(story_id: int, chapter_number: int) -> list[dict]:
@@ -110,6 +167,14 @@ def _collect_writing_context(story_id: int, chapter_number: int) -> list[dict]:
     return recent
 
 
+def _load_character_profile_tags(story_id: int) -> dict[str, list[str]]:
+    from app.core.database import SessionLocal
+    from app.services.writing_context import character_profile_tags
+    with SessionLocal() as db:
+        story = db.get(Story, story_id)
+        return character_profile_tags(story.character_profiles if story else "")
+
+
 @chapter_router.get("/{chapter_id}/writing-context", response_model=WritingContextResponse)
 async def chapter_writing_context(
     chapter: Chapter = Depends(get_owned_chapter),
@@ -124,12 +189,16 @@ async def chapter_writing_context(
     from app.services.writing_context import (
         annotate_foreshadowing_age,
         pick_current_characters,
+        chapter_setting,
+        chapter_character_observations,
+        chapter_scene_settings,
     )
 
     # 全书章节 + 全书章节摘要两次全表读（都含正文/长文本）+ 匹配：切章时每章都打
     # 一次这个接口，同步读落在事件循环里就是「每次切章都卡一下」，放线程池。
-    recent = await asyncio.to_thread(
-        _collect_writing_context, chapter.story_id, chapter.chapter_number or 0
+    recent, role_tags = await asyncio.gather(
+        asyncio.to_thread(_collect_writing_context, chapter.story_id, chapter.chapter_number or 0),
+        asyncio.to_thread(_load_character_tags, chapter.story_id),
     )
 
     # 图谱数据（world_state 带 60s 缓存，避免每次切章重复检索）
@@ -141,20 +210,61 @@ async def chapter_writing_context(
     present_names = await memory_facts.get_explicit_chapter_presence(
         chapter.story_id, chapter.chapter_number or 0,
     )
-    characters = pick_current_characters(state.get("characters") or [], present_names)
+    fact = await memory_facts.get_chapter_memory_fact(chapter.story_id, chapter.chapter_number or 0)
+    observations = await memory_facts.get_chapter_observation_entries(
+        chapter.story_id, chapter.chapter_number or 0, fact=fact,
+        content=chapter.novel_content or "", chapter_id=chapter.id,
+    )
+    profile_tags = await asyncio.to_thread(_load_character_profile_tags, chapter.story_id)
+    characters = [dict(character) for character in pick_current_characters(state.get("characters") or [], present_names)]
+    for character in characters:
+        character["role_tag"] = role_tags.get(character["name"], "角色")
+        character["profile_tags"] = profile_tags.get(character["name"], [])
+        character.update(observations.get(character["name"], {}))
+        latest = (character.get("attributes") or {}).get("current_state") or ""
+        character["display_summary"] = str(latest)[:120] + ("…" if len(str(latest)) > 120 else "")
+    from app.services.writing_context import chapter_local_characters
+    local_characters = chapter_local_characters(chapter.novel_content, fact)
+    for local_character in local_characters:
+        local_character.update(observations.get(local_character["name"], {}))
+    characters.extend(local_characters)
     foreshadowing = annotate_foreshadowing_age(
         state.get("foreshadowing") or [],
         chapter.chapter_number or 0,
     )
 
+    from app.services.memory_upgrade import classify_memory
+    from collections import Counter
+    current_digest = hashlib.sha256(html_to_plain(chapter.novel_content).encode()).hexdigest()
     return WritingContextResponse(
         chapter_id=chapter.id,
         chapter_title=chapter.title or f"第{chapter.chapter_number}章",
         recent_chapters=[RecentChapterOut(**r) for r in recent],
         current_characters=[CurrentCharacterOut(**c) for c in characters],
         current_characters_known=present_names is not None,
+        presence_review_needed=bool(fact and fact.presence_review_needed),
         pending_foreshadowing=[PendingForeshadowingOut(**f) for f in foreshadowing],
+        chapter_setting=ChapterSettingOut(**chapter_setting(chapter.novel_content, fact),
+            scenes=[ChapterSceneOut(**scene) for scene in chapter_scene_settings(chapter.novel_content, fact)]),
+        source_digest=current_digest,
+        memory_status=classify_memory(fact.model_dump() if fact else None, current_digest, projected=True),
+        semantic_review_counts=dict(Counter(item.verdict for item in fact.semantic_reviews or [])) if fact else {},
     )
+
+
+@chapter_router.get("/{chapter_id}/extraction-diagnostics")
+async def chapter_extraction_diagnostics(chapter: Chapter = Depends(get_owned_chapter)):
+    from hashlib import sha256
+    from src.db.chapter_fact_store import get_extraction_trace
+    from app.services.writing_context import html_to_plain
+
+    result = await get_extraction_trace(str(chapter.story_id), chapter.chapter_number or 0)
+    if result is None:
+        return {"chapter_id": chapter.id, "status": "not_recorded", "trace": None}
+    current = sha256(html_to_plain(chapter.novel_content).encode()).hexdigest()
+    matches = current == result["source_digest"] == result["trace"].get("source_sha256")
+    return {"chapter_id": chapter.id, "status": "current" if matches else "source_changed",
+            "trace": result["trace"]}
 
 
 class SummarizeRecentRequest(BaseModel):
@@ -310,31 +420,10 @@ class CharacterSnapshotResponse(BaseModel):
     relationships: list[dict] = Field(default_factory=list)
     key_events: list[str] = Field(default_factory=list)
     pending_foreshadowing: list[str] = Field(default_factory=list)
-
-
-def _find_last_appearance(story_id: int, name: str) -> tuple[int | None, str]:
-    """倒序找角色最后一次出场：返回（章号，前后文摘录）。同步函数，只在 to_thread 里调用。"""
-    from app.core.database import SessionLocal
-
-    with SessionLocal() as db:
-        chapters = (
-            db.query(Chapter)
-            .filter(Chapter.story_id == story_id)
-            .order_by(Chapter.chapter_number.desc())
-            .all()
-        )
-        for ch in chapters:
-            plain = _strip_html(ch.novel_content or "")
-            if name in plain:
-                idx = plain.find(name)
-                if idx == -1:
-                    return ch.chapter_number, ""
-                start = max(0, idx - 60)
-                return (
-                    ch.chapter_number,
-                    plain[start:idx + len(name) + 60].replace("\n", " "),
-                )
-    return None, ""
+    author_settings: list[str] = Field(default_factory=list)
+    author_current_state: str = ""
+    chapter_observations: dict = Field(default_factory=dict)
+    chapter_end: int | None = None
 
 
 def _match_character_presence(
@@ -371,15 +460,16 @@ def _match_character_presence(
     return result, current_chapter
 
 
-@router.get("/{story_id}/character-snapshot", response_model=CharacterSnapshotResponse)
+@router.get("/{story_id}/character-snapshot", response_model=CharacterSnapshotResponse, response_model_exclude_unset=True)
 async def character_snapshot(
     story: Story = Depends(get_owned_story),
     name: str = Query(..., min_length=1, max_length=60, description="角色名"),
     db: Session = Depends(get_db),
+    chapter: int | None = Query(default=None, ge=1),
 ):
     """角色现状快照：最后一次出场章节 + 上下文 + 关系 + 关键事件 + 相关伏笔。
 
-    数据全部来自图谱检索（semantic search）+ 章节正文匹配，不消耗额外 LLM。
+    按已同步事实的类型读取，不消耗额外 LLM。
     """
     # 归一化角色名（去首尾空白），避免 " 林晓 " 这类输入查不到
     name = name.strip()
@@ -387,26 +477,8 @@ async def character_snapshot(
         from app.exceptions import BadRequest
         raise BadRequest("角色名不能为空")
 
-    # 最后一次出场：倒序扫全书正文（含 strip 标签，长篇 MB 级 CPU）→ 线程池
-    last_chapter, last_appearance = await asyncio.to_thread(
-        _find_last_appearance, story.id, name
-    )
-
-    relationships = await memory_facts.get_character_relationships(story.id, name)
-    events_search = await memory_facts.search_graph(story.id, f"{name} 事件 经历 遭遇", num_results=10)
-    key_events = [e.get("fact", "") for e in events_search.get("edges", []) if e.get("fact")][:5]
-
-    fs_search = await memory_facts.search_graph(story.id, f"{name} 伏笔 秘密 悬念", num_results=10)
-    pending = [e.get("fact", "") for e in fs_search.get("edges", []) if e.get("fact")][:3]
-
-    return CharacterSnapshotResponse(
-        name=name,
-        last_chapter=last_chapter,
-        last_appearance=last_appearance,
-        relationships=relationships[:10],
-        key_events=key_events,
-        pending_foreshadowing=pending,
-    )
+    return CharacterSnapshotResponse(**await memory_facts.get_character_snapshot(story.id, name,
+        **({"chapter_end": chapter} if isinstance(chapter, int) else {})))
 
 
 class CharacterPresenceItem(BaseModel):

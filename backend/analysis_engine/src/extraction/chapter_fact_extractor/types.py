@@ -7,8 +7,9 @@ class ExtractionMeta:
     original_len: int = 0
     truncated_len: int = 0
     segment_count: int = 1
+    trace: dict | None = None
+    context_digest: str = ""
 
 
 class ExtractionError(Exception):
     """Raised when chapter fact extraction fails after retries."""
-

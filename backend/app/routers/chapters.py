@@ -53,6 +53,19 @@ def _schedule_blueprint_progress(story_id: int) -> None:
         task.close()
         logger.warning("蓝图进度同步调度失败 story=%s: %s", story_id, exc)
 
+
+def _schedule_chapter_facts(story_id: int, chapter_number: int) -> None:
+    """正文提交后同步事实；调度失败由持久 pending 标记供启动恢复。"""
+    from app.core.background import spawn
+    from app.services import memory_facts
+
+    task = memory_facts.sync_chapter_facts(story_id, chapter_number)
+    try:
+        spawn(task, name=f"facts-sync-ch{chapter_number}")
+    except Exception as exc:
+        task.close()
+        logger.warning("写后事实同步调度失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
+
 # 子资源前缀纪律：/api/stories 下的章节子资源挂 story_router；
 # 章条目级（/api/chapters/{id}）留在 router。URL 形状不变。
 story_router = APIRouter(prefix="/api/stories", tags=["chapters"], dependencies=[Depends(get_current_user)])
@@ -312,6 +325,7 @@ def replace_story_chapters(
     result = replace_chapters(db, story.id, payload.q, payload.replacement, mode=payload.mode)
 
     changed = result.pop("changed", [])
+    changed_chapters: list[Chapter] = []
     for item in changed:
         chapter = db.get(Chapter, item["chapter_id"])
         if chapter is None:
@@ -322,11 +336,16 @@ def replace_story_chapters(
         if old_text.strip() and old_text != new_text:
             snapshot_chapter_revision(db, chapter, old_content)
         chapter.novel_content = item["novel_content"]
+        if chapter.facts_content_hash is None and chapter.facts_task_id is None:
+            chapter.facts_content_hash = FACTS_SYNC_PENDING_HASH
+        changed_chapters.append(chapter)
         if not chapter.content_source:
             chapter.content_source = "manual"
     if changed:
         db.commit()
         _schedule_blueprint_progress(story.id)
+        for chapter in changed_chapters:
+            _schedule_chapter_facts(story.id, chapter.chapter_number)
 
     return result
 
@@ -487,15 +506,7 @@ def update_chapter_content(
     # 指纹记账），否则每次自动保存都白掏一次 12~36s 的抽取（2026-09-22 实测
     # 同一章被抽 2~7 次）。同步路由里只能 spawn 出去，不能在请求里 await。
     if chapter.story_id and chapter.chapter_number:
-        from app.core.background import spawn
-        from app.services import memory_facts
-
-        task = memory_facts.sync_chapter_facts(chapter.story_id, chapter.chapter_number)
-        try:
-            spawn(task, name=f"facts-sync-ch{chapter.chapter_number}")
-        except Exception as exc:  # noqa: BLE001 正文已提交，后台同步调度不可误报保存失败
-            task.close()
-            logger.warning("写后事实同步调度失败 story=%s ch=%s: %s", chapter.story_id, chapter.chapter_number, exc)
+        _schedule_chapter_facts(chapter.story_id, chapter.chapter_number)
 
     # utc_now() 返回 aware datetime，isoformat 自带 +00:00 后缀，无需手动拼 'Z'
     # content_version 回给客户端当下一轮的 base_version：commit 前 ORM 钩子已在内存里
@@ -728,8 +739,11 @@ def restore_revision(
             # 恢复是显式重要写入：throttle=False 保证当前内容一定先入快照（去重仍生效）
             snapshot_chapter_revision(db, chapter, old_content, throttle=False)
         chapter.novel_content = rev.novel_content
+        if chapter.facts_content_hash is None and chapter.facts_task_id is None:
+            chapter.facts_content_hash = FACTS_SYNC_PENDING_HASH
         db.commit()
         _schedule_blueprint_progress(chapter.story_id)
+        _schedule_chapter_facts(chapter.story_id, chapter.chapter_number)
 
     # content_version 回给客户端：恢复也是服务端写入，编辑器手里的令牌从这里开始才算新的
     # （不回的话，恢复后第一次自动保存会拿旧令牌撞一次 409 误报）

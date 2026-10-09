@@ -22,7 +22,8 @@ class ScenesMixin:
         loc_freq: _Counter = _Counter()
         for fact in last_n:
             for char in fact.characters:
-                for loc in char.locations_in_chapter:
+                from src.extraction.character_locations import current_locations
+                for loc in current_locations(char):
                     if loc:
                         loc_freq[loc] += 1
 

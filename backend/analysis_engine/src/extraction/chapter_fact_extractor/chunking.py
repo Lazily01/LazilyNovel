@@ -1,18 +1,24 @@
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import json
+import math
 from src.models.chapter_fact import ChapterFact, CharacterFact
+from src.extraction.affect import merge_observations
 _SEGMENT_THRESHOLD_2 = 7000   # >7000 chars -> split into 2 segments
 _SEGMENT_THRESHOLD_3 = 12000  # >12000 chars -> split into 3 segments
-def _split_chapter_text(text: str) -> list[str]:
+def _split_chapter_text(text: str, max_segment_len: int | None = None) -> list[str]:
     """Split long chapter text into segments at paragraph boundaries.
 
-    Returns a list of 1-3 segments depending on text length.
+    Every source character is retained; sparse breaks use bounded hard splits.
     """
     text_len = len(text)
-    if text_len <= _SEGMENT_THRESHOLD_2:
+    limit = max_segment_len or _SEGMENT_THRESHOLD_2
+    if limit <= 0:
+        raise ValueError("max_segment_len must be positive")
+    if text_len <= min(_SEGMENT_THRESHOLD_2, limit):
         return [text]
 
-    num_parts = 3 if text_len > _SEGMENT_THRESHOLD_3 else 2
+    num_parts = max(3 if text_len > _SEGMENT_THRESHOLD_3 else 2,
+                    math.ceil(text_len / limit))
 
     # Find paragraph break points (double newline or single newline)
     breaks: list[int] = []
@@ -32,10 +38,15 @@ def _split_chapter_text(text: str) -> list[str]:
     for part_idx in range(1, num_parts):
         ideal = text_len * part_idx // num_parts
         # Find the paragraph break closest to ideal position
-        best = min(breaks, key=lambda b: abs(b - ideal))
-        segments.append(text[prev:best].strip())
+        candidates = [b + 1 for b in breaks if prev < b + 1 <= prev + limit]
+        best = min(candidates, key=lambda b: abs(b - ideal)) if candidates else min(ideal, prev + limit)
+        segments.append(text[prev:best])
         prev = best
-    segments.append(text[prev:].strip())
+    # Sparse paragraph breaks can leave a large tail; retain every character.
+    while text_len - prev > limit:
+        segments.append(text[prev:prev + limit])
+        prev += limit
+    segments.append(text[prev:])
 
     return [s for s in segments if s]  # remove empty segments
 
@@ -55,20 +66,27 @@ def _merge_chapter_facts(
         for ch in fact.characters:
             if ch.name in char_map:
                 existing = char_map[ch.name]
-                char_map[ch.name] = CharacterFact(
+                # A later paragraph can be a flashback. Only later current states
+                # supersede an established current state from an earlier segment.
+                state = ch if ch.appearance and (
+                    ch.appearance_frame == "current" or existing.appearance_frame != "current"
+                ) else existing
+                char_map[ch.name] = state.model_copy(update=dict(
                     name=ch.name,
                     new_aliases=list(dict.fromkeys(existing.new_aliases + ch.new_aliases)),
-                    appearance=existing.appearance or ch.appearance,
                     abilities_gained=existing.abilities_gained + ch.abilities_gained,
+                    **merge_observations(existing, ch),
+                    location_observations=(None if existing.location_observations is None and ch.location_observations is None
+                                           else [*(existing.location_observations or []), *(ch.location_observations or [])]),
                     locations_in_chapter=list(dict.fromkeys(
                         existing.locations_in_chapter + ch.locations_in_chapter
                     )),
-                )
+                ))
             else:
                 char_map[ch.name] = ch
 
     present_characters = None
-    if any(fact.present_characters is not None for fact in facts):
+    if all(fact.present_characters is not None for fact in facts):
         present_characters = list(dict.fromkeys(
             name for fact in facts for name in (fact.present_characters or [])
         ))
@@ -126,15 +144,25 @@ def _merge_chapter_facts(
             if c.name not in concept_map or (c.definition and len(c.definition) > len(concept_map[c.name].definition)):
                 concept_map[c.name] = c
 
-    # Foreshadowing: deduplicate by name, resolved states win over pending
-    fs_map: dict[str, object] = {}
-    status_rank = {"pending": 0, "paid_off": 1, "dropped": 1}
+    # Distinct source identities/questions must survive same-name segment merges.
+    fs_map: dict[tuple, object] = {}
     for fact in facts:
         for fs in fact.foreshadowing:
-            existing = fs_map.get(fs.name)
-            if existing is None or status_rank.get(fs.status, 0) > status_rank.get(existing.status, 0):
-                fs_map[fs.name] = fs
+            key = (fs.payoff_of or fs.canonical_id, fs.name, fs.status,
+                   fs.content, fs.seed_evidence, fs.payoff_evidence, fs.resolution)
+            fs_map.setdefault(key, fs)
     foreshadowing = list(fs_map.values())
+
+    scene_contexts = None
+    if all(fact.scene_contexts is not None for fact in facts):
+        scene_contexts = []
+        seen_scenes = set()
+        for fact in facts:
+            for scene in fact.scene_contexts or []:
+                key = json.dumps(scene.model_dump(), sort_keys=True, ensure_ascii=False)
+                if key not in seen_scenes:
+                    seen_scenes.add(key)
+                    scene_contexts.append(scene)
 
     # World declarations: deduplicate by (type, key content)
     wd_seen: set[str] = set()
@@ -150,7 +178,10 @@ def _merge_chapter_facts(
         chapter_id=chapter_id,
         novel_id=novel_id,
         characters=list(char_map.values()),
+        local_participants=[value for fact in facts for value in fact.local_participants],
         present_characters=present_characters,
+        presence_review_needed=any(fact.presence_review_needed for fact in facts),
+        scene_contexts=scene_contexts,
         relationships=relationships,
         locations=list(loc_map.values()),
         spatial_relationships=spatial_relationships,

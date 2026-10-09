@@ -1,9 +1,6 @@
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-from src.db.chapter_fact_store import get_all_chapter_facts
 from src.infra.context_budget import get_budget
-from src.models.chapter_fact import ChapterFact
-import logging
-logger = logging.getLogger("src.extraction/context_summary_builder")
+from src.services.entity_aggregator.chapter_facts import _load_chapter_facts
 _ACTIVE_WINDOW = 20
 
 from .ledger import LedgerMixin
@@ -38,24 +35,12 @@ class ContextSummaryBuilder(WorldMixin, LedgerMixin, ScenesMixin):
         sections: list[str] = []
         budget = get_budget()
 
-        # ── Preceding chapter fact aggregation (skip for chapter 1) ──
-        chapter_facts: list[ChapterFact] = []
-        if chapter_num > 1:
-            all_facts = await get_all_chapter_facts(novel_id)
-            if all_facts:
-                preceding = [
-                    f for f in all_facts
-                    if f["fact"]["chapter_id"] < chapter_num
-                ]
-                for row in preceding:
-                    try:
-                        chapter_facts.append(
-                            ChapterFact.model_validate(row["fact"])
-                        )
-                    except Exception as e:
-                        logger.warning("Skipping malformed ChapterFact for chapter %d: %s",
-                                       row.get("chapter_num", "?"), e)
-                        continue
+        # The shared reader uses actual chapter numbers and rejects facts from
+        # edited, excluded or incomplete sources. Chapter 0 contains author
+        # planning seeds and must also be available while extracting chapter 1.
+        chapter_facts = await _load_chapter_facts(
+            novel_id, chapter_end=chapter_num - 1, verified_only=True,
+        )
 
         if chapter_facts:
             # Determine active window
@@ -151,12 +136,14 @@ class ContextSummaryBuilder(WorldMixin, LedgerMixin, ScenesMixin):
                 sections.append("\n".join(lines))
 
             if items:
-                lines = ["### 已知物品"]
+                lines = ["### 已知物品记录（同名不等于同一实物，动作人不等于所有人）"]
                 for name, info in list(items.items())[:item_limit]:
-                    holder = info.get("holder", "未知")
-                    lines.append(
-                        f"- {name} ({info['type']}) — 持有: {holder}"
-                    )
+                    lines.append(f"- {name} ({info['type']})")
+                    for item in info['records']:
+                        people = item['actor'] or '主体未明'
+                        if item['recipient']:
+                            people += f" → {item['recipient']}"
+                        lines.append(f"  第{item['chapter']}章 {item['action']} / {people}：{(item['description'] or '')[:140]}")
                 sections.append("\n".join(lines))
 
         # ── Always inject: world structure + entity dictionary ──
@@ -195,7 +182,12 @@ class ContextSummaryBuilder(WorldMixin, LedgerMixin, ScenesMixin):
         # Pending-foreshadowing ledger: tells the LLM which planted threads are
         # still open so it can mark paid_off when this chapter resolves one.
         # Without this, the LLM cannot recognize cross-chapter resolutions.
-        ledger_section = self._build_foreshadowing_ledger_section(chapter_facts)
+        verified = None
+        if any(f.foreshadowing for f in chapter_facts):
+            from src.services.foreshadowing_service import get_foreshadowing_list
+            verified = await get_foreshadowing_list(novel_id, include_planned=False, chapter_end=chapter_num - 1,
+                verified_only=True)
+        ledger_section = self._build_foreshadowing_ledger_section(chapter_facts, verified=verified)
         if ledger_section:
             sections.append(ledger_section)
 

@@ -49,6 +49,7 @@ async def create_task_if_idle(
     chapter_start: int,
     chapter_end: int,
     force: bool = False,
+    timing_summary: dict | None = None,
 ) -> dict | None:
     """Atomically create a running task, or return the existing active task.
 
@@ -95,6 +96,22 @@ async def create_task_if_idle(
             await session.rollback()
             return dict(row._mapping)
 
+        targets = (timing_summary or {}).get("target_chapters")
+        if targets is not None:
+            if (not isinstance(targets, list) or not targets
+                    or any(type(number) is not int or number <= 0 or not chapter_start <= number <= chapter_end
+                           for number in targets)):
+                raise ValueError("Invalid retry chapter selection")
+            owned_numbers = set((await session.execute(
+                select(AnalyzerChapter.chapter_num).where(
+                    AnalyzerChapter.novel_id == novel_id,
+                    AnalyzerChapter.chapter_num.in_(targets),
+                    AnalyzerChapter.is_excluded.is_(False),
+                )
+            )).scalars())
+            if owned_numbers != set(targets):
+                raise ValueError("Retry chapters no longer belong to this selection")
+
         session.add(
             AnalyzerAnalysisTask(
                 id=task_id,
@@ -103,6 +120,7 @@ async def create_task_if_idle(
                 chapter_start=chapter_start,
                 chapter_end=chapter_end,
                 current_chapter=chapter_start,
+                timing_summary=timing_summary,
             )
         )
         if force:
@@ -121,12 +139,14 @@ async def create_task_if_idle(
         return None
 
 
-async def get_task(task_id: str) -> dict | None:
+async def get_task(task_id: str, *, include_timing: bool = False) -> dict | None:
     """Retrieve a task by ID."""
     async with async_session() as session:
         row = (
             await session.execute(
-                select(*_TASK_COLUMNS_NO_TIMING).where(AnalyzerAnalysisTask.id == task_id)
+                select(*_TASK_COLUMNS_NO_TIMING,
+                    *([AnalyzerAnalysisTask.timing_summary] if include_timing else []))
+                .where(AnalyzerAnalysisTask.id == task_id)
             )
         ).first()
         return dict(row._mapping) if row else None
@@ -149,6 +169,30 @@ async def get_running_task(novel_id: str) -> dict | None:
         return dict(row._mapping) if row else None
 
 
+async def resume_task_if_paused(task_id: str) -> bool:
+    """Claim a paused task once, using the same book lock as new starts."""
+    async with async_session() as session:
+        novel_id = await session.scalar(select(AnalyzerAnalysisTask.novel_id)
+            .where(AnalyzerAnalysisTask.id == task_id))
+        if novel_id is None:
+            return False
+        await session.execute(select(AnalyzerNovel.id)
+            .where(AnalyzerNovel.id == novel_id).with_for_update())
+        other_active = await session.scalar(select(AnalyzerAnalysisTask.id).where(
+            AnalyzerAnalysisTask.novel_id == novel_id,
+            AnalyzerAnalysisTask.id != task_id,
+            AnalyzerAnalysisTask.status.in_(("running", "paused")),
+        ).limit(1))
+        if other_active is not None:
+            return False
+        result = await session.execute(update(AnalyzerAnalysisTask).where(
+            AnalyzerAnalysisTask.id == task_id,
+            AnalyzerAnalysisTask.status == "paused",
+        ).values(status="running", updated_at=func.now()))
+        await session.commit()
+        return result.rowcount > 0
+
+
 async def update_task_status(task_id: str, status: str) -> None:
     """Update task status (running/paused/cancelled/completed)."""
     async with async_session() as session:
@@ -158,6 +202,19 @@ async def update_task_status(task_id: str, status: str) -> None:
             .values(status=status, updated_at=func.now())
         )
         await session.commit()
+
+
+async def finalize_task_if_running(task_id: str, status: str) -> bool:
+    """Publish a terminal result only while the user still wants this task running."""
+    if status not in ("completed", "completed_with_errors"):
+        raise ValueError("Invalid analysis terminal status")
+    async with async_session() as session:
+        result = await session.execute(update(AnalyzerAnalysisTask).where(
+            AnalyzerAnalysisTask.id == task_id,
+            AnalyzerAnalysisTask.status == "running",
+        ).values(status=status, updated_at=func.now()))
+        await session.commit()
+        return result.rowcount > 0
 
 
 async def update_task_progress(task_id: str, current_chapter: int) -> None:
@@ -215,6 +272,22 @@ async def get_failed_chapters(novel_id: str) -> list[dict]:
              "analysis_error": r.analysis_error, "error_type": r.error_type}
             for r in rows
         ]
+
+
+async def get_unfinished_chapters(novel_id: str, chapter_start: int, chapter_end: int) -> list[dict]:
+    """Non-excluded leaves still pending, processing or failed in this range."""
+    async with async_session() as session:
+        rows = (await session.execute(select(
+            AnalyzerChapter.chapter_num, AnalyzerChapter.title, AnalyzerChapter.analysis_status,
+            AnalyzerChapter.analysis_error, AnalyzerChapter.error_type,
+        ).where(
+            AnalyzerChapter.novel_id == novel_id,
+            AnalyzerChapter.chapter_num >= max(1, chapter_start),
+            AnalyzerChapter.chapter_num <= chapter_end,
+            AnalyzerChapter.is_excluded.is_(False),
+            AnalyzerChapter.analysis_status.not_in(("completed", "done")),
+        ).order_by(AnalyzerChapter.chapter_num))).all()
+        return [dict(row._mapping) for row in rows]
 
 
 async def get_chapter_content(novel_id: str, chapter_num: int) -> dict | None:

@@ -262,6 +262,7 @@ def _fix_contains_direction(fact: ChapterFact) -> None:
 
 def _normalize_relation_types(fact: ChapterFact) -> None:
     """Map ad-hoc relation types to the stable vocabulary; drop artifacts."""
+    from src.extraction.chapter_fact_extractor.schema import RELATION_TYPE_VOCABULARY
     kept: list[RelationshipFact] = []
     for rel in fact.relationships:
         rt = rel.relation_type.strip()
@@ -269,6 +270,9 @@ def _normalize_relation_types(fact: ChapterFact) -> None:
         if "/" in rt:
             rt = rt.split("/")[0].strip()
             rel.relation_type = rt
+        if rt in RELATION_TYPE_VOCABULARY:
+            kept.append(rel)
+            continue
         if rt in _RELATION_NORMALIZATION:
             mapped = _RELATION_NORMALIZATION[rt]
             if mapped is None:
@@ -410,6 +414,46 @@ def _validate_world_declarations(fact: ChapterFact) -> None:
     fact.world_declarations = kept
 
 
+def _qualify_kinship_names(fact: ChapterFact, body: str) -> None:
+    """A sourced, uniquely anchored kinship label denotes a real person."""
+    from src.extraction.fact_validator._functions import _is_generic_person
+    from src.extraction.name_references import apply_person_names
+    from src.extraction.diagnostics import record
+
+    roles = {"父亲", "母亲", "爸爸", "妈妈", "继父", "继母", "哥哥", "姐姐", "弟弟", "妹妹",
+             "爷爷", "奶奶", "祖父", "祖母", "叔叔", "舅舅", "姨妈", "姑姑", "妻子", "丈夫"}
+    family_relations = {"父子", "父女", "母子", "母女", "亲子", "亲属", "兄弟", "兄妹",
+                        "姐弟", "姐妹", "叔侄", "姑侄", "祖孙", "继父子", "继父女", "夫妻"}
+    names = {character.name for character in fact.characters}
+    mapping = {}
+    for character in fact.characters:
+        if character.name not in roles:
+            continue
+        anchors = set()
+        for relationship in fact.relationships:
+            if relationship.relation_type not in family_relations or not relationship.evidence.strip():
+                continue
+            if character.name in {"父亲", "爸爸", "继父", "母亲", "妈妈", "继母"} and relationship.relation_type not in {
+                "父子", "父女", "母子", "母女", "亲子", "继父子", "继父女"}:
+                continue  # A spouse is not the child anchor of a parent role.
+            if relationship.evidence.strip() not in body:
+                continue
+            if character.name == relationship.person_a:
+                anchor = relationship.person_b
+            elif character.name == relationship.person_b:
+                anchor = relationship.person_a
+            else:
+                continue
+            if anchor in names and not _is_generic_person(anchor, known_names=names):
+                anchors.add(anchor)
+        if len(anchors) == 1:
+            role = {"爸爸": "父亲", "妈妈": "母亲"}.get(character.name, character.name)
+            mapping[character.name] = f"{next(iter(anchors))}的{role}"
+            record("post.kinship_qualified", name=character.name, canonical=mapping[character.name])
+    if mapping:
+        apply_person_names(fact, mapping)
+
+
 def _filter_generic_persons(fact: ChapterFact) -> None:
     """Drop generic group/role appellations from characters.
 
@@ -438,10 +482,14 @@ def _filter_generic_persons(fact: ChapterFact) -> None:
         )
         is_ranked = bool(_RANKED_ROLE_RE.match(name))
         if (is_pure or is_group) and not is_ranked:
+            from src.extraction.diagnostics import record
+            record("post.character_removed", name=name, reason="generic_role_or_group")
             dropped.append(name)
             continue
         kept.append(c)
     if dropped:
+        from src.extraction.local_participants import preserve_local_participants
+        fact.local_participants = preserve_local_participants(fact, [c for c in fact.characters if c.name in dropped])
         logger.info("Chapter %d: filtered generic persons %r", fact.chapter_id, dropped)
     fact.characters = kept
 
@@ -533,31 +581,12 @@ def _validate_layer_exists(fact: ChapterFact) -> None:
 
 
 def _validate_foreshadowing_semantics(fact: ChapterFact) -> None:
-    """伏笔语义校验：paid_off 的内容不能含'尚未/未揭晓'；伪伏笔过滤。
+    """Status is a sourced identity transition, not a keyword/length guess.
 
-    斗破审查：'药老与萧炎的秘密'内容写'尚未被确认'却标 paid_off（矛盾）；
-    大量日常细节（'药老的自傲'）硬凑成伏笔。
+    The projection and independent payoff review validate the target and
+    answer. Original question text may still say 'unexplained' after payoff.
     """
-    kept = []
-    for fs in fact.foreshadowing:
-        content = fs.content or ""
-        # paid_off 语义自检：内容说"尚未/未揭晓"→ 强制改回 pending
-        if fs.status == "paid_off" and any(
-            kw in content for kw in ("尚未", "未揭晓", "未确认", "未解决", "未收束")
-        ):
-            logger.info(
-                "Chapter %d: foreshadowing %r marked paid_off but content unresolved — reverted to pending",
-                fact.chapter_id, fs.name,
-            )
-            fs.status = "pending"
-        # 伪伏笔：过短内容且无悬念对象（"药老的自傲"类硬凑的）→ 丢弃
-        if fs.status == "pending" and len(content) < 8 and not any(
-            kw in content for kw in ("秘密", "身份", "来历", "真相", "下落", "目的")
-        ):
-            logger.info("Chapter %d: dropped pseudo-foreshadowing %r", fact.chapter_id, fs.name)
-            continue
-        kept.append(fs)
-    fact.foreshadowing = kept
+    fact.foreshadowing = [fs for fs in fact.foreshadowing if fs.name.strip()]
 
 
 def _normalize_concept_categories(fact: ChapterFact) -> None:
@@ -576,6 +605,131 @@ def _normalize_concept_categories(fact: ChapterFact) -> None:
         nc.category = _CATEGORY_NORMALIZATION.get(cat, cat)
 
 
+def _validate_source_evidence(fact: ChapterFact, body: str) -> None:
+    """A generated explanation is not an original quote or a verified setting."""
+    fact.relationships = [rel for rel in fact.relationships
+                          if rel.evidence.strip() and rel.evidence.strip() in body]
+    fact.events = [event for event in fact.events if event.evidence is None
+                   or bool(event.evidence.strip() and event.evidence.strip() in body)]
+    for character in [*fact.characters, *fact.local_participants]:
+        if character.appearance_frame is not None:
+            evidence = character.appearance_evidence.strip()
+            if not evidence or evidence not in body:
+                character.appearance = None
+                character.appearance_evidence = ""
+                character.appearance_frame = "unknown"
+        if character.location_observations is not None:
+            valid_locations = []
+            for observation in character.location_observations:
+                quote = observation.evidence.strip()
+                if not quote or quote not in body:
+                    continue
+                location = re.escape(observation.location)
+                if observation.narrative_frame == "current" and (
+                    re.search(rf"(?:往|朝|向){location}.{{0,5}}方向|(?:还|尚).{{0,8}}(?:才能|才会|就能)到{location}", quote)
+                    or re.search(rf"(?:从来没|从未|没有|未曾).{{0,5}}(?:到|去|进入|下去).{{0,5}}{location}", quote)
+                ):
+                    from src.extraction.diagnostics import record
+                    record("post.character_location_removed", name=character.name,
+                           location=observation.location, reason="destination_or_unvisited_place")
+                    continue
+                valid_locations.append(observation.model_copy(update={"evidence": quote}))
+            character.location_observations = valid_locations
+            from src.extraction.character_locations import current_locations
+            character.locations_in_chapter = current_locations(character)
+        for field in ("emotions", "attitudes"):
+            observations = getattr(character, field)
+            if observations is None:
+                continue
+            kept = []
+            seen = set()
+            for observation in observations:
+                quote = observation.evidence.strip()
+                label = observation.label.strip()
+                from src.extraction.affect import EMOTION_LABELS, ATTITUDE_LABELS
+                vocabulary = EMOTION_LABELS if field == "emotions" else ATTITUDE_LABELS
+                if not quote or quote not in body or label not in vocabulary:
+                    from src.extraction.diagnostics import record
+                    record("post.observation_removed", name=character.name, field=field,
+                           label=label, reason="missing_source_or_not_affect")
+                    character.affect_review_needed = True
+                    continue
+                target = getattr(observation, "target", "")
+                if field == "attitudes" and target not in {c.name for c in [*fact.characters, *fact.local_participants]}:
+                    continue
+                from src.extraction.affect import observation_start
+                start = observation_start(body, observation)
+                key = (label, target, observation.narrative_frame, quote, start)
+                if start is None or key not in seen:
+                    seen.add(key)
+                    kept.append(observation.model_copy(update={"label": label, "evidence": quote, "source_start": start,
+                        "basis": "behavior" if observation.basis == "explicit" and label not in quote else observation.basis}))
+            from src.extraction.affect import order_observations
+            if not order_observations(body, kept):
+                character.affect_review_needed = True
+            setattr(character, field, kept)
+    for location in fact.locations:
+        if location.parent and location.parent_evidence is not None:
+            quote = location.parent_evidence.strip()
+            if not quote or quote not in body:
+                from src.extraction.diagnostics import record
+                record("post.location_parent_removed", name=location.name, parent=location.parent,
+                       reason="parent_not_supported_by_source")
+                location.parent = None
+                location.parent_evidence = ""
+    # The accumulated ledger keeps earlier active questions. A chapter delta
+    # must not reseed them merely because they appeared in the prompt context.
+    fact.foreshadowing = [fs for fs in fact.foreshadowing if (
+        fs.status != "pending" or fs.seed_evidence is None
+        or bool(fs.seed_evidence.strip() and fs.seed_evidence.strip() in body)
+    )]
+    for scene in fact.scene_contexts or []:
+        for field in ("time", "location", "environment"):
+            evidence = getattr(scene, f"{field}_evidence").strip()
+            if not evidence or evidence not in body:
+                setattr(scene, field, "")
+                setattr(scene, f"{field}_evidence", "")
+        if scene.environment and scene.environment not in scene.environment_evidence:
+            from src.extraction.diagnostics import record
+            record("post.scene_environment_removed", value=scene.environment, reason="summary_not_in_supporting_quote")
+            scene.environment = ""
+            scene.environment_evidence = ""
+        # Keep the source's time precision rather than inventing a clock or
+        # treating habitual frequency as a particular scene's timestamp.
+        if scene.time and (
+            scene.time not in scene.time_evidence
+            or scene.time.strip() in {"每天", "天天", "每日", "经常", "总是", "每晚", "通常"}
+        ):
+            scene.time = ""
+            scene.time_evidence = ""
+        if scene.narrative_frame == "current" and scene.time:
+            report = re.search(r"说|告诉|听说|据说|传言|转述", scene.time_evidence)
+            time_at = scene.time_evidence.find(scene.time)
+            if report and time_at >= report.end():
+                before_time = scene.time_evidence[report.end():time_at]
+                if not re.search(r"现在|此刻|当前|此时|已经是|正是|到了", before_time):
+                    from src.extraction.diagnostics import record
+                    record("post.scene_time_removed", time=scene.time, evidence=scene.time_evidence,
+                           reason="reported_time_does_not_prove_present_clock")
+                    scene.time = ""
+                    scene.time_evidence = ""
+        if scene.narrative_frame == "current" and scene.location:
+            quoted = re.escape(scene.location)
+            if re.search(rf"(?:从|离开|告别){quoted}.{{0,12}}(?:回来|返回|回到|离开|赶往)", scene.location_evidence):
+                from src.extraction.diagnostics import record
+                record("post.scene_location_removed", location=scene.location,
+                       reason="origin_is_not_current_destination")
+                scene.location = ""
+                scene.location_evidence = ""
+    if fact.scene_contexts is not None:
+        fact.scene_contexts = [scene for scene in fact.scene_contexts
+                               if scene.time or scene.location or scene.environment]
+
+
+# ── EVENT-PLACE（96-22）与 ITEM（99-1）的确定性守卫 ──
+# 引文里的「看到X的灯光」是远看不是到达；「拉开抽屉看见里头的东西」是出现
+# 不是获得。两条都来自真实人工验收反例，只做结构核验，宁空勿错。
+
 def apply_deterministic_fixes(fact: ChapterFact, chapter_text: str = "") -> ChapterFact:
     """Run all deterministic post-extraction checks. Mutates and returns fact.
 
@@ -586,6 +740,8 @@ def apply_deterministic_fixes(fact: ChapterFact, chapter_text: str = "") -> Chap
     _filter_descriptive_locations(fact)
     if chapter_text:
         _drop_verse_only_locations(fact, chapter_text)
+        _validate_source_evidence(fact, chapter_text)
+        _qualify_kinship_names(fact, chapter_text)
     _filter_generic_persons(fact)
     _filter_spatial_endpoints(fact)
     _fix_contains_direction(fact)

@@ -17,7 +17,6 @@ ID 对齐：analyzer 侧 `novel_id: str` = `str(Story.id)`（主应用 int）；
 """
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-import re
 from typing import Any
 
 from sqlalchemy import func, select
@@ -41,24 +40,10 @@ __all__ = [
     "to_main_story_id",
 ]
 
-_HTML_TAG_RE = re.compile(r"<[^>]+>")
-
-
 def html_to_plain(html: str | None) -> str:
-    """Tiptap HTML 转纯文本：块级标签换行，剥其余标签，解常用实体。"""
-    if not html:
-        return ""
-    text = re.sub(r"</(?:p|div|h[1-6]|li|blockquote)>", "\n", html)
-    text = re.sub(r"<br\s*/?>", "\n", text)
-    text = _HTML_TAG_RE.sub("", text)
-    text = (
-        text.replace("&nbsp;", " ")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", '"')
-        .replace("&amp;", "&")
-    )
-    return re.sub(r"\n{3,}", "\n\n", text).strip()
+    """Tiptap HTML uses the shared source normalizer across both domains."""
+    from shared.plain_text import html_to_plain as canonical_plain
+    return canonical_plain(html)
 
 
 def to_main_story_id(novel_id: str) -> int | None:
@@ -204,6 +189,10 @@ async def _active_endpoint_async(session, kind: str) -> dict[str, Any] | None:
     """async_session 版激活端点查询（引擎异步上下文用）。"""
     from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
 
+    if kind == "text":
+        preferred = await session.run_sync(lambda db: _task_slot_endpoint_sync(db, ("analysis",)))
+        if preferred is not None:
+            return preferred
     kind_enum = LLMEndpointKind.text if kind == "text" else LLMEndpointKind.embedding
     result = await session.execute(
         select(LLMEndpoint)
@@ -232,17 +221,13 @@ async def _active_endpoint_async(session, kind: str) -> dict[str, Any] | None:
 # ─── 同步查询（主应用 SessionLocal；供引擎同步上下文使用）────────
 
 
-def _task_slot_endpoint_sync(db):
-    """任务槽位（agent → write）指向的文本端点；没有或不可用返回 None。
-
-    槽位表 user_task_models(task, endpoint_id) 是主应用「任务分配」面板写下的
-    路由事实；引擎的抽取/检查属于写作链路的下游，跟随它才与写作用同一个模型。
-    """
+def _task_slot_endpoint_sync(db, tasks=("analysis",)):
+    """分析显式指定的文本端点；未指定则由调用方回退激活端点。"""
     try:
         from app.models.task_model import UserTaskModel
         from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
 
-        for task in ("agent", "write", "check"):
+        for task in tasks:
             row = (
                 db.query(UserTaskModel.endpoint_id)
                 .filter(UserTaskModel.task == task)
@@ -283,12 +268,7 @@ def _active_endpoint_sync(db, kind: str) -> dict[str, Any] | None:
 
     单用户本地版，不按 user_id 过滤——取 is_active 的对应类型端点。
 
-    文本类**优先取任务槽位端点**（agent → write，与写作链路的模型路由一致）：
-    2026-09-22 实测激活端点 glm-5.3-flash 不支持关闭思考（400
-    `thinking.type disabled is not supported`），引擎用它做抽取/一致性检查
-    时只能开思考 —— 单章抽取 12 分钟、频繁 300s 超时与「思考吃光预算正文为空」，
-    写后抽取任务卡死还会把整本书的记忆链冻住。任务槽位（deepseek）支持关思考，
-    故引擎跟随槽位；取不到槽位再回退激活端点。
+    文本类优先使用 analysis 槽位；未指定则跟随当前激活文本端点。
     """
     from shared.models.llm_endpoint import LLMEndpoint, LLMEndpointKind
 

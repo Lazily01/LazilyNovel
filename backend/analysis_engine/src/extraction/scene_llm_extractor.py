@@ -7,7 +7,6 @@ import logging
 import os
 from pathlib import Path
 
-from src.infra.anthropic_client import AnthropicClient
 from src.infra.context_budget import get_budget
 from src.infra.llm_client import get_llm_client
 from src.infra.openai_client import OpenAICompatibleClient
@@ -24,7 +23,7 @@ class SceneLLMExtractor:
     def __init__(self, llm=None):
         self.llm = llm or get_llm_client()
         self.system_template = self._load_system_prompt()
-        self._is_cloud = isinstance(self.llm, (OpenAICompatibleClient, AnthropicClient))
+        self._is_cloud = isinstance(self.llm, OpenAICompatibleClient)
 
     @staticmethod
     def _load_system_prompt() -> str:
@@ -66,7 +65,7 @@ class SceneLLMExtractor:
         # 1. Add paragraph markers
         budget = get_budget()
         if len(chapter_text) > budget.scene_max_chapter_len:
-            chapter_text = chapter_text[:budget.scene_max_chapter_len]
+            raise ValueError("章节超过当前模型的场景精修长度预算；请使用完整规则场景或切换更大上下文模型")
 
         marked_text, total_paragraphs = self._add_paragraph_markers(chapter_text)
         if total_paragraphs == 0:
@@ -117,13 +116,16 @@ class SceneLLMExtractor:
         """Parse LLM output and validate/fix scene data."""
         # Try to extract JSON array from response
         scenes_raw = self._extract_json_array(raw_text)
+        if scenes_raw is None or not isinstance(scenes_raw, list):
+            raise ValueError("场景模型未返回可解析的 JSON 数组")
         if not scenes_raw:
-            logger.warning("Failed to parse scene JSON for chapter %d", chapter_num)
             return []
 
         # Validate and fix each scene
         scenes: list[dict] = []
         for i, s in enumerate(scenes_raw):
+            if not isinstance(s, dict):
+                continue
             pr = s.get("paragraph_range", [])
             if not isinstance(pr, list) or len(pr) != 2:
                 continue
@@ -151,7 +153,7 @@ class SceneLLMExtractor:
             scenes.append(scene)
 
         if not scenes:
-            return []
+            raise ValueError("场景模型返回的条目均未通过验证")
 
         # Sort by start paragraph
         scenes.sort(key=lambda sc: sc["paragraph_range"][0])
@@ -198,30 +200,13 @@ class SceneLLMExtractor:
     @staticmethod
     def _extract_json_array(text: str) -> list[dict] | None:
         """Try to extract a JSON array from LLM output."""
-        import re
-
-        # Strip markdown code fences
-        cleaned = re.sub(r"```(?:json)?\s*", "", text)
-        cleaned = cleaned.strip()
-
-        # Try direct parse
+        from src.infra.llm_client import LLMParseError, _extract_json
         try:
-            result = json.loads(cleaned)
-            if isinstance(result, list):
-                return result
-            if isinstance(result, dict) and "scenes" in result:
-                return result["scenes"]
-        except json.JSONDecodeError:
-            pass
-
-        # Try to find JSON array
-        match = re.search(r"\[[\s\S]*\]", cleaned)
-        if match:
-            try:
-                result = json.loads(match.group())
-                if isinstance(result, list):
-                    return result
-            except json.JSONDecodeError:
-                pass
-
+            result = _extract_json(text, allow_repair=False)
+        except LLMParseError:
+            return None
+        if isinstance(result, list):
+            return result
+        if isinstance(result, dict) and isinstance(result.get("scenes"), list):
+            return result["scenes"]
         return None

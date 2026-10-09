@@ -265,12 +265,17 @@ def _infer_type_from_name(name: str) -> str:
 # These are valid unnamed characters that should be disambiguated with
 # their chapter's primary setting location, not filtered out.
 # E.g., "樵夫" → "灵台方寸山·樵夫" to distinguish from other chapters' 樵夫.
-def _is_generic_person(name: str, genre: str | None = None) -> str | None:
+def _is_generic_person(
+    name: str, genre: str | None = None, *, known_names: set[str] | None = None,
+) -> str | None:
     """Check if a person name is generic/invalid.
 
     Genre-aware: fantasy allows 仙人/妖兽 etc.; realistic adds title filtering.
     Returns a reason string if filtered, or None if kept.
     """
+    from src.extraction.local_participants import is_local_reference
+    if is_local_reference(name):
+        return "chapter-local participant, not a permanent person identity"
     # Fantasy whitelist: skip generic check for xianxia character types
     if genre in ("fantasy", "wuxia") and name in _FANTASY_PERSON_WHITELIST:
         return None
@@ -285,6 +290,48 @@ def _is_generic_person(name: str, genre: str | None = None) -> str | None:
     # Realistic/urban: additional title filtering (无姓氏时)
     if genre in ("realistic", "urban") and name in _REALISTIC_TITLE_ADDITIONS:
         return "realistic title without surname"
+
+    _COMMON_SURNAMES = frozenset(
+        "赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜"
+        "戚谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳酆鲍史唐"
+        "费廉岑薛雷贺倪汤滕殷罗毕郝邬安常乐于时傅皮卞齐康伍余元卜顾孟平黄"
+        "和穆萧尹姚邵湛汪祁毛禹狄米贝明臧计伏成戴谈宋茅庞熊纪舒屈项祝董梁"
+        "杜阮蓝闵席季麻强贾路娄危江童颜郭梅盛林刁钟徐邱骆高夏蔡田樊胡凌霍"
+        "虞万支柯昝管卢莫经房裘缪干解应宗丁宣贲邓郁单杭洪包诸左石崔吉钮龚"
+    )
+
+    import re as _re
+
+    if _re.fullmatch(r"(?:老|年轻|年老|中年)(?:妇人|男人|女人|男子|女子|先生)", name):
+        return "generic age/gender reference"
+
+    # 明确人物的亲属引用可作为固定身份，任意外貌/关系描述仍不是姓名。
+    kinship = _re.fullmatch(
+        r"(.+)的(?:[一二三四五六七八九十\d]+)?"
+        r"(?:娘|母亲|父亲|妻子|丈夫|老婆|媳妇|儿子|女儿|爷爷|奶奶|祖父|祖母|"
+        r"外公|外婆|伯父|伯母|叔叔|叔父|婶婶|婶娘|姑姑|姑母|姨妈|姨母|舅舅|舅父|"
+        r"哥哥|姐姐|弟弟|妹妹|哥|姐|弟|妹|叔|伯|舅|姑|姨)", name,
+    )
+    if kinship and known_names and kinship[1] in known_names:
+        if _is_generic_person(kinship[1], genre) is None:
+            return None
+
+    # 张夫人、莱奥塔尔夫人等尊称带有身份；一位夫人、年轻先生等只有描述。
+    for title in ("夫人", "先生"):
+        if not name.endswith(title) or name == title:
+            continue
+        identifier = name[:-len(title)]
+        descriptive = identifier.startswith((
+            "一位", "一个", "某", "那", "这", "年轻", "年老", "中年", "老年",
+            "漂亮", "美丽", "陌生", "瘦弱", "高个", "白发", "黑发", "身穿", "衣着",
+        )) or "的" in identifier
+        if not descriptive and _re.fullmatch(r"[\w·・‧'.’ -]+", identifier):
+            if known_names and identifier in known_names:
+                return None
+            if _is_generic_person(identifier, genre) is None and (
+                identifier[0] in _COMMON_SURNAMES or 3 <= len(identifier) <= 8
+            ):
+                return None
 
     # Descriptive person references: "墨大夫女儿", "韩家二弟", "村长的妻子"
     # These describe a relationship to another character, not a standalone name.
@@ -308,7 +355,6 @@ def _is_generic_person(name: str, genre: str | None = None) -> str | None:
         return "vague collective reference"
 
     # P2: Numeric quantifier + group — "三十六员雷将", "十万天兵", "五百灵官"
-    import re as _re
     if _re.match(r"^[一二三四五六七八九十百千万几数]+.{0,3}[员个名位只匹头条]", name):
         return "quantified group reference"
     # Also: pure numeric prefix + group suffix
@@ -322,14 +368,7 @@ def _is_generic_person(name: str, genre: str | None = None) -> str | None:
         return "department group reference"
 
     # P4: Single Chinese surname alone — "张", "刘", "庞" (1 char, common surname)
-    _COMMON_SURNAMES = frozenset(
-        "赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜"
-        "戚谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳酆鲍史唐"
-        "费廉岑薛雷贺倪汤滕殷罗毕郝邬安常乐于时傅皮卞齐康伍余元卜顾孟平黄"
-        "和穆萧尹姚邵湛汪祁毛禹狄米贝明臧计伏成戴谈宋茅庞熊纪舒屈项祝董梁"
-        "杜阮蓝闵席季麻强贾路娄危江童颜郭梅盛林刁钟徐邱骆高夏蔡田樊胡凌霍"
-        "虞万支柯昝管卢莫经房裘缪干解应宗丁宣贲邓郁单杭洪包诸左石崔吉钮龚"
-    )
+
     if len(name) == 1 and name in _COMMON_SURNAMES:
         return "bare surname (not a character name)"
 
@@ -362,7 +401,13 @@ def _is_generic_person(name: str, genre: str | None = None) -> str | None:
     if is_surname_plus_shi(name):
         return "surname+氏 (generic title for married women)"
 
-    # P9 (v0.71.1): Descriptive long names (n >= 10) — 通常是 LLM 把描述当角色名
+    # 译名/外文姓名的长度不同于中文短名，不能按十字阈值删除真实人物。
+    translated = _re.fullmatch(r"[\w-]+(?:[·・‧][\w-]+)+", name)
+    foreign = _re.fullmatch(r"[A-Za-zÀ-ÖØ-öø-ÿĀ-žА-Яа-яЁё]+(?:[ .'’-][A-Za-zÀ-ÖØ-öø-ÿĀ-žА-Яа-яЁё]+)*\.?", name)
+    if translated or foreign:
+        return None
+
+    # P9: 无姓名结构的长描述仍拦截；不把句子/装束拼成长角色名。
     # 例:"飞东洋游普世感恩行孝黄毛红嘴白鹦哥" (15字)
     if len(name) >= 10:
         return f"descriptive long name ({len(name)} chars)"
@@ -428,4 +473,3 @@ def _clamp_name(name: str) -> str:
     if len(name) > _NAME_MAX_LEN:
         return name[:_NAME_MAX_LEN]
     return name
-

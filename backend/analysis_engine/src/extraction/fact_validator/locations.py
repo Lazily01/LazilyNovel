@@ -235,6 +235,7 @@ class LocationMixin:
                             name=child,
                             type=_infer_type_from_name(child),
                             parent=content.get("parent"),
+                            parent_evidence=decl.narrative_evidence or None,
                             description="",
                         )
                         logger.debug("Auto-adding location from region_division: %s", child)
@@ -312,8 +313,12 @@ class LocationMixin:
         new_characters = []
         for ch in characters:
             new_locs = [rename_map.get(loc, loc) for loc in ch.locations_in_chapter]
-            if new_locs != list(ch.locations_in_chapter):
-                new_characters.append(ch.model_copy(update={"locations_in_chapter": new_locs}))
+            observations = None if ch.location_observations is None else [
+                observation.model_copy(update={"location": rename_map.get(observation.location, observation.location)})
+                for observation in ch.location_observations]
+            if new_locs != list(ch.locations_in_chapter) or observations != ch.location_observations:
+                new_characters.append(ch.model_copy(update={"locations_in_chapter": new_locs,
+                                                            "location_observations": observations}))
             else:
                 new_characters.append(ch)
 
