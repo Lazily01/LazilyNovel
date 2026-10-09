@@ -1,103 +1,169 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { toast } from 'sonner';
 import ApiKeySettingsModal from '../ApiKeySettingsModal';
-import {
-  createLLMEndpoint, fetchMe, getThinkingMode, listLLMEndpoints, testLLMEndpoint,
-} from '../../lib/api';
-import type { LLMEndpoint } from '../../lib/api';
+import { listLLMServices, saveLLMService, getLLMServiceApiKey } from '../../lib/api/llmServices';
+import { testLLMEndpointInline } from '../../lib/api';
 
-vi.mock('../../lib/api', () => ({
-  createLLMEndpoint: vi.fn(),
-  fetchMe: vi.fn(),
-  getThinkingMode: vi.fn(),
-  listLLMEndpoints: vi.fn(),
-  testLLMEndpoint: vi.fn(),
+vi.mock('../../lib/api/llmServices', () => ({
+  listLLMServices: vi.fn(),
+  saveLLMService: vi.fn(),
+  deleteLLMService: vi.fn(),
+  getLLMServiceApiKey: vi.fn(),
 }));
-vi.mock('sonner', () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
+vi.mock('../../lib/api', () => ({
+  fetchMe: vi.fn().mockResolvedValue({}),
+  getThinkingMode: vi.fn().mockResolvedValue({ budget: 0 }),
+  setThinkingMode: vi.fn(),
+  listModels: vi.fn(),
+  testLLMEndpointInline: vi.fn(),
+  runDiagnostics: vi.fn(),
+}));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
-const savedEndpoint: LLMEndpoint = {
-  id: 7,
-  kind: 'text',
-  name: '已保存模型',
-  base_url: 'https://saved.example.com/v1',
-  model: 'saved-model',
+const model = {
+  id: 18,
+  name: 'DeepSeek',
+  model: 'deepseek-v4-flash',
+  kind: 'text' as const,
+  base_url: 'https://example.com/v1',
   is_active: true,
   sort_order: 0,
-  api_key_masked: '****test',
-  created_at: '2026-09-27T00:00:00Z',
-  updated_at: '2026-09-27T00:00:00Z',
+  api_key_masked: '***fake',
+  created_at: '',
+  updated_at: '',
   extraction_mode: 'auto',
-  protocol: 'openai',
+  protocol: 'openai' as const,
   max_output_tokens: null,
   capabilities: null,
 };
+const service = {
+  id: 2,
+  name: '火山',
+  kind: 'text' as const,
+  base_url: 'https://example.com/v1',
+  revision: 1,
+  has_api_key: true,
+  models: [model],
+};
 
-describe('ApiKeySettingsModal endpoint form', () => {
+describe('service-owned models', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(getThinkingMode).mockResolvedValue({ budget: 0 });
-    vi.mocked(listLLMEndpoints).mockResolvedValue([]);
+    localStorage.clear();
+    vi.mocked(listLLMServices).mockResolvedValue([service]);
+    vi.mocked(getLLMServiceApiKey).mockResolvedValue({ api_key: 'sk-plain-secret-key-12345' });
   });
 
-  it('keeps Anthropic template fields and protocol after selecting it', async () => {
+  it('adds a model inside one service and saves stable child IDs', async () => {
+    vi.mocked(saveLLMService).mockResolvedValue(service);
     render(<ApiKeySettingsModal open onClose={vi.fn()} />);
-    await screen.findByRole('button', { name: 'Anthropic Claude' });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Anthropic Claude' }));
-
-    expect(screen.getByLabelText('名称（自定义）*')).toHaveValue('Anthropic Claude');
-    expect(screen.getByLabelText('Base URL*')).toHaveValue('https://api.anthropic.com');
-    expect(screen.getByLabelText('Model（模型名 / Endpoint ID）*')).toHaveValue('claude-sonnet-4-20250514');
-    expect(screen.getByLabelText('接口协议（决定 URL 路径与可用参数，先定它）')).toHaveValue('anthropic');
-    await waitFor(() => {
-      expect(screen.getByLabelText('名称（自定义）*')).toHaveValue('Anthropic Claude');
-    });
-  });
-
-  it('keeps the template after switching from an existing endpoint to new', async () => {
-    vi.mocked(listLLMEndpoints).mockResolvedValue([savedEndpoint]);
-    render(<ApiKeySettingsModal open onClose={vi.fn()} />);
-    await screen.findByText('编辑 · 已保存模型');
-    fireEvent.click(screen.getAllByTitle('新建')[0]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Anthropic Claude' }));
-
-    expect(screen.getByLabelText('Base URL*')).toHaveValue('https://api.anthropic.com');
-    expect(screen.getByLabelText('接口协议（决定 URL 路径与可用参数，先定它）')).toHaveValue('anthropic');
-  });
-
-  it('tests saved endpoint settings, not unsaved field edits', async () => {
-    vi.mocked(listLLMEndpoints).mockResolvedValue([savedEndpoint]);
-    vi.mocked(testLLMEndpoint).mockResolvedValue({ ok: true, message: '连接成功' });
-    render(<ApiKeySettingsModal open onClose={vi.fn()} />);
-    const testButton = await screen.findByRole('button', { name: '测试已保存连接' });
-    expect(testButton).toHaveAttribute('title', expect.stringContaining('表单未保存修改不参与'));
-
-    fireEvent.click(testButton);
-    await waitFor(() => expect(screen.getByText('连接成功')).toBeInTheDocument());
-
-    fireEvent.change(screen.getByLabelText('Base URL*'), {
-      target: { value: 'https://unsaved.example.com/v1' },
-    });
-
-    expect(screen.queryByText('连接成功')).not.toBeInTheDocument();
-    expect(testLLMEndpoint).toHaveBeenCalledWith(7);
-  });
-
-  it('does not report a saved endpoint as failed when only account refresh fails', async () => {
-    vi.mocked(createLLMEndpoint).mockResolvedValue(savedEndpoint);
-    vi.mocked(fetchMe).mockRejectedValue(new Error('account refresh unavailable'));
-    render(<ApiKeySettingsModal open onClose={vi.fn()} />);
-    await screen.findByRole('button', { name: 'Anthropic Claude' });
-    fireEvent.click(screen.getByRole('button', { name: 'Anthropic Claude' }));
-    fireEvent.change(screen.getByLabelText('API Key*'), { target: { value: 'test-key' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
-
-    await waitFor(() => expect(createLLMEndpoint).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('已保存'));
-    expect(toast.error).toHaveBeenCalledWith(
-      '端点已保存，但账号状态刷新失败', expect.any(Object),
+    await screen.findByDisplayValue('deepseek-v4-flash');
+    fireEvent.click(screen.getByRole('button', { name: '添加模型' }));
+    expect(screen.getAllByRole('button', { name: /火山.*个模型/ })).toHaveLength(1);
+    fireEvent.change(screen.getAllByLabelText('模型显示名称')[1], { target: { value: 'Kimi' } });
+    fireEvent.change(screen.getAllByLabelText('模型 ID')[1], { target: { value: 'kimi' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
+    await waitFor(() =>
+      expect(saveLLMService).toHaveBeenCalledWith(
+        2,
+        expect.objectContaining({
+          revision: 1,
+          api_key: undefined,
+          models: [
+            { id: 18, name: 'DeepSeek', model: 'deepseek-v4-flash' },
+            { name: 'Kimi', model: 'kimi' },
+          ],
+        }),
+      ),
     );
-    expect(toast.error).not.toHaveBeenCalledWith('保存失败', expect.anything());
+  });
+
+  it('tests a child using the shared service credential reference', async () => {
+    vi.mocked(testLLMEndpointInline).mockResolvedValue({ ok: true, message: '连接成功' });
+    render(<ApiKeySettingsModal open onClose={vi.fn()} />);
+    await screen.findByDisplayValue('deepseek-v4-flash');
+    fireEvent.click(screen.getByRole('button', { name: '测试' }));
+    await screen.findByText('成功：连接成功');
+    expect(testLLMEndpointInline).toHaveBeenCalledWith(
+      expect.objectContaining({ service_id: 2, model: 'deepseek-v4-flash', api_key: undefined }),
+    );
+  });
+
+  it('collapses the service list without losing the editor', async () => {
+    render(<ApiKeySettingsModal open onClose={vi.fn()} />);
+    await screen.findByDisplayValue('deepseek-v4-flash');
+    fireEvent.click(screen.getByRole('button', { name: '收起服务侧栏' }));
+    expect(screen.getByRole('button', { name: '展开服务侧栏' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByDisplayValue('deepseek-v4-flash')).toBeInTheDocument();
+  });
+
+  it('toggles API key visibility to show decrypted key in plaintext', async () => {
+    render(<ApiKeySettingsModal open onClose={vi.fn()} />);
+    await screen.findByDisplayValue('deepseek-v4-flash');
+
+    const eyeBtn = screen.getByRole('button', { name: '显示密钥' });
+    const keyInput = screen.getByPlaceholderText('已保存 · 留空保持不变') as HTMLInputElement;
+
+    // Initially password masked with dots
+    expect(keyInput.type).toBe('password');
+    expect(keyInput.value).toBe('•'.repeat(88));
+
+    // Click eye button to reveal
+    fireEvent.click(eyeBtn);
+    await waitFor(() => expect(getLLMServiceApiKey).toHaveBeenCalledWith(2));
+
+    // Input switches to plaintext and shows decrypted secret
+    expect(keyInput.type).toBe('text');
+    expect(keyInput.value).toBe('sk-plain-secret-key-12345');
+
+    // Click again to hide
+    const hideBtn = screen.getByRole('button', { name: '隐藏密钥' });
+    fireEvent.click(hideBtn);
+    expect(keyInput.type).toBe('password');
+    expect(keyInput.value).toBe('•'.repeat(88));
+  });
+
+  it('displays custom styled confirmation dialog when discarding unsaved changes', async () => {
+    const onClose = vi.fn();
+    render(<ApiKeySettingsModal open onClose={onClose} />);
+    await screen.findByDisplayValue('deepseek-v4-flash');
+
+    // Make a change
+    fireEvent.change(screen.getByPlaceholderText('例如：火山方舟'), { target: { value: '火山更新版' } });
+
+    // Click close
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Custom confirm dialog appears
+    expect(screen.getByRole('heading', { name: '有未保存的修改' })).toBeInTheDocument();
+    expect(screen.getByText('当前服务配置有未保存的修改，确定要放弃修改吗？')).toBeInTheDocument();
+
+    // Click "继续编辑"
+    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
+    expect(screen.queryByRole('heading', { name: '有未保存的修改' })).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Click close again and choose "确定放弃"
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    fireEvent.click(screen.getByRole('button', { name: '确定放弃' }));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('displays custom styled confirmation dialog when removing an existing model', async () => {
+    render(<ApiKeySettingsModal open onClose={vi.fn()} />);
+    await screen.findByDisplayValue('deepseek-v4-flash');
+
+    // Click remove model
+    fireEvent.click(screen.getByRole('button', { name: '移除模型 DeepSeek' }));
+
+    // Custom confirm dialog appears
+    expect(screen.getByText('移除模型')).toBeInTheDocument();
+    expect(screen.getByText(/确定要从该服务移除模型「DeepSeek」吗/)).toBeInTheDocument();
+
+    // Confirm removal
+    fireEvent.click(screen.getByRole('button', { name: '确认移除' }));
+    expect(screen.queryByDisplayValue('deepseek-v4-flash')).not.toBeInTheDocument();
   });
 });
+

@@ -1,5 +1,5 @@
 /**
- * 消息气泡：用户纸签 / AI 朱批眉批。
+ * 消息气泡：用户纸签 / 懒懒正文回复。
  * 从 AssistantChatPanel 拆出：纯渲染组件，不含业务状态。
  */
 import { Loader2, Quote } from 'lucide-react';
@@ -19,12 +19,12 @@ export default function MessageBubble({ msg, sending, toolStatus }: MessageBubbl
   const isUser = msg.role === 'user';
   const streaming = Boolean(sending && msg.id < 0);
   return (
-    <div className={`animate-message-in ${isUser ? 'flex justify-end' : 'block'}`}>
-      {/* 用户：纸签；AI：朱批眉批 */}
+    <div className={`${msg.id < 0 ? 'animate-message-in ' : ''}${isUser ? 'flex justify-end' : 'block'}`}>
+      {/* 用户纸签与暖白回复卡，流式占位也保留卡片。 */}
       <div className={isUser ? 'wp2-msg-user max-w-[86%]' : 'wp2-msg-ai'}>
-        {!isUser && <div className="wp2-msg-who">副笔 · 朱批</div>}
+        {!isUser && <div className="wp2-msg-who"><img src="/assets/ip/popups/panda-welcome.png" alt="" />懒懒</div>}
         {msg.quote && (
-          <div className="mb-1.5 rounded-md border border-[var(--c-brand-soft)] bg-[var(--c-brand-faint)] px-2 py-1 text-[10px] leading-snug text-[var(--c-text-soft)]">
+          <div className="wp2-msg-quote">
             <div className="mb-0.5 flex items-center gap-1 text-[var(--c-brand)]">
               <Quote size={9} />
               <span className="font-semibold">引用</span>
@@ -38,7 +38,7 @@ export default function MessageBubble({ msg, sending, toolStatus }: MessageBubbl
             </div>
           </div>
         )}
-        <div className={isUser ? 'whitespace-pre-wrap text-[12px] leading-6' : undefined}>
+        <div className={isUser ? 'wp2-msg-user-text whitespace-pre-wrap' : undefined}>
           {isUser ? (
             msg.content
           ) : !streaming || msg.content.trim() ? (
@@ -59,10 +59,6 @@ export default function MessageBubble({ msg, sending, toolStatus }: MessageBubbl
             )
           )}
         </div>
-        {/* 正文落定后盖一枚「副笔」印；流式中不盖 */}
-        {!isUser && !streaming && msg.content.trim() && (
-          <span className="wp2-msg-stamp">副笔</span>
-        )}
       </div>
       {/* 已有正文后又开始工具调用（如写完落库）：卡片下方追加状态行 */}
       {!isUser && streaming && toolStatus && msg.content.trim() && (

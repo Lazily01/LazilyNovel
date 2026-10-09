@@ -17,10 +17,11 @@ import {
   Check,
   ChevronDown,
   FilePlus,
-  History,
+  Flame,
   ListTree,
   Loader2,
   Plus,
+  Pencil,
   Quote,
   ShieldCheck,
   Target,
@@ -43,8 +44,6 @@ import { listChapters, type Chapter } from '../../lib/api/chapters';
 import { getOutline, type OutlineNode } from '../../lib/api/outlines';
 import StyleTemplateModal from './StyleTemplateModal';
 import ComposerBar from './assistant/ComposerBar';
-import WorkflowPresetModal from './WorkflowPresetModal';
-import ElementToolboxModal from './ElementToolboxModal';
 import MessageBubble from './assistant/MessageBubble';
 import OutlineModal from './assistant/OutlineModal';
 import { useChatSend } from './assistant/useChatSend';
@@ -116,6 +115,7 @@ export default function AssistantChatPanel({
   const [resumeNonce, setResumeNonce] = useState(0);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [input, setInput] = useState('');
+  const [selectedModelLabel, setSelectedModelLabel] = useState<string | null>(null);
   const [activeQuote, setActiveQuote] = useState<ChatQuote | null>(null);
   const [loading, setLoading] = useState(true);
   const [convListOpen, setConvListOpen] = useState(false);
@@ -131,21 +131,6 @@ export default function AssistantChatPanel({
   } | null>(null);
   // 风格模板弹窗
   const [styleModalOpen, setStyleModalOpen] = useState(false);
-  const [workflowModalOpen, setWorkflowModalOpen] = useState(false);
-  const [toolboxOpen, setToolboxOpen] = useState(false);
-  // 要素生成器的题材提示（书名/人名要贴题材才可用，不能用通用款）
-  const [storyHint, setStoryHint] = useState('');
-  useEffect(() => {
-    let cancelled = false;
-    void import('../../lib/api/stories').then(({ getStory }) =>
-      getStory(storyId).then((st) => {
-        if (cancelled) return;
-        const bits = [st.genre, st.title, (st.description || '').slice(0, 80)].filter(Boolean);
-        setStoryHint(bits.join('｜'));
-      }).catch(() => {}),
-    );
-    return () => { cancelled = true; };
-  }, [storyId]);
   // 当前风格模板名（选中后按钮展示）；挂载时若已有应用的模板，拉一次名字补上
   const [styleTemplateName, setStyleTemplateName] = useState<string | null>(null);
   useEffect(() => {
@@ -181,8 +166,24 @@ export default function AssistantChatPanel({
     autoSendRef.current = autoSend;
   }
 
+  const [conversationModels, setConversationModels] = useState<Record<string, number>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('lazily.conversation-models') ?? '{}');
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+      return Object.fromEntries(Object.entries(saved).filter(([, value]) => typeof value === 'number' && Number.isInteger(value) && value > 0)) as Record<string, number>;
+    } catch { return {}; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('lazily.conversation-models', JSON.stringify(conversationModels)); }
+    catch { toast.error('模型选择未能保存到本机，刷新后需重新选择'); }
+  }, [conversationModels]);
+  const modelKey = `${storyId}:${activeConvId ?? 'new'}`;
+  const modelSelectionRef = useRef<number | undefined>(undefined);
+  modelSelectionRef.current = conversationModels[modelKey];
+
   // 发送/流式核心：SSE 接收、工具过程、撤销、兜底保存
   const chat = useChatSend({
+    getEndpointId: () => modelSelectionRef.current,
     storyId,
     getChapterContent,
     currentChapterId,
@@ -193,10 +194,19 @@ export default function AssistantChatPanel({
     onChaptersChanged,
     setMessages,
     setConversations,
-    setActiveConvId,
+    setActiveConvId: (next) => {
+      if (typeof next === 'number' && activeConvId === null && modelSelectionRef.current !== undefined) {
+        const selected = modelSelectionRef.current;
+        setConversationModels(prev => ({...prev, [`${storyId}:${next}`]: selected}));
+      }
+      setActiveConvId(next);
+    },
     getActiveConvId: () => activeConvId,
     getQuote: () => activeQuote,
     onQuoteSent: () => setActiveQuote(null),
+    onMessageAccepted: (content) => {
+      setInput((draft) => draft.trim() === content ? '' : draft);
+    },
   });
   const { sending, toolStatus, toolSteps, artifacts, reset: resetChat } = chat;
   const resumeChatRef = useRef(chat.resume);
@@ -385,6 +395,13 @@ export default function AssistantChatPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      <div className="wp2-chat-context">
+        <span>{currentChapterNumber != null ? `当前章节：第 ${currentChapterNumber} 章` : '当前作品对话'}</span>
+        <span className="wp2-chat-model-badge" title={selectedModelLabel ?? '尚未配置文本模型'}>
+          {selectedModelLabel ? <i aria-hidden="true" /> : null}
+          <span>{selectedModelLabel ?? '未配置模型'}</span>
+        </span>
+      </div>
       <div className="wp2-chat-bar">
         <div className="relative flex-1 min-w-0">
           <button
@@ -394,8 +411,7 @@ export default function AssistantChatPanel({
             className="wp2-chat-bar-btn max-w-full"
             title="切换对话"
           >
-            <History size={14} className="shrink-0 text-[var(--c-brand)]" />
-            <span className="truncate text-[11px] font-semibold">{shortTitle(activeTitle, 12)}</span>
+            <span className="truncate">{shortTitle(activeTitle, 12)}</span>
             <ChevronDown size={13} className={`shrink-0 opacity-50 transition-transform ${convListOpen ? 'rotate-180' : ''}`} />
           </button>
           {convListOpen && (
@@ -442,24 +458,24 @@ export default function AssistantChatPanel({
           <button
             onClick={() => void openOutline()}
             title="查看大纲"
+            aria-label="查看大纲"
             className="wp2-chat-bar-btn"
           >
             <ListTree size={14} />
-            大纲
           </button>
           <button
             onClick={handleNewConversation}
             title="新对话"
+            aria-label="新对话"
             className="wp2-chat-bar-btn new"
           >
             <Plus size={14} />
-            新对话
           </button>
         </div>
       </div>
 
       {/* 消息列表 */}
-      <div ref={scrollerRef} onScroll={handleScrollerScroll} className="flex-1 space-y-6 overflow-y-auto px-4 py-5">
+      <div ref={scrollerRef} onScroll={handleScrollerScroll} className="wp2-chat-messages" aria-label="懒懒对话记录">
         {/* 工件置顶条：最近的章节产物钉在流之上，不随对话冲走 */}
         {(() => {
           const pinned = [...artifacts].reverse().find((a) => a.kind === 'chapter');
@@ -490,7 +506,7 @@ export default function AssistantChatPanel({
               <img src="/icons/lazily-panda-brown-full.png" alt="" className="mb-3 ml-1 w-40 object-contain" />
               <div className="font-display text-[18px] font-bold text-[var(--c-text)]">把稿子交给我，你去躺会儿</div>
               <div className="mt-1.5 text-[11px] leading-5 text-[var(--c-text-mute)]">
-                副笔已读完本书记忆{currentChapterNumber != null ? `，正看着第 ${currentChapterNumber} 章` : ''}。
+                可以讨论剧情，或选中正文提问{currentChapterNumber != null ? `。当前是第 ${currentChapterNumber} 章` : ''}。
               </div>
             </div>
             <div className="space-y-1">
@@ -613,6 +629,7 @@ export default function AssistantChatPanel({
                       生成了 {a.text.length} 字正文，还没有入库
                     </span>
                     <span className="mt-0.5 block line-clamp-2 text-[10px] leading-5 text-[var(--c-text-mute)]">
+                      {a.reason ? `${a.reason} ` : ''}
                       {a.text.slice(0, 120)}…
                     </span>
                     <span className="mt-1.5 flex flex-wrap gap-1.5">
@@ -678,6 +695,20 @@ export default function AssistantChatPanel({
         )}
       </div>
 
+      {messages.length > 0 && (
+        <div className="wp2-chat-quick" aria-label="快捷提问">
+          {[
+            { icon: Flame, label: '增强压迫感', question: '帮我分析当前章节的压迫感，并提出具体的改进建议，先不要改写正文。' },
+            { icon: Pencil, label: '丰富人物细节', question: '帮我分析当前章节的人物塑造，提出符合角色设定的动作和对话细节，先不要改写正文。' },
+            { icon: ShieldCheck, label: '校验时间线', question: '检查当前章节与前文的时间线衔接，指出有证据的冲突，先不要改写正文。' },
+          ].map(({ icon: Icon, label, question }) => (
+            <button key={label} type="button" disabled={sending} onClick={() => { setInput(question); inputRef.current?.focus(); }}>
+              <Icon size={12} aria-hidden="true" />{label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* 自动开写兜底：两次都没写出第 1 章正文时，给作者一条能自己走通的路 */}
       {autoWriteStuck && !sending && (
         <div className="mx-3 mb-2 flex shrink-0 items-start gap-2 rounded-lg border border-[var(--c-warn-line,#e6c07b)] bg-[var(--c-warn-faint,#fdf6e8)] px-3 py-2">
@@ -728,6 +759,9 @@ export default function AssistantChatPanel({
       )}
 
       <ComposerBar
+        onModelLabelChange={setSelectedModelLabel}
+        modelEndpointId={conversationModels[modelKey] ?? null}
+        onModelEndpointChange={id => setConversationModels(prev => { const next = {...prev}; if (id !== null) next[modelKey] = id; else delete next[modelKey]; return next; })}
         ref={inputRef}
         input={input}
         onInputChange={setInput}
@@ -737,25 +771,8 @@ export default function AssistantChatPanel({
         hasQuote={Boolean(activeQuote)}
         styleTemplateName={styleTemplateName}
         onOpenStyle={() => setStyleModalOpen(true)}
-        onOpenWorkflow={() => setWorkflowModalOpen(true)}
-        onOpenToolbox={() => setToolboxOpen(true)}
         onKeyDown={onKeyDown}
       />
-
-      {toolboxOpen && (
-        <ElementToolboxModal
-          storyHint={storyHint}
-          onInsert={(text) => setInput((prev) => (prev ? `${prev}\n${text}` : text))}
-          onClose={() => setToolboxOpen(false)}
-        />
-      )}
-
-      {workflowModalOpen && (
-        <WorkflowPresetModal
-          onPick={(content) => void send(content)}
-          onClose={() => setWorkflowModalOpen(false)}
-        />
-      )}
 
       {/* 大纲弹窗：卷分组 + 章节号 + 已写/未写状态 */}
       {outlineOpen && (

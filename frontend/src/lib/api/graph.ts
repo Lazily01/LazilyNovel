@@ -17,6 +17,8 @@ export interface GraphStatus {
   total_entities: number;
   edge_count: number;
   synced_chapter_numbers: number[];
+  /** Current source-validated fact payload, including same-chapter corrections. */
+  memory_revision?: string;
   /** 分析引擎正在抽取（世界观/记忆同步进行中；仅真 running，暂停不算） */
   analyzing: boolean;
   /** 当前任务状态：running / paused / null */
@@ -149,14 +151,34 @@ export interface MemoryFactCorrection {
   kind: string;
   key: string;
   corrected_text: string;
+  scope?: 'legacy' | 'chapter' | 'story';
+  field?: 'state' | 'profile' | 'emotion' | 'attitude' | 'foreshadowing';
+  target?: string;
+  operation?: 'replace' | 'clear';
+  chapter_id?: number;
+  chapter_number?: number;
+  source_digest?: string;
+  status?: 'active' | 'source_changed';
+  author_note?: string;
 }
 
-export function listMemoryFacts(storyId: number): Promise<{
+export function listMemoryFacts(storyId: number, chapter?: number | null): Promise<{
   characters: MemoryFact[];
   foreshadowing: (MemoryFact & { uuid: string; status: string })[];
   corrections: MemoryFactCorrection[];
 }> {
-  return request(`/api/stories/${storyId}/memory-facts`);
+  return request(`/api/stories/${storyId}/memory-facts${chapter ? `?chapter=${chapter}` : ''}`);
+}
+
+export interface MemoryCorrectionOptions {
+  scope: 'chapter' | 'story';
+  field: 'state' | 'profile' | 'emotion' | 'attitude' | 'foreshadowing';
+  chapter_id?: number;
+  target?: string;
+  operation?: 'replace' | 'clear';
+  author_note?: string;
+  expected_source_digest?: string;
+  supersedes_id?: number;
 }
 
 export function saveMemoryCorrection(
@@ -164,15 +186,50 @@ export function saveMemoryCorrection(
   kind: 'character' | 'foreshadowing',
   key: string,
   correctedText: string,
-): Promise<{ ok?: boolean; override_id?: number }> {
+  options?: MemoryCorrectionOptions,
+): Promise<{ ok?: boolean; override_id?: number; correction_id?: number }> {
   return request(`/api/stories/${storyId}/memory-corrections`, {
     method: 'PUT',
-    body: { kind, key, corrected_text: correctedText },
+    body: { kind, key, corrected_text: correctedText, ...options },
   });
 }
 
 export function deleteMemoryCorrection(storyId: number, overrideId: number): Promise<{ ok: boolean }> {
   return request(`/api/stories/${storyId}/memory-corrections/${overrideId}`, { method: 'DELETE' });
+}
+
+export interface MemoryUpgradePlan {
+  chapters: { chapter_id: number; chapter_number: number; title: string; status: string; needs_upgrade: boolean; source_digest: string }[];
+  upgrade_count: number;
+  active_task: { task_id: string; status: string; current_chapter: number } | null;
+}
+export interface MemoryRevision {
+  id: number;
+  kind: 'backup' | 'candidate';
+  source_digest: string;
+  created_at: string;
+  origin_task_id?: string;
+}
+export function getMemoryUpgradePlan(storyId: number): Promise<MemoryUpgradePlan> {
+  return request(`/api/stories/${storyId}/memory-upgrade`);
+}
+export function startMemoryUpgrade(storyId: number, chapterIds?: number[]): Promise<{ started: boolean; task_id?: string; total: number; message?: string }> {
+  return request(`/api/stories/${storyId}/memory-upgrade`, { method: 'POST', body: { chapter_ids: chapterIds ?? null } });
+}
+export function getMemoryUpgradeTask(taskId: string): Promise<{ id: string; status: string; current_chapter: number; chapter_start: number; chapter_end: number; timing_summary?: { target_chapters?: number[]; errors?: unknown[] } }> {
+  return request(`/api/analysis/tasks/${taskId}`);
+}
+export function listMemoryRevisions(storyId: number, chapter: number): Promise<{ revisions: MemoryRevision[] }> {
+  return request(`/api/stories/${storyId}/memory-revisions?chapter=${chapter}`);
+}
+export function getMemoryRevision(storyId: number, revisionId: number): Promise<{ snapshot_json: { fact_json: unknown; llm_model?: string }; source_digest: string; kind: string }> {
+  return request(`/api/stories/${storyId}/memory-revisions/${revisionId}`);
+}
+export function restoreMemoryRevision(storyId: number, revisionId: number): Promise<{ restored: boolean; legacy: boolean }> {
+  return request(`/api/stories/${storyId}/memory-revisions/${revisionId}/restore`, { method: 'POST' });
+}
+export function resumeMemoryUpgrade(storyId: number): Promise<{ ok?: boolean; message?: string }> {
+  return request(`/api/stories/${storyId}/resume-graph-build`, { method: 'POST' });
 }
 
 // ─── 异步任务 ────────────────────────────────────────

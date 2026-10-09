@@ -39,4 +39,4 @@ export type ChatArtifact =
       chapterNumber: number;
     }
   | { id: number; kind: 'report'; name: string; score: number | null; report: string }
-  | { id: number; kind: 'draft'; text: string };
+  | { id: number; kind: 'draft'; text: string; targetChapterNumber?: number; reason?: string };

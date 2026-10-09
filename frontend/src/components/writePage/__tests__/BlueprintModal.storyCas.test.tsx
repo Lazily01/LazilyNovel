@@ -42,12 +42,12 @@ describe('BlueprintModal single-chapter story save', () => {
       .mockRejectedValueOnce(new ApiError(409, 'CONFLICT', '蓝图已更新'))
       .mockResolvedValueOnce({ ok: true, version: 4 });
 
-    const { container } = render(
+    render(
       <BlueprintModal open storyId={131} chapterNumber={1} onClose={vi.fn()} onOpenWorld={vi.fn()} />,
     );
     fireEvent.click(await screen.findByTitle('第1章 开篇'));
     fireEvent.click(screen.getByRole('button', { name: '✎ 改写' }));
-    const editor = container.querySelector('.bp-brief-edit textarea') as HTMLTextAreaElement;
+    const editor = screen.getByRole('textbox') as HTMLTextAreaElement;
     fireEvent.change(editor, { target: { value: '我的未保存草稿' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 

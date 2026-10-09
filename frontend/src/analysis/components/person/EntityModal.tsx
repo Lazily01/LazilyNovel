@@ -23,6 +23,7 @@
  *   与人物工作台/势力页同一套渲染），点节点可平滑居中。
  */
 import { useEffect, useMemo, useState } from "react"
+import AppModal from "../../../components/shared/AppModal"
 import { useNavigate } from "react-router-dom"
 import { ChevronLeft, GitFork, History, MapPin, Network, Package, User, X } from "lucide-react"
 import { fetchEntityProfile } from "@/api/client"
@@ -197,13 +198,7 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
     }
   }, [profile, novelId, currentType])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose()
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [onClose])
+
 
   /** 切换到另一个实体（人物↔地点/物品/组织均可） */
   const openEntity = (n: string, t: EntityModalTarget["type"]) => {
@@ -300,20 +295,7 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
   const nonPerson = profile && !isPerson ? (profile as LocationProfile | ItemProfile | OrgProfile) : null
 
   return (
-    <div
-      className="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6"
-      style={{ background: "rgb(35 33 29 / 0.4)", backdropFilter: "blur(5px)" }}
-      onClick={onClose}
-    >
-      <div
-        // 高度自适应：原来是 h-full（永远撑满 92vh），内容只有一块时底部三分之二是空白。
-        // 现在改成「内容决定高度，max-h 封顶」—— 内容多时照旧滚动，内容少时不再空。
-        className="pm-modal flex w-full max-w-[980px] max-h-[92vh] flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-label={`${TYPE_LABEL[currentType]} · ${current}`}
-      >
+    <AppModal onClose={onClose} size="4xl" className="pm-modal popup-entity" ariaLabel={`${TYPE_LABEL[currentType]} · ${current}`}>
         {/* 头部 */}
         <div className="pm-head">
           <div className="flex min-w-0 items-center gap-3">
@@ -696,8 +678,7 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
             </>
           )}
         </div>
-      </div>
-    </div>
+    </AppModal>
   )
 }
 

@@ -202,3 +202,12 @@
 }
 .stm-ft-note { font-size: 11px; color: var(--c-text-mute); letter-spacing: 0.02em; line-height: 1.6; }
 .stm-ft-note b { color: var(--c-text-soft); font-weight: 600; }
+
+/* 共用固定页脚，只有模板内容滚动。 */
+.stm-modal .app-modal-content { display: flex; flex-direction: column; overflow: hidden; max-height: 520px; }
+.stm-modal .stm-tabs { flex-shrink: 0; }
+.stm-modal .stm-bd { flex: 1; min-height: 0; }
+.stm-modal .app-modal-footer .stm-ft { border: 0; padding: 0; background: transparent; }
+.stm-modal .stm-tab.on, .stm-modal .stm-tab.on .stm-num { color: var(--popup-accent); border-color: var(--popup-accent); }
+.stm-modal .stm-btn.primary { background: var(--popup-accent); border-color: var(--popup-accent); color: #fff; }
+.stm-modal .stm-tpl.on { border-color: var(--popup-accent); background: var(--popup-accent-soft); }

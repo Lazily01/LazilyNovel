@@ -4,8 +4,11 @@
  * 封面/重命名/导出/删除等行为全部向上抛事件，状态由 useStoryShelf 管理。
  * 样式层：write-hub-v2.css（由 WriteHubPage 引入）。
  */
-import { useEffect, useRef, useState } from 'react';
-import { Download, FileText, FileType, ImagePlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { DropdownMenu } from 'radix-ui';
+import '../shared/app-modal.css';
+import AppModal from '../shared/AppModal';
+import { Download, FileText, FileType, ImagePlus, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { type Story } from '../../lib/api';
 import { mangaThumbUrl } from '../../lib/api/manga';
 
@@ -92,19 +95,6 @@ interface ManuscriptFileProps {
 
 function ManuscriptFile({ story, index, onClick, onAction, exporting }: ManuscriptFileProps) {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  // 点击外部关闭导出菜单
-  useEffect(() => {
-    if (!exportMenuOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setExportMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [exportMenuOpen]);
 
   return (
     <article
@@ -152,54 +142,20 @@ function ManuscriptFile({ story, index, onClick, onAction, exporting }: Manuscri
         <button className="wr2-tool edit" onClick={(e) => { e.stopPropagation(); onAction('edit'); }} title="重命名" aria-label="重命名">
           <Pencil size={13} />
         </button>
-        <div className="relative" ref={menuRef}>
-          <button
-            className="wr2-tool export"
-            onClick={(e) => {
-              e.stopPropagation();
-              setExportMenuOpen(!exportMenuOpen);
-            }}
-            disabled={exporting}
-            title="导出"
-            aria-label="导出"
-          >
-            {exporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
-          </button>
-          {exportMenuOpen && (
-            <div className="wr2-menu">
-              <button
-                className="wr2-menu-item"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setExportMenuOpen(false);
-                  onAction('export-md');
-                }}
-              >
-                <FileText size={12} /> Markdown (.md)
-              </button>
-              <button
-                className="wr2-menu-item"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setExportMenuOpen(false);
-                  onAction('export-txt');
-                }}
-              >
-                <FileType size={12} /> 纯文本 (.txt)
-              </button>
-              <button
-                className="wr2-menu-item"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setExportMenuOpen(false);
-                  onAction('export');
-                }}
-              >
-                <Download size={12} /> 备份包 (.zip)
-              </button>
-            </div>
-          )}
-        </div>
+        <DropdownMenu.Root open={exportMenuOpen} onOpenChange={setExportMenuOpen} modal={false}>
+          <DropdownMenu.Trigger asChild>
+            <button className="wr2-tool export" onClick={(e) => e.stopPropagation()} disabled={exporting} title="导出" aria-label="导出">
+              {exporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+            </button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content className="popup-export-menu" align="end" sideOffset={8} onClick={(e) => e.stopPropagation()} aria-label="导出作品" aria-labelledby={undefined}>
+              <DropdownMenu.Item className="popup-menu-item" onSelect={() => onAction('export-md')}><FileText size={14} />Markdown (.md)</DropdownMenu.Item>
+              <DropdownMenu.Item className="popup-menu-item" onSelect={() => onAction('export-txt')}><FileType size={14} />纯文本 (.txt)</DropdownMenu.Item>
+              <DropdownMenu.Item className="popup-menu-item" onSelect={() => onAction('export')}><Download size={14} />备份包 (.zip)</DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
         <button className="wr2-tool danger" onClick={(e) => { e.stopPropagation(); onAction('delete'); }} title="删除作品" aria-label="删除作品">
           <Trash2 size={12} />
         </button>
@@ -239,27 +195,15 @@ export function EditTitleModal({
   };
 
   return (
-    <div
-      className="hwz-overlay"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <AppModal title="编辑作品信息" description="修改书名与简介，正文和章节会保留。" onClose={onClose} size="sm" className="popup-edit-title"
+      footer={<div className="flex justify-end gap-2"><button className="popup-secondary" onClick={onClose}>取消</button><button className="popup-primary" disabled={!title.trim()} onClick={handleSubmit}>保存</button></div>}
     >
-      <div className="hwz-panel" style={{ maxWidth: 440 }}>
-        <div className="hwz-head">
-          <div>
-            <div className="hwz-step">案卷 · 修改著录</div>
-            <div className="t">编辑作品信息</div>
-          </div>
-          <button className="hwz-x" onClick={onClose} aria-label="关闭">
-            <X size={14} />
-          </button>
-        </div>
         <div className="hwz-body">
           <div className="wr2-fields">
             <div>
-              <label className="hwz-label">书名</label>
+              <label htmlFor="edit-story-title" className="hwz-label">书名</label>
               <input
+                id="edit-story-title"
                 className="wr2-input"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
@@ -268,8 +212,9 @@ export function EditTitleModal({
               />
             </div>
             <div>
-              <label className="hwz-label">简介</label>
+              <label htmlFor="edit-story-description" className="hwz-label">简介</label>
               <textarea
+                id="edit-story-description"
                 className="wr2-input"
                 value={desc}
                 onChange={(e) => setDesc(e.target.value)}
@@ -278,13 +223,6 @@ export function EditTitleModal({
             </div>
           </div>
         </div>
-        <div className="hwz-foot">
-          <div className="flex justify-end gap-2">
-            <button className="hv2-ghost text-xs" onClick={onClose}>取消</button>
-            <button className="hv2-cta text-xs" style={{ width: 'auto' }} onClick={handleSubmit}>保存</button>
-          </div>
-        </div>
-      </div>
-    </div>
+    </AppModal>
   );
 }

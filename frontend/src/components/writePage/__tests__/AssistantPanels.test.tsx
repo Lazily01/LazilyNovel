@@ -37,7 +37,7 @@ describe('RightAssistant', () => {
 
   it('renders all assistant tabs and opens chat by default', () => {
     render(<RightAssistant {...baseProps} />);
-    expect(screen.getByRole('tab', { name: 'AI 对话' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: '对话' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: '记忆' })).toHaveAttribute('aria-selected', 'false');
   });
 
@@ -52,7 +52,7 @@ describe('RightAssistant', () => {
 
   it('keeps chat mounted while switching tabs', () => {
     render(<RightAssistant {...baseProps} />);
-    const chatTab = screen.getByRole('tab', { name: 'AI 对话' });
+    const chatTab = screen.getByRole('tab', { name: '对话' });
     const memoryTab = screen.getByRole('tab', { name: '记忆' });
     fireEvent.click(memoryTab);
     expect(memoryTab).toHaveAttribute('aria-selected', 'true');

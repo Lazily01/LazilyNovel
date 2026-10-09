@@ -5,7 +5,7 @@
  * - 生成完 → 结果页（大弹窗）：② 概要+故事圣经+大纲（左右分栏）→ ③ DNA+节拍表（左右分栏）
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Loader2, Sparkles, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { genMaterialsStream, genOutlineStream } from '../../lib/api/chapters';
 import { parseSseError } from '../../lib/api/client';
@@ -15,6 +15,8 @@ import { saveStoryDraft } from '../../lib/api/storyDrafts';
 import { getGenerationJob } from '../../lib/api/generationJobs';
 import { LS_KEYS, lsSetString } from '../../lib/persist';
 import '../home/v2/home-v2.css';
+import AppModal from '../shared/AppModal';
+import './genWizard/gen-wizard.css';
 import {
   AUDIENCES,
   GENRES,
@@ -390,16 +392,6 @@ export function GenWizardModal({
     return () => { active = false; window.clearInterval(timer); };
   }, [bgPoll]);
 
-  // ESC 关闭（生成中不关，防误触丢失观看进度；生成任务后端继续跑+草稿可恢复）
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !generating) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, generating, onClose]);
-
   if (!open) return null;
 
   // 视图：点击生成后立刻进入结果页（转圈在结果页内，完成即填充）；
@@ -671,7 +663,7 @@ export function GenWizardModal({
   };
 
   const tag = (label: string | number, on: boolean, onClick: () => void) => (
-    <button key={label} type="button" onClick={onClick} className={`hwz-tag${on ? ' on' : ''}`}>
+    <button key={label} type="button" onClick={onClick} aria-pressed={on} className={`hwz-tag${on ? ' on' : ''}`}>
       {label}
     </button>
   );
@@ -681,24 +673,105 @@ export function GenWizardModal({
   // 调用点见下方 onConfirm。
 
   return (
-    <div className="hwz-overlay" onClick={handleClose}>
-      <div className="hwz-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-        <div className="hwz-head">
-          <span className="hwz-step">
-            {view === 'form' ? '说说你的想法' : '全书规划'}
-          </span>
-          <span className="t">
-            {view === 'form'
-              ? '说说你的想法'
-              : isScript
-                ? (scriptOutline?.source ?? '正在创作短剧…')
-                : (outline?.title ?? '正在创作…')}
-          </span>
-          <button className="hwz-x" onClick={handleClose} aria-label="关闭">
-            <X size={15} />
-          </button>
+    <AppModal
+      title={view === 'form' ? '说说你的想法' : '全书规划'}
+      description={view === 'form' ? '选好创作方向，副笔陪你整理设定和大纲。' : '核对规划后，再开始写作。生成中的任务可以转入后台。'}
+      mascot
+      size={view === 'form' ? '3xl' : '4xl'}
+      onClose={handleClose}
+      closeDisabled={creating}
+      escapeDisabled={generating}
+      className="popup-wizard"
+      footer={
+        <div className="hwz-foot">
+          {view === 'result' && !isScript && outline && (
+            <span className="hwz-foot-stat">
+              {creating ? (
+                <>
+                  <Loader2 size={13} className="animate-spin" />
+                  <span className="txt">正在创建作品{mats ? '…' : '，并补齐创作材料…'}</span>
+                </>
+              ) : matsStatus === 'running' ? (
+                <>
+                  <Loader2 size={13} className="animate-spin" />
+                  <span className="txt">{matsLabel || '正在后台预生成创作材料'}——可以现在就开始，不必等</span>
+                </>
+              ) : matsStatus === 'done' ? (
+                <>
+                  <i className="dot" />
+                  <span className="txt">创作材料已就绪（角色DNA · 情绪节拍表），将随本次创建一起写入</span>
+                </>
+              ) : matsStatus === 'failed' ? (
+                <>
+                  <i className="dot wait" />
+                  <span className="txt">创作材料预生成未完成，创建时自动补齐</span>
+                </>
+              ) : null}
+            </span>
+          )}
+          {view === 'form' && (
+            <button
+              className="hv2-cta hwz-cta w-full"
+              onClick={onNext}
+              disabled={!ready}
+              title={ready ? undefined : `还差：${missing.join('、')}`}
+            >
+              {ready
+                ? (isScript ? '生成短剧骨架（五件套）' : '生成全书规划（概要+圣经+大纲）')
+                : `还差：${missing.join('、')}`}
+            </button>
+          )}
+          {view === 'result' && isScript && scriptOutline && (
+            <button
+              className="hv2-cta hwz-cta"
+              style={{ marginLeft: 'auto' }}
+              onClick={() => {
+                if (scriptStoryId == null) {
+                  toast.error('短剧作品尚未创建');
+                  return;
+                }
+                clearDraft();
+                onConfirm(undefined as unknown as WizardOutline, null, scriptOutline, scriptStoryId);
+              }}
+            >
+              <Sparkles size={15} /> 没问题，开始写短剧
+            </button>
+          )}
+          {view === 'result' && !isScript && outline && (
+            <button
+              className="hv2-cta hwz-cta"
+              disabled={creating}
+              onClick={() => {
+                // 建书要等后端（材料未就绪时还要补齐），按钮自己承载等待：
+                // 此前弹窗立刻关闭、只剩一个 toast，用户等到最后也不知道发生了什么。
+                setCreating(true);
+                clearDraft();
+                // 材料就绪则随确认提交（服务端跳过重复生成）；未就绪/失败传空串由服务端兜底。
+                // 建书失败时后端会保留弹窗，这里把等待态收回，用户可以原地再点一次。
+                void Promise.resolve(
+                  onConfirm(
+                    finalizeBible(outline, {
+                      wordsPerChapter: wordCount,
+                      totalChapters: length === '长篇' ? totalChapters : 0,
+                      platform,
+                      goldenFinger,
+                      referenceWork,
+                    }),
+                    mats,
+                    undefined,
+                    undefined,
+                    { genre, audience, length, prompt },
+                  ),
+                ).finally(() => setCreating(false));
+              }}
+            >
+              {creating ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
+              {creating ? '正在创建作品…' : '没问题，开始写正文'}
+            </button>
+          )}
         </div>
-
+      }
+    >
         <div className="hwz-body">
           {/* ═══ 步骤1：需求表单（单弹窗） ═══ */}
           {view === 'form' && (
@@ -768,6 +841,7 @@ export function GenWizardModal({
                   一句话描述你想写的故事 <span className="req">*</span>
                 </div>
                 <textarea
+                  aria-label="故事想法"
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   autoFocus
@@ -1173,94 +1247,6 @@ export function GenWizardModal({
         {/* 底部：预生成状态靠左、主按钮靠右，同一行。
             状态条原先挂在 footer 外面、落在按钮下方，读起来像「必须先等它跑完才能点」，
             且吃不到内边距、压在面板圆角上——按钮其实一直可点，是位置把便利说成了门槛。 */}
-        <div className="hwz-foot">
-          {view === 'result' && !isScript && outline && (
-            <span className="hwz-foot-stat">
-              {creating ? (
-                <>
-                  <Loader2 size={13} className="animate-spin" />
-                  <span className="txt">正在创建作品{mats ? '…' : '，并补齐创作材料…'}</span>
-                </>
-              ) : matsStatus === 'running' ? (
-                <>
-                  <Loader2 size={13} className="animate-spin" />
-                  <span className="txt">{matsLabel || '正在后台预生成创作材料'}——可以现在就开始，不必等</span>
-                </>
-              ) : matsStatus === 'done' ? (
-                <>
-                  <i className="dot" />
-                  <span className="txt">创作材料已就绪（角色DNA · 情绪节拍表），将随本次创建一起写入</span>
-                </>
-              ) : matsStatus === 'failed' ? (
-                <>
-                  <i className="dot wait" />
-                  <span className="txt">创作材料预生成未完成，创建时自动补齐</span>
-                </>
-              ) : null}
-            </span>
-          )}
-          {view === 'form' && (
-            <button
-              className="hv2-cta hwz-cta w-full"
-              onClick={onNext}
-              disabled={!ready}
-              title={ready ? undefined : `还差：${missing.join('、')}`}
-            >
-              {ready
-                ? (isScript ? '生成短剧骨架（五件套）' : '生成全书规划（概要+圣经+大纲）')
-                : `还差：${missing.join('、')}`}
-            </button>
-          )}
-          {view === 'result' && isScript && scriptOutline && (
-            <button
-              className="hv2-cta hwz-cta"
-              style={{ marginLeft: 'auto' }}
-              onClick={() => {
-                if (scriptStoryId == null) {
-                  toast.error('短剧作品尚未创建');
-                  return;
-                }
-                clearDraft();
-                onConfirm(undefined as unknown as WizardOutline, null, scriptOutline, scriptStoryId);
-              }}
-            >
-              <Sparkles size={15} /> 没问题，开始写短剧
-            </button>
-          )}
-          {view === 'result' && !isScript && outline && (
-            <button
-              className="hv2-cta hwz-cta"
-              disabled={creating}
-              onClick={() => {
-                // 建书要等后端（材料未就绪时还要补齐），按钮自己承载等待：
-                // 此前弹窗立刻关闭、只剩一个 toast，用户等到最后也不知道发生了什么。
-                setCreating(true);
-                clearDraft();
-                // 材料就绪则随确认提交（服务端跳过重复生成）；未就绪/失败传空串由服务端兜底。
-                // 建书失败时后端会保留弹窗，这里把等待态收回，用户可以原地再点一次。
-                void Promise.resolve(
-                  onConfirm(
-                    finalizeBible(outline, {
-                      wordsPerChapter: wordCount,
-                      totalChapters: length === '长篇' ? totalChapters : 0,
-                      platform,
-                      goldenFinger,
-                      referenceWork,
-                    }),
-                    mats,
-                    undefined,
-                    undefined,
-                    { genre, audience, length, prompt },
-                  ),
-                ).finally(() => setCreating(false));
-              }}
-            >
-              {creating ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
-              {creating ? '正在创建作品…' : '没问题，开始写正文'}
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
+    </AppModal>
   );
 }

@@ -2,14 +2,16 @@
  * 输入栏：输入框内部携带工具行（选择提示词/模型/发送）。
  * 从 AssistantChatPanel 拆出：模型选择器（agent 槽位）完全自包含。
  */
-import { forwardRef, useEffect, useState } from 'react';
-import { ArrowUp, ChevronDown, Square } from 'lucide-react';
+import { forwardRef, useEffect, useState, useRef } from 'react';
+import { ArrowUp, Check, ChevronDown, Square } from 'lucide-react';
 import { toast } from 'sonner';
-import { errorMessage } from '../../../lib/errors';
 import { listLLMEndpoints, type LLMEndpoint } from '../../../lib/api';
-import { listTaskModels, setTaskModel } from '../../../lib/api/taskModels';
+
 
 interface ComposerBarProps {
+  modelEndpointId?: number | null;
+  onModelEndpointChange?: (id: number | null) => void;
+  onModelLabelChange?: (label: string | null) => void;
   input: string;
   onInputChange: (value: string) => void;
   onSend: () => void;
@@ -20,77 +22,95 @@ interface ComposerBarProps {
   /** 风格模板名（选中后按钮展示） */
   styleTemplateName: string | null;
   onOpenStyle: () => void;
-  onOpenWorkflow: () => void;
-  onOpenToolbox: () => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
 }
 
 const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function ComposerBar(
-  { input, onInputChange, onSend, onStop, sending, hasQuote, styleTemplateName, onOpenStyle, onOpenWorkflow, onOpenToolbox, onKeyDown },
+  { modelEndpointId, onModelEndpointChange, onModelLabelChange, input, onInputChange, onSend, onStop, sending, hasQuote, styleTemplateName, onOpenStyle, onKeyDown },
   inputRef,
 ) {
   // 对话底部：模型切换器（agent 槽位）
   const [textEndpoints, setTextEndpoints] = useState<LLMEndpoint[]>([]);
-  const [agentEndpointId, setAgentEndpointId] = useState<number | null>(null);
-  const [agentModelName, setAgentModelName] = useState('');
+  const [defaultEndpointId, setDefaultEndpointId] = useState<number | null>(null);
+  const agentEndpointId = modelEndpointId ?? null;
+  const effectiveId = agentEndpointId ?? defaultEndpointId;
+  const selectedModel = textEndpoints.find(e => e.id === effectiveId);
+  const agentModelName = selectedModel?.service_name || selectedModel?.name || (effectiveId != null ? '所选模型不可用' : '未配置');
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const modelButtonRef = useRef<HTMLButtonElement>(null);
+
+  const modelLabel = selectedModel ? `${selectedModel.name} · ${selectedModel.model}` : null;
+  useEffect(() => { onModelLabelChange?.(modelLabel); }, [modelLabel, onModelLabelChange]);
+
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    pickerRef.current?.querySelector<HTMLButtonElement>('button[aria-checked="true"]')?.focus();
+    const onPointerDown = (e: PointerEvent) => {
+      if (!pickerRef.current?.contains(e.target as Node)) setModelMenuOpen(false);
+    };
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setModelMenuOpen(false);
+        modelButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onEscape);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onEscape);
+    };
+  }, [modelMenuOpen]);
+
+  const selectionRef = useRef(modelEndpointId);
+  selectionRef.current = modelEndpointId;
+  const changeRef = useRef(onModelEndpointChange);
+  changeRef.current = onModelEndpointChange;
 
   // 加载端点与 agent 槽位路由（显示当前对话模型名）
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    const refresh = async () => {
       try {
-        const [tms, eps] = await Promise.all([listTaskModels(), listLLMEndpoints()]);
+        const eps = await listLLMEndpoints();
         if (cancelled) return;
         const text = eps.filter((e) => e.kind === 'text');
         setTextEndpoints(text);
-        const agentId = tms.find((t) => t.task === 'agent')?.endpoint_id ?? null;
-        setAgentEndpointId(agentId);
-        const name =
-          agentId != null
-            ? text.find((e) => e.id === agentId)?.name
-            : text.find((e) => e.is_active)?.name;
-        setAgentModelName(name || '未配置');
+        const firstId = text[0]?.id ?? null;
+        setDefaultEndpointId(firstId);
+        if (selectionRef.current == null && firstId != null) changeRef.current?.(firstId);
       } catch {
-        /* 静默 */
+        if (!cancelled) toast.error('模型列表加载失败，请重新打开对话面板');
       }
-    })();
+    };
+    void refresh();
+    window.addEventListener('llm-endpoints-updated', refresh);
     return () => {
+      window.removeEventListener('llm-endpoints-updated', refresh);
       cancelled = true;
     };
   }, []);
 
-  const handleSwitchModel = async (id: number | null) => {
-    const prevId = agentEndpointId;
-    const prevName = agentModelName;
-    const name =
-      id != null
-        ? textEndpoints.find((e) => e.id === id)?.name
-        : textEndpoints.find((e) => e.is_active)?.name;
-    setAgentEndpointId(id);
-    setAgentModelName(name || '未配置');
+  const handleSwitchModel = (id: number | null) => {
+    onModelEndpointChange?.(id);
     setModelMenuOpen(false);
-    try {
-      await setTaskModel('agent', id);
-    } catch (err) {
-      setAgentEndpointId(prevId);
-      setAgentModelName(prevName);
-      toast.error(errorMessage(err, '切换模型失败'));
-    }
+    modelButtonRef.current?.focus();
   };
 
   return (
-    <div className="shrink-0 border-t border-[var(--c-border)] px-3 pb-3 pt-2.5">
+    <div className="wp2-composer-wrap">
       <div className="wp2-chat-input">
         <textarea
           id="assistant-chat-input"
+          aria-label="给懒懒的消息"
           ref={inputRef}
           value={input}
           onChange={(e) => onInputChange(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={hasQuote ? '对话模式：关于这段文字，你想问什么？' : '对话模式：输入问题或指令，选中正文可引用提问…'}
-          rows={1}
-          className="min-h-[30px] max-h-32 flex-1 resize-none overflow-auto bg-transparent py-1 text-[12px] leading-6 text-[var(--c-text)] outline-none placeholder:text-[var(--c-text-mute)] disabled:opacity-50"
+          placeholder={hasQuote ? '关于这段文字，你想问什么？' : '讨论剧情，或选中正文引用提问…'}
+          rows={2}
+          className="wp2-composer-textarea"
           disabled={sending}
         />
         {/* 工具行（输入框内部） */}
@@ -98,70 +118,66 @@ const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function C
           <button
             onClick={onOpenStyle}
             title="选择提示词/风格模板：注入写作引擎的文风"
-            className="wp2-chat-model-btn"
+            aria-label={styleTemplateName ? `提示词：${styleTemplateName}` : '选择提示词'}
+            className="wp2-chat-model-btn wp2-prompt-button"
           >
-            {styleTemplateName || '选择提示词'}
-            <ChevronDown size={11} />
+            <span className="wp2-prompt-label">{styleTemplateName || '选择提示词'}</span>
+            <span className="wp2-prompt-chevron"><ChevronDown size={12} /></span>
           </button>
-          <button
-            onClick={onOpenWorkflow}
-            title="流程模板：一键成书 / 番茄爆款启动 / 补齐细纲 / 去 AI 味精修 等"
-            className="wp2-chat-model-btn"
-          >
-            流程模板
-          </button>
-          <button
-            onClick={onOpenToolbox}
-            title="要素生成器：书名/人名/地名/道具/势力/场景/梗概/力量体系"
-            className="wp2-chat-model-btn"
-          >
-            素材
-          </button>
-          <div className="wp2-model-picker">
+          <div className="wp2-model-picker" ref={pickerRef}>
             <button
+              ref={modelButtonRef}
               className="wp2-chat-model-btn model"
+              data-state={sending ? 'busy' : undefined}
               onClick={() => setModelMenuOpen((v) => !v)}
+              aria-label={`对话模型：${agentModelName}${selectedModel ? ` · ${selectedModel.model}` : ''}`}
               aria-expanded={modelMenuOpen}
               aria-haspopup="menu"
-              title="切换对话模型（AI 对话槽位）"
+              disabled={sending}
+              title="切换当前对话模型"
             >
-              <span className="wp2-model-dot" />
-              {agentModelName || '模型'}
+              <span className="wp2-model-trigger-text" title={selectedModel ? `${agentModelName} · ${selectedModel.model}` : agentModelName}>
+                {selectedModel?.name || agentModelName}
+              </span>
               <ChevronDown size={10} className={`transition-transform ${modelMenuOpen ? 'rotate-180' : ''}`} />
             </button>
             {modelMenuOpen && (
-              <div className="wp2-model-menu" role="menu">
-                <div className="wp2-model-menu-t">对话模型 · 只影响编排，写作走任务路由</div>
-                <button
-                  role="menuitem"
-                  className={agentEndpointId == null ? 'on' : ''}
-                  onClick={() => void handleSwitchModel(null)}
-                >
-                  <span className="wp2-model-menu-name">跟随默认</span>
-                  <span className="wp2-model-menu-model">
-                    {textEndpoints.find((e) => e.is_active)?.name ?? ''}
-                  </span>
-                </button>
+              <div className="wp2-model-menu" role="menu" aria-label="已配置的文本模型" onKeyDown={(e) => {
+                if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+                e.preventDefault();
+                const options = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button'));
+                const index = options.indexOf(document.activeElement as HTMLButtonElement);
+                const next = e.key === 'Home' ? 0 : e.key === 'End' ? options.length - 1
+                  : (index + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+                options[next]?.focus();
+              }}>
+                <div className="wp2-model-menu-t">对话模型</div>
+                {textEndpoints.length === 0 && <div className="wp2-model-menu-t">还没有可用的文本模型</div>}
                 {textEndpoints.map((ep) => (
                   <button
                     key={ep.id}
-                    role="menuitem"
-                    className={agentEndpointId === ep.id ? 'on' : ''}
+                    role="menuitemradio"
+                    aria-checked={effectiveId === ep.id}
+                    className={effectiveId === ep.id ? 'on' : ''}
                     onClick={() => void handleSwitchModel(ep.id)}
                   >
-                    <span className="wp2-model-menu-name">{ep.name}</span>
-                    <span className="wp2-model-menu-model">{ep.model}</span>
+                    <span className="wp2-model-option-text">
+                      <span className="wp2-model-menu-name">{ep.service_name && ep.service_name !== ep.name ? `${ep.service_name} / ${ep.name}` : ep.name}</span>
+                      <span className="wp2-model-menu-model">{ep.model}</span>
+                    </span>
+                    {effectiveId === ep.id && <Check size={15} aria-hidden="true" />}
                   </button>
                 ))}
+                <div className="wp2-model-menu-note">只切换当前对话的模型</div>
               </div>
             )}
           </div>
-          <span className="flex-1" />
           <button
             onClick={() => (sending ? onStop() : onSend())}
             disabled={!sending && !input.trim()}
             className={`wp2-chat-send ${sending ? 'stop' : ''}`}
             title={sending ? '停止生成' : '发送（Enter）'}
+            aria-label={sending ? '停止回复' : '发送给懒懒'}
           >
             {sending ? <Square size={13} /> : <ArrowUp size={15} />}
           </button>

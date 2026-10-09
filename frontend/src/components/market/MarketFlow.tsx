@@ -1,3 +1,5 @@
+import AppModal from '../shared/AppModal';
+import '../homePage/genWizard/gen-wizard.css';
 /**
  * 市场扫榜主流程：扫榜 → 书籍预览弹窗 → 标杆拆解 → 生成选项弹窗 → 新书设定候选 → 一键建书。
  *
@@ -19,7 +21,6 @@ import {
   ShieldCheck,
   Sparkles,
   TriangleAlert,
-  X,
 } from 'lucide-react';
 import { type SidebarKey } from '../Sidebar';
 import { authStore } from '../../lib/auth/authStore';
@@ -1268,20 +1269,14 @@ function GenOptionsModal({
   const [count, setCount] = useState(3);
 
   return (
-    <div
-      className="hwz-overlay"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="hwz-panel" style={{ maxWidth: 460 }} role="dialog" aria-modal="true">
-        <div className="hwz-head">
-          <span className="hwz-step">付印前拍板</span>
-          <span className="t">生成新书设定候选</span>
-          <button onClick={onClose} className="hwz-x" title="关闭">
-            <X size={15} />
+    <AppModal title="生成新书设定候选" description="选好清样数量，再开始生成。" onClose={onClose} size="sm" className="popup-genoptions" footer={
+        <div className="hwz-foot mk2-foot-r">
+          <button onClick={onClose} className="popup-secondary">取消</button>
+          <button onClick={() => onConfirm(count)} className="popup-primary">
+            <Sparkles size={13} /> 出 {count} 份清样
           </button>
         </div>
+    }>
         <div className="hwz-body">
           <div>
             <div className="hwz-label">出几份清样？</div>
@@ -1295,14 +1290,7 @@ function GenOptionsModal({
             </p>
           </div>
         </div>
-        <div className="hwz-foot mk2-foot-r">
-          <button onClick={onClose} className="hv2-ghost mk2-sm">取消</button>
-          <button onClick={() => onConfirm(count)} className="hv2-cta mk2-sm">
-            <Sparkles size={13} /> 出 {count} 份清样
-          </button>
-        </div>
-      </div>
-    </div>
+    </AppModal>
   );
 }
 

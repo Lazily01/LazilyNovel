@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
 import { toast } from 'sonner';
-import { Clock, Loader2, RotateCcw, X } from 'lucide-react';
+import { Loader2, RotateCcw } from 'lucide-react';
 import {
   listChapterRevisions,
   getChapterRevision,
@@ -10,6 +10,9 @@ import {
   type RevisionDetail,
 } from '../../lib/api/chapters';
 import { observeVersion } from './contentVersions';
+import AppModal from '../shared/AppModal';
+import PandaCompanion, { PopupProgress } from '../shared/PandaCompanion';
+import ConfirmDialog from '../ConfirmDialog';
 
 interface Props {
   chapterId: number;
@@ -24,36 +27,49 @@ export default function RevisionHistoryPanel({ chapterId, chapterTitle, onClose,
   const [preview, setPreview] = useState<RevisionDetail | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+  const previewRun = useRef(0);
 
   useEffect(() => {
+    let active = true;
+    previewRun.current += 1;
+    setLoading(true);
+    setError('');
+    setRevisions([]);
+    setPreview(null);
+    setPreviewLoading(false);
+    setConfirming(false);
     listChapterRevisions(chapterId)
-      .then(setRevisions)
-      .catch(() => toast.error('加载版本历史失败'))
-      .finally(() => setLoading(false));
-  }, [chapterId]);
+      .then((rows) => { if (active) setRevisions(rows); })
+      .catch(() => { if (active) setError('加载版本历史失败，请重试。'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; previewRun.current += 1; };
+  }, [chapterId, reload]);
 
   const handlePreview = async (rev: Revision) => {
+    const run = ++previewRun.current;
+    setPreview(null);
     setPreviewLoading(true);
     try {
       const detail = await getChapterRevision(chapterId, rev.id);
-      setPreview(detail);
+      if (run === previewRun.current) setPreview(detail);
     } catch {
-      toast.error('加载版本内容失败');
+      if (run === previewRun.current) toast.error('加载版本内容失败');
     } finally {
-      setPreviewLoading(false);
+      if (run === previewRun.current) setPreviewLoading(false);
     }
   };
 
   const handleRestore = async () => {
-    if (!preview || restoring) return;
+    if (!preview || restoring || previewLoading) return;
     setRestoring(true);
     try {
       const res = await restoreChapterRevision(chapterId, preview.id);
       // 恢复是服务端写入：把新版本记进账本，否则恢复后的第一次自动保存会拿旧令牌误报冲突
       observeVersion(chapterId, res.content_version);
-      if (preview.novel_content) {
-        onRestore(preview.novel_content);
-      }
+      onRestore(preview.novel_content ?? '');
       toast.success('已恢复到此版本');
       onClose();
     } catch {
@@ -72,89 +88,43 @@ export default function RevisionHistoryPanel({ chapterId, chapterTitle, onClose,
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-black/20" onClick={onClose} />
-      <div className="relative w-full max-w-md bg-white border-l border-stone-200 shadow-2xl flex flex-col h-full animate-slide-in-right">
-        {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-stone-200 shrink-0">
-          <div className="flex items-center gap-2">
-            <Clock size={16} className="text-stone-500" />
-            <div>
-              <div className="text-sm font-semibold text-stone-800">历史版本</div>
-              <div className="text-[11px] text-stone-400">{chapterTitle}</div>
-            </div>
+    <>
+      <AppModal title="历史版本" description={chapterTitle} onClose={onClose} variant="drawer" size="sm" closeDisabled={restoring} className="popup-history"
+        footer={
+          <div className="space-y-3">
+            <p className="text-xs leading-6 text-stone-500">先查看版本内容，再决定是否恢复。</p>
+            <button className="popup-primary w-full" disabled={!preview || previewLoading || restoring} onClick={() => setConfirming(true)}>
+              {restoring ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}恢复到此版本
+            </button>
           </div>
-          <button onClick={onClose} className="text-stone-400 hover:text-stone-600">
-            <X size={18} />
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto">
-          {loading ? (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 size={20} className="animate-spin text-stone-400" />
-            </div>
-          ) : revisions.length === 0 ? (
-            <div className="text-center py-12 text-sm text-stone-400">
-              暂无历史版本，保存章节后会自动记录
-            </div>
-          ) : (
-            <div className="p-3 space-y-2">
-              {revisions.map((rev) => (
-                <button
-                  key={rev.id}
-                  onClick={() => handlePreview(rev)}
-                  className={`w-full text-left px-3 py-2.5 rounded-lg transition text-sm ${
-                    preview?.id === rev.id
-                      ? 'bg-emerald-50 border border-emerald-200'
-                      : 'hover:bg-stone-50 border border-transparent'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium text-stone-700">{formatTime(rev.created_at)}</span>
-                    <span className="text-[11px] text-stone-400">{rev.word_count} 字</span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Preview */}
-        {previewLoading && (
-          <div className="px-4 py-2 border-t border-stone-100">
-            <Loader2 size={16} className="animate-spin text-stone-400" />
-          </div>
-        )}
-        {preview && !previewLoading && (
-          <div className="border-t border-stone-200">
-            <div className="px-4 py-2 bg-stone-50 text-[11px] text-stone-500">
-              预览 — {preview.word_count} 字
-            </div>
-            <div className="p-4 max-h-[200px] overflow-y-auto">
-              <div
-                className="prose prose-sm text-stone-700"
-                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(preview.novel_content || '(空内容)') }}  // L8：净化防 XSS
-              />
-            </div>
-            <div className="px-4 pb-4">
-              <button
-                onClick={handleRestore}
-                disabled={restoring}
-                className="w-full flex items-center justify-center gap-2 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-sm font-medium hover:bg-amber-100 transition disabled:opacity-50"
+        }
+      >
+        {loading ? <PopupProgress label="正在读取历史版本…" /> : error ? (
+          <div className="p-6" role="alert"><p className="text-sm text-red-700">{error}</p><button className="popup-secondary mt-4" onClick={() => setReload((n) => n + 1)}>重新读取</button></div>
+        ) : revisions.length === 0 ? (
+          <PandaCompanion scene="welcome" title="之前的稿子，也会留着">暂无历史版本。保存章节后，这里会记录它的变化。</PandaCompanion>
+        ) : (
+          <div className="p-4 space-y-2">
+            {revisions.map((rev) => (
+              <button key={rev.id} disabled={restoring} aria-pressed={preview?.id === rev.id} onClick={() => void handlePreview(rev)}
+                className={'w-full text-left px-3 py-3 rounded-lg border text-sm transition ' + (preview?.id === rev.id ? 'bg-[var(--popup-accent-soft)] border-[var(--popup-accent)]' : 'border-stone-200 hover:bg-stone-50')}
               >
-                {restoring ? (
-                  <Loader2 size={14} className="animate-spin" />
-                ) : (
-                  <RotateCcw size={14} />
-                )}
-                恢复到此版本
+                <div className="flex items-center justify-between gap-3"><span className="font-medium text-stone-700">{formatTime(rev.created_at)}</span><span className="text-xs text-stone-500">{rev.word_count} 字{rev.word_count === 0 ? ' · 空白版本' : ''}</span></div>
               </button>
-            </div>
+            ))}
           </div>
         )}
-      </div>
-    </div>
+        {previewLoading && <PopupProgress label="正在读取该版本…" />}
+        {preview && !previewLoading && (
+          <section aria-label="版本内容预览" className="border-t border-stone-200">
+            <div className="px-6 py-3 text-xs text-stone-600">预览 · {preview.word_count} 字</div>
+            <div className="px-6 pb-6 max-h-[260px] overflow-y-auto">
+              {preview.novel_content ? <div className="prose prose-sm text-stone-700" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(preview.novel_content) }} /> : <p className="text-sm text-stone-500">这个版本的正文为空。恢复前请确认。</p>}
+            </div>
+          </section>
+        )}
+      </AppModal>
+      <ConfirmDialog open={confirming} title="恢复此版本？" message={preview?.word_count === 0 ? '这是空白版本。恢复后，当前章节正文会被清空。' : '恢复后，此版本的正文将替换当前章节正文。请确认已查看内容。'} confirmText="确认恢复" danger={preview?.word_count === 0} onCancel={() => setConfirming(false)} onConfirm={() => { setConfirming(false); void handleRestore(); }} />
+    </>
   );
 }
