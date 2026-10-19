@@ -88,7 +88,7 @@ networkx>=3.4,<4.0
 
 # ─── TTS / 有声书 ────────────────────────────────────
 # [浮动] edge-tts / pydub 仅锁下界
-edge-tts>=7.0.0
+edge-tts>=7.3.1
 pydub>=0.25.1
 greenlet==3.5.5
 
