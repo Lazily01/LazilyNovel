@@ -15,13 +15,13 @@ from enum import Enum
 from pathlib import Path
 from threading import RLock
 
-from app.core.config import BACKEND_DIR
+from app.core.config import settings
 from app.core.constants import SINGLE_USER_ID
 from app.core.logging import get_logger
 
 logger = get_logger("services.task_manager")
 
-TASKS_DIR = BACKEND_DIR / ".tasks"
+TASKS_DIR = settings.tasks_local_root
 
 # 任务文件 GC 参数
 GC_MAX_FILES = 200          # 文件总数上限

@@ -107,6 +107,7 @@ class Settings(BaseSettings):
     # ─── 文件存储 ─────────────────────────────────────────
     # 目前只有本地存储；S3 等对象存储待实际实现后再加字段（不预留空配置）
     storage_local_root: Path = BACKEND_DIR / "manga_outputs"
+    tasks_local_root: Path = BACKEND_DIR / ".tasks"
 
     # ─── deprecated（PR2 之前用的全局共享 token） ─────────
     api_token: str = ""

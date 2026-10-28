@@ -20,6 +20,11 @@ os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from app.core import database  # noqa: E402
+from app.core.analysis_engine import ensure_analysis_engine_importable  # noqa: E402
+
+# Tests must work in a clean requirements-dev environment, without an unrelated
+# editable installation of analysis_engine left over on a developer's machine.
+ensure_analysis_engine_importable()
 
 # 内存库共享单一连接：TestClient（独立线程）与 fixture 建表必须在同一库。
 # 在 conftest 阶段替换 engine（早于任何测试模块 import app），
@@ -42,6 +47,23 @@ if os.environ.get("DATABASE_URL", "").startswith("sqlite:///:memory:"):
 
 
 import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolate_task_ledger(tmp_path, request):
+    """Application lifespan tests must never recover real development tasks."""
+    if request.module.__name__.endswith('test_config_paths'):
+        # These read-only tests deliberately inspect the configured path.
+        yield
+        return
+    from app.services import task_manager
+
+    # Use a separate patch context so tests which inject database failures keep
+    # their original fixture teardown order.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(task_manager, "TASKS_DIR", tmp_path / "tasks")
+        patch.setenv("TASKS_LOCAL_ROOT", str(tmp_path / "tasks"))
+        yield
 
 
 @pytest.fixture(autouse=True)
