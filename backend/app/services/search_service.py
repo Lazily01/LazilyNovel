@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from html import escape
 
 from sqlalchemy.orm import Session
 
@@ -120,6 +121,7 @@ def _replace_in_text_nodes(html: str, needle: str, replacement: str, max_count: 
         return html, 0
     parts = re.split(r"(<[^>]*>)", html)
     low_needle = needle.lower()
+    replacement = escape(replacement, quote=False)
     replaced = 0
     out: list[str] = []
     for part in parts:

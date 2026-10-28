@@ -11,6 +11,13 @@ from shared.models.user import User, UserRole, UserStatus
 from app.services.search_service import search_chapters
 
 
+def test_replacement_is_literal_text_and_does_not_change_html_attributes():
+    from app.services.search_service import _replace_in_text_nodes
+    html, count = _replace_in_text_nodes('<p title="林凡">林凡和林凡</p>', '林凡', '<b>阿明</b> & 同伴')
+    assert count == 2
+    assert html == '<p title="林凡">&lt;b&gt;阿明&lt;/b&gt; &amp; 同伴和&lt;b&gt;阿明&lt;/b&gt; &amp; 同伴</p>'
+
+
 @pytest.fixture()
 def seeded():
     Base.metadata.create_all(bind=engine)
