@@ -6,7 +6,8 @@ from __future__ import annotations
 import datetime
 import enum
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, func
+from sqlalchemy import ForeignKey, Index, Integer, String, func
+from shared.datetime_type import UTCDateTime as DateTime
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base

@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func, Index
+from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint, func, Index
+from shared.datetime_type import UTCDateTime as DateTime
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base

@@ -4,7 +4,6 @@ from __future__ import annotations
 import datetime
 
 from sqlalchemy import (
-    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -13,6 +12,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
+from shared.datetime_type import UTCDateTime as DateTime
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base

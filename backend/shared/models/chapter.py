@@ -7,7 +7,6 @@ import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
-    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -18,6 +17,7 @@ from sqlalchemy import (
     func,
     inspect,
 )
+from shared.datetime_type import UTCDateTime as DateTime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from shared.database import Base

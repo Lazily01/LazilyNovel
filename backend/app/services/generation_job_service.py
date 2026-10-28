@@ -10,6 +10,7 @@ import datetime
 from app.core.database import SessionLocal
 from app.core.logging import get_logger
 from app.models.generation_job import GenerationJob, GenerationJobKind, GenerationJobStatus
+from app.utils.helpers import utc_now
 
 logger = get_logger("services.generation_job")
 
@@ -32,8 +33,7 @@ def is_stale(
 ) -> bool:
     """running 且超过 after_seconds 没有任何进展更新 → 视为僵死。
 
-    updated_at 是 naive（DateTime 无 timezone），所以基准时间也跟着走 naive，
-    避免 tz-aware 与 naive 相减直接抛 TypeError。
+    数据库时间按 UTC 读写；兼容尚未经过 ORM 转换的旧 naive UTC 值。
     """
     status = job.status.value if hasattr(job.status, "value") else str(job.status)
     if status not in ("running", "pending"):
@@ -41,9 +41,10 @@ def is_stale(
     ts = job.updated_at or job.created_at
     if ts is None:
         return False
-    base = now or (
-        datetime.datetime.now(ts.tzinfo) if getattr(ts, "tzinfo", None) else datetime.datetime.now()
-    )
+    ts = ts.replace(tzinfo=datetime.timezone.utc) if ts.tzinfo is None else ts
+    base = now or utc_now()
+    if base.tzinfo is None:
+        base = base.replace(tzinfo=datetime.timezone.utc)
     return (base - ts).total_seconds() > after_seconds
 
 
@@ -120,7 +121,7 @@ def reap_stale_jobs(*, older_than_seconds: int = REAP_AFTER_SECONDS) -> int:
     幂等：条件 UPDATE，多 worker 各自启动时重复执行也只生效一次。
     顺带把「已回收」记进 error，让 Feed 能对作者解释为什么没跑完。
     """
-    cutoff = datetime.datetime.now() - datetime.timedelta(seconds=older_than_seconds)
+    cutoff = utc_now() - datetime.timedelta(seconds=older_than_seconds)
     try:
         with SessionLocal() as db:
             reaped = (
@@ -133,7 +134,7 @@ def reap_stale_jobs(*, older_than_seconds: int = REAP_AFTER_SECONDS) -> int:
                     {
                         GenerationJob.status: GenerationJobStatus.failed,
                         GenerationJob.error: REAP_ERROR,
-                        GenerationJob.updated_at: datetime.datetime.now(),
+                        GenerationJob.updated_at: utc_now(),
                     },
                     synchronize_session=False,
                 )

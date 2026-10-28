@@ -38,7 +38,8 @@ def reap_stale_script_outlines(*, older_than_seconds: int = 600) -> int:
     from app.core.database import SessionLocal
     from app.models.script_outline import ScriptOutline
 
-    cutoff = datetime.datetime.now() - datetime.timedelta(seconds=older_than_seconds)
+    from app.utils.helpers import utc_now
+    cutoff = utc_now() - datetime.timedelta(seconds=older_than_seconds)
     reaped = 0
     with SessionLocal() as db:
         rows = (

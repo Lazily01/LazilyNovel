@@ -44,7 +44,7 @@ def mk_job(
     chars: int = 0,
 ) -> GenerationJob:
     """造一条 created_at/updated_at 停在 age_seconds 之前的任务。"""
-    ts = datetime.datetime.now() - datetime.timedelta(seconds=age_seconds)
+    ts = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=age_seconds)
     job = GenerationJob(
         user_id=1, kind=GenerationJobKind.plan_novel, title="测试任务",
         status=status, chars=chars, created_at=ts, updated_at=ts,
