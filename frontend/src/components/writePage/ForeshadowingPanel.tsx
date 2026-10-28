@@ -111,10 +111,10 @@ export default function ForeshadowingPanel({ storyId }: Props) {
 
   return (
     <div className="space-y-2">
-      {/* 蓝图规划（作者埋收计划；状态与下方 AI 抽取互通） */}
+      {/* 大纲规划（作者埋收计划；状态与下方 AI 抽取互通） */}
       {bpFs.length > 0 && (
         <div className="rounded-lg border border-emerald-200/70 bg-emerald-50/40 p-3">
-          <p className="text-[11px] font-semibold text-stone-600">蓝图规划 · {bpFs.length} 条</p>
+          <p className="text-[11px] font-semibold text-stone-600">大纲规划 · {bpFs.length} 条</p>
           <p className="mt-0.5 text-[10px] text-stone-400">作者埋收计划，手动状态会同步到这里</p>
           <div className="mt-2 max-h-64 space-y-1.5 overflow-y-auto">
             {bpFs.map((f, i) => (

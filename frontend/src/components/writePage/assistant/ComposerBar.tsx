@@ -11,7 +11,6 @@ import { listLLMEndpoints, type LLMEndpoint } from '../../../lib/api';
 interface ComposerBarProps {
   modelEndpointId?: number | null;
   onModelEndpointChange?: (id: number | null) => void;
-  onModelLabelChange?: (label: string | null) => void;
   input: string;
   onInputChange: (value: string) => void;
   onSend: () => void;
@@ -26,7 +25,7 @@ interface ComposerBarProps {
 }
 
 const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function ComposerBar(
-  { modelEndpointId, onModelEndpointChange, onModelLabelChange, input, onInputChange, onSend, onStop, sending, hasQuote, styleTemplateName, onOpenStyle, onKeyDown },
+  { modelEndpointId, onModelEndpointChange, input, onInputChange, onSend, onStop, sending, hasQuote, styleTemplateName, onOpenStyle, onKeyDown },
   inputRef,
 ) {
   // 对话底部：模型切换器（agent 槽位）
@@ -39,9 +38,6 @@ const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function C
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
-
-  const modelLabel = selectedModel ? `${selectedModel.name} · ${selectedModel.model}` : null;
-  useEffect(() => { onModelLabelChange?.(modelLabel); }, [modelLabel, onModelLabelChange]);
 
   useEffect(() => {
     if (!modelMenuOpen) return;
@@ -137,7 +133,7 @@ const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function C
               title="切换当前对话模型"
             >
               <span className="wp2-model-trigger-text" title={selectedModel ? `${agentModelName} · ${selectedModel.model}` : agentModelName}>
-                {selectedModel?.name || agentModelName}
+                {selectedModel ? '写作模型' : agentModelName}
               </span>
               <ChevronDown size={10} className={`transition-transform ${modelMenuOpen ? 'rotate-180' : ''}`} />
             </button>

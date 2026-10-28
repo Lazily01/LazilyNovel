@@ -139,7 +139,6 @@ export default function WritePageEditor({
         <div className="w-full max-w-[760px] mx-auto px-6 md:px-12 pt-10 pb-6 flex-1">
           <ChapterTitleBar
             key={currentChapter.id}
-            storyId={currentChapter.story_id}
             chapterNumber={currentChapter.chapter_number}
             title={currentChapter.title ?? ''}
             maxNumber={chaptersCount}

@@ -6,7 +6,7 @@
  * V3：记忆 Tab 改为扁平信息流（MemoryDashboard），不再点卡片进子面板。
  * 子面板（大纲偏离/时间线/脑图）保留为「更多分析」入口。
  */
-import { useEffect } from 'react';
+import { Fragment, useEffect } from 'react';
 import {
   BrainCircuit,
   CheckCircle2,
@@ -67,23 +67,25 @@ export function TopBar({
           const disabled = Boolean(aiBusy) || (needSelection && !hasSelection);
           const wait = needSelection && !hasSelection;
           return (
-            <button
-              key={action}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                if (action === 'rewrite' && onOpenReplace) {
-                  onOpenReplace();
-                  return;
-                }
-                onAI(action);
-              }}
-              disabled={disabled}
-              title={wait ? '先选中正文后可用' : hint}
-              className={`wp2-tool ${wait ? 'wait' : 'ready'}`}
-            >
-              {aiBusy === action ? <Loader2 size={12} className="animate-spin" /> : <Icon size={12} />}
-              {label}
-            </button>
+            <Fragment key={action}>
+              <button
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  if (action === 'rewrite' && onOpenReplace) {
+                    onOpenReplace();
+                    return;
+                  }
+                  onAI(action);
+                }}
+                disabled={disabled}
+                title={wait ? '先在正文里选中一段，再点续写情节' : hint}
+                className={`wp2-tool ${wait ? 'wait' : 'ready'}`}
+              >
+                {aiBusy === action ? <Loader2 size={12} className="animate-spin" /> : <Icon size={12} />}
+                {label}
+              </button>
+              {wait && <span className="wp2-tool-why">先在正文里选中一段</span>}
+            </Fragment>
           );
         })}
         {aiBusy && (

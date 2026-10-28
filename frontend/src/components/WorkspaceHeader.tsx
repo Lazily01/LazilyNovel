@@ -57,7 +57,7 @@ interface Props {
   onGoHome: () => void;
   /** 打开世界观（作品分析） */
   onOpenWorld: () => void;
-  /** 跳转到指定章号（蓝图时间线用） */
+  /** 跳转到指定章号（大纲时间线用） */
   onGoChapter?: (chapterNumber: number) => void;
   // 皮肤
   skin: Skin;
@@ -91,7 +91,7 @@ export default function WorkspaceHeader({
   const [styleDetail, setStyleDetail] = useState<StyleConstraint | null>(null);
   const [styleLoading, setStyleLoading] = useState(false);
 
-  // 创作蓝图弹窗（顶栏「蓝图」入口：完整蓝图 + 字数调整 + 进世界观）
+  // 创作大纲弹窗（顶栏「大纲」入口：完整大纲 + 字数调整 + 进世界观）
   const [blueprintOpen, setBlueprintOpen] = useState(false);
   const [healthOpen, setHealthOpen] = useState(false);
 
@@ -155,20 +155,20 @@ export default function WorkspaceHeader({
           <button
             onClick={() => setBlueprintOpen(true)}
             className="wp2-ghost"
-            title="创作蓝图：篇纲/伏笔账本/进度/纪律"
+            title="创作大纲：篇纲/伏笔账本/进度/纪律"
           >
             <Map size={13} />
-            {!isMobile && '蓝图'}
+            {!isMobile && '大纲'}
           </button>
         )}
         {view === 'write' && (
           <button
             onClick={() => setHealthOpen(true)}
             className="wp2-ghost"
-            title="作品体检：伏笔埋收/角色消失/字数异常/章节缺口"
+            title="一致性检查：伏笔埋收/角色消失/字数异常/章节缺口"
           >
             <Activity size={13} />
-            {!isMobile && '体检'}
+            {!isMobile && '一致性检查'}
           </button>
         )}
         {view === 'write' && (
@@ -258,7 +258,7 @@ export default function WorkspaceHeader({
         </div>
       )}
 
-      {/* 创作蓝图弹窗 */}
+      {/* 创作大纲弹窗 */}
       {blueprintOpen && story && (
         <BlueprintModal
           open={blueprintOpen}
@@ -270,7 +270,7 @@ export default function WorkspaceHeader({
         />
       )}
 
-      {/* 作品体检弹窗 */}
+      {/* 一致性检查弹窗 */}
       {healthOpen && story && (
         <HealthReportModal
           open={healthOpen}

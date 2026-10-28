@@ -98,7 +98,7 @@ describe('对话发送后的输入草稿', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('模型菜单、顶部标识与实际发送路由保持一致', async () => {
+  it('模型菜单与实际发送路由保持一致', async () => {
     const base = { kind: 'text' as const, base_url: 'https://example.test/v1', is_active: false, sort_order: 0, api_key_masked: '', created_at: '', updated_at: '', extraction_mode: 'auto', protocol: 'openai' as const, max_output_tokens: null, capabilities: null };
     vi.mocked(listLLMEndpoints).mockResolvedValue([
       { ...base, id: 10, name: '基础模型', model: 'deepseek-chat' },
@@ -108,7 +108,7 @@ describe('对话发送后的输入草稿', () => {
     const input = await openChat();
     fireEvent.click(await screen.findByRole('button', { name: '对话模型：基础模型 · deepseek-chat' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: /高级模型/ }));
-    expect(await screen.findByText('高级模型 · kimi-k2')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '对话模型：高级模型 · kimi-k2' })).toBeInTheDocument();
     fireEvent.change(input, { target: { value: '请讨论人物' } });
     fireEvent.click(screen.getByRole('button', { name: '发送给懒懒' }));
     await waitFor(() => expect(startConversationTurn).toHaveBeenCalledWith(5, '请讨论人物', expect.objectContaining({ endpointId: 20 }), expect.any(String), expect.any(AbortSignal)));

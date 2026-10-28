@@ -1,5 +1,5 @@
 /**
- * 作品体检报告弹窗：全书健康检查（零 LLM）。
+ * 一致性检查报告弹窗：全书健康检查（零 LLM）。
  * 伏笔埋收 / 角色消失 / 字数异常 / 章节缺口，红黄绿三色。
  */
 import { useEffect, useState } from 'react';
@@ -53,7 +53,7 @@ export default function HealthReportModal({ open, storyId, onClose }: Props) {
     setReport(null);
     getHealthReport(storyId)
       .then((data) => { if (active) setReport(data); })
-      .catch((err: unknown) => { if (active) setError(errorMessage(err, '暂时无法读取体检数据')); })
+      .catch((err: unknown) => { if (active) setError(errorMessage(err, '暂时无法读取检查数据')); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [open, storyId, retry]);
@@ -61,7 +61,7 @@ export default function HealthReportModal({ open, storyId, onClose }: Props) {
   if (!open) return null;
   const s = report?.summary;
   return (
-    <AppModal title="作品体检" description={s ? `已写 ${s.written} 章 · 目标 ${s.target_words} 字/章` : '核对章节记录、角色出场与伏笔计划。'} mascot onClose={onClose} size="3xl" className="hl-modal"
+    <AppModal title="一致性检查" description={s ? `已写 ${s.written} 章 · 目标 ${s.target_words} 字/章` : '核对章节记录、角色出场与伏笔计划。'} mascot onClose={onClose} size="3xl" className="hl-modal"
       footer={<div className="flex items-center justify-between gap-3"><span className="text-xs text-stone-500">根据作品记录检查，不调用模型。</span><button className="popup-secondary" onClick={onClose}>关闭</button></div>}
     >
       <div className="popup-compose">

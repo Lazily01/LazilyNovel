@@ -1,5 +1,5 @@
 /**
- * 创作蓝图弹窗（顶栏「蓝图」入口）。
+ * 创作大纲弹窗（顶栏「大纲」入口）。
  * 结构照抄设计预览 v5：顶部条（modal-bar）+ 左右分栏（side 索引 / content 卡片）。
  * 操作（字数/导入材料/AI生成/卷末回填/世界观）收在底部轻量「设定」。
  */
@@ -93,7 +93,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
   const [pendingBp, setPendingBp] = useState<Blueprint | null>(null);
   const [absorbDraft, setAbsorbDraft] = useState<Blueprint | null>(null);
   const [absorbDrifts, setAbsorbDrifts] = useState<Blueprint['drifts']>([]);
-  // 草案是基于哪一版蓝图生成的：应用时回传（条件更新），中途被改过就 409 而不是覆盖
+  // 草案是基于哪一版大纲生成的：应用时回传（条件更新），中途被改过就 409 而不是覆盖
   const [absorbBaseVersion, setAbsorbBaseVersion] = useState<number | undefined>();
   // 写章前「本场戏」预览浮层
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -127,9 +127,9 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
     try {
       const res = await generateBlueprint(storyId);
       setBp(res.blueprint);
-      toast.success('创作蓝图已生成');
+      toast.success('创作大纲已生成');
     } catch (err: unknown) {
-      toast.error('蓝图生成失败', { description: err instanceof Error ? err.message : '请重试' });
+      toast.error('大纲生成失败', { description: err instanceof Error ? err.message : '请重试' });
     } finally {
       setGenerating(false);
     }
@@ -140,7 +140,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
     try {
       await upgradeLength(storyId);
       setLengthType('long');
-      toast.success('已升级为长篇，蓝图已自动分卷');
+      toast.success('已升级为长篇，大纲已自动分卷');
       await load();
     } catch (err: unknown) {
       toast.error('升级失败', { description: err instanceof Error ? err.message : '请重试' });
@@ -175,10 +175,10 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
       toast.success('回填已应用');
       await load();
     } catch (err: unknown) {
-      // 409 = 生成草案到现在这段时间，蓝图被别处改过（AI 滚动 / 补全 / 另一个标签页）。
+      // 409 = 生成草案到现在这段时间，大纲被别处改过（AI 滚动 / 补全 / 另一个标签页）。
       // 草案先留着别丢，重新生成一次即可拿到基于最新版的新草案。
       const conflict = err instanceof ApiError && err.status === 409;
-      toast.error(conflict ? '蓝图已被别处更新' : '应用失败', {
+      toast.error(conflict ? '大纲已被别处更新' : '应用失败', {
         description: conflict
           ? '这份回填草案基于旧版本。已保留草案，请重新生成后再应用。'
           : err instanceof Error
@@ -246,7 +246,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
       setPendingBp(null);
       setImportView('ops');
       setMaterials({});
-      toast.success('蓝图已导入');
+      toast.success('大纲已导入');
       await load();
     } catch (err: unknown) {
       toast.error('保存失败', { description: err instanceof Error ? err.message : '' });
@@ -269,8 +269,8 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
   };
 
   const ch = chapterNumber ?? 0;
-  // 蓝图进度锚点 = 最新已写章节（不是用户当前浏览的章）。
-  // 用户回头看第5章时，蓝图应展示最新进度（当前卷/下一章），而不是第5章。
+  // 大纲进度锚点 = 最新已写章节（不是用户当前浏览的章）。
+  // 用户回头看第5章时，大纲应展示最新进度（当前卷/下一章），而不是第5章。
   const anchorCh = Math.max(ch, bp?.progress?.latest_chapter ?? bp?.progress?.written_chapters ?? 0);
   const groups = useMemo(() => {
     const g: Record<string, TabKey[]> = {};
@@ -282,7 +282,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
   const sealText = `${LENGTH_LABEL[lengthType] ?? '长篇'}${totalWords > 0 ? ` · ${(totalWords / 10000).toFixed(1)}万字` : ''}`;
 
   return (
-    <AppModal title="创作蓝图" description="把接下来的故事、角色与伏笔理清楚。" mascot onClose={onClose} size="3xl" className="bp-modal-card"
+    <AppModal title="创作大纲" description="把接下来的故事、角色与伏笔理清楚。" mascot onClose={onClose} size="3xl" className="bp-modal-card"
       footer={<>
       {/* 卷末回填草案确认条（AI 起草 → 作者过目 → 才落库） */}
       {absorbDraft && (
@@ -349,7 +349,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
             <div className="settings-pop">
               <div className="pop-head">
                 <Settings size={14} />
-                <span className="pop-title">蓝图设定</span>
+                <span className="pop-title">大纲设定</span>
               </div>
               {importView === 'preview' && pendingBp ? (
                 <>
@@ -361,7 +361,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
                   </p>
                   <div className="row">
                     <button className="btn" onClick={() => { setPendingBp(null); setImportView('form'); }}>返回修改</button>
-                    <button className="btn primary" onClick={() => void commitPending()}>确认导入蓝图</button>
+                    <button className="btn primary" onClick={() => void commitPending()}>确认导入大纲</button>
                   </div>
                 </>
               ) : importView === 'form' ? (
@@ -380,7 +380,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
                     <button className="btn" onClick={() => setImportView('ops')}>取消</button>
                     <button className="btn primary" onClick={() => void handleParseMaterials()}>
                       {parsing ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-                      {parsing ? '解析中（约1分钟）…' : 'AI 解析为蓝图'}
+                      {parsing ? '解析中（约1分钟）…' : 'AI 解析为大纲'}
                     </button>
                   </div>
                 </>
@@ -407,7 +407,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
                     </button>
                     <button className="btn" onClick={() => void handleGenerate()} disabled={generating}>
                       {generating ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-                      {generating ? '生成中…' : 'AI 生成蓝图'}
+                      {generating ? '生成中…' : 'AI 生成大纲'}
                     </button>
                     <button className="btn" onClick={() => void handleAbsorb()} disabled={absorbing}>
                       {absorbing ? <Loader2 size={13} className="animate-spin" /> : <FlaskConical size={13} />}
@@ -423,7 +423,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
           ) : !hasContent ? (
             <div className="bp5-empty">
               <Map size={26} />
-              <p>还没有创作蓝图</p>
+              <p>还没有创作大纲</p>
               <p className="bp5-empty-sub">卡头右上「设定」→ 导入创作材料一键解析，或 AI 生成</p>
             </div>
           ) : (
@@ -712,7 +712,7 @@ function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose, 
       toast.success('本章故事已保存');
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 409) {
-        toast.error('蓝图已更新，本次未覆盖', { description: '编辑文字仍在，请核对最新章节规划后重试。' });
+        toast.error('大纲已更新，本次未覆盖', { description: '编辑文字仍在，请核对最新章节规划后重试。' });
         try {
           const latest = (await getBlueprint(storyId)).blueprint;
           onBpChange?.(latest);

@@ -52,7 +52,7 @@ describe('BlueprintModal single-chapter story save', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
-      '蓝图已更新，本次未覆盖', expect.any(Object),
+      '大纲已更新，本次未覆盖', expect.any(Object),
     ));
     await waitFor(() => expect(getBlueprint).toHaveBeenCalledTimes(2));
     expect(editor).toHaveValue('我的未保存草稿');

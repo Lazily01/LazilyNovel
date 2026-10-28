@@ -215,7 +215,7 @@ export default function WritePage({
           if (lsGetString(LS_KEYS.pendingChatGen) === raw) {
             lsRemove(LS_KEYS.pendingChatGen);
             toast.error('作品已创建，但自动规划失败；没有开始写第 1 章', {
-              description: state.error || '请在任务中心查看原因，确认蓝图后再写。',
+              description: state.error || '请在任务中心查看原因，确认大纲后再写。',
             });
           }
           return;

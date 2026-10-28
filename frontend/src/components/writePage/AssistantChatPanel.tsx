@@ -115,7 +115,6 @@ export default function AssistantChatPanel({
   const [resumeNonce, setResumeNonce] = useState(0);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [input, setInput] = useState('');
-  const [selectedModelLabel, setSelectedModelLabel] = useState<string | null>(null);
   const [activeQuote, setActiveQuote] = useState<ChatQuote | null>(null);
   const [loading, setLoading] = useState(true);
   const [convListOpen, setConvListOpen] = useState(false);
@@ -397,10 +396,6 @@ export default function AssistantChatPanel({
     <div className="flex h-full min-h-0 flex-col">
       <div className="wp2-chat-context">
         <span>{currentChapterNumber != null ? `当前章节：第 ${currentChapterNumber} 章` : '当前作品对话'}</span>
-        <span className="wp2-chat-model-badge" title={selectedModelLabel ?? '尚未配置文本模型'}>
-          {selectedModelLabel ? <i aria-hidden="true" /> : null}
-          <span>{selectedModelLabel ?? '未配置模型'}</span>
-        </span>
       </div>
       <div className="wp2-chat-bar">
         <div className="relative flex-1 min-w-0">
@@ -759,7 +754,6 @@ export default function AssistantChatPanel({
       )}
 
       <ComposerBar
-        onModelLabelChange={setSelectedModelLabel}
         modelEndpointId={conversationModels[modelKey] ?? null}
         onModelEndpointChange={id => setConversationModels(prev => { const next = {...prev}; if (id !== null) next[modelKey] = id; else delete next[modelKey]; return next; })}
         ref={inputRef}

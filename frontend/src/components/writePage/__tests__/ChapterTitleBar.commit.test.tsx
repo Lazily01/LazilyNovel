@@ -4,8 +4,6 @@ import { expect, it, vi } from 'vitest';
 
 import ChapterTitleBar from '../ChapterTitleBar';
 
-vi.mock('../../../lib/api/client', () => ({ request: () => Promise.resolve({ calls: 0 }) }));
-
 it('commits a changed title on blur even when the parent previews it immediately', () => {
   const onTitleCommit = vi.fn();
 
@@ -13,7 +11,6 @@ it('commits a changed title on blur even when the parent previews it immediately
     const [title, setTitle] = useState('');
     return (
       <ChapterTitleBar
-        storyId={127}
         chapterNumber={1}
         title={title}
         maxNumber={1}
