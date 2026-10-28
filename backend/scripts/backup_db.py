@@ -62,8 +62,8 @@ def parse_database_url(url: str) -> dict[str, str | int | None]:
 
 
 def build_pg_dump_args(target: dict[str, str | int | None]) -> list[str]:
-    """拼 pg_dump 参数（-Fc 自定义格式）。密码经 PGPASSWORD 环境变量传递，不进命令行。"""
-    args = ["pg_dump", "-Fc"]
+    """拼 pg_dump 参数（-Fc 自定义格式）。可执行文件由 resolve_pg_tool 提供。"""
+    args = ["-Fc"]
     if target.get("host"):
         args += ["-h", str(target["host"])]
     if target.get("port"):
@@ -154,8 +154,10 @@ def verify_dump(dump_path: Path, *, docker_container: str | None = None) -> bool
     except RuntimeError as exc:
         print(f"[backup_db] 跳过 dump 校验（{exc}）", file=sys.stderr)
         return False
+    # pg_restore 从 stdin 读 dump；docker exec 必须带 -i 才会转发 stdin。
+    cmd = ["docker", "exec", "-i", *prefix[2:], "-l"] if prefix[:1] == ["docker"] else [*prefix, "-l"]
     with dump_path.open("rb") as fh:
-        proc = subprocess.run([*prefix, "-l"], stdin=fh, capture_output=True)
+        proc = subprocess.run(cmd, stdin=fh, capture_output=True)
     if proc.returncode != 0:
         raise RuntimeError(
             f"dump 校验失败（pg_restore -l exit {proc.returncode}）: "
