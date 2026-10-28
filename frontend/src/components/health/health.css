@@ -15,6 +15,7 @@
 .hl-stat.yellow b { color: var(--c-warning); }
 .hl-stat.green b { color: var(--c-brand); }
 .hl-allgood { display: flex; align-items: center; gap: 6px; margin: 12px 20px 0; padding: 9px 12px; border-radius: 10px; background: color-mix(in srgb, var(--c-brand) 10%, transparent); color: var(--c-brand); font-size: 12px; }
+.hl-scope { margin: 8px 20px 0; font-size: 11px; line-height: 1.6; color: var(--c-text-soft); }
 .hl-body { padding: 12px 20px 20px; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
 .hl-section { border: 1px solid var(--c-border); border-radius: 12px; overflow: hidden; }
 .hl-sec-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--c-surface-soft); border-bottom: 1px solid var(--c-border); }

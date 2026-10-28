@@ -39,7 +39,7 @@ def _author_write_intent(message: str) -> tuple[bool, bool, set[int] | None]:
     chapter = r"第\s*([零一二三四五六七八九十百千\d]+)\s*[章集]"
     commands = re.finditer(
         r"(?:^|[，,。；;：:\n])\s*"
-        r"(?:(?:请|帮我|先|再|仅|只|局部|正式|现在|直接|继续|按(?:照)?(?:蓝图|大纲|章纲|规划))\s*)*"
+        r"(?:(?:写完(?:了)?|写好后|请|帮我|先|再|仅|只|局部|正式|现在|直接|继续|按(?:照)?(?:蓝图|大纲|章纲|规划))\s*)*"
         r"(续写|补写|连写|多写|撰写|写作|写入|生成|创作|填充|追加|修订|修改|改稿|改写|重写|修正|润色|补足|写|改)"
         r"([^，,。；;\n]*)", text,
     )
@@ -240,6 +240,25 @@ def _release_chapter_slot(deps, chapter_number: int) -> None:
     used = getattr(deps, "turn_written_chapters", None)
     if used and chapter_number in used:
         used.remove(chapter_number)
+
+
+def _post_write_revise_refusal(deps, chapter_number: int) -> str | None:
+    """本轮刚写完的章，不允许 agent 再自动 revise/rewrite（None=放行）。
+
+    write_chapter 内部已经跑过机械检查 + best-of-N 修订 + 风险触发的语义检查；
+    agent 拿到「已写完」回执后再修，是 2026-10-28 实测里「一章修四五遍」的主因。
+    作者在同一轮明确要求修订（消息里带修订/修改/重写等）时才放行。
+    """
+    written = getattr(deps, "turn_written_chapters", None) or []
+    if chapter_number not in written:
+        return None
+    _draft, edit, _targets = _author_write_intent(str(getattr(deps, "user_message", "") or ""))
+    if edit:
+        return None
+    return (
+        f"第{chapter_number}章刚由本轮 write_chapter 写完，内置流水线已完成机械修订与验收。"
+        "本轮不要自动再修订或重写；请直接报告结果，作者要求再改时再改。"
+    )
 
 
 def _chapter_has_text(story_id: int, chapter_number: int) -> bool:

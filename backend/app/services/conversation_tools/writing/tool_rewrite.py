@@ -24,7 +24,7 @@ from ..anchors import _bible_word_count
 from ..deps import _ConvDeps
 from ..textutils import _content_to_html, _leaf_texts, _split_chapter_node
 from ._commit import _after_write_sync, _finish_write
-from ._guard import _author_write_refusal, _turn_budget_refusal
+from ._guard import _author_write_refusal, _post_write_revise_refusal, _turn_budget_refusal
 
 logger = get_logger("services.conversation_tools.writing")
 
@@ -59,6 +59,9 @@ async def rewrite_chapter(
     refusal = _author_write_refusal(ctx.deps, chapter_number)
     if refusal:
         return refusal
+    post_write = _post_write_revise_refusal(ctx.deps, chapter_number)
+    if post_write:
+        return post_write
     content = (content or "").strip()
     if not content:
         raise RuntimeError("正文为空，未写入。")

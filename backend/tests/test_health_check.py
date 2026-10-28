@@ -229,3 +229,39 @@ def test_no_blueprint_still_works(monkeypatch):
     assert report["foreshadowing"] == []
     assert report["characters"] == []
     assert report["summary"]["written"] == 1
+
+
+def test_foreshadowing_setup_is_not_green_when_seed_text_is_missing(monkeypatch):
+    """章号到了不等于埋了：正文没写出种子的关键内容，就不能报绿。"""
+    bp = _bp_with()
+    bp["foreshadowing"] = [{
+        "seed": "女尸指甲缝里的蓝色纤维，来自赵永年黑色奔驰的脚垫",
+        "setup_chapter": 1, "payoff_chapter": 5, "status": "live",
+    }]
+    db = _FakeDb([
+        _FakeChapter(1, "第一章", "<p>女尸手里攥着身份证，指甲缝里有一线蓝色纤维。</p>"),
+    ], bp)
+    monkeypatch.setattr(health_check.blueprint_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
+
+    report = health_check.build_health_report(db, 1)
+
+    item = report["foreshadowing"][0]
+    assert item["level"] == "yellow"
+    assert "未检出" in item["label"] or "部分命中" in item["label"]
+
+
+def test_planned_character_missing_from_first_chapter_is_not_green(monkeypatch):
+    """计划人物在第一章一次没出现：一章时就该黄，不能报「最近第0章出场」。"""
+    bp = _bp_with()
+    bp["characters_state"] = [{"name": "陈国栋"}, {"name": "林晓"}]
+    db = _FakeDb([_FakeChapter(1, "第一章", "<p>林晓走进殡仪馆。</p>")], bp)
+    monkeypatch.setattr(health_check.blueprint_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
+
+    report = health_check.build_health_report(db, 1)
+
+    by_name = {c["name"]: c for c in report["characters"]}
+    assert by_name["林晓"]["level"] == "green"
+    assert by_name["陈国栋"]["level"] == "yellow"
+    assert "尚未出场" in by_name["陈国栋"]["label"]

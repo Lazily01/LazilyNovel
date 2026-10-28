@@ -16,7 +16,14 @@ from app.models.task_model import TASK_REVISE
 from ..deps import _ConvDeps
 from ..textutils import _content_to_html, _html_to_text
 from ._commit import _after_write_sync, _commit_chapter_html
-from ._guard import _author_write_refusal, _hard_length_gate, _requested_word_target, _revise_allowed, _turn_budget_refusal
+from ._guard import (
+    _author_write_refusal,
+    _hard_length_gate,
+    _post_write_revise_refusal,
+    _requested_word_target,
+    _revise_allowed,
+    _turn_budget_refusal,
+)
 
 logger = get_logger("services.conversation_tools.writing")
 
@@ -35,6 +42,9 @@ async def revise_chapter(
     refusal = _author_write_refusal(ctx.deps, chapter_number)
     if refusal:
         return refusal
+    post_write = _post_write_revise_refusal(ctx.deps, chapter_number)
+    if post_write:
+        return post_write
     per_turn = _turn_budget_refusal(ctx.deps, "revise")
     if per_turn:
         return per_turn

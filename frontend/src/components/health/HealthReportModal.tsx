@@ -85,8 +85,9 @@ export default function HealthReportModal({ open, storyId, onClose }: Props) {
             <div className="hl-stat green"><b>{s!.green}</b><span>绿 · 正常</span></div>
           </div>
           {s!.total > 0 && s!.red === 0 && s!.yellow === 0 && (
-            <div className="hl-allgood"><CircleCheck size={15} className="popup-success-mark" /> 本次检查未发现预警</div>
+            <div className="hl-allgood"><CircleCheck size={15} className="popup-success-mark" /> 结构项未发现异常（不含正文语义核对）</div>
           )}
+          <p className="hl-scope">只核对伏笔埋设、角色出场、字数与章号；正文语义冲突请让助手做自检。</p>
 
           <div className="hl-body">
             <Section icon={<Zap size={13} />} title="伏笔埋收" count={report.foreshadowing.length}>

@@ -15,6 +15,7 @@ from app.services.conversation_tools.writing._guard import (
     MAX_AUDIT_READS_PER_TURN,
     MAX_CROSS_CHAPTER_EDIT_READS_PER_TURN,
     MAX_READS_PER_TURN,
+    _post_write_revise_refusal,
     _turn_budget_refusal,
 )
 
@@ -113,3 +114,25 @@ def test_approximate_word_target_ignores_quoted_or_previous_prose_counts():
     assert _requested_word_target("请写第3章，上一章原文约2800字。") is None
     assert _requested_word_target('请写第3章，角色说“约2800字”。') is None
     assert _requested_word_target("请写第3章，1800字左右。") == 1800
+
+
+def test_post_write_auto_revise_is_refused_without_author_edit_intent():
+    """写完这一章后，agent 不能再自动 revise/rewrite —— 内置流水线已经修过。"""
+    d = _deps()
+    d.user_message = "写第2章"
+    d.turn_written_chapters = [2]
+
+    refusal = _post_write_revise_refusal(d, 2)
+    assert refusal is not None
+    assert "内置流水线" in refusal
+    # 没写过的章节不受影响
+    assert _post_write_revise_refusal(d, 1) is None
+
+
+def test_post_write_revise_allowed_when_author_asks_for_an_edit():
+    """作者同一轮明确要求改稿时，不能把作者主权一起挡掉。"""
+    d = _deps()
+    d.user_message = "写第2章，写完再帮我改一遍"
+    d.turn_written_chapters = [2]
+
+    assert _post_write_revise_refusal(d, 2) is None

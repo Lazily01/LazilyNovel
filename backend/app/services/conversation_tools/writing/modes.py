@@ -251,6 +251,11 @@ class _ProseMode:
                             # 问题确实少了，但文风被改跑偏了 → 宁可保留原稿
                             drift_rejected = drift
                         break
+                    # 修到「剩下的问题不值得再花一次 LLM」就停：硬伤清零且表达层
+                    # 未达批量门槛时，继续第二轮只会重复劳动。
+                    worth_more, _ = should_attempt_revision(current_items, max_items=_REVISE_MAX_ITEMS)
+                    if not worth_more:
+                        break
                 if best_body != body:
                     body = best_body
                     # 累计漂移：对初稿的距离。只可见不设闸 —— 跨版本阈值从未定标
@@ -295,6 +300,9 @@ class _ProseMode:
 
         from ._guard import _hard_length_gate
 
+        # 内置修订也算进本轮修订预算：agent 拿到「已写完」回执后不能再自动补修两轮。
+        ctx.deps.turn_revises_used = int(getattr(ctx.deps, "turn_revises_used", 0)) + rounds
+
         _hard_length_gate(ctx.deps, chapter_number, body, target)
 
         # ── 架构收口（2026-09-22）：LLM 一致性检查收进流水线 ──
@@ -304,7 +312,7 @@ class _ProseMode:
         # 语义检查只给作者待复核报告：模型可能误判同名道具或时间写法，
         # 不能让未经核实的疑似结论自动改动已生成正文。
         _hard_left = severity_rank(best_items)[0]
-        _tier_b_completed = False
+        _tier_b_state = "skipped"
         _tier_b_reason = semantic_check_reason(
             chapter_number=chapter_number,
             hard_failed=_hard_left,
@@ -341,7 +349,7 @@ class _ProseMode:
 
                 with usage_purpose("check"):
                     findings = await check_chapter_consistency(body, _ws)
-                _tier_b_completed = True
+                _tier_b_state = "completed"
                 confirmed = [f for f in findings if f.get("status") == "confirmed"]
                 uncertain = [f for f in findings if f.get("status") != "confirmed"]
                 if not confirmed and not uncertain:
@@ -366,6 +374,7 @@ class _ProseMode:
                         f"请按原文核对（{examples}）"
                     )
             except Exception as exc:  # noqa: BLE001 检查失败不阻塞写作
+                _tier_b_state = "failed"
                 logger.warning("流水线一致性检查跳过/失败: %s", exc)
                 quality_note += "；语义检查失败，未完成逻辑核对，请稍后单独重试"
 
@@ -421,7 +430,9 @@ class _ProseMode:
             ctx.deps.turn_retained_drafts[chapter_number] = body
             ctx.deps.turn_draft_reasons[chapter_number] = str(exc)
             raise
-        if _tier_b_completed:
+        # 只有语义检查「失败」才允许 agent 再补一次；按风险跳过也算流水线已做决定，
+        # 不再让 agent 用 check_chapter 把跳过变成额外的一次 LLM 检查。
+        if _tier_b_state in ("completed", "skipped"):
             checked = getattr(ctx.deps, "turn_builtin_checked_content", None)
             if checked is None:
                 checked = {}
