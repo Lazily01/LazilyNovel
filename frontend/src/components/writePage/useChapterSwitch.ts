@@ -78,10 +78,10 @@ export function useChapterSwitch({
   // 旧内容的请求后到达会覆盖新内容（内容回退丢字）。
   const saveChainsRef = useRef(new Map<number, Promise<unknown>>());
 
-  // 最近一次「已发出且已按序入链」的 (章节, 内容)。
-  // 退出 flush 用它去重：visibilitychange→pagehide→卸载 会连着触发多次，
-  // 没有它就会把同一份内容重复 PUT 三遍。
-  const lastPersistedRef = useRef<{ chapterId: number; html: string } | null>(null);
+  // 请求发出不等于已保存。退出时在途请求由本地草稿兜底，失败请求可以重发。
+  const lastPersistedRef = useRef<{
+    chapterId: number; html: string; status: 'pending' | 'saved' | 'failed';
+  } | null>(null);
 
   // 本实例收到过输入的章节（保存请求真的发出过）。
   //
@@ -124,6 +124,12 @@ export function useChapterSwitch({
   const sendSave = useCallback(
     (chapterId: number, html: string, opts: { keepalive?: boolean; force?: boolean } = {}) => {
       const baseVersion = opts.force ? undefined : (draftBaseVersionsRef.current.get(chapterId) ?? getVersion(chapterId));
+      // A queued save may now follow a confirmed earlier version. Keep its
+      // recovery token aligned with the version actually sent to the server.
+      const draft = readDraft(chapterId);
+      if (!opts.force && draft?.html === html && draft.baseVersion !== baseVersion) {
+        writeDraft(chapterId, html, baseVersion);
+      }
       return updateChapterContent(chapterId, html, { keepalive: opts.keepalive, baseVersion }).then(
         (res) => {
           observeVersion(chapterId, res?.content_version);
@@ -154,24 +160,28 @@ export function useChapterSwitch({
     [sendSave],
   );
 
+  const isLatestContent = useCallback((chapterId: number, html: string) => {
+    const last = lastPersistedRef.current;
+    return last?.chapterId === chapterId && last.html === html
+      && (editorContentChapterIdRef.current !== chapterId || editorRef.current?.getHTML() === html);
+  }, [editorContentChapterIdRef, editorRef]);
+
   // ── 落库统一入口 ──
   // 先写本地草稿再发请求：请求失败或被中断时草稿还在，服务器确认后才删除。
-  // 注意 lastPersistedRef 只在"已入链"时更新，失败不回退——草稿兜底已经覆盖失败场景，
-  // 而回退会让退出 flush 重复发送同一份内容。
   const persist = useCallback(
     (chapterId: number, html: string, force = false): Promise<unknown> => {
       const touchDraft = shouldTouchDraft(chapterId);
       if (touchDraft) writeDraft(chapterId, html, draftBaseVersionsRef.current.get(chapterId) ?? getVersion(chapterId));
-      lastPersistedRef.current = { chapterId, html };
+      const pending = { chapterId, html, status: 'pending' as 'pending' | 'saved' | 'failed' };
+      lastPersistedRef.current = pending;
       const next = saveSerialized(chapterId, html, force);
-      if (touchDraft) {
-        next.then(
-          () => clearDraft(chapterId),
-          () => {
-            /* 保存失败：草稿保留，留给 useDraftRecovery 提示恢复 */
-          },
-        );
-      }
+      next.then(
+        () => {
+          pending.status = 'saved';
+          if (touchDraft) clearDraft(chapterId, html);
+        },
+        () => { pending.status = 'failed'; },
+      );
       return next;
     },
     [saveSerialized],
@@ -185,6 +195,7 @@ export function useChapterSwitch({
       onSaveStateChange?.('saving');
       persist(chapterId, html, true).then(
         () => {
+          if (!isLatestContent(chapterId, html)) return;
           onDraftChange?.(chapterId, html);
           setChapters((prev) => prev.map((c) => (c.id === chapterId ? { ...c, novel_content: html } : c)));
           onSaveStateChange?.('saved');
@@ -196,7 +207,7 @@ export function useChapterSwitch({
         },
       );
     },
-    [onDraftChange, onSaveStateChange, persist, setChapters],
+    [onDraftChange, onSaveStateChange, persist, setChapters, isLatestContent],
   );
 
   /**
@@ -223,7 +234,7 @@ export function useChapterSwitch({
       }
       if (error instanceof ApiError && error.detail?.reason === 'blank_content') {
         // 空文档草稿没有内容可救，清掉；服务端那一版正文原样保留
-        clearDraft(chapterId);
+        clearDraft(chapterId, html);
         onSaveStateChange?.('error');
         toast.error('这一章已有正文，空正文没有保存', {
           description: '清空会让正文消失，服务端拒绝写入。旧正文仍在，重新载入即可取回。',
@@ -251,6 +262,7 @@ export function useChapterSwitch({
       try {
         onSaveStateChange?.('saving');
         await persist(chapterId, html);
+        if (!isLatestContent(chapterId, html)) return;
         onDraftChange?.(chapterId, html);
         setChapters((prev) => prev.map((c) => (c.id === chapterId ? { ...c, novel_content: html } : c)));
         onSaveStateChange?.('saved');
@@ -277,18 +289,26 @@ export function useChapterSwitch({
     if (!editor) return;
     const html = editor.getHTML();
     const last = lastPersistedRef.current;
-    if (last && last.chapterId === chapterId && last.html === html) return; // 已发过，不重复
-    if (isUnchanged(chapterId, html)) {
+    const sameRequest = last?.chapterId === chapterId && last.html === html;
+    if (sameRequest && last.status === 'saved') return;
+    if (!sameRequest && !touchedChaptersRef.current.has(chapterId)
+      && !debouncedSave.isPending() && isUnchanged(chapterId, html)) {
       debouncedSave.cancel();
       return;
     }
     const touchDraft = shouldTouchDraft(chapterId);
     debouncedSave.cancel();
     if (touchDraft) writeDraft(chapterId, html, draftBaseVersionsRef.current.get(chapterId) ?? getVersion(chapterId));
-    lastPersistedRef.current = { chapterId, html };
-    sendSave(chapterId, html, { keepalive: true }).catch(() => {
-      /* 请求可能随页面一起被中断，草稿已在本地 */
-    });
+    if (sameRequest && last.status === 'pending') return;
+    const pending = { chapterId, html, status: 'pending' as 'pending' | 'saved' | 'failed' };
+    lastPersistedRef.current = pending;
+    sendSave(chapterId, html, { keepalive: true }).then(
+      () => {
+        pending.status = 'saved';
+        if (touchDraft) clearDraft(chapterId, html);
+      },
+      () => { pending.status = 'failed'; },
+    );
   }, [debouncedSave, editorRef, editorContentChapterIdRef, hasAIEditorPreview, sendSave]);
 
   useEffect(() => {
