@@ -298,10 +298,15 @@ class _ProseMode:
             except Exception:  # noqa: BLE001 账本失败不影响写作
                 pass
 
-        from ._guard import _hard_length_gate
+        from ._guard import _author_write_intent, _hard_length_gate
 
         # 内置修订也算进本轮修订预算：agent 拿到「已写完」回执后不能再自动补修两轮。
-        ctx.deps.turn_revises_used = int(getattr(ctx.deps, "turn_revises_used", 0)) + rounds
+        # 但作者同一轮明确要求改稿时不占用他的额度——作者主权不能被自动打磨吃掉。
+        _author_draft, _author_edit, _author_targets = _author_write_intent(
+            str(getattr(ctx.deps, "user_message", "") or "")
+        )
+        if not _author_edit:
+            ctx.deps.turn_revises_used = int(getattr(ctx.deps, "turn_revises_used", 0)) + rounds
 
         _hard_length_gate(ctx.deps, chapter_number, body, target)
 
