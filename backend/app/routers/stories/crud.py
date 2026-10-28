@@ -222,10 +222,14 @@ def delete_story(
 
     # 4. 清理分析引擎侧（世界记忆/图谱/实体库/分析任务）：作品删了就删记忆，
     #    避免「作品没了但分析页还显示它的角色伏笔」的幽灵数据。失败静默不阻塞。
-    #    analyzer_* 表与主应用同库，全部 FK ON DELETE CASCADE（迁移 a9e8f7c6b5d4），
-    #    只删 analyzer_novels 行即可级联清理；同步 session 直删，
-    #    不再 asyncio.run 借用共享 async engine（跨事件循环偶发 500）。
+    #    analyzer_* 表与主应用同库，除两张向量表外都有 FK ON DELETE CASCADE
+    #    （迁移 a9e8f7c6b5d4）；向量表按 novel_id 存但没有外键，CASCADE 带不走，
+    #    必须显式清理。同步 session 直删，不再 asyncio.run 借用共享 async engine。
     try:
+        db.execute(_sa_text("DELETE FROM analyzer_chapter_embeddings WHERE novel_id = :id"),
+                   {"id": str(sid)})
+        db.execute(_sa_text("DELETE FROM analyzer_entity_embeddings WHERE novel_id = :id"),
+                   {"id": str(sid)})
         db.execute(_sa_text("DELETE FROM analyzer_novels WHERE id = :id"), {"id": str(sid)})
         db.commit()
     except Exception:
