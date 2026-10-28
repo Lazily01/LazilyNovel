@@ -6,7 +6,8 @@ import pytest
 from app.core.analysis_engine import ensure_analysis_engine_importable
 ensure_analysis_engine_importable()
 from src.models.chapter_fact import ChapterFact
-from src.infra.llm_client import LlmUsage
+from src.infra.llm_client import LLMOutputTruncatedError, LlmUsage
+from src.extraction import semantic_review as semantic_module
 from src.extraction.semantic_review import (
     collect_claims, review_source_support, review_complete, project_semantic_fact,
 )
@@ -552,3 +553,60 @@ def test_real_last_place_replacement_is_bound_to_original_snapshot_and_independe
         original.location_evidence = "改过的原证据"
         assert not project_semantic_fact(fact).scene_contexts
     assert original.location == "桥尾"
+
+
+@pytest.mark.asyncio
+async def test_claim_batch_cut_off_at_the_output_cap_is_split_instead_of_losing_every_decision(monkeypatch):
+    body = "宁安坐在椅子上，陈屿站在门口。"
+
+    def fact_with_four_claims():
+        return ChapterFact(novel_id="qa", chapter_id=7, source_review_complete=True,
+            source_digest=hashlib.sha256(body.encode()).hexdigest(), present_characters=["宁安", "陈屿"],
+            characters=[{"name": "宁安", "appearance": "坐在椅子上", "appearance_evidence": "宁安坐在椅子上。",
+                "appearance_frame": "current", "emotions": [], "attitudes": []},
+                {"name": "陈屿", "appearance": "站在门口", "appearance_evidence": "陈屿站在门口。",
+                "appearance_frame": "current", "emotions": [], "attitudes": []}])
+
+    class TruncatingReviewer:
+        max_output_tokens = 16384
+
+        def __init__(self):
+            self.batches = []
+
+        async def generate(self, **kwargs):
+            payload = json.loads(kwargs["prompt"])
+            if "presence_contexts" in kwargs["format"]["properties"]:
+                return {"presence_contexts": [{"id": query["id"], "context": "current_entity", "source_line": 1,
+                    "reason": "本文实际现场人物"} for query in payload["queries"]]}, LlmUsage()
+            claims = payload["claims"]
+            self.batches.append([claim["id"] for claim in claims])
+            if len(claims) > 2:
+                error = LLMOutputTruncatedError("structured output reached the provider limit")
+                error.usage = LlmUsage(7, 8, 15)
+                raise error
+            return {"decisions": [{"id": claim["id"],
+                "verdict": "supported" if claim["kind"] == "presence" else "rejected",
+                "reason": "本章原句" if claim["kind"] == "presence" else "人物动作不属于持续状态",
+                "support_line": 1 if claim["kind"] == "presence" else None,
+            } for claim in claims], "additional_present": []}, LlmUsage(10, 5, 15)
+
+    async def without_splitting(llm, build_request, items, *, response_key):
+        return await llm.generate(**build_request(items, split=False))
+
+    # Without the split, one cut-off reply cancels the whole batch and the
+    # chapter keeps no decision at all: that is the behaviour being replaced.
+    monkeypatch.setattr(semantic_module, "generate_split_on_truncation", without_splitting)
+    whole_batch = TruncatingReviewer()
+    lost = fact_with_four_claims()
+    await review_source_support(lost, body, whole_batch)
+    assert whole_batch.batches == [[claim["id"] for claim in collect_claims(lost)]]
+    assert not review_complete(lost) and lost.semantic_reviews is None
+
+    monkeypatch.undo()
+    split_reviewer = TruncatingReviewer()
+    fact = fact_with_four_claims()
+    await review_source_support(fact, body, split_reviewer)
+    assert review_complete(fact)
+    assert [len(batch) for batch in split_reviewer.batches] == [4, 2, 2]
+    assert sorted(claim_id for batch in split_reviewer.batches[1:] for claim_id in batch) == sorted(
+        split_reviewer.batches[0])

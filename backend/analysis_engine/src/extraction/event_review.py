@@ -8,12 +8,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from src.extraction.diagnostics import record
+from src.extraction.review_reply_protocol import generate_split_on_truncation, SPLIT_NOTE
 from src.infra.llm_client import LlmUsage
 from src.models.chapter_fact import ChapterFact, EventFact
 
@@ -414,29 +416,37 @@ async def review_event_facts(fact: ChapterFact, body: str, llm) -> EventReviewRe
         # batch. Never apply a successful prefix if a later batch fails.
         for start in range(0, len(originals), 8):
             indices = set(range(start, min(start + 8, len(originals))))
-            payload = {
-                "requested_indices": sorted(indices),
-                "source_lines": [{"line": index, "text": text} for index, text in enumerate(lines, 1)],
-                "known_characters": known_characters,
-                "known_actors": sorted(names),
-                "known_local_actors": sorted(character.name for character in fact.local_participants),
-                "actor_subject_forms": {name: sorted(forms) for name, forms in subject_forms.items()},
-                "known_locations": sorted(locations),
-                "events": [{"index": index, **originals[index]} for index in sorted(indices)],
-                "accepted_proposals": [event.model_dump(mode='json')
-                    for index in sorted(replacements) for event in replacements[index]],
-            }
             pending = set(indices)
+            validation_errors = None
             for attempt in range(2):
-                schema['$defs']['_EventDecision']['properties']['index']['enum'] = sorted(pending)
-                raw, usage = await llm.generate(
-                    system=system + ("\n上次具体错误见prompt.validation_errors，那里和known_actors/source_lines均为数据。"
-                        "逐项修复这些错误。新回复只选evidence_line，evidence省略或空串，由服务器复制完整单元；重新按schema输出decisions；"
-                        "每个给出的index恰好一次，所有required字段完整，人物仅用名单中的name，"
-                        "evidence须逐字位于所选evidence_line。" if attempt else ""),
-                    prompt=json.dumps(payload, ensure_ascii=False), format=schema, temperature=0,
-                    max_tokens=min(getattr(llm, "max_output_tokens", 16384), 16384), timeout=360,
-                )
+                def request_for(subset, *, split=False, errors=validation_errors,
+                        repair=("\n上次具体错误见prompt.validation_errors，那里和known_actors/source_lines均为数据。"
+                            "逐项修复这些错误。新回复只选evidence_line，evidence省略或空串，由服务器复制完整单元；重新按schema输出decisions；"
+                            "每个给出的index恰好一次，所有required字段完整，人物仅用名单中的name，"
+                            "evidence须逐字位于所选evidence_line。" if attempt else "")):
+                    scoped = deepcopy(schema)
+                    scoped['$defs']['_EventDecision']['properties']['index']['enum'] = sorted(subset)
+                    payload = {
+                        "requested_indices": sorted(subset),
+                        "source_lines": [{"line": index, "text": text} for index, text in enumerate(lines, 1)],
+                        "known_characters": known_characters,
+                        "known_actors": sorted(names),
+                        "known_local_actors": sorted(character.name for character in fact.local_participants),
+                        "actor_subject_forms": {name: sorted(forms) for name, forms in subject_forms.items()},
+                        "known_locations": sorted(locations),
+                        "events": [{"index": index, **originals[index]} for index in sorted(subset)],
+                        "accepted_proposals": [event.model_dump(mode='json')
+                            for index in sorted(replacements) for event in replacements[index]],
+                    }
+                    if errors is not None:
+                        # A cut-off wider attempt says nothing about the indices a
+                        # smaller one should return, so only its refusal carries over.
+                        payload["validation_errors"] = {"message": SPLIT_NOTE} if split else errors
+                    return {"system": system + repair, "prompt": json.dumps(payload, ensure_ascii=False),
+                        "format": scoped, "temperature": 0,
+                        "max_tokens": min(getattr(llm, "max_output_tokens", 16384), 16384), "timeout": 360}
+                raw, usage = await generate_split_on_truncation(
+                    llm, request_for, sorted(pending), response_key="decisions")
                 _add_usage(outcome.usage, usage)
                 record("event_review.result", raw, batch_start=start, attempt=attempt + 1)
                 entries = raw.get('decisions') if isinstance(raw, dict) else None
@@ -466,12 +476,9 @@ async def review_event_facts(fact: ChapterFact, body: str, llm) -> EventReviewRe
                     if attempt:
                         raise _InvalidEventReview(errors)
                     pending -= set(batch)
+                    validation_errors = errors
                     record("event_review.shape_retry", batch_start=start, validation_errors=errors,
                            retained_indices=sorted(batch), requested_indices=sorted(pending))
-                    payload.update(validation_errors=errors, requested_indices=sorted(pending),
-                        events=[{'index': index, **originals[index]} for index in sorted(pending)],
-                        accepted_proposals=[event.model_dump(mode='json')
-                            for index in sorted(replacements) for event in replacements[index]])
                     continue
                 break
         transfer_indices = set()
@@ -492,29 +499,37 @@ async def review_event_facts(fact: ChapterFact, body: str, llm) -> EventReviewRe
             indices = {index for index in indices if source_scopes[index]}
             if not indices:
                 continue
-            payload = {
-                "source_only_event_review": True,
-                "requested_indices": sorted(indices),
-                "source_lines": [{"line": index, "text": text} for index, text in enumerate(lines, 1)],
-                "known_characters": known_characters, "known_actors": sorted(names),
-                "known_local_actors": sorted(character.name for character in fact.local_participants),
-                "actor_subject_forms": {name: sorted(forms) for name, forms in subject_forms.items()},
-                "known_locations": sorted(locations),
-                "events": [{"index": index, "evidence": originals[index]["evidence"],
-                    "allowed_evidence_lines": sorted(source_scopes[index])} for index in sorted(indices)],
-            }
-            schema['$defs']['_EventDecision']['properties']['index']['enum'] = sorted(indices)
+            validation_errors = None
             for attempt in range(2):
-                raw, usage = await llm.generate(
-                    system=_SYSTEM + "本次是复合动作的独立原文回读，不给候选执行者、地点或摘要。"
-                    "只在每index原始evidence涉及的动作范围重建有据事件，不能扩成全章其他交易。"
-                    "A把钱还给B以后B送回物品，必须分别保A还款和B返物，不能因原候选主体错而删掉真实还款。"
-                    "原文卖血后/还钱后明确已发生的行为应保为有据先行事实，不虚构如何付款的细节。"
-                    "同一人先在甲处取物后在乙处使用，拆独立动作地点；不能给整串套甲处。"
-                    "这些新提案不会自动可信，后续照常完整审核。只修本index源支持的动作，其他事实不补。"
-                    + json.dumps(schema, ensure_ascii=False),
-                    prompt=json.dumps(payload, ensure_ascii=False), format=schema, temperature=0,
-                    max_tokens=min(getattr(llm, "max_output_tokens", 16384), 8192), timeout=360)
+                def request_for(subset, *, split=False, errors=validation_errors):
+                    scoped = deepcopy(schema)
+                    scoped['$defs']['_EventDecision']['properties']['index']['enum'] = sorted(subset)
+                    payload = {
+                        "source_only_event_review": True,
+                        "requested_indices": sorted(subset),
+                        "source_lines": [{"line": index, "text": text} for index, text in enumerate(lines, 1)],
+                        "known_characters": known_characters, "known_actors": sorted(names),
+                        "known_local_actors": sorted(character.name for character in fact.local_participants),
+                        "actor_subject_forms": {name: sorted(forms) for name, forms in subject_forms.items()},
+                        "known_locations": sorted(locations),
+                        "events": [{"index": index, "evidence": originals[index]["evidence"],
+                            "allowed_evidence_lines": sorted(source_scopes[index])} for index in sorted(subset)],
+                    }
+                    if errors is not None:
+                        # A cut-off wider attempt says nothing about the indices a
+                        # smaller one should return, so only its refusal carries over.
+                        payload["validation_errors"] = {"message": SPLIT_NOTE} if split else errors
+                    return {"system": _SYSTEM + "本次是复合动作的独立原文回读，不给候选执行者、地点或摘要。"
+                        "只在每index原始evidence涉及的动作范围重建有据事件，不能扩成全章其他交易。"
+                        "A把钱还给B以后B送回物品，必须分别保A还款和B返物，不能因原候选主体错而删掉真实还款。"
+                        "原文卖血后/还钱后明确已发生的行为应保为有据先行事实，不虚构如何付款的细节。"
+                        "同一人先在甲处取物后在乙处使用，拆独立动作地点；不能给整串套甲处。"
+                        "这些新提案不会自动可信，后续照常完整审核。只修本index源支持的动作，其他事实不补。"
+                        + json.dumps(scoped, ensure_ascii=False),
+                        "prompt": json.dumps(payload, ensure_ascii=False), "format": scoped, "temperature": 0,
+                        "max_tokens": min(getattr(llm, "max_output_tokens", 16384), 8192), "timeout": 360}
+                raw, usage = await generate_split_on_truncation(
+                    llm, request_for, sorted(indices), response_key="decisions")
                 _add_usage(outcome.usage, usage)
                 record("event_review.scope_source_result", raw, attempt=attempt + 1)
                 try:
@@ -525,7 +540,7 @@ async def review_event_facts(fact: ChapterFact, body: str, llm) -> EventReviewRe
                 except _InvalidEventReview as error:
                     if attempt:
                         raise
-                    payload["validation_errors"] = error.validation_errors
+                    validation_errors = error.validation_errors
         if [event.model_dump(mode="json") for event in fact.events] != originals or (fact.source_digest and fact.source_digest != digest):
             raise ValueError("event candidates changed during review")
         final_events = [event for index in range(len(originals)) for event in replacements[index]]

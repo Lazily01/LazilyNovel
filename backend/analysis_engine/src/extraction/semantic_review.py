@@ -4,13 +4,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from copy import deepcopy
 from dataclasses import dataclass, field
 
 from src.extraction.diagnostics import record
 from src.extraction.chapter_fact_extractor.source_evidence import source_lines, resolve_quote
 from src.models.chapter_fact import ChapterFact, CharacterFact, EventFact, SceneContextFact, FactSemanticReview
 from src.infra.llm_client import LlmUsage
-from src.extraction.review_reply_protocol import generate_review_reply
+from src.extraction.review_reply_protocol import generate_review_reply, generate_split_on_truncation, SPLIT_NOTE
 
 MEMORY_CONTRACT_VERSION = 49
 
@@ -30,14 +31,18 @@ async def _review_persistent_role_relationships(claims, decisions, source_units,
         "required": ["id", "category", "source_line", "reason", "assignment_evidence", "assignment_basis"]}}}, "required": ["relationship_contexts"]}
     for start in range(0, len(selected), 8):
         batch = selected[start:start + 8]
-        payload = {"source_lines": source_units, "claims": [{"id": row["id"], "person_a": row["subject"],
-            "person_b": row["target"]} for row in batch]}
         expected = {row["id"] for row in batch}
-        schema["properties"]["relationship_contexts"]["items"]["properties"]["id"]["enum"] = sorted(expected)
         resolved = {}
+        protocol_errors = None
         for attempt in range(2):
-            response, part = await llm.generate(
-                system="通读完整原文，只判这两个人是否已明确存在持续任职/雇佣/主仆/上下级身份。"
+            def request_for(subset, *, split=False, note=protocol_errors):
+                scoped = deepcopy(schema)
+                scoped["properties"]["relationship_contexts"]["items"]["properties"]["id"]["enum"] = [row["id"] for row in subset]
+                payload = {"source_lines": source_units, "claims": [{"id": row["id"], "person_a": row["subject"],
+                    "person_b": row["target"]} for row in subset]}
+                if note is not None:
+                    payload["protocol_errors"] = {"message": SPLIT_NOTE} if split else note
+                return {"system":"通读完整原文，只判这两个人是否已明确存在持续任职/雇佣/主仆/上下级身份。"
                 "不看候选关系标签，不把一次受托取物/传话/办事、老板称呼或角色自称升级为永久从属。"
                 "confirmed_persistent需叙述明确任职身份，或无身份疑点且全文明确持续关系；引用直接确立身份的原句。"
                 "assignment_evidence必须逐字复制所选原句中确立任职/角色的部分，不能写推理结论；没有则null。"
@@ -45,8 +50,11 @@ async def _review_persistent_role_relationships(claims, decisions, source_units,
                 "assignment_basis区分叙述确立narrated_role、人物直接声明任职explicit_role_declaration、从办事/称呼推测inferred、unknown。"
                 "只有某次指派用oneoff_agency；仅称呼用honorific_only；自称受派或他人说而无独立持续身份确认用character_claim_only。"
                 "无法判断unknown。可以保留真实持续雇佣，不能一律拒绝带老板称呼的员工。"
-                "每个id恰好一次，未知也返回条目，source_line可null，输出schema JSON。" + json.dumps(schema, ensure_ascii=False),
-                prompt=json.dumps(payload, ensure_ascii=False), format=schema, temperature=0, max_tokens=3000, timeout=240)
+                "每个id恰好一次，未知也返回条目，source_line可null，输出schema JSON。" + json.dumps(scoped, ensure_ascii=False),
+                    "prompt": json.dumps(payload, ensure_ascii=False), "format": scoped,
+                    "temperature": 0, "max_tokens": 3000, "timeout": 240}
+            response, part = await generate_split_on_truncation(
+                llm, request_for, batch, response_key="relationship_contexts")
             for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
                 setattr(usage, field, getattr(usage, field) + getattr(part, field))
             record("semantic.relationship_contexts", response, attempt=attempt + 1)
@@ -61,7 +69,7 @@ async def _review_persistent_role_relationships(claims, decisions, source_units,
             if valid:
                 resolved = {row["id"]: row for row in entries}
                 break
-            payload["protocol_errors"] = {"expected_ids": sorted(expected), "received_ids": ids,
+            protocol_errors = {"expected_ids": sorted(expected), "received_ids": ids,
                 "message": "每id一次，category/reason/source_line必填，confirmed_persistent须有效直接原文行号"}
         for claim in batch:
             proof = resolved.get(claim["id"])
@@ -838,9 +846,10 @@ async def review_source_support(fact, body: str, llm, *, identity_link_contexts=
             remaining = [c for c in remaining if c["kind"] != kind]
             batches.extend((selected[i:i + 8], instruction) for i in range(0, len(selected), 8))
         batches.extend((remaining[i:i + 24], "") for i in range(0, len(remaining), 24))
-        for start, (batch, instruction) in enumerate(batches):
-            batch_claims = [{k:v for k,v in item.items() if k != "source_start"} for item in batch]
-            for item in batch_claims:
+        def decision_request(items, instruction, protocol_errors=None):
+            """One decision request about exactly these claims."""
+            rows = [{k:v for k,v in item.items() if k != "source_start"} for item in items]
+            for item in rows:
                 if item["kind"] == "spatial":
                     relationship = json.loads(item["claim"])
                     item["typed_assertion"] = f"source={relationship['source']}；relation={relationship['relation_type']}；target={relationship['target']}。contains只能解释为source包含target，不能交换。"
@@ -848,15 +857,27 @@ async def review_source_support(fact, body: str, llm, *, identity_link_contexts=
                     target = json.loads(item["target"] or "{}")
                     if target.get("location"):
                         item["location_assertion"] = f"此事件实际执行者/互动者当时身处 {target['location']}，不是只望见、谈到、想去或朝它走。请通读并直接核对这一位置断言。"
-            prompt = json.dumps({"source_lines": source_units,
+            payload = {"source_lines": source_units,
                 "local_actor_sources": [item for item in actor_sources if item["scope"] == "chapter_local"],
                 "identity_link_contexts": identity_link_contexts or [],
                 "scene_projection_context": scene_projection_context or {},
-                "claims": batch_claims}, ensure_ascii=False)
+                "claims": rows}
+            if protocol_errors is not None:
+                payload["protocol_errors"] = protocol_errors
+            return {"system": system + instruction, "prompt": json.dumps(payload, ensure_ascii=False),
+                "format": schema, "temperature": 0,
+                "max_tokens": min(getattr(llm, "max_output_tokens", 16384), 8192), "timeout": 360}
+
+        for start, (batch, instruction) in enumerate(batches):
             expected = {item["id"] for item in batch}
+            protocol_errors = None
             for attempt in range(2):
-                result, part_usage = await llm.generate(system=system + instruction, prompt=prompt, format=schema, temperature=0,
-                    max_tokens=min(getattr(llm, "max_output_tokens", 16384), 8192), timeout=360)
+                def request_for(subset, *, split=False, instruction=instruction, note=protocol_errors):
+                    # A cut-off wider attempt says nothing about the ids a
+                    # smaller one should return, so only its refusal carries over.
+                    return decision_request(subset, instruction,
+                        {"message": SPLIT_NOTE} if split else note)
+                result, part_usage = await generate_split_on_truncation(llm, request_for, batch, response_key="decisions")
                 usage.prompt_tokens += part_usage.prompt_tokens
                 usage.completion_tokens += part_usage.completion_tokens
                 usage.total_tokens += part_usage.total_tokens
@@ -876,10 +897,8 @@ async def review_source_support(fact, body: str, llm, *, identity_link_contexts=
                     entries = entries if isinstance(entries, list) and identity_link_contexts is None else []
                     break
                 record("semantic.shape_retry", reason="missing_duplicate_ids_or_verdict_fields", batch_start=start)
-                payload = json.loads(prompt)
-                payload["protocol_errors"] = {"message": "每个id恰好一次；返回审核决定verdict/reason/support_line/category，不是复制原claims。supported须有效原文行号，非state replacement字段null。",
+                protocol_errors = {"message": "每个id恰好一次；返回审核决定verdict/reason/support_line/category，不是复制原claims。supported须有效原文行号，非state replacement字段null。",
                     "malformed_decision_ids": malformed, "expected_ids": sorted(expected)}
-                prompt = json.dumps(payload, ensure_ascii=False)
             combined.extend(entries)
         result = {"decisions": combined}
         by_id = {item["id"]: item for item in claims}
@@ -991,12 +1010,18 @@ async def review_source_support(fact, body: str, llm, *, identity_link_contexts=
                         "action_evidence": c["evidence"], "people": json.loads(c["target"])["participants"]} for c in selected]
             party_schema["properties"]["event_parties"]["items"]["properties"]["roles"]["items"]["properties"]["person"]["enum"] = sorted({name for query in queries for name in query["people"]})
             expected_people = {query["id"]: set(query["people"]) for query in queries}
-            payload = {"source_lines": source_units, "queries": queries}
             by_party = {}
+            pending_queries = queries
+            protocol_errors = None
             for attempt in range(2):
-                party_schema["properties"]["event_parties"]["items"]["properties"]["id"]["enum"] = [query["id"] for query in payload["queries"]]
-                response, part = await llm.generate(
-                    system="只核所列people在这个事件中的原文角色。它们是待核名字，不是已确定参与者，候选摘要也只是待核动作范围。"
+                def request_for(subset, *, split=False, note=protocol_errors):
+                    scoped = deepcopy(party_schema)
+                    scoped["properties"]["event_parties"]["items"]["properties"]["roles"]["items"]["properties"]["person"]["enum"] = sorted({name for query in subset for name in query["people"]})
+                    scoped["properties"]["event_parties"]["items"]["properties"]["id"]["enum"] = [query["id"] for query in subset]
+                    payload = {"source_lines": source_units, "queries": subset}
+                    if note is not None:
+                        payload["protocol_errors"] = {"message": SPLIT_NOTE} if split else note
+                    return {"system":"只核所列people在这个事件中的原文角色。它们是待核名字，不是已确定参与者，候选摘要也只是待核动作范围。"
                     "executor实际执行、shared_executor共同执行、event_subject无外部施事的自然变化主体（如自己昏倒），"
                     "interlocutor实际交流对端、actually_affected外部动作实际作用的实体；被A打/被未知人拖走的受害者不是executor或event_subject。"
                     "名字仅在被读文件/思考/谈话内容出现topic_only，当前观察照片里B不等B本体参与该观察事件，represented_only。"
@@ -1005,15 +1030,17 @@ async def review_source_support(fact, body: str, llm, *, identity_link_contexts=
                     "people是精确身份ID，逐字返回，不用原文别名、简称或近似称呼代替。"
                     "每个query id及每个people名字都恰好一次，未知也给unknown条目，不能删名字或加新名字。"
                     "修复prompt.protocol_errors时只返回本次queries，不重复已接受的id。仅JSON。"
-                    + json.dumps(party_schema, ensure_ascii=False),
-                    prompt=json.dumps(payload, ensure_ascii=False),
-                    format=party_schema, temperature=0, max_tokens=4096, timeout=180)
+                    + json.dumps(scoped, ensure_ascii=False),
+                    "prompt": json.dumps(payload, ensure_ascii=False),
+                    "format": scoped, "temperature": 0, "max_tokens": 4096, "timeout": 180}
+                response, part = await generate_split_on_truncation(
+                    llm, request_for, pending_queries, response_key="event_parties")
                 for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
                     setattr(usage, field, getattr(usage, field) + getattr(part, field))
                 record("semantic.event_party_roles", response, attempt=attempt + 1)
                 entries = response.get("event_parties") if isinstance(response, dict) else None
                 ids = [item.get("id") for item in entries if isinstance(item, dict)] if isinstance(entries, list) else []
-                pending = {query["id"] for query in payload["queries"]}
+                pending = {query["id"] for query in pending_queries}
                 valid_ids = (isinstance(entries, list) and len(ids) == len(entries) and set(ids) == pending
                              and len(ids) == len(set(ids)))
                 errors = []
@@ -1035,8 +1062,9 @@ async def review_source_support(fact, body: str, llm, *, identity_link_contexts=
                 if not errors:
                     break
                 record("semantic.event_party_protocol_errors", errors, attempt=attempt + 1)
-                payload.update(protocol_errors=errors, queries=[query for query in queries if query["id"] not in by_party])
-                if not payload["queries"]:
+                protocol_errors = errors
+                pending_queries = [query for query in pending_queries if query["id"] not in by_party]
+                if not pending_queries:
                     break
             valid = True  # Each retained entry was individually checked above.
             for c in selected:
@@ -1213,13 +1241,21 @@ async def review_source_support(fact, body: str, llm, *, identity_link_contexts=
                     for c in selected}
                 premise_schema['properties']['premises']['items']['properties']['assertions']['items']['properties']['candidate_span']['enum'] = list(dict.fromkeys(
                     span for spans in candidate_spans.values() for span in spans))
-                premise_payload={"source_lines":source_units,"claims":selected,
-                    'candidate_spans': candidate_spans}
+                protocol_errors=None
                 for attempt in range(2):
-                    response,part_usage=await llm.generate(
-                        system="只核候选的事实前提，不评价是否好伏笔。candidate_spans是服务器从每个候选切出的可选片段。将claim的已断言部分逐项拆到assertions，candidate_span只能选择对应id的candidate_spans之一，不复制source原文；需要更小片段时仍选覆盖它的片段并核整段。source_line指对应原文支持或反证。候选各部分都要核，不能只挑有据部分、忽略暗示/猜测被提升确定事实的部分。未回答的问题本身可question，不要因为答案未知就说原文没有这条疑问。问句不是肯定主张，沉默、转移话题和给出威胁不等于承认问句中的职责/身份/行为。肯定命题须另有直接肯定原句；如果只有问题，候选只能保留谁/是否/询问/怀疑的限定，不能将question来源标为character_claim或narrated_fact来给答案背书。只知道中间人姓氏、相关人有动机、主人公心里认定某人所为，都不确认具体幕后执行者；明确全知叙述的独立事实仍可记录，不一律降级第三人称。人物台词、转述和未独立确认的记录中的肯定说法用character_claim或document，不是narrated_fact；分句后没了开引号仍在原来的引文内。候选须明确是谁说/据谁称或保疑问，不因叙述转达了这段话就认证其中归属/知情/机制。不要把未解后缀变成前面事实已确定。年龄、距今、日期、量词单位分别核：十三岁不是十三年前。原文明示思想/猜测/主张应保持限定，不变客观事实；但第三人称叙述明确说事实、认知或称呼且没有明确推测限定时，可按本章叙述记录，不自行假定全篇都是心理或推翻叙述。任何一个错误前提rejected，reason不能偷改句义。逐id一次，返回verdict和逐条candidate_span/source_line，仅输出schema JSON。"+json.dumps(premise_schema,ensure_ascii=False),
-                        prompt=json.dumps(premise_payload,ensure_ascii=False),
-                        format=premise_schema,temperature=0,max_tokens=8192,timeout=240)
+                    def request_for(subset, *, split=False, note=protocol_errors):
+                        scoped=deepcopy(premise_schema)
+                        scoped['properties']['premises']['items']['properties']['assertions']['items']['properties']['candidate_span']['enum'] = list(dict.fromkeys(
+                            span for spans in (candidate_spans[claim['id']] for claim in subset) for span in spans))
+                        payload={"source_lines":source_units,"claims":subset,
+                            'candidate_spans': {claim['id']: candidate_spans[claim['id']] for claim in subset}}
+                        if note is not None:
+                            payload["protocol_errors"]={"message":SPLIT_NOTE} if split else note
+                        return {"system":"只核候选的事实前提，不评价是否好伏笔。candidate_spans是服务器从每个候选切出的可选片段。将claim的已断言部分逐项拆到assertions，candidate_span只能选择对应id的candidate_spans之一，不复制source原文；需要更小片段时仍选覆盖它的片段并核整段。source_line指对应原文支持或反证。候选各部分都要核，不能只挑有据部分、忽略暗示/猜测被提升确定事实的部分。未回答的问题本身可question，不要因为答案未知就说原文没有这条疑问。问句不是肯定主张，沉默、转移话题和给出威胁不等于承认问句中的职责/身份/行为。肯定命题须另有直接肯定原句；如果只有问题，候选只能保留谁/是否/询问/怀疑的限定，不能将question来源标为character_claim或narrated_fact来给答案背书。只知道中间人姓氏、相关人有动机、主人公心里认定某人所为，都不确认具体幕后执行者；明确全知叙述的独立事实仍可记录，不一律降级第三人称。人物台词、转述和未独立确认的记录中的肯定说法用character_claim或document，不是narrated_fact；分句后没了开引号仍在原来的引文内。候选须明确是谁说/据谁称或保疑问，不因叙述转达了这段话就认证其中归属/知情/机制。不要把未解后缀变成前面事实已确定。年龄、距今、日期、量词单位分别核：十三岁不是十三年前。原文明示思想/猜测/主张应保持限定，不变客观事实；但第三人称叙述明确说事实、认知或称呼且没有明确推测限定时，可按本章叙述记录，不自行假定全篇都是心理或推翻叙述。任何一个错误前提rejected，reason不能偷改句义。逐id一次，返回verdict和逐条candidate_span/source_line，仅输出schema JSON。"+json.dumps(scoped,ensure_ascii=False),
+                            "prompt":json.dumps(payload,ensure_ascii=False),
+                            "format":scoped,"temperature":0,"max_tokens":8192,"timeout":240}
+                    response,part_usage=await generate_split_on_truncation(
+                        llm,request_for,selected,response_key="premises")
                     usage.prompt_tokens+=part_usage.prompt_tokens
                     usage.completion_tokens+=part_usage.completion_tokens
                     usage.total_tokens+=part_usage.total_tokens
@@ -1246,7 +1282,7 @@ async def review_source_support(fact, body: str, llm, *, identity_link_contexts=
                     if valid and not span_errors and not missing_parts:break
                     if attempt:break
                     record("semantic.clue_protocol_retry",errors=span_errors,batch_start=start)
-                    premise_payload["protocol_errors"]={"message":"candidate_span只能从candidate_claim逐字复制；source_line才是原文来源。supported必须逐项覆盖完整候选，不能漏问题/推测/限定部分。返回整个premises，每个id一次，不增加来源没有支持的确定事实。", "span_mismatches":span_errors,"missing_candidate_parts":missing_parts,"expected_ids":list(expected)}
+                    protocol_errors={"message":"candidate_span只能从candidate_claim逐字复制；source_line才是原文来源。supported必须逐项覆盖完整候选，不能漏问题/推测/限定部分。返回整个premises，每个id一次，不增加来源没有支持的确定事实。", "span_mismatches":span_errors,"missing_candidate_parts":missing_parts,"expected_ids":list(expected)}
                 verified={e["id"]:e for e in entries} if valid else {}
                 for claim in selected:
                     proof=verified.get(claim["id"],{})

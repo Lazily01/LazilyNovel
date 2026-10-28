@@ -1,9 +1,11 @@
 """Source-backed item action proposals before independent semantic support."""
 import json
+from copy import deepcopy
 from dataclasses import dataclass,field
 
 from src.extraction.diagnostics import record
 from src.extraction.semantic_review import semantic_source_lines
+from src.extraction.review_reply_protocol import generate_split_on_truncation, SPLIT_NOTE
 from src.infra.llm_client import LlmUsage
 from src.models.chapter_fact import ItemEventFact
 
@@ -36,13 +38,20 @@ async def review_item_facts(fact,body,llm):
     try:
         for start in range(0,len(originals),6):
             ids=set(range(start,min(start+6,len(originals))))
-            shape['properties']['decisions']['items']['properties']['index']['enum'] = sorted(ids)
-            payload={"requested_indices": sorted(ids),
-                "source_lines":[{"line":i,"text":line}for i,line in enumerate(lines,1)],
-                "actors":sorted(names),"items":[{"index":i,**originals[i]}for i in sorted(ids)]}
+            protocol_errors=None
             for attempt in range(2):
-                raw,usage=await llm.generate(system="逐原index核重要物品实际出现/获得/使用/赠予等及来历、时间、存放处。requested_indices是本批原候选的编号，必须各返回一次，不能从1重编号、不能改成原文行号。items是这些原候选最终保留的完整条目：保留原物品也必须返回其完整items；items=[]表示确实拒绝并删除候选，不是无需修改/保留原条目。保留候选事件范围，不能新增无关实物。A给B：赠予actor=A recipient=B或获得actor=B recipient=null；已持有/带来不代表刚获得。A说这是上次卖血挣的钱，本章只是交给B：只记本章赠予或B获得，过去收入作为description来源限定，不另建本章A获得。拿出已存放物可出现/使用，别推首次取得。记录/台词规则按来源限定，不改客观真理。物件仅在旧录像/照片/回忆/转述里时，description明确保留其来源和原文时间，不能写成当前现场物品；仅写画质或actor=null不足以限定发生层。取出照片实物与照片内物件分开；物件同名不同来源不并。同一物多阶段可拆；无据部分不能夹在description里。名字只用actors，未知null。完整source支持最终整条，再独立审核；不靠常识认定身份/物品内部内容。index全返回一次，items=[]可拒候选。不写凭据。仅输出schema JSON。"+json.dumps(shape,ensure_ascii=False),
-                    prompt=json.dumps(payload,ensure_ascii=False),format=shape,temperature=0,max_tokens=8192,timeout=240)
+                def request_for(subset,*,split=False,note=protocol_errors):
+                    scoped=deepcopy(shape)
+                    scoped['properties']['decisions']['items']['properties']['index']['enum'] = list(subset)
+                    payload={"requested_indices": list(subset),
+                        "source_lines":[{"line":i,"text":line}for i,line in enumerate(lines,1)],
+                        "actors":sorted(names),"items":[{"index":i,**originals[i]}for i in subset]}
+                    if note is not None:
+                        payload["protocol_errors"]={"message":SPLIT_NOTE} if split else note
+                    return {"system":"逐原index核重要物品实际出现/获得/使用/赠予等及来历、时间、存放处。requested_indices是本批原候选的编号，必须各返回一次，不能从1重编号、不能改成原文行号。items是这些原候选最终保留的完整条目：保留原物品也必须返回其完整items；items=[]表示确实拒绝并删除候选，不是无需修改/保留原条目。保留候选事件范围，不能新增无关实物。A给B：赠予actor=A recipient=B或获得actor=B recipient=null；已持有/带来不代表刚获得。A说这是上次卖血挣的钱，本章只是交给B：只记本章赠予或B获得，过去收入作为description来源限定，不另建本章A获得。拿出已存放物可出现/使用，别推首次取得。记录/台词规则按来源限定，不改客观真理。物件仅在旧录像/照片/回忆/转述里时，description明确保留其来源和原文时间，不能写成当前现场物品；仅写画质或actor=null不足以限定发生层。取出照片实物与照片内物件分开；物件同名不同来源不并。同一物多阶段可拆；无据部分不能夹在description里。名字只用actors，未知null。完整source支持最终整条，再独立审核；不靠常识认定身份/物品内部内容。index全返回一次，items=[]可拒候选。不写凭据。仅输出schema JSON。"+json.dumps(scoped,ensure_ascii=False),
+                        "prompt":json.dumps(payload,ensure_ascii=False),"format":scoped,
+                        "temperature":0,"max_tokens":8192,"timeout":240}
+                raw,usage=await generate_split_on_truncation(llm,request_for,sorted(ids),response_key="decisions")
                 for key in ("prompt_tokens","completion_tokens","total_tokens"):
                     setattr(result.usage,key,getattr(result.usage,key)+getattr(usage,key))
                 record("item_review.result",raw,attempt=attempt+1)
@@ -77,7 +86,7 @@ async def review_item_facts(fact,body,llm):
                 if not errors:output.update(batch);break
                 record("item_review.protocol_errors",errors=errors)
                 if attempt:return result
-                payload["protocol_errors"]=errors
+                protocol_errors=errors
         if [item.model_dump()for item in fact.item_events]!=originals:return result
         fact.item_events=[item for i in range(len(originals))for item in output[i]]
         result.complete=True
