@@ -25,6 +25,29 @@ from app.services.image_model import ImageModelConfig, build_image_config
 from app.services.text_model import TextModelConfig, build_text_config
 
 
+def ensure_local_user(db: Session) -> None:
+    """Initialize the fixed local profile once; existing author data is untouched."""
+    if db.get(User, SINGLE_USER_ID) is not None:
+        return
+    import secrets
+    import bcrypt
+    from sqlalchemy.exc import IntegrityError
+    from shared.models.user import UserRole, UserStatus
+
+    username = 'local'
+    if db.query(User.id).filter_by(username=username).first():
+        username += '-' + secrets.token_hex(6)
+    db.add(User(id=SINGLE_USER_ID, username=username, nickname='本地作者',
+                password_hash=bcrypt.hashpw(secrets.token_bytes(32), bcrypt.gensalt()).decode(),
+                role=UserRole.admin, status=UserStatus.active))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.get(User, SINGLE_USER_ID) is None:
+            raise
+
+
 
 def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()

@@ -98,6 +98,12 @@ async def _lifespan_body(app: FastAPI) -> AsyncGenerator[None, None]:
     # 确保 storage 目录存在
     storage.root.mkdir(parents=True, exist_ok=True)
 
+    from app.core.database import SessionLocal
+    from app.deps import ensure_local_user
+
+    with SessionLocal() as local_db:
+        ensure_local_user(local_db)
+
     # 官方提示词模板 seed（幂等 upsert；读接口不再写库）
     try:
         from app.core.database import SessionLocal
@@ -178,8 +184,6 @@ async def _lifespan_body(app: FastAPI) -> AsyncGenerator[None, None]:
         TaskManager().recover_stale_tasks()
     except Exception as exc:  # noqa: BLE001 回收失败不得阻塞启动
         logger.warning("任务面板回收跳过: %s", exc)
-
-    # 初始 admin 由 Alembic 迁移期间创建（见 scripts/init_admin.py）
 
     # 初始化作品分析引擎子应用（结构化数据在主应用 Postgres 的 analyzer_* 表,
     # 由 Alembic 管理;向量在 Postgres pgvector,不再有独立向量库）
