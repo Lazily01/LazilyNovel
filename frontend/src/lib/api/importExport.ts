@@ -1,5 +1,6 @@
 /** 导入导出 / 小说拆书。*/
 import { request, requestRaw } from './client';
+import type { Story } from './stories';
 
 export interface ImportProgress {
   loaded: number;
@@ -83,10 +84,11 @@ export async function exportStoryAsTxt(storyOrId: StoryLike): Promise<void> {
 export async function importStoryPackage(
   blob: Blob,
   onProgress?: (progress: ImportProgress) => void,
-): Promise<ImportNovelResult> {
+): Promise<Story> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/stories/import');
+    xhr.timeout = 600_000;
     xhr.setRequestHeader('Content-Type', 'application/zip');
     if (onProgress) {
       xhr.upload.onprogress = (e) => {

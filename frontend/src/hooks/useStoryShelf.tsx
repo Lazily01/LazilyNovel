@@ -21,6 +21,7 @@ import {
 } from '../lib/api';
 import NewStoryDialog from '../components/NewStoryDialog';
 import ImportNovelDialog from '../components/ImportNovelDialog';
+import RestoreBackupDialog from '../components/RestoreBackupDialog';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { EditTitleModal } from '../components/homePage/Bookshelf';
 
@@ -29,6 +30,7 @@ export function useStoryShelf(onSelectStory: (s: Story) => void) {
   const [loading, setLoading] = useState(true);
   const [showNew, setShowNew] = useState<'long' | 'short' | null>(null);
   const [showImportNovel, setShowImportNovel] = useState(false);
+  const [showRestoreBackup, setShowRestoreBackup] = useState(false);
   const [editing, setEditing] = useState<Story | null>(null);
   const [exportingId, setExportingId] = useState<number | null>(null);
   const [uploadingCover, setUploadingCover] = useState<number | null>(null);
@@ -170,6 +172,14 @@ export function useStoryShelf(onSelectStory: (s: Story) => void) {
           onSelectStory(story);
         }}
       />
+      {showRestoreBackup && <RestoreBackupDialog
+        onClose={() => setShowRestoreBackup(false)}
+        onRestored={(story) => {
+          setStories((prev) => [story, ...prev]);
+          toast.success('作品备份已恢复');
+          onSelectStory(story);
+        }}
+      />}
       <EditTitleModal story={editing} onClose={() => setEditing(null)} onSave={handleEdit} />
       <ConfirmDialog
         open={Boolean(pendingDeleteStoryId)}
@@ -191,6 +201,7 @@ export function useStoryShelf(onSelectStory: (s: Story) => void) {
     dialogs,
     openNew: (lengthType: 'long' | 'short' = 'long') => setShowNew(lengthType),
     openImport: () => setShowImportNovel(true),
+    openRestore: () => setShowRestoreBackup(true),
     onEdit: setEditing,
     onDelete: (id: number) => setPendingDeleteStoryId(id),
     onExport: handleExport,

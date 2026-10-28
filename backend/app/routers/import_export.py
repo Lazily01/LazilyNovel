@@ -12,17 +12,23 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import PlainTextResponse, StreamingResponse
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.storage import ALLOWED_IMAGE_SUFFIXES, storage
 from app.deps import get_current_user, get_owned_story
-from app.exceptions import BadRequest, PayloadTooLarge
+from app.exceptions import BadRequest, NotFound, PayloadTooLarge
 from shared.models.chapter import Chapter, ChatMessage
 from app.models.manga import MangaImage
 from shared.models.story import Story, StoryAssetGroup
 from shared.models.user import User
 from app.services import story_service
+from app.services.story_package import (
+    FORMAT as EXPORT_FORMAT, VERSION as EXPORT_VERSION, STORY_FIELDS, CHAPTER_FIELDS,
+    export_related, parse_package, remap_id, restore_related,
+)
 from app.services.paths import (
     asset_group_ref_dir,
     chapter_dir,
@@ -37,11 +43,6 @@ from app.utils.scenes import parse_scenes_text, serialize_scenes
 logger = get_logger("routers.import_export")
 
 router = APIRouter(prefix="/api/stories", tags=["import-export"], dependencies=[Depends(get_current_user)])
-
-
-EXPORT_FORMAT = "lazilynovel.story.export"
-LEGACY_EXPORT_FORMATS = {"lorevista.story.export"}
-EXPORT_VERSION = 2
 
 
 def _safe_zip_name(name: str) -> str:
@@ -72,12 +73,26 @@ def _list_dir_files(rel_dir: str) -> list[str]:
 
 @router.get("/{story_id}/export")
 def export_story(story: Story = Depends(get_owned_story)):
+    from app.core.database import SessionLocal
+
+    # Metadata, manuscript and memory must describe one database snapshot.
+    with SessionLocal() as db:
+        if db.bind.dialect.name == 'postgresql':
+            db.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'))
+        snapshot = db.get(Story, story.id)
+        if snapshot is None:
+            raise NotFound('作品不存在')
+        return _export_story(snapshot, db)
+
+
+def _export_story(story, db):
     buf = io.BytesIO()
     manifest: dict = {
         "format": EXPORT_FORMAT,
         "version": EXPORT_VERSION,
         "exported_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "story": {
+            "source_id": story.id,
             "title": story.title,
             "description": story.description or "",
             "character_profiles": story.character_profiles or "",
@@ -86,10 +101,12 @@ def export_story(story: Story = Depends(get_owned_story)):
             "ref_images": [],
             "asset_groups": [],
             "chapters": [],
+            **{field: getattr(story, field) for field in STORY_FIELDS},
         },
+        "related": export_related(db, story),
     }
 
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         added: set[str] = set()
         asset_group_keys: dict[int, str] = {}
 
@@ -140,6 +157,7 @@ def export_story(story: Story = Depends(get_owned_story)):
         for chapter in story.chapters:
             scenes = parse_scenes_text(chapter.scenes_text)
             cm = {
+                "source_id": chapter.id,
                 "chapter_number": chapter.chapter_number,
                 # 2026-09-27：清单此前漏了 title，导出→导入后全部章节变无名
                 "title": chapter.title,
@@ -157,6 +175,7 @@ def export_story(story: Story = Depends(get_owned_story)):
                 ],
                 "ref_images": [],
                 "images": [],
+                **{field: getattr(chapter, field) for field in CHAPTER_FIELDS},
             }
             chapter_prefix = f"assets/chapters/{chapter.chapter_number:03d}"
 
@@ -180,7 +199,9 @@ def export_story(story: Story = Depends(get_owned_story)):
                 )
             manifest["story"]["chapters"].append(cm)
 
-        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, separators=(',', ':'), default=iso, allow_nan=False))
+        if sum(info.file_size for info in zf.infolist()) > settings.max_import_zip_bytes:
+            raise PayloadTooLarge('作品备份超过当前导入大小上限，请先调整备份大小配置')
 
     buf.seek(0)
     safe_title = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in story.title).strip("_")
@@ -192,7 +213,9 @@ def export_story(story: Story = Depends(get_owned_story)):
             f"filename*=UTF-8''{quote(download_name)}"
         )
     }
-    return StreamingResponse(buf, media_type="application/zip", headers=headers)
+    # BytesIO iteration is line-based. Fact traces/vectors can contain millions
+    # of lines; fixed chunks avoid one thread-pool round trip per JSON line.
+    return StreamingResponse(iter(lambda: buf.read(64 * 1024), b''), media_type="application/zip", headers=headers)
 
 
 def _require_zip_member(zf: zipfile.ZipFile, name: str | None) -> str | None:
@@ -209,11 +232,12 @@ def _require_zip_member(zf: zipfile.ZipFile, name: str | None) -> str | None:
     return clean
 
 
-def _copy_zip_asset(zf: zipfile.ZipFile, member: str | None, target_rel: str) -> bool:
+def _copy_zip_asset(zf: zipfile.ZipFile, member: str | None, target_rel: str, written: list[str]) -> bool:
     member = _require_zip_member(zf, member)
     if not member:
         return False
     storage.write_bytes(target_rel, zf.read(member))
+    written.append(target_rel)
     return True
 
 
@@ -223,7 +247,11 @@ async def import_story(
     user: User = Depends(get_current_user),
 ):
     """导入作品包（zip）。解包 + 逐章落库是同步重活（大包几百章带图），放线程池跑。"""
-    body = await request.body()
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > settings.max_import_zip_bytes:
+            raise PayloadTooLarge(f'备份包超过 {settings.max_import_zip_bytes // (1024 * 1024)}MB 上限')
+        body.extend(chunk)
     if not body:
         raise BadRequest("导入包为空")
     if len(body) > settings.max_import_zip_bytes:
@@ -241,8 +269,12 @@ def _import_story_sync(body: bytes, user_id: int) -> dict:
     from app.core.database import SessionLocal
 
     with SessionLocal() as db:
+        written_assets: list[str] = []
+        committed = False
         try:
             with zipfile.ZipFile(io.BytesIO(body)) as zf:
+                if len(set(zf.namelist())) != len(zf.namelist()):
+                    raise BadRequest('备份包存在重复文件名')
                 if "manifest.json" not in zf.namelist():
                     raise BadRequest("导入包缺少 manifest.json")
                 total = sum(info.file_size for info in zf.infolist())
@@ -253,33 +285,26 @@ def _import_story_sync(body: bytes, user_id: int) -> dict:
 
                 try:
                     manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
                     raise BadRequest("manifest.json 格式无效") from exc
-
-                fmt = manifest.get("format")
-                if fmt != EXPORT_FORMAT and fmt not in LEGACY_EXPORT_FORMATS:
-                    raise BadRequest("不支持的导入包格式")
-                if int(manifest.get("version", 0)) > EXPORT_VERSION:
-                    raise BadRequest("Import package was created by a newer app version")
-
-                story_data = manifest.get("story")
-                if not isinstance(story_data, dict):
-                    raise BadRequest("Invalid story data")
-                chapters_data = story_data.get("chapters", [])
-                if not isinstance(chapters_data, list):
-                    raise BadRequest("Invalid chapters data")
-                chapter_numbers = [int(c.get("chapter_number", 0)) for c in chapters_data if isinstance(c, dict)]
-                if len(chapter_numbers) != len(set(chapter_numbers)):
-                    raise BadRequest("Duplicate chapter numbers")
+                package = parse_package(manifest)
+                story_data = package.story.model_dump()
+                chapters_data = story_data['chapters']
 
                 story = Story(
                     user_id=user_id,
                     title=str(story_data.get("title") or "Imported Story"),
                     description=str(story_data.get("description") or ""),
                     character_profiles=str(story_data.get("character_profiles") or ""),
+                    **{field: story_data[field] for field in STORY_FIELDS
+                       if field != 'style_template_id' and story_data[field] is not None},
                 )
                 db.add(story)
                 db.flush()
+                maps = {'stories': {package.story.source_id: story.id}, 'chapters': {},
+                        'analyzer_novels': {str(package.story.source_id): str(story.id)}}
+                restore_related(db, package, story, maps, before_chapters=True)
+                story.style_template_id = remap_id(maps, 'prompt_templates', package.story.style_template_id)
 
                 # 每章目标字数：按导入章节测算中位数写入故事圣经
                 import re as _re
@@ -292,14 +317,14 @@ def _import_story_sync(body: bytes, user_id: int) -> dict:
                     if isinstance(c, dict)
                 ]
                 _zip_target = _ss.estimate_chapter_word_target(_zip_lengths)
-                if _zip_target:
+                if _zip_target and package.version < 3:
                     _ss.set_bible_word_count(db, story.id, _zip_target)
 
                 cover_member = _require_zip_member(zf, story_data.get("cover_image"))
                 if cover_member:
                     ext = Path(cover_member).suffix.lower() or ".png"
                     filename = f"cover_{story.id}_{uuid.uuid4().hex[:8]}{ext}"
-                    _copy_zip_asset(zf, cover_member, cover_relpath(filename))
+                    _copy_zip_asset(zf, cover_member, cover_relpath(filename), written_assets)
                     story.cover_image = f"manga_outputs/{cover_relpath(filename)}"
 
                 for ref_member in story_data.get("ref_images", []) or []:
@@ -308,9 +333,10 @@ def _import_story_sync(body: bytes, user_id: int) -> dict:
                         continue
                     ext = Path(member).suffix.lower() or ".png"
                     filename = f"ref_{uuid.uuid4().hex[:8]}{ext}"
-                    _copy_zip_asset(zf, member, f"{story_ref_dir(story.id)}/{filename}")
+                    _copy_zip_asset(zf, member, f"{story_ref_dir(story.id)}/{filename}", written_assets)
 
                 group_key_to_id: dict[str, int] = {}
+                restored_chapters: list[tuple[Chapter, dict]] = []
                 for group_idx, gd in enumerate(story_data.get("asset_groups", []) or [], start=1):
                     if not isinstance(gd, dict):
                         continue
@@ -330,7 +356,7 @@ def _import_story_sync(body: bytes, user_id: int) -> dict:
                             continue
                         ext = Path(member).suffix.lower() or ".png"
                         filename = f"ref_{uuid.uuid4().hex[:8]}{ext}"
-                        _copy_zip_asset(zf, member, f"{asset_group_ref_dir(group.id)}/{filename}")
+                        _copy_zip_asset(zf, member, f"{asset_group_ref_dir(group.id)}/{filename}", written_assets)
 
                 for cd in sorted(chapters_data, key=lambda c: int(c.get("chapter_number", 0))):
                     if not isinstance(cd, dict):
@@ -352,9 +378,14 @@ def _import_story_sync(body: bytes, user_id: int) -> dict:
                         image_count=cd.get("image_count")
                         if cd.get("image_count") in [4, 6, 8, 10, 12, 15, 20]
                         else None,
+                        volume_id=remap_id(maps, 'volumes', cd.get('volume_id')),
+                        **{field: cd[field] for field in CHAPTER_FIELDS
+                           if field not in ('volume_id', 'facts_content_hash') and cd[field] is not None},
                     )
                     db.add(chapter)
                     db.flush()
+                    maps['chapters'][cd.get('source_id')] = chapter.id
+                    restored_chapters.append((chapter, cd))
 
                     for md in cd.get("messages", []) or []:
                         if not isinstance(md, dict):
@@ -362,7 +393,8 @@ def _import_story_sync(body: bytes, user_id: int) -> dict:
                         role = str(md.get("role") or "")
                         content = str(md.get("content") or "")
                         if role in ("user", "assistant", "system") and content:
-                            db.add(ChatMessage(user_id=user_id, chapter_id=chapter.id, role=role, content=content))
+                            db.add(ChatMessage(user_id=user_id, chapter_id=chapter.id, role=role, content=content,
+                                               **({'created_at': md['created_at']} if md.get('created_at') else {})))
 
                     for ref_member in cd.get("ref_images", []) or []:
                         member = _require_zip_member(zf, ref_member)
@@ -370,7 +402,7 @@ def _import_story_sync(body: bytes, user_id: int) -> dict:
                             continue
                         ext = Path(member).suffix.lower() or ".png"
                         filename = f"ref_{uuid.uuid4().hex[:8]}{ext}"
-                        _copy_zip_asset(zf, member, f"{chapter_ref_dir(chapter.id)}/{filename}")
+                        _copy_zip_asset(zf, member, f"{chapter_ref_dir(chapter.id)}/{filename}", written_assets)
 
                     for img_data in sorted(cd.get("images", []) or [], key=lambda i: int(i.get("image_number", 0))):
                         if not isinstance(img_data, dict):
@@ -383,7 +415,7 @@ def _import_story_sync(body: bytes, user_id: int) -> dict:
                             continue
                         ext = Path(member).suffix.lower() or ".png"
                         filename = f"panel_{n:02d}_{uuid.uuid4().hex[:8]}{ext}"
-                        _copy_zip_asset(zf, member, f"{chapter_dir(chapter.id)}/{filename}")
+                        _copy_zip_asset(zf, member, f"{chapter_dir(chapter.id)}/{filename}", written_assets)
                         db.add(
                             MangaImage(
                                 user_id=user_id,
@@ -391,23 +423,45 @@ def _import_story_sync(body: bytes, user_id: int) -> dict:
                                 image_number=n,
                                 image_path=f"manga_outputs/{chapter_dir(chapter.id)}/{filename}",
                                 prompt=str(img_data.get("prompt") or ""),
+                                **({'created_at': img_data['created_at']} if img_data.get('created_at') else {}),
                             )
                         )
 
-                if not chapters_data:
+                if not chapters_data and package.version < 3:
                     db.add(Chapter(user_id=user_id, story_id=story.id, chapter_number=1))
 
+                restore_related(db, package, story, maps, before_chapters=False)
+                db.flush()
+                # A restored manuscript is inserted before its matching memory.
+                # Set the saved sync ledger only after both exist; the normal
+                # new-content hook must not turn a restored digest into pending.
+                for chapter, cd in restored_chapters:
+                    chapter.facts_content_hash = cd.get('facts_content_hash')
+                db.flush()
+                for chapter, cd in restored_chapters:
+                    if cd.get('updated_at') is not None:
+                        chapter.updated_at = cd['updated_at']
+                if package.story.updated_at is not None:
+                    story.updated_at = package.story.updated_at
                 db.commit()
+                committed = True
         except zipfile.BadZipFile as exc:
             db.rollback()
             raise BadRequest("Import package is not a valid zip file") from exc
         except BadRequest:
             db.rollback()
             raise
+        except (IntegrityError, ValueError) as exc:
+            db.rollback()
+            raise BadRequest('备份中的记录或关联无效，未恢复任何作品') from exc
         except Exception:
             db.rollback()
             logger.exception("Failed to import story package")
             raise
+        finally:
+            if not committed:
+                for asset in written_assets:
+                    storage.delete(asset)
 
         # L5：refresh/serialize 放在 try 之外--commit 已完成，若此处失败不应 rollback
         # （rollback 撤不回已提交数据，反而让用户以为导入失败、重试导致重复故事）
