@@ -222,6 +222,7 @@ export async function* aiAssistStream(payload: {
   action: AiAssistAction;
   text: string;
   context?: string;
+  story_id?: number;
   signal?: AbortSignal;
 }) {
   const { signal, ...body } = payload;

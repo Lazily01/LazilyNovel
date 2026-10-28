@@ -26,17 +26,27 @@ export function streamAIAssist(payload: {
   action: AiAssistAction;
   text: string;
   context?: string;
+  storyId?: number;
   onDelta: (delta: string) => void;
+  onWarning?: (message: string) => void;
   onDone: () => void;
   onError: (err: string) => void;
 }): AbortController {
   const ctrl = new AbortController();
-  const { action, text, context, onDelta, onDone, onError } = payload;
+  const { action, text, context, storyId, onDelta, onWarning, onDone, onError } = payload;
   (async () => {
     try {
-      for await (const ev of aiAssistStream({ action, text, context, signal: ctrl.signal })) {
+      for await (const ev of aiAssistStream({ action, text, context, story_id: storyId, signal: ctrl.signal })) {
         if (ev.event === 'delta') onDelta(ev.data);
-        else if (ev.event === 'done') {
+        else if (ev.event === 'canon_warning') {
+          try {
+            const data = JSON.parse(ev.data) as { findings?: Array<{ role?: string; expected?: string; written?: string }> };
+            const first = data.findings?.[0];
+            if (first?.role && first?.expected && first?.written) {
+              onWarning?.(`${first.role}在设定里是「${first.expected}」，这次写成了「${first.written}」。`);
+            }
+          } catch { /* 坏事件不阻塞正文 */ }
+        } else if (ev.event === 'done') {
           onDone();
           return;
         } else if (ev.event === 'error') {

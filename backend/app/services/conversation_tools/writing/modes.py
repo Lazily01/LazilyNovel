@@ -175,12 +175,12 @@ class _ProseMode:
         best_items = items1
         best_verdict = verdict1
 
-        # ── 零成本先修（2026-09-23）：整章主角名写岔这类硬伤，确定性替换就能解决，
-        # 没有任何理由为它花一次 LLM 修订。命中就替换，然后只重跑零成本核对；
+        # ── 零成本先修（2026-09-23）：整章主角名/设定角色名写岔这类硬伤，确定性替换
+        # 就能解决，没有任何理由为它花一次 LLM 修订。命中就替换，然后只重跑零成本核对；
         # 修不掉的部分照样走下面的付费链路（省的是这一次调用，不是这一章的检查）。
-        from app.services.chapter_repair import deterministic_name_fix
+        from app.services.chapter_repair import deterministic_canon_fix
 
-        _free_fixed = deterministic_name_fix(
+        _free_fixed = deterministic_canon_fix(
             body, [r for r in verdict1 if not r.ok] if verdict1 else [], contract
         )
         if _free_fixed is not None:

@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from app.services.chapter_contract import ChapterContract, ContractResult, SEVERITY_HARD
@@ -73,12 +74,12 @@ def plan_repair(
         )
 
     if body is not None:
-        fixed = deterministic_name_fix(body, failed, contract)
+        fixed = deterministic_canon_fix(body, failed, contract)
         if fixed is not None:
             fixed_body, note = fixed
             return RepairPlan(
                 kind="rename", reason="name-typo-deterministic", cost="free",
-                item_ids=("hero_name",), instruction=note,
+                item_ids=tuple(r.item_id for r in hard), instruction=note,
                 extra={"body": fixed_body},
             )
 
@@ -216,6 +217,51 @@ def deterministic_name_fix(
         body.replace(wrong, hero),
         f"确定性改名「{wrong}」→「{hero}」（{count} 处；该串不是任何登记角色名）",
     )
+
+
+def deterministic_role_name_fix(
+    body: str, failed: list[ContractResult], contract: ChapterContract | None
+) -> tuple[str, str] | None:
+    """把「姐姐叫顾湘」这类设定角色名写岔，确定性替换回规范名。纯函数，零 LLM。
+
+    只处理契约里 `canon_role_*` 的失败项；错名必须是正文里实际出现的串，且不是
+    任何登记角色名（否则会改坏另一个真角色）。
+    """
+    if contract is None:
+        return None
+    failed_ids = {result.item_id for result in failed if not result.ok}
+    if not failed_ids:
+        return None
+    plain = re.sub(r"<[^>]+>", "", body or "")
+    notes: list[str] = []
+    for item in contract.items:
+        if item.check != "role_name_present" or item.id not in failed_ids:
+            continue
+        role = str(item.params.get("role") or "")
+        expected = str(item.params.get("expected") or "")
+        registered = {str(name) for name in item.params.get("registered") or []}
+        if not role or not expected:
+            continue
+        from app.services.canon_names import role_name_mismatches
+
+        for mismatch in role_name_mismatches(plain, {role: expected}, registered):
+            wrong = mismatch["written"]
+            if not wrong or wrong == expected or wrong in registered:
+                continue
+            if wrong not in body:
+                continue
+            body = body.replace(wrong, expected)
+            notes.append(f"{role}「{wrong}」→「{expected}」")
+    if not notes:
+        return None
+    return body, "确定性改回设定名" + "；".join(dict.fromkeys(notes))
+
+
+def deterministic_canon_fix(
+    body: str, failed: list[ContractResult], contract: ChapterContract | None
+) -> tuple[str, str] | None:
+    """先试主角名，再试设定角色名（两者都是零成本、可审计的替换）。"""
+    return deterministic_name_fix(body, failed, contract) or deterministic_role_name_fix(body, failed, contract)
 
 
 # ─── 服务端修复入口（HTTP「修这一章」按钮 / 流水线复用） ──────────────────

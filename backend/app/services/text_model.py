@@ -548,8 +548,8 @@ async def _stream_chat_completions(
                             last_activity_time = now
             # 流正常结束（非重试循环退出）
             _record_usage_from_openai(cfg, _usage)
-            # 如果推理模型只有 reasoning 无 content，记录警告
-            if has_reasoning:
+            # 如果推理模型只有 reasoning 无 content，记录警告；有正文时不能误报。
+            if has_reasoning and not yielded_any:
                 logger.warning(
                     "推理模型 %s 流结束但无 content 输出（仅 reasoning），"
                     "可能 max_tokens 不足或模型异常",
@@ -876,6 +876,8 @@ async def stream_ai_assist(
     cfg: TextModelConfig,
     *,
     style_constraint: str = "",
+    canon_block: str = "",
+    target_words: int | None = None,
 ) -> AsyncGenerator[str, None]:
     if action not in AI_ASSIST_PROMPTS:
         raise BadRequest(f"Unknown action: {action}")
@@ -885,8 +887,17 @@ async def stream_ai_assist(
         raise BadRequest("text or context is required for continue")
 
     system_prompt = AI_ASSIST_PROMPTS[action]
+    if action == "continue" and target_words:
+        # 选区续写的系统提示词写死了 200-400 字；不覆盖它，用户消息里的目标字数会被压回去。
+        system_prompt = system_prompt.replace(
+            "控制在 200-400 字；",
+            f"写满约 {target_words} 字，分 3–5 段推进；",
+        )
+        system_prompt += f"\n本次目标字数以用户的 {target_words} 字为准。"
     if style_constraint:
         system_prompt = system_prompt + "\n\n" + style_constraint
+    if canon_block:
+        system_prompt = system_prompt + "\n\n" + canon_block
     # 去AI味硬规则（作者提示词大汇总提炼）：续写/润色/扩写/改写都必须遵守，
     # 否则输出的正文 AI 味重（AI 检测率 100%）——与完整写章（_WRITER_SYSTEM）同源。
     if action in ("continue", "expand", "rewrite", "polish", "summarize"):
@@ -897,17 +908,29 @@ async def stream_ai_assist(
         except Exception:
             pass
     if action == "continue":
-        user_content = f"已写好的正文：\n\n{text or context}\n\n请直接续写下一段："
+        if target_words:
+            user_content = (
+                f"已写好的正文：\n\n{text or context}\n\n"
+                f"请续写并写满本章，目标约 {target_words} 字：分 3–5 段推进，"
+                "写到目标附近再收尾，不要只写一段就停。"
+            )
+        else:
+            user_content = f"已写好的正文：\n\n{text or context}\n\n请直接续写下一段："
     elif context:
         user_content = f"前文背景（仅供参考，不用改写它）：\n{context}\n\n需要处理的目标段落：\n{text}"
     else:
         user_content = text
 
+    max_tokens = _AI_ASSIST_MAX_TOKENS.get(action, 800)
+    if action == "continue" and target_words:
+        # 中文实际约 0.7–0.8 字/token；给足 2.2 倍再按端点输出上限钳制。
+        max_tokens = min(_output_cap(cfg), max(600, int(target_words * 2.2)))
+
     async for delta in stream_with_system(
         [{"role": "user", "content": user_content}],
         cfg,
         system_prompt=system_prompt,
-        max_tokens=_AI_ASSIST_MAX_TOKENS.get(action, 800),
+        max_tokens=max_tokens,
         disable_reasoning=True,
     ):
         yield delta

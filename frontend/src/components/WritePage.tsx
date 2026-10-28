@@ -254,7 +254,7 @@ export default function WritePage({
     onDisable: () => setInlineCompleteEnabled(false),
   });
 
-  const aiCard = useAICard({ editorRef, lastPMSelectionRef, aiWriter, onMissingKey });
+  const aiCard = useAICard({ editorRef, lastPMSelectionRef, aiWriter, storyId: story.id, onMissingKey });
 
   const { recall: writingRecall, loading: recallLoading, reset: resetRecall } = useWritingRecall({
     editor: editorInstance,

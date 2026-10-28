@@ -49,7 +49,7 @@ export interface AIButton {
 export const LS_INLINE_COMPLETE = 'lazilynovel.inlineComplete';
 
 export const AI_BUTTONS: AIButton[] = [
-  { action: 'continue', label: '续写正文', icon: Feather, hint: '基于当前正文继续写下一段', needSelection: false, primary: true },
+  { action: 'continue', label: '续写正文', icon: Feather, hint: '按本章目标字数一次写满；可随时停止', needSelection: false, primary: true },
   { action: 'longer', label: '续写情节', icon: PenLine, hint: '选中一段剧情后扩写情节细节', needSelection: true, primary: true },
   { action: 'rewrite', label: '替换', icon: Replace, hint: '在章节中查找并替换文字', needSelection: false },
 ];

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -55,8 +56,12 @@ def ai_assist(
     text = payload.text.strip()
     context = payload.context.strip()
 
-    # 注入文风约束
+    # 注入文风约束 + 设定硬约束
     style_text = ""
+    canon_text = ""
+    canon_roles_map: dict[str, str] = {}
+    registered_names: set[str] = set()
+    target_words: int | None = None
     if payload.story_id:
         story = db.query(Story).filter(Story.id == payload.story_id, Story.user_id == user.id).first()
         if story and story.style_constraint:
@@ -66,10 +71,40 @@ def ai_assist(
                 style_text = format_style_for_prompt(constraint)
             except Exception:
                 pass
+        if story:
+            try:
+                from app.services import blueprint_service
+                from app.services.canon_names import canon_names, canon_prompt_block, canon_roles
+
+                bp = blueprint_service.get_story_blueprint(db, story.id) or {}
+                canon_text = canon_prompt_block(bp)
+                canon_roles_map = canon_roles(bp)
+                registered_names = set(canon_names(bp))
+            except Exception:
+                canon_text = ""
+            if action == "continue":
+                from app.services.story_service import get_bible_word_count
+
+                target_words = get_bible_word_count(db, story.id) or None
 
     async def gen():
-        async for delta in stream_ai_assist(action, text, context, cfg, style_constraint=style_text):
+        parts: list[str] = []
+        async for delta in stream_ai_assist(
+            action, text, context, cfg,
+            style_constraint=style_text, canon_block=canon_text, target_words=target_words,
+        ):
+            if delta:
+                parts.append(delta)
             yield sse_event("delta", delta)
+        if canon_roles_map:
+            from app.services.canon_names import role_name_mismatches
+
+            findings = role_name_mismatches("".join(parts), canon_roles_map, registered_names)
+            if findings:
+                # 零 LLM 的事后提醒：不改正文，只把「设定名 vs 正文名」交给作者。
+                yield sse_event("canon_warning", json.dumps(
+                    {"findings": findings[:5]}, ensure_ascii=False,
+                ))
         yield sse_event("done", "")
 
     return sse_response(gen())

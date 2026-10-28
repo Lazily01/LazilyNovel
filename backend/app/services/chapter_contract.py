@@ -269,6 +269,20 @@ def build_chapter_contract(
             params={"keys": keys, "hero": hero, "registered": [str(n) for n in names if n]},
         ))
 
+    # 4b) 设定里的亲属/角色名（hard）：计划写「姐姐林岚」，正文不能叫「顾湘」
+    from app.services.canon_names import canon_names, canon_roles
+
+    role_names = canon_roles(bp)
+    registered_names = [str(n) for n in names if n] + canon_names(bp)
+    for index, (role, expected) in enumerate(role_names.items()):
+        items.append(ContractItem(
+            id=f"canon_role_{index}", kind="delivery", severity=SEVERITY_HARD,
+            source="设定·人物关系",
+            requirement=f"{role}必须叫「{expected}」，不得改名",
+            check="role_name_present",
+            params={"role": role, "expected": expected, "registered": registered_names},
+        ))
+
     # 5) 视角（style）：只有明确写了第一/第三人称才判，认不出一律跳过
     person = _pov_person(getattr(story, "perspective", "") or "")
     if person:
@@ -421,6 +435,16 @@ def _check_item(item: ContractItem, text: str, compact: str) -> tuple[bool, str]
         keys = [str(k) for k in p.get("keys") or []]
         hero = str(p.get("hero") or "")
         return name_present(text, keys), f"正文未出现主角规范名「{hero}」（含别名）"
+    if item.check == "role_name_present":
+        from app.services.canon_names import role_name_mismatches
+
+        role = str(p.get("role") or "")
+        expected = str(p.get("expected") or "")
+        mismatches = role_name_mismatches(text, {role: expected}, set(p.get("registered") or []))
+        if not mismatches:
+            return True, f"{role}使用规范名「{expected}」"
+        written = "、".join(sorted({m["written"] for m in mismatches}))
+        return False, f"{role}被写成「{written}」，设定为「{expected}」"
     if item.check == "pov_person":
         person = p["person"]
         outside = _dialogue_stripped(text)

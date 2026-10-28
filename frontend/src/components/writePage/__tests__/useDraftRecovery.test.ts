@@ -41,13 +41,23 @@ describe('useDraftRecovery', () => {
     expect(result.current.draft).toBeNull();
   });
 
-  it('保存报错时提示（即使内容看起来一致）', () => {
+  it('保存报错但服务端正文已一致 → 不提示，清掉草稿', () => {
     const { result, rerender } = setup({ content: '<p>x</p>', draft: '<p>x</p>', saveState: 'saved' });
     expect(result.current.draft).toBeNull();
 
     rerender({ id: 1, content: '<p>x</p>', saveState: 'error' });
 
-    expect(result.current.draft?.html).toBe('<p>x</p>');
+    expect(result.current.draft).toBeNull();
+    expect(readDraft(1)).toBeNull();
+  });
+
+  it('保存报错且服务端仍是旧内容 → 提示恢复', () => {
+    const { result, rerender } = setup({ content: '<p>old</p>', draft: '<p>new</p>', saveState: 'saved' });
+    expect(result.current.draft).not.toBeNull();
+
+    rerender({ id: 1, content: '<p>old</p>', saveState: 'error' });
+
+    expect(result.current.draft?.html).toBe('<p>new</p>');
   });
 
   it('恢复：回传草稿内容，但不删草稿（等保存确认后再删）', () => {

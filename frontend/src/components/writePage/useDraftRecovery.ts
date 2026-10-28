@@ -38,6 +38,16 @@ function isBlankDraft(html: string): boolean {
   return html.replace(/<[^>]*>/g, '').trim() === '';
 }
 
+/** 内容等价比较：空段落与空白差异不算「未保存」。 */
+function sameDocument(left: string, right: string | null | undefined): boolean {
+  const normalize = (value: string) =>
+    value
+      .replace(/<p><br\s*\/?><\/p>|<p><\/p>/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  return normalize(left) === normalize(right ?? '');
+}
+
 export function useDraftRecovery({ chapter, saveState, onRestore }: Opts): DraftRecovery {
   const [draft, setDraft] = useState<Draft | null>(null);
   // 本次会话已处理过的章节：恢复或忽略后不再重复弹，避免反复打扰
@@ -54,20 +64,37 @@ export function useDraftRecovery({ chapter, saveState, onRestore }: Opts): Draft
     }
     const found = readDraft(current.id);
     // 草稿与当前内容一致说明服务器已经存下了（例如退出 flush 的请求其实送达了），不必打扰
-    if (!found || isBlankDraft(found.html) || found.html.trim() === (current.novel_content ?? '').trim()) {
+    if (!found || isBlankDraft(found.html) || sameDocument(found.html, current.novel_content)) {
       setDraft(null);
       return;
     }
     setDraft(found);
   }, [chapter.id]);
 
+  // 服务端正文后到时再判一次：重启/切章后 chapter.novel_content 可能晚于 id 到位。
+  useEffect(() => {
+    if (!draft) return;
+    if (sameDocument(draft.html, chapter.novel_content)) {
+      clearDraft(chapter.id, draft.html);
+      setDraft(null);
+    }
+  }, [chapter.id, chapter.novel_content, draft]);
+
   useEffect(() => {
     if (saveState !== 'error') return;
     const current = chapterRef.current;
     if (handledRef.current.has(current.id)) return;
     const found = readDraft(current.id);
-    if (found && !isBlankDraft(found.html)) setDraft(found);
-  }, [saveState, chapter.id]);
+    if (!found || isBlankDraft(found.html)) return;
+    // 保存报错不一定代表服务端没收到：响应丢失时正文可能已 commit。
+    // 与当前服务端内容一致就清草稿，不再弹「发现未保存」。
+    if (sameDocument(found.html, current.novel_content)) {
+      clearDraft(current.id, found.html);
+      setDraft(null);
+      return;
+    }
+    setDraft(found);
+  }, [saveState, chapter.id, chapter.novel_content]);
 
   const restore = useCallback(() => {
     const chapterId = chapterRef.current.id;

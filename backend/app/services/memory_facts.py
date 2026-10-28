@@ -1697,6 +1697,16 @@ async def sync_chapter_facts(
         logger.warning("同步前旧事实版本查询失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
         return "failed", str(exc)
 
+    if retains_current_source and getattr(retained_fact, "source_review_complete", False):
+        # 正文没变、事实已完整：不要再起 force 任务。force 会把章节改回 pending，
+        # 记忆链瞬间变 0/1，并让作者为同一章重复付一次数分钟抽取。
+        _write_chapter_sync_state(
+            story_id, chapter_number, content_hash=content_hash, task_id=recorded_task,
+            expected_content=content,
+        )
+        logger.info("事实同步跳过（已有同源完整事实）story=%s ch=%s", story_id, chapter_number)
+        return "skip_unchanged", "当前正文已有完整事实，跳过重复抽取"
+
     if recorded_hash is not None and (
         recorded_hash != content_hash or (recorded_task and not covered)
     ) and not retains_current_source:

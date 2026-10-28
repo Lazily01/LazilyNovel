@@ -26,11 +26,13 @@ interface Opts {
   editorRef: RefObject<EditorInstance | null>;
   lastPMSelectionRef: RefObject<{ from: number; to: number } | null>;
   aiWriter: ReturnType<typeof useAIWriter>;
+  /** 作品 ID：服务端据此注入 canon 约束与本章目标字数 */
+  storyId: number;
   /** API Key 缺失时回调（弹设置弹窗） */
   onMissingKey: () => void;
 }
 
-export function useAICard({ editorRef, lastPMSelectionRef, aiWriter, onMissingKey }: Opts) {
+export function useAICard({ editorRef, lastPMSelectionRef, aiWriter, storyId, onMissingKey }: Opts) {
   const [aiBusy, setAiBusy] = useState<AIAction | null>(null);
   const [aiCard, setAiCard] = useState<AICardState | null>(null);
   const [hasSelection, setHasSelection] = useState(false);
@@ -80,7 +82,8 @@ export function useAICard({ editorRef, lastPMSelectionRef, aiWriter, onMissingKe
     if (action === 'continue') {
       setAiBusy(action);
       aiWriter.start({
-        action, text: selectedText, context: contextText, range: undefined,
+        action, storyId, text: selectedText, context: contextText, range: undefined,
+        onWarning: (message) => toast.warning('设定可能写岔了', { description: message, duration: 9000 }),
         onDone: () => setAiBusy(null),
         onError: (message) => { setAiBusy(null); toast.error('AI 调用失败', { description: message }); },
       });

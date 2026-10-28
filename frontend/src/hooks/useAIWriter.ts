@@ -19,6 +19,8 @@ export interface StartArgs {
   action: AIAction;
   text: string;
   context?: string;
+  /** 作品 ID：服务端据此注入 canon 约束与本章目标字数 */
+  storyId?: number;
   /**
    * 插入起止：
    * - 选区动作（polish/rewrite/longer/shorter/replace）：{ from, to } 会先删除该范围
@@ -26,6 +28,7 @@ export interface StartArgs {
    */
   range?: { from: number; to: number };
   onChunk?: (chunk: string) => void;
+  onWarning?: (message: string) => void;
   onDone?: () => void;
   onError?: (msg: string) => void;
 }
@@ -78,8 +81,10 @@ export function useAIWriter(getEditor: () => EditorInstance | null) {
 
       ctrlRef.current = streamAIAssist({
         action: args.action,
+        storyId: args.storyId,
         text: args.text,
         context: args.context,
+        onWarning: (message) => args.onWarning?.(message),
         onDelta: (chunk) => {
           if (!chunk) return;
           const ed = getEditorRef.current();
