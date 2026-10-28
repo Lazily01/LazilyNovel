@@ -52,6 +52,14 @@ def test_author_intent_detection() -> None:
     assert author_asked_for_check(None) is False
 
 
+def test_explicit_continuity_requests_trigger_review_on_an_ordinary_chapter() -> None:
+    for guidance in ("保持前文的人物、物件和时间地点连续性", "续写时不要吃书", "注意与前文衔接"):
+        assert semantic_check_reason(
+            chapter_number=5, author_requested=author_asked_for_check(guidance),
+        ) == "作者明确要求"
+    assert author_asked_for_check("连续写三章，保持紧凑节奏") is False
+
+
 # ─── 预算 ───────────────────────────────────────────────────────────────
 
 def test_budget_shares_counter_between_mechanical_loop_and_semantic_repair() -> None:
