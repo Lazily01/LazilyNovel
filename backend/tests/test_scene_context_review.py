@@ -57,6 +57,27 @@ async def test_one_unit_can_contain_current_viewing_and_a_recorded_old_scene():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("frame", ["flashback", "reported", "dream", "planned"])
+async def test_embedded_layer_may_redeclare_a_unit_the_outer_range_owns(frame):
+    body = "他坐在靠窗的桌前，想起十年前也坐在了这里。跑堂过来问他要什么。"
+    reader = SceneReader({"scene_contexts": [
+        snapshot(1, scene_id=1, environment="靠窗的桌前", environment_line=1),
+        snapshot(1, scene_id=2, frame=frame, location="老屋", location_line=1),
+        snapshot(2, scene_id=3, environment="跑堂过来问他要什么", environment_line=2),
+    ], "source_ranges": [source_range(1, 1, scene_id=1), source_range(1, 1, scene_id=2, frame=frame),
+                         source_range(2, 2, scene_id=3)]})
+
+    result = await review_scene_contexts(initial(body), body, reader)
+
+    assert result.complete and result.review_needed
+    assert len(reader.calls) == 1  # Legal shape: no protocol repair call.
+    # The outer range owns the repeated unit, so the embedded claim still has to
+    # pass the independent frame review instead of being trusted by its range.
+    assert result.range_conflicts
+    assert [scene.narrative_frame for scene in result.candidate_scenes] == ["current", frame, "current"]
+
+
+@pytest.mark.asyncio
 async def test_later_darkness_is_a_whole_snapshot_without_inventing_time():
     body = "她走进卧室。灯光昏黄。她按下开关，卧室里一片黑暗。"
     fact = initial(body)
@@ -198,6 +219,25 @@ async def test_missing_tail_gap_or_overlap_is_not_a_complete_review(ranges):
 
     assert not result.complete
     assert result.candidate_scenes is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ranges", [
+    [source_range(1, 1), source_range(1, 1, scene_id=1, frame="current")],
+    [source_range(1, 1), source_range(1, 2, scene_id=1, frame="flashback")],
+    [source_range(1, 1, scene_id=2, frame="flashback"), source_range(1, 2)],
+    [source_range(1, 2, scene_id=1, frame="flashback"), source_range(1, 1, scene_id=1, frame="flashback")],
+    [source_range(1, 1), source_range(1, 1, scene_id=9, frame="current")],
+    [source_range(1, 1), source_range(1, 1, scene_id=1, frame="unknown")],
+])
+async def test_only_an_embedded_layer_inside_the_outer_range_may_repeat_units(ranges):
+    body = "灯光昏黄。最后室内一片黑暗。"
+    reader = SceneReader({"scene_contexts": [snapshot(1, environment="灯光昏黄", environment_line=1)],
+                          "source_ranges": ranges})
+
+    result = await review_scene_contexts(initial(body), body, reader)
+
+    assert not result.complete and result.candidate_scenes is None
 
 
 @pytest.mark.asyncio

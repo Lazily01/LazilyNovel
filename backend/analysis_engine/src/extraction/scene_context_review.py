@@ -18,6 +18,9 @@ from src.models.chapter_fact import ChapterFact, SceneContextFact
 
 
 _FRAMES = ("current", "flashback", "reported", "dream", "planned", "unknown")
+# One source unit can carry both the present scene and the memory, report,
+# dream or plan inside it. Those layers may re-declare that unit as a range.
+_EMBEDDED_FRAMES = ("flashback", "reported", "dream", "planned")
 _DIMENSIONS = ("time", "location", "environment")
 _CLOCK_STOPPED = r"停走|停摆|停在|停住|停了|不走|坏了|坏掉|已坏|故障|定格"
 _CLOCK_POINT = re.compile(r"\d{1,2}[:：]\d{2}|[〇零一二三四五六七八九十百两\d]+(?:点|时(?!辰))")
@@ -99,6 +102,19 @@ def _current_entry_for_static_place(value: str, definition: str, own_sources: li
     return None
 
 
+def _embedded_sub_range(start: int, end: int, scene_id: int | None, frame: str,
+                        accepted: list[tuple[int, int, tuple[int | None, str]]]) -> bool:
+    """Whether a range only re-declares units an accepted scene range owns.
+
+    The outer range keeps those lines, so the embedded frame still reaches the
+    independent review instead of failing coverage for the whole chapter.
+    """
+    if frame not in _EMBEDDED_FRAMES:
+        return False
+    return any(outer_start <= start and end <= outer_end and (scene_id, frame) != outer_key
+               for outer_start, outer_end, outer_key in accepted)
+
+
 def _parse_candidate(result: object, lines: list[str], *, removed_fields: list[dict] | None = None,
                      carried_locations: list[dict] | None = None,
                      range_conflicts: list[dict] | None = None) -> tuple[list[SceneContextFact], list[dict], list[int]]:
@@ -108,17 +124,25 @@ def _parse_candidate(result: object, lines: list[str], *, removed_fields: list[d
     if not isinstance(raw_scenes, list) or not isinstance(ranges, list):
         raise ValueError("invalid_scene_review_arrays")
     membership: dict[int, tuple[int | None, str]] = {}
+    accepted: list[tuple[int, int, tuple[int | None, str]]] = []
+    embedded_keys: set[tuple[int | None, str]] = set()
     next_line = 1
     for span in ranges:
         if not isinstance(span, dict) or set(span) != {"start_line", "end_line", "narrative_frame", "scene_id"}:
             raise ValueError("invalid_scene_source_range")
         start, end, scene_id, frame = (span[key] for key in ("start_line", "end_line", "scene_id", "narrative_frame"))
-        if (type(start) is not int or type(end) is not int or start != next_line
+        if (type(start) is not int or type(end) is not int
                 or not start <= end <= len(lines) or frame not in _FRAMES
                 or (scene_id is not None and (type(scene_id) is not int or scene_id < 0))):
             raise ValueError("incomplete_scene_source_coverage")
+        if start != next_line:
+            if not _embedded_sub_range(start, end, scene_id, frame, accepted):
+                raise ValueError("incomplete_scene_source_coverage")
+            embedded_keys.add((scene_id, frame))
+            continue
         for number in range(start, end + 1):
             membership[number] = (scene_id, frame)
+        accepted.append((start, end, (scene_id, frame)))
         next_line = end + 1
     if next_line != len(lines) + 1:
         raise ValueError("incomplete_scene_source_coverage")
@@ -242,7 +266,8 @@ def _parse_candidate(result: object, lines: list[str], *, removed_fields: list[d
         raw_snapshot_keys.add(snapshot)
         raw_scene_keys.add((scene_id, frame))
         prepared.append((index, scene_id, frame, basis, values, references))
-    if any(scene_id is not None and (scene_id, frame) not in raw_scene_keys for scene_id, frame in membership.values()):
+    if any(scene_id is not None and (scene_id, frame) not in raw_scene_keys
+           for scene_id, frame in set(membership.values()) | embedded_keys):
         raise ValueError("scene_range_has_no_snapshot")
 
     scenes: list[SceneContextFact] = []
@@ -323,6 +348,8 @@ def _protocol_feedback(result: object, lines: list[str], reason: str) -> list[di
     if not isinstance(raw_ranges, list) or not isinstance(raw_scenes, list):
         return issues
     membership = {}
+    accepted: list[tuple[int, int, tuple[int | None, str]]] = []
+    embedded_keys: set[tuple[int | None, str]] = set()
     next_line = 1
     for index, span in enumerate(raw_ranges):
         if not isinstance(span, dict):
@@ -331,16 +358,22 @@ def _protocol_feedback(result: object, lines: list[str], reason: str) -> list[di
         if type(start) is not int or type(end) is not int or not 1 <= start <= end <= len(lines):
             issues.append({"range_index": index, "error": "invalid_range_bounds", "source_last_line": len(lines)})
             continue
+        scene_id, frame = span.get("scene_id"), span.get("narrative_frame")
+        if (start != next_line and isinstance(frame, str) and frame in _FRAMES
+                and _embedded_sub_range(start, end, scene_id, frame, accepted)):
+            # The outer range keeps these lines; only the frame claim is reviewed.
+            embedded_keys.add((scene_id, frame))
+            continue
         if start != next_line:
             issues.append({"range_index": index, "error": "coverage_gap_or_overlap", "expected_start_line": next_line})
         next_line = end + 1
-        scene_id, frame = span.get("scene_id"), span.get("narrative_frame")
         if ((scene_id is not None and type(scene_id) is not int)
                 or not isinstance(frame, str) or frame not in _FRAMES):
             issues.append({"range_index": index, "error": "invalid_scene_or_frame"})
             continue
         for number in range(start, end + 1):
             membership[number] = (scene_id, frame)
+        accepted.append((start, end, (scene_id, frame)))
     if next_line != len(lines) + 1:
         issues.append({"error": "missing_source_tail", "next_required_line": next_line, "source_last_line": len(lines)})
     scene_keys = set()
@@ -373,7 +406,7 @@ def _protocol_feedback(result: object, lines: list[str], reason: str) -> list[di
             if dimension != "location" and value.strip() not in lines[reference - 1]:
                 issues.append({"snapshot_index": index, "dimension": dimension, "evidence_line": reference,
                                "error": "value_not_contiguous_in_source", "selected_source": lines[reference - 1]})
-    for scene_id, frame in set(membership.values()):
+    for scene_id, frame in set(membership.values()) | embedded_keys:
         if scene_id is not None and (scene_id, frame) not in scene_keys:
             source_ranges = [span for span in raw_ranges if isinstance(span, dict)
                              and span.get("scene_id") == scene_id and span.get("narrative_frame") == frame]
