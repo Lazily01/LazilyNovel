@@ -68,6 +68,8 @@ services:
     volumes:
       # 漫画图片/缩略图持久化
       - manga_outputs:/app/manga_outputs
+      - task_data:/app/.tasks
+      - runtime_data:/app/var
     restart: unless-stopped
     # /readyz 含 DB/storage 就绪检查，比 /healthz 更严格，适合作为依赖门禁
     healthcheck:
@@ -110,3 +112,5 @@ services:
 volumes:
   postgres_data:
   manga_outputs:
+  task_data:
+  runtime_data:

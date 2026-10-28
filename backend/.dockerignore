@@ -1,6 +1,7 @@
 # LazilyNovel 后端镜像构建忽略
 # 减小构建上下文，加快 docker build
 .venv/
+node_modules/
 venv/
 __pycache__/
 *.pyc
@@ -27,6 +28,7 @@ tests/
 # 其余调试/迁移脚本不进镜像
 scripts/*
 !scripts/qimao_scrape.mjs
+!scripts/fetch_via_browser.mjs
 # 本地任务队列残渣（dev only）
 .tasks/
 .env

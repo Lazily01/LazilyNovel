@@ -7,6 +7,7 @@
 # 版本策略：带 == 的是锁定版本；带 >= 下界无上锁的为浮动依赖（见各行注释），
 # 升级浮动依赖前先在本地跑通 pytest。
 # ─────────────────────────────────────────────────────
+-c security-constraints.txt
 
 # ─── Web 框架 ────────────────────────────────────────
 # [浮动] fastapi 需 >=0.120 以兼容 pydantic-ai 2.x 引入的 starlette 1.x
@@ -46,9 +47,8 @@ httpx>=0.28.1,<1.0
 json-repair>=0.46.0
 
 # ─── 图像处理 ────────────────────────────────────────
-# [浮动] 11.2.1 命中 13 条 CVE（PYSEC-2026-2253/3451/3453~3456/3493~3496 等），
-# 全部在 12.3.0 修复。使用方为 matplotlib / reportlab / sentence-transformers。
-Pillow>=12.3.0,<13.0
+# 13.0 修复 12.x 的图像解析/编码安全问题；升级后验证封面及缩略图路径。
+Pillow>=13.0.0,<14.0
 
 # ─── 鉴权 / 加密 ─────────────────────────────────────
 # passlib 负责 bcrypt 哈希；cryptography 负责 Fernet 加密 LLM API Key
@@ -72,7 +72,7 @@ beautifulsoup4==4.15.0
 # ─── Agent 框架（ReACT 工具循环 / 结构化输出，替代手写文本协议） ─
 # pydantic-ai V2（2026-06 GA）：capabilities/harness 原语，支持 OpenAI 兼容端点
 # 锁版本：2.x 小版本会改事件形状（如 FunctionToolResultEvent 字段），升级需跑 e2e 契约测试
-pydantic-ai-slim[openai]==2.43.0
+pydantic-ai-slim[openai]==2.53.0
 
 # ─── 图算法（层级重建的 Edmonds 求解器）────────────────────
 # edmonds_resolver.py 在**模块级** import networkx（用 maximum_spanning_arborescence）。
@@ -81,15 +81,6 @@ pydantic-ai-slim[openai]==2.43.0
 # 只做 AST 路径解析（延迟导入），不真正执行 import，属该类问题的盲区。
 networkx>=3.4,<4.0
 
-# ─── 本地 Embedding（LLM 端点连通性测试用，中文 BGE-M3）────────
-# 仅在 embedding_provider=local 时需要（~2GB，含 torch），已移出主依赖以加速 CI/部署：
-#   需要本地向量化时手动安装：pip install sentence-transformers==3.3.1
-# 代码侧为函数内延迟 import，不安装也能跑（默认走 Ollama/API provider）
-
-# ─── TTS / 有声书 ────────────────────────────────────
-# [浮动] edge-tts / pydub 仅锁下界
-edge-tts>=7.0.0
-pydub>=0.25.1
 greenlet==3.5.5
 
 # ─── 分析引擎运行时依赖（容器必装，缺失即 ImportError）────────

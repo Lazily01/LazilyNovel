@@ -10,6 +10,12 @@
 # - manga_outputs/ 通过 volume 挂载到宿主机 / S3，不写镜像层
 # ─────────────────────────────────────────────────────
 
+# ─── Market scraper dependencies ────────────────────────
+FROM node:22-bookworm-slim AS scraper
+WORKDIR /runtime-tools
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
 # ─── Builder ────────────────────────────────────────────
 FROM python:3.12-slim AS builder
 
@@ -27,7 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY requirements.txt .
+COPY requirements.txt security-constraints.txt ./
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --upgrade pip \
     && /opt/venv/bin/pip install -r requirements.txt
@@ -43,11 +49,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libpq5 \
         curl \
+        chromium \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 1000 lazily
 
 # 从 builder 拷贝预装好的 venv
 COPY --from=builder /opt/venv /opt/venv
+COPY --from=scraper /usr/local/bin/node /usr/local/bin/node
+COPY --from=scraper /runtime-tools/node_modules /app/node_modules
+ENV PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium
 
 WORKDIR /app
 # 显式列出运行所需源码（配合 .dockerignore 双保险，开发残渣不进镜像）：
@@ -58,18 +68,20 @@ WORKDIR /app
 #                     见 app/main.py 的 sys.path.insert，必须整目录保留）
 # - scripts/qimao_scrape.mjs  市场抓取的运行时子进程脚本（market_service.py 按路径调用）
 COPY --chown=lazily:lazily app/ ./app/
+COPY --chown=lazily:lazily shared/ ./shared/
 COPY --chown=lazily:lazily alembic/ ./alembic/
 COPY --chown=lazily:lazily alembic.ini ./alembic.ini
 COPY --chown=lazily:lazily main.py ./main.py
 COPY --chown=lazily:lazily analysis_engine/ ./analysis_engine/
 COPY --chown=lazily:lazily scripts/qimao_scrape.mjs ./scripts/qimao_scrape.mjs
+COPY --chown=lazily:lazily scripts/fetch_via_browser.mjs ./scripts/fetch_via_browser.mjs
 
 # 运行时可写目录（镜像内预建并归属 lazily 用户；compose 的 manga_outputs
 # 命名卷首次挂载也会继承这里的属主，避免 root 属主导致写失败）：
 # - var/            market 缓存等运行时文件（app/services/market_service.py）
 # - manga_outputs/  本地存储根（storage_local_root 默认 <backend>/manga_outputs）
-RUN mkdir -p /app/var /app/manga_outputs \
-    && chown -R lazily:lazily /app/var /app/manga_outputs
+RUN mkdir -p /app/var /app/manga_outputs /app/.tasks \
+    && chown -R lazily:lazily /app/var /app/manga_outputs /app/.tasks
 
 USER lazily
 

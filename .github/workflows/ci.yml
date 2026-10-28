@@ -87,7 +87,7 @@ jobs:
         working-directory: backend
         run: |
           source .venv/bin/activate
-          python -m compileall -q app/ analysis_engine/
+          python -m compileall -q app/ shared/ analysis_engine/
 
       # ruff 静态检查：直接用项目 ruff.toml 的规则集（E4/E7/E9/F，当前 0 违规）。
       # 比--select F 多覆盖 E4/E7/E9；flake8-bugbear(B) 暂未启用——现有代码有
@@ -96,7 +96,7 @@ jobs:
         working-directory: backend
         run: |
           source .venv/bin/activate
-          ruff check app/
+          ruff check app/ shared/
 
       # 2026-09-12 新增：引擎侧「未定义名」门禁（只开 F821，不引入其余规则）。
       # 为什么只开 F821：项目真实事故 a8dc832 —— 拆包时漏搬 import，导致
@@ -230,11 +230,14 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
+      - run: npm install --global npm@11.21.1
       - run: npm ci --no-audit --no-fund
+      - name: Dependency security (including verified backport regression)
+        run: npm run check:security
 
       # 顺序：死代码可达性（纯 node，无依赖，最快）→ lint → vitest → build，失败早停
       #
@@ -264,15 +267,22 @@ jobs:
       - uses: docker/setup-buildx-action@v3
 
       - name: Validate compose syntax
-        run: docker compose config --quiet
+        run: |
+          printf 'APP_ENV=test\nSECRET_KEY=temporary-ci-key\nRELOAD=false\n' > .env.docker
+          docker compose config --quiet
 
       - name: Build backend image (no push)
         uses: docker/build-push-action@v6
         with:
           context: ./backend
           push: false
+          load: true
+          tags: lazilynovel-ci-backend:check
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Built backend runtime with disposable Postgres
+        run: python backend/scripts/check_container_runtime.py lazilynovel-ci-backend:check
 
       - name: Build frontend image (no push)
         uses: docker/build-push-action@v6

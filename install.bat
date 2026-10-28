@@ -24,7 +24,7 @@ echo.
 echo [2/4] Checking Node.js ...
 where node >nul 2>nul
 if errorlevel 1 (
-    echo [ERROR] Node.js not found. Please install Node.js 18+ from https://nodejs.org/
+    echo [ERROR] Node.js not found. Please install Node.js 22+ from https://nodejs.org/
     pause
     exit /b 1
 )
@@ -69,7 +69,7 @@ REM ----- Frontend deps -----
 echo.
 echo [4/4] Installing frontend dependencies (npm) ...
 pushd "%~dp0frontend"
-call npm install
+call npx --yes npm@11.21.1 ci --no-audit --no-fund
 if errorlevel 1 (
     echo [ERROR] Failed to install frontend dependencies.
     popd

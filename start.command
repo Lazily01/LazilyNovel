@@ -91,7 +91,7 @@ fi
 cd "$FRONTEND_DIR"
 if [[ ! -d node_modules ]]; then
   echo "未检测到 node_modules，正在安装前端依赖..."
-  npm install
+  npx --yes npm@11.21.1 ci --no-audit --no-fund
 fi
 
 npm run dev > "$FRONTEND_LOG" 2>&1 &

@@ -69,7 +69,7 @@ LazilyNovel/
 
 ### 0. 前置依赖
 
-- **Python 3.12**、**Node 22**（本轮验证环境分别为 3.12.13、22.23.1）
+- **Python 3.12**、**Node 22**、**npm 11.21.1**（npm 10 的依赖解析存在 `edgesOut` 错误；安装命令使用临时 npm 11，不修改系统 npm）
 - **PostgreSQL 15 + pgvector**（完整作品分析功能需要；可用 Docker 启动）
 
 ### 1. 拉代码 & 配置环境变量
@@ -114,7 +114,7 @@ python -m app.main
 
 ```bash
 cd frontend
-npm install
+npx --yes npm@11.21.1 ci
 npm run dev
 # 默认 http://localhost:5173
 ```
@@ -197,11 +197,21 @@ cd frontend
 npm run build        # tsc 类型检查 + vite 构建
 npm run lint         # eslint
 npm test             # 组件/单元测试
+npm run check:security  # 公开漏洞库检查与已修复依赖的行为回归
 node --test scripts/smoke-test.node-check.mjs  # 只读冒烟脚本的契约测试
 # 前后端在本机启动后：node scripts/smoke-test.mjs（只发 GET，不修改作品）
 ```
 
 测试包含服务层、HTTP/SSE 契约、前端组件与 PostgreSQL 集成用例；它们不能替代真实模型流式生成和隔离作品上的浏览器端到端验证。
+
+## 作品备份与恢复
+
+书架的「备份包 (.zip)」导出版本 3 作品包。写作页的「恢复备份」将其恢复为一部新作品，保留已有作品。
+备份包含正文、分卷、元数据、大纲/蓝图、设定与创作材料、文风模板、对话、历史稿，以及作品记忆、作者纠正、历史记忆和向量记录。
+API 密钥、用量账单、运行中的任务和可重建的图谱布局缓存不属于作品包；未完成任务不会被重放。版本 1/2 的备份仍可导入，但只能恢复当时包含的数据。
+损坏或引用不完整的备份会整体回滚，新写入的资源文件也会清理。数据库级备份仍可使用 `backend/scripts/backup_db.py`。
+
+`check:security` 会保留 npm 原始告警数量。当前锁定的 Tiptap 2.27.3 已包含 `mergeAttributes` 原型修复，但 GHSA-cp6q-959q-f8rh 的宽版本范围仍命中该分支；检查器只在确切版本及行为回归均通过时接受这一条回补，其他公告均失败。详见 `frontend/scripts/check-dependency-security.mjs`。
 
 ---
 

@@ -10,11 +10,17 @@ import { fileURLToPath } from "url";
 import { dirname, resolve } from "path";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 
-// playwright-core 装在 frontend/node_modules，用绝对路径引用（脚本位于 backend/scripts）
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const frontendNodeModules = resolve(__dirname, "../../frontend/node_modules");
-const require = createRequire(resolve(frontendNodeModules, "noop.js"));
-const { chromium } = require("playwright-core");
+// 容器有独立的抓取依赖；本地开发兼容现有前端安装，无需再装一份浏览器库。
+const backendRequire = createRequire(import.meta.url);
+let chromium;
+try {
+  ({ chromium } = backendRequire("playwright-core"));
+} catch (error) {
+  if (error.code !== "MODULE_NOT_FOUND") throw error;
+  ({ chromium } = createRequire(resolve(frontendNodeModules, "noop.js"))("playwright-core"));
+}
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 const COOKIE_MAX_AGE_MS = 50 * 60 * 1000; // 50 分钟内复用，略小于服务端 1 小时有效期
@@ -46,7 +52,7 @@ function loadSavedCookies() {
 // 本机没有时退回系统 Chrome（channel: "chrome"），避免强制下载浏览器。
 let browser;
 try {
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined });
 } catch {
   browser = await chromium.launch({ headless: true, channel: "chrome" });
 }
@@ -62,7 +68,7 @@ try {
   // 真实页有 window.__NUXT__（SSR 数据）或正文容器；challenge 页只有 #renderData
   await page.waitForFunction(
     () => window.__NUXT__ !== undefined || document.querySelector(".chapter-detail-article") !== null,
-    { timeout: timeoutMs },
+    undefined, { timeout: timeoutMs },
   ).catch(() => {});
   await page.waitForTimeout(1500);
 

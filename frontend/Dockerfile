@@ -5,13 +5,13 @@
 # ─────────────────────────────────────────────────────
 
 # ─── Build ──────────────────────────────────────────────
-FROM node:20-alpine AS build
+FROM node:22-alpine AS build
 
 WORKDIR /app
 
 # 依赖层：仅当 lock 改了才重装
 COPY package*.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm install --global npm@11.21.1 && npm ci --no-audit --no-fund
 
 COPY . .
 
