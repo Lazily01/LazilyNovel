@@ -10,6 +10,17 @@ function makeEditor() {
 }
 
 describe('FindReplaceDialog', () => {
+  it.each(['<b>阿明</b> & 同伴', ''])('replaces with literal text, including an empty replacement (%s)', async (replacement) => {
+    const editor = new Editor({ extensions: [StarterKit], content: '<p>目标和目标</p>' });
+    const view = render(<FindReplaceDialog open editor={editor} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: '替换' }));
+    await userEvent.type(screen.getByRole('textbox', { name: '查找内容：' }), '目标');
+    if (replacement) await userEvent.type(screen.getByRole('textbox', { name: '替换为：' }), replacement);
+    await userEvent.click(screen.getByRole('button', { name: '全部替换' }));
+    expect(editor.getText()).toBe(`${replacement}和${replacement}`);
+    expect(editor.getHTML()).not.toContain('<strong>');
+    view.unmount(); editor.destroy();
+  });
   it('locates later paragraphs using real document positions, including text across marks', async () => {
     const editor = makeEditor();
     const setTextSelection = vi.fn();

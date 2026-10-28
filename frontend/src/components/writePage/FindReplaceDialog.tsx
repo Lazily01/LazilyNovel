@@ -99,7 +99,9 @@ export default function FindReplaceDialog({ editor, open, onClose }: Props) {
       return;
     }
     const m = active ?? matches[0];
-    editor.chain().focus().insertContentAt({ from: m.from, to: m.to }, replaceText).run();
+    editor.chain().focus().insertContentAt(
+      { from: m.from, to: m.to }, replaceText ? { type: 'text', text: replaceText } : [],
+    ).run();
     // 内容变了重新收集，并继续定位到下一处
     const ms = collectMatches(editor, findText);
     setMatches(ms);
@@ -117,7 +119,7 @@ export default function FindReplaceDialog({ editor, open, onClose }: Props) {
     const sorted = [...matches].sort((a, b) => b.from - a.from);
     const chain = editor.chain().focus();
     for (const m of sorted) {
-      chain.insertContentAt({ from: m.from, to: m.to }, replaceText);
+      chain.insertContentAt({ from: m.from, to: m.to }, replaceText ? { type: 'text', text: replaceText } : []);
     }
     chain.run();
     setMatches(collectMatches(editor, findText));
