@@ -36,6 +36,16 @@
 .mk2-steps i { font-style: normal; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--c-border); background: var(--c-surface); }
 .mk2-steps i.now { color: var(--c-brand-hover); border-color: var(--c-brand); background: var(--c-brand-faint); font-weight: 700; }
 .mk2-body { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 28px 30px; }
+.mk2-error {
+  display: flex; align-items: flex-start; gap: 12px;
+  border: 1px solid color-mix(in srgb, var(--c-danger) 30%, var(--c-border));
+  background: color-mix(in srgb, var(--c-danger) 6%, var(--c-surface));
+  border-radius: 12px; padding: 14px 16px; font-size: 13px;
+}
+.mk2-error > svg { color: var(--c-danger); margin-top: 2px; flex: none; }
+.mk2-error b { display: block; font-size: 13.5px; }
+.mk2-error p { margin: 4px 0 0; color: var(--c-text-soft); font-size: 12px; line-height: 1.6; }
+.mk2-error .hv2-cta { margin-left: auto; flex: none; }
 
 @media (max-width: 640px) {
   .mk2-mast { flex-direction: column; align-items: stretch; gap: 10px; padding: 16px 18px 12px; }

@@ -118,7 +118,7 @@ export function GenWizardModal({
   const [style, setStyle] = useState(initialExtras?.style ?? '');
   const [viewpoint, setViewpoint] = useState(initialExtras?.viewpoint ?? '');
   const [wordCount, setWordCount] = useState(initialExtras?.wordCount ?? 2000);
-  const [platform, setPlatform] = useState(initialExtras?.platform ?? '');
+  const [platform, setPlatform] = useState(initialExtras?.platform ?? '番茄');
   const [goldenFinger, setGoldenFinger] = useState(initialExtras?.goldenFinger ?? '');
   const [referenceWork, setReferenceWork] = useState('');
   const [totalChapters, setTotalChapters] = useState(initialExtras?.totalChapters ?? 0);
@@ -1221,6 +1221,9 @@ export function GenWizardModal({
                     outline={outline}
                     meta={{ length, genre, audience, viewpoint, platform, wordsPerChapter: wordCount }}
                   />
+                  <p className="mt-2 text-[11px] leading-relaxed text-stone-500">
+                    先建第 1 章；其余章节按大纲在你写作时逐章创建，大纲不会丢。
+                  </p>
                   {/* 想调整再摇一次：onAdjust 一直在，短剧路径有 UI、小说路径此前没挂 */}
                   <div className="hwz-tweak">
                     <span className="lab">想调整再摇一次？</span>

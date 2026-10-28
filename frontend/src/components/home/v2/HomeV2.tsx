@@ -48,6 +48,18 @@ const TYPING_LINES = [
   '她每天醒来都会忘记昨天，但日记里全是一个陌生人的笔迹',
 ];
 
+// 首页下拉是「给人看的标签」，开书向导要的是内部值；不映射就会重置成默认。
+const WIZARD_GENRE: Record<string, string> = {
+  '玄幻仙侠': '玄幻', '都市脑洞': '都市', '科幻未来': '科幻',
+  '悬疑惊悚': '悬疑', '古代历史': '历史', '现代言情': '言情',
+};
+const WIZARD_AUDIENCE: Record<string, string> = {
+  '全频皆宜': '全频', '男频爽文': '男频', '女频情感': '女频',
+};
+const WIZARD_LENGTH: Record<string, string> = {
+  '百万长篇': '长篇', '中篇小说 (10~30万字)': '长篇', '短篇故事 (3万字以内)': '短篇',
+};
+
 interface ActivityItem {
   id: string;
   name: string;
@@ -369,7 +381,12 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
     e.preventDefault();
     const prompt = ideaText.trim() || placeholderText.replace('▍', '') || '一个出人意料的开篇故事';
     if (onOpenGenWrite) {
-      onOpenGenWrite({ prompt, genre, audience, length });
+      onOpenGenWrite({
+        prompt,
+        genre: WIZARD_GENRE[genre] ?? genre,
+        audience: WIZARD_AUDIENCE[audience] ?? audience,
+        length: WIZARD_LENGTH[length] ?? length,
+      });
     } else {
       shelf.openNew();
     }
@@ -449,6 +466,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
         {/* 顶部状态带 */}
         <header className="wb-top-ribbon">
           <span className="wb-breadcrumb-tag">我的创作空间 / 工作台</span>
+          {stories.length > 0 && (
           <div className="wb-stats-group">
             <div className="wb-stat-pill">
               <span className="wb-stat-val">
@@ -464,6 +482,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
               <span className="wb-stat-label">连续更新</span>
             </div>
           </div>
+          )}
         </header>
 
         {/* 问候横幅 */}
@@ -487,7 +506,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                   <span className="wb-saved-note">
                     <Check size={13} />
                     {latest.last_updated
-                      ? `最近更新于 ${new Date(latest.last_updated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                      ? `最近更新于 ${fmtTime(latest.last_updated)}`
                       : '暂无更新时间'}
                   </span>
                 </div>

@@ -602,6 +602,7 @@ function RankStep({
   const [top, setTop] = useState(20);
   const [data, setData] = useState<RankResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [preview, setPreview] = useState<RankBook | null>(null);
   const scanVersion = useRef(0);
   useEffect(() => () => { scanVersion.current += 1; }, []);
@@ -610,12 +611,15 @@ function RankStep({
     const version = ++scanVersion.current;
     setLoading(true);
     setData(null);
+    setScanError(null);
     try {
       const res = await fetchMarketRank({ sex, type, time, top, force });
       if (version === scanVersion.current) setData(res);
     } catch (err) {
       if (version === scanVersion.current) {
-        toast.error('扫榜失败', { description: err instanceof Error ? err.message : '未知错误' });
+        const message = err instanceof Error ? err.message : '未知错误';
+        setScanError(message);
+        toast.error('扫榜失败', { description: message });
       }
     } finally {
       if (version === scanVersion.current) setLoading(false);
@@ -722,9 +726,21 @@ function RankStep({
       </div>
 
       <div className="mk2-body">
-        {loading && <HonestProgress text="正在获取七猫榜单并解析，稍候…" />}
+        {loading && <HonestProgress text="正在获取七猫榜单并解析（最多约 60 秒）…" />}
 
-        {!loading && data && (
+        {!loading && scanError && (
+          <div className="mk2-error" role="alert">
+            <TriangleAlert size={16} />
+            <div>
+              <b>这次没扫到榜单</b>
+              <p>{scanError}</p>
+              <p>七猫页面结构可能变了；可以重试，或先换榜单/榜单类型。</p>
+            </div>
+            <button className="hv2-cta mk2-sm" onClick={() => void runScan(true)}>重新扫榜</button>
+          </div>
+        )}
+
+        {!loading && !scanError && data && (
           <>
             <div className="mk2-rank-hero">
               {/* 头版头条：前三名 */}
