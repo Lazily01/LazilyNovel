@@ -68,10 +68,12 @@ export function readDraft(chapterId: number): Draft | null {
   }
 }
 
-export function clearDraft(chapterId: number): void {
+/** 自动保存只可清除已确认的内容；显式丢弃草稿时省略 expectedHtml。 */
+export function clearDraft(chapterId: number, expectedHtml?: string): void {
   const store = storage();
   if (!store) return;
   try {
+    if (expectedHtml !== undefined && readDraft(chapterId)?.html !== expectedHtml) return;
     store.removeItem(draftKey(chapterId));
   } catch {
     /* 忽略：删不掉最多留个过期条目，读的时候还有时效检查 */
