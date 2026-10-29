@@ -88,7 +88,7 @@ def get_owned_story(
 ) -> Story:
     """获取属于当前用户的 story。admin 可访问任何 story。"""
     story = db.get(Story, story_id)
-    if not story:
+    if not story or story.deleted_at is not None:
         raise NotFound("Story not found")
     if not user.is_admin and story.user_id != user.id:
         # 不暴露存在性 → 用 404 而不是 403

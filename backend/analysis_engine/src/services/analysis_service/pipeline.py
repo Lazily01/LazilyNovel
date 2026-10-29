@@ -270,6 +270,8 @@ class PipelineMixin:
         _run_warnings: list[dict] = []
         # Quality tracking
         _quality_stats = {"truncated_count": 0, "segmented_count": 0, "total_segments": 0}
+        # 预算闸门触发后不再自动重试：重试同样烧钱，且剩余章节已无法推进。
+        _budget_exhausted = False
 
         # Cost tracking (cloud mode only: 激活端点非本地 Ollama)
         is_cloud = _is_cloud_endpoint()
@@ -378,6 +380,16 @@ class PipelineMixin:
         for done_count, chapter_num in enumerate(chapter_numbers, 1):
             # Check for pause/cancel signal
             signal = self._task_signals.get(task_id, "running")
+            # 跨进程取消/暂停：控制端点可能由另一个 worker 处理，进程内信号
+            # 看不到；每章开跑前以库里的状态为准（单章一次查询，代价可忽略）。
+            if signal == "running":
+                try:
+                    db_task = await analysis_task_store.get_task(task_id)
+                    if db_task and db_task["status"] in ("paused", "cancelled"):
+                        signal = db_task["status"]
+                        self._task_signals[task_id] = signal
+                except Exception:  # noqa: BLE001 读不到状态不应中断分析
+                    logger.debug("Task %s status recheck failed", task_id, exc_info=True)
             if signal in ("paused", "cancelled"):
                 for _t in _prefetch.values():
                     if _t is not None:
@@ -391,6 +403,28 @@ class PipelineMixin:
                     # DB status and broadcast already handled by pause()
                     logger.info("Task %s loop stopping (paused) at chapter %d", task_id, chapter_num)
                 return
+
+            # 预算闸门：月预算不是装饰数字，用尽后必须在章节边界停下，
+            # 否则一本 300 章的书会把额度一路烧穿。
+            if (is_cloud and cost_stats["monthly_budget_cny"] > 0
+                    and cost_stats["monthly_used_cny"] >= cost_stats["monthly_budget_cny"]):
+                _run_errors.append({
+                    "chapter": chapter_num, "stage": "budget",
+                    "error_type": "budget_exhausted",
+                    "error": (
+                        f"本月分析预算已用尽（已用 ¥{cost_stats['monthly_used_cny']:.2f}"
+                        f" / 预算 ¥{cost_stats['monthly_budget_cny']:.2f}），"
+                        f"已停在第 {chapter_num} 章前"
+                    ),
+                })
+                logger.warning("Task %s stopped at chapter %d: monthly budget exhausted", task_id, chapter_num)
+                _budget_exhausted = True
+                break
+
+            try:
+                await analysis_task_store.update_task_stage(task_id, "提取中", chapter_num)
+            except Exception:  # noqa: BLE001 阶段展示失败不影响主链
+                logger.debug("Stage persistence failed for task %s", task_id, exc_info=True)
 
             if target_chapters is not None:
                 self._retry_progress[novel_id] = {"task_id": task_id, "total": total,
@@ -778,7 +812,7 @@ class PipelineMixin:
             await manager.broadcast(novel_id, progress_msg)
 
         # ── Auto-retry failed chapters (1 attempt) ──
-        if _failed_in_run:
+        if _failed_in_run and not _budget_exhausted:
             logger.info("Auto-retrying %d failed chapters", len(_failed_in_run))
             await self._broadcast_stage(novel_id, chapter_end, f"重试 {len(_failed_in_run)} 个失败章节")
             for retry_ch in _failed_in_run:
@@ -918,13 +952,15 @@ class PipelineMixin:
                     })
 
         # ── Persist timing summary ──
-        if _chapter_times or _run_warnings:
+        if _chapter_times or _run_warnings or _run_errors:
             timing_summary = {
                 "total_ms": int(time.time() * 1000) - _analysis_start_ms,
                 "avg_chapter_ms": sum(_chapter_times) // len(_chapter_times) if _chapter_times else 0,
                 "min_chapter_ms": min(_chapter_times) if _chapter_times else 0,
                 "max_chapter_ms": max(_chapter_times) if _chapter_times else 0,
                 "chapters_processed": len(_chapter_times),
+                # 终态阶段：预算中断要能和正常完成区分开
+                "stage": "budget_exhausted" if _budget_exhausted else "done",
                 # 失败章节详情：completed_with_errors 时可从任务接口直接看到原因
                 "errors": _run_errors,
                 "failed_chapters": sorted({e["chapter"] for e in _run_errors}),

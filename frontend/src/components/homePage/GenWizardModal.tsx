@@ -717,7 +717,7 @@ export function GenWizardModal({
               title={ready ? undefined : `还差：${missing.join('、')}`}
             >
               {ready
-                ? (isScript ? '生成短剧骨架（五件套）' : '生成全书规划（概要+圣经+大纲）')
+                ? (isScript ? '生成短剧骨架（五件套）' : '生成全书规划（概要+圣经+前10章 · 约1分钟）')
                 : `还差：${missing.join('、')}`}
             </button>
           )}

@@ -31,8 +31,10 @@ def get_dashboard_stats(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    chapters_q = db.query(Chapter)
-    stories_q = db.query(Story)
+    chapters_q = db.query(Chapter).join(Story, Story.id == Chapter.story_id).filter(
+        Story.deleted_at.is_(None),
+    )
+    stories_q = db.query(Story).filter(Story.deleted_at.is_(None))
     if not user.is_admin:
         chapters_q = chapters_q.filter(Chapter.user_id == user.id)
         stories_q = stories_q.filter(Story.user_id == user.id)

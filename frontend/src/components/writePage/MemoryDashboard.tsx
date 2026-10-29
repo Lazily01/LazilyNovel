@@ -278,6 +278,12 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
             正文已写到第 {chain.latest_written} 章，记忆只抽取到第 {chain.latest_extracted} 章。
             缺口期间可能缺少最新的人物状态与剧情线索。
           </p>
+          {chain.active_task?.status === 'running' && (
+            <p className="mt-1 leading-4 text-amber-800/80">
+              后台补抽中：第 {chain.active_task.current_chapter || '—'} 章
+              {chain.active_task.stage ? ` · ${chain.active_task.stage}` : ''}（可离开本页，任务会继续）
+            </p>
+          )}
           <button
             type="button"
             onClick={() => void handleBackfill()}
@@ -285,7 +291,7 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
             className="mt-2 rounded-md border border-amber-400 bg-white/70 px-2 py-1 font-semibold text-amber-800 transition hover:bg-white disabled:opacity-60"
           >
             {chain.active_task?.status === 'running'
-              ? '正在补抽…'
+              ? `正在补抽${chain.active_task.current_chapter ? ` · 第 ${chain.active_task.current_chapter} 章` : '…'}`
               : chainBusy ? '启动中…' : `补抽缺失的 ${chain.missing_count} 章`}
           </button>
         </div>

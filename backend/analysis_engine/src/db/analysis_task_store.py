@@ -157,12 +157,13 @@ async def get_task(task_id: str, *, include_timing: bool = False) -> dict | None
         return dict(row._mapping) if row else None
 
 
-async def get_running_task(novel_id: str) -> dict | None:
+async def get_running_task(novel_id: str, *, include_timing: bool = False) -> dict | None:
     """Get the currently running or paused task for a novel."""
     async with async_session() as session:
         row = (
             await session.execute(
-                select(*_TASK_COLUMNS_NO_TIMING)
+                select(*_TASK_COLUMNS_NO_TIMING,
+                       *([AnalyzerAnalysisTask.timing_summary] if include_timing else []))
                 .where(
                     AnalyzerAnalysisTask.novel_id == novel_id,
                     AnalyzerAnalysisTask.status.in_(("running", "paused")),
@@ -229,6 +230,27 @@ async def update_task_progress(task_id: str, current_chapter: int) -> None:
             update(AnalyzerAnalysisTask)
             .where(AnalyzerAnalysisTask.id == task_id)
             .values(current_chapter=current_chapter, updated_at=func.now())
+        )
+        await session.commit()
+
+
+async def update_task_stage(
+    task_id: str, stage: str, current_chapter: int | None = None,
+) -> None:
+    """Persist the coarse stage label alongside timing (survives page reloads)."""
+    async with async_session() as session:
+        task = await session.get(AnalyzerAnalysisTask, task_id)
+        if task is None:
+            return
+        timing = dict(task.timing_summary or {})
+        timing["stage"] = stage
+        values: dict = {"timing_summary": timing, "updated_at": func.now()}
+        if current_chapter is not None:
+            values["current_chapter"] = current_chapter
+        await session.execute(
+            update(AnalyzerAnalysisTask)
+            .where(AnalyzerAnalysisTask.id == task_id)
+            .values(**values)
         )
         await session.commit()
 

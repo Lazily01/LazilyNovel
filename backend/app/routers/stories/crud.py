@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.storage import storage
 from app.deps import get_current_user, get_db, get_owned_story
+from app.exceptions import NotFound
 from shared.models.chapter import Chapter
 from shared.models.story import Story, Volume
 from shared.models.user import User
@@ -106,10 +107,30 @@ def list_stories(
     # 书架快路径：绝不 selectinload chapters（每本书全部章节含 novel_content 全文），
     # 统计走一次 GROUP BY 聚合（get_shelf_stats），只 eager load asset_groups
     # 供 has_ref_image / has_character_profiles 计算。
-    q = db.query(Story).options(selectinload(Story.asset_groups))
+    q = (
+        db.query(Story)
+        .filter(Story.deleted_at.is_(None))
+        .options(selectinload(Story.asset_groups))
+    )
     if not user.is_admin:
         q = q.filter(Story.user_id == user.id)
     stories = q.order_by(Story.created_at.desc()).all()
+    stats_map = story_service.get_shelf_stats(db, [s.id for s in stories])
+    return [
+        story_service.serialize_story(s, stats=stats_map.get(s.id)) for s in stories
+    ]
+
+
+@router.get("/trash")
+def list_trashed_stories(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """回收站：只列已软删作品；恢复/彻底删除都从这里发起。"""
+    q = db.query(Story).filter(Story.deleted_at.is_not(None))
+    if not user.is_admin:
+        q = q.filter(Story.user_id == user.id)
+    stories = q.order_by(Story.deleted_at.desc()).all()
     stats_map = story_service.get_shelf_stats(db, [s.id for s in stories])
     return [
         story_service.serialize_story(s, stats=stats_map.get(s.id)) for s in stories
@@ -172,11 +193,8 @@ def update_chapter_word_count(
     return {"word_count": story_service.get_bible_word_count(db, story.id)}
 
 
-@router.delete("/{story_id}")
-def delete_story(
-    story: Story = Depends(get_owned_story),
-    db: Session = Depends(get_db),
-):
+def _purge_story(story: Story, db: Session) -> dict:
+    """永久删除：清库行、文件、分析引擎数据。回收站里点「彻底删除」才走这里。"""
     sid = story.id
     from app.models.manga import MangaImage
 
@@ -243,6 +261,51 @@ def delete_story(
         "deleted_story_id": sid,
         "cleaned_chapter_files": len(chapter_ids_with_images),
     }
+
+
+@router.delete("/{story_id}")
+def delete_story(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """删除 = 移入回收站（可恢复）。永久删除走 /purge。"""
+    from app.utils.helpers import utc_now
+
+    story.deleted_at = utc_now()
+    db.commit()
+    return {
+        "ok": True,
+        "deleted_story_id": story.id,
+        "cleaned_chapter_files": 0,
+        "trashed": True,
+    }
+
+
+@router.post("/{story_id}/restore")
+def restore_story(
+    story_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    story = db.get(Story, story_id)
+    if story is None or (not user.is_admin and story.user_id != user.id):
+        raise NotFound("Story not found")
+    story.deleted_at = None
+    db.commit()
+    return story_service.serialize_story(story)
+
+
+@router.delete("/{story_id}/purge")
+def purge_story(
+    story_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """从回收站彻底删除（不可恢复）：清库行、文件、分析引擎数据。"""
+    story = db.get(Story, story_id)
+    if story is None or (not user.is_admin and story.user_id != user.id):
+        raise NotFound("Story not found")
+    return _purge_story(story, db)
 
 
 @router.post("/{story_id}/upload-cover")

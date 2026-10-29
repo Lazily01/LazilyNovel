@@ -13,6 +13,7 @@ from pydantic_ai import RunContext
 from app.core.logging import get_logger
 from app.models.task_model import TASK_CHECK
 from app.services.chapter_contract import word_range_bounds
+from app.services import chapter_run
 from app.services.blueprint_service import sync_blueprint_progress_after_commit
 from app.services.chapter_text import snapshot_chapter_revision
 from app.services.conversation_turns import fence_turn_write
@@ -65,6 +66,7 @@ async def rewrite_chapter(
     content = (content or "").strip()
     if not content:
         raise RuntimeError("正文为空，未写入。")
+    run_id: str | None = None
     try:
         chapter_html = _content_to_html(content)
         word_count = count_content_words(chapter_html)
@@ -124,6 +126,10 @@ async def rewrite_chapter(
             refusal = _turn_budget_refusal(ctx.deps, "rewrite")
             if refusal:
                 return refusal
+            run_id = chapter_run.start_run(
+                ctx.deps.story_id, chapter_number, intent="rewrite",
+            )["run_id"]
+            chapter_run.record_stage(run_id, "draft", "ready", {"chars": len(content)})
             # 覆盖前快照旧内容（throttle=False：不受自动保存限频过滤），支持撤销
             snapshot_chapter_revision(db, chapter, chapter.novel_content, throttle=False)
             chapter.novel_content = chapter_html
@@ -134,6 +140,9 @@ async def rewrite_chapter(
             ctx.deps.turn_committed_chapters.add(chapter_number)
             ctx.deps.chapter_read_receipts.pop((ctx.deps.story_id, chapter_number), None)
             chapter_title = chapter.title
+        chapter_run.record_stage(run_id, "commit", "ok")
+        chapter_run.finish_run(run_id, "succeeded")
+        run_id = None
         # 与新写/增量修订走同一写后入口：立即失效缓存并安排新版正文事实重抽。
         try:
             _after_write_sync(ctx, chapter_number, kind="rewrite")
@@ -159,9 +168,13 @@ async def rewrite_chapter(
                 final_note = "；终章目标未证实/待复核（审查失败），全书闭环待核"
         result = f"已重写第{chapter_number}章《{chapter_title}》（{word_count} 字{length_note}{final_note}）。"
         return await _finish_write(ctx, result)
-    except (RuntimeError, AppError):
+    except (RuntimeError, AppError) as exc:
+        if run_id:
+            chapter_run.finish_run(run_id, "failed", error=str(exc)[:500])
         raise
     except Exception as exc:
+        if run_id:
+            chapter_run.finish_run(run_id, "failed", error=str(exc)[:500])
         logger.warning("rewrite_chapter 失败: %s", exc)
         raise RuntimeError("章节写入失败") from exc
 

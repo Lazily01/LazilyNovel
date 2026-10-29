@@ -623,6 +623,57 @@ def spawn_post_bootstrap(
     return task_id
 
 
+def resume_interrupted_bootstrap(limit: int = 3) -> list[int]:
+    """重启后重排被进程杀死的建书补全（任务协程不会跨进程存活）。
+
+    只认 `RECOVER_ERROR` 的 story_bootstrap 任务：那是启动回收刚刚改判的
+    「协程已不存在」，不是内容/配置失败。各步骤本身幂等（蓝图有章纲就跳、
+    材料已有就跳），重排一次不会重复产出，也不会覆盖作者已改的规划。
+    每次启动最多重排 limit 本，避免重启风暴同时打满模型额度。
+    """
+    from app.core.database import SessionLocal
+    from app.services.task_manager import RECOVER_ERROR, TaskManager, TaskStatus
+    from shared.models.story import Story
+    from shared.models.user import User
+
+    latest: dict[int, Any] = {}
+    for task in TaskManager().list_tasks("story_bootstrap", limit=1000):
+        story_id = (task.metadata or {}).get("story_id")
+        if not isinstance(story_id, int):
+            continue
+        previous = latest.get(story_id)
+        if previous is None or task.created_at > previous.created_at:
+            latest[story_id] = task
+
+    resumed: list[int] = []
+    for story_id, task in sorted(latest.items(), key=lambda item: item[1].created_at, reverse=True):
+        if len(resumed) >= limit:
+            break
+        if task.status != TaskStatus.FAILED or task.error != RECOVER_ERROR:
+            continue
+        try:
+            with SessionLocal() as db:
+                story = db.get(Story, story_id)
+                if story is None:
+                    continue
+                user = db.get(User, int(task.user_id))
+                if user is None:
+                    continue
+                from app.deps import get_text_config_for_task
+                from app.models.task_model import TASK_AGENT
+
+                cfg = get_text_config_for_task(user, db, TASK_AGENT)
+                spawn_post_bootstrap(
+                    story_id, user.id, cfg,
+                    bible=None, bp_volumes=[], length_type=story.length_type or "long",
+                )
+            resumed.append(story_id)
+            logger.warning("story_bootstrap: 重启后重排中断补全 story=%s", story_id)
+        except Exception as exc:  # noqa: BLE001 单本失败不影响启动
+            logger.warning("story_bootstrap: 重启重排失败 story=%s: %s", story_id, exc)
+    return resumed
+
+
 async def _complete_craft_materials(
     story_id: int, user_id: int, cfg: Any, bible: dict, outline: list[dict],
     *, expected_blueprint_version: int | None = None,

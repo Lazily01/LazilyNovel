@@ -156,7 +156,7 @@ function ManuscriptFile({ story, index, onClick, onAction, exporting }: Manuscri
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
-        <button className="wr2-tool danger" onClick={(e) => { e.stopPropagation(); onAction('delete'); }} title="删除作品" aria-label="删除作品">
+        <button className="wr2-tool danger" onClick={(e) => { e.stopPropagation(); onAction('delete'); }} title="移入回收站" aria-label="移入回收站">
           <Trash2 size={12} />
         </button>
       </div>

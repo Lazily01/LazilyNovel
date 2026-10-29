@@ -23,7 +23,7 @@ def client():
     return TestClient(app, raise_server_exceptions=False)
 
 
-def test_delete_story_removes_vectors_without_foreign_keys(client):
+def test_delete_story_moves_to_trash_then_purge_cleans_vectors(client):
     with SessionLocal() as db:
         story = Story(user_id=1, title='删书向量清理样本')
         db.add(story)
@@ -37,7 +37,24 @@ def test_delete_story_removes_vectors_without_foreign_keys(client):
         db.commit()
         story_id = story.id
 
+    # 第一次删除只进回收站：库行/记忆都保留，作品不再出现在书架。
     response = client.delete(f'/api/stories/{story_id}')
+    assert response.status_code == 200, response.text
+    assert response.json().get('trashed') is True
+    with SessionLocal() as db:
+        assert db.get(Story, story_id).deleted_at is not None
+        assert db.get(AnalyzerNovel, str(story_id)) is not None
+    assert client.get(f'/api/stories/{story_id}').status_code == 404
+    assert all(item['id'] != story_id for item in client.get('/api/stories').json())
+    assert any(item['id'] == story_id for item in client.get('/api/stories/trash').json())
+
+    # 恢复：重新出现在书架。
+    assert client.post(f'/api/stories/{story_id}/restore').status_code == 200
+    assert client.get(f'/api/stories/{story_id}').status_code == 200
+
+    # 回收站里再次删除后彻底清除，向量表也要清掉（它们没有外键 CASCADE）。
+    assert client.delete(f'/api/stories/{story_id}').status_code == 200
+    response = client.delete(f'/api/stories/{story_id}/purge')
     assert response.status_code == 200, response.text
 
     with SessionLocal() as db:

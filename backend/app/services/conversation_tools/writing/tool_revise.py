@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from app.core.database import SessionLocal
 from app.models.chapter_revision import ChapterRevision
+from app.services import chapter_run
 from shared.models.chapter import Chapter
 from shared.models.story import Story
 from shared.text_stats import count_content_words
@@ -59,6 +60,7 @@ async def revise_chapter(
     feedback = (feedback or "").strip()
     if not feedback:
         raise BadRequest("请提供修改意见")
+    run_id: str | None = None
     try:
         from app.services.chapter_writer import revise_with_feedback
 
@@ -81,6 +83,11 @@ async def revise_chapter(
 
         from ._context import _load_chapter_context
         info = await _load_chapter_context(ctx, chapter_number)
+        run_id = chapter_run.start_run(
+            ctx.deps.story_id, chapter_number, intent="revise",
+            canon_version=info.get("canon_version"),
+        )["run_id"]
+        chapter_run.record_stage(run_id, "context", "ok")
         previous_source = info.get("prev_source_excerpt") or ""
         continuity_context = (
             (f"第{chapter_number - 1}章已保存原文：\n{previous_source}\n\n" if previous_source else "")
@@ -101,6 +108,7 @@ async def revise_chapter(
             logger.warning("文风基准获取失败（不影响修订）: %s", exc)
 
         explicit_target = _requested_word_target(ctx.deps.user_message)
+        chapter_run.record_stage(run_id, "draft", "started", {"feedback": feedback[:200]})
         revised = await revise_with_feedback(
             cfg, old, feedback, chapter_title=title, style_baseline=style_baseline,
             continuity_context=continuity_context,
@@ -110,6 +118,7 @@ async def revise_chapter(
         if revised == old or len(revised) < 200:
             raise UpstreamError("修订失败：生成内容无效")
         _hard_length_gate(ctx.deps, chapter_number, revised, explicit_target)
+        chapter_run.record_stage(run_id, "draft", "ok", {"chars": len(revised)})
 
         try:
             _commit_chapter_html(
@@ -121,6 +130,7 @@ async def revise_chapter(
             ctx.deps.turn_retained_drafts[chapter_number] = revised
             ctx.deps.turn_draft_reasons[chapter_number] = str(exc)
             raise
+        chapter_run.record_stage(run_id, "commit", "ok")
         _after_write_sync(ctx, chapter_number, kind="revise")
         # 累计漂移（B2）：修订只对上一稿比看不见「离初稿多远」。初稿 = 该章
         # 最早的历史快照（保存前自动落 chapter_revisions，天然有）。只可见不设闸
@@ -160,10 +170,15 @@ async def revise_chapter(
             pass
         sync_note = ("事实同步已排入后台，尚未确认完成。" if ctx.deps.auto_sync
                      else "本轮未启用自动事实同步。")
+        chapter_run.finish_run(run_id, "succeeded")
         return (f"已基于上稿修订第{chapter_number}章《{title}》（{count_content_words(_content_to_html(revised))} 字{drift_note}）。"
                 + sync_note)
-    except (RuntimeError, AppError):
+    except (RuntimeError, AppError) as exc:
+        if run_id:
+            chapter_run.finish_run(run_id, "failed", error=str(exc)[:500])
         raise
     except Exception as exc:
+        if run_id:
+            chapter_run.finish_run(run_id, "failed", error=str(exc)[:500])
         logger.warning("revise_chapter 失败: %s", exc)
         raise BadRequest("章节修订失败") from exc

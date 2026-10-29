@@ -52,6 +52,8 @@ export interface Story extends StoryMeta {
   /** 当前应用的风格层模板 id（prompt_templates） */
   style_template_id?: number | null;
   created_at: string;
+  /** 非空 = 在回收站；书架默认不返回这类作品 */
+  deleted_at?: string | null;
   /** 书架统计（serialize_story 计算）：章节数 / 总字数 / 最近更新时间 / 估算成本（分） */
   chapter_count?: number;
   total_words?: number;
@@ -105,8 +107,20 @@ export function updateChapterWordCount(storyId: number, wordCount: number): Prom
 
 export function deleteStory(
   id: number,
-): Promise<{ ok: boolean; deleted_story_id: number; cleaned_chapter_files: number }> {
+): Promise<{ ok: boolean; deleted_story_id: number; cleaned_chapter_files: number; trashed?: boolean }> {
   return request(`/api/stories/${id}`, { method: 'DELETE', timeoutMs: 120_000 });
+}
+
+export function listTrashedStories(): Promise<Story[]> {
+  return request('/api/stories/trash');
+}
+
+export function restoreStory(id: number): Promise<Story> {
+  return request(`/api/stories/${id}/restore`, { method: 'POST' });
+}
+
+export function purgeStory(id: number): Promise<{ ok: boolean; deleted_story_id: number; cleaned_chapter_files: number }> {
+  return request(`/api/stories/${id}/purge`, { method: 'DELETE', timeoutMs: 120_000 });
 }
 
 export function uploadStoryCover(id: number, base64Image: string): Promise<{ cover_image: string }> {

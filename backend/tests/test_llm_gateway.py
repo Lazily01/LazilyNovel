@@ -18,6 +18,14 @@ def test_profiles_are_copies():
         llm_gateway.profile("missing")
 
 
+def test_plan_full_is_a_fast_skeleton():
+    """长篇规划只出首批 10-12 章：关思考、限 token，后续由后台补全。"""
+    full = llm_gateway.profile("plan.full")
+    assert full["disable_reasoning"] is True
+    assert full["max_tokens"] <= 6400
+    assert full["first_token_timeout"] <= 30
+
+
 @pytest.mark.asyncio
 async def test_first_token_timeout_fails_fast():
     async def slow():

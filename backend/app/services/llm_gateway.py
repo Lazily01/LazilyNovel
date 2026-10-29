@@ -15,10 +15,11 @@ PROFILES: dict[str, dict] = {
         "max_tokens": 8192,
         "first_token_timeout": 20.0,
     },
-    # Long-form bible/outline: quality first; still bounded.
+    # Long-form skeleton (bible + first 10-12 chapters): thinking off for speed;
+    # background enrichment fills later volumes after the book exists.
     "plan.full": {
-        "disable_reasoning": False,
-        "max_tokens": LONG_FORM_MAX_TOKENS,
+        "disable_reasoning": True,
+        "max_tokens": 6144,
         "first_token_timeout": 30.0,
     },
     "write": {

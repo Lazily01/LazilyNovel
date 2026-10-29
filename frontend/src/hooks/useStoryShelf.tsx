@@ -22,6 +22,7 @@ import {
 import NewStoryDialog from '../components/NewStoryDialog';
 import ImportNovelDialog from '../components/ImportNovelDialog';
 import RestoreBackupDialog from '../components/RestoreBackupDialog';
+import TrashDialog from '../components/homePage/TrashDialog';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { EditTitleModal } from '../components/homePage/Bookshelf';
 
@@ -31,6 +32,7 @@ export function useStoryShelf(onSelectStory: (s: Story) => void) {
   const [showNew, setShowNew] = useState<'long' | 'short' | null>(null);
   const [showImportNovel, setShowImportNovel] = useState(false);
   const [showRestoreBackup, setShowRestoreBackup] = useState(false);
+  const [showTrash, setShowTrash] = useState(false);
   const [editing, setEditing] = useState<Story | null>(null);
   const [exportingId, setExportingId] = useState<number | null>(null);
   const [uploadingCover, setUploadingCover] = useState<number | null>(null);
@@ -74,7 +76,7 @@ export function useStoryShelf(onSelectStory: (s: Story) => void) {
     try {
       const result = await deleteStory(storyId);
       if (result.ok) {
-        toast.success('已删除作品');
+        toast.success('已移入回收站', { description: '需要时可从写作页的「回收站」恢复。' });
       } else {
         throw new Error('删除未完成，请重试');
       }
@@ -180,12 +182,17 @@ export function useStoryShelf(onSelectStory: (s: Story) => void) {
           onSelectStory(story);
         }}
       />}
+      <TrashDialog
+        open={showTrash}
+        onClose={() => setShowTrash(false)}
+        onRestored={(story) => setStories((prev) => [story, ...prev.filter((s) => s.id !== story.id)])}
+      />
       <EditTitleModal story={editing} onClose={() => setEditing(null)} onSave={handleEdit} />
       <ConfirmDialog
         open={Boolean(pendingDeleteStoryId)}
-        title="删除作品"
-        message="确定要删除这部作品吗？所有章节和漫画都会被永久删除。"
-        confirmText="删除"
+        title="移入回收站"
+        message="作品会从书架移入回收站，章节和设定都保留，可随时恢复。要彻底删除请在回收站里操作。"
+        confirmText="移入回收站"
         danger
         onConfirm={confirmDeleteStory}
         onCancel={() => setPendingDeleteStoryId(null)}
@@ -202,6 +209,7 @@ export function useStoryShelf(onSelectStory: (s: Story) => void) {
     openNew: (lengthType: 'long' | 'short' = 'long') => setShowNew(lengthType),
     openImport: () => setShowImportNovel(true),
     openRestore: () => setShowRestoreBackup(true),
+    openTrash: () => setShowTrash(true),
     onEdit: setEditing,
     onDelete: (id: number) => setPendingDeleteStoryId(id),
     onExport: handleExport,

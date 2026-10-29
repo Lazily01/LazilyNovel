@@ -5,7 +5,7 @@
  * 样式层：write-hub-v2.css（独立持有写作页基础样式）。
  */
 import { useMemo } from 'react';
-import { ArrowRight, Loader2, Plus, RotateCcw, Upload } from 'lucide-react';
+import { ArrowRight, Loader2, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { type SidebarKey } from './Sidebar';
 import { Bookshelf } from './homePage/Bookshelf';
 import { useStoryShelf } from '../hooks/useStoryShelf';
@@ -94,6 +94,9 @@ export default function WriteHubPage({ onSelectStory, onOpenGenWrite }: Props) {
               </button>
               <button onClick={shelf.openRestore} className="hv2-ghost text-xs">
                 <RotateCcw size={13} /> 恢复备份
+              </button>
+              <button onClick={shelf.openTrash} className="hv2-ghost text-xs">
+                <Trash2 size={13} /> 回收站
               </button>
             </div>
           </header>

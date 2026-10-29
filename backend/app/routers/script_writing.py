@@ -157,7 +157,9 @@ def create_script(
     source_title = ""
     if payload.source_story_id:
         source = db.query(Story).filter(
-            Story.id == payload.source_story_id, Story.user_id == user.id
+            Story.id == payload.source_story_id,
+            Story.user_id == user.id,
+            Story.deleted_at.is_(None),
         ).first()
         if source is None:
             raise BadRequest("源作品不存在或不属于你")
@@ -289,7 +291,7 @@ def _collect_source_material(source_id: int, user_id: int) -> str:
     from app.core.database import SessionLocal
 
     with SessionLocal() as db:
-        src = db.query(Story).filter(Story.id == source_id, Story.user_id == user_id).first()
+        src = db.query(Story).filter(Story.id == source_id, Story.user_id == user_id, Story.deleted_at.is_(None)).first()
         if src is None:
             return ""
         parts = [f"书名：《{src.title}》"]

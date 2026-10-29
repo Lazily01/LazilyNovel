@@ -185,6 +185,18 @@ async def _lifespan_body(app: FastAPI) -> AsyncGenerator[None, None]:
     except Exception as exc:  # noqa: BLE001 回收失败不得阻塞启动
         logger.warning("任务面板回收跳过: %s", exc)
 
+    # 建书补全的协程同样活在旧进程里：上面只把任务改判失败，蓝图/材料并不会
+    # 自己补齐。这里只重排「刚被启动回收」的那批（RECOVER_ERROR），各步骤幂等。
+    if settings.app_env != "test":
+        try:
+            from app.services.story_bootstrap import resume_interrupted_bootstrap
+
+            resumed = resume_interrupted_bootstrap()
+            if resumed:
+                logger.warning("建书补全重启重排：%s", resumed)
+        except Exception as exc:  # noqa: BLE001 重排失败不阻塞启动
+            logger.warning("建书补全重排跳过: %s", exc)
+
     # 初始化作品分析引擎子应用（结构化数据在主应用 Postgres 的 analyzer_* 表,
     # 由 Alembic 管理;向量在 Postgres pgvector,不再有独立向量库）
     try:

@@ -66,6 +66,59 @@ def _schedule_chapter_facts(story_id: int, chapter_number: int) -> None:
         task.close()
         logger.warning("写后事实同步调度失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
 
+
+def _rebuild_memory_after_structure_change(
+    story_id: int, start: int, *, forget: int | None = None,
+) -> None:
+    """章节编号/顺序变了 → 从 start 起重抽事实。
+
+    记忆事实按「章号」挂载，重排或删除后同一章号下已是另一段正文；不重抽就会
+    把旧章的人名/伏笔当作新顺序的记忆。先取消在跑的分析（它读的是重排后的
+    章号但保留旧顺序上下文），等它真正停下，再从 start 起重建。
+    """
+    from app.core.background import spawn
+
+    async def _run() -> None:
+        from app.core.database import SessionLocal
+        from app.services import memory_facts
+        from shared.models.chapter import Chapter
+        from sqlalchemy import func
+
+        with SessionLocal() as db:
+            end = db.query(func.max(Chapter.chapter_number)).filter(
+                Chapter.story_id == story_id,
+            ).scalar() or 0
+        if forget is not None:
+            await memory_facts.forget_chapter_memory(story_id, forget)
+        if end < start:
+            return
+        try:
+            active = await memory_facts.get_active_extraction(story_id)
+            if active:
+                await memory_facts.cancel_fact_extraction(active["task_id"])
+                # 取消只在章节边界生效；旧循环可能还在当前 LLM 调用里。
+                for _ in range(60):
+                    await asyncio.sleep(5)
+                    if not await memory_facts.get_active_extraction(story_id):
+                        break
+                else:
+                    logger.warning("章节重排后记忆重建放弃：旧分析任务仍未停下 story=%s", story_id)
+                    return
+            task_id, error = await memory_facts.start_fact_extraction(
+                story_id, start, end, force=True,
+            )
+            if error:
+                logger.warning("章节重排后记忆重建未启动 story=%s: %s", story_id, error)
+            else:
+                logger.info("章节重排后记忆重建 story=%s start=%s task=%s", story_id, start, task_id)
+        except Exception as exc:  # noqa: BLE001 记忆重建失败不阻塞章节操作
+            logger.warning("章节重排后记忆重建失败 story=%s: %s", story_id, exc)
+
+    try:
+        spawn(_run(), name=f"memory-rebuild-story{story_id}-from{start}")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("记忆重建调度失败 story=%s: %s", story_id, exc)
+
 # 子资源前缀纪律：/api/stories 下的章节子资源挂 story_router；
 # 章条目级（/api/chapters/{id}）留在 router。URL 形状不变。
 story_router = APIRouter(prefix="/api/stories", tags=["chapters"], dependencies=[Depends(get_current_user)])
@@ -561,9 +614,13 @@ def delete_chapter(
     反过来 commit 成功后清文件失败只会留下孤儿文件，可被清扫，代价小得多。
     """
     chapter_id = chapter.id
+    story_id = chapter.story_id
+    chapter_number = chapter.chapter_number
     db.delete(chapter)
     db.commit()
     storage.delete_tree(f"chapter_{chapter_id}")
+    # 删章后同编号的旧事实必须清掉，且后续章的前序上下文已变化 → 从该号重建。
+    _rebuild_memory_after_structure_change(story_id, chapter_number, forget=chapter_number)
     return {"ok": True}
 
 
@@ -574,6 +631,11 @@ def reorder_chapters(
     db: Session = Depends(get_db),
 ):
     """重排章节，只回顺序投影（见 ChapterOrderOut）。"""
+    before = dict(
+        db.query(Chapter.id, Chapter.chapter_number)
+        .filter(Chapter.story_id == story.id)
+        .all()
+    )
     story_service.reorder_chapters(
         db,
         story.id,
@@ -582,6 +644,14 @@ def reorder_chapters(
             for i in items
         ],
     )
+    changed = [
+        number for chapter_id, number in db.query(Chapter.id, Chapter.chapter_number)
+        .filter(Chapter.story_id == story.id)
+        .all()
+        if before.get(chapter_id) != number
+    ]
+    if changed:
+        _rebuild_memory_after_structure_change(story.id, min(changed))
     return (
         db.query(Chapter.id, Chapter.volume_id, Chapter.chapter_number)
         .filter(Chapter.story_id == story.id)

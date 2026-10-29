@@ -67,6 +67,10 @@ class Story(Base):
     updated_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
     )
+    # 非空 = 在回收站。删除不再直接清库/文件，作者可恢复；永久删除走 purge。
+    deleted_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime, nullable=True, index=True
+    )
 
     chapters: Mapped[list["Chapter"]] = relationship(
         "Chapter",

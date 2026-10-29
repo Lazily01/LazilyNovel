@@ -85,7 +85,7 @@ describe('GenWizardModal background generation', () => {
 
     render(<WizardHost />);
     fireEvent.click(screen.getByRole('button', { name: '起点' }));
-    fireEvent.click(screen.getByRole('button', { name: '生成全书规划（概要+圣经+大纲）' }));
+    fireEvent.click(screen.getByRole('button', { name: /生成全书规划/ }));
     await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('10字已输出'));
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -155,7 +155,7 @@ describe('GenWizardModal background generation', () => {
     try {
       render(<WizardHost />);
       fireEvent.click(screen.getByRole('button', { name: '起点' }));
-      fireEvent.click(screen.getByRole('button', { name: '生成全书规划（概要+圣经+大纲）' }));
+      fireEvent.click(screen.getByRole('button', { name: /生成全书规划/ }));
       await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('12字已输出'));
       fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

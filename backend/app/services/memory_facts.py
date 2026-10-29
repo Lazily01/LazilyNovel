@@ -1293,7 +1293,7 @@ async def get_memory_status(story_id: int) -> dict:
 async def _get_running_task(novel_id: str) -> dict | None:
     from src.db import analysis_task_store
 
-    return await analysis_task_store.get_running_task(novel_id)
+    return await analysis_task_store.get_running_task(novel_id, include_timing=True)
 
 
 async def start_fact_extraction(
@@ -1414,16 +1414,18 @@ async def _analyzer_kv_put(key: str, value: object) -> None:
 
 
 async def get_active_extraction(story_id: int) -> dict | None:
-    """当前进行中的分析任务 → {task_id, status, current_chapter, chapter_start, chapter_end}。"""
+    """当前进行中的分析任务 → {task_id, status, current_chapter, chapter_start, chapter_end, stage}。"""
     task = await _get_running_task(str(story_id))
     if not task:
         return None
+    timing = task.get("timing_summary") or {}
     return {
         "task_id": task["id"],
         "status": task["status"],
         "current_chapter": task.get("current_chapter") or 0,
         "chapter_start": task.get("chapter_start") or 0,
         "chapter_end": task.get("chapter_end") or 0,
+        "stage": timing.get("stage") if isinstance(timing, dict) else None,
     }
 
 
@@ -1603,6 +1605,22 @@ async def _deferred_sync_chapter_facts(story_id: int, chapter_number: int) -> No
         if action != "deferred":
             return
     logger.warning("延迟补抽放弃（抽取任务长时间占用）story=%s ch=%s", story_id, chapter_number)
+
+
+async def forget_chapter_memory(story_id: int, chapter_number: int) -> int:
+    """章节被删除/编号变化后，彻底清掉该编号的旧事实与向量。
+
+    `sync_chapter_facts` 在章节不存在时直接返回（没有正文可对齐），不会清理
+    残留事实；删除章节必须显式走这里，否则删掉第 5 章后记忆仍会把它召回。
+    """
+    try:
+        deleted = await _clear_chapter_memory(story_id, chapter_number)
+        if deleted:
+            logger.info("章节已删除，旧记忆清理 story=%s ch=%s facts=%s", story_id, chapter_number, deleted)
+        return deleted
+    except Exception as exc:  # noqa: BLE001 清理失败不阻塞章节删除
+        logger.warning("章节删除后记忆清理失败 story=%s ch=%s: %s", story_id, chapter_number, exc)
+        return 0
 
 
 async def _clear_chapter_memory(story_id: int, chapter_number: int, *, expected_content: str | None = None) -> int:

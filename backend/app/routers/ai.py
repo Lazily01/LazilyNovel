@@ -63,7 +63,7 @@ def ai_assist(
     registered_names: set[str] = set()
     target_words: int | None = None
     if payload.story_id:
-        story = db.query(Story).filter(Story.id == payload.story_id, Story.user_id == user.id).first()
+        story = db.query(Story).filter(Story.id == payload.story_id, Story.user_id == user.id, Story.deleted_at.is_(None)).first()
         if story and story.style_constraint:
             import json as _json
             try:
@@ -228,7 +228,7 @@ def ai_chat(
 
     # 注入文风约束
     if payload.story_id:
-        story = db.query(Story).filter(Story.id == payload.story_id, Story.user_id == user.id).first()
+        story = db.query(Story).filter(Story.id == payload.story_id, Story.user_id == user.id, Story.deleted_at.is_(None)).first()
         if story and story.style_constraint:
             import json as _json
             try:
@@ -403,6 +403,10 @@ def _persist_generated_novel(chapter_id: int, user_id: int, novel_content: str) 
         chapter = db.get(Chapter, chapter_id)
         if chapter is None:
             return
+        from app.services.chapter_text import snapshot_chapter_revision
+
+        # 旧内容先入历史：这条入口原先直接覆盖，作者上一版无法恢复。
+        snapshot_chapter_revision(db, chapter, chapter.novel_content, throttle=False)
         chapter.novel_content = novel_content
         chapter.content_source = "chat"
         db.add(
@@ -478,6 +482,10 @@ def import_novel(
             content=text,
         )
     )
+    from app.services.chapter_text import snapshot_chapter_revision
+
+    # 导入覆盖同样留旧稿，避免一次误操作把已有正文冲掉且无法回退。
+    snapshot_chapter_revision(db, chapter, chapter.novel_content, throttle=False)
     chapter.novel_content = text
     chapter.content_source = "import"
     db.commit()
@@ -558,7 +566,9 @@ _GEN_OUTLINE_SYSTEM = """你是一位资深网文策划编辑。根据用户的�
 }
 
 规则：
-- 短篇：1卷3-6章；长篇：首批规划2-4卷、每卷4-8章且总计至少10章，后续卷章会增量扩展
+- 短篇：1卷3-6章；长篇：首批**只出 1-2 卷、合计 10-12 章**（至少覆盖前10章）。
+  后续卷章由建书后的后台任务增量补全 —— 一次列满全书会拖慢建书，且没有前文时写出的
+  后续剧情必然空洞重复。
 - 用户指定总章数时，那是全书目标而不是本次 JSON 必须列满的章数；若目标不足10章，首批须覆盖全部目标章数；按第1章起连续编号
 - 首批前10章（目标不足10章时为全部）必须有非空章名及阶段摘要，不能用空占位凑数；摘要说明本章推动什么冲突，不提前锁死具体剧情
 - 覆盖首批前10章的每卷 goal 必须非空，写清这一卷的冲突推进方向；不能只列章名
@@ -955,6 +965,10 @@ class ApplyOutlineIn(BaseModel):
     length: str = ""
     outline: list[dict] = []  # [{volume, chapters:[{name, summary}]}]
     bible: dict = {}  # 故事圣经（主角卡/核心冲突/世界观规则/配角/伏笔计划）
+    # 规划参数兜底：前端已在 bible 里固化，但脚本/第三方直连也应把目标章数与
+    # 每章字数带进建书；否则后台补全会把「首批 16 章」误当成全书目标。
+    total_chapters: int = 0
+    word_count: int = 0
     dna: str = ""    # 向导已生成的角色DNA档案（原文）；空则服务端生成
     beats: str = ""  # 向导已生成的情绪节拍表（原文）；空则服务端生成
     author_prompt: str = Field(default="", max_length=50_000)
@@ -1005,6 +1019,12 @@ async def apply_outline(
     """
     if not payload.outline:
         raise BadRequest("大纲不能为空")
+    if payload.total_chapters > 0 or payload.word_count > 0:
+        payload.bible = dict(payload.bible or {})
+        if payload.total_chapters > 0:
+            payload.bible["total_chapters"] = payload.total_chapters
+        if payload.word_count > 0:
+            payload.bible["word_count"] = payload.word_count
     if payload.length in ("长篇", "long"):
         planned = [ch for vol in payload.outline if isinstance(vol, dict)
                    for ch in (vol.get("chapters") or [])]
@@ -1052,7 +1072,7 @@ async def apply_outline(
     wizard_draft = draft if wizard_prompt is not None else None
     if wizard_draft is not None:
         if draft.status == "created" and draft.story_id:
-            existing = db.query(Story).filter(Story.id == draft.story_id, Story.user_id == user.id).first()
+            existing = db.query(Story).filter(Story.id == draft.story_id, Story.user_id == user.id, Story.deleted_at.is_(None)).first()
             if existing is None:
                 raise Conflict("创作快照已标记建书，但对应作品不存在，请检查书架")
             from app.services.story_service import get_story_bible

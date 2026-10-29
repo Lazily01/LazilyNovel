@@ -90,7 +90,7 @@ export function getMemoryChain(storyId: number): Promise<{
   missing_count: number;
   latest_written: number;
   latest_extracted: number;
-  active_task?: { task_id?: string; status?: string; current_chapter?: number } | null;
+  active_task?: { task_id?: string; status?: string; current_chapter?: number; stage?: string | null } | null;
   healthy: boolean;
 }> {
   return request(`/api/stories/${storyId}/memory-chain`);

@@ -194,6 +194,7 @@ def serialize_story(
         "moods": parse_str_list(story.moods),
         "era": story.era or "",
         "created_at": story.created_at,
+        "deleted_at": story.deleted_at,
         # 书架统计（企业级信息密度：章节/字数/最近更新/估算成本）
         "chapter_count": chapter_count,
         "total_words": total_words,
