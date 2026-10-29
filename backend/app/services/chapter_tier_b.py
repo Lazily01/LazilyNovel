@@ -32,10 +32,15 @@ MAX_PROGRESSIVE_LENGTH_REPAIRS = 3
 
 @dataclass
 class ChapterBudget:
-    """一章的 LLM 修复/检查额度（调用方可读可写，用于对外汇报花了多少）。"""
+    """一章的 LLM 修复/检查额度（调用方可读可写，用于对外汇报花了多少）。
+
+    ``run_id`` 存在时，每次扣减还会原子写进 chapter_runs.budget；进程重启/换
+    worker 后同一章的预算仍然有效，不会因为内存丢失而重新获得一轮。
+    """
 
     repair_calls: int = 0
     semantic_checks: int = 0
+    run_id: str | None = None
 
     def can_repair(self, *, progressive_length: bool = False) -> bool:
         limit = MAX_PROGRESSIVE_LENGTH_REPAIRS if progressive_length else MAX_LLM_REPAIR_CALLS_PER_CHAPTER
@@ -45,6 +50,13 @@ class ChapterBudget:
         """拿到一次修复额度返回 True；已用满返回 False（调用方据此停止修、转报告）。"""
         if not self.can_repair(progressive_length=progressive_length):
             return False
+        if self.run_id:
+            from app.services import chapter_run
+
+            if not chapter_run.take_budget(
+                self.run_id, "revise", max_key="max_revises", count_key="revises",
+            ):
+                return False
         self.repair_calls += 1
         return True
 
@@ -54,6 +66,13 @@ class ChapterBudget:
     def take_check(self) -> bool:
         if not self.can_check():
             return False
+        if self.run_id:
+            from app.services import chapter_run
+
+            if not chapter_run.take_budget(
+                self.run_id, "check", max_key="max_checks", count_key="checks",
+            ):
+                return False
         self.semantic_checks += 1
         return True
 

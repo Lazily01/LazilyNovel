@@ -48,7 +48,10 @@ def test_revision_stores_old_content_not_new(client):
     """保存新内容后，历史快照应存旧内容，当前章节存新内容。"""
     c, chapter_id = client
 
-    resp = c.put(f"/api/chapters/{chapter_id}/content", json={"novel_content": "<p>新内容</p>"})
+    resp = c.put(
+        f"/api/chapters/{chapter_id}/content",
+        json={"novel_content": "<p>新内容</p>", "force_unversioned": True},
+    )
     assert resp.status_code == 200, resp.text
 
     db = SessionLocal()
@@ -67,7 +70,10 @@ def test_no_revision_when_content_unchanged(client):
     """内容未变时不创建快照。"""
     c, chapter_id = client
 
-    resp = c.put(f"/api/chapters/{chapter_id}/content", json={"novel_content": "<p>旧内容</p>"})
+    resp = c.put(
+        f"/api/chapters/{chapter_id}/content",
+        json={"novel_content": "<p>旧内容</p>", "force_unversioned": True},
+    )
     assert resp.status_code == 200, resp.text
 
     db = SessionLocal()

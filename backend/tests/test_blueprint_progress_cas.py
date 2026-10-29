@@ -201,7 +201,10 @@ def test_failed_background_schedule_does_not_report_committed_content_as_failure
     with database.SessionLocal() as db:
         chapter = db.query(Chapter).filter_by(story_id=story_id, chapter_number=1).one()
         response = update_chapter_content(
-            ChapterContentIn(novel_content="<p>正文已保存。</p>"), chapter, db,
+            ChapterContentIn(
+                novel_content="<p>正文已保存。</p>",
+                base_version=chapter.content_version,
+            ), chapter, db,
             SimpleNamespace(id=0),
         )
     assert response["ok"] is True

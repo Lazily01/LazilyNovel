@@ -81,8 +81,14 @@ def env(monkeypatch):
             self.ch2 = ch2_id
             self.client = TestClient(app)
 
-        def put(self, chapter_id: int, body: dict) -> object:
+        def put_raw(self, chapter_id: int, body: dict) -> object:
             return self.client.put(f"/api/chapters/{chapter_id}/content", json=body)
+
+        def put(self, chapter_id: int, body: dict) -> object:
+            # 普通保存模拟真实编辑器：自动带当前版本；测缺版本的用例走 put_raw。
+            if "base_version" not in body and "force_unversioned" not in body:
+                body = {**body, "base_version": self.version(chapter_id)}
+            return self.put_raw(chapter_id, body)
 
         def version(self, chapter_id: int) -> int | None:
             with SessionLocal() as db:
@@ -226,15 +232,20 @@ def test_save_rechecks_version_after_chapter_was_loaded(env):
     assert env.content(env.ch1) == "另一会话先保存的正文"
 
 
-def test_missing_base_version_overwrites_but_returns_new_version(env):
-    """不带 base_version = 无条件覆盖（老客户端/显式以本地为准）。
-
-    覆盖仍然递增版本：另一个还拿着旧版本的编辑者下一轮就会 409，不会继续无声顶掉。
-    """
+def test_missing_base_version_is_rejected_unless_explicit_migration(env):
+    """普通保存不带 base_version → 400，正文一个字都不写；迁移脚本必须显式开口。"""
     before = env.version(env.ch1)
-    resp = env.put(env.ch1, {"novel_content": "老客户端直接覆盖"})
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["content_version"] == before + 1
+    rejected = env.put_raw(env.ch1, {"novel_content": "老客户端直接覆盖"})
+    assert rejected.status_code == 400, rejected.text
+    assert env.version(env.ch1) == before
+    assert env.content(env.ch1) != "老客户端直接覆盖"
+
+    forced = env.put(
+        env.ch1,
+        {"novel_content": "迁移脚本显式覆盖", "force_unversioned": True},
+    )
+    assert forced.status_code == 200, forced.text
+    assert forced.json()["content_version"] == before + 1
 
     stale = env.put(env.ch1, {"novel_content": "另一个标签页", "base_version": before})
     assert stale.status_code == 409, stale.text

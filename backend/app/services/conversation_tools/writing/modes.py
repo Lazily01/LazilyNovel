@@ -34,8 +34,13 @@ class _ProseMode:
         title: str,
         guidance: str,
     ) -> str:
+        from app.services import chapter_run
         from app.services.chapter_writer import stream_chapter_body
         from app.services.mode_rules import get_mode_rules, is_literary_platform
+
+        _run = chapter_run.start_run(ctx.deps.story_id, chapter_number, intent="write")
+        ctx.deps.chapter_run_id = _run["run_id"]
+        chapter_run.record_stage(_run["run_id"], "run", "started")
 
         # 成本可视化：标记后续所有 LLM 调用归属于本章（用途先按「写」，自动修订处再收窄）
         usage_scope_ctx.set(
@@ -98,6 +103,7 @@ class _ProseMode:
         body = (body or "").strip()
         if len(body) < 200:
             raise RuntimeError("章节写作失败：生成内容过短")
+        chapter_run.record_stage(_run["run_id"], "draft", "ok", {"chars": len(body)})
 
         # 一稿机械自检（零成本）→ best-of-N 定向修订闭环：
         # 最多自动修订 2 轮（代码级硬顶，防「修→检→再修」死循环）；
@@ -133,7 +139,7 @@ class _ProseMode:
 
         # 本章 LLM 额度：机械修订闭环与 Tier B 语义修复共用一个计数器，
         # 于是「修→检→再修」的天花板可算（见 chapter_tier_b 的预算说明）。
-        budget = ChapterBudget()
+        budget = ChapterBudget(run_id=ctx.deps.chapter_run_id)
 
         hero = info["protagonist_name"]
 
@@ -188,6 +194,11 @@ class _ProseMode:
             items1, verdict1 = _pending(body)
             best_items, best_verdict = items1, verdict1
             quality_note += f"；{_free_note}"
+        chapter_run.record_stage(
+            _run["run_id"], "deterministic",
+            "fixed" if _free_fixed is not None else "clean",
+            len([r for r in (verdict1 or []) if not r.ok]),
+        )
 
         if items1:
             worth, why = should_attempt_revision(items1, max_items=_REVISE_MAX_ITEMS)
@@ -382,6 +393,7 @@ class _ProseMode:
                 _tier_b_state = "failed"
                 logger.warning("流水线一致性检查跳过/失败: %s", exc)
                 quality_note += "；语义检查失败，未完成逻辑核对，请稍后单独重试"
+        chapter_run.record_stage(_run["run_id"], "semantic", _tier_b_state, _tier_b_reason)
 
         # 交付验收（零 LLM）：契约逐条核对 —— 字数/章纲事件/伏笔/主角名/钩子/出场/
         # 禁止提前/视角。此前这些散在三处（伏笔、章纲、主角名），且只警告不修；
@@ -444,6 +456,8 @@ class _ProseMode:
                 ctx.deps.turn_builtin_checked_content = checked
             checked[(ctx.deps.story_id, chapter_number)] = chapter_html
         _after_write_sync(ctx, chapter_number, kind="chapter")
+        chapter_run.record_stage(_run["run_id"], "commit", "ok")
+        chapter_run.finish_run(_run["run_id"], "succeeded")
         # 收工信号：正文已落库，本轮不该再有工具调用。
         # 2026-09-22 实测书 113：写完后模型又调 get_story_outline + 再写一次同章
         # （第二次被「同章只写一次」拦下），白白多两轮往返 ≈ 26 秒。

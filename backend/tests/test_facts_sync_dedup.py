@@ -181,7 +181,11 @@ class Env:
 
     # ── 辅助 ───────────────────────────────────────────────
     def save(self, html: str) -> dict:
-        resp = self.client.put(f"/api/chapters/{self.chapter_id}/content", json={"novel_content": html})
+        # 本文件测事实同步，不测版本锁；用显式迁移口跳过 CAS。
+        resp = self.client.put(
+            f"/api/chapters/{self.chapter_id}/content",
+            json={"novel_content": html, "force_unversioned": True},
+        )
         assert resp.status_code == 200, resp.text
         return resp.json()
 
@@ -219,7 +223,17 @@ def env(monkeypatch):
     from shared.models.user import User, UserRole, UserStatus
 
     with SessionLocal() as db:
+        from shared.models.analyzer import AnalyzerChapter, AnalyzerChapterFact, AnalyzerNovel
+
         for old_story in db.query(Story).filter(Story.title == TITLE).all():
+            novel_id = str(old_story.id)
+            db.query(AnalyzerChapterFact).filter(
+                AnalyzerChapterFact.novel_id == novel_id
+            ).delete()
+            db.query(AnalyzerChapter).filter(
+                AnalyzerChapter.novel_id == novel_id
+            ).delete()
+            db.query(AnalyzerNovel).filter(AnalyzerNovel.id == novel_id).delete()
             db.query(Chapter).filter(Chapter.story_id == old_story.id).delete()
             db.delete(old_story)
         db.query(User).filter(User.id == 1).delete()
@@ -525,7 +539,7 @@ def test_clearing_chapter_removes_old_facts_and_allows_reextract(env):
 
     response = env.client.put(
         f"/api/chapters/{env.chapter_id}/content",
-        json={"novel_content": "", "allow_blank": True},
+        json={"novel_content": "", "allow_blank": True, "force_unversioned": True},
     )
     assert response.status_code == 200, response.text
     env.drain()
@@ -546,7 +560,7 @@ def test_clearing_during_extraction_cleans_again_after_task_finishes(env):
 
     response = env.client.put(
         f"/api/chapters/{env.chapter_id}/content",
-        json={"novel_content": "", "allow_blank": True},
+        json={"novel_content": "", "allow_blank": True, "force_unversioned": True},
     )
     assert response.status_code == 200, response.text
     env.drain()

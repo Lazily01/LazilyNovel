@@ -433,10 +433,17 @@ def update_chapter_content(
     if chapter is None:
         raise NotFound("Chapter not found")
 
-    # 乐观锁：客户端回传了它读到的版本就必须匹配，否则说明正文已被别处改过
-    # （另一个标签页 / 还没关掉的旧编辑器 / 服务端就地改写）。此时**一个字都不写**——
-    # 版本快照、写作日志、事实抽取都不该以「手里这版已经过期」为前提记账。
-    # 不给 base_version（老客户端、或作者显式选「以本地为准」）走无条件覆盖，与旧行为一致。
+    # 乐观锁是默认路径：已有正文的章必须带客户端读到的版本，否则拒绝；
+    # 空白新章首次保存允许缺版本（还没有可覆盖的旧稿）。迁移/脚本显式 force_unversioned。
+    if (
+        payload.base_version is None
+        and not payload.force_unversioned
+        and (chapter.novel_content or "").strip()
+    ):
+        raise BadRequest(
+            "保存正文必须带 base_version（客户端读到的正文版本）",
+            detail={"reason": "missing_base_version"},
+        )
     if payload.base_version is not None and chapter.content_version != payload.base_version:
         raise Conflict(
             "这一章已在别处被修改，本地这一版没有保存",

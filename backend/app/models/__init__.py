@@ -52,6 +52,7 @@ from app.models.script_outline import ScriptOutline  # noqa: F401
 from app.models.prompt_template import PromptTemplate, PromptTemplateFavorite  # noqa: F401
 from app.models.task_model import UserTaskModel  # noqa: F401
 from app.models.generation_job import GenerationJob, GenerationJobKind, GenerationJobStatus  # noqa: F401
+from app.models.chapter_run import ChapterRun  # noqa: F401
 
 __all__ = [
     "Base",
@@ -84,4 +85,5 @@ __all__ = [
     "GenerationJob",
     "GenerationJobStatus",
     "GenerationJobKind",
+    "ChapterRun",
 ]

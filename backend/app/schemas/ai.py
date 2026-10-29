@@ -57,9 +57,13 @@ class ChapterContentIn(BaseModel):
         None,
         ge=0,
         description=(
-            "客户端读到的正文版本（ChapterOut.content_version）。给了就在版本不匹配时回 409，"
-            "一个字都不写；不给 = 无条件覆盖（老客户端，或作者显式选择「以本地为准」）。"
+            "客户端读到的正文版本（ChapterOut.content_version）。不匹配回 409，一个字都不写；"
+            "普通保存必须提供。迁移/内部脚本显式 force_unversioned=true 才允许无条件覆盖。"
         ),
+    )
+    force_unversioned: bool = Field(
+        False,
+        description="仅迁移/内部脚本使用：跳过版本锁。UI 不得使用；正文写入仍会做快照。",
     )
     allow_blank: bool = Field(
         False,

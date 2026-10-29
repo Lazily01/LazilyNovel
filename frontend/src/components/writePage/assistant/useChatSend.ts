@@ -639,7 +639,14 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     try {
       const ch = await createNextChapter(storyId);
       createdId = ch.id;
-      const saved = await saveChapterContent(ch.id, textToHtml(reply));
+      const saved = ch.content_version != null
+        ? await saveChapterContent(
+          ch.id,
+          textToHtml(reply),
+          undefined,
+          { baseVersion: ch.content_version },
+        )
+        : await saveChapterContent(ch.id, textToHtml(reply));
       observeVersion(ch.id, saved.content_version);
       setArtifacts((prev) => prev.filter((a) => a.id !== artifactId));
       toast.success(`已保存为第${ch.chapter_number}章`);

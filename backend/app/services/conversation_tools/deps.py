@@ -21,6 +21,8 @@ class _ConvDeps:
     story_id: int
     user_id: int | None = None
     turn_id: int | None = None
+    # 当前章写作运行的持久账本 id（ChapterRun）；预算/阶段跨重启仍有效。
+    chapter_run_id: str | None = None
     cfg: TextModelConfig | None = None
     cfg_map: dict[str, TextModelConfig] | None = None
     progress: Callable[[str], None] | None = None
