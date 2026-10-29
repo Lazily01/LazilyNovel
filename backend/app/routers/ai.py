@@ -30,7 +30,6 @@ from app.services.style_service import format_style_for_prompt
 from app.services import generation_job_service
 from app.models.generation_job import GenerationJobKind, GenerationJobStatus
 from app.services.text_model import (
-    LONG_FORM_MAX_TOKENS,
     TextModelConfig,
     chat_stream,
     generate_novel,
@@ -60,6 +59,7 @@ def ai_assist(
     style_text = ""
     canon_text = ""
     canon_roles_map: dict[str, str] = {}
+    canon_aliases_map: dict[str, set[str]] = {}
     registered_names: set[str] = set()
     target_words: int | None = None
     if payload.story_id:
@@ -74,16 +74,20 @@ def ai_assist(
         if story:
             try:
                 from app.services import blueprint_service
-                from app.services.canon_names import canon_names, canon_prompt_block, canon_roles
+                from app.services.canon_names import build_canon_snapshot
                 from app.services.story_service import get_story_bible
 
                 bp = blueprint_service.get_story_blueprint(db, story.id) or {}
                 bible = get_story_bible(db, story.id) or {}
                 if not isinstance(bible, dict):
                     bible = {}
-                canon_text = canon_prompt_block(bp, bible)
-                canon_roles_map = canon_roles(bp)
-                registered_names = set(canon_names(bp, bible))
+                snapshot = build_canon_snapshot(bp, bible)
+                canon_text = snapshot.prompt_block()
+                canon_roles_map = dict(snapshot.roles)
+                canon_aliases_map = {
+                    name: set(values) for name, values in snapshot.aliases.items()
+                }
+                registered_names = set(snapshot.names)
             except Exception:
                 canon_text = ""
             if action == "continue":
@@ -103,7 +107,9 @@ def ai_assist(
         if canon_roles_map:
             from app.services.canon_names import role_name_mismatches
 
-            findings = role_name_mismatches("".join(parts), canon_roles_map, registered_names)
+            findings = role_name_mismatches(
+                "".join(parts), canon_roles_map, registered_names, canon_aliases_map,
+            )
             if findings:
                 # 零 LLM 的事后提醒：不改正文，只把「设定名 vs 正文名」交给作者。
                 yield sse_event("canon_warning", json.dumps(
@@ -243,13 +249,16 @@ def ai_chat(
     async def gen():
         # 用 stream_with_system 而非 chat_stream：后者会强加 NOVEL_SYSTEM_PROMPT
         # （那是「写小说」导向的，要求 4000-6000 字，不适合问答对话）
+        from app.services import llm_gateway
+
+        chat_profile = llm_gateway.profile("chat")
         async for delta in stream_with_system(
             history,
             cfg,
             system_prompt=system_prompt,
-            max_tokens=2048,
-            # 问答是短任务，推理思考纯属延迟（首字 90s+），直接禁用
-            disable_reasoning=True,
+            max_tokens=chat_profile["max_tokens"],
+            disable_reasoning=chat_profile["disable_reasoning"],
+            first_token_timeout=chat_profile["first_token_timeout"],
         ):
             yield sse_event("delta", delta)
         yield sse_event("done", "")
@@ -628,16 +637,20 @@ def gen_outline(
         try:
             if job_id is not None:
                 yield sse_event("job", str(job_id))
+            from app.services import llm_gateway
+
+            plan_profile = llm_gateway.profile(
+                "plan.skeleton"
+                if payload.length and ("短篇" in payload.length or "中篇" in payload.length)
+                else "plan.full"
+            )
             async for delta in stream_with_system(
                 [{"role": "user", "content": user_content}],
                 cfg,
                 system_prompt=_GEN_OUTLINE_SYSTEM,
-                max_tokens=LONG_FORM_MAX_TOKENS,
-                # 短篇/中篇规划先关思考换首字：5 章骨架不需要 3 分钟推理；
-                # 长篇仍保留思考（结构/一致性收益大于等待）。
-                disable_reasoning=bool(
-                    payload.length and ("短篇" in payload.length or "中篇" in payload.length)
-                ),
+                max_tokens=plan_profile["max_tokens"],
+                disable_reasoning=plan_profile["disable_reasoning"],
+                first_token_timeout=plan_profile["first_token_timeout"],
             ):
                 job_chars += len(delta)
                 if job_chars - job_flushed >= 2000:
@@ -752,12 +765,16 @@ def gen_revise(
     }]
 
     async def gen():
+        from app.services import llm_gateway
+
+        revise_profile = llm_gateway.profile("plan.full")
         async for delta in stream_with_system(
             messages,
             cfg,
             system_prompt=_GEN_REVISE_SYSTEM,
-            max_tokens=LONG_FORM_MAX_TOKENS,
-            # 改稿=编辑判断(质量优先)：保留思考，默认低强度预算。
+            max_tokens=revise_profile["max_tokens"],
+            disable_reasoning=revise_profile["disable_reasoning"],
+            first_token_timeout=revise_profile["first_token_timeout"],
         ):
             yield sse_event("delta", delta)
         yield sse_event("done", "")

@@ -53,3 +53,26 @@ def test_contract_flags_role_rename_and_deterministic_fix_restores_canon():
     assert "顾湘" not in fixed_body
     assert "林岚" in fixed_body
     assert "顾湘" in note and "林岚" in note
+
+
+def test_canon_snapshot_versions_aliases_and_chapter_visibility():
+    from app.services.canon_names import build_canon_snapshot
+
+    bp = {
+        "premise": "姐姐林岚失踪十年。",
+        "characters_state": [
+            {"name": "林晓", "first_chapter": 1},
+            {"name": "陈国栋", "first_chapter": 3},
+        ],
+        "aliases": {"林岚": ["岚姐"]},
+    }
+    first = build_canon_snapshot(bp)
+    second = build_canon_snapshot(bp)
+    assert first.version == second.version
+    assert "陈国栋" in first.names
+    assert "陈国栋" not in first.visible_names(1)
+    assert "陈国栋" in first.visible_names(3)
+    assert "陈国栋" not in first.prompt_block(1)
+    # 别名不是错名
+    assert first.validate("她姐姐叫岚姐。") == []
+    assert first.validate("她姐姐叫顾湘。")[0]["written"] == "顾湘"

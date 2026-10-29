@@ -38,7 +38,10 @@ class _ProseMode:
         from app.services.chapter_writer import stream_chapter_body
         from app.services.mode_rules import get_mode_rules, is_literary_platform
 
-        _run = chapter_run.start_run(ctx.deps.story_id, chapter_number, intent="write")
+        _run = chapter_run.start_run(
+            ctx.deps.story_id, chapter_number, intent="write",
+            canon_version=info.get("canon_version"),
+        )
         ctx.deps.chapter_run_id = _run["run_id"]
         chapter_run.record_stage(_run["run_id"], "run", "started")
 

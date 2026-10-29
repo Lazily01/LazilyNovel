@@ -191,6 +191,7 @@ def build_chapter_contract(
     story=None,
     target_words: int | None = None,
     beats_text: str = "",
+    canon=None,
 ) -> ChapterContract:
     """从蓝图/圣经/作品行派生本章交付清单（零 LLM，纯数据）。
 
@@ -270,17 +271,21 @@ def build_chapter_contract(
         ))
 
     # 4b) 设定里的亲属/角色名（hard）：计划写「姐姐林岚」，正文不能叫「顾湘」
-    from app.services.canon_names import canon_names, canon_roles
+    from app.services.canon_names import build_canon_snapshot
 
-    role_names = canon_roles(bp)
-    registered_names = [str(n) for n in names if n] + canon_names(bp, bible)
-    for index, (role, expected) in enumerate(role_names.items()):
+    canon = canon or build_canon_snapshot(bp, bible)
+    registered_names = [str(n) for n in names if n] + list(canon.names)
+    for index, (role, expected) in enumerate(canon.roles.items()):
         items.append(ContractItem(
             id=f"canon_role_{index}", kind="delivery", severity=SEVERITY_HARD,
             source="设定·人物关系",
             requirement=f"{role}必须叫「{expected}」，不得改名",
             check="role_name_present",
-            params={"role": role, "expected": expected, "registered": registered_names},
+            params={
+                "role": role, "expected": expected,
+                "registered": registered_names,
+                "aliases": {name: list(values) for name, values in canon.aliases.items()},
+            },
         ))
 
     # 5) 视角（style）：只有明确写了第一/第三人称才判，认不出一律跳过
@@ -440,7 +445,10 @@ def _check_item(item: ContractItem, text: str, compact: str) -> tuple[bool, str]
 
         role = str(p.get("role") or "")
         expected = str(p.get("expected") or "")
-        mismatches = role_name_mismatches(text, {role: expected}, set(p.get("registered") or []))
+        mismatches = role_name_mismatches(
+            text, {role: expected}, set(p.get("registered") or []),
+            {name: set(values) for name, values in (p.get("aliases") or {}).items()},
+        )
         if not mismatches:
             return True, f"{role}使用规范名「{expected}」"
         written = "、".join(sorted({m["written"] for m in mismatches}))

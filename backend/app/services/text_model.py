@@ -558,6 +558,30 @@ async def _stream_chat_completions(
             # 正文为空绝不当成功返回（原先只记 warning 就 return，调用方会以为成功）
             _assert_text_yielded(cfg, yielded_any)
             return
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code if exc.response is not None else 0
+            last_exc = exc
+            logger.warning(
+                "stream attempt %d/%d upstream HTTP %d: %s",
+                attempt, _STREAM_RETRIES + 1, status,
+                (exc.response.text[:200] if exc.response is not None else ""),
+            )
+            if yielded_any:
+                raise UpstreamError(
+                    f"上游返回 {status}（已输出部分内容，不重试以免重复）"
+                ) from exc
+            if status == 429 or 500 <= status < 600:
+                if attempt <= _STREAM_RETRIES:
+                    delay = _STREAM_RETRY_DELAY * attempt
+                    retry_after = exc.response.headers.get("retry-after") if exc.response is not None else None
+                    if retry_after:
+                        try:
+                            delay = max(delay, float(retry_after))
+                        except ValueError:
+                            pass
+                    await asyncio.sleep(delay)
+                    continue
+            raise UpstreamError(f"上游返回 HTTP {status}") from exc
         except httpx.RemoteProtocolError as exc:
             last_exc = exc
             logger.warning(
@@ -588,6 +612,7 @@ async def _complete_with_payload(
     cfg: TextModelConfig,
     *,
     timeout: float = 180,
+    _strip_reasoning_params: bool = False,
 ) -> str:
     """非流式调用调度器：根据协议分发到对应实现。"""
 
@@ -608,6 +633,16 @@ async def _complete_with_payload(
                     resp.raise_for_status()
                 except httpx.HTTPStatusError as exc:
                     status = resp.status_code
+                    # 400 可能只是不认 thinking 参数：剥掉重试一次，再走分类。
+                    if status == 400 and not _strip_reasoning_params and "thinking" in payload:
+                        stripped = {k: v for k, v in payload.items() if k != "thinking"}
+                        logger.warning(
+                            "上游 %s 非流式 400，去掉 thinking 参数重试",
+                            cfg.display_name or cfg.model,
+                        )
+                        return await _complete_with_payload(
+                            stripped, cfg, timeout=timeout, _strip_reasoning_params=True,
+                        )
                     # 非重试性 4xx（非 429）直接转 UpstreamError，不重试；
                     # 拦截类（内容审核/鉴权/欠费/参数非法）抛人话错误
                     if 400 <= status < 500 and status != 429:
@@ -624,7 +659,14 @@ async def _complete_with_payload(
                         attempt, _COMPLETE_RETRIES + 1, status, resp.text[:200],
                     )
                     if attempt <= _COMPLETE_RETRIES:
-                        await asyncio.sleep(_COMPLETE_BACKOFF[attempt - 1])
+                        delay = _COMPLETE_BACKOFF[attempt - 1]
+                        retry_after = resp.headers.get("retry-after")
+                        if status in (429, 503) and retry_after:
+                            try:
+                                delay = max(delay, float(retry_after))
+                            except ValueError:
+                                pass
+                        await asyncio.sleep(delay)
                     continue
                 data = resp.json()
                 msg = data["choices"][0]["message"]
@@ -724,6 +766,26 @@ async def chat_stream(
         yield token
 
 
+async def _first_token_guard(
+    source: AsyncGenerator[str, None], timeout: float,
+) -> AsyncGenerator[str, None]:
+    """Fail fast when the upstream never yields content; release the stream."""
+    iterator = source.__aiter__()
+    try:
+        first = await asyncio.wait_for(iterator.__anext__(), timeout=timeout)
+    except StopAsyncIteration:
+        return
+    except asyncio.TimeoutError as exc:
+        try:
+            await iterator.aclose()
+        except Exception:  # noqa: BLE001 关闭失败不能盖住真正的超时
+            pass
+        raise UpstreamError(f"上游首字超时（>{timeout:.0f}s）") from exc
+    yield first
+    async for chunk in iterator:
+        yield chunk
+
+
 async def stream_with_system(
     messages: list[dict],
     cfg: TextModelConfig,
@@ -732,6 +794,7 @@ async def stream_with_system(
     timeout: float = 600,
     max_tokens: int | None = None,
     disable_reasoning: bool = False,
+    first_token_timeout: float | None = None,
 ) -> AsyncGenerator[str, None]:
     """（2026-09-22）外层计时：每次调用的首字/总耗时与输出量进日志。
 
@@ -743,11 +806,14 @@ async def stream_with_system(
     _t0 = _t.monotonic()
     _first: float | None = None
     _chars = 0
+    source = _stream_with_system_inner(
+        messages, cfg, system_prompt=system_prompt, timeout=timeout,
+        max_tokens=max_tokens, disable_reasoning=disable_reasoning,
+    )
+    if first_token_timeout:
+        source = _first_token_guard(source, first_token_timeout)
     try:
-        async for _chunk in _stream_with_system_inner(
-            messages, cfg, system_prompt=system_prompt, timeout=timeout,
-            max_tokens=max_tokens, disable_reasoning=disable_reasoning,
-        ):
+        async for _chunk in source:
             if _first is None:
                 _first = _t.monotonic() - _t0
             _chars += len(_chunk)

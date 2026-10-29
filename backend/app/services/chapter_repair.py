@@ -244,9 +244,15 @@ def deterministic_role_name_fix(
             continue
         from app.services.canon_names import role_name_mismatches
 
-        for mismatch in role_name_mismatches(plain, {role: expected}, registered):
+        aliases = {
+            name: set(values)
+            for name, values in (item.params.get("aliases") or {}).items()
+        }
+        for mismatch in role_name_mismatches(plain, {role: expected}, registered, aliases):
             wrong = mismatch["written"]
             if not wrong or wrong == expected or wrong in registered:
+                continue
+            if wrong in aliases.get(expected, set()):
                 continue
             if wrong not in body:
                 continue

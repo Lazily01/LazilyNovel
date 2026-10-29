@@ -320,11 +320,13 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
     )
 
     from app.services.chapter_contract import build_chapter_contract, key_chapter_numbers
+    from app.services.canon_names import build_canon_snapshot
 
     from ._guard import _requested_word_target
     target_words = _requested_word_target(ctx.deps.user_message)
     if target_words is None:
         target_words = await _bible_word_count(ctx.deps.story_id)
+    canon = build_canon_snapshot(bp, bible)
     contract = build_chapter_contract(
         story_id=ctx.deps.story_id,
         chapter_number=chapter_number,
@@ -332,11 +334,13 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         bible=bible,
         story=story,
         target_words=target_words,
+        canon=canon,
     )
 
     return {
         "story": story,
         "contract": contract,
+        "canon_version": canon.version,
         # 关键章（卷首/卷末）：Tier B 语义检查的触发依据之一，蓝图派生、零成本
         "key_chapters": key_chapter_numbers(bp),
         "target_words": target_words,

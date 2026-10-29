@@ -7,7 +7,10 @@ block, and detects a role being renamed (e.g. 设定「姐姐林岚」, 正文�
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+from dataclasses import dataclass, field
 
 _ROLE_WORDS = (
     "姐姐", "哥哥", "妹妹", "弟弟", "母亲", "父亲", "妈妈", "爸爸",
@@ -100,6 +103,81 @@ def canon_names(bp: dict | None, bible: dict | None = None) -> list[str]:
     return list(dict.fromkeys(name for name in names if len(name) >= 2))
 
 
+@dataclass(frozen=True)
+class CanonSnapshot:
+    """A versioned, run-scoped view of the setting contract."""
+
+    version: str
+    roles: dict[str, str]
+    names: tuple[str, ...]
+    aliases: dict[str, tuple[str, ...]]
+    visible_after: dict[str, int] = field(default_factory=dict)
+
+    def visible_names(self, chapter_number: int | None = None) -> tuple[str, ...]:
+        if not chapter_number:
+            return self.names
+        return tuple(
+            name for name in self.names
+            if self.visible_after.get(name, 0) <= chapter_number
+        )
+
+    def prompt_block(self, chapter_number: int | None = None) -> str:
+        names = self.visible_names(chapter_number)
+        visible = set(names)
+        roles = {role: name for role, name in self.roles.items() if name in visible}
+        if not roles and not names:
+            return ""
+        lines = ["【设定硬约束（本章不得违反）】"]
+        for role, name in roles.items():
+            lines.append(f"- {role}的名字是「{name}」，不得改成别的名字。")
+        if names:
+            lines.append(f"- 具名人物只使用：{'、'.join(names)}。")
+        lines.append("- 不要给亲属、同事、路人临时起新名字；需要新角色时用身份描述（如「值班员」）。")
+        return "\n".join(lines)
+
+    def validate(self, text: str) -> list[dict[str, str]]:
+        return role_name_mismatches(
+            text,
+            self.roles,
+            set(self.names),
+            {name: set(aliases) for name, aliases in self.aliases.items()},
+        )
+
+
+def build_canon_snapshot(bp: dict | None, bible: dict | None = None) -> CanonSnapshot:
+    bp = bp or {}
+    roles = canon_roles(bp)
+    names = canon_names(bp, bible)
+    aliases_raw = bp.get("aliases") or {}
+    aliases: dict[str, tuple[str, ...]] = {}
+    if isinstance(aliases_raw, dict):
+        for name, values in aliases_raw.items():
+            if isinstance(values, (list, tuple)):
+                aliases[str(name)] = tuple(str(v).strip() for v in values if str(v).strip())
+    if isinstance(bible, dict):
+        hero = str((bible.get("protagonist") or {}).get("name") or "").strip()
+        hero_aliases = (bible.get("protagonist") or {}).get("aliases") or []
+        if hero and isinstance(hero_aliases, (list, tuple)):
+            aliases.setdefault(hero, tuple(str(v).strip() for v in hero_aliases if str(v).strip()))
+    visible_after: dict[str, int] = {}
+    for entry in (bp.get("characters_state") or []):
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "").strip()
+        chapter = entry.get("first_chapter", entry.get("introduced_chapter", entry.get("chapter")))
+        if name and isinstance(chapter, int) and chapter > 0:
+            visible_after[name] = chapter
+    payload = json.dumps(
+        {"roles": roles, "names": names, "aliases": aliases, "visible_after": visible_after},
+        ensure_ascii=False, sort_keys=True, default=list,
+    )
+    version = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+    return CanonSnapshot(
+        version=version, roles=roles, names=tuple(names),
+        aliases=aliases, visible_after=visible_after,
+    )
+
+
 def canon_prompt_block(bp: dict | None, bible: dict | None = None) -> str:
     """A compact, non-negotiable canon block for the writer prompt."""
     bp = bp or {}
@@ -134,21 +212,25 @@ def _explicit_or_known_name(text: str, start: int, known: set[str]) -> str | Non
 
 def role_name_mismatches(
     text: str, roles: dict[str, str], registered: set[str] | None = None,
+    aliases: dict[str, set[str]] | None = None,
 ) -> list[dict[str, str]]:
     """Find a role that is followed by a different name in prose.
 
     ``text`` is plain prose (tags stripped). A role followed by "的/在/说" etc.
     yields no name and is not a mismatch. Bare unknown words are not treated as
-    names unless preceded by an explicit naming cue.
+    names unless preceded by an explicit naming cue. Accepted aliases of the
+    expected name do not count as a mismatch.
     """
     registered = registered or set()
+    aliases = aliases or {}
     findings: list[dict[str, str]] = []
     for role, expected in roles.items():
         if not role or not expected:
             continue
+        accepted = {expected} | set(aliases.get(expected) or ())
         for match in re.finditer(re.escape(role), text):
-            name = _explicit_or_known_name(text, match.end(), registered | {expected})
-            if not name or name == expected:
+            name = _explicit_or_known_name(text, match.end(), registered | accepted)
+            if not name or name in accepted:
                 continue
             findings.append({
                 "role": role, "expected": expected, "written": name,
