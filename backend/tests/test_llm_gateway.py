@@ -22,7 +22,7 @@ def test_plan_full_is_a_fast_skeleton():
     """长篇规划只出首批 10-12 章：关思考、限 token，后续由后台补全。"""
     full = llm_gateway.profile("plan.full")
     assert full["disable_reasoning"] is True
-    assert full["max_tokens"] <= 6400
+    assert full["max_tokens"] <= 8192
     assert full["first_token_timeout"] <= 30
 
 

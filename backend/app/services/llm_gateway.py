@@ -19,7 +19,8 @@ PROFILES: dict[str, dict] = {
     # background enrichment fills later volumes after the book exists.
     "plan.full": {
         "disable_reasoning": True,
-        "max_tokens": 6144,
+        # 首批只规划 10-12 章，但模型偶尔会多出几章；上限留足避免 JSON 被截断。
+        "max_tokens": 8192,
         "first_token_timeout": 30.0,
     },
     "write": {
