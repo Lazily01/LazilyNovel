@@ -37,6 +37,13 @@ from .support import (
 
 logger = logging.getLogger(__name__)
 
+# 单章抽取的阶段上限：上游偶发挂住时不能把任务永久卡在 running。
+# 正常 2k 字章节的 LLM 抽取约 30-90s；留 10 分钟给长章/重试。
+_CONTEXT_BUILD_TIMEOUT_S = 120
+_CHAPTER_EXTRACT_TIMEOUT_S = 600
+_SUPPORT_REVIEW_TIMEOUT_S = 900
+_EMBED_TIMEOUT_S = 120
+
 
 class _StaleChapterContent(Exception):
     """The chapter changed while its facts were being extracted."""
@@ -48,6 +55,21 @@ def _is_blank_analysis_text(content: str | None) -> bool:
 
 
 class PipelineMixin:
+
+    @staticmethod
+    async def _run_stage(stage: str, coro, timeout: float, *, novel_id: str, chapter_num: int):
+        """运行一个可能挂住的阶段；超时转成可重试的抽取错误，而不是永久 running。"""
+        logger.info("分析阶段 %s 开始 novel=%s ch=%s", stage, novel_id, chapter_num)
+        try:
+            result = await asyncio.wait_for(coro, timeout=timeout)
+        except asyncio.TimeoutError as exc:
+            error = ExtractionError(
+                f"{stage}超时（{int(timeout)}s），本章未完成抽取"
+            )
+            error.error_type = "stage_timeout"
+            raise error from exc
+        logger.info("分析阶段 %s 完成 novel=%s ch=%s", stage, novel_id, chapter_num)
+        return result
 
     @staticmethod
     async def _ensure_fact_vectors(
@@ -78,6 +100,28 @@ class PipelineMixin:
             return warning
         return None
 
+    async def _ensure_fact_vectors_bounded(
+        self, novel_id: str, chapter_num: int, fact, *, chapter_text: str | None = None,
+    ) -> dict | None:
+        """向量索引是派生数据：超时必须降级，不能把已保存的事实拖成永久 running。"""
+        logger.info("分析阶段 vector 开始 novel=%s ch=%s", novel_id, chapter_num)
+        try:
+            warning = await asyncio.wait_for(
+                self._ensure_fact_vectors(
+                    novel_id, chapter_num, fact, chapter_text=chapter_text,
+                ),
+                timeout=_EMBED_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError:
+            logger.warning("Vector indexing timed out novel=%s ch=%s", novel_id, chapter_num)
+            return {
+                "chapter": chapter_num, "stage": "embedding",
+                "error_type": "embedding_timeout",
+                "error": f"向量索引超时（{_EMBED_TIMEOUT_S}s），事实已保存",
+            }
+        logger.info("分析阶段 vector 完成 novel=%s ch=%s", novel_id, chapter_num)
+        return warning
+
     async def _prefetch_extract(
         self,
         novel_id: str,
@@ -92,11 +136,23 @@ class PipelineMixin:
         # 数据与注入行为不变（context_summary_builder 对 None/{} 同样按 `if not ...` 处理）。
         _loc_parents = ws.location_parents if ws else None
         _loc_tiers = dict(ws.location_tiers) if ws and ws.location_tiers else None
-        context = await self.context_builder.build(
-            novel_id, chapter_num,
-            location_parents=_loc_parents,
-            location_tiers=_loc_tiers,
-        )
+        logger.info("分析阶段 context 开始 novel=%s ch=%s", novel_id, chapter_num)
+        try:
+            context = await asyncio.wait_for(
+                self.context_builder.build(
+                    novel_id, chapter_num,
+                    location_parents=_loc_parents,
+                    location_tiers=_loc_tiers,
+                ),
+                timeout=_CONTEXT_BUILD_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError as exc:
+            error = ExtractionError(
+                f"上下文构建超时（{_CONTEXT_BUILD_TIMEOUT_S}s），本章未抽取"
+            )
+            error.error_type = "stage_timeout"
+            raise error from exc
+        logger.info("分析阶段 context 完成 novel=%s ch=%s len=%s", novel_id, chapter_num, len(context or ""))
         context_digest = hashlib.sha256((context or "").encode()).hexdigest()
         current = chapter_meta
         upgrading = False
@@ -151,13 +207,25 @@ class PipelineMixin:
                         with recording(meta.trace):
                             record("candidate.reused", previous_paid_primary=True)
                         return chapter_text, restored, LlmUsage(), meta
-        fact, usage, meta = await self.extractor.extract(
-            novel_id=novel_id,
-            chapter_id=chapter_num,
-            chapter_text=chapter_text,
-            context_summary=context,
-            genre_hint=genre,
-        )
+        logger.info("分析阶段 llm 开始 novel=%s ch=%s", novel_id, chapter_num)
+        try:
+            fact, usage, meta = await asyncio.wait_for(
+                self.extractor.extract(
+                    novel_id=novel_id,
+                    chapter_id=chapter_num,
+                    chapter_text=chapter_text,
+                    context_summary=context,
+                    genre_hint=genre,
+                ),
+                timeout=_CHAPTER_EXTRACT_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError as exc:
+            error = ExtractionError(
+                f"事实抽取超时（{_CHAPTER_EXTRACT_TIMEOUT_S}s），本章未落库"
+            )
+            error.error_type = "stage_timeout"
+            raise error from exc
+        logger.info("分析阶段 llm 完成 novel=%s ch=%s", novel_id, chapter_num)
         if hasattr(meta, "context_digest"):
             meta.context_digest = context_digest
         if getattr(meta, "trace", None) is not None:
@@ -527,7 +595,7 @@ class PipelineMixin:
                 existing_fact = existing_facts_by_chapter[chapter_num]
                 name_resolver.accumulate_from_chapter(existing_fact)
                 if existing_fact.source_digest:
-                    warning = await self._ensure_fact_vectors(novel_id, chapter_num, existing_fact)
+                    warning = await self._ensure_fact_vectors_bounded(novel_id, chapter_num, existing_fact)
                     if warning:
                         _run_warnings.append(warning)
                     current = await _chapter_content_matches(novel_id, chapter_num, chapter["content"])
@@ -608,7 +676,11 @@ class PipelineMixin:
                 if support_review is not None:
                     await self._broadcast_stage(novel_id, chapter_num, "复核原文支持")
                     with recording(extraction_trace):
-                        support_usage = await support_review(fact, extracted_content)
+                        support_usage = await self._run_stage(
+                            "复核原文支持", support_review(fact, extracted_content),
+                            _SUPPORT_REVIEW_TIMEOUT_S,
+                            novel_id=novel_id, chapter_num=chapter_num,
+                        )
                     support_usd, support_cny = await record_analysis_usage(
                         support_usage, total - done_count, count_chapter=False,
                     )
@@ -692,7 +764,7 @@ class PipelineMixin:
                 # _run_scene_extraction 的实现，已搬到 scene_extractor/api.py
                 # 供按需端点共用（此时需自行 create_task 并持有引用防 GC）。
 
-                warning = await self._ensure_fact_vectors(
+                warning = await self._ensure_fact_vectors_bounded(
                     novel_id, chapter_num, fact, chapter_text=extracted_content,
                 )
                 if warning:
@@ -862,7 +934,11 @@ class PipelineMixin:
                     support_review = getattr(self.extractor, "review_support", None)
                     if support_review is not None:
                         with recording(retry_trace):
-                            extra = await support_review(fact, retry_ch["content"])
+                            extra = await self._run_stage(
+                                "复核原文支持（重试）", support_review(fact, retry_ch["content"]),
+                                _SUPPORT_REVIEW_TIMEOUT_S,
+                                novel_id=novel_id, chapter_num=retry_num,
+                            )
                         extra_usd, extra_cny = await record_analysis_usage(extra, 0, count_chapter=False)
                         retry_support_recorded = True
                         usage.prompt_tokens += extra.prompt_tokens
@@ -909,7 +985,7 @@ class PipelineMixin:
                         )
                         continue
                     retry_name_resolver.accumulate_from_chapter(fact)
-                    warning = await self._ensure_fact_vectors(
+                    warning = await self._ensure_fact_vectors_bounded(
                         novel_id, retry_num, fact, chapter_text=retry_ch["content"],
                     )
                     if warning:

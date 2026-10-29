@@ -1,12 +1,33 @@
 """Complete-source domain reviews followed by independent support verification."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import logging
 
 from src.extraction.diagnostics import record
 from src.extraction.semantic_review import MEMORY_CONTRACT_VERSION, review_source_support
 from src.infra.llm_client import LlmUsage
+
+logger = logging.getLogger(__name__)
+_REVIEW_STEP_TIMEOUT_S = 240
+
+
+async def _review_step(name: str, coro):
+    """Single review step with a hard timeout and visible progress.
+
+    The bundle is six sequential LLM reviews; without per-step logging a hung
+    provider looks exactly like a permanently stuck analysis task.
+    """
+    logger.info("grounding review %s 开始", name)
+    try:
+        result = await asyncio.wait_for(coro, timeout=_REVIEW_STEP_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        logger.warning("grounding review %s 超时（%ss）", name, _REVIEW_STEP_TIMEOUT_S)
+        raise
+    logger.info("grounding review %s 完成", name)
+    return result
 
 
 def _signature(fact) -> str:
@@ -71,9 +92,9 @@ async def review_chapter_grounding(fact, body: str, llm):
         if grounded:
             working.source_review_complete = True
             record("source_grounding.reused", provider_domain_calls=0)
-            _add_usage(total, await review_source_support(working, body, llm))
+            _add_usage(total, await _review_step("source_support", review_source_support(working, body, llm)))
             return total
-        participant = await review_participants(working, body, llm)
+        participant = await _review_step("participant", review_participants(working, body, llm))
         _add_usage(total, participant.usage)
         if not participant.complete:
             record("source_grounding.failed", reason="participant_protocol_incomplete")
@@ -84,35 +105,35 @@ async def review_chapter_grounding(fact, body: str, llm):
         for item in getattr(participant, "identity_reviews", []) or []:
             reviewed[item.claim_id] = item.model_copy(deep=True)
         working.semantic_reviews = list(reviewed.values()) or None
-        events = await review_event_facts(working, body, llm)
+        events = await _review_step("event", review_event_facts(working, body, llm))
         _add_usage(total, events.usage)
         if not events.complete:
             record("source_grounding.failed", reason="event_protocol_incomplete")
             return total
-        scenes = await review_scene_contexts(working, body, llm)
+        scenes = await _review_step("scene", review_scene_contexts(working, body, llm))
         _add_usage(total, scenes.usage)
         if not scenes.complete or scenes.candidate_scenes is None:
             record("source_grounding.failed", reason="scene_protocol_incomplete")
             return total
         working.scene_contexts = scenes.candidate_scenes
-        relationships = await review_relationship_facts(working, body, llm)
+        relationships = await _review_step("relationship", review_relationship_facts(working, body, llm))
         _add_usage(total, relationships.usage)
         if not relationships.complete:
             record('source_grounding.failed', reason='relationship_protocol_incomplete')
             return total
-        items=await review_item_facts(working,body,llm)
+        items=await _review_step("item", review_item_facts(working,body,llm))
         _add_usage(total,items.usage)
         if not items.complete:
             record("source_grounding.failed",reason="item_protocol_incomplete")
             return total
-        states=await review_character_states(working,body,llm)
+        states=await _review_step("state", review_character_states(working,body,llm))
         _add_usage(total,states.usage)
         if not states.complete:
             record("source_grounding.failed",reason="state_recall_protocol_incomplete")
             return total
         working.source_review_complete = True
         working.source_review_signature = _source_stage_signature(working)
-        _add_usage(total, await review_source_support(working, body, llm))
+        _add_usage(total, await _review_step("source_support", review_source_support(working, body, llm)))
         record("source_grounding.complete", fact=working.model_dump())
     except Exception as error:
         _add_usage(total, getattr(error, "usage", None))
