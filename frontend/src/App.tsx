@@ -348,7 +348,7 @@ function App() {
 
   // 统一外壳：主导航 Sidebar 只渲染一次，切换视图不再重建/闪动
   const shell = (node: React.ReactNode) => (
-    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-3 p-3">
+    <div className="h-screen flex flex-row bg-[var(--c-bg)] text-stone-800 gap-3 p-3">
       <Sidebar
         active={({
           home: 'home',

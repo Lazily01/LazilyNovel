@@ -29,7 +29,7 @@ export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps
 
   return (
     <>
-      <aside className="hidden md:flex w-52 shrink-0 rounded-xl bg-[#f8f6f1] border border-[#e4dfd5] shadow-sm flex-col overflow-hidden select-none">
+      <aside className="flex w-52 shrink-0 rounded-xl bg-[#f8f6f1] border border-[#e4dfd5] shadow-sm flex-col overflow-hidden select-none">
         {/* 顶部官方 Logo */}
         <button
           onClick={() => onChange('home')}
@@ -91,33 +91,6 @@ export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps
           </button>
         </div>
       </aside>
-
-      {/* 移动端底部导航 */}
-      <nav className="md:hidden h-14 shrink-0 rounded-xl bg-[#f8f6f1] border border-[#e4dfd5] shadow-sm grid grid-cols-6 overflow-hidden">
-        {SIDEBAR_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const isActive = item.key === visibleActive;
-          return (
-            <button
-              key={item.key}
-              onClick={() => onChange(item.key)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] transition ${
-                isActive ? 'text-[#725039] bg-[#eee6db] font-semibold' : 'text-[#6e665d]'
-              }`}
-            >
-              <Icon size={16} />
-              {item.label}
-            </button>
-          );
-        })}
-        <button
-          onClick={onOpenApiKey}
-          className="flex flex-col items-center justify-center gap-0.5 text-[10px] text-[#6e665d] hover:text-[#342f29] transition"
-        >
-          <KeyRound size={16} />
-          设置
-        </button>
-      </nav>
     </>
   );
 }

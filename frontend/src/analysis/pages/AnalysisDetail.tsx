@@ -23,7 +23,7 @@ interface Props {
 
 export default function AnalysisDetail({ storyId, onBack, onNavigate, onOpenApiKey, onOpenChapter, initialTab }: Props) {
   return (
-    <div className="h-screen flex flex-col md:flex-row bg-[var(--c-bg)] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
+    <div className="h-screen flex flex-row bg-[var(--c-bg)] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
       <Sidebar active="world" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
       <div className="flex-1 min-w-0 relative">
         <main className="h-full rounded-xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">

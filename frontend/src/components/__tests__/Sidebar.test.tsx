@@ -8,10 +8,10 @@ describe('Sidebar product focus', () => {
     render(<Sidebar active="home" onChange={vi.fn()} onOpenApiKey={vi.fn()} />);
 
     for (const label of ['工作台', '写作', '世界观', '实验室']) {
-      expect(screen.getAllByRole('button', { name: label })).toHaveLength(2);
+      expect(screen.getAllByRole('button', { name: label })).toHaveLength(1);
     }
     // 市场扫榜带「新」角标，用正则匹配
-    expect(screen.getAllByRole('button', { name: /市场扫榜/ })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /市场扫榜/ })).toHaveLength(1);
   });
 
   it('routes the story world entry through the world key', () => {

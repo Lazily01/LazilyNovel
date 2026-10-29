@@ -856,13 +856,13 @@ h1, h2, h3, h4 {
 
 /* ─────────────────────────────────────────────
    桌面端专用（产品明确不适配手机）
-   ─ 窄视口下不折叠成移动布局：保持桌面布局 + 横向滚动，
-     否则在窄窗口/移动视口里整套工作台会塌成一列。
-   ─ 这也是「预览一直是手机端」的根因：viewport 是 width=device-width，
-     Tailwind 断点据窄宽度走了移动分支。
+   ─ 窄视口下不折叠成移动布局：保持桌面布局 + 横向滚动。
+   ─ index.html 的 viewport 固定为 width=1280，让手机也按桌面断点
+     渲染；这里的 min-width 必须与之保持一致，否则会出现
+     「移动端导航 + 桌面画布」两套规则打架。
 ───────────────────────────────────────────── */
 :root {
-  --desktop-min-width: 1180px;
+  --desktop-min-width: 1280px;
 }
 html, body {
   min-width: var(--desktop-min-width);
@@ -872,6 +872,36 @@ body {
 }
 #root {
   min-width: var(--desktop-min-width);
+}
+
+/* 窄窗口提示：只在桌面窗口被拖窄时出现，不拦截点击。 */
+.desktop-only-hint { display: none; }
+@media (max-width: 1279px) {
+  .desktop-only-hint {
+    display: block;
+    position: fixed;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    z-index: 80;
+    max-width: calc(100vw - 32px);
+    padding: 10px 16px;
+    border-radius: 999px;
+    background: #342f29;
+    color: #f8f6f1;
+    font-size: 12px;
+    line-height: 1.4;
+    text-align: center;
+    box-shadow: 0 8px 24px rgb(35 33 29 / 0.25);
+    pointer-events: none;
+    animation: desktop-hint-fade 8s ease forwards;
+  }
+}
+
+/* 提示停留 6 秒后淡出，避免长期遮挡底部内容。 */
+@keyframes desktop-hint-fade {
+  0%, 75% { opacity: 1; }
+  100% { opacity: 0; visibility: hidden; }
 }
 
 /* 全局反馈：关闭按钮位于卡片内，不悬在左上角。 */
