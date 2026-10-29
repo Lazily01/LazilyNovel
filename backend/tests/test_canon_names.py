@@ -29,6 +29,13 @@ def test_wrong_role_name_is_detected_but_correct_name_is_not():
     assert role_name_mismatches("她姐姐叫顾湘。", roles)[0]["written"] == "顾湘"
     assert role_name_mismatches("姐姐林岚失踪十年。", roles) == []
     assert role_name_mismatches("姐姐的身份证在她手里。", roles) == []
+    # 「是护士/老板点头」是身份/动作，不是名字；绝不能触发全局改名。
+    assert role_name_mismatches("姐姐是护士，老板点头。", roles) == []
+
+
+def test_professions_are_not_extracted_as_kinship_names():
+    assert canon_roles({"premise": "姐姐是护士，老板点头。"}) == {}
+    assert canon_roles({"premise": "姐姐叫林岚，老板是赵永年。"}) == {"姐姐": "林岚"}
 
 
 def test_contract_flags_role_rename_and_deterministic_fix_restores_canon():

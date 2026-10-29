@@ -12,13 +12,20 @@ import re
 _ROLE_WORDS = (
     "姐姐", "哥哥", "妹妹", "弟弟", "母亲", "父亲", "妈妈", "爸爸",
     "妻子", "丈夫", "未婚妻", "未婚夫", "女儿", "儿子", "爷爷", "奶奶",
-    "师父", "师傅", "老板", "司机", "刑警队长", "同事", "搭档", "叔叔", "阿姨",
+    "叔叔", "阿姨",
 )
 # A captured 3-char candidate commonly ends with a verb/particle ("林岚失").
 _STOP_EDGE = frozenset(
     "因是在的被将已又也就没和与对把让给从向到为要会能可想说看走来去世年岁前时后里中外上下"
     "失踪叫名做成为着过了嫁娶离回出进住到死活着"
 )
+# 「姐姐是护士」「老板点头」不是名字；误读后全局替换会改坏正文。
+_NON_NAME_WORDS = frozenset({
+    "护士", "医生", "警察", "老师", "老板", "司机", "同事", "刑警", "队长",
+    "经理", "律师", "学生", "工人", "农民", "服务员", "保安", "前台", "病人",
+    "患者", "女人", "男人", "老人", "孩子", "姑娘", "小伙子", "母亲", "父亲",
+    "姐姐", "哥哥", "妹妹", "弟弟", "邻居", "亲戚", "朋友", "同学",
+})
 _NAME_CHARS = re.compile(r"[\u4e00-\u9fff]{2,3}")
 _ROLE_RE = re.compile("|".join(re.escape(role) for role in sorted(_ROLE_WORDS, key=len, reverse=True)))
 
@@ -29,7 +36,7 @@ def _valid_name(candidate: str) -> str | None:
     if not match:
         return None
     candidate = match.group(0)
-    if len(candidate) < 2:
+    if len(candidate) < 2 or candidate in _NON_NAME_WORDS:
         return None
     if candidate[0] in _STOP_EDGE:
         return None
@@ -43,7 +50,7 @@ def _valid_name(candidate: str) -> str | None:
 
 def _name_after(text: str, start: int, known: set[str]) -> str | None:
     """Read the name right after a role word, preferring a known roster name."""
-    tail = re.sub(r"^\s*(?:名字叫|名叫|叫做|叫|是|名为)\s*", "", text[start:start + 8])
+    tail = re.sub(r"^\s*(?:名字叫|名叫|叫做|叫|名为)\s*", "", text[start:start + 8])
     for length in (3, 2):
         candidate = tail[:length]
         if len(candidate) != length:
@@ -105,13 +112,30 @@ def canon_prompt_block(bp: dict | None) -> str:
     return "\n".join(lines)
 
 
+def _explicit_or_known_name(text: str, start: int, known: set[str]) -> str | None:
+    """Only trust an explicit naming cue or a known roster name in prose.
+
+    Bare text after a role is too often a profession/relationship ("姐姐是护士").
+    """
+    tail = text[start:start + 12]
+    cue = re.match(r"\s*(?:名字叫|名叫|叫做|叫|名为)\s*", tail)
+    if cue:
+        return _valid_name(tail[cue.end():cue.end() + 3])
+    rest = tail.lstrip()
+    for name in known:
+        if len(name) >= 2 and rest.startswith(name):
+            return name
+    return None
+
+
 def role_name_mismatches(
     text: str, roles: dict[str, str], registered: set[str] | None = None,
 ) -> list[dict[str, str]]:
     """Find a role that is followed by a different name in prose.
 
     ``text`` is plain prose (tags stripped). A role followed by "的/在/说" etc.
-    yields no name and is not a mismatch.
+    yields no name and is not a mismatch. Bare unknown words are not treated as
+    names unless preceded by an explicit naming cue.
     """
     registered = registered or set()
     findings: list[dict[str, str]] = []
@@ -119,15 +143,13 @@ def role_name_mismatches(
         if not role or not expected:
             continue
         for match in re.finditer(re.escape(role), text):
-            name = _name_after(text, match.end(), registered | {expected})
+            name = _explicit_or_known_name(text, match.end(), registered | {expected})
             if not name or name == expected:
                 continue
-            if name in registered:
-                # Another real character's name after a kinship word still reads wrong,
-                # but a deterministic replace would damage that character; report only.
-                findings.append({"role": role, "expected": expected, "written": name, "sentence": _sentence(text, match.start())})
-                continue
-            findings.append({"role": role, "expected": expected, "written": name, "sentence": _sentence(text, match.start())})
+            findings.append({
+                "role": role, "expected": expected, "written": name,
+                "sentence": _sentence(text, match.start()),
+            })
     return findings
 
 
