@@ -75,11 +75,15 @@ def ai_assist(
             try:
                 from app.services import blueprint_service
                 from app.services.canon_names import canon_names, canon_prompt_block, canon_roles
+                from app.services.story_service import get_story_bible
 
                 bp = blueprint_service.get_story_blueprint(db, story.id) or {}
-                canon_text = canon_prompt_block(bp)
+                bible = get_story_bible(db, story.id) or {}
+                if not isinstance(bible, dict):
+                    bible = {}
+                canon_text = canon_prompt_block(bp, bible)
                 canon_roles_map = canon_roles(bp)
-                registered_names = set(canon_names(bp))
+                registered_names = set(canon_names(bp, bible))
             except Exception:
                 canon_text = ""
             if action == "continue":
@@ -629,8 +633,11 @@ def gen_outline(
                 cfg,
                 system_prompt=_GEN_OUTLINE_SYSTEM,
                 max_tokens=LONG_FORM_MAX_TOKENS,
-                # 全书规划是构思核心(质量优先)：保留思考，默认低强度预算(2048)，
-                # 不再禁用——思考对故事结构/一致性有实际增益。
+                # 短篇/中篇规划先关思考换首字：5 章骨架不需要 3 分钟推理；
+                # 长篇仍保留思考（结构/一致性收益大于等待）。
+                disable_reasoning=bool(
+                    payload.length and ("短篇" in payload.length or "中篇" in payload.length)
+                ),
             ):
                 job_chars += len(delta)
                 if job_chars - job_flushed >= 2000:

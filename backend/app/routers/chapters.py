@@ -488,8 +488,15 @@ def update_chapter_content(
     # 版本历史：每次保存前自动创建一个快照（保存旧版本）。
     # 清空正文这一刀不吃 30s 限频 —— 它最需要可恢复（否则 30s 内的连续保存
     # 会把「清空前的那一版」整段漏掉，事故现场就是这样没有可回滚版本）。
+    # 同一规则适用于「30 秒内全选替换/删到只剩几字」：字数骤降 >30% 必须留快照。
     if old_text.strip() and old_text != new_text:
-        snapshot_chapter_revision(db, chapter, old_novel_content, throttle=bool(new_text.strip()))
+        old_len = len(old_text.strip())
+        new_len = len(new_text.strip())
+        massive_drop = old_len > 0 and new_len < old_len * 0.7
+        snapshot_chapter_revision(
+            db, chapter, old_novel_content,
+            throttle=bool(new_text.strip()) and not massive_drop,
+        )
     db.commit()
     if old_novel_content != novel_content:
         _schedule_blueprint_progress(chapter.story_id)

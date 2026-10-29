@@ -273,7 +273,7 @@ def build_chapter_contract(
     from app.services.canon_names import canon_names, canon_roles
 
     role_names = canon_roles(bp)
-    registered_names = [str(n) for n in names if n] + canon_names(bp)
+    registered_names = [str(n) for n in names if n] + canon_names(bp, bible)
     for index, (role, expected) in enumerate(role_names.items()):
         items.append(ContractItem(
             id=f"canon_role_{index}", kind="delivery", severity=SEVERITY_HARD,

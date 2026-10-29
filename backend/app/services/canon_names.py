@@ -84,8 +84,8 @@ def canon_roles(bp: dict | None) -> dict[str, str]:
     return roles
 
 
-def canon_names(bp: dict | None) -> list[str]:
-    """All canonical names: roster + role names."""
+def canon_names(bp: dict | None, bible: dict | None = None) -> list[str]:
+    """All canonical names: roster + role names + bible protagonist."""
     bp = bp or {}
     names = [
         str(c.get("name") or "").strip()
@@ -93,14 +93,18 @@ def canon_names(bp: dict | None) -> list[str]:
         if isinstance(c, dict) and str(c.get("name") or "").strip()
     ]
     names += list(canon_roles(bp).values())
+    if isinstance(bible, dict):
+        hero = str((bible.get("protagonist") or {}).get("name") or "").strip()
+        if hero:
+            names.append(hero)
     return list(dict.fromkeys(name for name in names if len(name) >= 2))
 
 
-def canon_prompt_block(bp: dict | None) -> str:
+def canon_prompt_block(bp: dict | None, bible: dict | None = None) -> str:
     """A compact, non-negotiable canon block for the writer prompt."""
     bp = bp or {}
     roles = canon_roles(bp)
-    names = canon_names(bp)
+    names = canon_names(bp, bible)
     if not roles and not names:
         return ""
     lines = ["【设定硬约束（本章不得违反）】"]

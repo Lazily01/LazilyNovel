@@ -134,3 +134,30 @@ def test_snapshot_policy_dedup_interval_cap(client):
         ), "每章最多保留 100 条快照"
     finally:
         db.close()
+
+
+def test_massive_drop_snapshots_even_within_throttle(client):
+    """30 秒内全选替换/删到只剩几字：字数骤降 >30% 必须留快照，不能等限频。"""
+    c, chapter_id = client
+    long_text = "<p>" + "长正文" * 500 + "</p>"
+    assert c.put(
+        f"/api/chapters/{chapter_id}/content",
+        json={"novel_content": long_text, "force_unversioned": True},
+    ).status_code == 200
+    assert c.put(
+        f"/api/chapters/{chapter_id}/content",
+        json={"novel_content": "<p>短。</p>", "force_unversioned": True},
+    ).status_code == 200
+
+    db = SessionLocal()
+    try:
+        revisions = (
+            db.query(ChapterRevision)
+            .filter(ChapterRevision.chapter_id == chapter_id)
+            .order_by(ChapterRevision.id.desc())
+            .all()
+        )
+        assert len(revisions) == 2
+        assert revisions[0].novel_content == long_text
+    finally:
+        db.close()
