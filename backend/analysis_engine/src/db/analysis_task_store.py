@@ -126,13 +126,18 @@ async def create_task_if_idle(
         if force:
             # 强制重抽与任务创建同事务标记 pending。进程若在模型调用中退出，
             # resume(force=False) 不能把上一轮的 completed 误当作本轮完成。
+            # 有 target_chapters 时只重置目标章：补抽 min..max 不能把中间已完成章
+            # 一起打回 pending（否则记忆链会瞬间 0/N 并重复付钱）。
+            where = [
+                AnalyzerChapter.novel_id == novel_id,
+                AnalyzerChapter.chapter_num >= chapter_start,
+                AnalyzerChapter.chapter_num <= chapter_end,
+            ]
+            if targets is not None:
+                where.append(AnalyzerChapter.chapter_num.in_(targets))
             await session.execute(
                 update(AnalyzerChapter)
-                .where(
-                    AnalyzerChapter.novel_id == novel_id,
-                    AnalyzerChapter.chapter_num >= chapter_start,
-                    AnalyzerChapter.chapter_num <= chapter_end,
-                )
+                .where(*where)
                 .values(analysis_status="pending")
             )
         await session.commit()

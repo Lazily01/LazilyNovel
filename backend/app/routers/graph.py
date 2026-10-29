@@ -269,6 +269,7 @@ async def memory_chain_backfill(story: Story = Depends(get_owned_story)):
         return {"started": False, "message": "记忆链完整，无需补抽"}
     task_id, err = await memory_facts.start_fact_extraction(
         story.id, chapter_start=min(missing), chapter_end=max(missing), force=True,
+        target_chapters=missing,
     )
     return {"started": bool(task_id), "task_id": task_id, "error": err, "missing": len(missing)}
 

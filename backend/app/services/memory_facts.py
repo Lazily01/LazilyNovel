@@ -1301,8 +1301,13 @@ async def start_fact_extraction(
     chapter_start: int | None = None,
     chapter_end: int | None = None,
     force: bool = False,
+    *,
+    target_chapters: list[int] | None = None,
 ) -> tuple[str | None, str]:
-    """启动事实抽取分析任务，返回 (task_id, error)。task_id 为 None 表示失败。"""
+    """启动事实抽取分析任务，返回 (task_id, error)。task_id 为 None 表示失败。
+
+    ``target_chapters`` 用于补抽缺口：force 只重置这些章，不把中间已完成章打回 pending。
+    """
     novel_id = str(story_id)
     from src.db import chapter_store, novel_store
     from src.services.analysis_service import get_analysis_service
@@ -1328,7 +1333,9 @@ async def start_fact_extraction(
 
     service = get_analysis_service()
     try:
-        task_id = await service.start(novel_id, start, end, force=force)
+        task_id = await service.start(
+            novel_id, start, end, force=force, target_chapters=target_chapters,
+        )
     except ValueError as exc:
         return None, str(exc)
     return task_id, ""
