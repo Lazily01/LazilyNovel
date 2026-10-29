@@ -74,6 +74,7 @@ def create_story(
     # 「写下一章」时副笔静默无响应 —— 写章依赖等不到大纲。与「一句话创作」
     # 路径对齐：登记后台补全（创作材料 → 完整蓝图 → 卷纲章纲 → 图谱种子），
     # 任务中心可见进度。失败只记日志，绝不阻塞建书响应。
+    planning_task_id: str | None = None
     try:
         # 惰性取配置：没有 API Key 的环境（如测试）下拿不到就跳过规划，
         # 不能因为「建书后顺手排个规划」把建书本身卡住（曾因此在测试里 400）
@@ -85,7 +86,7 @@ def create_story(
         # 规划链路（创作材料→完整蓝图→章纲）在它上面单步就要几分钟（实测书 104
         # 的 bootstrap 卡在第一步 pending）。与 gen-outline / apply-outline 一致。
         cfg = get_text_config_for_task(user, db, TASK_AGENT)
-        spawn_post_bootstrap(
+        planning_task_id = spawn_post_bootstrap(
             story.id,
             user.id,
             cfg,
@@ -96,7 +97,11 @@ def create_story(
     except Exception as exc:  # noqa: BLE001 规划登记失败不影响建书
         logger.warning("建书后规划补全登记失败 story=%s: %s", story.id, exc)
 
-    return story_service.serialize_story(story)
+    payload = story_service.serialize_story(story)
+    if planning_task_id:
+        # 让前端能展示后台规划进度（填表建书入口此前完全静默）
+        payload["planning_task_id"] = planning_task_id
+    return payload
 
 
 @router.get("")

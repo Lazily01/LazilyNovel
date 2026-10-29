@@ -15,6 +15,8 @@ export const LS_KEYS = {
   focusMode: 'lazilynovel.focusMode',
   /** 进入写作页后由 AI 对话自动发送的首章/首集生成任务 */
   pendingChatGen: 'lazilynovel.pendingChatGen',
+  /** 填表建书后待展示的后台规划任务（该入口不自动开写，只展示进度） */
+  pendingPlanning: 'lazilynovel.pendingPlanning',
   /** 市场拆解草稿（拆解中 / 待拍板 / 候选已生成待建书） */
   marketDraft: 'lazilynovel.marketDraft',
   /** 建书向导草稿（表单值 + 大纲 / 短剧骨架） */

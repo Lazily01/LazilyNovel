@@ -225,9 +225,17 @@ def _commit_chapter_html(
 
 
 def _after_write_sync(ctx: RunContext[_ConvDeps], chapter_number: int, kind: str = "chapter") -> None:
-    """统一写后联动：缓存失效 + 后台抽取该章事实进图谱（世界记忆联动）。"""
+    """统一写后联动：缓存失效 + 后台抽取该章事实进图谱（世界记忆联动）。
+
+    短篇走轻量模式：默认不自动抽取，作者可在记忆面板手动同步。
+    """
     _invalidate_story_cache(ctx.deps.story_id)
     if ctx.deps.auto_sync:
+        from app.services import memory_facts
+
+        if memory_facts.is_short_story(ctx.deps.story_id):
+            logger.info("短篇跳过自动事实抽取 story=%s ch=%s", ctx.deps.story_id, chapter_number)
+            return
         task = _sync_written_chapter(ctx.deps.story_id, chapter_number)
         try:
             spawn(task, name=f"sync-written-{kind}-{chapter_number}")

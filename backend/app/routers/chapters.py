@@ -55,9 +55,17 @@ def _schedule_blueprint_progress(story_id: int) -> None:
 
 
 def _schedule_chapter_facts(story_id: int, chapter_number: int) -> None:
-    """正文提交后同步事实；调度失败由持久 pending 标记供启动恢复。"""
+    """正文提交后同步事实；调度失败由持久 pending 标记供启动恢复。
+
+    短篇是「轻量写作」模式：默认不自动抽取（一次抽取的主抽取 + grounding
+    复核成本远大于短篇收益）。作者仍可在记忆面板手动同步。
+    """
     from app.core.background import spawn
     from app.services import memory_facts
+
+    if memory_facts.is_short_story(story_id):
+        logger.info("短篇跳过自动事实抽取 story=%s ch=%s", story_id, chapter_number)
+        return
 
     task = memory_facts.sync_chapter_facts(story_id, chapter_number)
     try:

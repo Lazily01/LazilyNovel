@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Sparkles } from 'lucide-react';
+import { Loader2, Sparkles } from 'lucide-react';
 import FactExtractionBanner from './shared/FactExtractionBanner';
 import { type EditorInstance } from 'novel';
 import { Panel, PanelGroup } from 'react-resizable-panels';
@@ -195,7 +195,21 @@ export default function WritePage({
         const state = await getTaskStatus(task.planningTaskId!);
         if (cancelled) return;
         failures = 0;
+        if (state.status === 'pending' || state.status === 'processing') {
+          setPlanningProgress({
+            message: state.message || '正在整理创作规划…',
+            progress: state.progress ?? 0,
+          });
+        }
         if (state.status === 'completed') {
+          setPlanningProgress(null);
+          const rawWarnings = state.result?.warnings;
+          const warnings = Array.isArray(rawWarnings)
+            ? rawWarnings.filter((item): item is string => typeof item === 'string')
+            : [];
+          if (warnings.length) {
+            toast.info('规划已完成，但有部分资产未生成', { description: warnings.join('；') });
+          }
           // 等待期间作者可能已经手写首章；自动指令只能针对仍为空的首章。
           const freshChapters = await listChapters(story.id);
           const first = freshChapters.find((chapter) => chapter.chapter_number === 1);
@@ -212,6 +226,7 @@ export default function WritePage({
           return;
         }
         if (state.status === 'failed') {
+          setPlanningProgress(null);
           if (lsGetString(LS_KEYS.pendingChatGen) === raw) {
             lsRemove(LS_KEYS.pendingChatGen);
             toast.error('作品已创建，但自动规划失败；没有开始写第 1 章', {
@@ -232,9 +247,79 @@ export default function WritePage({
     void poll();
     return () => {
       cancelled = true;
+      setPlanningProgress(null);
       if (timer) clearTimeout(timer);
     };
   }, [story.id, setAutoSendChat]);
+
+  // ── 填表建书入口：只展示后台规划进度（该入口不自动开写） ──
+  useEffect(() => {
+    const raw = lsGetString(LS_KEYS.pendingPlanning);
+    if (!raw) return;
+    let parsed: { storyId: number; planningTaskId: string };
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      lsRemove(LS_KEYS.pendingPlanning);
+      return;
+    }
+    if (parsed.storyId !== story.id) return;
+    // 向导入口的 pendingChatGen 已在上面轮询同一个任务，避免重复
+    if (lsGetString(LS_KEYS.pendingChatGen)) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+    const clearPending = () => {
+      if (lsGetString(LS_KEYS.pendingPlanning) === raw) lsRemove(LS_KEYS.pendingPlanning);
+    };
+    const poll = async () => {
+      try {
+        const state = await getTaskStatus(parsed.planningTaskId);
+        if (cancelled) return;
+        failures = 0;
+        if (state.status === 'pending' || state.status === 'processing') {
+          setPlanningProgress({
+            message: state.message || '正在整理创作规划…',
+            progress: state.progress ?? 0,
+          });
+        }
+        if (state.status === 'completed') {
+          setPlanningProgress(null);
+          const rawWarnings = state.result?.warnings;
+          const warnings = Array.isArray(rawWarnings)
+            ? rawWarnings.filter((item): item is string => typeof item === 'string')
+            : [];
+          if (warnings.length) {
+            toast.info('规划已完成，但有部分资产未生成', { description: warnings.join('；') });
+          }
+          clearPending();
+          return;
+        }
+        if (state.status === 'failed') {
+          setPlanningProgress(null);
+          clearPending();
+          toast.error('后台规划失败', { description: state.error || '可在任务中心查看原因' });
+          return;
+        }
+      } catch {
+        if (cancelled) return;
+        failures += 1;
+        if (failures >= 3) {
+          clearPending();
+          return;
+        }
+      }
+      timer = setTimeout(() => { void poll(); }, 3000);
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      setPlanningProgress(null);
+      if (timer) clearTimeout(timer);
+    };
+  }, [story.id]);
+
   const aiWriter = useAIWriter(getEditor);
   const editorScrollRef = useRef<HTMLElement>(null);
 
@@ -243,6 +328,9 @@ export default function WritePage({
 
   // ── 角色现状快照（编辑器选中角色名 → 查状态） ──
   const [snapshotName, setSnapshotName] = useState<string | null>(null);
+
+  // ── 建书后台规划进度：等待自动开写期间把后端 message/progress 显示出来 ──
+  const [planningProgress, setPlanningProgress] = useState<{ message: string; progress: number } | null>(null);
 
   // ── Hooks ──
   const onMissingKey = useCallback(() => setMissingKeyDialog(true), []);
@@ -592,6 +680,21 @@ export default function WritePage({
   return (
     <div className="h-full text-stone-800 pr-3 pb-3 pl-3 pt-3">
       <FactExtractionBanner storyId={story.id} />
+      {planningProgress ? (
+        <div className="fe-banner" role="status">
+          <span className="fe-ic"><Loader2 size={13} className="animate-spin" /></span>
+          <span className="fe-text">
+            {planningProgress.message}
+            {planningProgress.progress > 0 ? ` · ${planningProgress.progress}%` : ''}
+          </span>
+          <span className="fe-track">
+            <span
+              className="fe-fill"
+              style={{ width: `${Math.min(100, Math.max(0, planningProgress.progress))}%` }}
+            />
+          </span>
+        </div>
+      ) : null}
       <DraftRecoveryBanner
         draft={draftRecovery.draft}
         onRestore={draftRecovery.restore}
@@ -692,7 +795,7 @@ export default function WritePage({
           className="fixed top-4 right-4 z-40 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--c-surface)] border border-[var(--c-border)] text-xs text-stone-600 shadow-md hover:text-emerald-700 hover:border-emerald-300 transition"
           title="退出专注模式 (Esc)"
         >
-          退出专注 <kbd className="text-[10px] text-stone-400">ESC</kbd>
+          退出专注 <kbd className="text-[11px] text-stone-400">ESC</kbd>
         </button>
       )}
 

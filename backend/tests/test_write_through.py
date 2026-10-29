@@ -87,7 +87,8 @@ async def test_write_through_skips_saved_and_stops_before_missing_plan(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_write_through_failure_keeps_previous_and_resume_skips_it(monkeypatch):
+async def test_write_through_retries_once_then_continues(monkeypatch):
+    """单章第一次失败应重试一次；重试成功就继续写后面的章。"""
     states = {1: "planned", 2: "planned"}
     calls: list[int] = []
 
@@ -107,10 +108,42 @@ async def test_write_through_failure_keeps_previous_and_resume_skips_it(monkeypa
     second = [event async for event in write_through.stream_write_through(_ConvDeps(story_id=1), 2)]
 
     assert calls == [1, 2, 2]
-    assert first[-1]["type"] == "error"
-    assert "模型断流" in first[-2]["text"]
+    assert first[-1]["type"] == "delta"
+    assert "本轮新写 2 章" in first[-1]["text"]
+    assert "正文已保存到第2章" in first[-1]["text"]
     assert second[-1]["type"] == "delta"
-    assert "本轮新写 1 章，跳过已有正文 1 章" in second[-1]["text"]
+    assert "跳过已有正文 2 章" in second[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_write_through_persistent_failure_stops_resumable(monkeypatch):
+    """重试后仍失败：停在失败章、不抛 error、后面章节不写、给出续跑指令。"""
+    states = {1: "planned", 2: "planned", 3: "planned"}
+    calls: list[int] = []
+
+    def fake_state(_story_id, chapter_number):
+        return states[chapter_number]
+
+    async def fake_write(ctx, chapter_number):
+        calls.append(chapter_number)
+        if chapter_number == 2:
+            raise RuntimeError("模型断流")
+        states[chapter_number] = "written"
+        return f"第{chapter_number}章已写入"
+
+    monkeypatch.setattr(write_through, "_chapter_state", fake_state)
+    monkeypatch.setattr(write_through, "write_chapter", fake_write)
+    events = [event async for event in write_through.stream_write_through(_ConvDeps(story_id=1), 3)]
+
+    assert calls == [1, 2, 2], "第2章重试一次后应停下，不能跳去写第3章"
+    assert all(event["type"] != "error" for event in events)
+    assert events[-1]["type"] == "delta"
+    assert "本轮新写 1 章" in events[-1]["text"]
+    assert "第2章写入失败" in events[-1]["text"]
+    assert "从第2章继续" in events[-1]["text"]
+    starts = [event for event in events if event["type"] == "tool_start"]
+    assert starts[0]["message"] == "正在撰写第 1/3 章（全书第 1 章）…"
+    assert starts[1]["message"] == "正在撰写第 2/3 章（全书第 2 章）…"
 
 
 @pytest.mark.asyncio

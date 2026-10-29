@@ -1641,6 +1641,24 @@ async def _clear_chapter_memory(story_id: int, chapter_number: int, *, expected_
     return deleted
 
 
+def is_short_story(story_id: int) -> bool:
+    """短篇走「轻量写作」模式：默认不自动跑重型事实抽取。
+
+    长篇的护城河是跨章记忆；短篇一次成稿，逐章抽取（主抽取 + 7 段 grounding）
+    的成本远大于收益。作者仍可在记忆面板手动同步。
+    """
+    try:
+        from app.core.database import SessionLocal
+        from shared.models.story import Story
+
+        with SessionLocal() as db:
+            row = db.get(Story, story_id)
+            return bool(row and (row.length_type or "long") == "short")
+    except Exception as exc:  # noqa: BLE001 读不到就按长篇处理，保持旧行为
+        logger.debug("读取作品篇幅失败 story=%s: %s", story_id, exc)
+        return False
+
+
 async def sync_chapter_facts(
     story_id: int,
     chapter_number: int,

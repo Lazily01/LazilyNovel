@@ -69,10 +69,15 @@ export interface CreateStoryPayload extends StoryMeta {
 
 // ─── Story CRUD ────────────────────────────────────────
 
+export interface CreateStoryResult extends Story {
+  /** 建书后自动排上的后台规划任务；前端用它展示进度 */
+  planning_task_id?: string;
+}
+
 export function createStory(
   titleOrPayload: string | CreateStoryPayload = '未命名故事',
   description = '',
-): Promise<Story> {
+): Promise<CreateStoryResult> {
   const payload: CreateStoryPayload =
     typeof titleOrPayload === 'string'
       ? { title: titleOrPayload, description }

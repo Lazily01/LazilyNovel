@@ -227,6 +227,20 @@ async def memory_chain(story: Story = Depends(get_owned_story)):
     except Exception as exc:  # noqa: BLE001 读不到就按「未抽取」呈现，不阻塞页面
         logger.warning("记忆链查询失败 story=%s: %s", story.id, exc)
 
+    if (story.length_type or "long") == "short":
+        # 短篇是轻量模式：默认不自动抽取，「未抽取」不是缺口，不该天天报警。
+        return {
+            "written_chapters": len(written),
+            "extracted_chapters": len([n for n in written if n in extracted]),
+            "missing_chapters": [],
+            "missing_count": 0,
+            "latest_written": max(written) if written else 0,
+            "latest_extracted": max([n for n in written if n in extracted], default=0),
+            "active_task": None,
+            "healthy": True,
+            "mode": "short",
+        }
+
     missing = [n for n in written if n not in extracted]
     active = await memory_facts.get_active_extraction(story.id)
     return {

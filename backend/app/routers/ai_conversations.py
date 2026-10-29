@@ -694,7 +694,11 @@ async def send_message(
                         payload: dict = {
                             "status": "start",
                             "name": name,
-                            "message": _tool_start_message(name, script=is_script_story),
+                            # 批量续跑会带「第 i/N 章」进度；普通 agent 用默认文案
+                            "message": str(
+                                ev.get("message")
+                                or _tool_start_message(name, script=is_script_story)
+                            ),
                         }
                         # 写作工具附带目标章节号（前端据此显示"正在撰写第N章"）
                         m = re.search(
@@ -816,6 +820,12 @@ async def send_message(
             # The write tool knows the committed result and pending sync.
             # A model's planned plot or closing guesses are not a receipt.
             reply = "\n\n".join(write_receipts)
+            if through_target is not None:
+                # 批量续跑的收尾（失败章 / 章纲缺口 / 从第几章继续）不能被回执覆盖，
+                # 否则作者看不到断点在哪。
+                summary = "".join(collected).strip()
+                if summary:
+                    reply = f"{reply}\n\n{summary}"
         if not reply:
             # 工具调用完成后模型未生成收尾文本（如用完请求预算）：
             # 本轮有成功落库时给一句兜底总结，而不是"没有返回内容"。

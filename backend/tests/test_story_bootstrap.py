@@ -410,6 +410,151 @@ async def test_background_plan_does_not_replace_author_blueprint_during_model_wa
 
 
 @pytest.mark.asyncio
+async def test_optional_step_failure_completes_with_warnings(monkeypatch):
+    """可选资产失败不该阻断自动开写：任务仍 completed，失败进 warnings。"""
+    import app.models  # noqa: F401
+    from app.core import analysis_engine, background, database
+    from app.models.analysis_result import AnalysisResult
+    from app.services import blueprint_service, blueprint_service_addon
+    from app.services import story_bootstrap as sb
+    from app.services import task_manager
+    from src.services import graph_seed
+    from shared.models.story import Story
+
+    database.Base.metadata.create_all(database.engine)
+    story_id = 63008
+    with database.SessionLocal() as db:
+        db.add(Story(id=story_id, user_id=1, title="可选步骤失败测试书"))
+        db.add(AnalysisResult(
+            story_id=story_id, analysis_type="story_bible", summary="圣经",
+            payload='{"protagonist": {"name": "秦岚"}}', findings_count=0,
+        ))
+        db.flush()
+        blueprint_service.save_story_blueprint(db, story_id, {
+            "premise": "故事", "acts": [{
+                "name": "第一卷", "volumes": [{
+                    "name": "第一卷", "chapters": [{
+                        "number": 1, "name": "首章", "summary": "章纲",
+                    }],
+                }],
+            }],
+        })
+        db.commit()
+
+    class FakeTaskManager:
+        def __init__(self):
+            self.completed = []
+            self.failed = []
+
+        def create_task(self, *args, **kwargs):
+            return "bootstrap-optional-failure"
+
+        def update_task(self, *args, **kwargs):
+            pass
+
+        def complete_task(self, task_id, result=None):
+            self.completed.append(result)
+
+        def fail_task(self, task_id, error):
+            self.failed.append(error)
+
+    fake_tm = FakeTaskManager()
+    captured = []
+
+    async def failing_materials(*args, **kwargs):
+        raise RuntimeError("材料模型超时")
+
+    async def fake_chapters(db, story_id, cfg, **kwargs):
+        return blueprint_service.get_story_blueprint(db, story_id)
+
+    async def fake_seed(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(task_manager, "TaskManager", lambda: fake_tm)
+    monkeypatch.setattr(background, "spawn", lambda coro, **kwargs: captured.append(coro))
+    monkeypatch.setattr(sb, "_complete_craft_materials", failing_materials)
+    monkeypatch.setattr(blueprint_service_addon, "complete_missing_chapters", fake_chapters)
+    monkeypatch.setattr(blueprint_service, "sync_outline_from_blueprint", lambda *args: False)
+    monkeypatch.setattr(analysis_engine, "ensure_analysis_engine_importable", lambda: None)
+    monkeypatch.setattr(graph_seed, "seed_bible_to_graph", fake_seed)
+    try:
+        assert sb.spawn_post_bootstrap(story_id, 1, object(), bible=None, bp_volumes=[], length_type="short")
+        await captured[0]
+        assert fake_tm.failed == [], "可选步骤失败不应把建书任务判死"
+        assert len(fake_tm.completed) == 1
+        warnings = fake_tm.completed[0]["warnings"]
+        assert any("创作材料" in w for w in warnings)
+    finally:
+        sb._INFLIGHT.discard(story_id)
+        database.Base.metadata.drop_all(database.engine)
+
+
+@pytest.mark.asyncio
+async def test_critical_blueprint_failure_still_fails_task(monkeypatch):
+    """没有可用蓝图时仍必须失败——否则写作页会拿空规划去写第一章。"""
+    import app.models  # noqa: F401
+    from app.core import analysis_engine, background, database
+    from app.services import blueprint_service, blueprint_service_addon
+    from app.services import story_bootstrap as sb
+    from app.services import task_manager
+    from src.services import graph_seed
+    from shared.models.story import Story
+
+    database.Base.metadata.create_all(database.engine)
+    story_id = 63009
+    with database.SessionLocal() as db:
+        db.add(Story(id=story_id, user_id=1, title="关键步骤失败测试书"))
+        db.commit()
+
+    class FakeTaskManager:
+        def __init__(self):
+            self.completed = []
+            self.failed = []
+
+        def create_task(self, *args, **kwargs):
+            return "bootstrap-critical-failure"
+
+        def update_task(self, *args, **kwargs):
+            pass
+
+        def complete_task(self, task_id, result=None):
+            self.completed.append(result)
+
+        def fail_task(self, task_id, error):
+            self.failed.append(error)
+
+    fake_tm = FakeTaskManager()
+    captured = []
+
+    async def empty_plan(*args, **kwargs):
+        return {}, []
+
+    async def failing_blueprint(*args, **kwargs):
+        raise RuntimeError("蓝图模型不可用")
+
+    async def fake_chapters(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(task_manager, "TaskManager", lambda: fake_tm)
+    monkeypatch.setattr(background, "spawn", lambda coro, **kwargs: captured.append(coro))
+    monkeypatch.setattr(sb, "_plan_from_brief", empty_plan)
+    monkeypatch.setattr(blueprint_service, "generate_blueprint", failing_blueprint)
+    monkeypatch.setattr(blueprint_service_addon, "complete_missing_chapters", fake_chapters)
+    monkeypatch.setattr(blueprint_service, "sync_outline_from_blueprint", lambda *args: False)
+    monkeypatch.setattr(analysis_engine, "ensure_analysis_engine_importable", lambda: None)
+    monkeypatch.setattr(graph_seed, "seed_bible_to_graph", lambda *a, **k: True)
+    try:
+        assert sb.spawn_post_bootstrap(story_id, 1, object(), bible=None, bp_volumes=[], length_type="short")
+        await captured[0]
+        assert fake_tm.completed == []
+        assert len(fake_tm.failed) == 1
+        assert "完整蓝图" in fake_tm.failed[0]
+    finally:
+        sb._INFLIGHT.discard(story_id)
+        database.Base.metadata.drop_all(database.engine)
+
+
+@pytest.mark.asyncio
 async def test_background_uses_persisted_plan_not_spawn_arguments(monkeypatch):
     """An already-saved plan is the source for craft docs, not stale closure data."""
     import app.models  # noqa: F401

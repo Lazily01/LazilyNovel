@@ -25,6 +25,7 @@ import RestoreBackupDialog from '../components/RestoreBackupDialog';
 import TrashDialog from '../components/homePage/TrashDialog';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { EditTitleModal } from '../components/homePage/Bookshelf';
+import { LS_KEYS, lsSetString } from '../lib/persist';
 
 export function useStoryShelf(onSelectStory: (s: Story) => void) {
   const [stories, setStories] = useState<Story[]>([]);
@@ -57,6 +58,13 @@ export function useStoryShelf(onSelectStory: (s: Story) => void) {
     async (payload: CreateStoryPayload) => {
       const s = await createStory(payload);
       setStories((prev) => [s, ...prev]);
+      if (s.planning_task_id) {
+        // 填表建书不自动开写，但后台规划在跑——记下任务，写作页展示进度
+        lsSetString(
+          LS_KEYS.pendingPlanning,
+          JSON.stringify({ storyId: s.id, planningTaskId: s.planning_task_id }),
+        );
+      }
       onSelectStory(s);
     },
     [onSelectStory],

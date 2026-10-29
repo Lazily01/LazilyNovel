@@ -366,7 +366,9 @@ def spawn_post_bootstrap(
     )
 
     async def _run() -> None:
-        failures: list[str] = []
+        # 关键失败才阻断自动开写；可选资产（材料/图谱种子/大纲树/后续章纲）
+        # 失败只进 warnings —— 书已经能写第 1 章，不该因为配角资产没生成就卡住。
+        critical_failures: list[str] = []
         warnings: list[str] = []
         from app.services.usage_tracker import UsageScope, usage_scope_ctx
 
@@ -507,8 +509,8 @@ def spawn_post_bootstrap(
                             material_volumes = _material_volumes_from_blueprint(saved_bp)
                             bible_signature = _bible_signature(material_bible)
                             warnings.extend(detect_name_conflicts(full))
-            except Exception as exc:  # noqa: BLE001 可降级：骨架蓝图仍可用
-                failures.append(f"完整蓝图: {exc}")
+            except Exception as exc:  # noqa: BLE001 关键步骤：没有可用蓝图就无法写第 1 章
+                critical_failures.append(f"完整蓝图: {exc}")
                 logger.warning("story_bootstrap 完整蓝图失败 story=%s: %s", story_id, exc)
 
             # 先定策划案再补 DNA/节拍：直建书入口原先先用**书名**生成材料，
@@ -533,7 +535,7 @@ def spawn_post_bootstrap(
                 else:
                     logger.info("story_bootstrap: story %s 无可靠策划素材，跳过创作材料", story_id)
             except Exception as exc:  # noqa: BLE001 可降级：材料缺失不阻断写作
-                failures.append(f"创作材料: {exc}")
+                warnings.append(f"创作材料未生成（可稍后重试）: {exc}")
                 logger.warning("story_bootstrap 创作材料失败 story=%s: %s", story_id, exc)
 
             # 2) 卷纲/章纲补全（addon 自身只补缺失卷，天然幂等）
@@ -551,8 +553,8 @@ def spawn_post_bootstrap(
                 except Conflict:
                     plan_superseded = True
                     warnings.append("作者已修改蓝图，过期的自动章纲与设定种图已跳过")
-                except Exception as exc:  # noqa: BLE001 可降级
-                    failures.append(f"卷章补全: {exc}")
+                except Exception as exc:  # noqa: BLE001 可降级：只影响后续章纲，不影响第 1 章
+                    warnings.append(f"卷纲/章纲未补全（不影响已规划章节）: {exc}")
                     logger.warning("story_bootstrap 卷章补全失败 story=%s: %s", story_id, exc)
 
             # 3) 图谱种子：使用最终策划圣经（含直建书后台生成的圣经），
@@ -580,8 +582,8 @@ def spawn_post_bootstrap(
                             expected_blueprint_version=plan_version,
                             expected_bible_signature=bible_signature,
                         )
-                except Exception as exc:  # noqa: BLE001 可降级
-                    failures.append(f"图谱种子: {exc}")
+                except Exception as exc:  # noqa: BLE001 可降级：世界观页仍可用圣经兜底
+                    warnings.append(f"世界观图谱种子未写入（可手动同步）: {exc}")
                     logger.warning("story_bootstrap 图谱种子失败 story=%s: %s", story_id, exc)
 
             # 4) 反向补齐大纲树（plots）：**只在 plots 为空时**做。
@@ -599,21 +601,21 @@ def spawn_post_bootstrap(
                     if sync_outline_from_blueprint(db, story_id):
                         logger.info("story_bootstrap: story %s 的大纲树已从蓝图补齐", story_id)
             except Exception as exc:  # noqa: BLE001 可降级：plots 缺失不阻断其他步骤
-                failures.append(f"大纲树补齐: {exc}")
+                warnings.append(f"大纲树未补齐（可从蓝图重新同步）: {exc}")
                 logger.warning("story_bootstrap 大纲树补齐失败 story=%s: %s", story_id, exc)
 
-            if failures:
-                # 补全可降级，但必须让失败可见（此前是纯静默）——标记任务失败
-                tm.fail_task(task_id, "；".join(failures))
+            if critical_failures:
+                # 只有关键步骤失败才把任务判死；可选资产失败不阻断自动开写。
+                tm.fail_task(task_id, "；".join(critical_failures + warnings))
             else:
                 result: dict = {"story_id": story_id}
                 warnings = list(dict.fromkeys(w for w in warnings if w))
                 if warnings:
-                    # 命名提醒：书是好的（不算失败），但作者需要看到 —— 挂任务信息与结果
+                    # 书是好的、可以开写，但作者需要看到哪些资产没生成 —— 挂任务信息与结果
                     text = "；".join(warnings)
                     tm.update_task(task_id, message=f"规划提醒：{text}"[:200])
                     result["warnings"] = warnings
-                    logger.info("story_bootstrap: story %s 命名提醒：%s", story_id, text)
+                    logger.info("story_bootstrap: story %s 规划提醒：%s", story_id, text)
                 tm.complete_task(task_id, result=result)
         finally:
             usage_scope_ctx.reset(usage_token)
