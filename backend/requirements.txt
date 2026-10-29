@@ -11,7 +11,7 @@
 
 # ─── Web 框架 ────────────────────────────────────────
 # [浮动] fastapi 需 >=0.120 以兼容 pydantic-ai 2.x 引入的 starlette 1.x
-fastapi>=0.120,<1.0
+fastapi>=0.162.0,<1.0
 # [浮动] pydantic-ai 2.x 的 web extra 要求 uvicorn>=0.38；此处原钉死 0.30.6，
 # 会让 pip 解析直接失败（ResolutionImpossible）—— CI 的 Install deps 就挂在这。
 # 本地 .venv 实测跑在 0.52.1，故放开下界。
