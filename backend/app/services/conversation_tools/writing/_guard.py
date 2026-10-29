@@ -37,6 +37,15 @@ def _author_write_intent(message: str) -> tuple[bool, bool, set[int] | None]:
 
     text = _author_request_text(message)
     chapter = r"第\s*([零一二三四五六七八九十百千\d]+)\s*[章集]"
+    # 作者/前端明确点名写章工具时，按写作授权处理。否则「请调用 write_chapter
+    # 写第2章并落库，不要把正文只写在回复里」会因为后半句的「不要写」被当成
+    # 只读指令，工具集里连 write_chapter 都不给（实测整轮只查资料、0 字落库）。
+    if re.search(r"(?:调用|使用|用)\s*write_chapter\b", text, re.IGNORECASE):
+        targets = {
+            n for raw in re.findall(chapter, text)
+            if (n := _cn_to_int(raw)) is not None
+        }
+        return True, False, targets or None
     commands = re.finditer(
         r"(?:^|[，,。；;：:\n])\s*"
         r"(?:(?:写完(?:了)?|写好后|请|帮我|先|再|仅|只|局部|正式|现在|直接|继续|按(?:照)?(?:蓝图|大纲|章纲|规划))\s*)*"
@@ -108,7 +117,10 @@ def _hard_length_gate(deps, chapter_number: int, body: str, target: int | None) 
 
     low, high = word_range_bounds(target)
     words = count_content_words(body)
-    if low <= words <= high:
+    # 差几十字就整章不落库，代价远大于收益（实测 2290/2300 被拒，作者白等
+    # 一整次生成）。允许目标区间外 2% 的工程容差；明显的超短/超长仍拒绝。
+    slack = max(1, int(target * 0.02))
+    if low - slack <= words <= high + slack:
         return
     deps.turn_retained_drafts[chapter_number] = body
     reason = (

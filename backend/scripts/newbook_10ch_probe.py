@@ -19,6 +19,7 @@ import json
 import re
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import requests
@@ -130,35 +131,42 @@ def wait_for_bootstrap(task_id: str | None, timeout_s: int = 600) -> str:
     return "timeout"
 
 
-def write_chapter(conv_id: int, ch: int, log: dict) -> dict:
-    """对话 agent 写第 ch 章，记录 SSE 事件统计。"""
+def write_chapter(conv_id: int, ch: int, log: dict, instruction: str | None = None) -> dict:
+    """对话 agent 写第 ch 章（服务端 turn，接口返回后任务继续跑）。"""
     info: dict = {"chapter": ch, "tools": [], "refusals": [], "drifts": [], "chars": 0,
                   "elapsed_s": 0, "error": ""}
     t0 = time.time()
     # 消息必须像真实作者：带「自检」等字眼会触发意图闸（工具全开），
     # 那测的就不是默认路径了（2026-09-22 被自己的探针污染过一次）
-    body = {"content": f"请写第{ch}章"}
+    body = {
+        "content": instruction or f"请调用 write_chapter 写第{ch}章并落库。",
+        "request_id": str(uuid.uuid4()),
+    }
 
-    def on_event(ev, data):
-        try:
-            d = json.loads(data) if data else {}
-        except Exception:
-            d = {}
-        if ev == "tool" and isinstance(d, dict):
-            if d.get("status") == "start":
-                name = str(d.get("name") or "")
-                info["tools"].append(name)
-                msg = str(d.get("message") or "")
-                if "预算已用完" in msg:
-                    info["refusals"].append(f"{name}: {msg[:80]}")
-        elif ev == "error":
-            info["error"] = str(d)[:200]
-        return None
-
-    with requests.post(f"{BASE}/api/conversations/{conv_id}/messages", json=body,
-                       stream=True, timeout=2400) as r:
-        r.raise_for_status()
-        _sse_lines(r, on_event)
+    r = requests.post(f"{BASE}/api/conversations/{conv_id}/turns", json=body, timeout=60)
+    r.raise_for_status()
+    turn = r.json()
+    turn_id = int(turn["id"])
+    data = turn
+    deadline = t0 + 2400
+    while time.time() < deadline:
+        if data.get("status") in ("succeeded", "failed", "cancelled", "interrupted"):
+            break
+        time.sleep(3)
+        resp = requests.get(f"{BASE}/api/conversation-turns/{turn_id}", timeout=30)
+        resp.raise_for_status()
+        data = resp.json()
+    for ev in data.get("tool_events") or []:
+        if ev.get("status") != "start":
+            continue
+        name = str(ev.get("name") or "")
+        info["tools"].append(name)
+        msg = str(ev.get("message") or "")
+        if "预算已用完" in msg:
+            info["refusals"].append(f"{name}: {msg[:80]}")
+    info["status"] = data.get("status")
+    if data.get("status") != "succeeded":
+        info["error"] = str(data.get("error") or data.get("reply") or "")[:200]
     info["elapsed_s"] = round(time.time() - t0, 1)
     return info
 
@@ -262,6 +270,18 @@ def main() -> int:
         print(f"\n===== 写第 {ch} 章 =====", flush=True)
         info = write_chapter(conv_id, ch, report)
         info.update(db_checks(story_id, ch))
+        if info.get("chapter_chars", 0) == 0 and info.get("status") == "succeeded":
+            # 模型偶发把整章写在回复里而不是调 write_chapter；真实作者会补一句
+            # 「写到章节里」。记录第一次失败，再给一次明确落库指令。
+            print("[i] 检测到章节未落库，补一次明确写章指令…", flush=True)
+            first = dict(info)
+            retry = write_chapter(
+                conv_id, ch, report,
+                instruction=f"请调用 write_chapter 写第{ch}章并落库，不要把正文只写在回复里。",
+            )
+            retry.update(db_checks(story_id, ch))
+            info = retry
+            info["first_attempt"] = first
         nxt = anchor_check(story_id, ch + 1)
         info["next_anchor_state_lines"] = nxt
         report["chapters"].append(info)

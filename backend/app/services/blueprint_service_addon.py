@@ -75,8 +75,24 @@ async def complete_missing_chapters(
     # 建书都白跑一次 10k token 的补全调用（实测 20 分钟以上才结束）。
     # 卷级 goal 只用于写章锚点的一行「本卷目标」，缺失不阻断写作，不值得为此
     # 触发重调用。需要补章纲时，那一次调用会顺带把 goal/climax 一起补上。
+    # 首批只有 6 章、目标 12 章时，蓝图里没有「缺失卷」——下面的扫描会认为
+    # 章纲完整而直接返回，建书后永远只有 6 章。先算出尾部占位卷名，扫描时
+    # 跳过它，避免同一个占位卷被当成「已有缺失卷」再报一次。
+    planned = 0
+    for act in bp.get("acts") or []:
+        volumes = act.get("volumes") or [act]
+        planned += sum(
+            len(vol.get("chapters") or [])
+            for vol in volumes
+            if isinstance(vol, dict)
+        )
+    total = int((bp.get("spec") or {}).get("total_chapters") or 0)
+    tail_name = f"第{planned + 1}~{total}章 后续卷" if total > planned else ""
+
     missing: list[dict] = []
     for act in bp.get("acts") or []:
+        if tail_name and act.get("name") == tail_name:
+            continue
         vols = act.get("volumes") or []
         if vols:
             for vol in vols:
@@ -95,6 +111,27 @@ async def complete_missing_chapters(
                     "range": rng,
                     "has_chapters": bool(act.get("chapters")),
                 })
+
+    if total > planned:
+        start = planned + 1
+        existing_tail = next(
+            (
+                act for act in bp.get("acts") or []
+                if act.get("name") == tail_name
+                and not act.get("chapters")
+                and not act.get("volumes")
+            ),
+            None,
+        )
+        if existing_tail is None:
+            bp.setdefault("acts", []).append({
+                "name": tail_name,
+                "range": [start, total],
+                "goal": "",
+                "climax": "",
+                "chapters": [],
+            })
+        missing.append({"name": tail_name, "range": [start, total], "has_chapters": False})
     if not missing:
         bp["_debug"] = {"missing": [], "hint": "no-missing"}
         return bp
@@ -138,6 +175,12 @@ async def complete_missing_chapters(
             kn = _norm(k)
             if norm and (norm in kn or kn in norm):
                 return v if isinstance(v, dict) else {}
+        # 模型常给后续卷换一个更文学的名字（「暗流卷」），与缺失清单里的
+        # 「第7~12章 后续卷」对不上。只补一卷时，返回结果也只可能有一项，
+        # 直接用它，避免补齐了却在合并时被丢掉。
+        if len(missing) == 1 and isinstance(data, dict) and len(data) == 1:
+            only = next(iter(data.values()))
+            return only if isinstance(only, dict) else {}
         return {}
 
     filled = 0
@@ -216,6 +259,17 @@ async def complete_missing_chapters(
                 act["chapters"] = [existing[k] for k in sorted(existing)]
                 filled += 1
 
+    # 模型没给出可用章纲时，不要把占位后续卷留在蓝图里（否则大纲页会多一个空卷）。
+    if tail_name:
+        bp["acts"] = [
+            act for act in (bp.get("acts") or [])
+            if not (
+                act.get("name") == tail_name
+                and not act.get("chapters")
+                and not act.get("volumes")
+            )
+        ]
+
     # 模型等待期间作者可能已修改蓝图；旧结果不得整行盖回去。
     if (get_story_bible(db, story_id) or {}) != bible:
         from app.exceptions import Conflict
@@ -223,5 +277,68 @@ async def complete_missing_chapters(
         raise Conflict("故事圣经已更新，过期的自动章纲已跳过")
     save_story_blueprint(db, story_id, bp, base_version=base_version)
     db.commit()
+    try:
+        _append_tail_to_outline(db, story_id, bp, tail_name)
+    except Exception:  # noqa: BLE001 大纲树补齐失败不影响蓝图本体
+        import logging
+
+        logging.getLogger(__name__).warning("后续卷章同步大纲树失败 story=%s", story_id, exc_info=True)
     bp["_debug"] = {"filled": filled, "missing": [m["name"] for m in missing]}
     return bp
+
+
+def _append_tail_to_outline(db: Session, story_id: int, bp: dict, tail_name: str) -> None:
+    """把后台补出来的后续卷追加到 story.plots（只追加，不覆盖作者已有节点）。"""
+    if not tail_name:
+        return
+    from app.services.outline_service import parse_outline, serialize_outline
+    from shared.models.story import Story
+
+    story = db.get(Story, story_id)
+    if story is None:
+        return
+    existing = parse_outline(story.plots)
+    if not existing:
+        # 空 plots 由 sync_outline_from_blueprint 全量补，避免这里造两份。
+        return
+    tail_act = next(
+        (act for act in bp.get("acts") or [] if act.get("name") == tail_name),
+        None,
+    )
+    if not tail_act or not tail_act.get("chapters"):
+        return
+    existing_numbers = {
+        int(m.group(1))
+        for node in existing
+        if (m := re.search(r"第\s*(\d+)\s*章", str(node.get("text") or "")))
+    }
+    vol_id = next(
+        (str(node.get("id")) for node in existing if str(node.get("text") or "").strip() == tail_name),
+        f"bp_tail_{len(existing)}",
+    )
+    new_nodes: list[dict] = []
+    if not any(str(node.get("text") or "").strip() == tail_name for node in existing):
+        new_nodes.append({
+            "id": vol_id, "text": tail_name, "order": len(existing), "parentId": None,
+        })
+    for chapter in tail_act.get("chapters") or []:
+        try:
+            number = int(chapter.get("number") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not number or number in existing_numbers:
+            continue
+        name = str(chapter.get("name") or "").strip()
+        summary = str(chapter.get("summary") or "").strip()
+        text = f"{name}：{summary}" if summary else name
+        if not text:
+            continue
+        new_nodes.append({
+            "id": f"bp_tail_c{number}",
+            "text": text,
+            "order": len(existing) + len(new_nodes),
+            "parentId": vol_id,
+        })
+    if new_nodes:
+        story.plots = serialize_outline([*existing, *new_nodes])
+        db.commit()

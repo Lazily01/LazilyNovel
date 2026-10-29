@@ -1028,11 +1028,12 @@ async def apply_outline(
     if payload.length in ("长篇", "long"):
         planned = [ch for vol in payload.outline if isinstance(vol, dict)
                    for ch in (vol.get("chapters") or [])]
-        target = (payload.bible or {}).get("total_chapters")
-        required = min(10, target) if isinstance(target, int) and not isinstance(target, bool) and target > 0 else 10
-        if len(planned) < required:
-            raise BadRequest(f"长篇首批需至少规划{required}章，当前只有{len(planned)}章；请让 AI 补齐后再建书")
-        for index, chapter in enumerate(planned[:required], 1):
+        if not planned:
+            raise BadRequest("长篇大纲还没有章节，请让 AI 补齐后再建书")
+        # 首批不足 10 章不再拒建：规划模型偶尔只给 6 章，但建书后的
+        # complete_missing_chapters 会按 total_chapters 继续补。拒建只会逼作者
+        # 重新花钱生成；这里只校验已给章节本身是否可用。
+        for index, chapter in enumerate(planned, 1):
             if not isinstance(chapter, dict) or not str(chapter.get("name") or "").strip() or not str(chapter.get("summary") or "").strip():
                 raise BadRequest(f"第{index}章缺少章名或阶段摘要，请补齐后再建书")
         covered = 0
@@ -1040,7 +1041,7 @@ async def apply_outline(
             if not isinstance(volume, dict):
                 continue
             chapters = volume.get("chapters") or []
-            if covered < required and chapters and not str(volume.get("goal") or "").strip():
+            if chapters and not str(volume.get("goal") or "").strip():
                 raise BadRequest(f"覆盖第{covered + 1}章的卷缺少卷目标，请补齐后再建书")
             covered += len(chapters)
 

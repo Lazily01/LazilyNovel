@@ -882,6 +882,35 @@ async def test_direct_create_cannot_bypass_hard_word_range_or_leave_empty_chapte
     assert _chapter_rows(story_id) == []
 
 
+def test_length_gate_allows_small_overshoot_but_rejects_obvious_short():
+    from app.exceptions import BadRequest
+    from app.services.conversation_tools.writing._guard import _hard_length_gate
+
+    class _Deps:
+        turn_retained_drafts: dict = {}
+        turn_draft_reasons: dict = {}
+
+    # 2500 目标 → 2300~2700；2290 只差 10 字，应放行（原实现会整章拒写）。
+    _hard_length_gate(_Deps(), 1, "甲" * 2290, 2500)
+    # 明显偏短仍拒绝，并保留草稿。
+    deps = _Deps()
+    with pytest.raises(BadRequest):
+        _hard_length_gate(deps, 1, "甲" * 2100, 2500)
+    assert 1 in deps.turn_retained_drafts
+
+
+def test_explicit_write_chapter_mention_keeps_write_tool_available():
+    from app.services.conversation_tools import tools_for_message
+    from app.services.conversation_tools.writing._guard import _author_write_intent
+
+    message = "请调用 write_chapter 写第2章并落库，不要把正文只写在回复里。"
+    draft, edit, targets = _author_write_intent(message)
+    assert draft is True and edit is False
+    assert targets == {2}
+    tool_names = {getattr(tool, "__name__", getattr(tool, "name", "")) for tool in tools_for_message(message)}
+    assert "write_chapter" in tool_names
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("check_in_author_message", [False, True])
 async def test_consistency_checker_receives_canonical_previous_source_and_version(monkeypatch, check_in_author_message):

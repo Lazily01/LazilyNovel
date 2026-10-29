@@ -146,9 +146,9 @@ async def test_failed_bootstrap_registration_reports_existing_book_and_retry_doe
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("count,empty_summary,goal", [
-    (8, False, "追查旧站谜团"), (10, True, "追查旧站谜团"), (10, False, ""),
+    (10, True, "追查旧站谜团"), (10, False, ""),
 ])
-async def test_long_wizard_requires_ten_usable_initial_chapters(count, empty_summary, goal):
+async def test_long_wizard_requires_usable_initial_chapters(count, empty_summary, goal):
     from app.exceptions import BadRequest
     from app.routers.ai import ApplyOutlineIn, apply_outline
 
@@ -163,6 +163,41 @@ async def test_long_wizard_requires_ten_usable_initial_chapters(count, empty_sum
     )
     with pytest.raises(BadRequest):
         await apply_outline(payload, cfg=object(), db=object(), user=SimpleNamespace(id=1))
+
+
+@pytest.mark.asyncio
+async def test_short_initial_skeleton_is_accepted_and_left_to_background(monkeypatch):
+    """规划模型只给 6 章可用章纲时不再拒建，交给后台补到 total_chapters。"""
+    from app.routers import ai
+
+    async def fake_create(*_args, **_kwargs):
+        return SimpleNamespace(id=7, length_type="long"), [{"volume": "第一卷", "chapters": []}]
+
+    def fake_spawn(*_args, **_kwargs):
+        return "task-bootstrap"
+
+    monkeypatch.setattr("app.services.story_bootstrap.create_story_from_outline", fake_create)
+    monkeypatch.setattr("app.services.story_bootstrap.spawn_post_bootstrap", fake_spawn)
+
+    class _Query:
+        def filter(self, *_args, **_kwargs):
+            return self
+
+        def count(self):
+            return 1
+
+    fake_db = SimpleNamespace(query=lambda *_a, **_k: _Query(), commit=lambda: None, rollback=lambda: None)
+    payload = ai.ApplyOutlineIn(
+        title="短骨架", length="长篇", total_chapters=12,
+        outline=[{"volume": "第一卷", "goal": "追查旧站谜团", "chapters": [
+            {"name": f"第{i}章", "summary": "推进冲突"} for i in range(1, 7)
+        ]}],
+        bible={},
+    )
+    result = await ai.apply_outline(payload, cfg=object(), db=fake_db, user=SimpleNamespace(id=1))
+    assert result["story_id"] == 7
+    assert result["planning_status"] == "pending"
+    assert result["planning_task_id"] == "task-bootstrap"
 
 
 @pytest.mark.asyncio

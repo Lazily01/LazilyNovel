@@ -17,13 +17,22 @@ logger = logging.getLogger(__name__)
 
 # Cloud APIs can handle parallel requests — allow up to 3 concurrent calls.
 _cloud_semaphore: asyncio.Semaphore | None = None
+_cloud_semaphore_loop: asyncio.AbstractEventLoop | None = None
 
 
 def _get_cloud_semaphore() -> asyncio.Semaphore:
-    """Lazily create semaphore in the running event loop."""
-    global _cloud_semaphore
-    if _cloud_semaphore is None:
+    """Lazily create the semaphore in the **current** event loop.
+
+    A module-global semaphore binds to the loop where it was first awaited. In
+    dev reload / test loops a new loop would then wait forever on the old
+    loop's waiters (observed as extraction stuck at chapter 1, no network).
+    Recreate it when the running loop changes.
+    """
+    global _cloud_semaphore, _cloud_semaphore_loop
+    loop = asyncio.get_running_loop()
+    if _cloud_semaphore is None or _cloud_semaphore_loop is not loop:
         _cloud_semaphore = asyncio.Semaphore(3)
+        _cloud_semaphore_loop = loop
     return _cloud_semaphore
 
 
