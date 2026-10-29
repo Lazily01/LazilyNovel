@@ -13,6 +13,9 @@ from app.core.logging import get_logger
 
 logger = get_logger("services.craft_material_generator")
 
+# 单份材料的最长等待：正常 4k token 约 2 分钟，超过就放弃（材料可降级）。
+_MATERIAL_TIMEOUT_S = 180
+
 _DNA_SYSTEM = """你是资深网文策划。基于故事圣经与大纲，为这部作品撰写「角色DNA档案」。
 
 要求（novel-writer 规范）：
@@ -118,16 +121,21 @@ async def generate_craft_materials(
     async def _gen(system: str, label: str) -> str:
         nonlocal done_count
         try:
-            raw = await complete_chat(
-                [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": base},
-                ],
-                cfg,
-                timeout=600,
-                max_tokens=LONG_FORM_MAX_TOKENS,
-                # 创作材料(DNA/节拍表)是创作构思(质量优先)：保留思考低强度预算，
-                # 后台异步不阻塞用户(建书响应已过)。
+            # 非流式调用没有首字保护：上游偶发挂住时，单份材料能卡满 10 分钟，
+            # 建书任务一直停在 40%。材料可降级，超时直接放弃，别拖住建书。
+            raw = await asyncio.wait_for(
+                complete_chat(
+                    [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": base},
+                    ],
+                    cfg,
+                    timeout=600,
+                    max_tokens=LONG_FORM_MAX_TOKENS,
+                    # 创作材料(DNA/节拍表)是创作构思(质量优先)：保留思考低强度预算，
+                    # 后台异步不阻塞用户(建书响应已过)。
+                ),
+                timeout=_MATERIAL_TIMEOUT_S,
             )
             done_count += 1
             if on_progress:

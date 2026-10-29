@@ -59,7 +59,9 @@ def _sse_lines(resp, on_event):
         if line.startswith("event:"):
             event = line[6:].strip()
         elif line.startswith("data:"):
-            data_parts.append(line[5:].strip())
+            # 保留 delta 原样：strip() 会吃掉词间空格，长 JSON 的 key 跨 chunk
+            # 时可能被拼坏（2026-10-29 实测）。SSE 的 "data: " 前缀统一去掉 6 字符。
+            data_parts.append(line[6:] if line.startswith("data: ") else line[5:])
         elif line == "" and event is not None:
             payload = "\n".join(data_parts)
             data_parts = []
@@ -91,17 +93,41 @@ def gen_outline() -> dict:
     return json.loads(text[text.index("{"): text.rindex("}") + 1])
 
 
-def apply_outline(outline: dict) -> int:
+def apply_outline(outline: dict) -> tuple[int, str | None]:
     payload = {
         "title": PREMISE["title"], "style_note": PREMISE["style"], "premise": PREMISE["prompt"],
         "genre": PREMISE["genre"], "audience": PREMISE["audience"], "length": PREMISE["length"],
         "outline": outline.get("outline") or outline.get("volumes") or [],
         "bible": outline.get("bible") or {},
+        "total_chapters": int(PREMISE.get("total_chapters") or 0),
+        "word_count": int(PREMISE.get("word_count") or 0),
         "dna": outline.get("dna") or "", "beats": outline.get("beats") or "",
     }
     r = requests.post(f"{BASE}/api/ai/apply-outline", json=payload, timeout=900)
     r.raise_for_status()
-    return int(r.json()["story_id"])
+    data = r.json()
+    return int(data["story_id"]), data.get("planning_task_id")
+
+
+def wait_for_bootstrap(task_id: str | None, timeout_s: int = 600) -> str:
+    """等建书后台补全（材料/后续卷章）完成，避免正文先写、材料后到。"""
+    if not task_id:
+        return "no-task"
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            r = requests.get(f"{BASE}/api/tasks/{task_id}", timeout=30)
+            r.raise_for_status()
+            data = r.json()
+            status = data.get("status")
+            if status in ("completed", "failed", "cancelled"):
+                print(f"[i] 建书补全 {status}: {(data.get('message') or '')[:80]}", flush=True)
+                return str(status)
+            print(f"[i] 建书补全中 {data.get('progress')}% {(data.get('message') or '')[:60]}", flush=True)
+        except Exception as exc:  # noqa: BLE001 轮询失败继续等
+            print(f"[i] 建书补全状态读取失败: {exc}", flush=True)
+        time.sleep(5)
+    return "timeout"
 
 
 def write_chapter(conv_id: int, ch: int, log: dict) -> dict:
@@ -219,9 +245,10 @@ def main() -> int:
             print(f"[i] 大纲已存 {cached}（重试可 --outline-file 复用）", flush=True)
         n_ch = sum(len(v.get("chapters") or []) for v in (outline.get("outline") or []))
         print(f"[i] 大纲 {n_ch} 章；建书中…", flush=True)
-        story_id = apply_outline(outline)
+        story_id, planning_task_id = apply_outline(outline)
         report["outline_chapters"] = n_ch
-        print(f"[i] 新书 story_id={story_id}", flush=True)
+        print(f"[i] 新书 story_id={story_id}；等后台补全…", flush=True)
+        report["bootstrap"] = wait_for_bootstrap(planning_task_id)
     report["story_id"] = story_id
 
     r = requests.post(f"{BASE}/api/stories/{story_id}/conversations",
