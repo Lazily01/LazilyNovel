@@ -106,6 +106,7 @@ TEMPLATE_PATTERN = build_template_pattern()
 FLAVOR_PATTERN = build_flavor_pattern()
 
 SIMILE_PATTERN = re.compile(r"像[一二]?[个台块只场道条把]")
+DIALOGUE_PATTERN = re.compile(r"“[^”]*”|「[^」]*」")
 ENUM_PATTERN = re.compile(r"[^。！？\n]+、[^。！？\n]+、[^。！？\n]+")
 POSTURE_PATTERN = re.compile(r"你自己想|你会知道的|到时候你就明白|我不解释")
 MARKDOWN_PATTERN = re.compile(r"^\s*[>*|+-]\s|`|\*\*", re.MULTILINE)
@@ -160,6 +161,7 @@ HARD_RULES = (
     Rule("AI味词密度/500字", "flavor_per_500", "le", 1),
     Rule("顿号三连", "triple_enum", "le", 1),
     Rule("破折号", "dash", "le", 5),
+    Rule("对话占比%", "dialogue_pct", "range", (0, 75)),
 )
 
 SOFT_RULES = (
@@ -214,6 +216,7 @@ def inspect_text(text: str, hero: str = "") -> dict:
     flavor = len(FLAVOR_PATTERN.findall(text))
     return {
         "word_count": word_count,
+        "dialogue_pct": round(sum(len(re.sub(r"\s", "", q)) for q in DIALOGUE_PATTERN.findall(text)) / max(word_count, 1) * 100, 1),
         "perception": perception,
         "per_500": round(perception / max(word_count / 500, 1), 1),
         "body_feeling": len(BODY_PATTERN.findall(text)),

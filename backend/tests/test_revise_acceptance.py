@@ -204,7 +204,7 @@ class TestRevisePromptCarriesLengthMandate:
         )
         assert "本轮至少净删 400 字" in prompt
         assert "压缩到 1400 字以内之前" in prompt
-        assert "不要补感知、心理、环境或新桥段" in prompt
+        assert "不要补无关景物、重复心理或新桥段" in prompt
 
     def test_failures_and_body_included(self):
         prompt = build_revise_user_prompt(
