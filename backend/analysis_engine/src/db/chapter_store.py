@@ -523,6 +523,23 @@ async def delete_bookmark(bookmark_id: int) -> bool:
         return (result.rowcount or 0) > 0
 
 
+async def delete_analyzer_chapter(novel_id: str, chapter_num: int) -> int:
+    """删除章节镜像行（主应用章节真被删时调用）。
+
+    只清事实会留下 analyzer_chapters 行，分析/图谱接口仍会把它当成待分析章；
+    镜像行必须和主应用章节一起消失，之后同章号重建时会重新 ensure。
+    """
+    async with async_session() as session:
+        result = await session.execute(
+            delete(AnalyzerChapter).where(
+                AnalyzerChapter.novel_id == novel_id,
+                AnalyzerChapter.chapter_num == chapter_num,
+            )
+        )
+        await session.commit()
+        return result.rowcount or 0
+
+
 async def delete_chapter_facts(
     novel_id: str,
     chapter_nums: list[int],

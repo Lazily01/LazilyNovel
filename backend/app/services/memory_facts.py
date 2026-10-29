@@ -1614,7 +1614,11 @@ async def forget_chapter_memory(story_id: int, chapter_number: int) -> int:
     残留事实；删除章节必须显式走这里，否则删掉第 5 章后记忆仍会把它召回。
     """
     try:
+        from src.db import chapter_store
+
         deleted = await _clear_chapter_memory(story_id, chapter_number)
+        # 主应用章节已删，analyzer 镜像行不能留：否则分析页/图谱仍把它当待分析章。
+        await chapter_store.delete_analyzer_chapter(str(story_id), chapter_number)
         if deleted:
             logger.info("章节已删除，旧记忆清理 story=%s ch=%s facts=%s", story_id, chapter_number, deleted)
         return deleted

@@ -88,10 +88,6 @@ def _rebuild_memory_after_structure_change(
             end = db.query(func.max(Chapter.chapter_number)).filter(
                 Chapter.story_id == story_id,
             ).scalar() or 0
-        if forget is not None:
-            await memory_facts.forget_chapter_memory(story_id, forget)
-        if end < start:
-            return
         try:
             active = await memory_facts.get_active_extraction(story_id)
             if active:
@@ -104,6 +100,10 @@ def _rebuild_memory_after_structure_change(
                 else:
                     logger.warning("章节重排后记忆重建放弃：旧分析任务仍未停下 story=%s", story_id)
                     return
+            if forget is not None:
+                await memory_facts.forget_chapter_memory(story_id, forget)
+            if end < start:
+                return
             task_id, error = await memory_facts.start_fact_extraction(
                 story_id, start, end, force=True,
             )
