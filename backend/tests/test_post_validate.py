@@ -12,6 +12,7 @@ from src.extraction.post_validate import (  # noqa: E402
 )
 from src.models.chapter_fact import (  # noqa: E402
     ChapterFact,
+    CharacterFact,
     LocationFact,
     RelationshipFact,
     SpatialRelationship,
@@ -238,3 +239,17 @@ def test_verse_filter_demotes_spatial_relation():
     apply_deterministic_fixes(fact, text)
     assert fact.locations == []
     assert fact.spatial_relationships[0].confidence == "low"
+
+
+def test_absence_is_not_a_persistent_appearance_state():
+    fact = _fact(characters=[CharacterFact(
+        name="矮壮男人",
+        appearance="未出场，仅被江砚回忆提及",
+        appearance_evidence="矮壮男人那句话在他脑子里转了一圈",
+        appearance_frame="current",
+    )])
+    apply_deterministic_fixes(fact, "矮壮男人那句话在他脑子里转了一圈")
+    character = fact.characters[0]
+    assert character.appearance is None
+    assert character.appearance_evidence == ""
+    assert character.appearance_frame == "unknown"

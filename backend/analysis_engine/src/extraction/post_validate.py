@@ -612,6 +612,16 @@ def _validate_source_evidence(fact: ChapterFact, body: str) -> None:
     fact.events = [event for event in fact.events if event.evidence is None
                    or bool(event.evidence.strip() and event.evidence.strip() in body)]
     for character in [*fact.characters, *fact.local_participants]:
+        # 缺席不是「持续处境」。模型常把「未出场，仅被回忆提及」塞进
+        # appearance，这会生成一条永远无法通过状态复核的 claim（实测第 8 章
+        # 因此卡在 semantic_review）。缺席由 present_characters 表达。
+        if character.appearance and re.search(
+            r"(未出场|未出现|未登场|不在场|仅.{0,12}(?:回忆|提及)|只.{0,12}(?:回忆|提及))",
+            character.appearance,
+        ):
+            character.appearance = None
+            character.appearance_evidence = ""
+            character.appearance_frame = "unknown"
         if character.appearance_frame is not None:
             evidence = character.appearance_evidence.strip()
             if not evidence or evidence not in body:
