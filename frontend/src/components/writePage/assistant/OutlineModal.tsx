@@ -90,12 +90,12 @@ function OutlineTree({ nodes, chapters }: { nodes: OutlineNode[]; chapters: Chap
         const written = !!(ch?.novel_content || '').trim();
         rows.push(
           <div key={n.id} className="flex items-start gap-2 py-0.5" style={{ paddingLeft: depth * 14 }}>
-            <span className="mt-0.5 w-12 shrink-0 text-right text-[10px] tabular-nums text-[var(--c-text-mute)]">第{idx}章</span>
+            <span className="mt-0.5 w-12 shrink-0 text-right text-[11px] tabular-nums text-[var(--c-text-mute)]">第{idx}章</span>
             <span className="min-w-0 flex-1">
               <span className="text-xs font-medium text-[var(--c-text)]">《{title}》</span>
               {summary && <span className="ml-1.5 text-[11px] text-[var(--c-text-mute)]">{summary.slice(0, 40)}</span>}
             </span>
-            <span className={`mt-0.5 shrink-0 text-[10px] ${written ? 'text-[var(--c-brand-hover)]' : 'text-[var(--c-text-mute)]'}`}>
+            <span className={`mt-0.5 shrink-0 text-[11px] ${written ? 'text-[var(--c-brand-hover)]' : 'text-[var(--c-text-mute)]'}`}>
               {written ? '已写' : '未写'}
             </span>
           </div>,

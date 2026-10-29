@@ -80,7 +80,7 @@
 .stm-tpl-meta { min-width: 0; flex: 1; }
 .stm-tpl-name { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; letter-spacing: 0.01em; }
 .stm-kind {
-  flex: 0 0 auto; font-size: 10px; font-weight: 600; letter-spacing: 0.06em;
+  flex: 0 0 auto; font-size: 11px; font-weight: 600; letter-spacing: 0.06em;
   padding: 2px 7px; border-radius: 4px;
   color: var(--c-brand-hover); background: var(--c-brand-faint); border: 1px solid var(--c-brand-soft);
 }
@@ -105,8 +105,7 @@
 .stm-view .rotated { transform: rotate(180deg); }
 .stm-tpl-full {
   margin-top: 9px;
-  border-left: 2px solid var(--c-border-strong);
-  background: #fbf9f1; border-radius: 0 8px 8px 0;
+  background: #fbf9f1; border-radius: 8px;
   padding: 10px 13px; font-size: 12px; line-height: 1.75; color: var(--c-text-soft); white-space: pre-wrap;
 }
 .stm-tpl.on .stm-tpl-full { background: var(--c-surface); }

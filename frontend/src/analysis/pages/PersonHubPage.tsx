@@ -286,7 +286,7 @@ export default function PersonHubPage() {
     if (isSel) {
       ctx.beginPath()
       ctx.setLineDash([3, 3])
-      ctx.strokeStyle = "#10b981"
+      ctx.strokeStyle = "#8a5a32"
       ctx.lineWidth = 1.2 / globalScale
       ctx.arc(x, y, r + 5 / globalScale, 0, 2 * Math.PI)
       ctx.stroke()
@@ -295,9 +295,9 @@ export default function PersonHubPage() {
 
     ctx.beginPath()
     ctx.arc(x, y, r, 0, 2 * Math.PI)
-    ctx.fillStyle = isSel ? "#047857" : "#fdfcf7"
+    ctx.fillStyle = isSel ? "#5a3a1e" : "#fdfcf7"
     ctx.fill()
-    ctx.strokeStyle = dim ? "#c9bfa8" : isSel ? "#047857" : "#6b6557"
+    ctx.strokeStyle = dim ? "#c9bfa8" : isSel ? "#5a3a1e" : "#6b6557"
     ctx.lineWidth = 1.1 / globalScale
     ctx.stroke()
 
@@ -305,7 +305,7 @@ export default function PersonHubPage() {
     ctx.font = `${isSel ? 600 : 400} ${fontSize}px PingFang SC, sans-serif`
     ctx.textAlign = "center"
     ctx.textBaseline = "top"
-    ctx.fillStyle = isSel ? "#047857" : "#3d382e"
+    ctx.fillStyle = isSel ? "#5a3a1e" : "#3d382e"
     ctx.fillText(node.name, x, y + r + 2 / globalScale)
 
     ctx.globalAlpha = 1
@@ -422,7 +422,7 @@ export default function PersonHubPage() {
       <div className="grid min-h-0 flex-1 grid-cols-[240px_minmax(0,1fr)_380px] gap-3">
         {/* ═══ 左：名册 ═══ */}
         <nav className="wb-card flex min-h-0 flex-col overflow-hidden" aria-label="人物名册">
-          <p className="wb-flabel shrink-0 px-3 pb-1.5 pt-3">名册<span className="float-right text-[10px] text-stone-400">{persons.length} 人</span></p>
+          <p className="wb-flabel shrink-0 px-3 pb-1.5 pt-3">名册<span className="float-right text-[11px] text-stone-400">{persons.length} 人</span></p>
           <div className="flex shrink-0 flex-wrap gap-1.5 px-3 pb-2">
             {([null, "main", "major", "minor"] as const).map((r) => (
               <button

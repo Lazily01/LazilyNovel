@@ -600,7 +600,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
                 />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-xs font-medium text-stone-700">{coverFilename}</p>
-                  <p className="mt-1 text-[10px] text-stone-400">导入完成后会自动保存到这部小说</p>
+                  <p className="mt-1 text-[11px] text-stone-400">导入完成后会自动保存到这部小说</p>
                 </div>
                 <button
                   type="button"

@@ -94,7 +94,7 @@ export function NovelOverviewCard({
       {/* 简介卡（设计稿 S2）：eyebrow + 点击编辑正文 */}
       <div className="rounded-xl border border-stone-200/80 bg-[var(--c-surface)] p-5">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
             作品简介
           </span>
           {!synopsisEditing && (
@@ -174,7 +174,7 @@ export function NovelOverviewCard({
                 title={`查看${label}`}
               >
                 <div className={`font-display text-2xl font-bold tabular-nums ${color}`}>{count}</div>
-                <div className="mt-1 text-[10px] uppercase tracking-wider text-stone-400">{label}</div>
+                <div className="mt-1 text-[11px] uppercase tracking-wider text-stone-400">{label}</div>
               </button>
             )
           })}

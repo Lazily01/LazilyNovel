@@ -106,7 +106,7 @@ export function MyEditsPanel({ overrides, loadFailed, onUndo, onOpenEntity }: Pr
             key={o.id}
             className="flex items-center gap-3 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-2.5 text-xs"
           >
-            <span className={`shrink-0 rounded-full px-2 py-px text-[10px] ${badgeCls}`}>
+            <span className={`shrink-0 rounded-full px-2 py-px text-[11px] ${badgeCls}`}>
               {label}
             </span>
             <button
@@ -118,7 +118,7 @@ export function MyEditsPanel({ overrides, loadFailed, onUndo, onOpenEntity }: Pr
               {target ?? "（独立实体）"}
             </button>
             <span className="min-w-0 flex-1 truncate text-stone-500">{detail}</span>
-            <span className="shrink-0 text-[10px] tabular-nums text-stone-400">
+            <span className="shrink-0 text-[11px] tabular-nums text-stone-400">
               {o.created_at?.slice(0, 10)}
             </span>
             <Button

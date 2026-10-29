@@ -215,7 +215,7 @@ export default function FactionsPage() {
       <div className="flex h-full flex-col">
         <div className="flex shrink-0 items-end justify-between gap-3 border-b border-stone-100 px-5 py-3.5">
           <div>
-            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-600">可视化 · 阵营</div>
+            <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-600">可视化 · 阵营</div>
             <h1 className="font-display mt-0.5 text-lg font-bold text-stone-900">势力网络</h1>
           </div>
           <span className="text-[11px] text-stone-500">
@@ -275,7 +275,7 @@ export default function FactionsPage() {
 
           {/* Legend */}
           <div className="absolute top-3 left-3 z-10 rounded-xl border border-stone-200/80 bg-[var(--c-surface)]/95 p-2.5 shadow-sm backdrop-blur-sm">
-            <p className="text-stone-400 mb-1.5 text-[10px] font-semibold uppercase tracking-wider">组织类型</p>
+            <p className="text-stone-400 mb-1.5 text-[11px] font-semibold uppercase tracking-wider">组织类型</p>
             {Object.entries(ORG_TYPE_COLORS).map(([type, color]) => (
               <div key={type} className="flex items-center gap-1.5 py-0.5 text-xs text-stone-600">
                 <span
@@ -286,7 +286,7 @@ export default function FactionsPage() {
               </div>
             ))}
             <div className="mt-2 border-t border-stone-100 pt-1.5">
-              <p className="text-stone-400 mb-1.5 text-[10px] font-semibold uppercase tracking-wider">关系</p>
+              <p className="text-stone-400 mb-1.5 text-[11px] font-semibold uppercase tracking-wider">关系</p>
               <div className="flex items-center gap-1.5 py-0.5 text-xs text-stone-600">
                 <span className="inline-block w-4 h-0.5 bg-green-500" />盟友
               </div>
@@ -297,7 +297,7 @@ export default function FactionsPage() {
                 <span className="inline-block w-4 h-0.5 border-t border-dashed border-blue-500" />从属
               </div>
             </div>
-            <p className="text-stone-400 mt-1.5 text-[10px]">单击选中 · 双击查看卡片</p>
+            <p className="text-stone-400 mt-1.5 text-[11px]">单击选中 · 双击查看卡片</p>
           </div>
 
           <ForceGraph2D
@@ -402,12 +402,12 @@ export default function FactionsPage() {
         <div className="w-72 flex-shrink-0 border-l border-stone-100 overflow-auto bg-[var(--c-surface)]/40">
           <div className="p-3">
             <div className="border-b border-stone-100 pb-2 mb-2">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
                 势力成员
               </div>
               <h3 className="font-display mt-0.5 text-base font-bold text-stone-900">组织成员</h3>
             </div>
-            <p className="text-[10px] text-stone-400 mb-3">
+            <p className="text-[11px] text-stone-400 mb-3">
               点击展开/折叠成员列表
             </p>
 
@@ -438,7 +438,7 @@ export default function FactionsPage() {
                       <span className="text-stone-400 flex-shrink-0">
                         {orgMembers.length}人
                       </span>
-                      <span className="text-stone-400 text-[10px]">
+                      <span className="text-stone-400 text-[11px]">
                         {isExpanded ? "▾" : "▸"}
                       </span>
                     </button>
@@ -465,7 +465,7 @@ export default function FactionsPage() {
 
                             <span
                               className={cn(
-                                "rounded-full px-1.5 py-0.5 text-[10px] flex-shrink-0",
+                                "rounded-full px-1.5 py-0.5 text-[11px] flex-shrink-0",
                                 m.status === "离开" || m.status === "叛出" || m.status === "阵亡"
                                   ? "bg-red-50 text-red-600 dark:bg-red-950/30"
                                   : "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/30",
@@ -476,7 +476,7 @@ export default function FactionsPage() {
                           </div>
                         ))}
                         <button
-                          className="text-[10px] text-stone-400 hover:text-emerald-700 transition px-2"
+                          className="text-[11px] text-stone-400 hover:text-emerald-700 transition px-2"
                           onClick={() => openEntityCard(org.name, "org")}
                         >
                           查看组织详情

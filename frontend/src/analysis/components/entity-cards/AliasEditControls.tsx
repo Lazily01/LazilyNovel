@@ -364,7 +364,7 @@ export function AliasEditControls({ novelId, profile, onChanged, onNavigate }: P
                     }}
                   />
                   {a.name}
-                  {a.edited && <Badge variant="secondary" className="text-[10px]">已修正</Badge>}
+                  {a.edited && <Badge variant="secondary" className="text-[11px]">已修正</Badge>}
                 </label>
               ))}
             </div>

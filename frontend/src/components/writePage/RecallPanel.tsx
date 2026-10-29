@@ -26,14 +26,14 @@ export default function RecallPanel({ recall, loading, onOpenCharacter, onOpenFo
     <div className="rounded-2xl border border-emerald-200/70 bg-emerald-50/40 px-3.5 py-3">
       <div className="flex items-center gap-1.5 mb-2">
         <Sparkles size={11} className="text-emerald-600 shrink-0" />
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
           当前写作 · 相关记忆
         </span>
         {loading && <Loader2 size={10} className="animate-spin ml-auto text-emerald-500" />}
       </div>
 
       {recall && !hasContent && (
-        <p className="text-[10px] text-stone-400">暂无强相关记忆</p>
+        <p className="text-[11px] text-stone-400">暂无强相关记忆</p>
       )}
 
       {recall && recall.characters.length > 0 && (
@@ -49,7 +49,7 @@ export default function RecallPanel({ recall, loading, onOpenCharacter, onOpenFo
               <span className="min-w-0">
                 <span className="block text-[11px] font-semibold text-stone-800">{c.name}</span>
                 {c.summary && (
-                  <span className="block text-[10px] text-stone-500 line-clamp-2">{c.summary}</span>
+                  <span className="block text-[11px] text-stone-500 line-clamp-2">{c.summary}</span>
                 )}
               </span>
             </button>
@@ -70,7 +70,7 @@ export default function RecallPanel({ recall, loading, onOpenCharacter, onOpenFo
               <span className="min-w-0">
                 <span className="block text-[11px] font-semibold text-stone-800">{f.name}</span>
                 {f.summary && (
-                  <span className="block text-[10px] text-stone-500 line-clamp-2">{f.summary}</span>
+                  <span className="block text-[11px] text-stone-500 line-clamp-2">{f.summary}</span>
                 )}
               </span>
             </button>
@@ -83,7 +83,7 @@ export default function RecallPanel({ recall, loading, onOpenCharacter, onOpenFo
           {recall.related_facts.map((f, i) => (
             <div
               key={i}
-              className="flex items-start gap-1.5 rounded-lg px-2 py-1 text-[10px] text-stone-500"
+              className="flex items-start gap-1.5 rounded-lg px-2 py-1 text-[11px] text-stone-500"
             >
               <Link2 size={11} className="mt-0.5 shrink-0 text-stone-400" />
               <span className="line-clamp-2">{f.fact}</span>

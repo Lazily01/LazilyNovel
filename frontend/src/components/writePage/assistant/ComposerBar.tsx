@@ -117,7 +117,7 @@ const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function C
             aria-label={styleTemplateName ? `文风模板：${styleTemplateName}` : '选择文风模板'}
             className="wp2-chat-model-btn wp2-prompt-button"
           >
-            <span className="wp2-prompt-label">{styleTemplateName || '选择文风模板'}</span>
+            <span className="wp2-prompt-label">{styleTemplateName || '文风模板'}</span>
             <span className="wp2-prompt-chevron"><ChevronDown size={12} /></span>
           </button>
           <div className="wp2-model-picker" ref={pickerRef}>

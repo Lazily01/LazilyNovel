@@ -29,10 +29,10 @@
   display: inline-flex; align-items: center; gap: 9px; border: none; cursor: pointer;
   background: linear-gradient(150deg, var(--c-brand-hover), var(--c-brand));
   color: #f0fdf4; font-size: 14px; font-weight: 600; padding: 12px 24px; border-radius: 12px;
-  box-shadow: 0 8px 20px -8px rgb(5 150 105 / 0.4); position: relative; overflow: hidden;
+  box-shadow: 0 8px 20px -8px rgb(138 90 50 / 0.4); position: relative; overflow: hidden;
   transition: transform 0.22s var(--hv2-ease), box-shadow 0.22s var(--hv2-ease);
 }
-.hv2-cta:hover { transform: translateY(-2px); box-shadow: 0 14px 28px -8px rgb(5 150 105 / 0.45); }
+.hv2-cta:hover { transform: translateY(-2px); box-shadow: 0 14px 28px -8px rgb(138 90 50 / 0.45); }
 .hv2-cta::after {
   content: ''; position: absolute; top: 0; bottom: 0; width: 44%; left: -60%;
   background: linear-gradient(100deg, transparent, rgb(255 255 255 / 0.38), transparent);
@@ -64,7 +64,7 @@
 .wr2-mast-r { display: flex; align-items: center; gap: 16px; padding-bottom: 4px; }
 .wr2-tally { text-align: right; }
 .wr2-tally .v { font-family: var(--font-display); font-size: 22px; font-weight: 900; color: var(--c-text); font-variant-numeric: tabular-nums; line-height: 1.1; }
-.wr2-tally .k { font-size: 10px; letter-spacing: 0.14em; color: var(--c-text-mute); }
+.wr2-tally .k { font-size: 11px; letter-spacing: 0.14em; color: var(--c-text-mute); }
 .wr2-rule { margin: 0 40px; border-top: 4px double rgb(35 33 29 / 0.5); }
 
 /* ── 节标题（第X节 · 名称 · 细线收尾） ── */
@@ -127,7 +127,7 @@
 .wr2-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .wr2-cover-ch {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  font-family: var(--font-display); font-size: 34px; font-weight: 900; color: #ecfdf5;
+  font-family: var(--font-display); font-size: 34px; font-weight: 900; color: #fdfcf7;
 }
 /* 书签带：红绸，搭在稿子顶端 */
 .wr2-bookmark {
@@ -146,7 +146,7 @@
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .wr2-tags { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
-.wr2-tag { font-size: 10px; padding: 2px 7px; border: 1px solid var(--c-border); border-radius: 4px; color: var(--c-text-mute); background: var(--c-surface-soft); }
+.wr2-tag { font-size: 11px; padding: 2px 7px; border: 1px solid var(--c-border); border-radius: 4px; color: var(--c-text-mute); background: var(--c-surface-soft); }
 .wr2-inkrow { margin-top: 10px; display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
 .wr2-inkrow b { font-weight: 700; color: var(--c-text-soft); }
 .wr2-inkrow .dot { color: var(--c-border-strong); }

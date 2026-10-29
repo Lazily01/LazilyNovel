@@ -63,7 +63,7 @@ export function AnalysisLayout() {
         <div className="font-display truncate text-sm font-bold text-stone-900">
           {novel?.title ?? "..."}
         </div>
-        <div className="truncate text-[10px] text-stone-400">
+        <div className="truncate text-[11px] text-stone-400">
           {novel ? `${novel.total_chapters} 章 · 设定集` : ""}
         </div>
       </div>

@@ -1147,7 +1147,7 @@ export function GenWizardModal({
                                   <p>{e.synopsis}</p>
                                   <p className="text-emerald-700">钩子：{e.hook}</p>
                                   <p className="text-stone-500">悬念：{e.suspense}</p>
-                                  <p className="text-[10px] text-stone-400">场景 {e.sceneIds?.join('、')} · 角色 {e.characterIds?.join('、')}</p>
+                                  <p className="text-[11px] text-stone-400">场景 {e.sceneIds?.join('、')} · 角色 {e.characterIds?.join('、')}</p>
                                 </div>
                               )}
                             </div>

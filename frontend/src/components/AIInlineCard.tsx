@@ -175,7 +175,7 @@ export function AIInlineCard({
           type="button"
           disabled={!canApply}
           onClick={() => onReplace(ai.text, range)}
-          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500 text-white hover:bg-emerald-600 disabled:bg-stone-200 disabled:text-stone-400 disabled:cursor-not-allowed transition"
+          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500 text-white hover:bg-emerald-600 disabled:bg-stone-200 disabled:text-stone-500 disabled:cursor-not-allowed transition"
         >
           <Check size={12} />
           替换原文

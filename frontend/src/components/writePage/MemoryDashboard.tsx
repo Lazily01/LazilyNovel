@@ -310,7 +310,7 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
 
       {/* 本章未同步只作状态提示：同步消耗 AI 额度，保持手动触发，不抢视觉 */}
       {memoryReady && !currentSynced && chapterId && (
-        <p className="mt-2 flex items-center gap-1.5 text-[10px] leading-4 text-[var(--c-text-mute)]">
+        <p className="mt-2 flex items-center gap-1.5 text-[11px] leading-4 text-[var(--c-text-mute)]">
           {syncState === 'syncing'
             ? <><Loader2 size={10} className="animate-spin" /> 本章记忆同步中 {syncProgress}%</>
             : <>本章记忆尚未同步
@@ -395,10 +395,10 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
           <span className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--c-surface-soft)] text-[var(--c-text-mute)]">
             <Sparkles size={18} />
           </span>
-          <p className="text-[10px] leading-5 text-[var(--c-text-mute)]">
+          <p className="text-[11px] leading-5 text-[var(--c-text-mute)]">
             同步作品记忆后，这里会显示<br />本章人物、有效伏笔与时空环境
           </p>
-          <button onClick={onGoSettings} className="mt-3 inline-flex h-8 items-center rounded-md bg-[var(--c-brand-faint)] px-3 text-[10px] font-semibold text-[var(--c-brand)] transition hover:bg-[var(--c-brand-soft)]">
+          <button onClick={onGoSettings} className="mt-3 inline-flex h-8 items-center rounded-md bg-[var(--c-brand-faint)] px-3 text-[11px] font-semibold text-[var(--c-brand)] transition hover:bg-[var(--c-brand-soft)]">
             去同步作品记忆
           </button>
         </div>
@@ -508,7 +508,7 @@ function MemoryCorrectionSection({ storyId, chapterId, chapterNumber, sourceDige
       >
         <Wrench size={14} className="shrink-0 text-[var(--c-text-mute)]" />
         <h3 className="m-0 text-[11px] font-bold text-[var(--c-text)]">记忆勘误</h3>
-        <span className="ml-auto text-[10px] tabular-nums text-[var(--c-text-mute)]">{total} 条</span>
+        <span className="ml-auto text-[11px] tabular-nums text-[var(--c-text-mute)]">{total} 条</span>
         <ArrowRight size={12} className={`shrink-0 text-[var(--c-text-mute)] transition-transform ${collapsed ? '' : 'rotate-90'}`} />
       </button>
       <p className="mt-1 text-[9px] leading-4 text-[var(--c-text-mute)]">
@@ -521,7 +521,7 @@ function MemoryCorrectionSection({ storyId, chapterId, chapterNumber, sourceDige
               <Loader2 size={14} className="animate-spin" />
             </div>
           ) : total === 0 ? (
-            <p className="py-3 text-center text-[10px] text-[var(--c-text-mute)]">还没有记忆事实，先同步作品</p>
+            <p className="py-3 text-center text-[11px] text-[var(--c-text-mute)]">还没有记忆事实，先同步作品</p>
           ) : (
             <>
               {facts.foreshadowing.map((f) => row('foreshadowing', f))}
@@ -554,7 +554,7 @@ function MemoryCorrectionSection({ storyId, chapterId, chapterNumber, sourceDige
 
 function TextAction({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
   return (
-    <button onClick={onClick} className="mt-2 inline-flex h-7 items-center gap-1 text-[10px] font-semibold text-[var(--c-brand)] transition hover:text-[var(--c-brand-hover)]">
+    <button onClick={onClick} className="mt-2 inline-flex h-7 items-center gap-1 text-[11px] font-semibold text-[var(--c-brand)] transition hover:text-[var(--c-brand-hover)]">
       {children}
       <ArrowRight size={12} />
     </button>

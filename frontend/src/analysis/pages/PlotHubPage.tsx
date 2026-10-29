@@ -203,7 +203,7 @@ export default function PlotHubPage() {
           {modalEvents.evs.map((e, i) => (
             <div key={i} className="border-b border-dashed border-stone-200 py-2.5 last:border-none">
               <p className="text-[13px] leading-relaxed text-stone-700">
-                {e.is_major && <span className="mr-1.5 rounded bg-amber-100 px-1.5 py-px text-[10px] text-amber-700">重大</span>}
+                {e.is_major && <span className="mr-1.5 rounded bg-amber-100 px-1.5 py-px text-[11px] text-amber-700">重大</span>}
                 {e.summary}
               </p>
               <p className="mt-1 text-[11px] text-stone-400">
@@ -263,7 +263,7 @@ export default function PlotHubPage() {
       <div className="grid min-h-0 flex-1 grid-cols-[250px_minmax(0,1fr)_330px] gap-3">
         {/* ═══ 左：伏笔 + 冲突 ═══ */}
         <nav className="wb-card wb-card--scroll flex min-h-0 flex-col" aria-label="线索列表">
-          <p className="wb-flabel shrink-0 px-3 pb-1.5 pt-3">伏笔<span className="float-right text-[10px] text-stone-400">{foreshadows.length} 条</span></p>
+          <p className="wb-flabel shrink-0 px-3 pb-1.5 pt-3">伏笔<span className="float-right text-[11px] text-stone-400">{foreshadows.length} 条</span></p>
           <div className="flex shrink-0 flex-wrap gap-1.5 px-3 pb-2">
             {([["all", "全部"], ["pending", "待回收"], ["paid_off", "已回收"]] as const).map(([v, label]) => (
               <button
@@ -292,7 +292,7 @@ export default function PlotHubPage() {
               >
                 <span className="flex items-center gap-2">
                   <span className={cn("min-w-0 flex-1 truncate text-[13px] font-semibold", selectedFs === f.name ? "text-emerald-700" : "text-stone-800")}>{f.name}</span>
-                  <span className={cn("shrink-0 rounded-full px-2 py-px text-[10px]", f.status === "paid_off" ? "bg-[var(--c-brand-faint)] text-emerald-700" : "bg-amber-100 text-amber-700")}>
+                  <span className={cn("shrink-0 rounded-full px-2 py-px text-[11px]", f.status === "paid_off" ? "bg-[var(--c-brand-faint)] text-emerald-700" : "bg-amber-100 text-amber-700")}>
                     {f.status === "paid_off" ? "已回收" : f.status === "dropped" ? "已废弃" : "待回收"}
                   </span>
                 </span>
@@ -304,7 +304,7 @@ export default function PlotHubPage() {
             {filteredFs.length === 0 && <p className="px-2 py-3 text-xs text-stone-400">没有匹配的伏笔</p>}
           </div>
 
-          <p className="wb-flabel shrink-0 border-t border-dashed border-[var(--c-border)] px-3 pb-1.5 pt-3">一致性冲突<span className="float-right text-[10px] text-stone-400">{conflictList.length} 条</span></p>
+          <p className="wb-flabel shrink-0 border-t border-dashed border-[var(--c-border)] px-3 pb-1.5 pt-3">一致性冲突<span className="float-right text-[11px] text-stone-400">{conflictList.length} 条</span></p>
           <div className="shrink-0 px-3 pb-3">
             {conflictList.length === 0 ? (
               <p className="rounded-lg border border-dashed border-[var(--c-border)] px-3 py-2 text-[11px] leading-relaxed text-stone-400">
@@ -324,7 +324,7 @@ export default function PlotHubPage() {
                       <span className="block truncate text-xs font-semibold text-stone-800">
                         {name}
                         {list.length > 1 && (
-                          <span className="ml-1 text-[10px] font-normal text-stone-400">{list.length} 条</span>
+                          <span className="ml-1 text-[11px] font-normal text-stone-400">{list.length} 条</span>
                         )}
                       </span>
                       <span className="block truncate text-[10.5px] text-stone-400">
@@ -501,7 +501,7 @@ function RidgeChart({ intensity, peaks, arcs, selected, onSelectArc, onOpenChapt
         return (
           <g key={p.ch} className="cursor-pointer" onClick={() => onOpenChapter(p.ch)}>
             <line x1={px} y1={py - 6} x2={px} y2={py - 24} stroke="#a89e86" strokeWidth="1" />
-            <circle cx={px} cy={py - 28} r="3.5" fill="#fdfcf7" stroke="#047857" strokeWidth="1.5" />
+            <circle cx={px} cy={py - 28} r="3.5" fill="#fdfcf7" stroke="#5a3a1e" strokeWidth="1.5" />
             <text x={px} y={py - 34} textAnchor="middle" fontSize="10.5" fill="#524d3f" fontFamily="var(--font-display)">{p.label}</text>
           </g>
         )
@@ -560,9 +560,9 @@ function ChapterStream({ events, highlight, onOpenChapter }: {
         <span className="flex items-center gap-2.5">
           <span className="font-display text-[14px] font-semibold text-stone-900">{hui(ch)}</span>
           <span className="min-w-0 flex-1 truncate font-display text-[13.5px] text-stone-700">{major.summary}</span>
-          {evs.length > 1 && <span className="shrink-0 rounded border border-stone-300 px-1.5 text-[10px] text-stone-500">{evs.length} 件事</span>}
-          {evs[0].emotional_tone && <span className={cn("shrink-0 rounded border px-1.5 text-[10px]", ["紧张","危急"].includes(evs[0].emotional_tone) ? "border-red-300 text-red-700" : "border-amber-300 text-amber-700")}>{evs[0].emotional_tone}</span>}
-          {inHighlight(ch) && <span className="shrink-0 rounded border border-amber-400 px-1.5 text-[10px] text-amber-700">伏笔线内</span>}
+          {evs.length > 1 && <span className="shrink-0 rounded border border-stone-300 px-1.5 text-[11px] text-stone-500">{evs.length} 件事</span>}
+          {evs[0].emotional_tone && <span className={cn("shrink-0 rounded border px-1.5 text-[11px]", ["紧张","危急"].includes(evs[0].emotional_tone) ? "border-red-300 text-red-700" : "border-amber-300 text-amber-700")}>{evs[0].emotional_tone}</span>}
+          {inHighlight(ch) && <span className="shrink-0 rounded border border-amber-400 px-1.5 text-[11px] text-amber-700">伏笔线内</span>}
         </span>
       </button>,
     )

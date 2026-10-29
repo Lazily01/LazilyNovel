@@ -103,7 +103,7 @@ export default function AnalysisBookshelf({ onOpenStory }: Props) {
           </div>
           <div className="ws2-counts">
             <span>
-              <b>{novels.length}</b> 部藏书
+              <b>{novels.length}</b> 部作品
             </span>
             <span className="sep">·</span>
             <span className="done">
@@ -201,7 +201,9 @@ function Spine({
         title={active ? `进入《${novel.title}》` : `抽出《${novel.title}》看看`}
       >
         <span className="ws2-spine-eb">设定集</span>
-        <span className="ws2-spine-t">{novel.title}</span>
+        <span className="ws2-spine-t" title={novel.title}>
+          {novel.title.length > 6 ? `${novel.title.slice(0, 6)}…` : novel.title}
+        </span>
         <span className="ws2-spine-pct">{progress}%</span>
         <span
           className={`ws2-spine-band ${progress >= 100 ? 'full' : ''}`}

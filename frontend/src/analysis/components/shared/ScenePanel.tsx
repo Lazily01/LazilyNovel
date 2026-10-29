@@ -51,7 +51,7 @@ export function SceneCard({
   return (
     <button
       className={cn(
-        "mb-2 w-full rounded-lg border-l-3 border p-3 text-left transition-colors",
+        "mb-2 w-full rounded-lg border-l border p-3 text-left transition-colors",
         borderColor,
         active
           ? "border-r-primary border-y-primary bg-primary/5"
@@ -68,7 +68,7 @@ export function SceneCard({
           <span className="truncate text-sm font-medium">{scene.title}</span>
         </div>
         {scene.time_of_day && (
-          <span className="shrink-0 text-[10px] text-muted-foreground">
+          <span className="shrink-0 text-[11px] text-muted-foreground">
             {scene.time_of_day === "早" ? "晨" :
              scene.time_of_day === "午" ? "午" :
              scene.time_of_day === "晚" ? "暮" :
@@ -133,20 +133,20 @@ export function SceneCard({
       <div className="mt-1.5 flex flex-wrap gap-1.5">
         {scene.event_type && (
           <span className={cn(
-            "rounded px-1 py-0.5 text-[10px]",
+            "rounded px-1 py-0.5 text-[11px]",
             EVENT_TYPE_STYLES[scene.event_type] ?? "bg-muted text-muted-foreground",
           )}>
             {scene.event_type}
           </span>
         )}
         {scene.dialogue_count > 0 && (
-          <span className="rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+          <span className="rounded bg-muted px-1 py-0.5 text-[11px] text-muted-foreground">
             {scene.dialogue_count} 对话
           </span>
         )}
         {scene.emotional_tone && scene.emotional_tone !== "平静" && (
           <span className={cn(
-            "rounded px-1 py-0.5 text-[10px]",
+            "rounded px-1 py-0.5 text-[11px]",
             TONE_STYLES[scene.emotional_tone] ?? "bg-muted text-muted-foreground",
           )}>
             {scene.emotional_tone}
@@ -256,7 +256,7 @@ export function ScenePanel({
                     <button
                       key={tone}
                       className={cn(
-                        "rounded px-1.5 py-0.5 text-[10px] transition-colors",
+                        "rounded px-1.5 py-0.5 text-[11px] transition-colors",
                         filterTone === tone
                           ? TONE_STYLES[tone] ?? "bg-primary text-primary-foreground"
                           : "bg-muted text-muted-foreground hover:bg-accent",

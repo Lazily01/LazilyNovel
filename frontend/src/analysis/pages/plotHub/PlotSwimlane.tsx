@@ -140,7 +140,7 @@ export default function PlotSwimlane({ events, swimlanes, span, onOpenEvent }: {
     <div className="flex h-full flex-col">
       {/* 筛选工具栏 */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--c-border)] px-4 py-2">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">类型</span>
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">类型</span>
         <button
           onClick={() => setTypeFilter(null)}
           className={cn("rounded-full border px-2.5 py-0.5 text-[11px] transition",
@@ -158,7 +158,7 @@ export default function PlotSwimlane({ events, swimlanes, span, onOpenEvent }: {
           </button>
         ))}
         <span className="h-4 w-px bg-[var(--c-border)]" />
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">重要度</span>
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">重要度</span>
         {([["all", "全部"], ["mid", "中+"], ["high", "仅高"]] as const).map(([v, label]) => (
           <button
             key={v}
@@ -196,12 +196,12 @@ export default function PlotSwimlane({ events, swimlanes, span, onOpenEvent }: {
                   <input type="checkbox" checked={on} onChange={() => toggleChar(c.name)} className="h-3.5 w-3.5 accent-emerald-600" />
                   <span className="size-2 shrink-0 rounded-full" style={{ background: typeColor.get(c.name.slice(0, 1)) ?? "#6b7280", opacity: 0.8 }} />
                   <span className={cn("flex-1 truncate", on ? "font-medium text-stone-800" : "text-stone-500")}>{c.name}</span>
-                  <span className="text-[10px] tabular-nums text-stone-400">{c.count}</span>
+                  <span className="text-[11px] tabular-nums text-stone-400">{c.count}</span>
                 </label>
               )
             })}
           </div>
-          <div className="border-t border-[var(--c-border)] px-2.5 py-1.5 text-[10px] text-stone-400">
+          <div className="border-t border-[var(--c-border)] px-2.5 py-1.5 text-[11px] text-stone-400">
             已选 {chars.length} / 共 {charList.length}
             <div className="mt-1 flex gap-2">
               <button className="text-emerald-700 hover:underline" onClick={() => setSelectedChars(charList.slice(0, 10).map((c) => c.name))}>选前10</button>
@@ -216,8 +216,8 @@ export default function PlotSwimlane({ events, swimlanes, span, onOpenEvent }: {
             <button onClick={() => zoomBy(1.25)} className="rounded border border-[var(--c-border)] px-2 py-0.5 text-xs hover:bg-[var(--c-surface-soft)]" title="放大">＋</button>
             <button onClick={() => zoomBy(0.8)} className="rounded border border-[var(--c-border)] px-2 py-0.5 text-xs hover:bg-[var(--c-surface-soft)]" title="缩小">－</button>
             <button onClick={() => { setZoomK(1); setZoomTx(0) }} className="rounded border border-[var(--c-border)] px-2 py-0.5 text-xs hover:bg-[var(--c-surface-soft)]" title="重置">1:1</button>
-            <span className="ml-1 text-[10px] text-stone-400">{Math.round(zoomK * 100)}%</span>
-            <span className="ml-auto text-[10px] text-stone-400">左侧颜色=角色 · 节点颜色=事件类型 · 大小=重要度 · 滚轮缩放</span>
+            <span className="ml-1 text-[11px] text-stone-400">{Math.round(zoomK * 100)}%</span>
+            <span className="ml-auto text-[11px] text-stone-400">左侧颜色=角色 · 节点颜色=事件类型 · 大小=重要度 · 滚轮缩放</span>
           </div>
           <div
             className="min-h-0 flex-1 overflow-auto"

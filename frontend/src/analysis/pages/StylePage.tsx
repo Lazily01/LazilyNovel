@@ -50,7 +50,7 @@ export default function StylePage() {
               <p className="mt-2 max-w-lg text-sm leading-7 text-stone-500">系统会采样开篇、中段和后段章节，归纳 6 项写作特征，并列出仿写时需要避开的表达习惯。</p>
             </div>
             <div className="border-t border-stone-300 bg-white/50 p-6 sm:border-l sm:border-t-0">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-stone-400">将生成</div>
+              <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-stone-400">将生成</div>
               <ul className="mt-3 space-y-2 text-xs text-stone-600">
                 <li>语调与叙事视角</li>
                 <li>句式与推进节奏</li>

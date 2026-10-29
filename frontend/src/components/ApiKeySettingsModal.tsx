@@ -393,7 +393,7 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
 
   const renderResult = (res?: string) => {
     if (!res) {
-      return <span className="inline-flex items-center text-[11px] text-[#a49d8c] bg-stone-100/70 px-2 py-0.5 rounded">未测试</span>;
+      return <span className="inline-flex items-center text-[11px] text-[#6b6557] bg-stone-100 px-2 py-0.5 rounded">未测试</span>;
     }
     if (res === '测试中…') {
       return (
@@ -508,7 +508,7 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1 mb-0.5">
                         <span className="font-semibold text-xs">{d.name}</span>
-                        <span className="text-[10px] font-mono opacity-80">{d.latency_ms}ms</span>
+                        <span className="text-[11px] font-mono opacity-80">{d.latency_ms}ms</span>
                       </div>
                       <p className="text-[11px] opacity-90 break-all">{d.detail}</p>
                     </div>
@@ -1011,7 +1011,7 @@ function ThinkingPreference() {
         </span>
         <div className="flex items-center gap-1.5">
           {value !== null && (
-            <span className="text-[10px] font-medium text-stone-500 bg-stone-100 border border-stone-200/60 px-1.5 py-0.5 rounded">
+            <span className="text-[11px] font-medium text-stone-500 bg-stone-100 border border-stone-200/60 px-1.5 py-0.5 rounded">
               {labels[value] ?? '自定义'}
             </span>
           )}

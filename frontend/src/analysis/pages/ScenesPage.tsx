@@ -160,7 +160,7 @@ export default function ScenesPage() {
       {/* 页头：eyebrow + 衬线标题 + 章节选择 */}
       <div className="flex shrink-0 items-end justify-between gap-3 border-b border-stone-100 px-5 py-3.5">
         <div>
-          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
             工具 · 场景
           </div>
           <h1 className="font-display mt-0.5 text-lg font-bold text-stone-900">剧本场景</h1>

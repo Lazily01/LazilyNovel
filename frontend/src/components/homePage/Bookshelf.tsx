@@ -79,7 +79,7 @@ export function Bookshelf({
         <span className="ic">
           <Plus size={15} />
         </span>
-        开一份新案卷
+        新建作品
       </button>
     </div>
   );

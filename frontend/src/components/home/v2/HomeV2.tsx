@@ -466,7 +466,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
         {/* 顶部状态带 */}
         <header className="wb-top-ribbon">
           <span className="wb-breadcrumb-tag">我的创作空间 / 工作台</span>
-          {stories.length > 0 && (
+          {((todayWordCount ?? 0) > 0 || (streakDays ?? 0) > 0) && (
           <div className="wb-stats-group">
             <div className="wb-stat-pill">
               <span className="wb-stat-val">
@@ -779,7 +779,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                         {typeof act.progress === 'number' ? (
                           <span className="wb-side-task-pct">{act.progress}%</span>
                         ) : act.time ? (
-                          <span className="text-[10px] text-[#746c63]">{act.time}</span>
+                          <span className="text-[11px] text-[#746c63]">{act.time}</span>
                         ) : null}
                       </div>
                       <p className="wb-side-task-desc">{act.desc}</p>
@@ -902,7 +902,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                     {typeof act.progress === 'number' ? (
                       <span className="wb-side-task-pct">{act.progress}%</span>
                     ) : act.time ? (
-                      <span className="text-[10px] text-[#746c63]">{act.time}</span>
+                      <span className="text-[11px] text-[#746c63]">{act.time}</span>
                     ) : null}
                   </div>
                   <p className="wb-side-task-desc">{act.desc}</p>

@@ -29,7 +29,7 @@ export const editorExtensions = [
     orderedList: { HTMLAttributes: { class: 'list-decimal pl-6' } },
     blockquote: {
       HTMLAttributes: {
-        class: 'border-l-4 border-emerald-300 pl-4 text-stone-600 italic',
+        class: 'border-l-2 border-emerald-300 pl-4 text-stone-600 italic',
       },
     },
     code: { HTMLAttributes: { class: 'bg-stone-100 px-1.5 py-0.5 rounded text-[0.92em]' } },

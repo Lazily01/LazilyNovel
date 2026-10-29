@@ -557,7 +557,7 @@ function TreeRow({ loc, depth, hasChildren, isOpen, selected, onSelect, onToggle
       </span>
       <span className={cn("min-w-0 flex-1 truncate", selected ? "text-emerald-700" : "text-stone-800")}>{loc.name}</span>
       {loc.tier && (
-        <span className="shrink-0 text-[10px] text-stone-400">{tierLabel(loc.tier)}</span>
+        <span className="shrink-0 text-[11px] text-stone-400">{tierLabel(loc.tier)}</span>
       )}
     </button>
   )

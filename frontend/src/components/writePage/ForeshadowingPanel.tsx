@@ -115,11 +115,11 @@ export default function ForeshadowingPanel({ storyId }: Props) {
       {bpFs.length > 0 && (
         <div className="rounded-lg border border-emerald-200/70 bg-emerald-50/40 p-3">
           <p className="text-[11px] font-semibold text-stone-600">大纲规划 · {bpFs.length} 条</p>
-          <p className="mt-0.5 text-[10px] text-stone-400">作者埋收计划，手动状态会同步到这里</p>
+          <p className="mt-0.5 text-[11px] text-stone-400">作者埋收计划，手动状态会同步到这里</p>
           <div className="mt-2 max-h-64 space-y-1.5 overflow-y-auto">
             {bpFs.map((f, i) => (
               <div key={i} className="flex items-start gap-2">
-                <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${
                   f.status === 'resolved'
                     ? 'bg-emerald-100 text-emerald-700'
                     : f.status === 'live' || f.status === 'active'
@@ -130,7 +130,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-xs font-medium text-stone-700">{f.seed}</span>
-                  <span className="block truncate text-[10px] text-stone-400">
+                  <span className="block truncate text-[11px] text-stone-400">
                     {f.setup_chapter ? `第${f.setup_chapter}章埋` : '埋设待定'}
                     {' · '}
                     {f.payoff_chapter ? `第${f.payoff_chapter}章收` : '回收待定'}
@@ -179,7 +179,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
                       key={s}
                       type="button"
                       onClick={() => handleStatusChange(item.uuid, s)}
-                      className={`text-[10px] px-1.5 py-0.5 rounded ${
+                      className={`text-[11px] px-1.5 py-0.5 rounded ${
                         s === item.latest_status
                           ? 'ring-1 ring-emerald-400 bg-emerald-50 text-emerald-700'
                           : 'bg-stone-100 text-stone-500 hover:bg-stone-200'
@@ -191,13 +191,13 @@ export default function ForeshadowingPanel({ storyId }: Props) {
                   <button
                     type="button"
                     onClick={() => setEditingUuid(null)}
-                    className="text-[10px] text-stone-400 hover:text-stone-600 ml-1"
+                    className="text-[11px] text-stone-400 hover:text-stone-600 ml-1"
                   >
                     取消
                   </button>
                 </div>
               ) : (
-                <span className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${meta.color} ${meta.bg}`}>
+                <span className={`text-[11px] px-1.5 py-0.5 rounded shrink-0 ${meta.color} ${meta.bg}`}>
                   {meta.label}
                 </span>
               )}
@@ -214,7 +214,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
                 <button
                   type="button"
                   onClick={() => toggleExpand(item.uuid)}
-                  className="flex items-center gap-1 text-[10px] text-stone-400 hover:text-stone-600"
+                  className="flex items-center gap-1 text-[11px] text-stone-400 hover:text-stone-600"
                 >
                   {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                   状态转移记录 ({item.transitions.length})
@@ -222,7 +222,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
                 {isExpanded && (
                   <div className="mt-1.5 space-y-1 max-h-32 overflow-y-auto">
                     {item.transitions.map(t => (
-                      <div key={t.id} className="text-[10px] text-stone-500 flex items-start gap-1.5">
+                      <div key={t.id} className="text-[11px] text-stone-500 flex items-start gap-1.5">
                         <span className={`shrink-0 ${STATUS_META[t.old_status]?.color || 'text-stone-400'}`}>
                           {STATUS_META[t.old_status]?.label || t.old_status}
                         </span>
@@ -246,7 +246,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
               <button
                 type="button"
                 onClick={() => setEditingUuid(item.uuid)}
-                className="text-[10px] text-stone-400 hover:text-emerald-600 flex items-center gap-0.5"
+                className="text-[11px] text-stone-400 hover:text-emerald-600 flex items-center gap-0.5"
               >
                 <Pencil size={10} />
                 手动修改状态

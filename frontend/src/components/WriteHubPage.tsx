@@ -32,21 +32,21 @@ const SHEETS: Array<{
     glyph: '長',
     title: '长篇写作',
     desc: '带卷章结构与作品记忆，适合连载长篇',
-    go: '开一份长篇稿',
+    go: '新建长篇',
   },
   {
     mode: 'short',
     glyph: '短',
     title: '短篇写作',
     desc: '轻量写作，一次成稿，适合短篇与随笔',
-    go: '开一份短篇稿',
+    go: '新建短篇',
   },
   {
     mode: 'script',
     glyph: '劇',
     title: '短剧写作',
     desc: '从点子到成剧：骨架五件套 + 逐集写短剧，爽点节奏有质量门把关',
-    go: '立一部新短剧',
+    go: '新建短剧',
   },
 ];
 
@@ -83,11 +83,11 @@ export default function WriteHubPage({ onSelectStory, onOpenGenWrite }: Props) {
             <div className="wr2-mast-r">
               <div className="wr2-tally">
                 <div className="v">{shelf.stories.length}</div>
-                <div className="k">案卷在桌</div>
+                <div className="k">作品数</div>
               </div>
               <div className="wr2-tally">
                 <div className="v">{formatWords(totalWords)}</div>
-                <div className="k">累计墨迹</div>
+                <div className="k">总字数</div>
               </div>
               <button onClick={shelf.openImport} className="hv2-ghost text-xs">
                 <Upload size={13} /> 导入长篇
@@ -136,7 +136,7 @@ export default function WriteHubPage({ onSelectStory, onOpenGenWrite }: Props) {
             {/* 第二节 · 桌上案卷 */}
             <div className="wr2-cap">
               <span className="no">贰</span>
-              <span className="t">案头稿</span>
+              <span className="t">作品列表</span>
               <span className="meta">{shelf.stories.length} 部作品</span>
               <span className="ln" />
               <button onClick={() => shelf.openNew()} className="hv2-ghost text-xs">

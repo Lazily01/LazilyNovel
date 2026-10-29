@@ -14,13 +14,13 @@
 /* 左右分栏 */
 .bp-modal-card .split { display: grid; grid-template-columns: 178px 1fr; min-height: 520px; }
 .bp-modal-card .side { border-right: 1px solid var(--c-border); background: var(--c-surface-soft); padding: 10px 8px; }
-.bp-modal-card .group-label { font-size: 10px; font-weight: 600; letter-spacing: .12em; color: var(--c-text-mute); padding: 6px 12px 8px; }
+.bp-modal-card .group-label { font-size: 11px; font-weight: 600; letter-spacing: .12em; color: var(--c-text-mute); padding: 6px 12px 8px; }
 .bp-modal-card .nav-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 12px; border: none; background: transparent; border-radius: 9px; font-size: 12.5px; color: var(--c-text-soft); cursor: pointer; letter-spacing: .02em; text-align: left; }
 .bp-modal-card .nav-item svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--c-text-mute); }
 .bp-modal-card .nav-item:hover { background: rgb(35 33 29/.05); color: var(--c-text); }
 .bp-modal-card .nav-item.on { background: var(--popup-accent-soft); color: var(--c-text); font-weight: 600; box-shadow: 0 1px 3px rgb(35 33 29/.08); }
 .bp-modal-card .nav-item.on svg { color: var(--c-text); }
-.bp-modal-card .nav-item .count { margin-left: auto; font-size: 10px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
+.bp-modal-card .nav-item .count { margin-left: auto; font-size: 11px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
 .bp-modal-card .nav-item.on .count { color: var(--popup-accent); font-weight: 700; }
 .bp-modal-card .content { padding: 22px 26px 26px; overflow-y: auto; max-height: 600px; }
 
@@ -38,7 +38,7 @@
 .bp-modal-card .bp-flow-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
 .bp-modal-card .bp-flow-vol { font-family: var(--font-display); font-size: 13px; font-weight: 600; letter-spacing: .04em; }
 .bp-modal-card .bp-flow-range { font-size: 11px; color: var(--c-text-mute); }
-.bp-modal-card .bp-flow-hint { margin-left: auto; font-size: 10px; color: var(--c-text-mute); letter-spacing: .06em; }
+.bp-modal-card .bp-flow-hint { margin-left: auto; font-size: 11px; color: var(--c-text-mute); letter-spacing: .06em; }
 .bp-modal-card .bp-flow-row { display: flex; align-items: stretch; overflow-x: auto; padding: 8px 2px 6px; }
 .bp-modal-card .bp-flow-step { display: flex; align-items: center; flex: none; }
 .bp-modal-card .bp-flow-arrow { flex: none; width: 34px; position: relative; align-self: center; height: 20px; }
@@ -46,7 +46,7 @@
 .bp-modal-card .bp-flow-arrow::after { content: ''; position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border: 5px solid transparent; border-left-color: var(--c-border-strong); }
 .bp-modal-card .bp-flow-box { width: 158px; border: 1.5px solid var(--c-border-strong); border-radius: 12px; background: var(--c-surface); padding: 11px 12px 9px; cursor: pointer; transition: all .15s ease; flex: none; text-align: left; }
 .bp-modal-card .bp-flow-box:hover { border-color: var(--c-brand); box-shadow: 0 2px 12px color-mix(in srgb, var(--c-brand) 14%, transparent); transform: translateY(-2px); }
-.bp-modal-card .bp-flow-box .num { font-size: 10px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; }
+.bp-modal-card .bp-flow-box .num { font-size: 11px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; }
 .bp-modal-card .bp-flow-box .name { font-family: var(--font-display); font-size: 14px; font-weight: 600; margin-top: 4px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bp-modal-card .bp-flow-box .sum { font-size: 10.5px; color: var(--c-text-soft); margin-top: 6px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .bp-modal-card .bp-flow-box .tag { display: inline-block; margin-top: 8px; font-size: 9px; letter-spacing: .06em; padding: 2px 7px; border-radius: 999px; }
@@ -69,7 +69,7 @@
 .bp-modal-card .bp-brief-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--c-border); background: var(--c-surface-soft); }
 .bp-modal-card .bp-brief-head svg { color: var(--c-text-soft); }
 .bp-modal-card .bp-brief-title { font-family: var(--font-display); font-size: 13px; font-weight: 600; }
-.bp-modal-card .bp-brief-sub { font-size: 10px; color: var(--c-text-mute); letter-spacing: .06em; }
+.bp-modal-card .bp-brief-sub { font-size: 11px; color: var(--c-text-mute); letter-spacing: .06em; }
 .bp-modal-card .bp-brief-close { margin-left: auto; width: 22px; height: 22px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: var(--c-text-mute); background: none; border: none; cursor: pointer; }
 .bp-modal-card .bp-brief-close:hover { background: var(--c-border); color: var(--c-text); }
 .bp-modal-card .bp-brief-body { padding: 12px 14px; max-height: 300px; overflow-y: auto; }
@@ -98,7 +98,7 @@
 .bp-modal-card .plan-table td { padding: 10px 10px; font-size: 12px; border-bottom: 1px solid var(--c-border); vertical-align: top; line-height: 1.7; color: var(--c-text-soft); }
 .bp-modal-card .plan-table tr:last-child td { border-bottom: none; }
 .bp-modal-card .vol-name { font-family: var(--font-display); font-size: 13px; font-weight: 600; color: var(--c-text); letter-spacing: .02em; white-space: nowrap; }
-.bp-modal-card .badge { display: inline-block; font-size: 10px; padding: 1px 7px; border-radius: 999px; letter-spacing: .05em; vertical-align: middle; margin-top: 3px; }
+.bp-modal-card .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; letter-spacing: .05em; vertical-align: middle; margin-top: 3px; }
 .bp-modal-card .badge-done { background: var(--c-brand-soft); color: var(--c-brand-hover); }
 .bp-modal-card .badge-cur { background: var(--c-text); color: var(--c-surface); }
 .bp-modal-card .badge-future { border: 1px solid var(--c-border-strong); color: var(--c-text-mute); }
@@ -129,7 +129,7 @@
 .bp-modal-card .premise { padding: 16px 18px; border-radius: 12px; background: var(--c-surface-soft); border: 1px solid var(--c-border); font-family: var(--font-display); font-size: 14.5px; line-height: 2; letter-spacing: .02em; color: var(--c-text); }
 .bp-modal-card .mysteries { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .bp-modal-card .mystery { display: flex; gap: 10px; font-size: 13px; line-height: 1.8; color: var(--c-text-soft); }
-.bp-modal-card .mystery .idx { flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--c-border-strong); color: var(--c-text-mute); font-size: 10px; display: grid; place-items: center; margin-top: 2px; }
+.bp-modal-card .mystery .idx { flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--c-border-strong); color: var(--c-text-mute); font-size: 11px; display: grid; place-items: center; margin-top: 2px; }
 .bp-modal-card .mystery .plan { color: var(--c-text-mute); font-size: 11.5px; }
 
 /* 规则 */
@@ -145,7 +145,7 @@
 .bp-modal-card .char .evo { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 11px; flex-wrap: wrap; }
 .bp-modal-card .char .step { padding: 2px 8px; border-radius: 999px; background: var(--c-surface-soft); border: 1px solid var(--c-border); color: var(--c-text-mute); }
 .bp-modal-card .char .step.cur { border-color: var(--c-brand-soft); background: var(--c-brand-faint); color: var(--c-brand-hover); font-weight: 600; }
-.bp-modal-card .char .arrow { color: var(--c-text-mute); font-size: 10px; }
+.bp-modal-card .char .arrow { color: var(--c-text-mute); font-size: 11px; }
 .bp-modal-card .char .state { margin-top: 6px; font-size: 12px; line-height: 1.75; color: var(--c-text-soft); }
 .bp-modal-card .char .meta-row { margin-top: 6px; display: flex; gap: 14px; font-size: 11.5px; color: var(--c-text-mute); }
 .bp-modal-card .char .meta-row b { color: var(--c-text-soft); font-weight: 600; }
@@ -155,7 +155,7 @@
 /* 能力 */
 .bp-modal-card .ability { padding: 14px 16px; border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface); }
 .bp-modal-card .ability .name { font-family: var(--font-display); font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; color: var(--c-text); }
-.bp-modal-card .ability .name .tag { font-size: 10px; font-weight: 600; color: var(--c-brand-hover); border: 1px solid var(--c-brand-soft); background: var(--c-brand-faint); padding: 1px 7px; border-radius: 999px; }
+.bp-modal-card .ability .name .tag { font-size: 11px; font-weight: 600; color: var(--c-brand-hover); border: 1px solid var(--c-brand-soft); background: var(--c-brand-faint); padding: 1px 7px; border-radius: 999px; }
 .bp-modal-card .ability .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 .bp-modal-card .ability .cell { padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 9px; background: var(--c-surface-soft); }
 .bp-modal-card .ability .cell .label { font-size: 10.5px; color: var(--c-text-mute); letter-spacing: .08em; margin-bottom: 3px; }
@@ -176,7 +176,7 @@
 .bp-modal-card .sensory { border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface-soft); padding: 12px 16px; }
 .bp-modal-card .sensory .label { font-size: 10.5px; color: var(--c-text-mute); letter-spacing: .08em; margin-bottom: 6px; }
 .bp-modal-card .sensory .item { font-size: 12px; line-height: 1.85; color: var(--c-text-soft); }
-.bp-modal-card .sensory .item::before { content: '◈'; color: var(--c-text-mute); margin-right: 8px; font-size: 10px; }
+.bp-modal-card .sensory .item::before { content: '◈'; color: var(--c-text-mute); margin-right: 8px; font-size: 11px; }
 
 /* 空态 */
 .bp-modal-card .empty { padding: 16px 18px; border: 1.5px dashed var(--c-border-strong); border-radius: 12px; font-size: 12.5px; color: var(--c-text-mute); line-height: 1.8; }

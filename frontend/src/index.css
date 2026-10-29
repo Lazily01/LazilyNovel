@@ -32,6 +32,25 @@
   --color-stone-800: #35322a;
   --color-stone-900: #23211d;
   --color-stone-950: #16140f;
+  /* ── 品牌收敛：emerald 工具类整体映射为木棕，全站主色只剩一套 ── */
+  --color-emerald-50: #faf6ec;
+  --color-emerald-100: #f3ede0;
+  --color-emerald-200: #e7dfcc;
+  --color-emerald-300: #d6cbb2;
+  --color-emerald-400: #b99a76;
+  --color-emerald-500: #8a5a32;
+  --color-emerald-600: #754a28;
+  --color-emerald-700: #623d20;
+  --color-emerald-800: #4e301a;
+  --color-emerald-900: #3d2514;
+  --color-emerald-950: #241509;
+  /* ── 成功 / 已同步：唯一保留的绿色语义 ── */
+  --color-success-50: #ecfdf5;
+  --color-success-100: #d1fae5;
+  --color-success-200: #a7f3d0;
+  --color-success-500: #10b981;
+  --color-success-600: #059669;
+  --color-success-700: #047857;
   /* ── 字体双轨 ── */
   --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
   --font-sans: 'PingFang SC', 'HarmonyOS Sans', 'Inter', system-ui, -apple-system, sans-serif;
@@ -163,13 +182,19 @@
   /* 文本（墨色） */
   --c-text: #23211d;
   --c-text-soft: #6b6557;
-  --c-text-mute: #a49d8c;
+  --c-text-mute: #7a7165;
 
-  /* 品牌 */
-  --c-brand: #10b981;
-  --c-brand-hover: #059669;
-  --c-brand-soft: #d1fae5;
-  --c-brand-faint: #ecfdf5;
+  /* 品牌（木棕：全站唯一主色） */
+  --c-brand: #8a5a32;
+  --c-brand-hover: #6f4726;
+  --c-brand-soft: #e9dcc9;
+  --c-brand-faint: #f6efe4;
+
+  /* 成功 / 已同步（唯一保留的绿色语义） */
+  --c-success: #10b981;
+  --c-success-hover: #059669;
+  --c-success-soft: #d1fae5;
+  --c-success-faint: #ecfdf5;
 
   /* 品牌辅助（睡熊奶茶棕：logo/情感点缀，非功能操作色） */
   --c-brand-brown: #8a5a32;
@@ -231,7 +256,7 @@ h1, h2, h3, h4 {
 }
 
 ::selection {
-  background: rgba(16, 185, 129, 0.2);
+  background: rgba(138, 90, 50, 0.2);
   color: #18181b;
 }
 
@@ -269,12 +294,12 @@ h1, h2, h3, h4 {
   border-radius: 8px;
   font-weight: 500;
   transition: background 140ms ease, box-shadow 140ms ease;
-  box-shadow: 0 1px 2px rgba(16, 185, 129, 0.16);
+  box-shadow: 0 1px 2px rgba(138, 90, 50, 0.16);
 }
 
 .brand-button:hover {
   background: var(--c-brand-hover);
-  box-shadow: 0 2px 6px rgba(16, 185, 129, 0.22);
+  box-shadow: 0 2px 6px rgba(138, 90, 50, 0.22);
 }
 
 @utility ghost-button {
@@ -463,7 +488,7 @@ h1, h2, h3, h4 {
   background: rgba(0, 0, 0, 0.02);
 }
 .chat-markdown a {
-  color: #059669;
+  color: var(--c-brand);
   text-decoration: underline;
 }
 .chat-markdown hr {
@@ -482,30 +507,8 @@ h1, h2, h3, h4 {
   padding: 4px 8px;
 }
 
-/* ─── 写作页 AI 助手：独立的安静工作台配色 ─── */
+/* 写作页 AI 助手沿用全局纸张 token，不再单独定义一套冷绿配色。 */
 .assistant-shell {
-  --c-bg: #f3f5f4;
-  --c-surface: #ffffff;
-  --c-surface-soft: #f7f8f7;
-  --c-border: #e3e7e4;
-  --c-border-strong: #d3dad6;
-  --c-text: #202422;
-  --c-text-soft: #626965;
-  --c-text-mute: #909792;
-  --c-brand: #087a5b;
-  --c-brand-hover: #056347;
-  --c-brand-soft: #d9f2e8;
-  --c-brand-faint: #edf8f4;
-  --color-stone-50: #f7f8f7;
-  --color-stone-100: #f0f2f1;
-  --color-stone-200: #e3e7e4;
-  --color-stone-300: #d3dad6;
-  --color-stone-400: #909792;
-  --color-stone-500: #737a76;
-  --color-stone-600: #626965;
-  --color-stone-700: #454b47;
-  --color-stone-800: #303532;
-  --color-stone-900: #202422;
   color: var(--c-text);
 }
 
@@ -662,7 +665,7 @@ h1, h2, h3, h4 {
   --skin-text-mute: var(--c-text-mute);
   --skin-placeholder: var(--c-text-mute);
   --skin-quote-border: var(--c-brand);
-  --skin-quote-bg: rgba(16, 185, 129, 0.04);
+  --skin-quote-bg: rgba(138, 90, 50, 0.04);
   --skin-code-bg: var(--c-surface-soft);
 }
 
@@ -758,8 +761,8 @@ h1, h2, h3, h4 {
 .prose-write blockquote {
   margin: 1em 0;
   padding: 0.4em 0 0.4em 1em;
-  border-left: 3px solid #10b981;
-  background: rgba(16, 185, 129, 0.04);
+  border-left: 2px solid var(--c-border-strong);
+  background: rgba(114, 80, 57, 0.04);
   color: #52525b;
   font-style: normal;
   border-radius: 0 6px 6px 0;
@@ -802,7 +805,7 @@ h1, h2, h3, h4 {
 
 /* 选中文字高亮（写作模式专用） */
 .prose-write ::selection {
-  background: rgba(16, 185, 129, 0.18);
+  background: rgba(138, 90, 50, 0.18);
   color: #18181b;
 }
 

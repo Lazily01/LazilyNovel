@@ -188,7 +188,7 @@ export default function EncyclopediaPage() {
       {/* 页头 */}
       <header className="mb-4 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-600">设定集 · 百科</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-600">设定集 · 百科</p>
           <h1 className="mt-0.5 font-display text-2xl font-bold text-stone-900">百科</h1>
           <p className="mt-1 max-w-[65ch] text-[13px] text-stone-500">这本书里的每个人、每个地方、每件东西，逐章整理成档案。出场越多的越靠前，点击查看档案。</p>
         </div>
@@ -214,19 +214,19 @@ export default function EncyclopediaPage() {
             </button>
             {showTagDd && (
               <div className="absolute right-0 top-full z-30 mt-1.5 w-60 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] p-2 shadow-xl">
-                <p className="px-2 pb-1.5 pt-1 text-[10px] tracking-wider text-stone-400">自动标签 · 按条目数</p>
+                <p className="px-2 pb-1.5 pt-1 text-[11px] tracking-wider text-stone-400">自动标签 · 按条目数</p>
                 {tagList.high.map(([c, n]) => (
                   <button
                     key={c}
                     onClick={() => { setSearch(c); setShowTagDd(false) }}
                     className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-stone-600 hover:bg-[var(--c-surface-soft)]"
                   >
-                    {c}<span className="ml-auto text-[10px] text-stone-400">{n}</span>
+                    {c}<span className="ml-auto text-[11px] text-stone-400">{n}</span>
                   </button>
                 ))}
                 {tagList.low.length > 0 && (
                   <>
-                    <p className="px-2 pb-1 pt-2 text-[10px] text-stone-300">低频标签（自动归并）</p>
+                    <p className="px-2 pb-1 pt-2 text-[11px] text-stone-300">低频标签（自动归并）</p>
                     <p className="px-2 text-[11px] text-stone-400">{tagList.low.map(([c]) => c).join("、")}</p>
                   </>
                 )}
@@ -243,7 +243,7 @@ export default function EncyclopediaPage() {
           </button>
           <div className="text-right">
             <p className="font-display text-[26px] font-semibold leading-none text-stone-900">{entries.length}</p>
-            <p className="text-[10px] text-stone-400">条目总数</p>
+            <p className="text-[11px] text-stone-400">条目总数</p>
           </div>
         </div>
       </header>
@@ -261,7 +261,7 @@ export default function EncyclopediaPage() {
                 on ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)] text-emerald-700 font-medium" : "border-[var(--c-border)] bg-[var(--c-surface)] text-stone-500 hover:border-[var(--c-text-faint)]")}
             >
               {meta && <span className="size-[7px] rounded-full" style={{ background: meta.color }} />}
-              {label}<span className="text-[10px] opacity-70">{catCount[v] ?? 0}</span>
+              {label}<span className="text-[11px] opacity-70">{catCount[v] ?? 0}</span>
             </button>
           )
         })}
@@ -271,7 +271,7 @@ export default function EncyclopediaPage() {
           className={cn("inline-flex items-center gap-1.5 rounded-full border border-dashed px-3 py-1 text-xs transition",
             cat === "overrides" ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)] text-emerald-700 font-medium" : "border-[var(--c-border)] bg-[var(--c-surface)] text-stone-500 hover:border-[var(--c-text-faint)]")}
         >
-          我的修正<span className="text-[10px] opacity-70">{overrides.length}</span>
+          我的修正<span className="text-[11px] opacity-70">{overrides.length}</span>
         </button>
       </div>
 
@@ -385,8 +385,8 @@ function EntryCard({ e, featured, onOpen }: {
         <span className="flex items-center gap-2">
           <span className="size-2 rounded-full" style={{ background: meta?.color }} />
           <span className="min-w-0 flex-1 truncate font-display text-[15px] font-semibold text-stone-900">{e.name}</span>
-          <span className="rounded-full bg-[var(--c-brand-faint)] px-2 py-px text-[10px] font-medium text-emerald-700">主要</span>
-          <span className="shrink-0 rounded-full bg-[var(--c-surface-soft)] px-2 py-px text-[10px] text-stone-500">{meta?.label ?? e.type}</span>
+          <span className="rounded-full bg-[var(--c-brand-faint)] px-2 py-px text-[11px] font-medium text-emerald-700">主要</span>
+          <span className="shrink-0 rounded-full bg-[var(--c-surface-soft)] px-2 py-px text-[11px] text-stone-500">{meta?.label ?? e.type}</span>
         </span>
         <span className="mt-1 block truncate text-xs text-stone-500">{e.definition || "暂无描述"}</span>
         <span className="mt-2 flex gap-3 text-[10.5px] text-stone-400">
@@ -405,10 +405,10 @@ function EntryCard({ e, featured, onOpen }: {
       <span className="flex items-center gap-2">
         <span className="size-[7px] shrink-0 rounded-full" style={{ background: meta?.color ?? "#a8a29e" }} />
         <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-stone-800">{e.name}</span>
-        <span className="shrink-0 rounded-full bg-[var(--c-surface-soft)] px-2 py-px text-[10px] text-stone-500">{meta?.label ?? e.type}</span>
+        <span className="shrink-0 rounded-full bg-[var(--c-surface-soft)] px-2 py-px text-[11px] text-stone-500">{meta?.label ?? e.type}</span>
       </span>
       <span className="mt-1 block truncate text-[11.5px] text-stone-500">{e.definition || "暂无描述"}</span>
-      <span className="mt-1.5 flex gap-2.5 text-[10px] text-stone-400">
+      <span className="mt-1.5 flex gap-2.5 text-[11px] text-stone-400">
         <span>{e.first_chapter > 0 ? `首现 第${e.first_chapter}章` : "设定条目"}</span>
         <span>{count > 0 ? `出场 ${count} 章` : "正文未出现"}</span>
       </span>

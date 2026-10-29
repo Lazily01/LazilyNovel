@@ -62,7 +62,7 @@ export default function MessageBubble({ msg, sending, toolStatus }: MessageBubbl
       </div>
       {/* 已有正文后又开始工具调用（如写完落库）：卡片下方追加状态行 */}
       {!isUser && streaming && toolStatus && msg.content.trim() && (
-        <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-[var(--c-text-mute)]">
+        <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--c-text-mute)]">
           <Loader2 size={10} className="animate-spin text-[var(--c-brand)]" />
           {toolStatus}
         </div>
@@ -113,7 +113,7 @@ export function rehypeChapterRefs() {
     tagName: 'span',
     properties: {
       className: ['mx-0.5', 'inline-flex', 'cursor-help', 'items-center', 'rounded',
-        'bg-[var(--c-brand-faint)]', 'px-1', 'py-px', 'align-middle', 'text-[10px]',
+        'bg-[var(--c-brand-faint)]', 'px-1', 'py-px', 'align-middle', 'text-[11px]',
         'font-semibold', 'text-[var(--c-brand)]'],
       title: 'AI 回答引用的作品出处（引用溯源）',
     },

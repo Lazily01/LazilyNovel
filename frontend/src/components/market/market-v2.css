@@ -58,7 +58,7 @@
 }
 
 /* ── 印章（通用） ── */
-.mk2-stamp { display: inline-flex; align-items: center; gap: 4px; border: 1.5px solid currentColor; border-radius: 5px; padding: 2px 8px; font-size: 10px; font-weight: 700; letter-spacing: 0.1em; transform: rotate(-2.5deg); }
+.mk2-stamp { display: inline-flex; align-items: center; gap: 4px; border: 1.5px solid currentColor; border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; transform: rotate(-2.5deg); }
 
 /* ── 榜单头版：前三名与主编按共享一行高度 ── */
 .mk2-rank-hero { display: grid; grid-template-columns: minmax(0, 1fr) 308px; gap: 20px; align-items: stretch; animation: mk2-in 0.4s var(--hv2-ease) both; }
@@ -77,7 +77,7 @@
 .mk2-pod { position: relative; overflow: hidden; text-align: left; cursor: pointer; border-radius: 14px; border: 1px solid var(--c-border); background: var(--c-surface); padding: 16px 18px 14px; min-height: 148px; height: 100%; display: flex; flex-direction: column; box-shadow: 0 1px 2px rgb(35 33 29 / 0.04); transition: all 0.22s var(--hv2-ease); animation: mk2-podin 0.55s var(--hv2-ease) both; }
 @keyframes mk2-podin { from { opacity: 0; transform: translateY(16px); } }
 .mk2-pod:hover { transform: translateY(-3px); border-color: var(--c-border-strong); box-shadow: var(--hv2-shadow-2); }
-.mk2-pod.lead { background: linear-gradient(165deg, var(--c-surface) 55%, var(--c-brand-faint)); border-color: rgb(5 150 105 / 0.3); }
+.mk2-pod.lead { background: linear-gradient(165deg, var(--c-surface) 55%, var(--c-brand-faint)); border-color: rgb(138 90 50 / 0.3); }
 .mk2-pod-rank { position: absolute; top: -14px; right: 8px; font-family: var(--font-display); font-size: 74px; font-weight: 900; line-height: 1; color: rgb(35 33 29 / 0.07); pointer-events: none; user-select: none; }
 .mk2-pod .mk2-stamp { color: var(--hv2-amber); align-self: flex-start; }
 .mk2-pod.lead .mk2-stamp { color: var(--c-brand-hover); }
@@ -87,7 +87,7 @@
 .mk2-pod-heat { margin-top: auto; padding-top: 12px; display: flex; align-items: baseline; gap: 8px; }
 .mk2-pod-heat .v { font-family: var(--font-display); font-size: 22px; font-weight: 900; color: var(--hv2-amber); font-variant-numeric: tabular-nums; }
 .mk2-pod.lead .mk2-pod-heat .v { font-size: 26px; color: var(--c-brand-hover); }
-.mk2-pod-heat .l { font-size: 10px; letter-spacing: 0.22em; color: var(--c-text-mute); }
+.mk2-pod-heat .l { font-size: 11px; letter-spacing: 0.22em; color: var(--c-text-mute); }
 
 /* ── 内页账本（ledger，第 4 名起） ── */
 .mk2-ledger { border: 1px solid var(--c-border); border-radius: 14px; background: var(--c-surface); overflow: hidden; box-shadow: 0 1px 2px rgb(35 33 29 / 0.04); }
@@ -129,12 +129,12 @@ button.mk2-row:hover { background: var(--c-brand-faint); }
 .mk2-intel-hero .l { font-size: 10.5px; color: var(--c-text-mute); }
 .mk2-intel-grid { margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
 .mk2-intel-grid b { display: block; font-family: var(--font-display); font-size: 14px; font-weight: 900; color: var(--c-text); font-variant-numeric: tabular-nums; }
-.mk2-intel-grid span { font-size: 10px; color: var(--c-text-mute); }
+.mk2-intel-grid span { font-size: 11px; color: var(--c-text-mute); }
 
 /* 政策动态：批注条目 */
 .mk2-policy { display: flex; flex-direction: column; gap: 8px; margin-top: 9px; }
 .mk2-policy li { display: flex; gap: 8px; font-size: 11.5px; line-height: 1.7; color: var(--c-text-soft); list-style: none; }
-.mk2-policy li::before { content: '※'; flex-shrink: 0; color: var(--hv2-amber); font-size: 10px; margin-top: 1px; }
+.mk2-policy li::before { content: '※'; flex-shrink: 0; color: var(--hv2-amber); font-size: 11px; margin-top: 1px; }
 
 /* ── 主编按（标杆推荐，红章卡） ── */
 .mk2-editor { position: relative; display: flex; flex-direction: column; min-height: 0; height: 100%; border: 1px solid rgb(180 83 9 / 0.28); background: var(--hv2-amber-faint); border-radius: 14px; padding: 16px 18px; }
@@ -167,7 +167,7 @@ button.mk2-row:hover { background: var(--c-brand-faint); }
 .mk2-dot.ok { background: var(--c-brand-faint); color: var(--c-brand-hover); }
 .mk2-dot.warn { background: var(--hv2-amber-faint); color: var(--hv2-amber); }
 .mk2-item-t { font-size: 13px; font-weight: 700; color: var(--c-text); }
-.mk2-item-t .c { margin-left: 8px; display: inline-flex; border: 1.5px solid currentColor; border-radius: 5px; padding: 1px 7px; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; transform: rotate(-2deg); vertical-align: 1px; }
+.mk2-item-t .c { margin-left: 8px; display: inline-flex; border: 1.5px solid currentColor; border-radius: 5px; padding: 1px 7px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; transform: rotate(-2deg); vertical-align: 1px; }
 .mk2-item-t .c.ok { color: var(--c-brand-hover); }
 .mk2-item-t .c.warn { color: var(--hv2-amber); }
 .mk2-item-d { margin-top: 4px; font-size: 12px; line-height: 1.7; color: var(--c-text-soft); }
@@ -206,7 +206,7 @@ button.mk2-row:hover { background: var(--c-brand-faint); }
 .mk2-foot-r .note { margin-right: auto; font-size: 11px; color: var(--c-text-mute); }
 
 /* ── 书籍预览弹窗内容 ── */
-.mk2-thumb { flex-shrink: 0; width: 46px; height: 62px; border-radius: 3px 8px 8px 3px; display: flex; align-items: center; justify-content: center; font-family: var(--font-display); font-size: 20px; font-weight: 900; color: #ecfdf5; box-shadow: var(--hv2-shadow-2); position: relative; overflow: hidden; }
+.mk2-thumb { flex-shrink: 0; width: 46px; height: 62px; border-radius: 3px 8px 8px 3px; display: flex; align-items: center; justify-content: center; font-family: var(--font-display); font-size: 20px; font-weight: 900; color: #fdfcf7; box-shadow: var(--hv2-shadow-2); position: relative; overflow: hidden; }
 .mk2-thumb::before { content: ''; position: absolute; left: 5px; top: 0; bottom: 0; width: 1px; background: rgb(255 255 255 / 0.2); }
 .mk2-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; font-size: 11px; color: var(--c-text-mute); }
 .mk2-meta .mk2-cat { display: inline-flex; padding: 1px 8px; border-radius: 999px; background: var(--c-surface-soft); border: 1px solid var(--c-border); font-size: 10.5px; color: var(--c-text-soft); }
@@ -217,7 +217,7 @@ button.mk2-row:hover { background: var(--c-brand-faint); }
 .mk2-chaps { display: flex; flex-direction: column; gap: 18px; }
 .mk2-chaps.dim { opacity: 0.5; pointer-events: none; transition: opacity 0.2s var(--hv2-ease); }
 .mk2-chap { border-radius: 14px; border: 1px solid var(--c-border); background: #fdfbf7; padding: 22px 28px; box-shadow: 0 1px 3px rgb(35 33 29 / 0.04); }
-.mk2-chap .cn { display: block; width: max-content; margin: 0 auto; font-size: 10px; font-weight: 700; letter-spacing: 0.2em; color: var(--c-brand-hover); background: var(--c-brand-faint); padding: 3px 12px; border-radius: 999px; }
+.mk2-chap .cn { display: block; width: max-content; margin: 0 auto; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; color: var(--c-brand-hover); background: var(--c-brand-faint); padding: 3px 12px; border-radius: 999px; }
 .mk2-chap h3 { margin-top: 10px; text-align: center; font-family: var(--font-display); font-size: 17px; font-weight: 900; color: var(--c-text); }
 .mk2-chap p { margin-top: 14px; font-family: var(--font-display); font-size: 14px; line-height: 2; color: var(--c-text-soft); text-indent: 2em; white-space: pre-wrap; }
 .mk2-chap-div { text-align: center; color: var(--c-text-mute); opacity: 0.6; letter-spacing: 0.6em; margin-top: 6px; user-select: none; }
@@ -322,7 +322,7 @@ button.mk2-row:hover { background: var(--c-brand-faint); }
 .mk-plangen.error { font-size: 12.5px; color: #b91c1c; line-height: 1.7; }
 .mk-plangen-err-detail { display: block; margin: 3px 0; }
 .mk-plangen-err-hint { display: block; color: #a8a29e; font-size: 11.5px; }
-.mk-plangen-head { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; color: #0c8f5f; font-size: 13px; flex-wrap: wrap; }
+.mk-plangen-head { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; color: #8a5a32; font-size: 13px; flex-wrap: wrap; }
 .mk-plangen-head span { color: var(--c-text-mute); font-size: 11.5px; }
 .mk-plangen-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 13px; }
 .mk-plangen-item { border: 1px solid var(--c-border); border-radius: 10px; padding: 11px 14px; background: var(--c-surface); }

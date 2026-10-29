@@ -64,7 +64,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose, chapt
             </span>
             <div>
               <div className="text-sm font-bold text-stone-900">{name}</div>
-              <div className="text-[10px] text-stone-400">{chapterNumber ? `截至第 ${chapterNumber} 章的角色快照` : '角色现状快照'}</div>
+              <div className="text-[11px] text-stone-400">{chapterNumber ? `截至第 ${chapterNumber} 章的角色快照` : '角色现状快照'}</div>
             </div>
           </div>
           <button
@@ -98,7 +98,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose, chapt
               </section>}
               {/* 最后一次出场 */}
               <section>
-                <div className="text-[10px] font-semibold text-stone-400 uppercase tracking-wide mb-1">
+                <div className="text-[11px] font-semibold text-stone-400 uppercase tracking-wide mb-1">
                   最后一次出场
                 </div>
                 {data.last_chapter ? (
@@ -119,7 +119,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose, chapt
 
               {/* 关系网 */}
               <section>
-                <div className="text-[10px] font-semibold text-stone-400 uppercase tracking-wide mb-1">
+                <div className="text-[11px] font-semibold text-stone-400 uppercase tracking-wide mb-1">
                   关系
                 </div>
                 {data.relationships.length > 0 ? (
@@ -127,7 +127,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose, chapt
                     {data.relationships.slice(0, 6).map((r, i) => (
                       <span
                         key={i}
-                        className="inline-flex items-center rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] text-emerald-700"
+                        className="inline-flex items-center rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] text-emerald-700"
                       >
                         {r.target_name || '?'}
                         {r.fact ? ` · ${r.fact.slice(0, 24)}` : ''}
@@ -141,7 +141,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose, chapt
 
               {/* 关键事件 */}
               <section>
-                <div className="text-[10px] font-semibold text-stone-400 uppercase tracking-wide mb-1">
+                <div className="text-[11px] font-semibold text-stone-400 uppercase tracking-wide mb-1">
                   关键事件
                 </div>
                 {data.key_events.length > 0 ? (
@@ -160,7 +160,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose, chapt
 
               {/* 相关伏笔 */}
               <section>
-                <div className="text-[10px] font-semibold text-stone-400 uppercase tracking-wide mb-1">
+                <div className="text-[11px] font-semibold text-stone-400 uppercase tracking-wide mb-1">
                   相关伏笔
                 </div>
                 {data.pending_foreshadowing.length > 0 ? (

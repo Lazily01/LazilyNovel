@@ -460,7 +460,7 @@ export default function VolumeChapterTree(props: Props) {
                 className="w-full px-3 py-2 pr-8 rounded-xl text-xs bg-stone-50 border border-stone-200/80 text-stone-800 placeholder:text-stone-400 outline-none focus:border-emerald-400 focus:bg-white transition"
               />
               <div className="mt-1.5 flex items-center justify-between gap-1">
-                <span className="text-[10px] text-stone-400 tabular-nums">
+                <span className="text-[11px] text-stone-400 tabular-nums">
                   {searchResults.length > 0
                     ? `共 ${searchResults.reduce((sum, r) => sum + r.hit_count, 0)} 处命中`
                     : '\u00a0'}
@@ -507,7 +507,7 @@ export default function VolumeChapterTree(props: Props) {
                     <div className="text-xs font-medium text-stone-700 group-hover:text-emerald-700 truncate">
                       第{r.chapter_number}章{r.title ? ` ${r.title}` : ''}
                     </div>
-                    <span className="shrink-0 text-[10px] text-stone-400 bg-stone-100 rounded-full px-1.5 py-0.5 tabular-nums">
+                    <span className="shrink-0 text-[11px] text-stone-400 bg-stone-100 rounded-full px-1.5 py-0.5 tabular-nums">
                       {r.hit_count} 处
                     </span>
                   </div>
@@ -1008,7 +1008,7 @@ function ChapterRow({
 
       {synced && !renaming && (
         <span
-          className="wp2-slip-synced shrink-0 text-[9px] leading-none px-1 py-0.5 rounded-full bg-emerald-50 text-emerald-600 font-medium"
+          className="wp2-slip-synced shrink-0 text-[9px] leading-none px-1 py-0.5 rounded-full bg-success-50 text-success-600 font-medium"
           title="已同步到作品记忆（AI 可检索此章节）"
         >
           已记忆

@@ -284,7 +284,7 @@ export default function ChapterMapPage() {
               {writtenCount}
               <span className="text-lg text-stone-400">/{total}</span>
             </div>
-            <div className="text-[10px] uppercase tracking-wider text-stone-400">已写章节</div>
+            <div className="text-[11px] uppercase tracking-wider text-stone-400">已写章节</div>
           </div>
         </div>
 
@@ -349,7 +349,7 @@ export default function ChapterMapPage() {
                   {/* 卷级节拍（卷目标/对手/高潮） */}
                   {open && vol.beat && vol.beat.lines.length > 0 && (
                     <div className="border-b border-stone-100 bg-amber-50/40 px-4 py-2.5">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-700">卷级节拍</div>
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-700">卷级节拍</div>
                       <ul className="mt-1 space-y-0.5">
                         {vol.beat.lines.slice(0, 4).map((l, i) => (
                           <li key={i} className="text-[11.5px] leading-relaxed text-stone-600">
@@ -414,7 +414,7 @@ export default function ChapterMapPage() {
                               <div className="space-y-2.5 border-t border-stone-100 px-4 py-3 pl-12">
                                 {it.beat && it.beat.lines.length > 0 ? (
                                   <div>
-                                    <div className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">本章节拍</div>
+                                    <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">本章节拍</div>
                                     <ul className="mt-1 space-y-1">
                                       {it.beat.lines.slice(0, 6).map((l, i) => (
                                         <li key={i} className="text-[12px] leading-relaxed text-stone-600">
@@ -430,7 +430,7 @@ export default function ChapterMapPage() {
                                 )}
                                 {it.foreshadowIn.length > 0 && (
                                   <div>
-                                    <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-amber-700">
+                                    <div className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-amber-700">
                                       <Flag size={10} /> 本章埋设
                                     </div>
                                     <ul className="mt-1 space-y-0.5">
@@ -444,7 +444,7 @@ export default function ChapterMapPage() {
                                 )}
                                 {it.foreshadowOut.length > 0 && (
                                   <div>
-                                    <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
+                                    <div className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
                                       <Flag size={10} /> 本章回收
                                     </div>
                                     <ul className="mt-1 space-y-0.5">

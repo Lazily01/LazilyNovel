@@ -371,7 +371,7 @@ export default function AssistantChatPanel({
           return (
             <div className="wp2-pin sticky top-0 z-10 mb-1">
               <span className="wp2-art-seal">稿</span>
-              <span className="min-w-0 flex-1 truncate text-[10px] font-bold text-[var(--c-text)]">
+              <span className="min-w-0 flex-1 truncate text-[11px] font-bold text-[var(--c-text)]">
                 最新产物 · 第{pinned.chapterNumber}章已入库
               </span>
               <button type="button" onClick={() => onWriteStart?.(pinned.chapterNumber)} className="wp2-art-btn">
@@ -455,7 +455,7 @@ export default function AssistantChatPanel({
                         已{verb}第{a.chapterNumber}章
                         <span className="ml-1.5 text-[9px] font-semibold text-[#168a5f]">✓ 已入库</span>
                       </span>
-                      <span className="block text-[10px] leading-4 text-[var(--c-text-mute)]">正文在左侧编辑器，误写入可撤销</span>
+                      <span className="block text-[11px] leading-4 text-[var(--c-text-mute)]">正文在左侧编辑器，误写入可撤销</span>
                     </span>
                     {!isOpen && (
                       <button
@@ -493,13 +493,13 @@ export default function AssistantChatPanel({
                     )}
                     <span className="min-w-0 flex-1">
                       <span className="block text-[11px] font-bold text-[var(--c-text)]">朱批 · {title}{a.score != null ? ` · ${a.score}/10` : ''}</span>
-                      <span className="wp2-report mt-0.5 block whitespace-pre-wrap text-[10px] leading-5 text-[var(--c-text-soft)]">
+                      <span className="wp2-report mt-0.5 block whitespace-pre-wrap text-[11px] leading-5 text-[var(--c-text-soft)]">
                         {traceReportFull[a.id] ? a.report : short}
                       </span>
                       <button
                         type="button"
                         onClick={() => setTraceReportFull((p) => ({ ...p, [a.id]: !p[a.id] }))}
-                        className="mt-0.5 text-[10px] font-semibold text-[var(--c-brand)] hover:underline"
+                        className="mt-0.5 text-[11px] font-semibold text-[var(--c-brand)] hover:underline"
                       >
                         {traceReportFull[a.id] ? '收起' : '展开全文'}
                       </button>
@@ -516,7 +516,7 @@ export default function AssistantChatPanel({
                     <span className="block text-[11px] font-bold text-[var(--c-text)]">
                       生成了 {a.text.length} 字正文，还没有入库
                     </span>
-                    <span className="mt-0.5 block line-clamp-2 text-[10px] leading-5 text-[var(--c-text-mute)]">
+                    <span className="mt-0.5 block line-clamp-2 text-[11px] leading-5 text-[var(--c-text-mute)]">
                       {a.reason ? `${a.reason} ` : ''}
                       {a.text.slice(0, 120)}…
                     </span>
@@ -547,7 +547,7 @@ export default function AssistantChatPanel({
                 <button
                   type="button"
                   onClick={() => setTraceOpen((v) => !v)}
-                  className="flex w-full items-center gap-1.5 text-left text-[10px] text-[var(--c-text-mute)] transition hover:text-[var(--c-text-soft)]"
+                  className="flex w-full items-center gap-1.5 text-left text-[11px] text-[var(--c-text-mute)] transition hover:text-[var(--c-text-soft)]"
                 >
                   {toolSteps.some((s) => s.status === 'running') ? (
                     <Loader2 size={10} className="shrink-0 animate-spin text-[var(--c-brand)]" />

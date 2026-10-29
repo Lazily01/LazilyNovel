@@ -107,7 +107,7 @@ export default function LabPage({ onOpenWorldExp }: Props) {
                   <div className="lb2-kicker">Lab · 实验台</div>
                   <h1 className="lb2-title">实验室</h1>
                   <p className="lb2-sub">
-                    新想法在这里试，<b>活下来的毕业进主馆，死掉的撤下</b>。这里的实验都吃同一份故事记忆——角色、伏笔、时间线，不是孤岛工具。
+                    新想法在这里试，<b>活下来的转正，死掉的撤下</b>。这里的实验都吃同一份故事记忆——角色、伏笔、时间线，不是孤岛工具。
                   </p>
                 </div>
                 <div className="lb2-status">
@@ -148,7 +148,7 @@ export default function LabPage({ onOpenWorldExp }: Props) {
               {/* 实验守则 */}
               <div className="lb2-code">
                 <b>实验守则</b>
-                <span>验证成功的实验「毕业」进主馆（作品 / 写作 / 设定），失败的撤下。实验里的生成同样消耗你的模型额度。</span>
+                <span>验证成功的实验「毕业」进入正式功能（作品 / 写作 / 世界观），失败的撤下。实验里的生成同样消耗你的模型额度。</span>
               </div>
             </div>
           </div>
