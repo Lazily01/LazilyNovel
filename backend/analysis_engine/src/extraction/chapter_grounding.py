@@ -11,7 +11,7 @@ from src.extraction.semantic_review import MEMORY_CONTRACT_VERSION, review_sourc
 from src.infra.llm_client import LlmUsage
 
 logger = logging.getLogger(__name__)
-_REVIEW_STEP_TIMEOUT_S = 240
+_REVIEW_STEP_TIMEOUT_S = 480
 
 
 async def _review_step(name: str, coro):

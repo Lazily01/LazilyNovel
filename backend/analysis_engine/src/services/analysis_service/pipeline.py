@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 # 正常 2k 字章节的 LLM 抽取约 30-90s；留 10 分钟给长章/重试。
 _CONTEXT_BUILD_TIMEOUT_S = 120
 _CHAPTER_EXTRACT_TIMEOUT_S = 600
-_SUPPORT_REVIEW_TIMEOUT_S = 900
+_SUPPORT_REVIEW_TIMEOUT_S = 1800
 _EMBED_TIMEOUT_S = 120
 
 
