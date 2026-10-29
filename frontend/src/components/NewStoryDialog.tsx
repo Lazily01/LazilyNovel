@@ -155,7 +155,7 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
     >
       <div className="popup-compose">
         <PandaCompanion scene="welcome" title="先写下一个开始">
-          名字和方向慢慢想。<br />副笔陪你把故事写下去。
+          名字和方向慢慢想。<br />懒懒陪你把故事写下去。
         </PandaCompanion>
         <div className="popup-form">
           <PopupSteps step={step} labels={['基本信息', '故事方向']} />

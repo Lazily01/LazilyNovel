@@ -26,7 +26,7 @@ describe('ElementToolboxModal', () => {
     await act(async () => firstResolve(response('过期的书名')));
     expect(screen.queryByText('过期的书名')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '插入输入框' })).toBeDisabled();
-    expect(screen.getByText('副笔正在整理灵感…')).toBeInTheDocument();
+    expect(screen.getByText('懒懒正在整理灵感…')).toBeInTheDocument();
     await act(async () => secondResolve(response('新的名字')));
     await waitFor(() => expect(screen.getByRole('button', { name: '插入输入框' })).toBeEnabled());
     expect(screen.getByText('新的名字')).toBeInTheDocument();

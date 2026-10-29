@@ -206,7 +206,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
               progressFillClass: 'green',
               isRunning: true,
               eta: '分析中',
-              actionText: '图谱详情',
+              actionText: '世界观详情',
               onAction: () => onNavigate('world'),
             });
           }
@@ -223,7 +223,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
             running.push({
               id: `job-${job.id}`,
               name: `《${job.title || '全书规划'}》生成中`,
-              desc: `副笔推演中 · 已生成 ${job.chars.toLocaleString()} 字`,
+              desc: `懒懒推演中 · 已生成 ${job.chars.toLocaleString()} 字`,
               progressFillClass: 'brown',
               isRunning: true,
               eta: '推演中',
@@ -452,7 +452,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
           <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[#fbf3e6] border border-[#ebd9c8] text-[#725039] text-xs">
             <div className="flex items-center gap-2">
               <AlertTriangle size={15} className="shrink-0 text-[#b87c28]" />
-              <span>还没有配置文本模型 —— AI 续写、一致性检查和作品记忆整理都需要它。</span>
+              <span>还没有配置模型 —— AI 续写、一致性检查和作品记忆整理都需要它。</span>
             </div>
             <button
               onClick={onOpenApiKey}
@@ -537,7 +537,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                       onSelectStory(latest);
                     }}
                   >
-                    打开写作助手
+                    进入写作页
                   </button>
                   <button className="wb-text-btn" onClick={() => onNavigate('world')}>
                     查看作品伏笔
@@ -563,7 +563,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                 <label htmlFor="ideaInput">
                   {latest ? '留住一个新念头' : '开始你的第一部作品'}
                 </label>
-                <span>{latest ? '写一句话，让故事有个开头' : '写下一句话，副笔陪你搭起整个世界'}</span>
+                <span>{latest ? '写一句话，让故事有个开头' : '写下一句话，懒懒陪你搭起整个世界'}</span>
               </div>
 
               {/* 无新书或新作者时，展开题材/读者/篇幅选择 */}
@@ -601,7 +601,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
               )}
 
               <form className="wb-idea-row-box" onSubmit={handleSubmitIdea}>
-                <div className="wb-panda-blink-slot" title="小熊猫副笔待命中">
+                <div className="wb-panda-blink-slot" title="小熊猫懒懒待命中">
                   <div className="wb-panda-blink-sprite" />
                 </div>
                 <input
@@ -706,7 +706,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                   <div className="wb-panda-blink-sprite lg" />
                 </div>
                 <div>
-                  <span className="wb-small-label">你的副笔</span>
+                  <span className="wb-small-label">你的写作伙伴</span>
                   <h2>懒懒在这儿</h2>
                   <p>陪你接着写</p>
                 </div>
@@ -717,7 +717,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                 <div className="wb-sticky-top-bar">
                   <span className="wb-sticky-tag-title">
                     <PenLine size={12} />
-                    副笔便签 · 随手记
+                    懒懒便签 · 随手记
                   </span>
                   <span className="wb-sticky-status">{stickyStatus}</span>
                 </div>
@@ -808,7 +808,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                 </div>
               ) : (
                 <div className="py-3 text-center text-xs text-[#6e665d]">
-                  暂无任务，开启创作后副笔将在此实时记录动态。
+                  暂无任务，开启创作后懒懒将在此实时记录动态。
                 </div>
               )}
             </article>
@@ -847,7 +847,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                           className="wb-note-link-btn"
                           onClick={() => onNavigate('world')}
                         >
-                          查看世界观图谱
+                          查看世界观
                           <ArrowRight size={12} />
                         </button>
                       </div>
@@ -972,7 +972,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                       onNavigate('world');
                     }}
                   >
-                    前往世界观图谱查看完整证据链
+                    前往世界观查看完整证据链
                     <ArrowRight size={12} />
                   </button>
                 </div>

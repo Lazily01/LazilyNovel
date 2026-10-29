@@ -29,7 +29,7 @@ export default function WorkflowPresetModal({ onPick, onClose }: {
   }, [reload]);
 
   return (
-    <AppModal title="流程模板" description="先读一遍指令，选好后交给副笔执行。" mascot size="3xl" className="popup-workflow" onClose={onClose}
+    <AppModal title="流程模板" description="先读一遍指令，选好后交给懒懒执行。" mascot size="3xl" className="popup-workflow" onClose={onClose}
       footer={
         <div className="flex items-center justify-between gap-4">
           <span className="text-xs leading-6 text-stone-500">发送后会调用对话中选定的模型。</span>

@@ -3,7 +3,6 @@
  *
  * 设计（产品）：
  * - 对话按故事持久化（ai_conversations 表）：断断续续写作时跨天保留
- * - 「+新对话」= 新建会话（旧会话保留在列表，可切换回看）
  * - 会话标题由后端 AI 根据首条消息自动总结
  * - 引用气泡：选中文字 → 浮气泡点「询问」→ 以引用形式承接
  *
@@ -17,15 +16,11 @@ import {
   Check,
   ChevronDown,
   FilePlus,
-  Flame,
   ListTree,
   Loader2,
-  Plus,
-  Pencil,
   Quote,
   ShieldCheck,
   Target,
-  Trash2,
   Undo2,
   X,
   Layers,
@@ -34,9 +29,7 @@ import { toast } from 'sonner';
 import { errorMessage } from '../../lib/errors';
 import {
   listConversations,
-  createConversation,
   getConversation,
-  deleteConversation,
   type ConversationSummary,
   type ConversationMessage,
 } from '../../lib/api/conversations';
@@ -47,7 +40,7 @@ import ComposerBar from './assistant/ComposerBar';
 import MessageBubble from './assistant/MessageBubble';
 import OutlineModal from './assistant/OutlineModal';
 import { useChatSend } from './assistant/useChatSend';
-import { shortTitle, toolLabel, QUOTE_PREVIEW_MAX } from './assistant/utils';
+import { toolLabel, QUOTE_PREVIEW_MAX } from './assistant/utils';
 import type { AiWriteInfo, ChatQuote } from './assistant/types';
 
 // 对外契约：WritePage / AssistantPanels 的既有导入路径不变
@@ -110,19 +103,17 @@ export default function AssistantChatPanel({
   currentStyleTemplateId,
   onStyleTemplateChanged,
 }: Props) {
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
   const [resumeNonce, setResumeNonce] = useState(0);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [input, setInput] = useState('');
   const [activeQuote, setActiveQuote] = useState<ChatQuote | null>(null);
   const [loading, setLoading] = useState(true);
-  const [convListOpen, setConvListOpen] = useState(false);
   // 大纲弹窗
   const [outlineOpen, setOutlineOpen] = useState(false);
-  // 工具过程折叠行展开状态 / 删除会话二次确认 / 报告全文展开
+  // 工具过程折叠行展开状态 / 报告全文展开
   const [traceOpen, setTraceOpen] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [traceReportFull, setTraceReportFull] = useState<Record<number, boolean>>({});
   const [outlineData, setOutlineData] = useState<{
     nodes: OutlineNode[];
@@ -211,8 +202,6 @@ export default function AssistantChatPanel({
   const resumeChatRef = useRef(chat.resume);
   resumeChatRef.current = chat.resume;
 
-  const activeTitle = conversations.find((c) => c.id === activeConvId)?.title ?? '新对话';
-
   const openConversation = useCallback(async (convId: number) => {
     const requestedStoryId = storyIdRef.current;
     try {
@@ -222,7 +211,6 @@ export default function AssistantChatPanel({
       setActiveConvId(detail.id);
       setMessages(detail.messages);
       setResumeNonce((value) => value + 1);
-      setConvListOpen(false);
     } catch (err) {
       toast.error(errorMessage(err, '加载对话失败'));
     }
@@ -263,38 +251,6 @@ export default function AssistantChatPanel({
     void resumeChatRef.current(activeConvId, messages);
     // 消息内容更新不应重新附着；只在会话/故事切换或主动重开时运行。
   }, [activeConvId, loading, resumeNonce, storyId]);
-
-  const handleNewConversation = useCallback(async () => {
-    try {
-      const conv = await createConversation(storyId);
-      resetChat();
-      setConversations((prev) => [conv, ...prev]);
-      setActiveConvId(conv.id);
-      setMessages([]);
-      setConvListOpen(false);
-    } catch (err) {
-      toast.error(errorMessage(err, '新建对话失败'));
-    }
-  }, [storyId, resetChat]);
-
-  const handleDeleteConversation = useCallback(
-    async (convId: number) => {
-      try {
-        await deleteConversation(convId);
-        setConversations((prev) => prev.filter((c) => c.id !== convId));
-        if (activeConvId === convId) {
-          setActiveConvId(null);
-          setMessages([]);
-          // 打开剩余最近一个
-          const rest = conversations.filter((c) => c.id !== convId);
-          if (rest.length > 0) openConversation(rest[0].id);
-        }
-      } catch (err) {
-        toast.error(errorMessage(err, '删除对话失败'));
-      }
-    },
-    [activeConvId, conversations, openConversation],
-  );
 
   // 接收来自 SelectionAIBubble 的"询问"事件（capturedAt 去重）
   useEffect(() => {
@@ -396,77 +352,14 @@ export default function AssistantChatPanel({
     <div className="flex h-full min-h-0 flex-col">
       <div className="wp2-chat-context">
         <span>{currentChapterNumber != null ? `当前章节：第 ${currentChapterNumber} 章` : '当前作品对话'}</span>
-      </div>
-      <div className="wp2-chat-bar">
-        <div className="relative flex-1 min-w-0">
-          <button
-            onClick={() => setConvListOpen((v) => !v)}
-            aria-haspopup="menu"
-            aria-expanded={convListOpen}
-            className="wp2-chat-bar-btn max-w-full"
-            title="切换对话"
-          >
-            <span className="truncate">{shortTitle(activeTitle, 12)}</span>
-            <ChevronDown size={13} className={`shrink-0 opacity-50 transition-transform ${convListOpen ? 'rotate-180' : ''}`} />
-          </button>
-          {convListOpen && (
-            <div className="absolute left-0 top-full z-20 mt-1 max-h-64 w-full min-w-56 overflow-y-auto rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] py-1 shadow-lg" role="menu">
-              {conversations.length === 0 && (
-                <div className="px-3 py-2 text-[11px] text-[var(--c-text-mute)]">还没有对话</div>
-              )}
-              {conversations.map((c) => (
-                <div
-                  key={c.id}
-                  className={`group flex cursor-pointer items-center gap-1 px-3 py-2 transition ${
-                    c.id === activeConvId ? 'bg-[var(--c-brand-faint)]' : 'hover:bg-[var(--c-surface-soft)]'
-                  }`}
-                  onClick={() => openConversation(c.id)}
-                >
-                  <span className="flex-1 min-w-0 truncate text-xs text-[var(--c-text-soft)]">{shortTitle(c.title, 20)}</span>
-                  <span className="text-[10px] text-[var(--c-text-mute)] tabular-nums shrink-0">{c.message_count}</span>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      // 危险操作二次确认：第一次点变红问确认，再点才真删
-                      if (confirmDeleteId === c.id) {
-                        setConfirmDeleteId(null);
-                        handleDeleteConversation(c.id);
-                      } else {
-                        setConfirmDeleteId(c.id);
-                      }
-                    }}
-                    className={`flex h-6 shrink-0 items-center rounded-md px-1.5 text-[9px] font-bold opacity-0 transition group-hover:opacity-100 ${
-                      confirmDeleteId === c.id
-                        ? 'bg-[var(--c-danger)] text-white'
-                        : 'w-6 justify-center text-[var(--c-text-mute)] hover:bg-[color-mix(in_srgb,var(--c-danger)_8%,var(--c-surface))] hover:text-[var(--c-danger)]'
-                    }`}
-                    title={confirmDeleteId === c.id ? '再点一次确认删除' : '删除对话'}
-                  >
-                    {confirmDeleteId === c.id ? '确认?' : <Trash2 size={11} />}
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <button
-            onClick={() => void openOutline()}
-            title="查看大纲"
-            aria-label="查看大纲"
-            className="wp2-chat-bar-btn"
-          >
-            <ListTree size={14} />
-          </button>
-          <button
-            onClick={handleNewConversation}
-            title="新对话"
-            aria-label="新对话"
-            className="wp2-chat-bar-btn new"
-          >
-            <Plus size={14} />
-          </button>
-        </div>
+        <button
+          onClick={() => void openOutline()}
+          title="查看作品大纲"
+          className="wp2-chat-context-action"
+        >
+          <ListTree size={13} />
+          作品大纲
+        </button>
       </div>
 
       {/* 消息列表 */}
@@ -689,20 +582,6 @@ export default function AssistantChatPanel({
           </>
         )}
       </div>
-
-      {messages.length > 0 && (
-        <div className="wp2-chat-quick" aria-label="快捷提问">
-          {[
-            { icon: Flame, label: '增强压迫感', question: '帮我分析当前章节的压迫感，并提出具体的改进建议，先不要改写正文。' },
-            { icon: Pencil, label: '丰富人物细节', question: '帮我分析当前章节的人物塑造，提出符合角色设定的动作和对话细节，先不要改写正文。' },
-            { icon: ShieldCheck, label: '校验时间线', question: '检查当前章节与前文的时间线衔接，指出有证据的冲突，先不要改写正文。' },
-          ].map(({ icon: Icon, label, question }) => (
-            <button key={label} type="button" disabled={sending} onClick={() => { setInput(question); inputRef.current?.focus(); }}>
-              <Icon size={12} aria-hidden="true" />{label}
-            </button>
-          ))}
-        </div>
-      )}
 
       {/* 自动开写兜底：两次都没写出第 1 章正文时，给作者一条能自己走通的路 */}
       {autoWriteStuck && !sending && (

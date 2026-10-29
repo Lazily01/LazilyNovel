@@ -23,7 +23,7 @@ vi.mock('../../../lib/api/conversations', () => ({
   streamConversationTurn: vi.fn(),
   isActiveConversationTurn: (turn: ConversationTurn) => turn.status === 'running',
 }));
-vi.mock('../StyleTemplateModal', () => ({ default: ({ onClose }: { onClose: () => void }) => <div role="dialog" aria-label="选择提示词模板"><button onClick={onClose}>关闭模板</button></div> }));
+vi.mock('../StyleTemplateModal', () => ({ default: ({ onClose }: { onClose: () => void }) => <div role="dialog" aria-label="文风模板"><button onClick={onClose}>关闭模板</button></div> }));
 vi.mock('../assistant/OutlineModal', () => ({ default: () => null }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 
@@ -36,7 +36,7 @@ const turn: ConversationTurn = {
 
 async function openChat() {
   render(<AssistantChatPanel storyId={131} currentChapterNumber={3} />);
-  await screen.findByRole('button', { name: '初章启幕' });
+  await waitFor(() => expect(getLatestConversationTurn).toHaveBeenCalledWith(5));
   return screen.getByRole('textbox', { name: '给懒懒的消息' });
 }
 
@@ -92,8 +92,8 @@ describe('对话发送后的输入草稿', () => {
 
   it('仍通过提示词按钮打开原有模板弹窗', async () => {
     await openChat();
-    fireEvent.click(screen.getByRole('button', { name: '选择提示词' }));
-    expect(screen.getByRole('dialog', { name: '选择提示词模板' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '选择文风模板' }));
+    expect(screen.getByRole('dialog', { name: '文风模板' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '关闭模板' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });

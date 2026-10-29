@@ -184,7 +184,7 @@ export default function OverviewPage() {
       {(bible || meta) && (
         <PlanningSection
             title="故事圣经"
-            source={bible?.golden_finger || bible?.core_conflict ? "创作规划 · 一句话建书时设定" : "导入书 · 设定与结构来自图谱与拆解"}
+            source={bible?.golden_finger || bible?.core_conflict ? "创作规划 · 一句话建书时设定" : "导入书 · 设定与结构来自拆解"}
             badge={bible?.word_count ? <>约 {bible.word_count} <small>字/章</small></> : undefined}
           >
             {meta?.description && (

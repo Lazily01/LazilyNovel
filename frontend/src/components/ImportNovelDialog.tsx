@@ -302,8 +302,8 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
         : '';
       toast.success(`导入成功，已整理为 ${volumeSummary}${result.chapter_count} 章`, {
         description: result.graph_building
-          ? '作品记忆正在后台同步，完成后可在「设定」页查看角色与伏笔'
-          : '未同步作品记忆：随时可去左侧「设定」页 → 同步记忆 → 同步整部作品',
+          ? '作品记忆正在后台同步，完成后可在「世界观」页查看角色与伏笔'
+          : '未同步作品记忆：随时可去左侧「世界观」页 → 同步记忆 → 同步整部作品',
       });
       // 把返回结果包装成 Story 对象回调
       onImported({
@@ -648,7 +648,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
               />
               <span>
                 <span className="text-stone-600 font-medium">导入后同步作品记忆</span>
-                <span className="block text-stone-400">整理角色、关系、地点与伏笔（会调用已配置的文本模型）</span>
+                <span className="block text-stone-400">整理角色、关系、地点与伏笔（会调用已配置的模型）</span>
               </span>
             </label>
           </div>}

@@ -298,7 +298,7 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
       )}
 
       <div className="wp2-memory-heading">
-        <h2>{chapterNumber != null ? `第 ${chapterNumber} 章记忆` : '作品记忆'}</h2>
+        <h2>{chapterNumber != null ? `第 ${chapterNumber} 章 · 作品记忆` : '作品记忆'}</h2>
         <span>{loading ? '读取中…' : writingContext?.memory_status === 'legacy' ? '旧版提取'
           : writingContext?.memory_status === 'review_pending' ? '复核待完成'
           : writingContext?.memory_status === 'source_changed' ? '正文已变化'

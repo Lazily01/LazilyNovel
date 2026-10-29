@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 /** 4×2 帧表只在开窗时眨眼一次，不拉伸、旋转或循环摇摆角色。 */
 export function PandaBlink() {
-  return <span className="popup-panda-blink" role="img" aria-label="副笔" />;
+  return <span className="popup-panda-blink" role="img" aria-label="懒懒" />;
 }
 
 const SCENES = {
@@ -18,7 +18,7 @@ export default function PandaCompanion({ scene, title, children }: {
 }) {
   return (
     <aside className="popup-companion">
-      <img src={SCENES[scene]} alt="副笔" width="154" height="132" />
+      <img src={SCENES[scene]} alt="懒懒" width="154" height="132" />
       <h3>{title}</h3>
       <p>{children}</p>
     </aside>

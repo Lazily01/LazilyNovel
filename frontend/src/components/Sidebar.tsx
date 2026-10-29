@@ -76,7 +76,7 @@ export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps
           <div className="px-2 py-3 text-center border-t border-[#e4dfd5]">
             <img
               src="/assets/panda-writing.png"
-              alt="趴在电脑前的熊猫副笔"
+              alt="趴在电脑前的熊猫懒懒"
               className="w-28 h-auto max-h-14 object-contain mx-auto"
             />
             <p className="text-[11px] text-[#6e665d] mt-1.5 font-normal">你管故事，细节我来记。</p>

@@ -79,7 +79,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose, chapt
           {loading && (
             <div className="flex flex-col items-center justify-center py-8 text-stone-400">
               <Loader2 size={18} className="mb-2 animate-spin text-emerald-500" />
-              <div className="text-xs">正在查图谱…</div>
+              <div className="text-xs">正在查作品记忆…</div>
             </div>
           )}
 
@@ -113,7 +113,7 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose, chapt
                     )}
                   </>
                 ) : (
-                  <div className="text-xs text-stone-400">图谱中暂无出场记录</div>
+                  <div className="text-xs text-stone-400">作品记忆中暂无出场记录</div>
                 )}
               </section>
 

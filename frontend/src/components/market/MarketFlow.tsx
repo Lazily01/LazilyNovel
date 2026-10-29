@@ -449,7 +449,7 @@ export default function MarketFlow({ onOpenApiKey, onBuilt }: Props) {
   const ensureTextApiKey = useCallback((): boolean => {
     const user = authStore.getState().user;
     if (user?.has_active_text_endpoint) return true;
-    toast.error('尚未配置文本模型', { description: '拆解与新书设定需要先在「模型设置」里激活一个文本模型端点' });
+    toast.error('尚未配置模型', { description: '拆解与新书设定需要先在「模型设置」里激活一个模型端点' });
     onOpenApiKey();
     return false;
   }, [onOpenApiKey]);

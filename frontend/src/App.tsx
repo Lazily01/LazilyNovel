@@ -286,7 +286,7 @@ function App() {
       await nav.enterStory(story, 1);
       if (res.planning_status === 'failed' || (res.planning_status === 'pending' && !res.planning_task_id)) {
         toast.error(`《${story.title}》已经建好，但自动规划未启动`, {
-          description: '作品已保存在书架；规划任务未能启动或追踪，请先检查蓝图，再让 AI 写正文。',
+          description: '作品已保存在书架；规划任务未能启动或追踪，请先检查创作大纲，再让懒懒写正文。',
           duration: 10000,
         });
       }
@@ -574,7 +574,7 @@ function App() {
         onClick={nav.goHome}
         className="px-4 py-2 rounded-lg bg-emerald-500 text-white text-sm hover:bg-emerald-600 transition"
       >
-        返回首页
+        返回工作台
       </button>
     </div>
   );

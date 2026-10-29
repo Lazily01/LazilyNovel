@@ -702,7 +702,7 @@ export default function WritePage({
           <button
             onClick={() => setMobileAIOpen(true)}
             className="fixed bottom-6 right-6 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-600 text-white shadow-lg hover:bg-emerald-700 transition"
-            title="AI 助手"
+            title="懒懒"
           >
             <Sparkles size={22} />
           </button>
@@ -725,10 +725,10 @@ export default function WritePage({
       />
       <ConfirmDialog
         open={missingKeyDialog}
-        title="尚未配置文本模型"
+        title="尚未配置模型"
         message={
           <span>
-            AI 功能需要先在「API 设置」里添加并激活一个文本模型端点。
+            AI 功能需要先在「模型设置」里添加并激活一个模型端点。
             <br />
             支持任何 OpenAI 兼容服务（DeepSeek / 通义千问 / 火山豆包 / 自建网关 / Ollama 等）。
             <br />

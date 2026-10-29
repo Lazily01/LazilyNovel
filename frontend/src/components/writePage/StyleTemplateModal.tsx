@@ -141,7 +141,7 @@ export default function StyleTemplateModal({
     setAppliedId(null);
     try {
       await applyStoryStyleTemplate(storyId, null);
-      toast.success('已取消风格模板，回到默认规则');
+      toast.success('已取消文风模板，回到默认规则');
       onApplied(null);
     } catch (err) {
       setAppliedId(prev);
@@ -296,7 +296,7 @@ export default function StyleTemplateModal({
   };
 
   return (
-    <AppModal title="风格模板" description="选择适合这本书的表达方式，点击模板即可应用。" mascot onClose={onClose} size="3xl" className="stm-modal" closeDisabled={saving}
+    <AppModal title="文风模板" description="选择适合这本书的表达方式，点击模板即可应用。" mascot onClose={onClose} size="3xl" className="stm-modal" closeDisabled={saving}
       footer={<div className="stm-ft">
         <span className="stm-ft-note">
           <b>没有选中模板？</b> 默认只用内置去AI味规则写作，不叠加风格指令。

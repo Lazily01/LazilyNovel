@@ -435,7 +435,7 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
               <KeyRound size={16} />
             </div>
             <div>
-              <h2 id="svc-title">模型与 API 设置</h2>
+              <h2 id="svc-title">模型设置</h2>
               <p>连接服务商 API，管理旗下模型并按需分配到创作任务。</p>
             </div>
           </div>
@@ -1125,7 +1125,7 @@ function TaskAssignments({
                   onDirty(true);
                 }}
               >
-                {!endpoints.length && <option value="">请先添加文本模型</option>}
+                {!endpoints.length && <option value="">请先添加模型</option>}
                 {row.endpoint_id != null && !endpoints.some((e) => e.id === row.endpoint_id) && (
                   <option value={row.endpoint_id}>原模型已不可用，请重新选择</option>
                 )}

@@ -1,10 +1,10 @@
 /**
  * InlineLlmSetup — 内联 AI 引擎状态卡
  *
- * LLM 模型配置统一在主应用「AI 模型设置」（LLMEndpoint：文本 + embedding 端点）。
+ * LLM 模型配置统一在主应用「模型设置」（LLMEndpoint：文本 + embedding 端点）。
  * 这里只做两件事：
  * 1. 已配置 → 显示当前使用的模型，一键开始分析
- * 2. 未配置 → 引导去主应用「AI 模型设置」；同时展示本地 Ollama 环境状态
+ * 2. 未配置 → 引导去主应用「模型设置」；同时展示本地 Ollama 环境状态
  *    （Ollama 可作为本地端点/向量来源，但配置入口仍在主应用设置）
  */
 
@@ -18,7 +18,7 @@ import { toast } from "sonner"
 
 interface InlineLlmSetupProps {
   onReady: () => void
-  /** 跳转到主应用「AI 模型设置」的回调（由调用方注入导航） */
+  /** 跳转到主应用「模型设置」的回调（由调用方注入导航） */
   onOpenMainSettings?: () => void
 }
 
@@ -48,14 +48,14 @@ export function InlineLlmSetup({ onReady, onOpenMainSettings }: InlineLlmSetupPr
         <div className="mt-3 space-y-3">
           <div className="rounded-md bg-green-500/10 p-3 text-sm text-green-700 dark:text-green-400 flex items-center gap-1.5">
             <Check className="h-4 w-4" />
-            当前分析模型：{env?.llm_model ?? "未命名"}（来自主应用「AI 模型设置」）
+            当前分析模型：{env?.llm_model ?? "未命名"}（来自主应用「模型设置」）
           </div>
           {onOpenMainSettings && (
             <button
               onClick={onOpenMainSettings}
               className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
             >
-              <Settings2 className="h-3 w-3" /> 在「AI 模型设置」中更换模型
+              <Settings2 className="h-3 w-3" /> 在「模型设置」中更换模型
             </button>
           )}
           <Button onClick={onReady} className="w-full">
@@ -67,16 +67,16 @@ export function InlineLlmSetup({ onReady, onOpenMainSettings }: InlineLlmSetupPr
         <div className="mt-3 space-y-4">
           <p className="text-sm text-muted-foreground">
             分析小说需要 AI 模型。所有模型（云端 API / 本地）都统一在主应用
-            <b>「AI 模型设置」</b>里配置，分析功能会直接使用你激活的端点。
+            <b>「模型设置」</b>里配置，分析功能会直接使用你激活的端点。
           </p>
 
           {onOpenMainSettings ? (
             <Button onClick={onOpenMainSettings} className="w-full">
-              <Settings2 className="mr-2 h-4 w-4" /> 打开「AI 模型设置」
+              <Settings2 className="mr-2 h-4 w-4" /> 打开「模型设置」
             </Button>
           ) : (
             <div className="rounded-md bg-yellow-500/10 p-3 text-sm text-yellow-700 dark:text-yellow-400">
-              请先到主应用「AI 模型设置」添加并激活一个文本端点，再回来开始分析。
+              请先到主应用「模型设置」添加并激活一个文本端点，再回来开始分析。
             </div>
           )}
 
@@ -97,7 +97,7 @@ export function InlineLlmSetup({ onReady, onOpenMainSettings }: InlineLlmSetupPr
             </div>
             <p className="text-xs text-muted-foreground">
               {ollamaStatus === "running"
-                ? "Ollama 运行中，可在「AI 模型设置」里配置本地端点（http://localhost:11434/v1）。"
+                ? "Ollama 运行中，可在「模型设置」里配置本地端点（http://localhost:11434/v1）。"
                 : ollamaStatus === "installed_not_running"
                   ? "Ollama 已安装但未运行，请先启动 Ollama 应用。"
                   : (

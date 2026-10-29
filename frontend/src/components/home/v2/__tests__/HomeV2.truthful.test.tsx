@@ -21,7 +21,7 @@ it('does not invent facts, statistics, or successful generation', async () => {
   render(<HomeV2 {...props} />);
   await screen.findByText('暂无伏笔记录，分析章节后会显示在这里。');
   expect(screen.queryByText(/青铜指环|林墨|0 设定违规|2,180/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '打开写作助手' }));
+  fireEvent.click(screen.getByRole('button', { name: '进入写作页' }));
   expect(props.onSelectStory).toHaveBeenCalled(); expect(toast.info).not.toHaveBeenCalled();
 });
 it('never resurrects removed stories from the old cache', () => {

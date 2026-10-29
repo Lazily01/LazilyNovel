@@ -272,9 +272,9 @@ export default function ChapterMapPage() {
         <div className="flex items-end justify-between gap-4">
           <div>
             <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-600">
-              设定集 · 大纲
+              设定集 · 作品大纲
             </div>
-            <h1 className="font-display mt-2 text-[28px] font-bold leading-tight text-stone-900">大纲</h1>
+            <h1 className="font-display mt-2 text-[28px] font-bold leading-tight text-stone-900">作品大纲</h1>
             <p className="mt-1.5 max-w-lg text-[13px] leading-relaxed text-stone-500">
               全书写作地图：卷目标、每章节拍（核心事件/情绪/钩子）与伏笔埋收，对照实际进度。
             </p>

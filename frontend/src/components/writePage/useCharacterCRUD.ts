@@ -61,7 +61,7 @@ export function useCharacterCRUD({ characterPanel, setWriteMode, storyId }: Opts
           if (newChars.length === 0) return prev;
           return [...prev, ...newChars];
         });
-        toast.success(`作品记忆中发现 ${discovered.length} 个角色`, { description: '已添加到设定面板' });
+        toast.success(`作品记忆中发现 ${discovered.length} 个角色`, { description: '已添加到角色列表' });
       } catch { /* silent */ }
     })();
     return () => { cancelled = true; };

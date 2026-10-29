@@ -127,10 +127,10 @@
   background: var(--c-border-strong); flex-shrink: 0;
   transition: background 0.2s, box-shadow 0.2s;
 }
-.wp2-slip-item:hover { background: var(--c-surface-soft); color: var(--c-text); transform: translateX(2px); }
+.wp2-slip-item:hover { background: var(--c-surface-soft); color: var(--c-text); }
 .wp2-slip-item.on {
   background: var(--c-brand-faint); border-color: rgb(10 122 77 / 0.22); color: #14532d; font-weight: 700;
-  transform: translateX(6px); box-shadow: var(--hv2-shadow-2);
+  box-shadow: var(--hv2-shadow-2);
 }
 .wp2-slip-item.on::before { background: var(--wp2-verm); box-shadow: 0 0 0 3px rgb(185 28 28 / 0.12); }
 .wp2-slip-item.is-drag { background: var(--c-surface); box-shadow: var(--hv2-shadow-3); }
@@ -194,7 +194,6 @@
 .wp2-tool.wait .st { background: var(--c-surface-soft); border: 1px solid var(--c-border); color: var(--c-text-mute); }
 .wp2-tool.wait:hover { color: var(--c-text-soft); }
 .wp2-tool:disabled { cursor: not-allowed; opacity: 0.75; }
-.wp2-tool-why { align-self: center; color: var(--c-text-mute); font-size: 11px; white-space: nowrap; }
 .wp2-stop {
   display: inline-flex; align-items: center; gap: 5px;
   border: 1px solid rgb(185 28 28 / 0.3); background: #fef2f2; border-radius: 7px;
@@ -327,17 +326,20 @@
   border-bottom: 1px solid var(--c-border); color: var(--c-text-soft); font-size: 12px;
 }
 .wp2-chat-context > span:first-child { min-width: 0; white-space: nowrap; }
-.wp2-chat-bar {
-  display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 16px;
-  border-bottom: 1px solid var(--c-border); font-size: 12px; color: var(--c-text-soft); flex-shrink: 0;
+.wp2-chat-context-action {
+  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+  min-height: 28px; padding: 4px 9px;
+  border: 1px solid var(--c-border); border-radius: 7px;
+  background: var(--c-surface); color: var(--c-text-soft);
+  font-size: 11.5px; font-weight: 600;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
 }
-.wp2-chat-bar-btn {
-  border: none; background: transparent; display: inline-flex; align-items: center; gap: 5px;
-  min-height: 30px; font-size: 12px; color: var(--c-text-soft); transition: color 0.15s;
+.wp2-chat-context-action:hover {
+  color: var(--c-brand); border-color: var(--c-brand-soft); background: var(--c-brand-faint);
 }
-.wp2-chat-bar-btn:hover { color: var(--c-text); }
-.wp2-chat-bar-btn.new { color: var(--c-text-soft); }
-.wp2-chat-bar-btn[aria-label] { width: 30px; justify-content: center; }
+.wp2-chat-context-action:focus-visible {
+  outline: 2px solid var(--c-brand); outline-offset: 2px;
+}
 .wp2-chat-messages {
   flex: 1; min-height: 0; overflow-y: auto; padding: 18px 16px 22px;
   scrollbar-width: thin; overflow-wrap: anywhere;
@@ -370,11 +372,7 @@
 .wp2-msg-ai .chat-markdown :is(ul, ol) { margin: 0 0 16px; padding-left: 19px; }
 .wp2-msg-ai .chat-markdown li { margin-bottom: 10px; }
 .wp2-msg-ai .chat-markdown > :last-child { margin-bottom: 0; }
-.wp2-chat-quick { display: flex; gap: 5px; padding: 4px 14px 0; flex-shrink: 0; flex-wrap: wrap; }
-.wp2-chat-quick button { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; min-height: 28px; border: 1px solid var(--c-border); border-radius: 16px; background: var(--c-surface-soft); color: var(--c-text-soft); font-size: 11px; transition: border-color .15s, color .15s; }
-.wp2-chat-quick button:hover { color: var(--c-brand-hover); border-color: var(--c-brand-soft); }
-.wp2-chat-quick button:disabled { opacity: .45; cursor: default; }
-.wp2-chat-quick button:focus-visible, .wp2-memory button:focus-visible { outline: 2px solid var(--c-brand); outline-offset: 2px; }
+.wp2-memory button:focus-visible { outline: 2px solid var(--c-brand); outline-offset: 2px; }
 .wp2-memory-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 2px; color: var(--c-text-soft); }
 .wp2-memory-heading h2 { margin: 0; font-size: 12px; font-weight: 400; }
 .wp2-memory-heading > span { font-size: 11px; }
@@ -781,7 +779,7 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-brand) 8%, transparent);
 }
 .wp2-chat-model-btn:focus-visible, .wp2-model-menu button:focus-visible,
-.wp2-assistant .wp2-chat-bar-btn:focus-visible, .wp2-assistant .wp2-tab:focus-visible,
+.wp2-assistant .wp2-tab:focus-visible,
 .wp2-chat-send:focus-visible {
   outline: 2px solid var(--c-brand); outline-offset: 2px;
 }

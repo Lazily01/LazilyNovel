@@ -113,11 +113,11 @@ const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function C
         <div className="wp2-chat-model-row">
           <button
             onClick={onOpenStyle}
-            title="选择提示词/风格模板：注入写作引擎的文风"
-            aria-label={styleTemplateName ? `提示词：${styleTemplateName}` : '选择提示词'}
+            title="文风模板：注入写作引擎的文风"
+            aria-label={styleTemplateName ? `文风模板：${styleTemplateName}` : '选择文风模板'}
             className="wp2-chat-model-btn wp2-prompt-button"
           >
-            <span className="wp2-prompt-label">{styleTemplateName || '选择提示词'}</span>
+            <span className="wp2-prompt-label">{styleTemplateName || '选择文风模板'}</span>
             <span className="wp2-prompt-chevron"><ChevronDown size={12} /></span>
           </button>
           <div className="wp2-model-picker" ref={pickerRef}>
@@ -133,12 +133,12 @@ const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function C
               title="切换当前对话模型"
             >
               <span className="wp2-model-trigger-text" title={selectedModel ? `${agentModelName} · ${selectedModel.model}` : agentModelName}>
-                {selectedModel ? '写作模型' : agentModelName}
+                {selectedModel ? '对话模型' : agentModelName}
               </span>
               <ChevronDown size={10} className={`transition-transform ${modelMenuOpen ? 'rotate-180' : ''}`} />
             </button>
             {modelMenuOpen && (
-              <div className="wp2-model-menu" role="menu" aria-label="已配置的文本模型" onKeyDown={(e) => {
+              <div className="wp2-model-menu" role="menu" aria-label="已配置的对话模型" onKeyDown={(e) => {
                 if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
                 e.preventDefault();
                 const options = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button'));
@@ -148,7 +148,7 @@ const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function C
                 options[next]?.focus();
               }}>
                 <div className="wp2-model-menu-t">对话模型</div>
-                {textEndpoints.length === 0 && <div className="wp2-model-menu-t">还没有可用的文本模型</div>}
+                {textEndpoints.length === 0 && <div className="wp2-model-menu-t">还没有可用的对话模型</div>}
                 {textEndpoints.map((ep) => (
                   <button
                     key={ep.id}

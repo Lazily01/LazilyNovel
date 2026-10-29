@@ -675,7 +675,7 @@ export function GenWizardModal({
   return (
     <AppModal
       title={view === 'form' ? '说说你的想法' : '全书规划'}
-      description={view === 'form' ? '选好创作方向，副笔陪你整理设定和大纲。' : '核对规划后，再开始写作。生成中的任务可以转入后台。'}
+      description={view === 'form' ? '选好创作方向，懒懒陪你整理设定和大纲。' : '核对规划后，再开始写作。生成中的任务可以转入后台。'}
       mascot
       size={view === 'form' ? '3xl' : '4xl'}
       onClose={handleClose}

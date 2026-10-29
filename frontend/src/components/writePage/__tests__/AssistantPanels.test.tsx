@@ -38,13 +38,13 @@ describe('RightAssistant', () => {
   it('renders all assistant tabs and opens chat by default', () => {
     render(<RightAssistant {...baseProps} />);
     expect(screen.getByRole('tab', { name: '对话' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: '记忆' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('tab', { name: '作品记忆' })).toHaveAttribute('aria-selected', 'false');
   });
 
   it('does not render thinking-time tools in the write panel', async () => {
     render(<RightAssistant {...baseProps} />);
     // 大纲偏离/时间线/情节脑图/关系网络 已统一收进设定页，写时面板不再提供入口
-    await screen.findByText('作品记忆');
+    await screen.findByRole('tab', { name: '作品记忆' });
     expect(screen.queryByText('更多分析')).not.toBeInTheDocument();
     expect(screen.queryByText('大纲偏离')).not.toBeInTheDocument();
     expect(screen.queryByText('关系网络')).not.toBeInTheDocument();
@@ -53,7 +53,7 @@ describe('RightAssistant', () => {
   it('keeps chat mounted while switching tabs', () => {
     render(<RightAssistant {...baseProps} />);
     const chatTab = screen.getByRole('tab', { name: '对话' });
-    const memoryTab = screen.getByRole('tab', { name: '记忆' });
+    const memoryTab = screen.getByRole('tab', { name: '作品记忆' });
     fireEvent.click(memoryTab);
     expect(memoryTab).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('chat-panel')).toBeInTheDocument();

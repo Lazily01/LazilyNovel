@@ -119,7 +119,7 @@ export default function WorkspaceHeader({
       <button
         onClick={onGoHome}
         className="wp2-exit shrink-0"
-        title="退出到首页"
+        title="返回工作台"
       >
         <LogOut size={13} />
         {!isMobile && '退出'}
@@ -143,10 +143,10 @@ export default function WorkspaceHeader({
         <button
           onClick={() => void openStyleDetail()}
           className="wp2-slip g inline-flex items-center gap-1 transition hover:brightness-95"
-          title="查看已锁定的文风详情"
+          title="查看已应用的文风模板"
         >
           <Lock size={10} />
-          文风已锁定
+          文风模板
         </button>
       )}
 
@@ -158,7 +158,7 @@ export default function WorkspaceHeader({
             title="创作大纲：篇纲/伏笔账本/进度/纪律"
           >
             <Map size={13} />
-            {!isMobile && '大纲'}
+            {!isMobile && '创作大纲'}
           </button>
         )}
         {view === 'write' && (
@@ -197,7 +197,7 @@ export default function WorkspaceHeader({
           onClick={handleFocus}
           disabled={!onToggleFocus}
           className={`wp2-cta ${focus ? 'on' : ''}`}
-          title={focus ? '退出专注模式（只留纸面）' : '专注模式：隐藏目录与AI副笔，只留纸面'}
+          title={focus ? '退出专注模式（只留纸面）' : '专注模式：隐藏目录与懒懒，只留纸面'}
         >
           <Focus size={13} />
           {!isMobile && (focus ? '退出专注' : '专注')}

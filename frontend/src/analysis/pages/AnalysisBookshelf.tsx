@@ -95,8 +95,8 @@ export default function AnalysisBookshelf({ onOpenStory }: Props) {
         {/* 页头 */}
         <header className="ws2-head">
           <div className="min-w-0">
-            <div className="ws2-eyebrow">世界观 · 藏书阁</div>
-            <h1 className="ws2-h1">你的设定藏书阁</h1>
+            <div className="ws2-eyebrow">世界观 · 设定集</div>
+            <h1 className="ws2-h1">你的设定集</h1>
             <p className="ws2-sub">
               每部作品都是一本设定集：人物、关系、地图、时间线、伏笔，由 AI 逐章整理。点一下书脊，把它抽出来翻翻。
             </p>

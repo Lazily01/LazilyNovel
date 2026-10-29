@@ -136,7 +136,7 @@ export default function ElementToolboxModal({
         <div className="min-h-[220px] px-6 py-5">
           {error && <p role="alert" className="popup-field-error mb-4">{error}</p>}
           {busy && !out ? (
-            <PopupProgress label="副笔正在整理灵感…" />
+            <PopupProgress label="懒懒正在整理灵感…" />
           ) : out ? (
             <><pre className="whitespace-pre-wrap break-words font-sans text-sm leading-7 text-[var(--c-text)]">{out}</pre>{busy && <PopupProgress label="还在继续生成…" />}</>
           ) : (

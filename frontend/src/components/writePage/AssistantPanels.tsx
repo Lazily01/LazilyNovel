@@ -84,7 +84,6 @@ export function TopBar({
                 {aiBusy === action ? <Loader2 size={12} className="animate-spin" /> : <Icon size={12} />}
                 {label}
               </button>
-              {wait && <span className="wp2-tool-why">先在正文里选中一段</span>}
             </Fragment>
           );
         })}
@@ -150,7 +149,7 @@ export function RightAssistant({
 
   if (collapsed) {
     return (
-      <aside className="assistant-shell wp2-assistant hidden h-full w-10 shrink-0 flex-col items-center gap-1.5 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] py-2 lg:flex" aria-label="懒懒助手">
+      <aside className="assistant-shell wp2-assistant hidden h-full w-10 shrink-0 flex-col items-center gap-1.5 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] py-2 lg:flex" aria-label="懒懒">
         <button onClick={onToggle} title="展开懒懒" className="wp2-icon-btn">
           <PanelRightOpen size={15} />
         </button>
@@ -170,12 +169,12 @@ export function RightAssistant({
   }
 
   return (
-    <aside className={`assistant-shell wp2-assistant ${mobile ? 'flex' : 'hidden lg:flex'} h-full w-full flex-col overflow-hidden rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] shadow-[var(--hv2-shadow-2)]`} aria-label="懒懒助手">
+    <aside className={`assistant-shell wp2-assistant ${mobile ? 'flex' : 'hidden lg:flex'} h-full w-full flex-col overflow-hidden rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] shadow-[var(--hv2-shadow-2)]`} aria-label="懒懒">
       <div className="wp2-p-head">
         <span className="popup-panda-blink" role="img" aria-label="懒懒眨眼" />
         <span className="min-w-0">
           <span className="wp2-p-title block leading-tight">懒懒</span>
-          <span className="wp2-ai-sub block truncate">AI 写作伙伴</span>
+          <span className="wp2-ai-sub block truncate">你的写作伙伴</span>
         </span>
         <div className="sp">
           <button onClick={onToggle} title="收起懒懒" className="wp2-icon-btn">
@@ -189,7 +188,7 @@ export function RightAssistant({
           <MessageCircle size={14} /> 对话
         </TabBtn>
         <TabBtn active={activeTab === 'analysis' && !activePanel} onClick={() => { setActiveTab('analysis'); setActivePanel(null); }}>
-          <BrainCircuit size={14} /> 记忆
+          <BrainCircuit size={14} /> 作品记忆
         </TabBtn>
       </div>
 
