@@ -41,6 +41,8 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(!initialBook);
   const [switching, setSwitching] = useState(false);
+  /** 封面加载失败：撤掉 img 露出底下的首字块，避免 CDN 拒绝后显示空框 */
+  const [coverFailed, setCoverFailed] = useState(false);
   const loadRef = useRef(0);
 
   const load = useCallback(
@@ -90,6 +92,8 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
 
   const title = book?.title ?? meta?.title ?? '书籍预览';
   const author = book?.author ?? meta?.author ?? '';
+  // 详情页抓取也带封面（readerCover 按 book_id 锁定）；榜单行数据优先，旧缓存回落
+  const cover = meta?.cover || book?.cover || '';
 
   return (
     <AppModal onClose={onClose} size="4xl" ariaLabel={'标杆书预览 · ' + title} className="popup-book"
@@ -97,12 +101,12 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
         <div className="hwz-head" style={{ alignItems: 'flex-start' }}>
           <div className={`mk2-thumb ${coverClass(bookId)}`}>
             {title.slice(0, 1)}
-            {meta?.cover && (
+            {cover && !coverFailed && (
               <img
-                src={meta.cover}
+                src={cover}
                 alt=""
                 referrerPolicy="no-referrer"
-                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                onError={() => setCoverFailed(true)}
               />
             )}
           </div>

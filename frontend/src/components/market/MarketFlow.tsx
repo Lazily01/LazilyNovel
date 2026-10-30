@@ -581,6 +581,33 @@ export default function MarketFlow({ onOpenApiKey, onBuilt }: Props) {
 
 // ═══════════════════════════ 第一步：扫榜 ═══════════════════════════
 
+/** 榜单封面：加载失败时退回首字块，避免 CDN 拒绝后留下空白占位。 */
+function CoverThumb({ src, fallback, variant }: { src?: string; fallback: string; variant: 'pod' | 'row' }) {
+  const [failed, setFailed] = useState(false);
+  if (variant === 'pod') {
+    // 旧缓存没有封面字段：保持原样不占位，文字占满卡片
+    if (!src) return null;
+    return (
+      <span className="mk2-pod-cover">
+        {failed ? (
+          <i aria-hidden="true">{fallback}</i>
+        ) : (
+          <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+        )}
+      </span>
+    );
+  }
+  return (
+    <span className="cv">
+      {!src || failed ? (
+        <i aria-hidden="true">{fallback}</i>
+      ) : (
+        <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+      )}
+    </span>
+  );
+}
+
 function RankStep({
   onBenchmark,
   onOpenHistory,
@@ -614,7 +641,17 @@ function RankStep({
     setScanError(null);
     try {
       const res = await fetchMarketRank({ sex, type, time, top, force });
-      if (version === scanVersion.current) setData(res);
+      if (version !== scanVersion.current) return;
+      setData(res);
+      // 升级前扫的榜没有封面字段：静默补一次实抓，避免首屏只看到纯色块/首字
+      if (!force && res.books.length > 0 && res.books.every((b) => !b.cover)) {
+        try {
+          const fresh = await fetchMarketRank({ sex, type, time, top, force: true });
+          if (version === scanVersion.current) setData(fresh);
+        } catch {
+          // 补抓失败就保持旧数据，不打扰作者
+        }
+      }
     } catch (err) {
       if (version === scanVersion.current) {
         const message = err instanceof Error ? err.message : '未知错误';
@@ -756,17 +793,7 @@ function RankStep({
                       <span className="mk2-pod-rank">{b.rank}</span>
                       <span className="mk2-stamp">{b.category1}</span>
                       <div className="mk2-pod-main">
-                        {b.cover && (
-                          <span className="mk2-pod-cover">
-                            <img
-                              src={b.cover}
-                              alt=""
-                              loading="lazy"
-                              referrerPolicy="no-referrer"
-                              onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                            />
-                          </span>
-                        )}
+                        <CoverThumb src={b.cover} fallback={(b.category1 || '书').slice(0, 1)} variant="pod" />
                         <div className="min-w-0">
                           <h3 className="mk2-pod-t" title={b.title}>{b.title}</h3>
                           <div className="mk2-pod-by">{b.author} · {b.words} · {b.status}</div>
@@ -813,19 +840,7 @@ function RankStep({
                 {ledger.map((b) => (
                   <button key={b.book_id} className="mk2-row" onClick={() => setPreview(b)}>
                     <span className="rk">{b.rank}</span>
-                    <span className="cv">
-                      {b.cover ? (
-                        <img
-                          src={b.cover}
-                          alt=""
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                        />
-                      ) : (
-                        <i aria-hidden="true">{(b.category1 || '书').slice(0, 1)}</i>
-                      )}
-                    </span>
+                    <CoverThumb src={b.cover} fallback={(b.category1 || '书').slice(0, 1)} variant="row" />
                     <span className="tt">
                       <b>{b.title}</b>
                       <em>{b.author}</em>

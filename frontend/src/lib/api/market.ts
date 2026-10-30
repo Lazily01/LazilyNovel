@@ -40,6 +40,8 @@ export interface BookDetail {
   author: string;
   book_id: string;
   intro: string;
+  /** 详情页 readerCover（按 book_id 锁定），旧缓存可能为空。 */
+  cover?: string;
   date: string;
   chapters: BookChapterText[];
 }
