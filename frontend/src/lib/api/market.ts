@@ -19,6 +19,8 @@ export interface RankBook {
   latest_chapter: string;
   book_id: string;
   intro: string;
+  /** 七猫封面图 URL，旧缓存可能为空。 */
+  cover?: string;
 }
 
 export interface RankResponse {

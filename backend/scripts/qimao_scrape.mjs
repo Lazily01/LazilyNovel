@@ -149,6 +149,7 @@ async function cmdRank(argv) {
     latest_chapter: b.latest_chapter_title || "",
     book_id: String(b.book_id || ""),
     intro: (b.intro || "").trim(),
+    cover: b.image_link || "",
   }));
 
   if (o.json) {
@@ -178,6 +179,9 @@ async function cmdBook(argv) {
   const authorM = titleTag.match(/作者-(.*?)作品/);
   const author = authorM ? authorM[1] : (deepFind(detail, "author") || "");
   const intro = introData.intro || "";
+  // 封面：详情页 readerCover 链接含 book_id（推荐位封面会干扰，故按 id 锁定）
+  const coverM = detailHtml.match(new RegExp(`https://cdn\\.qimao\\.com/[^"'\\\\ ]*readerCover/[^"'\\\\ ]*${bookId}_\\d+x\\d+\\.(?:jpg|jpeg|png|webp)`));
+  const cover = coverM ? coverM[0].split("?")[0] : "";
 
   const chapters = [];
   // 第1章：详情页内嵌
@@ -200,7 +204,7 @@ async function cmdBook(argv) {
   }
 
   if (o.json) {
-    console.log(JSON.stringify({ title, author, book_id: bookId, intro, date: today(), chapters }));
+    console.log(JSON.stringify({ title, author, book_id: bookId, intro, cover, date: today(), chapters }));
     return;
   }
   console.log(`# 《${title}》 前${want}章原文\n\n- 作者：${author}\n- book_id：${bookId}\n- 抓取日期：${today()}\n\n## 简介\n\n${intro.trim() || "（无）"}`);

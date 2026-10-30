@@ -755,8 +755,23 @@ function RankStep({
                     >
                       <span className="mk2-pod-rank">{b.rank}</span>
                       <span className="mk2-stamp">{b.category1}</span>
-                      <h3 className="mk2-pod-t" title={b.title}>{b.title}</h3>
-                      <div className="mk2-pod-by">{b.author} · {b.words} · {b.status}</div>
+                      <div className="mk2-pod-main">
+                        {b.cover && (
+                          <span className="mk2-pod-cover">
+                            <img
+                              src={b.cover}
+                              alt=""
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                            />
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          <h3 className="mk2-pod-t" title={b.title}>{b.title}</h3>
+                          <div className="mk2-pod-by">{b.author} · {b.words} · {b.status}</div>
+                        </div>
+                      </div>
                       <div className="mk2-pod-heat">
                         <span className="v">{b.heat}</span>
                         <span className="l">热度</span>
@@ -788,6 +803,7 @@ function RankStep({
               <section className="mk2-ledger">
                 <div className="mk2-row head">
                   <span>#</span>
+                  <span />
                   <span>书名</span>
                   <span>类别</span>
                   <span>字数</span>
@@ -797,6 +813,19 @@ function RankStep({
                 {ledger.map((b) => (
                   <button key={b.book_id} className="mk2-row" onClick={() => setPreview(b)}>
                     <span className="rk">{b.rank}</span>
+                    <span className="cv">
+                      {b.cover ? (
+                        <img
+                          src={b.cover}
+                          alt=""
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                        />
+                      ) : (
+                        <i aria-hidden="true">{(b.category1 || '书').slice(0, 1)}</i>
+                      )}
+                    </span>
                     <span className="tt">
                       <b>{b.title}</b>
                       <em>{b.author}</em>

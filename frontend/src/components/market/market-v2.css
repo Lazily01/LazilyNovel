@@ -81,7 +81,12 @@
 .mk2-pod-rank { position: absolute; top: -14px; right: 8px; font-family: var(--font-display); font-size: 74px; font-weight: 900; line-height: 1; color: rgb(35 33 29 / 0.07); pointer-events: none; user-select: none; }
 .mk2-pod .mk2-stamp { color: var(--hv2-amber); align-self: flex-start; }
 .mk2-pod.lead .mk2-stamp { color: var(--c-brand-hover); }
+.mk2-pod-main { display: flex; align-items: flex-start; gap: 11px; margin-top: 10px; min-width: 0; }
+.mk2-pod-cover { flex: none; width: 48px; aspect-ratio: 3 / 4; border-radius: 5px; overflow: hidden; background: var(--c-surface-2, #ece8e1); box-shadow: 0 2px 7px rgb(35 33 29 / 0.2); }
+.mk2-pod.lead .mk2-pod-cover { width: 58px; }
+.mk2-pod-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .mk2-pod-t { margin-top: 10px; font-family: var(--font-display); font-size: 16px; font-weight: 900; line-height: 1.45; color: var(--c-text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mk2-pod-main .mk2-pod-t { margin-top: 0; }
 .mk2-pod.lead .mk2-pod-t { font-size: 19px; }
 .mk2-pod-by { margin-top: 5px; font-size: 11px; color: var(--c-text-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mk2-pod-heat { margin-top: auto; padding-top: 12px; display: flex; align-items: baseline; gap: 8px; }
@@ -91,7 +96,10 @@
 
 /* ── 内页账本（ledger，第 4 名起） ── */
 .mk2-ledger { border: 1px solid var(--c-border); border-radius: 14px; background: var(--c-surface); overflow: hidden; box-shadow: 0 1px 2px rgb(35 33 29 / 0.04); }
-.mk2-row { display: grid; grid-template-columns: 42px minmax(0, 1fr) 86px 78px 92px 56px; align-items: center; gap: 10px; width: 100%; padding: 8px 18px; font-size: 12.5px; text-align: left; }
+.mk2-row { display: grid; grid-template-columns: 38px 22px minmax(0, 1fr) 86px 70px 84px 52px; align-items: center; gap: 9px; width: 100%; padding: 8px 16px; font-size: 12.5px; text-align: left; }
+.mk2-row .cv { width: 22px; height: 29px; border-radius: 3px; overflow: hidden; background: var(--c-surface-2, #ece8e1); display: grid; place-items: center; }
+.mk2-row .cv img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mk2-row .cv i { font-style: normal; font-family: var(--font-display); font-size: 10px; color: var(--c-text-mute); }
 .mk2-row.head { font-size: 10.5px; letter-spacing: 0.08em; color: var(--c-text-mute); border-bottom: 1px solid var(--c-border); padding-top: 10px; padding-bottom: 10px; }
 button.mk2-row { border: none; background: none; cursor: pointer; border-bottom: 1px solid rgb(35 33 29 / 0.05); transition: background 0.16s var(--hv2-ease); }
 button.mk2-row:last-child { border-bottom: none; }
@@ -208,6 +216,7 @@ button.mk2-row:hover { background: var(--c-brand-faint); }
 /* ── 书籍预览弹窗内容 ── */
 .mk2-thumb { flex-shrink: 0; width: 46px; height: 62px; border-radius: 3px 8px 8px 3px; display: flex; align-items: center; justify-content: center; font-family: var(--font-display); font-size: 20px; font-weight: 900; color: #fdfcf7; box-shadow: var(--hv2-shadow-2); position: relative; overflow: hidden; }
 .mk2-thumb::before { content: ''; position: absolute; left: 5px; top: 0; bottom: 0; width: 1px; background: rgb(255 255 255 / 0.2); }
+.mk2-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .mk2-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; font-size: 11px; color: var(--c-text-mute); }
 .mk2-meta .mk2-cat { display: inline-flex; padding: 1px 8px; border-radius: 999px; background: var(--c-surface-soft); border: 1px solid var(--c-border); font-size: 10.5px; color: var(--c-text-soft); }
 .mk2-meta .heat { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: var(--hv2-amber); }

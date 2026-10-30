@@ -97,6 +97,14 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
         <div className="hwz-head" style={{ alignItems: 'flex-start' }}>
           <div className={`mk2-thumb ${coverClass(bookId)}`}>
             {title.slice(0, 1)}
+            {meta?.cover && (
+              <img
+                src={meta.cover}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+              />
+            )}
           </div>
           <div className="min-w-0" style={{ flex: 1 }}>
             <span className="hwz-step">标杆书预览</span>
