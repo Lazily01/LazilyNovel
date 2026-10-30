@@ -225,6 +225,9 @@ class ChapterFact(BaseModel):
     source_digest: str = ""  # 服务端保存时记录的正文指纹，旧事实缺省待核
     memory_contract_version: int = 0  # Server-only capability version, not a quality score.
     source_review_complete: bool = False  # Source-only roster/event/scene protocols completed.
+    # full = 跑过 grounding 复核；light = 只跑主抽取（分层抽取的非关键章）。
+    # 轻量事实仍参与写作锚点，但没有「逐句原文支持」这层保证。
+    review_mode: Literal["full", "light"] = "full"
     source_review_signature: str = ""  # Server fingerprint for retrying only the unfinished support stage.
     semantic_reviews: list[FactSemanticReview] | None = None
     chapter_id: int

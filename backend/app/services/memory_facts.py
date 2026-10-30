@@ -240,8 +240,8 @@ async def get_character_event_history(
     by_person: dict[str, list[str]] = {}
     seen_events: set[str] = set()
     for fact in facts:
-        from src.extraction.semantic_review import is_reviewed_projection
-        if verified_only and (fact.chapter_id <= 0 or not fact.source_digest or not is_reviewed_projection(fact)):
+        from src.extraction.semantic_review import is_usable_projection
+        if verified_only and (fact.chapter_id <= 0 or not fact.source_digest or not is_usable_projection(fact)):
             continue
         for ev in getattr(fact, "events", None) or []:
             if str(getattr(ev, "importance", "") or "") not in ("high", "major"):
@@ -292,8 +292,8 @@ async def get_character_snapshot(story_id: int, name: str, *, chapter_end: int |
         last_chapter = fact.chapter_id
         for character in fact.characters:
             if character.name == resolved and _is_current_character_state(fact, character):
-                from src.extraction.semantic_review import is_reviewed_projection
-                last_appearance = (character.appearance or "").strip() if is_reviewed_projection(fact) else character.appearance_evidence.strip()
+                from src.extraction.semantic_review import is_usable_projection
+                last_appearance = (character.appearance or "").strip() if is_usable_projection(fact) else character.appearance_evidence.strip()
                 break
         break
 
@@ -337,8 +337,8 @@ async def get_character_snapshot(story_id: int, name: str, *, chapter_end: int |
 async def get_chapter_affect_hints(story_id: int, chapter_number: int, *, verified_only: bool = False) -> list[dict]:
     """Chapter affect is a recent observation, never a permanent identity rule."""
     fact = await get_chapter_memory_fact(story_id, chapter_number)
-    from src.extraction.semantic_review import is_reviewed_projection
-    if verified_only and fact is not None and not is_reviewed_projection(fact):
+    from src.extraction.semantic_review import is_usable_projection
+    if verified_only and fact is not None and not is_usable_projection(fact):
         fact = None
     if chapter_number <= 0:
         return []
@@ -370,8 +370,8 @@ async def get_chapter_observation_entries(story_id: int, chapter_number: int, *,
         return {}
     if fact is None:
         fact = await get_chapter_memory_fact(story_id, chapter_number)
-    from src.extraction.semantic_review import is_reviewed_projection
-    if verified_only and fact is not None and not is_reviewed_projection(fact):
+    from src.extraction.semantic_review import is_usable_projection
+    if verified_only and fact is not None and not is_usable_projection(fact):
         fact = None
     entries = chapter_character_observations(source.html_content, fact)
     rows = await _load_fact_corrections(str(story_id))
@@ -381,8 +381,8 @@ async def get_chapter_observation_entries(story_id: int, chapter_number: int, *,
 async def get_local_participant_hints(story_id: int, chapter_number: int, *, verified_only: bool = False) -> list[dict]:
     from src.extraction.local_participants import participation_quote, display_local_name, covered_groups
     fact = await get_chapter_memory_fact(story_id, chapter_number)
-    from src.extraction.semantic_review import is_reviewed_projection
-    if verified_only and fact is not None and not is_reviewed_projection(fact):
+    from src.extraction.semantic_review import is_usable_projection
+    if verified_only and fact is not None and not is_usable_projection(fact):
         return []
     if fact is None or chapter_number <= 0:
         return []
@@ -442,8 +442,8 @@ async def get_character_conditions(
         return []
     runs: dict[str, tuple[int, str]] = {}
     for fact in facts:
-        from src.extraction.semantic_review import is_reviewed_projection
-        if verified_only and not is_reviewed_projection(fact):
+        from src.extraction.semantic_review import is_usable_projection
+        if verified_only and not is_usable_projection(fact):
             continue
         ch = getattr(fact, "chapter_id", None)
         if ch is None:
@@ -695,7 +695,7 @@ async def get_story_world_state(
     )
 
     people: dict[str, dict] = {}
-    from src.extraction.semantic_review import is_reviewed_projection
+    from src.extraction.semantic_review import is_usable_projection
     for fact in facts:
         if verified_only and fact.chapter_id > 0 and not fact.source_digest:
             continue
@@ -711,7 +711,7 @@ async def get_story_world_state(
                 "latest": "",
             })
             entry["appearances"] += 1
-            if verified_only and fact.chapter_id > 0 and not is_reviewed_projection(fact):
+            if verified_only and fact.chapter_id > 0 and not is_usable_projection(fact):
                 continue  # Keep source-bound names, never turn legacy state into a hard rule.
             for ab in c.abilities_gained:
                 entry["abilities"].append(f"{ab.dimension or '能力'}：{ab.name}")
@@ -794,7 +794,7 @@ async def get_story_world_state(
     )
 
     if verified_only:
-        facts = [fact for fact in facts if fact.chapter_id <= 0 or is_reviewed_projection(fact)]
+        facts = [fact for fact in facts if fact.chapter_id <= 0 or is_usable_projection(fact)]
         known_source_chapters = {fact.chapter_id for fact in facts if fact.chapter_id > 0}
         foreshadowing = [item for item in foreshadowing
             if item.get("source_chapter") in known_source_chapters or item.get("status_source") == "author"]
@@ -1303,10 +1303,13 @@ async def start_fact_extraction(
     force: bool = False,
     *,
     target_chapters: list[int] | None = None,
+    deep_review: bool | None = None,
 ) -> tuple[str | None, str]:
     """启动事实抽取分析任务，返回 (task_id, error)。task_id 为 None 表示失败。
 
     ``target_chapters`` 用于补抽缺口：force 只重置这些章，不把中间已完成章打回 pending。
+    ``deep_review`` 为 None 时按章号走分层策略；显式 False 表示这一章只跑主抽取
+    （写后逐章补抽走这条路，否则每章都以 force=True 起任务，永远拿不到分层的好处）。
     """
     novel_id = str(story_id)
     from src.db import chapter_store, novel_store
@@ -1335,6 +1338,7 @@ async def start_fact_extraction(
     try:
         task_id = await service.start(
             novel_id, start, end, force=force, target_chapters=target_chapters,
+            deep_review=deep_review,
         )
     except ValueError as exc:
         return None, str(exc)
@@ -1820,7 +1824,8 @@ async def sync_chapter_facts(
 
     try:
         task_id, err = await start_fact_extraction(
-            story_id, chapter_start=chapter_number, chapter_end=chapter_number, force=True
+            story_id, chapter_start=chapter_number, chapter_end=chapter_number, force=True,
+            deep_review=False,
         )
     except Exception as exc:  # noqa: BLE001 抽取失败不阻塞主流程
         logger.warning("章节 %s 事实抽取失败 story=%s: %s", chapter_number, story_id, exc)

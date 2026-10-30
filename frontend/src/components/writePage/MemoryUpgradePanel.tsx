@@ -120,7 +120,8 @@ export default function MemoryUpgradePanel({ storyId, chapterId, chapterNumber, 
     } catch (cause) { setError(cause instanceof Error ? cause.message : '恢复失败，当前结果保持不变'); }
     finally { setBusy(false); }
   };
-  const needsUpgrade = status && status !== 'current' && status !== 'missing';
+  // light = 分层抽取的正常结果（非关键章只跑主抽取），不是待升级状态
+  const needsUpgrade = status && status !== 'current' && status !== 'missing' && status !== 'light';
   const label = status === 'legacy' ? '这份记忆来自旧版提取' : status === 'source_changed' ? '正文已变化，记忆需要更新' : '这份记忆的语义复核尚未完成';
   return <>
     {needsUpgrade && <div className="wp2-memory-upgrade-note">

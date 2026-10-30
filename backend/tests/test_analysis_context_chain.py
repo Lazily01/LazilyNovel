@@ -500,3 +500,35 @@ async def test_body_changed_while_indexing_cannot_mark_old_fact_as_current(pipel
     await state.analysis._run_loop_inner("job", "test", 1, 1, force=True)
     assert state.attempts == {1: 1}
     assert state.statuses[1] == "pending"
+
+
+async def test_non_key_chapter_skips_grounding_and_marks_light(pipeline_harness):
+    """分层抽取：非关键章不跑 grounding，事实标记为 light 但仍落库。"""
+    from types import SimpleNamespace
+
+    from src.models.chapter_fact import ChapterFact, CharacterFact
+
+    state = pipeline_harness
+    state.statuses = {1: "completed", 3: "completed"}
+    state.initial = [
+        ChapterFact(chapter_id=1, novel_id="test", characters=[CharacterFact(name="甲")]),
+        ChapterFact(chapter_id=3, novel_id="test", characters=[CharacterFact(name="丙")]),
+    ]
+    review_calls: list[int] = []
+
+    async def review_support(fact, _content):
+        review_calls.append(fact.chapter_id)
+        return SimpleNamespace(prompt_tokens=1, completion_tokens=1)
+
+    state.analysis.extractor.review_support = review_support
+
+    await state.analysis._run_loop_inner("task", "test", 1, 3, force=False)
+
+    from src.extraction.semantic_review import MEMORY_CONTRACT_VERSION
+
+    assert review_calls == [], "非关键章不应跑 grounding"
+    assert state.committed == [2]
+    assert state.persisted[-1]["fact"].review_mode == "light"
+    assert state.persisted[-1]["fact"].source_review_complete is False
+    assert state.persisted[-1]["fact"].memory_contract_version == MEMORY_CONTRACT_VERSION, \
+        "轻量事实必须带当前合同版本，否则会被判成 legacy"

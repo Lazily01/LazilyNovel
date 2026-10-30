@@ -49,20 +49,28 @@ class TaskControlMixin:
         chapter_end: int,
         force: bool = False,
         *, target_chapters: list[int] | None = None,
+        deep_review: bool | None = None,
     ) -> str:
         """Start analysis, returns task_id. The analysis loop runs as a background task.
 
         If force=True, re-analyze even already-completed chapters.
         If force=False (default), skip chapters with analysis_status='completed'.
+        If deep_review is given, it decides for every chapter whether to run the
+        full grounding review (None keeps the per-chapter policy).
         """
         task_id = str(uuid.uuid4())
         if target_chapters is not None and (not target_chapters
                 or any(type(number) is not int or not chapter_start <= number <= chapter_end for number in target_chapters)):
             raise ValueError("升级章节选择无效")
         selection = sorted(set(target_chapters)) if target_chapters is not None else None
+        summary: dict = {}
+        if selection is not None:
+            summary.update({"target_chapters": selection, "memory_upgrade": True})
+        if deep_review is not None:
+            summary["deep_review"] = deep_review
         existing = await analysis_task_store.create_task_if_idle(
             task_id, novel_id, chapter_start, chapter_end, force=force,
-            **({"timing_summary": {"target_chapters": selection, "memory_upgrade": True}} if selection is not None else {}),
+            **({"timing_summary": summary} if summary else {}),
         )
         if existing:
             raise ValueError(f"Novel {novel_id} already has an active task: {existing['id']}")
@@ -81,7 +89,8 @@ class TaskControlMixin:
 
         # Launch background analysis loop
         spawn(self._run_loop(task_id, novel_id, chapter_start, chapter_end, force,
-              **({"target_chapters": selection} if selection is not None else {})),
+              **({"target_chapters": selection} if selection is not None else {}),
+              deep_review_mode=deep_review),
               name=f"analysis-loop-{task_id[:8]}")
 
         return task_id
@@ -94,7 +103,13 @@ class TaskControlMixin:
         if task["status"] != "paused":
             raise ValueError(f"Task {task_id} is not paused (status={task['status']})")
 
-        selection = (task.get("timing_summary") or {}).get("target_chapters")
+        stored = task.get("timing_summary") or {}
+        selection = stored.get("target_chapters")
+        # 分层抽取模式必须随任务一起恢复：否则暂停后恢复会退回默认逐章策略，
+        # 让「全量复核」任务在中途悄悄降级。
+        deep_review = stored.get("deep_review")
+        if not isinstance(deep_review, bool):
+            deep_review = None
         targets = None
         if selection is not None:
             if (not isinstance(selection, list) or not selection
@@ -130,6 +145,7 @@ class TaskControlMixin:
                 task_id, novel_id, resume_from, chapter_end,
                 task_chapter_start=task["chapter_start"],
                 target_chapters=targets,
+                deep_review_mode=deep_review,
             ),
                   name=f"analysis-resume-{task_id[:8]}")
 

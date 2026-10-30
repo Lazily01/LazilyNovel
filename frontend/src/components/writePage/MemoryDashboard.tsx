@@ -301,6 +301,7 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
         <h2>{chapterNumber != null ? `第 ${chapterNumber} 章 · 作品记忆` : '作品记忆'}</h2>
         <span>{loading ? '读取中…' : writingContext?.memory_status === 'legacy' ? '旧版提取'
           : writingContext?.memory_status === 'review_pending' ? '复核待完成'
+          : writingContext?.memory_status === 'light' ? '轻量记忆'
           : writingContext?.memory_status === 'source_changed' ? '正文已变化'
           : currentSynced ? '已同步' : '待同步'}</span>
       </div>

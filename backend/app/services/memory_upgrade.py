@@ -30,6 +30,10 @@ def classify_memory(data, digest: str, *, projected: bool = False) -> str:
         return "source_changed"
     try:
         fact = ChapterFact.model_validate(data)
+        # 分层抽取的非关键章只跑主抽取：它们是可用的「轻量记忆」，
+        # 不该显示成「复核待完成」，也不是待升级的旧数据。
+        if getattr(fact, "review_mode", "full") == "light":
+            return "light"
         # Only source-validated read projections may use the subset marker;
         # upgrade plans and writes continue checking the original claim set.
         return "current" if (is_reviewed_projection(fact) if projected else review_complete(fact)) else "review_pending"
@@ -63,8 +67,15 @@ async def upgrade_plan(story_id: int) -> dict:
             # A valid old result can remain active while its newer paid
             # candidate waits for review. Keep that retry reachable in the UI.
             status = "review_pending"
-        entries.append({k: v for k, v in source.items() if k != "content"} | {"status": status, "needs_upgrade": status != "current"})
-    return {"chapters": entries, "upgrade_count": sum(row["needs_upgrade"] for row in entries),
+        # light 是分层抽取的正常结果，不是「待升级」：不把它算进升级数量，
+        # 否则一本书跑完会提示「有 N 章需要升级」，诱导作者把轻量章全部重抽。
+        entries.append({k: v for k, v in source.items() if k != "content"} | {
+            "status": status,
+            "needs_upgrade": status not in ("current", "light"),
+        })
+    return {"chapters": entries,
+            "upgrade_count": sum(row["needs_upgrade"] for row in entries),
+            "light_count": sum(row["status"] == "light" for row in entries),
             "active_task": await memory_facts.get_active_extraction(story_id),
             "preserves_old_results": True, "preserves_author_corrections": True}
 

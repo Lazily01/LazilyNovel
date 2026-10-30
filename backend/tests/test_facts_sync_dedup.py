@@ -262,8 +262,9 @@ def env(monkeypatch):
         "has_fact": False,
     }
 
-    async def fake_start(_story_id, chapter_start=None, chapter_end=None, force=False):
+    async def fake_start(_story_id, chapter_start=None, chapter_end=None, force=False, deep_review=None):
         started.append((chapter_start, chapter_end, force))
+        state.setdefault("deep_review_flags", []).append(deep_review)
         content, _, _ = memory_facts._read_chapter_sync_state(_story_id, chapter_start)
         state["fact_digest"] = memory_facts._chapter_facts_hash(content)
         state["has_fact"] = True
@@ -336,6 +337,7 @@ def test_first_save_extracts_once_and_records_bookkeeping(env):
 
     assert len(env.started) == 1, "首次保存应起一次抽取"
     assert env.started[0][2] is True, "单章同步必须 force=True（重写要重抽）"
+    assert env.state["deep_review_flags"] == [False], "写后同步只跑主抽取，深度复核留给升级/补抽"
     recorded_hash, recorded_task = env.bookkeeping()
     assert recorded_hash and recorded_task == "task-1", "应记下「这一版已交给 task-1」"
 

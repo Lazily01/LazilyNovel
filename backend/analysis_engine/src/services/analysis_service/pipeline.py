@@ -5,6 +5,7 @@ from __future__ import annotations
 import re  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import asyncio
 import logging
+import os
 import time
 import hashlib
 from copy import deepcopy
@@ -16,6 +17,7 @@ from src.extraction.chapter_fact_extractor import ExtractionError
 from src.extraction.fact_validator import FactValidator
 from src.extraction.diagnostics import recording, record
 from src.extraction.name_resolver import NameResolver
+from src.infra.llm_client import enter_analysis_scope, exit_analysis_scope
 from src.services import embedding_service
 from src.services.entity_aggregator.chapter_facts import _load_chapter_facts
 from src.services.foreshadowing_service import source_digest
@@ -43,6 +45,30 @@ _CONTEXT_BUILD_TIMEOUT_S = 120
 _CHAPTER_EXTRACT_TIMEOUT_S = 600
 _SUPPORT_REVIEW_TIMEOUT_S = 1800
 _EMBED_TIMEOUT_S = 120
+
+# 分层抽取：grounding（7 段原文复核 + source_support）实测占单章 98% 的耗时
+# （166 第 2 章：17 次调用 / 136s 里 134s 在这一段）。
+# 默认每 N 章、首章、末章和 force 重抽才跑完整复核，其余章只跑主抽取。
+_GROUNDING_EVERY = max(1, int(os.getenv("EXTRACTION_GROUNDING_EVERY", "5") or 5))
+
+
+def _should_deep_review(
+    chapter_num: int, chapter_start: int, chapter_end: int, force: bool,
+    explicit: bool | None = None,
+) -> bool:
+    """这一章要不要跑完整 grounding 复核。
+
+    ``explicit`` 由调用方显式指定（写后逐章补抽传 False）：写后同步每章都是
+    ``force=True`` 的单章任务，若只看 force，分层抽取在这条最常见的路径上
+    永远退化成全量 grounding，省不到任何耗时。
+    """
+    if explicit is not None:
+        return explicit
+    if force:
+        return True
+    if chapter_num in (chapter_start, chapter_end):
+        return True
+    return chapter_num % _GROUNDING_EVERY == 0
 
 
 class _StaleChapterContent(Exception):
@@ -241,6 +267,7 @@ class PipelineMixin:
         force: bool = False,
         task_chapter_start: int | None = None,
         target_chapters: list[int] | None = None,
+        deep_review_mode: bool | None = None,
     ) -> None:
         """Main analysis loop. Runs as a background asyncio task."""
         self._active_loops.add(task_id)
@@ -249,6 +276,7 @@ class PipelineMixin:
                 task_id, novel_id, chapter_start, chapter_end, force,
                 task_chapter_start=task_chapter_start,
                 target_chapters=target_chapters,
+                deep_review_mode=deep_review_mode,
             )
         except Exception as e:
             # 兜底：循环体之外的异常（DB 错误、后处理 KeyError 等）不应让任务卡死为 running
@@ -312,6 +340,7 @@ class PipelineMixin:
         force: bool = False,
         task_chapter_start: int | None = None,
         target_chapters: list[int] | None = None,
+        deep_review_mode: bool | None = None,
     ) -> None:
         """Inner analysis loop body."""
         if target_chapters is not None and (
@@ -505,6 +534,18 @@ class PipelineMixin:
                 for preceding_fact in await _load_chapter_facts(novel_id, chapter_end=chapter_num - 1):
                     name_resolver.accumulate_from_chapter(preceding_fact)
 
+            # 抽取埋点：本章的 prefetch 与主抽取都记到 (story, chapter)，
+            # 并统计调用次数。prefetch 用 create_task 创建，contextvars 会随任务
+            # 复制，所以必须在建任务之前进入作用域。
+            _usage_state = enter_analysis_scope(novel_id, chapter_num)
+            deep_review = _should_deep_review(
+                chapter_num, chapter_start, chapter_end, force, explicit=deep_review_mode,
+            )
+            _metric_mode = "deep" if deep_review else "light"
+            _metric_status = "completed"
+            _metric_prompt = 0
+            _metric_completion = 0
+
             # Start only this chapter: the next context must see this one's
             # committed facts and any verified foreshadowing resolution.
             for _n in range(chapter_num, min(chapter_num + _CONCURRENT_WINDOW, chapter_end + 1)):
@@ -556,6 +597,7 @@ class PipelineMixin:
                     "done": done_count,
                     "stats": stats,
                 })
+                exit_analysis_scope(_usage_state)
                 continue
             if not chapter:
                 cancel_prefetch(chapter_num)
@@ -568,6 +610,7 @@ class PipelineMixin:
                     "done": done_count,
                     "stats": stats,
                 })
+                exit_analysis_scope(_usage_state)
                 continue
 
             # Skip excluded chapters (user decision — always skip, even with force)
@@ -586,6 +629,7 @@ class PipelineMixin:
                     "done": done_count,
                     "stats": stats,
                 })
+                exit_analysis_scope(_usage_state)
                 continue
 
             # Skip already-completed chapters unless force=True
@@ -613,6 +657,7 @@ class PipelineMixin:
                     "done": done_count,
                     "stats": stats,
                 })
+                exit_analysis_scope(_usage_state)
                 continue
 
             # Broadcast "processing" before LLM call so UI shows current chapter
@@ -673,7 +718,7 @@ class PipelineMixin:
                     record("name_resolver.output", fact)
                 fact = fact.model_copy(update={"source_digest": source_digest(extracted_content)})
                 support_review = getattr(self.extractor, "review_support", None)
-                if support_review is not None:
+                if support_review is not None and deep_review:
                     await self._broadcast_stage(novel_id, chapter_num, "复核原文支持")
                     with recording(extraction_trace):
                         support_usage = await self._run_stage(
@@ -708,6 +753,18 @@ class PipelineMixin:
                         failure.error_type = "semantic_review"
                         failure.extraction_trace = extraction_trace
                         raise failure
+                elif support_review is not None and not deep_review:
+                    # 轻量模式：跳过 grounding（实测占单章 98% 耗时），
+                    # 只保留主抽取结果。事实仍参与写作锚点，但没有逐句原文复核。
+                    # 合同版本必须一起打上：否则会被 classify_memory 判成 legacy。
+                    from src.extraction.semantic_review import MEMORY_CONTRACT_VERSION
+
+                    fact = fact.model_copy(update={
+                        "review_mode": "light",
+                        "memory_contract_version": MEMORY_CONTRACT_VERSION,
+                        "source_review_complete": False,
+                        "semantic_reviews": [],
+                    })
                 with recording(extraction_trace):
                     record("store.input", fact)
 
@@ -718,6 +775,8 @@ class PipelineMixin:
 
                 await self._broadcast_stage(novel_id, chapter_num, "保存数据")
                 elapsed_ms = int(time.time() * 1000) - start_ms
+                _metric_prompt = chapter_usage.prompt_tokens
+                _metric_completion = chapter_usage.completion_tokens
                 _chapter_times.append(elapsed_ms)
                 self._update_live_timing(novel_id, _chapter_times, _analysis_start_ms, total, done_count)
 
@@ -798,6 +857,7 @@ class PipelineMixin:
                 })
 
             except _StaleChapterContent:
+                _metric_status = "stale"
                 logger.info("丢弃过期事实 novel=%s ch=%s", novel_id, chapter_num)
                 await analysis_task_store.update_chapter_analysis_status(
                     novel_id, chapter_num, "pending"
@@ -808,6 +868,11 @@ class PipelineMixin:
                 })
 
             except ExtractionError as e:
+                _metric_status = "failed"
+                _err_usage = getattr(e, "usage", None)
+                if _err_usage is not None:
+                    _metric_prompt = getattr(_err_usage, "prompt_tokens", 0)
+                    _metric_completion = getattr(_err_usage, "completion_tokens", 0)
                 if getattr(e, "usage", None) is not None and not primary_usage_recorded:
                     await record_analysis_usage(e.usage, 0, count_chapter=False)
                 elapsed_ms = int(time.time() * 1000) - start_ms
@@ -834,6 +899,7 @@ class PipelineMixin:
                 })
 
             except Exception as e:
+                _metric_status = "failed"
                 if getattr(e, "usage", None) is not None and (not primary_usage_recorded or not support_usage_recorded):
                     await record_analysis_usage(e.usage, 0, count_chapter=False)
                 elapsed_ms = int(time.time() * 1000) - start_ms
@@ -858,6 +924,17 @@ class PipelineMixin:
                     "error": err_msg,
                     "error_type": err_type,
                 })
+
+            # 抽取埋点：一章结束落一条可聚合的结构化日志。
+            # calls 由 contextvar 在每次 LLM 调用时累加（含 prefetch / 主抽取 /
+            # 复核 / 截断重试）；tokens 与耗时同口径写入 chapter_facts。
+            logger.info(
+                "extract_metrics novel=%s ch=%s status=%s review=%s calls=%s "
+                "prompt_tokens=%s completion_tokens=%s elapsed_ms=%s",
+                novel_id, chapter_num, _metric_status, _metric_mode, _usage_state[0][0],
+                _metric_prompt, _metric_completion, int(time.time() * 1000) - start_ms,
+            )
+            exit_analysis_scope(_usage_state)
 
             # Update task progress
             await analysis_task_store.update_task_progress(task_id, chapter_num)

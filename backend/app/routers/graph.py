@@ -255,6 +255,61 @@ async def memory_chain(story: Story = Depends(get_owned_story)):
     }
 
 
+@router.get("/{story_id}/extraction-metrics")
+def extraction_metrics(story: Story = Depends(get_owned_story), db: Session = Depends(get_db)):
+    """按章统计抽取的 LLM 调用次数 / token / 耗时（埋点查询）。
+
+    数据来自 UsageLog：抽取管线每章进入 usage scope（purpose='extract'），
+    每次 LLM 调用都记到 chapter_id。用来回答「抽一章到底几次调用、多久、失败几次」，
+    给「要不要分层抽取」提供实测依据，而不是按代码结构猜。
+    """
+    from sqlalchemy import case, func
+
+    from app.models.usage import UsageLog
+
+    rows = (
+        db.query(
+            UsageLog.chapter_id,
+            UsageLog.pending_chapter_number,
+            func.count(UsageLog.id),
+            func.coalesce(func.sum(UsageLog.tokens), 0),
+            func.coalesce(func.sum(UsageLog.duration_ms), 0),
+            func.coalesce(func.sum(case((UsageLog.success.is_(False), 1), else_=0)), 0),
+        )
+        .filter(UsageLog.story_id == story.id, UsageLog.purpose == "extract")
+        .group_by(UsageLog.chapter_id, UsageLog.pending_chapter_number)
+        .all()
+    )
+    number_by_id = {
+        chapter_id: number
+        for chapter_id, number in (
+            db.query(Chapter.id, Chapter.chapter_number)
+            .filter(Chapter.story_id == story.id)
+            .all()
+        )
+    }
+    chapters = []
+    for chapter_id, pending_number, calls, tokens, duration_ms, failed in rows:
+        chapters.append({
+            "chapter_number": number_by_id.get(chapter_id, pending_number),
+            "calls": int(calls),
+            "tokens": int(tokens),
+            "duration_ms": int(duration_ms),
+            "failed_calls": int(failed),
+        })
+    chapters.sort(key=lambda item: (item["chapter_number"] is None, item["chapter_number"] or 0))
+    return {
+        "story_id": story.id,
+        "chapters": chapters,
+        "total": {
+            "calls": sum(item["calls"] for item in chapters),
+            "tokens": sum(item["tokens"] for item in chapters),
+            "duration_ms": sum(item["duration_ms"] for item in chapters),
+            "failed_calls": sum(item["failed_calls"] for item in chapters),
+        },
+    }
+
+
 @router.post("/{story_id}/memory-chain/backfill")
 async def memory_chain_backfill(story: Story = Depends(get_owned_story)):
     """补抽缺失章节（记忆链缺口一键修复）。"""

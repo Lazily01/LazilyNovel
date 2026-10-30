@@ -7,6 +7,7 @@ analyzer 不自带 LLM 配置——统一读主应用懒人写作的激活文本
 
 
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
+import contextvars
 import json
 import logging
 import re
@@ -18,6 +19,48 @@ if TYPE_CHECKING:
     from src.infra.openai_client import OpenAICompatibleClient
 
 logger = logging.getLogger(__name__)
+
+# ── 抽取埋点：按章统计 LLM 调用次数，并给每次调用打上作品/章节归属 ──
+# 以前 analyzer 的调用不设 usage scope，UsageLog 里 story/chapter 全是空，
+# 无法回答「抽一章到底花了几次调用」。这里用 contextvar 收集，管线按章进出。
+_call_counter_ctx: contextvars.ContextVar[list[int] | None] = contextvars.ContextVar(
+    "analysis_call_counter", default=None,
+)
+
+
+def enter_analysis_scope(
+    story_id: int | str | None, chapter_number: int, purpose: str = "extract",
+) -> tuple[list[int], contextvars.Token, contextvars.Token | None]:
+    """进入一章的抽取作用域：统计调用次数，并让 UsageLog 记到具体章节。"""
+    counter: list[int] = [0]
+    counter_token = _call_counter_ctx.set(counter)
+    scope_token = None
+    try:
+        from app.services.usage_tracker import UsageScope, usage_scope_ctx
+
+        try:
+            numeric_story_id: int | None = int(story_id) if story_id is not None else None
+        except (TypeError, ValueError):
+            # 测试或独立运行可能用非数字 novel_id；仍计数，只是不归属到作品。
+            numeric_story_id = None
+        scope_token = usage_scope_ctx.set(UsageScope(
+            story_id=numeric_story_id, chapter_number=chapter_number, purpose=purpose,
+        ))
+    except ImportError:  # 独立运行 analyzer 时没有主应用
+        pass
+    return counter, counter_token, scope_token
+
+
+def exit_analysis_scope(state: tuple[list[int], contextvars.Token, contextvars.Token | None]) -> None:
+    _counter, counter_token, scope_token = state
+    _call_counter_ctx.reset(counter_token)
+    if scope_token is not None:
+        try:
+            from app.services.usage_tracker import usage_scope_ctx
+
+            usage_scope_ctx.reset(scope_token)
+        except ImportError:
+            pass
 
 
 @dataclass
@@ -34,6 +77,9 @@ def _record_analysis_usage(
     *, success: bool = True, error: str | None = None,
 ) -> None:
     """把分析引擎的模型费用记入主应用账本；独立运行时不依赖主应用。"""
+    counter = _call_counter_ctx.get()
+    if counter is not None:
+        counter[0] += 1
     try:
         from app.services.usage_tracker import record_usage
     except ImportError:

@@ -469,6 +469,17 @@ def is_reviewed_projection(fact) -> bool:
                     if item.kind not in {"scene_subset", "scene_replacement", "event_replacement"}))
 
 
+def is_usable_projection(fact) -> bool:
+    """写作读取的信任边界：完整复核事实，或分层抽取的轻量事实。
+
+    轻量事实（review_mode="light"）只跑主抽取，没有逐句复核，因此不满足
+    review_complete 的写入门槛；但它已经过正文指纹校验，仍是可用的作品
+    记忆。读路径若继续按 is_reviewed_projection 过滤，非关键章的记忆会
+    整章从写作锚点/召回中消失，分层抽取就退化成「少抽一半」。
+    """
+    return is_reviewed_projection(fact) or getattr(fact, "review_mode", "full") == "light"
+
+
 def _source_replacement(fact, original, kind, model):
     """Read only an independently checked replacement of this exact raw row."""
     proofs = [proof for proof in fact.semantic_reviews or [] if proof.kind == kind

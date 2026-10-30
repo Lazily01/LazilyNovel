@@ -65,7 +65,7 @@ export interface WritingContext {
   pending_foreshadowing: PendingForeshadowing[];
   chapter_setting?: { time: string; location: string; environment: string; source: string; scenes?: ChapterScene[] };
   source_digest?: string;
-  memory_status?: 'missing' | 'legacy' | 'current' | 'source_changed' | 'review_pending' | 'unreadable';
+  memory_status?: 'missing' | 'legacy' | 'current' | 'light' | 'source_changed' | 'review_pending' | 'unreadable';
   semantic_review_counts?: Record<string, number>;
 }
 

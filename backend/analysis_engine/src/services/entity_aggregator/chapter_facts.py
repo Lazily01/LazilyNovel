@@ -91,11 +91,14 @@ async def _load_chapter_facts(
             from src.extraction.semantic_review import project_semantic_fact, review_complete
             parsed = ChapterFact.model_validate(data)
             reviewed = review_complete(parsed)
-            if verified_only and chapter_num > 0 and not reviewed:
+            is_light = getattr(parsed, "review_mode", "full") == "light"
+            if verified_only and chapter_num > 0 and not reviewed and not is_light:
                 continue
-            if parsed.memory_contract_version >= 4 and not reviewed:
+            if parsed.memory_contract_version >= 4 and not reviewed and not is_light:
                 parsed.source_review_complete = False
-            projected = project_semantic_fact(parsed)
+            # 轻量事实没有逐句复核，语义投影会按 not_reviewed 把字段全部剥掉；
+            # 分层抽取的意义就是保留主抽取结果，所以轻量事实不做语义投影。
+            projected = parsed if is_light else project_semantic_fact(parsed)
             if verified_only and chapter_num > 0:
                 body = texts.get(chapter_num, "")
                 # A rejected original candidate may remain in paid raw data.

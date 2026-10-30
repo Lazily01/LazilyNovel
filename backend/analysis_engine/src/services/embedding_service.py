@@ -220,14 +220,18 @@ def _embedding_fact_data(fact_data: dict, novel_id: str, chapter_num: int, *, pr
     from src.extraction.semantic_review import MEMORY_CONTRACT_VERSION, project_semantic_fact, review_complete, is_reviewed_projection
 
     fact = ChapterFact.model_validate({**fact_data, "novel_id": str(novel_id), "chapter_id": chapter_num})
+    # 分层抽取的轻量事实没有逐句复核，但仍是可用的作品记忆；
+    # 若在这里拦掉，非关键章会整章从召回里消失。
+    is_light = getattr(fact, "review_mode", "full") == "light"
     if projected:
         # Only internal source-checked readers pass this flag. Index writes
         # still compare these exact documents with the locked raw DB fact.
-        if not is_reviewed_projection(fact):
+        if not is_reviewed_projection(fact) and not is_light:
             return None
-    elif fact.memory_contract_version >= MEMORY_CONTRACT_VERSION and not review_complete(fact):
+    elif fact.memory_contract_version >= MEMORY_CONTRACT_VERSION and not review_complete(fact) and not is_light:
         return None
-    else:
+    elif not is_light:
+        # 语义投影会按 not_reviewed 剥掉轻量事实的字段，轻量事实保持主抽取原样。
         fact = project_semantic_fact(fact)
     if body is not None and fact.memory_contract_version >= MEMORY_CONTRACT_VERSION:
         from src.services.entity_aggregator.chapter_facts import source_verified_characters
