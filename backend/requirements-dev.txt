@@ -19,7 +19,7 @@ aiosqlite>=0.22,<1.0
 
 # 静态检查（规则集在 ruff.toml 里**显式锁定**为 E4/E7/E9/F，不依赖 ruff 默认值）
 # ruff 0.8.4 -> 0.16.7：不再有规则集漂移风险（见 ruff.toml 注释），仅换检查器本体。
-ruff==0.16.7
+ruff==0.17.3
 
 # 依赖漏洞审计（2026-09-15 起在 CI 中是**硬门禁**，此前为 continue-on-error）
 pip-audit>=2.7
