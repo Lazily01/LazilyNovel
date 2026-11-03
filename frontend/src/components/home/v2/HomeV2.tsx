@@ -5,14 +5,14 @@
  * 右副栏：副笔头像卡 -> 副笔便签随时记 (实时暂存/字数/交由副笔) -> 创作动态与任务卡 (正在跑的排最前 + 最近搞的 + 全部弹窗) -> 写之前瞄一眼 (最多3个 + 全部弹窗)
  * 适配有新书连载与新作者空白态两种模式，数据真实联通。
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   Check,
+  ChevronDown,
   History,
   PenLine,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -22,6 +22,7 @@ import { getGraphStatus, listForeshadowing, type GraphStatus, type Foreshadowing
 import { listGenerationJobs } from '../../../lib/api/generationJobs';
 import { listStoryDrafts } from '../../../lib/api/storyDrafts';
 import { getScriptOutline } from '../../../lib/api/scriptWriting';
+import { GENRES } from '../../../storyMeta';
 import { authStore } from '../../../lib/auth/authStore';
 import { useStoryShelf } from '../../../hooks/useStoryShelf';
 import { LS_KEYS, lsGetJSON, lsGetString } from '../../../lib/persist';
@@ -48,17 +49,26 @@ const TYPING_LINES = [
   '她每天醒来都会忘记昨天，但日记里全是一个陌生人的笔迹',
 ];
 
-// 首页下拉是「给人看的标签」，开书向导要的是内部值；不映射就会重置成默认。
-const WIZARD_GENRE: Record<string, string> = {
-  '玄幻仙侠': '玄幻', '都市脑洞': '都市', '科幻未来': '科幻',
-  '悬疑惊悚': '悬疑', '古代历史': '历史', '现代言情': '言情',
-};
 const WIZARD_AUDIENCE: Record<string, string> = {
   '全频皆宜': '全频', '男频爽文': '男频', '女频情感': '女频',
 };
 const WIZARD_LENGTH: Record<string, string> = {
-  '百万长篇': '长篇', '中篇小说 (10~30万字)': '长篇', '短篇故事 (3万字以内)': '短篇',
+  '百万长篇': '长篇', '中篇小说 (10~30万字)': '中篇', '短篇故事 (3万字以内)': '短篇',
 };
+const STORY_LENGTH_LABEL: Record<string, string> = {
+  long: '长篇', medium: '中篇', short: '短篇', script: '剧本',
+};
+
+/* 开书 Dock 的胶囊选项：value 沿用原下拉框文案，保证 WIZARD_* 映射不变 */
+const LENGTH_OPTIONS: { value: string; label: string; sub: string }[] = [
+  { value: '短篇故事 (3万字以内)', label: '短篇', sub: '3万字内' },
+  { value: '中篇小说 (10~30万字)', label: '中篇', sub: '10–30万' },
+  { value: '百万长篇', label: '长篇', sub: '百万字' },
+];
+const AUDIENCE_OPTIONS = ['全频皆宜', '男频爽文', '女频情感'];
+// 题材直接复用 storyMeta.GENRES（21 个），与开书向导 / 故事元数据同一套词，不再各自硬编码。
+const GENRE_PRIMARY = ['玄幻', '都市', '科幻', '悬疑', '言情', '仙侠'];
+const GENRE_MORE = GENRES.filter((g) => !GENRE_PRIMARY.includes(g));
 
 interface ActivityItem {
   id: string;
@@ -71,6 +81,14 @@ interface ActivityItem {
   eta?: string;
   actionText?: string;
   onAction?: () => void;
+}
+
+type ActivityCategory = 'live' | 'wait' | 'done';
+
+function activityCategory(activity: ActivityItem): ActivityCategory {
+  if (activity.isRunning) return 'live';
+  if (activity.actionText === '恢复' || activity.actionText === '去拍板') return 'wait';
+  return 'done';
 }
 
 function stripHtml(html: string | null | undefined): string {
@@ -132,9 +150,21 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
   // 灵感打字机状态
   const [ideaText, setIdeaText] = useState('');
   const [placeholderText, setPlaceholderText] = useState('▍');
-  const [genre, setGenre] = useState('玄幻仙侠');
-  const [audience, setAudience] = useState('全频皆宜');
-  const [length, setLength] = useState('百万长篇');
+  const [genre, setGenre] = useState(GENRE_PRIMARY[0]);
+  const [audience, setAudience] = useState(AUDIENCE_OPTIONS[0]);
+  const [length, setLength] = useState(LENGTH_OPTIONS[0].value);
+  // 「更多」题材 popover
+  const [genreMoreOpen, setGenreMoreOpen] = useState(false);
+  const genreMoreRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!genreMoreOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (!genreMoreRef.current?.contains(e.target as Node)) setGenreMoreOpen(false);
+    };
+    document.addEventListener('mousedown', onDocDown);
+    return () => document.removeEventListener('mousedown', onDocDown);
+  }, [genreMoreOpen]);
 
   // 副笔随手记便签
   const [stickyText, setStickyText] = useState(() => {
@@ -148,6 +178,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
   // 弹窗状态：全部任务弹窗 / 全部伏笔弹窗
   const [showAllTasksModal, setShowAllTasksModal] = useState(false);
   const [showAllForeshadowingModal, setShowAllForeshadowingModal] = useState(false);
+  const [activityFilter, setActivityFilter] = useState<ActivityCategory | 'all'>('all');
 
   // 1. 加载统计
   useEffect(() => {
@@ -383,7 +414,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
     if (onOpenGenWrite) {
       onOpenGenWrite({
         prompt,
-        genre: WIZARD_GENRE[genre] ?? genre,
+        genre,
         audience: WIZARD_AUDIENCE[audience] ?? audience,
         length: WIZARD_LENGTH[length] ?? length,
       });
@@ -428,18 +459,29 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
 
   // 任务区仅展示前 2~3 项，超过在右上角点击「全部」查看
   const visibleActivities = activities.slice(0, 3);
+  const taskSections = [
+    { key: 'live' as const, title: '进行中', items: activities.filter((act) => activityCategory(act) === 'live') },
+    { key: 'wait' as const, title: '待恢复', items: activities.filter((act) => activityCategory(act) === 'wait') },
+    { key: 'done' as const, title: '已归档', items: activities.filter((act) => activityCategory(act) === 'done') },
+  ];
+  const filteredTaskSections = activityFilter === 'all'
+    ? taskSections
+    : taskSections.filter((section) => section.key === activityFilter);
+  const filteredTaskCount = activityFilter === 'all'
+    ? activities.length
+    : taskSections.find((section) => section.key === activityFilter)?.items.length ?? 0;
   // 伏笔区仅展示前 3 项，超过在右上角点击「全部」查看
   const visibleForeshadowings = foreshadowings.slice(0, 3);
 
   // 若无本地缓存且初次加载中，展示书卷感微加载，避免闪现新作者空白态
   if (shelf.loading && stories.length === 0) {
     return (
-      <div className="flex-1 min-w-0 flex items-center justify-center text-[#8a7059] py-28">
+      <div className="flex-1 min-w-0 flex items-center justify-center text-[var(--wb-ink-muted)] py-28">
         <div className="flex flex-col items-center gap-3 animate-pulse">
-          <div className="w-12 h-12 rounded-2xl bg-[#efe7db] flex items-center justify-center">
-            <PenLine size={22} className="text-[#725039]" />
+          <div className="w-12 h-12 rounded-2xl bg-[var(--wb-surface-warm)] flex items-center justify-center">
+            <PenLine size={22} className="text-[var(--wb-brand-brown)]" />
           </div>
-          <span className="text-xs text-[#8a7059] tracking-wider font-serif">正在翻开你的创作空间…</span>
+          <span className="text-xs text-[var(--wb-ink-muted)] tracking-wider font-serif">正在翻开你的创作空间…</span>
         </div>
       </div>
     );
@@ -449,14 +491,14 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
     <div className="flex-1 min-w-0 flex flex-col overflow-y-auto">
       <main className="wb-main-stage">
         {needKey && (
-          <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[#fbf3e6] border border-[#ebd9c8] text-[#725039] text-xs">
+          <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[var(--wb-accent-gold-soft)] border border-[var(--wb-border)] text-[var(--wb-brand-brown)] text-xs">
             <div className="flex items-center gap-2">
-              <AlertTriangle size={15} className="shrink-0 text-[#b87c28]" />
-              <span>还没有配置模型 —— AI 续写、一致性检查和作品记忆整理都需要它。</span>
+              <AlertTriangle size={15} className="shrink-0 text-[var(--wb-accent-gold)]" />
+              <span>还没有配置模型 —— 懒懒续写、一致性检查和作品记忆整理都需要它。</span>
             </div>
             <button
               onClick={onOpenApiKey}
-              className="px-3 py-1 rounded-md bg-[#725039] text-white font-medium hover:bg-[#593e2b] transition"
+              className="px-3 py-1 rounded-md bg-[var(--wb-brand-brown)] text-white font-medium hover:bg-[var(--wb-brand-brown-hover)] transition-colors"
             >
               去配置
             </button>
@@ -513,7 +555,9 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
 
                 <div className="wb-book-heading">
                   <h2>{latest.title}</h2>
-                  <span>{latest.genre || '长篇小说'} · {latest.length_type === 'script' ? '剧本' : '小说'}</span>
+                  <span>
+                    {latest.genre || '长篇小说'} · {STORY_LENGTH_LABEL[latest.length_type || 'long'] || '小说'}
+                  </span>
                 </div>
 
                 {/* 正文断点摘录（严格 3 行限制，取停笔断点处的末尾片段） */}
@@ -566,39 +610,100 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                 <span>{latest ? '写一句话，让故事有个开头' : '写下一句话，懒懒陪你搭起整个世界'}</span>
               </div>
 
-              {/* 无新书或新作者时，展开题材/读者/篇幅选择 */}
-              {!latest && (
-                <div className="wb-new-author-selectors">
-                  <div className="wb-selector-item">
-                    <span>题材</span>
-                    <select value={genre} onChange={(e) => setGenre(e.target.value)}>
-                      <option>玄幻仙侠</option>
-                      <option>都市脑洞</option>
-                      <option>科幻未来</option>
-                      <option>悬疑惊悚</option>
-                      <option>古代历史</option>
-                      <option>现代言情</option>
-                    </select>
+              <div className="wb-new-author-selectors">
+                <div className="wb-chip-row">
+                  <div className="wb-chip-block">
+                    <span className="wb-chip-label">篇幅</span>
+                    <div className="wb-chip-group" role="radiogroup" aria-label="篇幅">
+                    {LENGTH_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={length === opt.value}
+                        tabIndex={-1}
+                        className="wb-chip"
+                        onClick={() => setLength(opt.value)}
+                      >
+                        {opt.label}
+                        <span className="wb-chip-sub">{opt.sub}</span>
+                      </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="wb-selector-item">
-                    <span>频道</span>
-                    <select value={audience} onChange={(e) => setAudience(e.target.value)}>
-                      <option>全频皆宜</option>
-                      <option>男频爽文</option>
-                      <option>女频情感</option>
-                    </select>
+                  <div className="wb-chip-block">
+                    <span className="wb-chip-label">频道</span>
+                    <div className="wb-chip-group" role="radiogroup" aria-label="频道">
+                      {AUDIENCE_OPTIONS.map((option) => (
+                      <button
+                        key={option}
+                        type="button"
+                        role="radio"
+                        aria-checked={audience === option}
+                        tabIndex={-1}
+                        className="wb-chip"
+                          onClick={() => setAudience(option)}
+                        >
+                          {option}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="wb-selector-item">
-                    <span>篇幅</span>
-                    <select value={length} onChange={(e) => setLength(e.target.value)}>
-                      <option>百万长篇</option>
-                      <option>中篇小说 (10~30万字)</option>
-                      <option>短篇故事 (3万字以内)</option>
-                    </select>
-                  </div>
-                  <span className="text-[11px] text-[#746c63] ml-auto">随时可微调设定</span>
                 </div>
-              )}
+
+                <div className="wb-chip-row">
+                  <span className="wb-chip-label">题材</span>
+                  <div className="wb-chip-group" role="radiogroup" aria-label="题材">
+                    {GENRE_PRIMARY.map((option) => (
+                      <button
+                        key={option}
+                        type="button"
+                        role="radio"
+                        aria-checked={genre === option}
+                        tabIndex={-1}
+                        className="wb-chip"
+                        onClick={() => setGenre(option)}
+                      >
+                        {option}
+                      </button>
+                    ))}
+                    <div className={`wb-chip-more ${genreMoreOpen ? 'open' : ''}`} ref={genreMoreRef}>
+                      <button
+                        type="button"
+                        className="wb-chip"
+                        aria-haspopup="true"
+                        aria-expanded={genreMoreOpen}
+                        data-active={GENRE_MORE.includes(genre) ? 'true' : undefined}
+                        tabIndex={-1}
+                        onClick={() => setGenreMoreOpen((open) => !open)}
+                      >
+                        {GENRE_MORE.includes(genre) ? genre : '更多'}
+                        <ChevronDown size={10} strokeWidth={2.4} />
+                      </button>
+                      {genreMoreOpen && (
+                        <div className="wb-chip-popover" role="menu" aria-label="其他题材">
+                          <span className="wb-chip-popover-title">更多题材 · {GENRES.length} 个</span>
+                          {GENRE_MORE.map((option) => (
+                            <button
+                              key={option}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={genre === option}
+                              className="wb-chip"
+                              onClick={() => {
+                                setGenre(option);
+                                setGenreMoreOpen(false);
+                              }}
+                            >
+                              {option}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
 
               <form className="wb-idea-row-box" onSubmit={handleSubmitIdea}>
                 <div className="wb-panda-blink-slot" title="小熊猫懒懒待命中">
@@ -614,7 +719,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                   placeholder={placeholderText}
                 />
                 <button type="submit" className="wb-idea-submit-btn">
-                  <span>{latest ? '开始构思' : '生成大纲并开书'}</span>
+                  <span>{latest ? '开始构思' : '生成作品大纲并开书'}</span>
                   <ArrowRight size={14} />
                 </button>
               </form>
@@ -687,7 +792,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                           </p>
                         </div>
                       </div>
-                      <span className="text-[11px] text-[#725039] font-medium shrink-0">
+                      <span className="text-[11px] text-[var(--wb-brand-brown)] font-medium shrink-0">
                         继续写 →
                       </span>
                     </div>
@@ -753,7 +858,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                   {activities.some((a) => a.isRunning) ? (
                     <span className="wb-pulse-indicator" />
                   ) : (
-                    <History size={14} className="text-[#725039]" />
+                    <History size={14} className="text-[var(--wb-brand-brown)]" />
                   )}
                   <span className="wb-side-task-title">创作动态与任务</span>
                 </div>
@@ -761,7 +866,10 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                   <button
                     type="button"
                     className="wb-view-all-btn"
-                    onClick={() => setShowAllTasksModal(true)}
+                    onClick={() => {
+                      setActivityFilter('all');
+                      setShowAllTasksModal(true);
+                    }}
                   >
                     全部 ({activities.length}) →
                   </button>
@@ -779,7 +887,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                         {typeof act.progress === 'number' ? (
                           <span className="wb-side-task-pct">{act.progress}%</span>
                         ) : act.time ? (
-                          <span className="text-[11px] text-[#746c63]">{act.time}</span>
+                          <span className="text-[11px] text-[var(--wb-ink-muted)]">{act.time}</span>
                         ) : null}
                       </div>
                       <p className="wb-side-task-desc">{act.desc}</p>
@@ -807,7 +915,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                   ))}
                 </div>
               ) : (
-                <div className="py-3 text-center text-xs text-[#6e665d]">
+                <div className="py-3 text-center text-xs text-[var(--wb-ink-secondary)]">
                   暂无任务，开启创作后懒懒将在此实时记录动态。
                 </div>
               )}
@@ -880,57 +988,112 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
           className="wb-modal-backdrop"
           onClick={() => setShowAllTasksModal(false)}
         >
-          <div className="wb-modal-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="wb-modal-head">
-              <div className="wb-modal-title">
-                <History size={16} className="text-[#725039]" />
-                <span>全部创作动态与任务</span>
-                <span className="wb-modal-badge">{activities.length} 项</span>
+          <div
+            className="wb-modal-panel wb-task-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="wb-task-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="wb-task-modal-head">
+              <div className="wb-task-head-icon">
+                <History size={19} />
+              </div>
+              <div className="wb-task-head-copy">
+                <div className="wb-task-head-title">
+                  <span id="wb-task-modal-title">创作动态与任务</span>
+                  <span className="wb-modal-badge">{activities.length} 项记录</span>
+                </div>
+                <p>灵感草稿、建书任务与写作进度，都收在这一册里。</p>
               </div>
               <button
                 className="wb-modal-close"
                 onClick={() => setShowAllTasksModal(false)}
+                aria-label="关闭"
               >
                 <X size={16} />
               </button>
             </div>
-            <div className="wb-modal-body">
-              {activities.map((act) => (
-                <div key={act.id} className="wb-side-task-item">
-                  <div className="wb-side-task-item-head">
-                    <span className="wb-side-task-name">{act.name}</span>
-                    {typeof act.progress === 'number' ? (
-                      <span className="wb-side-task-pct">{act.progress}%</span>
-                    ) : act.time ? (
-                      <span className="text-[11px] text-[#746c63]">{act.time}</span>
-                    ) : null}
-                  </div>
-                  <p className="wb-side-task-desc">{act.desc}</p>
-                  {typeof act.progress === 'number' && (
-                    <div className="wb-side-progress-bar">
-                      <div
-                        className={`wb-side-progress-fill ${act.progressFillClass || 'green'}`}
-                        style={{ width: `${act.progress}%` }}
-                      />
-                    </div>
-                  )}
-                  <div className="wb-side-task-action-row">
-                    <span className="wb-side-task-eta">{act.eta || (act.isRunning ? '进行中' : '已归档')}</span>
-                    {act.actionText && (
-                      <button
-                        type="button"
-                        className="wb-side-action-btn"
-                        onClick={() => {
-                          setShowAllTasksModal(false);
-                          act.onAction?.();
-                        }}
-                      >
-                        {act.actionText}
-                      </button>
-                    )}
-                  </div>
-                </div>
+
+            <div className="wb-task-summary" aria-label="任务分类">
+              {taskSections.map((section) => (
+                <button
+                  key={section.key}
+                  type="button"
+                  className={`wb-task-summary-item ${section.key} ${activityFilter === section.key ? 'active' : ''}`}
+                  aria-pressed={activityFilter === section.key}
+                  onClick={() => setActivityFilter((current) => current === section.key ? 'all' : section.key)}
+                >
+                  <span className="wb-task-summary-dot" />
+                  <span className="wb-task-summary-copy">
+                    <span>{section.title}</span>
+                    <b>{section.items.length}</b>
+                  </span>
+                </button>
               ))}
+            </div>
+
+            <div className="wb-task-modal-body">
+              {filteredTaskSections.map((section) => section.items.length > 0 && (
+                <section key={section.key} className="wb-task-section">
+                  <div className="wb-task-section-title"><span>{section.title}</span></div>
+                  <div className="wb-task-list">
+                    {section.items.map((act) => {
+                      const category = activityCategory(act);
+                      const categoryLabel = category === 'live' ? '进行中' : category === 'wait' ? '待恢复' : '已归档';
+                      return (
+                        <article key={act.id} className={`wb-task-activity ${category}`}>
+                          <span className="wb-task-status-mark" aria-hidden="true">
+                            {category === 'live' ? <Loader2 size={14} className="animate-spin" /> : category === 'wait' ? <PenLine size={14} /> : <Check size={14} />}
+                          </span>
+                          <div className="wb-task-activity-main">
+                            <div className="wb-task-activity-head">
+                              <span className="wb-task-activity-title">{act.name}</span>
+                              {(act.time || act.eta) && <span className="wb-task-activity-time">{act.time || act.eta}</span>}
+                            </div>
+                            <p className="wb-task-activity-desc">{act.desc}</p>
+                            {typeof act.progress === 'number' && (
+                              <div className="wb-task-progress">
+                                <div className="wb-task-progress-track">
+                                  <div
+                                    className={`wb-task-progress-fill ${act.progressFillClass || 'green'}`}
+                                    style={{ width: `${act.progress}%` }}
+                                  />
+                                </div>
+                                <span className="wb-task-progress-value">{act.progress}%</span>
+                              </div>
+                            )}
+                            <div className="wb-task-activity-foot">
+                              <span className={`wb-task-tag ${category}`}>{categoryLabel}</span>
+                              {act.eta && act.time && <span className="wb-task-eta">{act.eta}</span>}
+                            </div>
+                          </div>
+                          {act.actionText && (
+                            <button
+                              type="button"
+                              className={`wb-task-action ${category === 'live' ? 'primary' : ''}`}
+                              onClick={() => {
+                                setShowAllTasksModal(false);
+                                act.onAction?.();
+                              }}
+                            >
+                              {act.actionText}
+                            </button>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+              {filteredTaskCount === 0 && (
+                <div className="wb-task-empty">当前分类还没有记录。</div>
+              )}
+            </div>
+
+            <div className="wb-task-modal-foot">
+              <span>{activityFilter === 'all' ? `显示全部 ${filteredTaskCount} 项` : `显示${taskSections.find((section) => section.key === activityFilter)?.title} ${filteredTaskCount} 项`}</span>
+              <span>点击上方分类筛选</span>
             </div>
           </div>
         </div>
@@ -945,7 +1108,6 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
           <div className="wb-modal-panel" onClick={(e) => e.stopPropagation()}>
             <div className="wb-modal-head">
               <div className="wb-modal-title">
-                <Sparkles size={16} className="text-[#725039]" />
                 <span>写之前，瞄一眼 · 全部伏笔</span>
                 <span className="wb-modal-badge">{foreshadowings.length} 项</span>
               </div>

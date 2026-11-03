@@ -1,0 +1,70 @@
+{
+  "id": "wf.chapter-quality-v1",
+  "name": "章节质量闭环 V1",
+  "source_title": "本地章节质量流水线",
+  "forms": [
+    "novel",
+    "short",
+    "medium",
+    "long",
+    "script"
+  ],
+  "platform": null,
+  "desc": "分段预算｜单次定向修复｜回归验收",
+  "steps": [
+    {
+      "key": "preflight",
+      "name": "写前契约",
+      "produces": "目标字数/章节事件/文风/连续性/分段预算",
+      "impl": "existing:contract"
+    },
+    {
+      "key": "draft",
+      "name": "初稿",
+      "produces": "按实际已写字数分段连续生成，保存口径验收",
+      "impl": "existing:write"
+    },
+    {
+      "key": "evaluate",
+      "name": "统一质量快照",
+      "produces": "硬项/启发式/机械指纹/字数",
+      "impl": "existing:quality"
+    },
+    {
+      "key": "underlength",
+      "name": "短稿只追加",
+      "produces": "在固定章末钩子前补写缺失内容",
+      "impl": "existing:expand"
+    },
+    {
+      "key": "targeted_patch",
+      "name": "定点补丁",
+      "produces": "替换/删除/插入指定段落",
+      "impl": "existing:patch"
+    },
+    {
+      "key": "regression",
+      "name": "回归验收",
+      "produces": "旧通过项不回退+无新增问题+文风不漂",
+      "impl": "existing:quality-controller"
+    },
+    {
+      "key": "checkpoint",
+      "name": "批量检查点",
+      "produces": "事实同步+每5章进度账本",
+      "impl": "existing:batch-checkpoint"
+    }
+  ],
+  "instructions": [
+    "每章最多一次自动定向修复，禁止三到四轮连续重写",
+    "短稿优先只追加补充段落，原有段落逐字保留，章末钩子仍在最后",
+    "只有缺口不超过目标字数20%才允许自动补写，更大缺口停止并交作者决定",
+    "超长或局部事实问题只改相关段落，不在没有要求时整章重采样",
+    "任何新稿只要让原先通过的硬项回退，或引入新的质量问题，就不落库",
+    "字数控制从写前分段预算开始，不用写后反复压缩来补计划缺失",
+    "长篇新章默认每5章批量同步一次事实，前4章依靠上一章原文和写前锚点保持连续",
+    "每5章写入一次创作检查点，记录完成章段和续写入口",
+    "模型失败时保留草稿、报告原因、停在断点，不伪装完成"
+  ],
+  "source": "app/services/chapter_quality_controller.py + chapter_writer.py"
+}

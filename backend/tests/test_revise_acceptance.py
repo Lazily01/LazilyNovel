@@ -213,3 +213,14 @@ class TestRevisePromptCarriesLengthMandate:
         )
         assert "- 破折号=10（要求 ≤5）" in prompt
         assert prompt.rstrip().endswith("正文内容")
+
+    def test_selected_style_template_is_kept_during_targeted_revision(self):
+        prompt = build_revise_user_prompt(
+            chapter_title="停职",
+            failures=["字数=3354，要求 1800~2200"],
+            body="正文内容",
+            target_words=2000,
+            style_layer="克制叙述；对话短促；不用形容词堆叠。",
+        )
+        assert "【文风模板（作者最后一次选择，唯一文风依据" in prompt
+        assert "克制叙述；对话短促；不用形容词堆叠。" in prompt

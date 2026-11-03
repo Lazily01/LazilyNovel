@@ -176,6 +176,9 @@
   --c-bg: #f6f2e9;
   --c-surface: #fdfcf7;
   --c-surface-soft: #f4efe4;
+  --c-sidebar: #f8f6f1;
+  --c-sidebar-active: #eee6db;
+  --c-sidebar-border: #e4dfd5;
   --c-border: #e6dfcf;
   --c-border-strong: #d5ccb6;
 
@@ -205,6 +208,10 @@
   --c-danger: #ef4444;
   --c-warning: #f59e0b;
   --c-info: #3b82f6;
+
+  /* 统一动效：只用于颜色、层级和短距离位移 */
+  --motion-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --motion-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
 /* 无障碍：用户系统减弱动效时全站熄火（qiaomu 口动效兜底） */
@@ -231,6 +238,23 @@ body {
   -moz-osx-font-smoothing: grayscale;
   font-size: 14px;
   line-height: 1.6;
+  transition:
+    background-color 220ms var(--motion-out),
+    color 180ms var(--motion-out);
+}
+
+/* 换肤时临时接管颜色过渡，避免逐组件补 transition 造成遗漏。 */
+html.skin-transitioning *,
+html.skin-transitioning *::before,
+html.skin-transitioning *::after {
+  transition-property: background-color, color, border-color, box-shadow, fill, stroke !important;
+  transition-duration: 220ms !important;
+  transition-timing-function: var(--motion-out) !important;
+}
+
+:root[data-skin='dark'] .sidebar-wordmark {
+  filter: brightness(0) invert(1);
+  opacity: 0.88;
 }
 
 /* ── 温暖编辑部：标题衬线（做了决定的双轨字体） ── */
@@ -512,54 +536,6 @@ h1, h2, h3, h4 {
   color: var(--c-text);
 }
 
-:root[data-skin='sepia'] .assistant-shell {
-  --c-surface: #fbfaf6;
-  --c-surface-soft: #f5f2eb;
-  --c-border: #e7e0d2;
-  --c-border-strong: #d6cdbb;
-  --c-text: #292822;
-  --c-text-soft: #69665c;
-  --c-text-mute: #989284;
-  --c-brand: #087458;
-  --c-brand-hover: #055d46;
-  --c-brand-soft: #dcefe7;
-  --c-brand-faint: #eef7f3;
-  --color-stone-50: #f5f2eb;
-  --color-stone-100: #efebe2;
-  --color-stone-200: #e7e0d2;
-  --color-stone-300: #d6cdbb;
-  --color-stone-400: #989284;
-  --color-stone-500: #7c776c;
-  --color-stone-600: #69665c;
-  --color-stone-700: #4d4b43;
-  --color-stone-800: #37362f;
-  --color-stone-900: #292822;
-}
-
-:root[data-skin='dark'] .assistant-shell {
-  --c-surface: #1f2421;
-  --c-surface-soft: #282e2a;
-  --c-border: #343c37;
-  --c-border-strong: #465149;
-  --c-text: #eef2ef;
-  --c-text-soft: #b2bbb5;
-  --c-text-mute: #78827c;
-  --c-brand: #49c89b;
-  --c-brand-hover: #68d7ae;
-  --c-brand-soft: #244b3d;
-  --c-brand-faint: #253a32;
-  --color-stone-50: #282e2a;
-  --color-stone-100: #2c332f;
-  --color-stone-200: #343c37;
-  --color-stone-300: #465149;
-  --color-stone-400: #78827c;
-  --color-stone-500: #939d97;
-  --color-stone-600: #b2bbb5;
-  --color-stone-700: #cbd2cd;
-  --color-stone-800: #dfe5e1;
-  --color-stone-900: #eef2ef;
-}
-
 .assistant-shell .chat-markdown code,
 .assistant-shell .chat-markdown pre,
 .assistant-shell .chat-markdown th {
@@ -674,6 +650,9 @@ h1, h2, h3, h4 {
   --c-bg: #eadfc3;
   --c-surface: #f4ead2;
   --c-surface-soft: #e9dec3;
+  --c-sidebar: #f4ead2;
+  --c-sidebar-active: #e4d4b2;
+  --c-sidebar-border: #d9c9a3;
   --c-border: #d9c9a3;
   --c-border-strong: #c4b18f;
   --c-text: #3a2e1f;
@@ -701,13 +680,20 @@ h1, h2, h3, h4 {
   --c-bg: #1a1712;
   --c-surface: #23201a;
   --c-surface-soft: #2c2821;
+  --c-sidebar: #211e19;
+  --c-sidebar-active: #342a22;
+  --c-sidebar-border: #35322a;
   --c-border: #35322a;
   --c-border-strong: #454032;
   --c-text: #e9e4d8;
   --c-text-soft: #a89e86;
   --c-text-mute: #6b6557;
-  --skin-quote-border: #34d399;
-  --skin-quote-bg: rgba(52, 211, 153, 0.08);
+  --c-brand: #cfa46f;
+  --c-brand-hover: #e0bb8f;
+  --c-brand-soft: #3c3025;
+  --c-brand-faint: #30291f;
+  --skin-quote-border: #cfa46f;
+  --skin-quote-bg: rgba(207, 164, 111, 0.08);
   --skin-code-bg: #2c2821;
   /* stone 色：反相，让 Tailwind 工具类随皮肤走 */
   --color-stone-50: rgba(255, 255, 255, 0.04);
@@ -908,11 +894,12 @@ body {
 }
 
 /* 全局反馈：关闭按钮位于卡片内，不悬在左上角。 */
-[data-sonner-toaster].app-toaster { font-family: var(--font-sans); --width: 360px; }
+[data-sonner-toaster].app-toaster { font-family: var(--font-sans); --width: 360px; --offset: 20px; --gap: 10px; }
 [data-sonner-toaster] [data-sonner-toast].app-toast {
   background: var(--c-surface); color: var(--c-text); border: 1px solid var(--c-border);
-  border-radius: 12px; padding: 16px 44px 16px 16px; gap: 10px;
-  box-shadow: 0 8px 28px rgb(35 33 29 / .12); font-size: 13px;
+  border-radius: 11px; padding: 14px 42px 14px 14px; gap: 10px;
+  box-shadow: 0 14px 38px rgb(35 33 29 / .16); font-size: 13px;
+  transform-origin: right bottom;
 }
 [data-sonner-toaster] .app-toast [data-close-button] {
   left: auto; right: 10px; top: 10px; transform: none;

@@ -16,7 +16,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
   X,
   XCircle,
@@ -1006,7 +1005,6 @@ function ThinkingPreference() {
         aria-expanded={open}
       >
         <span className="flex items-center gap-1.5 text-xs font-semibold text-stone-700">
-          <Sparkles size={13} className="text-emerald-600" />
           <span>思考偏好</span>
         </span>
         <div className="flex items-center gap-1.5">

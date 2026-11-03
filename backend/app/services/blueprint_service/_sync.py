@@ -73,6 +73,7 @@ def sync_acts_from_outline(bp: dict, nodes: list[dict]) -> tuple[dict, bool]:
     # 旧数据索引：章名 → 章、章号 → 章、卷名 → 卷（用于保留蓝图独有字段）
     old_by_name: dict[str, dict] = {}
     old_by_num: dict[int, dict] = {}
+    old_by_id: dict[str, dict] = {}
     old_vol_by_name: dict[str, dict] = {}
     for act in bp.get("acts") or []:
         for c in _contract_chapters(act, length_type):
@@ -82,6 +83,9 @@ def sync_acts_from_outline(bp: dict, nodes: list[dict]) -> tuple[dict, bool]:
             num = c.get("number")
             if isinstance(num, int):
                 old_by_num.setdefault(num, c)
+            chapter_id = str(c.get("chapter_id") or "").strip()
+            if chapter_id:
+                old_by_id[chapter_id] = c
         for v in act.get("volumes") or []:
             vn = str(v.get("name") or "").strip()
             if vn and vn not in old_vol_by_name:
@@ -114,12 +118,16 @@ def sync_acts_from_outline(bp: dict, nodes: list[dict]) -> tuple[dict, bool]:
         for cn in children.get(v.get("id"), []):
             num += 1
             name, summary = _split_chapter_text(cn.get("text"))
-            prev: dict | None = old_by_name.get(name)
+            node_id = str(cn.get("id") or "").strip()
+            prev: dict | None = old_by_id.get(node_id) or old_by_name.get(name)
             if prev is None:
                 cand = old_by_num.get(num)
                 if (
                     cand is not None
                     and id(cand) not in used
+                    # 新契约章已经有自己的 ch_ ID 时，不能仅凭章号继承旧章。
+                    # 只有没有稳定 ID 的旧大纲节点才允许按章号兜底。
+                    and (not node_id.startswith("ch_") or node_id in old_by_id)
                     # 它的章名若还出现在新大纲里 → 它是被挤下去的老章，不认领
                     and str(cand.get("name") or "") not in names_in_new
                 ):
@@ -127,14 +135,20 @@ def sync_acts_from_outline(bp: dict, nodes: list[dict]) -> tuple[dict, bool]:
             if prev is not None:
                 used.add(id(prev))
             chs.append({
+                "chapter_id": (
+                    str((prev or {}).get("chapter_id") or "")
+                    or (node_id if node_id.startswith("ch_") else "")
+                ),
                 "number": num,
                 "name": name[:80],
                 "summary": summary[:200],
                 "story": str((prev or {}).get("story") or ""),
+                "beat_ids": list((prev or {}).get("beat_ids") or []),
             })
         rng = [chs[0]["number"], chs[-1]["number"]] if chs else [0, 0]
         vol = {
             "name": vol_name,
+            "volume_id": str(prev_vol.get("volume_id") or v.get("id") or ""),
             "range": rng,
             # 卷级蓝图独有字段：保留
             "goal": str(prev_vol.get("goal") or ""),
@@ -144,7 +158,12 @@ def sync_acts_from_outline(bp: dict, nodes: list[dict]) -> tuple[dict, bool]:
         }
         if length_type == "long":
             # long 契约是「篇 → 卷 → 章」，卷级字段挂在卷这一层
-            acts.append({"name": vol_name, "range": rng, "volumes": [vol]})
+            acts.append({
+                "name": vol_name,
+                "volume_id": str(prev_vol.get("volume_id") or v.get("id") or ""),
+                "range": rng,
+                "volumes": [vol],
+            })
         else:
             # short / script 是单层平铺（`_contract_chapters` 对非 long 直接取 act["chapters"]）
             acts.append(vol)
@@ -196,6 +215,20 @@ def sync_blueprint_with_outline(db: Session, story_id: int) -> bool:
         return False
 
     save_story_blueprint(db, story_id, new_bp)
+    # 大纲是作者编辑的权威来源；蓝图保存后把卷章名称/顺序同步回建书契约，
+    # 但保留已有 chapter_id/volume_id，不能因为改名重新生成身份。
+    from app.services.creation_contract import attach_creation_contract, volumes_from_blueprint
+    from app.services.creation_profiles import PROFILES
+    from app.services.story_service import get_story_bible, save_story_bible
+
+    bible = get_story_bible(db, story_id)
+    if isinstance(bible, dict):
+        profile = PROFILES.get(story.length_type or "long") or PROFILES["long"]
+        save_story_bible(
+            db,
+            story_id,
+            attach_creation_contract(bible, volumes_from_blueprint(new_bp), profile=profile),
+        )
     db.commit()
     return True
 
@@ -217,7 +250,7 @@ def outline_nodes_from_acts(bp: dict) -> list[dict]:
     nodes: list[dict] = []
     order = 0
     for ai, act in enumerate(bp.get("acts") or []):
-        vol_id = f"bp_a{ai}"
+        vol_id = str(act.get("volume_id") or f"bp_a{ai}")
         nodes.append({
             "id": vol_id,
             "text": str(act.get("name") or "").strip()[:120],
@@ -232,7 +265,7 @@ def outline_nodes_from_acts(bp: dict) -> list[dict]:
             if not text:
                 continue
             nodes.append({
-                "id": f"bp_a{ai}_c{c.get('number')}",
+                "id": str(c.get("chapter_id") or f"bp_a{ai}_c{c.get('number')}"),
                 "text": text,
                 "order": order,
                 "parentId": vol_id,

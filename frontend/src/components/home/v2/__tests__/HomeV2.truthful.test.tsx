@@ -1,21 +1,28 @@
-import { fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, cleanup, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import HomeV2 from '../HomeV2';
 import { toast } from 'sonner';
 const mocks = vi.hoisted(() => ({
   shelf: { stories: [{ id: 1, title: '测试作品', chapter_count: 0 }], loading: false, dialogs: null, openNew: vi.fn() },
-  chapters: vi.fn(), facts: vi.fn(),
+  chapters: vi.fn(), facts: vi.fn(), drafts: vi.fn(),
 }));
 vi.mock('../../../../hooks/useStoryShelf', () => ({ useStoryShelf: () => mocks.shelf }));
 vi.mock('../../../../lib/api', () => ({ fetchDashboardStats: () => Promise.resolve(null) }));
 vi.mock('../../../../lib/api/chapters', () => ({ listChapters: mocks.chapters }));
 vi.mock('../../../../lib/api/stories', () => ({ getGraphStatus: () => Promise.resolve(null), listForeshadowing: mocks.facts }));
 vi.mock('../../../../lib/api/generationJobs', () => ({ listGenerationJobs: () => Promise.resolve([]) }));
-vi.mock('../../../../lib/api/storyDrafts', () => ({ listStoryDrafts: () => Promise.resolve([]) }));
+vi.mock('../../../../lib/api/storyDrafts', () => ({ listStoryDrafts: mocks.drafts }));
 vi.mock('../../../../lib/api/scriptWriting', () => ({ getScriptOutline: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 const props = { onSelectStory: vi.fn(), onOpenApiKey: vi.fn(), onNavigate: vi.fn() };
-beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); mocks.shelf.stories = [{ id: 1, title: '测试作品', chapter_count: 0 }]; mocks.chapters.mockResolvedValue([]); mocks.facts.mockResolvedValue({ foreshadowing: [] }); });
+beforeEach(() => {
+  localStorage.clear();
+  vi.clearAllMocks();
+  mocks.shelf.stories = [{ id: 1, title: '测试作品', chapter_count: 0 }];
+  mocks.chapters.mockResolvedValue([]);
+  mocks.facts.mockResolvedValue({ foreshadowing: [] });
+  mocks.drafts.mockResolvedValue([]);
+});
 afterEach(cleanup);
 it('does not invent facts, statistics, or successful generation', async () => {
   render(<HomeV2 {...props} />);
@@ -45,4 +52,28 @@ it('keeps a loading failure distinct from no foreshadowing', async () => {
   render(<HomeV2 {...props} />);
   await screen.findByText('伏笔加载失败，请进入世界观重试。');
   expect(screen.queryByText('暂无伏笔记录，分析章节后会显示在这里。')).not.toBeInTheDocument();
+});
+
+it('filters activity records by pending and archived categories', async () => {
+  mocks.drafts.mockResolvedValue([
+    { id: 1, kind: 'gen_wizard', title: '待恢复甲', status: 'pending', story_id: null, updated_at: '2026-11-01T00:00:00Z' },
+    { id: 2, kind: 'gen_wizard', title: '待恢复乙', status: 'pending', story_id: null, updated_at: '2026-11-01T00:00:00Z' },
+    { id: 3, kind: 'gen_wizard', title: '已建书甲', status: 'created', story_id: 1, updated_at: '2026-11-01T00:00:00Z' },
+    { id: 4, kind: 'gen_wizard', title: '已建书乙', status: 'created', story_id: 1, updated_at: '2026-11-01T00:00:00Z' },
+  ]);
+  render(<HomeV2 {...props} />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /全部 \(4\)/ }));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.click(dialog.getByRole('button', { name: /待恢复\s*2/ }));
+  expect(dialog.getByText('《待恢复甲》')).toBeInTheDocument();
+  expect(dialog.queryByText('《已建书甲》')).not.toBeInTheDocument();
+
+  fireEvent.click(dialog.getByRole('button', { name: /已归档\s*2/ }));
+  expect(dialog.getByText('《已建书甲》')).toBeInTheDocument();
+  expect(dialog.queryByText('《待恢复甲》')).not.toBeInTheDocument();
+
+  fireEvent.click(dialog.getByRole('button', { name: /已归档\s*2/ }));
+  expect(dialog.getByText('《待恢复甲》')).toBeInTheDocument();
+  expect(dialog.getByText('《已建书甲》')).toBeInTheDocument();
 });

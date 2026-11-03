@@ -18,7 +18,6 @@ export type AssistantTab = 'analysis' | 'chat';
 /** 面板上行事件：WritePage bindActions 注入，面板按需调用（均可选，测试可留空）。 */
 export interface AssistantActions {
   onGoToSettings?: () => void;
-  onOpenWorkflow?: () => void;
   onRecallCharacter?: (name: string) => void;
   onChaptersChanged?: (info?: AiWriteInfo) => void;
   onAskQuoteConsumed?: () => void;

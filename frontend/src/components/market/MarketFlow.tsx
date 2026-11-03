@@ -18,8 +18,8 @@ import {
   CheckCircle2,
   Flame,
   History,
+  RefreshCw,
   ShieldCheck,
-  Sparkles,
   TriangleAlert,
 } from 'lucide-react';
 import { type SidebarKey } from '../Sidebar';
@@ -33,6 +33,7 @@ import {
   type Candidate,
   type CandidatesResponse,
   type Dissection,
+  type MarketPlatform,
   type RankBook,
   type RankResponse,
 } from '../../lib/api/market';
@@ -188,18 +189,20 @@ type Step =
 
 // ─── 常量 ──────────────────────────────────────────────
 
-const POLICY_NOTES = [
-  '男频高保底签约向「都市脑洞 + 强钩子开头」倾斜',
-  '新书期热度窗口：23–50 万字 / 2–3 个月，日更稳定是上榜门槛',
-  '首页政策动态随榜单更新，扫榜时留意最新征稿方向',
-];
+const MARKET_PLATFORMS = [
+  { id: 'qimao', label: '七猫', mark: '七' },
+  { id: 'fanqie', label: '番茄', mark: '番' },
+  { id: 'qidian', label: '起点', mark: '起' },
+] as const;
 
 /** 题材色带的六色油墨（与封面渐变同族） */
 const GENRE_INK = ['#0a7a4d', '#b45309', '#3d537e', '#8a3a44', '#5a4a80', '#20706c'];
 
 function parseHeat(heat: string): number {
-  const m = heat.replace(/,/g, '').match(/^([\d.]+)/);
-  return m ? Number(m[1]) : 0;
+  const m = heat.replace(/,/g, '').match(/^([\d.]+)\s*([万亿]?)/);
+  if (!m) return 0;
+  const factor = m[2] === '亿' ? 100_000_000 : m[2] === '万' ? 10_000 : 1;
+  return Number(m[1]) * factor;
 }
 
 function parseWords(words: string): number {
@@ -209,20 +212,23 @@ function parseWords(words: string): number {
 
 // ─── 小部件 ────────────────────────────────────────────
 
-function Seg<T extends string>({
+function Seg<T extends string | number>({
   value,
   onChange,
   options,
+  ariaLabel,
 }: {
   value: T;
   onChange: (v: T) => void;
   options: { value: T; label: string }[];
+  ariaLabel?: string;
 }) {
   return (
-    <div className="mk2-seg">
+    <div className="mk2-seg" role="group" aria-label={ariaLabel}>
       {options.map((o) => (
         <button
           key={o.value}
+          type="button"
           onClick={() => onChange(o.value)}
           className={value === o.value ? 'on' : ''}
         >
@@ -242,7 +248,6 @@ function StepMarks({ now }: { now: 0 | 1 | 2 | 3 }) {
         <span key={n}>
           {i > 0 && <span style={{ opacity: 0.5 }}> → </span>}
           <i className={`${i === now ? 'now' : ''} ${i === 3 ? 'auto' : ''}`}>{n}</i>
-          {i === 3 && <em className="mk2-steps-hint">确认后自动兑现</em>}
         </span>
       ))}
     </span>
@@ -253,6 +258,10 @@ function StepMarks({ now }: { now: 0 | 1 | 2 | 3 }) {
 
 export default function MarketFlow({ onOpenApiKey, onBuilt }: Props) {
   const [step, setStep] = useState<Step>({ name: 'rank' });
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [step.name]);
   // 历史建书：候选快照(云端) + 历史弹窗
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<StoryDraftItem[]>([]);
@@ -461,7 +470,7 @@ export default function MarketFlow({ onOpenApiKey, onBuilt }: Props) {
         <div className="hv2-noise" />
         <div className="hv2-orb hv2-orb-a" />
         <div className="hv2-orb hv2-orb-b" />
-        <div className="mk2-inner">
+        <div className="mk2-inner" ref={scrollRef}>
           {step.name === 'rank' && (
             <RankStep
               onBenchmark={(book) => {
@@ -509,71 +518,73 @@ export default function MarketFlow({ onOpenApiKey, onBuilt }: Props) {
 
       {/* 扫榜记录弹窗：拆解与候选快照（花token生成的都会留档，可恢复/继续） */}
       {historyOpen && (
-        <div className="mk2-modal" onClick={() => setHistoryOpen(false)}>
-          <div className="mk2-modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="mk2-modal-head">
-              <span>扫榜记录 · 花过的 token 都在这里</span>
-              <button className="hv2-ghost mk2-sm" onClick={() => setHistoryOpen(false)}>关闭</button>
-            </div>
-            <div className="mk2-modal-tabs">
-              {(
-                [
-                  ['dissect', '拆解记录'],
-                  ['candidates', '候选记录'],
-                ] as const
-              ).map(([k, label]) => (
-                <span
-                  key={k}
-                  className={`mk2-modal-tab${histKind === k ? ' on' : ''}`}
-                  onClick={() => setHistKind(k)}
+        <AppModal
+          title="扫榜记录 · 花过的 token 都在这里"
+          onClose={() => setHistoryOpen(false)}
+          size="lg"
+          className="mk2-history-modal"
+        >
+          <div className="mk2-modal-tabs" role="tablist" aria-label="扫榜记录类型">
+            {(
+              [
+                ['dissect', '拆解记录'],
+                ['candidates', '候选记录'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={histKind === k}
+                className={`mk2-modal-tab${histKind === k ? ' on' : ''}`}
+                onClick={() => setHistKind(k)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="mk2-modal-list">
+            {(history ?? []).filter((h) => (KIND_TAB[h.kind] ?? h.kind) === histKind).length === 0 && (
+              <div className="mk2-empty">
+                {histKind === 'dissect' ? '还没有拆解记录——对标杆做一次拆解后自动存档' : '还没有候选记录——生成新书候选后自动存档'}
+              </div>
+            )}
+            {history
+              .filter((h) => (KIND_TAB[h.kind] ?? h.kind) === histKind)
+              .map((h) => (
+                <div
+                  key={h.id}
+                  className="mk2-history-row clickable"
+                  role="button"
+                  tabIndex={0}
+                  title="点这一行恢复这份存档"
+                  onClick={() => restoreHistory(h, histKind)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      restoreHistory(h, histKind);
+                    }
+                  }}
                 >
-                  {label}
-                </span>
-              ))}
-            </div>
-            <div className="mk2-modal-list">
-              {(history ?? []).filter((h) => (KIND_TAB[h.kind] ?? h.kind) === histKind).length === 0 && (
-                <div className="mk2-empty">
-                  {histKind === 'dissect' ? '还没有拆解记录——对标杆做一次拆解后自动存档' : '还没有候选记录——生成新书候选后自动存档'}
-                </div>
-              )}
-              {history
-                .filter((h) => (KIND_TAB[h.kind] ?? h.kind) === histKind)
-                .map((h) => (
-                  <div
-                    key={h.id}
-                    className="mk2-history-row clickable"
-                    role="button"
-                    tabIndex={0}
-                    title="点这一行恢复这份存档"
-                    onClick={() => restoreHistory(h, histKind)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        restoreHistory(h, histKind);
-                      }
+                  <span className={`mk2-htag ${h.status === 'created' ? 'done' : ''}`}>
+                    {histKind === 'dissect' ? '拆解' : h.status === 'created' ? '已建书' : '待建书'}
+                  </span>
+                  <span className="mk2-history-title">{h.title}</span>
+                  <span className="mk2-history-time">{(h.updated_at ?? '').slice(0, 10)}</span>
+                  <button
+                    className="hv2-ghost mk2-sm"
+                    onClick={(e) => {
+                      // 整行已是同一个动作，这里只是可见入口：别再冒泡触发第二次
+                      e.stopPropagation();
+                      restoreHistory(h, histKind);
                     }}
                   >
-                    <span className={`mk2-htag ${h.status === 'created' ? 'done' : ''}`}>
-                      {histKind === 'dissect' ? '拆解' : h.status === 'created' ? '已建书' : '待建书'}
-                    </span>
-                    <span className="mk2-history-title">{h.title}</span>
-                    <span className="mk2-history-time">{(h.updated_at ?? '').slice(0, 10)}</span>
-                    <button
-                      className="hv2-ghost mk2-sm"
-                      onClick={(e) => {
-                        // 整行已是同一个动作，这里只是可见入口：别再冒泡触发第二次
-                        e.stopPropagation();
-                        restoreHistory(h, histKind);
-                      }}
-                    >
-                      {histKind === 'dissect' ? '查看拆解' : h.status === 'created' ? '去写作' : '恢复候选'}
-                    </button>
-                  </div>
-                ))}
-            </div>
+                    {histKind === 'dissect' ? '查看拆解' : h.status === 'created' ? '去写作' : '恢复候选'}
+                  </button>
+                </div>
+              ))}
           </div>
-        </div>
+        </AppModal>
       )}
     </div>
   );
@@ -627,12 +638,16 @@ function RankStep({
   const [type, setType] = useState<'new' | 'hot'>('new');
   const [time, setTime] = useState<'date' | 'month'>('date');
   const [top, setTop] = useState(20);
+  const [platform, setPlatform] = useState<MarketPlatform>('qimao');
+  const [category, setCategory] = useState('');
   const [data, setData] = useState<RankResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [preview, setPreview] = useState<RankBook | null>(null);
   const scanVersion = useRef(0);
   useEffect(() => () => { scanVersion.current += 1; }, []);
+  const timeSupported = platform === 'qimao' || (platform === 'qidian' && type === 'hot');
+  const scanTime = timeSupported ? time : 'date';
 
   const runScan = useCallback(async (force = false) => {
     const version = ++scanVersion.current;
@@ -640,13 +655,17 @@ function RankStep({
     setData(null);
     setScanError(null);
     try {
-      const res = await fetchMarketRank({ sex, type, time, top, force });
+      const res = await fetchMarketRank({
+        platform, sex, type, time: scanTime, top, category, force,
+      });
       if (version !== scanVersion.current) return;
       setData(res);
       // 升级前扫的榜没有封面字段：静默补一次实抓，避免首屏只看到纯色块/首字
       if (!force && res.books.length > 0 && res.books.every((b) => !b.cover)) {
         try {
-          const fresh = await fetchMarketRank({ sex, type, time, top, force: true });
+          const fresh = await fetchMarketRank({
+            platform, sex, type, time: scanTime, top, category, force: true,
+          });
           if (version === scanVersion.current) setData(fresh);
         } catch {
           // 补抓失败就保持旧数据，不打扰作者
@@ -661,12 +680,32 @@ function RankStep({
     } finally {
       if (version === scanVersion.current) setLoading(false);
     }
-  }, [sex, type, time, top]);
+  }, [platform, sex, type, scanTime, top, category]);
 
   // 首屏/筛选变化：优先命中日级缓存（秒回，不触发风控）；「重新扫榜」按钮强制实抓
   useEffect(() => {
     void runScan(false);
   }, [runScan]);
+
+  useEffect(() => {
+    setCategory('');
+  }, [platform, sex]);
+
+  useEffect(() => {
+    if (!timeSupported && time !== 'date') setTime('date');
+  }, [timeSupported, time]);
+
+  const categoryOptions = useMemo(() => {
+    const configured = data?.categories?.filter((item) => item.id && item.name) ?? [];
+    if (configured.length > 0) return configured;
+    const names = new Set<string>();
+    for (const book of data?.books ?? []) {
+      if (book.category1?.trim()) names.add(book.category1.trim());
+    }
+    return [...names].map((name) => ({ id: name, name }));
+  }, [data]);
+
+  const selectedCategory = category || data?.active_category || '';
 
   const genreDist = useMemo(() => {
     const counts = new Map<string, number>();
@@ -689,15 +728,27 @@ function RankStep({
       wordsMin: words.length ? Math.min(...words) : null,
       wordsMax: words.length ? Math.max(...words) : null,
       topCategory,
-      dailyCount: books.filter((b) => b.status === '连载').length,
+      serialCount: books.filter((b) => b.status === '连载').length,
+      completedCount: books.filter((b) => b.status === '完结').length,
     };
   }, [data, genreDist]);
 
-  const books = data?.books ?? [];
+  const allBooks = data?.books ?? [];
+  const books = allBooks;
   const podium = books.slice(0, 3);
   const ledger = books.slice(3);
   const topBook = books[0];
-  const total = books.length || 1;
+  const total = allBooks.length || 1;
+  const platformLabel = MARKET_PLATFORMS.find((item) => item.id === platform)?.label ?? '七猫';
+  const showHeat = allBooks.some((book) => book.heat && book.heat !== '—');
+  const showStatus = allBooks.some((book) => book.status && book.status !== '—');
+  const metricLabel = allBooks.find((book) => book.metric_label && book.metric_label !== '—')?.metric_label ?? '指标';
+  const activeCategoryName = categoryOptions.find((item) => item.id === selectedCategory)?.name ?? '全站';
+
+  const choosePlatform = (item: (typeof MARKET_PLATFORMS)[number]) => {
+    setCategory('');
+    setPlatform(item.id);
+  };
 
   return (
     <>
@@ -716,13 +767,13 @@ function RankStep({
       )}
       <div className="mk2-mast">
         <div className="min-w-0">
-          <div className="mk2-mast-kicker">七猫实时榜单 · 选题情报</div>
+          <div className="mk2-mast-kicker">多平台实时榜单 · 选题情报</div>
           <h1 className="mk2-mast-title">市场扫榜</h1>
         </div>
         <div className="mk2-mast-r">
           {data && (
             <div className="mk2-issue">
-              <b>{data.label}</b>
+              <b>{platformLabel} · {data.label}</b>
               <span>{data.date} · 缓存一天内更新</span>
             </div>
           )}
@@ -732,6 +783,14 @@ function RankStep({
           >
             <History size={13} />
             扫榜记录
+          </button>
+          <button
+            onClick={() => void runScan(true)}
+            disabled={loading}
+            className="hv2-ghost mk2-sm"
+          >
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            刷新当前榜
           </button>
           <button
             onClick={() => topBook && setPreview(topBook)}
@@ -745,25 +804,69 @@ function RankStep({
       </div>
       <div className="mk2-rule" />
 
-      {/* 版次筛选 + 流程刻度 */}
-      <div className="mk2-filters">
-        <Seg value={sex} onChange={setSex} options={[{ value: 'boy', label: '男频' }, { value: 'girl', label: '女频' }]} />
-        <Seg value={type} onChange={setType} options={[{ value: 'new', label: '新书榜' }, { value: 'hot', label: '热销榜' }]} />
-        <Seg value={time} onChange={setTime} options={[{ value: 'date', label: '日榜' }, { value: 'month', label: '月榜' }]} />
-        <select
-          value={top}
-          onChange={(e) => setTop(Number(e.target.value))}
-          className="mk2-select"
-        >
-          {[10, 20, 30, 50].map((n) => (
-            <option key={n} value={n}>TOP {n}</option>
+      {/* 平台 → 题材 → 榜单参数；下面是原有页面结构 */}
+      <div className="mk2-filter-block">
+        <div className="mk2-platform-row" role="tablist" aria-label="榜单平台">
+          {MARKET_PLATFORMS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={platform === item.id}
+              className={`mk2-platform ${platform === item.id ? 'on' : ''}`}
+              onClick={() => choosePlatform(item)}
+              title={`查看${item.label}榜单`}
+            >
+              <span className={`mk2-platform-mark ${item.id}`}>{item.mark}</span>
+              {item.label}
+              <small>已接入</small>
+            </button>
           ))}
-        </select>
-        <StepMarks now={0} />
+        </div>
+        <div className="mk2-category-row" aria-label="题材分类">
+          <span className="mk2-category-label">题材分类</span>
+          {data?.supports_all !== false && (
+            <button
+              type="button"
+              className={`mk2-category-chip ${selectedCategory === '' ? 'on' : ''}`}
+              aria-pressed={selectedCategory === ''}
+              onClick={() => setCategory('')}
+            >
+              全部
+            </button>
+          )}
+          {categoryOptions.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`mk2-category-chip ${selectedCategory === item.id ? 'on' : ''}`}
+              aria-pressed={selectedCategory === item.id}
+              onClick={() => setCategory(item.id)}
+            >
+              {item.name}
+            </button>
+          ))}
+        </div>
+        <div className="mk2-filters">
+          <Seg ariaLabel="频道" value={sex} onChange={setSex} options={[{ value: 'boy', label: '男频' }, { value: 'girl', label: '女频' }]} />
+          <Seg ariaLabel="榜单类型" value={type} onChange={setType} options={[{ value: 'new', label: '新书榜' }, { value: 'hot', label: '热销榜' }]} />
+          {timeSupported ? (
+            <Seg ariaLabel="榜期" value={time} onChange={setTime} options={[{ value: 'date', label: '日榜' }, { value: 'month', label: '月榜' }]} />
+          ) : (
+            <span className="mk2-filter-note">此榜型没有日/月切换</span>
+          )}
+          <Seg
+            ariaLabel="榜单数量"
+            value={top}
+            onChange={setTop}
+            options={[10, 20, 30, 50].map((n) => ({ value: n, label: `TOP ${n}` }))}
+          />
+          <StepMarks now={0} />
+        </div>
       </div>
 
       <div className="mk2-body">
-        {loading && <HonestProgress text="正在获取七猫榜单并解析（最多约 60 秒）…" />}
+        {loading && <HonestProgress text={`正在获取${platformLabel}榜单并解析（最多约 60 秒）…`} />}
 
         {!loading && scanError && (
           <div className="mk2-error" role="alert">
@@ -771,7 +874,7 @@ function RankStep({
             <div>
               <b>这次没扫到榜单</b>
               <p>{scanError}</p>
-              <p>七猫页面结构可能变了；可以重试，或先换榜单/榜单类型。</p>
+              <p>{platformLabel}页面结构可能变了；可以重试，或先换榜单/榜单类型。</p>
             </div>
             <button className="hv2-cta mk2-sm" onClick={() => void runScan(true)}>重新扫榜</button>
           </div>
@@ -796,13 +899,17 @@ function RankStep({
                         <CoverThumb src={b.cover} fallback={(b.category1 || '书').slice(0, 1)} variant="pod" />
                         <div className="min-w-0">
                           <h3 className="mk2-pod-t" title={b.title}>{b.title}</h3>
-                          <div className="mk2-pod-by">{b.author} · {b.words} · {b.status}</div>
+                          <div className="mk2-pod-by">
+                            {[b.author, b.words, showStatus ? b.status : ''].filter(Boolean).join(' · ')}
+                          </div>
                         </div>
                       </div>
-                      <div className="mk2-pod-heat">
-                        <span className="v">{b.heat}</span>
-                        <span className="l">热度</span>
-                      </div>
+                      {showHeat && b.heat !== '—' && (
+                        <div className="mk2-pod-heat">
+                          <span className="v">{b.heat}</span>
+                          <span className="l">{metricLabel}</span>
+                        </div>
+                      )}
                     </button>
                   ))}
                 </section>
@@ -815,7 +922,9 @@ function RankStep({
                   <div className="l">主编按 · 本期标杆</div>
                   <div className="t">《{topBook.title}》</div>
                   <p>
-                    赛道占比第一 + 排名第一 + 热度断层领先（{topBook.heat}），标题本身就是完整钩子。
+                    本期榜首来自「{topBook.category1 || '未分类'}」，位列第 {topBook.rank} 名
+                    {showHeat && topBook.heat !== '—' ? `，${metricLabel} ${topBook.heat}` : ''}
+                    ；当前样本字数 {topBook.words}。
                   </p>
                   <button onClick={() => setPreview(topBook)}>
                     翻阅简介与前几章 →
@@ -828,17 +937,21 @@ function RankStep({
               <div className="min-w-0">
                 {/* 内页账本：第 4 名起 */}
               <section className="mk2-ledger">
-                <div className="mk2-row head">
+                <div className={`mk2-row head ${showHeat ? '' : 'no-heat'} ${showStatus ? '' : 'no-status'}`}>
                   <span>#</span>
                   <span />
                   <span>书名</span>
                   <span>类别</span>
                   <span>字数</span>
-                  <span>热度</span>
-                  <span>状态</span>
+                  {showHeat && <span>{metricLabel}</span>}
+                  {showStatus && <span>状态</span>}
                 </div>
                 {ledger.map((b) => (
-                  <button key={b.book_id} className="mk2-row" onClick={() => setPreview(b)}>
+                  <button
+                    key={b.book_id}
+                    className={`mk2-row ${showHeat ? '' : 'no-heat'} ${showStatus ? '' : 'no-status'}`}
+                    onClick={() => setPreview(b)}
+                  >
                     <span className="rk">{b.rank}</span>
                     <CoverThumb src={b.cover} fallback={(b.category1 || '书').slice(0, 1)} variant="row" />
                     <span className="tt">
@@ -847,8 +960,10 @@ function RankStep({
                     </span>
                     <span className="cat">{b.category1}</span>
                     <span className="wd">{b.words}</span>
-                    <span className="ht">{b.heat}</span>
-                    <span className={`st ${b.status === '连载' ? 'on' : ''}`}>{b.status}</span>
+                    {showHeat && <span className="ht">{b.heat}</span>}
+                    {showStatus && (
+                      <span className={`st ${b.status === '连载' ? 'on' : ''}`}>{b.status}</span>
+                    )}
                   </button>
                 ))}
                 <div className="mk2-ledger-note">
@@ -867,7 +982,7 @@ function RankStep({
                   </button>
                 </div>
 
-                <div className="mk2-notes-sec">题材版图 · TOP{top}</div>
+                <div className="mk2-notes-sec">题材版图 · {activeCategoryName} · {allBooks.length} 本</div>
                 <div className="mk2-band">
                   {genreDist.map(([name, count], i) => (
                     <span
@@ -889,10 +1004,12 @@ function RankStep({
                 {stats && (
                   <>
                     <div className="mk2-notes-sec">关键情报</div>
-                    <div className="mk2-intel-hero">
-                      <span className="v">{stats.gap ? `${stats.gap}×` : '—'}</span>
-                      <span className="l">热度断层<br />第 1 名 / 第 2 名</span>
-                    </div>
+                    {showHeat && stats.gap && (
+                      <div className="mk2-intel-hero">
+                        <span className="v">{stats.gap}×</span>
+                        <span className="l">{metricLabel}断层<br />第 1 名 / 第 2 名</span>
+                      </div>
+                    )}
                     <div className="mk2-intel-grid">
                       <div>
                         <b>{stats.wordsMin != null ? `${stats.wordsMin}–${stats.wordsMax}万` : '—'}</b>
@@ -903,18 +1020,20 @@ function RankStep({
                         <span>榜首题材</span>
                       </div>
                       <div>
-                        <b>{stats.dailyCount} 本</b>
-                        <span>当日更新中</span>
+                        <b>{showStatus ? `${stats.serialCount} / ${stats.completedCount}` : `${allBooks.length} 本`}</b>
+                        <span>{showStatus ? '连载 / 完结' : '当前样本'}</span>
                       </div>
                     </div>
                   </>
                 )}
 
-                <div className="mk2-notes-sec">政策动态</div>
+                <div className="mk2-notes-sec">数据核对</div>
                 <ul className="mk2-policy">
-                  {POLICY_NOTES.map((n) => (
-                    <li key={n}>{n}</li>
-                  ))}
+                  <li>平台：{platformLabel}</li>
+                  <li>榜单：{data.label}</li>
+                  <li>范围：{activeCategoryName}</li>
+                  <li>抓取日期：{data.date}</li>
+                  <li>指标：{showHeat ? metricLabel : '平台未公开'}</li>
                 </ul>
               </div>
               </aside>
@@ -927,6 +1046,7 @@ function RankStep({
       {preview && (
         <BookPreviewModal
           bookId={preview.book_id}
+          platform={platform}
           meta={preview}
           onClose={() => setPreview(null)}
           onBenchmark={(book) => {
@@ -1199,7 +1319,7 @@ function BenchmarkStep({
           </span>
           {!dissection && !dissecting && (
             <button onClick={() => void runDissect()} className="hv2-cta mk2-sm">
-              <Sparkles size={13} /> 开始拆解
+              开始拆解
             </button>
           )}
           {dissection && (
@@ -1208,7 +1328,7 @@ function BenchmarkStep({
               disabled={generating}
               className="hv2-cta mk2-sm"
             >
-              {generating ? <Spinner /> : <Sparkles size={13} />}
+              {generating && <Spinner />}
               {generating ? '生成中…' : '生成新书设定候选'}
             </button>
           )}
@@ -1297,6 +1417,7 @@ function BenchmarkStep({
       {showPreview && (
         <BookPreviewModal
           bookId={book.book_id}
+          platform={book.platform ?? 'qimao'}
           initialBook={book}
           onClose={() => setShowPreview(false)}
           onBenchmark={() => setShowPreview(false)}
@@ -1333,7 +1454,7 @@ function GenOptionsModal({
         <div className="hwz-foot mk2-foot-r">
           <button onClick={onClose} className="popup-secondary">取消</button>
           <button onClick={() => onConfirm(count)} className="popup-primary">
-            <Sparkles size={13} /> 出 {count} 份清样
+            出 {count} 份清样
           </button>
         </div>
     }>
@@ -1838,7 +1959,6 @@ function CandidatesStep({
                     disabled={!candidates?.[selected]}
                     title={candidates?.[selected] ? undefined : '还没有清样：先点「生成新书候选」'}
                   >
-                    <Sparkles size={14} />
                     {candidates?.[selected]
                       ? `确认清样 ${['A', 'B', 'C'][selected] ?? ''} · 生成全书规划`
                       : '先出清样候选，再确认'}

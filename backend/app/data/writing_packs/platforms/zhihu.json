@@ -1,0 +1,21 @@
+{
+  "id": "zhihu",
+  "name": "知乎盐选",
+  "forms": [
+    "short"
+  ],
+  "paywall": "paid",
+  "params": {
+    "chapter_words": [
+      6000,
+      12000
+    ],
+    "opening": "前 3 句必须让人事冲突同时出现",
+    "payoff_every_chars": 2500,
+    "ending_type": "aftermath_open",
+    "notes": [
+      "短篇付费：靠前 3 句和反转密度决定完读率"
+    ]
+  },
+  "source": "白梦写作官方模板（竞品研究/白梦_百书熔炉_资料包/04_白梦官方34个风格与流程模板.md）"
+}

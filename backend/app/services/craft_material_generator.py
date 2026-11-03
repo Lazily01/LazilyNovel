@@ -5,7 +5,7 @@
 - 情绪节拍表（beats）：卷级 + 每5章一段的情绪曲线表 + 感官锚点。
 
 产物存入 craft_docs（kind=dna / beats），写章时由 _build_craft_anchor 注入。
-生成失败不阻断建书（返回空串，材料可之后在工作流页手动补）。
+生成失败不阻断建书（返回空串，后续以已落库材料为准）。
 """
 from __future__ import annotations
 
@@ -158,7 +158,7 @@ async def generate_craft_materials(
 
 
 def build_confirmation_doc(*, title: str, bible: dict, word_count: int) -> str:
-    """从圣经零成本拼出「故事规划确认表」（金手指等字段后续由工作流补）。"""
+    """从圣经零成本拼出「故事规划确认表」（后续以已落库材料为准）。"""
     p = bible.get("protagonist") or {}
     return "\n".join(
         f"- {k}：{v}"

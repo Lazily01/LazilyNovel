@@ -7,10 +7,12 @@
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgb(42 36 26 / 36%);
-  animation: popup-mask-in 180ms ease-out both;
+  background: rgb(32 27 21 / 44%);
+  -webkit-backdrop-filter: blur(5px) saturate(0.96);
+  backdrop-filter: blur(5px) saturate(0.96);
+  animation: popup-mask-in 200ms var(--motion-out) both;
 }
-.app-modal-mask.closing { animation: popup-mask-out 180ms ease-in both; }
+.app-modal-mask.closing { animation: popup-mask-out 180ms var(--motion-out) both; }
 .app-modal-panel {
   --popup-accent: var(--c-brand-brown);
   --popup-accent-soft: var(--c-brand-brown-soft);
@@ -23,11 +25,14 @@
   border-radius: 18px;
   background: var(--c-surface);
   color: var(--c-text);
-  box-shadow: 0 20px 70px rgb(42 36 26 / 17%);
+  box-shadow: 0 28px 88px rgb(32 27 21 / 22%);
   outline: none;
-  animation: popup-panel-in 230ms cubic-bezier(.2, 0, 0, 1) both;
+  transform-origin: 50% 48%;
+  will-change: opacity, transform;
+  transition: max-width 240ms var(--motion-out);
+  animation: popup-panel-in 220ms var(--motion-out) both;
 }
-.app-modal-panel.closing { animation: popup-panel-out 180ms ease-in both; }
+.app-modal-panel.closing { animation: popup-panel-out 180ms var(--motion-out) both; }
 .app-modal-size-sm { max-width: 460px; }
 .app-modal-size-lg { max-width: 560px; }
 .app-modal-size-xl { max-width: 640px; }
@@ -42,6 +47,7 @@
 .app-modal-close { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 36px; height: 36px; border: 0; border-radius: 8px; color: var(--c-text-soft); background: transparent; cursor: pointer; }
 .app-modal-close:hover { background: var(--c-surface-soft); color: var(--c-text); }
 .app-modal-content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.app-modal-step-transition { position: relative; width: 100%; }
 .app-modal-footer { flex-shrink: 0; padding: 16px 28px; border-top: 1px solid var(--c-border); }
 .app-modal-panel :where(button, input, textarea, select, a):focus-visible { outline: 2px solid var(--popup-accent); outline-offset: 3px; }
 .app-modal-panel :where(button):disabled { cursor: not-allowed; }
@@ -99,14 +105,27 @@
 .popup-book-tabs button { border-bottom: 2px solid transparent; padding: 13px 0; font-size: 13px; color: var(--c-text-soft); }
 .popup-book-tabs button[aria-pressed="true"] { color: var(--popup-accent); border-bottom-color: var(--popup-accent); }
 .app-modal-drawer { justify-content: flex-end; padding: 14px; }
-.app-modal-drawer .app-modal-panel { width: 440px; height: calc(100dvh - 28px); max-height: none; animation: popup-drawer-in 230ms cubic-bezier(.2, 0, 0, 1) both; }
-.app-modal-drawer .app-modal-panel.closing { animation: popup-panel-out 180ms ease-in both; }
+.app-modal-drawer .app-modal-panel { width: 440px; height: calc(100dvh - 28px); max-height: none; animation: popup-drawer-in 220ms var(--motion-out) both; }
+.app-modal-drawer .app-modal-panel.closing { animation: popup-drawer-out 180ms var(--motion-out) both; }
 .popup-history .popup-companion { border: 0; background: transparent; padding: 24px; }
-@keyframes popup-mask-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes popup-mask-out { from { opacity: 1; } to { opacity: 0; } }
-@keyframes popup-panel-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes popup-panel-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes popup-mask-in {
+  from { opacity: 0; -webkit-backdrop-filter: blur(0) saturate(1); backdrop-filter: blur(0) saturate(1); }
+  to { opacity: 1; -webkit-backdrop-filter: blur(5px) saturate(0.96); backdrop-filter: blur(5px) saturate(0.96); }
+}
+@keyframes popup-mask-out {
+  from { opacity: 1; -webkit-backdrop-filter: blur(5px) saturate(0.96); backdrop-filter: blur(5px) saturate(0.96); }
+  to { opacity: 0; -webkit-backdrop-filter: blur(0) saturate(1); backdrop-filter: blur(0) saturate(1); }
+}
+@keyframes popup-panel-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes popup-panel-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(6px) scale(0.975); }
+}
 @keyframes popup-drawer-in { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes popup-drawer-out { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(14px); } }
 @keyframes popup-step-line { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes popup-line-flow { to { stroke-dashoffset: -36; } }
 @keyframes popup-check { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
@@ -129,13 +148,13 @@
 .popup-toolbox .popup-companion { background: transparent; border: 0; padding: 12px; }
 
 /* 浮层菜单使用原生键盘导航，Portal 避免被作品卡片截断。 */
-.popup-skin-menu, .popup-export-menu { z-index: 110; min-width: 180px; padding: 6px; border: 1px solid var(--c-border); border-radius: 12px; color: var(--c-text); background: var(--c-surface); box-shadow: 0 10px 30px rgb(42 36 26 / 15%); animation: popup-panel-in 150ms ease-out; }
+.popup-skin-menu, .popup-export-menu { z-index: 110; min-width: 180px; padding: 6px; border: 1px solid var(--c-border); border-radius: 12px; color: var(--c-text); background: var(--c-surface); box-shadow: 0 10px 30px rgb(42 36 26 / 15%); transform-origin: var(--radix-dropdown-menu-content-transform-origin, top right); animation: popup-panel-in 180ms var(--motion-out); }
 .popup-menu-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 7px; font-size: 13px; outline: none; cursor: pointer; }
 .popup-skin-menu .popup-menu-item { justify-content: space-between; }
 .popup-menu-item[data-highlighted] { background: var(--c-brand-brown-soft); color: var(--c-brand-brown); }
 .popup-menu-item[data-state="checked"] { color: var(--c-brand-brown); }
-.app-modal-panel.popup-entity { animation: popup-panel-in 230ms cubic-bezier(.2,0,0,1) both; }
-.app-modal-panel.popup-entity.closing { animation: popup-panel-out 180ms ease-in both; }
+.app-modal-panel.popup-entity { animation: popup-panel-in 220ms var(--motion-out) both; }
+.app-modal-panel.popup-entity.closing { animation: popup-panel-out 150ms var(--motion-out) both; }
 @media (prefers-reduced-motion: reduce) { .popup-skin-menu, .popup-export-menu, .app-modal-panel.popup-entity { animation: none; } }
 
 .popup-edit-title .hwz-body { padding: 24px 28px; }

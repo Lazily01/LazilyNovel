@@ -39,7 +39,13 @@ def reconcile_with_blueprint(
     return foreshadowing
 
 
-def sync_status_to_blueprint(story_id: int, fs_name: str, graph_status: str) -> bool:
+def sync_status_to_blueprint(
+    story_id: int,
+    fs_name: str,
+    graph_status: str,
+    *,
+    foreshadow_id: str | None = None,
+) -> bool:
     """写时回写：图谱手动状态同步到蓝图对应条目。返回是否发生了更新。
 
     - paid_off → resolved（回收事实成立，蓝图收账）
@@ -49,6 +55,10 @@ def sync_status_to_blueprint(story_id: int, fs_name: str, graph_status: str) -> 
     bp_status = _GRAPH_TO_BP.get(graph_status)
     if bp_status is None:
         return False
+    # 图谱手动状态接口沿用 uuid 参数；建书契约 ID 以 fs_ 开头，可直接作为
+    # 蓝图身份匹配，不需要再猜名称。
+    if not foreshadow_id and str(fs_name or "").startswith("fs_"):
+        foreshadow_id = str(fs_name)
     try:
         from shared.database import SessionLocal
 
@@ -63,7 +73,12 @@ def sync_status_to_blueprint(story_id: int, fs_name: str, graph_status: str) -> 
             entries = (bp or {}).get("foreshadowing") or []
             changed = False
             for entry in entries:
-                if not _names_match(entry.get("seed"), fs_name):
+                same_identity = bool(
+                    foreshadow_id
+                    and str(entry.get("foreshadow_id") or "") == foreshadow_id
+                )
+                # 旧图谱/旧前端只传名称；新链路优先用计划伏笔 ID。
+                if not same_identity and not _names_match(entry.get("seed"), fs_name):
                     continue
                 if entry.get("status") == bp_status:
                     continue

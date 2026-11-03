@@ -6,7 +6,7 @@
  * 「我的人物 → 我的世界 → 我的线索 → 我的创作 → 数据」，不是 9 个并列名词。
  * 归组后：
  *   总概 ｜ 人物与关系（人物/关系图/势力）｜ 世界设定（百科/地图）
- *   ｜ 剧情线索（伏笔/冲突/时间线）｜ 创作（大纲规划/场景库/文风指纹）｜ 数据（分析控制台）
+ *   ｜ 剧情线索（伏笔/冲突/时间线）｜ 创作（作品大纲/场景库/文风指纹）｜ 数据（分析控制台）
  *
  * 同时把原「实验室专属」三个页面（chapmap/style/scenes）收进「创作」组，
  * 不再只能靠 /world/:id?tab= 直达；分析控制台（原 /analysis 引导页）进「数据」组。
@@ -62,7 +62,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: "创作",
-    items: [{ key: "chapmap", label: "大纲规划", path: "/chapmap", icon: ListTree }],
+    items: [{ key: "chapmap", label: "作品大纲", path: "/chapmap", icon: ListTree }],
   },
 ]
 

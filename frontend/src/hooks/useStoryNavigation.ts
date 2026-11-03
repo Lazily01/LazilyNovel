@@ -8,7 +8,6 @@
  *   /market             市场扫榜
  *   /world              世界观书架
  *   /world/:id          世界观详情
- *   /workflow/:id       五阶段创作工作流
  *   /lab                实验室
  *
  * 兼容旧版分享链接：#chapter-N 会被识别并升级为 ?chapter=N。
@@ -28,7 +27,6 @@ export type View =
   | 'analysis'
   | 'analysis-detail'
   | 'market'
-  | 'workflow'
   | 'lab';
 
 function viewFromPath(pathname: string): View {
@@ -38,7 +36,6 @@ function viewFromPath(pathname: string): View {
   if (pathname === '/market') return 'market';
   if (pathname === '/world') return 'analysis';
   if (pathname.startsWith('/world/')) return 'analysis-detail';
-  if (pathname.startsWith('/workflow/')) return 'workflow';
   if (pathname.startsWith('/story/')) return 'write';
   return 'home';
 }
@@ -50,7 +47,6 @@ const VIEW_TO_PATH: Record<View, string> = {
   analysis: '/world',
   'analysis-detail': '/world',
   market: '/market',
-  workflow: '/workflow',
   lab: '/lab',
 };
 
@@ -84,9 +80,6 @@ export interface StoryNavigation {
   enterStory: (s: Story, chapterNumber?: number) => Promise<void>;
   goHome: () => void;
   enterAnalysisDetail: (storyId: number) => void;
-  /** 六阶段创作工作流（故事级） */
-  enterWorkflow: (s: Story) => void;
-  backToNovelWrite: () => void;
 }
 
 export function useStoryNavigation(): StoryNavigation {
@@ -97,10 +90,6 @@ export function useStoryNavigation(): StoryNavigation {
   const view = viewFromPath(location.pathname);
   const routeStoryId = (() => {
     const m = location.pathname.match(/^\/story\/(\d+)$/);
-    return m ? Number(m[1]) : null;
-  })();
-  const workflowStoryId = (() => {
-    const m = location.pathname.match(/^\/workflow\/(\d+)$/);
     return m ? Number(m[1]) : null;
   })();
 
@@ -188,8 +177,8 @@ export function useStoryNavigation(): StoryNavigation {
   }, [chapters, setCurrentIdx]);
 
   const setView = useCallback((v: View) => {
-    // 带参数的路由由 enterStory / enterAnalysisDetail / enterWorkflow 负责跳转
-    if (v === 'write' || v === 'analysis-detail' || v === 'workflow') return;
+    // 带参数的路由由 enterStory / enterAnalysisDetail 负责跳转
+    if (v === 'write' || v === 'analysis-detail') return;
     const target = VIEW_TO_PATH[v];
     if (location.pathname !== target) withViewTransition(() => navigate(target));
   }, [location.pathname, navigate]);
@@ -239,16 +228,6 @@ export function useStoryNavigation(): StoryNavigation {
 
   const enterAnalysisDetail = useCallback((storyId: number) => {
     withViewTransition(() => navigate(`/world/${storyId}`));
-  }, [navigate]);
-
-  const enterWorkflow = useCallback((s: Story) => {
-    setStory(s);
-    withViewTransition(() => navigate(`/workflow/${s.id}`));
-  }, [navigate]);
-
-  const backToNovelWrite = useCallback(() => {
-    setStory(null);
-    withViewTransition(() => navigate('/write'));
   }, [navigate]);
 
   // ── /story/:id 直达恢复（刷新/分享链接/旧 hash 链接） ──
@@ -301,38 +280,16 @@ export function useStoryNavigation(): StoryNavigation {
     }
   }, [view]);
 
-  // ── /workflow/:id 直达恢复 ──
+  // 已退役的创作工作流链接统一回工作台，避免旧书签落到空白路由。
   useEffect(() => {
-    if (view !== 'workflow') return;
-    if (workflowStoryId == null) {
-      navigate('/write', { replace: true });
-      return;
+    if (location.pathname.startsWith('/workflow/')) {
+      navigate('/', { replace: true });
     }
-    if (story && story.id === workflowStoryId) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const stories = await listStories();
-        const target = stories.find((s) => s.id === workflowStoryId);
-        if (cancelled) return;
-        if (!target) {
-          navigate('/write', { replace: true });
-          return;
-        }
-        setStory(target);
-        setLoading(false);
-      } catch {
-        if (!cancelled) navigate('/write', { replace: true });
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [view, workflowStoryId, story, navigate]);
+  }, [location.pathname, navigate]);
 
   // 非写作路由：结束 loading（写作路由由 enterStory 管理）
   useEffect(() => {
-    if (view !== 'write' && view !== 'workflow') setLoading(false);
+    if (view !== 'write') setLoading(false);
   }, [view]);
 
   const currentChapter = chapters[currentIdx] ?? null;
@@ -346,7 +303,6 @@ export function useStoryNavigation(): StoryNavigation {
     finishLoading,
     enterStory, goHome,
     enterAnalysisDetail,
-    enterWorkflow, backToNovelWrite,
   };
 }
 

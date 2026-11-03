@@ -10,6 +10,11 @@ from sqlalchemy.orm import Session
 from app.exceptions import UpstreamError
 from app.services.text_model import TextModelConfig, complete_chat
 from app.utils.llm_json import parse_llm_json
+from app.services.creation_contract import new_contract_id
+
+# 自动补章一次只推进一个小批次。长篇的 total_chapters 是全书目标，
+# 不是「本次必须一次生成完」的数量；否则 1000 章目标会直接卡死建书后台。
+AUTO_CHAPTER_BATCH = 12
 
 _COMPLETE_CHAPTERS_SYSTEM = """你是网文卷纲/章纲补全专家。给定作品的已有蓝图与缺失卷清单，为每个缺失卷生成「卷纲+章纲」JSON。
 
@@ -87,7 +92,8 @@ async def complete_missing_chapters(
             if isinstance(vol, dict)
         )
     total = int((bp.get("spec") or {}).get("total_chapters") or 0)
-    tail_name = f"第{planned + 1}~{total}章 后续卷" if total > planned else ""
+    tail_end = min(total, planned + AUTO_CHAPTER_BATCH) if total > planned else planned
+    tail_name = f"第{planned + 1}~{tail_end}章 后续卷" if total > planned else ""
 
     missing: list[dict] = []
     for act in bp.get("acts") or []:
@@ -126,12 +132,13 @@ async def complete_missing_chapters(
         if existing_tail is None:
             bp.setdefault("acts", []).append({
                 "name": tail_name,
-                "range": [start, total],
+                "volume_id": new_contract_id("vol"),
+                "range": [start, tail_end],
                 "goal": "",
                 "climax": "",
                 "chapters": [],
             })
-        missing.append({"name": tail_name, "range": [start, total], "has_chapters": False})
+        missing.append({"name": tail_name, "range": [start, tail_end], "has_chapters": False})
     if not missing:
         bp["_debug"] = {"missing": [], "hint": "no-missing"}
         return bp
@@ -203,10 +210,15 @@ async def complete_missing_chapters(
                         for c in (vol.get("chapters") or [])
                         if isinstance(c, dict) and c.get("number")
                     }
+                    lo, hi = (vol.get("range") or [0, 0])[:2]
                     for c in chs:
                         if not isinstance(c, dict) or not c.get("number"):
                             continue
                         n = int(c["number"])
+                        if lo and hi and not (int(lo) <= n <= int(hi)):
+                            # 模型必须只补当前缺失卷的范围；越过 range 的章节
+                            # 会让后续卷重复/虚增，直接丢掉。
+                            continue
                         e = existing.get(n) or {}
                         if n <= written:
                             existing.setdefault(n, {
@@ -218,6 +230,7 @@ async def complete_missing_chapters(
                         if not (e.get("name") or e.get("summary")):
                             existing[n] = {
                                 "number": n,
+                                "chapter_id": new_contract_id("ch"),
                                 "name": str(c.get("name") or ""),
                                 "summary": str(c.get("summary") or ""),
                             }
@@ -238,10 +251,13 @@ async def complete_missing_chapters(
                     for c in (act.get("chapters") or [])
                     if isinstance(c, dict) and c.get("number")
                 }
+                lo, hi = (act.get("range") or [0, 0])[:2]
                 for c in chs:
                     if not isinstance(c, dict) or not c.get("number"):
                         continue
                     n = int(c["number"])
+                    if lo and hi and not (int(lo) <= n <= int(hi)):
+                        continue
                     e = existing.get(n) or {}
                     if n <= written:
                         existing.setdefault(n, {
@@ -253,11 +269,19 @@ async def complete_missing_chapters(
                     if not (e.get("name") or e.get("summary")):
                         existing[n] = {
                             "number": n,
+                            "chapter_id": new_contract_id("ch"),
                             "name": str(c.get("name") or ""),
                             "summary": str(c.get("summary") or ""),
                         }
                 act["chapters"] = [existing[k] for k in sorted(existing)]
                 filled += 1
+
+    planned_after = 0
+    for act in bp.get("acts") or []:
+        for vol in (act.get("volumes") or [act]):
+            if isinstance(vol, dict):
+                planned_after += len(vol.get("chapters") or [])
+    bp.setdefault("spec", {})["planned_chapters"] = planned_after
 
     # 模型没给出可用章纲时，不要把占位后续卷留在蓝图里（否则大纲页会多一个空卷）。
     if tail_name:
@@ -276,6 +300,7 @@ async def complete_missing_chapters(
 
         raise Conflict("故事圣经已更新，过期的自动章纲已跳过")
     save_story_blueprint(db, story_id, bp, base_version=base_version)
+    _sync_contract_from_blueprint(db, story_id, bp)
     db.commit()
     try:
         _append_tail_to_outline(db, story_id, bp, tail_name)
@@ -285,6 +310,26 @@ async def complete_missing_chapters(
         logging.getLogger(__name__).warning("后续卷章同步大纲树失败 story=%s", story_id, exc_info=True)
     bp["_debug"] = {"filled": filled, "missing": [m["name"] for m in missing]}
     return bp
+
+
+def _sync_contract_from_blueprint(db: Session, story_id: int, bp: dict) -> None:
+    """补章后把新增章的身份写回故事圣经契约。"""
+    from app.services.creation_contract import attach_creation_contract, volumes_from_blueprint
+    from app.services.creation_profiles import PROFILES
+    from app.services.story_service import get_story_bible, save_story_bible
+    from shared.models.story import Story
+
+    bible = get_story_bible(db, story_id)
+    if not isinstance(bible, dict):
+        return
+    story = db.get(Story, story_id)
+    profile = PROFILES.get((story.length_type if story else None) or "long") or PROFILES["long"]
+    updated = attach_creation_contract(
+        bible,
+        volumes_from_blueprint(bp),
+        profile=profile,
+    )
+    save_story_bible(db, story_id, updated)
 
 
 def _append_tail_to_outline(db: Session, story_id: int, bp: dict, tail_name: str) -> None:
@@ -314,7 +359,7 @@ def _append_tail_to_outline(db: Session, story_id: int, bp: dict, tail_name: str
     }
     vol_id = next(
         (str(node.get("id")) for node in existing if str(node.get("text") or "").strip() == tail_name),
-        f"bp_tail_{len(existing)}",
+        str(tail_act.get("volume_id") or f"bp_tail_{len(existing)}"),
     )
     new_nodes: list[dict] = []
     if not any(str(node.get("text") or "").strip() == tail_name for node in existing):
@@ -334,7 +379,7 @@ def _append_tail_to_outline(db: Session, story_id: int, bp: dict, tail_name: str
         if not text:
             continue
         new_nodes.append({
-            "id": f"bp_tail_c{number}",
+            "id": str(chapter.get("chapter_id") or f"bp_tail_c{number}"),
             "text": text,
             "order": len(existing) + len(new_nodes),
             "parentId": vol_id,

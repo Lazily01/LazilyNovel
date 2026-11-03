@@ -24,11 +24,15 @@
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field, replace
 
+from app.services.chapter_text import count_draft_words
+
 SEVERITY_HARD = "hard"
 SEVERITY_STYLE = "style"
+WORD_GATE_TOLERANCE_RATIO = 0.02
 
 # 章纲事件覆盖阈值：与 blueprint_service._consistency 的历史口径保持一致（句子级 3-gram 命中率）
 STORY_COVERAGE_MIN = 0.6
@@ -118,16 +122,26 @@ def name_present(body: str, keys: list[str]) -> bool:
 
 
 def _plain(text: str) -> str:
-    return re.sub(r"<[^>]+>", "", text or "")
+    raw = text or ""
+    raw = re.sub(r"<br\s*/?>", "\n", raw, flags=re.IGNORECASE)
+    raw = re.sub(r"</p\s*>", "\n\n", raw, flags=re.IGNORECASE)
+    return re.sub(r"<[^>]+>", "", raw)
 
 
 def _word_count(text: str) -> int:
-    return len(re.sub(r"\s", "", _plain(text)))
+    return count_draft_words(text)
 
 
 def word_range_bounds(target_words: int) -> tuple[int, int]:
     """交付契约与写入前校验共用同一目标字数区间。"""
     return target_words - 200, target_words + 200
+
+
+def word_gate_bounds(target_words: int) -> tuple[int, int]:
+    """允许 2% 工程容差，避免只差几字就整章拒写；展示区间仍用精确区间。"""
+    lo, hi = word_range_bounds(target_words)
+    slack = max(1, int(target_words * WORD_GATE_TOLERANCE_RATIO))
+    return lo - slack, hi + slack
 
 
 def extract_beat_field(beats_text: str, label: str) -> str:
@@ -192,6 +206,7 @@ def build_chapter_contract(
     target_words: int | None = None,
     beats_text: str = "",
     canon=None,
+    style_template_active: bool | None = None,
 ) -> ChapterContract:
     """从蓝图/圣经/作品行派生本章交付清单（零 LLM，纯数据）。
 
@@ -208,7 +223,12 @@ def build_chapter_contract(
             id="length", kind="delivery", severity=SEVERITY_HARD,
             source="作品圣经·每章字数" if (bible.get("word_count")) else "蓝图 spec",
             requirement=f"{lo}~{hi} 字",
-            check="word_range", params={"lo": lo, "hi": hi},
+            check="word_range",
+            params={
+                "lo": lo, "hi": hi,
+                "gate_lo": word_gate_bounds(target_words)[0],
+                "gate_hi": word_gate_bounds(target_words)[1],
+            },
         ))
 
     node = _chapter_node(bp, chapter_number)
@@ -259,15 +279,18 @@ def build_chapter_contract(
     aliases = (bp.get("aliases") or {}).get(hero) or []
     keys = [hero] + [str(a).strip() for a in aliases if str(a).strip()]
     if hero:
+        first_person = _pov_person(getattr(story, "perspective", "") or "") == "first"
         items.append(ContractItem(
             id="hero_name", kind="delivery", severity=SEVERITY_HARD,
             source="故事圣经·主角卡",
-            requirement=f"主角必须用规范名「{hero}」" + (f"（别名 {'、'.join(keys[1:])} 也算）" if len(keys) > 1 else ""),
+            requirement=(f"角色提到主角时用规范名「{hero}」；第一人称叙述不必自报姓名" if first_person else
+                         f"主角必须用规范名「{hero}」" + (f"（别名 {'、'.join(keys[1:])} 也算）" if len(keys) > 1 else "")),
             check="name_present",
             # registered：本章所有登记角色名。修复路由用它做**排除名单** —— 只有当正文里
             # 「某个反复出现、但不是任何登记角色名」的串与主角名仅一字之差时，才敢零成本替换
             # （否则会把另一个真角色的名字改成主角名）。
-            params={"keys": keys, "hero": hero, "registered": [str(n) for n in names if n]},
+            params={"keys": keys, "hero": hero, "registered": [str(n) for n in names if n],
+                    **({"allow_unnamed_narrator": True} if first_person else {})},
         ))
 
     # 4b) 设定里的亲属/角色名（hard）：计划写「姐姐林岚」，正文不能叫「顾湘」
@@ -297,6 +320,63 @@ def build_chapter_contract(
             requirement="第一人称（我）叙述" if person == "first" else "第三人称叙述（对白外不用「我」）",
             check="pov_person", params={"person": person},
         ))
+
+    # 5b) 文风包参数（style）：建书时已经把用户选中的包快照进 style_constraint。
+    # 这里把其中能机械验收的项并入同一份交付清单，写手先看到、写后再核对。
+    constraint: dict = {}
+    # 已选文风模板时，模板正文是唯一文风指令；旧建书包的参数不再参与
+    # 机械验收，否则两套风格会互相判错。模板取消后自然回退到包参数。
+    if style_template_active is None:
+        style_template_active = bool(getattr(story, "style_template_id", None))
+    if getattr(story, "style_constraint", "") and not style_template_active:
+        try:
+            parsed = json.loads(story.style_constraint)
+            if isinstance(parsed, dict):
+                constraint = parsed
+        except (TypeError, ValueError):
+            constraint = {}
+    style_name = str(constraint.get("tone") or constraint.get("style_pack_id") or "作品文风")
+    params = constraint.get("params") or {}
+    if isinstance(params, dict):
+        dialogue = params.get("dialogue_ratio")
+        if isinstance(dialogue, (list, tuple)) and len(dialogue) == 2:
+            lo, hi = float(dialogue[0]), float(dialogue[1])
+            items.append(ContractItem(
+                id="style_dialogue_ratio", kind="style_pack", severity=SEVERITY_STYLE,
+                source=f"文风包·{style_name}",
+                requirement=f"对话占比 {lo:.0%}~{hi:.0%}",
+                check="dialogue_ratio_range", params={"lo": lo, "hi": hi},
+            ))
+        para_max = params.get("para_max_chars")
+        if isinstance(para_max, (int, float)) and para_max > 0:
+            items.append(ContractItem(
+                id="style_para_max", kind="style_pack", severity=SEVERITY_STYLE,
+                source=f"文风包·{style_name}",
+                requirement=f"每段不超过 {int(para_max)} 字",
+                check="paragraph_max_chars", params={"max": int(para_max)},
+            ))
+        sentence_max = params.get("sentence_max_chars")
+        if isinstance(sentence_max, (int, float)) and sentence_max > 0:
+            items.append(ContractItem(
+                id="style_sentence_max", kind="style_pack", severity=SEVERITY_STYLE,
+                source=f"文风包·{style_name}",
+                requirement=f"单句不超过 {int(sentence_max)} 字",
+                check="sentence_max_chars", params={"max": int(sentence_max)},
+            ))
+        if params.get("opening_type") == "conflict_dialogue":
+            items.append(ContractItem(
+                id="style_opening_dialogue", kind="style_pack", severity=SEVERITY_STYLE,
+                source=f"文风包·{style_name}",
+                requirement="开篇 120 字内直接出现冲突性对话",
+                check="opening_dialogue", params={"chars": 120},
+            ))
+        if params.get("ending_type") == "hook_dialogue":
+            items.append(ContractItem(
+                id="style_ending_dialogue", kind="style_pack", severity=SEVERITY_STYLE,
+                source=f"文风包·{style_name}",
+                requirement="结尾 240 字内用钩子式对话收束",
+                check="ending_dialogue", params={"chars": 240},
+            ))
 
     # 6) 禁止提前（style）：只在「本章还在禁令覆盖范围内」时列，且只报可疑信号
     forbidden = [str(f).strip() for f in (bp.get("progress") or {}).get("forbidden") or [] if str(f).strip()]
@@ -382,6 +462,8 @@ def render_for_writer(contract: ChapterContract) -> str:
     for item in contract.items:
         if item.kind == "style" and item.check == "pov_person":
             lines.append(f"- 视角：{item.requirement}")
+        elif item.kind == "style_pack":
+            lines.append(f"- 文风包：{item.requirement}")
         elif item.id == "length":
             lines.append(f"- 字数：{item.requirement}（硬要求）")
         elif item.id == "story_event":
@@ -412,7 +494,8 @@ def check_contract(body: str, contract: ChapterContract) -> list[ContractResult]
     compact = re.sub(r"\s", "", text)
     results: list[ContractResult] = []
     for item in contract.items:
-        ok, detail = _check_item(item, text, compact)
+        # 字数直接核对保存形态，不能先剥标签再转HTML，避免 &amp; 被二次转义。
+        ok, detail = _check_item(item, body if item.check == "word_range" else text, compact)
         results.append(ContractResult(
             item_id=item.id, severity=item.severity, ok=ok, detail=detail, source=item.source,
         ))
@@ -424,7 +507,12 @@ def _check_item(item: ContractItem, text: str, compact: str) -> tuple[bool, str]
     if item.check == "word_range":
         n = _word_count(text)
         lo, hi = int(p["lo"]), int(p["hi"])
-        return (lo <= n <= hi), f"字数={n}，要求 {lo}~{hi}"
+        gate_lo = int(p.get("gate_lo", lo))
+        gate_hi = int(p.get("gate_hi", hi))
+        return (
+            gate_lo <= n <= gate_hi,
+            f"字数={n}，要求 {lo}~{hi}（工程容差 {gate_lo}~{gate_hi}）",
+        )
     if item.check == "story_coverage":
         ratio = coverage_ratio(str(p["story"]), text)
         return ratio >= float(p["min"]), (
@@ -439,7 +527,13 @@ def _check_item(item: ContractItem, text: str, compact: str) -> tuple[bool, str]
     if item.check == "name_present":
         keys = [str(k) for k in p.get("keys") or []]
         hero = str(p.get("hero") or "")
-        return name_present(text, keys), f"正文未出现主角规范名「{hero}」（含别名）"
+        ok = name_present(text, keys)
+        if not ok and p.get("allow_unnamed_narrator"):
+            return True, f"第一人称叙述未自报姓名；规范名仍为「{hero}」"
+        return ok, (
+            f"正文已出现主角规范名「{hero}」" if ok
+            else f"正文未出现主角规范名「{hero}」（含别名）"
+        )
     if item.check == "role_name_present":
         from app.services.canon_names import role_name_mismatches
 
@@ -460,6 +554,26 @@ def _check_item(item: ContractItem, text: str, compact: str) -> tuple[bool, str]
         if person == "first":
             return rate >= 1.0, f"第一人称叙述里「我」出现频率过低（{rate:.1f}/千字）"
         return rate <= 12.0, f"第三人称叙述里对白外出现较多「我」（{rate:.1f}/千字，上限 12）"
+    if item.check == "dialogue_ratio_range":
+        ratio = _dialogue_ratio(text)
+        lo, hi = float(p["lo"]), float(p["hi"])
+        return lo <= ratio <= hi, f"对话占比 {ratio:.1%}，要求 {lo:.0%}~{hi:.0%}"
+    if item.check == "paragraph_max_chars":
+        longest = _max_paragraph_chars(text)
+        limit = int(p["max"])
+        return longest <= limit, f"最长段落 {longest} 字，要求 ≤{limit}"
+    if item.check == "sentence_max_chars":
+        longest = _max_sentence_chars(text)
+        limit = int(p["max"])
+        return longest <= limit, f"最长单句 {longest} 字，要求 ≤{limit}"
+    if item.check == "opening_dialogue":
+        chars = int(p.get("chars") or 120)
+        ok = bool(re.search(r"[“「][^”」]{2,}[”」]", text[:chars]))
+        return ok, f"开篇前 {chars} 字未出现对话"
+    if item.check == "ending_dialogue":
+        chars = int(p.get("chars") or 240)
+        ok = bool(re.search(r"[“「][^”」]{2,}[”」]", text[-chars:]))
+        return ok, f"结尾后 {chars} 字未出现钩子式对话"
     if item.check == "hook_present":
         hook = str(p["hook"])
         tail = _last_sentences(text, 3)
@@ -478,6 +592,25 @@ def _check_item(item: ContractItem, text: str, compact: str) -> tuple[bool, str]
 def _dialogue_stripped(text: str) -> str:
     """去掉引号内对白（视角人称只看叙述部分）。"""
     return re.sub(rf"[{_QUOTE_CHARS}][^{_QUOTE_CHARS}]*[{_QUOTE_CHARS}]", "", text)
+
+
+def _dialogue_ratio(text: str) -> float:
+    compact_len = len(re.sub(r"\s", "", text))
+    quoted = sum(
+        len(re.sub(r"\s", "", quote))
+        for quote in re.findall(r"“[^”]*”|「[^」]*」", text)
+    )
+    return quoted / max(compact_len, 1)
+
+
+def _max_paragraph_chars(text: str) -> int:
+    paragraphs = [p.strip() for p in re.split(r"\n+", text) if p.strip()]
+    return max((len(re.sub(r"\s", "", p)) for p in paragraphs), default=0)
+
+
+def _max_sentence_chars(text: str) -> int:
+    sentences = [s.strip() for s in re.split(r"[。！？…]+", text) if s.strip()]
+    return max((len(re.sub(r"\s", "", s)) for s in sentences), default=0)
 
 
 def _last_sentences(text: str, n: int) -> str:

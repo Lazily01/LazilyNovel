@@ -959,11 +959,15 @@ function ChapterRow({
       className={`group wp2-slip-item ${
         isDragging ? 'is-drag' : active ? 'on' : ''
       }`}
+      onClick={() => {
+        if (!renaming && !isDragging) onPick(chapter);
+      }}
     >
       <button
         type="button"
         {...attributes}
         {...listeners}
+        onClick={(event) => event.stopPropagation()}
         aria-label={`拖动${unit}：${display}`}
         title="拖动排序或移动到其它卷"
         className="shrink-0 p-1 rounded text-stone-300 opacity-0 group-hover:opacity-100 hover:text-stone-600 touch-none cursor-grab active:cursor-grabbing"
@@ -1001,7 +1005,13 @@ function ChapterRow({
           </button>
         </div>
       ) : (
-        <button onClick={() => onPick(chapter)} className="wp2-slip-title text-sm">
+        <button
+          onClick={(event) => {
+            event.stopPropagation();
+            onPick(chapter);
+          }}
+          className="wp2-slip-title text-sm"
+        >
           {display}
         </button>
       )}

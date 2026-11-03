@@ -21,7 +21,7 @@ export type { GraphCharacter } from './types';
 
 export type StoryPerspective = 'first' | 'third';
 export type StoryAudience = 'female' | 'male' | 'all';
-export type StoryLength = 'long' | 'short' | 'script';
+export type StoryLength = 'long' | 'medium' | 'short' | 'script';
 
 export interface StoryMeta {
   length_type?: StoryLength;
@@ -67,6 +67,60 @@ export interface CreateStoryPayload extends StoryMeta {
   description?: string;
 }
 
+export interface CreationContract {
+  contract_version?: number;
+  contract_id?: string;
+  profile_id?: string;
+  full_story?: string;
+  mainline?: Record<string, string>;
+  characters?: {
+    character_id?: string;
+    role?: string;
+    role_type?: string;
+    name?: string;
+    aliases?: string[];
+    profile?: Record<string, string>;
+    initial_state?: string;
+    locked_fields?: string[];
+    status?: string;
+  }[];
+  foreshadowing?: {
+    foreshadow_id?: string;
+    seed?: string;
+    scope?: string;
+    setup_chapter?: number | null;
+    setup_chapter_id?: string;
+    echo_chapters?: number[];
+    echo_chapter_ids?: string[];
+    payoff?: string;
+    payoff_chapter?: number | null;
+    payoff_chapter_id?: string;
+    owner?: string;
+    owner_character_id?: string;
+    status?: string;
+  }[];
+  volumes?: {
+    volume_id?: string;
+    name?: string;
+    chapters?: { chapter_id?: string; number?: number; name?: string; summary?: string; story?: string }[];
+  }[];
+  beats?: Record<string, unknown>[];
+  budgets?: Record<string, number>;
+}
+
+export interface StoryBible {
+  full_story?: string;
+  premise?: string;
+  mainline?: Record<string, string>;
+  protagonist?: Record<string, unknown>;
+  supporting_cast?: Record<string, unknown>[];
+  emotion_agents?: Record<string, unknown>[];
+  world_rules?: string[];
+  foreshadowing_plan?: Record<string, unknown>[];
+  creation_contract?: CreationContract;
+  [key: string]: unknown;
+}
+
 // ─── Story CRUD ────────────────────────────────────────
 
 export interface CreateStoryResult extends Story {
@@ -91,6 +145,17 @@ export function listStories(): Promise<Story[]> {
 
 export function getStory(id: number): Promise<Story> {
   return request(`/api/stories/${id}`);
+}
+
+export function getStoryBible(id: number): Promise<{ bible: StoryBible; contract: CreationContract }> {
+  return request(`/api/stories/${id}/story-bible`);
+}
+
+export function saveStoryBible(
+  id: number,
+  bible: StoryBible,
+): Promise<{ ok: true; bible: StoryBible; contract: CreationContract }> {
+  return request(`/api/stories/${id}/story-bible`, { method: 'PUT', body: { bible } });
 }
 
 export function updateStory(id: number, payload: Partial<StoryMeta & { title: string; description: string }>): Promise<Story> {

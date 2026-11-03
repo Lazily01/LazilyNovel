@@ -28,6 +28,10 @@ class _ConvDeps:
     progress: Callable[[str], None] | None = None
     # 写完后是否自动抽取该章事实进图谱（联动世界记忆，下一章锚点自动更新）
     auto_sync: bool = True
+    # 0/1=每章抽取；5=每5章按范围抽取一次，降低长批次 Token 与任务开销。
+    fact_sync_every: int = 5
+    # 确定性批量写作检查点：每章落库后等待事实同步，再继续下一章。
+    wait_for_fact_sync: bool = False
     # 本轮用户消息原文（意图闸用：check/plan 这类「作者驱动的工具」只有
     # 作者明确要求时才可用，agent 不能自作主张反复调 —— 2026-09-22 架构收口）
     user_message: str = ""
@@ -49,7 +53,7 @@ class _ConvDeps:
     # 质量门拒绝正式入库的最佳稿；由工具事件持久化，下一次打开对话可恢复。
     turn_retained_drafts: dict[int, str] = field(default_factory=dict)
     turn_draft_reasons: dict[int, str] = field(default_factory=dict)
-    # 仅确定性的「写到第 N 章」流水线放宽到 10；普通 agent 仍最多写 5 章。
+    # 仅确定性的「写到第 N 章 / 写 N 章」流水线放宽到 10；普通 agent 仍最多写 5 章。
     turn_write_limit: int = 5
     chapter_end: int | None = None
 

@@ -237,12 +237,11 @@ def test_stale_blueprint_status_write_cannot_erase_author_edit():
         database.Base.metadata.drop_all(database.engine)
 
 
-def test_blueprint_roll_rejects_author_edit_committed_after_snapshot(monkeypatch):
+def test_blueprint_roll_retries_without_overwriting_author_edit(monkeypatch):
     import app.models  # noqa: F401
     import importlib
 
     from app.core import database
-    from app.exceptions import Conflict
     from app.services import blueprint_service
     from shared.models.story import Story
 
@@ -273,9 +272,10 @@ def test_blueprint_roll_rejects_author_edit_committed_after_snapshot(monkeypatch
     monkeypatch.setattr(blueprint_service, "roll_blueprint", roll_then_author_save)
     try:
         with database.SessionLocal() as db:
-            with pytest.raises(Conflict):
-                route.roll_blueprint_progress(story=SimpleNamespace(id=story_id), db=db)
-            db.rollback()
+            result = route.roll_blueprint_progress(
+                story=SimpleNamespace(id=story_id), db=db,
+            )
+            assert result["ok"] is True
             current = blueprint_service.get_story_blueprint(db, story_id)
             assert current["premise"] == "作者刚改的新主线"
     finally:

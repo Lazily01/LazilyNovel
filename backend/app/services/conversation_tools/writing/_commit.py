@@ -49,6 +49,15 @@ async def _sync_written_chapter(story_id: int, chapter_number: int) -> None:
         logger.debug("写后事实同步跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
 
 
+async def _sync_written_range(story_id: int, start: int, end: int) -> None:
+    try:
+        from app.services import memory_facts
+
+        await memory_facts.sync_chapter_range_facts(story_id, start, end)
+    except Exception as exc:  # noqa: BLE001 同步失败不阻塞写作主流程
+        logger.debug("写后范围事实同步跳过 story=%s %s-%s: %s", story_id, start, end, exc)
+
+
 def commit_chapter_html(
     *,
     story_id: int,
@@ -236,9 +245,26 @@ def _after_write_sync(ctx: RunContext[_ConvDeps], chapter_number: int, kind: str
         if memory_facts.is_short_story(ctx.deps.story_id):
             logger.info("短篇跳过自动事实抽取 story=%s ch=%s", ctx.deps.story_id, chapter_number)
             return
-        task = _sync_written_chapter(ctx.deps.story_id, chapter_number)
+        batch_kind = kind in ("chapter", "episode")
+        every = max(1, int(getattr(ctx.deps, "fact_sync_every", 5) or 5))
+        if batch_kind and getattr(ctx.deps, "wait_for_fact_sync", False):
+            logger.info("事实抽取交由批量检查点 story=%s ch=%s", ctx.deps.story_id, chapter_number)
+            return
+        if batch_kind and every > 1 and chapter_number % every != 0:
+            logger.info(
+                "事实抽取按检查点延后 story=%s ch=%s（每%s章）",
+                ctx.deps.story_id, chapter_number, every,
+            )
+            return
+        if batch_kind and every > 1:
+            start = max(1, chapter_number - every + 1)
+            task = _sync_written_range(ctx.deps.story_id, start, chapter_number)
+            name = f"sync-written-{kind}-{start}-{chapter_number}"
+        else:
+            task = _sync_written_chapter(ctx.deps.story_id, chapter_number)
+            name = f"sync-written-{kind}-{chapter_number}"
         try:
-            spawn(task, name=f"sync-written-{kind}-{chapter_number}")
+            spawn(task, name=name)
         except Exception as exc:  # noqa: BLE001 正文已保存，后台调度失败不应误报落库失败
             task.close()
             logger.warning("写后事实同步调度失败 story=%s ch=%s: %s", ctx.deps.story_id, chapter_number, exc)

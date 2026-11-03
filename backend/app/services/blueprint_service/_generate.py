@@ -21,8 +21,10 @@ _BLUEPRINT_SYSTEM = """你是长篇小说创作蓝图整理专家。根据给定
 蓝图 JSON 结构（字段全部输出，没有素材的用空值）：
 {
   "version": 1,
-  "length_type": "long|short|script",
+  "length_type": "long|medium|short|script",
   "spec": {"genre": "题材", "total_chapters": 0, "target_words": 0, "pov": "视角", "core_experience": "核心体验一句话"},
+  "full_story": "完整故事总览（来自素材，不要重新编造；没有就空字符串）",
+  "story_ref": "建书契约 id（来自素材，没有就空字符串）",
   "premise": "一句话主线",
   "mysteries": ["长线谜团，逐条"],
   "rules": ["世界观铁律/能力规则/禁忌，逐条"],
@@ -49,6 +51,7 @@ _BLUEPRINT_SYSTEM = """你是长篇小说创作蓝图整理专家。根据给定
 
 结构规则：
 - long 长篇：acts 用「篇→卷→章」三层；range 为章节区间
+- medium 中篇：acts 用单层章节平铺（40-100 章，完整收束）
 - script 短剧：acts 用「阶段→集」两层（chapters 即集），volumes 字段留空数组或省去
 - short 短篇：acts 空数组，progress 直接锚章节
 - 已写的章节在 progress.written_chapters 与 characters_state 中体现
@@ -175,12 +178,23 @@ def blueprint_from_materials(
     三形态：long 篇→卷→章；short/script 单 act 平铺章（短剧的章=集）。
     """
     blueprint = empty_blueprint(length_type)
+    contract = (bible or {}).get("creation_contract")
+    if not isinstance(contract, dict):
+        contract = {}
+    contract_volumes = [
+        v for v in (contract.get("volumes") or []) if isinstance(v, dict)
+    ]
 
     if bible:
         protagonist = bible.get("protagonist") or {}
-        blueprint["premise"] = str(bible.get("core_conflict") or "")[:300]
+        blueprint["premise"] = str(bible.get("core_conflict") or bible.get("premise") or "")[:300]
+        blueprint["full_story"] = str(
+            contract.get("full_story") or bible.get("full_story") or ""
+        )[:20_000]
+        blueprint["story_ref"] = str(contract.get("contract_id") or "")
         blueprint["rules"] = [str(r)[:300] for r in (bible.get("world_rules") or [])][:30]
         blueprint["spec"]["genre"] = str(genre or bible.get("genre") or "")[:40]
+        blueprint["spec"]["profile_id"] = str(contract.get("profile_id") or "")[:20]
         # 人物名单：全部来自同一份圣经，**一次生成、零改名**。
         #
         # 2026-09-22 实测的病根：蓝图原本由第二次 LLM 调用「重新整理」圣经与大纲，
@@ -188,28 +202,74 @@ def blueprint_from_materials(
         # —— 同一本书里出现三个人名（人物卡「陆沉」/ 卷目标「韩江」/ 主角人设
         # 「林深」），写手拿着冲突的名单只能自己编。名单只从 bible 派生，
         # 冲突从结构上不可能发生。
-        for c in (
+        contract_characters = [
+            c for c in (contract.get("characters") or []) if isinstance(c, dict)
+        ]
+        character_inputs = contract_characters or (
             [protagonist]
             + list(bible.get("supporting_cast") or [])
             + list(bible.get("emotion_agents") or [])
-        ):
-            name, state = _character_entry(c)
-            if name and name not in {x["name"] for x in blueprint["characters_state"]}:
-                blueprint["characters_state"].append({"name": name, "state": state})
+        )
+        for c in character_inputs:
+            if not isinstance(c, dict):
+                continue
+            name = str(c.get("name") or "").strip()[:80]
+            if not name or name in {x["name"] for x in blueprint["characters_state"]}:
+                continue
+            profile = c.get("profile") if isinstance(c.get("profile"), dict) else {}
+            state = (
+                c.get("initial_state")
+                or profile.get("starting_state")
+                or c.get("starting_state")
+                or c.get("role")
+                or c.get("feedback")
+                or c.get("function")
+                or ""
+            )
+            entry = {
+                "character_id": str(c.get("character_id") or ""),
+                "name": name,
+                "role": str(c.get("role") or "")[:60],
+                "role_type": str(c.get("role_type") or "")[:40],
+                "aliases": [str(a)[:40] for a in (c.get("aliases") or []) if str(a).strip()],
+                "state": str(state)[:300],
+                "status": str(c.get("status") or "")[:20],
+            }
+            # 兼容旧读取方：没有 ID 的旧书仍只读 name/state；新书多出的字段
+            # 是身份，不是第二份人物卡。
+            blueprint["characters_state"].append(entry)
         if bible.get("golden_finger"):
             blueprint["ability_state"].append({
                 "ability": str(bible["golden_finger"])[:200],
                 "limit": "", "cost": "", "status": "",
             })
-        for f in (bible.get("foreshadowing_plan") or []):
-            if isinstance(f, dict) and f.get("seed"):
-                blueprint["foreshadowing"].append({
-                    "seed": str(f["seed"])[:200],
-                    "setup_chapter": f.get("setup_chapter"),
-                    "payoff": str(f.get("payoff") or "")[:200],
-                    "payoff_chapter": f.get("payoff_chapter"),
-                    "status": "pending",
-                })
+        contract_fs = [
+            f for f in (contract.get("foreshadowing") or []) if isinstance(f, dict)
+        ]
+        for f in contract_fs or (bible.get("foreshadowing_plan") or []):
+            if not isinstance(f, dict) or not f.get("seed"):
+                continue
+            raw_status = str(f.get("status") or "planned").lower()
+            status = (
+                "resolved" if raw_status in {"resolved", "paid_off", "completed"}
+                else "live" if raw_status in {"active", "live"}
+                else "pending"
+            )
+            blueprint["foreshadowing"].append({
+                "foreshadow_id": str(f.get("foreshadow_id") or ""),
+                "seed": str(f["seed"])[:300],
+                "scope": str(f.get("scope") or "")[:20],
+                "setup_chapter": f.get("setup_chapter"),
+                "setup_chapter_id": str(f.get("setup_chapter_id") or ""),
+                "echo_chapters": list(f.get("echo_chapters") or []),
+                "echo_chapter_ids": list(f.get("echo_chapter_ids") or []),
+                "payoff": str(f.get("payoff") or "")[:300],
+                "payoff_chapter": f.get("payoff_chapter"),
+                "payoff_chapter_id": str(f.get("payoff_chapter_id") or ""),
+                "owner_character_id": str(f.get("owner_character_id") or ""),
+                "owner": str(f.get("owner") or "")[:80],
+                "status": status,
+            })
         if bible.get("style_notes"):
             blueprint["discipline"].append(str(bible["style_notes"])[:500])
         # 禁止提前：策划案里由策划模型一次性给出（它是全书视野，比事后二次整理可靠）
@@ -223,14 +283,32 @@ def blueprint_from_materials(
     for vi, vol in enumerate(volumes, 1):
         if not isinstance(vol, dict):
             continue
+        contract_vol = contract_volumes[vi - 1] if vi <= len(contract_volumes) else {}
+        contract_chapters = [
+            c for c in (contract_vol.get("chapters") or []) if isinstance(c, dict)
+        ]
         vol_chapters = [
             {
+                "chapter_id": str(
+                    ch.get("chapter_id")
+                    or (
+                        contract_chapters[ci].get("chapter_id")
+                        if ci < len(contract_chapters) else ""
+                    )
+                    or ""
+                ),
                 "number": int(ch.get("number") or 0),
                 "name": str(ch.get("name") or ""),
                 "summary": str(ch.get("summary") or ""),
-                "story": str(ch.get("summary") or ""),
+                "story": str(
+                    ch.get("story")
+                    or (contract_chapters[ci].get("story") if ci < len(contract_chapters) else "")
+                    or ch.get("summary")
+                    or ""
+                ),
+                "beat_ids": list(ch.get("beat_ids") or []),
             }
-            for ch in (vol.get("chapters") or [])
+            for ci, ch in enumerate(vol.get("chapters") or [])
             if isinstance(ch, dict)
         ]
         chapters_flat.extend(vol_chapters)
@@ -238,6 +316,7 @@ def blueprint_from_materials(
             rng = [vol_chapters[0]["number"], vol_chapters[-1]["number"]] if vol_chapters else [0, 0]
             acts.append({
                 "name": str(vol.get("volume") or f"第{vi}卷"),
+                "volume_id": str(vol.get("volume_id") or contract_vol.get("volume_id") or ""),
                 "range": rng,
                 "line": str(vol.get("theme") or vol.get("goal") or "")[:300],
                 "opponents": str(vol.get("opponents") or "")[:200],
@@ -245,6 +324,7 @@ def blueprint_from_materials(
                 "climax": str(vol.get("climax") or ""),
                 "volumes": [{
                     "name": str(vol.get("volume") or f"第{vi}卷"),
+                    "volume_id": str(vol.get("volume_id") or contract_vol.get("volume_id") or ""),
                     "range": rng,
                     "goal": str(vol.get("goal") or "")[:300],
                     "climax": str(vol.get("climax") or ""),
@@ -255,6 +335,11 @@ def blueprint_from_materials(
     if length_type != "long" and chapters_flat:
         acts.append({
             "name": "全集" if length_type == "script" else "正文",
+            "volume_id": str(
+                ((volumes[0] or {}).get("volume_id") if volumes else "")
+                or (contract_volumes[0].get("volume_id") if contract_volumes else "")
+                or ""
+            ),
             "range": [chapters_flat[0]["number"], chapters_flat[-1]["number"]],
             "line": "",
             "opponents": "",
@@ -273,4 +358,8 @@ def blueprint_from_materials(
             target_words = estimate_chapter_word_target(chapter_lengths)
     blueprint["spec"]["target_words"] = target_words or 0
     blueprint["progress"]["written_chapters"] = len(chapter_lengths)
+    if contract.get("beats"):
+        blueprint["beats"] = [
+            b for b in contract.get("beats") or [] if isinstance(b, dict)
+        ]
     return blueprint

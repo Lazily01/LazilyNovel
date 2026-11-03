@@ -27,6 +27,16 @@ DURATION_PARAMS = {
     "max_line_chars": 35,      # 单句台词上限
 }
 
+
+def duration_targets(seconds: float) -> tuple[int, int]:
+    """Dialogue characters and action beats using the validator's timing model."""
+    actions = max(1, round(seconds * 0.4 / DURATION_PARAMS["action_seconds"]))
+    dialogue = max(1, round(
+        max(0, seconds - actions * DURATION_PARAMS["action_seconds"])
+        * DURATION_PARAMS["chars_per_second"]
+    ))
+    return dialogue, actions
+
 # 叙述体里不允许出现的对白引号（他 episode-pass 的越界判定）
 DIALOGUE_QUOTES = ("「", "」", "『", "』", "“", "”")
 
@@ -287,6 +297,7 @@ def validate_episode_text(text: str, minutes_per_episode: int = 3) -> dict:
 
     seconds = sum(dialogue_chars(c) / DURATION_PARAMS["chars_per_second"] for _, c in lines)
     seconds += len(actions) * DURATION_PARAMS["action_seconds"]
+    seconds = round(seconds, 1)
     budget = minutes_per_episode * 60
     tol = DURATION_PARAMS["tolerance"]
     in_range = abs(seconds - budget) <= budget * tol
@@ -313,6 +324,7 @@ def validate_episode_text(text: str, minutes_per_episode: int = 3) -> dict:
     # 开场 3 拍内落台词（钩子前 3 拍的文本近似：前 3 个非场次节拍里有台词）
     first3 = [k for k, _ in beats[:6] if k != "scene"][:3]
     hook_ok = any(k == "line" for k in first3)
+    unparsed = [content for kind, content in beats if kind == "other"]
 
     return {
         "seconds": round(seconds, 1),
@@ -321,6 +333,7 @@ def validate_episode_text(text: str, minutes_per_episode: int = 3) -> dict:
         "overlong_lines": overlong,
         "scenes_without_action": missing_scenes,
         "hook_in_first_3_beats": hook_ok,
+        "unparsed_lines": unparsed,
         "gates": [
             _gate(
                 f"时长 {seconds / 60:.2f} 分钟（{minutes_per_episode}:00 ±{int(tol * 100)}%）",
@@ -330,5 +343,7 @@ def validate_episode_text(text: str, minutes_per_episode: int = 3) -> dict:
             _gate("每场至少一个动作节拍", not missing_scenes,
                   f"缺动作场次：{missing_scenes}" if missing_scenes else ""),
             _gate("开场 3 拍内落台词（钩子）", hook_ok),
+            _gate("剧本节拍格式可识别", not unparsed,
+                  f"{len(unparsed)} 行未识别；对白须补说话人，动作须用△，不要输出散文段落" if unparsed else ""),
         ],
     }

@@ -18,11 +18,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from app.exceptions import Conflict
 from app.services.chapter_contract import ChapterContract, ContractResult, SEVERITY_HARD
 from app.services.conversation_tools.writing._commit import commit_chapter_html
 
 # 每章最多一次 LLM 修复（跨轮由作者决定）——防「修→检→再修」把一章拖到十分钟
 MAX_LLM_REPAIRS_PER_CHAPTER = 1
+_REPAIR_REPEAT_COOLDOWN_SECONDS = 120
 
 _INSTRUCTION_BY_ITEM: dict[str, str] = {
     "length": (
@@ -290,13 +292,20 @@ async def repair_chapter(
     from app.services import blueprint_service
     from app.services.chapter_contract import (
         build_chapter_contract,
-        check_contract,
         summarize as summarize_contract,
     )
-    from app.services.chapter_quality import accept_revision
-    from app.services.chapter_writer import revise_chapter_body
+    from app.services.chapter_quality_controller import (
+        evaluate_chapter_quality,
+        judge_auto_repair,
+    )
+    from app.services.chapter_writer import (
+        ChapterPatchResult,
+        expand_chapter_body,
+        patch_chapter_body,
+    )
     from app.services.conversation_tools.textutils import _content_to_html
     from app.services.story_service import get_story_bible
+    from app.models.prompt_template import PromptTemplate
     from shared.models.chapter import Chapter
     from shared.models.story import Story
 
@@ -314,6 +323,10 @@ async def repair_chapter(
         title = (chapter.title if chapter else "") or f"第{chapter_number}章"
         bp = blueprint_service.get_story_blueprint(db, story_id) or {}
         bible = get_story_bible(db, story_id) or {}
+        style_layer = ""
+        if story.style_template_id:
+            template = db.get(PromptTemplate, story.style_template_id)
+            style_layer = (template.content or "").strip() if template is not None else ""
 
     # 与写章同一口径（作品圣经 word_count → 蓝图 spec → 平台默认），
     # 不用 story.word_count（那是全书累计字数，语义不同）
@@ -327,9 +340,11 @@ async def repair_chapter(
     contract = build_chapter_contract(
         story_id=story_id, chapter_number=chapter_number, bp=bp, bible=bible,
         story=story, target_words=target_words,
+        style_template_active=bool(style_layer),
     )
-    before = summarize_contract(check_contract(body, contract))
-    failed = [r for r in check_contract(body, contract) if not r.ok]
+    before_snapshot = evaluate_chapter_quality(body, contract=contract)
+    before = summarize_contract(list(before_snapshot.contract_results))
+    failed = [r for r in before_snapshot.contract_results if not r.ok]
     plan = plan_repair(failed, contract, body=body)
 
     if dry_run or plan.kind == "none":
@@ -339,6 +354,8 @@ async def repair_chapter(
             "item_ids": list(plan.item_ids), "before": before,
         }
 
+    patch_operations = 0
+    repair_kind = "rename"
     if plan.kind == "rename":
         # 零成本路径：确定性改名，不调 LLM
         revised = str(plan.extra.get("body") or "")
@@ -349,7 +366,65 @@ async def repair_chapter(
                 "item_ids": list(plan.item_ids), "before": before,
             }
     else:
+        from app.services import chapter_run
         from app.services.usage_tracker import UsageScope, usage_scope_ctx
+
+        recent = chapter_run.latest_run(
+            story_id, chapter_number, intent="repair",
+            within_seconds=_REPAIR_REPEAT_COOLDOWN_SECONDS,
+        )
+        request_stage = (recent or {}).get("stages", {}).get("repair_request") or {}
+        request_detail = request_stage.get("detail") if isinstance(request_stage, dict) else {}
+        recent_budget = (recent or {}).get("budget") or {}
+        same_source = (
+            isinstance(request_detail, dict)
+            and request_detail.get("content_version") == content_version
+        )
+        if same_source and int(recent_budget.get("revises", 0)) >= MAX_LLM_REPAIRS_PER_CHAPTER:
+            return {
+                "ok": True, "changed": False, "plan_reason": "repair-cooldown",
+                "plan_kind": plan.kind, "cost": plan.cost,
+                "item_ids": list(plan.item_ids), "before": before,
+                "retry_after_seconds": _REPAIR_REPEAT_COOLDOWN_SECONDS,
+            }
+
+        from app.services.chapter_contract import word_range_bounds
+        from app.services.chapter_quality_controller import QualityPolicy
+        from app.services.chapter_text import count_draft_words
+
+        current_words = count_draft_words(body)
+        underlength = bool(
+            target_words and current_words < word_range_bounds(target_words)[0]
+        )
+        if underlength and not QualityPolicy.auto_chapter().allows_append(
+            current_words, target_words,
+        ):
+            return {
+                "ok": True, "changed": False,
+                "plan_reason": "underlength-gap-too-large",
+                "plan_kind": plan.kind, "cost": plan.cost,
+                "item_ids": list(plan.item_ids), "before": before,
+                "reason": "缺口超过目标 20%，不再用追加方式硬补",
+            }
+
+        repair_run = chapter_run.start_run(
+            story_id, chapter_number, intent="repair",
+            budget={"max_revises": MAX_LLM_REPAIRS_PER_CHAPTER},
+        )
+        repair_run_id = repair_run["run_id"]
+        chapter_run.record_stage(
+            repair_run_id, "repair_request", "started",
+            {"content_version": content_version, "item_ids": list(plan.item_ids)},
+        )
+        if not chapter_run.take_budget(
+            repair_run_id, "revise", max_key="max_revises", count_key="revises",
+        ):
+            chapter_run.finish_run(repair_run_id, "succeeded")
+            return {
+                "ok": True, "changed": False, "plan_reason": "repair-budget-exhausted",
+                "plan_kind": plan.kind, "cost": plan.cost,
+                "item_ids": list(plan.item_ids), "before": before,
+            }
 
         # 成本可视化：这条链路（写作流水线自动修 + UI「修这一章」按钮）此前只声明了
         # 归属为空，账面上看不到它是哪一章花的钱。用途记「改」——这里花的每一分钱
@@ -357,37 +432,97 @@ async def repair_chapter(
         usage_scope_ctx.set(
             UsageScope(story_id=story_id, chapter_number=chapter_number, purpose="revise")
         )
-        revised = await revise_chapter_body(
-            cfg,
-            body,
-            [r.detail for r in failed] or ["按交付清单补齐未达标项"],
-            chapter_title=title,
-            target_words=target_words,
-            extra_instruction=plan.instruction,
-        )
+        repair_kind = "append" if underlength else "patch"
+        try:
+            if underlength:
+                expansion = await expand_chapter_body(
+                    cfg,
+                    body,
+                    chapter_title=title,
+                    target_words=target_words,
+                    needed_words=max(100, target_words - current_words),
+                    style_layer=style_layer,
+                    author_request=plan.instruction,
+                )
+                patch = ChapterPatchResult(
+                    expansion.text,
+                    operations=1 if expansion.added_words else 0,
+                    error=expansion.error,
+                )
+            else:
+                patch = await patch_chapter_body(
+                    cfg,
+                    body,
+                    [r.detail for r in failed] or ["按交付清单补齐未达标项"],
+                    chapter_title=title,
+                    target_words=target_words,
+                    extra_instruction=plan.instruction,
+                    style_layer=style_layer,
+                )
+        except Exception as exc:
+            chapter_run.finish_run(repair_run_id, "failed", error=str(exc)[:500])
+            raise
+        if patch.error:
+            chapter_run.finish_run(repair_run_id, "failed", error=patch.error[:500])
+            return {
+                "ok": True, "changed": False, "plan_reason": "patch-failed",
+                "plan_kind": plan.kind, "cost": plan.cost,
+                "item_ids": list(plan.item_ids), "before": before,
+                "patch_error": patch.error,
+            }
+        revised = patch.text
+        patch_operations = patch.operations
         if not revised or revised.strip() == body.strip():
+            chapter_run.finish_run(repair_run_id, "succeeded")
             return {
                 "ok": True, "changed": False, "plan_reason": "revision-unchanged",
                 "plan_kind": plan.kind, "cost": plan.cost,
                 "item_ids": list(plan.item_ids), "before": before,
             }
 
-    after = summarize_contract(check_contract(revised, contract))
-    accepted, reason = accept_revision(
-        cand_items=_as_quality_items(after), cur_items=_as_quality_items(before),
+    with SessionLocal() as db:
+        current = (
+            db.query(Chapter)
+            .filter(Chapter.story_id == story_id, Chapter.chapter_number == chapter_number)
+            .first()
+        )
+        if (current.content_version if current else 0) != content_version:
+            if plan.kind == "revise":
+                chapter_run.finish_run(repair_run_id, "failed", error="source-version-changed")
+            raise Conflict(
+                "这一章在修复期间已被修改，修复稿未覆盖新稿",
+                detail={"current_version": current.content_version if current else 0},
+            )
+
+    after_snapshot = evaluate_chapter_quality(revised, contract=contract)
+    after = summarize_contract(list(after_snapshot.contract_results))
+    decision = judge_auto_repair(
+        before_snapshot,
+        after_snapshot,
+        target_words=target_words,
     )
-    if not accepted:
+    if not decision.accepted:
+        if plan.kind == "revise":
+            chapter_run.finish_run(repair_run_id, "succeeded")
         return {
-            "ok": True, "changed": False, "plan_reason": reason,
+            "ok": True, "changed": False, "plan_reason": decision.reason,
             "plan_kind": plan.kind, "cost": plan.cost,
             "item_ids": list(plan.item_ids), "before": before, "after": after,
+            "regressions": list(decision.regressions),
+            "preserved_ratio": decision.preserved_ratio,
+            "style_drift": decision.style_drift,
         }
 
-    commit_chapter_html(
-        story_id=story_id, user_id=user_id, chapter_number=chapter_number,
-        html=_content_to_html(revised), title=title,
-        expected_content_version=content_version,
-    )
+    try:
+        commit_chapter_html(
+            story_id=story_id, user_id=user_id, chapter_number=chapter_number,
+            html=_content_to_html(revised), title=title,
+            expected_content_version=content_version,
+        )
+    except Exception as exc:
+        if plan.kind == "revise":
+            chapter_run.finish_run(repair_run_id, "failed", error=str(exc)[:500])
+        raise
     try:
         from app.services.conversation_tools.writing._commit import (
             _sync_written_chapter,
@@ -396,25 +531,21 @@ async def repair_chapter(
         spawn(_sync_written_chapter(story_id, chapter_number), name=f"repair-sync-{chapter_number}")
     except Exception:  # noqa: BLE001 同步失败不影响修复结果
         pass
+    if plan.kind == "revise":
+        chapter_run.finish_run(repair_run_id, "succeeded")
     return {
         "ok": True, "changed": True, "plan_reason": plan.reason,
         "plan_kind": plan.kind, "cost": plan.cost,
-        "accept_reason": reason, "instruction": plan.instruction,
+        "accept_reason": decision.reason, "instruction": plan.instruction,
         "item_ids": list(plan.item_ids), "before": before, "after": after,
+        "patch_operations": patch_operations,
+        "repair_kind": repair_kind,
+        "preserved_ratio": decision.preserved_ratio,
+        "style_drift": decision.style_drift,
     }
 
 
 def _plain_text(html: str) -> str:
-    import re
+    from app.services.chapter_text import html_to_text
 
-    return re.sub(r"<[^>]+>", "", (html or "").replace("<br>", "\n").replace("</p>", "\n\n")).strip()
-
-
-def _as_quality_items(summary: dict) -> list:
-    """把契约汇总转成 `chapter_quality.QualityItem`（复用既有验收判据，避免第二套标准）。"""
-    from app.services.chapter_quality import QualityItem
-
-    return [
-        QualityItem(code=f["item_id"], severity=f["severity"], message=f["detail"])
-        for f in summary.get("failed") or []
-    ]
+    return html_to_text(html or "").strip()

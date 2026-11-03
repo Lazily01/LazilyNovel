@@ -60,14 +60,19 @@ def _project_foreshadowing(novel_id: str, facts: list, texts: dict[int, str]) ->
             name = _normalize_fs_name(fs.name)
             if not name:
                 continue
+            plan_id = str(getattr(fs, "plan_foreshadow_id", "") or "").strip()
             # Explicit identity wins; no substring/content-similarity identity guesses.
             target_id = fs.payoff_of if fs.status == 'paid_off' else fs.canonical_id
             target = entries.get(target_id) if target_id else None
+            if target is None and plan_id:
+                target = entries.get(plan_id)
             # New evidence-bearing seeds need an explicit prior ID to advance
             # a prior question. Two notes may share a label but be different
             # objects/questions; name similarity is not identity evidence.
-            identity = target_id if target is not None else (
-                names.get(name) if fs.seed_evidence is None else None
+            identity = (
+                (target_id or plan_id)
+                if target is not None
+                else (names.get(name) if fs.seed_evidence is None else None)
             )
             entry = entries.get(identity) if identity else None
             if entry is None:
@@ -76,12 +81,13 @@ def _project_foreshadowing(novel_id: str, facts: list, texts: dict[int, str]) ->
                 # manufacture a pending seed from an already completed episode.
                 if fs.status != 'pending':
                     continue
-                identity = f'{novel_id}:{ch}:{name}'
+                identity = plan_id or f'{novel_id}:{ch}:{name}'
                 if identity in entries:
                     evidence_key = source_digest(fs.seed_evidence or fs.content)[:12]
                     identity = f'{identity}:{evidence_key}'
                 entry = entries[identity] = {
                     'name': name, 'canonical_name': name, 'canonical_id': identity,
+                    'plan_foreshadow_id': plan_id or None,
                     'source_chapter': ch if ch > 0 else None, 'content': fs.content,
                     'status': 'pending', 'first_chapter': ch, 'last_chapter': ch,
                     'first_written_chapter': ch if ch > 0 else None,
@@ -90,13 +96,16 @@ def _project_foreshadowing(novel_id: str, facts: list, texts: dict[int, str]) ->
                 }
                 names[name] = identity
             # A planning seed gains its identity only when first mentioned in actual prose.
-            if entry['source_chapter'] is None and ch > 0:
+            if entry['source_chapter'] is None and ch > 0 and not entry.get('plan_foreshadow_id'):
                 old_id = entry['canonical_id']
                 identity = f'{novel_id}:{ch}:{entry["name"]}'
                 entries.pop(old_id)
                 entries[identity] = entry
                 names[entry['name']] = identity
                 entry.update(canonical_id=identity, source_chapter=ch, first_written_chapter=ch)
+            elif entry['source_chapter'] is None and ch > 0:
+                entry['source_chapter'] = ch
+                entry['first_written_chapter'] = ch
             previous = entry['status']
             entry['last_chapter'] = max(entry['last_chapter'], ch)
             entry['chapter_count'] += 1
@@ -104,7 +113,9 @@ def _project_foreshadowing(novel_id: str, facts: list, texts: dict[int, str]) ->
             if fs.status == 'paid_off':
                 first = entry['source_chapter']
                 reason = ''
-                if target is not entry or fs.payoff_of != entry['canonical_id']:
+                if target is not entry or fs.payoff_of not in {
+                    entry['canonical_id'], entry.get('plan_foreshadow_id'),
+                }:
                     reason = 'missing_or_unknown_payoff_target'
                 elif first is None or first >= ch:
                     reason = 'no_prior_written_source'

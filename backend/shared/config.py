@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     app_env: Literal["dev", "test", "prod"] = "dev"
     app_name: str = "懒人写作"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    # 扫榜脚本使用的 Node 绝对路径；留空时自动探测 PATH、Homebrew、nvm 等位置。
+    lazily_node_bin: str = ""
 
     # ─── 服务监听 ──────────────────────────────────────────
     host: str = "127.0.0.1"

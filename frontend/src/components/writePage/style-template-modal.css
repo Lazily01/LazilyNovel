@@ -38,7 +38,7 @@
 
 /* 内容区 */
 .stm-bd { padding: 14px 20px 18px; overflow-y: auto; min-height: 200px; }
-.stm-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.stm-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
 .stm-search {
   flex: 1; display: flex; align-items: center; gap: 8px;
   border: 1px solid var(--c-border); background: var(--c-surface); border-radius: 8px;
@@ -51,9 +51,26 @@
 .stm-sort {
   display: inline-flex; align-items: center; gap: 6px;
   border: 1px solid var(--c-border); background: var(--c-surface); border-radius: 8px;
-  padding: 7px 11px; font-size: 12px; color: var(--c-text-soft); cursor: pointer; font-family: inherit;
+  min-width: 116px; padding: 7px 11px; font-size: 12px; color: var(--c-text-soft);
+  cursor: pointer; font-family: inherit; outline: none;
 }
 .stm-sort:hover { border-color: var(--c-border-strong); color: var(--c-text); }
+.stm-sort:focus-visible { border-color: var(--c-brand); box-shadow: 0 0 0 2px var(--c-brand-faint); }
+
+.stm-pager {
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 10px 20px; border-top: 1px solid var(--c-border);
+  flex-shrink: 0; background: var(--c-surface);
+}
+.stm-page-arrow, .stm-page-number {
+  width: 28px; height: 28px; display: grid; place-items: center;
+  border: 1px solid transparent; border-radius: 7px; background: transparent;
+  color: var(--c-text-mute); font-size: 12px; font-variant-numeric: tabular-nums;
+  cursor: pointer; font-family: inherit;
+}
+.stm-page-arrow:hover:not(:disabled), .stm-page-number:hover { background: var(--c-surface-soft); color: var(--c-text); }
+.stm-page-number.on { border-color: var(--c-brand); background: var(--c-brand-faint); color: var(--c-brand); font-weight: 700; }
+.stm-page-arrow:disabled { opacity: 0.3; cursor: not-allowed; }
 
 /* 卡片 */
 .stm-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
@@ -86,6 +103,11 @@
 }
 .stm-kind.custom { color: var(--c-text-soft); background: var(--c-surface-soft); border-color: var(--c-border); }
 .stm-kind.public { color: #1e40af; background: #eff6ff; border-color: #bfdbfe; }
+.stm-rec {
+  flex: 0 0 auto; padding: 2px 7px; border: 1px solid rgb(138 90 50 / 0.28);
+  border-radius: 4px; background: var(--c-brand-faint); color: var(--c-brand);
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em;
+}
 .stm-tpl-desc { margin-top: 4px; font-size: 12px; line-height: 1.65; color: var(--c-text-soft); }
 .stm-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .stm-tag {

@@ -14,6 +14,7 @@ export const AUDIENCE_OPTIONS = [
 
 export const LENGTH_OPTIONS = [
   { value: 'long', label: '长篇' },
+  { value: 'medium', label: '中篇' },
   { value: 'short', label: '短篇' },
   { value: 'script', label: '短剧' },
 ] as const;

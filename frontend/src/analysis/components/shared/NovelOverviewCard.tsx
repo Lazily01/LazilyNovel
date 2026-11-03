@@ -143,7 +143,7 @@ export function NovelOverviewCard({
               onClick={handleGenerate}
               disabled={generating}
             >
-              {generating ? "AI 生成中，请稍候..." : "生成小说简介"}
+              {generating ? "懒懒生成中，请稍候..." : "生成小说简介"}
             </button>
             <span className="text-xs text-stone-400">或</span>
             <button

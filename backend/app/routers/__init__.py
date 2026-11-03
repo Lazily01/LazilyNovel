@@ -36,6 +36,7 @@ from app.routers.tasks import router as tasks_router
 from app.routers.thumbnails import router as thumbnails_router
 from app.routers.users import router as users_router
 from app.routers.volumes import router as volumes_router, story_router as volumes_story_router
+from app.routers.writing_packs import router as writing_packs_router
 
 ALL_ROUTERS = [
     auth_router,
@@ -68,5 +69,6 @@ ALL_ROUTERS = [
     chapters_story_router,   # /api/stories/{id}/chapters + search/replace/reorder
     chapters_router,         # /api/chapters/{id}/...
     script_writing_router,   # /api/scripts 剧本写作
+    writing_packs_router,    # /api/writing-packs 文风/平台/工作流包（静态前缀）
     stories_router,          # /api/stories/{story_id} 参数路由——恒放最后
 ]

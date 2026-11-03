@@ -7,7 +7,6 @@ import {
   Loader2,
   Pencil,
   RotateCcw,
-  Sparkles,
   Wrench,
   AlertTriangle,
 } from 'lucide-react';
@@ -394,7 +393,7 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
       {!loading && !loadError && !memoryReady && !hasMemoryDetails && (
         <div className="py-10 text-center">
           <span className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--c-surface-soft)] text-[var(--c-text-mute)]">
-            <Sparkles size={18} />
+            <Database size={18} />
           </span>
           <p className="text-[11px] leading-5 text-[var(--c-text-mute)]">
             同步作品记忆后，这里会显示<br />本章人物、有效伏笔与时空环境

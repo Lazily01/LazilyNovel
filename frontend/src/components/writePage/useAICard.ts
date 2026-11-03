@@ -58,7 +58,7 @@ export function useAICard({ editorRef, lastPMSelectionRef, aiWriter, storyId, on
 
     if (action === 'continue') {
       const fullText = editor.getText().trim();
-      if (!fullText) { toast.info('当前章节还没有正文，先写几句话再让 AI 续写吧'); return; }
+      if (!fullText) { toast.info('当前章节还没有正文，先写几句话再让懒懒续写吧'); return; }
       if (fullText.replace(/\s+/g, '').length < 15) { toast.info('正文太短，请先写至少 15 个字让 AI 了解风格'); return; }
       contextText = fullText.slice(Math.max(0, fullText.length - 1500));
     } else {

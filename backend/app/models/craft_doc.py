@@ -1,4 +1,4 @@
-"""六阶段创作工作流的创作材料文档（故事级）。"""
+"""作品规划材料文档（故事级）：角色 DNA、节拍、确认表与连续性账本。"""
 from __future__ import annotations
 
 import datetime

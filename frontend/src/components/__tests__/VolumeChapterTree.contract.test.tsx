@@ -56,14 +56,14 @@ const chapters: Chapter[] = [
   },
 ];
 
-function renderTree(onChapterRepaired = vi.fn()) {
+function renderTree(onChapterRepaired = vi.fn(), onPickChapter = vi.fn()) {
   render(
     <VolumeChapterTree
       storyId={7}
       volumes={[volume]}
       chapters={chapters}
       currentChapterId={11}
-      onPickChapter={vi.fn()}
+      onPickChapter={onPickChapter}
       onCreateVolume={vi.fn()}
       onRenameVolume={vi.fn()}
       onDeleteVolume={vi.fn()}
@@ -75,7 +75,7 @@ function renderTree(onChapterRepaired = vi.fn()) {
       onChapterRepaired={onChapterRepaired}
     />,
   );
-  return { onChapterRepaired };
+  return { onChapterRepaired, onPickChapter };
 }
 
 describe('章节目录：交付清单未达标标记', () => {
@@ -114,6 +114,19 @@ describe('章节目录：交付清单未达标标记', () => {
 
     await waitFor(() => expect(checkContracts).toHaveBeenCalled(), { timeout: 4000 });
     expect(screen.queryByText('未达标')).toBeNull();
+  });
+
+  it('点击章节行任意位置都能切换，不只限于标题文字', () => {
+    checkContracts.mockResolvedValue([]);
+    const { onPickChapter } = renderTree();
+
+    const title = screen.getByText('第2章 上岸');
+    const row = title.closest('.wp2-slip-item');
+    expect(row).not.toBeNull();
+
+    fireEvent.click(row as Element);
+
+    expect(onPickChapter).toHaveBeenCalledWith(chapters[1]);
   });
 
   it('点「修这一章」：改好了才通知上层重载正文', async () => {

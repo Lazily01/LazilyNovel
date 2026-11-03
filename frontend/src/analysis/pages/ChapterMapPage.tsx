@@ -310,14 +310,14 @@ export default function ChapterMapPage() {
         {loading ? (
           <div className="flex flex-col items-center justify-center gap-3 py-20 text-stone-400">
             <Loader2 size={20} className="animate-spin" />
-            <span className="text-xs">正在翻开大纲…</span>
+            <span className="text-xs">正在翻开作品大纲…</span>
           </div>
         ) : volumes.length === 0 && chapters.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-3 py-20 text-stone-400">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-stone-100">
               <BookOpen size={22} strokeWidth={1.5} className="text-stone-300" />
             </div>
-            <p className="text-xs">还没有大纲和章节</p>
+            <p className="text-xs">还没有作品大纲和章节</p>
           </div>
         ) : (
           <div className="mt-5 space-y-3">

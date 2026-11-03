@@ -423,6 +423,35 @@ def _fixed_rule_lines(blueprint: dict, bible: dict) -> list[str]:
     return lines
 
 
+def _planned_identity_lines(bible: dict, protagonist_name: str, source_text: str,
+                            participants: set[str]) -> list[str]:
+    """初始人物卡不依赖正文抽取；只注入本章涉及人物，不泄露未来人物状态。"""
+    people = [bible.get("protagonist") or {}, *(bible.get("supporting_cast") or [])]
+    lines = []
+    used = 0
+    for person in people:
+        if not isinstance(person, dict):
+            continue
+        name = str(person.get("name") or "").strip()
+        if not name or not (name == protagonist_name or name in source_text or name in participants):
+            continue
+        fields = []
+        for key, label in (("gender", "性别"), ("age", "年龄"), ("role", "规划身份"), ("drive", "人物卡原话")):
+            value = person.get(key)
+            if value not in (None, ""):
+                fields.append(f"{label}：{value}")
+        if not fields:
+            continue
+        line = f"初始人物卡·{name}：" + "；".join(fields)
+        if used + len(line) > 650:
+            continue
+        used += len(line)
+        lines.append(line)
+    if lines:
+        lines.insert(0, "本章人物的初始身份依据（最新作者明确修改优先；未提供的精确年龄等不要凭空添加；规划中的后来发展不代表已经发生）：")
+    return lines
+
+
 def _linked_draft_author_prompt(db, story_id: int) -> str:
     """旧作品兜底：只认已与同一作品关联的一句话向导快照。"""
     import json
@@ -484,7 +513,13 @@ async def _build_blueprint_anchor(
         return []
 
     lines = _fixed_rule_lines(bp, bible)
+    lines.extend(_planned_identity_lines(bible, protagonist_name, source_text, participants or set()))
     progress = bp.get("progress") or {}
+    full_story = str(bp.get("full_story") or bible.get("full_story") or "").strip()
+    if full_story:
+        # 这是作者确认过的整书走向，不是模型每章重新编的剧情。截断只影响
+        # 注入长度，不改变蓝图/故事圣经中的原文。
+        lines.append(f"全书完整故事（作者确认，后续章节不得改写结局方向）：{full_story[:1200]}")
 
     # 蓝图版本标记：对话历史里旧蓝图信息可能残留，此标记告诉 AI 以当前版本为准
     bp_version = bp.get("version")
@@ -656,7 +691,7 @@ async def _load_bible(story_id: int) -> dict | None:
     except Exception:
         return None
 async def _build_craft_anchor(story_id: int, chapter_number: int) -> str:
-    """创作工作流的材料锚点（角色 DNA / 情绪节拍表 / 确认表），写前注入。
+    """作品规划材料锚点（角色 DNA / 情绪节拍表 / 确认表），写前注入。
 
     角色出场纪律（与 bible 锚点一致）：
     - DNA 只注入「主角」段落——反派/配角档案不注入，避免未登场角色被提前写出；

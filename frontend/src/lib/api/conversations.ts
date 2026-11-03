@@ -1,5 +1,5 @@
 /** AI 对话会话 API（按故事持久化）。*/
-import { ApiError, request } from './client';
+import { ApiError, parseSseError, request, streamSse } from './client';
 
 export interface ConversationSummary {
   id: number;
@@ -179,11 +179,12 @@ export async function* streamConversationTurn(
   initial: ConversationTurn,
   signal: AbortSignal,
   onConnectionChange?: (reconnecting: boolean) => void,
+  options: { emitThinking?: boolean } = {},
 ): AsyncGenerator<ConversationTurnEvent> {
   let reply = '';
   let chapterPreview = '';
   let seenTools = 0;
-  yield { event: 'thinking', data: '' };
+  if (options.emitThinking !== false) yield { event: 'thinking', data: '' };
   for await (const turn of observeConversationTurn(initial, signal, onConnectionChange)) {
     if (turn.tool_events.length < seenTools) seenTools = 0;
     const freshTools = turn.tool_events.slice(seenTools);
@@ -217,5 +218,64 @@ export async function* streamConversationTurn(
     } else if (turn.status === 'failed' || turn.status === 'interrupted') {
       yield { event: 'error', data: turn.error || '生成中断，请核对章节后重试' };
     }
+  }
+}
+
+/** 新消息优先走实时 SSE；连接异常时退回到可恢复的快照轮询。 */
+export async function* streamConversationTurnLive(
+  initial: ConversationTurn,
+  signal: AbortSignal,
+  onConnectionChange?: (reconnecting: boolean) => void,
+): AsyncGenerator<ConversationTurnEvent> {
+  let received = false;
+  try {
+    for await (const ev of streamSse(`/api/conversation-turns/${initial.id}/events`, {
+      method: 'GET',
+      signal,
+    })) {
+      received = true;
+      onConnectionChange?.(false);
+      if (ev.event === 'delta') {
+        yield { event: 'delta', data: ev.data };
+      } else if (ev.event === 'chapter_delta') {
+        try {
+          yield { event: 'chapter_delta', data: String(JSON.parse(ev.data).text ?? '') };
+        } catch {
+          yield { event: 'chapter_delta', data: ev.data };
+        }
+      } else if (ev.event === 'tool') {
+        yield { event: 'tool', data: ev.data };
+      } else if (ev.event === 'reply_snapshot') {
+        yield { event: 'reply_snapshot', data: ev.data };
+      } else if (ev.event === 'done') {
+        try {
+          const data = JSON.parse(ev.data) as { message?: string; suggest_save?: boolean };
+          yield {
+            event: 'done',
+            data: String(data.message ?? ''),
+            suggestSave: Boolean(data.suggest_save),
+          };
+        } catch {
+          yield { event: 'done', data: ev.data };
+        }
+      } else if (ev.event === 'cancelled') {
+        yield { event: 'cancelled', data: ev.data };
+      } else if (ev.event === 'error') {
+        yield { event: 'error', data: parseSseError(ev.data, '生成中断，请重试') };
+      } else if (ev.event === 'thinking') {
+        yield { event: 'thinking', data: '' };
+      }
+    }
+  } catch (err) {
+    if (signal.aborted) throw err;
+    if (!received) {
+      yield* streamConversationTurn(initial, signal, onConnectionChange);
+      return;
+    }
+    onConnectionChange?.(true);
+    const latest = await getConversationTurn(initial.id, signal).catch(() => null);
+    if (!latest) throw err;
+    if (latest.reply) yield { event: 'reply_snapshot', data: latest.reply };
+    yield* streamConversationTurn(latest, signal, onConnectionChange, { emitThinking: false });
   }
 }

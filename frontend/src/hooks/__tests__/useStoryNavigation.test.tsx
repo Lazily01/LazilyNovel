@@ -162,23 +162,15 @@ describe('useStoryNavigation direct links', () => {
     expect(screen.getByTestId('story-id')).toHaveTextContent('none');
   });
 
-  it('does not redirect away from a page after leaving a pending workflow link', async () => {
-    let resolveStories!: (stories: Awaited<ReturnType<typeof listStories>>) => void;
-    vi.mocked(listStories).mockImplementationOnce(() => new Promise((resolve) => {
-      resolveStories = resolve;
-    }));
-
+  it('redirects retired workflow links back to the workbench', async () => {
     render(
       <MemoryRouter initialEntries={['/workflow/1']}>
         <NavigationProbe />
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole('button', { name: '切到市场' }));
-    await act(async () => {
-      resolveStories([{ id: 1, title: '第一本' }] as Awaited<ReturnType<typeof listStories>>);
-    });
 
-    expect(screen.getByTestId('path')).toHaveTextContent('/market');
+    await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent(/^\/$/));
+    expect(listStories).not.toHaveBeenCalled();
   });
 
   it('can reopen a story after leaving while its chapter request was pending', async () => {

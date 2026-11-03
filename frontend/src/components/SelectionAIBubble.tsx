@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Editor as EditorInstance } from '@tiptap/core';
-import { Sparkles, Wand2, Maximize2, Minimize2, RefreshCw, MessageCircle, UserRound } from 'lucide-react';
+import { PenLine, Maximize2, Minimize2, RefreshCw, MessageCircle, UserRound } from 'lucide-react';
 import { toast } from 'sonner';
 import type { AIAction } from '../lib/api';
 
@@ -52,7 +52,7 @@ const ACTIONS: {
 }[] = [
   { action: 'longer', label: '扩写', icon: Maximize2, minLen: 8, shortHint: '选中文字太短，至少 8 字才能扩写' },
   { action: 'shorter', label: '缩写', icon: Minimize2, minLen: 30, shortHint: '选中文字太短，至少 30 字才能缩写' },
-  { action: 'polish', label: '润色', icon: Wand2, minLen: 8, shortHint: '选中文字太短，至少 8 字才能润色' },
+  { action: 'polish', label: '润色', icon: PenLine, minLen: 8, shortHint: '选中文字太短，至少 8 字才能润色' },
   { action: 'rewrite', label: '重写', icon: RefreshCw, minLen: 8, shortHint: '选中文字太短，至少 8 字才能重写' },
 ];
 
@@ -214,7 +214,6 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk, onCheckCharac
       }}
     >
       <div className="wp2-br-ai">
-        <Sparkles size={12} />
         <span className="select-none">AI</span>
       </div>
       {ACTIONS.map(({ action, label, icon: Icon, minLen, shortHint }) => {

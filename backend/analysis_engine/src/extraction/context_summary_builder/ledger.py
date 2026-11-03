@@ -62,12 +62,15 @@ class LedgerMixin:
 
         freq: Counter[str] = Counter()
         aliases: dict[str, list[str]] = {}
+        character_ids: dict[str, str] = {}
         for fact in chapter_facts:
             for ch in fact.characters:
                 name = ch.name.strip()
                 if not name:
                     continue
                 freq[name] += 1
+                if ch.character_id:
+                    character_ids[name] = ch.character_id
                 entry = aliases.setdefault(name, [])
                 for alias in ch.new_aliases:
                     if alias and alias not in entry:
@@ -83,13 +86,15 @@ class LedgerMixin:
         if not top:
             return "\n".join(["### 上章未实名参与者（不能按同称呼认定跨章身份，不编造姓名）", *local_notes[:6]]) if local_notes else ""
 
-        lines = ["### 已登记人物（请复用这些名称，不要为新角色发明新称呼）"]
+        lines = ["### 已登记人物（请复用这些名称；有 ID 的必须原样复用 character_id，不要为新角色发明新称呼）"]
         for name in top:
             alias_str = "、".join(aliases[name][:3])
+            meta = []
+            if character_ids.get(name):
+                meta.append(f"ID：{character_ids[name]}")
             if alias_str:
-                lines.append(f"- {name}（别名：{alias_str}）")
-            else:
-                lines.append(f"- {name}")
+                meta.append(f"别名：{alias_str}")
+            lines.append(f"- {name}（{'；'.join(meta)}）" if meta else f"- {name}")
         if local_notes:
             lines.extend(["### 上章未实名参与者（不能按同称呼认定跨章身份，不编造姓名）", *local_notes[:6]])
         return "\n".join(lines)
@@ -119,6 +124,7 @@ class LedgerMixin:
         ledger = {
             item["canonical_id"]: {
                 "id": item["canonical_id"], "name": item["name"],
+                "plan_foreshadow_id": item.get("plan_foreshadow_id"),
                 "source_chapter": item["source_chapter"],
                 "source_digest": sources.get(item["source_chapter"], ""),
                 "content": item["content"][:500], "truncated": len(item["content"]) > 500,

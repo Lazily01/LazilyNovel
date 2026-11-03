@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import json
 import sys
 import types
 from pathlib import Path
@@ -37,8 +38,9 @@ from app.services.chapter_contract import (  # noqa: E402
 
 
 class _Story:
-    def __init__(self, perspective: str = "第三人称"):
+    def __init__(self, perspective: str = "第三人称", style_constraint: str | None = None):
         self.perspective = perspective
+        self.style_constraint = style_constraint
 
 
 BP = {
@@ -74,19 +76,54 @@ BIBLE = {
 }
 
 
-def _contract(chapter: int = 7, *, perspective: str = "第三人称", beats: str = ""):
+def _contract(
+    chapter: int = 7,
+    *,
+    perspective: str = "第三人称",
+    beats: str = "",
+    style_constraint: str | None = None,
+):
     return build_chapter_contract(
         story_id=118, chapter_number=chapter, bp=BP, bible=BIBLE,
-        story=_Story(perspective), target_words=2000, beats_text=beats,
+        story=_Story(perspective, style_constraint), target_words=2000, beats_text=beats,
     )
 
 
 class TestContractShape:
+    def test_first_person_can_narrate_without_an_unnatural_self_introduction(self):
+        first = _contract(perspective="第一人称")
+        third = _contract(perspective="第三人称")
+        body = "我推开冷冻室铁门，拿起了沾水的照片。"
+        assert next(r for r in check_contract(body, first) if r.item_id == "hero_name").ok
+        assert not next(r for r in check_contract(body, third) if r.item_id == "hero_name").ok
+
+    def test_plain_and_saved_html_have_identical_length_verdicts_with_entities(self):
+        from app.services.chapter_contract import ChapterContract, ContractItem
+        from app.services.chapter_text import prose_text_to_html
+        from shared.text_stats import count_content_words
+
+        plain = "陈默说：A & B，三 < 五。\n\n" * 20
+        saved = prose_text_to_html(plain)
+        words = count_content_words(saved)
+        contract = ChapterContract(118, 1, words, (ContractItem(
+            id="length", kind="delivery", severity="hard", source="字数", requirement="保存口径",
+            check="word_range", params={"lo": words, "hi": words},
+        ),))
+        for source in (plain, saved):
+            result = check_contract(source, contract)[0]
+            assert result.ok
+            assert f"字数={words}，" in result.detail
+
     def test_length_is_hard_and_exact(self):
         c = _contract()
         item = c.by_id("length")
         assert item is not None and item.severity == SEVERITY_HARD
-        assert item.params == {"lo": 1800, "hi": 2200}
+        assert item.params == {
+            "lo": 1800,
+            "hi": 2200,
+            "gate_lo": 1760,
+            "gate_hi": 2240,
+        }
 
     def test_story_event_from_blueprint(self):
         item = _contract(7).by_id("story_event")
@@ -136,6 +173,29 @@ class TestContractShape:
         assert item is not None and item.severity == SEVERITY_STYLE
         assert "夜里再回来" in item.requirement
 
+    def test_style_pack_params_enter_contract_and_writer_checklist(self):
+        constraint = json.dumps({
+            "tone": "番茄快节奏",
+            "style_pack_id": "tomato-fast",
+            "params": {
+                "dialogue_ratio": [0.35, 0.55],
+                "para_max_chars": 80,
+                "sentence_max_chars": 150,
+                "opening_type": "conflict_dialogue",
+                "ending_type": "hook_dialogue",
+            },
+        }, ensure_ascii=False)
+        contract = _contract(style_constraint=constraint)
+        ids = {item.id for item in contract.items}
+        assert {
+            "style_dialogue_ratio", "style_para_max", "style_sentence_max",
+            "style_opening_dialogue", "style_ending_dialogue",
+        } <= ids
+        writer = render_for_writer(contract)
+        assert "文风包：对话占比 35%~55%" in writer
+        assert "每段不超过 80 字" in writer
+        assert "开篇 120 字内直接出现冲突性对话" in writer
+
     def test_beat_field_extraction(self):
         assert extract_beat_field("章末钩子：他不知道该信谁\n其它：x", "章末钩子") == "他不知道该信谁"
         assert extract_beat_field("没有这个字段", "章末钩子") == ""
@@ -184,6 +244,15 @@ class TestContractChecks:
         assert failed["length"].severity == SEVERITY_HARD
         assert "要求 1800~2200" in failed["length"].detail
 
+    def test_length_gate_and_contract_share_the_same_engineering_tolerance(self):
+        contract = _contract(7)
+        length_result = next(
+            result for result in check_contract("字" * 1795, contract)
+            if result.item_id == "length"
+        )
+        assert length_result.ok is True
+        assert "工程容差 1760~2240" in length_result.detail
+
     def test_story_coverage_failure_detected(self):
         body = ("陈默在街上买了个包子。老赵的搪瓷缸子放在桌上。" * 60)
         failed = {r.item_id: r for r in check_contract(body, _contract(7)) if not r.ok}
@@ -217,6 +286,70 @@ class TestContractChecks:
         body = ("老赵把缸子端起来，喝了口水，没说话。" * 60)
         failed = {r.item_id: r for r in check_contract(body, _contract(7)) if not r.ok}
         assert "hero_name" in failed
+
+    def test_style_pack_param_failures_are_detected(self):
+        constraint = json.dumps({
+            "tone": "番茄快节奏",
+            "params": {
+                "dialogue_ratio": [0.35, 0.55],
+                "para_max_chars": 80,
+                "sentence_max_chars": 150,
+                "opening_type": "conflict_dialogue",
+                "ending_type": "hook_dialogue",
+            },
+        }, ensure_ascii=False)
+        body = "这是一段没有对白的叙述。" * 80
+        failed = {
+            r.item_id: r for r in check_contract(
+                body, _contract(style_constraint=constraint)
+            ) if not r.ok
+        }
+        assert "style_dialogue_ratio" in failed
+        assert "style_opening_dialogue" in failed
+        assert "style_ending_dialogue" in failed
+        assert "style_para_max" in failed or "style_sentence_max" in failed
+
+    def test_style_pack_param_pass_when_body_matches(self):
+        constraint = json.dumps({
+            "tone": "番茄快节奏",
+            "params": {
+                "dialogue_ratio": [0.35, 0.55],
+                "para_max_chars": 80,
+                "sentence_max_chars": 150,
+                "opening_type": "conflict_dialogue",
+                "ending_type": "hook_dialogue",
+            },
+        }, ensure_ascii=False)
+        body = (
+            "“你终于来了。”陈默把门推开。\n"
+            "“东西呢？”老赵盯着他的手。\n"
+            "“先回答我。”陈默没有让开。\n"
+            "“你妹妹还活着。”老赵压低声音。\n"
+        ) * 35
+        results = {
+            r.item_id: r for r in check_contract(
+                body, _contract(style_constraint=constraint)
+            )
+            if r.item_id.startswith("style_")
+        }
+        assert results and all(r.ok for r in results.values()), {
+            key: value.detail for key, value in results.items() if not value.ok
+        }
+
+    def test_style_paragraph_check_reads_html_paragraph_boundaries(self):
+        constraint = json.dumps({
+            "tone": "番茄快节奏",
+            "params": {"para_max_chars": 80},
+        }, ensure_ascii=False)
+        body = (
+            "<p>“你终于来了。”陈默把门推开。</p>"
+            "<p>“东西呢？”老赵盯着他的手。</p>"
+        ) * 20
+        result = next(
+            r for r in check_contract(body, _contract(style_constraint=constraint))
+            if r.item_id == "style_para_max"
+        )
+        assert result.ok, result.detail
 
     def test_hook_signal(self):
         beats = "章末钩子：老赵的反常让陈默决定夜里再回来"

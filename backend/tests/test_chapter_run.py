@@ -68,3 +68,18 @@ def test_stages_are_recorded_for_audit():
     assert stored is not None
     assert stored["status"] == "succeeded"
     assert stored["stages"]["draft"]["status"] == "ok"
+
+
+def test_latest_run_can_scope_repeat_budget_by_intent_and_age():
+    sid = _story()
+    run = chapter_run.start_run(sid, 1, intent="repair", budget={"max_revises": 1})
+    chapter_run.record_stage(run["run_id"], "repair_request", "started", {"content_version": 0})
+    chapter_run.take_budget(run["run_id"], "revise", max_key="max_revises", count_key="revises")
+    chapter_run.finish_run(run["run_id"], "succeeded")
+
+    recent = chapter_run.latest_run(sid, 1, intent="repair", within_seconds=120)
+    assert recent is not None
+    assert recent["run_id"] == run["run_id"]
+    assert recent["budget"]["revises"] == 1
+    assert recent["stages"]["repair_request"]["detail"]["content_version"] == 0
+    assert chapter_run.latest_run(sid, 1, intent="write") is None

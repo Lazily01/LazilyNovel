@@ -17,6 +17,18 @@ def _fresh_db():
     Base.metadata.drop_all(engine)
 
 
+def _patch_states(monkeypatch, fake_state):
+    monkeypatch.setattr(write_through, "_chapter_state", fake_state)
+    monkeypatch.setattr(
+        write_through,
+        "_chapter_state_map",
+        lambda story_id, max_chapter: {
+            number: fake_state(story_id, number)
+            for number in range(1, max_chapter + 1)
+        },
+    )
+
+
 @pytest.mark.parametrize(
     ("message", "target"),
     [
@@ -32,6 +44,8 @@ def _fresh_db():
         ("请按蓝图写到第10章；已写章节跳过，不要覆盖。", 10),
         ("帮我生成第10章", None),
         ("只读分析写到第10章的效果", None),
+        ("请分析一下：写到第10章的效果", None),
+        ("讨论一下：写到第10章会怎样", None),
         ('请解释“写到第10章”这个指令', None),
         ("例子：```\n写到第10章\n```", None),
         ("请按蓝图写到第10章，不改已有章。", 10),
@@ -39,6 +53,115 @@ def _fresh_db():
 )
 def test_parse_write_through_target(message, target):
     assert write_through.parse_write_through_target(message) == target
+
+
+@pytest.mark.parametrize(
+    ("message", "count"),
+    [
+        ("写10章", 10),
+        ("一键写10章", 10),
+        ("让它一下写10章", 10),
+        ("连写十章正文", 10),
+        ("帮我生成 3 章", 3),
+        ("请连续写5章正文", 5),
+        ("写十集", 10),
+        ("写10章，写完检测，有问题就修改", 10),
+        ("写10章，写完后检测每章的硬性项是否通过", 10),
+        ("写10章，我看看效果", 10),
+        ("写第10章", None),
+        ("能不能写10章？", None),
+        ("请分析一下：写10章会怎样？", None),
+        ("讨论一下：写10章的效果", None),
+        ("不要写10章", None),
+    ],
+)
+def test_parse_write_through_count(message, count):
+    assert write_through.parse_write_through_count(message) == count
+
+
+@pytest.mark.asyncio
+async def test_write_through_count_mode_writes_exactly_next_ten(monkeypatch):
+    states = {number: "planned" for number in range(1, 11)}
+    calls: list[int] = []
+
+    def fake_state(_story_id, chapter_number):
+        return states.get(chapter_number, "unplanned")
+
+    async def fake_write(ctx, chapter_number):
+        calls.append(chapter_number)
+        states[chapter_number] = "written"
+        ctx.deps.turn_committed_chapters.add(chapter_number)
+        return f"第{chapter_number}章已写入"
+
+    _patch_states(monkeypatch, fake_state)
+    monkeypatch.setattr(write_through, "write_chapter", fake_write)
+    events = [
+        event async for event in write_through.stream_write_through(
+            _ConvDeps(story_id=1), 0, count=10,
+        )
+    ]
+
+    assert calls == list(range(1, 11))
+    assert events[-1]["type"] == "delta"
+    assert "本轮新写 10 章" in events[-1]["text"]
+    assert "正文已保存到第10章" in events[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_mixed_check_and_revise_request_is_reported_not_silently_dropped(monkeypatch):
+    state = "planned"
+
+    def fake_state(_story_id, chapter_number):
+        return state if chapter_number == 1 else "unplanned"
+
+    async def fake_write(_ctx, _chapter_number):
+        nonlocal state
+        state = "written"
+        return "已写完第1章；交付清单硬性未达标 1 项"
+
+    _patch_states(monkeypatch, fake_state)
+    monkeypatch.setattr(write_through, "write_chapter", fake_write)
+    deps = _ConvDeps(story_id=1, user_message="写1章，写完检测，有问题就修改")
+    events = [
+        event async for event in write_through.stream_write_through(deps, 1, count=1)
+    ]
+
+    summary = events[-1]["text"]
+    assert "逐章已执行交付契约与机械自检" in summary
+    assert "后置改稿已并入单章写作流水线" in summary
+    assert "第1章有未达标或待核项" in summary
+
+
+@pytest.mark.asyncio
+async def test_script_batch_uses_episode_unit_in_progress_and_summary(monkeypatch):
+    states = {number: "planned" for number in range(1, 11)}
+    calls: list[int] = []
+
+    def fake_state(_story_id, chapter_number):
+        return states.get(chapter_number, "unplanned")
+
+    def fake_unit(_story_id):
+        return "集"
+
+    async def fake_write(_ctx, chapter_number):
+        calls.append(chapter_number)
+        states[chapter_number] = "written"
+        return f"已写完第{chapter_number}集"
+
+    _patch_states(monkeypatch, fake_state)
+    monkeypatch.setattr(write_through, "_story_unit", fake_unit)
+    monkeypatch.setattr(write_through, "write_chapter", fake_write)
+    events = [
+        event async for event in write_through.stream_write_through(
+            _ConvDeps(story_id=1), 0, count=10,
+        )
+    ]
+
+    starts = [event for event in events if event["type"] == "tool_start"]
+    assert calls == list(range(1, 11))
+    assert starts[0]["message"] == "正在撰写第 1/10 集（全书第 1 集）…"
+    assert "本轮新写 10 集" in events[-1]["text"]
+    assert "第10集" in events[-1]["text"]
 
 
 def test_chapter_state_requires_a_real_plan_and_skips_written():
@@ -64,6 +187,52 @@ def test_chapter_state_requires_a_real_plan_and_skips_written():
     assert write_through._chapter_state(story_id, 3) == "unplanned"
 
 
+def test_chapter_state_map_loads_the_batch_scan_once():
+    with SessionLocal() as db:
+        story = Story(
+            user_id=1, title="批量快照测试",
+            plots=[
+                {"id": "1", "parentId": None, "order": 0, "text": "第一章：有人走进旧站"},
+                {"id": "2", "parentId": None, "order": 1, "text": "第二章：旧站停电"},
+            ],
+        )
+        db.add(story)
+        db.commit()
+        db.add(Chapter(
+            user_id=1, story_id=story.id, chapter_number=2,
+            title="第二章", novel_content="<p>已写正文</p>",
+        ))
+        db.commit()
+        story_id = story.id
+
+    assert write_through._chapter_state_map(story_id, 4) == {
+        1: "planned",
+        2: "written",
+        3: "unplanned",
+        4: "unplanned",
+    }
+
+
+def test_script_chapter_state_reads_episode_outline():
+    from app.models.script_outline import ScriptOutline
+
+    with SessionLocal() as db:
+        story = Story(user_id=1, title="短剧批量测试", length_type="script")
+        db.add(story)
+        db.flush()
+        db.add(ScriptOutline(
+            user_id=1,
+            story_id=story.id,
+            outline='{"episodes": [{"ep": 1}, {"ep": 2}, {"ep": 3}]}',
+        ))
+        db.commit()
+        story_id = story.id
+
+    assert write_through._chapter_state(story_id, 1) == "planned"
+    assert write_through._chapter_state(story_id, 3) == "planned"
+    assert write_through._chapter_state(story_id, 4) == "unplanned"
+
+
 @pytest.mark.asyncio
 async def test_write_through_skips_saved_and_stops_before_missing_plan(monkeypatch):
     states = {1: "written", 2: "planned", 3: "planned", 4: "unplanned"}
@@ -77,7 +246,7 @@ async def test_write_through_skips_saved_and_stops_before_missing_plan(monkeypat
         states[chapter_number] = "written"
         return f"第{chapter_number}章已写入"
 
-    monkeypatch.setattr(write_through, "_chapter_state", fake_state)
+    _patch_states(monkeypatch, fake_state)
     monkeypatch.setattr(write_through, "write_chapter", fake_write)
     events = [event async for event in write_through.stream_write_through(_ConvDeps(story_id=1), 4)]
 
@@ -102,7 +271,7 @@ async def test_write_through_retries_once_then_continues(monkeypatch):
         states[chapter_number] = "written"
         return f"第{chapter_number}章已写入"
 
-    monkeypatch.setattr(write_through, "_chapter_state", fake_state)
+    _patch_states(monkeypatch, fake_state)
     monkeypatch.setattr(write_through, "write_chapter", fake_write)
     first = [event async for event in write_through.stream_write_through(_ConvDeps(story_id=1), 2)]
     second = [event async for event in write_through.stream_write_through(_ConvDeps(story_id=1), 2)]
@@ -113,6 +282,196 @@ async def test_write_through_retries_once_then_continues(monkeypatch):
     assert "正文已保存到第2章" in first[-1]["text"]
     assert second[-1]["type"] == "delta"
     assert "跳过已有正文 2 章" in second[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_write_through_does_not_retry_deterministic_quality_gate_failure(monkeypatch):
+    from app.exceptions import BadRequest
+
+    calls: list[int] = []
+
+    def fake_state(_story_id, chapter_number):
+        return "planned" if chapter_number == 1 else "unplanned"
+
+    async def fake_write(_ctx, chapter_number):
+        calls.append(chapter_number)
+        raise BadRequest("字数未达硬门槛，已保留草稿")
+
+    _patch_states(monkeypatch, fake_state)
+    monkeypatch.setattr(write_through, "write_chapter", fake_write)
+    events = [
+        event async for event in write_through.stream_write_through(
+            _ConvDeps(story_id=1), 1,
+        )
+    ]
+
+    assert calls == [1]
+    assert "第1章写入失败" in events[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_write_through_rechecks_saved_state_right_before_writing(monkeypatch):
+    plan_scan_seen = False
+    calls: list[int] = []
+    written: set[int] = set()
+
+    def fake_state(_story_id, chapter_number):
+        nonlocal plan_scan_seen
+        if chapter_number == 1 and not plan_scan_seen:
+            plan_scan_seen = True
+            return "planned"
+        if chapter_number == 1:
+            return "written"
+        if chapter_number in written:
+            return "written"
+        return "planned" if chapter_number == 2 else "unplanned"
+
+    async def fake_write(_ctx, chapter_number):
+        calls.append(chapter_number)
+        written.add(chapter_number)
+        return f"第{chapter_number}章已写入"
+
+    _patch_states(monkeypatch, fake_state)
+    monkeypatch.setattr(write_through, "write_chapter", fake_write)
+    events = [
+        event async for event in write_through.stream_write_through(
+            _ConvDeps(story_id=1), 2,
+        )
+    ]
+
+    assert calls == [2]
+    assert "跳过已有正文 1 章" in events[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_write_through_only_counts_chapters_committed_by_this_turn(monkeypatch):
+    state = "planned"
+
+    def fake_state(_story_id, chapter_number):
+        return state if chapter_number == 1 else "unplanned"
+
+    async def fake_write(_ctx, _chapter_number):
+        nonlocal state
+        # 模拟别的进程刚好写了一章，但本轮工具没有提交。
+        state = "written"
+        return "章节已有正文"
+
+    _patch_states(monkeypatch, fake_state)
+    monkeypatch.setattr(write_through, "write_chapter", fake_write)
+    deps = _ConvDeps(story_id=1, turn_id=1)
+    events = [
+        event async for event in write_through.stream_write_through(deps, 1)
+    ]
+
+    assert "本轮新写 1 章" not in events[-1]["text"]
+    assert "不是本轮工具提交" in events[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_batch_waits_for_fact_checkpoint_before_next_chapter(monkeypatch):
+    states = {number: "planned" for number in range(1, 6)}
+    calls: list[int] = []
+    synced: list[tuple[int, int]] = []
+
+    def fake_state(_story_id, chapter_number):
+        return states.get(chapter_number, "unplanned")
+
+    async def fake_write(ctx, chapter_number):
+        calls.append(chapter_number)
+        states[chapter_number] = "written"
+        ctx.deps.turn_committed_chapters.add(chapter_number)
+        return f"第{chapter_number}章已写入"
+
+    async def fake_sync(_story_id, start, end, **_kwargs):
+        synced.append((start, end))
+        return True, "ready"
+
+    _patch_states(monkeypatch, fake_state)
+    monkeypatch.setattr(write_through, "write_chapter", fake_write)
+    monkeypatch.setattr("app.services.memory_facts.sync_chapter_range_facts", fake_sync)
+    deps = _ConvDeps(story_id=1, turn_id=1, auto_sync=True)
+    events = [
+        event async for event in write_through.stream_write_through(
+            deps, 5, count=5,
+        )
+    ]
+
+    assert calls == [1, 2, 3, 4, 5]
+    assert synced == [(1, 5)]
+    assert any("事实检查点" in str(event.get("text")) for event in events)
+    assert "本轮新写 5 章" in events[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_batch_stops_next_chapter_when_checkpoint_sync_fails(monkeypatch):
+    states = {number: "planned" for number in range(1, 6)}
+    calls: list[int] = []
+
+    def fake_state(_story_id, chapter_number):
+        return states.get(chapter_number, "unplanned")
+
+    async def fake_write(ctx, chapter_number):
+        calls.append(chapter_number)
+        states[chapter_number] = "written"
+        ctx.deps.turn_committed_chapters.add(chapter_number)
+        return f"第{chapter_number}章已写入"
+
+    async def fake_sync(_story_id, _start, _end, **_kwargs):
+        return False, "抽取超时"
+
+    _patch_states(monkeypatch, fake_state)
+    monkeypatch.setattr(write_through, "write_chapter", fake_write)
+    monkeypatch.setattr("app.services.memory_facts.sync_chapter_range_facts", fake_sync)
+    deps = _ConvDeps(story_id=1, turn_id=1, auto_sync=True)
+    events = [
+        event async for event in write_through.stream_write_through(
+            deps, 5, count=5,
+        )
+    ]
+
+    assert calls == [1, 2, 3, 4, 5]
+    assert "事实同步未完成" in events[-1]["text"]
+    assert "本轮新写 5 章" in events[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_batch_appends_progress_ledger_after_every_five_chapters(monkeypatch):
+    states = {number: "planned" for number in range(1, 6)}
+    progress: list[str] = []
+
+    def fake_state(_story_id, chapter_number):
+        return states.get(chapter_number, "unplanned")
+
+    async def fake_write(ctx, chapter_number):
+        states[chapter_number] = "written"
+        ctx.deps.turn_committed_chapters.add(chapter_number)
+        return f"第{chapter_number}章已写入"
+
+    async def fake_sync(_story_id, _start, _end, **_kwargs):
+        return True, "ready"
+
+    async def fake_progress(_ctx, summary):
+        progress.append(summary)
+        return "ok"
+
+    _patch_states(monkeypatch, fake_state)
+    monkeypatch.setattr(write_through, "write_chapter", fake_write)
+    monkeypatch.setattr("app.services.memory_facts.sync_chapter_range_facts", fake_sync)
+    monkeypatch.setattr(
+        "app.services.conversation_tools.writing.tool_progress.update_progress",
+        fake_progress,
+    )
+    deps = _ConvDeps(story_id=1, turn_id=1, auto_sync=True)
+    events = [
+        event async for event in write_through.stream_write_through(
+            deps, 5, count=5,
+        )
+    ]
+
+    assert len(progress) == 1
+    assert "批量写作检查点" in progress[0]
+    assert "下一章从第6章开始" in progress[0]
+    assert any("创作检查点" in str(event.get("text")) for event in events)
 
 
 @pytest.mark.asyncio
@@ -131,7 +490,7 @@ async def test_write_through_persistent_failure_stops_resumable(monkeypatch):
         states[chapter_number] = "written"
         return f"第{chapter_number}章已写入"
 
-    monkeypatch.setattr(write_through, "_chapter_state", fake_state)
+    _patch_states(monkeypatch, fake_state)
     monkeypatch.setattr(write_through, "write_chapter", fake_write)
     events = [event async for event in write_through.stream_write_through(_ConvDeps(story_id=1), 3)]
 
@@ -158,7 +517,7 @@ async def test_write_through_reports_saved_but_unverified_final_goal(monkeypatch
         state = "written"
         return "已写完第1章；终章目标未证实/待修订；交付清单硬性未达标 1 项"
 
-    monkeypatch.setattr(write_through, "_chapter_state", fake_state)
+    _patch_states(monkeypatch, fake_state)
     monkeypatch.setattr(write_through, "write_chapter", fake_write)
     events = [event async for event in write_through.stream_write_through(_ConvDeps(story_id=1), 1)]
 

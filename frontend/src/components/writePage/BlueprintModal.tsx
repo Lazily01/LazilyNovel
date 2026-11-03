@@ -5,8 +5,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookMarked, CircleDot, Compass, FileUp, FlaskConical, Gauge, Globe2, Loader2,
-  Map, ScrollText, Settings, ShieldCheck, Sparkles, TriangleAlert, Users, X, Zap,
+  BookMarked, BookOpen, CircleDot, Compass, FileUp, FlaskConical, Gauge, Globe2, Loader2,
+  Map, ScrollText, Settings, ShieldCheck, TriangleAlert, Users, X, Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import AppModal from '../shared/AppModal';
@@ -15,7 +15,10 @@ import {
   previewAnchors, rollBlueprint, saveBlueprint, saveChapterStory, upgradeLength,
   type Blueprint, type BlueprintChapter,
 } from '../../lib/api/blueprint';
-import { getChapterWordCount, updateChapterWordCount } from '../../lib/api/stories';
+import {
+  getChapterWordCount, getStoryBible, updateChapterWordCount,
+  type StoryBible,
+} from '../../lib/api/stories';
 import { ApiError } from '../../lib/api/client';
 import './blueprint-modal.css';
 
@@ -32,13 +35,20 @@ interface Props {
   onGoChapter?: (chapterNumber: number) => void;
 }
 
-const LENGTH_LABEL: Record<string, string> = { long: '长篇', short: '短篇', script: '短剧' };
+const LENGTH_LABEL: Record<string, string> = { long: '长篇', medium: '中篇', short: '短篇', script: '短剧' };
+const ROLE_LABEL: Record<string, string> = {
+  protagonist: '主角',
+  supporting: '配角',
+  antagonist: '反派',
+  emotion_agent: '情绪代理人',
+};
 
-type TabKey = 'progress' | 'acts' | 'beats' | 'foreshadowing' | 'premise' | 'rules' | 'characters' | 'ability' | 'forbidden' | 'discipline';
+type TabKey = 'story' | 'progress' | 'acts' | 'beats' | 'foreshadowing' | 'premise' | 'rules' | 'characters' | 'ability' | 'forbidden' | 'discipline';
 
 type ImportView = 'ops' | 'form' | 'preview';
 
 const ICONS: Record<TabKey, React.ReactNode> = {
+  story: <BookOpen size={14} />,
   progress: <Compass size={14} />,
   acts: <BookMarked size={14} />,
   beats: <CircleDot size={14} />,
@@ -52,6 +62,7 @@ const ICONS: Record<TabKey, React.ReactNode> = {
 };
 
 const TABS: { key: TabKey; label: string; group: string }[] = [
+  { key: 'story', label: '完整故事', group: '规划' },
   { key: 'progress', label: '进度', group: '规划' },
   { key: 'acts', label: '篇纲', group: '规划' },
   { key: 'beats', label: '节拍', group: '规划' },
@@ -74,14 +85,16 @@ const IMPORT_FIELDS: [string, string][] = [
 
 export default function BlueprintModal({ open, storyId, chapterNumber, onClose, onOpenWorld, onGoChapter }: Props) {
   const [bp, setBp] = useState<Blueprint | null>(null);
+  const [bible, setBible] = useState<StoryBible | null>(null);
   const [totalWords, setTotalWords] = useState(0);
-  const [lengthType, setLengthType] = useState<'long' | 'short' | 'script'>('long');
+  const [lengthType, setLengthType] = useState<'long' | 'medium' | 'short' | 'script'>('long');
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [migrating, setMigrating] = useState(false);
   const [absorbing, setAbsorbing] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('progress');
   const [showSettings, setShowSettings] = useState(false);
+  const storyAutoSelected = useRef(false);
 
   const [wordCount, setWordCount] = useState<number | null>(null);
   const [customWord, setCustomWord] = useState('');
@@ -103,13 +116,22 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
     setLoading(true);
     try {
       await rollBlueprint(storyId).catch(() => undefined);
-      const [bpRes, wcRes] = await Promise.all([getBlueprint(storyId), getChapterWordCount(storyId)]);
+      const [bpRes, wcRes, bibleRes] = await Promise.all([
+        getBlueprint(storyId),
+        getChapterWordCount(storyId),
+        getStoryBible(storyId),
+      ]);
       setBp(bpRes.blueprint);
+      setBible(bibleRes.bible);
+      if (!storyAutoSelected.current && (bpRes.blueprint.full_story || bibleRes.bible?.full_story)) {
+        storyAutoSelected.current = true;
+        setActiveTab('story');
+      }
       setTotalWords(bpRes.total_words);
       setLengthType(bpRes.length_type);
       setWordCount(wcRes.word_count);
       // 不做自动补全：加载完成后内容保持稳定（AI 补全会触发内容变化）。
-      // 缺章纲/卷纲时由用户点击「AI 补全章纲」手动触发。
+      // 缺章纲/卷纲时由用户点击「懒懒补全章纲」手动触发。
     } catch {
       setBp(null);
     } finally {
@@ -118,7 +140,10 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
   };
 
   useEffect(() => {
-    if (open) void load();
+    if (open) {
+      storyAutoSelected.current = false;
+      void load();
+    }
      
   }, [open, storyId]);
 
@@ -278,7 +303,9 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
     return g;
   }, []);
 
-  const hasContent = bp && (bp.premise || (bp.acts?.length ?? 0) > 0 || (bp.discipline?.length ?? 0) > 0);
+  const hasContent = bp && (
+    bp.full_story || bp.premise || (bp.acts?.length ?? 0) > 0 || (bp.discipline?.length ?? 0) > 0
+  );
   const sealText = `${LENGTH_LABEL[lengthType] ?? '长篇'}${totalWords > 0 ? ` · ${(totalWords / 10000).toFixed(1)}万字` : ''}`;
 
   return (
@@ -379,8 +406,8 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
                   <div className="row">
                     <button className="btn" onClick={() => setImportView('ops')}>取消</button>
                     <button className="btn primary" onClick={() => void handleParseMaterials()}>
-                      {parsing ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-                      {parsing ? '解析中（约1分钟）…' : 'AI 解析为大纲'}
+                      {parsing && <Loader2 size={13} className="animate-spin" />}
+                      {parsing ? '解析中（约1分钟）…' : '懒懒解析为创作大纲'}
                     </button>
                   </div>
                 </>
@@ -406,8 +433,8 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
                       <FileUp size={13} /> 导入材料
                     </button>
                     <button className="btn" onClick={() => void handleGenerate()} disabled={generating}>
-                      {generating ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-                      {generating ? '生成中…' : 'AI 生成大纲'}
+                      {generating && <Loader2 size={13} className="animate-spin" />}
+                      {generating ? '生成中…' : '懒懒生成创作大纲'}
                     </button>
                     <button className="btn" onClick={() => void handleAbsorb()} disabled={absorbing}>
                       {absorbing ? <Loader2 size={13} className="animate-spin" /> : <FlaskConical size={13} />}
@@ -424,10 +451,10 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
             <div className="bp5-empty">
               <Map size={26} />
               <p>还没有创作大纲</p>
-              <p className="bp5-empty-sub">卡头右上「设定」→ 导入创作材料一键解析，或 AI 生成</p>
+              <p className="bp5-empty-sub">卡头右上「设定」→ 导入创作材料一键解析，或让懒懒生成</p>
             </div>
           ) : (
-            <TabContent tab={activeTab} bp={bp!} ch={anchorCh} storyId={storyId}
+            <TabContent tab={activeTab} bp={bp!} bible={bible} ch={anchorCh} storyId={storyId}
               onOpenWorld={onOpenWorld}
               onToggleSettings={() => { setPreviewData(null); setShowSettings((s) => !s); }}
               showSettings={showSettings}
@@ -446,6 +473,7 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
 function tabCount(bp: Blueprint | null, tab: TabKey): number {
   if (!bp) return 0;
   switch (tab) {
+    case 'story': return bp.full_story ? 1 : 0;
     case 'acts': return bp.acts?.length ?? 0;
     case 'beats': return bp.beats?.length ?? 0;
     case 'foreshadowing': return bp.foreshadowing?.filter((f) => f.status !== 'resolved').length ?? 0;
@@ -487,9 +515,101 @@ function CardOps({ showSettings, onOpenWorld, onToggleSettings }: Omit<CardActio
   );
 }
 
-function TabContent({ tab, bp, ch, storyId, showSettings, onOpenWorld, onToggleSettings, onGoChapter, onStorySaved, onClose, onBpChange }: { tab: TabKey; bp: Blueprint; ch: number; storyId: number; showSettings: boolean; onOpenWorld: () => void; onToggleSettings: () => void; onGoChapter?: (chapterNumber: number) => void; onStorySaved?: (chapter: number, story: string, version?: number) => void; onClose?: () => void; onBpChange?: (bp: Blueprint) => void }) {
+function StoryCard({ bp, bible, ops }: { bp: Blueprint; bible: StoryBible | null; ops: React.ReactNode }) {
+  const contract = bible?.creation_contract;
+  const fullStory = bp.full_story || contract?.full_story || bible?.full_story;
+  const mainline = contract?.mainline || bible?.mainline || {};
+  return (
+    <div>
+      <CardHead title="完整故事" note="先看整本书，再看人物与设定" actions={ops} />
+      {fullStory ? (
+        <div className="bp-full-story">
+          {fullStory.split(/\n+/).filter(Boolean).map((paragraph, index) => (
+            <p key={index}>{paragraph}</p>
+          ))}
+        </div>
+      ) : (
+        <div className="empty">
+          还没有完整故事总览。重新生成规划时，懒懒会先写清“从开局到结局发生什么”，
+          再把人物、伏笔和章节展开。
+        </div>
+      )}
+      {Object.values(mainline).some(Boolean) && (
+        <div className="bp-mainline">
+          {mainline.opening && <div><b>开局</b><span>{mainline.opening}</span></div>}
+          {mainline.midpoint && <div><b>转折</b><span>{mainline.midpoint}</span></div>}
+          {mainline.ending && <div><b>结局</b><span>{mainline.ending}</span></div>}
+        </div>
+      )}
+      {bp.premise && <div className="bp-story-premise"><b>一句话主线</b><span>{bp.premise}</span></div>}
+    </div>
+  );
+}
+
+function CharactersCard({ bp, bible, ops }: { bp: Blueprint; bible: StoryBible | null; ops: React.ReactNode }) {
+  const contract = bible?.creation_contract;
+  const contractCharacters = contract?.characters ?? [];
+  const stateById = new globalThis.Map(
+    (bp.characters_state ?? []).map((character) => [
+      String(character.character_id || character.name || ''),
+      character,
+    ]),
+  );
+  return (
+    <div>
+      <CardHead title="人物" note="建书时确认的稳定人物卡 · 当前状态随正文更新" actions={ops} />
+      {contractCharacters.length > 0 ? (
+        <div className="bp-character-cards">
+          {contractCharacters.map((character, index) => {
+            const current = stateById.get(String(character.character_id || character.name || ''));
+            const profile = character.profile || {};
+            return (
+              <article className="bp-character-card" key={character.character_id || `${character.name}-${index}`}>
+                <div className="bp-character-head">
+                  <b>{character.name || '未命名角色'}</b>
+                  <span>
+                    {ROLE_LABEL[character.role_type || ''] || character.role || '角色'}
+                  </span>
+                  {character.status && <em>{character.status}</em>}
+                </div>
+                {character.aliases?.length ? <div className="bp-character-alias">别名：{character.aliases.join('、')}</div> : null}
+                <div className="bp-character-profile">
+                  {profile.desire && <div><b>渴望</b><span>{profile.desire}</span></div>}
+                  {profile.fear && <div><b>恐惧</b><span>{profile.fear}</span></div>}
+                  {profile.drive && <div><b>驱动</b><span>{profile.drive}</span></div>}
+                  {profile.speech && <div><b>说话</b><span>{profile.speech}</span></div>}
+                  {profile.mannerism && <div><b>动作</b><span>{profile.mannerism}</span></div>}
+                  {profile.function && <div><b>作用</b><span>{profile.function}</span></div>}
+                </div>
+                {(current?.state || character.initial_state) && (
+                  <div className="bp-character-state">当前：{current?.state || character.initial_state}</div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      ) : (bp.characters_state?.length ?? 0) > 0 ? (
+        <div>
+          {bp.characters_state!.map((character, index) => (
+            <div key={character.character_id || index} className="char">
+              <div className="name-row">
+                <span className="name">{character.name}</span>
+                {character.role && <span className="role">{character.role}</span>}
+              </div>
+              {character.state && <div className="state">{character.state}</div>}
+            </div>
+          ))}
+        </div>
+      ) : <div className="empty">暂无人物卡 · 建书规划会自动生成，正文抽取会补充当前状态</div>}
+    </div>
+  );
+}
+
+function TabContent({ tab, bp, bible, ch, storyId, showSettings, onOpenWorld, onToggleSettings, onGoChapter, onStorySaved, onClose, onBpChange }: { tab: TabKey; bp: Blueprint; bible: StoryBible | null; ch: number; storyId: number; showSettings: boolean; onOpenWorld: () => void; onToggleSettings: () => void; onGoChapter?: (chapterNumber: number) => void; onStorySaved?: (chapter: number, story: string, version?: number) => void; onClose?: () => void; onBpChange?: (bp: Blueprint) => void }) {
   const ops = <CardOps showSettings={showSettings} onOpenWorld={onOpenWorld} onToggleSettings={onToggleSettings} />;
   switch (tab) {
+    case 'story':
+      return <StoryCard bp={bp} bible={bible} ops={ops} />;
     case 'progress':
       return <ProgressCard bp={bp} ch={ch} storyId={storyId} onOpenWorld={onOpenWorld} showSettings={showSettings} onToggleSettings={onToggleSettings} onGoChapter={onGoChapter} onStorySaved={onStorySaved} onClose={onClose} onBpChange={onBpChange} />;
     case 'acts':
@@ -497,7 +617,7 @@ function TabContent({ tab, bp, ch, storyId, showSettings, onOpenWorld, onToggleS
     case 'beats':
       return <BeatsCard bp={bp} ops={ops} />;
     case 'foreshadowing':
-      return <ForeshadowingCard bp={bp} ops={ops} />;
+      return <ForeshadowingCard bp={bp} bible={bible} ops={ops} />;
     case 'premise':
       return (
         <div>
@@ -526,21 +646,7 @@ function TabContent({ tab, bp, ch, storyId, showSettings, onOpenWorld, onToggleS
         </div>
       );
     case 'characters':
-      return (
-        <div>
-          <CardHead title="人物状态" note="当前状态 · 卷末回填滚动" actions={ops} />
-          {(bp.characters_state?.length ?? 0) > 0 ? (
-            <div>
-              {bp.characters_state!.map((c, i) => (
-                <div key={i} className="char">
-                  <div className="name-row"><span className="name">{c.name}</span></div>
-                  {c.state && <div className="state">{c.state}</div>}
-                </div>
-              ))}
-            </div>
-          ) : <div className="empty">暂无人物状态 · 卷末回填自动更新</div>}
-        </div>
-      );
+      return <CharactersCard bp={bp} bible={bible} ops={ops} />;
     case 'ability':
       return (
         <div>
@@ -587,7 +693,7 @@ function TabContent({ tab, bp, ch, storyId, showSettings, onOpenWorld, onToggleS
                 <div key={i} className="item">{d}</div>
               ))}
             </div>
-          ) : <div className="empty">暂无纪律 · AI 生成/材料解析沉淀</div>}
+          ) : <div className="empty">暂无纪律 · 懒懒生成/材料解析沉淀</div>}
         </div>
       );
     default:
@@ -783,12 +889,12 @@ function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onClose, 
       <div className="bp-flow-head">
         <span className="bp-flow-vol">{curAct?.name ?? '全书'}</span>
         <span className="bp-flow-range">{curAct?.range ? `第 ${curAct.range[0]} ~ ${curAct.range[1]} 章` : ''}</span>
-        <span className="bp-flow-hint">点方框看这章 AI 要写什么</span>
+        <span className="bp-flow-hint">点方框看这章要写什么</span>
       </div>
       {curGoal && <div className="bp-flow-goal">卷纲：{curGoal}</div>}
       {needChapters && (
         <button className="pn-btn" disabled={completing} onClick={() => void handleComplete()} style={{ marginTop: 8 }}>
-          {completing ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />} AI 补全章纲
+          {completing && <Loader2 size={12} className="animate-spin" />} 懒懒补全章纲
         </button>
       )}
       <div className="bp-flow-row" ref={trackRef}>
@@ -944,8 +1050,22 @@ function BeatsCard({ bp, ops }: { bp: Blueprint; ops: React.ReactNode }) {
   );
 }
 
-function ForeshadowingCard({ bp, ops }: { bp: Blueprint; ops: React.ReactNode }) {
+function ForeshadowingCard({ bp, bible, ops }: { bp: Blueprint; bible: StoryBible | null; ops: React.ReactNode }) {
   const fs = bp.foreshadowing ?? [];
+  const contract = bible?.creation_contract;
+  const characterNames = new globalThis.Map(
+    (contract?.characters ?? []).map((character) => [
+      String(character.character_id || ''),
+      character.name || '',
+    ]),
+  );
+  const statusLabel = (status?: string) => {
+    if (status === 'resolved') return '已收';
+    if (status === 'live' || status === 'active') return '已埋';
+    if (status === 'dormant') return '休眠';
+    if (status === 'dropped') return '已弃';
+    return '计划';
+  };
   return (
     <div>
       <CardHead title="伏笔账本" note="埋设 → 计划回收 · 按章埋收" actions={ops} />
@@ -954,13 +1074,24 @@ function ForeshadowingCard({ bp, ops }: { bp: Blueprint; ops: React.ReactNode })
           <div className="fs-row head"><span>状态</span><span>伏笔</span><span>埋设</span><span>回收</span><span>作用</span></div>
           {fs.map((f, i) => (
             <div key={i} className="fs-row">
-              <span className={`fs-status ${f.status === 'resolved' ? '' : f.status === 'live' ? 'fs-live' : 'fs-pending'}`}>
-                {f.status === 'resolved' ? '已收' : f.status === 'live' ? '已埋' : '计划'}
+              <span className={`fs-status ${f.status === 'resolved' ? '' : f.status === 'live' || f.status === 'active' ? 'fs-live' : 'fs-pending'}`}>
+                {statusLabel(f.status)}
               </span>
-              <span className="fs-seed">{f.seed}</span>
+              <span className="fs-seed">
+                {f.seed}
+                {(f.scope || f.owner || f.owner_character_id) && (
+                  <small>
+                    {f.scope ? `范围 ${f.scope}` : ''}
+                    {f.owner_character_id ? ` · ${characterNames.get(f.owner_character_id) || f.owner || '关联角色'}` : f.owner ? ` · ${f.owner}` : ''}
+                  </small>
+                )}
+              </span>
               <span className="fs-ch">{f.setup_chapter ? `第${f.setup_chapter}章` : '—'}</span>
               <span className="fs-ch">{f.payoff_chapter ? `第${f.payoff_chapter}章` : '—'}</span>
-              <span className="fs-plan">{f.payoff ?? ''}</span>
+              <span className="fs-plan">
+                {f.payoff ?? ''}
+                {f.echo_chapters?.length ? <small>回声：第{f.echo_chapters.join('、')}章</small> : null}
+              </span>
             </div>
           ))}
         </div>

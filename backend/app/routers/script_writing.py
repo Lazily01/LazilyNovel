@@ -543,8 +543,7 @@ async def stream_episode(
     if outline.get("pending"):
         raise BadRequest("骨架尚未生成")
 
-    from app.services.conversation_tools.textutils import _content_to_html
-    from app.services.script_writer import generate_episode_with_quality
+    from app.services.script_writer import generate_episode_with_quality, script_text_to_html
 
     async def gen():
         holder: dict = {}
@@ -560,7 +559,7 @@ async def stream_episode(
                 # 是同步重活，放线程池（这一集几千字，转义与写库都不该占事件循环）
                 if body.strip():
                     await asyncio.to_thread(
-                        _save_episode_body, story_id, ep, body.strip(), _content_to_html
+                        _save_episode_body, story_id, ep, body.strip(), script_text_to_html
                     )
                     # 写后联动世界记忆：后台抽取本集事实进图谱（与 agent 写集一致）
                     spawn(

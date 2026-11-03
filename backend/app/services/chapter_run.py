@@ -21,11 +21,9 @@ DEFAULT_BUDGET = {
     "checks": 0,
     "revises": 0,
     "rewrites": 0,
-    "llm_calls": 0,
     "max_checks": 1,
-    "max_revises": 3,  # 机械闭环通常 2；超长稿向目标靠近时最多 3（本地预算再细分）
+    "max_revises": 1,  # 默认只允许一次定向修复；再次修改由作者显式发起
     "max_rewrites": 1,
-    "max_llm_calls": 8,
 }
 
 _STALE_RUN_HOURS = 2
@@ -42,6 +40,8 @@ def _as_dict(run: ChapterRun) -> dict[str, Any]:
         "budget": dict(run.budget or {}),
         "canon_version": run.canon_version,
         "error": run.error,
+        "created_at": run.created_at.isoformat() if run.created_at else None,
+        "updated_at": run.updated_at.isoformat() if run.updated_at else None,
     }
 
 
@@ -211,6 +211,34 @@ def get_run(run_id: str) -> dict[str, Any] | None:
             run = db.execute(
                 select(ChapterRun).where(ChapterRun.run_id == run_id)
             ).scalars().first()
+            return _as_dict(run) if run else None
+    except (OperationalError, ProgrammingError) as exc:
+        if not _missing_table(exc):
+            raise
+        return None
+
+
+def latest_run(
+    story_id: int,
+    chapter_number: int,
+    *,
+    intent: str,
+    within_seconds: int | None = None,
+) -> dict[str, Any] | None:
+    """按章/意图取最近一次运行；用于跨 HTTP 请求的重复修复冷却。"""
+    try:
+        with SessionLocal() as db:
+            query = select(ChapterRun).where(
+                ChapterRun.story_id == story_id,
+                ChapterRun.chapter_number == chapter_number,
+                ChapterRun.intent == intent,
+            )
+            if within_seconds is not None:
+                cutoff = (
+                    utc_now() - datetime.timedelta(seconds=max(1, within_seconds))
+                ).replace(tzinfo=None)
+                query = query.where(ChapterRun.updated_at >= cutoff)
+            run = db.execute(query.order_by(ChapterRun.id.desc())).scalars().first()
             return _as_dict(run) if run else None
     except (OperationalError, ProgrammingError) as exc:
         if not _missing_table(exc):

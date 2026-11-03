@@ -37,6 +37,8 @@ class CharacterAttitudeFact(BaseModel):
 
 class CharacterFact(BaseModel):
     name: str
+    # 建书契约里的稳定人物身份；正文抽取识别到已知人物时复用，不能用姓名代替。
+    character_id: str | None = None
     new_aliases: list[str] = []
     # Source-only attendance review owns these fields; passive patients,
     # visible bodies and unresolved figures need not invent a visit or action.
@@ -139,6 +141,8 @@ class ConceptFact(BaseModel):
 
 class ForeshadowingFact(BaseModel):
     name: str
+    # 建书契约里的计划伏笔身份；与图谱自己的 canonical_id 分开保存。
+    plan_foreshadow_id: str | None = None
     content: str = ""
     status: str = "pending"  # pending=已埋未收 / paid_off=已回收 / dropped=已废弃
     related: list[str] = []  # 关联的角色/事件名

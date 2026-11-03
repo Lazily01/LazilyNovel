@@ -35,6 +35,64 @@ from ..textutils import (
 logger = get_logger("services.conversation_tools.writing")
 
 
+def _fmt_pack_value(value: object) -> str:
+    """包参数值 → prompt 里好读的短文本（列表别写成 python repr）。"""
+    if isinstance(value, (list, tuple)):
+        if len(value) == 2 and all(isinstance(v, (int, float)) for v in value):
+            return f"{value[0]}-{value[1]}"
+        return "、".join(str(v) for v in value)
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    return str(value)
+
+
+def _pack_constraint_block(constraint: dict) -> str:
+    """把 style_constraint 里的写作包（文风规则/可核对参数/目标平台）拼成 prompt 段。
+
+    为什么从这里取而不是运行时查包：写作链路每章都跑，包文件可能因版本变更新增
+    字段；建书时已把当时选中的 rules/params 快照进 style_constraint，写章按快照
+    执行才与「用户选的那一刻」一致（后改包不会悄悄改掉在建作品的口径）。
+    """
+    if not isinstance(constraint, dict):
+        return ""
+    lines: list[str] = []
+    rules = constraint.get("rules") or []
+    if isinstance(rules, list) and rules:
+        lines.append(f"【文风：{constraint.get('tone') or constraint.get('style_pack_id') or ''}】")
+        lines.extend(f"- {str(item).strip()}" for item in rules if str(item).strip())
+    params = constraint.get("params") or {}
+    if isinstance(params, dict) and params:
+        readable = ", ".join(f"{key}={_fmt_pack_value(value)}" for key, value in params.items())
+        lines.append(f"【可核对参数】{readable}")
+    platform_params = constraint.get("platform_params") or {}
+    if isinstance(platform_params, dict) and platform_params:
+        readable = ", ".join(f"{key}={_fmt_pack_value(value)}" for key, value in platform_params.items())
+        platform = constraint.get("platform") or constraint.get("platform_pack_id") or ""
+        lines.append(f"【目标平台：{platform}】{readable}")
+    return "\n".join(lines)
+
+
+def _style_sources(
+    constraint: dict | None, style_layer: str,
+) -> tuple[str, str]:
+    """选唯一的文风来源：最后选的模板优先，其次建书文风包，最后默认规则。
+
+    两套规则同时注入会互相竞争：前一章按模板写，后一章又被包参数改回去，
+    最后看起来就像“没有统一文风”。模板存在时不再注入包/样章指令。
+    """
+    if not isinstance(constraint, dict):
+        return "", ""
+    style_note = str(constraint.get("tone") or "").strip()
+    profile = constraint.get("style_profile") or {}
+    style_profile = str(profile.get("recipe") or "").strip()
+    if style_layer:
+        return "", ""
+    pack_block = _pack_constraint_block(constraint)
+    if pack_block:
+        style_profile = f"{style_profile}\n{pack_block}".strip() if style_profile else pack_block
+    return style_note, style_profile
+
+
 def _item_excerpts(text: str, item_name: str, *, limit: int = 900) -> str:
     """优先保留道具首次出现及来历/去向原句，避免同名实物被合并。"""
     positions = [match.start() for match in re.finditer(re.escape(item_name), text)]
@@ -210,10 +268,12 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
             raise NotFound("作品不存在。")
         # 风格层模板（prompt_templates）：作品选中的模板注入正文生成
         style_layer = ""
+        style_template_active = False
         if story.style_template_id:
             tpl = db.get(PromptTemplate, story.style_template_id)
             if tpl is not None:
                 style_layer = (tpl.content or "").strip()
+                style_template_active = bool(style_layer)
         # 大纲中该章的节点文本（叶子顺序=章节号）→ 章名 + 概要（可为空）
         leaf_texts = _leaf_texts(parse_outline(story.plots))
         node_text = leaf_texts[chapter_number - 1] if len(leaf_texts) >= chapter_number else ""
@@ -228,9 +288,7 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
             import json as _json
             try:
                 constraint = _json.loads(story.style_constraint)
-                style_note = str(constraint.get("tone") or "").strip()
-                profile = constraint.get("style_profile") or {}
-                style_profile = str(profile.get("recipe") or "").strip()
+                style_note, style_profile = _style_sources(constraint, style_layer)
             except Exception:
                 pass
         # 文风基准（统计指纹）：没有就地从该书已有章节自动建一次。
@@ -335,6 +393,7 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         story=story,
         target_words=target_words,
         canon=canon,
+        style_template_active=style_template_active,
     )
 
     return {

@@ -100,6 +100,9 @@ async def create_story_from_outline(
     audience_raw: str = "",
     length_raw: str = "",
     style_note: str = "",
+    style_pack_id: str = "",
+    platform_pack_id: str = "",
+    perspective: str = "",
     outline_vols: list[dict],
     bible: dict | None = None,
     dna: str = "",
@@ -162,13 +165,76 @@ async def create_story_from_outline(
     # 向导/入口传中文枚举，归一化为标准枚举值（与原 apply-outline 同策略）
     audience = {"男频": "male", "女频": "female", "全频": "all"}.get(
         (audience_raw or "").strip(), (audience_raw or "").strip()
-    )
-    length_type = "short" if "短" in (length_raw or "") else "long"
+    ) or "all"
+    from app.services.creation_profiles import resolve_creation_profile
 
-    # 文风一句话也进圣经：它是「创作纪律」，蓝图由圣经确定性派生时才带得上
-    # （此前只写 story.style_constraint，蓝图 discipline 恒空 —— 写手每章读不到文风约束）。
-    if (style_note or "").strip() and not bible.get("style_notes"):
-        bible["style_notes"] = style_note.strip()
+    creation_profile = resolve_creation_profile(length_raw)
+    length_type = str(creation_profile["length_type"])
+    if premise and not bible.get("premise"):
+        bible["premise"] = premise.strip()[:500]
+    # 建书契约是后续大纲/人物/伏笔/正文抽取的稳定身份源。LLM 只负责内容，
+    # 这里统一分配 ID；同一份策划案重试时优先保留已有 ID。
+    from app.services.creation_contract import attach_creation_contract
+
+    bible = attach_creation_contract(
+        bible, outline_vols, profile=creation_profile,
+    )
+    contract_volumes = bible["creation_contract"].get("volumes") or []
+
+    # 文风 / 平台 / 视角：入口选了就落成**可核对字段**，不只是一行 prompt。
+    # 2026-10 审计：此前 style_note 只进规划 prompt，Story 无文风字段、
+    # perspective 恒默认 third —— 章契约的 pov 检查读 story.perspective，
+    # 于是「选了视角/文风」在建书后即失效。
+    from app.services.writing_packs import (
+        build_constraint as _build_style_constraint,
+        merge_constraint as _merge_style_constraint,
+        pov_value as _pov_value,
+    )
+
+    constraint = _build_style_constraint(
+        tone=style_note,
+        style_pack_id=style_pack_id,
+        platform_pack_id=platform_pack_id,
+        # 前端只带中文平台名（番茄/起点…）：这里按名反查平台包，
+        # 否则字数区间/钩子位置/章末形态这些参数永远进不了作品。
+        platform_label=str(bible.get("platform") or ""),
+    )
+    resolved_style_note = str(
+        (constraint or {}).get("tone") or style_note or ""
+    ).strip()
+    # 选中的包名是权威口径；规划模型自由生成的 style_note 不能覆盖用户选择。
+    if resolved_style_note:
+        bible["style_notes"] = resolved_style_note
+    resolved_platform = str(
+        bible.get("platform") or (constraint or {}).get("platform") or ""
+    ).strip()
+    if resolved_platform:
+        bible["platform"] = resolved_platform
+    resolved_perspective = _pov_value(perspective) or "third"
+    # 建书快照：把“用户确认那一刻”的选项固定进圣经，后续规划/写作/复盘
+    # 都读同一份口径，避免前端表单、规划结果和作品字段各说各话。
+    creation_spec = {
+        "version": 1,
+        "profile_id": creation_profile["id"],
+        "genre": (genre or "其他").strip(),
+        "audience": audience,
+        "length": length_type,
+        "perspective": resolved_perspective,
+        "style": resolved_style_note,
+        "style_pack_id": str(
+            (constraint or {}).get("style_pack_id") or style_pack_id or ""
+        ).strip(),
+        "platform": resolved_platform,
+        "platform_pack_id": str(
+            (constraint or {}).get("platform_pack_id") or platform_pack_id or ""
+        ).strip(),
+        "word_count": bible.get("word_count"),
+        "total_chapters": bible.get("total_chapters"),
+    }
+    bible["creation_spec"] = {
+        key: value for key, value in creation_spec.items()
+        if value not in (None, "", 0)
+    }
 
     story = Story(
         user_id=user.id,
@@ -177,9 +243,10 @@ async def create_story_from_outline(
         genre=(genre or "其他").strip(),
         audience=audience,
         length_type=length_type,
-        style_constraint=(
-            json.dumps({"tone": (style_note or "").strip()}, ensure_ascii=False)
-            if style_note else None
+        perspective=resolved_perspective,
+        style_constraint=_merge_style_constraint(
+            None,
+            constraint,
         ),
     )
     db.add(story)
@@ -193,6 +260,7 @@ async def create_story_from_outline(
     first_chapter_created = False
     for vi, vol in enumerate(outline_vols, 1):
         volume_title = (vol.get("volume") or f"第{vi}卷").strip()
+        contract_vol = contract_volumes[vi - 1] if vi <= len(contract_volumes) else {}
         v = VolumeModel(
             story_id=story.id,
             title=volume_title,
@@ -200,7 +268,7 @@ async def create_story_from_outline(
         )
         db.add(v)
         db.flush()
-        vid = f"n_v{vi}"
+        vid = str(contract_vol.get("volume_id") or f"n_v{vi}")
         outline_nodes.append({"id": vid, "text": volume_title, "order": node_order, "parentId": None})
         node_order += 1
         bp_vol = {
@@ -209,13 +277,17 @@ async def create_story_from_outline(
             if vol.get(k)
         }
         bp_vol["volume"] = volume_title
+        bp_vol["volume_id"] = vid
         bp_vol["chapters"] = []
         bp_volumes.append(bp_vol)
-        for ch in vol.get("chapters", []):
+        contract_chapters = contract_vol.get("chapters") or []
+        for ci, ch in enumerate(vol.get("chapters", []), 1):
             chapter_index += 1
             from shared.models.chapter import Chapter as ChapterModel
             ch_name = (ch.get("name") or f"第{chapter_index}章").strip()
             ch_summary = (ch.get("summary") or "").strip()
+            contract_ch = contract_chapters[ci - 1] if ci <= len(contract_chapters) else {}
+            chapter_id = str(contract_ch.get("chapter_id") or f"n_v{vi}_c{chapter_index}")
             if not first_chapter_created:
                 db.add(ChapterModel(
                     user_id=user.id,
@@ -228,13 +300,19 @@ async def create_story_from_outline(
                 ))
                 first_chapter_created = True
             outline_nodes.append({
-                "id": f"n_v{vi}_c{chapter_index}",
+                "id": chapter_id,
                 "text": f"{ch_name}：{ch_summary}" if ch_summary else ch_name,
                 "order": node_order,
                 "parentId": vid,
             })
             node_order += 1
-            bp_vol["chapters"].append({"number": chapter_index, "name": ch_name, "summary": ch_summary})
+            bp_vol["chapters"].append({
+                "chapter_id": chapter_id,
+                "number": chapter_index,
+                "name": ch_name,
+                "summary": ch_summary,
+                "beat_ids": contract_ch.get("beat_ids") or [],
+            })
     if outline_nodes:
         story.plots = serialize_outline(outline_nodes)
 
@@ -448,11 +526,18 @@ def spawn_post_bootstrap(
                                 plan_superseded = True
                                 warnings.append("作者已修改建书资料，过期的自动策划已跳过")
                             elif bible_gen or vols_gen:
-                                generated_bible = bible_gen or {}
+                                from app.services.creation_contract import attach_creation_contract
+                                from app.services.creation_profiles import PROFILES
+
+                                generated_bible = attach_creation_contract(
+                                    bible_gen or {},
+                                    vols_gen,
+                                    profile=PROFILES.get(length_type or "long") or PROFILES["long"],
+                                )
                                 full = blueprint_from_materials(
-                                    bible_gen or None, vols_gen, [],
+                                    generated_bible or None, vols_gen, [],
                                     length_type=length_type or "long",
-                                    target_words=_bible_target_words(bible_gen),
+                                    target_words=_bible_target_words(generated_bible),
                                     genre=story_genre,
                                 )
                     if full is not None and not _blueprint_has_chapters(full):
@@ -865,7 +950,11 @@ def _story_brief(story_id: int) -> str:
                 for p in (st.plots or [])
                 if isinstance(p, dict) and p.get("text")
             ]
-            length = "长篇" if (st.length_type or "long") == "long" else "短篇"
+            length = {
+                "short": "短篇",
+                "medium": "中篇",
+                "script": "短剧",
+            }.get(st.length_type or "long", "长篇")
             description = (st.description or "").strip()
             return "\n".join(
                 x for x in [
@@ -920,11 +1009,14 @@ def _material_volumes_from_blueprint(bp: dict | None) -> list[dict]:
             if not isinstance(vol, dict):
                 continue
             volumes.append({
+                "volume_id": vol.get("volume_id") or act.get("volume_id"),
                 "volume": str(vol.get("name") or act.get("name") or ""),
                 "chapters": [
                     {
+                        "chapter_id": ch.get("chapter_id"),
                         "name": str(ch.get("name") or ""),
                         "summary": str(ch.get("summary") or ch.get("story") or ""),
+                        "beat_ids": ch.get("beat_ids") or [],
                     }
                     for ch in (vol.get("chapters") or [])
                     if isinstance(ch, dict)

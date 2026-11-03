@@ -14,6 +14,9 @@
 from __future__ import annotations
 
 import re
+import math
+from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 from app.core.logging import get_logger
 from app.services.deai_rules import STYLE_RULES
@@ -38,7 +41,7 @@ QUALITY_GATE_MAX_REVISE_ROUNDS = 1
 _WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指定章节的正文。
 
 硬约束（必须遵守）：
-- 只写这一章正文（{min_words}-{max_words}字），目标字数见本章要求
+- 只写本次请求的正文（{min_words}-{max_words}字）；连续写作时只交本次新增片段，不复述已写内容
 - 严格按「本章剧情」的核心事件写，不偏离、不提前上演后续章节的核心事件
 - 蓝图是最新权威：锚点里「下一章方向/章节节拍/近期目标」指明的场景、地点、
   人物与事件，本章正文必须出现；与蓝图冲突时以蓝图为准，不得另起炉灶
@@ -46,10 +49,10 @@ _WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指
 - 若节拍卡的新情节与已发生正文或世界规则冲突，以已发生正文和世界规则为准；不得把永久不变的设定当作章末反转擅自改写
 - 人物最近状态是写作起点；衣着、动作和临时情绪可随场景、合理时间过渡或相应事件自然变化，无需全章维持或复述。死亡、羁押、重伤等持续处境不能无依据消失，转变须有合理原因、经过及时间支撑；作者明确的永久规则仍优先
 - 与上一章同场景接续时保持当下时间；跨日或跳时必须写出过渡，不能把“明天”的约定写成当晚即将发生
-- 锁定主角视角：只写主角看得见听得到推断得出的；角色只说其知道的事
+- 按交付清单指定的叙述视角写；未指定时贴近主角。角色只说其知道的事
 - 角色出场纪律：只写节拍卡与大纲中本章出场的角色
 - 角色命名：已命名角色只能用规范名（见世界观锚点的「角色规范名」清单），禁止用「女孩/男人/老人/年轻人」等泛称替代；要引入新角色必须给出明确的新名字
-- 正文按自然段组织：段落之间用空行分隔，每段 3-6 句，短句与长句交错，避免每句单独成行（一句一行是机器排版，真人写作用自然段）
+- 正文按自然段组织，段落之间用空行分隔；句长、段长、对话和描写比例遵循作者选中的文风，不统一套用长篇写法
 - 纯文本，不用 markdown；不写章名标题行
 
 结构与节奏：
@@ -90,6 +93,7 @@ _BEATS_SYSTEM = """你是网文策划。在动笔前，为本章立一份「节�
   "key_senses": "本章关键感官：2-3处具体身体感（如：寒毒发作时冰凉的手腕、主角手心冒汗）",
   "scene": "本章主场景落地：地点/时间/空间关系（门、窗、出口、远近）/关键物件在谁手里；再给2-3个可复用感官细节（气味、声音、触感、温度）",
   "causality": "本章事件的因果链：因什么发生→导致了什么（30-60字）",
+  "writing_steps": ["本章前段展开的行动与阻碍", "中段的新信息、选择与代价", "最后完成的本章落点；不提前写下一章"],
   "foreshadow": "本章要埋或要回收的伏笔（没有写空字符串）",
   "ending_hook": "章末钩子的具体事件（20-40字，如：苏晚晴递来一张泛黄照片），不要写'他不知道的是'式廉价悬念"
 }
@@ -98,7 +102,7 @@ _BEATS_SYSTEM = """你是网文策划。在动笔前，为本章立一份「节�
 - characters 必须覆盖本章所有戏份人物；首次见面的角色 knows 只能写"与主角初次见面，对主角一无所知"
 - items 必须列出会影响剧情的关键物件及其准确状态，避免"未使用的票写成票根"这类自相矛盾
 - scene 必须写出本章主场景的空间关系、关键物件位置和 2-3 个感官细节；不能只写"在仓库/在车里"
-- 情绪强度曲线商业网文锯齿上行；ending_hook 类型不得与上一章相同
+- 情绪曲线与本章任务、作者文风一致；不为凑转折新增事件，终章按大纲完成收束
 - 所有内容必须与给定的章名/剧情概要/前文/锚点一致
 - 前文已发生事实和锚点中的固定规则优先于你新构思的转折、伏笔和章末钩子；没有明确变更要求时，不得让“永远停住”的钟走针等
 - 人物最近状态是本章起点；衣着、动作和临时情绪可随场景、合理时间过渡或相应事件自然变化，不要锁成全章恒定属性。死亡、羁押、重伤等持续处境的变化须安排合理原因、经过及时间支撑；作者明确的永久规则仍优先
@@ -119,6 +123,296 @@ _REVISE_FEEDBACK_SYSTEM = """你是网文编辑。作者对一章已完成的正
 - 只输出修订后的完整正文本身，不要输出任何说明、注释、修改清单或括号备注。"""
 
 
+def _style_layer_prompt(style_layer: str) -> str:
+    """把作者最后选中的文风模板包装成修订稿的唯一文风依据。"""
+    text = (style_layer or "").strip()
+    if not text:
+        return ""
+    return (
+        "【文风模板（作者最后一次选择，唯一文风依据；修订时也必须遵守，"
+        "与事实/人物锚点冲突时以事实为准）】\n"
+        f"{text}"
+    )
+
+
+_PATCH_SYSTEM = """你是网文编辑。你不重写整章，只输出一个结构化补丁。
+
+输出严格 JSON（无 markdown）：
+{
+  "replace": [{"id": 3, "text": "替换后的完整段落；可用空行分成多个自然段"}],
+  "delete": [7, 8],
+  "insert_after": [{"id": 5, "text": "新增段落"}]
+}
+
+规则：
+- 段落 id 使用用户给出的 [P1]、[P2] 编号，从 1 开始；
+- 只能引用用户消息里实际出现的编号；不得发明范围外 id；
+- 只改与检查意见相关的段落，其他段落不要重写；
+- 删除/替换必须保住本章核心事件、因果链、人物关系、关键道具和章末落点；
+- 字数超长时，优先合并重复场景、删除解释性旁白和重复心理，不要拦腰截断；
+- 字数偏短时，只扩写缺拍的动作、对话和必要感官，不新增无关剧情；
+- 没有操作的字段可以省略；不要输出完整正文，不要解释。
+"""
+
+
+@dataclass(frozen=True)
+class ChapterPatchResult:
+    text: str
+    operations: int = 0
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class ChapterExpansionResult:
+    text: str
+    added_words: int = 0
+    error: str = ""
+
+
+def _split_patch_paragraphs(text: str) -> list[str]:
+    # chapter_text.html_to_text 把 <p> 转成单换行；正文粘贴稿也可能用空行。
+    # 两种都按自然段切，避免整章被误当成一个 P1。
+    return [part.strip() for part in re.split(r"\n+", text or "") if part.strip()]
+
+
+def _patch_id(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def paragraph_similarity(left: str, right: str) -> float:
+    return SequenceMatcher(
+        None,
+        re.sub(r"\s+", "", left or ""),
+        re.sub(r"\s+", "", right or ""),
+        autojunk=False,
+    ).ratio()
+
+
+def apply_chapter_patch(body: str, raw_patch: str) -> ChapterPatchResult:
+    """把模型返回的段落补丁应用到正文；任何非法操作整单拒绝。"""
+    paragraphs = _split_patch_paragraphs(body)
+    if not paragraphs:
+        return ChapterPatchResult(body, error="empty-body")
+    try:
+        data = parse_llm_json(raw_patch, expect=dict)
+    except LLMJSONParseError as exc:
+        return ChapterPatchResult(body, error=f"invalid-json:{exc}")
+
+    replace: dict[int, str] = {}
+    delete: set[int] = set()
+    insert_after: dict[int, list[str]] = {}
+    operations = 0
+    for item in data.get("replace") or []:
+        if not isinstance(item, dict):
+            return ChapterPatchResult(body, error="invalid-replace")
+        number = _patch_id(item.get("id"))
+        text = str(item.get("text") or "").strip()
+        if not (1 <= number <= len(paragraphs)) or not text or number in replace:
+            return ChapterPatchResult(body, error=f"invalid-replace-id:{number}")
+        replace[number] = text
+        operations += 1
+    for value in data.get("delete") or []:
+        number = _patch_id(value)
+        if not (1 <= number <= len(paragraphs)) or number in delete or number in replace:
+            return ChapterPatchResult(body, error=f"invalid-delete-id:{number}")
+        delete.add(number)
+        operations += 1
+    for item in data.get("insert_after") or []:
+        if not isinstance(item, dict):
+            return ChapterPatchResult(body, error="invalid-insert")
+        number = _patch_id(item.get("id"))
+        text = str(item.get("text") or "").strip()
+        if not (1 <= number <= len(paragraphs)) or not text:
+            return ChapterPatchResult(body, error=f"invalid-insert-id:{number}")
+        insert_after.setdefault(number, []).append(text)
+        operations += 1
+    if operations == 0 or operations > max(40, len(paragraphs) // 2):
+        return ChapterPatchResult(body, error="patch-too-large-or-empty")
+
+    output: list[str] = []
+    for index, paragraph in enumerate(paragraphs, 1):
+        if index not in delete:
+            output.extend(_split_patch_paragraphs(replace.get(index, paragraph)))
+        for insertion in insert_after.get(index, []):
+            output.extend(_split_patch_paragraphs(insertion))
+    revised = "\n\n".join(output).strip()
+    if not revised:
+        return ChapterPatchResult(body, error="patch-produced-empty-body")
+    return ChapterPatchResult(revised, operations=operations)
+
+
+async def patch_chapter_body(
+    cfg,
+    body: str,
+    failures: list[str],
+    *,
+    chapter_title: str,
+    style_baseline: str = "",
+    target_words: int | None = None,
+    extra_instruction: str = "",
+    style_layer: str = "",
+    continuity_context: str = "",
+    author_request: str = "",
+    max_failures: int = 8,
+) -> ChapterPatchResult:
+    """让模型只返回段落补丁，成功时保留绝大多数原句。"""
+    from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
+    from app.services.usage_tracker import usage_purpose
+
+    paragraphs = _split_patch_paragraphs(body)
+    numbered = "\n\n".join(
+        f"[P{index}]（原段 {_plain_len(paragraph)} 字）{paragraph}"
+        for index, paragraph in enumerate(paragraphs, 1)
+    )
+    from app.services.chapter_text import count_draft_words
+
+    current_words = count_draft_words(body)
+    instructions = "\n".join(f"- {item}" for item in failures[:max_failures])
+    if extra_instruction:
+        instructions += f"\n\n【定向修改要求】\n{extra_instruction}"
+    length_note = (
+        f"\n当前 {current_words} 字，目标 {target_words - 200}~{target_words + 200} 字。"
+        if target_words else ""
+    )
+    if target_words and current_words > target_words + 200:
+        length_note += (
+            f"请净删约 {current_words - target_words} 字，靠近 {target_words} 字中值；"
+            "优先压缩重复叙述和对话，保留事件推进、选择代价、物证和结尾。"
+            f"编号给出了各段原字数，至少净删 {current_words - target_words - 200} 字才能合格。"
+            "选几段合计足够长的非关键叙述做实质压缩；只换几个同义词或删几个副词无法达标。"
+        )
+    style_block = _style_layer_prompt(style_layer)
+    user = (
+        f"章名：《{chapter_title}》{length_note}\n\n"
+        f"合法段落编号只有 1~{len(paragraphs)}。\n\n"
+        f"检查意见：\n{instructions or '- 按作者要求做最小必要修改'}\n\n"
+        + (f"作者原始请求：\n{author_request}\n\n" if author_request else "")
+        + (f"只读连续性证据：\n{continuity_context}\n\n" if continuity_context else "")
+        + (f"{style_block}\n\n" if style_block else "")
+        + (f"{style_baseline}\n\n" if style_baseline else "")
+        + f"编号正文：\n{numbered}"
+    )
+    try:
+        with usage_purpose("revise"):
+            raw = await complete_chat(
+                [
+                    {"role": "system", "content": _PATCH_SYSTEM},
+                    {"role": "user", "content": user},
+                ],
+                cfg,
+                timeout=300,
+                max_tokens=LONG_FORM_MAX_TOKENS,
+                disable_reasoning=True,
+            )
+        return apply_chapter_patch(body, raw)
+    except Exception as exc:  # noqa: BLE001 补丁失败保留原稿
+        logger.warning("章节补丁修订失败，保留原稿: %s", exc)
+        return ChapterPatchResult(body, error=str(exc))
+
+
+_EXPAND_SYSTEM = """你是网文补写编辑。当前章节偏短，你只负责补写缺失内容，不重写原稿。
+
+硬规则：
+- 只输出需要插入的补充正文，不要复述或输出完整章节；
+- 不改变原有段落、剧情顺序、人物关系、已发生事实和章末落点；
+- 补充内容要填在现有推进中的缺口，不能另起一条无关支线；
+- 用动作、对话、冲突推进和必要感官补足，不用解释、总结、重复心理或景物注水；
+- 不重复已有情节，不提前揭晓后续章节；
+- 只输出正文，不输出标题、说明、字数统计或 markdown。
+"""
+
+
+def _clean_expansion_text(raw: str) -> str:
+    text = _strip_code_fence(raw)
+    text = re.sub(
+        r"^(?:补充正文|补写正文|新增正文|以下是补充内容|以下是补写内容)[：:]\s*",
+        "", text.strip(),
+    )
+    return text.strip()
+
+
+async def expand_chapter_body(
+    cfg,
+    body: str,
+    *,
+    chapter_title: str,
+    chapter_summary: str = "",
+    beats: str = "",
+    target_words: int,
+    needed_words: int,
+    style_note: str = "",
+    style_profile: str = "",
+    style_layer: str = "",
+    continuity_context: str = "",
+    author_request: str = "",
+) -> ChapterExpansionResult:
+    """在章末钩子之前只插入补充正文，原段落逐字保留。"""
+    from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
+    from app.services.usage_tracker import usage_purpose
+    from app.services.chapter_text import count_draft_words
+
+    paragraphs = _split_patch_paragraphs(body)
+    if not paragraphs:
+        return ChapterExpansionResult(body, error="empty-body")
+    if needed_words <= 0:
+        return ChapterExpansionResult(body, error="nothing-needed")
+
+    prefix = "\n\n".join(paragraphs[:-1]) if len(paragraphs) > 1 else ""
+    ending = paragraphs[-1]
+    style_parts = [
+        f"文风要求：{style_note}" if style_note else "",
+        style_profile,
+        _style_layer_prompt(style_layer),
+    ]
+    user = (
+        f"章名：《{chapter_title}》\n"
+        f"本章目标总字数：{target_words} 字；当前原稿偏短，请补约 {needed_words} 字。\n\n"
+        + (f"本章剧情与章纲：{chapter_summary}\n\n" if chapter_summary else "")
+        + (f"本章节拍卡：\n{beats}\n\n" if beats else "")
+        + ("\n\n".join(part for part in style_parts if part) + "\n\n" if any(style_parts) else "")
+        + (f"连续性证据：\n{continuity_context}\n\n" if continuity_context else "")
+        + (f"作者原始要求：\n{author_request}\n\n" if author_request else "")
+        + "【原稿固定结尾（必须保留为最终结尾，补写会插在它之前）】\n"
+        + f"{ending}\n\n"
+        + "【原稿全文（仅供承接，不要复述）】\n"
+        + body
+    )
+    try:
+        with usage_purpose("revise"):
+            raw = await complete_chat(
+                [
+                    {"role": "system", "content": _EXPAND_SYSTEM},
+                    {"role": "user", "content": user},
+                ],
+                cfg,
+                timeout=300,
+                max_tokens=min(LONG_FORM_MAX_TOKENS, max(1200, needed_words * 3 + 400)),
+                disable_reasoning=True,
+            )
+    except Exception as exc:  # noqa: BLE001 补写失败保留原稿
+        logger.warning("章节补写失败，保留原稿: %s", exc)
+        return ChapterExpansionResult(body, error=str(exc))
+
+    expansion = _clean_expansion_text(raw)
+    if len(expansion) < 80:
+        return ChapterExpansionResult(body, error="expansion-too-short")
+    if expansion.startswith(body[:80]) or paragraph_similarity(body, expansion) > 0.75:
+        return ChapterExpansionResult(body, error="expansion-repeated-original")
+
+    expanded = "\n\n".join(
+        part for part in (prefix, expansion, ending) if part.strip()
+    ).strip()
+    added = count_draft_words(expanded) - count_draft_words(body)
+    if added <= 0:
+        return ChapterExpansionResult(body, error="expansion-added-nothing")
+    return ChapterExpansionResult(expanded, added_words=added)
+
+
 async def revise_with_feedback(
     cfg,
     body: str,
@@ -129,6 +423,7 @@ async def revise_with_feedback(
     continuity_context: str = "",
     author_request: str = "",
     target_words: int | None = None,
+    style_layer: str = "",
 ) -> str:
     """按作者意见在上稿基础上增量打磨（不推翻剧情结构），失败返回原稿。"""
     from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
@@ -157,6 +452,7 @@ async def revise_with_feedback(
                             + length_note
                             + (f"作者原始请求（优先于概述意见）：\n{author_request}\n\n" if author_request else "")
                             + (f"只读连续性源证据（不得混同转述、录像和亲眼现场）：\n{continuity_context}\n\n" if continuity_context else "")
+                            + (f"{_style_layer_prompt(style_layer)}\n\n" if style_layer else "")
                             + (f"{style_baseline}\n\n" if style_baseline else "")
                             + f"上稿正文：\n{body}"
                         ),
@@ -229,10 +525,21 @@ _REVISE_SYSTEM = """你是网文编辑。按检查意见修订一章正文。只
 
 硬规则：只输出修订后的正文本身，不要输出任何说明、注释、修正清单或括号备注。"""
 
+_REVISE_OVERLENGTH_SYSTEM = """你是网文编辑。当前稿严重超出硬性字数上限，必须做一次**整章压缩重写**，不是在原稿上零散删句。
+
+硬规则：
+- 保留核心事件、因果链、人物关系、必要伏笔、关键动作与章末落点；
+- 合并重复场景和来回对话，删掉解释性旁白、重复心理、无功能环境、同义反复和铺垫赘肉；
+- 不为缩短篇幅牺牲本章核心事件；不新增原稿没有的情节；
+- 目标篇幅以用户消息里的字数硬要求为准，压到区间内并靠近中值；不得低于下限，也不要把正文截断在半章；
+- 只输出压缩后的完整正文，不要输出说明、修改清单或括号备注。"""
+
 
 def _plain_len(text: str) -> int:
-    """纯文本字数（与机械检查口径一致：去标签、去空白）。"""
-    return len(re.sub(r"\s", "", re.sub(r"<[^>]+>", "", text or "")))
+    """提示词与正文写入共用字数口径。"""
+    from app.services.chapter_text import count_draft_words
+
+    return count_draft_words(text)
 
 
 def build_revise_user_prompt(
@@ -243,6 +550,7 @@ def build_revise_user_prompt(
     style_baseline: str = "",
     target_words: int | None = None,
     extra_instruction: str = "",
+    style_layer: str = "",
     max_failures: int = 8,
 ) -> str:
     """修订请求的用户提示词（纯函数，便于测「字数口径有没有传到位」）。
@@ -274,6 +582,14 @@ def build_revise_user_prompt(
                 "不要补无关景物、重复心理或新桥段；已建立的空间/物件锚点要保留。若局部删改不够，合并重复场景和对话，"
                 "但保留核心事件的因果与章末落点。",
             ]
+            if current_words > hi + 500:
+                parts += [
+                    "这是严重超长稿：请按目标字数整章压缩重写，保留完整因果链和章末钩子，"
+                    "不要逐句小修，也不要为了压字数把正文截断在半章。",
+                ]
+    style_block = _style_layer_prompt(style_layer)
+    if style_block:
+        parts += ["", style_block]
     if style_baseline:
         parts += ["", style_baseline]
     # 修订者以前只有「改什么问题」，没有「改成什么样」——
@@ -291,6 +607,7 @@ async def revise_chapter_body(
     style_baseline: str = "",
     target_words: int | None = None,
     extra_instruction: str = "",
+    style_layer: str = "",
 ) -> str:
     """按机械检查意见修订正文（去模具句/补感知/调字数），失败返回原稿。"""
     from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
@@ -298,12 +615,17 @@ async def revise_chapter_body(
     try:
         from app.services.usage_tracker import usage_purpose
 
-        system_prompt = _REVISE_SYSTEM
-        if target_words and _plain_len(body) > target_words + 200:
-            system_prompt += (
-                "\n\n本章已超出硬性字数上限。本轮先做减法，不执行第一层的补感知或其他扩写；"
-                "净删到上限以内后，才处理其余表达问题。保留剧情因果与章末落点。"
-            )
+        current_words = _plain_len(body)
+        hi = target_words + 200 if target_words else 0
+        if target_words and current_words > hi + 500:
+            system_prompt = _REVISE_OVERLENGTH_SYSTEM
+        else:
+            system_prompt = _REVISE_SYSTEM
+            if target_words and current_words > hi:
+                system_prompt += (
+                    "\n\n本章已超出硬性字数上限。本轮先做减法，不执行第一层的补感知或其他扩写；"
+                    "净删到上限以内后，才处理其余表达问题。保留剧情因果与章末落点。"
+                )
 
         # 成本可视化：自动修（机械意见/一致性意见）与首次落稿分开记账
         with usage_purpose("revise"):
@@ -319,6 +641,7 @@ async def revise_chapter_body(
                             style_baseline=style_baseline,
                             extra_instruction=extra_instruction,
                             target_words=target_words,
+                            style_layer=style_layer,
                         ),
                     },
                 ],
@@ -341,6 +664,23 @@ def _parse_beats_json(raw: str) -> dict:
         return parse_llm_json(raw, expect=dict)
     except LLMJSONParseError:
         return {}
+
+
+def _word_budget_block(target_words: int | None) -> str:
+    """把总字数拆成写作过程中可执行的阶段预算。"""
+    if not target_words or target_words <= 0:
+        return ""
+    opening = round(target_words * 0.15)
+    development = round(target_words * 0.40)
+    turn = round(target_words * 0.25)
+    ending = target_words - opening - development - turn
+    return (
+        f"【分段字数预算（总计约 {target_words} 字）】"
+        f"开场与承接约 {opening} 字；推进与冲突约 {development} 字；"
+        f"转折与代价约 {turn} 字；收束与钩子约 {ending} 字。"
+        "这是本章内的篇幅分配，不是四个新场景；按已有章纲分配笔墨。"
+        "预算包含对白、叙述、标点和空白，不是只数汉字；不要输出阶段标题或字数说明。"
+    )
 
 
 def _render_beats(data: dict) -> str:
@@ -384,6 +724,10 @@ def _render_beats(data: dict) -> str:
         lines.append(f"关键感官：{data['key_senses']}")
     if data.get("causality"):
         lines.append(f"因果链：{data['causality']}")
+    steps = data.get("writing_steps")
+    for index, step in enumerate(steps[:3] if isinstance(steps, list) else [], 1):
+        if isinstance(step, str) and step.strip():
+            lines.append(f"写作推进{index}：{step.strip()}")
     if data.get("foreshadow"):
         lines.append(f"伏笔：{data['foreshadow']}")
     if data.get("ending_hook"):
@@ -408,6 +752,8 @@ async def generate_chapter_beats(
     anchors: str = "",
     story_id: str | None = None,
     chapter_number: int | None = None,
+    target_words: int | None = None,
+    style_requirements: str = "",
 ) -> str:
     """生成本章节拍卡（硬约束文本，失败返回空串降级直写）。
 
@@ -422,6 +768,9 @@ async def generate_chapter_beats(
     parts: list[str] = [f"本章章名：《{chapter_title}》"]
     if chapter_summary:
         parts.append(f"本章剧情：{chapter_summary}")
+    budget_block = _word_budget_block(target_words)
+    if budget_block:
+        parts.append(budget_block)
     if anchors:
         # 不再 [:1500] 二次截断：传进来的 anchors 已经由 `_context.py` 的
         # `_fit_budget_weighted` 按动态预算裁过一次（书 69 第 36 章 = 2433 字符）。
@@ -436,6 +785,13 @@ async def generate_chapter_beats(
         parts.append(f"上一章结尾：\n{prev_ending[-800:]}")
     if style_note:
         parts.append(f"文风：{style_note}")
+    if style_requirements:
+        parts.append(
+            "【作者选中的完整文风（节拍安排也须遵守）】\n"
+            f"{style_requirements}\n"
+            "写作推进的开场方式、对话和信息节奏应符合这份规则；"
+            "要求冲突开场时，不另安排整理档案、进门等待或环境介绍的铺垫。"
+        )
     if genre:
         parts.append(f"题材：{genre}")
     if audience:
@@ -493,17 +849,26 @@ async def _run_quality_gate(
     *,
     chapter_title: str,
     target: int | None = None,
+    chapter_summary: str = "",
+    style_layer: str = "",
+    continuity_context: str = "",
 ) -> tuple[str, dict]:
     """写后质量门：机械硬规则 + LLM 五维评分；不达标则定向修订一次。
 
     整体 try/except 包住：质量评估本身挂了绝不阻断写章主流程，只 warning 并返回原稿。
     返回 (可能已修订的 body, 质量报告 dict)。
     """
-    from app.services.chapter_quality import build_quality_rubric, check_chapter_quality
+    from app.services.chapter_quality import build_quality_rubric
+    from app.services.chapter_contract import build_chapter_contract, word_range_bounds
+    from app.services.chapter_quality_controller import (
+        QualityPolicy, evaluate_chapter_quality, judge_auto_repair, should_repair,
+    )
 
     report = {"mech_failures": [], "rubric": None, "revised": False, "error": None}
     try:
-        _metrics, failures = check_chapter_quality(body, target=target)
+        contract = build_chapter_contract(story_id=0, chapter_number=1, bp={}, bible={}, target_words=target)
+        snapshot = evaluate_chapter_quality(body, contract=contract)
+        failures = [item.message for item in snapshot.items]
         report["mech_failures"] = failures
 
         # LLM 五维评分；失败仅 warning，不阻塞（机械硬规则已兜底）。
@@ -512,36 +877,37 @@ async def _run_quality_gate(
             # 于是这里必然抛 TypeError → 被下面的 except 吞成 warning →
             # **LLM 五维质量门从未真正运行过**（哪怕调用方 run_quality_gate=True）。
             rubric = await build_quality_rubric(
-                chapter_title, body, "", target, cfg
+                chapter_title, body, chapter_summary, target, cfg
             )
         except Exception as exc:
             logger.warning("质量门 LLM 评分失败（不影响正文）: %s", exc)
             rubric = None
         report["rubric"] = rubric
 
-        # 判定：机械硬规则失败，或 LLM 总分低于阈值 → 触发一次自动修订。
-        total: int | None = None
-        if rubric:
-            total = sum(int(v) for v in rubric.get("scores", {}).values())
-        need_revise = bool(failures) or (
-            total is not None and total < QUALITY_GATE_MIN_TOTAL
-        )
-        if not need_revise:
+        # 模型总分只作编辑参考，修复准入与回归走和主写作链路相同的控制器。
+        if not should_repair(snapshot)[0]:
             return body, report
-
-        # 组装修订反馈：优先机械失败项；纯 LLM 偏低则用总评作为反馈。
-        feedback = list(failures) if failures else [
-            f"质量分偏低（{total}/50）：{rubric.get('summary', '')}".strip()
-        ]
-        revised = await revise_chapter_body(
-            cfg, body, feedback, chapter_title=chapter_title
-        )
-        # 修订后回检：失败项未减少则保留原稿（best-of-2，防越修越差）。
-        if revised and revised != body:
-            _m2, failures2 = check_chapter_quality(revised, target=target)
-            if len(failures2) <= len(failures):
-                body = revised
-                report["mech_failures"] = failures2
+        words = _plain_len(body)
+        if target and words < word_range_bounds(target)[0]:
+            if not QualityPolicy.auto_chapter().allows_append(words, target):
+                return body, report
+            candidate = await expand_chapter_body(
+                cfg, body, chapter_title=chapter_title, chapter_summary=chapter_summary,
+                target_words=target, needed_words=target - words,
+                style_layer=style_layer, continuity_context=continuity_context,
+            )
+        else:
+            candidate = await patch_chapter_body(
+                cfg, body, failures, chapter_title=chapter_title,
+                target_words=target, style_layer=style_layer, continuity_context=continuity_context,
+            )
+        if not candidate.error and candidate.text != body:
+            after = evaluate_chapter_quality(candidate.text, contract=contract)
+            decision = judge_auto_repair(snapshot, after, target_words=target)
+            report["decision"] = decision.reason
+            if decision.accepted:
+                body = candidate.text
+                report["mech_failures"] = [item.message for item in after.items]
                 report["revised"] = True
         return body, report
     except Exception as exc:
@@ -623,8 +989,11 @@ async def stream_chapter_body(
     if target_words and target_words > 0:
         parts.append(
             f"【本章目标字数：{target_words} 字（允许 {max(target_words - 200, 1)}~{target_words + 200} 字）】\n"
-            "剧情量不足就借入下一拍的事件写满；不要用重复解释、重复心理、与当前冲突无关的景物注水。环境与感官只写承载信息的部分，不要写不足。"
+            "只展开本章已规划的阻碍、选择、行动和后果，不借用后续章节事件。"
+            "目标包含叙述、对白、标点和空白；不要把目标当成仅汉字数再额外增加对白。"
+            "不要用重复解释、重复心理或无关景物凑字数。"
         )
+        parts.append(_word_budget_block(target_words))
     if contract_block:
         # 交付清单紧挨着客观要求放（剧情/字数之后、节拍卡之前）：写手一开始就知道
         # 这章会被逐条核对什么，而不是写完才发现钩子/伏笔/出场纪律没落实。
@@ -663,7 +1032,11 @@ async def stream_chapter_body(
     if style_profile:
         parts.append(f"【文风要求（作者样章提取，必须遵守）】\n{style_profile}")
     if style_layer:
-        parts.append(f"【风格模板（作者选择，必须遵守；与上文规则冲突时以本节拍卡/锚点的事实为准）】\n{style_layer}")
+        parts.append(
+            "【文风模板（作者最后一次选择，唯一文风依据，必须逐条遵守；"
+            "与事实/人物锚点冲突时以事实为准）】\n"
+            f"{style_layer}"
+        )
     if genre:
         parts.append(f"题材基调：{genre}")
     if audience:
@@ -673,39 +1046,91 @@ async def stream_chapter_body(
     if author_request:
         parts.append(f"作者原始请求（本章内容约束优先；工具操作由调用方执行，不写入正文）：\n{author_request}")
 
+    if target_words and target_words > 0:
+        parts.append(
+            f"【交稿前核对】整章约 {target_words} 字，上限 {target_words + 200} 字，"
+            "进入收尾预算时只完成本章落点，不再追加第二个反转或新场景。只交正文。"
+        )
     user_content = "\n\n".join(parts)
     min_words = max(target_words - 200, 1) if target_words and target_words > 0 else WRITER_WORD_TARGET_MIN
     max_words = target_words + 200 if target_words and target_words > 0 else WRITER_WORD_TARGET_MAX
-    system = _WRITER_SYSTEM.format(
-        min_words=min_words,
-        max_words=max_words,
-        narrative=NARRATIVE_RULES,
-        deai_style=STYLE_RULES,
-    )
-
     collected: list[str] = []
     from app.services.usage_tracker import usage_purpose
+    from app.services.chapter_text import count_draft_words
+
+    # 字数反馈发生在初稿生成中，不重写已生成段落。长章分块以避免单次输出截断。
+    part_count = (
+        min(16, max(3, math.ceil(target_words / 1400)))
+        if target_words and target_words >= 1000 else 2 if target_words else 1
+    )
+    messages = [{"role": "user", "content": user_content}]
+    requested_words = 0
 
     # 成本可视化：这是「写正文」，整章耗时最长的那一次调用（含内部重试与退避）
     with usage_purpose("draft"):
-        async for delta in stream_with_system(
-            [{"role": "user", "content": user_content}],
-            cfg,
-            system_prompt=system,
-            timeout=300,
-            # max_tokens 沿用 LONG_FORM_MAX_TOKENS 占位：章节目标字数可达 20000 字，按中文
-            # 1~2 token/字估算需 ~20000-40000 token，收紧到 16384 会截断长章，故不动。
-            max_tokens=LONG_FORM_MAX_TOKENS,
-            # 正文是散文，不需要推理：实测同模型同提示同字数，开思考 51.6s / 关思考 12.0s（4.3×），
-            # 文本质量相当（关掉后动作+对话更干脆）。端点不允许关思考时会自动降级为
-            # 「省略参数 + 限定预算」——见 text_model._apply_thinking_policy。
-            disable_reasoning=True,
-        ):
-            collected.append(delta)
-            if on_chunk:
-                on_chunk(delta)
+        for part_index in range(part_count):
+            current = "\n\n".join(collected)
+            written = count_draft_words(current)
+            remaining_parts = part_count - part_index
+            remaining = max(80, (target_words or 0) - written)
+            # 用本章已经观察到的偏长/偏短比例校准下一段请求，避免各段误差相加。
+            scale = max(0.8, min(1.6, written / requested_words)) if requested_words else 1.0
+            part_target = max(80, round(remaining / remaining_parts / scale))
+            if target_words:
+                final = remaining_parts == 1
+                task = (
+                    "完成节拍卡中尚未完成的本章落点和结尾；不要新开场景或写下一章。"
+                    if final else
+                    "按本章因果链继续展开尚未写到的行动、阻碍与选择；"
+                    "这次不要完成章末钩子，不提前耗尽后面的情节。"
+                )
+                step = re.search(rf"写作推进{part_index + 1}[：:]([^\n]+)", beats) if part_count == 3 else None
+                if step:
+                    task += f"本次推进任务：{step.group(1).strip()}。"
+                messages.append({"role": "user", "content": (
+                    f"【连续初稿 {part_index + 1}/{part_count}】程序已计数 {written} 字，"
+                    f"整章目标 {target_words} 字；本次只新增约 {part_target} 字"
+                    f"（{max(40, part_target - 70)}~{part_target + 70} 字，含标点和空白）。\n"
+                    f"{task}承接刚才最后一句，不复述、不重新开篇、不输出小标题或阶段说明。"
+                    "每次停在完整自然段末。此前正文保持原样，只输出新增正文。"
+                )})
+            chunks: list[str] = []
+            part_system = _WRITER_SYSTEM.format(
+                min_words=max(40, part_target - 70) if target_words else min_words,
+                max_words=part_target + 70 if target_words else max_words,
+                narrative="" if (style_layer or style_profile or style_note) else NARRATIVE_RULES,
+                deai_style="" if (style_layer or style_profile or style_note) else STYLE_RULES,
+            )
+            if collected and on_chunk:
+                on_chunk("\n\n")
+            async for delta in stream_with_system(
+                messages,
+                cfg,
+                system_prompt=part_system,
+                timeout=300,
+                first_token_timeout=180,
+                max_tokens=min(LONG_FORM_MAX_TOKENS, max(2048, part_target * 3 + 800))
+                if target_words else LONG_FORM_MAX_TOKENS,
+                disable_reasoning=True,
+            ):
+                chunks.append(delta)
+                if on_chunk:
+                    on_chunk(delta)
+            part = _strip_code_fence("".join(chunks))
+            if not part.strip():
+                from app.exceptions import UpstreamError
 
-    raw_body = _strip_code_fence("".join(collected))
+                raise UpstreamError("章节分段生成返回空内容，未提交不完整初稿")
+            collected.append(part)
+            requested_words += part_target
+            logger.info(
+                "连续初稿[%s] 段=%d/%d 请求=%d 实际=%d 累计=%d 校准=%.2f",
+                chapter_title, part_index + 1, part_count, part_target,
+                count_draft_words(part), count_draft_words("\n\n".join(collected)), scale,
+            )
+            messages.append({"role": "assistant", "content": part})
+
+    raw_body = _strip_code_fence("\n\n".join(collected))
 
     if not run_quality_gate:
         return raw_body
@@ -717,6 +1142,9 @@ async def stream_chapter_body(
             cfg, raw_body,
             chapter_title=chapter_title,
             target=target_words,
+            chapter_summary=chapter_summary,
+            style_layer=style_layer or style_profile or style_note,
+            continuity_context=anchors,
         )
         _log_quality(chapter_title, qreport)
         return gated_body

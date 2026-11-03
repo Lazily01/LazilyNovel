@@ -8,7 +8,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Flame, X } from 'lucide-react';
-import { fetchMarketBook, type BookDetail, type RankBook } from '../../lib/api/market';
+import {
+  fetchMarketBook,
+  type BookDetail,
+  type MarketPlatform,
+  type RankBook,
+} from '../../lib/api/market';
 import { Spinner } from './loading';
 import AppModal from '../shared/AppModal';
 import '../home/v2/home-v2.css';
@@ -25,6 +30,7 @@ function coverClass(bookId: string): string {
 
 interface Props {
   bookId: string;
+  platform?: MarketPlatform;
   /** 榜单行数据（类别/字数/热度/状态/最新章），预览头部展示用 */
   meta?: RankBook;
   /** 已抓取的书数据（拆解页复用），有则不再初始请求 */
@@ -34,7 +40,14 @@ interface Props {
   onBenchmark: (book: BookDetail) => void;
 }
 
-export default function BookPreviewModal({ bookId, meta, initialBook, onClose, onBenchmark }: Props) {
+export default function BookPreviewModal({
+  bookId,
+  platform = 'qimao',
+  meta,
+  initialBook,
+  onClose,
+  onBenchmark,
+}: Props) {
   const [book, setBook] = useState<BookDetail | null>(initialBook ?? null);
   const [chapters, setChapters] = useState(initialBook?.chapters.length ?? 3);
   const [tab, setTab] = useState<'intro' | 'text'>('intro');
@@ -52,7 +65,7 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
       if (!silent) setLoading(true);
       else setSwitching(true);
       try {
-        const res = await fetchMarketBook(bookId, n);
+        const res = await fetchMarketBook(bookId, n, platform);
         if (token !== loadRef.current) return;
         setBook(res);
         setChapters(n);
@@ -68,7 +81,7 @@ export default function BookPreviewModal({ bookId, meta, initialBook, onClose, o
         }
       }
     },
-    [bookId],
+    [bookId, platform],
   );
 
   useEffect(() => {

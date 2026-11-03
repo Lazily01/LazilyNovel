@@ -21,10 +21,11 @@ describe('BookPreviewModal', () => {
   });
   it('keeps a readable cached book when fetching more chapters fails', async () => {
     vi.mocked(fetchMarketBook).mockRejectedValue(new Error('读取中断'));
-    render(<BookPreviewModal bookId={book.book_id} initialBook={book} onClose={vi.fn()} onBenchmark={vi.fn()} />);
+    render(<BookPreviewModal bookId={book.book_id} platform="qidian" initialBook={book} onClose={vi.fn()} onBenchmark={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: '正文' }));
     await userEvent.click(screen.getByRole('button', { name: '前5章' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('读取中断');
+    expect(fetchMarketBook).toHaveBeenCalledWith(book.book_id, 5, 'qidian');
     expect(screen.getByText('现有缓存正文')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '重新获取' })).toBeEnabled();
   });

@@ -1,31 +1,35 @@
-"""七猫市场扫榜服务：调用 node 抓取脚本（纯 HTTP + 无头浏览器后备），输出结构化数据。
+"""市场扫榜服务：按平台调用 node 抓取脚本，输出统一榜单与书籍结构。
 
-脚本是 qimao-novel-scraper skill 的产品化移植（backend/scripts/qimao_scrape.mjs），
-WAF 绕过（curl → cookie 快路径 → 无头浏览器）在脚本里封装。
+七猫继续使用 qimao_scrape.mjs；番茄、起点使用 platform_scrape.mjs。
 服务层只负责：子进程调度、超时、结果解析、**日级缓存**。
 
-缓存策略（避免触发七猫风控）：
+缓存策略（避免频繁请求目标站）：
 - 内存 dict 快速命中 + 磁盘 JSON 持久化（重启不丢）
-- TTL 24 小时：同一榜单一天最多实抓一次
+- TTL 24 小时：同一平台/榜单一天最多实抓一次
 - force=True 时绕过缓存（前端「重新扫榜」按钮）
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shutil
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
+from app.core.config import settings
 from app.core.logging import get_logger
 from app.exceptions import UpstreamError
 
 logger = get_logger("services.market")
 
 _SCRIPT = Path(__file__).resolve().parent.parent.parent / "scripts" / "qimao_scrape.mjs"
+_PLATFORM_SCRIPT = Path(__file__).resolve().parent.parent.parent / "scripts" / "platform_scrape.mjs"
 _CACHE_FILE = Path(__file__).resolve().parent.parent.parent / "var" / "market_cache.json"
-_UA_TIMEOUT = 120  # 单次抓取最长等待（含浏览器后备）
+_UA_TIMEOUT = 120  # 单次抓取最长等待（含浏览器后备/分页）
+_PLATFORMS = {"qimao": "七猫", "fanqie": "番茄", "qidian": "起点"}
 
 _CACHE_TTL = 24 * 3600  # 日级缓存：一天最多实抓一次
 _LOCK = threading.Lock()
@@ -121,37 +125,113 @@ def _valid_book(value: Any) -> bool:
     )
 
 
-async def _run_script(*args: str) -> Any:
+def _is_executable(path: Path) -> bool:
+    try:
+        return path.is_file() and os.access(path, os.X_OK)
+    except OSError:
+        return False
+
+
+def _fallback_node_binaries() -> list[Path]:
+    home = Path.home()
+    candidates = [
+        Path("/opt/homebrew/bin/node"),
+        Path("/usr/local/bin/node"),
+        home / ".easycode-user/tools/node/bin/node",
+        home / ".volta/bin/node",
+        home / ".asdf/shims/node",
+        home / ".local/bin/node",
+    ]
+    candidates.extend(sorted(home.glob(".nvm/versions/node/*/bin/node"), reverse=True))
+    return candidates
+
+
+def _resolve_node_binary() -> str:
+    """定位 Node：显式配置优先，其次 PATH，最后探测常见安装位置。"""
+    configured = settings.lazily_node_bin.strip()
+    if configured:
+        path = Path(configured).expanduser()
+        if _is_executable(path):
+            return str(path)
+        raise UpstreamError(
+            f"LAZILY_NODE_BIN 指向的 Node 不可执行：{path}；"
+            "请改成有效的 node 绝对路径后重启后端"
+        )
+
+    discovered = shutil.which("node")
+    if discovered:
+        return discovered
+
+    for path in _fallback_node_binaries():
+        if _is_executable(path):
+            return str(path)
+
+    raise UpstreamError(
+        "找不到 Node 可执行文件，扫榜无法运行；"
+        "请在 backend/.env 配置 LAZILY_NODE_BIN=/opt/homebrew/bin/node 后重启后端"
+    )
+
+
+def _node_subprocess_env(node_bin: str) -> dict[str, str]:
+    """让抓取脚本内部调用的 `node` 也能命中同一个可执行文件。"""
+    env = os.environ.copy()
+    node_dir = str(Path(node_bin).parent)
+    current_path = env.get("PATH", "")
+    env["PATH"] = f"{node_dir}{os.pathsep}{current_path}" if current_path else node_dir
+    return env
+
+
+async def _run_node_script(script: Path, label: str, *args: str) -> Any:
     """运行 node 脚本并解析其 stdout JSON。非零退出 → UpstreamError。"""
+    node_bin = _resolve_node_binary()
     try:
         proc = await asyncio.create_subprocess_exec(
-            "node", str(_SCRIPT), *args,
+            node_bin, str(script), *args,
+            env=_node_subprocess_env(node_bin),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
     except FileNotFoundError as exc:
-        raise UpstreamError("本机未安装 node，无法执行扫榜脚本") from exc
+        raise UpstreamError(f"Node 可执行文件不可用：{node_bin}") from exc
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=_UA_TIMEOUT)
     except TimeoutError as exc:
         proc.kill()
-        raise UpstreamError("扫榜超时（七猫响应慢），请稍后重试") from exc
+        raise UpstreamError(f"{label}响应超时，请稍后重试") from exc
     if proc.returncode != 0:
         detail = stderr.decode("utf-8", errors="replace").strip()[-500:]
-        logger.warning("qimao script failed: %s", detail)
-        raise UpstreamError(f"七猫抓取失败：{detail or '未知错误'}")
+        logger.warning("%s scraper failed: %s", label, detail)
+        raise UpstreamError(f"{label}抓取失败：{detail or '未知错误'}")
     try:
         return json.loads(stdout.decode("utf-8"))
     except json.JSONDecodeError as exc:
-        raise UpstreamError("七猫返回数据解析失败") from exc
+        raise UpstreamError(f"{label}返回数据解析失败") from exc
+
+
+async def _run_script(*args: str) -> Any:
+    """兼容既有七猫调用与测试替身。"""
+    return await _run_node_script(_SCRIPT, "七猫", *args)
+
+
+async def _run_platform_script(platform: str, command: str, *args: str) -> Any:
+    label = _PLATFORMS[platform]
+    return await _run_node_script(
+        _PLATFORM_SCRIPT,
+        label,
+        command,
+        f"--platform={platform}",
+        *args,
+    )
 
 
 async def fetch_rank(
-    *, sex: str = "boy", type_: str = "new", time_: str = "date", top: int = 20,
-    force: bool = False,
+    *, platform: str = "qimao", sex: str = "boy", type_: str = "new", time_: str = "date",
+    top: int = 20, category: str = "", force: bool = False,
 ) -> dict[str, Any]:
     """抓榜单。缓存 key 含全部参数；force 绕过缓存读，但仍走同一把锁防并发。"""
-    key = f"rank:{sex}:{type_}:{time_}:{top}"
+    if platform not in _PLATFORMS:
+        raise UpstreamError(f"不支持的平台：{platform}")
+    key = f"rank:v3:{platform}:{sex}:{type_}:{time_}:{top}:{category or 'all'}"
     lock = _get_fetch_lock(key)
     await lock.acquire()
     try:
@@ -160,18 +240,58 @@ async def fetch_rank(
             cached = _cache_get(key)
             if cached is not None and _valid_rank(cached):
                 return cached
-        result = await _run_script("rank", f"--sex={sex}", f"--type={type_}", f"--time={time_}", f"--top={top}", "--json")
+        if platform == "qimao":
+            fetch_top = 50 if category else top
+            result = await _run_script(
+                "rank", f"--sex={sex}", f"--type={type_}", f"--time={time_}",
+                f"--top={fetch_top}", "--json",
+            )
+            all_books = result.get("books") or []
+            names = []
+            for book in all_books:
+                name = str(book.get("category1") or "").strip()
+                if name and name not in names:
+                    names.append(name)
+            for book in all_books:
+                book["metric_label"] = "热度"
+            if category:
+                result = {
+                    **result,
+                    "books": [
+                        {**book, "rank": index + 1}
+                        for index, book in enumerate(
+                            book for book in all_books if book.get("category1") == category
+                        )
+                    ][:top],
+                }
+            result["categories"] = [{"id": name, "name": name} for name in names]
+            result["active_category"] = category
+            result["supports_all"] = True
+        else:
+            result = await _run_platform_script(
+                platform,
+                "rank",
+                f"--sex={sex}",
+                f"--type={type_}",
+                f"--time={time_}",
+                f"--top={top}",
+                *([f"--category={category}"] if category else []),
+            )
         if not _valid_rank(result):
-            raise UpstreamError("七猫榜单为空或格式异常，请稍后重新扫榜")
+            raise UpstreamError(f"{_PLATFORMS[platform]}榜单为空或格式异常，请稍后重新扫榜")
         _cache_put(key, result)
         return result
     finally:
         lock.release()
 
 
-async def fetch_book(book_id: str, *, chapters: int = 3, force: bool = False) -> dict[str, Any]:
+async def fetch_book(
+    book_id: str, *, platform: str = "qimao", chapters: int = 3, force: bool = False,
+) -> dict[str, Any]:
     """抓书详情 + 前 N 章原文（供预览与拆解）。force 仍走同一把锁防并发。"""
-    key = f"book:{book_id}:{chapters}"
+    if platform not in _PLATFORMS:
+        raise UpstreamError(f"不支持的平台：{platform}")
+    key = f"book:{platform}:{book_id}:{chapters}"
     lock = _get_fetch_lock(key)
     await lock.acquire()
     try:
@@ -179,9 +299,17 @@ async def fetch_book(book_id: str, *, chapters: int = 3, force: bool = False) ->
             cached = _cache_get(key)
             if cached is not None and _valid_book(cached):
                 return cached
-        result = await _run_script("book", book_id, f"--chapters={chapters}", "--json")
+        if platform == "qimao":
+            result = await _run_script("book", book_id, f"--chapters={chapters}", "--json")
+        else:
+            result = await _run_platform_script(
+                platform,
+                "book",
+                book_id,
+                f"--chapters={chapters}",
+            )
         if not _valid_book(result):
-            raise UpstreamError("七猫书籍正文抓取不完整，请稍后重试或更换标杆书")
+            raise UpstreamError(f"{_PLATFORMS[platform]}书籍正文抓取不完整，请稍后重试或更换标杆书")
         _cache_put(key, result)
         return result
     finally:

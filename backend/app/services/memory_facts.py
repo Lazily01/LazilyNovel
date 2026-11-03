@@ -1842,6 +1842,156 @@ async def sync_chapter_facts(
     return "started", f"task={task_id}"
 
 
+async def ensure_chapter_facts_ready(
+    story_id: int,
+    chapter_number: int,
+    *,
+    timeout_seconds: int = 180,
+    poll_seconds: float = 5.0,
+) -> tuple[bool, str]:
+    """批量写作检查点：等当前章事实同步完成后再写下一章。
+
+    短篇仍沿用轻量模式，不强制抽取。长篇/短剧超时只阻止继续推进，不回滚已落正文。
+    """
+    if is_short_story(story_id):
+        return True, "short-story-skip"
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + max(1, timeout_seconds)
+    last_detail = "等待事实同步"
+    while loop.time() < deadline:
+        action, detail = await sync_chapter_facts(
+            story_id, chapter_number, allow_defer=False,
+        )
+        last_detail = f"{action}:{detail}"
+        if action in ("skip_unchanged", "skip_blank"):
+            return True, detail
+        if action in ("skip_missing", "failed"):
+            return False, detail
+        await asyncio.sleep(max(0.5, poll_seconds))
+    return False, f"事实同步超时：{last_detail}"
+
+
+async def sync_chapter_range_facts(
+    story_id: int,
+    chapter_start: int,
+    chapter_end: int,
+    *,
+    timeout_seconds: int = 600,
+    poll_seconds: float = 5.0,
+) -> tuple[bool, str]:
+    """按检查点抽取一段尚未同步的章节，减少逐章启动任务的开销。"""
+    if is_short_story(story_id):
+        return True, "short-story-skip"
+    if chapter_start > chapter_end:
+        return True, "empty-range"
+
+    active = await get_active_extraction(story_id)
+    if active:
+        return False, f"已有分析任务在运行（{active.get('task_id')}）"
+
+    from shared.models.chapter import FACTS_SYNC_PENDING_HASH, Chapter
+    from app.core.database import SessionLocal
+    from sqlalchemy import select
+    from app.services.chapter_text import is_blank_chapter
+
+    with SessionLocal() as db:
+        rows = db.execute(
+            select(Chapter)
+            .where(
+                Chapter.story_id == story_id,
+                Chapter.chapter_number >= chapter_start,
+                Chapter.chapter_number <= chapter_end,
+            )
+            .order_by(Chapter.chapter_number)
+        ).scalars().all()
+        pending = [
+            row for row in rows
+            if not is_blank_chapter(row.novel_content)
+            and (
+                row.facts_task_id is None
+                or row.facts_content_hash == FACTS_SYNC_PENDING_HASH
+            )
+        ]
+        targets = [row.chapter_number for row in pending]
+        contents = {row.chapter_number: row.novel_content or "" for row in pending}
+    if not targets:
+        return True, "already-synced"
+
+    task_id, error = await start_fact_extraction(
+        story_id,
+        chapter_start=min(targets),
+        chapter_end=max(targets),
+        force=True,
+        target_chapters=targets,
+        deep_review=False,
+    )
+    if not task_id:
+        return False, error or "未启动事实抽取任务"
+
+    for chapter_number in targets:
+        _write_chapter_sync_state(
+            story_id,
+            chapter_number,
+            content_hash=_chapter_facts_hash(contents[chapter_number]),
+            task_id=task_id,
+            expected_content=contents[chapter_number],
+        )
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + max(1, timeout_seconds)
+    last_status = "pending"
+    while loop.time() < deadline:
+        task = await get_extraction_task(task_id)
+        last_status = str((task or {}).get("status") or "pending")
+        if last_status == "completed":
+            return True, f"task={task_id} {last_status}"
+        if last_status == "completed_with_errors":
+            uncovered: list[int] = []
+            for chapter_number in targets:
+                covered = await _extraction_covers_chapter(
+                    story_id,
+                    task_id,
+                    chapter_number,
+                    _chapter_facts_hash(contents[chapter_number]),
+                )
+                if not covered:
+                    uncovered.append(chapter_number)
+                    _write_chapter_sync_state(
+                        story_id,
+                        chapter_number,
+                        content_hash=FACTS_SYNC_PENDING_HASH,
+                        task_id=None,
+                        expected_content=contents[chapter_number],
+                    )
+            if not uncovered:
+                return True, f"task={task_id} completed_with_errors（各章覆盖已核对）"
+            return False, (
+                f"task={task_id} 完成但有未覆盖章节："
+                + "、".join(str(number) for number in uncovered)
+            )
+        if last_status in ("failed", "cancelled"):
+            for chapter_number in targets:
+                _write_chapter_sync_state(
+                    story_id,
+                    chapter_number,
+                    content_hash=FACTS_SYNC_PENDING_HASH,
+                    task_id=None,
+                    expected_content=contents[chapter_number],
+                )
+            return False, f"task={task_id} {last_status}"
+        await asyncio.sleep(max(0.5, poll_seconds))
+    for chapter_number in targets:
+        _write_chapter_sync_state(
+            story_id,
+            chapter_number,
+            content_hash=FACTS_SYNC_PENDING_HASH,
+            task_id=None,
+            expected_content=contents[chapter_number],
+        )
+    return False, f"task={task_id} 超时（{last_status}）"
+
+
 async def recover_interrupted_fact_syncs() -> int:
     """Resume only tracked chapters left unsynced by an interrupted process."""
     from sqlalchemy import String, and_, cast, or_

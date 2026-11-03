@@ -1,0 +1,27 @@
+{
+  "id": "hongguo",
+  "name": "红果短剧",
+  "forms": [
+    "script"
+  ],
+  "paywall": "free",
+  "params": {
+    "episode_minutes": [
+      1,
+      3
+    ],
+    "opening_conflict_seconds": 3,
+    "scene_max_seconds": 90,
+    "dialogue_ratio": [
+      0.8,
+      1.0
+    ],
+    "episode_end": "cliffhanger",
+    "opening": "第一句台词就抛冲突，禁止任何环境铺垫",
+    "notes": [
+      "单集 1-3 分钟，一集一个冲突推进",
+      "每集结尾必须是卡点"
+    ]
+  },
+  "source": "白梦写作官方模板（竞品研究/白梦_百书熔炉_资料包/04_白梦官方34个风格与流程模板.md）"
+}

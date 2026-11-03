@@ -41,8 +41,11 @@ interface Props {
   novelId: string
   type: EntityModalTarget["type"]
   name: string
+  initialTab?: EntityTab
   onClose: () => void
 }
+
+type EntityTab = "bio" | "rel" | "tl" | "items"
 
 const REL_LABEL: Record<string, { text: string; color: string }> = {
   family: { text: "血亲", color: "#8a5a32" },
@@ -131,7 +134,7 @@ interface RelNode {
   color: string
 }
 
-export default function EntityModal({ novelId, type, name, onClose }: Props) {
+export default function EntityModal({ novelId, type, name, initialTab = "bio", onClose }: Props) {
   const navigate = useNavigate()
   const [current, setCurrent] = useState(name)
   const [currentType, setCurrentType] = useState<EntityModalTarget["type"]>(type)
@@ -139,7 +142,7 @@ export default function EntityModal({ novelId, type, name, onClose }: Props) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [entries, setEntries] = useState<{ name: string; category: string; definition: string }[]>([])
-  const [tab, setTab] = useState<"bio" | "rel" | "tl" | "items">("bio")
+  const [tab, setTab] = useState<EntityTab>(initialTab)
   const [apExpanded, setApExpanded] = useState(false)
   const [tlExpanded, setTlExpanded] = useState(false)
   const [itemsExpanded, setItemsExpanded] = useState(false)

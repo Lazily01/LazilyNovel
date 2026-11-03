@@ -11,7 +11,6 @@ import {
   LayoutDashboard,
   Loader2,
   RefreshCw,
-  Sparkles,
   TrendingUp,
   Waves,
   X,
@@ -173,7 +172,7 @@ export default function OverviewPage() {
             disabled={extracting}
             className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-60"
           >
-            {extracting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+            {extracting && <Loader2 className="h-3 w-3 animate-spin" />}
             {extracting ? '生成中…' : '生成拆解报告'}
           </button>
         </div>

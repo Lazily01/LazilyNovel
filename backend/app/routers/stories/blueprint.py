@@ -30,6 +30,196 @@ class BlueprintIn(_BM):
     base_version: int | None = None
 
 
+class StoryBibleIn(_BM):
+    """故事圣经全量保存请求。creation_contract 由服务端维护 ID。"""
+
+    bible: dict
+
+
+def _story_contract_volumes(story: Story, db: Session) -> list[dict]:
+    """优先从现有蓝图恢复卷章 ID；旧书再从 plots 恢复。"""
+    from app.services.creation_contract import volumes_from_blueprint, volumes_from_outline_nodes
+    from app.services.outline_service import parse_outline
+
+    bp = blueprint_service.get_story_blueprint(db, story.id) or {}
+    volumes = volumes_from_blueprint(bp)
+    if volumes:
+        return volumes
+    return volumes_from_outline_nodes(parse_outline(story.plots))
+
+
+def _project_contract_to_blueprint(
+    story: Story,
+    db: Session,
+    bible: dict,
+    *,
+    force: bool = False,
+) -> None:
+    """把故事圣经契约投影到蓝图；不覆盖蓝图独有章纲/节拍。"""
+    from app.services.blueprint_service import (
+        blueprint_from_materials,
+        get_story_blueprint,
+        save_story_blueprint,
+    )
+
+    bp = get_story_blueprint(db, story.id)
+    if bp is None:
+        return
+    contract = bible.get("creation_contract") or {}
+    if not force and bp.get("story_ref") == contract.get("contract_id"):
+        return
+    target_words = bible.get("word_count")
+    volumes = _story_contract_volumes(story, db)
+    projected = blueprint_from_materials(
+        bible,
+        volumes,
+        [],
+        length_type=story.length_type or "long",
+        target_words=int(target_words) if isinstance(target_words, (int, float)) else None,
+        genre=story.genre or "",
+    )
+    bp["full_story"] = projected.get("full_story") or ""
+    bp["story_ref"] = projected.get("story_ref") or ""
+    bp.setdefault("spec", {})["profile_id"] = projected.get("spec", {}).get("profile_id") or ""
+    old_by_id = {
+        str(c.get("character_id")): c
+        for c in (bp.get("characters_state") or [])
+        if isinstance(c, dict) and c.get("character_id")
+    }
+    old_by_name = {
+        str(c.get("name")): c
+        for c in (bp.get("characters_state") or [])
+        if isinstance(c, dict) and c.get("name")
+    }
+    new_chars = []
+    for c in projected.get("characters_state") or []:
+        old = old_by_id.pop(str(c.get("character_id")), None)
+        if old is not None:
+            old_by_name.pop(str(c.get("name")), None)
+        else:
+            old = old_by_name.pop(str(c.get("name")), None) or {}
+        if old.get("state") and not c.get("state"):
+            c["state"] = old["state"]
+        new_chars.append(c)
+    # 抽取出来的未知人物仍保留在蓝图里；有契约身份的卡片优先。
+    extras = list({id(c): c for c in [*old_by_id.values(), *old_by_name.values()]}.values())
+    bp["characters_state"] = new_chars + extras
+    bp["foreshadowing"] = projected.get("foreshadowing") or []
+
+    # 只补稳定 ID，不把已有蓝图章节里的 story/节拍替换成简化投影。
+    def merge_ids(target: dict, source: dict) -> None:
+        if not isinstance(target, dict) or not isinstance(source, dict):
+            return
+        if source.get("volume_id"):
+            target["volume_id"] = source["volume_id"]
+        source_chapters = {
+            str(c.get("number") or c.get("chapter_id")): c
+            for c in (source.get("chapters") or [])
+            if isinstance(c, dict)
+        }
+        for chapter in target.get("chapters") or []:
+            if not isinstance(chapter, dict):
+                continue
+            found = source_chapters.get(str(chapter.get("number") or chapter.get("chapter_id")))
+            if found:
+                if found.get("chapter_id"):
+                    chapter["chapter_id"] = found["chapter_id"]
+                if found.get("beat_ids"):
+                    chapter["beat_ids"] = found["beat_ids"]
+
+    for target_act, source_act in zip(bp.get("acts") or [], projected.get("acts") or []):
+        if not isinstance(target_act, dict) or not isinstance(source_act, dict):
+            continue
+        if source_act.get("volume_id"):
+            target_act["volume_id"] = source_act["volume_id"]
+        source_volumes = {
+            str(v.get("name") or ""): v
+            for v in (source_act.get("volumes") or [])
+            if isinstance(v, dict)
+        }
+        for target_vol in target_act.get("volumes") or []:
+            if not isinstance(target_vol, dict):
+                continue
+            source_vol = source_volumes.get(str(target_vol.get("name") or ""))
+            if source_vol:
+                merge_ids(target_vol, source_vol)
+        merge_ids(target_act, source_act)
+    save_story_blueprint(db, story.id, bp)
+
+
+def _ensure_story_contract(story: Story, db: Session) -> dict:
+    """老书读故事圣经时惰性补契约；已有 ID 不重新生成。"""
+    from app.services.creation_contract import attach_creation_contract, normalize_creation_contract
+    from app.services.creation_profiles import PROFILES
+
+    bible = story_service.get_story_bible(db, story.id) or {}
+    if not isinstance(bible, dict):
+        bible = {}
+    profile = PROFILES.get(story.length_type or "long") or PROFILES["long"]
+    if not isinstance(bible.get("creation_contract"), dict):
+        bible = attach_creation_contract(
+            bible, _story_contract_volumes(story, db), profile=profile,
+        )
+        story_service.save_story_bible(db, story.id, bible)
+        _project_contract_to_blueprint(story, db, bible, force=True)
+        db.commit()
+    else:
+        # 老书可能已有契约但缺少后来新增的字段；原地归一化，ID 不变。
+        contract_changed = False
+        normalized = normalize_creation_contract(
+            bible,
+            _story_contract_volumes(story, db),
+            profile=profile,
+            existing=bible.get("creation_contract"),
+        )
+        if normalized != bible.get("creation_contract"):
+            bible["creation_contract"] = normalized
+            if normalized.get("full_story") and not bible.get("full_story"):
+                bible["full_story"] = normalized["full_story"]
+            story_service.save_story_bible(db, story.id, bible)
+            contract_changed = True
+        # 蓝图仍可能是旧投影（没有 ID）；只补一次，不每次读都加版本。
+        _project_contract_to_blueprint(story, db, bible, force=contract_changed)
+        db.commit()
+    return bible
+
+
+@router.get("/{story_id}/story-bible")
+def get_story_bible_endpoint(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """故事圣经 + 建书契约。前端规划页以这里为唯一人物卡/完整故事源。"""
+    bible = _ensure_story_contract(story, db)
+    return {
+        "bible": bible,
+        "contract": bible.get("creation_contract") or {},
+    }
+
+
+@router.put("/{story_id}/story-bible")
+def save_story_bible_endpoint(
+    body: StoryBibleIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """保存故事圣经并同步蓝图的契约投影（不覆盖蓝图里的章节正文规划）。"""
+    from app.exceptions import BadRequest
+    from app.services.creation_contract import attach_creation_contract
+    from app.services.creation_profiles import PROFILES
+    if not isinstance(body.bible, dict):
+        raise BadRequest("bible 必须是对象")
+    existing = story_service.get_story_bible(db, story.id) or {}
+    merged = {**existing, **body.bible}
+    profile = PROFILES.get(story.length_type or "long") or PROFILES["long"]
+    volumes = _story_contract_volumes(story, db)
+    merged = attach_creation_contract(merged, volumes, profile=profile)
+    story_service.save_story_bible(db, story.id, merged)
+    _project_contract_to_blueprint(story, db, merged, force=True)
+    db.commit()
+    return {"ok": True, "bible": merged, "contract": merged.get("creation_contract") or {}}
+
+
 @router.get("/{story_id}/blueprint")
 def get_blueprint(
     story: Story = Depends(get_owned_story),
@@ -132,20 +322,31 @@ def roll_blueprint_progress(
     """
     from app.services.blueprint_service import roll_blueprint
 
-    blueprint = blueprint_service.get_story_blueprint(db, story.id)
-    if blueprint is None:
-        return {"ok": True, "skipped": True}
-    base_version = int(blueprint.get("version") or 0)
-    before = deepcopy(blueprint)
-    rolled = roll_blueprint(db, story.id, blueprint)
-    if rolled == before:
-        return {"ok": True, "blueprint": rolled}
-    # 高频滚动：原地更新（不堆版本历史，历史由 absorb/generate/导入 保留）
-    blueprint_service.update_story_blueprint_inplace(
-        db, story.id, rolled, base_version=base_version,
-    )
-    db.commit()
-    return {"ok": True, "blueprint": rolled}
+    from app.exceptions import Conflict
+
+    # 建书后台补章/材料投影可能和打开弹窗时的滚动同时发生。滚动是可重算的
+    # 派生数据，遇到版本竞争应从最新蓝图重算，不能把一个 409 噪音丢给前端。
+    for attempt in range(3):
+        blueprint = blueprint_service.get_story_blueprint(db, story.id)
+        if blueprint is None:
+            return {"ok": True, "skipped": True}
+        base_version = int(blueprint.get("version") or 0)
+        before = deepcopy(blueprint)
+        rolled = roll_blueprint(db, story.id, blueprint)
+        if rolled == before:
+            return {"ok": True, "blueprint": rolled}
+        try:
+            # 高频滚动：原地更新（不堆版本历史，历史由 absorb/generate/导入 保留）
+            blueprint_service.update_story_blueprint_inplace(
+                db, story.id, rolled, base_version=base_version,
+            )
+            db.commit()
+            return {"ok": True, "blueprint": rolled}
+        except Conflict:
+            db.rollback()
+            if attempt == 2:
+                raise
+    return {"ok": True, "skipped": True}
 
 
 @router.post("/{story_id}/blueprint/absorb")

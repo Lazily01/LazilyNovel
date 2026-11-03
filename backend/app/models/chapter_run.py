@@ -16,7 +16,7 @@ from app.core.database import Base
 class ChapterRun(Base):
     """一次正文生成/落库的完整运行记录。
 
-    budget 是**每章**的持久预算（检查/修订/重写/LLM 调用），不是每轮 prompt 的
+    budget 是**每章**的持久预算（检查/修订/重写），不是每轮 prompt 的
     临时计数；进程重启后仍能阻止同一章继续超预算。stages 记录
     canon/draft/deterministic/semantic/commit 的真实结果，供 UI 和事后审计。
     """

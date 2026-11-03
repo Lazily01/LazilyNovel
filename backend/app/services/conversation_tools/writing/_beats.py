@@ -24,6 +24,7 @@ async def _get_or_generate_beats(
     from app.services.chapter_writer import generate_chapter_beats
 
     prompt_fields = ("title", "summary", "style_note", "prev_ending", "genre", "audience", "anchors")
+    target_words = info.get("target_words")
     author_request = (getattr(ctx.deps, "user_message", "") or "").strip()
     previous_source = info.get("prev_source_excerpt") or ""
     key = (
@@ -33,6 +34,8 @@ async def _get_or_generate_beats(
         tuple(info[field] for field in prompt_fields),
         author_request,
         previous_source,
+        target_words,
+        info.get("style_layer") or info.get("style_profile") or info.get("style_note") or "",
     )
     item = _BEATS_CACHE.get(key)
     if item and _time.monotonic() - item[0] < _BEATS_TTL:
@@ -50,6 +53,8 @@ async def _get_or_generate_beats(
             genre=info["genre"],
             audience=info["audience"],
             anchors=info["anchors"],
+            target_words=target_words,
+            style_requirements=info.get("style_layer") or info.get("style_profile") or info.get("style_note") or "",
         )
     except Exception as exc:
         logger.warning("节拍卡生成失败，降级直写: %s", exc)

@@ -11,7 +11,7 @@ from shared.text_stats import count_content_words
 from pydantic_ai import RunContext
 
 from app.core.logging import get_logger
-from app.exceptions import AppError, BadRequest, UpstreamError
+from app.exceptions import AppError, BadRequest, Conflict, UpstreamError
 from app.models.task_model import TASK_REVISE
 
 from ..deps import _ConvDeps
@@ -62,9 +62,11 @@ async def revise_chapter(
         raise BadRequest("请提供修改意见")
     run_id: str | None = None
     try:
-        from app.services.chapter_writer import revise_with_feedback
+        from app.services.chapter_writer import patch_chapter_body
 
         with SessionLocal() as db:
+            story = db.get(Story, ctx.deps.story_id)
+            story_length_type = story.length_type if story else ""
             chapter = (
                 db.query(Chapter)
                 .filter(
@@ -83,6 +85,16 @@ async def revise_chapter(
 
         from ._context import _load_chapter_context
         info = await _load_chapter_context(ctx, chapter_number)
+        from app.services.chapter_quality_controller import (
+            evaluate_chapter_quality,
+            judge_author_edit,
+        )
+
+        before_snapshot = evaluate_chapter_quality(
+            old,
+            contract=info.get("contract"),
+            hero=info.get("protagonist_name", ""),
+        )
         run_id = chapter_run.start_run(
             ctx.deps.story_id, chapter_number, intent="revise",
             canon_version=info.get("canon_version"),
@@ -108,21 +120,97 @@ async def revise_chapter(
             logger.warning("文风基准获取失败（不影响修订）: %s", exc)
 
         explicit_target = _requested_word_target(ctx.deps.user_message)
+        edit_target = explicit_target or info.get("target_words")
         chapter_run.record_stage(run_id, "draft", "started", {"feedback": feedback[:200]})
-        revised = await revise_with_feedback(
-            cfg, old, feedback, chapter_title=title, style_baseline=style_baseline,
-            continuity_context=continuity_context,
-            author_request=(getattr(ctx.deps, "user_message", "") or "").strip(),
-            target_words=explicit_target,
-        )
+        quality_note = ""
+        if story_length_type == "script":
+            from app.services.script_writer import (
+                load_script_outline,
+                revise_episode_with_quality,
+            )
+
+            with SessionLocal() as db4:
+                outline = load_script_outline(db4, ctx.deps.story_id)
+            if not outline:
+                raise UpstreamError("短剧大纲不存在，无法修订本集")
+            revised, report, improved = await revise_episode_with_quality(
+                cfg,
+                outline,
+                chapter_number,
+                old,
+                feedback,
+                anchors=continuity_context,
+                style_layer=info.get("style_layer", ""),
+            )
+            if not improved:
+                raise UpstreamError("修订稿未通过剧本格式/质量复检，已保留原稿")
+            gates = report.get("gates") or []
+            passed = sum(1 for gate in gates if gate.get("ok"))
+            quality_note = f"；剧本质量门 {passed}/{len(gates)}"
+        else:
+            patch = await patch_chapter_body(
+                cfg,
+                old,
+                [feedback],
+                chapter_title=title,
+                style_baseline=style_baseline,
+                continuity_context=continuity_context,
+                author_request=(getattr(ctx.deps, "user_message", "") or "").strip(),
+                    target_words=edit_target,
+                style_layer=info.get("style_layer", ""),
+            )
+            if patch.error:
+                raise UpstreamError(f"定向改稿失败：{patch.error}；已保留原稿")
+            revised = patch.text
+            quality_note += f"；定向补丁 {patch.operations} 段"
         if revised == old or len(revised) < 200:
             raise UpstreamError("修订失败：生成内容无效")
-        _hard_length_gate(ctx.deps, chapter_number, revised, explicit_target)
+
+        with SessionLocal() as db_current:
+            current = (
+                db_current.query(Chapter)
+                .filter(
+                    Chapter.story_id == ctx.deps.story_id,
+                    Chapter.chapter_number == chapter_number,
+                )
+                .first()
+            )
+            if (current.content_version if current else 0) != content_version:
+                raise Conflict(
+                    "这一章在改稿期间已被修改，修订稿未覆盖新稿",
+                    detail={"current_version": current.content_version if current else 0},
+                )
+
+        if story_length_type != "script":
+            _hard_length_gate(ctx.deps, chapter_number, revised, edit_target)
+            candidate_snapshot = evaluate_chapter_quality(
+                revised,
+                contract=info.get("contract"),
+                hero=info.get("protagonist_name", ""),
+            )
+            decision = judge_author_edit(before_snapshot, candidate_snapshot)
+            if not decision.accepted:
+                regressions = "、".join(decision.regressions[:5])
+                raise UpstreamError(
+                    "修订稿未通过质量回归"
+                    + (f"（{decision.reason}：{regressions}）" if regressions else f"（{decision.reason}）")
+                    + "，已保留原稿"
+                )
+            quality_note += (
+                f"；保留原段落 {decision.preserved_ratio:.0%}"
+                + (f"，文风漂移 {decision.style_drift:.3f}" if decision.style_drift is not None else "")
+            )
         chapter_run.record_stage(run_id, "draft", "ok", {"chars": len(revised)})
 
         try:
+            if story_length_type == "script":
+                from app.services.script_writer import script_text_to_html
+
+                revised_html = script_text_to_html(revised)
+            else:
+                revised_html = _content_to_html(revised)
             _commit_chapter_html(
-                ctx, chapter_number, _content_to_html(revised),
+                ctx, chapter_number, revised_html,
                 expected_content_version=content_version,
                 expected_previous_content_version=info.get("prev_content_version"),
             )
@@ -171,7 +259,9 @@ async def revise_chapter(
         sync_note = ("事实同步已排入后台，尚未确认完成。" if ctx.deps.auto_sync
                      else "本轮未启用自动事实同步。")
         chapter_run.finish_run(run_id, "succeeded")
-        return (f"已基于上稿修订第{chapter_number}章《{title}》（{count_content_words(_content_to_html(revised))} 字{drift_note}）。"
+        unit = "集" if story_length_type == "script" else "章"
+        return (f"已基于上稿修订第{chapter_number}{unit}《{title}》（{count_content_words(_content_to_html(revised))} 字"
+                f"{quality_note}{drift_note}）。"
                 + sync_note)
     except (RuntimeError, AppError) as exc:
         if run_id:

@@ -10,6 +10,7 @@ import re
 from app.services.deai_rules import build_flavor_pattern, build_template_pattern
 from app.services.text_model import TextModelConfig, complete_chat
 from app.utils.llm_json import LLMJSONParseError, parse_llm_json
+from app.services.chapter_text import count_draft_words
 
 DIMENSIONS = ("pace", "hook", "dialogue", "tension", "deviation")
 
@@ -274,6 +275,7 @@ def check_chapter_quality_items(
     """
     text = html_to_plain(html)
     metrics = inspect_text(text, hero)
+    metrics["word_count"] = count_draft_words(html)
     items: list[QualityItem] = []
     if target is not None:
         count = int(metrics["word_count"])

@@ -122,6 +122,7 @@
 .bp-modal-card .fs-live { color: var(--c-brand); }
 .bp-modal-card .fs-pending { color: var(--c-warning); }
 .bp-modal-card .fs-seed { color: var(--c-text); }
+.bp-modal-card .fs-seed small, .bp-modal-card .fs-plan small { display: block; margin-top: 2px; font-size: 10px; line-height: 1.5; color: var(--c-text-mute); }
 .bp-modal-card .fs-ch { color: var(--c-text-mute); }
 .bp-modal-card .fs-plan { font-size: 11px; line-height: 1.6; color: var(--c-text-mute); }
 
@@ -131,6 +132,25 @@
 .bp-modal-card .mystery { display: flex; gap: 10px; font-size: 13px; line-height: 1.8; color: var(--c-text-soft); }
 .bp-modal-card .mystery .idx { flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--c-border-strong); color: var(--c-text-mute); font-size: 11px; display: grid; place-items: center; margin-top: 2px; }
 .bp-modal-card .mystery .plan { color: var(--c-text-mute); font-size: 11.5px; }
+
+/* 完整故事 / 人物卡：先读故事，再展开细节 */
+.bp-modal-card .bp-full-story { max-width: 72ch; padding: 4px 2px 8px; }
+.bp-modal-card .bp-full-story p { margin: 0 0 14px; font-family: var(--font-display); font-size: 14px; line-height: 2; letter-spacing: .015em; color: var(--c-text); }
+.bp-modal-card .bp-mainline { display: grid; gap: 8px; margin-top: 16px; padding: 14px 16px; border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface-soft); }
+.bp-modal-card .bp-mainline div, .bp-modal-card .bp-story-premise { display: grid; grid-template-columns: 44px 1fr; gap: 10px; font-size: 12.5px; line-height: 1.8; color: var(--c-text-soft); }
+.bp-modal-card .bp-mainline b, .bp-modal-card .bp-story-premise b { color: var(--c-text-mute); font-size: 11px; font-weight: 600; letter-spacing: .06em; }
+.bp-modal-card .bp-story-premise { margin-top: 12px; padding: 0 2px; }
+.bp-modal-card .bp-character-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.bp-modal-card .bp-character-card { min-width: 0; padding: 14px 15px; border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface); }
+.bp-modal-card .bp-character-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.bp-modal-card .bp-character-head b { font-family: var(--font-display); font-size: 15px; color: var(--c-text); }
+.bp-modal-card .bp-character-head span { font-size: 10.5px; color: var(--c-text-mute); }
+.bp-modal-card .bp-character-head em { margin-left: auto; padding: 1px 7px; border-radius: 999px; background: var(--c-surface-soft); color: var(--c-text-mute); font-size: 10px; font-style: normal; }
+.bp-modal-card .bp-character-alias { margin-top: 5px; font-size: 11px; color: var(--c-text-mute); }
+.bp-modal-card .bp-character-profile { display: grid; gap: 6px; margin-top: 11px; }
+.bp-modal-card .bp-character-profile div { display: grid; grid-template-columns: 34px 1fr; gap: 8px; font-size: 12px; line-height: 1.7; color: var(--c-text-soft); }
+.bp-modal-card .bp-character-profile b { color: var(--c-text-mute); font-size: 10.5px; font-weight: 600; }
+.bp-modal-card .bp-character-state { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--c-border); font-size: 11.5px; line-height: 1.7; color: var(--c-text-mute); }
 
 /* 规则 */
 .bp-modal-card .rules { display: flex; flex-direction: column; gap: 6px; }

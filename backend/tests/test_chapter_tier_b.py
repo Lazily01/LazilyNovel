@@ -4,7 +4,7 @@
 - 触发与**章号取模无关**：卷末高潮章（如第 20 章）要查，平庸的第 5/10 章不查；
 - 硬伤优先：机械自检还剩硬伤时必须查（这一条比关键章更早命中）；
 - 作者明确要求最高优先；
-- 预算共用：机械修订闭环 + 语义修复花的是同一个计数器，通常 2 次，只有字数持续改善可到 3 次。
+- 预算共用：机械修订闭环 + 语义修复花的是同一个计数器，默认 1 次，只有字数持续改善可到 2 次。
 """
 from __future__ import annotations
 
@@ -47,6 +47,7 @@ def test_author_request_wins() -> None:
 
 def test_author_intent_detection() -> None:
     assert author_asked_for_check("写完帮我检查一下前后有没有矛盾") is True
+    assert author_asked_for_check("写10章，写完检测每章的硬性项") is True
     assert author_asked_for_check("本章要写得更紧凑") is False
     assert author_asked_for_check("") is False
     assert author_asked_for_check(None) is False
@@ -64,17 +65,15 @@ def test_explicit_continuity_requests_trigger_review_on_an_ordinary_chapter() ->
 
 def test_budget_shares_counter_between_mechanical_loop_and_semantic_repair() -> None:
     b = ChapterBudget()
-    assert [b.take_repair() for _ in range(3)] == [True, True, False]
+    assert [b.take_repair() for _ in range(3)] == [True, False, False]
     assert b.repair_calls == MAX_LLM_REPAIR_CALLS_PER_CHAPTER
     assert b.can_repair() is False
 
 
-def test_budget_allows_one_extra_only_for_progressive_length_repair() -> None:
+def test_progressive_length_flag_does_not_unlock_extra_automatic_rounds() -> None:
     b = ChapterBudget()
     assert b.take_repair() is True
-    assert b.take_repair() is True
     assert b.take_repair() is False
-    assert b.take_repair(progressive_length=True) is True
     assert b.take_repair(progressive_length=True) is False
     assert b.can_repair() is False
 
@@ -89,7 +88,6 @@ def test_budget_allows_only_one_semantic_check_per_chapter() -> None:
 def test_exhausted_note_only_when_budget_used_up() -> None:
     b = ChapterBudget()
     assert b.exhausted_note() == ""
-    b.take_repair()
     b.take_repair()
     note = b.exhausted_note()
     assert "预算已用满" in note and "修这一章" in note

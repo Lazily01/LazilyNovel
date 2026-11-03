@@ -7,6 +7,8 @@ import type { Story } from './stories';
 
 // ─── 类型 ──────────────────────────────────────────────
 
+export type MarketPlatform = 'qimao' | 'fanqie' | 'qidian';
+
 export interface RankBook {
   rank: number;
   title: string;
@@ -19,14 +21,25 @@ export interface RankBook {
   latest_chapter: string;
   book_id: string;
   intro: string;
+  /** 当前榜单指标名，例如热度、在读、月票。平台未公开时为“—”。 */
+  metric_label?: string;
   /** 七猫封面图 URL，旧缓存可能为空。 */
   cover?: string;
+}
+
+export interface RankCategory {
+  id: string;
+  name: string;
 }
 
 export interface RankResponse {
   label: string;
   date: string;
   books: RankBook[];
+  categories?: RankCategory[];
+  active_category?: string;
+  /** 平台是否提供真正的全站榜；番茄必须先选分类。 */
+  supports_all?: boolean;
 }
 
 export interface BookChapterText {
@@ -36,6 +49,8 @@ export interface BookChapterText {
 }
 
 export interface BookDetail {
+  /** 抓取来源；旧存档没有该字段时按七猫处理。 */
+  platform?: MarketPlatform;
   title: string;
   author: string;
   book_id: string;
@@ -80,17 +95,26 @@ export interface CandidatesResponse {
 // ─── 接口 ──────────────────────────────────────────────
 
 export function fetchMarketRank(params: {
+  platform: MarketPlatform;
   sex: string;
   type: string;
   time: string;
   top: number;
+  category?: string;
   force?: boolean;
 }): Promise<RankResponse> {
   return request('/api/market/rank', { query: params, timeoutMs: 150_000 });
 }
 
-export function fetchMarketBook(bookId: string, chapters = 3): Promise<BookDetail> {
-  return request(`/api/market/book/${bookId}`, { query: { chapters }, timeoutMs: 120_000 });
+export function fetchMarketBook(
+  bookId: string,
+  chapters = 3,
+  platform: MarketPlatform = 'qimao',
+): Promise<BookDetail> {
+  return request(`/api/market/book/${bookId}`, {
+    query: { chapters, platform },
+    timeoutMs: 120_000,
+  });
 }
 
 /** 提交标杆书拆解（后台任务）：立即返回 task_id，结果在任务 result.dissection。 */

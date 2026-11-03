@@ -1,7 +1,7 @@
 /**
  * 实验室「实验台」：新想法在这里试，活下来的毕业进主馆，死掉的撤下。
  *
- * 世界观实验：大纲规划 / 文风指纹 / 场景库 —— 分析引擎的试验场，
+ * 世界观实验：作品大纲 / 文风指纹 / 场景库 —— 分析引擎的试验场，
  * 在世界观壳（/world/:id）内打开，不复制页面。
  * 样式层：lab-v2.css（token 对齐 index.css 的暖石纸张体系）。
  *
@@ -62,8 +62,8 @@ export default function LabPage({ onOpenWorldExp }: Props) {
   const items: LabItem[] = [
     {
       key: 'chapmap',
-      name: '大纲规划',
-      desc: '全书大纲：规划结构对照写作进度，哪卷缺戏一眼看清。',
+      name: '作品大纲',
+      desc: '作品大纲：规划结构对照写作进度，哪卷缺戏一眼看清。',
       meta: '卷级目标 · 章节节拍 · 伏笔埋收',
       icon: LayoutGrid,
       ready: false,

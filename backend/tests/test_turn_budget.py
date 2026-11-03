@@ -111,6 +111,8 @@ def test_approximate_word_target_ignores_quoted_or_previous_prose_counts():
     from app.services.conversation_tools.writing._guard import _requested_word_target
 
     assert _requested_word_target("请写第3章，约1800字。") == 1800
+    assert _requested_word_target("写10章，每章1800到2200个中文字。") == 2000
+    assert _requested_word_target("请写第3章，1800～2200字。") == 2000
     assert _requested_word_target("请写第3章，上一章原文约2800字。") is None
     assert _requested_word_target('请写第3章，角色说“约2800字”。') is None
     assert _requested_word_target("请写第3章，1800字左右。") == 1800

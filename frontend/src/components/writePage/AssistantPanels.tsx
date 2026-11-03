@@ -8,7 +8,7 @@
  */
 import { Fragment, useEffect } from 'react';
 import {
-  BrainCircuit,
+  BookMarked,
   CheckCircle2,
   Loader2,
   MessageCircle,
@@ -90,7 +90,7 @@ export function TopBar({
         {aiBusy && (
           <button
             onClick={onAbortAI}
-            title="停止 AI 生成"
+            title="停止生成"
             className="wp2-stop"
           >
             <StopCircle size={12} /> 停止
@@ -183,19 +183,28 @@ export function RightAssistant({
         </div>
       </div>
 
-      <div className="wp2-tabs" role="tablist" aria-label="懒懒页面">
+      <div
+        className="wp2-tabs"
+        role="tablist"
+        aria-label="懒懒页面"
+        data-active-tab={activeTab === 'chat' ? 'chat' : 'analysis'}
+      >
         <TabBtn active={activeTab === 'chat'} onClick={() => { setActiveTab('chat'); setActivePanel(null); }}>
           <MessageCircle size={14} /> 对话
         </TabBtn>
         <TabBtn active={activeTab === 'analysis' && !activePanel} onClick={() => { setActiveTab('analysis'); setActivePanel(null); }}>
-          <BrainCircuit size={14} /> 作品记忆
+          <BookMarked size={14} /> 作品记忆
         </TabBtn>
       </div>
 
       {/* 内容区 */}
-      <div className="flex-1 min-h-0">
+      <div className="wp2-tab-content flex-1 min-h-0">
         {/* 记忆 Tab：扁平信息流 */}
-        <div hidden={activeTab !== 'analysis'} className="h-full">
+        <div
+          className={`wp2-tab-panel h-full${activeTab === 'analysis' && !activePanel ? ' on' : ''}`}
+          data-tab="analysis"
+          aria-hidden={activeTab !== 'analysis' || Boolean(activePanel)}
+        >
           <MemoryDashboard
             storyId={session.storyId}
             chapterId={session.currentChapterId ?? null}
@@ -210,7 +219,11 @@ export function RightAssistant({
         </div>
 
         {/* 对话 Tab：始终挂载，不中断流式 */}
-        <div hidden={activeTab !== 'chat'} className="h-full">
+        <div
+          className={`wp2-tab-panel h-full${activeTab === 'chat' ? ' on' : ''}`}
+          data-tab="chat"
+          aria-hidden={activeTab !== 'chat'}
+        >
           <AssistantChatPanel
             storyId={session.storyId}
             pendingQuote={pendingAskQuote ?? null}
@@ -223,7 +236,6 @@ export function RightAssistant({
             onWriteStart={actions.onWriteStart}
             onWriteDelta={actions.onWriteDelta}
             onWriteEnd={actions.onWriteEnd}
-            onOpenWorkflow={actions.onOpenWorkflow}
             currentStyleTemplateId={session.currentStyleTemplateId}
             onStyleTemplateChanged={actions.onStyleTemplateChanged}
           />

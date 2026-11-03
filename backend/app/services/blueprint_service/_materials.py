@@ -23,7 +23,7 @@ _BLUEPRINT_PARSE_SYSTEM = """你是网文创作蓝图整理专家。作者会粘
 JSON 结构（全部输出）：
 {
   "version": 1,
-  "length_type": "long",
+  "length_type": "long|medium|short|script",
   "spec": {"genre": "题材", "total_chapters": 总章数, "target_words": 单章目标字数, "pov": "视角", "core_experience": "核心体验一句话"},
   "premise": "一句话主线",
   "mysteries": ["长线谜团，逐条"],
@@ -48,6 +48,7 @@ JSON 结构（全部输出）：
 }
 
 规则：
+0. medium 中篇使用单层 chapters 平铺，不要生成 volumes；short/script 同属平铺形态
 1. 只有卷级大纲的（「第X卷」标题+章节列表），填入对应 act 的 chapters
 2. 卷章大纲里如果每章带一句话剧情/梗概，必须写进对应 chapter 的 story；没有的话 story 给空，等后续补齐
 3. 有「二十卷长线规划」表的，每卷一行填 act（theme/opponents/cost/climax 从表取）

@@ -280,6 +280,53 @@ export function useChapterSwitch({
     debouncedSave(chapterId, html);
   }, [debouncedSave]);
 
+  /** 手动立即保存：与自动保存共用草稿、串行化和乐观锁，不走浏览器原生页面保存。 */
+  const saveNow = useCallback(async (): Promise<boolean> => {
+    if (hasAIEditorPreview?.()) {
+      toast.info('AI 正在写入本章，暂时不能手动保存');
+      return false;
+    }
+    const editor = editorRef.current;
+    if (!editor) return false;
+
+    const chapterId = editorContentChapterIdRef.current;
+    const html = editor.getHTML();
+    debouncedSave.cancel();
+
+    const last = lastPersistedRef.current;
+    if (last?.chapterId === chapterId && last.html === html && last.status === 'saved') {
+      onSaveStateChange?.('saved');
+      toast.success('已保存');
+      return true;
+    }
+
+    touchedChaptersRef.current.add(chapterId);
+    onSaveStateChange?.('saving');
+    try {
+      await persist(chapterId, html);
+      if (!isLatestContent(chapterId, html)) return false;
+      onDraftChange?.(chapterId, html);
+      setChapters((prev) => prev.map((c) => (c.id === chapterId ? { ...c, novel_content: html } : c)));
+      onSaveStateChange?.('saved');
+      toast.success('已保存');
+      return true;
+    } catch (error) {
+      handleSaveError(chapterId, html, error, '保存失败');
+      return false;
+    }
+  }, [
+    debouncedSave,
+    editorRef,
+    editorContentChapterIdRef,
+    hasAIEditorPreview,
+    handleSaveError,
+    isLatestContent,
+    onDraftChange,
+    onSaveStateChange,
+    persist,
+    setChapters,
+  ]);
+
   // ── 页面消失 / 卸载时立即保存 ──
   // 不串行化、不等防抖：页面正在销毁，必须立刻以 keepalive 发出。
   const flushOnExit = useCallback(() => {
@@ -373,5 +420,5 @@ export function useChapterSwitch({
 
   const switchChapter = useCallback((chapterId: number) => performSwitchRef.current(chapterId), []);
 
-  return { debouncedSave, restoreDraft, switchChapter };
+  return { debouncedSave, restoreDraft, switchChapter, saveNow };
 }

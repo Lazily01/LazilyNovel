@@ -3,7 +3,7 @@
  * 光标所在段落相关的角色 / 伏笔 / 事实，静默出现在记忆 Tab 顶部。
  * 无结果且非加载中时折叠为不渲染（不打扰）。
  */
-import { Link2, Loader2, Sparkles, UserRound, Zap } from 'lucide-react';
+import { Link2, Loader2, UserRound, Zap } from 'lucide-react';
 import type { RecallResult } from './useWritingRecall';
 
 interface Props {
@@ -25,7 +25,6 @@ export default function RecallPanel({ recall, loading, onOpenCharacter, onOpenFo
   return (
     <div className="rounded-2xl border border-emerald-200/70 bg-emerald-50/40 px-3.5 py-3">
       <div className="flex items-center gap-1.5 mb-2">
-        <Sparkles size={11} className="text-emerald-600 shrink-0" />
         <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
           当前写作 · 相关记忆
         </span>

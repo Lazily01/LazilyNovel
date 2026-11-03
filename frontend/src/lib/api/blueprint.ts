@@ -8,17 +8,21 @@ export interface BlueprintSpec {
   target_words?: number;
   pov?: string;
   core_experience?: string;
+  profile_id?: string;
 }
 
 export interface BlueprintChapter {
+  chapter_id?: string;
   number?: number;
   name?: string;
   summary?: string;
   /** 「这章要讲什么故事」LLM 生成后缓存 */
   story?: string;
+  beat_ids?: string[];
 }
 
 export interface BlueprintVolume {
+  volume_id?: string;
   name?: string;
   range?: [number, number];
   goal?: string;
@@ -29,6 +33,7 @@ export interface BlueprintVolume {
 
 export interface BlueprintAct {
   name?: string;
+  volume_id?: string;
   range?: [number, number];
   line?: string;
   theme?: string;
@@ -41,11 +46,19 @@ export interface BlueprintAct {
 }
 
 export interface BlueprintForeshadowing {
+  foreshadow_id?: string;
   seed?: string;
+  scope?: string;
   setup_chapter?: number | null;
+  setup_chapter_id?: string;
+  echo_chapters?: number[];
+  echo_chapter_ids?: string[];
   payoff?: string;
   payoff_chapter?: number | null;
-  status?: 'unset' | 'pending' | 'live' | 'active' | 'resolved';
+  payoff_chapter_id?: string;
+  owner?: string;
+  owner_character_id?: string;
+  status?: 'unset' | 'planned' | 'pending' | 'live' | 'active' | 'dormant' | 'resolved' | 'dropped';
 }
 
 export interface BlueprintProgress {
@@ -74,15 +87,25 @@ export interface BlueprintBeat {
 
 export interface Blueprint {
   version?: number;
-  length_type?: 'long' | 'short' | 'script';
+  length_type?: 'long' | 'medium' | 'short' | 'script';
   spec?: BlueprintSpec;
   premise?: string;
+  full_story?: string;
+  story_ref?: string;
   mysteries?: string[];
   rules?: string[];
   acts?: BlueprintAct[];
   beats?: BlueprintBeat[];
   foreshadowing?: BlueprintForeshadowing[];
-  characters_state?: { name?: string; state?: string }[];
+  characters_state?: {
+    character_id?: string;
+    name?: string;
+    role?: string;
+    role_type?: string;
+    aliases?: string[];
+    state?: string;
+    status?: string;
+  }[];
   aliases?: Record<string, string[]>;
   ability_state?: { ability?: string; limit?: string; cost?: string; status?: string }[];
   progress?: BlueprintProgress;
@@ -93,7 +116,7 @@ export interface Blueprint {
 export interface BlueprintResponse {
   blueprint: Blueprint;
   total_words: number;
-  length_type: 'long' | 'short' | 'script';
+  length_type: 'long' | 'medium' | 'short' | 'script';
 }
 
 export function getBlueprint(storyId: number): Promise<BlueprintResponse> {

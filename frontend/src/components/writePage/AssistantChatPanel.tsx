@@ -9,38 +9,41 @@
  * 结构：本文件只保留对话列表/会话切换/渲染编排；发送流（SSE）、
  * 消息气泡、大纲弹窗、输入栏已拆到 ./assistant/ 子模块。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowUpRight,
+  ArrowDown,
   Check,
   ChevronDown,
+  FileText,
   FilePlus,
-  ListTree,
+  History,
   Loader2,
+  PenLine,
+  Plus,
   Quote,
   ShieldCheck,
-  Target,
+  Trash2,
   Undo2,
+  Users,
   X,
-  Layers,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { errorMessage } from '../../lib/errors';
 import {
   listConversations,
+  createConversation,
+  deleteConversation,
   getConversation,
   type ConversationSummary,
   type ConversationMessage,
 } from '../../lib/api/conversations';
-import { listChapters, type Chapter } from '../../lib/api/chapters';
-import { getOutline, type OutlineNode } from '../../lib/api/outlines';
+import { listChapters } from '../../lib/api/chapters';
 import StyleTemplateModal from './StyleTemplateModal';
 import ComposerBar from './assistant/ComposerBar';
 import MessageBubble from './assistant/MessageBubble';
-import OutlineModal from './assistant/OutlineModal';
 import { useChatSend } from './assistant/useChatSend';
-import { toolLabel, QUOTE_PREVIEW_MAX } from './assistant/utils';
+import { shortTitle, toolLabel, QUOTE_PREVIEW_MAX } from './assistant/utils';
 import type { AiWriteInfo, ChatQuote } from './assistant/types';
 
 // 对外契约：WritePage / AssistantPanels 的既有导入路径不变
@@ -79,12 +82,23 @@ interface Props {
   onWriteStart?: (chapterNumber: number | null) => void;
   onWriteDelta?: (text: string) => void;
   onWriteEnd?: (reload?: boolean) => void;
-  /** 跳转到创作工作流（大纲弹窗里的「去工作流编辑」按钮） */
-  onOpenWorkflow?: () => void;
   /** 当前作品已应用的风格模板 id（null=默认规则） */
   currentStyleTemplateId?: number | null;
   /** 风格模板应用完成（选中/取消）后通知父级 */
   onStyleTemplateChanged?: (templateId: number | null) => void;
+}
+
+function conversationGroupLabel(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '更早';
+  const today = new Date();
+  const localToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const localDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const days = Math.floor((localToday.getTime() - localDate.getTime()) / 86_400_000);
+  if (days <= 0) return '今天';
+  if (days === 1) return '昨天';
+  if (days < 7) return '近 7 天';
+  return '更早';
 }
 
 export default function AssistantChatPanel({
@@ -99,26 +113,35 @@ export default function AssistantChatPanel({
   onWriteStart,
   onWriteDelta,
   onWriteEnd,
-  onOpenWorkflow,
   currentStyleTemplateId,
   onStyleTemplateChanged,
 }: Props) {
-  const [, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
+  const [convListOpen, setConvListOpen] = useState(false);
+  const [creatingConversation, setCreatingConversation] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingConversationId, setDeletingConversationId] = useState<number | null>(null);
   const [resumeNonce, setResumeNonce] = useState(0);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [input, setInput] = useState('');
   const [activeQuote, setActiveQuote] = useState<ChatQuote | null>(null);
   const [loading, setLoading] = useState(true);
-  // 大纲弹窗
-  const [outlineOpen, setOutlineOpen] = useState(false);
+  const activeTitle = conversations.find((conversation) => conversation.id === activeConvId)?.title ?? '新对话';
+  const groupedConversations = useMemo(() => {
+    const groups = new Map<string, ConversationSummary[]>();
+    for (const conversation of conversations) {
+      const label = conversationGroupLabel(conversation.updated_at);
+      const rows = groups.get(label) ?? [];
+      rows.push(conversation);
+      groups.set(label, rows);
+    }
+    return [...groups.entries()];
+  }, [conversations]);
   // 工具过程折叠行展开状态 / 报告全文展开
   const [traceOpen, setTraceOpen] = useState(false);
   const [traceReportFull, setTraceReportFull] = useState<Record<number, boolean>>({});
-  const [outlineData, setOutlineData] = useState<{
-    nodes: OutlineNode[];
-    chapters: Chapter[];
-  } | null>(null);
+  const [showScrollDown, setShowScrollDown] = useState(false);
   // 风格模板弹窗
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   // 当前风格模板名（选中后按钮展示）；挂载时若已有应用的模板，拉一次名字补上
@@ -143,6 +166,7 @@ export default function AssistantChatPanel({
   const lastQuoteRef = useRef<number | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const convMenuRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const storyIdRef = useRef(storyId);
   storyIdRef.current = storyId;
@@ -211,10 +235,54 @@ export default function AssistantChatPanel({
       setActiveConvId(detail.id);
       setMessages(detail.messages);
       setResumeNonce((value) => value + 1);
+      setConvListOpen(false);
     } catch (err) {
       toast.error(errorMessage(err, '加载对话失败'));
     }
   }, []);
+
+  const handleNewConversation = useCallback(async () => {
+    if (creatingConversation || sending) return;
+    setCreatingConversation(true);
+    try {
+      const conv = await createConversation(storyId);
+      resetChat();
+      setConversations((prev) => [conv, ...prev.filter((item) => item.id !== conv.id)]);
+      setActiveConvId(conv.id);
+      setMessages([]);
+      setConvListOpen(false);
+      setInput('');
+      queueMicrotask(() => inputRef.current?.focus());
+    } catch (err) {
+      toast.error(errorMessage(err, '新建对话失败'));
+    } finally {
+      setCreatingConversation(false);
+    }
+  }, [creatingConversation, resetChat, sending, storyId]);
+
+  const handleDeleteConversation = useCallback(async (conversationId: number) => {
+    if (deletingConversationId !== null) return;
+    setDeletingConversationId(conversationId);
+    try {
+      await deleteConversation(conversationId);
+      const remaining = conversations.filter((conversation) => conversation.id !== conversationId);
+      setConversations(remaining);
+      setConfirmDeleteId(null);
+      if (activeConvId === conversationId) {
+        resetChat();
+        setActiveConvId(null);
+        setMessages([]);
+        if (remaining.length > 0) {
+          await openConversation(remaining[0].id);
+        }
+      }
+      toast.success('对话已删除');
+    } catch (err) {
+      toast.error(errorMessage(err, '删除对话失败'));
+    } finally {
+      setDeletingConversationId(null);
+    }
+  }, [activeConvId, conversations, deletingConversationId, openConversation, resetChat]);
 
   // 加载会话列表 + 自动打开最近一个
   const loadConversations = useCallback(async (openLatest: boolean) => {
@@ -240,6 +308,7 @@ export default function AssistantChatPanel({
     setMessages([]);
     setActiveConvId(null);
     setActiveQuote(null);
+    setConvListOpen(false);
     lastQuoteRef.current = null;
     void loadConversations(!autoSendRef.current);
 
@@ -252,6 +321,30 @@ export default function AssistantChatPanel({
     // 消息内容更新不应重新附着；只在会话/故事切换或主动重开时运行。
   }, [activeConvId, loading, resumeNonce, storyId]);
 
+  useEffect(() => {
+    if (!convListOpen) return;
+    const closeForPointer = (event: PointerEvent) => {
+      if (!convMenuRef.current?.contains(event.target as Node)) setConvListOpen(false);
+    };
+    const closeForEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setConvListOpen(false);
+    };
+    document.addEventListener('pointerdown', closeForPointer);
+    document.addEventListener('keydown', closeForEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeForPointer);
+      document.removeEventListener('keydown', closeForEscape);
+    };
+  }, [convListOpen]);
+
+  useEffect(() => {
+    if (!convListOpen) setConfirmDeleteId(null);
+  }, [convListOpen]);
+
+  useEffect(() => {
+    if (sending) setConvListOpen(false);
+  }, [sending]);
+
   // 接收来自 SelectionAIBubble 的"询问"事件（capturedAt 去重）
   useEffect(() => {
     if (!pendingQuote) return;
@@ -263,10 +356,41 @@ export default function AssistantChatPanel({
   }, [pendingQuote, onQuoteConsumed]);
 
   // 自动滚到底
+  useLayoutEffect(() => {
+    const el = scrollerRef.current;
+    if (el && stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+      setShowScrollDown(false);
+    }
+  }, [messages, sending]);
+
+  // 流式 Markdown 和工具状态会在字符更新后再次改变布局；观察内容树，
+  // 在下一帧跟随底部，避免只在 messages 变化时滚动造成的中途跳动。
   useEffect(() => {
     const el = scrollerRef.current;
-    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [messages, sending]);
+    if (!el) return;
+    let frame: number | null = null;
+    const followBottom = () => {
+      if (!stickToBottomRef.current || frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        if (!stickToBottomRef.current) return;
+        el.scrollTop = el.scrollHeight;
+      });
+    };
+
+    const mutation = new MutationObserver(followBottom);
+    mutation.observe(el, { childList: true, subtree: true, characterData: true });
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(followBottom);
+    resize?.observe(el);
+    for (const child of el.children) resize?.observe(child);
+
+    return () => {
+      mutation.disconnect();
+      resize?.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, []);
 
   // AI 向导落地：会话列表加载完成后自动发送首条消息（新建会话 + 驱动对话写第1章）
   // 之后的章节由作者在对话里手动指挥（“生成第二章”“继续写”等），不自动接力。
@@ -334,32 +458,101 @@ export default function AssistantChatPanel({
   const handleScrollerScroll = () => {
     const el = scrollerRef.current;
     if (!el) return;
-    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickToBottomRef.current = distance < 48;
+    setShowScrollDown(distance > 120);
   };
 
-  // 打开大纲弹窗（大纲树 + 每章已写/未写状态）
-  const openOutline = async () => {
-    try {
-      const [o, chs] = await Promise.all([getOutline(storyId), listChapters(storyId)]);
-      setOutlineData({ nodes: o.nodes, chapters: chs });
-      setOutlineOpen(true);
-    } catch {
-      toast.error('大纲加载失败');
-    }
+  const scrollToBottom = () => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    stickToBottomRef.current = true;
+    setShowScrollDown(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="relative flex h-full min-h-0 flex-col">
       <div className="wp2-chat-context">
         <span>{currentChapterNumber != null ? `当前章节：第 ${currentChapterNumber} 章` : '当前作品对话'}</span>
-        <button
-          onClick={() => void openOutline()}
-          title="查看作品大纲"
-          className="wp2-chat-context-action"
-        >
-          <ListTree size={13} />
-          作品大纲
-        </button>
+        <div className="wp2-chat-conversations" ref={convMenuRef}>
+          <button
+            type="button"
+            className="wp2-conv-trigger"
+            aria-haspopup="menu"
+            aria-expanded={convListOpen}
+            disabled={sending || creatingConversation}
+            title="历史对话：切换当前作品的对话"
+            onClick={() => setConvListOpen((open) => !open)}
+          >
+            <History size={12} />
+            <span className="wp2-conv-label">{shortTitle(activeTitle, 10)}</span>
+            <ChevronDown size={11} className={convListOpen ? 'rotate-180 transition-transform' : 'transition-transform'} />
+          </button>
+          <button
+            type="button"
+            className="wp2-conv-new"
+            disabled={sending || creatingConversation}
+            title="新对话"
+            aria-label="新对话"
+            onClick={() => void handleNewConversation()}
+          >
+            {creatingConversation ? <Loader2 size={12} className="animate-spin" /> : <Plus size={13} />}
+          </button>
+          {convListOpen && (
+            <div className="wp2-conv-menu" role="menu" aria-label="历史对话">
+              <div className="wp2-conv-menu-head">
+                <span>历史对话</span>
+                <span>{conversations.length}</span>
+              </div>
+              {conversations.length === 0 ? (
+                <div className="wp2-conv-empty">还没有历史对话</div>
+              ) : groupedConversations.map(([label, items]) => (
+                <div key={label} className="wp2-conv-group">
+                  <div className="wp2-conv-group-label">{label}</div>
+                  {items.map((conversation) => (
+                    <div
+                      key={conversation.id}
+                      className={`wp2-conv-row${conversation.id === activeConvId ? ' on' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="wp2-conv-select"
+                        onClick={() => void openConversation(conversation.id)}
+                      >
+                        <span className="wp2-conv-title" title={conversation.title || '新对话'}>
+                          {shortTitle(conversation.title, 18)}
+                        </span>
+                        <span className="wp2-conv-count">{conversation.message_count}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`wp2-conv-delete${confirmDeleteId === conversation.id ? ' confirm' : ''}`}
+                        title={confirmDeleteId === conversation.id ? '再点一次确认删除' : '删除对话'}
+                        aria-label={confirmDeleteId === conversation.id ? '确认删除对话' : `删除对话：${conversation.title || '新对话'}`}
+                        disabled={deletingConversationId === conversation.id}
+                        onClick={() => {
+                          if (confirmDeleteId === conversation.id) {
+                            void handleDeleteConversation(conversation.id);
+                          } else {
+                            setConfirmDeleteId(conversation.id);
+                          }
+                        }}
+                      >
+                        {deletingConversationId === conversation.id
+                          ? <Loader2 size={11} className="animate-spin" />
+                          : confirmDeleteId === conversation.id
+                            ? <span>确认</span>
+                            : <Trash2 size={11} />}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* 消息列表 */}
@@ -389,42 +582,39 @@ export default function AssistantChatPanel({
             <Loader2 size={16} className="animate-spin" />
           </div>
         ) : messages.length === 0 ? (
-          <div className="flex h-full min-h-[280px] flex-col justify-center px-1">
-            <div className="animate-prompt-in mb-5">
-              <img src="/icons/lazily-panda-brown-full.png" alt="" className="mb-3 ml-1 w-40 object-contain" />
-              <div className="font-display text-[18px] font-bold text-[var(--c-text)]">把稿子交给我，你去躺会儿</div>
-              <div className="mt-1.5 text-[11px] leading-5 text-[var(--c-text-mute)]">
+          <div className="wp2-chat-empty">
+            <div className="animate-prompt-in wp2-chat-empty-inner">
+              <img src="/icons/lazily-panda-brown-full.png" alt="" className="wp2-chat-empty-panda" />
+              <div className="wp2-chat-empty-title">把稿子交给我，你去躺会儿</div>
+              <div className="wp2-chat-empty-description">
                 可以讨论剧情，或选中正文提问{currentChapterNumber != null ? `。当前是第 ${currentChapterNumber} 章` : ''}。
               </div>
-            </div>
-            <div className="space-y-1">
-              {[
-                ...(currentChapterNumber != null
-                  ? [{ icon: FilePlus, text: '写下一章', delay: '0.06s', iconBg: 'bg-[var(--c-brand-faint)]', iconColor: 'text-[var(--c-brand)]', hot: true }]
-                  : []),
-                ...(currentChapterNumber != null
-                  ? [{ icon: Layers, text: '连写 3 章', delay: '0.10s', iconBg: 'bg-[var(--c-brand-faint)]', iconColor: 'text-[var(--c-brand)]', hot: false }]
-                  : []),
-                { icon: ShieldCheck, text: currentChapterNumber != null ? `自检第 ${currentChapterNumber} 章` : '自检最新一章', delay: '0.16s', iconBg: 'bg-[color-mix(in_srgb,var(--c-warning)_8%,var(--c-surface))]', iconColor: 'text-amber-600', hot: false },
-                { icon: Target, text: '这个章节的核心冲突是什么？', delay: '0.26s', iconBg: 'bg-sky-50', iconColor: 'text-sky-600', hot: false },
-              ].map(({ icon: Icon, text, delay, iconBg, iconColor, hot }) => (
+              <div className="wp2-chat-quick-actions" aria-label="快捷动作">
                 <button
-                  key={text}
                   type="button"
-                  onClick={() => void send(text)}
-                  style={{ animationDelay: delay }}
-                  className="wp2-sug group animate-prompt-in"
+                  className="wp2-chat-quick-action primary"
+                  onClick={() => void send('总结这一章的内容、主要冲突和结尾钩子。')}
                 >
-                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${iconBg}`}>
-                    <Icon size={13} className={iconColor} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    {text}
-                    {hot && <span className="ml-1.5 text-[9px] font-bold text-[var(--wp2-verm)]">Enter 直达</span>}
-                  </span>
-                  <ArrowUpRight size={13} className="shrink-0 text-[var(--c-text-mute)] transition group-hover:text-[var(--wp2-verm)]" />
+                  <FileText size={14} />
+                  总结本章
                 </button>
-              ))}
+                <button
+                  type="button"
+                  className="wp2-chat-quick-action"
+                  onClick={() => void send('梳理本章出场人物及其关系变化，指出需要注意的连续性。')}
+                >
+                  <Users size={14} />
+                  梳理人物
+                </button>
+                <button
+                  type="button"
+                  className="wp2-chat-quick-action"
+                  onClick={() => void send('从当前章节结尾继续写下一段，保持现有文风和人物状态。')}
+                >
+                  <PenLine size={14} />
+                  续写下一段
+                </button>
+              </div>
             </div>
           </div>
         ) : (
@@ -583,6 +773,18 @@ export default function AssistantChatPanel({
         )}
       </div>
 
+      {messages.length > 0 && (
+        <button
+          type="button"
+          className={`wp2-scroll-bottom${showScrollDown ? ' show' : ''}`}
+          aria-label="滚动到最新消息"
+          title="滚动到最新消息"
+          onClick={scrollToBottom}
+        >
+          <ArrowDown size={13} />
+        </button>
+      )}
+
       {/* 自动开写兜底：两次都没写出第 1 章正文时，给作者一条能自己走通的路 */}
       {autoWriteStuck && !sending && (
         <div className="mx-3 mb-2 flex shrink-0 items-start gap-2 rounded-lg border border-[var(--c-warn-line,#e6c07b)] bg-[var(--c-warn-faint,#fdf6e8)] px-3 py-2">
@@ -646,15 +848,6 @@ export default function AssistantChatPanel({
         onOpenStyle={() => setStyleModalOpen(true)}
         onKeyDown={onKeyDown}
       />
-
-      {/* 大纲弹窗：卷分组 + 章节号 + 已写/未写状态 */}
-      {outlineOpen && (
-        <OutlineModal
-          data={outlineData}
-          onClose={() => setOutlineOpen(false)}
-          onOpenWorkflow={onOpenWorkflow}
-        />
-      )}
 
       {/* 风格模板选择器（三栏目：公开/收藏/自定义） */}
       {styleModalOpen && (

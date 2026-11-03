@@ -161,7 +161,10 @@ async def test_background_bootstrap_records_book_level_usage(monkeypatch):
         assert sb.spawn_post_bootstrap(63001, 1, object(), bible=None, bp_volumes=[], length_type="short")
         assert len(captured) == 1
         await captured[0]
-        assert seeded == [("63001", {"protagonist": {"name": "秦岚"}})]
+        assert len(seeded) == 1
+        seeded_bible = seeded[0][1]
+        assert seeded_bible["protagonist"] == {"name": "秦岚"}
+        assert seeded_bible["creation_contract"]["characters"][0]["name"] == "秦岚"
         with database.SessionLocal() as db:
             row = db.scalar(select(UsageLog).where(UsageLog.provider == "test"))
             assert row is not None

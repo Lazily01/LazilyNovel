@@ -442,7 +442,8 @@ async def send_message(
         "回复结尾可提示「回复『继续』即可写下一章」。\n"
         "e2. **连写多章**（作者说「再写两章」「连写三章」「一路写下去」）：逐章调 write_chapter，"
         "章与章之间**不要重复取料**（大纲/角色/状态在写章工具内部已自带），"
-        "每章写完只在回复里一行带过。\n"
+        "每章写完只在回复里一行带过。若作者明确说「写10章」这类数量，批量执行器会直接"
+        "从当前进度顺序推进，单轮上限 10 章，失败章会停住并保留断点，不会跳过失败章。\n"
         "f. **自检已内置**：write_chapter 内部已跑机械检查（字数/模具句/感官密度，零 LLM）"
         "与关键章（第 1、5、10…章）的一致性检查，结果随工具返回、你如实转述即可。"
         "其中章纲词面覆盖、钩子等启发式信号只是待复核线索，不等于正文确实缺失；"
@@ -629,11 +630,13 @@ async def send_message(
 
     from app.services.conversation_tools import tools_for_message
     from app.services.conversation_tools.write_through import (
+        parse_write_through_count,
         parse_write_through_target,
         stream_write_through,
     )
 
     through_target = parse_write_through_target(body.content)
+    through_count = parse_write_through_count(body.content)
 
     agent = create_agent(
         cfg,
@@ -676,8 +679,8 @@ async def send_message(
                     user_message=body.content,
                 )
                 events = (
-                    stream_write_through(deps, through_target)
-                    if through_target is not None else stream_agent(
+                    stream_write_through(deps, through_target, count=through_count)
+                    if through_target is not None or through_count is not None else stream_agent(
                         agent,
                         body.content,
                         deps=deps,
@@ -820,7 +823,7 @@ async def send_message(
             # The write tool knows the committed result and pending sync.
             # A model's planned plot or closing guesses are not a receipt.
             reply = "\n\n".join(write_receipts)
-            if through_target is not None:
+            if through_target is not None or through_count is not None:
                 # 批量续跑的收尾（失败章 / 章纲缺口 / 从第几章继续）不能被回执覆盖，
                 # 否则作者看不到断点在哪。
                 summary = "".join(collected).strip()

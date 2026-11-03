@@ -85,7 +85,7 @@ export default function PlanGenPanel({ phase, label, chars, outline, entering, e
           </p>
         </div>
         <div className="mk-plangen-item">
-          <span className="k">大纲（卷 / 章框架 · 按规划参数自动切分）</span>
+          <span className="k">作品大纲（卷 / 章框架 · 按规划参数自动切分）</span>
           <p>{volSummary || '—'}</p>
         </div>
       </div>

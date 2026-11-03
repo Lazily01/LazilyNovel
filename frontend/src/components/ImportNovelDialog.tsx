@@ -3,13 +3,14 @@
  * 用户粘贴/上传 txt 文本 → 填写基本信息 → 提交后自动拆章 + 后台构建图谱。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, BookOpen, ImagePlus, Loader2, Sparkles, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, BookOpen, ImagePlus, Loader2, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { errorMessage } from '../lib/errors';
 import { importNovelFile, importNovelText, uploadStoryCover } from '../lib/api/stories';
 import { generateOutline, parseOutlineText, parseBibleText } from '../lib/api/outlines';
 import type { Story } from '../lib/api';
 import AppModal from './shared/AppModal';
+import ModalStepTransition from './shared/ModalStepTransition';
 import PandaCompanion, { PopupSteps } from './shared/PandaCompanion';
 
 interface Props {
@@ -74,6 +75,7 @@ function titleFromFilename(filename: string): string {
 export default function ImportNovelDialog({ open, onClose, onImported }: Props) {
   const [text, setText] = useState('');
   const [step, setStep] = useState<1 | 2>(1);
+  const [stepDirection, setStepDirection] = useState<'forward' | 'back'>('forward');
   const [inputError, setInputError] = useState(false);
   const [title, setTitle] = useState('');
   const [genre, setGenre] = useState('');
@@ -84,7 +86,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
   const [buildGraph, setBuildGraph] = useState(true);
   const [outline, setOutline] = useState('');
   const [autoGenOutline, setAutoGenOutline] = useState(false);
-  /** AI 解析任意格式大纲的产物（JSON），优先于原始文本提交 */
+  /** 懒懒解析任意格式作品大纲的产物（JSON），优先于原始文本提交 */
   const [parsedOutlineJson, setParsedOutlineJson] = useState<string | null>(null);
   const [parsedOutlineSummary, setParsedOutlineSummary] = useState('');
   const [parsingOutline, setParsingOutline] = useState(false);
@@ -106,6 +108,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
   useEffect(() => {
     if (!open) return;
     setStep(1);
+    setStepDirection('forward');
     setInputError(false);
     setText('');
     setBibleMaterials('');
@@ -143,9 +146,9 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
       const res = await parseOutlineText(outline);
       setParsedOutlineJson(JSON.stringify(res.volumes));
       setParsedOutlineSummary(`${res.volume_count} 卷 · ${res.chapter_count} 章`);
-      toast.success('大纲解析完成', { description: `识别出 ${res.volume_count} 卷 ${res.chapter_count} 章，将以结构化大纲导入` });
+      toast.success('作品大纲解析完成', { description: `识别出 ${res.volume_count} 卷 ${res.chapter_count} 章，将以结构化作品大纲导入` });
     } catch (err) {
-      toast.error('大纲解析失败', { description: errorMessage(err, '请重试，或直接导入（按行存储）') });
+      toast.error('作品大纲解析失败', { description: errorMessage(err, '请重试，或直接导入（按行存储）') });
     } finally {
       setParsingOutline(false);
     }
@@ -274,7 +277,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
         ? await importNovelFile(ebookFile, common)
         : await importNovelText({ text: text.trim(), ...common });
 
-      // 导入后 AI 生成大纲（用户勾选且没手动输入大纲时）
+      // 导入后由懒懒生成作品大纲（用户勾选且没手动输入大纲时）
       if (autoGenOutline && !outline.trim()) {
         try {
           await generateOutline(result.id, {
@@ -283,9 +286,9 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
             genre: genre || '',
             era: era || '',
           });
-          toast.success('大纲已生成', { description: '可在写作页「分析 -> 大纲偏离」查看' });
+          toast.success('作品大纲已生成', { description: '可在世界观页查看作品大纲与正文进度' });
         } catch {
-          toast.warning('大纲生成失败', { description: '可稍后在写作页手动生成' });
+          toast.warning('作品大纲生成失败', { description: '可稍后在世界观页手动生成' });
         }
       }
       let coverImage: string | null = null;
@@ -351,11 +354,26 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs text-stone-500">{step === 1 ? '支持文本与电子书，原文件会保留。' : '导入后按章节标题或原书目录拆章。'}</span>
           <div className="flex items-center gap-2">
-            {step === 2 && <button disabled={submitting} onClick={() => setStep(1)} className="popup-secondary">上一步</button>}
+            {step === 2 && (
+              <button
+                disabled={submitting}
+                onClick={() => {
+                  setStepDirection('back');
+                  setStep(1);
+                }}
+                className="popup-secondary"
+              >
+                上一步
+              </button>
+            )}
             <button disabled={submitting} onClick={onClose} className="popup-secondary">取消</button>
             {step === 1 ? (
               <button className="popup-primary" disabled={exceedsLimit} onClick={() => {
-                if (text.trim() || ebookFile) { setStep(2); setInputError(false); }
+                if (text.trim() || ebookFile) {
+                  setStepDirection('forward');
+                  setStep(2);
+                  setInputError(false);
+                }
                 else setInputError(true);
               }}>核对导入信息</button>
             ) : (
@@ -368,11 +386,12 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
         </div>
       }
     >
-      <div className="popup-compose">
-        <PandaCompanion scene="import" title="一起理顺稿子">
-          先整理，再写进作品。<br />你的原稿会留在原处。
-        </PandaCompanion>
-        <div className="popup-form space-y-4">
+      <ModalStepTransition step={step} direction={stepDirection}>
+        <div className="popup-compose">
+          <PandaCompanion scene="import" title="一起理顺稿子">
+            先整理，再写进作品。<br />你的原稿会留在原处。
+          </PandaCompanion>
+          <div className="popup-form space-y-4">
           <PopupSteps step={step} labels={['放入稿件', '核对信息']} />
           {step === 1 && <>
           {/* 文本输入区 */}
@@ -425,7 +444,6 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
             {/* 自动识别的书籍元信息 */}
             {(detectedMeta.title || detectedMeta.author || detectedMeta.description) && (
               <div className="mt-3 flex items-start gap-2 px-3 py-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800">
-                <Sparkles size={14} className="shrink-0 mt-0.5 text-emerald-500" />
                 <div className="space-y-0.5 min-w-0">
                   <p className="font-medium">已自动识别书籍信息（开头的简介页将不计入正文）</p>
                   {detectedMeta.title && <p>书名：<span className="font-medium">{detectedMeta.title}</span></p>}
@@ -495,21 +513,21 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
             />
           </div>
 
-          {/* 大纲 */}
+          {/* 作品大纲 */}
           <div>
             <div className="flex items-center justify-between mb-1">
               <label htmlFor="import-novel-outline" className="block text-sm font-medium text-stone-600">
-                大纲（可选）
-                <span className="font-normal ml-2 text-stone-400">粘贴任意格式，AI 解析成卷章结构</span>
+                作品大纲（可选）
+                <span className="font-normal ml-2 text-stone-400">粘贴任意格式，懒懒解析成卷章结构</span>
               </label>
               <button
                 onClick={() => void handleParseOutline()}
                 disabled={!outline.trim() || parsingOutline}
                 className="inline-flex items-center gap-1 text-xs text-[var(--popup-accent)] hover:underline disabled:opacity-40"
-                title="用 AI 把任意格式大纲解析成结构化卷章（导入后「大纲偏离」检测更准）"
+                title="用懒懒把任意格式作品大纲解析成结构化卷章（导入后与正文进度对照更准）"
               >
-                {parsingOutline ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-                {parsingOutline ? '解析中…' : 'AI 解析'}
+                {parsingOutline && <Loader2 size={12} className="animate-spin" />}
+                {parsingOutline ? '解析中…' : '懒懒解析'}
               </button>
             </div>
             <textarea
@@ -520,13 +538,12 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
                 setParsedOutlineJson(null);
                 setParsedOutlineSummary('');
               }}
-              placeholder={'可选，粘贴大纲文本（任意格式）…\n如：\n第一卷 觉醒\n  第1章 主角发现身世秘密\n  第2章 与反派初次交锋\n第二卷 风云\n  …\n\n点击「AI 解析」识别为卷章结构；不解析则按行导入'}
+              placeholder={'可选，粘贴作品大纲文本（任意格式）…\n如：\n第一卷 觉醒\n  第1章 主角发现身世秘密\n  第2章 与反派初次交锋\n第二卷 风云\n  …\n\n点击「懒懒解析」识别为卷章结构；不解析则按行导入'}
               className="w-full h-24 px-3 py-2.5 text-sm border border-stone-200 rounded-lg resize-none focus:outline-none focus:ring-1 focus:ring-[var(--popup-accent)] focus:border-[var(--popup-accent)] placeholder:text-stone-300"
             />
             {parsedOutlineSummary && (
               <div className="mt-2 flex items-center gap-1.5 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800">
-                <Sparkles size={13} className="shrink-0 text-emerald-500" />
-                已解析为结构化大纲：<b>{parsedOutlineSummary}</b>，导入后写入作品大纲树
+                已解析为结构化作品大纲：<b>{parsedOutlineSummary}</b>，导入后写入作品大纲树
               </div>
             )}
             <label className="flex items-start gap-2 mt-2 cursor-pointer">
@@ -538,8 +555,8 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
                 className="mt-0.5 accent-[var(--popup-accent)]"
               />
               <span className={`text-xs ${outline.trim() ? 'text-stone-300' : 'text-stone-500'}`}>
-                导入后用 AI 自动生成大纲
-                {outline.trim() && <span className="ml-1 text-stone-300">（已手动输入大纲，无需生成）</span>}
+                导入后用懒懒自动生成作品大纲
+                {outline.trim() && <span className="ml-1 text-stone-300">（已手动输入作品大纲，无需生成）</span>}
               </span>
             </label>
           </div>
@@ -557,8 +574,8 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
                 className="inline-flex items-center gap-1 text-xs text-[var(--popup-accent)] hover:underline disabled:opacity-40"
                 title="用 AI 把设定材料整理成故事圣经（续写时自动注入防跑偏）"
               >
-                {parsingBible ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-                {parsingBible ? '整理中…' : 'AI 整理'}
+                {parsingBible && <Loader2 size={12} className="animate-spin" />}
+                {parsingBible ? '整理中…' : '懒懒整理'}
               </button>
             </div>
             <textarea
@@ -569,12 +586,11 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
                 setParsedBible(null);
                 setParsedBibleSummary('');
               }}
-              placeholder={'可选，粘贴设定材料（任意格式）…\n如：设定宪章、角色DNA档案、伏笔账本、世界观规则。\n点击「AI 整理」结构化后随书导入，续写时自动注入'}
+              placeholder={'可选，粘贴设定材料（任意格式）…\n如：设定宪章、角色DNA档案、伏笔账本、世界观规则。\n点击「懒懒整理」结构化后随书导入，续写时自动注入'}
               className="w-full h-20 px-3 py-2.5 text-sm border border-stone-200 rounded-lg resize-none focus:outline-none focus:ring-1 focus:ring-[var(--popup-accent)] focus:border-[var(--popup-accent)] placeholder:text-stone-300"
             />
             {parsedBibleSummary && (
               <div className="mt-2 flex items-center gap-1.5 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800">
-                <Sparkles size={13} className="shrink-0 text-emerald-500" />
                 已整理为故事圣经：<b>{parsedBibleSummary}</b>
               </div>
             )}
@@ -652,8 +668,9 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
               </span>
             </label>
           </div>}
+          </div>
         </div>
-      </div>
+      </ModalStepTransition>
     </AppModal>
   );
 }

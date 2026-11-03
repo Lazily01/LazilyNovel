@@ -1,0 +1,56 @@
+{
+  "id": "wf.daily",
+  "name": "日更流水线",
+  "source_title": "正文书写·动作代心理",
+  "forms": [
+    "novel",
+    "short"
+  ],
+  "platform": null,
+  "desc": "篇幅通用｜类型正文",
+  "steps": [
+    {
+      "key": "context",
+      "name": "读上下文",
+      "produces": "前文结尾/本章目标/伏笔账本",
+      "impl": "existing:context"
+    },
+    {
+      "key": "draft",
+      "name": "写正文",
+      "produces": "细纲即契约+动作代心理",
+      "impl": "existing:write"
+    },
+    {
+      "key": "audit",
+      "name": "大纲偏离审查",
+      "produces": "对照大纲查偏差",
+      "impl": "existing:audit"
+    },
+    {
+      "key": "deai",
+      "name": "消痕",
+      "produces": "去AI味精修",
+      "impl": "existing:deai"
+    },
+    {
+      "key": "check",
+      "name": "质检与返修",
+      "produces": "契约/指纹/漂移",
+      "impl": "existing:quality"
+    }
+  ],
+  "instructions": [
+    "禁止写「他感到愤怒」「她心里难过」「他意识到」这类心理陈述",
+    "情绪必须落在可观察的动作上：摔门、把烟按灭、手指停在半空、把话咽回去",
+    "每个情绪转折点，至少给一个具体的身体反应或动作选择",
+    "单句成段用于强调，但连续使用不超过 3 段",
+    "长句拆短：一句超过 40 字就断开",
+    "对话独立成段，动作与对话不同段",
+    "对话占比不低于 60%，靠对话推动信息",
+    "场景切换不写过渡句，直接切",
+    "每 800-1000 字给一个小的情绪起伏",
+    "禁止大段景物描写，环境信息拆进动作里"
+  ],
+  "source": "白梦写作官方模板（竞品研究/白梦_百书熔炉_资料包/04_白梦官方34个风格与流程模板.md）"
+}

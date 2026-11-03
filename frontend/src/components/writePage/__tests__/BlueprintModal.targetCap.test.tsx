@@ -15,12 +15,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import BlueprintModal from '../BlueprintModal';
 import type { Blueprint } from '../../../lib/api/blueprint';
 import { getBlueprint, rollBlueprint } from '../../../lib/api/blueprint';
-import { getChapterWordCount } from '../../../lib/api/stories';
+import { getChapterWordCount, getStoryBible } from '../../../lib/api/stories';
 
 vi.mock('../../../lib/api/blueprint', () => ({
   getBlueprint: vi.fn(), rollBlueprint: vi.fn(), saveChapterStory: vi.fn(),
 }));
-vi.mock('../../../lib/api/stories', () => ({ getChapterWordCount: vi.fn() }));
+vi.mock('../../../lib/api/stories', () => ({ getChapterWordCount: vi.fn(), getStoryBible: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
 
 function blueprintWith(opts: { total?: number; planned: number; written: number }): Blueprint {
@@ -55,6 +55,7 @@ describe('蓝图目标写满后不再建议下一章', () => {
     Element.prototype.scrollTo = vi.fn();
     vi.mocked(rollBlueprint).mockResolvedValue({ ok: true });
     vi.mocked(getChapterWordCount).mockResolvedValue({ word_count: 1500 });
+    vi.mocked(getStoryBible).mockResolvedValue({ bible: {}, contract: {} });
   });
 
   it('十章目标写满（QA 132 案例）：不出现「写第 11 章」，改为明示已写满', async () => {

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useChatSend } from '../useChatSend';
 import {
   createConversation, getConversation, getLatestConversationTurn, listConversations,
-  startConversationTurn, stopConversationTurn, streamConversationTurn,
+  startConversationTurn, stopConversationTurn, streamConversationTurn, streamConversationTurnLive,
   type ConversationDetail, type ConversationSummary, type ConversationTurn,
 } from '../../../../lib/api/conversations';
 
@@ -12,6 +12,7 @@ vi.mock('../../../../lib/api/conversations', () => ({
   createConversation: vi.fn(), getConversation: vi.fn(), getLatestConversationTurn: vi.fn(),
   listConversations: vi.fn(), startConversationTurn: vi.fn(), stopConversationTurn: vi.fn(),
   streamConversationTurn: vi.fn(),
+  streamConversationTurnLive: vi.fn(),
   isActiveConversationTurn: (turn: ConversationTurn) => turn.status === 'running',
 }));
 vi.mock('../../../../lib/api/chapters', () => ({
@@ -59,6 +60,13 @@ describe('useChatSend 章节与异步请求归属', () => {
     vi.mocked(streamConversationTurn).mockImplementation(async function* () {
       yield { event: 'done', data: '核对完成' };
     });
+    vi.mocked(streamConversationTurnLive).mockImplementation((async function* (
+      turn: ConversationTurn,
+      signal: AbortSignal,
+      onConnectionChange?: (reconnecting: boolean) => void,
+    ) {
+      yield* streamConversationTurn(turn, signal, onConnectionChange);
+    }) as never);
   });
 
   it('首次发送在会话创建期间也只接受一次', async () => {

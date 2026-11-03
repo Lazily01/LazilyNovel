@@ -89,6 +89,20 @@ def tools_for_message(message: str) -> list:
     if targets == set():
         check_intent = True
     if edit_intent and not draft_intent:
+        local_edit = any(word in msg for word in (
+            "局部修订", "局部修改", "只改", "只修改", "仅修改", "仅改",
+            "不要整章重写", "不要重写", "增量打磨", "保留原段",
+        ))
+        if local_edit:
+            return [
+                get_story_outline,
+                search_chapter_content,
+                search_character,
+                search_world_state,
+                revise_chapter,
+                check_chapter,
+                check_appeal,
+            ]
         return [
             get_story_outline,
             search_chapter_content,

@@ -60,6 +60,19 @@ async def rewrite_chapter(
     refusal = _author_write_refusal(ctx.deps, chapter_number)
     if refusal:
         return refusal
+    message = str(getattr(ctx.deps, "user_message", "") or "")
+    local_only = any(word in message for word in (
+        "局部修订", "局部修改", "只改", "只修改", "仅修改", "仅改",
+        "不要整章重写", "不要重写", "增量打磨", "保留原段",
+    ))
+    explicit_whole = any(word in message for word in (
+        "请整体重写", "请重写整章", "直接整章重写", "完全重写整章",
+    ))
+    if local_only and not explicit_whole:
+        return (
+            "⚠ 重写失败：作者要求局部修改并明确不要整章重写；"
+            "请调用 revise_chapter 生成段落补丁，正文未修改。"
+        )
     post_write = _post_write_revise_refusal(ctx.deps, chapter_number)
     if post_write:
         return post_write

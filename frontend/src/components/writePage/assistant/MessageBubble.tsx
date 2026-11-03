@@ -21,7 +21,7 @@ export default function MessageBubble({ msg, sending, toolStatus }: MessageBubbl
   return (
     <div className={`${msg.id < 0 ? 'animate-message-in ' : ''}${isUser ? 'flex justify-end' : 'block'}`}>
       {/* 用户纸签与暖白回复卡，流式占位也保留卡片。 */}
-      <div className={isUser ? 'wp2-msg-user max-w-[86%]' : 'wp2-msg-ai'}>
+      <div className={isUser ? 'wp2-msg-user max-w-[86%]' : `wp2-msg-ai${streaming ? ' is-streaming' : ''}`}>
         {!isUser && <div className="wp2-msg-who"><img src="/assets/ip/popups/panda-welcome.png" alt="" />懒懒</div>}
         {msg.quote && (
           <div className="wp2-msg-quote">

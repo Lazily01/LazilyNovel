@@ -145,23 +145,26 @@ class TestRepairAttribution:
             ]}]}],
         }
         BIBLE = {"protagonist": {"name": "陈默"}, "word_count": 2000}
-        # 短稿必然硬伤（字数不足），plan 才会路由到 LLM 修订
+        # 字数达标但缺章纲事件/主角名，plan 才会路由到定向补丁
+        long_missing_contract = "\n\n".join(["林岚在街上走。" * 10] * 26)
         with SessionLocal() as db:
             db.add(Story(id=1, user_id=1, title="测试书"))
             db.commit()
             db.add(Chapter(user_id=1, story_id=1, volume_id=1, chapter_number=3,
-                           title="冷库", novel_content="<p>" + "陈默在街上走。" * 40 + "</p>"))
+                           title="冷库", novel_content=long_missing_contract))
             db.commit()
 
         seen: dict = {}
 
         async def _spy_reviser(*args, **kwargs):
+            from app.services.chapter_writer import ChapterPatchResult
+
             scope = ut.usage_scope_ctx.get()
             seen["scope"] = scope
             await _fake_llm_recording()()  # 像真实修订一样按归属记账
-            return None  # 修不动 → 不落盘，只验归属
+            return ChapterPatchResult(long_missing_contract, operations=1)
 
-        with patch("app.services.chapter_writer.revise_chapter_body", AsyncMock(side_effect=_spy_reviser)), \
+        with patch("app.services.chapter_writer.patch_chapter_body", AsyncMock(side_effect=_spy_reviser)), \
              patch("app.services.conversation_tools.anchors._bible_word_count", AsyncMock(return_value=2000)), \
              patch("app.services.blueprint_service.get_story_blueprint", return_value=BP), \
              patch("app.services.story_service.get_story_bible", return_value=BIBLE):

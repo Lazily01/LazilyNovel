@@ -12,7 +12,7 @@
  *   /map/:novelId           地图
  *   /factions/:novelId      势力
  * 创作档案（总概和顶部全目录均可直达，仍兼容 /world/:id?tab=xxx）：
- *   /chapmap/:novelId       大纲规划（原「大纲」Tab）
+ *   /chapmap/:novelId       作品大纲（原「大纲」Tab）
  *   /style/:novelId         文风指纹
  *   /scenes/:novelId        场景库
  * 由 AnalysisLayout（作品身份条 + 全页面目录）包裹。
@@ -114,6 +114,8 @@ export default function AnalysisWorkspace({ novelId, onBack, onOpenChapter, init
 
 /** 实验室 tab → 世界观内路由 */
 const TAB_PATHS: Record<string, (id: string) => string> = {
+  persons: (id) => `/persons/${id}`,
+  graph: (id) => `/graph/${id}`,
   chapmap: (id) => `/chapmap/${id}`,
   style: (id) => `/style/${id}`,
   scenes: (id) => `/scenes/${id}`,

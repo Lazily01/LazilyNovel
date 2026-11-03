@@ -4,7 +4,7 @@ Revision ID: c8a1b2c3d4e5
 Revises: a9e8f7c6b5d4
 Create Date: 2026-08-15
 
-六阶段创作工作流的创作材料：故事级文档（确认表/角色DNA/情绪节拍表/进度汇总），
+作品规划材料：故事级文档（确认表/角色DNA/情绪节拍表/进度汇总），
 kind 枚举 + upsert（每个故事每种材料一份），正文为 Markdown。
 """
 from __future__ import annotations

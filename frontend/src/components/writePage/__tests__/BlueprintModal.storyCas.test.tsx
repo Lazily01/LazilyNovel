@@ -4,13 +4,13 @@ import { toast } from 'sonner';
 import BlueprintModal from '../BlueprintModal';
 import type { Blueprint } from '../../../lib/api/blueprint';
 import { getBlueprint, rollBlueprint, saveChapterStory } from '../../../lib/api/blueprint';
-import { getChapterWordCount } from '../../../lib/api/stories';
+import { getChapterWordCount, getStoryBible } from '../../../lib/api/stories';
 import { ApiError } from '../../../lib/api/client';
 
 vi.mock('../../../lib/api/blueprint', () => ({
   getBlueprint: vi.fn(), rollBlueprint: vi.fn(), saveChapterStory: vi.fn(),
 }));
-vi.mock('../../../lib/api/stories', () => ({ getChapterWordCount: vi.fn() }));
+vi.mock('../../../lib/api/stories', () => ({ getChapterWordCount: vi.fn(), getStoryBible: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
 
 const blueprint = (version: number, chapterStory = '旧章故事'): Blueprint => ({
@@ -32,6 +32,7 @@ describe('BlueprintModal single-chapter story save', () => {
     Element.prototype.scrollTo = vi.fn();
     vi.mocked(rollBlueprint).mockResolvedValue({ ok: true });
     vi.mocked(getChapterWordCount).mockResolvedValue({ word_count: 2000 });
+    vi.mocked(getStoryBible).mockResolvedValue({ bible: {}, contract: {} });
   });
 
   it('keeps the draft on 409, refreshes the version, then saves against the new blueprint', async () => {

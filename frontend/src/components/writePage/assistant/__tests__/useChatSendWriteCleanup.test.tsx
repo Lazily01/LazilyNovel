@@ -8,6 +8,8 @@ import {
   listConversations,
   startConversationTurn,
   streamConversationTurn,
+  streamConversationTurnLive,
+  type ConversationTurn,
 } from '../../../../lib/api/conversations';
 import { createNextChapter, deleteChapter, saveChapterContent } from '../../../../lib/api/chapters';
 
@@ -19,6 +21,7 @@ vi.mock('../../../../lib/api/conversations', () => ({
   startConversationTurn: vi.fn(),
   stopConversationTurn: vi.fn(),
   streamConversationTurn: vi.fn(),
+  streamConversationTurnLive: vi.fn(),
   isActiveConversationTurn: (turn: { status: string }) => turn.status === 'running',
 }));
 vi.mock('../../../../lib/api/chapters', () => ({
@@ -74,6 +77,13 @@ describe('useChatSend write-preview cleanup', () => {
     vi.mocked(startConversationTurn).mockResolvedValue(runningTurn as never);
     vi.mocked(getLatestConversationTurn).mockResolvedValue(runningTurn as never);
     vi.mocked(streamConversationTurn).mockImplementation(interruptedWrite as never);
+    vi.mocked(streamConversationTurnLive).mockImplementation((async function* (
+      turn: ConversationTurn,
+      signal: AbortSignal,
+      onConnectionChange?: (reconnecting: boolean) => void,
+    ) {
+      yield* streamConversationTurn(turn, signal, onConnectionChange);
+    }) as never);
     vi.mocked(getConversation).mockResolvedValue({ id: 5, story_id: 131, title: '', messages: [] });
     vi.mocked(listConversations).mockResolvedValue([]);
     vi.mocked(deleteChapter).mockResolvedValue({ ok: true });

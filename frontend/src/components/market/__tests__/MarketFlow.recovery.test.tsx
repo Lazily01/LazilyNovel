@@ -136,10 +136,10 @@ describe('扫榜草稿恢复', () => {
     mount();
     fireEvent.click(screen.getByRole('button', { name: '女频' }));
     resolveNew({ label: '女生新书榜', date: '2026-09-27', books: [] });
-    await screen.findByText('女生新书榜');
+    await waitFor(() => expect(screen.getAllByText(/女生新书榜/).length).toBeGreaterThan(0));
     resolveOld({ label: '男生旧榜单', date: '2026-09-26', books: [] });
     await waitFor(() => expect(screen.queryByText('男生旧榜单')).toBeNull());
-    expect(screen.getByText('女生新书榜')).toBeTruthy();
+    expect(screen.getAllByText(/女生新书榜/).length).toBeGreaterThan(0);
   });
 
   it('作品已建但后台规划失败时不自动触发首章 AI 写作', async () => {

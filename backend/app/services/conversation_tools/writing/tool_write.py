@@ -68,6 +68,12 @@ async def write_chapter(
         # 落了库再报错（收尾环节出问题）则保留占位，避免同章一轮写两遍。
         from ._guard import _chapter_has_text, _release_chapter_slot
 
+        if ctx.deps.chapter_run_id:
+            from app.services import chapter_run
+
+            chapter_run.finish_run(
+                ctx.deps.chapter_run_id, "failed", error=str(exc)[:500],
+            )
         if not _chapter_has_text(ctx.deps.story_id, chapter_number):
             _release_chapter_slot(ctx.deps, chapter_number)
         if isinstance(exc, (RuntimeError, AppError)):

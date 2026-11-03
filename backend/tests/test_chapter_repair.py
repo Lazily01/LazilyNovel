@@ -27,6 +27,7 @@ from app.services.chapter_repair import (
     build_repair_instruction,
     plan_repair,
 )
+from app.services.chapter_writer import ChapterPatchResult
 from shared.models.chapter import Chapter
 from shared.models.story import Story
 
@@ -159,12 +160,15 @@ class TestRepairChapter:
             db.commit()
         return 1
 
+    def _long_missing_contract(self) -> str:
+        return "\n\n".join(["林岚在街上走。" * 10] * 26)
+
     @pytest.mark.asyncio
     async def test_dry_run_reports_without_llm(self):
         from app.services import chapter_repair
 
         self._seed("陈默在街上走。" * 40)
-        with patch("app.services.chapter_writer.revise_chapter_body", AsyncMock()) as reviser, \
+        with patch("app.services.chapter_writer.patch_chapter_body", AsyncMock()) as reviser, \
              patch("app.services.conversation_tools.anchors._bible_word_count", AsyncMock(return_value=2000)), \
              patch("app.services.blueprint_service.get_story_blueprint", return_value=BP), \
              patch("app.services.story_service.get_story_bible", return_value=BIBLE):
@@ -179,9 +183,15 @@ class TestRepairChapter:
     async def test_repair_commits_only_when_better(self):
         from app.services import chapter_repair
 
-        self._seed("陈默在街上走。" * 40)
-        fixed = _clean_body()
-        with patch("app.services.chapter_writer.revise_chapter_body", AsyncMock(return_value=fixed)) as reviser, \
+        original = self._long_missing_contract()
+        self._seed(original)
+        required = "陈默第一次进冷库，发现门锁被人动过。老赵的搪瓷缸子放在架子上。"
+        fixed = original + "\n\n" + required
+        with patch(
+            "app.services.chapter_writer.patch_chapter_body",
+            AsyncMock(return_value=ChapterPatchResult(fixed, operations=1)),
+        ) as reviser, \
+             patch("app.services.chapter_quality_controller.paired_drift", return_value=0.0), \
              patch("app.core.background.spawn", lambda coro, **k: coro.close()), \
              patch("app.services.conversation_tools.anchors._bible_word_count", AsyncMock(return_value=2000)), \
              patch("app.services.blueprint_service.get_story_blueprint", return_value=BP), \
@@ -189,7 +199,10 @@ class TestRepairChapter:
             result = await chapter_repair.repair_chapter(1, 3, cfg=object(), user_id=1)
 
         assert reviser.await_count == 1, "硬伤只修一次"
-        assert result["changed"] is True and result["accept_reason"] == "hard-improved"
+        assert result["changed"] is True and result["accept_reason"] == "hard-improved", (
+            result.get("plan_reason"), result.get("regressions"),
+            result.get("before"), result.get("after"),
+        )
         with SessionLocal() as db:
             saved = db.query(Chapter).filter_by(story_id=1, chapter_number=3).first()
             assert "门锁被人动过" in (saved.novel_content or ""), "修好的稿要真的落库"
@@ -200,16 +213,16 @@ class TestRepairChapter:
     async def test_repair_rejects_author_edit_during_model_call(self):
         from app.services import chapter_repair
 
-        self._seed("陈默在街上走。" * 40)
+        self._seed(self._long_missing_contract())
 
         async def revise_and_edit(*args, **kwargs):
             with SessionLocal() as db:
                 chapter = db.query(Chapter).filter_by(story_id=1, chapter_number=3).one()
                 chapter.novel_content = "<p>作者在修复期间保存的新稿</p>"
                 db.commit()
-            return _clean_body()
+            return ChapterPatchResult(_clean_body(), operations=1)
 
-        with patch("app.services.chapter_writer.revise_chapter_body", side_effect=revise_and_edit), \
+        with patch("app.services.chapter_writer.patch_chapter_body", side_effect=revise_and_edit), \
              patch("app.services.conversation_tools.anchors._bible_word_count", AsyncMock(return_value=2000)), \
              patch("app.services.blueprint_service.get_story_blueprint", return_value=BP), \
              patch("app.services.story_service.get_story_bible", return_value=BIBLE):
@@ -226,10 +239,10 @@ class TestRepairChapter:
         """修完更差（硬伤没少、表达层更多）→ 不落盘，原稿保留。"""
         from app.services import chapter_repair
 
-        original = "陈默在街上走。" * 40
+        original = self._long_missing_contract()
         self._seed(original)
-        with patch("app.services.chapter_writer.revise_chapter_body",
-                          AsyncMock(return_value="陈默在街上走。" * 40)) as reviser, \
+        with patch("app.services.chapter_writer.patch_chapter_body",
+                          AsyncMock(return_value=ChapterPatchResult("陈默在街上走。" * 40, operations=1))) as reviser, \
              patch.object(chapter_repair, "commit_chapter_html") as commit, \
              patch("app.services.conversation_tools.anchors._bible_word_count", AsyncMock(return_value=2000)), \
              patch("app.services.blueprint_service.get_story_blueprint", return_value=BP), \
@@ -237,9 +250,30 @@ class TestRepairChapter:
             result = await chapter_repair.repair_chapter(1, 3, cfg=object(), user_id=1)
 
         assert result["changed"] is False
-        assert result["plan_reason"] in ("revision-unchanged", "no-improvement")
+        assert result["plan_reason"] in (
+            "revision-unchanged", "no-improvement", "quality-regressed",
+        )
         commit.assert_not_called()
         assert reviser.await_count <= 1
+
+    @pytest.mark.asyncio
+    async def test_repeated_paid_repair_on_same_source_hits_persistent_cooldown(self):
+        """模型没有改出可用稿时，连续点「修这一章」不能反复扣费。"""
+        from app.services import chapter_repair
+
+        original = self._long_missing_contract()
+        self._seed(original)
+        reviser = AsyncMock(return_value=ChapterPatchResult(original, operations=1))
+        with patch("app.services.chapter_writer.patch_chapter_body", reviser), \
+             patch("app.services.conversation_tools.anchors._bible_word_count", AsyncMock(return_value=2000)), \
+             patch("app.services.blueprint_service.get_story_blueprint", return_value=BP), \
+             patch("app.services.story_service.get_story_bible", return_value=BIBLE):
+            first = await chapter_repair.repair_chapter(1, 3, cfg=object(), user_id=1)
+            second = await chapter_repair.repair_chapter(1, 3, cfg=object(), user_id=1)
+
+        assert first["plan_reason"] == "revision-unchanged"
+        assert second["plan_reason"] == "repair-cooldown"
+        assert reviser.await_count == 1
 
     @pytest.mark.asyncio
     async def test_repair_skips_llm_when_only_style_fails(self):
@@ -248,7 +282,7 @@ class TestRepairChapter:
         body = _clean_body()
         assert _hard_failed(body) == [], "前提：这一稿硬伤全达标（否则测的不是风格项）"
         self._seed(body)
-        with patch("app.services.chapter_writer.revise_chapter_body", AsyncMock()) as reviser, \
+        with patch("app.services.chapter_writer.patch_chapter_body", AsyncMock()) as reviser, \
              patch("app.services.conversation_tools.anchors._bible_word_count", AsyncMock(return_value=2000)), \
              patch("app.services.blueprint_service.get_story_blueprint", return_value=BP), \
              patch("app.services.story_service.get_story_bible", return_value=BIBLE):
@@ -257,6 +291,23 @@ class TestRepairChapter:
         assert result["changed"] is False
         reviser.assert_not_called()
         assert result["plan_reason"] in ("no-hard-failure", "nothing-failed")
+
+    @pytest.mark.asyncio
+    async def test_large_underlength_gap_is_not_patched_without_llm(self):
+        from app.services import chapter_repair
+
+        self._seed("陈默在街上走。" * 100)
+        with patch("app.services.chapter_writer.expand_chapter_body", AsyncMock()) as expander, \
+             patch("app.services.chapter_writer.patch_chapter_body", AsyncMock()) as patcher, \
+             patch("app.services.conversation_tools.anchors._bible_word_count", AsyncMock(return_value=2000)), \
+             patch("app.services.blueprint_service.get_story_blueprint", return_value=BP), \
+             patch("app.services.story_service.get_story_bible", return_value=BIBLE):
+            result = await chapter_repair.repair_chapter(1, 3, cfg=object(), user_id=1)
+
+        assert result["changed"] is False
+        assert result["plan_reason"] == "underlength-gap-too-large"
+        expander.assert_not_called()
+        patcher.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_missing_chapter_reports_error(self):
@@ -353,7 +404,7 @@ class TestDeterministicNameFix:
                            title="冷库", novel_content=f"<p>{'陈墨第一次进冷库，发现门锁被人动过。' * 30}</p>"))
             db.commit()
 
-        with patch("app.services.chapter_writer.revise_chapter_body", AsyncMock()) as reviser, \
+        with patch("app.services.chapter_writer.patch_chapter_body", AsyncMock()) as reviser, \
              patch("app.core.background.spawn", lambda coro, **k: coro.close()), \
              patch("app.services.conversation_tools.anchors._bible_word_count", AsyncMock(return_value=2000)), \
              patch("app.services.blueprint_service.get_story_blueprint", return_value=BP), \

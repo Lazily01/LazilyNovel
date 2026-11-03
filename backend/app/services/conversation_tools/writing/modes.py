@@ -1,9 +1,11 @@
 """文体策略：write_chapter 的编排骨架统一，差异只在「规划/生成/质检/修订」。"""
 from __future__ import annotations
+import asyncio
 from app.exceptions import AppError, BadRequest, UpstreamError
 
 from pydantic_ai import RunContext
 from shared.text_stats import count_content_words
+from app.services.chapter_text import count_draft_words
 
 from app.core.logging import get_logger
 from app.services.usage_tracker import UsageScope, usage_scope_ctx
@@ -68,11 +70,9 @@ class _ProseMode:
         # 写手一开始就知道这章要交什么（此前钩子/禁止提前/出场纪律只写在后半段锚点里，
         # 且从不在写后被核对）。
         from app.services.chapter_contract import (
-            check_contract,
             render_for_writer,
             summarize as summarize_contract,
             with_beats,
-            word_range_bounds,
         )
 
         contract = with_beats(info["contract"], beats) if info.get("contract") else None
@@ -108,79 +108,36 @@ class _ProseMode:
             raise RuntimeError("章节写作失败：生成内容过短")
         chapter_run.record_stage(_run["run_id"], "draft", "ok", {"chars": len(body)})
 
-        # 一稿机械自检（零成本）→ best-of-N 定向修订闭环：
-        # 最多自动修订 2 轮（代码级硬顶，防「修→检→再修」死循环）；
-        # 每轮必须「按严重度真的更好」才推进，否则立即终止；永远采纳最好的那一稿
-        # （best-of-N，修坏了自动回退）。
-        #
-        # 2026-09-23 重写（依据书 118 的 13 次真实修订调用）：
-        # · 旧判据只数「问题条数」→ 修好字数但多一条 AI 味被判无改善而丢掉，
-        #   修好一条 AI 味但字数仍超标却算改善照收（第 7 章 3354 字 vs 目标 2000
-        #   就是这样入的库）；现在先比硬伤、再比表达层（chapter_quality.accept_revision）。
-        # · 旧实现只要有问题就调一次修订（1 条破折号也调）→ 实测 9 章里 4 次白花
-        #   约 25 秒且没带来改善；现在按门槛触发（有硬伤 / 表达层 ≥3 条）。
-        # · 修订请求补上字数口径（此前修订者根本不知道目标字数）。
-        # 触发/验收常量（2026-09-23 P0）。旧实现把「问题条数上限」写成 6 且只要有问题
-        # 就修；现在「值不值得修」交给 should_attempt_revision（硬伤 / 表达层批量），
-        # 这里只留每章最多几轮 + 一次修订最多带几条意见。
-        _REVISE_MAX_ITEMS = 6    # 一次只修最重要的 6 项；硬伤不能被风格噪声挤掉
-
-        from app.services.chapter_quality import (
-            TEMPLATE_PATTERN,
-            QualityItem,
-            accept_revision,
-            check_chapter_quality_items,
-            severity_rank,
-            should_attempt_revision,
+        # 质量判定统一走 controller：检查、修复准入、回归验收不再各写一套。
+        from app.services.chapter_quality import severity_rank
+        from app.services.chapter_quality_controller import (
+            QualityPolicy,
+            evaluate_chapter_quality,
+            judge_auto_repair,
+            repairable_items,
+            should_repair,
         )
         from app.services.chapter_tier_b import (
             ChapterBudget,
             author_asked_for_check,
             semantic_check_reason,
         )
-        from app.services.chapter_writer import revise_chapter_body
+        from app.services.chapter_contract import word_range_bounds
+        from app.services.chapter_writer import expand_chapter_body, patch_chapter_body
 
-        # 本章 LLM 额度：机械修订闭环与 Tier B 语义修复共用一个计数器，
-        # 于是「修→检→再修」的天花板可算（见 chapter_tier_b 的预算说明）。
+        quality_policy = QualityPolicy.auto_chapter()
         budget = ChapterBudget(run_id=ctx.deps.chapter_run_id)
-
         hero = info["protagonist_name"]
 
-        def _length_distance(text: str) -> int:
-            if not target:
-                return 0
-            lo, hi = word_range_bounds(target)
-            words = count_content_words(text)
-            return max(lo - words, words - hi, 0)
-
-        def _revision_score(items: list[QualityItem], text: str) -> tuple[int, int, int]:
-            hard, style = severity_rank(items)
-            return hard, _length_distance(text), style
-
-        def _pending(text: str):
-            """本章「还差什么」= 交付契约未达标项 + 机械指纹项（零 LLM）。
-
-            字数由契约判（`target=None` 传给机械检查，避免同一条算两遍）。
-            这样写手拿到的清单、写后核对、修复路由用的是**同一份清单**。
-            """
-            items: list[QualityItem] = []
-            verdict = None
-            if contract is not None:
-                verdict = check_contract(text, contract)
-                items += [
-                    QualityItem(code=r.item_id, severity=r.severity, message=r.detail)
-                    for r in verdict if not r.ok
-                ]
-            _m, mech = check_chapter_quality_items(text, hero=hero, target=None)
-            return items + mech, verdict
-
-        items1, verdict1 = _pending(body)
+        snapshot = evaluate_chapter_quality(body, contract=contract, hero=hero)
+        items1 = list(snapshot.items)
+        verdict1 = list(snapshot.contract_results)
         rank1 = severity_rank(items1)
         quality_note = ""
-        drift_rejected: float | None = None  # 因文风漂移被拒的那次修订距离
-        rounds = 0                           # 轨迹默认值（不触发修订时为 0）
-        accepted = False                     # 是否真的采纳了修订稿（旧台账写死了 False）
+        rounds = 0
+        accepted = False
         accept_reason = ""
+        best_snapshot = snapshot
         best_items = items1
         best_verdict = verdict1
 
@@ -194,7 +151,9 @@ class _ProseMode:
         )
         if _free_fixed is not None:
             body, _free_note = _free_fixed
-            items1, verdict1 = _pending(body)
+            best_snapshot = evaluate_chapter_quality(body, contract=contract, hero=hero)
+            items1 = list(best_snapshot.items)
+            verdict1 = list(best_snapshot.contract_results)
             best_items, best_verdict = items1, verdict1
             quality_note += f"；{_free_note}"
         chapter_run.record_stage(
@@ -204,94 +163,107 @@ class _ProseMode:
         )
 
         if items1:
-            worth, why = should_attempt_revision(items1, max_items=_REVISE_MAX_ITEMS)
+            worth, why = should_repair(best_snapshot)
+            failures = [
+                item.message for item in sorted(
+                    repairable_items(best_snapshot), key=lambda item: item.severity != "hard"
+                )[:6]
+            ]
+            current_words = count_draft_words(body)
+            underlength = bool(
+                target
+                and current_words < word_range_bounds(target)[0]
+                and any(item.code == "length" for item in items1)
+            )
             if not worth:
                 quality_note = (
                     f"；机械自检发现 {len(items1)} 处表达层痕迹（未达自动修订门槛，如实报告）"
                     if why == "below-threshold"
                     else f"；机械自检发现 {len(items1)} 处问题（超出定向修订上限，未自动修）"
                 )
+            elif underlength and not quality_policy.allows_append(current_words, target):
+                quality_note = (
+                    f"；当前 {current_words} 字，缺口超过目标 20%，"
+                    "不再用追加方式硬补，已保留草稿交作者决定"
+                )
+            elif not budget.take_repair():
+                quality_note = "；自动修复预算已用满，已保留原稿"
             else:
-                best_body = body
-                current_body, current_items = body, items1
-                first_body = body  # 累计漂移的锚 = 初稿（此前只对上一稿比，改着改着离初稿多远无人知晓）
-                # 每轮开修前先领额度：领不到就停（预算见 chapter_tier_b）。
-                while budget.take_repair(
-                    progressive_length=(accept_reason == "length-closer" and _length_distance(current_body) > 0)
-                ):
-                    revised = await revise_chapter_body(
+                rounds = 1
+                repair_kind = "定向补写"
+                repair_units = 1
+                revised_text = body
+                repair_error = ""
+                if underlength:
+                    expansion = await expand_chapter_body(
                         cfg,
-                        current_body,
-                        [
-                            item.message for item in sorted(
-                                current_items, key=lambda item: item.severity != "hard"
-                            )[:_REVISE_MAX_ITEMS]
-                        ],
+                        body,
+                        chapter_title=title,
+                        chapter_summary=info.get("summary", ""),
+                        beats=beats,
+                        target_words=target,
+                        needed_words=max(100, target - current_words),
+                        style_note=info.get("style_note", ""),
+                        style_profile=info.get("style_profile", ""),
+                        style_layer=info.get("style_layer", ""),
+                        continuity_context=info.get("anchors", ""),
+                        author_request=str(getattr(ctx.deps, "user_message", "") or ""),
+                    )
+                    repair_error = expansion.error
+                    revised_text = expansion.text
+                    repair_units = expansion.added_words
+                else:
+                    repair_kind = "段落补丁"
+                    patch = await patch_chapter_body(
+                        cfg,
+                        body,
+                        failures,
                         chapter_title=title,
                         style_baseline=info.get("style_baseline", ""),
                         target_words=target,
+                        style_layer=(info.get("style_layer") or info.get("style_profile")
+                                     or info.get("style_note") or ""),
+                        continuity_context=info.get("anchors", ""),
+                        author_request=str(getattr(ctx.deps, "user_message", "") or ""),
+                        extra_instruction=f"只修复本章问题，保留章纲的核心事件：{info.get('summary', '')}",
                     )
-                    rounds += 1
-                    if not revised or revised == current_body:
-                        break  # 修订无变化：终止（防死循环）
-                    items2, verdict2 = _pending(revised)
-                    # 文风配对漂移：同一章「修订前→修订后」的指纹距离。
-                    # 这是唯一能当硬门槛的口径（跨章比较会混入内容差异，无法区分
-                    # 漂移与正常波动——实测人工章节自身对同一基准就有 0.08~0.24）。
-                    # 阈值 0.18 来自 8 组真实修订实测（中位 0.051 / 最大 0.168）。
-                    from app.services.style_baseline import (
-                        REVISE_PAIR_DRIFT_LIMIT,
-                        paired_drift,
-                    )
-
-                    drift = paired_drift(current_body, revised)
-                    ok, reason = accept_revision(
-                        cand_items=items2,
-                        cur_items=current_items,
-                        cand_template_count=len(TEMPLATE_PATTERN.findall(revised)),
-                        cur_template_count=len(TEMPLATE_PATTERN.findall(current_body)),
-                        cand_length_distance=_length_distance(revised),
-                        cur_length_distance=_length_distance(current_body),
-                    )
-                    drift_ok = drift is None or drift <= REVISE_PAIR_DRIFT_LIMIT
-                    if ok and drift_ok:
-                        current_body, current_items = revised, items2
-                        if _revision_score(current_items, current_body) < _revision_score(best_items, best_body):
-                            best_body, best_items = current_body, current_items
-                            best_verdict = verdict2
-                            accepted, accept_reason = True, reason
-                    else:
-                        if ok and not drift_ok:
-                            # 问题确实少了，但文风被改跑偏了 → 宁可保留原稿
-                            drift_rejected = drift
-                        break
-                    # 修到「剩下的问题不值得再花一次 LLM」就停：硬伤清零且表达层
-                    # 未达批量门槛时，继续第二轮只会重复劳动。
-                    worth_more, _ = should_attempt_revision(current_items, max_items=_REVISE_MAX_ITEMS)
-                    if not worth_more:
-                        break
-                if best_body != body:
-                    body = best_body
-                    # 累计漂移：对初稿的距离。只可见不设闸 —— 跨版本阈值从未定标
-                    # （配对阈值 0.18 只管相邻两稿），先让它被看见。
-                    from app.services.style_baseline import paired_drift as _pd
-
-                    _cum = _pd(first_body, body)
+                    repair_error = patch.error
+                    revised_text = patch.text
+                    repair_units = patch.operations
+                if repair_error or revised_text == body:
                     quality_note = (
-                        f"；机械自检 {len(items1)} 处（硬伤 {rank1[0]}），"
-                        f"自动修订 {rounds} 轮后剩 {len(best_items)} 处（{accept_reason}）"
-                        + (f"，距初稿累计漂移 {_cum:.3f}" if _cum is not None else "")
-                    )
-                elif drift_rejected is not None:
-                    quality_note = (
-                        f"；机械自检 {len(items1)} 处问题，但自动修订把文风改跑偏了"
-                        f"（配对距离 {drift_rejected:.3f} > 0.{int(REVISE_PAIR_DRIFT_LIMIT*1000):03d}），"
-                        "已保留原稿并如实报告"
+                        f"；机械自检发现 {len(items1)} 处问题；{repair_kind}"
+                        f"{'失败' if repair_error else '没有产生变化'}，已保留原稿"
                     )
                 else:
-                    quality_note = (
-                        f"；机械自检发现 {len(items1)} 处问题（自动修订未改善，保留原稿，问题如实报告）"
+                    candidate = evaluate_chapter_quality(
+                        revised_text, contract=contract, hero=hero,
                     )
+                    decision = judge_auto_repair(
+                        best_snapshot,
+                        candidate,
+                        target_words=target,
+                        policy=quality_policy,
+                    )
+                    accept_reason = decision.reason
+                    if decision.accepted:
+                        body = revised_text
+                        best_snapshot = candidate
+                        best_items = list(candidate.items)
+                        best_verdict = list(candidate.contract_results)
+                        accepted = True
+                        quality_note = (
+                            f"；机械自检 {len(items1)} 处（硬伤 {rank1[0]}），"
+                            f"{repair_kind} {repair_units}{'字' if underlength else '处'}后剩 {len(best_items)} 处"
+                            f"（{accept_reason}，保留段落 {decision.preserved_ratio:.0%}）"
+                        )
+                    else:
+                        regressions = "、".join(decision.regressions[:4])
+                        quality_note = (
+                            f"；{repair_kind}被回归验收拒绝（{decision.reason}"
+                            + (f"：{regressions}" if regressions else "")
+                            + "），已保留原稿"
+                        )
             # 修订轨迹落库（B3）：触发原因 + 每轮结果，离线诊断失败类用
             try:
                 from app.services.revise_trace import append_revise_trace
@@ -300,10 +272,8 @@ class _ProseMode:
                     kind="pipeline", story_id=ctx.deps.story_id, chapter=chapter_number,
                     failures_first=[str(i.message)[:120] for i in items1[:8]],
                     rounds=rounds,
-                    failures_best=len(items1) if rounds == 0 else len(best_items),
-                    drift_rejected=drift_rejected,
-                    # 旧写法在 body = best_body 之后才比 → 恒 False（0/92 条为真，
-                    # 台账因此回答不了「到底采纳了没有」）；这里用真实采纳标志。
+                    failures_best=len(best_items),
+                    drift_rejected=None,
                     accepted=accepted,
                     accept_reason=accept_reason,
                     severity_first={"hard": rank1[0], "style": rank1[1]},
@@ -311,6 +281,10 @@ class _ProseMode:
                 )
             except Exception:  # noqa: BLE001 账本失败不影响写作
                 pass
+        chapter_run.record_stage(
+            _run["run_id"], "repair", "accepted" if accepted else "kept-draft",
+            {"attempts": rounds, "reason": accept_reason, "note": quality_note},
+        )
 
         from ._guard import _author_write_intent, _hard_length_gate
 
@@ -323,6 +297,14 @@ class _ProseMode:
             ctx.deps.turn_revises_used = int(getattr(ctx.deps, "turn_revises_used", 0)) + rounds
 
         _hard_length_gate(ctx.deps, chapter_number, body, target)
+        unresolved_hard = [item for item in best_items if item.severity == "hard" and item.code != "length"]
+        if unresolved_hard:
+            reason = "；".join(item.message for item in unresolved_hard[:3])
+            ctx.deps.turn_retained_drafts[chapter_number] = body
+            ctx.deps.turn_draft_reasons[chapter_number] = reason
+            from app.exceptions import BadRequest
+
+            raise BadRequest(f"第{chapter_number}章设定硬约束未通过，已保留草稿，未写入正文：{reason}")
 
         # ── 架构收口（2026-09-22）：LLM 一致性检查收进流水线 ──
         # 此前由 agent 每章调 check_chapter（+20~60s/章 + 一个往返）。
@@ -400,9 +382,11 @@ class _ProseMode:
 
         # 交付验收（零 LLM）：契约逐条核对 —— 字数/章纲事件/伏笔/主角名/钩子/出场/
         # 禁止提前/视角。此前这些散在三处（伏笔、章纲、主角名），且只警告不修；
-        # 现在与修订闭环共用同一份清单（_pending），并在写章结果里如实汇报。
+        # 现在与统一质量控制器共用同一份清单，并在写章结果里如实汇报。
         # Tier B 可能已替换正文；必须对最终入库稿重算，不能汇报初稿的旧判定。
-        best_items, best_verdict = _pending(body)
+        final_snapshot = evaluate_chapter_quality(body, contract=contract, hero=hero)
+        best_items = list(final_snapshot.items)
+        best_verdict = list(final_snapshot.contract_results)
         contract_summary = summarize_contract(best_verdict) if best_verdict else None
         if contract_summary and not contract_summary["ok"]:
             hard = [item["detail"] for item in contract_summary["failed"] if item["severity"] == "hard"]
@@ -425,11 +409,13 @@ class _ProseMode:
             from app.services.usage_tracker import usage_purpose
 
             try:
-                with usage_purpose("check"):
-                    final_review = await review_final_chapter(
-                        info.get("summary") or "", body, ctx.deps.cfg_for(TASK_CHECK) or cfg,
-                        premise=getattr(info.get("story"), "description", "") or "",
-                    )
+                # 包含传输重试的总上限；可选审稿不能把正文提交拖上数分钟。
+                async with asyncio.timeout(90):
+                    with usage_purpose("check"):
+                        final_review = await review_final_chapter(
+                            info.get("summary") or "", body, ctx.deps.cfg_for(TASK_CHECK) or cfg,
+                            premise=getattr(info.get("story"), "description", "") or "",
+                        )
                 final_chapter_note = (
                     "；终章目标有原文证据（仍待人工复核），全书闭环待核"
                     if final_review.confirmed else "；终章目标未证实/待修订，全书闭环待核"
@@ -497,6 +483,7 @@ class _ScriptMode:
             generate_episode_with_quality,
             load_script_outline,
         )
+        from app.services.chapter_writer import _style_layer_prompt
 
         from app.core.database import SessionLocal
 
@@ -554,8 +541,14 @@ class _ScriptMode:
                 ctx.deps.progress(delta)
 
         try:
+            script_guidance = guidance
+            style_block = _style_layer_prompt(
+                info.get("style_layer") or info.get("style_profile") or info.get("style_note") or "",
+            )
+            if style_block:
+                script_guidance = f"{guidance}\n\n{style_block}".strip()
             body, report, revised = await generate_episode_with_quality(
-                cfg, outline, chapter_number, guidance, on_delta=on_delta, anchors=anchors,
+                cfg, outline, chapter_number, script_guidance, on_delta=on_delta, anchors=anchors,
             )
         except ValueError as exc:
             raise BadRequest(str(exc)) from exc
@@ -572,10 +565,17 @@ class _ScriptMode:
             fails = [g for g in gates if not g.get("ok")]
             detail = "；".join(f"{g.get('name')}：{g.get('detail') or '不满足'}" for g in fails[:4])
             gate_note = f"；剧本质量门 {len(passed)}/{len(gates)} 通过（未过：{detail}），需要可让我重写本集"
+            # 剧本的时长/场次/钩子是硬结构门，不能把 0/4 或 1/4 的结果
+            # 当成成功正文落库；保留可恢复草稿，交作者决定重写或继续。
+            ctx.deps.turn_retained_drafts[chapter_number] = body
+            ctx.deps.turn_draft_reasons[chapter_number] = gate_note.lstrip("；")
+            raise BadRequest(gate_note.lstrip("；"))
         if revised:
             gate_note = "；初稿未过质量门，已自动定向修订一次" + gate_note
 
-        chapter_html = _content_to_html(body)
+        from app.services.script_writer import script_text_to_html
+
+        chapter_html = script_text_to_html(body)
         _commit_chapter_html(
             ctx, chapter_number, chapter_html,
             expected_content_version=info["content_version"], unit=self.unit,

@@ -3,6 +3,13 @@
 export interface WizardBible {
   platform?: string;
   word_count?: number;
+  /** 开书预览中的完整故事总览，保留在故事圣经里供后续规划/复盘使用。 */
+  full_story?: string;
+  mainline?: {
+    opening?: string;
+    midpoint?: string;
+    ending?: string;
+  };
   protagonist?: {
     name?: string;
     personality?: string;
@@ -18,13 +25,29 @@ export interface WizardBible {
   };
   core_conflict?: string;
   world_rules?: string[];
-  supporting_cast?: { name?: string; role?: string; function?: string; contempt?: string }[];
+  supporting_cast?: {
+    name?: string;
+    role?: string;
+    function?: string;
+    contempt?: string;
+    desire?: string;
+    fear?: string;
+    drive?: string;
+    speech?: string;
+    mannerism?: string;
+    senses?: string;
+  }[];
   emotion_agents?: { name?: string; feedback?: string; habit?: string }[];
   foreshadowing_plan?: {
     seed?: string;
     setup_chapter?: number;
     payoff?: string;
     payoff_chapter?: number;
+    scope?: 'story' | 'volume' | 'stage' | 'short' | 'long';
+    status?: 'planned' | 'pending' | 'active' | 'dormant' | 'resolved' | 'dropped';
+    owner?: string;
+    owner_character_id?: string;
+    echo_chapters?: number[];
   }[];
 }
 

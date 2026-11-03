@@ -74,10 +74,34 @@ def _relation_type(role: str) -> str:
 
 
 def _build_fact(novel_id: str, bible: dict) -> ChapterFact:
-    p = bible.get("protagonist") or {}
+    contract = bible.get("creation_contract") or {}
+    contract_characters = [
+        c for c in (contract.get("characters") or []) if isinstance(c, dict)
+    ]
+    contract_protagonist = next(
+        (c for c in contract_characters if c.get("role_type") == "protagonist"),
+        {},
+    )
+    p = bible.get("protagonist") or contract_protagonist or {}
+    if p is contract_protagonist and isinstance(p.get("profile"), dict):
+        p = {**p, **p["profile"]}
     protagonist_name = str(p.get("name") or "").strip()
-    cast = bible.get("supporting_cast") or []
-    agents = bible.get("emotion_agents") or []
+    cast = bible.get("supporting_cast") or [
+        c for c in contract_characters
+        if c.get("role_type") in {"supporting", "antagonist"}
+    ]
+    agents = bible.get("emotion_agents") or [
+        c for c in contract_characters if c.get("role_type") == "emotion_agent"
+    ]
+    contract_by_name = {
+        str(c.get("name") or "").strip(): c
+        for c in contract_characters
+        if str(c.get("name") or "").strip()
+    }
+
+    def character_id(name: str) -> str | None:
+        item = contract_by_name.get(name)
+        return str(item.get("character_id") or "") if item else None
 
     characters: list[CharacterFact] = []
     relative_names: dict[str, str] = {}
@@ -91,6 +115,7 @@ def _build_fact(novel_id: str, bible: dict) -> ChapterFact:
             ))
         characters.append(CharacterFact(
             name=protagonist_name,
+            character_id=character_id(protagonist_name),
             appearance=_persona_text(p) or None,
             abilities_gained=abilities,
         ))
@@ -112,7 +137,11 @@ def _build_fact(novel_id: str, bible: dict) -> ChapterFact:
             bits.append(f"作用：{c['function']}")
         if c.get("contempt"):
             bits.append(f"轻蔑台词：{c['contempt']}")
-        characters.append(CharacterFact(name=name, appearance="；".join(bits)[:300] or None))
+        characters.append(CharacterFact(
+            name=name,
+            character_id=character_id(name),
+            appearance="；".join(bits)[:300] or None,
+        ))
     for a in agents:
         name = str(a.get("name") or "").strip()
         if not name:
@@ -122,7 +151,11 @@ def _build_fact(novel_id: str, bible: dict) -> ChapterFact:
             bits.append(f"情绪代理人：{a['feedback']}")
         if a.get("habit"):
             bits.append(f"习惯：{a['habit']}")
-        characters.append(CharacterFact(name=name, appearance="；".join(bits)[:200] or None))
+        characters.append(CharacterFact(
+            name=name,
+            character_id=character_id(name),
+            appearance="；".join(bits)[:200] or None,
+        ))
 
     relationships: list[RelationshipFact] = []
     if protagonist_name:
@@ -170,16 +203,29 @@ def _build_fact(novel_id: str, bible: dict) -> ChapterFact:
             ))
 
     foreshadowing: list[ForeshadowingFact] = []
-    for f in (bible.get("foreshadowing_plan") or [])[:8]:
+    contract_fs = [
+        f for f in (contract.get("foreshadowing") or []) if isinstance(f, dict)
+    ]
+    for f in (contract_fs or (bible.get("foreshadowing_plan") or [])):
         seed = str(f.get("seed") or "").strip()
         if not seed:
             continue
         plan = f"计划：第{f.get('setup_chapter')}章埋设，第{f.get('payoff_chapter')}章回收——{str(f.get('payoff') or '')[:80]}"
+        owner_id = str(f.get("owner_character_id") or "").strip()
+        owner_name = next(
+            (
+                str(c.get("name") or "").strip()
+                for c in contract_characters
+                if str(c.get("character_id") or "").strip() == owner_id
+            ),
+            str(f.get("owner") or "").strip(),
+        )
         foreshadowing.append(ForeshadowingFact(
             name=seed[:40],
             content=plan[:200],
             status="pending",
-            related=[protagonist_name] if protagonist_name else [],
+            plan_foreshadow_id=str(f.get("foreshadow_id") or "") or None,
+            related=[owner_name] if owner_name else ([protagonist_name] if protagonist_name else []),
         ))
 
     return ChapterFact(
@@ -279,8 +325,14 @@ async def seed_bible_to_graph(
     expected_bible_signature: str | None = None,
 ) -> bool:
     """把故事圣经写入图谱（第0章设定事实，幂等）。返回是否成功。"""
-    if not bible or not (bible.get("protagonist") or bible.get("world_rules")
-                        or bible.get("foreshadowing_plan")):
+    contract = bible.get("creation_contract") if isinstance(bible, dict) else {}
+    if not bible or not (
+        bible.get("protagonist")
+        or bible.get("world_rules")
+        or bible.get("foreshadowing_plan")
+        or (contract or {}).get("characters")
+        or (contract or {}).get("foreshadowing")
+    ):
         return False
     return await _seed_fact(
         novel_id, _build_fact(novel_id, bible), "bible-seed",

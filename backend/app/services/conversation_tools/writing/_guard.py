@@ -18,6 +18,33 @@ def _requested_word_target(message: str) -> int | None:
     from app.services.story_service import BIBLE_WORD_COUNT_MIN, BIBLE_WORD_COUNT_MAX
 
     text = _author_request_text(message)
+    range_values: list[tuple[int, int]] = []
+    for clause in re.split(r"[，,。；;\n]", text):
+        if re.search(r"(?:上章|前章|原文|样章|字数统计|已写).{0,12}\d", clause):
+            continue
+        range_values.extend(
+            (int(lo), int(hi))
+            for lo, hi in re.findall(
+                r"(?<!\d)(\d{3,5})\s*(?:[-–—~～]|至|到)\s*(\d{3,5})\s*个?(?:中文)?字",
+                clause,
+            )
+        )
+    if range_values:
+        if len(range_values) != 1:
+            raise BadRequest("本章只能指定一个字数区间。")
+        lo, hi = range_values[0]
+        if (
+            lo > hi
+            or lo < BIBLE_WORD_COUNT_MIN
+            or hi > BIBLE_WORD_COUNT_MAX
+        ):
+            raise BadRequest(
+                f"请指定 {BIBLE_WORD_COUNT_MIN}～{BIBLE_WORD_COUNT_MAX} 字范围内的本章字数区间。"
+            )
+        if hi - lo != 400:
+            raise BadRequest("当前硬字数门要求区间上下限相差 400 字，例如 1800～2200 字。")
+        return lo + 200
+
     values = set()
     for clause in re.split(r"[，,。；;\n]", text):
         if re.search(r"(?:上章|前章|原文|样章|字数统计|已写).{0,12}\d", clause):
@@ -48,7 +75,7 @@ def _author_write_intent(message: str) -> tuple[bool, bool, set[int] | None]:
         return True, False, targets or None
     commands = re.finditer(
         r"(?:^|[，,。；;：:\n])\s*"
-        r"(?:(?:写完(?:了)?|写好后|请|帮我|先|再|仅|只|局部|正式|现在|直接|继续|按(?:照)?(?:蓝图|大纲|章纲|规划))\s*)*"
+        r"(?:(?:写完(?:了)?|写好后|一键|让它(?:一下)?|给我|帮忙|请|帮我|先|再|仅|只|局部|正式|现在|直接|继续|连续|连着|按(?:照)?(?:蓝图|大纲|章纲|(?:全书)?规划))\s*)*"
         r"(续写|补写|连写|多写|撰写|写作|写入|生成|创作|填充|追加|修订|修改|改稿|改写|重写|修正|润色|补足|写|改)"
         r"([^，,。；;\n]*)", text,
     )
@@ -112,19 +139,18 @@ def _hard_length_gate(deps, chapter_number: int, body: str, target: int | None) 
     if not target:
         return
     from app.exceptions import BadRequest
-    from app.services.chapter_contract import word_range_bounds
-    from shared.text_stats import count_content_words
+    from app.services.chapter_contract import word_gate_bounds, word_range_bounds
+    from app.services.chapter_text import count_draft_words
 
-    low, high = word_range_bounds(target)
-    words = count_content_words(body)
-    # 差几十字就整章不落库，代价远大于收益（实测 2290/2300 被拒，作者白等
-    # 一整次生成）。允许目标区间外 2% 的工程容差；明显的超短/超长仍拒绝。
-    slack = max(1, int(target * 0.02))
-    if low - slack <= words <= high + slack:
+    exact_low, exact_high = word_range_bounds(target)
+    low, high = word_gate_bounds(target)
+    words = count_draft_words(body)
+    if low <= words <= high:
         return
     deps.turn_retained_drafts[chapter_number] = body
     reason = (
-        f"第{chapter_number}章生成稿字数={words}，要求{low}~{high}，未写入正文。"
+        f"第{chapter_number}章生成稿字数={words}，要求{exact_low}~{exact_high}"
+        f"（工程容差{low}~{high}），未写入正文。"
         "已保留可恢复草稿，本轮不再自动生成或换工具写入；请作者核对后决定如何修订。"
     )
     deps.turn_draft_reasons[chapter_number] = reason
@@ -146,7 +172,7 @@ def _next_chapter_number(db, story_id: int) -> int:
 
 
 _REVISE_WINDOW_SEC = 600          # 滑动窗口：10 分钟
-_REVISE_LIMIT_PER_CHAPTER = 3     # 同一章在窗口内最多自动修订 3 次
+_REVISE_LIMIT_PER_CHAPTER = 2     # 同一章在窗口内最多自动修订 2 次
 _REVISE_COUNTER: dict[tuple[int, int], list[float]] = {}
 
 
@@ -168,14 +194,14 @@ def _revise_allowed(story_id: int, chapter_number: int) -> bool:
 # 计数器挂在 _ConvDeps 上（每轮用户消息新建）→ 天然按轮计、跨轮不累积：
 # - 检查 ≤1 次/轮（check_chapter / check_appeal 合计）—— 2026-09-22 收紧：
 #   提示词要求「非关键章不自检」被模型无视（实测仍跑 2 次），改由代码闸保证
-# - 自主修订 ≤2 次/轮（revise_chapter）
+# - 自主修订 ≤1 次/轮（revise_chapter；跨轮由作者决定）
 # - 整章重写 ≤1 次/轮（rewrite_chapter）—— 重型操作单独收紧；沙盒实测发现
 #   agent 会在 revise 被拒后用 rewrite 绕开（「修不动就整章重写」正是诊断里
 #   预言的无闸门之路）
 # 用户显式指令不受限 —— 限的是 agent 在**一轮里**自作主张的打磨次数：
 # 下一轮再说「再改一次/重写」，预算是新的（作者主权 = 跨轮）。
 MAX_CHECKS_PER_TURN = 1
-MAX_REVISES_PER_TURN = 2
+MAX_REVISES_PER_TURN = 1
 MAX_REWRITES_PER_TURN = 1
 # 读前文（search_chapter_content）≤1 次/轮：2026-09-22 实测第 11 章一轮里
 # agent 逐章读了 5 次前文（每次一个完整往返 ≈20s），而写章工具的上下文里
@@ -221,6 +247,11 @@ def _same_chapter_write_refusal(deps, chapter_number: int) -> str | None:
     refusal = _author_write_refusal(deps, chapter_number)
     if refusal:
         return refusal
+    if _chapter_has_text(deps.story_id, chapter_number):
+        return (
+            f"⚠ 写入失败：第{chapter_number}章已有正文。write_chapter 只用于空章或新章；"
+            "局部修改请用 revise_chapter，作者明确要求整章重写时用 rewrite_chapter。"
+        )
     used = getattr(deps, "turn_written_chapters", None)
     if used is None:
         deps.turn_written_chapters = []

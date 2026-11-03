@@ -15,9 +15,8 @@ Tier B 是写章链路里最贵的一环（判官 LLM + 可能触发一次修复
 
 ## 预算（超预算不报错，停在报告态）
 
-一章最多 1 次语义检查、通常 2 次 LLM 修复调用；仅当超长稿的上一轮
-确实向目标区间靠近时，可再给第 3 次压缩。后者与机械修订闭环**共用**
-同一个计数器 —— 上限仍有界，不会无底洞。
+一章最多 1 次语义检查、1 次自动定向修复。一次没修好就停在报告态，
+由作者决定是否显式发起下一次修改；不再自动追加“三到四轮压缩”。
 超预算时剩下的问题如实列给作者，由「修这一章」入口按需再修。
 """
 from __future__ import annotations
@@ -26,8 +25,7 @@ from dataclasses import dataclass
 
 # 每章上限（改这里等于改成本模型，注释里说明依据）
 MAX_SEMANTIC_CHECKS_PER_CHAPTER = 1
-MAX_LLM_REPAIR_CALLS_PER_CHAPTER = 2  # 机械修订闭环 + 语义修复共用一个计数器
-MAX_PROGRESSIVE_LENGTH_REPAIRS = 3
+MAX_LLM_REPAIR_CALLS_PER_CHAPTER = 1  # 只自动修一次，剩余交作者决定
 
 
 @dataclass
@@ -43,8 +41,8 @@ class ChapterBudget:
     run_id: str | None = None
 
     def can_repair(self, *, progressive_length: bool = False) -> bool:
-        limit = MAX_PROGRESSIVE_LENGTH_REPAIRS if progressive_length else MAX_LLM_REPAIR_CALLS_PER_CHAPTER
-        return self.repair_calls < limit
+        # 保留参数兼容旧调用，但不再因为“字数变好”自动续上第二轮。
+        return self.repair_calls < MAX_LLM_REPAIR_CALLS_PER_CHAPTER
 
     def take_repair(self, *, progressive_length: bool = False) -> bool:
         """拿到一次修复额度返回 True；已用满返回 False（调用方据此停止修、转报告）。"""
@@ -80,7 +78,7 @@ class ChapterBudget:
         """给作者看的一句话（没超预算时为空串，不污染写章结果）。"""
         if self.can_repair():
             return ""
-        return "；自动修复预算已用满（通常每章 2 次，字数持续改善时最多 3 次），剩余问题未再自动修，可点「修这一章」处理"
+        return "；自动修复预算已用满（每章 1 次），剩余问题未再自动修，可点「修这一章」处理"
 
 
 def semantic_check_reason(
@@ -103,7 +101,7 @@ def semantic_check_reason(
 # 作者在写章指令里点到「验一致性」的常见说法。宁可多认几个词：认出来只是多花一次
 # 检查（作者本来就要的），漏认才是「作者要了没给」。
 _CHECK_WORDS = (
-    "一致性", "连贯", "自相矛盾", "前后矛盾", "矛盾", "有没有错", "检查一下",
+    "一致性", "连贯", "自相矛盾", "前后矛盾", "矛盾", "有没有错", "检查", "检测", "检查一下",
     "核对", "把关", "审查", "别写崩", "有没有问题", "连续性", "吃书",
     "前后衔接", "前文衔接", "承接前文",
 )

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChevronRight, ChevronLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import AppModal from './shared/AppModal';
+import ModalStepTransition from './shared/ModalStepTransition';
 import PandaCompanion, { PopupSteps } from './shared/PandaCompanion';
 import {
   PERSPECTIVE_OPTIONS,
@@ -46,6 +47,7 @@ const INITIAL_DRAFT: Draft = {
 
 export default function NewStoryDialog({ open, onClose, onCreate, lengthType = 'long' }: Props) {
   const [step, setStep] = useState<Step>(1);
+  const [stepDirection, setStepDirection] = useState<'forward' | 'back'>('forward');
   const [draft, setDraft] = useState<Draft>(INITIAL_DRAFT);
   const [busy, setBusy] = useState(false);
   const [titleError, setTitleError] = useState(false);
@@ -53,6 +55,7 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
   useEffect(() => {
     if (open) {
       setStep(1);
+      setStepDirection('forward');
       setDraft(INITIAL_DRAFT);
       setBusy(false);
       setTitleError(false);
@@ -113,7 +116,7 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
       title="故事，从这里开始"
       description="先给故事一个名字，再选它的方向。"
       mascot
-      size="3xl"
+      size={step === 1 ? '2xl' : '3xl'}
       onClose={onClose}
       closeDisabled={busy}
       actions={<span className="text-xs text-[var(--c-text-soft)]">第 {step} / 2 步</span>}
@@ -128,14 +131,28 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
           </div>
           <div className="flex items-center gap-2">
             {step === 2 && (
-              <button disabled={busy} onClick={() => setStep(1)} className="popup-secondary">
+              <button
+                disabled={busy}
+                onClick={() => {
+                  setStepDirection('back');
+                  setStep(1);
+                }}
+                className="popup-secondary"
+              >
                 <ChevronLeft size={14} /> 上一步
               </button>
             )}
             <button disabled={busy} onClick={onClose} className="popup-secondary">取消</button>
             {step === 1 ? (
               <button
-                onClick={() => { if (canNext) setStep(2); else setTitleError(true); }}
+                onClick={() => {
+                  if (canNext) {
+                    setStepDirection('forward');
+                    setStep(2);
+                  } else {
+                    setTitleError(true);
+                  }
+                }}
                 className="popup-primary"
               >
                 下一步 <ChevronRight size={14} />
@@ -153,16 +170,18 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
         </div>
       }
     >
-      <div className="popup-compose">
-        <PandaCompanion scene="welcome" title="先写下一个开始">
-          名字和方向慢慢想。<br />懒懒陪你把故事写下去。
-        </PandaCompanion>
-        <div className="popup-form">
-          <PopupSteps step={step} labels={['基本信息', '故事方向']} />
-          {step === 1 ? <StepBasic draft={draft} setDraft={setDraft} titleError={titleError} /> : <StepTags draft={draft} setDraft={setDraft} togglePick={togglePick} />}
-          {step === 2 && <p className="mt-5 text-xs leading-6 text-stone-500">题材和时空必选；情节与情绪各可选 3 项。</p>}
+      <ModalStepTransition step={step} direction={stepDirection}>
+        <div className="popup-compose">
+          <PandaCompanion scene="welcome" title="先写下一个开始">
+            名字和方向慢慢想。<br />懒懒陪你把故事写下去。
+          </PandaCompanion>
+          <div className="popup-form">
+            <PopupSteps step={step} labels={['基本信息', '故事方向']} />
+            {step === 1 ? <StepBasic draft={draft} setDraft={setDraft} titleError={titleError} /> : <StepTags draft={draft} setDraft={setDraft} togglePick={togglePick} />}
+            {step === 2 && <p className="mt-5 text-xs leading-6 text-stone-500">题材和时空必选；情节与情绪各可选 3 项。</p>}
+          </div>
         </div>
-      </div>
+      </ModalStepTransition>
     </AppModal>
   );
 }

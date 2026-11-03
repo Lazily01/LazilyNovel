@@ -10,6 +10,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Loader2,
   Pencil,
   Plus,
@@ -59,6 +61,9 @@ interface FormState {
 }
 
 const EMPTY_FORM: FormState = { name: '', description: '', content: '', isPublic: false };
+const PAGE_SIZE = 6;
+const TYPE_FILTERS = ['全部类型', '懒懒推荐', '男频', '女频', '通用', '短剧', '同人', '双男主'];
+const LENGTH_FILTERS = ['全部篇幅', '长篇', '短篇', '短剧'];
 
 export default function StyleTemplateModal({
   storyId,
@@ -80,6 +85,10 @@ export default function StyleTemplateModal({
   const [loadErrors, setLoadErrors] = useState<Record<TemplateScope, boolean>>({ public: false, favorites: false, mine: false });
   const [appliedId, setAppliedId] = useState<number | null>(currentTemplateId);
   const [query, setQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState('全部类型');
+  const [lengthFilter, setLengthFilter] = useState('全部篇幅');
+  const [sortMode, setSortMode] = useState<'usage' | 'updated' | 'name'>('usage');
+  const [page, setPage] = useState(1);
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -281,19 +290,49 @@ export default function StyleTemplateModal({
     }
   };
 
+  const styleOnly = (rows: PromptTemplateItem[]) =>
+    rows.filter((r) => !(r.tags || '').split(/[,，]/).map((tag) => tag.trim()).includes('流程模板'));
+
   const filtered = (rows: PromptTemplateItem[]) => {
     const q = query.trim();
-    if (!q) return rows;
-    return rows.filter(
-      (r) => r.name.includes(q) || r.description.includes(q) || (r.tags || '').includes(q),
-    );
+    const result = styleOnly(rows).filter((r) => {
+      const tags = (r.tags || '').split(/[,，]/).map((tag) => tag.trim());
+      if (q && !r.name.includes(q) && !r.description.includes(q) && !tags.some((tag) => tag.includes(q))) {
+        return false;
+      }
+      if (typeFilter === '懒懒推荐' && !tags.includes('懒懒推荐')) return false;
+      if (typeFilter !== '全部类型' && typeFilter !== '懒懒推荐' && !tags.includes(typeFilter)) {
+        return false;
+      }
+      if (lengthFilter !== '全部篇幅') {
+        const length = tags.includes('短剧') ? '短剧' : tags.includes('短篇') ? '短篇' : '长篇';
+        if (length !== lengthFilter) return false;
+      }
+      return true;
+    });
+    if (sortMode === 'name') {
+      result.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    } else if (sortMode === 'updated') {
+      result.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+    } else {
+      result.sort((a, b) => b.usage_count - a.usage_count);
+    }
+    return result;
   };
 
   const counts = {
-    public: items.public.length,
-    favorites: items.favorites.length,
-    mine: items.mine.length,
+    public: styleOnly(items.public).length,
+    favorites: styleOnly(items.favorites).length,
+    mine: styleOnly(items.mine).length,
   };
+  const filteredRows = filtered(items[tab]);
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageRows = filteredRows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+  useEffect(() => {
+    setPage(1);
+  }, [tab, query, typeFilter, lengthFilter, sortMode]);
 
   return (
     <AppModal title="文风模板" description="选择适合这本书的表达方式，点击模板即可应用。" mascot onClose={onClose} size="3xl" className="stm-modal" closeDisabled={saving}
@@ -329,20 +368,43 @@ export default function StyleTemplateModal({
       {/* 内容 */}
       <div className="stm-bd">
         {/* 搜索（公开/收藏栏目） */}
-        {tab !== 'mine' && (
-          <div className="stm-toolbar">
-            <span className="stm-search">
-              <Search size={13} />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索模板名、标签…"
-                aria-label="搜索模板"
-              />
-            </span>
-            <span className="stm-sort">按使用次数</span>
-          </div>
-        )}
+        <div className="stm-toolbar">
+          <span className="stm-search">
+            <Search size={13} />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索模板名、标签…"
+              aria-label="搜索模板"
+            />
+          </span>
+          <select
+            className="stm-sort"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            aria-label="模板类型"
+          >
+            {TYPE_FILTERS.map((item) => <option key={item} value={item}>{item}</option>)}
+          </select>
+          <select
+            className="stm-sort"
+            value={lengthFilter}
+            onChange={(e) => setLengthFilter(e.target.value)}
+            aria-label="模板篇幅"
+          >
+            {LENGTH_FILTERS.map((item) => <option key={item} value={item}>{item}</option>)}
+          </select>
+          <select
+            className="stm-sort"
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as typeof sortMode)}
+            aria-label="排序方式"
+          >
+            <option value="usage">按使用次数</option>
+            <option value="updated">最近更新</option>
+            <option value="name">按名称</option>
+          </select>
+        </div>
 
         {loading[tab] ? (
           <div className="stm-empty">
@@ -350,7 +412,7 @@ export default function StyleTemplateModal({
           </div>
         ) : loadErrors[tab] ? (
           <div className="stm-empty" role="alert"><p className="text-sm text-red-700">模板加载失败。</p><button className="popup-secondary mt-4" onClick={() => refreshScope(tab)}>重新读取</button></div>
-        ) : filtered(items[tab]).length === 0 ? (
+        ) : filteredRows.length === 0 ? (
           <div className="stm-empty bordered">
             <div className="stm-empty-t1">
               {tab === 'favorites' ? '还没有收藏' : tab === 'mine' ? '还没有自定义模板' : '暂无模板'}
@@ -365,7 +427,7 @@ export default function StyleTemplateModal({
           </div>
         ) : (
           <div className="stm-grid">
-            {filtered(items[tab]).map((tpl) => (
+            {pageRows.map((tpl) => (
               <TemplateCard
                 key={tpl.id}
                 tpl={tpl}
@@ -412,12 +474,12 @@ export default function StyleTemplateModal({
                   />
                 </div>
                 <div>
-                  <label htmlFor="stm-content">模板内容（风格层提示词）</label>
+                  <label htmlFor="stm-content">文风模板内容</label>
                   <textarea
                     id="stm-content"
                     value={form.content}
                     onChange={(e) => setForm((f) => ({ ...f, content: e.target.value }))}
-                    placeholder={'把你要的文风写成对 AI 的指令，如：\n- 对话占比 70% 以上，短句发力\n- 情绪用动作和对话带出，不写直白心理\n- 每章结尾留一句未说完的话'}
+                    placeholder={'把文风要求写成写作指令，如：\n- 对话占比 70% 以上，短句发力\n- 情绪用动作和对话带出，不写直白心理\n- 每章结尾留一句未说完的话'}
                   />
                 </div>
                 <div className="stm-form-row">
@@ -452,6 +514,40 @@ export default function StyleTemplateModal({
         )}
       </div>
 
+      {!loading[tab] && !loadErrors[tab] && filteredRows.length > 0 && (
+        <nav className="stm-pager" aria-label="模板分页">
+          <button
+            type="button"
+            className="stm-page-arrow"
+            aria-label="上一页"
+            disabled={currentPage === 1}
+            onClick={() => setPage((value) => Math.max(1, value - 1))}
+          >
+            <ChevronLeft size={14} />
+          </button>
+          {Array.from({ length: pageCount }, (_, index) => index + 1).map((pageNumber) => (
+            <button
+              key={pageNumber}
+              type="button"
+              className={`stm-page-number ${currentPage === pageNumber ? 'on' : ''}`}
+              aria-current={currentPage === pageNumber ? 'page' : undefined}
+              onClick={() => setPage(pageNumber)}
+            >
+              {pageNumber}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="stm-page-arrow"
+            aria-label="下一页"
+            disabled={currentPage === pageCount}
+            onClick={() => setPage((value) => Math.min(pageCount, value + 1))}
+          >
+            <ChevronRight size={14} />
+          </button>
+        </nav>
+      )}
+
     </AppModal>
   );
 }
@@ -478,6 +574,7 @@ function TemplateCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const tags = (tpl.tags || '').split(/[,，]/).map((t) => t.trim()).filter(Boolean);
+  const recommended = tags.includes('懒懒推荐');
 
   return (
     <div
@@ -498,6 +595,7 @@ function TemplateCard({
       <div className="stm-tpl-meta">
         <div className="stm-tpl-name">
           {tpl.name}
+          {recommended && <span className="stm-rec">懒懒推荐</span>}
           <span className={`stm-kind ${tpl.kind} ${tpl.kind === 'custom' && tpl.is_public ? 'public' : ''}`}>
             {tpl.kind === 'official' ? '官方' : tpl.is_public ? '社区公开' : '自定义'}
           </span>

@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useParams } from "react-router-dom"
-import { Clapperboard, Loader2, Sparkles } from "lucide-react"
+import { Clapperboard, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 import {
   extractChapterScenesLLM,
@@ -197,11 +197,7 @@ export default function ScenesPage() {
             title="用 AI 读原文重划本章的场景边界（会产生一次 LLM 调用）"
             className="flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs text-emerald-700 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {refining ? (
-              <Loader2 size={12} className="animate-spin" />
-            ) : (
-              <Sparkles size={12} />
-            )}
+            {refining && <Loader2 size={12} className="animate-spin" />}
             {refining ? "精修中…" : "AI 精修"}
           </button>
         </div>

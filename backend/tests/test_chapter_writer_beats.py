@@ -10,6 +10,104 @@ def test_render_beats_keeps_complete_fact_instead_of_cutting_mid_sentence():
     assert f"道具·挂钟，状态：{fact}" in beats
 
 
+def test_word_budget_is_split_into_executable_stages():
+    from app.services.chapter_writer import _word_budget_block
+
+    block = _word_budget_block(2000)
+    assert "开场与承接约 300 字" in block
+    assert "推进与冲突约 800 字" in block
+    assert "转折与代价约 500 字" in block
+    assert "收束与钩子约 400 字" in block
+
+
+def test_small_chapter_budget_does_not_exceed_total():
+    from app.services.chapter_writer import _word_budget_block
+
+    block = _word_budget_block(500)
+    assert "开场与承接约 75 字" in block
+    assert "推进与冲突约 200 字" in block
+    assert "转折与代价约 125 字" in block
+    assert "收束与钩子约 100 字" in block
+
+
+@pytest.mark.asyncio
+async def test_staged_draft_measures_real_text_before_assigning_remaining_budget(monkeypatch):
+    import copy
+    from app.services import text_model
+    from app.services.chapter_writer import stream_chapter_body
+
+    requests, streamed = [], []
+    parts = ["甲" * 900, "乙" * 700, "丙" * 398]
+
+    async def stream(messages, _cfg, **kwargs):
+        index = len(requests)
+        requests.append((copy.deepcopy(messages), kwargs))
+        yield parts[index]
+
+    monkeypatch.setattr(text_model, "stream_with_system", stream)
+    body = await stream_chapter_body(
+        object(), chapter_title="修复", chapter_summary="取回物证后面对追问。",
+        target_words=2000, style_layer="短句，第一人称，每段可以只有一句。",
+        run_quality_gate=False, on_chunk=streamed.append,
+    )
+    assert body == "\n\n".join(parts)
+    assert "".join(streamed) == body
+    assert len(requests) == 3
+    assert "程序已计数 900 字" in requests[1][0][-1]["content"]
+    assert "本次只新增约 408 字" in requests[1][0][-1]["content"]
+    assert "程序已计数 1600 字" in requests[2][0][-1]["content"]
+    assert "本次只新增约 269 字" in requests[2][0][-1]["content"]
+    assert "完成节拍卡中尚未完成的本章落点" in requests[2][0][-1]["content"]
+    assert parts[0] in [m["content"] for m in requests[2][0]]
+    for messages, kwargs in requests:
+        assert "短句，第一人称，每段可以只有一句。" in messages[0]["content"]
+        assert "借入下一拍" not in messages[0]["content"]
+        assert "每段 3-6 句" not in kwargs["system_prompt"]
+        assert "埋一个细节永远不回收" not in kwargs["system_prompt"]
+
+
+@pytest.mark.asyncio
+async def test_empty_later_segment_never_returns_half_a_chapter(monkeypatch):
+    from app.exceptions import UpstreamError
+    from app.services import text_model
+    from app.services.chapter_writer import stream_chapter_body
+
+    count = 0
+
+    async def stream(*_args, **_kwargs):
+        nonlocal count
+        count += 1
+        yield "正文。" * 100 if count == 1 else ""
+
+    monkeypatch.setattr(text_model, "stream_with_system", stream)
+    with pytest.raises(UpstreamError, match="不完整初稿"):
+        await stream_chapter_body(object(), chapter_title="物证", chapter_summary="核对物证。",
+                                  target_words=2000, run_quality_gate=False)
+
+
+@pytest.mark.asyncio
+async def test_switching_style_invalidates_the_beats_cache(monkeypatch):
+    from types import SimpleNamespace
+    from app.services.conversation_tools.deps import _ConvDeps
+    from app.services.conversation_tools.writing._beats import _get_or_generate_beats
+
+    seen = []
+
+    async def generate(_cfg, **kwargs):
+        seen.append(kwargs["style_requirements"])
+        return "- 时间：当天。\n- 写作推进1：按当前文风开场。"
+
+    monkeypatch.setattr("app.services.chapter_writer.generate_chapter_beats", generate)
+    info = dict(title="物证", summary="核验物证", style_note="", prev_ending="", genre="悬疑",
+                audience="", anchors="", style_layer="前三句冲突。")
+    ctx = SimpleNamespace(deps=_ConvDeps(story_id=987654))
+    await _get_or_generate_beats(ctx, object(), chapter_number=1, info=info, guidance="")
+    await _get_or_generate_beats(ctx, object(), chapter_number=1, info=info, guidance="")
+    info["style_layer"] = "舒缓叙述。"
+    await _get_or_generate_beats(ctx, object(), chapter_number=1, info=info, guidance="")
+    assert seen == ["前三句冲突。", "舒缓叙述。"]
+
+
 @pytest.mark.asyncio
 async def test_author_original_and_prior_source_reach_both_independent_writers(monkeypatch):
     import json
@@ -52,9 +150,12 @@ async def test_incremental_revision_prompt_keeps_original_request_and_source(mon
     monkeypatch.setattr(text_model, "complete_chat", complete)
     await revise_with_feedback(object(), "她追查来客。" * 50, "修改来源", chapter_title="返院",
         author_request="只改两处来源问题，其他情节保留。",
-        continuity_context="前章：她只在屏幕里看到了来客，没有到访现场。")
+        continuity_context="前章：她只在屏幕里看到了来客，没有到访现场。",
+        style_layer="短句推进；每段只承载一个动作。")
     assert "只改两处来源问题，其他情节保留。" in prompts[0]
     assert "没有到访现场" in prompts[0]
+    assert "【文风模板（作者最后一次选择，唯一文风依据" in prompts[0]
+    assert "短句推进；每段只承载一个动作。" in prompts[0]
 
 
 @pytest.mark.asyncio
@@ -73,8 +174,30 @@ async def test_writer_system_word_range_matches_story_target(monkeypatch):
         object(), chapter_title="逆炼之秘", chapter_summary="丹房出事",
         target_words=1200, run_quality_gate=False,
     )
-    assert "只写这一章正文（1000-1400字）" in prompts[0]
+    assert "只写本次请求的正文（330-470字）" in prompts[0]
+    assert "1000-1400字" not in prompts[0]
     assert "1500-3000字" not in prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_severe_overlength_uses_full_compression_revision_mode(monkeypatch):
+    from app.services import text_model
+    from app.services.chapter_writer import revise_chapter_body
+
+    requests = []
+
+    async def complete(messages, _cfg, **_kwargs):
+        requests.append(messages)
+        return "甲" * 2000
+
+    monkeypatch.setattr(text_model, "complete_chat", complete)
+    await revise_chapter_body(
+        object(), "甲" * 3200, ["字数=3200，要求 1800~2200"],
+        chapter_title="超长篇", target_words=2000,
+    )
+
+    assert "整章压缩重写" in requests[0][0]["content"]
+    assert "严重超长稿" in requests[0][1]["content"]
 
 
 @pytest.mark.asyncio

@@ -204,6 +204,26 @@ describe('useChapterSwitch', () => {
     expect(readDraft(1)).toBeNull();
   });
 
+  it('Cmd/Ctrl+S 的 saveNow 立即保存当前编辑器内容并给出成功反馈', async () => {
+    const options = createOptions('<p>manual save</p>');
+    const { result } = renderHook(() => useChapterSwitch(options));
+
+    let ok = false;
+    await act(async () => {
+      ok = await result.current.saveNow();
+    });
+
+    expect(ok).toBe(true);
+    expect(updateChapterContent).toHaveBeenCalledWith(1, '<p>manual save</p>', {
+      keepalive: undefined,
+      baseVersion: 7,
+    });
+    expect(options.onSaveStateChange).toHaveBeenCalledWith('saving');
+    expect(options.onSaveStateChange).toHaveBeenLastCalledWith('saved');
+    expect(toast.success).toHaveBeenCalledWith('已保存');
+    expect(readDraft(1)).toBeNull();
+  });
+
   it('保存失败保留本地草稿', async () => {
     vi.mocked(updateChapterContent).mockImplementation(() => Promise.reject(new Error('network')));
     const options = createOptions('<p>y</p>');

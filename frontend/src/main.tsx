@@ -121,7 +121,7 @@ createRoot(document.getElementById('root')!).render(
       </AuthInit>
     </ErrorBoundary>
     <Toaster
-      position="bottom-right"
+      position="top-right"
       className="app-toaster"
       closeButton
       duration={5000}

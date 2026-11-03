@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Loader2, Sparkles } from 'lucide-react';
+import { Loader2, MessageCircle } from 'lucide-react';
 import FactExtractionBanner from './shared/FactExtractionBanner';
 import { type EditorInstance } from 'novel';
 import { Panel, PanelGroup } from 'react-resizable-panels';
@@ -42,6 +42,7 @@ import { useAssistantUIState } from './writePage/useAssistantUIState';
 import { useCharacterPanelState } from './writePage/useCharacterPanelState';
 import { useInlineSuggestion } from './writePage/useInlineSuggestion';
 import { useChapterSwitch } from './writePage/useChapterSwitch';
+import { isSaveShortcut } from './writePage/saveShortcut';
 import { useAICard } from './writePage/useAICard';
 import { useCharacterCRUD } from './writePage/useCharacterCRUD';
 import { useInlineCompleteToggle } from '../hooks/useInlineCompleteToggle';
@@ -60,7 +61,6 @@ interface Props {
   unit?: string;
   /** 专注模式：只留纸面（状态由 App 顶栏共享） */
   focusMode?: boolean;
-  onToggleFocus?: () => void;
   onCreateNextChapter?: () => Promise<Chapter | null>;
   onCurrentChapterChange?: (chapterId: number) => void;
   onDraftChange?: (chapterId: number, html: string) => void;
@@ -69,8 +69,6 @@ interface Props {
   onOpenApiKeySettings?: () => void;
   /** 跳转到独立「设定」页（走向预测的同步记忆引导用） */
   onGoToSettingsPage?: () => void;
-  /** 跳转到创作工作流（大纲弹窗「去工作流编辑」） */
-  onOpenWorkflow?: () => void;
   /** AI 对话通过工具写入章节后刷新章节树（附写入信息） */
   onChaptersChanged?: (info?: import('./writePage/AssistantChatPanel').AiWriteInfo) => void;
   /** 目录面板查找替换改到了当前章节：递增后重载编辑器（丢弃本地缓冲） */
@@ -84,7 +82,6 @@ export default function WritePage({
   chapters: chaptersProp,
   unit = '章',
   focusMode = false,
-  onToggleFocus,
   onCreateNextChapter,
   onCurrentChapterChange,
   onDraftChange,
@@ -92,7 +89,6 @@ export default function WritePage({
   onReorderChapters,
   onOpenApiKeySettings,
   onGoToSettingsPage,
-  onOpenWorkflow,
   onChaptersChanged,
   reloadSignal,
 }: Props) {
@@ -357,7 +353,7 @@ export default function WritePage({
     resetRecall();
   }, [inlineCleanup, aiCard.resetAIState, resetRecall]);
 
-  const { debouncedSave, restoreDraft, switchChapter } = useChapterSwitch({
+  const { debouncedSave, restoreDraft, switchChapter, saveNow } = useChapterSwitch({
     editorRef, currentIdRef, editorContentChapterIdRef, editorScrollRef,
     setCurrentId, setChapters,
     chapters,
@@ -388,6 +384,17 @@ export default function WritePage({
   // 外部替换信号（目录面板查找替换改到了当前章）：重载编辑器加载服务器最新内容
   const debouncedSaveRef = useRef(debouncedSave);
   useEffect(() => { debouncedSaveRef.current = debouncedSave; }, [debouncedSave]);
+
+  // 写作页内 Cmd+S / Ctrl+S：立即保存，拦截浏览器“保存网页”。
+  useEffect(() => {
+    const onSaveShortcut = (event: KeyboardEvent) => {
+      if (!isSaveShortcut(event)) return;
+      event.preventDefault();
+      void saveNow();
+    };
+    window.addEventListener('keydown', onSaveShortcut, true);
+    return () => window.removeEventListener('keydown', onSaveShortcut, true);
+  }, [saveNow]);
   const firstReloadSignal = useRef(true);
   useEffect(() => {
     if (firstReloadSignal.current) {
@@ -657,7 +664,6 @@ export default function WritePage({
   useEffect(() => {
     bindActions({
       onGoToSettings: onGoToSettingsPage,
-      onOpenWorkflow,
       onRecallCharacter: (name: string) => setSnapshotName(name),
       onChaptersChanged: handleChaptersChanged,
       onAskQuoteConsumed: () => setPendingAskQuote(null),
@@ -669,7 +675,6 @@ export default function WritePage({
   }, [
     bindActions,
     onGoToSettingsPage,
-    onOpenWorkflow,
     handleChaptersChanged,
     handleWriteStart,
     handleWriteDelta,
@@ -788,17 +793,6 @@ export default function WritePage({
         )}
       </PanelGroup>
 
-      {/* 专注模式：只留纸面，ESC / 右上按钮退出 */}
-      {focusMode && (
-        <button
-          onClick={onToggleFocus}
-          className="fixed top-4 right-4 z-40 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--c-surface)] border border-[var(--c-border)] text-xs text-stone-600 shadow-md hover:text-emerald-700 hover:border-emerald-300 transition"
-          title="退出专注模式 (Esc)"
-        >
-          退出专注 <kbd className="text-[11px] text-stone-400">ESC</kbd>
-        </button>
-      )}
-
       {/* Mobile AI overlay */}
       <div className="lg:hidden">
         {!mobileAIOpen && (
@@ -807,11 +801,11 @@ export default function WritePage({
             className="fixed bottom-6 right-6 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-600 text-white shadow-lg hover:bg-emerald-700 transition"
             title="懒懒"
           >
-            <Sparkles size={22} />
+            <MessageCircle size={22} />
           </button>
         )}
         {mobileAIOpen && (
-          <div className="fixed inset-0 z-50 bg-white">
+          <div className="fixed inset-0 z-50 bg-[var(--c-bg)]">
             <RightAssistant collapsed={false} mobile onToggle={() => setMobileAIOpen(false)} />
           </div>
         )}
@@ -831,11 +825,11 @@ export default function WritePage({
         title="尚未配置模型"
         message={
           <span>
-            AI 功能需要先在「模型设置」里添加并激活一个模型端点。
+            续写、分析和作品记忆功能需要先在「模型设置」里添加并激活一个模型端点。
             <br />
             支持任何 OpenAI 兼容服务（DeepSeek / 通义千问 / 火山豆包 / 自建网关 / Ollama 等）。
             <br />
-            点击「去设置」打开 API Key 设置弹窗。
+            点击「去设置」打开模型设置。
           </span>
         }
         confirmText="去设置"

@@ -330,6 +330,9 @@ export interface GenOutlinePayload {
   golden_finger: string;
   reference_work: string;
   total_chapters: number;
+  /** 写作包 id：让规划阶段也拿到完整规则与可核对参数。 */
+  style_pack_id?: string;
+  platform_pack_id?: string;
 }
 
 /** 从圣经+大纲生成创作材料（角色DNA档案+情绪节拍表），供向导预览确认 */
@@ -337,6 +340,10 @@ export interface GenOutlinePayload {
 export async function* genMaterialsStream(payload: {
   title: string;
   bible: object;
+  style?: string;
+  platform?: string;
+  style_pack_id?: string;
+  platform_pack_id?: string;
   outline: {
     volume: string;
     goal?: string;
@@ -391,12 +398,21 @@ export async function* genReviseStream(payload: {
 export function applyOutline(payload: {
   title: string;
   style_note: string;
+  /** 文风包 id（/api/writing-packs 的 styles[].id）。传了才落成可核对参数。 */
+  style_pack_id?: string;
+  /** 平台包 id（platforms[].id）。 */
+  platform_pack_id?: string;
+  /** 叙事视角：'第一人称' | '第三人称' | 'first' | 'third'。 */
+  perspective?: string;
   premise: string;
   genre: string;
   audience: string;
   length: string;
   outline: { volume: string; chapters: { name: string; summary: string }[] }[];
   bible?: object;
+  /** 规划参数显式兜底；bible 里也有一份，但接口契约不依赖调用方记得。 */
+  total_chapters?: number;
+  word_count?: number;
   dna?: string;
   beats?: string;
   author_prompt?: string;

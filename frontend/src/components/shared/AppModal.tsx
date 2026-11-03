@@ -24,6 +24,8 @@ interface AppModalProps {
   escapeDisabled?: boolean;
 }
 
+const EXIT_MS = 200;
+
 /** 复用已有 Radix 的顶层关闭、焦点圈定和滚动锁定。 */
 export default function AppModal({
   title, description, ariaLabel, onClose, children, size = '2xl', actions, header,
@@ -42,7 +44,7 @@ export default function AppModal({
     closingRef.current = true;
     setClosing(true);
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    timer.current = setTimeout(onClose, reduced ? 0 : 180);
+    timer.current = setTimeout(onClose, reduced ? 0 : EXIT_MS);
   }, [closeDisabled, onClose]);
 
   useEffect(() => () => {

@@ -131,13 +131,8 @@ function parseArgs(argv) {
 // ---------- 子命令: rank 扫榜 ----------
 async function cmdRank(argv) {
   const o = parseArgs(argv);
-  const url = `https://www.qimao.com/paihang/${o.sex}/${o.type}/${o.time}`;
-  const nuxT = extractNuxT(get(url));
-  const list = deepFind(nuxT, "listData");
-  if (!Array.isArray(list)) throw new Error("listData not found");
-
   const label = `${o.sex === "girl" ? "女生" : "男生"}${o.type === "new" ? "新书" : "热销"}榜·${o.time === "date" ? "日榜" : "月榜"}`;
-  const books = list.slice(0, o.top).map((b, i) => ({
+  const mapBook = (b, i) => ({
     rank: i + 1,
     title: b.title,
     author: b.author,
@@ -145,12 +140,40 @@ async function cmdRank(argv) {
     category1: b.category1_name || "",
     words: b.words_num || "",
     heat: `${b.number || ""}${b.unit || ""}`,
-    status: b.is_over ? "完结" : "连载",
+    status: b.is_over === true || String(b.is_over) === "1" ? "完结" : "连载",
     latest_chapter: b.latest_chapter_title || "",
     book_id: String(b.book_id || ""),
     intro: (b.intro || "").trim(),
     cover: b.image_link || "",
-  }));
+  });
+
+  let list = [];
+  try {
+    const rankType = o.type === "new" ? 2 : 1;
+    const dateType = o.time === "date" ? 1 : 2;
+    const pageCount = Math.max(1, Math.ceil(o.top / 20));
+    for (let page = 1; page <= pageCount; page += 1) {
+      const apiUrl = `https://www.qimao.com/qimaoapi/api/rank/book-list?is_girl=${o.sex === "girl" ? 1 : 0}&rank_type=${rankType}&date_type=${dateType}&date=&page=${page}`;
+      const payload = JSON.parse(curlGet(apiUrl));
+      const rows = payload?.data?.table_data;
+      if (!Array.isArray(rows) || rows.length === 0) break;
+      list.push(...rows);
+      if (rows.length < 20 || list.length >= o.top) break;
+    }
+  } catch {
+    // 官方 JSON 接口异常时退回 SSR 页面内嵌数据（通常只有前 20 名）。
+    list = [];
+  }
+
+  if (list.length === 0) {
+    const url = `https://www.qimao.com/paihang/${o.sex}/${o.type}/${o.time}`;
+    const nuxT = extractNuxT(get(url));
+    const fallback = deepFind(nuxT, "listData");
+    if (!Array.isArray(fallback)) throw new Error("listData not found");
+    list = fallback;
+  }
+
+  const books = list.slice(0, o.top).map(mapBook);
 
   if (o.json) {
     console.log(JSON.stringify({ label, date: today(), books }));

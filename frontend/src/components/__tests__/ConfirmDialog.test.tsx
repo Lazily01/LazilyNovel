@@ -57,7 +57,7 @@ describe('ConfirmDialog', () => {
       <ConfirmDialog open message="test" onConfirm={vi.fn()} onCancel={onCancel} />,
     );
     await userEvent.keyboard('{Escape}');
-    // AppModal 带 180ms 退场动画，实际 onCancel 在动画触发后调用
+    // AppModal 带 200ms 退场动画，实际 onCancel 在动画触发后调用
     await waitFor(() => expect(onCancel).toHaveBeenCalledOnce());
   });
 

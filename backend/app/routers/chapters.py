@@ -867,6 +867,7 @@ def _contract_check_sync(story_id: int, numbers: list[int] | None, target: int |
         summarize as summarize_contract,
     )
     from app.services.story_service import get_story_bible
+    from app.models.prompt_template import PromptTemplate
 
     with SessionLocal() as db:
         story = db.get(Story, story_id)
@@ -879,6 +880,10 @@ def _contract_check_sync(story_id: int, numbers: list[int] | None, target: int |
 
         bp = blueprint_service.get_story_blueprint(db, story.id) or {}
         bible = get_story_bible(db, story.id) or {}
+        style_layer = ""
+        if getattr(story, "style_template_id", None):
+            template = db.get(PromptTemplate, story.style_template_id)
+            style_layer = (template.content or "").strip() if template is not None else ""
 
         out = []
         for ch in chapters:
@@ -888,6 +893,7 @@ def _contract_check_sync(story_id: int, numbers: list[int] | None, target: int |
             contract = build_chapter_contract(
                 story_id=story.id, chapter_number=ch.chapter_number,
                 bp=bp, bible=bible, story=story, target_words=target,
+                style_template_active=bool(style_layer),
             )
             summary = summarize_contract(check_contract(text, contract))
             hard_failed = [f for f in summary["failed"] if f["severity"] == "hard"]

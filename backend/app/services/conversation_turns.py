@@ -1,8 +1,9 @@
 """Run an existing conversation SSE generator as a server-owned, persisted turn.
 
-The browser observes a snapshot; disconnecting does not own or cancel the model.
-This is an in-process worker with DB state, not a distributed queue: a process
-restart marks an unfinished turn interrupted and never silently replays a write.
+Connected browsers subscribe to the worker's live event fan-out and receive the
+same token deltas as the upstream model. DB snapshots remain the reconnect/recovery
+path, so disconnecting does not own or cancel generation. A process restart marks
+an unfinished turn interrupted and never silently replays a write.
 """
 from __future__ import annotations
 
@@ -25,12 +26,83 @@ logger = get_logger("services.conversation_turns")
 
 ACTIVE = ("pending", "running")
 TERMINAL = ("succeeded", "failed", "cancelled", "interrupted")
+_LIVE_TERMINAL_EVENTS = ("done", "error", "cancelled")
 STALE_SECONDS = 30
 FLUSH_SECONDS = 0.5
 HEARTBEAT_SECONDS = 5
 current_turn_id: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "current_conversation_turn_id", default=None,
 )
+
+# Live fan-out for connected browser sessions. Database snapshots remain the recovery
+# path; this queue only removes the 0.5s persist / 1.2s poll staircase during generation.
+_live_events: dict[int, list[dict]] = {}
+_live_conditions: dict[int, asyncio.Condition] = {}
+_live_terminal: set[int] = set()
+
+
+def _ensure_live_turn(turn_id: int) -> asyncio.Condition:
+    condition = _live_conditions.get(turn_id)
+    if condition is None:
+        condition = asyncio.Condition()
+        _live_conditions[turn_id] = condition
+        _live_events[turn_id] = []
+        _live_terminal.discard(turn_id)
+    return condition
+
+
+async def _publish_live_event(turn_id: int, event: str, data: str) -> None:
+    condition = _ensure_live_turn(turn_id)
+    _live_events.setdefault(turn_id, []).append({
+        "seq": len(_live_events.get(turn_id, [])) + 1,
+        "event": event,
+        "data": data,
+    })
+    async with condition:
+        condition.notify_all()
+
+
+async def _finish_live_turn(turn_id: int) -> None:
+    condition = _ensure_live_turn(turn_id)
+    events = _live_events.get(turn_id, [])
+    last_event = events[-1]["event"] if events else ""
+    turn = await asyncio.to_thread(_load_turn, turn_id)
+    if turn is not None and last_event not in _LIVE_TERMINAL_EVENTS:
+        if turn.status == "succeeded":
+            await _publish_live_event(
+                turn_id,
+                "done",
+                json.dumps({"message": turn.reply, "suggest_save": turn.suggest_save}, ensure_ascii=False),
+            )
+        elif turn.status == "cancelled":
+            await _publish_live_event(turn_id, "cancelled", turn.reply or "")
+        elif turn.status in ("failed", "interrupted"):
+            await _publish_live_event(turn_id, "error", turn.error or "生成中断，请重试")
+    _live_terminal.add(turn_id)
+    async with condition:
+        condition.notify_all()
+
+
+async def subscribe_live_turn(turn_id: int, after_seq: int = 0):
+    """Replay buffered events, then wait for live ones until the turn is terminal."""
+    _ensure_live_turn(turn_id)
+    cursor = max(0, after_seq)
+    while True:
+        events = _live_events.get(turn_id, [])
+        while cursor < len(events):
+            yield events[cursor]
+            cursor += 1
+        if turn_id in _live_terminal:
+            return
+        condition = _ensure_live_turn(turn_id)
+        async with condition:
+            if cursor < len(_live_events.get(turn_id, [])) or turn_id in _live_terminal:
+                continue
+            await condition.wait()
+
+
+def has_live_turn(turn_id: int) -> bool:
+    return turn_id in _live_conditions
 
 
 def _utc_naive_now() -> datetime.datetime:
@@ -123,6 +195,7 @@ def create_turn(
 
 
 def launch_turn(turn_id: int) -> None:
+    _ensure_live_turn(turn_id)
     spawn(run_turn(turn_id), name=f"conversation-turn-{turn_id}")
 
 
@@ -273,6 +346,7 @@ async def run_turn(turn_id: int) -> None:
         async for event in response.body_iterator:
             kind = event.get("event")
             data = event.get("data", "")
+            await _publish_live_event(turn_id, str(kind or "message"), str(data))
             if kind == "delta":
                 reply += str(data)
             elif kind == "chapter_delta":
@@ -352,6 +426,7 @@ async def run_turn(turn_id: int) -> None:
                     await close()
         finally:
             current_turn_id.reset(turn_context_token)
+            await _finish_live_turn(turn_id)
 
 
 def reap_stale_turns(*, older_than_seconds: int = STALE_SECONDS) -> int:

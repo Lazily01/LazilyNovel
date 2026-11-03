@@ -3,11 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import AssistantChatPanel from '../AssistantChatPanel';
 import { listLLMEndpoints } from '../../../lib/api';
 import {
+  createConversation,
+  deleteConversation,
   getConversation,
   getLatestConversationTurn,
   listConversations,
   startConversationTurn,
   streamConversationTurn,
+  streamConversationTurnLive,
   type ConversationTurn,
 } from '../../../lib/api/conversations';
 
@@ -21,10 +24,10 @@ vi.mock('../../../lib/api/conversations', () => ({
   startConversationTurn: vi.fn(),
   stopConversationTurn: vi.fn(),
   streamConversationTurn: vi.fn(),
+  streamConversationTurnLive: vi.fn(),
   isActiveConversationTurn: (turn: ConversationTurn) => turn.status === 'running',
 }));
 vi.mock('../StyleTemplateModal', () => ({ default: ({ onClose }: { onClose: () => void }) => <div role="dialog" aria-label="文风模板"><button onClick={onClose}>关闭模板</button></div> }));
-vi.mock('../assistant/OutlineModal', () => ({ default: () => null }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 
 const turn: ConversationTurn = {
@@ -49,7 +52,63 @@ describe('对话发送后的输入草稿', () => {
       { id: 5, story_id: 131, title: '初章启幕', message_count: 0, created_at: '', updated_at: '' },
     ]);
     vi.mocked(getConversation).mockResolvedValue({ id: 5, story_id: 131, title: '初章启幕', messages: [] });
+    vi.mocked(createConversation).mockResolvedValue({
+      id: 9, story_id: 131, title: '新对话', message_count: 0, created_at: '', updated_at: '',
+    });
+    vi.mocked(deleteConversation).mockResolvedValue({ ok: true });
     vi.mocked(getLatestConversationTurn).mockResolvedValue(null);
+    vi.mocked(streamConversationTurnLive).mockImplementation((async function* (
+      turn: ConversationTurn,
+      signal: AbortSignal,
+      onConnectionChange?: (reconnecting: boolean) => void,
+    ) {
+      yield* streamConversationTurn(turn, signal, onConnectionChange);
+    }) as never);
+  });
+
+  it('可以打开历史对话并新建对话', async () => {
+    await openChat();
+
+    fireEvent.click(screen.getByRole('button', { name: /初章启幕/ }));
+    expect(screen.getByRole('menu', { name: '历史对话' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /初章启幕/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '新对话' }));
+    await waitFor(() => expect(createConversation).toHaveBeenCalledWith(131));
+    expect(screen.getAllByRole('button', { name: /新对话/ }).length).toBeGreaterThan(0);
+  });
+
+  it('空状态提供三个扁形动作按钮，并可直接发起任务', async () => {
+    vi.mocked(startConversationTurn).mockResolvedValue(turn);
+    vi.mocked(streamConversationTurnLive).mockImplementation(async function* () {
+      yield { event: 'done', data: '收到' };
+    } as never);
+    await openChat();
+
+    expect(screen.getByRole('button', { name: '总结本章' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '梳理人物' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '续写下一段' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '总结本章' }));
+    await waitFor(() => expect(startConversationTurn).toHaveBeenCalledWith(
+      5,
+      '总结这一章的内容、主要冲突和结尾钩子。',
+      expect.any(Object),
+      expect.any(String),
+      expect.any(AbortSignal),
+    ));
+  });
+
+  it('历史对话二次确认后可以删除', async () => {
+    await openChat();
+    fireEvent.click(screen.getByRole('button', { name: /初章启幕/ }));
+
+    const remove = screen.getByRole('button', { name: '删除对话：初章启幕' });
+    fireEvent.click(remove);
+    fireEvent.click(screen.getByRole('button', { name: '确认删除对话' }));
+
+    await waitFor(() => expect(deleteConversation).toHaveBeenCalledWith(5));
+    expect(screen.queryByRole('menuitem', { name: /初章启幕/ })).not.toBeInTheDocument();
   });
 
   it.each(['button', 'enter'])('通过 %s 发送后，在回复完成前清空输入框', async (method) => {

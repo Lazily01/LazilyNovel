@@ -140,7 +140,7 @@ function CharacterRoleSection({
       </div>
       {characters.length === 0 ? (
         <div className="rounded-lg border border-dashed border-stone-200 px-4 py-8 text-center text-sm text-stone-400">
-          还没有角色，可以手动添加或让 AI 生成。
+          还没有角色，可以手动添加或让懒懒生成。
         </div>
       ) : <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {characters.map((character) => (

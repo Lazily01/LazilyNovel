@@ -7,7 +7,6 @@ import HomeV2 from './components/home/v2/HomeV2';
 import WritePage from './components/WritePage';
 import WriteHubPage from './components/WriteHubPage';
 import LabPage from './components/LabPage';
-import WorkflowPage from './components/craft/WorkflowPage';
 import AnalysisBookshelf from './analysis/pages/AnalysisBookshelf';
 import VolumeChapterTree from './components/VolumeChapterTree';
 import ConfirmDialog from './components/ConfirmDialog';
@@ -51,11 +50,11 @@ function LoadingVeil() {
 
 function App() {
   const isMobile = useIsMobile();
-  const [skin, setSkin] = useSkin();
-  const [skinMenuOpen, setSkinMenuOpen] = useState(false);
   const routerNavigate = useNavigate();
 
   const nav = useStoryNavigation();
+  const [skin, setSkin] = useSkin(nav.view === 'write');
+  const [skinMenuOpen, setSkinMenuOpen] = useState(false);
   const { confirm, setConfirm, clearConfirm } = useConfirmDialog();
   const [chapterNavOpen, setChapterNavOpen] = useState(true);
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
@@ -214,7 +213,19 @@ function App() {
     materials: { dna: string; beats: string } | null,
     scriptOutline?: WizardScriptOutline,
     scriptStoryId?: number,
-    meta?: { genre?: string; audience?: string; length?: string; prompt?: string },
+    meta?: {
+      genre?: string;
+      audience?: string;
+      length?: string;
+      prompt?: string;
+      style_pack_id?: string;
+      platform_pack_id?: string;
+      platform?: string;
+      word_count?: number;
+      total_chapters?: number;
+      perspective?: string;
+      auto_write_chapters?: number;
+    },
   ) => {
     const w = genWizard;
     if (!w) return;
@@ -251,12 +262,18 @@ function App() {
       const res = await applyOutline({
         title: outline.title,
         style_note: outline.style_note,
+        // 文风包/视角：向导选了才带；没带则后端按 style_note 反查包、视角落 third。
+        style_pack_id: meta?.style_pack_id || undefined,
+        platform_pack_id: meta?.platform_pack_id || undefined,
+        perspective: meta?.perspective || undefined,
         premise: outline.premise,
         genre,
         audience,
         length,
         outline: outline.outline,
         bible: outline.bible ?? {},
+        total_chapters: meta?.total_chapters || undefined,
+        word_count: meta?.word_count || undefined,
         dna: materials?.dna ?? '',
         beats: materials?.beats ?? '',
         author_prompt: meta?.prompt || w.prompt,
@@ -277,9 +294,12 @@ function App() {
       // 也不能把已建成的书显示为“建书失败”，诱使作者重复创建。
       const planningTrackable = res.planning_status === 'pending' && !!res.planning_task_id;
       if (res.planning_status === 'completed' || planningTrackable) {
+        const autoWriteCount = Math.min(5, Math.max(1, meta?.auto_write_chapters ?? 1));
         lsSetJSON(LS_KEYS.pendingChatGen, {
           storyId: createdId,
-          message: '请写第1章正文',
+          message: autoWriteCount > 1
+            ? `请连续写${autoWriteCount}章正文`
+            : '请写第1章正文',
           ...(planningTrackable ? { planningTaskId: res.planning_task_id } : {}),
         });
       }
@@ -357,7 +377,6 @@ function App() {
           market: 'market',
           analysis: 'world',
           'analysis-detail': 'world',
-          workflow: 'write',
           lab: 'lab',
         } satisfies Record<View, SidebarKey>)[nav.view]}
         onChange={navigate}
@@ -444,26 +463,6 @@ function App() {
     );
   }
 
-  // ─── Workflow：五阶段创作工作流（故事级） ──
-  if (nav.view === 'workflow' && nav.story) {
-    return (
-      <>
-        <WorkflowPage
-          story={nav.story}
-          onBack={nav.backToNovelWrite}
-          onOpenWriter={() => {
-            const s = nav.story;
-            if (s) void nav.enterStory(s);
-          }}
-          onOpenWorld={() => nav.story && nav.enterAnalysisDetail(nav.story.id)}
-        />
-        <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
-        {confirmDialogNode}
-        <UserMenu />
-      </>
-    );
-  }
-
   // ─── Analysis：作品分析（书架 + 详情，嵌在主应用壳里）──
   if (nav.view === 'analysis') {
     return shell(
@@ -489,6 +488,7 @@ function App() {
           story={nav.story}
           currentChapter={nav.currentChapter}
           chaptersCount={nav.chapters.length}
+          unit={nav.story.length_type === 'script' ? '集' : '章'}
           view={nav.view}
           onGoHome={nav.goHome}
           onOpenWorld={() => nav.story && nav.enterAnalysisDetail(nav.story.id)}
@@ -511,7 +511,6 @@ function App() {
             chapters={nav.chapters}
             unit={nav.story?.length_type === 'script' ? '集' : '章'}
             focusMode={writeFocus}
-            onToggleFocus={toggleWriteFocus}
             onCreateNextChapter={async () => {
               if (!nav.story) return null;
               try {
@@ -542,9 +541,6 @@ function App() {
             onOpenApiKeySettings={() => setApiKeyModalOpen(true)}
             onGoToSettingsPage={() => nav.story && nav.enterAnalysisDetail(nav.story.id)}
             reloadSignal={editorReloadSignal}
-            onOpenWorkflow={() => {
-              if (nav.story) nav.enterWorkflow(nav.story);
-            }}
             onChaptersChanged={async (info) => {
               // AI 对话通过工具写入新章节后，重新拉取章节列表刷新目录
               if (!nav.story) return;

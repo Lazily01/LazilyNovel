@@ -184,6 +184,7 @@ _PARSE_BIBLE_SYSTEM = """你是长篇小说设定整理专家。用户会粘贴�
 
 请把它整理成标准 JSON 对象，结构如下（没有的字段用空值，不要编造）：
 {
+  "full_story": "完整故事总览：开局、推进、关键转折、代价与结局；不是主题口号",
   "protagonist": {
     "name": "主角名",
     "personality": "性格",
@@ -199,16 +200,36 @@ _PARSE_BIBLE_SYSTEM = """你是长篇小说设定整理专家。用户会粘贴�
   },
   "core_conflict": "核心冲突（一句话）",
   "world_rules": ["世界观铁律/能力规则/禁忌，逐条"],
-  "supporting_cast": [{"name": "角色名", "role": "身份", "function": "剧情功能", "contempt": "轻蔑台词习惯（反派才填）"}],
+  "supporting_cast": [{
+    "name": "角色名",
+    "role": "身份/与主角关系",
+    "function": "剧情功能",
+    "desire": "渴望",
+    "fear": "恐惧",
+    "drive": "行为驱动",
+    "speech": "说话方式",
+    "mannerism": "标志动作",
+    "contempt": "轻蔑台词习惯（反派才填）"
+  }],
   "emotion_agents": [{"name": "情绪代理人名", "feedback": "反馈方式", "habit": "口头禅/习惯"}],
-  "foreshadowing_plan": [{"seed": "伏笔内容", "setup_chapter": 埋设章号或null, "payoff": "回收方式", "payoff_chapter": 回收章号或null}],
+  "foreshadowing_plan": [{
+    "seed": "伏笔内容",
+    "scope": "story|volume|stage",
+    "setup_chapter": 埋设章号或null,
+    "echo_chapters": [],
+    "payoff": "回收方式",
+    "payoff_chapter": 回收章号或null,
+    "owner": "关联角色名",
+    "status": "planned"
+  }],
   "style_notes": "文风/称呼/用语规范（如'王桂芬只能称小林，禁止称女婿'）"
 }
 
 规则：
 1. 忠实于原文，不编造原文没有的设定
 2. 规则类内容（禁止/必须/铁律）逐条进 world_rules
-3. 只输出 JSON 对象本身，不要 markdown 代码块、不要任何解释"""
+3. 人物、伏笔数量按材料实际内容整理，不固定凑数；缺失字段留空
+4. 只输出 JSON 对象本身，不要 markdown 代码块、不要任何解释"""
 
 
 async def parse_bible_text(raw_text: str, cfg: TextModelConfig) -> dict:

@@ -13,3 +13,4 @@ export * from './goals';
 export * from './market';
 export * from './craft';
 export * from './storyDrafts';
+export * from './writingPacks';

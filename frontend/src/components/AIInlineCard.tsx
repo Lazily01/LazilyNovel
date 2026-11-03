@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Sparkles, X, Check, Plus, RefreshCw, Loader2 } from 'lucide-react';
+import { X, Check, Plus, RefreshCw, Loader2 } from 'lucide-react';
 import type { AIAction } from '../lib/api';
 import { useAIStream } from '../hooks/useAIStream';
 
@@ -135,7 +135,6 @@ export function AIInlineCard({
       {/* 头 */}
       <div className="flex items-center justify-between px-4 py-2.5 border-b border-stone-100">
         <div className="flex items-center gap-2 text-sm">
-          <Sparkles size={14} className="text-emerald-500" />
           <span className="font-medium text-stone-700">AI {ACTION_LABELS[action]}</span>
           {isStreaming && <Loader2 size={12} className="animate-spin text-stone-400" />}
         </div>

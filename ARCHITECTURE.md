@@ -281,7 +281,6 @@ data: {"id": ..., ...}
 | `/story/:id?chapter=N` | 写作页 | `WritePage.tsx` |
 | `/market` | 扫榜 / 一句话建书 | `market/MarketFlow.tsx` |
 | `/world`、`/world/:id` | 世界观工作台 | `analysis/` 子系统（`WorldShell`，自带 `MemoryRouter`） |
-| `/workflow/:id` | 五阶段创作流 | `craft/WorkflowPage.tsx` |
 | `/lab` | 实验室 | `lab/` |
 
 > `/world/:id` 走独立分支：它在 `BrowserRouter` 之外、自带 `MemoryRouter`，

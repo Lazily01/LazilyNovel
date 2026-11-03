@@ -209,7 +209,7 @@ export default function PlanParamsBar({ params, benchmark, onChange }: Props) {
       </div>
       <div className="mk-plan-foot">
         参数只影响全书规划的生成方向；切到别的候选时，参数保持不变。
-        「章节规划」= 章节数 × 每章字数，由对标体量与平台惯例推算，直接决定大纲的卷章切分与更新节奏。
+        「章节规划」= 章节数 × 每章字数，由对标体量与平台惯例推算，直接决定作品大纲的卷章切分与更新节奏。
       </div>
     </div>
   );

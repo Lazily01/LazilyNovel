@@ -53,6 +53,8 @@ interface Props {
   story: Story | null;
   currentChapter: Chapter | null;
   chaptersCount: number;
+  /** 章 / 集；短剧必须显示集，不能沿用小说单位。 */
+  unit?: string;
   view: 'home' | 'write' | 'editor';
   onGoHome: () => void;
   /** 打开世界观（作品分析） */
@@ -74,6 +76,7 @@ export default function WorkspaceHeader({
   story,
   currentChapter,
   chaptersCount,
+  unit = '章',
   view,
   onGoHome,
   onOpenWorld,
@@ -204,7 +207,7 @@ export default function WorkspaceHeader({
         </button>
 
         <span className="wp2-chap-pill">
-          第 {currentChapter?.chapter_number ?? '–'} / {chaptersCount} 章
+          第 {currentChapter?.chapter_number ?? '–'} / {chaptersCount} {unit}
         </span>
       </div>
 

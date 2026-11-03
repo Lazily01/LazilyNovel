@@ -1,19 +1,14 @@
 /**
- * 全书规划结果预览（纵向三段：① 开篇概要 / ② 人物与设定 / ③ 卷章大纲）。
+ * 全书规划结果：先回答“写什么”，再让作者按需展开完整资料。
  *
- * 从 GenWizardModal 结果页抽出，一句话向导与扫榜拍板页共用，
- * 保证两条建书链路的「付印前最后一眼」看到同样的完整信息。
- * 纯展示组件：折叠状态内部自持，不依赖弹窗。
- *
- * 版式要点（2026-09 改版）：不再左右两栏对撞——左栏塞字典型内容、右栏塞卷章，
- * 体量差五倍，结果是左栏滚三屏、右栏空半屏。改成纵向三段按阅读顺序展开，
- * 层级靠留白与字号建立，不靠堆卡片。
+ * 首屏保留核心故事、章节推进和代表人物；故事圣经、完整人物卡、
+ * 卷章大纲、伏笔账本放进同一份完整规划，避免一进页面就被长列表淹没。
  */
 import { useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { WizardOutline } from './types';
 
-/** 书目头补充事实（向导手里的表单值；扫榜侧可不传，只显示能算出来的卷/章数） */
+/** 书目头补充事实（向导手里的表单值；扫榜侧可不传，只显示能算出来的卷/章数）。 */
 export interface PlanMeta {
   length?: string;
   genre?: string;
@@ -23,212 +18,303 @@ export interface PlanMeta {
   wordsPerChapter?: number;
 }
 
-export default function PlanResultView({ outline, meta }: { outline: WizardOutline; meta?: PlanMeta }) {
-  // 卷折叠：默认只展开第一卷（几十章全铺开，一进屏就被大纲淹没），右上角可一键全展开
-  const [openVols, setOpenVols] = useState<Set<number>>(() => new Set([0]));
+type PlanTab = 'story' | 'bible' | 'cast' | 'chapters' | 'foreshadow';
 
-  const toggleVol = (vi: number) =>
-    setOpenVols((prev) => {
-      const next = new Set(prev);
-      if (next.has(vi)) next.delete(vi);
-      else next.add(vi);
-      return next;
-    });
+const TAB_LABELS: Array<{ key: PlanTab; label: string }> = [
+  { key: 'story', label: '完整故事' },
+  { key: 'bible', label: '故事圣经' },
+  { key: 'cast', label: '人物卡' },
+  { key: 'chapters', label: '章节大纲' },
+  { key: 'foreshadow', label: '伏笔账本' },
+];
+
+function initialOf(name: string): string {
+  return name.trim().slice(0, 1) || '人';
+}
+
+export default function PlanResultView({ outline, meta }: { outline: WizardOutline; meta?: PlanMeta }) {
+  const [expanded, setExpanded] = useState(false);
+  const [activeTab, setActiveTab] = useState<PlanTab>('story');
 
   const bible = outline.bible;
-  const p = bible?.protagonist;
-  // 字段按「配对标对」排序：两列网格里左右一一对应，读起来成组
-  const heroRows: [string, string | undefined][] = [
-    ['性格', p?.personality],
-    ['核心恐惧', p?.fear],
-    ['动机', p?.motivation],
-    ['内心渴望', p?.desire],
-    ['开篇处境', p?.starting_state],
-    ['行为驱动', p?.drive],
-    ['成长弧线', p?.arc],
-    ['说话节奏', p?.speech],
-    ['小动作', p?.mannerism],
-    ['感知清单', p?.senses],
-  ];
-  const heroFilled = heroRows.filter(([, v]) => !!v);
-
+  const protagonist = bible?.protagonist;
   const cast = bible?.supporting_cast ?? [];
   const agents = bible?.emotion_agents ?? [];
   const rules = bible?.world_rules ?? [];
-  const fores = bible?.foreshadowing_plan ?? [];
-  const hasBible = !!(p?.name || bible?.core_conflict || cast.length || agents.length || rules.length || fores.length);
-
-  const volCount = outline.outline.length;
-  const chapCount = outline.outline.reduce((n, v) => n + (v.chapters?.length ?? 0), 0);
-  const allOpen = volCount > 0 && openVols.size >= volCount;
+  const foreshadows = bible?.foreshadowing_plan ?? [];
+  const fullStory = bible?.full_story?.trim() || '';
+  const fullStoryParagraphs = fullStory.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  const volumes = outline.outline ?? [];
+  const chapters = volumes.flatMap((volume) =>
+    (volume.chapters ?? []).map((chapter) => ({ ...chapter, volume: volume.volume })),
+  );
 
   const facts = [
     [meta?.length, meta?.genre].filter(Boolean).join(' · '),
-    `共 ${volCount} 卷 ${chapCount} 章`,
+    chapters.length > 0 ? `${volumes.length} 卷 · ${chapters.length} 章` : '',
     meta?.wordsPerChapter ? `每章 ${meta.wordsPerChapter} 字` : '',
     meta?.audience ? `读者 ${meta.audience}` : '',
     meta?.viewpoint ? `视角 ${meta.viewpoint}` : '',
     meta?.platform ? `平台 ${meta.platform}` : '',
+    (protagonist?.name || cast.length > 0)
+      ? `核心人物 ${(protagonist?.name ? 1 : 0) + cast.length} 人`
+      : '',
+    foreshadows.length > 0 ? `伏笔 ${foreshadows.length} 条` : '',
   ].filter(Boolean);
 
+  const keyChapters = chapters.length <= 4
+    ? chapters
+    : [0, Math.floor(chapters.length / 3), Math.floor((chapters.length * 2) / 3), chapters.length - 1]
+        .filter((index, position, values) => values.indexOf(index) === position)
+        .map((index) => chapters[index]);
+
+  const castCards = [
+    ...(protagonist?.name ? [{
+      name: protagonist.name,
+      role: '主角',
+      description: protagonist.desire || protagonist.motivation || protagonist.drive || protagonist.personality,
+      fear: protagonist.fear,
+      speech: protagonist.speech,
+    }] : []),
+    ...cast.map((person) => ({
+      name: person.name || '未命名角色',
+      role: person.role || '关键角色',
+      description: person.function || person.desire || person.drive,
+      fear: person.fear,
+      speech: person.speech,
+    })),
+  ].slice(0, 3);
+
+  const hasBible = Boolean(
+    protagonist?.name || bible?.core_conflict || rules.length > 0
+    || protagonist?.desire || protagonist?.fear || protagonist?.speech,
+  );
+  const availableTabs = TAB_LABELS.filter(({ key }) => {
+    if (key === 'story') return Boolean(fullStory || outline.premise);
+    if (key === 'bible') return hasBible;
+    if (key === 'cast') return castCards.length > 0 || agents.length > 0;
+    if (key === 'chapters') return chapters.length > 0;
+    return foreshadows.length > 0;
+  });
+
+  const selectedTab = availableTabs.some((tab) => tab.key === activeTab) ? activeTab : 'story';
+
+  const renderCastCard = (person: typeof castCards[number], detailed = false) => (
+    <article className="hwz-cast-card" key={`${person.name}-${person.role}`}>
+      <span className="avatar" aria-hidden="true">{initialOf(person.name)}</span>
+      <div className="body">
+        <div className="name">{person.name}</div>
+        <div className="role">{person.role}</div>
+        {person.description && <p>{person.description}</p>}
+        {detailed && person.fear && <p>恐惧：{person.fear}</p>}
+        {detailed && person.speech && <p>说话：{person.speech}</p>}
+      </div>
+    </article>
+  );
+
   return (
-    <div className="hwz-plan">
-      {/* 书目头：书名只出现这一次，左对齐（居中会跟下方左对齐正文不同轴） */}
-      <div className="hwz-masthead">
+    <div className={`hwz-plan-result${expanded ? ' is-expanded' : ''}`}>
+      <section className="hwz-plan-promise">
+        <span className="eyebrow">这本书讲什么</span>
         <h3>{outline.title}</h3>
-        {outline.style_note && <p className="st">{outline.style_note}</p>}
+        {fullStoryParagraphs.length === 0 && (
+          <p>{outline.premise || '规划已生成。'}</p>
+        )}
+        {outline.style_note && <span className="style-note">{outline.style_note}</span>}
         {facts.length > 0 && (
-          <div className="facts">
-            {facts.map((f, i) => (
-              <span key={i}>{f}</span>
-            ))}
+          <div className="facts" aria-label="规划信息">
+            {facts.map((fact) => <span key={fact}>{fact}</span>)}
           </div>
         )}
-      </div>
+      </section>
 
-      {/* ① 开篇概要：编辑式导语——衬线加大号 + 留白，不做卡片不做彩色边 */}
-      {outline.premise && (
-        <section className="hwz-block">
-          <div className="hwz-block-h">
-            <span className="no">①</span>
-            <h4>开篇概要</h4>
-          </div>
-          <p className="hwz-lede">{outline.premise}</p>
-        </section>
-      )}
-
-      {/* ② 人物与设定：主角主档整宽（字段两列对齐）+ 其余紧凑多列 */}
-      {hasBible && (
-        <section className="hwz-block">
-          <div className="hwz-block-h">
-            <span className="no">②</span>
-            <h4>人物与设定</h4>
-            <span className="cnt">全书地基</span>
-          </div>
-
-          {p?.name && heroFilled.length > 0 && (
-            <div className="hwz-hero">
-              <div className="hwz-hero-h">
-                <span className="who">主角 · {p.name}</span>
-              </div>
-              <dl className="hwz-profile">
-                {heroFilled.map(([k, v]) => (
-                  <div className="row" key={k}>
-                    <dt>{k}</dt>
-                    <dd>{v}</dd>
-                  </div>
-                ))}
-              </dl>
+      {fullStoryParagraphs.length > 0 && (
+        <section className="hwz-plan-story">
+          <div className="section-head">
+            <div>
+              <h4>完整故事</h4>
+              <p>先看整本书从哪里开始、为什么会走到结局。</p>
             </div>
-          )}
-
-          <div className="hwz-asides">
-            {bible?.core_conflict && (
-              <div className="blk">
-                <div className="k">核心冲突</div>
-                <ul>
-                  <li>{bible.core_conflict}</li>
-                </ul>
-              </div>
-            )}
-            {rules.length > 0 && (
-              <div className="blk">
-                <div className="k">世界观规则</div>
-                <ul>
-                  {rules.map((r, i) => (
-                    <li key={i}>{r}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {cast.length > 0 && (
-              <div className="blk">
-                <div className="k">关键配角</div>
-                <ul>
-                  {cast.map((c, i) => (
-                    <li key={i}>
-                      <b>{c.name}</b>
-                      {c.role && <span>（{c.role}）</span>}
-                      {c.function && <span>{c.function}</span>}
-                      {c.contempt && <span className="q">轻蔑台词：{c.contempt}</span>}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {agents.length > 0 && (
-              <div className="blk">
-                <div className="k">情绪代理人</div>
-                <ul>
-                  {agents.map((a, i) => (
-                    <li key={i}>
-                      <b>{a.name}</b>
-                      {a.feedback && <span>（{a.feedback}）</span>}
-                      {a.habit && <span>{a.habit}</span>}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {fores.length > 0 && (
-              <div className="blk">
-                <div className="k">伏笔计划</div>
-                <ul>
-                  {fores.map((f, i) => (
-                    <li key={i}>
-                      「{f.seed}」第{f.setup_chapter}章埋 → 第{f.payoff_chapter}章收：{f.payoff}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
+            <span>{fullStoryParagraphs.length} 段</span>
+          </div>
+          <div className="story-excerpt">
+            {fullStoryParagraphs.slice(0, 2).map((paragraph, index) => (
+              <p key={index}>{paragraph}</p>
+            ))}
           </div>
         </section>
       )}
 
-      {/* ③ 卷章大纲：整宽双列，不设高度上限（旧版 max-height 会把章节直接切掉） */}
-      {volCount > 0 && (
-        <section className="hwz-block">
-          <div className="hwz-block-h">
-            <span className="no">③</span>
-            <h4>卷章大纲</h4>
-            <span className="cnt">
-              {volCount} 卷 · {chapCount} 章
-            </span>
-            <button
-              type="button"
-              className="act"
-              onClick={() => setOpenVols(allOpen ? new Set() : new Set(outline.outline.map((_, i) => i)))}
-            >
-              {allOpen ? '全部收起' : '全部展开'}
-            </button>
+      {keyChapters.length > 0 && (
+        <section className="hwz-plan-points">
+          <div className="section-head">
+            <div>
+              <h4>主线推进</h4>
+              <p>从章节大纲里抽出几个关键落点。</p>
+            </div>
+            <span>{chapters.length} 章</span>
           </div>
-          <div className="hwz-vols">
-            {outline.outline.map((vol, vi) => {
-              const open = openVols.has(vi);
-              return (
-                <div className={`hwz-volbox${open ? ' on' : ''}`} key={vi}>
-                  <button type="button" className="hd" onClick={() => toggleVol(vi)}>
-                    <ChevronDown size={14} className="cv" />
-                    <span className="vn">{vol.volume}</span>
-                    <span className="vc">{vol.chapters.length} 章</span>
-                  </button>
-                  {open && (
+          <div className="point-grid">
+            {keyChapters.map((chapter, index) => (
+              <article className="point" key={`${chapter.volume}-${chapter.name}-${index}`}>
+                <strong>第 {chapters.indexOf(chapter) + 1} 章 · {chapter.name}</strong>
+                <span>{chapter.summary}</span>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {castCards.length > 0 && (
+        <section className="hwz-plan-cast">
+          <div className="section-head">
+            <div>
+              <h4>核心人物</h4>
+              <p>先认识推动这本书的三个人。</p>
+            </div>
+            <span>完整人物卡可展开</span>
+          </div>
+          <div className="cast-grid">{castCards.map((person) => renderCastCard(person))}</div>
+        </section>
+      )}
+
+      <button
+        type="button"
+        className="hwz-plan-expand"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((value) => !value)}
+      >
+        <span>{expanded ? '收起完整规划' : '展开完整规划'}</span>
+        <small>故事圣经 · 人物卡 · 章节大纲 · 伏笔账本</small>
+        {expanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
+      </button>
+
+      {expanded && (
+        <section className="hwz-full-plan">
+          <header>
+            <div>
+              <h4>完整规划</h4>
+              <p>资料都在这里，不会因为首屏精简而丢失。</p>
+            </div>
+            <button type="button" onClick={() => setExpanded(false)}>收起</button>
+          </header>
+
+          <div className="tabs" role="tablist" aria-label="完整规划分类">
+            {availableTabs.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={selectedTab === tab.key}
+                className={selectedTab === tab.key ? 'active' : ''}
+                onClick={() => setActiveTab(tab.key)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="tab-body" role="tabpanel">
+            {selectedTab === 'story' && (
+              <div className="story-full">
+                {(fullStoryParagraphs.length > 0 ? fullStoryParagraphs : [outline.premise]).map((paragraph, index) => (
+                  <p key={index}>{paragraph}</p>
+                ))}
+              </div>
+            )}
+
+            {selectedTab === 'bible' && (
+              <div className="bible-grid">
+                <article className="plan-block">
+                  <h5>{protagonist?.name ? `主角 · ${protagonist.name}` : '主角档案'}</h5>
+                  <dl className="profile-grid">
+                    {([
+                      ['欲望', protagonist?.desire || protagonist?.motivation],
+                      ['恐惧', protagonist?.fear],
+                      ['性格', protagonist?.personality],
+                      ['开篇处境', protagonist?.starting_state],
+                      ['成长弧线', protagonist?.arc],
+                      ['说话方式', protagonist?.speech],
+                    ] as Array<[string, string | undefined]>).filter(([, value]) => value).map(([label, value]) => (
+                      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+                    ))}
+                  </dl>
+                </article>
+                <article className="plan-block">
+                  <h5>世界与冲突</h5>
+                  {bible?.core_conflict && <p className="core-conflict">{bible.core_conflict}</p>}
+                  {rules.length > 0 && (
+                    <ul>{rules.map((rule) => <li key={rule}>{rule}</li>)}</ul>
+                  )}
+                </article>
+              </div>
+            )}
+
+            {selectedTab === 'cast' && (
+              <div className="cast-grid full">
+                {[
+                  ...(protagonist?.name ? [{
+                    name: protagonist.name,
+                    role: '主角',
+                    description: protagonist.desire || protagonist.motivation || protagonist.personality,
+                    fear: protagonist.fear,
+                    speech: protagonist.speech,
+                  }] : []),
+                  ...cast.map((person) => ({
+                    name: person.name || '未命名角色',
+                    role: person.role || '关键角色',
+                    description: person.function || person.desire || person.drive,
+                    fear: person.fear,
+                    speech: person.speech,
+                  })),
+                ].map((person) => renderCastCard(person, true))}
+                {agents.map((agent) => (
+                  <article className="hwz-cast-card" key={`agent-${agent.name}`}>
+                    <span className="avatar" aria-hidden="true">{initialOf(agent.name || '')}</span>
+                    <div className="body">
+                      <div className="name">{agent.name || '情绪代理人'}</div>
+                      <div className="role">情绪反馈</div>
+                      {agent.feedback && <p>{agent.feedback}</p>}
+                      {agent.habit && <p>习惯：{agent.habit}</p>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+
+            {selectedTab === 'chapters' && (
+              <div className="volume-list">
+                {volumes.map((volume, volumeIndex) => (
+                  <section key={`${volume.volume}-${volumeIndex}`}>
+                    <header>
+                      <h5>{volume.volume}</h5>
+                      <span>{volume.chapters.length} 章</span>
+                    </header>
+                    {volume.goal && <p>{volume.goal}</p>}
                     <ol>
-                      {vol.chapters.map((ch, ci) => (
-                        <li key={ci}>
-                          <span className="cn">{ci + 1}</span>
-                          <span className="ct">
-                            <b>{ch.name}</b>
-                            {ch.summary && <span>{ch.summary}</span>}
-                          </span>
+                      {volume.chapters.map((chapter, chapterIndex) => (
+                        <li key={`${chapter.name}-${chapterIndex}`}>
+                          <span>{chapterIndex + 1}</span>
+                          <div><b>{chapter.name}</b><p>{chapter.summary}</p></div>
                         </li>
                       ))}
                     </ol>
-                  )}
-                </div>
-              );
-            })}
+                  </section>
+                ))}
+              </div>
+            )}
+
+            {selectedTab === 'foreshadow' && (
+              <ul className="foreshadow-list">
+                {foreshadows.map((item, index) => (
+                  <li key={`${item.seed}-${index}`}>
+                    <span>{item.seed}</span>
+                    <small>第 {item.setup_chapter ?? '?'} 章埋 · 第 {item.payoff_chapter ?? '?'} 章收</small>
+                    {item.payoff && <p>{item.payoff}</p>}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </section>
       )}

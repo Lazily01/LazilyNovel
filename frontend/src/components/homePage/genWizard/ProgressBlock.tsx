@@ -86,12 +86,14 @@ export function PlanProgress({
   parsed,
   onBackground,
   onCancel,
+  background = false,
 }: {
   chars: number;
   /** 流已结束、正在解析/落盘（progress ≥ 95 的真实跳变） */
   parsed: boolean;
   onBackground: () => void;
-  onCancel: () => void;
+  onCancel?: () => void;
+  background?: boolean;
 }) {
   const [elapsed, setElapsed] = useState(0);
   // 两段式确认：第一次点只是武装（3 秒内再点才真取消），防止误触白花已生成的钱
@@ -118,6 +120,15 @@ export function PlanProgress({
 
   return (
     <div className="flex flex-col items-center justify-center py-16 text-center">
+      {background && (
+        <div className="mb-4 flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-4 py-1.5 text-xs font-medium text-emerald-700" role="status">
+          <span className="relative flex h-2 w-2">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+          </span>
+          后台仍在生成
+        </div>
+      )}
       <ul className="w-full max-w-sm text-left">
         {steps.map((s) => (
           <li key={s.label} className="flex items-center gap-3 py-2 text-[13.5px]">
@@ -148,15 +159,17 @@ export function PlanProgress({
       </div>
       <div className="mt-7 flex w-full max-w-sm items-center gap-2">
         <button type="button" className="hv2-ghost" onClick={onBackground}>
-          转入后台
+          {background ? '返回工作台' : '转入后台'}
         </button>
-        <button
-          type="button"
-          className={`hv2-ghost ml-auto ${armed ? 'text-red-600' : 'text-stone-400'}`}
-          onClick={() => (armed ? onCancel() : setArmed(true))}
-        >
-          {armed ? '再点一次确认取消（已生成部分不退）' : '取消生成'}
-        </button>
+        {onCancel && (
+          <button
+            type="button"
+            className={`hv2-ghost ml-auto ${armed ? 'text-red-600' : 'text-stone-400'}`}
+            onClick={() => (armed ? onCancel() : setArmed(true))}
+          >
+            {armed ? '再点一次确认取消（已生成部分不退）' : '取消生成'}
+          </button>
+        )}
       </div>
     </div>
   );

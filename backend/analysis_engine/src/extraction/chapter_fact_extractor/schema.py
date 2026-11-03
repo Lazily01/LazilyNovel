@@ -67,6 +67,7 @@ def _build_extraction_schema() -> dict:
         props["appearance_frame"].pop("default", None)
         props["appearance_frame"].update(type="string", enum=["current", "flashback", "reported", "dream", "planned", "unknown"])
         props["appearance_frame"]["description"] = "appearance所指叙事层；回忆、转述往事/异地事件、梦境和计划不更新主叙事当前状态。无状态或无法判定填unknown"
+        props["character_id"]["description"] = "已登记人物的稳定契约 ID；只能从人物候选清单原样复制，新人物或旧事实没有 ID 时填 null"
         defs["CharacterFact"].setdefault("required", []).extend(["appearance_frame", "appearance_evidence"])
         for field, model in (("emotions", "CharacterEmotionFact"), ("attitudes", "CharacterAttitudeFact")):
             props[field].pop("anyOf", None)
@@ -122,6 +123,7 @@ def _build_extraction_schema() -> dict:
 
     if "ForeshadowingFact" in defs:
         props = defs["ForeshadowingFact"]["properties"]
+        props.pop("plan_foreshadow_id", None)
         props.pop("payoff_reviewed", None)
         props.pop("payoff_source_digest", None)
         props.pop("source_chapter", None)

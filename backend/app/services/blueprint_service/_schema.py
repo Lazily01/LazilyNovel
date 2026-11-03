@@ -2,7 +2,7 @@
 
 
 def empty_blueprint(length_type: str = "long") -> dict:
-    """空蓝图骨架（三形态共用，acts 层级可伸缩：长篇篇→卷→章；短剧阶段→集；短篇直章）。"""
+    """空蓝图骨架（四形态共用：长篇篇→卷→章；中篇/短篇直章；短剧阶段→集）。"""
     return {
         "version": 1,
         "length_type": length_type,
@@ -12,8 +12,13 @@ def empty_blueprint(length_type: str = "long") -> dict:
             "target_words": 0,
             "pov": "",
             "core_experience": "",
+            "profile_id": "",
         },
         "premise": "",
+        # 故事圣经里的完整故事总览：蓝图只保留一个引用/摘要，完整卡片仍在
+        # story_bible.creation_contract，避免两套人物卡各自生长。
+        "full_story": "",
+        "story_ref": "",
         "mysteries": [],
         "rules": [],
         "acts": [],
@@ -97,7 +102,9 @@ def _contract_chapters(act: dict, length_type: str) -> list[dict]:
         chapters: list[dict] = []
         for vol in act.get("volumes") or []:
             chapters.extend(vol.get("chapters") or [])
-        return chapters
+        # 增量补章的历史数据可能把后续卷写成平铺 chapters；不要因此丢掉
+        # 已经生成的章纲。正常写入路径仍会归一成 volumes。
+        return chapters or (act.get("chapters") or [])
     return act.get("chapters") or []
 
 

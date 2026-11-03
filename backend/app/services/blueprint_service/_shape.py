@@ -41,7 +41,9 @@ def upgrade_blueprint_to_long(bp: dict) -> dict:
 
 def downgrade_blueprint_to_short(bp: dict) -> dict:
     """长篇 → 短篇：卷章结构折叠回单 act 平铺。"""
-    if bp.get("length_type") == "short":
+    if bp.get("length_type") in ("short", "medium"):
+        if bp.get("length_type") == "medium":
+            bp["length_type"] = "short"
         return bp
     flat: list[dict] = []
     for act in bp.get("acts") or []:

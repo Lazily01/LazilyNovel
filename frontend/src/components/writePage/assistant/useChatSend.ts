@@ -13,6 +13,7 @@ import {
   startConversationTurn,
   stopConversationTurn,
   streamConversationTurn,
+  streamConversationTurnLive,
   isActiveConversationTurn,
   type ConversationMessage,
   type ConversationSummary,
@@ -29,6 +30,7 @@ import { errorMessage } from '../../../lib/errors';
 import { getVersion, observeVersion } from '../contentVersions';
 import type { AiWriteInfo, ChatArtifact, ChatQuote, ToolStep } from './types';
 import { stripMarkdownHeadings, textToHtml } from './utils';
+import { createSmoothStreamRevealer, type SmoothStreamRevealer } from './smoothStream';
 
 interface UseChatSendOptions {
   getEndpointId?: () => number | undefined;
@@ -110,6 +112,7 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
   // 发送状态 ref：防止并发发送（自动发送/手动发送竞态时 state 闭包来不及更新）
   const sendingRef = useRef(false);
   const streamCtrlRef = useRef<AbortController | null>(null);
+  const revealRef = useRef<SmoothStreamRevealer | null>(null);
   const activeTurnRef = useRef<number | null>(null);
   const stopRequestedRef = useRef(false);
   const resumeLookupRef = useRef<number | null>(null);
@@ -119,7 +122,10 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
 
   // 组件卸载时中断未完成的流
   useEffect(() => {
-    return () => streamCtrlRef.current?.abort();
+    return () => {
+      streamCtrlRef.current?.abort();
+      revealRef.current?.cancel();
+    };
   }, []);
 
   const send = useCallback(
@@ -191,6 +197,8 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
           m.map((x) => (x.id === placeholder.id ? { ...x, content } : x)),
         );
       };
+      const revealer = createSmoothStreamRevealer(updatePlaceholder);
+      revealRef.current = revealer;
 
       let collected = '';
       let failed = false;
@@ -215,12 +223,15 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
           }
         }
         if (!turn) throw new Error('任务未被服务端接受');
-        if (!isCurrentRequest()) return false;
+        if (!isCurrentRequest()) {
+          revealer.cancel();
+          return false;
+        }
         activeTurnRef.current = turn.id;
         onQuoteSent();
         onMessageAccepted?.(trimmed);
         if (stopRequestedRef.current) await stopConversationTurn(turn.id);
-        for await (const ev of streamConversationTurn(turn, ctrl.signal, (reconnecting) => {
+        for await (const ev of streamConversationTurnLive(turn, ctrl.signal, (reconnecting) => {
           if (isCurrentRequest()) setToolStatus(reconnecting ? '连接中断，正在重新连接…' : '');
         })) {
           if (!isCurrentRequest()) break;
@@ -318,13 +329,14 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
           } else if (ev.event === 'delta') {
             setToolStatus('');
             collected += ev.data;
-            updatePlaceholder(collected);
+            revealer.setTarget(collected);
           } else if (ev.event === 'reply_snapshot') {
             collected = ev.data;
-            updatePlaceholder(collected);
+            revealer.setTarget(collected);
           } else if (ev.event === 'done') {
             setToolStatus('');
             collected = ev.data || collected;
+            revealer.setTarget(collected);
             if (ev.suggestSave && collected.trim()) {
               setArtifacts((prev) => [
                 ...prev,
@@ -358,7 +370,10 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
         }
       }
 
-      if (!isCurrentRequest()) return false;
+      if (!isCurrentRequest()) {
+        revealer.cancel();
+        return false;
+      }
 
       // 用最终内容替换占位（停止/失败时保留已生成部分）
       const wasCancelled = cancelled || ctrl.signal.aborted;
@@ -371,6 +386,9 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
           : failed
             ? '（AI 回复失败）'
             : '（AI 没有返回内容）';
+      await revealer.finish(finalContent);
+      if (revealRef.current === revealer) revealRef.current = null;
+      if (!isCurrentRequest()) return false;
       setMessages((m) =>
         m.map((x) =>
           x.id === placeholder.id
@@ -475,6 +493,13 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     activeTurnRef.current = turn.id;
     const ctrl = new AbortController();
     streamCtrlRef.current = ctrl;
+    const updateStreamPlaceholder = (content: string) => {
+      if (!isCurrentRequest()) return;
+      setMessages((messages) => messages.map((message) =>
+        message.id === placeholderId ? { ...message, content } : message));
+    };
+    const revealer = createSmoothStreamRevealer(updateStreamPlaceholder, turn.reply);
+    revealRef.current = revealer;
     let collected = '';
     let failed = false;
     let cancelled = false;
@@ -483,7 +508,10 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
       for await (const ev of streamConversationTurn(turn, ctrl.signal, (reconnecting) => {
         if (isCurrentRequest()) setToolStatus(reconnecting ? '连接中断，正在重新连接…' : '');
       })) {
-        if (!isCurrentRequest()) return;
+        if (!isCurrentRequest()) {
+          revealer.cancel();
+          return;
+        }
         if (ev.event === 'tool') {
           const tool = JSON.parse(ev.data) as ConversationTurn['tool_events'][number];
           if (tool.status === 'start') {
@@ -523,12 +551,10 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
           onWriteDelta?.(ev.data);
         } else if (ev.event === 'delta') {
           collected += ev.data;
-          setMessages((messages) => messages.map((message) =>
-            message.id === placeholderId ? { ...message, content: collected } : message));
+          revealer.setTarget(collected);
         } else if (ev.event === 'reply_snapshot' || ev.event === 'done') {
           collected = ev.data;
-          setMessages((messages) => messages.map((message) =>
-            message.id === placeholderId ? { ...message, content: collected } : message));
+          revealer.setTarget(collected);
           if (ev.event === 'done' && ev.suggestSave && collected.trim()) {
             setArtifacts((prev) => [...prev, { id: Date.now() + Math.random(), kind: 'draft', text: collected.trim() }]);
           }
@@ -552,6 +578,14 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
         stopRequestedRef.current = false;
       }
     }
+    if (!isCurrentRequest()) {
+      revealer.cancel();
+      return;
+    }
+    await revealer.finish(
+      collected || (cancelled ? '（已停止生成）' : failed ? '（AI 回复失败）' : turn.reply),
+    );
+    if (revealRef.current === revealer) revealRef.current = null;
     if (!isCurrentRequest()) return;
     setSending(false);
     sendingRef.current = false;
@@ -582,6 +616,8 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     requestTokenRef.current += 1;
     streamCtrlRef.current?.abort();
     streamCtrlRef.current = null;
+    revealRef.current?.cancel();
+    revealRef.current = null;
     activeTurnRef.current = null;
     stopRequestedRef.current = false;
     resumeLookupRef.current = null;
