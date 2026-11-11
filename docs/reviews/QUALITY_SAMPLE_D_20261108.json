@@ -1,0 +1,128 @@
+{
+  "tool": "quality_benchmark",
+  "version": "1.0.0",
+  "mode": "ab",
+  "baseline": {
+    "file": "/Users/lazily/Desktop/懒人写作/小说文章/AB测试/基线_家宴文_检测器100%人工.txt",
+    "name": "基线_家宴文_检测器100%人工",
+    "suffix": ".txt",
+    "metrics": {
+      "char_count": 1338,
+      "sentence_count": 114,
+      "paragraph_count": 49,
+      "dialogue_chars": 515,
+      "dialogue_ratio": 0.385,
+      "dialogue_paragraph_ratio": 0.673,
+      "avg_sentence_len": 10.91,
+      "sentence_len_std": 10.76,
+      "paragraph_len_median": 21.0,
+      "paragraph_len_max": 74,
+      "paragraph_len_std": 18.62,
+      "template_count": 0,
+      "template_narration_count": 0,
+      "template_per_500": 0.0,
+      "flavor_count": 0,
+      "flavor_per_500": 0.0,
+      "simile_sentence_count": 0,
+      "body_reaction_count": 0,
+      "body_reaction_per_500": 0.0,
+      "repeated_time_quantifiers": {},
+      "repeated_time_count": 0,
+      "duplicate_paragraph_count": 0,
+      "dash_count": 4,
+      "opening_dialogue": true,
+      "opening_conflict": false,
+      "opening_type": "dialogue",
+      "opening_hook": true,
+      "ending_dialogue": false,
+      "ending_action": false,
+      "ending_type": "plain",
+      "ending_hook": false
+    },
+    "flags": [
+      "ending_flat"
+    ]
+  },
+  "candidate": {
+    "file": "/tmp/gen_pack_dialogue2.txt",
+    "name": "gen_pack_dialogue2",
+    "suffix": ".txt",
+    "metrics": {
+      "char_count": 1530,
+      "sentence_count": 149,
+      "paragraph_count": 68,
+      "dialogue_chars": 514,
+      "dialogue_ratio": 0.336,
+      "dialogue_paragraph_ratio": 0.691,
+      "avg_sentence_len": 9.56,
+      "sentence_len_std": 9.85,
+      "paragraph_len_median": 16.5,
+      "paragraph_len_max": 69,
+      "paragraph_len_std": 17.15,
+      "template_count": 0,
+      "template_narration_count": 0,
+      "template_per_500": 0.0,
+      "flavor_count": 0,
+      "flavor_per_500": 0.0,
+      "simile_sentence_count": 2,
+      "body_reaction_count": 2,
+      "body_reaction_per_500": 0.65,
+      "repeated_time_quantifiers": {
+        "三年": 8,
+        "二天": 2
+      },
+      "repeated_time_count": 2,
+      "duplicate_paragraph_count": 0,
+      "dash_count": 3,
+      "opening_dialogue": true,
+      "opening_conflict": false,
+      "opening_type": "dialogue",
+      "opening_hook": true,
+      "ending_dialogue": true,
+      "ending_action": false,
+      "ending_type": "dialogue",
+      "ending_hook": true
+    },
+    "flags": []
+  },
+  "comparison": {
+    "deltas": {
+      "char_count": 192.0,
+      "dialogue_ratio": -0.049,
+      "dialogue_paragraph_ratio": 0.018,
+      "avg_sentence_len": -1.35,
+      "sentence_len_std": -0.91,
+      "paragraph_len_median": -4.5,
+      "paragraph_len_max": -5.0,
+      "paragraph_len_std": -1.47,
+      "template_count": 0.0,
+      "template_narration_count": 0.0,
+      "template_per_500": 0.0,
+      "flavor_count": 0.0,
+      "flavor_per_500": 0.0,
+      "simile_sentence_count": 2.0,
+      "body_reaction_count": 2.0,
+      "body_reaction_per_500": 0.65,
+      "repeated_time_count": 2.0,
+      "duplicate_paragraph_count": 0.0,
+      "dash_count": -1.0
+    },
+    "winners": {
+      "模板词": "tie",
+      "叙述层模板词": "tie",
+      "AI味词密度": "tie",
+      "重复段落": "tie",
+      "破折号": "candidate"
+    },
+    "hooks": {
+      "opening": {
+        "baseline": "dialogue",
+        "candidate": "dialogue"
+      },
+      "ending": {
+        "baseline": "plain",
+        "candidate": "dialogue"
+      }
+    }
+  }
+}
