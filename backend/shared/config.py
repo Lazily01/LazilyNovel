@@ -13,6 +13,12 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from shared.env_sanitize import sanitize_no_proxy
+
+# 进程启动即净化 NO_PROXY：见 shared/env_sanitize.py 的故障说明。
+# 必须在任何 httpx client 构造之前执行 —— config 是全仓最早的导入点。
+sanitize_no_proxy()
+
 # backend/ 目录（本文件在 backend/shared/config.py，故上溯两级）。
 #
 # ⚠️ 2026-09-22 修正一处静默偏移：本模块原先物理在 `app/core/config.py`（上溯三级），
