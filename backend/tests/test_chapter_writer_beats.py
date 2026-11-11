@@ -10,6 +10,18 @@ def test_render_beats_keeps_complete_fact_instead_of_cutting_mid_sentence():
     assert f"道具·挂钟，状态：{fact}" in beats
 
 
+def test_render_beats_includes_dialogue_plan():
+    beats = _render_beats({
+        "dialogue_plan": [{
+            "scene": "安检口",
+            "who": "周起 / 老张",
+            "conflict": "第十一站是不是故障",
+            "turn": "老张回避，周起更确定",
+        }],
+    })
+    assert "对话场景·安检口，周起 / 老张，第十一站是不是故障，老张回避，周起更确定" in beats
+
+
 def test_word_budget_is_split_into_executable_stages():
     from app.services.chapter_writer import _word_budget_block
 
@@ -62,8 +74,10 @@ async def test_staged_draft_measures_real_text_before_assigning_remaining_budget
     for messages, kwargs in requests:
         assert "短句，第一人称，每段可以只有一句。" in messages[0]["content"]
         assert "借入下一拍" not in messages[0]["content"]
+        # 文风模板优先决定节奏/配比，但去AI底线与叙事架构不能被丢掉。
         assert "每段 3-6 句" not in kwargs["system_prompt"]
-        assert "埋一个细节永远不回收" not in kwargs["system_prompt"]
+        assert "零比喻套词" in kwargs["system_prompt"]
+        assert "叙事架构" in kwargs["system_prompt"]
 
 
 @pytest.mark.asyncio

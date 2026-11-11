@@ -115,17 +115,18 @@ class TestAcceptRevision:
     # 书 118 第 7 章的真实首检：字数=3354，要求 1800~2200 / 重复时间量词=['一口','一遍']
     CH7_INITIAL = [_item("length", SEVERITY_HARD), _item("repeated_time_unit", SEVERITY_STYLE)]
 
-    def test_hard_improved_wins_over_style_regression(self):
-        """第 7 章的救命判据：字数修好了，哪怕多两条 AI 味也要收。
+    def test_hard_improved_with_style_regression_is_rejected(self):
+        """字数修好但文字更差：不自动收，保留原稿并交作者复核。
 
-        旧判据 4 条 > 2 条 → 判「无改善」→ 丢掉这一稿并回退 3354 字的原稿。
+        旧判据只看 hard 条数，会把「3354 字→2200 字但多 3 条 AI 味」的稿子静默入库；
+        实测这正是「越修越像 AI」的来源。
         """
         cand = [_item("dash", SEVERITY_STYLE), _item("flavor", SEVERITY_STYLE),
                 _item("template", SEVERITY_STYLE)]
         assert severity_rank(cand) == (0, 3)
         assert severity_rank(self.CH7_INITIAL) == (1, 1)
         ok, reason = accept_revision(cand_items=cand, cur_items=self.CH7_INITIAL)
-        assert ok is True and reason == "hard-improved"
+        assert ok is False and reason == "hard-improved-style-regressed"
 
     def test_hard_regression_rejected_even_if_style_better(self):
         """把字数修坏去换表达层，不划算 → 拒绝。"""

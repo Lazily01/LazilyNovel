@@ -168,13 +168,15 @@ HARD_RULES = (
 SOFT_RULES = (
     Rule("感知句", "perception", "ge", 12),
     Rule("感知/500字", "per_500", "ge", 2),
-    Rule("身体感官", "body_feeling", "ge", 3),
+    Rule("身体反应", "body_feeling", "le", 1),
     Rule("无名反馈", "anonymous_feedback", "le", 0),
     Rule("主角名连用", "hero_repeat", "le", 3),
     Rule("沉默回应", "silence", "le", 3),
     Rule("比喻像…", "simile", "le", 3),
-    Rule("平均句长", "avg_paragraph", "range", (20, 45)),
-    Rule("最长句", "longest_paragraph", "le", 60),
+    Rule("对话占比%", "dialogue_pct", "ge", 20),
+    Rule("平均句长", "avg_sentence", "range", (8, 20)),
+    Rule("最长句", "longest_sentence", "le", 65),
+    Rule("平均段长", "avg_paragraph", "range", (15, 40)),
 )
 
 
@@ -208,9 +210,11 @@ def inspect_text(text: str, hero: str = "") -> dict:
     lines = [part.strip() for part in text.splitlines() if part.strip()]
     compact = re.sub(r"\s", "", text)
     word_count = len(compact)
-    # 句长按「句子」统计（标点切分；自然段下按行统计会把整段当一个超长句）
-    sentences = [s for s in re.split(r"[。！？…]+", compact) if s]
-    lengths = [len(s) for s in sentences]
+    # 句长按「句子」统计，段长按「自然段」统计——两个口径分开，避免把整章当一段。
+    sentences = [s.strip() for s in re.split(r"[。！？…]+", text) if s.strip()]
+    sentence_lengths = [len(re.sub(r"\s", "", s)) for s in sentences]
+    paragraphs = [p.strip() for p in text.splitlines() if p.strip()]
+    paragraph_lengths = [len(re.sub(r"\s", "", p)) for p in paragraphs]
     perception = len(PERC_PATTERN.findall(text))
     number_units = NUMBER_UNIT_PATTERN.findall(text)
     repeated_units = sorted({item for item in number_units if number_units.count(item) > 1})
@@ -237,10 +241,55 @@ def inspect_text(text: str, hero: str = "") -> dict:
         "thesis_tail": len(THESIS_ENDING_PATTERN.findall(text[-400:])),
         "posture": len(POSTURE_PATTERN.findall(text)),
         "markdown": len(MARKDOWN_PATTERN.findall(text)),
-        "avg_paragraph": round(sum(lengths) / len(lengths), 1) if lengths else 0,
-        "longest_paragraph": max(lengths) if lengths else 0,
+        "avg_sentence": round(sum(sentence_lengths) / len(sentence_lengths), 1) if sentence_lengths else 0,
+        "longest_sentence": max(sentence_lengths) if sentence_lengths else 0,
+        "avg_paragraph": round(sum(paragraph_lengths) / len(paragraph_lengths), 1) if paragraph_lengths else 0,
+        "longest_paragraph": max(paragraph_lengths) if paragraph_lengths else 0,
         "repeated_units": repeated_units,
     }
+
+
+def style_quality_score(metrics: dict) -> float:
+    """给“人味文风”一个可比较的粗分数，供候选重写择优。
+
+    只做方向性排序，不代替盲评：对话/段落/句长/身体反应越接近真人区间，
+    分数越高；满分 10。模板词与 AI 味词作为扣分项。
+    """
+    dialogue = float(metrics.get("dialogue_pct") or 0)
+    avg_sentence = float(metrics.get("avg_sentence") or 0)
+    avg_paragraph = float(metrics.get("avg_paragraph") or 0)
+    body = float(metrics.get("body_feeling") or 0)
+    template = float(metrics.get("template_phrase") or 0)
+    flavor = float(metrics.get("flavor_per_500") or 0)
+    score = 0.0
+    if 25 <= dialogue <= 50:
+        score += 3.0
+    elif 20 <= dialogue < 25:
+        score += 1.5
+    elif 15 <= dialogue < 20:
+        score += 0.5
+    if avg_sentence and avg_sentence <= 15:
+        score += 2.0
+    elif avg_sentence and avg_sentence <= 18:
+        score += 1.0
+    if avg_paragraph and avg_paragraph <= 30:
+        score += 2.0
+    elif avg_paragraph and avg_paragraph <= 40:
+        score += 1.0
+    if body <= 1:
+        score += 1.0
+    score -= min(2.0, template * 0.8 + flavor * 0.4)
+    return round(max(0.0, min(10.0, score)), 2)
+
+
+def needs_style_retry(metrics: dict) -> bool:
+    """首稿文风明显不达标时，允许生成第二个整章候选。"""
+    return (
+        float(metrics.get("dialogue_pct") or 0) < 20
+        or float(metrics.get("avg_paragraph") or 0) > 40
+        or float(metrics.get("body_feeling") or 0) > 2
+    )
+
 
 def _rule_passes(value: float, rule: Rule) -> bool:
     if rule.op == "le":
@@ -356,16 +405,19 @@ def accept_revision(
 ) -> tuple[bool, str]:
     """修订验收（纯函数）：候选稿是否比现稿更好。返回 (是否接受, 理由)。
 
-    判据（2026-09-23 重写，替换旧的「条数严格减少」）：
-    - 硬伤更少 → 接受（哪怕表达层变多：字数达标比少一条破折号重要）；
-    - 硬伤相同、字数仍越界 → 若净向区间靠近且没有新增硬伤、表达层或模板词，接受以允许下一轮继续压缩；
+    判据（2026-11-08 修订，避免「字数修好、文字变差」）：
+    - 硬伤更少且表达层不增加 → 接受；
+    - 硬伤更少但表达层变多/模板词回退 → 拒绝并标人工复核，不拿字数换文字质感；
+    - 硬伤相同、字数仍越界 → 仅当净向区间靠近且没有新增硬伤、表达层或模板词才接受；
     - 其余硬伤相同 → 表达层更少 且 未引入新模板词 → 接受；
-    - 硬伤变多 → 拒绝（拿字数达标去换表达层不划算）；
+    - 硬伤变多 → 拒绝；
     - 两项都没变 → 拒绝（无改善，别再花下一次调用）。
     """
     hard_c, style_c = severity_rank(cand_items)
     hard_u, style_u = severity_rank(cur_items)
     if hard_c < hard_u:
+        if style_c > style_u or cand_template_count > cur_template_count:
+            return False, "hard-improved-style-regressed"
         return True, "hard-improved"
     if hard_c > hard_u:
         return False, "hard-regressed"

@@ -48,7 +48,7 @@ _INSTRUCTION_BY_ITEM: dict[str, str] = {
 @dataclass(frozen=True)
 class RepairPlan:
     """一次修复的打算（可审计：为什么修、修哪几条、花不花钱）。"""
-    kind: str                       # "revise" | "none"
+    kind: str                       # "revise" | "report-only" | "none"
     reason: str                     # "hard-failed" | "no-hard-failure" | "nothing-failed"
     item_ids: tuple[str, ...] = ()
     instruction: str = ""
@@ -70,8 +70,10 @@ def plan_repair(
         return RepairPlan(kind="none", reason="nothing-failed")
     hard = [r for r in failed if r.severity == SEVERITY_HARD]
     if not hard:
+        # 质检看到了文风/语义问题，但不自动改：只返回报告，交作者决定
+        # （自动 patch 会把原有语气磨平，真实样章已反复验证）。
         return RepairPlan(
-            kind="none", reason="no-hard-failure",
+            kind="report-only", reason="no-hard-failure",
             item_ids=tuple(r.item_id for r in failed),
         )
 
@@ -347,10 +349,11 @@ async def repair_chapter(
     failed = [r for r in before_snapshot.contract_results if not r.ok]
     plan = plan_repair(failed, contract, body=body)
 
-    if dry_run or plan.kind == "none":
+    if dry_run or plan.kind in ("none", "report-only"):
         return {
             "ok": True, "changed": False, "plan_reason": plan.reason,
             "plan_kind": plan.kind, "cost": plan.cost,
+            "report_only": plan.kind == "report-only",
             "item_ids": list(plan.item_ids), "before": before,
         }
 
@@ -450,10 +453,13 @@ async def repair_chapter(
                     error=expansion.error,
                 )
             else:
+                # 只把本次 plan 选中的 hard 项交给补丁模型；不要把所有 style 失败项塞进来。
+                requested_ids = set(plan.item_ids)
+                repair_messages = [r.detail for r in failed if r.item_id in requested_ids]
                 patch = await patch_chapter_body(
                     cfg,
                     body,
-                    [r.detail for r in failed] or ["按交付清单补齐未达标项"],
+                    repair_messages or ["按交付清单补齐未达标项"],
                     chapter_title=title,
                     target_words=target_words,
                     extra_instruction=plan.instruction,

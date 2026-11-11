@@ -64,6 +64,18 @@ def _pack_constraint_block(constraint: dict) -> str:
     if isinstance(params, dict) and params:
         readable = ", ".join(f"{key}={_fmt_pack_value(value)}" for key, value in params.items())
         lines.append(f"【可核对参数】{readable}")
+    # 声音家族参数：同一个文风包可以有旧快照，但 voice_vector 是统一验收口径；
+    # 把它显式放进写作提示，避免只靠几条文字规则。
+    try:
+        from app.services.style_families import family_for_pack
+
+        family = family_for_pack(str(constraint.get("style_pack_id") or ""))
+        vector = (family or {}).get("voice_vector") or {}
+        if family and vector:
+            readable = ", ".join(f"{key}={_fmt_pack_value(value)}" for key, value in vector.items())
+            lines.append(f"【声音家族：{family.get('name')}】{readable}")
+    except Exception:
+        pass
     platform_params = constraint.get("platform_params") or {}
     if isinstance(platform_params, dict) and platform_params:
         readable = ", ".join(f"{key}={_fmt_pack_value(value)}" for key, value in platform_params.items())
@@ -75,19 +87,32 @@ def _pack_constraint_block(constraint: dict) -> str:
 def _style_sources(
     constraint: dict | None, style_layer: str,
 ) -> tuple[str, str]:
-    """选唯一的文风来源：最后选的模板优先，其次建书文风包，最后默认规则。
+    """返回建书文风包的 tone/profile；style_layer 只作为最后追加的主模板。
 
-    两套规则同时注入会互相竞争：前一章按模板写，后一章又被包参数改回去，
-    最后看起来就像“没有统一文风”。模板存在时不再注入包/样章指令。
+    旧逻辑：选模板就清空建书包，导致「文风包参数」在契约里也消失，
+    实际写作只剩模板正文。现在只把模板当“最后优先级”，建书包仍作为
+    参考参数保留；生成提示词中模板附在最后，冲突时模板优先。
     """
     if not isinstance(constraint, dict):
         return "", ""
     style_note = str(constraint.get("tone") or "").strip()
     profile = constraint.get("style_profile") or {}
     style_profile = str(profile.get("recipe") or "").strip()
-    if style_layer:
-        return "", ""
+    # 模板存在时仍保留 style pack 的 params/rules 作为可核对参考；
+    # 不再返回空值，否则用户建书时选的文风包会静默失效。
     pack_block = _pack_constraint_block(constraint)
+    # 原文范例：优先给声音家族的第一条人类/已验收样章，作为 few-shot 而不是形容词。
+    try:
+        from app.services.style_examples import render_example_block
+        from app.services.style_families import family_for_pack
+
+        family = family_for_pack(str(constraint.get("style_pack_id") or ""))
+        if family:
+            example_block = render_example_block(family["id"])
+            if example_block:
+                pack_block = f"{pack_block}\n\n{example_block}".strip() if pack_block else example_block
+    except Exception:
+        pass
     if pack_block:
         style_profile = f"{style_profile}\n{pack_block}".strip() if style_profile else pack_block
     return style_note, style_profile
@@ -282,12 +307,14 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         title = (chapter.title if chapter else None) or node_name or f"第{chapter_number}章"
         style_note = ""
         style_profile = ""
+        style_pack_id = ""
         genre = story.genre or ""
         audience = story.audience or ""
         if story.style_constraint:
             import json as _json
             try:
                 constraint = _json.loads(story.style_constraint)
+                style_pack_id = str(constraint.get("style_pack_id") or "")
                 style_note, style_profile = _style_sources(constraint, style_layer)
             except Exception:
                 pass
@@ -301,6 +328,29 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
             style_baseline = baseline_for_prompt(db, story)
         except Exception as exc:
             logger.warning("文风基准构建失败（不影响写作）: %s", exc)
+
+        # 文风 few-shot：从作者自己写过/导入的最近章节取一小段原文，只学叙述方式。
+        # 这比「冷峻、克制、快节奏」这类形容词更能把作者的声音带进模型。
+        style_reference = ""
+        try:
+            from app.services.chapter_text import html_to_text as _to_text
+
+            sample = (
+                db.query(Chapter.novel_content)
+                .filter(
+                    Chapter.story_id == ctx.deps.story_id,
+                    Chapter.content_source != "chat",
+                    Chapter.novel_content.isnot(None),
+                )
+                .order_by(Chapter.chapter_number.desc())
+                .first()
+            )
+            if sample and sample[0]:
+                sample_text = _to_text(sample[0]).strip()
+                if len(sample_text) >= 500:
+                    style_reference = sample_text[-1200:]
+        except Exception as exc:
+            logger.warning("文风 few-shot 取样失败（不影响写作）: %s", exc)
         prev = (
             db.query(Chapter)
             .filter(
@@ -407,9 +457,11 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         "title": title,
         "summary": summary,
         "style_note": style_note,
+        "style_pack_id": style_pack_id,
         "style_profile": style_profile,
         "style_layer": style_layer,
         "style_baseline": style_baseline,
+        "style_reference": style_reference,
         "genre": genre,
         "audience": audience,
         "prev_ending": prev_ending,

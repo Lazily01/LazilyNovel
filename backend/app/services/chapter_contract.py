@@ -324,11 +324,11 @@ def build_chapter_contract(
     # 5b) 文风包参数（style）：建书时已经把用户选中的包快照进 style_constraint。
     # 这里把其中能机械验收的项并入同一份交付清单，写手先看到、写后再核对。
     constraint: dict = {}
-    # 已选文风模板时，模板正文是唯一文风指令；旧建书包的参数不再参与
-    # 机械验收，否则两套风格会互相判错。模板取消后自然回退到包参数。
+    # 已选文风模板时，模板正文是主文风指令；但旧建书包的参数仍作为参考项保留。
+    # 两套风格可能冲突，因此这些项只做 style 级提示，不自动修稿、不阻断落库。
     if style_template_active is None:
         style_template_active = bool(getattr(story, "style_template_id", None))
-    if getattr(story, "style_constraint", "") and not style_template_active:
+    if getattr(story, "style_constraint", ""):
         try:
             parsed = json.loads(story.style_constraint)
             if isinstance(parsed, dict):

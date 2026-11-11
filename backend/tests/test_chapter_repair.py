@@ -86,7 +86,7 @@ class TestRouting:
             ContractResult(item_id="hook", severity=SEVERITY_STYLE, ok=False, detail="钩子没落上"),
             ContractResult(item_id="cast", severity=SEVERITY_STYLE, ok=False, detail="周婷未出场"),
         ])
-        assert plan.kind == "none"
+        assert plan.kind == "report-only"
         assert plan.reason == "no-hard-failure"
         assert set(plan.item_ids) == {"hook", "cast"}
 

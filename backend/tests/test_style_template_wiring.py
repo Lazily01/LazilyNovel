@@ -8,7 +8,7 @@ from app.services.chapter_contract import build_chapter_contract
 from app.services.conversation_tools.writing._context import _style_sources
 
 
-def test_selected_template_suppresses_creation_pack_style_sources():
+def test_selected_template_keeps_creation_pack_as_reference():
     constraint = {
         "tone": "建书时的快节奏",
         "rules": ["每段不超过 120 字", "每章结尾留钩子"],
@@ -16,14 +16,14 @@ def test_selected_template_suppresses_creation_pack_style_sources():
         "params": {"dialogue_ratio": [0.35, 0.55], "para_max_chars": 120},
     }
 
-    assert _style_sources(constraint, "【作者选中的文风模板】") == ("", "")
-    note, profile = _style_sources(constraint, "")
+    note, profile = _style_sources(constraint, "【作者选中的文风模板】")
     assert note == "建书时的快节奏"
     assert "作者样章配方" in profile
     assert "每段不超过 120 字" in profile
+    # 模板仍然是最后追加的主文风（见 stream_chapter_body），但建书包不能消失。
 
 
-def test_style_contract_checks_are_skipped_when_template_is_selected():
+def test_style_contract_checks_remain_when_template_is_selected():
     constraint = {
         "tone": "建书文风",
         "params": {"dialogue_ratio": [0.35, 0.55], "ending_type": "hook_dialogue"},
@@ -41,7 +41,7 @@ def test_style_contract_checks_are_skipped_when_template_is_selected():
         bible={"protagonist": {"name": "林策"}},
         story=story,
     )
-    assert not [item for item in contract.items if item.kind == "style_pack"]
+    assert [item for item in contract.items if item.kind == "style_pack"]
 
     story.style_template_id = None
     contract_with_pack = build_chapter_contract(

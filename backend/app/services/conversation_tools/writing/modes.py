@@ -19,6 +19,21 @@ from ._context import _prior_item_evidence, _world_rule_evidence
 
 logger = get_logger("services.conversation_tools.writing")
 
+
+def _human_style_note(metrics: dict) -> str:
+    """把机械指标翻成人话，供作者判断“像不像人写的”，不自动改稿。"""
+    parts: list[str] = []
+    if metrics.get("dialogue_pct", 100) < 20:
+        parts.append(f"对话占比 {metrics.get('dialogue_pct', 0)}% 偏低（真人网文常见 28–38%）")
+    if metrics.get("avg_sentence", 0) > 20:
+        parts.append(f"平均句长 {metrics.get('avg_sentence', 0)} 字偏长（真人常见 8–13 字）")
+    if metrics.get("avg_paragraph", 0) > 40:
+        parts.append(f"段落中位 {metrics.get('avg_paragraph', 0)} 字偏长（真人常见 16–24 字）")
+    if metrics.get("body_feeling", 0) > 1:
+        parts.append(f"身体反应 {metrics.get('body_feeling', 0)} 次偏多")
+    return "；文风体检：" + "；".join(parts) if parts else ""
+
+
 class _ProseMode:
     """小说文体（长篇/短篇）：节拍卡两段式 → 小说机械质量门 → 定向修订一次。"""
 
@@ -79,14 +94,15 @@ class _ProseMode:
         contract_block = render_for_writer(contract) if contract else ""
         target = info["target_words"] if "target_words" in info else await _bible_word_count(ctx.deps.story_id)
 
-        body = await stream_chapter_body(
-            cfg,
+        draft_kwargs = dict(
             chapter_title=title,
             contract_block=contract_block,
             chapter_summary=info["summary"],
             style_note=info["style_note"],
             style_profile=info["style_profile"],
             style_layer=info["style_layer"],
+            style_baseline=info.get("style_baseline", ""),
+            style_reference=info.get("style_reference", ""),
             prev_ending=info["prev_ending"],
             prev_source_excerpt=info.get("prev_source_excerpt") or "",
             author_request=(getattr(ctx.deps, "user_message", "") or "").strip(),
@@ -99,13 +115,53 @@ class _ProseMode:
             mode_rules=get_mode_rules(platform),
             literary=is_literary_platform(platform),
             target_words=target,
+            contract=contract,
             on_chunk=ctx.deps.progress,
             # 本层自带 best-of-2 机械修订闭环（下方），关闭 writer 内质量门防双重修订烧 token
             run_quality_gate=False,
         )
+        body = await stream_chapter_body(cfg, **draft_kwargs)
         body = (body or "").strip()
         if len(body) < 200:
             raise RuntimeError("章节写作失败：生成内容过短")
+
+        # 文风候选重写：首稿对话/段落/身体反应明显偏离时，生成第二个整章候选，
+        # 按 style_quality_score 择优；不是逐条补丁，不会把文字越改越平。
+        if (info.get("style_profile") or info.get("style_note")) and target:
+            from app.services.chapter_quality import (
+                inspect_text,
+                needs_style_retry,
+                style_quality_score,
+            )
+
+            first_metrics = inspect_text(body, info.get("protagonist_name") or "")
+            if needs_style_retry(first_metrics):
+                from app.services.style_families import family_for_pack
+
+                family = family_for_pack(info.get("style_pack_id") or "")
+                vector = (family or {}).get("voice_vector") or {}
+                dialogue_min = int(float((vector.get("dialogue_ratio") or [0.25])[0]) * 100)
+                para_max = int((vector.get("paragraph_len_median") or [15, 30])[1])
+                sentence_max = int((vector.get("avg_sentence_len") or [8, 15])[1])
+                simile_max = float((vector.get("simile_per_1000") or [0, 1])[1])
+                retry_note = (
+                    (info.get("style_note") or "当前文风")
+                    + f"【本次必须优先满足 voice_vector】对话占比 {dialogue_min}% 以上；"
+                    + f"段落中位 {para_max} 字以内、单段不超过 80 字；平均句长 {sentence_max} 字以内；"
+                    + f"比喻每千字不超过 {simile_max:g} 句；身体反应不超过 1 次。"
+                    + "不要用旁白总结代替对话，不要把整章写成大段叙述。"
+                )
+                retry_kwargs = {**draft_kwargs, "style_note": retry_note, "on_chunk": None}
+                retry_body = await stream_chapter_body(cfg, **retry_kwargs)
+                retry_body = (retry_body or "").strip()
+                if len(retry_body) >= 200:
+                    retry_metrics = inspect_text(retry_body, info.get("protagonist_name") or "")
+                    if style_quality_score(retry_metrics) > style_quality_score(first_metrics):
+                        body = retry_body
+                        chapter_run.record_stage(
+                            _run["run_id"], "style_retry", "ok",
+                            {"first": style_quality_score(first_metrics), "retry": style_quality_score(retry_metrics)},
+                        )
         chapter_run.record_stage(_run["run_id"], "draft", "ok", {"chars": len(body)})
 
         # 质量判定统一走 controller：检查、修复准入、回归验收不再各写一套。
@@ -176,11 +232,17 @@ class _ProseMode:
                 and any(item.code == "length" for item in items1)
             )
             if not worth:
-                quality_note = (
-                    f"；机械自检发现 {len(items1)} 处表达层痕迹（未达自动修订门槛，如实报告）"
-                    if why == "below-threshold"
-                    else f"；机械自检发现 {len(items1)} 处问题（超出定向修订上限，未自动修）"
-                )
+                if why == "no-issue":
+                    quality_note = (
+                        f"；质量自检发现 {len(items1)} 处表达层/文风信号，已记录给作者，"
+                        "不自动改稿（文风问题不走逐条打补丁）"
+                    )
+                else:
+                    quality_note = (
+                        f"；机械自检发现 {len(items1)} 处表达层痕迹（未达自动修订门槛，如实报告）"
+                        if why == "below-threshold"
+                        else f"；机械自检发现 {len(items1)} 处问题（超出定向修订上限，未自动修）"
+                    )
             elif underlength and not quality_policy.allows_append(current_words, target):
                 quality_note = (
                     f"；当前 {current_words} 字，缺口超过目标 20%，"
@@ -206,6 +268,7 @@ class _ProseMode:
                         style_note=info.get("style_note", ""),
                         style_profile=info.get("style_profile", ""),
                         style_layer=info.get("style_layer", ""),
+                        style_baseline=info.get("style_baseline", ""),
                         continuity_context=info.get("anchors", ""),
                         author_request=str(getattr(ctx.deps, "user_message", "") or ""),
                     )
@@ -451,9 +514,10 @@ class _ProseMode:
         # 2026-09-22 实测书 113：写完后模型又调 get_story_outline + 再写一次同章
         # （第二次被「同章只写一次」拦下），白白多两轮往返 ≈ 26 秒。
         # 系统提示词里说「不需要预先调工具」压不住，把这句话放在**它刚拿到结果的地方**才管用。
+        style_note = _human_style_note(best_snapshot.metrics)
         return (
             f"已写完第{chapter_number}{self.unit}《{title}》（{count_content_words(chapter_html)} 字"
-            f"{final_chapter_note}{quality_note}）。"
+            f"{final_chapter_note}{quality_note}{style_note}）。"
             + ("事实同步已排入后台，尚未确认完成；请以章节记忆同步状态为准。" if ctx.deps.auto_sync
                else "本轮未启用自动事实同步。") +
             "这是落库回执，不含最终正文；不要根据章纲或节拍卡推测已写情节、时间线、道具去向或伏笔。"

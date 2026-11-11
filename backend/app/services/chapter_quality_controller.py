@@ -76,6 +76,13 @@ class ChapterQualitySnapshot:
         return frozenset(item.code for item in self.items)
 
     @property
+    def failure_counts(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for item in self.items:
+            counts[item.code] = counts.get(item.code, 0) + 1
+        return counts
+
+    @property
     def hard_failed(self) -> tuple[QualityItem, ...]:
         return tuple(item for item in self.items if item.severity == "hard")
 
@@ -129,8 +136,17 @@ def repairable_items(snapshot: ChapterQualitySnapshot) -> tuple[QualityItem, ...
     return hard or eligible
 
 
-def should_repair(snapshot: ChapterQualitySnapshot) -> tuple[bool, str]:
-    return should_attempt_revision(list(repairable_items(snapshot)))
+def should_repair(snapshot: ChapterQualitySnapshot, *, allow_style: bool = False) -> tuple[bool, str]:
+    """自动修复准入：默认只修客观硬伤（字数、规范名），不自动修文风/AI味。
+
+    2026-11-08 调整原因：真实样章里 style-only 自动补丁经常把口语改得更平、
+    把短句改长，机械项减少但读起来更差；文风问题应作为“诊断/建议”给作者，
+    或走带作者文风基准的整段重写，不能靠逐条打补丁冒充质量提升。
+    """
+    items = repairable_items(snapshot)
+    if not allow_style:
+        items = tuple(item for item in items if item.severity == "hard")
+    return should_attempt_revision(list(items))
 
 
 def _paragraph_key(paragraph: str) -> str:
@@ -184,7 +200,13 @@ def _new_failure_codes(
     before: ChapterQualitySnapshot,
     after: ChapterQualitySnapshot,
 ) -> tuple[str, ...]:
-    return tuple(sorted(after.failure_codes - before.failure_codes))
+    """同 code 的条数增加也算回归——不能只看「是否出现新 code」。"""
+    before_counts = before.failure_counts
+    after_counts = after.failure_counts
+    return tuple(sorted(
+        code for code, count in after_counts.items()
+        if count > before_counts.get(code, 0)
+    ))
 
 
 def _length_distance(snapshot: ChapterQualitySnapshot, target_words: int | None) -> int:

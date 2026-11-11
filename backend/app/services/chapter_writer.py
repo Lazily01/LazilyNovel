@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 
 from app.core.logging import get_logger
-from app.services.deai_rules import STYLE_RULES
+from app.services.deai_rules import STYLE_RULES, STYLE_RULES_BASE
 from app.services.narrative_rules import NARRATIVE_RULES
 from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
@@ -46,6 +46,7 @@ _WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指
 - 蓝图是最新权威：锚点里「下一章方向/章节节拍/近期目标」指明的场景、地点、
   人物与事件，本章正文必须出现；与蓝图冲突时以蓝图为准，不得另起炉灶
 - 「节拍卡」与「世界观锚点」是事实依据：时间、物品状态、人物关系、信息权限必须一致
+- 人物信息权限：每个角色只能知道自己亲历、亲耳听到、或节拍卡 characters.knows 中写明的事；未写明的计划、真相、未来事件一律不知道。配角不得替主角说出他尚未说出口的计划；若剧情需要某人知道，必须在本章先写出他获知的动作或对白
 - 若节拍卡的新情节与已发生正文或世界规则冲突，以已发生正文和世界规则为准；不得把永久不变的设定当作章末反转擅自改写
 - 人物最近状态是写作起点；衣着、动作和临时情绪可随场景、合理时间过渡或相应事件自然变化，无需全章维持或复述。死亡、羁押、重伤等持续处境不能无依据消失，转变须有合理原因、经过及时间支撑；作者明确的永久规则仍优先
 - 与上一章同场景接续时保持当下时间；跨日或跳时必须写出过渡，不能把“明天”的约定写成当晚即将发生
@@ -59,16 +60,20 @@ _WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指
 - 按「场景落地、动作、人物反应、必要解释、新冲突」组织内容；每 250-300 字完成一次信息、动作或情绪变化
 - 每个剧情节点至少改变行动、信息、关系、情绪中的一项
 - 超字数时依次删重复对话、解释性旁白、重复心理；保留承载空间/物件/人物状态的关键描写，不删核心冲突与有效对话
+- 对话是主要信息载体：按引号内文字/全文计算，默认不低于 25%，目标 30-45%（文风模板有明确配比时以模板为准）；不要写成大段叙述夹一句台词
 
 对话：
 - 职业、阶层、年龄、利益决定用词与句长；不同角色不同腔调
 - 让人物隐瞒、误解、抢话、改口、拒绝；威胁带现实后果，证据即反击，不写空泛狠话
+- 允许角色化口语、语气词、半句话；脏话只在合适角色的情绪峰值出现，每千字 ≤2 处，叙述层不写
 
 打脸与爽点：
-- 危险先写身体反应，再写解释；保留主角的判断、欲望和情绪
+- 危险先写动作、选择和后果，再写解释；身体反应只留给情绪最高点的一处，不堆模板
 
 逻辑核算：
 - 距离、时间、重量、价格、能力边界必须前后一致；角色来不及核实信息时，写足时间、地形、监视或风险条件
+- 关键物件的形态、材质、数量不得改变：锚点写“蓝绿色玻璃珠”就只能是玻璃珠，不得改写成义眼、宝石或其他东西
+- 锚点/节拍卡没有写出的能力、秘密、身份反转不得新增；超自然现象可以留作谜团，但必须在本章留下可核对的触发条件或前置痕迹
 
 {narrative}
 
@@ -90,7 +95,10 @@ _BEATS_SYSTEM = """你是网文策划。在动笔前，为本章立一份「节�
   "items": [
     {"name": "关键道具/物件名", "state": "本章中该物件的真实状态（如：两张未使用的戏票；一封已收到的信）"}
   ],
-  "key_senses": "本章关键感官：2-3处具体身体感（如：寒毒发作时冰凉的手腕、主角手心冒汗）",
+  "dialogue_plan": [
+    {"scene": "本章哪个场景", "who": "谁和谁对话", "conflict": "双方争什么、谁想要什么", "turn": "对话结束后谁改变/暴露了什么"}
+  ],
+  "key_senses": "本章关键细节：2-3 个具体动作、空间或环境细节（如：门缝漏进来的风、杯沿的水痕）；不要堆身体反应",
   "scene": "本章主场景落地：地点/时间/空间关系（门、窗、出口、远近）/关键物件在谁手里；再给2-3个可复用感官细节（气味、声音、触感、温度）",
   "causality": "本章事件的因果链：因什么发生→导致了什么（30-60字）",
   "writing_steps": ["本章前段展开的行动与阻碍", "中段的新信息、选择与代价", "最后完成的本章落点；不提前写下一章"],
@@ -99,8 +107,10 @@ _BEATS_SYSTEM = """你是网文策划。在动笔前，为本章立一份「节�
 }
 
 规则：
-- characters 必须覆盖本章所有戏份人物；首次见面的角色 knows 只能写"与主角初次见面，对主角一无所知"
-- items 必须列出会影响剧情的关键物件及其准确状态，避免"未使用的票写成票根"这类自相矛盾
+- characters 必须覆盖本章所有戏份人物；首次见面的角色 knows 只能写"与主角初次见面，对主角一无所知"；knows 是硬边界，没写的信息就是不知道
+- dialogue_plan 至少 2 场（短篇/单场景章可为 1 场）：每场写清谁和谁、争什么、对话后谁改变或暴露什么，且任何角色不得说出超出 knows 的信息；正文必须按这些对话场景写，不要用旁白替代
+- info_change 必须写清“谁知道了什么、通过什么动作/对白知道”；不允许无来源的突然知情
+- items 必须列出会影响剧情的关键物件及其准确形态、材质与状态，避免"未使用的票写成票根"这类自相矛盾；形态/材质一旦写定，正文不得改变
 - scene 必须写出本章主场景的空间关系、关键物件位置和 2-3 个感官细节；不能只写"在仓库/在车里"
 - 情绪曲线与本章任务、作者文风一致；不为凑转折新增事件，终章按大纲完成收束
 - 所有内容必须与给定的章名/剧情概要/前文/锚点一致
@@ -309,7 +319,11 @@ async def patch_chapter_body(
                 max_tokens=LONG_FORM_MAX_TOKENS,
                 disable_reasoning=True,
             )
-        return apply_chapter_patch(body, raw)
+        result = apply_chapter_patch(body, raw)
+        max_ops = max(4, len(paragraphs) // 4)
+        if result.operations > max_ops:
+            return ChapterPatchResult(body, error=f"patch-scope-too-large:{result.operations}>{max_ops}")
+        return result
     except Exception as exc:  # noqa: BLE001 补丁失败保留原稿
         logger.warning("章节补丁修订失败，保留原稿: %s", exc)
         return ChapterPatchResult(body, error=str(exc))
@@ -348,6 +362,7 @@ async def expand_chapter_body(
     style_note: str = "",
     style_profile: str = "",
     style_layer: str = "",
+    style_baseline: str = "",
     continuity_context: str = "",
     author_request: str = "",
 ) -> ChapterExpansionResult:
@@ -366,6 +381,7 @@ async def expand_chapter_body(
     ending = paragraphs[-1]
     style_parts = [
         f"文风要求：{style_note}" if style_note else "",
+        style_baseline,
         style_profile,
         _style_layer_prompt(style_layer),
     ]
@@ -513,9 +529,9 @@ _REVISE_SYSTEM = """你是网文编辑。按检查意见修订一章正文。只
 
 按以下五层顺序修订（逐层过一遍，每层只做它该做的事）：
 
-第一层·代入感：把场外报道改成视角人物的所见所闻所感；为核心事件补即时情绪和必要身体感；补少量符合人物经历的人味句。不改变剧情、人物关系和章末事件。
+第一层·代入感：把场外报道改成视角人物的所见所闻所感；优先用动作、对话和具体场景细节补即时情绪，身体反应只在情绪高峰处保留一处；补少量符合人物经历的人味句。不改变剧情、人物关系和章末事件。
 
-第二层·去AI味：删模具句与AI模板词（嘴角勾起、眼中闪过一丝、眼神深邃、心中一凛、不可置信、瞳孔剧烈收缩、深吸一口气、缓缓地说、不动声色、沉吟片刻、身躯一震、倒吸一口凉气、全场死寂、空气凝滞如铁、惊涛骇浪、时间仿佛被按下暂停、杀意弥漫、行云流水、不卑不亢、话锋一转、取而代之的是、修长的手指、轮廓分明、指节泛白、喉结滚动等）、零比喻（删所有「像/仿佛/如同/好像」比喻句）、工整对照（不是A是B、连…都/也、没有A没有B）、机械排比、重复数字、档案式人物介绍、复述刚发生之事的心理活动、「那」字开头句和「他不禁/他意识到/他明白」式直白心理句；把书面腔改写为口语化大白话。保留上一层补入的感知与情绪。
+第二层·去AI味：删模具句与AI模板词（嘴角勾起、眼中闪过一丝、眼神深邃、心中一凛、不可置信、瞳孔剧烈收缩、深吸一口气、缓缓地说、不动声色、沉吟片刻、身躯一震、倒吸一口凉气、全场死寂、空气凝滞如铁、惊涛骇浪、时间仿佛被按下暂停、杀意弥漫、行云流水、不卑不亢、话锋一转、取而代之的是、修长的手指、轮廓分明、指节泛白、喉结滚动等）、零比喻（删所有「像/仿佛/如同/好像」比喻句）、工整对照（不是A是B、连…都/也、没有A没有B）、机械排比、重复数字、档案式人物介绍、复述刚发生之事的心理活动、「那」字开头句和「他不禁/他意识到/他明白」式直白心理句；把书面腔改写为口语化大白话。保留上一层补入的动作、对话和具体细节，不要额外堆身体反应。
 
 第三层·节奏：合并重复信息，缩短不改变局势的来回对话，删除无功能环境和解释。每个场景保留进入理由、冲突变化和离开后的新局面。
 
@@ -720,6 +736,13 @@ def _render_beats(data: dict) -> str:
         if it.get("state"):
             bits.append(f"状态：{it['state']}")
         lines.append("道具·" + "，".join(bits))
+    for plan in (data.get("dialogue_plan") or [])[:4]:
+        if not isinstance(plan, dict):
+            continue
+        bits = [str(plan.get(k) or "").strip() for k in ("scene", "who", "conflict", "turn")]
+        bits = [b for b in bits if b]
+        if bits:
+            lines.append("对话场景·" + "，".join(bits))
     if data.get("key_senses"):
         lines.append(f"关键感官：{data['key_senses']}")
     if data.get("causality"):
@@ -852,6 +875,7 @@ async def _run_quality_gate(
     chapter_summary: str = "",
     style_layer: str = "",
     continuity_context: str = "",
+    contract: object | None = None,
 ) -> tuple[str, dict]:
     """写后质量门：机械硬规则 + LLM 五维评分；不达标则定向修订一次。
 
@@ -866,9 +890,12 @@ async def _run_quality_gate(
 
     report = {"mech_failures": [], "rubric": None, "revised": False, "error": None}
     try:
-        contract = build_chapter_contract(story_id=0, chapter_number=1, bp={}, bible={}, target_words=target)
+        # 有真实契约就用真实契约；只有直连路径没有上下文时才退化为最小契约。
+        if contract is None:
+            contract = build_chapter_contract(story_id=0, chapter_number=1, bp={}, bible={}, target_words=target)
         snapshot = evaluate_chapter_quality(body, contract=contract)
-        failures = [item.message for item in snapshot.items]
+        from app.services.chapter_quality_controller import repairable_items as _repairable_items
+        failures = [item.message for item in _repairable_items(snapshot)]
         report["mech_failures"] = failures
 
         # LLM 五维评分；失败仅 warning，不阻塞（机械硬规则已兜底）。
@@ -953,11 +980,14 @@ async def stream_chapter_body(
     beats: str = "",
     style_profile: str = "",
     style_layer: str = "",
+    style_baseline: str = "",
+    style_reference: str = "",
     is_first_chapter: bool = False,
     mode_rules: str = "",
     literary: bool = False,
     target_words: int | None = None,
     contract_block: str = "",
+    contract: object | None = None,
     on_chunk=None,
     run_quality_gate: bool = True,
 ) -> str:
@@ -969,6 +999,9 @@ async def stream_chapter_body(
     style_profile：作者样章提取的文风配方（自然语言），非空时注入为硬约束。
     style_layer：风格层模板（prompt_templates，作者选择/自定义），注入为风格指令；
     叠加在系统硬约束与去AI味规则之上，不与节拍卡/锚点冲突。
+    style_baseline：该书已有章节统计出的文风基准（句长/对话密度/标点/段落），
+    写作时必须贴近；它不替代文风模板，只防止模型把书写成通用 AI 腔。
+    style_reference：作者过去章节的一小段原文，作为 few-shot 模仿样本，不抄内容。
     is_first_chapter：首章注入黄金开局硬规则（文学模式下替换为文学开局）。
     mode_rules：模式规则（商业/文学，来自 mode_rules.get_mode_rules），
     决定爽点/黄金三章等规则是否适用。
@@ -1029,6 +1062,14 @@ async def stream_chapter_body(
         parts.append(f"上一章结尾（务必无缝衔接）：\n{prev_ending[-1500:]}")
     if style_note:
         parts.append(f"文风要求：{style_note}")
+    if style_baseline:
+        parts.append(f"【本书文风基准（优先贴近，不要改成通用书面语）】\n{style_baseline}")
+    if style_reference:
+        parts.append(
+            "【文风样本（作者过去章节原文；只学句长、对话密度、段落节奏、口语和叙述方式，"
+            "不照抄情节或句子）】\n"
+            f"{style_reference}"
+        )
     if style_profile:
         parts.append(f"【文风要求（作者样章提取，必须遵守）】\n{style_profile}")
     if style_layer:
@@ -1087,6 +1128,11 @@ async def stream_chapter_body(
                 step = re.search(rf"写作推进{part_index + 1}[：:]([^\n]+)", beats) if part_count == 3 else None
                 if step:
                     task += f"本次推进任务：{step.group(1).strip()}。"
+                task += (
+                    "本段至少写一场有来有回的具体对话（不少于 3 轮），"
+                    "让人物在对话里争、瞒、改口或试探；不要用旁白总结代替对话。"
+                    "不用「像/仿佛/如同」比喻句，不要堆身体反应；用具体动作、物件和对话写。"
+                )
                 messages.append({"role": "user", "content": (
                     f"【连续初稿 {part_index + 1}/{part_count}】程序已计数 {written} 字，"
                     f"整章目标 {target_words} 字；本次只新增约 {part_target} 字"
@@ -1098,8 +1144,12 @@ async def stream_chapter_body(
             part_system = _WRITER_SYSTEM.format(
                 min_words=max(40, part_target - 70) if target_words else min_words,
                 max_words=part_target + 70 if target_words else max_words,
-                narrative="" if (style_layer or style_profile or style_note) else NARRATIVE_RULES,
-                deai_style="" if (style_layer or style_profile or style_note) else STYLE_RULES,
+                narrative=NARRATIVE_RULES,
+                deai_style=(
+                    STYLE_RULES_BASE
+                    if (style_layer or style_profile or style_note)
+                    else STYLE_RULES
+                ),
             )
             if collected and on_chunk:
                 on_chunk("\n\n")
@@ -1143,6 +1193,7 @@ async def stream_chapter_body(
             chapter_title=chapter_title,
             target=target_words,
             chapter_summary=chapter_summary,
+            contract=contract,
             style_layer=style_layer or style_profile or style_note,
             continuity_context=anchors,
         )
