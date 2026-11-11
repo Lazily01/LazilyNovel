@@ -1,0 +1,774 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>短篇方案弹窗 · 懒人写作</title>
+  <style>
+    :root {
+      --paper: #f5f3ee;
+      --surface: #fffefa;
+      --warm: #faf7f0;
+      --soft: #f2eee5;
+      --ink: #342f29;
+      --ink-soft: #6e665d;
+      --mute: #8a8176;
+      --line: #e4dfd5;
+      --line-strong: #d5ccb6;
+      --brown: #725039;
+      --brown-deep: #593e2b;
+      --brown-soft: #f0e4d6;
+      --green: #257857;
+      --green-soft: #eaf4ef;
+      --gold: #b87c28;
+      --gold-soft: #fbf3e6;
+      --serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", STSong, serif;
+      --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { min-height: 100%; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    button { font: inherit; color: inherit; }
+    .mock-app {
+      min-height: 100vh;
+      padding: 26px 32px;
+      background:
+        radial-gradient(circle at 8% 0%, rgba(255,255,255,.8), transparent 28%),
+        radial-gradient(circle at 90% 100%, rgba(228,216,195,.35), transparent 34%),
+        var(--paper);
+      filter: blur(0.2px);
+    }
+    .mock-nav {
+      display: flex; align-items: center; justify-content: space-between;
+      max-width: 1360px; margin: 0 auto 22px; color: var(--mute); font-size: 11px;
+    }
+    .mock-nav strong { color: var(--ink); font-family: var(--serif); font-size: 18px; }
+    .mock-grid { max-width: 1360px; margin: 0 auto; display: grid; grid-template-columns: 1fr 340px; gap: 20px; }
+    .mock-card {
+      min-height: 180px; border: 1px solid var(--line); border-radius: 14px;
+      background: rgba(255,254,250,.55);
+    }
+    .mock-card.tall { min-height: 420px; }
+    .mock-card.short { min-height: 120px; }
+    .overlay {
+      position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
+      padding: 22px; background: rgba(32,27,21,.44);
+      -webkit-backdrop-filter: blur(5px) saturate(.96);
+      backdrop-filter: blur(5px) saturate(.96);
+    }
+    .modal {
+      width: min(1120px, calc(100vw - 44px));
+      height: min(760px, calc(100vh - 44px));
+      display: flex; flex-direction: column; overflow: hidden;
+      border: 1px solid var(--line); border-radius: 18px; background: var(--surface);
+      box-shadow: 0 28px 88px rgba(32,27,21,.22);
+    }
+    .modal-header {
+      flex: 0 0 auto; display: flex; align-items: flex-start; gap: 16px;
+      padding: 24px 28px 18px; border-bottom: 1px solid var(--line);
+    }
+    .mascot {
+      width: 62px; height: 62px; flex: 0 0 auto; display: grid; place-items: center;
+      border-radius: 18px; background: var(--brown-soft); color: var(--brown);
+      font-family: var(--serif); font-size: 25px; font-weight: 700;
+      box-shadow: inset 0 0 0 1px rgba(114,80,57,.08);
+    }
+    .heading { min-width: 0; flex: 1; }
+    .heading h1 {
+      margin: 2px 0 4px; font-family: var(--serif); font-size: 23px;
+      line-height: 1.35; font-weight: 700;
+    }
+    .heading p { margin: 0; color: var(--ink-soft); font-size: 12px; line-height: 1.7; }
+    .profile-switch {
+      display: flex; gap: 3px; align-self: center; margin-left: auto; padding: 3px;
+      border: 1px solid var(--line); border-radius: 9px; background: var(--warm);
+    }
+    .profile-switch button {
+      height: 28px; padding: 0 10px; border: 0; border-radius: 6px;
+      background: transparent; color: var(--mute); font-size: 10.5px; cursor: pointer;
+    }
+    .profile-switch button.active {
+      background: var(--surface); color: var(--brown); font-weight: 650;
+      box-shadow: 0 1px 4px rgba(52,47,41,.08);
+    }
+    .close {
+      width: 34px; height: 34px; flex: 0 0 auto; border: 0; border-radius: 8px;
+      background: transparent; color: var(--mute); cursor: pointer; font-size: 22px;
+    }
+    .close:hover { background: var(--warm); color: var(--ink); }
+    .modal-content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+    .compact-view { padding: 24px 28px 28px; }
+    .meta-line {
+      display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 16px;
+    }
+    .meta-chip {
+      display: inline-flex; align-items: center; gap: 5px; min-height: 28px;
+      padding: 0 10px; border: 1px solid var(--line); border-radius: 999px;
+      background: var(--surface); color: var(--ink-soft); font-size: 10.5px;
+    }
+    .meta-chip b { color: var(--ink); font-weight: 650; }
+    .promise {
+      padding: 18px 20px 17px; border: 1px solid var(--line); border-radius: 12px;
+      background: linear-gradient(115deg, rgba(250,247,240,.92), rgba(255,254,250,.7));
+    }
+    .eyebrow { color: var(--mute); font-size: 10px; letter-spacing: .13em; }
+    .promise h2 {
+      margin: 8px 0 0; font-family: var(--serif); font-size: 21px;
+      line-height: 1.7; font-weight: 600;
+    }
+    .promise p { margin: 10px 0 0; color: var(--ink-soft); font-size: 12px; line-height: 1.9; }
+    .story-overview {
+      margin-top: 12px; padding: 14px 15px; border: 1px solid var(--line);
+      border-radius: 11px; background: var(--surface);
+    }
+    .story-overview .section-head { margin: 0 0 9px; }
+    .story-overview .section-head h3 { font-size: 16px; }
+    .story-beats {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px;
+    }
+    .story-beat {
+      min-height: 90px; padding: 9px 10px; border-radius: 8px; background: var(--warm);
+    }
+    .story-beat strong {
+      display: block; color: var(--brown); font-size: 10.5px; font-weight: 650;
+    }
+    .story-beat span {
+      display: block; margin-top: 5px; color: var(--ink-soft); font-size: 10.5px; line-height: 1.65;
+    }
+    .story-summary {
+      margin: 10px 0 0; color: var(--ink-soft); font-size: 11px; line-height: 1.8;
+    }
+    .story-full {
+      padding: 14px; border: 1px solid var(--line); border-radius: 10px;
+      background: var(--surface); color: var(--ink); font-size: 12px; line-height: 1.9;
+    }
+    .story-full p { margin: 0 0 10px; }
+    .story-full p:last-child { margin-bottom: 0; }
+    .section-head {
+      display: flex; justify-content: space-between; align-items: baseline;
+      gap: 12px; margin: 20px 0 10px;
+    }
+    .section-head h3 { margin: 0; font-family: var(--serif); font-size: 17px; }
+    .section-head span { color: var(--mute); font-size: 10px; }
+    .cast-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+    .cast-card {
+      display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 9px;
+      min-height: 98px; padding: 11px; border: 1px solid var(--line); border-radius: 10px;
+      background: var(--surface);
+    }
+    .avatar {
+      width: 40px; height: 50px; display: grid; place-items: center; border-radius: 8px 8px 12px 8px;
+      background: linear-gradient(145deg, #f5eadc, #e8d5bf); color: var(--brown);
+      font-family: var(--serif); font-size: 20px; font-weight: 700;
+    }
+    .cast-card:nth-child(2) .avatar { background: linear-gradient(145deg, #eef3f2, #dfe9e7); color: #4e5f60; }
+    .cast-card:nth-child(3) .avatar { background: linear-gradient(145deg, #f3e5e0, #e8d2cb); color: #8d5145; }
+    .cast-name { font-weight: 700; font-size: 12.5px; }
+    .cast-role { color: var(--mute); font-size: 10px; margin-top: 1px; }
+    .cast-desc { margin-top: 7px; color: var(--ink-soft); font-size: 10.5px; line-height: 1.7; }
+    .tag-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+    .tag { padding: 3px 7px; border-radius: 999px; background: var(--brown-soft); color: var(--brown); font-size: 9.5px; }
+    .compact-actions {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line);
+    }
+    .compact-actions p { margin: 0; color: var(--ink-soft); font-size: 11px; line-height: 1.7; }
+    .secondary-button, .primary-button {
+      height: 36px; border: 1px solid var(--line); border-radius: 9px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      padding: 0 13px; white-space: nowrap; cursor: pointer;
+    }
+    .secondary-button { background: var(--surface); color: var(--ink-soft); }
+    .secondary-button:hover { background: var(--warm); border-color: var(--line-strong); color: var(--ink); }
+    .primary-button { border-color: var(--brown); background: var(--brown); color: #fff; font-weight: 650; }
+    .primary-button:hover { background: var(--brown-deep); }
+    .expanded-view { padding: 18px 28px 28px; }
+    .expanded-view[hidden] { display: none; }
+    .expanded-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding-bottom: 13px; }
+    .expanded-head h2 { margin: 0; font-family: var(--serif); font-size: 20px; }
+    .expanded-head p { margin: 4px 0 0; color: var(--ink-soft); font-size: 11px; }
+    .expanded-head .secondary-button { height: 31px; font-size: 11px; }
+    .tabs { display: flex; gap: 21px; border-bottom: 1px solid var(--line); }
+    .tab {
+      position: relative; border: 0; background: transparent; padding: 11px 0 10px;
+      color: var(--mute); font-size: 11.5px; cursor: pointer;
+    }
+    .tab.active { color: var(--brown); font-weight: 650; }
+    .tab.active::after { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; content: ""; background: var(--brown); border-radius: 2px 2px 0 0; }
+    .tab-body { padding-top: 16px; }
+    .tab-panel[hidden] { display: none; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .block { padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+    .block h3 { margin: 0 0 9px; font-family: var(--serif); font-size: 16px; }
+    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .field { padding: 9px 10px; border-radius: 8px; background: var(--warm); }
+    .field-label { color: var(--mute); font-size: 10px; }
+    .field-value { margin-top: 4px; font-size: 11.5px; line-height: 1.7; }
+    .rules, .chapters, .foreshadows, .beats { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+    .rules li, .chapters li, .foreshadows li, .beats li {
+      padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px;
+      background: var(--surface); font-size: 11px; line-height: 1.7;
+    }
+    .chapters li { display: grid; grid-template-columns: 26px 1fr; gap: 8px; }
+    .chapter-no { color: var(--brown); font-family: var(--serif); font-weight: 700; }
+    .chapter-name { font-weight: 650; }
+    .chapter-desc { color: var(--ink-soft); margin-top: 2px; font-size: 10.5px; }
+    .foreshadows li { display: flex; justify-content: space-between; gap: 10px; }
+    .foreshadow-status { color: var(--gold); font-size: 10px; white-space: nowrap; }
+    .beats { grid-template-columns: repeat(2, 1fr); }
+    .beats li strong { display: block; color: var(--brown); font-size: 10.5px; }
+    .beats li span { display: block; margin-top: 4px; color: var(--ink-soft); font-size: 10.5px; }
+    .plan-note { margin-top: 11px; padding: 9px 11px; border-left: 2px solid var(--gold); background: var(--gold-soft); color: var(--ink-soft); font-size: 10.5px; line-height: 1.7; }
+    .modal-footer {
+      flex: 0 0 auto; min-height: 66px; display: flex; align-items: center; justify-content: space-between;
+      gap: 14px; padding: 13px 28px; border-top: 1px solid var(--line); background: var(--surface);
+    }
+    .material-status { display: flex; align-items: center; gap: 7px; color: var(--ink-soft); font-size: 11px; }
+    .material-status::before { width: 7px; height: 7px; border-radius: 50%; content: ""; background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+    .footer-actions { display: flex; gap: 8px; }
+    .toast {
+      position: fixed; right: 26px; bottom: 24px; z-index: 30; display: flex; align-items: center; gap: 9px;
+      max-width: 360px; padding: 11px 14px; border: 1px solid #c9e2d6; border-radius: 10px;
+      background: var(--green-soft); color: var(--green); box-shadow: 0 12px 30px rgba(52,47,41,.1);
+      font-size: 11px; opacity: 0; transform: translateY(8px); pointer-events: none; transition: 180ms ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    @media (max-width: 900px) {
+      .overlay { padding: 10px; }
+      .modal { width: calc(100vw - 20px); height: calc(100vh - 20px); border-radius: 14px; }
+      .modal-header { padding: 18px 18px 14px; }
+      .mascot { width: 48px; height: 48px; font-size: 21px; }
+      .heading h1 { font-size: 20px; }
+      .profile-switch { order: 4; width: 100%; margin-left: 0; }
+      .profile-switch button { flex: 1; }
+      .compact-view, .expanded-view { padding: 18px; }
+      .cast-grid { grid-template-columns: 1fr; }
+      .story-beats { grid-template-columns: 1fr 1fr; }
+      .compact-actions { align-items: flex-start; flex-direction: column; }
+      .compact-actions .footer-actions { width: 100%; }
+      .compact-actions .secondary-button, .compact-actions .primary-button { flex: 1; }
+      .two-col { grid-template-columns: 1fr; }
+      .fields { grid-template-columns: 1fr; }
+      .tabs { overflow-x: auto; gap: 17px; }
+      .tab { white-space: nowrap; }
+      .modal-footer { padding: 11px 18px; }
+      .material-status { display: none; }
+      .footer-actions { width: 100%; }
+      .footer-actions .primary-button { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="mock-app">
+    <div class="mock-nav"><strong>懒人写作</strong><span>作品规划 / 开书完成</span></div>
+    <div class="mock-grid">
+      <div>
+        <div class="mock-card tall"></div>
+        <div style="height:18px"></div>
+        <div class="mock-card"></div>
+      </div>
+      <div>
+        <div class="mock-card"></div>
+        <div style="height:18px"></div>
+        <div class="mock-card short"></div>
+        <div style="height:18px"></div>
+        <div class="mock-card"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <header class="modal-header">
+        <div class="mascot">懒</div>
+        <div class="heading">
+          <h1 id="modalTitle">短篇方案</h1>
+          <p id="modalDesc">核对规划后，再开始写作。生成中的任务可以转入后台。</p>
+        </div>
+        <div class="profile-switch" role="tablist" aria-label="篇幅">
+          <button class="active" data-profile="short" role="tab" aria-selected="true">短篇</button>
+          <button data-profile="medium" role="tab" aria-selected="false">中篇</button>
+          <button data-profile="long" role="tab" aria-selected="false">长篇</button>
+        </div>
+        <button class="close" id="closeModal" aria-label="关闭">×</button>
+      </header>
+
+      <div class="modal-content">
+        <div class="compact-view" id="compactView">
+          <div class="meta-line" id="metaLine">
+            <span class="meta-chip"><b>短篇</b> · 8 章</span>
+            <span class="meta-chip">每章 <b>2000</b> 字</span>
+            <span class="meta-chip"><b>玄幻</b> · 全频</span>
+            <span class="meta-chip">视角 <b>第三人称</b></span>
+            <span class="meta-chip">平台 <b>番茄</b></span>
+          </div>
+
+          <div class="promise">
+            <div class="eyebrow">一句话承诺</div>
+            <h2 id="promiseTitle">停电第七天，城市死寂，唯一还在响的广播电台，藏着地底钟声的秘密。</h2>
+            <p id="promiseBody">前特种兵林策为寻找失踪的妹妹闯入电台，被迫成为“播报员”。他用声音操控幸存者的命运，却每播报一次，就失去一段自己的记忆。</p>
+          </div>
+
+          <div class="story-overview">
+            <div class="section-head"><h3>完整故事</h3><span>先知道这本书怎么走，再看人物</span></div>
+            <div class="story-beats" id="storyBeats">
+              <div class="story-beat"><strong>开端 · 断电第七天</strong><span>林策在废弃电台听见妹妹的求救，第一次接触地底钟声。</span></div>
+              <div class="story-beat"><strong>触发 · 第一次播报</strong><span>他播出一条消息，妹妹的名字从记忆里消失，代价开始反噬。</span></div>
+              <div class="story-beat"><strong>中段 · 交易与追查</strong><span>苏禾给他线索，鸦先生用记忆做交易，林策逐渐接近守夜人的真相。</span></div>
+              <div class="story-beat"><strong>高潮 · 最后一次播报</strong><span>他用自己的记忆换取全城听见真相，必须决定要记住谁。</span></div>
+            </div>
+            <p class="story-summary" id="storySummary">整本书从“寻找妹妹”开始，最后落在“林策发现妹妹的失踪与自己有关”：他必须用最后一次播报把真相还给城市，也失去证明妹妹存在过的记忆。</p>
+          </div>
+
+          <div class="section-head"><h3>核心阵容</h3><span id="castHint">先确认 3 人，其余随剧情补</span></div>
+          <div class="cast-grid" id="castGrid">
+            <article class="cast-card">
+              <div class="avatar">林</div>
+              <div><div class="cast-name">林策</div><div class="cast-role">主角 · 前特种兵</div><div class="cast-desc">想找回妹妹，又害怕自己早已把她忘记。</div></div>
+            </article>
+            <article class="cast-card">
+              <div class="avatar">苏</div>
+              <div><div class="cast-name">苏禾</div><div class="cast-role">核心配角 · 电台主播</div><div class="cast-desc">知道钟声频率，却只说一半真话。</div></div>
+            </article>
+            <article class="cast-card">
+              <div class="avatar">鸦</div>
+              <div><div class="cast-name">鸦先生</div><div class="cast-role">对手 · 守夜人</div><div class="cast-desc">把城市遗忘当成秩序，用记忆做交易。</div></div>
+            </article>
+          </div>
+
+          <div class="compact-actions">
+            <p>完整规划里还有故事圣经、人物卡、章节大纲、情绪节拍和伏笔账本；不展开也能直接写第一章。</p>
+            <div class="footer-actions">
+              <button class="secondary-button" id="expandPlan">展开完整规划</button>
+              <button class="primary-button" id="startWriting">没问题，开始写正文</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="expanded-view" id="expandedView" hidden>
+          <div class="expanded-head">
+            <div><h2>完整规划</h2><p>资料已经生成，按需要展开查看；不离开当前弹窗。</p></div>
+            <button class="secondary-button" id="collapsePlan">收起完整规划</button>
+          </div>
+          <div class="tabs">
+            <button class="tab active" data-panel="story">完整故事</button>
+            <button class="tab" data-panel="bible">故事圣经</button>
+            <button class="tab" data-panel="characters">人物卡</button>
+            <button class="tab" data-panel="chapters">章节大纲</button>
+            <button class="tab" data-panel="beats">情绪节拍</button>
+            <button class="tab" data-panel="foreshadow">伏笔账本</button>
+          </div>
+          <div class="tab-body">
+            <div class="tab-panel" data-panel="story">
+              <div class="story-full" id="storyFull">
+                <p>停电第七天，城市只剩下广播电台还在响。前特种兵林策在废弃电台里听见妹妹的求救，循着地底钟声进入守夜人的广播网络。他发现每次播报都会让城市忘掉一个人，而自己的记忆也在被钟声一点点吃掉。</p>
+                <p>苏禾知道钟声的频率，却只愿意交出一半真相；鸦先生把城市遗忘当成秩序，用关于妹妹的线索和林策做交易。林策在追查中逐渐发现，妹妹不是被守夜人带走，而是自己曾经亲手把她送进地底钟声。</p>
+                <p>最终，林策在最后一次播报里把真相还给全城。他用自己的记忆换取城市重新亮灯，也必须在“记住妹妹”和“让所有人忘记钟声”之间做出选择。故事结束在旧表带、妹妹未完成的画和一段无人能证明的记忆上。</p>
+              </div>
+              <div class="plan-note">完整故事先回答“整本书怎么走”，下面的故事圣经、人物卡和章节大纲才是在解释“为什么会这样走”。</div>
+            </div>
+
+            <div class="tab-panel" data-panel="bible" hidden>
+              <div class="two-col">
+                <div class="block">
+                  <h3 id="bibleTitle">主角 · 林策</h3>
+                  <div class="fields" id="bibleFields">
+                    <div class="field"><div class="field-label">核心欲望</div><div class="field-value">找回失踪的妹妹，确认自己失去的记忆不是谎言。</div></div>
+                    <div class="field"><div class="field-label">核心恐惧</div><div class="field-value">妹妹的失踪与自己有关，自己才是那个按下开关的人。</div></div>
+                    <div class="field"><div class="field-label">行为矛盾</div><div class="field-value">想相信别人，却总先隐瞒自己听见的钟声。</div></div>
+                    <div class="field"><div class="field-label">说话方式</div><div class="field-value">短句，少解释；被逼问时用反问拖时间。</div></div>
+                  </div>
+                </div>
+                <div class="block">
+                  <h3>世界规则</h3>
+                  <ul class="rules" id="worldRules">
+                    <li>地底钟声只有“被选中的人”能听见，听见者会逐渐失去记忆。</li>
+                    <li>电台是城市唯一稳定的声音通道，播报会改变幸存者的行动。</li>
+                    <li>每次播报都必须付出代价，代价由播报者本人承担。</li>
+                  </ul>
+                  <div class="plan-note">这些规则会进入每一章的写作约束，不会只停留在故事圣经里。</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="tab-panel" data-panel="characters" hidden>
+              <div class="cast-grid" id="characterGrid">
+                <article class="cast-card"><div class="avatar">林</div><div><div class="cast-name">林策</div><div class="cast-role">主角 · 前特种兵</div><div class="cast-desc">欲望：找回妹妹。恐惧：自己才是原因。声线：短句、反问、不解释。</div></div></article>
+                <article class="cast-card"><div class="avatar">苏</div><div><div class="cast-name">苏禾</div><div class="cast-role">核心配角 · 电台主播</div><div class="cast-desc">欲望：把真相播出去。恐惧：自己的声音会引发下一轮遗忘。</div></div></article>
+                <article class="cast-card"><div class="avatar">鸦</div><div><div class="cast-name">鸦先生</div><div class="cast-role">对手 · 守夜人</div><div class="cast-desc">欲望：让城市在没有记忆的情况下继续运转。</div></div></article>
+              </div>
+              <div class="plan-note" id="characterBudget">人物卡是稳定档案 + 当前状态；这里先展示稳定档案，写到相应章节后再更新状态。</div>
+            </div>
+
+            <div class="tab-panel" data-panel="chapters" hidden>
+              <ol class="chapters" id="chapterList">
+                <li><span class="chapter-no">01</span><div><div class="chapter-name">最后一段广播</div><div class="chapter-desc">林策在停电后的城市听见地底钟声，闯入废弃电台。</div></div></li>
+                <li><span class="chapter-no">02</span><div><div class="chapter-name">妹妹的名字</div><div class="chapter-desc">林策播报第一条消息，妹妹的名字从记忆里消失。</div></div></li>
+                <li><span class="chapter-no">03</span><div><div class="chapter-name">守夜人</div><div class="chapter-desc">鸦先生出现，用一条关于妹妹的线索换取下一次播报。</div></div></li>
+                <li><span class="chapter-no">04</span><div><div class="chapter-name">地底入口</div><div class="chapter-desc">林策找到钟声来源，苏禾第一次暴露自己知道路线。</div></div></li>
+                <li><span class="chapter-no">05</span><div><div class="chapter-name">一页播音稿</div><div class="chapter-desc">苏禾交出被撕掉的最后一页，妹妹可能还活着。</div></div></li>
+                <li><span class="chapter-no">06</span><div><div class="chapter-name">倒计时</div><div class="chapter-desc">城市开始第二轮遗忘，林策必须做出选择。</div></div></li>
+                <li><span class="chapter-no">07</span><div><div class="chapter-name">播报者</div><div class="chapter-desc">林策用记忆换取全城听见真相。</div></div></li>
+                <li><span class="chapter-no">08</span><div><div class="chapter-name">灯亮之前</div><div class="chapter-desc">城市恢复供电，林策必须决定要记住谁。</div></div></li>
+              </ol>
+            </div>
+
+            <div class="tab-panel" data-panel="beats" hidden>
+              <ul class="beats" id="beatList">
+                <li><strong>第 1-2 章 · 入场</strong><span>建立停电城市、钟声规则和主角失去妹妹的代价。</span></li>
+                <li><strong>第 3-4 章 · 交易</strong><span>鸦先生抛出线索，林策第一次主动用记忆交换情报。</span></li>
+                <li><strong>第 5-6 章 · 反转</strong><span>苏禾的隐瞒被揭开，妹妹的失踪与林策自己有关。</span></li>
+                <li><strong>第 7-8 章 · 结算</strong><span>林策用最后一次播报把真相还给城市，付出自己的记忆。</span></li>
+              </ul>
+            </div>
+
+            <div class="tab-panel" data-panel="foreshadow" hidden>
+              <ul class="foreshadows" id="foreshadowList">
+                <li><span>旧表带扣环里刻着一个不属于林策的日期</span><span class="foreshadow-status">第 2 章埋 · 第 7 章收</span></li>
+                <li><span>苏禾每次播报前都会摸一下耳返</span><span class="foreshadow-status">第 2 章埋 · 第 5 章收</span></li>
+                <li><span>妹妹的名字在旧播音稿上被划掉</span><span class="foreshadow-status">第 3 章埋 · 第 6 章收</span></li>
+                <li><span>停电第七天的钟声比第一天少一次</span><span class="foreshadow-status">第 1 章埋 · 第 8 章收</span></li>
+              </ul>
+              <div class="plan-note" id="foreshadowBudget">伏笔账本会按篇幅规模扩容，长篇不是只靠五六个伏笔撑完整本书。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="modal-footer">
+        <span class="material-status">创作材料已就绪（角色DNA · 情绪节拍表），将随本次创建一起写入</span>
+        <div class="footer-actions">
+          <button class="primary-button" id="footerStart">没问题，开始写正文</button>
+        </div>
+      </footer>
+    </section>
+  </div>
+
+  <div class="toast" id="toast">预览：这里会关闭弹窗并进入第 1 章写作页。</div>
+
+  <script>
+    const overlay = document.querySelector('#overlay');
+    const compactView = document.querySelector('#compactView');
+    const expandedView = document.querySelector('#expandedView');
+    const expandPlan = document.querySelector('#expandPlan');
+    const collapsePlan = document.querySelector('#collapsePlan');
+    const toast = document.querySelector('#toast');
+
+    const profiles = {
+      short: {
+        modalTitle: '短篇方案',
+        modalDesc: '核对规划后，再开始写作。生成中的任务可以转入后台。',
+        meta: ['<b>短篇</b> · 8 章', '每章 <b>2000</b> 字', '<b>玄幻</b> · 全频', '视角 <b>第三人称</b>', '平台 <b>番茄</b>', '核心 <b>3</b> 人', '伏笔 <b>3-5</b>'],
+        promiseTitle: '停电第七天，城市死寂，唯一还在响的广播电台，藏着地底钟声的秘密。',
+        promiseBody: '前特种兵林策为寻找失踪的妹妹闯入电台，被迫成为“播报员”。他用声音操控幸存者的命运，却每播报一次，就失去一段自己的记忆。',
+        storyBeats: [
+          ['开端 · 断电第七天', '林策在废弃电台听见妹妹的求救，第一次接触地底钟声。'],
+          ['触发 · 第一次播报', '他播出一条消息，妹妹的名字从记忆里消失，代价开始反噬。'],
+          ['中段 · 交易与追查', '苏禾给他线索，鸦先生用记忆做交易，林策逐渐接近守夜人的真相。'],
+          ['高潮 · 最后一次播报', '他用自己的记忆换取全城听见真相，必须决定要记住谁。'],
+        ],
+        storySummary: '整本书从“寻找妹妹”开始，最后落在“林策发现妹妹的失踪与自己有关”：他必须用最后一次播报把真相还给城市，也失去证明妹妹存在过的记忆。',
+        castHint: '建议 3 人：主角 + 1 关键关系 + 1 对手',
+        characterBudget: '短篇核心阵容建议 3 人，最多 4 人；当前展示 3 张核心卡。其他人物只做轻量记录，不抢主线。',
+        foreshadowBudget: '短篇建议 3-5 条伏笔，全部在本篇收束；同一章最多保留 3 条活跃伏笔。',
+        cast: [
+          ['林', '林策', '主角 · 前特种兵', '想找回妹妹，又害怕自己早已把她忘记。'],
+          ['苏', '苏禾', '核心配角 · 电台主播', '知道钟声频率，却只说一半真话。'],
+          ['鸦', '鸦先生', '对手 · 守夜人', '把城市遗忘当成秩序，用记忆做交易。'],
+        ],
+        storyFull: [
+          '停电第七天，城市只剩下广播电台还在响。前特种兵林策在废弃电台里听见妹妹的求救，循着地底钟声进入守夜人的广播网络。他发现每次播报都会让城市忘掉一个人，而自己的记忆也在被钟声一点点吃掉。',
+          '第一次播报后，林策发现妹妹的名字从自己的记忆里消失了。他只能靠旧表带和一张未完成的画确认妹妹确实存在过。为了继续查下去，他答应苏禾替电台做一件事，也第一次听见鸦先生提出交易。',
+          '中段，林策在“找回妹妹”和“保住城市”之间反复做选择。苏禾知道钟声频率，却只愿意交出一半真相；鸦先生把遗忘当成秩序，用关于妹妹的线索和林策做交易。每得到一条线索，林策就要失去一段自己的记忆。',
+          '真正的反转是：妹妹不是被守夜人带走，而是自己曾经亲手把她送进地底钟声。林策当年为了保护她，主动参与了第一次播报。他追查的不是绑架者，而是自己留下的后果。',
+          '最终，林策在最后一次播报里把真相还给全城。他用自己的记忆换取城市重新亮灯，也必须在“记住妹妹”和“让所有人忘记钟声”之间做出选择。故事结束在旧表带、妹妹未完成的画和一段无人能证明的记忆上。',
+        ],
+        bibleTitle: '主角 · 林策',
+        bibleFields: [
+          ['核心欲望', '找回失踪的妹妹，确认自己失去的记忆不是谎言。'],
+          ['核心恐惧', '妹妹的失踪与自己有关，自己才是那个按下开关的人。'],
+          ['行为矛盾', '想相信别人，却总先隐瞒自己听见的钟声。'],
+          ['说话方式', '短句，少解释；被逼问时用反问拖时间。'],
+        ],
+        worldRules: [
+          '地底钟声只有“被选中的人”能听见，听见者会逐渐失去记忆。',
+          '电台是城市唯一稳定的声音通道，播报会改变幸存者的行动。',
+          '每次播报都必须付出代价，代价由播报者本人承担。',
+        ],
+        characters: [
+          ['林', '林策', '主角 · 前特种兵', '欲望：找回妹妹。恐惧：自己才是原因。声线：短句、反问、不解释。', ['行动派', '失忆', '不可靠叙述']],
+          ['苏', '苏禾', '核心配角 · 电台主播', '欲望：把真相播出去。恐惧：自己的声音会引发下一轮遗忘。', ['信息源', '隐瞒', '声音']],
+          ['鸦', '鸦先生', '对手 · 守夜人', '欲望：让城市在没有记忆的情况下继续运转。', ['秩序派', '交易', '温和威胁']],
+        ],
+        chapters: [
+          ['01', '最后一段广播', '林策在停电后的城市听见地底钟声，闯入废弃电台。'],
+          ['02', '妹妹的名字', '林策播报第一条消息，妹妹的名字从记忆里消失。'],
+          ['03', '守夜人', '鸦先生出现，用一条关于妹妹的线索换取下一次播报。'],
+          ['04', '地底入口', '林策找到钟声来源，苏禾第一次暴露自己知道路线。'],
+          ['05', '一页播音稿', '苏禾交出被撕掉的最后一页，妹妹可能还活着。'],
+          ['06', '倒计时', '城市开始第二轮遗忘，林策必须做出选择。'],
+          ['07', '播报者', '林策用记忆换取全城听见真相。'],
+          ['08', '灯亮之前', '城市恢复供电，林策必须决定要记住谁。'],
+        ],
+        beats: [
+          ['第 1-2 章 · 入场', '建立停电城市、钟声规则和主角失去妹妹的代价。'],
+          ['第 3-4 章 · 交易', '鸦先生抛出线索，林策第一次主动用记忆交换情报。'],
+          ['第 5-6 章 · 反转', '苏禾的隐瞒被揭开，妹妹的失踪与林策自己有关。'],
+          ['第 7-8 章 · 结算', '林策用最后一次播报把真相还给城市，付出自己的记忆。'],
+        ],
+        foreshadows: [
+          ['旧表带扣环里刻着一个不属于林策的日期', '第 2 章埋 · 第 7 章收'],
+          ['苏禾每次播报前都会摸一下耳返', '第 2 章埋 · 第 5 章收'],
+          ['妹妹的名字在旧播音稿上被划掉', '第 3 章埋 · 第 6 章收'],
+          ['停电第七天的钟声比第一天少一次', '第 1 章埋 · 第 8 章收'],
+        ],
+      },
+      medium: {
+        modalTitle: '中篇规划',
+        modalDesc: '核对规划后，再开始写作。中篇会完整收束主线与支线。',
+        meta: ['<b>中篇</b> · 60 章', '每章 <b>2000</b> 字', '<b>悬疑</b> · 全频', '视角 <b>第三人称</b>', '平台 <b>番茄</b>', '核心 <b>6</b> 人', '伏笔 <b>8-12</b>'],
+        promiseTitle: '停电第七天，林策在广播里听见失踪妹妹的声音；为了找回她，他必须替守夜人完成三次全城遗忘。',
+        promiseBody: '这一次不是短篇的单线收束：林策要在三次播报之间查清守夜人的交易网，弄清苏禾为什么隐瞒，以及自己为什么总能听见不属于这一轮世界的钟声。',
+        storyBeats: [
+          ['开端 · 第一次播报', '林策进入废弃电台，用一段寻人广播换来妹妹仍活着的线索。'],
+          ['第一阶段 · 声音交易', '苏禾提供频率，鸦先生提供通道，林策开始为不同人播报，代价逐次累积。'],
+          ['第二阶段 · 妹妹的真相', '林策发现妹妹曾是守夜人的播报员，自己的失忆是保护她留下的后果。'],
+          ['收束 · 第三次钟声', '林策必须在第三次钟声前公开守夜人的交易网，并决定是否让全城记住妹妹。'],
+        ],
+        storySummary: '中篇的主线仍然是“寻找妹妹”，但它会展开成三个阶段：先用广播换线索，再追查守夜人的交易网，最后在第三次钟声前把妹妹、苏禾和自己的记忆一起摆到台面上。',
+        castHint: '建议 6 人：主角 + 2 核心关系 + 1 对手 + 2 阶段角色',
+        characterBudget: '中篇核心阵容建议 6 人，可扩到 8 人；当前只展示 3 张影响主线的代表卡。阶段角色随第一卷展开。',
+        foreshadowBudget: '中篇建议 8-12 条伏笔：3 条长线 + 每个阶段 2-3 条；同一章最多保留 5-7 条活跃伏笔。',
+        cast: [
+          ['林', '林策', '主角 · 前特种兵', '想找回妹妹，也开始怀疑自己的记忆。'],
+          ['苏', '苏禾', '核心配角 · 电台主播', '掌握频率，却一直隐瞒最后一页播音稿。'],
+          ['鸦', '鸦先生', '对手 · 守夜人', '用记忆做交易，维持城市的遗忘秩序。'],
+        ],
+        storyFull: [
+          '中篇从林策在停电后的废弃电台听见妹妹求救开始。他被迫成为播报员，每播报一次就会失去一段记忆。为了找回妹妹，他接受苏禾的频率帮助，也接受鸦先生的交易条件。',
+          '第一阶段的核心是“用广播换线索”：林策为不同幸存者播报，换取妹妹的踪迹，同时开始记录每次遗忘的代价。苏禾提供的频率并不稳定，鸦先生则在每一次交易里留下一个没有解释的条件。',
+          '第二阶段，林策发现守夜人并不是单纯绑走妹妹，而是在利用她维护一套覆盖全城的记忆过滤系统。苏禾曾经是系统的维护者，鸦先生则把遗忘当成维持秩序的必要代价。林策必须在继续追查和保住苏禾之间做选择。',
+          '第三阶段，妹妹的旧身份被揭开：她曾经是守夜人的播报员，林策的失忆不是意外，而是妹妹为了保护他留下的后果。林策开始反向利用播报，把守夜人的交易网一段段公开。',
+          '林策最终在第三次钟声前公开了整套交易网。他让城市重新听见真相，却也因此失去了关于妹妹的部分记忆。中篇在这里收束主线，但保留“林策是否还会再次听见钟声”的余波。',
+        ],
+        bibleTitle: '主角 · 林策',
+        bibleFields: [
+          ['核心欲望', '找回妹妹，并确认自己失去的记忆不是自愿交换。'],
+          ['核心恐惧', '自己曾为了保护妹妹，主动把她交给守夜人。'],
+          ['行为矛盾', '想相信苏禾，却总用谎言试探她的底线。'],
+          ['说话方式', '短句、克制；说谎时会先停顿再反问。'],
+        ],
+        worldRules: [
+          '地底钟声每七夜重置一次城市的部分记忆。',
+          '播报员可以用声音改变幸存者的行动，但每次播报会失去一段个人记忆。',
+          '守夜人不能直接撒谎，只能通过遗漏信息完成交易。',
+          '苏禾的电台是唯一不受钟声覆盖的物理信道。',
+        ],
+        characters: [
+          ['林', '林策', '主角 · 前特种兵', '欲望：找回妹妹。恐惧：妹妹的失踪与自己有关。声线：克制、反问、不解释。', ['行动派', '记忆代价', '主动追查']],
+          ['苏', '苏禾', '核心配角 · 电台主播', '欲望：保住电台。恐惧：自己的声音成为下一轮遗忘的开关。', ['信息源', '隐瞒', '旧守夜人']],
+          ['鸦', '鸦先生', '对手 · 守夜人', '欲望：维持城市遗忘秩序。恐惧：交易网被完整公开。', ['秩序派', '交易', '温和威胁']],
+        ],
+        chapters: [
+          ['01', '最后一段广播', '林策在废弃电台听见妹妹的声音，第一次接触钟声。'],
+          ['02', '不能播出的名字', '他播报寻人消息，妹妹的名字从记忆里消失。'],
+          ['03', '频率交易', '苏禾给他一段安全频率，却要他为电台做一件事。'],
+          ['04', '守夜人的价码', '鸦先生提出用三次播报交换妹妹的线索。'],
+          ['05', '第二个听众', '林策发现每次播报都会有一个听众被城市遗忘。'],
+          ['06', '旧播音稿', '苏禾交出被撕掉的一页，妹妹曾经也是播报员。'],
+          ['07', '第三次钟声', '林策必须在第三次钟声前决定要不要公开交易网。'],
+          ['08', '回声之后', '城市恢复供电，但林策发现自己已经记不清妹妹的脸。'],
+        ],
+        beats: [
+          ['第一阶段 · 第 1-15 章', '建立播报代价，让林策第一次主动用记忆换线索。'],
+          ['第二阶段 · 第 16-40 章', '展开苏禾、鸦先生和守夜人的三方交易。'],
+          ['第三阶段 · 第 41-55 章', '妹妹的旧身份曝光，林策开始反向利用播报。'],
+          ['收束 · 第 56-60 章', '第三次钟声前公开交易网，完成中篇闭环。'],
+        ],
+        foreshadows: [
+          ['妹妹的声音总比钟声早半秒出现', '第 1 章埋 · 第 48 章收'],
+          ['苏禾的耳返里有一段不属于电台的杂音', '第 3 章埋 · 第 41 章收'],
+          ['鸦先生每次交易都不说“保证”', '第 4 章埋 · 第 55 章收'],
+          ['旧表带里的日期是妹妹失踪前一天', '第 2 章埋 · 第 56 章收'],
+        ],
+      },
+      long: {
+        modalTitle: '全书规划',
+        modalDesc: '核对规划后，再开始写作。长篇首批只出前 10 章，后续按卷增量规划。',
+        meta: ['<b>长篇</b> · 目标 1000 章', '每章 <b>2000</b> 字', '<b>玄幻</b> · 全频', '视角 <b>第三人称</b>', '平台 <b>番茄</b>', '首批核心 <b>9</b> 人', '首批伏笔 <b>12-18</b>'],
+        promiseTitle: '钟声每七夜重置一次世界；唯一保留上一轮记忆的守夜人，决定在第七次钟声前杀死钟。',
+        promiseBody: '这不是一座城市的一次停电，而是整个世界每七夜被重置一次。林策要在一次次轮回中积累证据、建立盟友，并找到那个每次重置后都故意留下记忆缺口的人。',
+        storyBeats: [
+          ['第一夜 · 世界重置', '林策在第七夜钟声后保留记忆，发现城市正在重复同一场灾难。'],
+          ['第一卷 · 守夜人', '他加入守夜人组织，学会利用钟声漏洞，也发现组织内部有人故意保留记忆。'],
+          ['中期 · 钟下之城', '林策进入钟声核心，发现妹妹是上一轮世界的“钥匙”，而鸦先生正在保护一个更大的秘密。'],
+          ['终局 · 第七次钟声', '林策要在重置世界和保住妹妹之间做选择，并决定谁来记住这一轮发生的事。'],
+        ],
+        storySummary: '长篇从“保留记忆的守夜人”开始，逐步展开守夜人组织、钟下之城和多轮世界真相；主线不是一次找回妹妹，而是在一次次重置中保住选择权，最终决定谁来定义这个世界。',
+        castHint: '首批建议 9 人：3 核心关系 + 3 对手/组织 + 3 阶段角色',
+        characterBudget: '长篇首批核心阵容建议 9 人，首卷可出现 20-40 个有名角色；当前只展示 3 张贯穿主线的代表卡，其他随卷展开。',
+        foreshadowBudget: '长篇不是只有 5-6 条伏笔。首批 12-18 条（5-8 条长线 + 当前卷 8-10 条），同时活跃上限 8-12 条；后续按卷滚动新增和回收。',
+        cast: [
+          ['林', '林策', '主角 · 守夜人', '每一轮都保留记忆，却不确定自己是不是原来的林策。'],
+          ['苏', '苏禾', '核心配角 · 电台主播', '在每轮重置中留下不同版本的播音稿，是林策唯一稳定的线索源。'],
+          ['鸦', '鸦先生', '对手 · 守钟者', '知道世界重置的规则，试图用遗忘换取城市继续存在。'],
+        ],
+        storyFull: [
+          '世界每七夜被地底钟声重置一次。守夜人林策在第七夜之后保留了上一轮的记忆，成为唯一知道城市正在重复的人。他开始记录每一次重置的差异，并寻找钟声的来源。',
+          '第一卷里，林策加入守夜人组织，学会利用钟声漏洞，也发现组织内部有人故意保留记忆。苏禾的电台是唯一能跨轮留下文字的地方，鸦先生则在每轮重置前转移一批“不该记得的人”。',
+          '第二卷开始，林策发现自己不是唯一保留记忆的人。守夜人组织内部存在不同派系：一派认为重置必须继续，另一派想用“钥匙”打破循环。妹妹的名字在不同轮次里有不同写法，说明她可能被多次当作钥匙使用。',
+          '中期，林策进入钟下之城，发现妹妹是上一轮世界的钥匙，而每一次重置都需要有人主动被遗忘。鸦先生正在保护一个更大的秘密：如果钟声停止，城市会恢复所有轮次的记忆，数百个版本的同一场灾难会同时涌入。',
+          '后期，林策在多个版本的自己之间确认谁是真正的主体。他曾经为了保住妹妹主动参与重置，也曾经为了打破循环牺牲过整座城市。守夜人组织分裂，苏禾的电台成为唯一还能跨轮保存证据的地方。',
+          '终局里，林策必须在重置世界和保住妹妹之间做选择，并决定谁来记住这一轮发生的事。他最终不是“杀死钟”，而是让钟声第一次拥有一个能被作者、角色和读者共同验证的见证者。',
+        ],
+        bibleTitle: '主角 · 林策',
+        bibleFields: [
+          ['核心欲望', '打破七夜重置，保住妹妹和这一轮世界的记忆。'],
+          ['核心恐惧', '自己每一次保留记忆，都是以另一个人的遗忘为代价。'],
+          ['行为矛盾', '想救所有人，却总在重置前做出牺牲少数人的选择。'],
+          ['说话方式', '短句、冷静；面对妹妹时会突然变得不确定。'],
+        ],
+        worldRules: [
+          '每七夜地底钟声会重置世界，普通人忘记上一轮，守夜人可保留部分记忆。',
+          '每次重置都需要一个“钥匙”被主动遗忘，否则钟声会扩大范围。',
+          '电台是唯一能跨轮留下文字和声音的物理信道。',
+          '守夜人组织内部按记忆保留程度分层，越接近钟声的人越不像原来的自己。',
+          '鸦先生知道重置规则，但他不能直接说出规则，只能用交易让别人自己发现。',
+        ],
+        characters: [
+          ['林', '林策', '主角 · 守夜人', '欲望：打破重置。恐惧：自己已经不是原来的林策。声线：冷静、短句、偶尔停顿。', ['轮回记忆', '守夜人', '不可靠叙述']],
+          ['苏', '苏禾', '核心配角 · 电台主播', '欲望：留下跨轮证据。恐惧：自己的声音成为下一轮重置的开关。', ['电台', '跨轮证据', '隐瞒']],
+          ['鸦', '鸦先生', '对手 · 守钟者', '欲望：让世界继续存在。恐惧：有人打破七夜循环。', ['秩序派', '交易', '知情者']],
+        ],
+        chapters: [
+          ['01', '第七夜之后', '林策保留上一轮记忆，发现城市正在重复同一场停电。'],
+          ['02', '守夜人名册', '他找到一份写着自己名字的守夜人名册。'],
+          ['03', '电台残响', '苏禾的广播里出现了上一轮才有的内容。'],
+          ['04', '鸦先生的交易', '鸦先生提出用妹妹的线索交换一段记忆。'],
+          ['05', '第一处不同', '林策第一次改变上一轮发生过的事，世界出现裂缝。'],
+          ['06', '钟下入口', '守夜人组织带他进入地底钟声的外围。'],
+          ['07', '第二个林策', '他看见一个和自己拥有同一段记忆的陌生人。'],
+          ['08', '被遗忘的钥匙', '妹妹的名字第一次从所有人的记录里消失。'],
+          ['09', '守钟者内乱', '鸦先生被组织内部的人追杀，林策被迫选择救谁。'],
+          ['10', '第七次钟声前', '林策第一次看见钟声的全貌，也看见自己站在钟下的画面。'],
+        ],
+        beats: [
+          ['第一卷 · 第 1-100 章', '建立七夜重置规则，让林策加入守夜人组织。'],
+          ['第二卷 · 第 101-250 章', '展开电台、守钟者和钟下之城的势力关系。'],
+          ['第三卷 · 第 251-450 章', '妹妹作为“钥匙”的身份曝光，林策开始反向利用重置。'],
+          ['第四卷 · 第 451-700 章', '林策在多个版本的自己之间确认谁是真正的主体。'],
+          ['第五卷 · 第 701-900 章', '守夜人组织分裂，鸦先生的秩序方案失效。'],
+          ['终局 · 第 901-1000 章', '第七次钟声前，林策决定世界要不要继续重置。'],
+        ],
+        foreshadows: [
+          ['旧表带停在 3:17，与第一次钟声出现的时间一致', '第 1 章埋 · 第 780 章收'],
+          ['苏禾每次跨轮留下的播音稿都会少一页', '第 3 章埋 · 第 620 章收'],
+          ['鸦先生从不直接说“保证”', '第 4 章埋 · 第 900 章收'],
+          ['妹妹的名字在不同轮次里有不同写法', '第 8 章埋 · 第 950 章收'],
+          ['林策的倒影偶尔会比本体慢半拍', '第 7 章埋 · 第 1000 章收'],
+        ],
+      },
+    };
+
+    function showToast() {
+      toast.classList.add('show');
+      window.clearTimeout(window.__toastTimer);
+      window.__toastTimer = window.setTimeout(() => toast.classList.remove('show'), 3200);
+    }
+
+    function castCards(items, detailed = false) {
+      return items.map(([initial, name, role, desc, tags = []]) => `
+        <article class="cast-card">
+          <div class="avatar">${initial}</div>
+          <div>
+            <div class="cast-name">${name}</div>
+            <div class="cast-role">${role}</div>
+            <div class="cast-desc">${desc}</div>
+            ${detailed && tags.length ? `<div class="tag-row">${tags.map((tag) => `<span class="tag">${tag}</span>`).join('')}</div>` : ''}
+          </div>
+        </article>
+      `).join('');
+    }
+
+    function applyProfile(id) {
+      const profile = profiles[id];
+      document.querySelector('#modalTitle').textContent = profile.modalTitle;
+      document.querySelector('#modalDesc').textContent = profile.modalDesc;
+      document.querySelector('#metaLine').innerHTML = profile.meta.map((item) => `<span class="meta-chip">${item}</span>`).join('');
+      document.querySelector('#promiseTitle').textContent = profile.promiseTitle;
+      document.querySelector('#promiseBody').textContent = profile.promiseBody;
+      document.querySelector('#storyBeats').innerHTML = profile.storyBeats.map(([label, text]) => `
+        <div class="story-beat"><strong>${label}</strong><span>${text}</span></div>
+      `).join('');
+      document.querySelector('#storySummary').textContent = profile.storySummary;
+      document.querySelector('#castGrid').innerHTML = castCards(profile.cast);
+      document.querySelector('#castHint').textContent = profile.castHint;
+      document.querySelector('#storyFull').innerHTML = profile.storyFull.map((paragraph) => `<p>${paragraph}</p>`).join('');
+      document.querySelector('#bibleTitle').textContent = profile.bibleTitle;
+      document.querySelector('#bibleFields').innerHTML = profile.bibleFields.map(([label, value]) => `
+        <div class="field"><div class="field-label">${label}</div><div class="field-value">${value}</div></div>
+      `).join('');
+      document.querySelector('#worldRules').innerHTML = profile.worldRules.map((rule) => `<li>${rule}</li>`).join('');
+      document.querySelector('#characterGrid').innerHTML = castCards(profile.characters, true);
+      document.querySelector('#characterBudget').textContent = profile.characterBudget;
+      document.querySelector('#chapterList').innerHTML = profile.chapters.map(([no, name, desc]) => `
+        <li><span class="chapter-no">${no}</span><div><div class="chapter-name">${name}</div><div class="chapter-desc">${desc}</div></div></li>
+      `).join('');
+      document.querySelector('#beatList').innerHTML = profile.beats.map(([label, text]) => `
+        <li><strong>${label}</strong><span>${text}</span></li>
+      `).join('');
+      document.querySelector('#foreshadowList').innerHTML = profile.foreshadows.map(([text, status]) => `
+        <li><span>${text}</span><span class="foreshadow-status">${status}</span></li>
+      `).join('');
+      document.querySelector('#foreshadowBudget').textContent = profile.foreshadowBudget;
+      document.querySelectorAll('[data-profile]').forEach((button) => {
+        const active = button.dataset.profile === id;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-selected', String(active));
+      });
+      compactView.hidden = false;
+      expandedView.hidden = true;
+      document.querySelector('.modal-content').scrollTop = 0;
+    }
+
+    document.querySelectorAll('[data-profile]').forEach((button) => {
+      button.addEventListener('click', () => applyProfile(button.dataset.profile));
+    });
+    applyProfile('short');
+
+    expandPlan.addEventListener('click', () => {
+      compactView.hidden = true;
+      expandedView.hidden = false;
+      document.querySelector('.modal-content').scrollTop = 0;
+    });
+    collapsePlan.addEventListener('click', () => {
+      expandedView.hidden = true;
+      compactView.hidden = false;
+      document.querySelector('.modal-content').scrollTop = 0;
+    });
+
+    document.querySelectorAll('.tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item === tab));
+        document.querySelectorAll('.tab-panel').forEach((panel) => {
+          panel.hidden = panel.dataset.panel !== tab.dataset.panel;
+        });
+      });
+    });
+
+    document.querySelector('#startWriting').addEventListener('click', showToast);
+    document.querySelector('#footerStart').addEventListener('click', showToast);
+    document.querySelector('#closeModal').addEventListener('click', () => {
+      overlay.style.opacity = '0';
+      overlay.style.pointerEvents = 'none';
+    });
+  </script>
+</body>
+</html>

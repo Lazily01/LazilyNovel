@@ -1,0 +1,1033 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>懒人写作 · 起稿卡</title>
+  <style>
+    :root {
+      --page: #ebe7db;
+      --paper: #fffdf8;
+      --paper-soft: #fbf8ef;
+      --line: #ddd8ca;
+      --line-strong: #ccc5b4;
+      --ink: #2b2925;
+      --ink-soft: #514e46;
+      --muted: #827d72;
+      --faint: #a09a8d;
+      --brown: #7c4f2c;
+      --brown-deep: #603b1f;
+      --brown-soft: #f1e5d5;
+      --green: #167958;
+      --display: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", serif;
+      --sans: "Source Han Sans SC", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      --ease: cubic-bezier(.23, 1, .32, 1);
+      --shadow: 0 28px 70px rgba(70, 56, 37, .10), 0 2px 7px rgba(70, 56, 37, .04);
+    }
+
+    * { box-sizing: border-box; }
+    html { min-width: 320px; background: var(--page); }
+    body {
+      min-height: 100vh;
+      margin: 0;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 1px 1px, rgba(98, 86, 62, .10) .55px, transparent .65px) 0 0 / 20px 20px,
+        radial-gradient(circle at 86% 8%, rgba(255, 253, 245, .95), transparent 30%),
+        radial-gradient(circle at 12% 100%, rgba(211, 199, 175, .72), transparent 42%),
+        linear-gradient(118deg, #f2eee4 0%, var(--page) 55%, #e4dfd2 100%);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, textarea { font: inherit; }
+    button { color: inherit; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible {
+      outline: 2px solid color-mix(in srgb, var(--brown) 52%, transparent);
+      outline-offset: 2px;
+    }
+
+    .page {
+      width: min(1420px, calc(100% - 42px));
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      margin: 0 auto;
+      padding: 22px 0 26px;
+    }
+
+    .mini-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 4px 12px;
+      color: var(--muted);
+      font-size: 10.5px;
+    }
+
+    .mini-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink-soft);
+      font-family: var(--display);
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: .04em;
+    }
+
+    .mini-seal {
+      width: 24px;
+      height: 24px;
+      display: grid;
+      place-items: center;
+      border: 1px solid rgba(124, 79, 44, .44);
+      border-radius: 7px 4px 7px 4px;
+      background: var(--brown-soft);
+      color: var(--brown);
+      font-size: 14px;
+    }
+
+    .mini-head i { width: 1px; height: 11px; background: var(--line-strong); }
+    .mini-head .status { color: var(--faint); }
+    .mini-head .spacer { flex: 1; }
+    .mini-head .right { color: var(--faint); }
+
+    .card {
+      position: relative;
+      overflow: visible;
+      padding: 36px 48px 30px;
+      border: 1px solid rgba(214, 207, 191, .92);
+      border-radius: 28px;
+      background: rgba(255, 253, 248, .94);
+      box-shadow: var(--shadow);
+      animation: rise .46s var(--ease) both;
+    }
+
+    @keyframes rise {
+      from { opacity: 0; transform: translateY(9px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .card::after {
+      content: "";
+      position: absolute;
+      right: 28px;
+      bottom: 17px;
+      width: 150px;
+      height: 150px;
+      background: url("/frontend/public/assets/panda-pen.png") center / contain no-repeat;
+      opacity: .026;
+      pointer-events: none;
+    }
+
+    .intro {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
+    .intro h1 {
+      margin: 0;
+      font-family: var(--display);
+      font-size: clamp(27px, 2.5vw, 35px);
+      font-weight: 900;
+      letter-spacing: -.02em;
+      line-height: 1.25;
+    }
+
+    .intro p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 13.5px;
+      letter-spacing: .01em;
+      white-space: nowrap;
+    }
+
+    .choice-line {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 11px 24px;
+      margin-top: 30px;
+    }
+
+    .select-field {
+      display: inline-flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    .select-label {
+      flex: none;
+      color: var(--ink-soft);
+      font-size: 14.5px;
+      letter-spacing: .02em;
+    }
+
+    .select-wrap {
+      position: relative;
+      min-width: 0;
+    }
+
+    .select-trigger {
+      min-width: var(--trigger-width, 160px);
+      height: 52px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 17px;
+      padding: 0 17px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--paper-soft);
+      color: var(--ink);
+      font-size: 16.5px;
+      font-weight: 520;
+      text-align: left;
+      cursor: pointer;
+      box-shadow: 0 1px 1px rgba(60, 49, 33, .02);
+      transition: border-color .18s var(--ease), background .18s var(--ease), box-shadow .18s var(--ease), color .18s var(--ease);
+    }
+
+    .select-trigger:hover {
+      border-color: var(--line-strong);
+      background: #fffdf8;
+    }
+
+    .select-trigger[aria-expanded="true"] {
+      border-color: var(--brown);
+      background: #fffdf8;
+      color: var(--brown-deep);
+      box-shadow: 0 0 0 3px rgba(124, 79, 44, .08);
+    }
+
+    .select-trigger .value {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .chevron {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      stroke: var(--muted);
+      stroke-width: 1.65;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      transition: transform .18s var(--ease), stroke .18s var(--ease);
+    }
+
+    .select-trigger[aria-expanded="true"] .chevron {
+      stroke: var(--brown);
+      transform: rotate(180deg);
+    }
+
+    .microcopy {
+      margin-left: auto;
+      color: var(--muted);
+      font-size: 12.5px;
+      white-space: nowrap;
+    }
+
+    .select-menu {
+      position: absolute;
+      top: calc(100% + 8px);
+      left: 0;
+      z-index: 20;
+      display: none;
+      min-width: max(100%, 250px);
+      max-width: 340px;
+      padding: 9px;
+      border: 1px solid var(--line-strong);
+      border-radius: 14px;
+      background: #fffefa;
+      box-shadow: 0 16px 40px rgba(61, 49, 34, .14), 0 2px 6px rgba(61, 49, 34, .05);
+      animation: menu-in .16s var(--ease) both;
+    }
+
+    .select-menu.open { display: grid; }
+    .select-menu.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+    @keyframes menu-in {
+      from { opacity: 0; transform: translateY(-4px) scale(.99); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .option {
+      min-height: 38px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 11px;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--ink-soft);
+      font-size: 12px;
+      text-align: left;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .option:hover {
+      border-color: var(--line);
+      background: var(--paper-soft);
+      color: var(--ink);
+    }
+
+    .option.selected {
+      border-color: color-mix(in srgb, var(--brown) 38%, var(--line));
+      background: var(--brown-soft);
+      color: var(--brown-deep);
+      font-weight: 700;
+    }
+
+    .option .check {
+      width: 13px;
+      height: 13px;
+      flex: none;
+      color: var(--brown);
+      opacity: 0;
+    }
+
+    .option.selected .check { opacity: 1; }
+
+    .option .check svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      stroke-width: 2;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .idea-shell {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 86px;
+      margin-top: 28px;
+      padding: 10px 12px 10px 17px;
+      border: 2px solid color-mix(in srgb, var(--brown) 82%, #8d806c);
+      border-radius: 16px;
+      background: rgba(255, 254, 249, .78);
+      transition: border-color .18s var(--ease), box-shadow .18s var(--ease), background .18s var(--ease);
+    }
+
+    .idea-shell:focus-within {
+      border-color: var(--brown);
+      background: #fffefa;
+      box-shadow: 0 0 0 4px rgba(124, 79, 44, .08);
+    }
+
+    .mascot {
+      width: 48px;
+      height: 48px;
+      flex: none;
+      object-fit: contain;
+      object-position: center;
+    }
+
+    .idea-input {
+      min-width: 0;
+      flex: 1;
+      height: 52px;
+      padding: 0 2px;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--ink);
+      font-family: var(--display);
+      font-size: clamp(17px, 1.7vw, 21px);
+      line-height: 1.4;
+    }
+
+    .idea-input::placeholder { color: #b0a999; }
+
+    .start-btn {
+      height: 50px;
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 0 18px;
+      border: 1px solid var(--brown);
+      border-radius: 10px;
+      background: var(--brown);
+      color: #fffaf2;
+      font-size: 12px;
+      font-weight: 720;
+      cursor: pointer;
+      box-shadow: 0 5px 13px rgba(96, 59, 31, .16);
+      transition: background .18s var(--ease), border-color .18s var(--ease), transform .18s var(--ease), box-shadow .18s var(--ease);
+    }
+
+    .start-btn:hover {
+      border-color: var(--brown-deep);
+      background: var(--brown-deep);
+      transform: translateY(-1px);
+      box-shadow: 0 7px 17px rgba(96, 59, 31, .20);
+    }
+
+    .start-btn:active { transform: translateY(0); }
+
+    .start-btn svg {
+      width: 15px;
+      height: 15px;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .suggestions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 9px;
+      min-height: 32px;
+      margin-top: 15px;
+      color: var(--muted);
+      font-size: 12.5px;
+    }
+
+    .suggestions .lead { margin-right: 2px; }
+
+    .suggestion {
+      min-height: 29px;
+      padding: 2px 11px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--ink-soft);
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: border-color .16s var(--ease), background .16s var(--ease), color .16s var(--ease);
+    }
+
+    .suggestion:hover {
+      border-color: var(--line-strong);
+      background: var(--paper-soft);
+      color: var(--ink);
+    }
+
+    .suggestions .hint {
+      margin-left: auto;
+      color: var(--faint);
+      font-size: 10.5px;
+      white-space: nowrap;
+    }
+
+    kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 20px;
+      height: 18px;
+      margin: 0 2px;
+      padding: 0 4px;
+      border: 1px solid var(--line);
+      border-bottom-color: var(--line-strong);
+      border-radius: 4px;
+      background: var(--paper-soft);
+      color: var(--muted);
+      font-family: var(--sans);
+      font-size: 9.5px;
+      line-height: 1;
+    }
+
+    /* ── Modal ─────────────────────────────────────── */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: none;
+      place-items: center;
+      padding: 24px;
+      background: rgba(43, 37, 29, .34);
+      backdrop-filter: blur(5px);
+    }
+
+    .overlay.open { display: grid; }
+
+    .modal {
+      width: min(900px, 100%);
+      max-height: min(820px, calc(100vh - 48px));
+      overflow: visible;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--line-strong);
+      border-radius: 20px;
+      background: var(--paper);
+      box-shadow: 0 32px 90px rgba(43, 37, 29, .27);
+      animation: modal-in .24s var(--ease) both;
+    }
+
+    @keyframes modal-in {
+      from { opacity: 0; transform: translateY(9px) scale(.99); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      padding: 22px 26px 18px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .modal-head h2 {
+      margin: 0;
+      font-family: var(--display);
+      font-size: 24px;
+      font-weight: 900;
+      letter-spacing: -.01em;
+      line-height: 1.3;
+    }
+
+    .modal-head p {
+      margin: 5px 0 0;
+      color: var(--muted);
+      font-size: 10.5px;
+      line-height: 1.55;
+    }
+
+    .modal-head-spacer { flex: 1; }
+
+    .close-btn {
+      width: 30px;
+      height: 30px;
+      flex: none;
+      display: grid;
+      place-items: center;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    .close-btn:hover { border-color: var(--line); background: var(--paper-soft); color: var(--ink); }
+
+    .close-btn svg {
+      width: 15px;
+      height: 15px;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .modal-body {
+      min-height: 0;
+      overflow: auto;
+      padding: 20px 26px 24px;
+    }
+
+    .modal-idea {
+      width: 100%;
+      min-height: 64px;
+      padding: 11px 13px;
+      resize: vertical;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #fffefa;
+      color: var(--ink);
+      font-family: var(--display);
+      font-size: 14px;
+      line-height: 1.75;
+    }
+
+    .modal-idea::placeholder { color: var(--faint); }
+    .modal-idea:focus { border-color: var(--brown); outline: 0; box-shadow: 0 0 0 3px rgba(124, 79, 44, .07); }
+
+    .modal-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px 18px;
+      margin-top: 20px;
+    }
+
+    .modal-grid .select-field {
+      display: grid;
+      gap: 6px;
+      align-items: start;
+    }
+
+    .modal-grid .select-label { font-size: 10.5px; color: var(--muted); }
+    .modal-grid .select-trigger { width: 100%; height: 42px; min-width: 0; font-size: 12.5px; }
+    .modal-grid .select-wrap, .modal-grid .select-trigger { width: 100%; }
+    .modal-grid .select-menu { width: 100%; min-width: 210px; }
+
+    .modal-note {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: 18px;
+      color: var(--muted);
+      font-size: 10px;
+    }
+
+    .modal-note .dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--green);
+    }
+
+    .modal-foot {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 15px 26px;
+      border-top: 1px solid var(--line);
+      background: rgba(251, 248, 239, .66);
+    }
+
+    .summary {
+      min-width: 0;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 1.6;
+    }
+
+    .summary b { color: var(--brown-deep); font-size: 11px; font-weight: 700; }
+    .modal-foot .spacer { flex: 1; }
+
+    .secondary-btn {
+      height: 36px;
+      padding: 0 13px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--paper);
+      color: var(--ink-soft);
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .secondary-btn:hover { border-color: var(--line-strong); color: var(--ink); }
+
+    .confirm-btn {
+      height: 38px;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 0 15px;
+      border: 1px solid var(--brown);
+      border-radius: 8px;
+      background: var(--brown);
+      color: #fffaf2;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .confirm-btn:hover { border-color: var(--brown-deep); background: var(--brown-deep); }
+
+    .confirm-btn svg {
+      width: 14px;
+      height: 14px;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      z-index: 80;
+      transform: translate(-50%, 12px);
+      padding: 9px 13px;
+      border: 1px solid var(--line-strong);
+      border-radius: 7px;
+      background: var(--ink);
+      color: var(--paper);
+      box-shadow: 0 10px 30px rgba(43, 37, 29, .18);
+      font-size: 10.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .2s var(--ease), transform .2s var(--ease);
+    }
+
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    @media (max-width: 900px) {
+      .page { width: calc(100% - 24px); justify-content: flex-start; padding-top: 18px; }
+      .card { padding: 26px 24px 22px; border-radius: 20px; }
+      .intro { display: block; }
+      .intro p { margin-top: 8px; white-space: normal; }
+      .choice-line { align-items: flex-start; gap: 12px 16px; margin-top: 22px; }
+      .select-field { width: calc(50% - 8px); display: grid; gap: 6px; }
+      .select-wrap, .select-trigger { width: 100%; }
+      .microcopy { width: 100%; margin-left: 0; }
+      .idea-shell { flex-wrap: wrap; padding: 13px 13px 13px 15px; }
+      .mascot { width: 38px; height: 38px; }
+      .idea-input { height: 38px; flex-basis: calc(100% - 54px); }
+      .start-btn { width: 100%; }
+      .suggestions .hint { width: 100%; margin-left: 0; }
+      .modal { max-height: 100vh; height: 100vh; border-radius: 0; border: 0; }
+      .overlay { padding: 0; }
+      .modal-grid { grid-template-columns: 1fr 1fr; }
+      .modal-foot { flex-wrap: wrap; }
+      .summary { width: 100%; }
+    }
+
+    @media (max-width: 560px) {
+      .mini-head .right { display: none; }
+      .card { padding: 23px 18px 18px; }
+      .intro h1 { font-size: 28px; }
+      .select-field { width: 100%; }
+      .choice-line { gap: 10px; }
+      .modal-body { padding: 16px 18px 20px; }
+      .modal-head { padding: 18px; }
+      .modal-grid { grid-template-columns: 1fr; gap: 10px; }
+      .modal-foot { padding: 13px 18px; }
+      .secondary-btn, .confirm-btn { flex: 1; justify-content: center; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <div class="mini-head">
+      <span class="mini-brand"><span class="mini-seal">懒</span>懒人写作</span>
+      <i></i>
+      <span class="status">新建作品</span>
+      <span class="spacer"></span>
+      <span class="right">本地自动保存 · 模型待命</span>
+    </div>
+
+    <section class="card" aria-label="开始你的第一部作品">
+      <div class="intro">
+        <h1>开始你的第一部作品</h1>
+        <p>写下一句话，懒懒陪你搭起整个世界</p>
+      </div>
+
+      <div class="choice-line">
+        <div class="select-field">
+          <span class="select-label">题材</span>
+          <div class="select-wrap">
+            <button class="select-trigger" type="button" style="--trigger-width: 164px" data-select="genre" aria-haspopup="listbox" aria-expanded="false">
+              <span class="value">玄幻仙侠</span>
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="select-menu two-col" role="listbox" aria-label="题材">
+              <button class="option selected" type="button" role="option" aria-selected="true" data-value="玄幻仙侠">玄幻仙侠<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              <button class="option" type="button" role="option" aria-selected="false" data-value="都市脑洞">都市脑洞<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              <button class="option" type="button" role="option" aria-selected="false" data-value="科幻未来">科幻未来<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              <button class="option" type="button" role="option" aria-selected="false" data-value="悬疑惊悚">悬疑惊悚<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              <button class="option" type="button" role="option" aria-selected="false" data-value="历史军事">历史军事<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              <button class="option" type="button" role="option" aria-selected="false" data-value="游戏竞技">游戏竞技<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              <button class="option" type="button" role="option" aria-selected="false" data-value="现代言情">现代言情<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              <button class="option" type="button" role="option" aria-selected="false" data-value="古代言情">古代言情<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="select-field">
+          <span class="select-label">频道</span>
+          <div class="select-wrap">
+            <button class="select-trigger" type="button" style="--trigger-width: 156px" data-select="channel" aria-haspopup="listbox" aria-expanded="false">
+              <span class="value">全频皆宜</span>
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="select-menu" role="listbox" aria-label="频道">
+              <button class="option selected" type="button" role="option" aria-selected="true" data-value="全频皆宜">全频皆宜<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              <button class="option" type="button" role="option" aria-selected="false" data-value="男频爽文">男频爽文<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              <button class="option" type="button" role="option" aria-selected="false" data-value="女频情感">女频情感<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="select-field">
+          <span class="select-label">篇幅</span>
+          <div class="select-wrap">
+            <button class="select-trigger" type="button" style="--trigger-width: 170px" data-select="length" aria-haspopup="listbox" aria-expanded="false">
+              <span class="value">百万长篇</span>
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="select-menu" role="listbox" aria-label="篇幅">
+              <button class="option" type="button" role="option" aria-selected="false" data-value="短篇">短篇 · 3 万字内<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              <button class="option" type="button" role="option" aria-selected="false" data-value="中篇">中篇 · 10–30 万字<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              <button class="option selected" type="button" role="option" aria-selected="true" data-value="百万长篇">百万长篇<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+            </div>
+          </div>
+        </div>
+
+        <span class="microcopy">随时可微调设定</span>
+      </div>
+
+      <div class="idea-shell">
+        <img class="mascot" src="/frontend/public/assets/panda-pen.png" alt="懒懒" />
+        <input class="idea-input" id="ideaInput" type="text" placeholder="写下你想写的故事（一句话也可以）" autocomplete="off" />
+        <button class="start-btn" type="button" onclick="openModal()">
+          生成作品大纲并开书
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+        </button>
+      </div>
+
+      <div class="suggestions">
+        <span class="lead">还没想法？试试这些：</span>
+        <button class="suggestion" type="button">高考前夜成绩单</button>
+        <button class="suggestion" type="button">记忆快递员</button>
+        <button class="suggestion" type="button">停电电台</button>
+        <span class="hint">输入框按 <kbd>Tab</kbd> 补全灵感</span>
+      </div>
+    </section>
+  </main>
+
+  <div class="overlay" id="modalLayer" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal">
+      <header class="modal-head">
+        <div>
+          <h2 id="modalTitle">生成前，再确认一次</h2>
+          <p>这些设定会决定懒懒怎么搭骨架。开书后还能改，但不会悄悄重写已经完成的章节。</p>
+        </div>
+        <span class="modal-head-spacer"></span>
+        <button class="close-btn" type="button" aria-label="关闭" onclick="closeModal()">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+
+      <div class="modal-body">
+        <textarea class="modal-idea" id="modalIdea" placeholder="一句话故事……"></textarea>
+        <div class="modal-grid">
+          <div class="select-field">
+            <span class="select-label">题材</span>
+            <div class="select-wrap">
+              <button class="select-trigger" type="button" data-select="m-genre" aria-haspopup="listbox" aria-expanded="false">
+                <span class="value">玄幻仙侠</span>
+                <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="select-menu" role="listbox" aria-label="题材">
+                <button class="option selected" type="button" role="option" aria-selected="true" data-value="玄幻仙侠">玄幻仙侠<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+                <button class="option" type="button" role="option" aria-selected="false" data-value="都市脑洞">都市脑洞<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+                <button class="option" type="button" role="option" aria-selected="false" data-value="科幻未来">科幻未来<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+                <button class="option" type="button" role="option" aria-selected="false" data-value="悬疑惊悚">悬疑惊悚<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="select-field">
+            <span class="select-label">频道</span>
+            <div class="select-wrap">
+              <button class="select-trigger" type="button" data-select="m-channel" aria-haspopup="listbox" aria-expanded="false">
+                <span class="value">全频皆宜</span>
+                <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="select-menu" role="listbox" aria-label="频道">
+                <button class="option selected" type="button" role="option" aria-selected="true" data-value="全频皆宜">全频皆宜<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+                <button class="option" type="button" role="option" aria-selected="false" data-value="男频爽文">男频爽文<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+                <button class="option" type="button" role="option" aria-selected="false" data-value="女频情感">女频情感<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="select-field">
+            <span class="select-label">视角</span>
+            <div class="select-wrap">
+              <button class="select-trigger" type="button" data-select="m-pov" aria-haspopup="listbox" aria-expanded="false">
+                <span class="value">第三人称</span>
+                <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="select-menu" role="listbox" aria-label="视角">
+                <button class="option selected" type="button" role="option" aria-selected="true" data-value="第三人称">第三人称<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+                <button class="option" type="button" role="option" aria-selected="false" data-value="第一人称">第一人称<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="select-field">
+            <span class="select-label">篇幅</span>
+            <div class="select-wrap">
+              <button class="select-trigger" type="button" data-select="m-length" aria-haspopup="listbox" aria-expanded="false">
+                <span class="value">百万长篇</span>
+                <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="select-menu" role="listbox" aria-label="篇幅">
+                <button class="option" type="button" role="option" aria-selected="false" data-value="短篇">短篇 · 3 万字内<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+                <button class="option" type="button" role="option" aria-selected="false" data-value="中篇">中篇 · 10–30 万字<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+                <button class="option selected" type="button" role="option" aria-selected="true" data-value="百万长篇">百万长篇<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="select-field">
+            <span class="select-label">文风</span>
+            <div class="select-wrap">
+              <button class="select-trigger" type="button" data-select="m-style" aria-haspopup="listbox" aria-expanded="false">
+                <span class="value">番茄快节奏</span>
+                <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="select-menu" role="listbox" aria-label="文风">
+                <button class="option selected" type="button" role="option" aria-selected="true" data-value="番茄快节奏">番茄快节奏<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+                <button class="option" type="button" role="option" aria-selected="false" data-value="热血升级">热血升级<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+                <button class="option" type="button" role="option" aria-selected="false" data-value="留白克制">留白克制<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+                <button class="option" type="button" role="option" aria-selected="false" data-value="古言细腻">古言细腻<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="select-field">
+            <span class="select-label">生成规模</span>
+            <div class="select-wrap">
+              <button class="select-trigger" type="button" data-select="m-scale" aria-haspopup="listbox" aria-expanded="false">
+                <span class="value">10 章 · 约 2 万字</span>
+                <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="select-menu" role="listbox" aria-label="生成规模">
+                <button class="option selected" type="button" role="option" aria-selected="true" data-value="10 章 · 约 2 万字">10 章 · 约 2 万字<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+                <button class="option" type="button" role="option" aria-selected="false" data-value="20 章 · 约 4 万字">20 章 · 约 4 万字<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+                <button class="option" type="button" role="option" aria-selected="false" data-value="30 章 · 约 6 万字">30 章 · 约 6 万字<span class="check"><svg viewBox="0 0 12 12"><path d="m2.2 6 2.3 2.3L9.8 3"/></svg></span></button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-note"><span class="dot"></span>文风会进入大纲、正文和检查，不只是页面上的一个标签。</div>
+      </div>
+
+      <footer class="modal-foot">
+        <div class="summary">将生成：<b>故事概要、故事圣经、前 10 章大纲</b><br>按当前设置，懒懒会先搭骨架，不直接写正文。</div>
+        <span class="spacer"></span>
+        <button class="secondary-btn" type="button" onclick="showToast('已保存到草稿箱')">保存草稿</button>
+        <button class="confirm-btn" type="button" onclick="confirmGenerate()">
+          确认并生成大纲
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+        </button>
+      </footer>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const modal = document.getElementById('modalLayer');
+    const toast = document.getElementById('toast');
+    const ideaInput = document.getElementById('ideaInput');
+    const modalIdea = document.getElementById('modalIdea');
+
+    function openMenu(trigger) {
+      const wrapper = trigger.closest('.select-wrap');
+      const menu = wrapper.querySelector('.select-menu');
+      const isOpen = trigger.getAttribute('aria-expanded') === 'true';
+      closeMenus();
+      if (!isOpen) {
+        trigger.setAttribute('aria-expanded', 'true');
+        menu.classList.add('open');
+      }
+    }
+
+    function closeMenus(except) {
+      document.querySelectorAll('.select-trigger[aria-expanded="true"]').forEach((trigger) => {
+        if (trigger === except) return;
+        trigger.setAttribute('aria-expanded', 'false');
+        trigger.closest('.select-wrap').querySelector('.select-menu').classList.remove('open');
+      });
+    }
+
+    document.querySelectorAll('.select-trigger').forEach((trigger) => {
+      trigger.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openMenu(trigger);
+      });
+    });
+
+    document.querySelectorAll('.select-menu').forEach((menu) => {
+      menu.addEventListener('click', (event) => {
+        const option = event.target.closest('.option');
+        if (!option) return;
+        const trigger = menu.closest('.select-wrap').querySelector('.select-trigger');
+        trigger.querySelector('.value').textContent = option.dataset.value;
+        menu.querySelectorAll('.option').forEach((item) => {
+          item.classList.toggle('selected', item === option);
+          item.setAttribute('aria-selected', String(item === option));
+        });
+        trigger.setAttribute('aria-expanded', 'false');
+        menu.classList.remove('open');
+      });
+    });
+
+    document.addEventListener('click', () => closeMenus());
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        closeMenus();
+        if (modal.classList.contains('open')) closeModal();
+      }
+    });
+
+    function openModal() {
+      modalIdea.value = ideaInput.value.trim();
+      modal.classList.add('open');
+      document.body.style.overflow = 'hidden';
+      setTimeout(() => modalIdea.focus(), 50);
+    }
+
+    function closeModal() {
+      closeMenus();
+      modal.classList.remove('open');
+      document.body.style.overflow = '';
+    }
+
+    function showToast(message) {
+      toast.textContent = message;
+      toast.classList.add('show');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+
+    function confirmGenerate() {
+      const button = document.querySelector('.confirm-btn');
+      const original = button.innerHTML;
+      button.disabled = true;
+      button.textContent = '正在搭骨架…';
+      setTimeout(() => {
+        button.disabled = false;
+        button.innerHTML = original;
+        showToast('原型：这里会进入生成过程');
+      }, 1100);
+    }
+
+    document.querySelectorAll('.suggestion').forEach((button, index) => {
+      button.addEventListener('click', () => {
+        ideaInput.value = button.textContent;
+        ideaInput.focus();
+      });
+    });
+
+    ideaInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        const suggestions = [...document.querySelectorAll('.suggestion')];
+        const current = suggestions.findIndex((button) => button.textContent === ideaInput.value);
+        ideaInput.value = suggestions[(current + 1) % suggestions.length].textContent;
+      }
+      if (event.key === 'Enter') openModal();
+    });
+
+    if (new URLSearchParams(location.search).get('view') === 'modal') openModal();
+  </script>
+</body>
+</html>

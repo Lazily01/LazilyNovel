@@ -1,0 +1,4561 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>角色连续性卡 · 交互预览</title>
+  <style>
+    :root {
+      --paper: #f6f2e9;
+      --surface: #fdfcf7;
+      --surface-soft: #f4efe4;
+      --surface-deep: #eee7d8;
+      --ink: #23211d;
+      --ink-soft: #6b6557;
+      --ink-mute: #928a79;
+      --line: #e6dfcf;
+      --line-strong: #d5ccb6;
+      --brand: #8a5a32;
+      --brand-hover: #6f4726;
+      --brand-faint: #f6efe4;
+      --brand-soft: #e9dcc9;
+      --olive: #6c7459;
+      --olive-soft: #eef0e7;
+      --amber: #9a6d2f;
+      --amber-soft: #f8eedb;
+      --danger: #a7463f;
+      --danger-soft: #f8e9e5;
+      --success: #17745c;
+      --success-soft: #e5f3ed;
+      --shadow: 0 24px 70px rgba(74, 59, 38, 0.13);
+      --shadow-soft: 0 8px 24px rgba(74, 59, 38, 0.08);
+      --serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", serif;
+      --sans: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "HarmonyOS Sans", sans-serif;
+      --mono: "SFMono-Regular", "Cascadia Code", "Roboto Mono", monospace;
+      --ease: cubic-bezier(.22, .72, .2, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      min-width: 320px;
+      min-height: 100%;
+      margin: 0;
+    }
+
+    body {
+      color: var(--ink);
+      font-family: var(--sans);
+      background:
+        radial-gradient(circle at 12% 0%, rgba(255, 255, 255, 0.82), transparent 28%),
+        radial-gradient(circle at 95% 100%, rgba(187, 160, 116, 0.2), transparent 31%),
+        repeating-linear-gradient(0deg, rgba(84, 65, 40, 0.018) 0 1px, transparent 1px 4px),
+        var(--paper);
+    }
+
+    button,
+    input,
+    textarea {
+      font: inherit;
+    }
+
+    button {
+      color: inherit;
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid var(--brand);
+      outline-offset: 3px;
+    }
+
+    .sprite {
+      position: absolute;
+      width: 0;
+      height: 0;
+      overflow: hidden;
+    }
+
+    .icon {
+      width: 17px;
+      height: 17px;
+      flex: 0 0 auto;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .app {
+      display: flex;
+      width: min(1540px, calc(100% - 28px));
+      height: min(960px, calc(100vh - 28px));
+      min-height: 680px;
+      margin: 14px auto;
+      overflow: hidden;
+      border: 1px solid var(--line-strong);
+      border-radius: 20px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+
+    .app-shell {
+      display: flex;
+      width: 100%;
+      min-width: 0;
+      flex-direction: column;
+    }
+
+    .topbar {
+      display: flex;
+      height: 66px;
+      flex: 0 0 66px;
+      align-items: center;
+      gap: 24px;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--line);
+      background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.55), transparent),
+        var(--surface);
+    }
+
+    .brand {
+      display: flex;
+      min-width: 0;
+      align-items: center;
+      gap: 11px;
+    }
+
+    .brand-seal {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      flex: 0 0 34px;
+      place-items: center;
+      border-radius: 10px 10px 10px 4px;
+      background: var(--brand);
+      color: #fffaf2;
+      font-family: var(--serif);
+      font-size: 17px;
+      font-weight: 800;
+      box-shadow: 0 7px 18px rgba(138, 90, 50, 0.22);
+    }
+
+    .brand-copy {
+      min-width: 0;
+    }
+
+    .brand-copy strong {
+      display: block;
+      font-family: var(--serif);
+      font-size: 16px;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+
+    .brand-copy span {
+      display: block;
+      margin-top: 2px;
+      overflow: hidden;
+      color: var(--ink-mute);
+      font-size: 11px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .chapter-context {
+      display: flex;
+      min-width: 0;
+      align-items: center;
+      gap: 10px;
+      padding-left: 20px;
+      border-left: 1px solid var(--line);
+      color: var(--ink-soft);
+      font-size: 12px;
+    }
+
+    .chapter-context strong {
+      color: var(--ink);
+      font-family: var(--serif);
+      font-size: 14px;
+    }
+
+    .context-divider {
+      width: 3px;
+      height: 3px;
+      border-radius: 50%;
+      background: var(--line-strong);
+    }
+
+    .view-switch {
+      display: inline-flex;
+      margin-left: auto;
+      padding: 3px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--surface-soft);
+    }
+
+    .view-switch button {
+      border: 0;
+      border-radius: 999px;
+      padding: 6px 12px;
+      background: transparent;
+      color: var(--ink-soft);
+      cursor: pointer;
+      font-size: 12px;
+      transition: color 160ms var(--ease), background 160ms var(--ease);
+    }
+
+    .view-switch button:hover {
+      color: var(--ink);
+    }
+
+    .view-switch button.is-active {
+      background: var(--surface);
+      color: var(--brand);
+      font-weight: 700;
+      box-shadow: 0 2px 8px rgba(74, 59, 38, 0.09);
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .preview-pill {
+      border: 1px dashed var(--line-strong);
+      border-radius: 999px;
+      padding: 5px 9px;
+      color: var(--ink-mute);
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+
+    .ghost-button,
+    .primary-button,
+    .quiet-button {
+      display: inline-flex;
+      min-height: 34px;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      border-radius: 9px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 650;
+      transition: transform 160ms var(--ease), border-color 160ms var(--ease),
+        background 160ms var(--ease), color 160ms var(--ease), box-shadow 160ms var(--ease);
+    }
+
+    .ghost-button {
+      border: 1px solid var(--line);
+      padding: 7px 11px;
+      background: var(--surface);
+      color: var(--ink-soft);
+    }
+
+    .ghost-button:hover {
+      border-color: var(--line-strong);
+      color: var(--ink);
+      box-shadow: var(--shadow-soft);
+      transform: translateY(-1px);
+    }
+
+    .primary-button {
+      border: 1px solid var(--brand);
+      padding: 8px 13px;
+      background: var(--brand);
+      color: #fffaf3;
+    }
+
+    .primary-button:hover {
+      border-color: var(--brand-hover);
+      background: var(--brand-hover);
+      transform: translateY(-1px);
+    }
+
+    .quiet-button {
+      min-height: 30px;
+      border: 0;
+      padding: 5px 7px;
+      background: transparent;
+      color: var(--ink-soft);
+    }
+
+    .quiet-button:hover {
+      background: var(--surface-soft);
+      color: var(--ink);
+    }
+
+    .workspace {
+      display: grid;
+      min-height: 0;
+      flex: 1;
+      grid-template-columns: 300px minmax(0, 1fr);
+    }
+
+    .cast-panel {
+      display: flex;
+      min-height: 0;
+      flex-direction: column;
+      border-right: 1px solid var(--line);
+      background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.42), transparent 28%),
+        var(--surface-soft);
+    }
+
+    .cast-head {
+      padding: 22px 18px 14px;
+    }
+
+    .cast-title-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .cast-title-row h1 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 22px;
+      letter-spacing: 0.04em;
+    }
+
+    .cast-title-row span {
+      color: var(--ink-mute);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .cast-head p {
+      margin: 7px 0 0;
+      color: var(--ink-mute);
+      font-size: 11px;
+      line-height: 1.6;
+    }
+
+    .search-box {
+      display: flex;
+      height: 36px;
+      align-items: center;
+      gap: 8px;
+      margin: 15px 18px 6px;
+      padding: 0 11px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: rgba(253, 252, 247, 0.76);
+      color: var(--ink-mute);
+    }
+
+    .search-box:focus-within {
+      border-color: rgba(138, 90, 50, 0.52);
+      background: var(--surface);
+      box-shadow: 0 0 0 3px rgba(138, 90, 50, 0.08);
+    }
+
+    .search-box input {
+      width: 100%;
+      min-width: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--ink);
+      font-size: 12px;
+    }
+
+    .search-box input::placeholder {
+      color: var(--ink-mute);
+    }
+
+    .cast-list {
+      min-height: 0;
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 10px 14px;
+    }
+
+    .cast-group + .cast-group {
+      margin-top: 15px;
+    }
+
+    .group-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 8px 5px;
+      color: var(--ink-mute);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+
+    .group-head span:last-child {
+      font-weight: 500;
+      letter-spacing: 0;
+    }
+
+    .cast-items {
+      display: grid;
+      gap: 3px;
+    }
+
+    .cast-item {
+      display: flex;
+      width: 100%;
+      min-width: 0;
+      align-items: center;
+      gap: 10px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      padding: 9px 9px;
+      background: transparent;
+      color: var(--ink-soft);
+      cursor: pointer;
+      text-align: left;
+      transition: background 160ms var(--ease), border-color 160ms var(--ease),
+        color 160ms var(--ease), transform 160ms var(--ease);
+    }
+
+    .cast-item:hover {
+      background: rgba(253, 252, 247, 0.72);
+      color: var(--ink);
+    }
+
+    .cast-item.is-active {
+      border-color: rgba(138, 90, 50, 0.2);
+      background: var(--brand-faint);
+      color: var(--ink);
+      box-shadow: 0 2px 9px rgba(74, 59, 38, 0.05);
+    }
+
+    .cast-avatar {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      flex: 0 0 34px;
+      place-items: center;
+      border: 1px solid var(--line-strong);
+      border-radius: 50%;
+      background: var(--surface);
+      color: var(--ink-soft);
+      font-family: var(--serif);
+      font-size: 14px;
+      font-weight: 800;
+    }
+
+    .cast-item.is-active .cast-avatar {
+      border-color: var(--brand);
+      background: var(--brand);
+      color: #fffaf3;
+    }
+
+    .cast-copy {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .cast-copy strong {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: inherit;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .cast-copy small {
+      display: block;
+      margin-top: 3px;
+      overflow: hidden;
+      color: var(--ink-mute);
+      font-size: 11px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .mini-status {
+      width: 7px;
+      height: 7px;
+      flex: 0 0 7px;
+      border-radius: 50%;
+      background: var(--brand);
+    }
+
+    .mini-status.memory {
+      background: var(--ink-mute);
+    }
+
+    .cast-foot {
+      flex: 0 0 auto;
+      padding: 11px 12px 13px;
+      border-top: 1px solid var(--line);
+      background: rgba(253, 252, 247, 0.55);
+    }
+
+    .add-character {
+      display: flex;
+      width: 100%;
+      min-height: 35px;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--ink-soft);
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 650;
+      transition: background 160ms var(--ease), color 160ms var(--ease);
+    }
+
+    .add-character:hover {
+      background: var(--surface);
+      color: var(--brand);
+    }
+
+    .cast-note {
+      margin: 7px 6px 0;
+      color: var(--ink-mute);
+      font-size: 11px;
+      line-height: 1.55;
+      text-align: center;
+    }
+
+    .record-shell {
+      min-width: 0;
+      min-height: 0;
+      overflow: auto;
+      background:
+        radial-gradient(circle at 90% 0%, rgba(233, 220, 201, 0.46), transparent 28%),
+        var(--surface);
+    }
+
+    .record {
+      width: min(1120px, calc(100% - 44px));
+      margin: 34px auto 42px;
+      animation: card-in 360ms var(--ease) both;
+    }
+
+    .record.is-switching {
+      animation: card-refresh 260ms var(--ease) both;
+    }
+
+    @keyframes card-in {
+      from {
+        opacity: 0;
+        transform: translateY(9px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @keyframes card-refresh {
+      0% {
+        opacity: 0.4;
+        transform: translateY(4px);
+      }
+      100% {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .identity-band {
+      display: flex;
+      align-items: flex-start;
+      gap: 20px;
+      padding-bottom: 23px;
+      border-bottom: 4px double rgba(35, 33, 29, 0.42);
+    }
+
+    .portrait {
+      position: relative;
+      display: grid;
+      width: 78px;
+      height: 92px;
+      flex: 0 0 78px;
+      place-items: center;
+      border: 1px solid var(--line-strong);
+      border-radius: 38px 38px 11px 11px;
+      background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.7), transparent),
+        var(--surface-soft);
+      color: var(--brand);
+      font-family: var(--serif);
+      font-size: 31px;
+      font-weight: 900;
+      box-shadow: inset 0 0 0 5px rgba(138, 90, 50, 0.04);
+    }
+
+    .portrait::after {
+      position: absolute;
+      right: -7px;
+      bottom: -7px;
+      display: grid;
+      width: 27px;
+      height: 27px;
+      place-items: center;
+      border: 1px solid var(--line);
+      border-radius: 50%;
+      background: var(--surface);
+      color: var(--brand);
+      content: "签";
+      font-family: var(--serif);
+      font-size: 11px;
+      font-weight: 800;
+      box-shadow: 0 3px 10px rgba(74, 59, 38, 0.08);
+    }
+
+    .identity-copy {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .name-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .name-row h2 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: clamp(29px, 3.2vw, 42px);
+      font-weight: 900;
+      letter-spacing: 0.03em;
+      line-height: 1.1;
+    }
+
+    .badge {
+      display: inline-flex;
+      min-height: 23px;
+      align-items: center;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 3px 8px;
+      background: var(--surface);
+      color: var(--ink-soft);
+      font-size: 11px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+
+    .badge.core {
+      border-color: rgba(138, 90, 50, 0.24);
+      background: var(--brand-faint);
+      color: var(--brand);
+    }
+
+    .badge.muted {
+      background: var(--surface-soft);
+      color: var(--ink-mute);
+    }
+
+    .alias-line {
+      margin: 8px 0 0;
+      color: var(--ink-soft);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .alias-line strong {
+      color: var(--ink);
+      font-weight: 700;
+    }
+
+    .identity-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px 15px;
+      margin-top: 11px;
+      color: var(--ink-mute);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .record-actions {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 8px;
+      padding-top: 3px;
+    }
+
+    .source-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px 17px;
+      padding: 14px 0;
+      border-bottom: 1px solid var(--line);
+      color: var(--ink-mute);
+      font-size: 11px;
+    }
+
+    .source-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      white-space: nowrap;
+    }
+
+    .source-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--brand);
+    }
+
+    .source-dot.fact {
+      background: var(--olive);
+    }
+
+    .source-dot.pending {
+      background: var(--amber);
+    }
+
+    .source-item.warn {
+      color: var(--amber);
+      font-weight: 650;
+    }
+
+    .is-hidden {
+      display: none !important;
+    }
+
+    .source-help {
+      margin-left: auto;
+      border: 0;
+      padding: 3px 0;
+      background: transparent;
+      color: var(--ink-mute);
+      cursor: pointer;
+      font-size: 11px;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    .source-help:hover {
+      color: var(--ink);
+    }
+
+    .card-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
+      gap: 40px;
+      padding: 26px 0 6px;
+    }
+
+    .section {
+      padding: 0 0 25px;
+    }
+
+    .section + .section {
+      padding-top: 23px;
+      border-top: 1px solid var(--line);
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 13px;
+    }
+
+    .section-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0;
+      color: var(--ink);
+      font-family: var(--serif);
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+    }
+
+    .section-title .icon {
+      color: var(--brand);
+    }
+
+    .source-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      border-radius: 999px;
+      padding: 3px 7px;
+      background: var(--surface-soft);
+      color: var(--ink-mute);
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
+    .source-tag.author {
+      background: var(--brand-faint);
+      color: var(--brand);
+    }
+
+    .source-tag.fact {
+      background: var(--olive-soft);
+      color: var(--olive);
+    }
+
+    .function-quote {
+      position: relative;
+      margin: 0;
+      padding: 2px 0 1px 27px;
+      color: var(--ink);
+      font-family: var(--serif);
+      font-size: 20px;
+      font-weight: 700;
+      line-height: 1.72;
+      letter-spacing: 0.01em;
+    }
+
+    .function-quote .quote-mark {
+      position: absolute;
+      top: -5px;
+      left: 0;
+      color: var(--brand-soft);
+      font-family: Georgia, serif;
+      font-size: 44px;
+      font-weight: 700;
+      line-height: 1;
+    }
+
+    .constitution-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0 22px;
+    }
+
+    .constitution-item {
+      padding: 12px 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .constitution-item:nth-child(-n + 2) {
+      border-top: 0;
+      padding-top: 0;
+    }
+
+    .constitution-label {
+      display: block;
+      margin-bottom: 5px;
+      color: var(--ink-mute);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+    }
+
+    .constitution-value {
+      color: var(--ink);
+      font-size: 13px;
+      line-height: 1.72;
+    }
+
+    .voice-line {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin-top: 8px;
+      padding: 11px 12px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: rgba(244, 239, 228, 0.52);
+    }
+
+    .voice-line .icon {
+      margin-top: 2px;
+      color: var(--brand);
+    }
+
+    .voice-line p {
+      margin: 0;
+      color: var(--ink-soft);
+      font-size: 12px;
+      line-height: 1.7;
+    }
+
+    .voice-line strong {
+      color: var(--ink);
+    }
+
+    .state-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .state-item {
+      min-width: 0;
+      padding: 12px 12px 11px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(253, 252, 247, 0.7);
+    }
+
+    .state-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--ink-mute);
+      font-size: 11px;
+    }
+
+    .state-label .icon {
+      width: 14px;
+      height: 14px;
+    }
+
+    .state-item strong {
+      display: block;
+      margin-top: 7px;
+      color: var(--ink);
+      font-size: 13px;
+      line-height: 1.55;
+    }
+
+    .state-source {
+      display: block;
+      margin-top: 7px;
+      color: var(--ink-mute);
+      font-size: 11px;
+    }
+
+    .knowledge-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 13px;
+    }
+
+    .knowledge-block {
+      padding: 12px 13px;
+      border-radius: 9px;
+      background: var(--olive-soft);
+    }
+
+    .knowledge-block.unknown {
+      background: var(--amber-soft);
+    }
+
+    .knowledge-block span {
+      display: block;
+      margin-bottom: 5px;
+      color: var(--olive);
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .knowledge-block.unknown span {
+      color: var(--amber);
+    }
+
+    .knowledge-block p {
+      margin: 0;
+      color: var(--ink);
+      font-size: 12px;
+      line-height: 1.68;
+    }
+
+    .relationships {
+      display: grid;
+    }
+
+    .relation-row {
+      display: block;
+      width: 100%;
+      border: 0;
+      border-top: 1px solid var(--line);
+      padding: 12px 0;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      text-align: left;
+      transition: color 160ms var(--ease), background 160ms var(--ease);
+    }
+
+    .relation-row:first-child {
+      border-top: 0;
+      padding-top: 0;
+    }
+
+    .relation-row:hover {
+      background: linear-gradient(90deg, var(--surface-soft), transparent 72%);
+    }
+
+    .relation-main {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .relation-main strong {
+      color: var(--ink);
+      font-size: 13px;
+    }
+
+    .relation-state {
+      border-radius: 999px;
+      padding: 2px 7px;
+      background: var(--brand-faint);
+      color: var(--brand);
+      font-size: 11px;
+      font-weight: 650;
+    }
+
+    .relation-meta {
+      margin-left: auto;
+      color: var(--ink-mute);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .relation-chain {
+      display: block;
+      margin-top: 5px;
+      color: var(--ink-soft);
+      font-size: 12px;
+      line-height: 1.55;
+    }
+
+    .relation-note {
+      display: block;
+      margin-top: 3px;
+      color: var(--ink-mute);
+      font-size: 11px;
+      line-height: 1.55;
+    }
+
+    .correction-note {
+      position: relative;
+      margin-top: 24px;
+      padding: 17px 17px 14px;
+      border: 1px solid #dfcba8;
+      border-radius: 4px 12px 6px 10px;
+      background:
+        repeating-linear-gradient(0deg, rgba(136, 94, 45, 0.035) 0 1px, transparent 1px 25px),
+        #fbf1d9;
+      box-shadow: 4px 7px 0 rgba(138, 90, 50, 0.07);
+      transform: rotate(-0.35deg);
+    }
+
+    .correction-note::before {
+      position: absolute;
+      top: -9px;
+      left: 50%;
+      width: 42px;
+      height: 16px;
+      border: 1px solid rgba(138, 90, 50, 0.12);
+      background: rgba(255, 252, 240, 0.74);
+      content: "";
+      transform: translateX(-50%) rotate(1.5deg);
+    }
+
+    .correction-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 9px;
+    }
+
+    .correction-head strong {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: #6c4b24;
+      font-size: 12px;
+    }
+
+    .lock-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: #806138;
+      font-size: 11px;
+    }
+
+    .correction-text {
+      margin: 0;
+      color: #50371f;
+      font-family: var(--serif);
+      font-size: 14px;
+      font-weight: 650;
+      line-height: 1.72;
+    }
+
+    .correction-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 10px;
+      color: #8a6d48;
+      font-size: 11px;
+    }
+
+    .correction-foot .quiet-button {
+      min-height: 28px;
+      color: #6c4b24;
+    }
+
+    .correction-foot .quiet-button:hover {
+      background: rgba(138, 90, 50, 0.08);
+    }
+
+    .correction-edit textarea {
+      width: 100%;
+      min-height: 92px;
+      resize: vertical;
+      border: 1px solid #d8c19a;
+      border-radius: 7px;
+      padding: 9px 10px;
+      outline: 0;
+      background: rgba(255, 252, 241, 0.76);
+      color: #50371f;
+      font-size: 13px;
+      line-height: 1.7;
+    }
+
+    .correction-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 7px;
+      margin-top: 9px;
+    }
+
+    .correction-actions .primary-button {
+      min-height: 31px;
+      padding: 6px 10px;
+      font-size: 11px;
+    }
+
+    .reminder {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin-top: 14px;
+      padding: 12px 13px;
+      border: 1px solid rgba(154, 109, 47, 0.24);
+      border-radius: 9px;
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+
+    .reminder .icon {
+      margin-top: 1px;
+    }
+
+    .reminder strong {
+      display: block;
+      margin-bottom: 3px;
+      color: #7f5928;
+      font-size: 11px;
+    }
+
+    .reminder p {
+      margin: 0;
+      color: #6d512b;
+      font-size: 12px;
+      line-height: 1.65;
+    }
+
+    .evidence-section {
+      margin-top: 4px;
+      padding-top: 23px;
+      border-top: 4px double rgba(35, 33, 29, 0.32);
+    }
+
+    .evidence-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 18px;
+      margin-bottom: 12px;
+    }
+
+    .evidence-head h3 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 18px;
+      font-weight: 800;
+    }
+
+    .evidence-head span {
+      color: var(--ink-mute);
+      font-size: 11px;
+    }
+
+    .evidence-list {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .evidence-row {
+      position: relative;
+      min-width: 0;
+      padding: 14px 17px 14px 0;
+    }
+
+    .evidence-row + .evidence-row {
+      padding-left: 17px;
+      border-left: 1px solid var(--line);
+    }
+
+    .evidence-chapter {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--brand);
+      font-size: 11px;
+      font-weight: 750;
+    }
+
+    .evidence-chapter .icon {
+      width: 13px;
+      height: 13px;
+    }
+
+    .evidence-row blockquote {
+      margin: 8px 0 9px;
+      color: var(--ink);
+      font-family: var(--serif);
+      font-size: 13px;
+      line-height: 1.7;
+    }
+
+    .evidence-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .evidence-tag {
+      border-radius: 999px;
+      padding: 2px 7px;
+      background: var(--surface-soft);
+      color: var(--ink-mute);
+      font-size: 11px;
+    }
+
+    .evidence-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 9px;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      color: var(--brand);
+      cursor: pointer;
+      font-size: 11px;
+    }
+
+    .evidence-link:hover {
+      color: var(--brand-hover);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    .injection-bar {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-top: 20px;
+      padding: 13px 14px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: var(--surface-soft);
+    }
+
+    .injection-icon {
+      display: grid;
+      width: 33px;
+      height: 33px;
+      flex: 0 0 33px;
+      place-items: center;
+      border: 1px solid var(--line-strong);
+      border-radius: 9px;
+      background: var(--surface);
+      color: var(--brand);
+    }
+
+    .injection-copy {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .injection-copy strong {
+      display: block;
+      font-size: 12px;
+    }
+
+    .injection-copy span {
+      display: block;
+      margin-top: 3px;
+      color: var(--ink-mute);
+      font-size: 11px;
+    }
+
+    .injection-toggle {
+      display: inline-flex;
+      min-height: 31px;
+      align-items: center;
+      gap: 5px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 5px 9px;
+      background: var(--surface);
+      color: var(--ink-soft);
+      cursor: pointer;
+      font-size: 11px;
+      font-weight: 650;
+    }
+
+    .injection-toggle:hover {
+      border-color: var(--line-strong);
+      color: var(--ink);
+    }
+
+    .injection-toggle .icon {
+      transition: transform 180ms var(--ease);
+    }
+
+    .injection-toggle[aria-expanded="true"] .icon {
+      transform: rotate(180deg);
+    }
+
+    .injection-drawer {
+      display: none;
+      margin-top: 9px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: #f9f6ee;
+      overflow: hidden;
+    }
+
+    .injection-drawer.is-open {
+      display: block;
+      animation: drawer-in 210ms var(--ease) both;
+    }
+
+    @keyframes drawer-in {
+      from {
+        opacity: 0;
+        transform: translateY(-5px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 13px;
+      border-bottom: 1px solid var(--line);
+      color: var(--ink-soft);
+      font-size: 11px;
+    }
+
+    .drawer-head strong {
+      color: var(--ink);
+      font-size: 12px;
+    }
+
+    .drawer-budget {
+      color: var(--olive);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .injection-drawer pre {
+      margin: 0;
+      padding: 14px 15px 16px;
+      overflow-x: auto;
+      color: #423c32;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.78;
+      white-space: pre-wrap;
+    }
+
+    .empty-state {
+      padding: 28px 8px;
+      color: var(--ink-mute);
+      font-size: 12px;
+      line-height: 1.7;
+      text-align: center;
+    }
+
+    .toast {
+      position: fixed;
+      z-index: 50;
+      bottom: 24px;
+      left: 50%;
+      display: flex;
+      max-width: min(420px, calc(100% - 32px));
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--line-strong);
+      border-radius: 10px;
+      padding: 10px 13px;
+      background: var(--ink);
+      color: #fffaf3;
+      box-shadow: 0 14px 34px rgba(35, 33, 29, 0.24);
+      font-size: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, 8px);
+      transition: opacity 160ms var(--ease), transform 160ms var(--ease);
+    }
+
+    .toast.is-visible {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+
+    .toast .icon {
+      color: #d8c7aa;
+    }
+
+    @media (max-width: 1100px) {
+      .workspace {
+        grid-template-columns: 264px minmax(0, 1fr);
+      }
+
+      .record {
+        width: min(760px, calc(100% - 34px));
+      }
+
+      .card-grid {
+        grid-template-columns: 1fr;
+        gap: 0;
+      }
+
+      .section + .section {
+        margin-top: 0;
+      }
+
+      .record-actions {
+        display: none;
+      }
+    }
+
+    @media (max-width: 760px) {
+      body {
+        background: var(--paper);
+      }
+
+      .app {
+        width: 100%;
+        height: 100dvh;
+        min-height: 620px;
+        margin: 0;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+      }
+
+      .topbar {
+        height: 58px;
+        flex-basis: 58px;
+        gap: 10px;
+        padding: 0 13px;
+      }
+
+      .brand-seal {
+        width: 31px;
+        height: 31px;
+        flex-basis: 31px;
+        font-size: 15px;
+      }
+
+      .brand-copy strong {
+        font-size: 15px;
+      }
+
+      .brand-copy span,
+      .chapter-context,
+      .view-switch,
+      .preview-pill {
+        display: none;
+      }
+
+      .top-actions {
+        margin-left: auto;
+      }
+
+      .top-actions .ghost-button {
+        min-height: 32px;
+        padding: 6px 9px;
+      }
+
+      .workspace {
+        display: flex;
+        flex-direction: column;
+      }
+
+      .cast-panel {
+        flex: 0 0 auto;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .cast-head {
+        padding: 13px 14px 6px;
+      }
+
+      .cast-title-row h1 {
+        font-size: 18px;
+      }
+
+      .cast-head p {
+        margin-top: 3px;
+      }
+
+      .search-box {
+        display: none;
+      }
+
+      .cast-list {
+        display: flex;
+        gap: 16px;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding: 7px 12px 11px;
+        scrollbar-width: none;
+      }
+
+      .cast-list::-webkit-scrollbar {
+        display: none;
+      }
+
+      .cast-group {
+        flex: 0 0 auto;
+      }
+
+      .cast-group + .cast-group {
+        margin-top: 0;
+      }
+
+      .group-head {
+        padding: 0 2px 5px;
+        font-size: 11px;
+      }
+
+      .group-head span:last-child {
+        display: none;
+      }
+
+      .cast-items {
+        display: flex;
+        gap: 6px;
+      }
+
+      .cast-item {
+        width: auto;
+        min-width: 140px;
+        padding: 7px 8px;
+        border-color: var(--line);
+        background: rgba(253, 252, 247, 0.72);
+      }
+
+      .cast-avatar {
+        width: 30px;
+        height: 30px;
+        flex-basis: 30px;
+        font-size: 13px;
+      }
+
+      .cast-copy strong {
+        font-size: 12px;
+      }
+
+      .cast-copy small {
+        font-size: 11px;
+      }
+
+      .mini-status {
+        display: none;
+      }
+
+      .cast-foot {
+        display: none;
+      }
+
+      .record-shell {
+        flex: 1;
+      }
+
+      .record {
+        width: calc(100% - 28px);
+        margin: 20px auto 30px;
+      }
+
+      .identity-band {
+        gap: 13px;
+        padding-bottom: 17px;
+      }
+
+      .portrait {
+        width: 57px;
+        height: 68px;
+        flex-basis: 57px;
+        border-radius: 28px 28px 9px 9px;
+        font-size: 23px;
+      }
+
+      .portrait::after {
+        width: 23px;
+        height: 23px;
+        font-size: 11px;
+      }
+
+      .name-row {
+        gap: 6px;
+      }
+
+      .name-row h2 {
+        font-size: 29px;
+      }
+
+      .badge {
+        min-height: 21px;
+        padding: 2px 7px;
+        font-size: 11px;
+      }
+
+      .alias-line {
+        margin-top: 6px;
+        font-size: 12px;
+      }
+
+      .identity-meta {
+        gap: 5px 10px;
+        margin-top: 8px;
+        font-size: 11px;
+      }
+
+      .source-strip {
+        gap: 8px 13px;
+        padding: 11px 0;
+      }
+
+      .source-help {
+        margin-left: 0;
+      }
+
+      .card-grid {
+        padding-top: 19px;
+      }
+
+      .section {
+        padding-bottom: 20px;
+      }
+
+      .section + .section {
+        padding-top: 19px;
+      }
+
+      .function-quote {
+        font-size: 17px;
+        line-height: 1.68;
+      }
+
+      .constitution-grid,
+      .state-grid,
+      .knowledge-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .constitution-item:nth-child(2) {
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+      }
+
+      .knowledge-grid {
+        gap: 8px;
+      }
+
+      .relation-meta {
+        display: none;
+      }
+
+      .correction-note {
+        margin-top: 20px;
+      }
+
+      .evidence-head {
+        display: block;
+      }
+
+      .evidence-head span {
+        display: block;
+        margin-top: 4px;
+      }
+
+      .evidence-list {
+        grid-template-columns: 1fr;
+      }
+
+      .evidence-row {
+        padding: 13px 0;
+      }
+
+      .evidence-row + .evidence-row {
+        padding-left: 0;
+        border-top: 1px solid var(--line);
+        border-left: 0;
+      }
+
+      .injection-bar {
+        display: grid;
+        grid-template-columns: 33px minmax(0, 1fr);
+        gap: 10px;
+      }
+
+      .injection-toggle {
+        grid-column: 1 / -1;
+        width: 100%;
+        justify-content: center;
+      }
+
+      .drawer-head {
+        align-items: flex-start;
+      }
+
+      .injection-drawer pre {
+        font-size: 11px;
+      }
+    }
+
+    /* ── 角色卡基础紧凑样式 ── */
+    .record-shell {
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 28px 26px 38px;
+      background:
+        linear-gradient(90deg, rgba(255, 255, 255, 0.36), transparent 18%),
+        radial-gradient(circle at 80% 0%, rgba(233, 220, 201, 0.28), transparent 30%),
+        var(--surface);
+    }
+
+    .record {
+      width: min(1180px, 100%);
+      margin: 0;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 22px 20px 24px;
+      background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.58), transparent 17%),
+        rgba(253, 252, 247, 0.94);
+      box-shadow:
+        0 1px 2px rgba(74, 59, 38, 0.04),
+        0 18px 44px -30px rgba(74, 59, 38, 0.42);
+    }
+
+    .identity-band {
+      display: block;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .identity-top {
+      display: flex;
+      min-width: 0;
+      align-items: flex-start;
+      gap: 12px;
+    }
+
+    .portrait {
+      display: grid;
+      width: 44px;
+      height: 46px;
+      flex: 0 0 44px;
+      place-items: center;
+      border: 1px solid var(--line-strong);
+      border-radius: 13px;
+      background:
+        linear-gradient(160deg, rgba(255, 255, 255, 0.74), transparent 55%),
+        var(--surface-soft);
+      color: var(--brand);
+      font-family: var(--serif);
+      font-size: 19px;
+      font-weight: 800;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+    }
+
+    .portrait::after {
+      display: none;
+    }
+
+    .identity-copy {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .name-row {
+      gap: 6px;
+    }
+
+    .name-row h2 {
+      font-size: 30px;
+      letter-spacing: 0.015em;
+    }
+
+    .badge {
+      min-height: 21px;
+      padding: 2px 7px;
+      font-size: 10.5px;
+    }
+
+    .alias-line {
+      display: -webkit-box;
+      overflow: hidden;
+      margin-top: 5px;
+      color: var(--ink-soft);
+      font-size: 11.5px;
+      line-height: 1.55;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+    }
+
+    .identity-meta {
+      gap: 4px 12px;
+      margin-top: 7px;
+      font-size: 10.5px;
+    }
+
+    .utility-actions {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 2px;
+      margin: 0 -2px 0 0;
+    }
+
+    .utility-button {
+      display: grid;
+      width: 29px;
+      height: 29px;
+      place-items: center;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--ink-mute);
+      cursor: pointer;
+      transition:
+        color 150ms var(--ease),
+        border-color 150ms var(--ease),
+        background 150ms var(--ease),
+        transform 150ms var(--ease);
+    }
+
+    .utility-button .icon {
+      width: 15px;
+      height: 15px;
+    }
+
+    .utility-button:hover {
+      border-color: var(--line);
+      background: var(--surface);
+      color: var(--ink);
+    }
+
+    .utility-button:active {
+      transform: scale(0.94);
+    }
+
+    .utility-button.is-active {
+      border-color: rgba(138, 90, 50, 0.18);
+      background: var(--brand-faint);
+      color: var(--brand);
+    }
+
+    .utility-button.is-active .icon-bookmark {
+      fill: currentColor;
+    }
+
+    .identity-actions {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      margin-top: 10px;
+      padding-left: 0;
+    }
+
+    .identity-actions .ghost-button,
+    .identity-actions .primary-button {
+      min-height: 30px;
+      padding: 5px 7px;
+      font-size: 11px;
+    }
+
+    .identity-actions .ghost-button {
+      border-color: var(--line);
+      background: rgba(253, 252, 247, 0.72);
+    }
+
+    .identity-actions .rename-button {
+      color: var(--ink-soft);
+    }
+
+    .identity-actions .identity-spacer {
+      flex: 1;
+    }
+
+    .identity-actions .card-mode {
+      color: var(--ink-mute);
+      font-size: 10.5px;
+      white-space: nowrap;
+    }
+
+    .sync-panel {
+      margin: 12px 0 0;
+      border: 1px solid rgba(108, 116, 89, 0.2);
+      border-radius: 11px;
+      background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.42), transparent 60%),
+        rgba(238, 240, 231, 0.58);
+      overflow: hidden;
+    }
+
+    .sync-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 10px 7px;
+    }
+
+    .sync-live {
+      display: inline-flex;
+      min-width: 0;
+      align-items: center;
+      gap: 6px;
+      color: #4e624f;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .sync-live::before {
+      width: 6px;
+      height: 6px;
+      flex: 0 0 6px;
+      border-radius: 50%;
+      background: var(--olive);
+      box-shadow: 0 0 0 3px rgba(108, 116, 89, 0.1);
+      content: "";
+    }
+
+    .sync-time {
+      min-width: 0;
+      overflow: hidden;
+      color: var(--ink-mute);
+      font-size: 10.5px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .sync-toggle {
+      display: inline-flex;
+      min-height: 25px;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 5px;
+      margin-left: auto;
+      border: 0;
+      border-radius: 999px;
+      padding: 2px 7px 2px 3px;
+      background: transparent;
+      color: var(--ink-mute);
+      cursor: pointer;
+      font-size: 10.5px;
+    }
+
+    .sync-toggle i {
+      position: relative;
+      width: 24px;
+      height: 14px;
+      border-radius: 999px;
+      background: var(--line-strong);
+      transition: background 160ms var(--ease);
+    }
+
+    .sync-toggle i::after {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #fffdf8;
+      box-shadow: 0 1px 3px rgba(35, 33, 29, 0.2);
+      content: "";
+      transition: transform 160ms var(--ease);
+    }
+
+    .sync-toggle[aria-pressed="true"] {
+      color: #4e624f;
+    }
+
+    .sync-toggle[aria-pressed="true"] i {
+      background: var(--olive);
+    }
+
+    .sync-toggle[aria-pressed="true"] i::after {
+      transform: translateX(10px);
+    }
+
+    .sync-foot {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 0 9px 8px 10px;
+    }
+
+    .sync-updates {
+      display: inline-flex;
+      min-width: 0;
+      align-items: center;
+      gap: 5px;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      color: var(--ink-soft);
+      cursor: pointer;
+      font-size: 10.5px;
+      font-weight: 650;
+      text-align: left;
+    }
+
+    .sync-updates .icon {
+      width: 12px;
+      height: 12px;
+      transition: transform 160ms var(--ease);
+    }
+
+    .sync-updates[aria-expanded="true"] .icon {
+      transform: rotate(180deg);
+    }
+
+    .sync-updates span {
+      overflow: hidden;
+      color: var(--ink-mute);
+      font-weight: 500;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .sync-recalibrate {
+      display: inline-flex;
+      min-height: 26px;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 4px;
+      margin-left: auto;
+      border: 1px solid rgba(108, 116, 89, 0.2);
+      border-radius: 7px;
+      padding: 3px 7px;
+      background: rgba(253, 252, 247, 0.7);
+      color: #4e624f;
+      cursor: pointer;
+      font-size: 10.5px;
+      font-weight: 650;
+    }
+
+    .sync-recalibrate:hover {
+      border-color: rgba(108, 116, 89, 0.38);
+      background: var(--surface);
+    }
+
+    .sync-recalibrate.is-loading .icon {
+      animation: sync-spin 800ms linear infinite;
+    }
+
+    @keyframes sync-spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .sync-detail {
+      display: none;
+      padding: 3px 10px 10px;
+      border-top: 1px dashed rgba(108, 116, 89, 0.2);
+    }
+
+    .sync-detail.is-open {
+      display: grid;
+      grid-template-columns: 58px minmax(0, 1fr);
+      gap: 6px 9px;
+      padding-top: 8px;
+    }
+
+    .sync-detail dt {
+      color: var(--ink-mute);
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    .sync-detail dd {
+      margin: 0;
+      color: var(--ink-soft);
+      font-size: 10.5px;
+      line-height: 1.55;
+    }
+
+    .source-strip {
+      gap: 6px 12px;
+      padding: 11px 0 12px;
+      font-size: 10px;
+    }
+
+    .source-help {
+      margin-left: 0;
+      font-size: 10px;
+    }
+
+    .card-grid {
+      display: flex;
+      flex-direction: column;
+      padding: 0;
+    }
+
+    .card-main,
+    .card-side {
+      min-width: 0;
+    }
+
+    .section-current {
+      order: 1;
+    }
+
+    .section-profile {
+      order: 2;
+    }
+
+    .section-relations {
+      order: 3;
+    }
+
+    .section {
+      padding: 18px 0;
+    }
+
+    .section + .section {
+      padding-top: 18px;
+    }
+
+    .section-head {
+      margin-bottom: 10px;
+    }
+
+    .section-title {
+      font-size: 15px;
+    }
+
+    .source-tag {
+      padding: 2px 6px;
+      font-size: 10px;
+    }
+
+    .function-quote {
+      padding-left: 20px;
+      font-size: 17px;
+      line-height: 1.72;
+    }
+
+    .function-quote .quote-mark {
+      top: -4px;
+      font-size: 36px;
+    }
+
+    .constitution-grid {
+      grid-template-columns: 1fr;
+      gap: 0;
+    }
+
+    .constitution-item {
+      display: grid;
+      grid-template-columns: 48px minmax(0, 1fr);
+      gap: 9px;
+      padding: 9px 0;
+    }
+
+    .constitution-item:nth-child(2) {
+      border-top: 1px solid var(--line);
+      padding-top: 9px;
+    }
+
+    .constitution-label {
+      margin: 1px 0 0;
+      font-size: 10px;
+      letter-spacing: 0.06em;
+    }
+
+    .constitution-value {
+      font-size: 12px;
+      line-height: 1.65;
+    }
+
+    .voice-line {
+      margin-top: 7px;
+      padding: 9px 10px;
+      border-radius: 8px;
+    }
+
+    .voice-line p {
+      font-size: 11.5px;
+      line-height: 1.65;
+    }
+
+    .state-grid {
+      grid-template-columns: 1fr;
+      gap: 0;
+    }
+
+    .state-item {
+      display: grid;
+      grid-template-columns: 70px minmax(0, 1fr);
+      gap: 1px 9px;
+      border: 0;
+      border-top: 1px dashed var(--line);
+      border-radius: 0;
+      padding: 10px 0;
+      background: transparent;
+    }
+
+    .state-item:first-child {
+      border-top: 0;
+      padding-top: 0;
+    }
+
+    .state-label {
+      grid-column: 1;
+      grid-row: 1 / span 2;
+      align-self: start;
+      padding-top: 1px;
+      font-size: 10px;
+    }
+
+    .state-item strong {
+      grid-column: 2;
+      grid-row: 1;
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.55;
+    }
+
+    .state-source {
+      grid-column: 2;
+      grid-row: 2;
+      margin: 2px 0 0;
+      font-size: 10px;
+    }
+
+    .knowledge-grid {
+      grid-template-columns: 1fr;
+      gap: 7px;
+      margin-top: 10px;
+    }
+
+    .knowledge-block {
+      padding: 9px 10px;
+    }
+
+    .knowledge-block p {
+      font-size: 11.5px;
+      line-height: 1.62;
+    }
+
+    .relationship {
+      border: 0;
+    }
+
+    .relation-row {
+      padding: 10px 0;
+    }
+
+    .relation-main {
+      gap: 6px;
+    }
+
+    .relation-main strong {
+      font-size: 12px;
+    }
+
+    .relation-meta {
+      font-size: 10px;
+    }
+
+    .relation-chain,
+    .relation-note {
+      font-size: 10.5px;
+      line-height: 1.55;
+    }
+
+    .correction-note,
+    .reminder {
+      margin-top: 10px;
+    }
+
+    .evidence-section {
+      margin-top: 0;
+      padding-top: 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .evidence-summary {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 13px 0;
+      color: var(--ink-soft);
+      cursor: pointer;
+      font-size: 11px;
+      font-weight: 650;
+      list-style: none;
+    }
+
+    .evidence-summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .evidence-summary > span {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .evidence-summary small {
+      color: var(--ink-mute);
+      font-size: 10px;
+      font-weight: 500;
+    }
+
+    .evidence-summary > .icon {
+      width: 13px;
+      height: 13px;
+      margin-left: auto;
+      transition: transform 160ms var(--ease);
+    }
+
+    .evidence-section[open] .evidence-summary > .icon {
+      transform: rotate(180deg);
+    }
+
+    .evidence-list {
+      grid-template-columns: 1fr;
+    }
+
+    .evidence-row {
+      padding: 11px 0;
+    }
+
+    .evidence-row + .evidence-row {
+      padding-left: 0;
+      border-top: 1px solid var(--line);
+      border-left: 0;
+    }
+
+    .evidence-row blockquote {
+      margin: 6px 0 7px;
+      font-size: 12px;
+      line-height: 1.65;
+    }
+
+    .constitution-head {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px dashed var(--line);
+    }
+
+    .injection-bar {
+      display: grid;
+      grid-template-columns: 32px minmax(0, 1fr);
+      gap: 9px;
+      margin-top: 17px;
+      padding: 10px;
+    }
+
+    .injection-copy strong {
+      font-size: 11px;
+    }
+
+    .injection-copy span {
+      font-size: 10.5px;
+    }
+
+    .injection-toggle {
+      grid-column: 1 / -1;
+      width: 100%;
+      min-height: 29px;
+      justify-content: center;
+      font-size: 10.5px;
+    }
+
+    .is-archived {
+      opacity: 0.7;
+    }
+
+    .badge.archived {
+      border-color: rgba(146, 138, 121, 0.22);
+      background: rgba(146, 138, 121, 0.08);
+      color: var(--ink-mute);
+    }
+
+    .appearance-glance {
+      display: flex;
+      width: 100%;
+      min-width: 0;
+      align-items: center;
+      gap: 7px;
+      margin-top: 8px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 7px 8px;
+      background: rgba(244, 239, 228, 0.58);
+      color: var(--ink-soft);
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .appearance-glance:hover {
+      border-color: var(--line-strong);
+      background: var(--surface-soft);
+    }
+
+    .appearance-glance > .icon {
+      width: 14px;
+      height: 14px;
+      color: var(--brand);
+    }
+
+    .appearance-glance > span {
+      display: flex;
+      min-width: 0;
+      flex: 1;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+      line-height: 1.45;
+    }
+
+    .appearance-glance strong {
+      flex: 0 0 auto;
+      color: var(--brand);
+      font-size: 10px;
+      letter-spacing: 0.06em;
+    }
+
+    .appearance-glance .appearance-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .appearance-glance .icon-chevron-right {
+      width: 12px;
+      height: 12px;
+      color: var(--ink-mute);
+    }
+
+    .section-link,
+    .profile-link {
+      border: 0;
+      padding: 2px 0;
+      background: transparent;
+      color: var(--brand);
+      cursor: pointer;
+      font-size: 11px;
+      font-weight: 650;
+    }
+
+    .section-link:hover,
+    .profile-link:hover {
+      color: var(--brand-hover);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    .snapshot-facts {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0 18px;
+      border-top: 1px solid var(--line);
+    }
+
+    .snapshot-fact {
+      display: grid;
+      min-width: 0;
+      grid-template-columns: 46px minmax(0, 1fr);
+      gap: 8px;
+      border-bottom: 1px solid var(--line);
+      padding: 9px 0;
+      font-size: 11px;
+      line-height: 1.55;
+    }
+
+    .snapshot-fact span {
+      color: var(--ink-mute);
+    }
+
+    .snapshot-fact strong {
+      overflow: hidden;
+      color: var(--ink-soft);
+      font-weight: 650;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .profile-action-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 11px;
+      color: var(--ink-mute);
+      font-size: 10.5px;
+    }
+
+    .modal {
+      width: min(760px, calc(100vw - 48px));
+      max-width: none;
+      max-height: min(82vh, 760px);
+      border: 1px solid var(--line-strong);
+      border-radius: 18px;
+      padding: 0;
+      overflow: hidden;
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 42px 120px rgba(35, 33, 29, 0.28);
+    }
+
+    .modal::backdrop {
+      background: rgba(35, 33, 29, 0.34);
+      backdrop-filter: blur(3px);
+    }
+
+    .modal-shell {
+      display: flex;
+      max-height: min(82vh, 760px);
+      flex-direction: column;
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 22px;
+      border-bottom: 1px solid var(--line);
+      padding: 22px 24px 16px;
+    }
+
+    .modal-kicker {
+      display: block;
+      margin-bottom: 4px;
+      color: var(--brand);
+      font-size: 10px;
+      font-weight: 750;
+      letter-spacing: 0.1em;
+    }
+
+    .modal-head h2 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 25px;
+      font-weight: 850;
+      line-height: 1.2;
+    }
+
+    .modal-head p {
+      margin: 5px 0 0;
+      color: var(--ink-mute);
+      font-size: 11px;
+      line-height: 1.55;
+    }
+
+    .modal-close {
+      display: grid;
+      width: 31px;
+      height: 31px;
+      flex: 0 0 31px;
+      place-items: center;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--ink-mute);
+      cursor: pointer;
+    }
+
+    .modal-close:hover {
+      border-color: var(--line-strong);
+      color: var(--ink);
+    }
+
+    .modal-close .icon {
+      width: 15px;
+      height: 15px;
+    }
+
+    .modal-tabs {
+      display: flex;
+      gap: 4px;
+      border-bottom: 1px solid var(--line);
+      padding: 10px 24px 0;
+    }
+
+    .profile-tab {
+      border: 0;
+      border-bottom: 2px solid transparent;
+      padding: 8px 10px 9px;
+      background: transparent;
+      color: var(--ink-mute);
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .profile-tab:hover {
+      color: var(--ink);
+    }
+
+    .profile-tab.is-active {
+      border-bottom-color: var(--brand);
+      color: var(--brand);
+    }
+
+    .modal-body {
+      overflow: auto;
+      padding: 22px 24px 26px;
+    }
+
+    .profile-hero {
+      display: flex;
+      align-items: center;
+      gap: 15px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .profile-seal {
+      display: grid;
+      width: 54px;
+      height: 58px;
+      flex: 0 0 54px;
+      place-items: center;
+      border: 1px solid var(--line-strong);
+      border-radius: 16px;
+      background: var(--surface-soft);
+      color: var(--brand);
+      font-family: var(--serif);
+      font-size: 23px;
+      font-weight: 850;
+    }
+
+    .profile-hero h3 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 22px;
+      line-height: 1.25;
+    }
+
+    .profile-hero p {
+      margin: 5px 0 0;
+      color: var(--ink-soft);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .profile-block {
+      margin-top: 20px;
+    }
+
+    .profile-block + .profile-block {
+      border-top: 1px solid var(--line);
+      padding-top: 20px;
+    }
+
+    .profile-block h4 {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin: 0 0 10px;
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 750;
+    }
+
+    .profile-block h4 .icon {
+      width: 14px;
+      height: 14px;
+      color: var(--brand);
+    }
+
+    .profile-facts,
+    .appearance-details {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 26px;
+      border-top: 1px solid var(--line);
+    }
+
+    .profile-fact,
+    .appearance-fact {
+      display: grid;
+      min-width: 0;
+      grid-template-columns: 56px minmax(0, 1fr);
+      gap: 10px;
+      border-bottom: 1px solid var(--line);
+      padding: 10px 0;
+      font-size: 11.5px;
+      line-height: 1.6;
+    }
+
+    .profile-fact span,
+    .appearance-fact span {
+      color: var(--ink-mute);
+    }
+
+    .profile-fact strong,
+    .appearance-fact strong {
+      color: var(--ink-soft);
+      font-weight: 650;
+    }
+
+    .profile-quote {
+      margin: 0;
+      padding: 0 0 0 22px;
+      color: var(--ink);
+      font-family: var(--serif);
+      font-size: 17px;
+      line-height: 1.75;
+    }
+
+    .profile-callout {
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      padding: 13px 0;
+      color: var(--ink-soft);
+      font-size: 12px;
+      line-height: 1.7;
+    }
+
+    .profile-callout strong {
+      display: block;
+      margin-bottom: 4px;
+      color: var(--brand);
+      font-size: 10px;
+      letter-spacing: 0.06em;
+    }
+
+    .profile-constitution {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 26px;
+      border-top: 1px solid var(--line);
+    }
+
+    .profile-constitution-item {
+      display: grid;
+      grid-template-columns: 52px minmax(0, 1fr);
+      gap: 10px;
+      border-bottom: 1px solid var(--line);
+      padding: 11px 0;
+      font-size: 11.5px;
+      line-height: 1.65;
+    }
+
+    .profile-constitution-item span {
+      color: var(--ink-mute);
+    }
+
+    .voice-note {
+      margin-top: 18px;
+      border-top: 1px solid var(--line);
+      padding-top: 15px;
+      color: var(--ink-soft);
+      font-size: 12px;
+      line-height: 1.75;
+    }
+
+    .voice-note strong {
+      color: var(--ink);
+    }
+
+    .source-layers {
+      display: grid;
+      gap: 0;
+    }
+
+    .source-layer {
+      display: grid;
+      grid-template-columns: 12px minmax(0, 1fr) auto;
+      gap: 12px;
+      align-items: start;
+      border-top: 1px solid var(--line);
+      padding: 14px 0;
+    }
+
+    .source-layer:first-child {
+      border-top: 0;
+    }
+
+    .source-layer-dot {
+      width: 8px;
+      height: 8px;
+      margin-top: 5px;
+      border-radius: 50%;
+      background: var(--brand);
+    }
+
+    .source-layer-dot.fact {
+      background: var(--olive);
+    }
+
+    .source-layer-dot.pending {
+      background: var(--amber);
+    }
+
+    .source-layer strong {
+      display: block;
+      font-size: 12px;
+    }
+
+    .source-layer p {
+      margin: 4px 0 0;
+      color: var(--ink-mute);
+      font-size: 11.5px;
+      line-height: 1.65;
+    }
+
+    .source-layer-count {
+      color: var(--ink-soft);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .action-menu {
+      position: fixed;
+      z-index: 40;
+      min-width: 188px;
+      border: 1px solid var(--line-strong);
+      border-radius: 10px;
+      padding: 5px;
+      background: var(--surface);
+      box-shadow: 0 18px 50px rgba(35, 33, 29, 0.2);
+    }
+
+    .action-menu[hidden] {
+      display: none;
+    }
+
+    .action-menu button {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      gap: 8px;
+      border: 0;
+      border-radius: 7px;
+      padding: 8px 9px;
+      background: transparent;
+      color: var(--ink-soft);
+      cursor: pointer;
+      font-size: 11.5px;
+      text-align: left;
+    }
+
+    .action-menu button:hover {
+      background: var(--surface-soft);
+      color: var(--ink);
+    }
+
+    .action-menu button.danger {
+      color: var(--danger);
+    }
+
+    .action-menu .icon {
+      width: 14px;
+      height: 14px;
+    }
+
+    .action-menu hr {
+      height: 1px;
+      margin: 4px 3px;
+      border: 0;
+      background: var(--line);
+    }
+
+    /* Desktop: use the available canvas as a real two-column record. */
+    @media (min-width: 1260px) {
+      .record-shell {
+        justify-content: stretch;
+        padding: 30px 34px 42px;
+      }
+
+      .record {
+        margin: 0 auto;
+        padding: 26px 28px 28px;
+      }
+
+      .identity-band {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: start;
+        gap: 18px;
+        padding-bottom: 18px;
+      }
+
+      .identity-top {
+        align-items: center;
+        gap: 16px;
+      }
+
+      .portrait {
+        width: 54px;
+        height: 58px;
+        flex-basis: 54px;
+        border-radius: 16px;
+        font-size: 23px;
+      }
+
+      .name-row h2 {
+        font-size: 34px;
+      }
+
+      .alias-line {
+        display: block;
+        overflow: hidden;
+        font-size: 12px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        -webkit-line-clamp: initial;
+      }
+
+      .identity-meta {
+        font-size: 11px;
+      }
+
+      .identity-actions {
+        align-self: start;
+        gap: 5px;
+        margin-top: 2px;
+      }
+
+      .identity-actions .identity-spacer {
+        display: none;
+      }
+
+      .sync-panel {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        padding: 0 12px;
+      }
+
+      .sync-head {
+        min-width: 0;
+        gap: 12px;
+        padding: 10px 0 8px;
+      }
+
+      .sync-time {
+        flex: 1;
+      }
+
+      .sync-foot {
+        gap: 10px;
+        padding: 10px 0 8px;
+      }
+
+      .sync-updates {
+        min-height: 26px;
+      }
+
+      .sync-detail.is-open {
+        grid-column: 1 / -1;
+        grid-template-columns:
+          44px minmax(0, 1fr)
+          44px minmax(0, 1fr)
+          44px minmax(0, 1fr);
+        gap: 7px 12px;
+      }
+
+      .source-strip {
+        gap: 7px 18px;
+        padding: 12px 0 13px;
+        font-size: 11px;
+      }
+
+      .source-help {
+        margin-left: auto;
+        font-size: 11px;
+      }
+
+      .card-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.12fr) minmax(340px, 0.88fr);
+        align-items: start;
+        gap: 0 34px;
+      }
+
+      .section {
+        padding: 22px 0;
+      }
+
+      .section-current {
+        grid-column: 1;
+        grid-row: 1;
+      }
+
+      .section-profile {
+        grid-column: 1;
+        grid-row: 2;
+      }
+
+      .section-relations {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+        align-self: stretch;
+        padding-left: 30px;
+        border-left: 1px solid var(--line);
+      }
+
+      .section-head {
+        margin-bottom: 12px;
+      }
+
+      .section-title {
+        font-size: 16px;
+      }
+
+      .state-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0 24px;
+      }
+
+      .state-item {
+        grid-template-columns: 72px minmax(0, 1fr);
+        border-top: 1px solid var(--line);
+        padding: 11px 0;
+      }
+
+      .state-item:nth-child(-n + 2) {
+        border-top: 0;
+        padding-top: 0;
+      }
+
+      .knowledge-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .knowledge-block {
+        padding: 10px 12px;
+      }
+
+      .function-quote {
+        font-size: 18px;
+      }
+
+      .constitution-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0 24px;
+      }
+
+      .constitution-item {
+        grid-template-columns: 54px minmax(0, 1fr);
+        border-top: 1px solid var(--line);
+        padding: 10px 0;
+      }
+
+      .constitution-item:nth-child(-n + 2) {
+        border-top: 0;
+        padding-top: 0;
+      }
+
+      .evidence-section {
+        border-top: 1px solid var(--line);
+      }
+
+      .evidence-list {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
+      .evidence-row {
+        padding: 16px 18px 16px 0;
+      }
+
+      .evidence-row + .evidence-row {
+        padding-left: 18px;
+        border-top: 0;
+        border-left: 1px solid var(--line);
+      }
+
+      .evidence-row blockquote {
+        font-size: 13px;
+      }
+
+      .injection-bar {
+        grid-template-columns: 36px minmax(0, 1fr) auto;
+        gap: 12px;
+        padding: 12px 14px;
+      }
+
+      .injection-toggle {
+        grid-column: auto;
+        width: auto;
+        min-height: 31px;
+      }
+    }
+
+    @media (max-width: 1100px) {
+      .record-shell {
+        padding: 24px 20px 34px;
+      }
+    }
+
+    @media (max-width: 760px) {
+      .record-shell {
+        display: block;
+        padding: 14px;
+      }
+
+      .record {
+        width: 100%;
+        border-radius: 15px;
+        padding: 18px 16px 20px;
+      }
+
+      .identity-actions {
+        gap: 3px;
+        padding-left: 0;
+      }
+
+      .identity-actions .card-mode {
+        display: none;
+      }
+
+      .identity-actions .identity-spacer {
+        display: none;
+      }
+
+      .sync-head {
+        flex-wrap: wrap;
+      }
+
+      .sync-time {
+        flex: 1;
+      }
+
+      .sync-foot {
+        align-items: flex-start;
+        flex-wrap: wrap;
+      }
+
+      .sync-updates {
+        width: 100%;
+      }
+
+      .sync-recalibrate {
+        margin-left: 0;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        scroll-behavior: auto !important;
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 24 24">
+      <circle cx="11" cy="11" r="6.5"></circle>
+      <path d="m16 16 4 4"></path>
+    </symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24">
+      <path d="M12 5v14M5 12h14"></path>
+    </symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24">
+      <path d="m15 18-6-6 6-6"></path>
+    </symbol>
+    <symbol id="i-users" viewBox="0 0 24 24">
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+      <circle cx="9" cy="7" r="3.5"></circle>
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.2a3.5 3.5 0 0 1 0 6.8"></path>
+    </symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24">
+      <path d="m6 9 6 6 6-6"></path>
+    </symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24">
+      <path d="M12 20h9"></path>
+      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z"></path>
+    </symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24">
+      <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"></path>
+      <circle cx="12" cy="12" r="2.5"></circle>
+    </symbol>
+    <symbol id="i-map" viewBox="0 0 24 24">
+      <path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"></path>
+      <circle cx="12" cy="10" r="2.5"></circle>
+    </symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24">
+      <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"></path>
+      <path d="M4.5 12h3l1.5-3 2 6 1.5-3h4"></path>
+    </symbol>
+    <symbol id="i-target" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8"></circle>
+      <circle cx="12" cy="12" r="4"></circle>
+      <path d="M12 2v3M22 12h-3M12 22v-3M2 12h3"></path>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <rect x="4" y="10" width="16" height="11" rx="2"></rect>
+      <path d="M8 10V7a4 4 0 0 1 8 0v3"></path>
+    </symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24">
+      <path d="M10.3 3.9 2.2 18a2 2 0 0 0 1.7 3h16.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"></path>
+      <path d="M12 9v4M12 17h.01"></path>
+    </symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"></circle>
+      <path d="M12 7v5l3 2"></path>
+    </symbol>
+    <symbol id="i-quote" viewBox="0 0 24 24">
+      <path d="M8 11H5a1 1 0 0 1-1-1V7a3 3 0 0 1 3-3h1v3H7a1 1 0 0 0-1 1v1"></path>
+      <path d="M19 11h-3a1 1 0 0 1-1-1V7a3 3 0 0 1 3-3h1v3h-1a1 1 0 0 0-1 1v1"></path>
+      <path d="M5 11v3a5 5 0 0 0 5 5M16 11v3a5 5 0 0 0 5 5"></path>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24">
+      <path d="m5 12 4 4L19 6"></path>
+    </symbol>
+    <symbol id="i-file" viewBox="0 0 24 24">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"></path>
+      <path d="M14 2v6h6M8 13h8M8 17h6"></path>
+    </symbol>
+    <symbol id="i-link" viewBox="0 0 24 24">
+      <path d="M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1"></path>
+      <path d="M14 11a5 5 0 0 0-7.1-.1l-2 2A5 5 0 0 0 12 20l1.1-1.1"></path>
+    </symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24">
+      <path d="M6 4.8A1.8 1.8 0 0 1 7.8 3h8.4A1.8 1.8 0 0 1 18 4.8V21l-6-3.8L6 21Z"></path>
+    </symbol>
+    <symbol id="i-download" viewBox="0 0 24 24">
+      <path d="M12 3v12"></path>
+      <path d="m7 10 5 5 5-5"></path>
+      <path d="M5 21h14"></path>
+    </symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24">
+      <rect x="3" y="4" width="18" height="5" rx="1.5"></rect>
+      <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"></path>
+    </symbol>
+    <symbol id="i-more" viewBox="0 0 24 24">
+      <circle cx="5" cy="12" r="1"></circle>
+      <circle cx="12" cy="12" r="1"></circle>
+      <circle cx="19" cy="12" r="1"></circle>
+    </symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24">
+      <path d="M20 6v5h-5"></path>
+      <path d="M4 18v-5h5"></path>
+      <path d="M18.2 9A7 7 0 0 0 6 6.8L4 9M5.8 15A7 7 0 0 0 18 17.2l2-2.2"></path>
+    </symbol>
+    <symbol id="i-book" viewBox="0 0 24 24">
+      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"></path>
+    </symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24">
+      <path d="m9 18 6-6-6-6"></path>
+    </symbol>
+    <symbol id="i-x" viewBox="0 0 24 24">
+      <path d="M18 6 6 18M6 6l12 12"></path>
+    </symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24">
+      <rect x="8" y="8" width="12" height="12" rx="2"></rect>
+      <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path>
+    </symbol>
+    <symbol id="i-history" viewBox="0 0 24 24">
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+      <path d="M3 3v5h5M12 7v5l3 2"></path>
+    </symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24">
+      <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"></path>
+      <path d="M10 11v5M14 11v5"></path>
+    </symbol>
+  </svg>
+
+  <div class="app">
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-seal">懒</span>
+          <div class="brand-copy">
+            <strong>懒人写作</strong>
+            <span>归墟上行</span>
+          </div>
+        </div>
+        <div class="chapter-context">
+          <strong>第 36 章</strong>
+          <span class="context-divider"></span>
+          <span>旧宅夜雨</span>
+          <span class="context-divider"></span>
+          <span>本章角色</span>
+        </div>
+        <nav class="view-switch" aria-label="写作区视图">
+          <button type="button" data-view="paper">稿纸</button>
+          <button type="button" class="is-active" data-view="characters">本章角色</button>
+          <button type="button" data-view="relations">关系</button>
+        </nav>
+        <div class="top-actions">
+          <span class="preview-pill">交互预览</span>
+          <button class="ghost-button" type="button" id="backToPaper">
+            <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
+            回到稿纸
+          </button>
+        </div>
+      </header>
+
+      <div class="workspace">
+        <aside class="cast-panel" aria-label="本章角色">
+          <div class="cast-head">
+            <div class="cast-title-row">
+              <h1>本章角色</h1>
+              <span id="castCount">4 人</span>
+            </div>
+            <p>根据第 36 章大纲与最近出场整理。点人物切卡。</p>
+          </div>
+          <label class="search-box">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+            <input id="castSearch" type="search" placeholder="搜索人物或别名…" autocomplete="off">
+          </label>
+          <div class="cast-list" id="castList"></div>
+          <div class="cast-foot">
+            <button class="add-character" type="button" id="addCharacter">
+              <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+              添加角色
+            </button>
+            <p class="cast-note">未在正文出现的人物会进入「记忆人物」，不会挤占本章角色位。</p>
+          </div>
+        </aside>
+
+        <main class="record-shell" id="recordShell">
+          <article class="record" id="record" aria-live="polite"></article>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
+    <span id="toastText"></span>
+  </div>
+
+  <dialog class="modal" id="profileDialog" aria-labelledby="profileTitle">
+    <div class="modal-shell">
+      <header class="modal-head">
+        <div>
+          <span class="modal-kicker">角色档案</span>
+          <h2 id="profileTitle"></h2>
+          <p id="profileSubtitle"></p>
+        </div>
+        <button class="modal-close" type="button" data-close-dialog="profileDialog" aria-label="关闭角色档案">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
+      </header>
+      <nav class="modal-tabs" id="profileTabs" aria-label="角色档案分页"></nav>
+      <div class="modal-body" id="profileContent"></div>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="sourceDialog" aria-labelledby="sourceTitle">
+    <div class="modal-shell">
+      <header class="modal-head">
+        <div>
+          <span class="modal-kicker">资料可信度</span>
+          <h2 id="sourceTitle">这些信息从哪来？</h2>
+          <p>角色卡把作者锁定、正文抽取和待确认信息分开，不改写原文。</p>
+        </div>
+        <button class="modal-close" type="button" data-close-dialog="sourceDialog" aria-label="关闭来源说明">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
+      </header>
+      <div class="modal-body" id="sourceContent"></div>
+    </div>
+  </dialog>
+
+  <div class="action-menu" id="actionMenu" role="menu" hidden></div>
+
+  <script>
+    const characters = [
+      {
+        id: "su-wanqing",
+        name: "苏晚晴",
+        seal: "晚",
+        aliases: "阿晴、晚姑娘",
+        line: "主角身边最危险的盟友",
+        role: "本章核心",
+        roleTone: "core",
+        status: "已登场",
+        group: "present",
+        groupLabel: "本章在场",
+        listMeta: "本章核心 · 第35章",
+        recent: "最近出场 第 35 章",
+        stats: ["已登场 28 章", "关系 6 人", "伏笔 2 条"],
+        source: { author: 6, fact: 11, pending: 1 },
+        function: "她不是男主角的感情奖励。她负责把“查清母亲之死”变成主角必须付出代价的选择。",
+        constitution: [
+          ["想要", "拿回母亲留下的账册，确认她不是自尽。"],
+          ["害怕", "自己又一次被当成交换条件，而不是一个人。"],
+          ["弱点", "把求助等同于欠债，越在意越先推开。"],
+          ["底线", "不拿无辜者做筹码，也不替父亲继续隐瞒。"]
+        ],
+        voice: "先反问，再给条件；情绪越重，句子越短。着急时会用“你最好”开头。",
+        appearance: {
+          summary: "清瘦高挑，眉眼冷净；左眉尾有一道浅疤，惯穿月白窄袖。",
+          details: [
+            ["年龄", "二十四岁"],
+            ["身形", "清瘦高挑，肩背笔直"],
+            ["面容", "眉眼冷净，唇色偏淡"],
+            ["辨识", "左眉尾浅疤；左手掌心灼痕"],
+            ["衣着", "月白窄袖、深青披风"],
+            ["气韵", "克制，像随时准备离开"]
+          ]
+        },
+        profileFacts: [
+          ["身份", "苏家二房嫡女"],
+          ["惯用", "左手短刃"],
+          ["口音", "西陵官话，尾音略软"],
+          ["习惯", "想事时摩挲左手腕"]
+        ],
+        current: [
+          ["位置", "西陵旧宅 · 东厢", "正文 35章", "i-map"],
+          ["处境", "左肩旧伤未愈，掌心灼痕仍在", "正文 35章", "i-heart"],
+          ["当前目标", "拿到二房账册，确认母亲死因", "作者锁定", "i-target"],
+          ["可动资源", "一张旧宅腰牌，半页账册", "正文 34章", "i-lock"]
+        ],
+        knows: "林渊在查玉坠；二房这些年一直在挪旧账；父亲生前见过账册最后一页。",
+        unknown: "林渊已经确认她母亲还活着。",
+        relations: [
+          { name: "林渊", state: "暂时同盟", chain: "互相试探 → 交换条件", meta: "第27–35章", note: "她需要他查玉坠，但不信他会保她。" },
+          { name: "赵敏", state: "竞争", chain: "旧日同门 → 抢先一步", meta: "第12–34章", note: "两人都知道对方没有把底牌交出来。" },
+          { name: "苏承业", state: "决裂", chain: "父女 → 当众断亲", meta: "第2–31章", note: "她仍留着父亲最后一封信，没有烧。" }
+        ],
+        correction: "晚晴不会主动求林渊。她只会给条件，逼他先开口。",
+        reminder: "本章不能让她知道母亲还活着。她知道得越早，第 39 章的交换就失效。",
+        evidence: [
+          { chapter: "第35章", quote: "她把手缩回袖中，掌心那道灼痕还红着。", tags: ["身体状态", "作者已核"] },
+          { chapter: "第34章", quote: "账册少了一页。她没有告诉任何人。", tags: ["知识边界", "伏笔"] },
+          { chapter: "第31章", quote: "她第一次没有叫苏承业父亲。", tags: ["关系变化"] }
+        ],
+        injectionSummary: "现状 3 · 目标 1 · 关系 2 · 作者禁区 2",
+        injection: [
+          "【角色·苏晚晴】",
+          "现状：西陵旧宅东厢；左肩旧伤未愈；掌心灼痕仍在。",
+          "目标：拿到二房账册，确认母亲死因。",
+          "知道：林渊在查玉坠；二房在挪旧账。",
+          "不知道：林渊已确认母亲还活着。",
+          "作者禁区：不会主动求林渊，只会提交换条件。",
+          "关系：林渊——暂时同盟（第35章）；赵敏——竞争（第34章）。",
+          "连续提醒：本章不得让她知道母亲未死。"
+        ].join("\n")
+      },
+      {
+        id: "lin-yuan",
+        name: "林渊",
+        seal: "渊",
+        aliases: "阿渊、林七",
+        line: "每查一步，就失去一条退路",
+        role: "主角",
+        roleTone: "core",
+        status: "已登场",
+        group: "present",
+        groupLabel: "本章在场",
+        listMeta: "主角 · 第35章",
+        recent: "最近出场 第 35 章",
+        stats: ["已登场 35 章", "关系 11 人", "伏笔 4 条"],
+        source: { author: 9, fact: 15, pending: 1 },
+        function: "他负责把旧案从家族丑闻推到朝堂清算；每查一步，都必须失去一个可以后退的地方。",
+        constitution: [
+          ["想要", "查清母亲旧案，把苏家从族谱里翻出来。"],
+          ["害怕", "自己最终变成和外祖父一样的人。"],
+          ["弱点", "把“自己扛”误认为保护别人。"],
+          ["底线", "不牺牲不知情的人，不伪造证据。"]
+        ],
+        voice: "说话不绕，先给判断再解释；真正动怒时反而更轻、更慢。",
+        appearance: {
+          summary: "瘦而高，肤色偏冷；右眉骨有新伤，常穿洗旧的鸦青长衫。",
+          details: [
+            ["年龄", "二十七岁"],
+            ["身形", "瘦高，站姿很稳"],
+            ["面容", "眉骨锋利，眼窝略深"],
+            ["辨识", "右眉骨新伤；指腹有握刀薄茧"],
+            ["衣着", "洗旧的鸦青长衫、黑布靴"],
+            ["气韵", "像一把收在鞘里的刀"]
+          ]
+        },
+        profileFacts: [
+          ["身份", "纸铺掌柜 · 旧案查访者"],
+          ["惯用", "短刀、玉坠拓片"],
+          ["口音", "北城官话，句子短"],
+          ["习惯", "思考时用拇指压住食指关节"]
+        ],
+        current: [
+          ["位置", "城南纸铺 · 后院", "正文 35章", "i-map"],
+          ["处境", "左臂刀伤已结痂，三日没合眼", "正文 35章", "i-heart"],
+          ["当前目标", "找到账册缺失的最后一页", "正文 34章", "i-target"],
+          ["可动资源", "玉坠拓片、半张旧城图", "正文 34章", "i-lock"]
+        ],
+        knows: "苏晚晴握有账册残页；赵敏在旧宅出现过；玉坠与案发夜有关。",
+        unknown: "赵敏已经把他在纸铺的行踪递给二房。",
+        relations: [
+          { name: "苏晚晴", state: "暂时同盟", chain: "互相试探 → 交换条件", meta: "第27–35章", note: "他没有告诉她母亲仍然活着。" },
+          { name: "赵敏", state: "互相利用", chain: "旧敌 → 临时合作", meta: "第14–34章", note: "两人都知道这次合作不会撑过账册出现。" },
+          { name: "苏承业", state: "追查", chain: "旧案目标 → 遗信线索", meta: "第2–31章", note: "他已经不把苏承业当单纯的凶手。" }
+        ],
+        correction: "他不会用“为了你好”替别人做决定；只会把代价说清，然后自己先走。",
+        reminder: "本章不能让他主动信任赵敏。合作只能建立在证据交换上。",
+        evidence: [
+          { chapter: "第35章", quote: "他把血迹洗掉，仍旧把那半张图压在枕下。", tags: ["身体状态", "目标"] },
+          { chapter: "第34章", quote: "纸铺门板响了三次。他没有回头。", tags: ["追踪", "悬念"] },
+          { chapter: "第32章", quote: "他终于承认，苏承业也许不是唯一的凶手。", tags: ["认知变化"] }
+        ],
+        injectionSummary: "现状 3 · 目标 1 · 关系 2 · 作者禁区 2",
+        injection: [
+          "【角色·林渊】",
+          "现状：城南纸铺后院；左臂刀伤结痂；三日未眠。",
+          "目标：找到账册缺失的最后一页。",
+          "知道：苏晚晴有残页；赵敏在旧宅出现。",
+          "不知道：赵敏已把他的行踪交给二房。",
+          "作者禁区：不替别人做决定，只把代价说清。",
+          "关系：苏晚晴——暂时同盟（第35章）；赵敏——互相利用（第34章）。",
+          "连续提醒：不能主动信任赵敏。"
+        ].join("\n")
+      },
+      {
+        id: "zhao-min",
+        name: "赵敏",
+        seal: "敏",
+        aliases: "赵姑娘、十一娘",
+        line: "不是反派工具人，她只是在抢先活命",
+        role: "冲突角色",
+        roleTone: "",
+        status: "本章在场",
+        group: "present",
+        groupLabel: "本章在场",
+        listMeta: "冲突角色 · 第34章",
+        recent: "最近出场 第 34 章",
+        stats: ["已登场 19 章", "关系 5 人", "伏笔 1 条"],
+        source: { author: 7, fact: 8, pending: 0 },
+        function: "她负责在每个关键节点提前一步堵死主角的捷径，但不是纯反派。",
+        constitution: [
+          ["想要", "拿回师父留下的名字，证明自己不靠苏家也能活。"],
+          ["害怕", "被人当成苏家的附庸。"],
+          ["弱点", "把胜负看得比安全更重。"],
+          ["底线", "不伤孩子，不毁证据。"]
+        ],
+        voice: "不嘲讽，直接报条件；越生气越礼貌。",
+        appearance: {
+          summary: "身量利落，眼尾微挑；右手虎口缠布，常穿赭红骑装。",
+          details: [
+            ["年龄", "二十六岁"],
+            ["身形", "身量利落，步子快"],
+            ["面容", "眼尾微挑，唇线很薄"],
+            ["辨识", "右手虎口新伤；耳后有一颗小痣"],
+            ["衣着", "赭红骑装、银簪束发"],
+            ["气韵", "越礼貌，越像在算账"]
+          ]
+        },
+        profileFacts: [
+          ["身份", "十一娘 · 二房外聘账房"],
+          ["擅长", "速记、算账、短鞭"],
+          ["口音", "西陵官话，刻意藏乡音"],
+          ["习惯", "说话时把茶盏推正"]
+        ],
+        current: [
+          ["位置", "西陵驿馆 · 二楼", "正文 34章", "i-map"],
+          ["处境", "右手虎口新伤，带着两名账房先生", "正文 34章", "i-heart"],
+          ["当前目标", "抢在主角前拿到账册", "作者锁定", "i-target"],
+          ["可动资源", "驿馆通行牌、二房口供", "正文 34章", "i-lock"]
+        ],
+        knows: "苏晚晴今晚在旧宅；林渊正在查玉坠；二房想烧掉账册。",
+        unknown: "账册已经缺了一页；苏晚晴没有把缺页告诉任何人。",
+        relations: [
+          { name: "苏晚晴", state: "竞争", chain: "旧日同门 → 抢先一步", meta: "第12–34章", note: "她并不恨晚晴，只是不能输给她。" },
+          { name: "林渊", state: "互相利用", chain: "旧敌 → 临时合作", meta: "第14–34章", note: "她会守约，但只守写下来的那一部分。" },
+          { name: "二房管事", state: "交易", chain: "买口供 → 互相提防", meta: "第33–34章", note: "她留着管事画押的收条。" }
+        ],
+        correction: "她的敌意不靠嘲讽，靠提前一步把路堵死。",
+        reminder: "本章只让她逼近，不让她知道账册缺页。",
+        evidence: [
+          { chapter: "第34章", quote: "她把通行牌放在桌上，先说条件，再问名字。", tags: ["目标", "说话方式"] },
+          { chapter: "第33章", quote: "赵敏没有笑，只把茶推回给管事。", tags: ["关系", "交易"] },
+          { chapter: "第29章", quote: "她记得晚晴怕黑，却还是让人熄了灯。", tags: ["旧日同门"] }
+        ],
+        injectionSummary: "现状 2 · 目标 1 · 关系 2 · 作者禁区 2",
+        injection: [
+          "【角色·赵敏】",
+          "现状：西陵驿馆二楼；右手虎口新伤；带着两名账房先生。",
+          "目标：抢在主角前拿到账册。",
+          "知道：苏晚晴在旧宅；林渊在查玉坠。",
+          "不知道：账册缺页。",
+          "作者禁区：不用嘲讽表达敌意，只用提前布置堵路。",
+          "关系：苏晚晴——竞争（第34章）；林渊——互相利用（第34章）。",
+          "连续提醒：本章只逼近，不揭底。"
+        ].join("\n")
+      },
+      {
+        id: "su-chengye",
+        name: "苏承业",
+        seal: "承",
+        aliases: "苏老爷",
+        line: "已故，但仍在推动所有人的选择",
+        role: "记忆压力",
+        roleTone: "",
+        status: "仅回忆",
+        group: "memory",
+        groupLabel: "记忆人物",
+        listMeta: "已故 · 第31章",
+        recent: "最后一次出现 第 31 章",
+        stats: ["出场 24 章", "关系 9 人", "遗信 1 封"],
+        source: { author: 5, fact: 10, pending: 2 },
+        function: "他负责让父亲不是谜题答案，而是主角必须审判的旧秩序。",
+        constitution: [
+          ["想要", "保住苏家和族谱上的位置。"],
+          ["害怕", "死后被写成唯一的罪人。"],
+          ["弱点", "把控制当成保护。"],
+          ["底线", "不亲手伤子女，但允许别人替他做。"]
+        ],
+        voice: "从不明说威胁，只问“你想清楚了吗”。",
+        appearance: {
+          summary: "清癯高瘦，鬓发斑白；总穿深褐长衫，右手常捻一串旧木珠。",
+          details: [
+            ["年龄", "五十二岁（已故）"],
+            ["身形", "清癯，肩背略有下沉"],
+            ["面容", "窄长眼，法令纹很深"],
+            ["辨识", "右手食指有旧墨痕；常捻旧木珠"],
+            ["衣着", "深褐长衫、素色腰带"],
+            ["气韵", "温和外表下压着旧秩序"]
+          ]
+        },
+        profileFacts: [
+          ["身份", "苏家家主（已故）"],
+          ["遗物", "未寄出的信、旧木珠"],
+          ["口音", "西陵老派官话"],
+          ["习惯", "发问前先把桌面理平"]
+        ],
+        current: [
+          ["出现方式", "回忆中的苏家书房", "正文 31章", "i-clock"],
+          ["处境", "已故；只留一封没有寄出的信", "正文 31章", "i-heart"],
+          ["当前目标", "已无行动目标", "作者锁定", "i-target"],
+          ["遗留物", "遗信、族谱删页", "正文 31章", "i-lock"]
+        ],
+        knows: "曾见过账册最后一页；知道二房替谁做事。",
+        unknown: "晚晴已经把最后一封信留下，没有烧。",
+        relations: [
+          { name: "苏晚晴", state: "决裂", chain: "父女 → 当众断亲", meta: "第2–31章", note: "他到最后也没有解释那封信。" },
+          { name: "林渊", state: "追查", chain: "旧案目标 → 遗信线索", meta: "第2–31章", note: "他留下的秩序还在继续伤人。" },
+          { name: "二房管事", state: "主从", chain: "授意 → 销毁", meta: "第18–30章", note: "管事仍然认为自己是在替苏家收尾。" }
+        ],
+        correction: "不要把苏承业写成纯粹恶人；他只相信秩序，不相信人。",
+        reminder: "本章只允许出现在遗信或回忆里，不能直接出场。",
+        evidence: [
+          { chapter: "第31章", quote: "信纸只有半页，最后一句停在“若你仍认我”。", tags: ["遗信", "关系"] },
+          { chapter: "第30章", quote: "他没有看女儿，只问管事：“都清干净了吗？”", tags: ["底线", "主从"] },
+          { chapter: "第18章", quote: "族谱翻到那一页时，他先按住了手。", tags: ["家族", "秘密"] }
+        ],
+        injectionSummary: "回忆约束 2 · 关系 2 · 作者禁区 2",
+        injection: [
+          "【角色·苏承业】",
+          "状态：已故。只允许作为遗信、回忆或他人物转述出现。",
+          "已知：见过账册最后一页；知道二房替谁做事。",
+          "作者禁区：不写成纯粹恶人；他的核心是相信秩序而不相信人。",
+          "关系：苏晚晴——决裂（第31章）；二房管事——主从（第30章）。",
+          "连续提醒：本章不能直接出场。"
+        ].join("\n")
+      }
+    ];
+
+    const state = {
+      selectedId: "su-wanqing",
+      search: "",
+      editingCorrection: false,
+      correctionDraft: "",
+      injectionOpen: false,
+      syncOpen: false,
+      syncOn: true,
+      recalibrating: false,
+      profileTab: "overview",
+      bookmarks: new Set()
+    };
+
+    const castList = document.getElementById("castList");
+    const castCount = document.getElementById("castCount");
+    const castSearch = document.getElementById("castSearch");
+    const record = document.getElementById("record");
+    const recordShell = document.getElementById("recordShell");
+    const toast = document.getElementById("toast");
+    const toastText = document.getElementById("toastText");
+    const profileDialog = document.getElementById("profileDialog");
+    const profileTitle = document.getElementById("profileTitle");
+    const profileSubtitle = document.getElementById("profileSubtitle");
+    const profileTabs = document.getElementById("profileTabs");
+    const profileContent = document.getElementById("profileContent");
+    const sourceDialog = document.getElementById("sourceDialog");
+    const sourceContent = document.getElementById("sourceContent");
+    const actionMenu = document.getElementById("actionMenu");
+    let toastTimer = null;
+    let recalibrateTimer = null;
+
+    function currentCharacter() {
+      return characters.find((item) => item.id === state.selectedId) || characters[0];
+    }
+
+    function icon(name) {
+      return `<svg class="icon" aria-hidden="true"><use href="#${name}"></use></svg>`;
+    }
+
+    function escapeHTML(value) {
+      return String(value)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+    }
+
+    function showToast(message) {
+      toastText.textContent = message;
+      toast.classList.add("is-visible");
+      window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(() => toast.classList.remove("is-visible"), 2200);
+    }
+
+    function renderProfileDialog() {
+      const character = currentCharacter();
+      const tabs = [
+        ["overview", "速览"],
+        ["appearance", "外貌与辨识"],
+        ["author", "作者设定"]
+      ];
+
+      profileTitle.textContent = character.name;
+      profileSubtitle.textContent = `${character.aliases} · ${character.line}`;
+      profileTabs.innerHTML = tabs.map(([id, label]) => `
+        <button
+          class="profile-tab ${state.profileTab === id ? "is-active" : ""}"
+          type="button"
+          role="tab"
+          aria-selected="${state.profileTab === id}"
+          data-profile-tab="${id}"
+        >${label}</button>
+      `).join("");
+
+      const profileFacts = character.profileFacts.map(([label, value]) => `
+        <div class="profile-fact">
+          <span>${escapeHTML(label)}</span>
+          <strong>${escapeHTML(value)}</strong>
+        </div>
+      `).join("");
+
+      const appearanceFacts = character.appearance.details.map(([label, value]) => `
+        <div class="appearance-fact">
+          <span>${escapeHTML(label)}</span>
+          <strong>${escapeHTML(value)}</strong>
+        </div>
+      `).join("");
+
+      const constitution = character.constitution.map(([label, value]) => `
+        <div class="profile-constitution-item">
+          <span>${escapeHTML(label)}</span>
+          <strong>${escapeHTML(value)}</strong>
+        </div>
+      `).join("");
+
+      if (state.profileTab === "appearance") {
+        profileContent.innerHTML = `
+          <div class="profile-hero">
+            <div class="profile-seal" aria-hidden="true">${escapeHTML(character.seal)}</div>
+            <div>
+              <h3>外貌与辨识</h3>
+              <p>${escapeHTML(character.appearance.summary)}</p>
+            </div>
+          </div>
+          <section class="profile-block">
+            <div class="appearance-details">${appearanceFacts}</div>
+          </section>
+          <section class="profile-block">
+            <h4>${icon("i-quote")}声音与动作</h4>
+            <p class="voice-note"><strong>说话方式：</strong>${escapeHTML(character.voice)}</p>
+          </section>
+        `;
+        return;
+      }
+
+      if (state.profileTab === "author") {
+        profileContent.innerHTML = `
+          <section class="profile-block">
+            <h4>${icon("i-book")}故事功能</h4>
+            <blockquote class="profile-quote">${escapeHTML(character.function)}</blockquote>
+          </section>
+          <section class="profile-block">
+            <h4>${icon("i-users")}人物宪法</h4>
+            <div class="profile-constitution">${constitution}</div>
+          </section>
+          <section class="profile-block">
+            <h4>${icon("i-quote")}说话与动作</h4>
+            <p class="voice-note"><strong>写作约束：</strong>${escapeHTML(character.voice)}</p>
+          </section>
+        `;
+        return;
+      }
+
+      profileContent.innerHTML = `
+        <div class="profile-hero">
+          <div class="profile-seal" aria-hidden="true">${escapeHTML(character.seal)}</div>
+          <div>
+            <h3>${escapeHTML(character.name)}</h3>
+            <p>${escapeHTML(character.aliases)} · ${escapeHTML(character.line)}</p>
+          </div>
+        </div>
+        <section class="profile-block">
+          <h4>${icon("i-users")}基础档案</h4>
+          <div class="profile-facts">${profileFacts}</div>
+        </section>
+        <section class="profile-block">
+          <div class="profile-callout">
+            <strong>外貌速览</strong>
+            ${escapeHTML(character.appearance.summary)}
+          </div>
+        </section>
+        <section class="profile-block">
+          <h4>${icon("i-book")}故事功能</h4>
+          <blockquote class="profile-quote">${escapeHTML(character.function)}</blockquote>
+        </section>
+      `;
+    }
+
+    function openProfile(tab = "overview") {
+      state.profileTab = tab;
+      renderProfileDialog();
+      if (!profileDialog.open) profileDialog.showModal();
+    }
+
+    function openSourceDialog() {
+      const character = currentCharacter();
+      sourceContent.innerHTML = `
+        <div class="source-layers">
+          <div class="source-layer">
+            <span class="source-layer-dot"></span>
+            <div>
+              <strong>作者锁定</strong>
+              <p>你亲手填写或修改的内容。正文抽取不会覆盖，AI 校准也不能擅自改写。</p>
+            </div>
+            <span class="source-layer-count">${character.source.author} 项</span>
+          </div>
+          <div class="source-layer">
+            <span class="source-layer-dot fact"></span>
+            <div>
+              <strong>正文抽取</strong>
+              <p>从已保存章节里提取并带章节回链。适合作为当前事实，但仍以原文为准。</p>
+            </div>
+            <span class="source-layer-count">${character.source.fact} 项</span>
+          </div>
+          <div class="source-layer">
+            <span class="source-layer-dot pending"></span>
+            <div>
+              <strong>待确认</strong>
+              <p>正文里出现冲突或证据不足的字段。确认前不会作为硬约束写进下一章。</p>
+            </div>
+            <span class="source-layer-count">${character.source.pending} 项</span>
+          </div>
+        </div>
+      `;
+      if (!sourceDialog.open) sourceDialog.showModal();
+    }
+
+    function hideActionMenu() {
+      actionMenu.hidden = true;
+      actionMenu.innerHTML = "";
+    }
+
+    function showActionMenu(anchor) {
+      actionMenu.innerHTML = `
+        <button type="button" role="menuitem" data-menu-action="edit-profile">${icon("i-edit")}编辑角色</button>
+        <button type="button" role="menuitem" data-menu-action="rename-character">${icon("i-edit")}重命名</button>
+        <hr>
+        <button type="button" role="menuitem" data-menu-action="copy-card">${icon("i-copy")}复制角色卡</button>
+        <button type="button" role="menuitem" data-menu-action="history">${icon("i-history")}查看变更记录</button>
+        <hr>
+        <button class="danger" type="button" role="menuitem" data-menu-action="delete-card">${icon("i-trash")}删除角色</button>
+      `;
+      actionMenu.hidden = false;
+      const rect = anchor.getBoundingClientRect();
+      const menuRect = actionMenu.getBoundingClientRect();
+      const left = Math.min(rect.right - menuRect.width, window.innerWidth - menuRect.width - 12);
+      const top = Math.min(rect.bottom + 6, window.innerHeight - menuRect.height - 12);
+      actionMenu.style.left = `${Math.max(12, left)}px`;
+      actionMenu.style.top = `${Math.max(12, top)}px`;
+    }
+
+    function requestRename() {
+      const character = currentCharacter();
+      const nextName = window.prompt("输入新的角色名：", character.name);
+      const trimmed = nextName?.trim();
+      if (!trimmed || trimmed === character.name) return;
+      character.name = trimmed;
+      character.seal = trimmed.slice(0, 1);
+      renderCast();
+      renderRecord(true);
+      showToast(`已重命名为「${trimmed}」`);
+    }
+
+    function renderCast() {
+      const query = state.search.trim().toLowerCase();
+      const filtered = characters.filter((character) => {
+        if (!query) return true;
+        return `${character.name} ${character.aliases}`.toLowerCase().includes(query);
+      });
+      castCount.textContent = `${filtered.length} 人`;
+
+      if (filtered.length === 0) {
+        castList.innerHTML = `<p class="empty-state">没有匹配的人物。试试姓名或别名。</p>`;
+        return;
+      }
+
+      const groups = [
+        { id: "present", label: "本章在场" },
+        { id: "memory", label: "记忆人物" }
+      ];
+
+      castList.innerHTML = groups.map((group) => {
+        const items = filtered.filter((character) => character.group === group.id);
+        if (items.length === 0) return "";
+        return `
+          <section class="cast-group">
+            <div class="group-head">
+              <span>${group.label}</span>
+              <span>${items.length}</span>
+            </div>
+            <div class="cast-items">
+              ${items.map((character) => `
+                <button
+                  class="cast-item ${character.id === state.selectedId ? "is-active" : ""}"
+                  type="button"
+                  data-character-id="${character.id}"
+                  aria-pressed="${character.id === state.selectedId}"
+                >
+                  <span class="cast-avatar">${escapeHTML(character.seal)}</span>
+                  <span class="cast-copy">
+                    <strong>${escapeHTML(character.name)}</strong>
+                    <small>${escapeHTML(character.listMeta)}</small>
+                  </span>
+                  <span class="mini-status ${group.id === "memory" ? "memory" : ""}" aria-hidden="true"></span>
+                </button>
+              `).join("")}
+            </div>
+          </section>
+        `;
+      }).join("");
+    }
+
+    function relationMarkup(relation) {
+      return `
+        <button class="relation-row" type="button" data-relation="${escapeHTML(relation.name)}">
+          <span class="relation-main">
+            <strong>${escapeHTML(relation.name)}</strong>
+            <span class="relation-state">${escapeHTML(relation.state)}</span>
+            <span class="relation-meta">${escapeHTML(relation.meta)}</span>
+          </span>
+          <span class="relation-chain">${escapeHTML(relation.chain)}</span>
+          <span class="relation-note">${escapeHTML(relation.note)}</span>
+        </button>
+      `;
+    }
+
+    function currentStateMarkup(item) {
+      return `
+        <div class="state-item">
+          <span class="state-label">${icon(item[3])}${escapeHTML(item[0])}</span>
+          <strong>${escapeHTML(item[1])}</strong>
+          <span class="state-source">${escapeHTML(item[2])}</span>
+        </div>
+      `;
+    }
+
+    function correctionMarkup(character) {
+      if (state.editingCorrection) {
+        return `
+          <div class="correction-note correction-edit">
+            <div class="correction-head">
+              <strong>${icon("i-edit")}作者纠正</strong>
+              <span class="lock-label">${icon("i-lock")}进入锚点</span>
+            </div>
+            <textarea id="correctionInput" aria-label="修改作者纠正">${escapeHTML(state.correctionDraft)}</textarea>
+            <div class="correction-actions">
+              <button class="quiet-button" type="button" data-action="cancel-correction">取消</button>
+              <button class="primary-button" type="button" data-action="save-correction">保存纠正</button>
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="correction-note">
+          <div class="correction-head">
+            <strong>${icon("i-edit")}作者纠正</strong>
+            <span class="lock-label">${icon("i-lock")}已锁定</span>
+          </div>
+          <p class="correction-text">${escapeHTML(character.correction)}</p>
+          <div class="correction-foot">
+            <span>${icon("i-check")} 已进入第 36 章角色锚点</span>
+            <button class="quiet-button" type="button" data-action="edit-correction">修改</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderRecord(animate = false) {
+      const character = currentCharacter();
+      if (animate) {
+        record.classList.remove("is-switching");
+        void record.offsetWidth;
+        record.classList.add("is-switching");
+      }
+
+      record.innerHTML = `
+        <header class="identity-band ${character.archived ? "is-archived" : ""}">
+          <div class="identity-top">
+            <div class="portrait" aria-hidden="true">${escapeHTML(character.seal)}</div>
+            <div class="identity-copy">
+              <div class="name-row">
+                <h2>${escapeHTML(character.name)}</h2>
+                <span class="badge ${character.roleTone}">${escapeHTML(character.role)}</span>
+                <span class="badge muted">${escapeHTML(character.status)}</span>
+                ${character.archived ? `<span class="badge archived">已归档</span>` : ""}
+              </div>
+              <p class="alias-line"><strong>${escapeHTML(character.aliases)}</strong> · ${escapeHTML(character.line)}</p>
+              <button class="appearance-glance" type="button" data-action="open-profile" data-profile-tab="appearance">
+                ${icon("i-eye")}
+                <span>
+                  <strong>外貌</strong>
+                  <span class="appearance-text">${escapeHTML(character.appearance.summary)}</span>
+                </span>
+                <svg class="icon icon-chevron-right" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+              </button>
+              <div class="identity-meta">
+                <span>${escapeHTML(character.recent)}</span>
+                ${character.stats.map((stat) => `<span>${escapeHTML(stat)}</span>`).join("")}
+              </div>
+            </div>
+          </div>
+          <div class="identity-actions">
+            <button class="primary-button" type="button" data-action="open-profile" data-profile-tab="overview">
+              ${icon("i-book")}角色档案
+            </button>
+            <div class="utility-actions" aria-label="角色卡快捷操作">
+              <button
+                class="utility-button ${state.bookmarks.has(character.id) ? "is-active" : ""}"
+                type="button"
+                data-action="toggle-bookmark"
+                aria-label="${state.bookmarks.has(character.id) ? "取消书签" : "添加书签"}"
+                title="${state.bookmarks.has(character.id) ? "取消书签" : "添加书签"}"
+                aria-pressed="${state.bookmarks.has(character.id)}"
+              >
+                <svg class="icon icon-bookmark" aria-hidden="true"><use href="#i-bookmark"></use></svg>
+              </button>
+              <button class="utility-button" type="button" data-action="export-card" aria-label="导出角色卡" title="导出 JSON">
+                ${icon("i-download")}
+              </button>
+              <button
+                class="utility-button ${character.archived ? "is-active" : ""}"
+                type="button"
+                data-action="archive-card"
+                aria-label="${character.archived ? "取消归档" : "归档角色"}"
+                title="${character.archived ? "取消归档" : "归档角色"}"
+                aria-pressed="${character.archived ? "true" : "false"}"
+              >
+                ${icon("i-archive")}
+              </button>
+              <button class="utility-button" type="button" data-action="more-card" aria-label="更多操作" title="更多操作">
+                ${icon("i-more")}
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <section class="sync-panel" aria-label="章节档案同步">
+          <div class="sync-head">
+            <span class="sync-live">${state.syncOn ? "章节记录已同步" : "章节记录暂停同步"}</span>
+            <span class="sync-time">${state.syncOn ? "第 35 章保存后 · 03:42" : "自动同步关闭后可手动校准"}</span>
+            <button
+              class="sync-toggle"
+              type="button"
+              data-action="toggle-sync"
+              aria-pressed="${state.syncOn}"
+              aria-label="${state.syncOn ? "关闭自动同步" : "开启自动同步"}"
+            >
+              <i aria-hidden="true"></i>自动同步
+            </button>
+          </div>
+          <div class="sync-foot">
+            <button
+              class="sync-updates"
+              type="button"
+              data-action="toggle-sync-details"
+              aria-expanded="${state.syncOpen}"
+            >
+              ${icon("i-chevron-down")}
+              保存后自动更新 6 类记录
+            </button>
+            <button class="sync-recalibrate ${state.recalibrating ? "is-loading" : ""}" type="button" data-action="recalibrate">
+              ${icon("i-refresh")}${state.recalibrating ? "校准中" : "AI 重校准"}
+            </button>
+          </div>
+          <dl class="sync-detail ${state.syncOpen ? "is-open" : ""}">
+            <dt>出场</dt><dd>${escapeHTML(character.recent)}，本章按大纲在场</dd>
+            <dt>位置</dt><dd>${escapeHTML(character.current[0]?.[1] || "未记录")}</dd>
+            <dt>伤势</dt><dd>${escapeHTML(character.current[1]?.[1] || "未记录")}</dd>
+            <dt>物品</dt><dd>${escapeHTML(character.current[3]?.[1] || "未记录")}</dd>
+            <dt>关系</dt><dd>${escapeHTML(character.relations[0] ? `${character.relations[0].name} · ${character.relations[0].state}` : "未记录")}</dd>
+            <dt>认知</dt><dd>${escapeHTML(character.unknown)}</dd>
+          </dl>
+        </section>
+
+        <div class="source-strip">
+          <span class="source-item"><span class="source-dot"></span>作者锁定 ${character.source.author} 项</span>
+          <span class="source-item"><span class="source-dot fact"></span>正文抽取 ${character.source.fact} 项</span>
+          <span class="source-item warn ${character.source.pending ? "" : "is-hidden"}">
+            <span class="source-dot pending"></span>${character.source.pending} 项待确认
+          </span>
+          <button class="source-help" type="button" data-action="source-help">这些信息从哪来？</button>
+        </div>
+
+        <div class="card-grid">
+          <section class="section section-current">
+            <div class="section-head">
+              <h3 class="section-title">${icon("i-clock")}到第 35 章为止</h3>
+              <span class="source-tag fact">动态状态</span>
+            </div>
+            <div class="state-grid">
+              ${character.current.map(currentStateMarkup).join("")}
+            </div>
+            <div class="knowledge-grid">
+              <div class="knowledge-block">
+                <span>确定知道</span>
+                <p>${escapeHTML(character.knows)}</p>
+              </div>
+              <div class="knowledge-block unknown">
+                <span>尚未知道</span>
+                <p>${escapeHTML(character.unknown)}</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="section section-relations">
+            <div class="section-head">
+              <h3 class="section-title">${icon("i-link")}关键关系</h3>
+              <span class="source-tag fact">随正文更新</span>
+            </div>
+            <div class="relationships">
+              ${character.relations.map(relationMarkup).join("")}
+            </div>
+            ${correctionMarkup(character)}
+            <div class="reminder">
+              ${icon("i-alert")}
+              <div>
+                <strong>连续性提醒</strong>
+                <p>${escapeHTML(character.reminder)}</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="section section-profile">
+            <div class="section-head">
+              <h3 class="section-title">${icon("i-users")}基础档案</h3>
+              <button class="section-link" type="button" data-action="open-profile" data-profile-tab="overview">完整档案</button>
+            </div>
+            <div class="snapshot-facts">
+              ${character.profileFacts.slice(0, 4).map(([label, value]) => `
+                <div class="snapshot-fact">
+                  <span>${escapeHTML(label)}</span>
+                  <strong>${escapeHTML(value)}</strong>
+                </div>
+              `).join("")}
+            </div>
+            <div class="profile-action-row">
+              <span>人物宪法 ${character.constitution.length} 项 · 说话方式已记录</span>
+              <button class="profile-link" type="button" data-action="open-profile" data-profile-tab="author">查看作者设定</button>
+            </div>
+          </section>
+        </div>
+
+        <details class="evidence-section" id="evidenceSection">
+          <summary class="evidence-summary">
+            <span>${icon("i-file")}最近证据 · ${character.evidence.length} 条</span>
+            <small>每条都能回到正文</small>
+            ${icon("i-chevron-down")}
+          </summary>
+          <div class="evidence-list">
+            ${character.evidence.map((item) => `
+              <article class="evidence-row">
+                <div class="evidence-chapter">${icon("i-file")}${escapeHTML(item.chapter)}</div>
+                <blockquote>${escapeHTML(item.quote)}</blockquote>
+                <div class="evidence-tags">
+                  ${item.tags.map((tag) => `<span class="evidence-tag">${escapeHTML(tag)}</span>`).join("")}
+                </div>
+                <button class="evidence-link" type="button" data-action="open-source">
+                  ${icon("i-eye")}回原文
+                </button>
+              </article>
+            `).join("")}
+          </div>
+        </details>
+
+        <div class="injection-bar">
+          <span class="injection-icon">${icon("i-link")}</span>
+          <div class="injection-copy">
+            <strong>第 36 章会带入 ${character.injectionSummary}</strong>
+            <span>只带这一章用得上的字段，不整卡硬塞进上下文。</span>
+          </div>
+          <button
+            class="injection-toggle"
+            type="button"
+            data-action="toggle-injection"
+            aria-expanded="${state.injectionOpen}"
+          >
+            查看带入内容
+            ${icon("i-chevron-down")}
+          </button>
+        </div>
+        <div class="injection-drawer ${state.injectionOpen ? "is-open" : ""}" id="injectionDrawer">
+          <div class="drawer-head">
+            <strong>角色锚点预览</strong>
+            <span class="drawer-budget">已按 420 字预算裁切</span>
+          </div>
+          <pre>${escapeHTML(character.injection)}</pre>
+        </div>
+      `;
+
+      if (state.editingCorrection) {
+        window.requestAnimationFrame(() => {
+          const input = document.getElementById("correctionInput");
+          if (input) {
+            input.focus();
+            input.setSelectionRange(input.value.length, input.value.length);
+          }
+        });
+      }
+    }
+
+    function selectCharacter(id, animate = true) {
+      if (state.selectedId === id) return;
+      state.selectedId = id;
+      state.editingCorrection = false;
+      state.injectionOpen = false;
+      renderCast();
+      renderRecord(animate);
+      const target = document.querySelector(`[data-character-id="${id}"]`);
+      if (target && window.innerWidth <= 760) {
+        target.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+      }
+    }
+
+    castList.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-character-id]");
+      if (!button) return;
+      selectCharacter(button.dataset.characterId);
+    });
+
+    castSearch.addEventListener("input", (event) => {
+      state.search = event.target.value;
+      renderCast();
+    });
+
+    record.addEventListener("click", (event) => {
+      const actionNode = event.target.closest("[data-action]");
+      const relationNode = event.target.closest("[data-relation]");
+      const character = currentCharacter();
+
+      if (relationNode) {
+        const target = characters.find((item) => item.name === relationNode.dataset.relation);
+        if (target) {
+          selectCharacter(target.id);
+          showToast(`已切到「${target.name}」的角色卡`);
+        } else {
+          showToast(`「${relationNode.dataset.relation}」还没有独立角色卡`);
+        }
+        return;
+      }
+
+      if (!actionNode) return;
+      const action = actionNode.dataset.action;
+
+      if (action === "toggle-bookmark") {
+        if (state.bookmarks.has(character.id)) {
+          state.bookmarks.delete(character.id);
+          showToast(`已取消「${character.name}」的书签`);
+        } else {
+          state.bookmarks.add(character.id);
+          showToast(`已把「${character.name}」加入书签`);
+        }
+        renderRecord();
+        return;
+      }
+
+      if (action === "export-card") {
+        const payload = {
+          name: character.name,
+          aliases: character.aliases,
+          profileFacts: character.profileFacts,
+          appearance: character.appearance,
+          storyFunction: character.function,
+          constitution: character.constitution,
+          voice: character.voice,
+          currentState: character.current,
+          knows: character.knows,
+          unknown: character.unknown,
+          relations: character.relations,
+          correction: character.correction,
+          reminder: character.reminder,
+          evidence: character.evidence
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = `${character.name}-角色卡.json`;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(link.href), 0);
+        showToast(`已导出「${character.name}」角色卡`);
+        return;
+      }
+
+      if (action === "archive-card") {
+        character.archived = !character.archived;
+        renderCast();
+        renderRecord();
+        showToast(character.archived ? `「${character.name}」已归档` : `「${character.name}」已恢复`);
+        return;
+      }
+
+      if (action === "rename-character") {
+        const nextName = window.prompt("重命名角色", character.name);
+        if (nextName === null) return;
+        const normalized = nextName.trim();
+        if (!normalized) {
+          showToast("角色名不能为空");
+          return;
+        }
+        if (normalized === character.name) return;
+        const previous = character.name;
+        character.name = normalized;
+        character.seal = normalized.slice(0, 1);
+        renderCast();
+        renderRecord();
+        showToast(`「${previous}」已重命名为「${normalized}」`);
+        return;
+      }
+
+      if (action === "more-card") {
+        showActionMenu(actionNode);
+        event.stopPropagation();
+        return;
+      }
+
+      if (action === "toggle-sync") {
+        state.syncOn = !state.syncOn;
+        renderRecord();
+        showToast(state.syncOn ? "章节保存后会自动更新角色记录" : "已暂停自动同步，可随时手动校准");
+        return;
+      }
+
+      if (action === "toggle-sync-details") {
+        state.syncOpen = !state.syncOpen;
+        renderRecord();
+        return;
+      }
+
+      if (action === "recalibrate") {
+        if (state.recalibrating) return;
+        state.recalibrating = true;
+        renderRecord();
+        showToast("正在回忆章节并校准角色记录…");
+        window.clearTimeout(recalibrateTimer);
+        recalibrateTimer = window.setTimeout(() => {
+          state.recalibrating = false;
+          renderRecord();
+          showToast("校准完成：6 类记录已核对，1 项保留待确认");
+        }, 1100);
+        return;
+      }
+
+      if (action === "edit-correction") {
+        state.editingCorrection = true;
+        state.correctionDraft = character.correction;
+        renderRecord();
+      }
+
+      if (action === "cancel-correction") {
+        state.editingCorrection = false;
+        state.correctionDraft = "";
+        renderRecord();
+      }
+
+      if (action === "save-correction") {
+        const input = document.getElementById("correctionInput");
+        const next = input ? input.value.trim() : "";
+        if (!next) {
+          showToast("作者纠正不能为空");
+          input?.focus();
+          return;
+        }
+        character.correction = next;
+        state.editingCorrection = false;
+        state.correctionDraft = "";
+        renderRecord();
+        showToast("纠正已保存，写第 36 章时生效");
+      }
+
+      if (action === "toggle-injection") {
+        state.injectionOpen = !state.injectionOpen;
+        const drawer = document.getElementById("injectionDrawer");
+        actionNode.setAttribute("aria-expanded", String(state.injectionOpen));
+        drawer.classList.toggle("is-open", state.injectionOpen);
+      }
+
+      if (action === "open-evidence") {
+        const evidenceSection = document.getElementById("evidenceSection");
+        if (evidenceSection) {
+          evidenceSection.open = true;
+          evidenceSection.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }
+
+      if (action === "open-source") {
+        showToast(`将在正式版打开 ${character.name} 的原文定位`);
+      }
+
+      if (action === "source-help") {
+        openSourceDialog();
+        return;
+      }
+
+      if (action === "open-profile") {
+        openProfile(actionNode.dataset.profileTab || "overview");
+        return;
+      }
+
+      if (action === "edit-profile") {
+        openProfile("overview");
+      }
+    });
+
+    profileTabs.addEventListener("click", (event) => {
+      const tab = event.target.closest("[data-profile-tab]");
+      if (!tab) return;
+      state.profileTab = tab.dataset.profileTab;
+      renderProfileDialog();
+    });
+
+    document.querySelectorAll("[data-close-dialog]").forEach((button) => {
+      button.addEventListener("click", () => {
+        document.getElementById(button.dataset.closeDialog)?.close();
+      });
+    });
+
+    [profileDialog, sourceDialog].forEach((dialog) => {
+      dialog.addEventListener("click", (event) => {
+        if (event.target === dialog) dialog.close();
+      });
+    });
+
+    actionMenu.addEventListener("click", (event) => {
+      const item = event.target.closest("[data-menu-action]");
+      if (!item) return;
+      const action = item.dataset.menuAction;
+      hideActionMenu();
+
+      if (action === "edit-profile") {
+        openProfile("overview");
+        return;
+      }
+      if (action === "rename-character") {
+        requestRename();
+        return;
+      }
+      if (action === "copy-card") {
+        showToast(`已准备复制「${currentCharacter().name}」的角色档案`);
+        return;
+      }
+      if (action === "history") {
+        showToast("预览中：正式版会显示角色字段的修改记录");
+        return;
+      }
+      if (action === "delete-card") {
+        showToast("预览中不执行删除；正式版会先要求二次确认");
+      }
+    });
+
+    document.addEventListener("click", (event) => {
+      if (actionMenu.hidden) return;
+      if (actionMenu.contains(event.target) || event.target.closest("[data-action='more-card']")) return;
+      hideActionMenu();
+    });
+
+    window.addEventListener("resize", hideActionMenu);
+
+    document.getElementById("backToPaper").addEventListener("click", () => {
+      showToast("预览中：正式版会回到当前章节稿纸");
+    });
+
+    document.getElementById("addCharacter").addEventListener("click", () => {
+      showToast("预览中：正式版打开新建角色卡");
+    });
+
+    document.querySelectorAll("[data-view]").forEach((button) => {
+      button.addEventListener("click", () => {
+        if (button.dataset.view === "characters") return;
+        showToast("这个预览只展开「本章角色」视图");
+      });
+    });
+
+    renderCast();
+    renderRecord();
+  </script>
+  <script>
+    document.querySelectorAll("button, a").forEach((control) => {
+      if (!control.textContent.includes("回到稿纸")) return;
+      control.addEventListener("click", (event) => {
+        event.preventDefault();
+        window.parent.postMessage({ type: "close-chapter-cast" }, "*");
+      });
+    });
+  </script>
+</body>
+</html>

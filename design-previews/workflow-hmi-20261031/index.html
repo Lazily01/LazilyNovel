@@ -1,0 +1,1706 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>懒人写作 · 建书工作流</title>
+  <style>
+    :root {
+      --paper: #f4efe3;
+      --paper-deep: #eee6d6;
+      --sheet: #fffdf7;
+      --sheet-soft: #faf6ec;
+      --line: #e4dccb;
+      --line-strong: #d1c5ad;
+      --ink: #25221d;
+      --ink-soft: #5f584c;
+      --muted: #7b7162;
+      --faint: #aaa08e;
+      --brown: #86552f;
+      --brown-deep: #684022;
+      --brown-soft: #ead9c4;
+      --brown-faint: #f6ede0;
+      --green: #157a5a;
+      --green-soft: #e6efe8;
+      --red: #a64834;
+      --display: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", serif;
+      --sans: "Source Han Sans SC", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      --ease: cubic-bezier(.23, 1, .32, 1);
+      --shadow-sheet: 0 24px 64px rgba(70, 54, 35, .10), 0 2px 8px rgba(70, 54, 35, .04);
+    }
+
+    * { box-sizing: border-box; }
+    html { min-width: 320px; background: var(--paper); }
+    body {
+      min-height: 100vh;
+      margin: 0;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 1px 1px, rgba(96, 79, 53, .10) .6px, transparent .7px) 0 0 / 18px 18px,
+        radial-gradient(circle at 82% 14%, rgba(255, 252, 241, .92), transparent 30%),
+        linear-gradient(110deg, #f7f2e8 0%, var(--paper) 54%, #ede5d6 100%);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, textarea, select { font: inherit; }
+    button { color: inherit; }
+    button, summary, select { -webkit-tap-highlight-color: transparent; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible {
+      outline: 2px solid color-mix(in srgb, var(--brown) 52%, transparent);
+      outline-offset: 2px;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      height: 64px;
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      padding: 0 34px;
+      border-bottom: 1px solid rgba(209, 197, 173, .72);
+      background: rgba(246, 241, 231, .84);
+      backdrop-filter: blur(14px);
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 166px;
+      color: var(--ink);
+      text-decoration: none;
+    }
+
+    .seal {
+      width: 32px;
+      height: 32px;
+      display: grid;
+      place-items: center;
+      border: 1px solid rgba(134, 85, 47, .50);
+      border-radius: 9px 5px 9px 5px;
+      background: linear-gradient(145deg, #fffaf1, var(--brown-soft));
+      color: var(--brown);
+      font-family: var(--display);
+      font-size: 18px;
+      font-weight: 800;
+    }
+
+    .brand-name {
+      font-family: var(--display);
+      font-size: 16px;
+      font-weight: 850;
+      letter-spacing: .05em;
+    }
+
+    .brand-sub {
+      margin-top: 1px;
+      color: var(--muted);
+      font-size: 9px;
+      letter-spacing: .16em;
+    }
+
+    .top-nav {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      height: 100%;
+    }
+
+    .top-nav button {
+      height: 32px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+
+    .top-nav button:hover { color: var(--ink); background: rgba(255, 253, 247, .68); }
+    .top-nav button.active { color: var(--brown-deep); background: var(--brown-soft); font-weight: 700; }
+
+    .top-spacer { flex: 1; }
+
+    .top-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--muted);
+      font-size: 10.5px;
+    }
+
+    .top-status .dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--green);
+    }
+
+    .top-link {
+      border: 0;
+      background: transparent;
+      color: var(--ink-soft);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+
+    .top-link:hover { color: var(--brown); }
+
+    .page {
+      width: min(1240px, calc(100% - 56px));
+      margin: 0 auto;
+      padding: 30px 0 60px;
+      animation: page-in .48s var(--ease) both;
+    }
+
+    @keyframes page-in {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .page-rail {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 0 0 14px 3px;
+      color: var(--muted);
+      font-size: 10.5px;
+      letter-spacing: .04em;
+    }
+
+    .page-rail .current { color: var(--ink); font-weight: 650; }
+    .page-rail i { width: 12px; height: 1px; background: var(--line-strong); }
+
+    .sheet {
+      position: relative;
+      overflow: hidden;
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      background:
+        linear-gradient(90deg, rgba(134, 85, 47, .045), transparent 7%, transparent 93%, rgba(134, 85, 47, .025)),
+        var(--sheet);
+      box-shadow: var(--shadow-sheet);
+    }
+
+    .sheet::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 62px;
+      width: 1px;
+      background: rgba(134, 85, 47, .13);
+      pointer-events: none;
+    }
+
+    .sheet-head {
+      display: grid;
+      grid-template-columns: 92px minmax(0, 1fr) auto;
+      align-items: start;
+      column-gap: 20px;
+      padding: 26px 30px 22px 86px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .folio {
+      padding-top: 5px;
+      color: var(--brown);
+      font-family: var(--display);
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: .12em;
+      line-height: 1.45;
+    }
+
+    .folio span {
+      display: block;
+      margin-top: 4px;
+      color: var(--faint);
+      font-family: var(--sans);
+      font-size: 9px;
+      font-weight: 500;
+      letter-spacing: .08em;
+    }
+
+    .sheet-title h1 {
+      margin: 0;
+      font-family: var(--display);
+      font-size: clamp(26px, 2.6vw, 38px);
+      font-weight: 900;
+      line-height: 1.28;
+      letter-spacing: -.02em;
+    }
+
+    .sheet-title p {
+      margin: 8px 0 0;
+      color: var(--muted);
+      font-size: 11.5px;
+      line-height: 1.7;
+    }
+
+    .quiet-btn, .outline-btn, .primary-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 36px;
+      padding: 0 13px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      font-weight: 650;
+      cursor: pointer;
+      transition: background .18s var(--ease), border-color .18s var(--ease), color .18s var(--ease), transform .18s var(--ease);
+    }
+
+    .quiet-btn {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+    }
+
+    .quiet-btn:hover { color: var(--ink); background: var(--sheet-soft); }
+
+    .outline-btn {
+      border: 1px solid var(--line-strong);
+      background: var(--sheet);
+      color: var(--ink-soft);
+    }
+
+    .outline-btn:hover { border-color: var(--brown); color: var(--brown-deep); }
+
+    .primary-btn {
+      border: 1px solid var(--brown);
+      background: var(--brown);
+      color: #fffaf2;
+      box-shadow: 0 5px 14px rgba(105, 66, 34, .14);
+    }
+
+    .primary-btn:hover {
+      border-color: var(--brown-deep);
+      background: var(--brown-deep);
+      transform: translateY(-1px);
+    }
+
+    .primary-btn:active { transform: translateY(0); }
+
+    .primary-btn:disabled { opacity: .66; cursor: wait; transform: none; }
+
+    .primary-btn svg, .outline-btn svg, .quiet-btn svg {
+      width: 14px;
+      height: 14px;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .sheet-main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 232px;
+      min-height: 552px;
+    }
+
+    .sheet-form {
+      min-width: 0;
+      padding: 26px 32px 0 86px;
+    }
+
+    .sheet-margin {
+      padding: 28px 24px 26px 20px;
+      border-left: 1px solid var(--line);
+      background:
+        linear-gradient(180deg, rgba(250, 246, 236, .72), rgba(255, 253, 247, .5)),
+        repeating-linear-gradient(180deg, transparent 0 30px, rgba(134, 85, 47, .045) 30px 31px);
+    }
+
+    .field-label {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 750;
+    }
+
+    .field-label small {
+      color: var(--faint);
+      font-size: 9.5px;
+      font-weight: 500;
+    }
+
+    .idea {
+      width: 100%;
+      min-height: 92px;
+      padding: 0 0 11px;
+      border: 0;
+      border-bottom: 1px solid var(--line-strong);
+      border-radius: 0;
+      background:
+        repeating-linear-gradient(180deg, transparent 0 30px, rgba(134, 85, 47, .09) 30px 31px);
+      color: var(--ink);
+      font-family: var(--display);
+      font-size: 17px;
+      line-height: 31px;
+      resize: vertical;
+      transition: border-color .18s var(--ease);
+    }
+
+    .idea::placeholder { color: var(--faint); }
+    .idea:hover { border-bottom-color: color-mix(in srgb, var(--brown) 34%, var(--line-strong)); }
+    .idea:focus { border-bottom-color: var(--brown); outline: none; }
+
+    .idea-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 8px;
+      color: var(--faint);
+      font-size: 9.5px;
+    }
+
+    .idea-foot kbd {
+      padding: 2px 5px;
+      border: 1px solid var(--line);
+      border-bottom-color: var(--line-strong);
+      border-radius: 4px;
+      background: var(--sheet-soft);
+      color: var(--muted);
+      font: inherit;
+    }
+
+    .meta {
+      margin-top: 22px;
+      padding-top: 2px;
+    }
+
+    .meta-row {
+      display: grid;
+      grid-template-columns: 54px minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+      min-height: 42px;
+      padding: 8px 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .meta-row:last-child { border-bottom: 1px solid var(--line); }
+
+    .meta-name {
+      padding-top: 6px;
+      color: var(--muted);
+      font-size: 10.5px;
+    }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .chip {
+      min-height: 29px;
+      padding: 3px 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--ink-soft);
+      font-size: 10.5px;
+      cursor: pointer;
+      transition: color .16s var(--ease), background .16s var(--ease), border-color .16s var(--ease);
+    }
+
+    .chip:hover {
+      border-color: var(--line-strong);
+      background: var(--sheet-soft);
+      color: var(--ink);
+    }
+
+    .chip[aria-pressed="true"] {
+      border-color: color-mix(in srgb, var(--brown) 52%, var(--line));
+      background: var(--brown-soft);
+      color: var(--brown-deep);
+      font-weight: 700;
+    }
+
+    .chip.more {
+      border-style: dashed;
+      color: var(--muted);
+    }
+
+    .more-chips { display: none; margin-top: 7px; }
+    .more-chips.open { display: flex; }
+
+    .style-head {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 14px;
+      margin-top: 25px;
+    }
+
+    .style-head h2 {
+      margin: 0;
+      font-family: var(--display);
+      font-size: 17px;
+      font-weight: 850;
+    }
+
+    .style-head p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 10.5px;
+      line-height: 1.55;
+    }
+
+    .text-link {
+      flex: none;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--brown);
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .text-link:hover { color: var(--brown-deep); text-decoration: underline; text-underline-offset: 3px; }
+
+    .style-plates {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .style-plate {
+      position: relative;
+      min-height: 112px;
+      overflow: hidden;
+      padding: 13px 13px 12px;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: rgba(250, 246, 236, .38);
+      text-align: left;
+      cursor: pointer;
+      transition: background .18s var(--ease), border-color .18s var(--ease), transform .18s var(--ease);
+    }
+
+    .style-plate:hover {
+      border-color: var(--line-strong);
+      background: var(--sheet-soft);
+      transform: translateY(-2px);
+    }
+
+    .style-plate[aria-pressed="true"] {
+      border-color: var(--brown);
+      background: var(--brown-faint);
+      transform: none;
+    }
+
+    .style-plate .glyph {
+      position: absolute;
+      right: 8px;
+      bottom: -9px;
+      color: rgba(134, 85, 47, .10);
+      font-family: var(--display);
+      font-size: 67px;
+      font-weight: 900;
+      line-height: 1;
+      pointer-events: none;
+    }
+
+    .style-plate .index {
+      color: var(--brown);
+      font-family: var(--display);
+      font-size: 9.5px;
+      font-weight: 800;
+      letter-spacing: .08em;
+    }
+
+    .style-plate strong {
+      position: relative;
+      display: block;
+      margin-top: 8px;
+      color: var(--ink);
+      font-family: var(--display);
+      font-size: 13.5px;
+      font-weight: 850;
+      line-height: 1.45;
+    }
+
+    .style-plate p {
+      position: relative;
+      max-width: 184px;
+      margin: 5px 0 0;
+      color: var(--ink-soft);
+      font-size: 10px;
+      line-height: 1.6;
+    }
+
+    .style-plate .meta-line {
+      position: relative;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 8px;
+      color: var(--faint);
+      font-size: 9px;
+    }
+
+    .style-plate .meta-line span + span::before {
+      content: "·";
+      padding-right: 5px;
+    }
+
+    .selected-line {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: 9px;
+      color: var(--muted);
+      font-size: 9.5px;
+    }
+
+    .selected-line b { color: var(--brown-deep); font-weight: 700; }
+
+    .more-settings {
+      margin-top: 18px;
+      border-top: 1px solid var(--line);
+    }
+
+    .more-settings summary {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 12px 0 2px;
+      color: var(--muted);
+      font-size: 10.5px;
+      cursor: pointer;
+      list-style: none;
+    }
+
+    .more-settings summary::-webkit-details-marker { display: none; }
+
+    .more-settings summary svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      transition: transform .18s var(--ease);
+    }
+
+    .more-settings[open] summary svg { transform: rotate(180deg); }
+
+    .extra-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+      padding: 10px 0 4px;
+    }
+
+    .input-wrap {
+      display: grid;
+      gap: 5px;
+      color: var(--muted);
+      font-size: 9.5px;
+    }
+
+    .input-wrap input {
+      width: 100%;
+      min-height: 32px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      background: var(--sheet);
+      color: var(--ink);
+      font-size: 11px;
+    }
+
+    .input-wrap input::placeholder { color: var(--faint); }
+
+    .route-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 11px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .route-head h2 {
+      margin: 0;
+      font-family: var(--display);
+      font-size: 14px;
+      font-weight: 850;
+    }
+
+    .route-head span {
+      color: var(--faint);
+      font-size: 9px;
+      letter-spacing: .1em;
+    }
+
+    .route-list {
+      display: grid;
+      gap: 0;
+      margin: 7px 0 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .route-item {
+      display: grid;
+      grid-template-columns: 25px minmax(0, 1fr);
+      gap: 8px;
+      padding: 8px 0;
+    }
+
+    .route-item .n {
+      color: var(--faint);
+      font-family: var(--display);
+      font-size: 10px;
+      font-weight: 800;
+    }
+
+    .route-item.active .n { color: var(--brown); }
+    .route-item b { display: block; color: var(--ink-soft); font-size: 10.5px; font-weight: 650; line-height: 1.4; }
+    .route-item.active b { color: var(--ink); }
+    .route-item small { display: block; margin-top: 2px; color: var(--faint); font-size: 9px; line-height: 1.4; }
+
+    .route-note {
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px dashed var(--line-strong);
+      color: var(--muted);
+      font-size: 9.5px;
+      line-height: 1.7;
+    }
+
+    .route-note b { color: var(--brown-deep); }
+
+    .sheet-foot {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 22px;
+      padding: 19px 32px 22px 86px;
+      border-top: 1px solid var(--line);
+      background: rgba(250, 246, 236, .54);
+    }
+
+    .scale {
+      display: grid;
+      gap: 7px;
+    }
+
+    .scale-label {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 650;
+    }
+
+    .scale-label svg {
+      width: 14px;
+      height: 14px;
+      stroke: var(--brown);
+      stroke-width: 1.7;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .scale-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .select-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 31px;
+      padding: 0 9px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--sheet);
+      color: var(--muted);
+      font-size: 10px;
+    }
+
+    .select-wrap select {
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--ink);
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .total {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      margin-left: 8px;
+      color: var(--muted);
+      font-size: 10px;
+    }
+
+    .total b {
+      color: var(--brown);
+      font-family: var(--display);
+      font-size: 20px;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .foot-actions { display: flex; align-items: center; gap: 9px; }
+
+    .recent {
+      margin: 22px 3px 0;
+    }
+
+    .recent-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+
+    .recent-head h2 {
+      margin: 0;
+      font-family: var(--display);
+      font-size: 15px;
+      font-weight: 850;
+    }
+
+    .recent-head span { color: var(--faint); font-size: 9.5px; }
+
+    .recent-table {
+      border-top: 1px solid var(--line);
+    }
+
+    .recent-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 100px 64px;
+      gap: 16px;
+      align-items: center;
+      padding: 12px 2px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .recent-name { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .spine { width: 5px; height: 27px; border-radius: 1px; background: var(--brown-soft); border: 1px solid rgba(134, 85, 47, .18); }
+    .recent-name b { display: block; overflow: hidden; color: var(--ink-soft); font-family: var(--display); font-size: 11.5px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
+    .recent-name small { display: block; margin-top: 2px; color: var(--faint); font-size: 9px; }
+    .recent-state, .recent-time { color: var(--faint); font-size: 9.5px; }
+    .recent-open { justify-self: end; border: 0; background: transparent; color: var(--brown); font-size: 10px; cursor: pointer; }
+    .recent-open:hover { color: var(--brown-deep); }
+
+    /* ── Modal ─────────────────────────────────────── */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: none;
+      place-items: center;
+      padding: 24px;
+      background: rgba(41, 34, 25, .36);
+      backdrop-filter: blur(5px);
+    }
+
+    .overlay.open { display: grid; }
+
+    .modal-sheet {
+      width: min(940px, 100%);
+      max-height: min(850px, calc(100vh - 48px));
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      background: var(--sheet);
+      box-shadow: 0 30px 90px rgba(41, 34, 25, .28);
+      animation: modal-in .26s var(--ease) both;
+    }
+
+    @keyframes modal-in {
+      from { opacity: 0; transform: translateY(10px) scale(.99); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 18px 24px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .step-stamp {
+      flex: none;
+      color: var(--brown);
+      font-family: var(--display);
+      font-size: 9.5px;
+      font-weight: 800;
+      letter-spacing: .09em;
+    }
+
+    .modal-head h2 {
+      margin: 0;
+      font-family: var(--display);
+      font-size: 23px;
+      font-weight: 900;
+      line-height: 1.25;
+    }
+
+    .modal-head p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 10.5px;
+    }
+
+    .modal-head-spacer { flex: 1; }
+
+    .icon-btn {
+      width: 30px;
+      height: 30px;
+      display: grid;
+      place-items: center;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    .icon-btn:hover { border-color: var(--line); background: var(--sheet-soft); color: var(--ink); }
+
+    .icon-btn svg {
+      width: 15px;
+      height: 15px;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .modal-body {
+      min-height: 0;
+      overflow: auto;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 220px;
+    }
+
+    .modal-form {
+      min-width: 0;
+      padding: 22px 26px 26px 54px;
+    }
+
+    .modal-form .idea { min-height: 82px; font-size: 15px; }
+    .modal-form .meta { margin-top: 18px; }
+    .modal-form .meta-row { grid-template-columns: 50px minmax(0, 1fr); }
+    .modal-form .style-plates { gap: 7px; }
+    .modal-form .style-plate { min-height: 99px; padding: 10px; }
+    .modal-form .style-plate strong { font-size: 12px; }
+    .modal-form .style-plate p { font-size: 9.5px; }
+    .modal-form .style-plate .glyph { font-size: 55px; }
+
+    .modal-aside {
+      padding: 22px 18px;
+      border-left: 1px solid var(--line);
+      background:
+        linear-gradient(180deg, rgba(250, 246, 236, .68), rgba(255, 253, 247, .5)),
+        repeating-linear-gradient(180deg, transparent 0 28px, rgba(134, 85, 47, .045) 28px 29px);
+    }
+
+    .modal-aside h3 {
+      margin: 0;
+      font-family: var(--display);
+      font-size: 13px;
+      font-weight: 850;
+    }
+
+    .modal-aside > p {
+      margin: 5px 0 0;
+      color: var(--muted);
+      font-size: 9.5px;
+      line-height: 1.65;
+    }
+
+    .deliverables {
+      margin: 14px 0 0;
+      padding: 0;
+      list-style: none;
+      border-top: 1px solid var(--line);
+    }
+
+    .deliverables li {
+      display: grid;
+      grid-template-columns: 15px minmax(0, 1fr);
+      gap: 7px;
+      padding: 9px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .deliverables svg {
+      width: 14px;
+      height: 14px;
+      margin-top: 1px;
+      stroke: var(--brown);
+      stroke-width: 1.7;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .deliverables b { display: block; color: var(--ink-soft); font-size: 10px; font-weight: 650; }
+    .deliverables small { display: block; margin-top: 2px; color: var(--faint); font-size: 8.8px; line-height: 1.45; }
+    .aside-note { margin-top: 15px; padding-top: 11px; border-top: 1px dashed var(--line-strong); color: var(--ink-soft); font-size: 9.5px; line-height: 1.7; }
+    .aside-note b { color: var(--brown-deep); }
+
+    .modal-foot {
+      display: flex;
+      align-items: end;
+      gap: 14px;
+      padding: 15px 24px;
+      border-top: 1px solid var(--line);
+      background: rgba(250, 246, 236, .56);
+    }
+
+    .modal-foot .scale { flex: 1; }
+    .modal-foot .foot-actions { flex: none; }
+
+    /* ── Style library ─────────────────────────────── */
+    .library-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      display: none;
+      justify-content: flex-end;
+      background: rgba(41, 34, 25, .22);
+      backdrop-filter: blur(2px);
+    }
+
+    .library-layer.open { display: flex; }
+
+    .library {
+      width: min(470px, 94vw);
+      height: 100%;
+      overflow: auto;
+      padding: 24px 22px;
+      overflow-y: auto;
+      border-left: 1px solid var(--line-strong);
+      background: var(--sheet);
+      box-shadow: -24px 0 70px rgba(41, 34, 25, .17);
+      animation: drawer-in .25s var(--ease) both;
+    }
+
+    @keyframes drawer-in {
+      from { opacity: .7; transform: translateX(18px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    .library-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 11px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .library-head h2 {
+      margin: 0;
+      font-family: var(--display);
+      font-size: 21px;
+      font-weight: 900;
+    }
+
+    .library-head p {
+      margin: 5px 0 0;
+      color: var(--muted);
+      font-size: 9.5px;
+      line-height: 1.6;
+    }
+
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 14px 0;
+    }
+
+    .filter {
+      min-height: 27px;
+      padding: 2px 9px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 9.5px;
+      cursor: pointer;
+    }
+
+    .filter.active {
+      border-color: color-mix(in srgb, var(--brown) 48%, var(--line));
+      background: var(--brown-soft);
+      color: var(--brown-deep);
+    }
+
+    .library-list { border-top: 1px solid var(--line); }
+
+    .library-row {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 30px minmax(0, 1fr) 18px;
+      gap: 10px;
+      align-items: start;
+      padding: 13px 2px;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .library-row:hover { background: var(--sheet-soft); }
+    .library-row.selected { background: var(--brown-faint); }
+
+    .row-glyph {
+      width: 28px;
+      height: 28px;
+      display: grid;
+      place-items: center;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: var(--sheet);
+      color: var(--brown);
+      font-family: var(--display);
+      font-size: 14px;
+      font-weight: 850;
+    }
+
+    .row-copy strong {
+      display: block;
+      color: var(--ink);
+      font-family: var(--display);
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    .row-copy p {
+      margin: 3px 0 0;
+      color: var(--muted);
+      font-size: 9.5px;
+      line-height: 1.55;
+    }
+
+    .row-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 5px;
+      color: var(--faint);
+      font-size: 8.8px;
+    }
+
+    .row-meta span + span::before { content: "·"; padding-right: 4px; }
+
+    .radio {
+      width: 14px;
+      height: 14px;
+      margin-top: 6px;
+      border: 1px solid var(--line-strong);
+      border-radius: 50%;
+    }
+
+    .library-row.selected .radio { border: 4px solid var(--brown); }
+
+    .library-foot {
+      position: sticky;
+      bottom: -24px;
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin: 16px -22px -24px;
+      padding: 13px 22px;
+      border-top: 1px solid var(--line);
+      background: rgba(250, 246, 236, .92);
+      backdrop-filter: blur(8px);
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      z-index: 80;
+      transform: translate(-50%, 12px);
+      padding: 9px 13px;
+      border: 1px solid var(--line-strong);
+      border-radius: 6px;
+      background: var(--ink);
+      color: var(--sheet);
+      box-shadow: 0 10px 30px rgba(41, 34, 25, .18);
+      font-size: 10.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .2s var(--ease), transform .2s var(--ease);
+    }
+
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    @media (max-width: 980px) {
+      .page { width: min(880px, calc(100% - 36px)); }
+      .sheet-main { grid-template-columns: minmax(0, 1fr); }
+      .sheet-margin { display: none; }
+      .sheet-form { padding-right: 32px; }
+    }
+
+    @media (max-width: 760px) {
+      .topbar { height: 56px; padding: 0 16px; gap: 10px; }
+      .brand { min-width: auto; }
+      .brand-sub, .top-nav, .top-status { display: none; }
+      .page { width: calc(100% - 22px); padding-top: 18px; }
+      .page-rail { margin-left: 2px; }
+      .sheet::before { left: 30px; }
+      .sheet-head { grid-template-columns: 42px minmax(0, 1fr) auto; gap: 12px; padding: 19px 16px 17px 42px; }
+      .folio { padding-top: 2px; font-size: 8.5px; }
+      .sheet-title h1 { font-size: 26px; }
+      .sheet-title p { font-size: 10.5px; }
+      .sheet-head .quiet-btn { font-size: 0; padding: 0 8px; }
+      .sheet-head .quiet-btn svg { width: 15px; height: 15px; }
+      .sheet-form { padding: 20px 18px 0 42px; }
+      .meta-row { grid-template-columns: 1fr; gap: 5px; }
+      .meta-name { padding-top: 0; }
+      .style-head { align-items: start; flex-direction: column; gap: 5px; }
+      .style-plates { grid-template-columns: 1fr; }
+      .style-plate { min-height: 96px; }
+      .extra-grid { grid-template-columns: 1fr; }
+      .sheet-foot { align-items: stretch; flex-direction: column; padding: 15px 18px 18px 42px; }
+      .scale-row { align-items: flex-start; }
+      .total { margin-left: 0; }
+      .foot-actions { justify-content: flex-end; }
+      .recent-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+      .recent-state { display: none; }
+      .modal-sheet { max-height: 100vh; height: 100vh; border: 0; border-radius: 0; }
+      .overlay { padding: 0; }
+      .modal-head { padding: 15px 16px; }
+      .modal-head h2 { font-size: 21px; }
+      .modal-body { grid-template-columns: 1fr; }
+      .modal-aside { display: none; }
+      .modal-form { padding: 18px 18px 22px 40px; }
+      .modal-foot { align-items: stretch; flex-direction: column; padding: 13px 16px 15px; }
+      .modal-foot .foot-actions { justify-content: flex-end; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#">
+      <span class="seal" aria-hidden="true">懒</span>
+      <span>
+        <span class="brand-name">懒人写作</span>
+        <span class="brand-sub">WRITING WORKBENCH</span>
+      </span>
+    </a>
+    <nav class="top-nav" aria-label="主导航">
+      <button class="active" type="button">写作台</button>
+      <button type="button">我的作品</button>
+      <button type="button">文风库</button>
+      <button type="button">拆书分析</button>
+    </nav>
+    <div class="top-spacer"></div>
+    <span class="top-status"><span class="dot"></span>本地自动保存</span>
+    <button class="top-link" type="button" onclick="openModal()">新建作品</button>
+  </header>
+
+  <main class="page">
+    <div class="page-rail"><span>写作台</span><i></i><span class="current">新建作品</span></div>
+
+    <section class="sheet" aria-label="新建作品">
+      <header class="sheet-head">
+        <div class="folio">NO. 001<span>立项单</span></div>
+        <div class="sheet-title">
+          <h1>这本书，想写什么？</h1>
+          <p>先把方向、文风和规模定下来，懒懒再按步骤把整本书接下去。</p>
+        </div>
+        <button class="quiet-btn" type="button" onclick="showToast('已保存到本地草稿')">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h12l2 2v14H5z"/><path d="M8 4v6h8V4M8 20v-6h8v6"/></svg>
+          保存草稿
+        </button>
+      </header>
+
+      <div class="sheet-main">
+        <div class="sheet-form">
+          <label>
+            <span class="field-label">一句话，先把你最想写的画面放进来 <small>不必写完整大纲</small></span>
+            <textarea class="idea" id="ideaInput" placeholder="比如：一个被逐出师门的废柴，靠听见死人遗言重新杀回宗门……"></textarea>
+            <span class="idea-foot"><span>可以只写一个冲突、一个人物，或者一句“如果……会怎样”。</span><span><kbd>⌘</kbd> + <kbd>Enter</kbd> 继续</span></span>
+          </label>
+
+          <div class="meta">
+            <div class="meta-row">
+              <span class="meta-name">篇幅</span>
+              <div class="chips" data-group="length">
+                <button class="chip" type="button" data-value="短篇">短篇</button>
+                <button class="chip" type="button" data-value="长篇" aria-pressed="true">长篇</button>
+                <button class="chip" type="button" data-value="短剧">短剧</button>
+              </div>
+            </div>
+            <div class="meta-row">
+              <span class="meta-name">读者</span>
+              <div class="chips" data-group="audience">
+                <button class="chip" type="button" data-value="男频" aria-pressed="true">男频</button>
+                <button class="chip" type="button" data-value="女频">女频</button>
+                <button class="chip" type="button" data-value="全频">全频</button>
+              </div>
+            </div>
+            <div class="meta-row">
+              <span class="meta-name">视角</span>
+              <div class="chips" data-group="pov">
+                <button class="chip" type="button" data-value="第三人称" aria-pressed="true">第三人称</button>
+                <button class="chip" type="button" data-value="第一人称">第一人称</button>
+              </div>
+            </div>
+            <div class="meta-row">
+              <span class="meta-name">题材</span>
+              <div class="chips" data-group="genre">
+                <button class="chip" type="button" data-value="玄幻" aria-pressed="true">玄幻</button>
+                <button class="chip" type="button" data-value="都市">都市</button>
+                <button class="chip" type="button" data-value="言情">言情</button>
+                <button class="chip" type="button" data-value="悬疑">悬疑</button>
+                <button class="chip" type="button" data-value="科幻">科幻</button>
+                <button class="chip more" type="button" onclick="toggleMore(this)">更多 +</button>
+                <div class="chips more-chips">
+                  <button class="chip" type="button" data-value="仙侠">仙侠</button>
+                  <button class="chip" type="button" data-value="历史">历史</button>
+                  <button class="chip" type="button" data-value="游戏">游戏</button>
+                  <button class="chip" type="button" data-value="武侠">武侠</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="style-head">
+            <div>
+              <h2>选一个写法，不是选一个形容词</h2>
+              <p>模板会进入大纲节奏、正文写法和后面的检查。</p>
+            </div>
+            <button class="text-link" type="button" onclick="openLibrary()">查看全部 24 个 →</button>
+          </div>
+
+          <div class="style-plates" data-group="style">
+            <button class="style-plate" type="button" data-value="番茄网文·快节奏" aria-pressed="true">
+              <span class="index">01 / FAST</span>
+              <span class="glyph">快</span>
+              <strong>番茄网文·快节奏</strong>
+              <p>对话主导，打脸四拍，章章推进。</p>
+              <span class="meta-line"><span>男频</span><span>长篇</span><span>免费平台</span></span>
+            </button>
+            <button class="style-plate" type="button" data-value="玄幻·热血升级">
+              <span class="index">02 / RISE</span>
+              <span class="glyph">热</span>
+              <strong>玄幻·热血升级</strong>
+              <p>力量可视化，越级有解释，换地图换规则。</p>
+              <span class="meta-line"><span>玄幻</span><span>升级流</span><span>男频</span></span>
+            </button>
+            <button class="style-plate" type="button" data-value="文学向·留白克制">
+              <span class="index">03 / REST</span>
+              <span class="glyph">留</span>
+              <strong>文学向·留白克制</strong>
+              <p>潜台词藏在动作和物件里，不替读者总结。</p>
+              <span class="meta-line"><span>文学</span><span>短篇</span><span>克制</span></span>
+            </button>
+          </div>
+          <div class="selected-line">已选：<b id="selectedStyle">番茄网文·快节奏</b><span>·</span><span>后续可以修改，但已写章节不会自动重写</span></div>
+
+          <details class="more-settings">
+            <summary>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              补充书名、主角、金手指、参考作品
+            </summary>
+            <div class="extra-grid">
+              <label class="input-wrap">书名（可留空）<input type="text" placeholder="让懒懒先起几个" /></label>
+              <label class="input-wrap">主角（可留空）<input type="text" placeholder="名字 + 当下处境" /></label>
+              <label class="input-wrap">金手指（可留空）<input type="text" placeholder="机制、限制、代价" /></label>
+              <label class="input-wrap">参考作品（可留空）<input type="text" placeholder="只学结构，不搬人物" /></label>
+            </div>
+          </details>
+        </div>
+
+        <aside class="sheet-margin" aria-label="完整工作流">
+          <div class="route-head"><h2>这本书会怎么走</h2><span>WORKFLOW</span></div>
+          <ol class="route-list">
+            <li class="route-item active"><span class="n">01</span><div><b>立项</b><small>方向、文风、规模</small></div></li>
+            <li class="route-item"><span class="n">02</span><div><b>故事圣经</b><small>人物、规则、伏笔</small></div></li>
+            <li class="route-item"><span class="n">03</span><div><b>卷章大纲</b><small>先看清楚前十章</small></div></li>
+            <li class="route-item"><span class="n">04</span><div><b>单章节拍</b><small>场景、冲突、钩子</small></div></li>
+            <li class="route-item"><span class="n">05</span><div><b>正文</b><small>按文风契约落笔</small></div></li>
+            <li class="route-item"><span class="n">06</span><div><b>检查与修订</b><small>问题带原文引用</small></div></li>
+            <li class="route-item"><span class="n">07</span><div><b>入库与下一章</b><small>记忆、伏笔、继续</small></div></li>
+          </ol>
+          <div class="route-note"><b>文风不是一次性选项。</b><br>它会进入规划、正文和检查。换了模板，后续章节跟着变。</div>
+        </aside>
+      </div>
+
+      <footer class="sheet-foot">
+        <div class="scale">
+          <div class="scale-label">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 3v6M16 9v6M11 15v6"/></svg>
+            生成规模
+          </div>
+          <div class="scale-row">
+            <label class="select-wrap">每章
+              <select id="wordsSelect" aria-label="每章字数">
+                <option>1500</option><option selected>2000</option><option>3000</option>
+              </select> 字
+            </label>
+            <span>×</span>
+            <label class="select-wrap">全书
+              <select id="chapterSelect" aria-label="总章数">
+                <option>10</option><option>20</option><option selected>10</option><option>30</option>
+              </select> 章
+            </label>
+            <span class="total">约 <b id="totalWords">2 万字</b></span>
+          </div>
+        </div>
+        <div class="foot-actions">
+          <button class="outline-btn" type="button" onclick="openModal()">填写更多设定</button>
+          <button class="primary-btn" type="button" onclick="openModal()">
+            生成全书记划
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+          </button>
+        </div>
+      </footer>
+    </section>
+
+    <section class="recent" aria-label="最近作品">
+      <div class="recent-head"><h2>最近写到</h2><span>两本草稿</span></div>
+      <div class="recent-table">
+        <div class="recent-row">
+          <div class="recent-name"><span class="spine"></span><div><b>Codex体验稿 20261030</b><small>第 2 章 · 37 字</small></div></div>
+          <span class="recent-state">3 分钟前</span>
+          <button class="recent-open" type="button" onclick="showToast('原型：这里打开写作页')">继续写 →</button>
+        </div>
+        <div class="recent-row">
+          <div class="recent-name"><span class="spine"></span><div><b>从废柴到执剑人</b><small>大纲已生成 · 未开始</small></div></div>
+          <span class="recent-state">昨天</span>
+          <button class="recent-open" type="button" onclick="showToast('原型：这里打开写作页')">查看 →</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="overlay" id="modalLayer" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-sheet">
+      <header class="modal-head">
+        <span class="step-stamp">01 / 立项</span>
+        <div><h2 id="modalTitle">说说你的想法</h2><p>先定方向，再生成全书记划。</p></div>
+        <span class="modal-head-spacer"></span>
+        <button class="icon-btn" type="button" aria-label="关闭" onclick="closeModal()">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+
+      <div class="modal-body">
+        <div class="modal-form">
+          <label>
+            <span class="field-label">你最想看的那一幕是什么？ <small>一句话也可以</small></span>
+            <textarea class="idea" id="modalIdeaInput" placeholder="比如：她被所有人当成废物，直到死人开始开口说话……"></textarea>
+            <span class="idea-foot"><span>写画面、冲突、人物关系，或者一句“如果……”。</span><span>不写也能用推荐方向</span></span>
+          </label>
+
+          <div class="meta">
+            <div class="meta-row">
+              <span class="meta-name">篇幅</span>
+              <div class="chips" data-group="m-length">
+                <button class="chip" type="button" data-value="短篇">短篇</button>
+                <button class="chip" type="button" data-value="长篇" aria-pressed="true">长篇</button>
+                <button class="chip" type="button" data-value="短剧">短剧</button>
+              </div>
+            </div>
+            <div class="meta-row">
+              <span class="meta-name">读者</span>
+              <div class="chips" data-group="m-audience">
+                <button class="chip" type="button" data-value="男频" aria-pressed="true">男频</button>
+                <button class="chip" type="button" data-value="女频">女频</button>
+                <button class="chip" type="button" data-value="全频">全频</button>
+              </div>
+            </div>
+            <div class="meta-row">
+              <span class="meta-name">视角</span>
+              <div class="chips" data-group="m-pov">
+                <button class="chip" type="button" data-value="第三人称" aria-pressed="true">第三人称</button>
+                <button class="chip" type="button" data-value="第一人称">第一人称</button>
+              </div>
+            </div>
+            <div class="meta-row">
+              <span class="meta-name">题材</span>
+              <div class="chips" data-group="m-genre">
+                <button class="chip" type="button" data-value="玄幻" aria-pressed="true">玄幻</button>
+                <button class="chip" type="button" data-value="都市">都市</button>
+                <button class="chip" type="button" data-value="言情">言情</button>
+                <button class="chip" type="button" data-value="悬疑">悬疑</button>
+                <button class="chip" type="button" data-value="科幻">科幻</button>
+                <button class="chip more" type="button" onclick="toggleMore(this)">更多 +</button>
+                <div class="chips more-chips">
+                  <button class="chip" type="button" data-value="仙侠">仙侠</button>
+                  <button class="chip" type="button" data-value="历史">历史</button>
+                  <button class="chip" type="button" data-value="游戏">游戏</button>
+                  <button class="chip" type="button" data-value="武侠">武侠</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="style-head">
+            <div><h2>文风模板</h2><p>选一种具体写法，不是选一个气氛词。</p></div>
+            <button class="text-link" type="button" onclick="openLibrary()">全部 24 个 →</button>
+          </div>
+          <div class="style-plates" data-group="m-style">
+            <button class="style-plate" type="button" data-value="番茄网文·快节奏" aria-pressed="true">
+              <span class="index">01 / FAST</span><span class="glyph">快</span><strong>番茄网文·快节奏</strong><p>对话主导，打脸四拍。</p><span class="meta-line"><span>男频</span><span>长篇</span></span>
+            </button>
+            <button class="style-plate" type="button" data-value="玄幻·热血升级">
+              <span class="index">02 / RISE</span><span class="glyph">热</span><strong>玄幻·热血升级</strong><p>越级有解释，换地图换规则。</p><span class="meta-line"><span>玄幻</span><span>升级流</span></span>
+            </button>
+            <button class="style-plate" type="button" data-value="文学向·留白克制">
+              <span class="index">03 / REST</span><span class="glyph">留</span><strong>文学向·留白克制</strong><p>潜台词藏在动作里。</p><span class="meta-line"><span>文学</span><span>短篇</span></span>
+            </button>
+          </div>
+          <div class="selected-line">已选：<b id="modalSelectedStyle">番茄网文·快节奏</b><span>·</span><span>会进入规划、正文和检查</span></div>
+
+          <details class="more-settings">
+            <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>补充书名、主角、金手指、参考作品</summary>
+            <div class="extra-grid">
+              <label class="input-wrap">书名（可留空）<input type="text" placeholder="让懒懒先起几个" /></label>
+              <label class="input-wrap">主角（可留空）<input type="text" placeholder="名字 + 当下处境" /></label>
+              <label class="input-wrap">金手指（可留空）<input type="text" placeholder="机制、限制、代价" /></label>
+              <label class="input-wrap">参考作品（可留空）<input type="text" placeholder="只学结构，不搬人物" /></label>
+            </div>
+          </details>
+        </div>
+
+        <aside class="modal-aside">
+          <h3>这次会产出</h3>
+          <p>先把地基打稳，再开始写正文。</p>
+          <ul class="deliverables">
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h6"/></svg><div><b>一句话概要</b><small>确认这本书到底讲什么</small></div></li>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5V5a1 1 0 0 1 1-1h6l2 2h6a1 1 0 0 1 1 1v12.5"/><path d="M4 19.5A1.5 1.5 0 0 0 5.5 21H20"/></svg><div><b>故事圣经</b><small>人物、规则、冲突、伏笔</small></div></li>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><div><b>前 10 章大纲</b><small>方向、冲突、章末钩子</small></div></li>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18"/><path d="m7 7 10 10M17 7 7 17"/></svg><div><b>文风契约</b><small>进入规划、正文和检查</small></div></li>
+          </ul>
+          <div class="aside-note"><b>懒懒建议</b><br>先选“番茄网文·快节奏”。如果后面想改成文学向，写作页可以换，但不会悄悄重写已经完成的章节。</div>
+        </aside>
+      </div>
+
+      <footer class="modal-foot">
+        <div class="scale">
+          <div class="scale-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 3v6M16 9v6M11 15v6"/></svg>生成规模</div>
+          <div class="scale-row">
+            <label class="select-wrap">每章
+              <select id="modalWordsSelect" aria-label="每章字数"><option>1500</option><option selected>2000</option><option>3000</option></select> 字
+            </label>
+            <span>×</span>
+            <label class="select-wrap">全书
+              <select id="modalChapterSelect" aria-label="总章数"><option>10</option><option>20</option><option selected>10</option><option>30</option></select> 章
+            </label>
+            <span class="total">约 <b id="modalTotalWords">2 万字</b></span>
+          </div>
+        </div>
+        <div class="foot-actions">
+          <button class="outline-btn" type="button" onclick="showToast('已保存到草稿箱')">保存草稿</button>
+          <button class="primary-btn" type="button" onclick="fakeGenerate(this)">生成全书记划<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg></button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="library-layer" id="libraryLayer" aria-hidden="true">
+    <aside class="library" role="dialog" aria-modal="true" aria-labelledby="libraryTitle">
+      <header class="library-head">
+        <div><h2 id="libraryTitle">文风模板</h2><p>24 个写法模板。选中一个，它会跟着这本书走到完稿。</p></div>
+        <span class="modal-head-spacer"></span>
+        <button class="icon-btn" type="button" aria-label="关闭文风库" onclick="closeLibrary()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </header>
+      <div class="filters">
+        <button class="filter active" type="button">全部 24</button>
+        <button class="filter" type="button">男频</button>
+        <button class="filter" type="button">女频</button>
+        <button class="filter" type="button">短篇</button>
+        <button class="filter" type="button">长篇</button>
+      </div>
+      <div class="library-list">
+        <button class="library-row selected" type="button" onclick="pickStyle('番茄网文·快节奏', this)">
+          <span class="row-glyph">快</span><span class="row-copy"><strong>番茄网文·快节奏</strong><p>对话主导、打脸四拍、爽点轮换，适合免费平台长篇连载。</p><span class="row-meta"><span>男频</span><span>长篇</span><span>番茄</span></span></span><span class="radio"></span>
+        </button>
+        <button class="library-row" type="button" onclick="pickStyle('女频古言·典雅细腻', this)">
+          <span class="row-glyph">雅</span><span class="row-copy"><strong>女频古言·典雅细腻</strong><p>以景衬情、感官代心理、对话贴合身份的古言写法。</p><span class="row-meta"><span>女频</span><span>古言</span><span>细腻</span></span></span><span class="radio"></span>
+        </button>
+        <button class="library-row" type="button" onclick="pickStyle('文学向·留白克制', this)">
+          <span class="row-glyph">留</span><span class="row-copy"><strong>文学向·留白克制</strong><p>潜台词藏在动作与物件里，结尾留白，不替读者总结。</p><span class="row-meta"><span>文学</span><span>短篇</span><span>征文</span></span></span><span class="radio"></span>
+        </button>
+        <button class="library-row" type="button" onclick="pickStyle('玄幻·热血升级', this)">
+          <span class="row-glyph">热</span><span class="row-copy"><strong>玄幻·热血升级</strong><p>力量体系可视化，越级有机制解释，换地图换规则。</p><span class="row-meta"><span>玄幻</span><span>男频</span><span>升级流</span></span></span><span class="radio"></span>
+        </button>
+        <button class="library-row" type="button" onclick="pickStyle('仙侠·古典修真', this)">
+          <span class="row-glyph">仙</span><span class="row-copy"><strong>仙侠·古典修真</strong><p>半文半白，讲心境机缘与因果心魔，克制而有锐度。</p><span class="row-meta"><span>仙侠</span><span>古典</span><span>长篇</span></span></span><span class="radio"></span>
+        </button>
+        <button class="library-row" type="button" onclick="pickStyle('悬疑·灵异推理', this)">
+          <span class="row-glyph">疑</span><span class="row-copy"><strong>悬疑·灵异推理</strong><p>线索公平埋设，恐怖靠克制，反转必须有伏笔。</p><span class="row-meta"><span>悬疑</span><span>推理</span><span>短篇</span></span></span><span class="radio"></span>
+        </button>
+        <button class="library-row" type="button" onclick="pickStyle('现代言情·甜宠', this)">
+          <span class="row-glyph">甜</span><span class="row-copy"><strong>现代言情·甜宠</strong><p>心动靠细节，误会不过夜，关系分阶段推进。</p><span class="row-meta"><span>言情</span><span>女频</span><span>甜宠</span></span></span><span class="radio"></span>
+        </button>
+        <button class="library-row" type="button" onclick="pickStyle('番茄长篇·连载爆点', this)">
+          <span class="row-glyph">爆</span><span class="row-copy"><strong>番茄长篇·连载爆点</strong><p>章章推进目标，小胜留下代价，长线伏笔可回收。</p><span class="row-meta"><span>番茄</span><span>连载</span><span>爆点</span></span></span><span class="radio"></span>
+        </button>
+      </div>
+      <footer class="library-foot">
+        <button class="outline-btn" type="button" onclick="closeLibrary()">取消</button>
+        <button class="primary-btn" type="button" onclick="applyStyle()">使用这个文风</button>
+      </footer>
+    </aside>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const modal = document.getElementById('modalLayer');
+    const library = document.getElementById('libraryLayer');
+    const toast = document.getElementById('toast');
+    let pendingStyle = '番茄网文·快节奏';
+
+    function openModal() {
+      modal.classList.add('open');
+      document.body.style.overflow = 'hidden';
+      setTimeout(() => document.getElementById('modalIdeaInput').focus(), 50);
+    }
+
+    function closeModal() {
+      modal.classList.remove('open');
+      if (!library.classList.contains('open')) document.body.style.overflow = '';
+    }
+
+    function openLibrary() {
+      pendingStyle = document.getElementById('selectedStyle').textContent;
+      library.classList.add('open');
+      library.setAttribute('aria-hidden', 'false');
+      document.body.style.overflow = 'hidden';
+    }
+
+    function closeLibrary() {
+      library.classList.remove('open');
+      library.setAttribute('aria-hidden', 'true');
+      if (!modal.classList.contains('open')) document.body.style.overflow = '';
+    }
+
+    function pickStyle(name, row) {
+      pendingStyle = name;
+      document.querySelectorAll('.library-row').forEach((item) => item.classList.remove('selected'));
+      row.classList.add('selected');
+    }
+
+    function applyStyle() {
+      document.querySelectorAll('[data-group="style"], [data-group="m-style"]').forEach((group) => {
+        group.querySelectorAll('[data-value]').forEach((button) => {
+          button.setAttribute('aria-pressed', String(button.dataset.value === pendingStyle));
+        });
+      });
+      document.getElementById('selectedStyle').textContent = pendingStyle;
+      document.getElementById('modalSelectedStyle').textContent = pendingStyle;
+      closeLibrary();
+      showToast('已应用：' + pendingStyle);
+    }
+
+    function toggleMore(button) {
+      const group = button.closest('.chips');
+      const more = group.querySelector('.more-chips');
+      more.classList.toggle('open');
+      button.textContent = more.classList.contains('open') ? '收起 −' : '更多 +';
+    }
+
+    function formatWords(value) {
+      return value >= 10000 ? (value / 10000).toFixed(value % 10000 === 0 ? 0 : 1) + ' 万字' : value.toLocaleString() + ' 字';
+    }
+
+    function updateEstimate(prefix) {
+      const words = Number(document.getElementById(prefix + 'wordsSelect').value);
+      const chapters = Number(document.getElementById(prefix + 'chapterSelect').value);
+      document.getElementById(prefix + 'totalWords').textContent = formatWords(words * chapters);
+    }
+
+    document.querySelectorAll('[data-group]').forEach((group) => {
+      group.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-value]');
+        if (!button || button.hasAttribute('onclick')) return;
+        group.querySelectorAll('[data-value]').forEach((item) => item.setAttribute('aria-pressed', 'false'));
+        button.setAttribute('aria-pressed', 'true');
+      });
+    });
+
+    document.getElementById('wordsSelect').addEventListener('change', () => updateEstimate(''));
+    document.getElementById('chapterSelect').addEventListener('change', () => updateEstimate(''));
+    document.getElementById('modalWordsSelect').addEventListener('change', () => updateEstimate('modal'));
+    document.getElementById('modalChapterSelect').addEventListener('change', () => updateEstimate('modal'));
+
+    function showToast(message) {
+      toast.textContent = message;
+      toast.classList.add('show');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+
+    function fakeGenerate(button) {
+      const original = button.innerHTML;
+      button.disabled = true;
+      button.textContent = '正在整理方向…';
+      setTimeout(() => {
+        button.disabled = false;
+        button.innerHTML = original;
+        showToast('原型：这里会进入全书记划结果页');
+      }, 1100);
+    }
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        if (library.classList.contains('open')) closeLibrary();
+        else if (modal.classList.contains('open')) closeModal();
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') openModal();
+    });
+
+    if (new URLSearchParams(location.search).get('view') === 'modal') openModal();
+    if (new URLSearchParams(location.search).get('view') === 'styles') {
+      openModal();
+      setTimeout(openLibrary, 100);
+    }
+  </script>
+</body>
+</html>

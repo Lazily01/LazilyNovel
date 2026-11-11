@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>建书访谈 v2 · 先问想法 + 选项式提问</title>
+<style>
+  :root{
+    --c-bg:#f6f2e9; --c-surface:#fffdf8; --c-surface-soft:#f4efe4; --c-border:#e2dacb;
+    --c-border-strong:#d5ccb6; --c-text:#2f2b25; --c-text-soft:#6b6255; --c-text-mute:#9a9081;
+    --c-brand:#8a5a32; --c-brand-soft:#f0e6d8; --c-brand-line:#c99b6e;
+    --shadow-pop:0 24px 60px rgb(60 45 25 / 18%);
+    --font-display:"Songti SC","Noto Serif CJK SC",STSong,serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%}
+  body{
+    background:radial-gradient(rgba(52,47,41,.05) 1px, transparent 1px) 0 0/20px 20px, #e9e2d4;
+    color:var(--c-text);
+    font:13px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;
+    display:flex;align-items:flex-start;justify-content:center;padding:26px 16px 70px;
+  }
+  .stage{width:min(1240px,100%)}
+  .stage-note{margin:0 0 14px;font-size:12px;color:#7d7466;display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+  .stage-note b{color:#4a4237}
+  .stage-note .sw{margin-left:auto;display:flex;gap:6px}
+  .stage-note .sw button{border:1px solid #cfc5b3;background:#fffdf8;color:#6b6255;border-radius:7px;padding:4px 11px;font-size:11.5px;cursor:pointer}
+  .stage-note .sw button[aria-pressed="true"]{background:#8a5a32;color:#fff;border-color:#8a5a32}
+
+  .modal{background:var(--c-surface);border-radius:16px;box-shadow:var(--shadow-pop);overflow:hidden;border:1px solid var(--c-border)}
+  .modal-head{display:flex;align-items:flex-start;gap:16px;padding:22px 26px 18px;border-bottom:1px solid var(--c-border);position:relative}
+  .panda{width:58px;height:58px;border-radius:50%;flex:0 0 auto;overflow:hidden;background:var(--c-surface-soft);display:grid;place-items:center}
+  .panda svg{width:52px;height:52px}
+  .head-txt h1{margin:0;font-family:var(--font-display);font-size:21px;font-weight:600;letter-spacing:.02em}
+  .head-txt p{margin:4px 0 0;font-size:12px;color:var(--c-text-soft)}
+  .head-step{position:absolute;right:60px;top:26px;font-size:12px;color:var(--c-text-soft)}
+  .head-close{position:absolute;right:22px;top:22px;width:28px;height:28px;border:0;background:transparent;color:var(--c-text-soft);cursor:pointer;border-radius:8px;display:grid;place-items:center}
+  .head-close:hover{background:var(--c-surface-soft)}
+
+  /* 左表 620 : 右聊 500 */
+  .body{display:grid;grid-template-columns:minmax(0,1fr) 500px;min-height:580px}
+  .left{padding:20px 22px 22px;overflow-y:auto}
+  .steps{display:flex;gap:34px;margin:0 0 20px;padding:0;list-style:none;font-size:12px;color:var(--c-text-soft)}
+  .steps li{display:flex;align-items:center;gap:7px;position:relative}
+  .steps li span{width:22px;height:22px;border:1px solid var(--c-border-strong);border-radius:50%;display:grid;place-items:center;font-size:11px;background:#fff}
+  .steps li[data-state="done"]{color:var(--c-brand)}
+  .steps li[data-state="done"] span{border-color:var(--c-brand);background:var(--c-brand-soft);color:var(--c-brand)}
+  .steps li[data-state="current"]{color:var(--c-brand);font-weight:600}
+  .steps li[data-state="current"] span{border-color:var(--c-brand);background:var(--c-brand-soft);color:var(--c-brand)}
+  .steps li + li::before{content:"";position:absolute;left:-26px;width:18px;height:1px;background:var(--c-border-strong)}
+
+  .sec{margin-bottom:17px}
+  .sec-h{display:flex;align-items:baseline;gap:8px;margin-bottom:9px}
+  .sec-h b{font-size:13px}
+  .sec-h i{font-style:normal;font-size:11px;color:var(--c-text-soft)}
+  .sec-h i[data-full="1"]{color:var(--c-brand)}
+  .tags{display:flex;flex-wrap:wrap;gap:7px}
+  .tag{border:1px solid var(--c-border);background:#fff;color:var(--c-text-soft);border-radius:999px;padding:5px 12px;font-size:12px;cursor:pointer;transition:.15s}
+  .tag:hover{border-color:var(--c-border-strong);color:var(--c-text)}
+  .tag[aria-pressed="true"]{border-color:var(--c-brand);background:var(--c-brand-soft);color:var(--c-brand);font-weight:600}
+  .hintline{margin:14px 0 0;font-size:11.5px;color:var(--c-text-mute)}
+
+  /* 右栏 */
+  .right{border-left:1px solid var(--c-border);background:#fbf8f1;display:flex;flex-direction:column;min-height:0}
+  .chat-head{padding:0;border-bottom:1px solid var(--c-border);background:var(--c-surface)}
+  .ch-top{display:flex;align-items:center;gap:8px;padding:11px 16px}
+  .ch-top .name{font-size:12.5px;font-weight:600}
+  .ch-top .badge{font-size:10.5px;color:var(--c-brand);background:var(--c-brand-soft);border-radius:999px;padding:1px 8px}
+  .ch-top .sp{flex:1}
+  .ch-top .mini{font-size:11px;color:var(--c-text-mute);border:0;background:transparent;cursor:pointer}
+  /* 阶段条 */
+  .phase{display:flex;gap:0;padding:0 16px 10px}
+  .phase .p{flex:1;display:flex;flex-direction:column;gap:4px}
+  .phase .bar{height:3px;border-radius:2px;background:var(--c-border)}
+  .phase .p[data-on="1"] .bar{background:var(--c-brand)}
+  .phase .lab{font-size:10px;color:var(--c-text-mute)}
+  .phase .p[data-on="1"] .lab{color:var(--c-brand);font-weight:600}
+
+  .chat-scroll{flex:1;overflow-y:auto;padding:14px 14px 6px;display:flex;flex-direction:column;gap:13px}
+  .msg{display:flex;gap:8px}
+  .msg .av{width:26px;height:26px;border-radius:50%;background:var(--c-surface-soft);flex:0 0 auto;display:grid;place-items:center;font-size:11px;color:var(--c-text-soft)}
+  .bubble{background:#fff;border:1px solid var(--c-border);border-radius:12px;border-top-left-radius:4px;padding:10px 13px;font-size:12.8px;line-height:1.75;color:var(--c-text);max-width:400px}
+  .msg.me{flex-direction:row-reverse}
+  .msg.me .bubble{background:var(--c-brand);color:#fff;border-color:var(--c-brand);border-radius:12px;border-top-right-radius:4px}
+  .msg.me .av{background:var(--c-brand-soft);color:var(--c-brand)}
+  .ctx-chip{display:inline-flex;align-items:center;gap:5px;margin:2px 4px 2px 0;padding:2px 8px;border-radius:999px;background:var(--c-brand-soft);color:var(--c-brand);font-size:11px}
+
+  /* ★ 选项卡片 */
+  .opts{margin:2px 0 0 34px;display:flex;flex-direction:column;gap:6px;max-width:410px}
+  .opt{
+    display:flex;align-items:flex-start;gap:9px;width:100%;text-align:left;
+    border:1px solid var(--c-border);background:#fff;border-radius:10px;
+    padding:9px 12px;font-size:12.5px;line-height:1.6;color:var(--c-text);
+    cursor:pointer;transition:.15s;font-family:inherit;
+  }
+  .opt:hover{border-color:var(--c-brand-line);background:#fffcf5}
+  .opt .k{flex:0 0 auto;width:17px;height:17px;border-radius:50%;border:1px solid var(--c-border-strong);display:grid;place-items:center;font-size:10px;color:var(--c-text-mute);margin-top:1px}
+  .opt:hover .k{border-color:var(--c-brand);color:var(--c-brand)}
+  .opt .t{flex:1;min-width:0}
+  .opt .t em{display:block;font-style:normal;font-size:11px;color:var(--c-text-mute);margin-top:2px}
+  .opt.custom{border-style:dashed;border-color:var(--c-border-strong);color:var(--c-text-soft);background:transparent}
+  .opt.custom:hover{border-style:solid;color:var(--c-brand);border-color:var(--c-brand);background:var(--c-brand-soft)}
+  .opt[data-picked="1"]{border-color:var(--c-brand);background:var(--c-brand-soft);color:var(--c-brand);font-weight:600}
+  .opt[data-picked="1"] .k{background:var(--c-brand);border-color:var(--c-brand);color:#fff}
+  .opt:disabled{cursor:default;opacity:.55}
+  .opt[data-picked="1"]:disabled{opacity:1}
+
+  /* 自定义展开 */
+  .custom-box{margin:2px 0 0 34px;border:1.5px solid var(--c-brand);border-radius:10px;background:#fff;padding:9px 11px;display:none;max-width:410px}
+  .custom-box.open{display:block}
+  .custom-box textarea{width:100%;border:0;outline:none;resize:none;font:inherit;font-size:12.5px;min-height:52px;background:transparent;color:var(--c-text)}
+  .custom-box .r{display:flex;justify-content:flex-end;gap:7px;margin-top:4px}
+  .custom-box .r button{font-family:inherit;font-size:11.5px;border-radius:6px;padding:4px 11px;cursor:pointer;border:1px solid var(--c-border);background:#fff;color:var(--c-text-soft)}
+  .custom-box .r button.go{background:var(--c-brand);color:#fff;border-color:var(--c-brand)}
+
+  .receipt{background:#fbf6ea;border:1px solid #eee2cb;border-radius:10px;padding:9px 12px;font-size:12px;line-height:1.7;max-width:400px}
+  .receipt .h{font-size:11px;color:var(--c-text-soft);margin-bottom:3px}
+  .receipt b{color:var(--c-brand)}
+
+  .quick{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px}
+  .quick .lb{font-size:10.5px;color:var(--c-text-mute);width:100%;margin-bottom:1px}
+  .quick button{border:1px dashed var(--c-border-strong);background:#fff;color:var(--c-text-soft);border-radius:999px;padding:4px 10px;font-size:11.5px;cursor:pointer;font-family:inherit}
+  .quick button:hover{border-style:solid;color:var(--c-brand);border-color:var(--c-brand)}
+
+  .composer{border-top:1px solid var(--c-border);padding:10px 12px 12px;background:var(--c-surface)}
+  .composer .box{border:1.5px solid var(--c-border);border-radius:10px;background:#fff;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+  .composer .box:focus-within{border-color:var(--c-brand);box-shadow:0 0 0 2px var(--c-brand-soft)}
+  .composer textarea{border:0;outline:none;resize:none;font:inherit;font-size:12.5px;min-height:40px;background:transparent;color:var(--c-text)}
+  .composer .row{display:flex;align-items:center;gap:8px}
+  .composer .n{font-size:10.5px;color:var(--c-text-mute);flex:1}
+  .send{border:0;border-radius:7px;background:var(--c-brand);color:#fff;font-size:12px;padding:6px 13px;cursor:pointer;font-family:inherit}
+
+  .foot{display:flex;align-items:center;gap:10px;padding:13px 22px;border-top:1px solid var(--c-border);background:var(--c-surface)}
+  .foot .count{font-size:11.5px;color:var(--c-text-soft);flex:1}
+  .foot .skip{font-size:11.5px;color:var(--c-text-mute);text-decoration:underline;background:0;border:0;cursor:pointer;font-family:inherit}
+  .btn{border-radius:8px;font-size:13px;padding:8px 15px;cursor:pointer;border:1px solid transparent;font-family:inherit}
+  .btn.ghost{background:#fff;border-color:var(--c-border);color:var(--c-text-soft)}
+  .btn.primary{background:var(--c-brand);color:#fff}
+  .btn.primary:disabled{opacity:.45;cursor:not-allowed}
+
+  .alt{margin-top:26px}
+  .alt h2{font-family:var(--font-display);font-size:16px;margin:0 0 10px}
+  .alt p{margin:0 0 10px;font-size:12px;color:#6d6456;line-height:1.85}
+  .alt code{background:#fffdf8;border:1px solid #ddd3c0;border-radius:4px;padding:0 4px;font-size:11px}
+  @media (max-width:1000px){.body{grid-template-columns:1fr}.right{border-left:0;border-top:1px solid var(--c-border)}}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="stage-note">
+    <span><b>v2 预览</b>：先问「有没有想法」→ 有想法按他的走 / 没想法才给选项。</span>
+    <span>右栏加宽到 500px，选项卡片可点。</span>
+    <div class="sw">
+      <button data-scene="0" aria-pressed="true">① 开场：先问想法</button>
+      <button data-scene="1" aria-pressed="false">② 有想法 → 顺着他的走</button>
+      <button data-scene="2" aria-pressed="false">③ 没想法 → 给方向选</button>
+    </div>
+  </div>
+
+  <div class="modal">
+    <div class="modal-head">
+      <div class="panda">
+        <svg viewBox="0 0 40 40" fill="none">
+          <circle cx="20" cy="21" r="12.5" fill="#f4efe4" stroke="#342f29" stroke-width="1.6"/>
+          <circle cx="10.8" cy="11" r="4.4" fill="#342f29"/><circle cx="29.2" cy="11" r="4.4" fill="#342f29"/>
+          <ellipse cx="14.8" cy="20" rx="3.2" ry="3.7" fill="#342f29"/><ellipse cx="25.2" cy="20" rx="3.2" ry="3.7" fill="#342f29"/>
+          <circle cx="15.6" cy="19.3" r="1.1" fill="#fffdf8"/><circle cx="26" cy="19.3" r="1.1" fill="#fffdf8"/>
+          <ellipse cx="20" cy="26.2" rx="2" ry="1.5" fill="#342f29"/>
+        </svg>
+      </div>
+      <div class="head-txt">
+        <h1>故事，从这里开始</h1>
+        <p>先给故事一个名字，再选它的方向 —— 右边懒懒陪你把细节聊清楚。</p>
+      </div>
+      <span class="head-step">第 2 / 2 步</span>
+      <button class="head-close" aria-label="关闭">✕</button>
+    </div>
+
+    <div class="body">
+      <div class="left">
+        <ol class="steps">
+          <li data-state="done"><span>✓</span>基本信息</li>
+          <li data-state="current"><span>2</span>故事方向</li>
+        </ol>
+
+        <div class="sec">
+          <div class="sec-h"><b>题材</b><i data-full="1">1 / 1 · 悬疑</i></div>
+          <div class="tags">
+            <button class="tag">言情</button><button class="tag">现实情感</button>
+            <button class="tag" aria-pressed="true">悬疑</button><button class="tag">惊悚</button>
+            <button class="tag">科幻</button><button class="tag">武侠</button><button class="tag">脑洞</button>
+            <button class="tag">太空歌剧</button><button class="tag">赛博朋克</button><button class="tag">游戏</button>
+            <button class="tag">仙侠</button><button class="tag">历史</button><button class="tag">玄幻</button>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-h"><b>情节</b><i data-full="1">3 / 3</i></div>
+          <div class="tags">
+            <button class="tag" aria-pressed="true">规则怪谈</button><button class="tag" aria-pressed="true">重生</button>
+            <button class="tag" aria-pressed="true">犯罪</button><button class="tag">权谋</button><button class="tag">穿越</button>
+            <button class="tag">系统</button><button class="tag">团宠</button><button class="tag">先婚后爱</button>
+            <button class="tag">追妻火葬场</button><button class="tag">破镜重圆</button><button class="tag">争霸</button>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-h"><b>情绪</b><i data-full="1">3 / 3</i></div>
+          <div class="tags">
+            <button class="tag" aria-pressed="true">HE</button><button class="tag" aria-pressed="true">烧脑</button>
+            <button class="tag" aria-pressed="true">反转</button><button class="tag">BE</button><button class="tag">甜宠</button>
+            <button class="tag">虐恋</button><button class="tag">暗恋</button><button class="tag">爽文</button><button class="tag">悬疑感</button>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-h"><b>时空</b><i data-full="1">1 / 1 · 现代</i></div>
+          <div class="tags">
+            <button class="tag">古代</button><button class="tag" aria-pressed="true">现代</button>
+            <button class="tag">未来</button><button class="tag">架空</button><button class="tag">民国</button>
+            <button class="tag">八零年代</button><button class="tag">末世</button>
+          </div>
+        </div>
+
+        <p class="hintline">题材和时空必选；情节与情绪各可选 3 项。右边聊过的内容会写进故事圣经。</p>
+      </div>
+
+      <div class="right">
+        <div class="chat-head">
+          <div class="ch-top">
+            <span class="name">懒懒</span>
+            <span class="badge">建书访谈</span>
+            <span class="sp"></span>
+            <button class="mini">收起</button>
+          </div>
+          <div class="phase">
+            <div class="p" data-on="1"><span class="bar"></span><span class="lab">你的想法</span></div>
+            <div class="p" data-on="0"><span class="bar"></span><span class="lab">主角</span></div>
+            <div class="p" data-on="0"><span class="bar"></span><span class="lab">冲突</span></div>
+            <div class="p" data-on="0"><span class="bar"></span><span class="lab">开头</span></div>
+            <div class="p" data-on="0"><span class="bar"></span><span class="lab">落地</span></div>
+          </div>
+        </div>
+
+        <!-- ① 开场 -->
+        <div class="scene" data-scene="0">
+          <div class="chat-scroll">
+            <div class="msg">
+              <span class="av">懒</span>
+              <div class="bubble">
+                这套标签我记住了：<div style="margin-top:6px">
+                  <span class="ctx-chip">题材 · 悬疑</span><span class="ctx-chip">时空 · 现代</span>
+                  <span class="ctx-chip">规则怪谈</span><span class="ctx-chip">重生</span><span class="ctx-chip">HE</span>
+                </div>
+                <div style="margin-top:9px">在往下聊之前，先问你一句 —— <b>这本书，你心里已经有人物和画面了吗？</b></div>
+              </div>
+            </div>
+
+            <div class="opts">
+              <button class="opt"><span class="k">A</span><span class="t">有，而且挺清楚<em>我直接说，你按我的来补全</em></span></button>
+              <button class="opt"><span class="k">B</span><span class="t">有个大概方向<em>主角和开场有数，细节还空着</em></span></button>
+              <button class="opt"><span class="k">C</span><span class="t">完全没想法<em>你给我几个方向挑</em></span></button>
+              <button class="opt custom"><span class="k">✎</span><span class="t">都不是，我自己说</span></button>
+            </div>
+          </div>
+          <div class="quick">
+            <span class="lb">不用点也行，直接说</span>
+            <button>我只想好了结局</button>
+            <button>有个人设，但没故事</button>
+          </div>
+        </div>
+
+        <!-- ② 有想法 -->
+        <div class="scene" data-scene="1" style="display:none">
+          <div class="chat-scroll">
+            <div class="msg">
+              <span class="av">懒</span>
+              <div class="bubble">在往下聊之前，先问你一句 —— <b>这本书，你心里已经有人物和画面了吗？</b></div>
+            </div>
+            <div class="opts">
+              <button class="opt" data-picked="1" disabled><span class="k">✓</span><span class="t">有，而且挺清楚</span></button>
+            </div>
+            <div class="msg me">
+              <span class="av">你</span>
+              <div class="bubble">主角是个夜班接线员，能听见死者最后一通电话里的遗言。他想查清姐姐的死，但每次听遗言都会掉一段自己的记忆。</div>
+            </div>
+            <div class="msg">
+              <span class="av">懒</span>
+              <div class="bubble">
+                这个我给你捋一下，你看对不对：
+                <div style="margin-top:7px;line-height:1.9">
+                  · <b>能力</b>：听见死者临终电话里的遗言<br>
+                  · <b>代价</b>：每次使用，丢失一段自身记忆<br>
+                  · <b>动机</b>：查清姐姐的死<br>
+                  · <b>张力</b>：查得越深，越记不清姐姐是谁
+                </div>
+                <div style="margin-top:9px">最后那条是这本书的心脏，我先记下来。接着定 <b>姐姐这条线怎么收</b> —— 你倾向哪种？</div>
+              </div>
+            </div>
+            <div class="opts">
+              <button class="opt"><span class="k">A</span><span class="t">姐姐是自杀，但被伪装成他杀<em>查到最后发现凶手是自己记忆里删掉的人</em></span></button>
+              <button class="opt"><span class="k">B</span><span class="t">姐姐没死，一直在暗处看着他查<em>反转落在"她一直在保护他"</em></span></button>
+              <button class="opt"><span class="k">C</span><span class="t">还没想好，你给两版我挑</span></button>
+              <button class="opt custom"><span class="k">✎</span><span class="t">我自己写这条线</span></button>
+            </div>
+          </div>
+          <div class="quick">
+            <span class="lb">懒懒已记入圣经草稿</span>
+            <button>看这份设定</button>
+            <button>补主角卡</button>
+          </div>
+        </div>
+
+        <!-- ③ 没想法 -->
+        <div class="scene" data-scene="2" style="display:none">
+          <div class="chat-scroll">
+            <div class="msg">
+              <span class="av">懒</span>
+              <div class="bubble">在往下聊之前，先问你一句 —— <b>这本书，你心里已经有人物和画面了吗？</b></div>
+            </div>
+            <div class="opts">
+              <button class="opt" data-picked="1" disabled><span class="k">✓</span><span class="t">完全没想法</span></button>
+            </div>
+            <div class="msg">
+              <span class="av">懒</span>
+              <div class="bubble">
+                那我们就从「悬疑 + 现代 + 规则怪谈 + 重生」这个组合里长。我先给你三条路，都是能写下去、也有钩子的：
+              </div>
+            </div>
+            <div class="opts">
+              <button class="opt"><span class="k">A</span><span class="t">重生回案发前 7 天<em>你已经知道凶手是谁，但每次试图改变，规则就加一条</em></span></button>
+              <button class="opt"><span class="k">B</span><span class="t">一栋楼的住户同时重生<em>只有一个人记得上一轮所有人怎么死的</em></span></button>
+              <button class="opt"><span class="k">C</span><span class="t">重生者是被害人本人<em>你要亲手抓未来的自己</em></span></button>
+              <button class="opt custom"><span class="k">✎</span><span class="t">都不太对，我说个方向你帮我改</span></button>
+            </div>
+            <div class="msg">
+              <span class="av">懒</span>
+              <div class="bubble" style="background:#fbf6ea;border-color:#eee2cb;font-size:12px">
+                <span style="font-size:11px;color:var(--c-text-soft)">提示</span><br>
+                挑一个之后，我会把主角、第一个钩子、第 1 章结尾一起定下来，剩下的留到写的时候再长。
+              </div>
+            </div>
+          </div>
+          <div class="quick">
+            <span class="lb">也可以直接说</span>
+            <button>换个题材试试</button>
+            <button>我想要更狠一点的</button>
+          </div>
+        </div>
+
+        <div class="composer">
+          <div class="box">
+            <textarea placeholder="或者直接打字说你的想法…"></textarea>
+            <div class="row">
+              <span class="n">可以随便说，懒懒会整理成设定</span>
+              <button class="send">发送 ▸</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <span class="count">题材 1/1 · 情节 3/3 · 情绪 3/3 · 时空 1/1</span>
+      <button class="skip">跳过访谈，直接建书</button>
+      <button class="btn ghost">‹ 上一步</button>
+      <button class="btn ghost">取消</button>
+      <button class="btn primary">创建并开始写作</button>
+    </div>
+  </div>
+
+  <div class="alt">
+    <h2>这一版改了什么</h2>
+    <p>
+      <b>1. 右栏 380 → 500。</b>选项卡片横排会挤，加宽后每条选项能带一行小字说明（<code>A / B / C</code> 后面那行灰字），作者扫一眼就知道选哪个。<br>
+      <b>2. 第一句先问「你有没有想法」。</b>自己来建书的人大多心里有东西，先让他说，别用选项把他框住。<br>
+      <b>3. 有想法 → 顺着他的走。</b>懒懒把他的话<b>结构化成四行</b>（能力 / 代价 / 动机 / 张力）复述一遍，让他确认"你听懂我了"，再问下一个问题。这一步是整个访谈的价值所在。<br>
+      <b>4. 没想法 → 才给选项。</b>三条路都是这个标签组合下真能写的，不是凑数。<br>
+      <b>5. 每条选项组最后一个是「✎ 我自己说」。</b>点了展开输入框，不打断流程。<br>
+      <b>6. 顶部加阶段条</b>（你的想法 → 主角 → 冲突 → 开头 → 落地），作者知道还剩几步，不会觉得被无限追问。<br>
+      <b>7. 底部留了「跳过访谈，直接建书」</b>，写给不想被问的老作者。
+    </p>
+    <p style="color:#8a8072">
+      技术地基按你说的 <b>A1</b>：进第 2 步时静默建一本草稿书拿 storyId，取消就删，复用现有对话/流式/工具整条链路。选项卡片是<b>懒懒消息的一部分</b>（后端返回结构化 <code>options[]</code>），点选即当作一次用户发言回传，所以不需要新协议。
+    </p>
+  </div>
+</div>
+
+<script>
+  var sws = document.querySelectorAll('.stage-note .sw button');
+  var scenes = document.querySelectorAll('.scene');
+  sws.forEach(function (b) {
+    b.addEventListener('click', function () {
+      var s = b.getAttribute('data-scene');
+      sws.forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+      scenes.forEach(function (sc) { sc.style.display = sc.getAttribute('data-scene') === s ? '' : 'none'; });
+      // 阶段条跟随
+      var n = Number(s) === 0 ? 0 : 0;
+      document.querySelectorAll('.phase .p').forEach(function (p, i) {
+        p.setAttribute('data-on', i === 0 ? '1' : '0');
+      });
+    });
+  });
+
+  // 选项交互：选中即固化，custom 展开输入框
+  document.querySelectorAll('.opt').forEach(function (opt) {
+    opt.addEventListener('click', function () {
+      var group = opt.parentElement;
+      if (group.querySelector('.custom-box')) return;
+      if (opt.classList.contains('custom')) {
+        var box = document.createElement('div');
+        box.className = 'custom-box open';
+        box.innerHTML = '<textarea placeholder="说说你的想法，随便写，我来整理…"></textarea>' +
+          '<div class="r"><button>取消</button><button class="go">用这段</button></div>';
+        group.appendChild(box);
+        box.querySelector('textarea').focus();
+        box.querySelector('button').addEventListener('click', function () { box.remove(); });
+        return;
+      }
+      group.querySelectorAll('.opt').forEach(function (x) {
+        if (x.classList.contains('custom')) { x.style.display = 'none'; return; }
+        x.disabled = true;
+        x.removeAttribute('data-picked');
+      });
+      opt.setAttribute('data-picked', '1');
+      opt.querySelector('.k').textContent = '✓';
+    });
+  });
+</script>
+</body>
+</html>
