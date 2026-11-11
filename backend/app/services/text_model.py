@@ -795,6 +795,7 @@ async def stream_with_system(
     max_tokens: int | None = None,
     disable_reasoning: bool = False,
     first_token_timeout: float | None = None,
+    response_format: dict | None = None,
 ) -> AsyncGenerator[str, None]:
     """（2026-09-22）外层计时：每次调用的首字/总耗时与输出量进日志。
 
@@ -809,6 +810,7 @@ async def stream_with_system(
     source = _stream_with_system_inner(
         messages, cfg, system_prompt=system_prompt, timeout=timeout,
         max_tokens=max_tokens, disable_reasoning=disable_reasoning,
+        response_format=response_format,
     )
     if first_token_timeout:
         source = _first_token_guard(source, first_token_timeout)
@@ -834,6 +836,7 @@ async def _stream_with_system_inner(
     timeout: float = 600,
     max_tokens: int | None = None,
     disable_reasoning: bool = False,
+    response_format: dict | None = None,
 ) -> AsyncGenerator[str, None]:
     """通用流式调用，可定制 system prompt（用于 ai-assist / inline-complete）。
 
@@ -852,6 +855,8 @@ async def _stream_with_system_inner(
     }
     if max_tokens is not None:
         payload["max_tokens"] = max_tokens
+    if response_format is not None:
+        payload["response_format"] = response_format
     # 思考策略：统一走 _apply_thinking_policy（端点能力优先 → 关思考 → 按协议开预算）
     _apply_thinking_policy(
         payload, cfg, disable_reasoning=disable_reasoning, max_tokens=max_tokens
