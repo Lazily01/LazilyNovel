@@ -10,10 +10,9 @@ from dataclasses import dataclass
 
 from app.services.chapter_text import count_draft_words
 from app.services.quality_metrics import analyze_text
-from app.services.quality_scoring import (
-    needs_style_retry,  # noqa: F401  （兼容旧调用）
+from app.services.quality_scoring import (  # noqa: F401  （兼容旧调用）
     score_with_llm,
-    style_quality_score,  # noqa: F401  （兼容旧调用）
+    style_quality_score,
 )
 from app.services.text_model import TextModelConfig
 

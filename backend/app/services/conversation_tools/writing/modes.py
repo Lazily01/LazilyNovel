@@ -125,43 +125,10 @@ class _ProseMode:
         if len(body) < 200:
             raise RuntimeError("章节写作失败：生成内容过短")
 
-        # 文风候选重写：首稿对话/段落/身体反应明显偏离时，生成第二个整章候选，
-        # 按 style_quality_score 择优；不是逐条补丁，不会把文字越改越平。
-        if (info.get("style_profile") or info.get("style_note")) and target:
-            from app.services.chapter_quality import (
-                inspect_text,
-                needs_style_retry,
-                style_quality_score,
-            )
-
-            first_metrics = inspect_text(body, info.get("protagonist_name") or "")
-            if needs_style_retry(first_metrics):
-                from app.services.style_families import family_for_pack
-
-                family = family_for_pack(info.get("style_pack_id") or "")
-                vector = (family or {}).get("voice_vector") or {}
-                dialogue_min = int(float((vector.get("dialogue_ratio") or [0.25])[0]) * 100)
-                para_max = int((vector.get("paragraph_len_median") or [15, 30])[1])
-                sentence_max = int((vector.get("avg_sentence_len") or [8, 15])[1])
-                simile_max = float((vector.get("simile_per_1000") or [0, 1])[1])
-                retry_note = (
-                    (info.get("style_note") or "当前文风")
-                    + f"【本次必须优先满足 voice_vector】对话占比 {dialogue_min}% 以上；"
-                    + f"段落中位 {para_max} 字以内、单段不超过 80 字；平均句长 {sentence_max} 字以内；"
-                    + f"比喻每千字不超过 {simile_max:g} 句；身体反应不超过 1 次。"
-                    + "不要用旁白总结代替对话，不要把整章写成大段叙述。"
-                )
-                retry_kwargs = {**draft_kwargs, "style_note": retry_note, "on_chunk": None}
-                retry_body = await stream_chapter_body(cfg, **retry_kwargs)
-                retry_body = (retry_body or "").strip()
-                if len(retry_body) >= 200:
-                    retry_metrics = inspect_text(retry_body, info.get("protagonist_name") or "")
-                    if style_quality_score(retry_metrics) > style_quality_score(first_metrics):
-                        body = retry_body
-                        chapter_run.record_stage(
-                            _run["run_id"], "style_retry", "ok",
-                            {"first": style_quality_score(first_metrics), "retry": style_quality_score(retry_metrics)},
-                        )
+        # 2026-11-12 对抗评审结论：整章文风候选重写弊大于利，已删除。
+        # 实证：唯一一次真实触发（书191 ch3）把字数顶到 2347 被字数门整章拒收、
+        # 草稿丢失；Goodhart 盲评里评委也分不出"达标版"和原稿哪个更好。
+        # 文风体检继续以人话报告给作者（_human_style_note），不再自动重写。
         chapter_run.record_stage(_run["run_id"], "draft", "ok", {"chars": len(body)})
 
         # 质量判定统一走 controller：检查、修复准入、回归验收不再各写一套。

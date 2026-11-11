@@ -121,15 +121,6 @@ def style_quality_score(metrics: dict) -> float:
     return round(max(0.0, min(10.0, score)), 2)
 
 
-def needs_style_retry(metrics: dict) -> bool:
-    """首稿文风明显不达标时，允许生成第二个整章候选。"""
-    return (
-        float(metrics.get("dialogue_pct") or 0) < 20
-        or float(metrics.get("avg_paragraph") or 0) > 40
-        or float(metrics.get("body_feeling") or 0) > 2
-    )
-
-
 def score_text(text: str, *, hero: str = "", style_pack_id: str = "") -> dict[str, Any]:
     """对一段正文做确定性体检；不调用 LLM。"""
     raw = (text or "").strip()

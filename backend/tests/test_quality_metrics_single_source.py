@@ -47,7 +47,6 @@ def test_score_text_metrics_match_the_single_source() -> None:
 
 def test_style_score_has_one_definition() -> None:
     assert chapter_quality.style_quality_score is quality_scoring.style_quality_score
-    assert chapter_quality.needs_style_retry is quality_scoring.needs_style_retry
 
 
 def test_legacy_and_canonical_keys_are_both_present() -> None:

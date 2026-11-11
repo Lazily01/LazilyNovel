@@ -48,10 +48,27 @@ legacy 键只为既有门禁与测试平滑迁移；新代码一律用 canonical
 ## 迁移说明
 
 - 旧代码 `from app.services.chapter_quality import inspect_text` 仍可用，结果与 `analyze_text` 完全一致。
-- 旧代码 `from app.services.chapter_quality import style_quality_score, needs_style_retry` 仍可用，定义已移到 `quality_scoring`。
+- 旧代码 `from app.services.chapter_quality import style_quality_score` 仍可用，定义已移到 `quality_scoring`。
+- `needs_style_retry` 已删除（见下方对抗评审结论）。
 - `build_quality_rubric()` 保留原签名，但返回七维分数（含 `weighted`、`summary`、`one_line`），不再返回五维。
 - `quality_benchmark.py` 版本升到 **1.1.0**；`analyze_text` / `evaluate_flags` / `split_*` 仍从脚本模块可 import，实际定义在 `quality_metrics`。
 - 门禁的 `word_count` 仍会被 `check_chapter_quality_items()` 用编辑器口径 `count_draft_words(html)` 覆盖；`char_count` 是纯文本口径。两者用途不同，不要互相替代。
+
+## 对抗评审结论（2026-11-12，四个实验）
+
+| 实验 | 设计 | 结果 | 结论 |
+|---|---|---|---|
+| T1 人锚过门 | 《许三观卖血记》《家宴文》等公认好文过机械线 | 许三观粗分 **1.1/10**、软规则 11 条挂 7；软规则通过数与盲评几乎不相关（S12 与书191各章同为 8/11） | 分布项当门槛会把真正的文学拒之门外 |
+| T2 Goodhart | 同一章按硬指标优化后盲选 | 机械分 5.9→6.89，顺手修好了对话挤行；但两个 LLM 评委盲选都选原稿，其中之一的理由却在夸优化版（判词自相矛盾） | 追指标既不明好也不明坏，评委根本分不出差别 |
+| T3 多评委 | 4 个评委盲评同一批文本 | 同文本分差 0.4–1.6；deepseek 同文本隔天 7.0→9.0；排序仅 1/3 评委复现 | 绝对七维分噪声 ±1.5，任何 7.0 及格线都是掷骰子 |
+| T4 记忆消融 | 审 ch3（写时无 ch2 记忆）与既定信息冲突 | deepseek 报零冲突但漏掉段内自相矛盾（"从来没坐过/隔三差五坐"）；人工复查还发现幽灵时间线混乱、ch2 钩子在第 3 章失踪 | 评委连找硬冲突都不可靠；短篇 3 章尺度下记忆缺失未造成硬冲突，但掉线索真实存在 |
+
+**据此执行：**
+
+1. **删除整章文风候选重写**（`modes.py` + `needs_style_retry`）。实证：它唯一一次真实触发（书191 ch3，0.84→4.07）产出的是被字数门整章拒收、草稿丢失的稿子；三篇过 7.0 的章全部没有经过它。
+2. **保留**：指纹类硬规则（模板词/Markdown/重复段落/字数门）+ 文风体检人话报告 + `/api/quality/score` 仪表盘。
+3. **降级**：七维盲评只做 A/B 对比与 3 次取中位，不设自动及格线；文风粗分只用于候选对比，永不展示为质量分。
+4. **不做**：短篇自动事实抽取（成本 5–8 分钟/章 vs 40 秒写一章，既有产品决策维持）；不为"达标率"新增任何机制。
 
 ## 已知边界
 
