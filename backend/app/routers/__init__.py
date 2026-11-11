@@ -26,6 +26,7 @@ from app.routers.llm_services import router as llm_services_router
 from app.routers.llm_endpoints import router as llm_endpoints_router
 from app.routers.outlines import router as outlines_router
 from app.routers.prompt_templates import router as prompt_templates_router
+from app.routers.quality import router as quality_router
 from app.routers.script_writing import router as script_writing_router
 from app.routers.stories import router as stories_router
 from app.routers.story_drafts import router as story_drafts_router
@@ -70,5 +71,6 @@ ALL_ROUTERS = [
     chapters_router,         # /api/chapters/{id}/...
     script_writing_router,   # /api/scripts 剧本写作
     writing_packs_router,    # /api/writing-packs 文风/平台/工作流包（静态前缀）
+    quality_router,          # /api/quality/score 正文质量体检（静态前缀）
     stories_router,          # /api/stories/{story_id} 参数路由——恒放最后
 ]

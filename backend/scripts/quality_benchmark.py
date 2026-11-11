@@ -8,27 +8,22 @@
 输出：默认打印可读摘要 + JSON；--json-out 可把完整 JSON 落到指定文件。
 本工具只做“文本体征”统计，用于同口径比较不同稿件，不冒充 AI 检测器，也不调用任何模型。
 
-指标口径：
-- 字数：去空白后的字符数（含标点），与 scripts/ab_deai_report.py 的历史口径一致；
-- 对话字数占比：引号内文字（“”、「」、『』、""）占全文字数比例；
-- 含对话段落占比：至少含一处引号对话的段落 / 非空段落数；
-- 句长：按 。！？；…!?; 等句末标点切句后的去空白字符数；
-- 段落长度：按换行切分后的去空白字符数；
-- 模板词 / AI味词：复用 app.services.deai_rules 的 AI_TEMPLATES / AI_FLAVOR_WORDS（与生产校验同一清单）；
-- 比喻句数：含“像/仿佛/如同/宛如/好似/犹如”的句子数（排除图像、影像、好像等非比喻用法）；
-- 身体反应词频：心跳、喉结、瞳孔、指尖、胸口、后背等身体反应的次数与每 500 字密度；
-- 重复时间量词：同一个“数字 + 时间/次数单位”（如 三秒、两分钟、第三次）出现 ≥2 次；
-- 开头 200 字：前 200 个非空白字符内是否出现对话或冲突信号；
-- 章末 200 字：末 200 个非空白字符的最后一个句子是否以动作或对话收尾。
+指标口径统一在 `app.services.quality_metrics`（v1.1）：
+- 字数：去空白后的字符数（含标点）
+- 对话字数占比：引号内文字占全文字数比例（不含引号本身）
+- 句长：按 。！？!?；;… 切句后的去空白字符数
+- 段落长度：按换行切自然段后的去空白字符数
+- 模板词 / AI味词：复用 app.services.deai_rules（与生产校验同一清单）
+- 比喻句数：含比喻词的句子数，排除图像/录像/摄像头等非比喻词
+- 身体反应词频：部位+反应词或固定搭配
+- 重复时间量词：同一个“数字 + 时间/次数单位”出现 ≥2 次
+- 开头 200 字 / 章末 200 字：对话、冲突、动作收尾信号
 """
 from __future__ import annotations
 
 import argparse
 import json
-import re
-import statistics
 import sys
-from collections import Counter
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -36,61 +31,18 @@ _BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
-from app.services.deai_rules import (  # noqa: E402
-    build_flavor_pattern,
-    build_template_pattern,
+# 唯一指标源：生产门禁、评分接口、本脚本共用同一套口径。
+from app.services.quality_metrics import (  # noqa: E402,F401  （后三个为兼容旧 import 的再导出）
+    analyze_text,
+    evaluate_flags,
+    extract_dialogue_spans,
+    split_paragraphs,
+    split_sentences,
 )
 
 TOOL_NAME = "quality_benchmark"
-TOOL_VERSION = "1.0.0"
+TOOL_VERSION = "1.1.0"
 SUPPORTED_SUFFIXES = {".txt", ".md"}
-
-# ─── 文本切分 ────────────────────────────────────────────────
-_PARAGRAPH_SPLIT_RE = re.compile(r"\n+")
-_SENTENCE_SPLIT_RE = re.compile(r"[。！？!?；;…]+|(?<!\d)\.(?!\d)")
-_SEPARATOR_RE = re.compile(r"^\s*(?:[=\-_*~]{3,})\s*$")
-_MARKDOWN_FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
-_MARKDOWN_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s*")
-_MARKDOWN_QUOTE_RE = re.compile(r"^\s{0,3}>\s?")
-
-# 对话：全角弯引号、直角引号、双直角引号、半角双引号（兼容半角标点稿）
-_DIALOGUE_RE = re.compile(r"“([^”]*)”|「([^」]*)」|『([^』]*)』|\"([^\"\n]*)\"")
-
-# 比喻句候选：排除“图像/影像/偶像/画像/像素/好像”等非比喻词
-_SIMILE_RE = re.compile(r"(?<![图影偶画肖好])像|仿佛|如同|宛如|好似|犹如")
-
-# 身体反应：部位 + 反应词，或常见固定搭配；比单字词表更少误报
-_BODY_REACTION_RE = re.compile(
-    r"(?:心口|胸口|喉咙|喉结|瞳孔|指尖|手心|指节|指关节|后背|后颈|头皮|胃里|太阳穴|膝盖|腿|脸|耳根)"
-    r"[^，。！？!?；;\n]{0,6}(?:一紧|一沉|一颤|发紧|发凉|发冷|发烫|发热|发麻|发软|发白|冒汗|出汗|直跳|突突|痉挛|收缩|滚动|滚|僵|颤|抖)"
-    r"|心跳[^，。！？!?；;\n]{0,6}|呼吸[^，。！？!?；;\n]{0,4}(?:滞|窒|乱|急|重)|"
-    r"倒吸一口凉气|倒抽一口凉气|倒吸凉气|浑身一颤|打了个哆嗦|打了个寒颤|"
-    r"咬紧牙关|咬住下唇|咬唇|指甲掐进|冷汗|冒冷汗|喘不过气|喘不上气"
-)
-
-# 重复时间量词：数字（阿拉伯/中文）+ 时间或次数单位
-_TIME_QUANTIFIER_RE = re.compile(
-    r"(?:[0-9]+|[一二两三四五六七八九十百千万]+)\s*"
-    r"(?:分钟|小时|时辰|个月|秒钟|秒|天|日|周|月|年|遍|次|回|步|口)"
-)
-
-# 开头冲突信号（启发式：强冲突词，不追求覆盖所有情节冲突）
-_CONFLICT_RE = re.compile(
-    r"吵|骂|吼|喊|摔|砸|抢|夺|逼|质问|呵斥|冷笑|嘲笑|讥讽|拒绝|威胁|争执|争吵|动手|"
-    r"巴掌|耳光|滚出去|闭嘴|凭什么|轮不到|少管|别管|不行|不准|不许|找死|脸色铁青|拍桌|瞪着|瞪了"
-)
-
-# 章末动作信号（启发式：常见肢体/位移动词）
-_ACTION_RE = re.compile(
-    r"走|跑|站|坐|躺|靠|推|拉|关门|关上|关掉|开门|开口|打开|推开|拉开|掀开|拿|放|转|抬|"
-    r"点头|摇头|笑|叹|伸|握|捏|塞|扔|踢|踩|停|看|盯|望|吃|喝|洗|擦|穿|脱|爬|跳|冲|追|逃|躲|"
-    r"抱|拍|敲|倒|递|接|夹|拧|按|摸|拽|扯|扑|跪|蹲|回头|转身|低头|抬头|起身"
-)
-_ENDS_WITH_DIALOGUE_RE = re.compile(r"[」”』\"]\s*[。！？!?…]*\s*$")
-
-# deai_rules 的同一份清单，避免和 production 漂移
-_TEMPLATE_PATTERN = build_template_pattern()
-_FLAVOR_PATTERN = build_flavor_pattern()
 
 _OPENING_LABELS = {
     "dialogue": "对话切入",
@@ -115,200 +67,6 @@ _FLAG_LABELS = {
     "opening_plain": "开头缺少对话/冲突钩子",
     "ending_flat": "章末非动作/对话收尾",
 }
-
-
-def _compact(text: str) -> str:
-    """去掉全部空白，作为字数/长度口径。"""
-    return re.sub(r"\s+", "", text)
-
-
-def _clean_markdown(text: str) -> str:
-    """去掉会污染统计的 Markdown 标记（标题井号、引用号、粗体、代码围栏）。"""
-    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    lines: list[str] = []
-    in_fence = False
-    for raw in normalized.split("\n"):
-        line = raw.rstrip()
-        if _MARKDOWN_FENCE_RE.match(line):
-            in_fence = not in_fence
-            continue
-        if in_fence:
-            continue
-        line = _MARKDOWN_HEADING_RE.sub("", line)
-        line = _MARKDOWN_QUOTE_RE.sub("", line)
-        line = line.replace("**", "").replace("__", "")
-        lines.append(line)
-    return "\n".join(lines)
-
-
-def split_paragraphs(text: str) -> list[str]:
-    """按换行切自然段；忽略空行与 ==== / ---- 之类的分隔线。"""
-    paragraphs: list[str] = []
-    for block in _PARAGRAPH_SPLIT_RE.split(text):
-        para = block.strip()
-        if not para or _SEPARATOR_RE.match(para):
-            continue
-        paragraphs.append(para)
-    return paragraphs
-
-
-def split_sentences(text: str) -> list[str]:
-    """按中英文句末标点切句；段落内无句末标点则整段算一句。"""
-    sentences: list[str] = []
-    for para in split_paragraphs(text):
-        start = 0
-        for match in _SENTENCE_SPLIT_RE.finditer(para):
-            chunk = para[start:match.start()].strip()
-            if chunk:
-                sentences.append(chunk)
-            start = match.end()
-        tail = para[start:].strip()
-        if tail:
-            sentences.append(tail)
-    return sentences
-
-
-def extract_dialogue_spans(text: str) -> list[str]:
-    """提取所有引号内的对话文本（不含引号本身）。"""
-    spans: list[str] = []
-    for match in _DIALOGUE_RE.finditer(text):
-        spans.append(next((group for group in match.groups() if group is not None), ""))
-    return spans
-
-
-def strip_dialogue(text: str) -> str:
-    """去掉引号对话，留下叙述层，用于模板词的对话豁免统计。"""
-    return _DIALOGUE_RE.sub("", text)
-
-
-def _mean(values: Sequence[float]) -> float:
-    return sum(values) / len(values) if values else 0.0
-
-
-def _std(values: Sequence[float]) -> float:
-    """总体标准差（单元素/空序列返回 0，避免 statistics.stdev 抛错）。"""
-    return statistics.pstdev(values) if len(values) >= 1 else 0.0
-
-
-def analyze_text(text: str) -> dict[str, Any]:
-    """对一段章节文本计算全部基准指标（纯函数，无外部依赖）。"""
-    cleaned = _clean_markdown(text or "")
-    paragraphs = split_paragraphs(cleaned)
-    sentences = split_sentences(cleaned)
-    compact = _compact(cleaned)
-    char_count = len(compact)
-
-    paragraph_lens = [len(_compact(p)) for p in paragraphs]
-    sentence_lens = [len(_compact(s)) for s in sentences if _compact(s)]
-
-    dialogue_spans = extract_dialogue_spans(cleaned)
-    dialogue_chars = sum(len(_compact(span)) for span in dialogue_spans)
-    dialogue_paragraphs = sum(1 for p in paragraphs if _DIALOGUE_RE.search(p))
-
-    template_count = len(_TEMPLATE_PATTERN.findall(cleaned))
-    template_narration_count = len(_TEMPLATE_PATTERN.findall(strip_dialogue(cleaned)))
-    flavor_count = len(_FLAVOR_PATTERN.findall(cleaned))
-
-    simile_sentence_count = sum(1 for s in sentences if _SIMILE_RE.search(s))
-    body_reaction_count = len(_BODY_REACTION_RE.findall(cleaned))
-
-    time_units = [_compact(m) for m in _TIME_QUANTIFIER_RE.findall(cleaned)]
-    repeated_times = {unit: count for unit, count in Counter(time_units).items() if count >= 2}
-
-    duplicate_paragraphs = 0
-    seen: set[str] = set()
-    for para in paragraphs:
-        key = _compact(para)
-        if len(key) <= 6:
-            continue
-        if key in seen:
-            duplicate_paragraphs += 1
-        else:
-            seen.add(key)
-
-    head = compact[:200]
-    tail = compact[-200:]
-    opening_dialogue = bool(_DIALOGUE_RE.search(head))
-    opening_conflict = bool(_CONFLICT_RE.search(head))
-    if opening_dialogue and opening_conflict:
-        opening_type = "dialogue+conflict"
-    elif opening_dialogue:
-        opening_type = "dialogue"
-    elif opening_conflict:
-        opening_type = "conflict"
-    else:
-        opening_type = "plain"
-
-    last_sentence = split_sentences(tail)[-1] if tail else ""
-    ending_dialogue = bool(_ENDS_WITH_DIALOGUE_RE.search(tail))
-    ending_action = bool(_ACTION_RE.search(strip_dialogue(last_sentence)))
-    if ending_dialogue and ending_action:
-        ending_type = "dialogue+action"
-    elif ending_dialogue:
-        ending_type = "dialogue"
-    elif ending_action:
-        ending_type = "action"
-    else:
-        ending_type = "plain"
-
-    base = max(char_count, 1)
-    return {
-        "char_count": char_count,
-        "sentence_count": len(sentences),
-        "paragraph_count": len(paragraphs),
-        "dialogue_chars": dialogue_chars,
-        "dialogue_ratio": round(dialogue_chars / base, 3),
-        "dialogue_paragraph_ratio": round(dialogue_paragraphs / len(paragraphs), 3) if paragraphs else 0.0,
-        "avg_sentence_len": round(_mean(sentence_lens), 2),
-        "sentence_len_std": round(_std(sentence_lens), 2),
-        "paragraph_len_median": round(float(statistics.median(paragraph_lens)), 1) if paragraph_lens else 0.0,
-        "paragraph_len_max": max(paragraph_lens) if paragraph_lens else 0,
-        "paragraph_len_std": round(_std(paragraph_lens), 2),
-        "template_count": template_count,
-        "template_narration_count": template_narration_count,
-        "template_per_500": round(template_count * 500 / base, 2),
-        "flavor_count": flavor_count,
-        "flavor_per_500": round(flavor_count * 500 / base, 2),
-        "simile_sentence_count": simile_sentence_count,
-        "body_reaction_count": body_reaction_count,
-        "body_reaction_per_500": round(body_reaction_count * 500 / base, 2),
-        "repeated_time_quantifiers": repeated_times,
-        "repeated_time_count": len(repeated_times),
-        "duplicate_paragraph_count": duplicate_paragraphs,
-        "dash_count": cleaned.count("——"),
-        "opening_dialogue": opening_dialogue,
-        "opening_conflict": opening_conflict,
-        "opening_type": opening_type,
-        "opening_hook": opening_dialogue or opening_conflict,
-        "ending_dialogue": ending_dialogue,
-        "ending_action": ending_action,
-        "ending_type": ending_type,
-        "ending_hook": ending_dialogue or ending_action,
-    }
-
-
-def evaluate_flags(metrics: dict[str, Any]) -> list[str]:
-    """把明显偏离健康区间的指标翻译成提示码（参考，不做合格判定）。"""
-    if metrics["char_count"] == 0:
-        return ["empty_text"]
-    flags: list[str] = []
-    if metrics["dialogue_ratio"] < 0.15:
-        flags.append("dialogue_low")
-    elif metrics["dialogue_ratio"] > 0.70:
-        flags.append("dialogue_high")
-    if metrics["template_count"] > 0:
-        flags.append("template_phrase")
-    if metrics["template_per_500"] > 1:
-        flags.append("template_dense")
-    if metrics["flavor_per_500"] > 1:
-        flags.append("flavor_dense")
-    if metrics["duplicate_paragraph_count"] >= 2:
-        flags.append("duplicate_paragraphs")
-    if not metrics["opening_hook"]:
-        flags.append("opening_plain")
-    if not metrics["ending_hook"]:
-        flags.append("ending_flat")
-    return flags
 
 
 def analyze_file(path: Path) -> dict[str, Any]:

@@ -23,12 +23,12 @@ from app.services.chapter_contract import (
 )
 from app.services.chapter_quality import (
     QualityItem,
-    TEMPLATE_PATTERN,
     accept_revision,
     check_chapter_quality_items,
     severity_rank,
     should_attempt_revision,
 )
+from app.services.quality_metrics import TEMPLATE_PATTERN
 from app.services.style_baseline import REVISE_PAIR_DRIFT_LIMIT, paired_drift
 from app.services.chapter_text import count_draft_words
 
