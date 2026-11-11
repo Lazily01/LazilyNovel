@@ -18,6 +18,7 @@ from shared.models.user import User
 from app.schemas.refs import Base64ImageIn
 from app.schemas.story import StoryCreate, StoryUpdate, ChapterWordCountIn
 from app.services import story_service
+from app.services.story_interview import bible_for_bootstrap
 from app.services.paths import (
     cover_relpath,
     from_db_image_path,
@@ -48,6 +49,8 @@ def create_story(
         plots=list(body.plots or []),
         moods=dump_str_list(body.moods),
         era=body.era or "",
+        # 建书访谈攒的四项（主角/动机/核心冲突/开场钩子）落在故事行上
+        bible=body.bible or None,
     )
     db.add(story)
     db.flush()
@@ -82,6 +85,16 @@ def create_story(
         from app.models.task_model import TASK_AGENT
         from app.services.story_bootstrap import spawn_post_bootstrap
 
+        # 访谈成果要真的进规划：规划链（spawn_post_bootstrap → get_story_bible
+        # → blueprint/写章 canon）只认 analysis_results 里那行 story_bible，
+        # 传参不会落库。所以先写圣经再排规划，聊了六轮的话才有人读。
+        # 位置在取 LLM 配置之前：访谈落库与「这个环境有没有 key」无关，
+        # 没有 key 时规划排不上，圣经也该留下。
+        interview_bible = bible_for_bootstrap(story.bible)
+        if interview_bible:
+            story_service.save_story_bible(db, story.id, interview_bible)
+            db.commit()
+
         # 走快槽位（agent 槽位，deepseek + 关思考）：默认端点是 glm-5.3-flash，
         # 规划链路（创作材料→完整蓝图→章纲）在它上面单步就要几分钟（实测书 104
         # 的 bootstrap 卡在第一步 pending）。与 gen-outline / apply-outline 一致。
@@ -90,7 +103,8 @@ def create_story(
             story.id,
             user.id,
             cfg,
-            bible=None,
+            # 历史参数：spawn 内部不读它（已改为读上面的故事圣经），保留只为签名
+            bible=interview_bible,
             bp_volumes=[],
             length_type=story.length_type or "long",
         )
@@ -172,6 +186,8 @@ def update_story(
         story.moods = dump_str_list(body.moods)
     if body.era is not None:
         story.era = body.era
+    if body.bible is not None:
+        story.bible = body.bible
     db.commit()
     db.refresh(story)
     return story_service.serialize_story(story)

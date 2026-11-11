@@ -6,6 +6,8 @@
  */
 import { useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import type { WizardOutline } from './types';
 
 /** 书目头补充事实（向导手里的表单值；扫榜侧可不传，只显示能算出来的卷/章数）。 */
@@ -18,21 +20,45 @@ export interface PlanMeta {
   wordsPerChapter?: number;
 }
 
-type PlanTab = 'story' | 'bible' | 'cast' | 'chapters' | 'foreshadow';
+type PlanTab = 'story' | 'bible' | 'cast' | 'chapters' | 'dna' | 'beats' | 'foreshadow';
 
 const TAB_LABELS: Array<{ key: PlanTab; label: string }> = [
   { key: 'story', label: '完整故事' },
   { key: 'bible', label: '故事圣经' },
   { key: 'cast', label: '人物卡' },
   { key: 'chapters', label: '章节大纲' },
+  { key: 'dna', label: '角色DNA' },
+  { key: 'beats', label: '情绪节拍' },
   { key: 'foreshadow', label: '伏笔账本' },
 ];
+
+/** 后台预生成的创作材料；与建书请求提交的是同一份原文。 */
+export interface PlanMaterials {
+  dna?: string;
+  beats?: string;
+}
 
 function initialOf(name: string): string {
   return name.trim().slice(0, 1) || '人';
 }
 
-export default function PlanResultView({ outline, meta }: { outline: WizardOutline; meta?: PlanMeta }) {
+/** 模型常把「第N章」写进章名或章摘要：渲染时剥掉，避免「第 1 章 · 第1章 假账现形」这种重复。 */
+function stripChapterNo(text: string | undefined): string {
+  return (text || '')
+    .replace(/^\s*第\s*[0-9一二三四五六七八九十百千零两]+\s*章\s*[·:：、,，.。\-—]?\s*/, '')
+    .trim();
+}
+
+export default function PlanResultView({
+  outline,
+  meta,
+  materials,
+}: {
+  outline: WizardOutline;
+  meta?: PlanMeta;
+  /** 角色DNA / 情绪节拍表正文：有内容才在「完整规划」里出现对应 tab。 */
+  materials?: PlanMaterials | null;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<PlanTab>('story');
 
@@ -89,15 +115,29 @@ export default function PlanResultView({ outline, meta }: { outline: WizardOutli
     protagonist?.name || bible?.core_conflict || rules.length > 0
     || protagonist?.desire || protagonist?.fear || protagonist?.speech,
   );
+  const materialDocs: Partial<Record<PlanTab, string>> = {
+    dna: materials?.dna?.trim() || '',
+    beats: materials?.beats?.trim() || '',
+  };
+
   const availableTabs = TAB_LABELS.filter(({ key }) => {
     if (key === 'story') return Boolean(fullStory || outline.premise);
     if (key === 'bible') return hasBible;
     if (key === 'cast') return castCards.length > 0 || agents.length > 0;
     if (key === 'chapters') return chapters.length > 0;
+    if (key === 'dna' || key === 'beats') return Boolean(materialDocs[key]);
     return foreshadows.length > 0;
   });
 
   const selectedTab = availableTabs.some((tab) => tab.key === activeTab) ? activeTab : 'story';
+  const expandedSummary = [
+    '故事圣经',
+    '人物卡',
+    '章节大纲',
+    materialDocs.dna ? '角色DNA' : '',
+    materialDocs.beats ? '情绪节拍' : '',
+    '伏笔账本',
+  ].filter(Boolean).join(' · ');
 
   const renderCastCard = (person: typeof castCards[number], detailed = false) => (
     <article className="hwz-cast-card" key={`${person.name}-${person.role}`}>
@@ -157,8 +197,8 @@ export default function PlanResultView({ outline, meta }: { outline: WizardOutli
           <div className="point-grid">
             {keyChapters.map((chapter, index) => (
               <article className="point" key={`${chapter.volume}-${chapter.name}-${index}`}>
-                <strong>第 {chapters.indexOf(chapter) + 1} 章 · {chapter.name}</strong>
-                <span>{chapter.summary}</span>
+                <strong>第 {chapters.indexOf(chapter) + 1} 章 · {stripChapterNo(chapter.name)}</strong>
+                <span>{stripChapterNo(chapter.summary)}</span>
               </article>
             ))}
           </div>
@@ -185,7 +225,7 @@ export default function PlanResultView({ outline, meta }: { outline: WizardOutli
         onClick={() => setExpanded((value) => !value)}
       >
         <span>{expanded ? '收起完整规划' : '展开完整规划'}</span>
-        <small>故事圣经 · 人物卡 · 章节大纲 · 伏笔账本</small>
+        <small>{expandedSummary}</small>
         {expanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
       </button>
 
@@ -301,6 +341,12 @@ export default function PlanResultView({ outline, meta }: { outline: WizardOutli
                     </ol>
                   </section>
                 ))}
+              </div>
+            )}
+
+            {(selectedTab === 'dna' || selectedTab === 'beats') && materialDocs[selectedTab] && (
+              <div className="materials-doc chat-markdown">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{materialDocs[selectedTab]}</ReactMarkdown>
               </div>
             )}
 

@@ -12,6 +12,8 @@ export interface WizardBible {
   };
   protagonist?: {
     name?: string;
+    /** 访谈里的身份描述（如：夜班急诊科医生） */
+    identity?: string;
     personality?: string;
     motivation?: string;
     starting_state?: string;
@@ -22,6 +24,10 @@ export interface WizardBible {
     speech?: string;
     mannerism?: string;
     senses?: string;
+    /** 访谈里确定的代价 */
+    cost?: string;
+    /** 作者明确使用的主角人称：他/她 */
+    pronoun?: string;
   };
   core_conflict?: string;
   world_rules?: string[];
@@ -38,6 +44,8 @@ export interface WizardBible {
     senses?: string;
   }[];
   emotion_agents?: { name?: string; feedback?: string; habit?: string }[];
+  /** 建书访谈原始四项，保留作者措辞，后续规划/写章可回查。 */
+  interview?: Record<string, string>;
   foreshadowing_plan?: {
     seed?: string;
     setup_chapter?: number;

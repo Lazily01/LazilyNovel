@@ -88,7 +88,7 @@ describe('GenWizardModal background generation', () => {
     expect(meta).toHaveTextContent('篇幅 长篇');
     expect(meta).toHaveTextContent('题材 悬疑');
     expect(screen.getByText('写作设定')).toBeInTheDocument();
-    expect(screen.getByText('以下均为必选')).toBeInTheDocument();
+    expect(screen.getByText('文风在开写前选')).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: '题材' })).not.toBeInTheDocument();
   });
 
@@ -142,7 +142,6 @@ describe('GenWizardModal background generation', () => {
 
     render(<WizardHost />);
     fireEvent.click(screen.getByRole('button', { name: '起点' }));
-    fireEvent.click(screen.getByRole('button', { name: '热血爽文' }));
     const formPane = screen.getByRole('dialog').querySelector('.hwz-form-pane');
     fireEvent.click(screen.getByRole('button', { name: /生成全书规划/ }));
     await waitFor(() => expect(screen.getByRole('dialog')).toHaveClass('popup-wizard-progress'));
@@ -259,7 +258,6 @@ describe('GenWizardModal background generation', () => {
     try {
       render(<WizardHost />);
       fireEvent.click(screen.getByRole('button', { name: '起点' }));
-      fireEvent.click(screen.getByRole('button', { name: '热血爽文' }));
       fireEvent.click(screen.getByRole('button', { name: /生成全书规划/ }));
       await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('12字已输出'));
       fireEvent.click(screen.getByRole('button', { name: '关闭' }));
@@ -381,6 +379,7 @@ describe('GenWizardModal background generation', () => {
           desc: '开篇冲突、章末钩子',
           instructions: ['开篇 50 字内冲突'],
           params: { dialogue_ratio: [0.35, 0.55] },
+          tags: ['番茄', '男频'],
         },
       ],
       platforms: [
@@ -413,10 +412,8 @@ describe('GenWizardModal background generation', () => {
 
     render(<SpyHost onConfirm={onConfirm} />);
 
-    // 包清单到手后，胶囊换成包名
-    const packChip = await screen.findByRole('button', { name: '番茄快节奏' });
-    fireEvent.click(packChip);
-    // 选了包就要当场看见会被怎么执行（规则 + 平台字数区间）
+    // 包清单到手后按平台/读者自动推荐，表单只展示「规划参考文风」
+    expect((await screen.findAllByText('番茄快节奏')).length).toBeGreaterThan(0);
     expect(screen.getByText(/开篇 50 字内冲突/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '第一人称' }));
     fireEvent.click(screen.getByRole('button', { name: /生成全书规划/ }));
@@ -432,6 +429,9 @@ describe('GenWizardModal background generation', () => {
       platform_pack_id: 'tomato',
     });
 
+    // 文风的最终选择在规划确认页底部，不再阻塞规划生成。
+    expect(screen.getByText('写章文风')).toBeInTheDocument();
+    expect(screen.getByText('只影响写章，不重排规划')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '写前3章' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: '写前5章' }));
     expect(screen.getByRole('button', { name: '写前5章' })).toHaveAttribute('aria-pressed', 'true');
@@ -452,25 +452,6 @@ describe('GenWizardModal background generation', () => {
     });
   });
 
-  it('keeps the style option order stable when a long-tail pack is selected', async () => {
-    vi.mocked(listWritingPacks).mockResolvedValue({
-      styles: Array.from({ length: 8 }, (_, i) => ({
-        id: `p${i}`, name: `风格${i}`, desc: '', instructions: [`规则${i}`], params: {},
-      })),
-      platforms: [],
-    } as never);
-    render(<SpyHost onConfirm={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /更多/ }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: '风格6' }));
-    // 选完立刻生效，但前四个位置不重排；选中项显示在“更多”触发器上。
-    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-    for (const name of ['风格0', '风格1', '风格2', '风格3']) {
-      expect(screen.getByRole('button', { name })).toBeInTheDocument();
-    }
-    expect(screen.getByRole('button', { name: '风格6' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '风格4' })).not.toBeInTheDocument();
-  });
-
   it('warns when the per-chapter word count leaves the platform range', async () => {
     vi.mocked(listWritingPacks).mockResolvedValue({
       styles: [],
@@ -486,31 +467,10 @@ describe('GenWizardModal background generation', () => {
     expect(screen.getByText(/当前设置偏离该区间/)).toBeInTheDocument();
   });
 
-  it('falls back to built-in style chips when the packs endpoint is down', async () => {
+  it('does not require a style before generating the plan', async () => {
     render(<SpyHost onConfirm={vi.fn()} />);
     await waitFor(() => expect(listWritingPacks).toHaveBeenCalled());
-    // 接口挂了也要有得选：内置胶囊原样在
-    expect(screen.getByRole('button', { name: '热血爽文' })).toBeInTheDocument();
-  });
-
-  it('shows four styles first and keeps the rest in the More menu', async () => {
-    vi.mocked(listWritingPacks).mockResolvedValue({
-      styles: ['文风一', '文风二', '文风三', '文风四', '文风五'].map((name, index) => ({
-        id: `style-${index + 1}`,
-        kind: 'styles' as const,
-        name,
-      })),
-    });
-    render(<SpyHost onConfirm={vi.fn()} />);
-    expect(await screen.findByRole('button', { name: '文风四' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '文风五' })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '更多' }));
-    const menu = screen.getByRole('menu', { name: '更多文风' });
-    expect(menu.closest('[role="dialog"]')).not.toBeNull();
-    fireEvent.click(screen.getByRole('menuitemradio', { name: '文风五' }));
-
-    expect(screen.getByRole('button', { name: '文风五' })).toBeInTheDocument();
-    expect(screen.queryByRole('menu', { name: '更多文风' })).not.toBeInTheDocument();
+    expect(screen.getByText('规划参考文风')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /生成全书规划/ })).not.toBeDisabled();
   });
 });

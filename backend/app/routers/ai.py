@@ -517,9 +517,37 @@ class GenOutlineIn(BaseModel):
     # 建书向导选中的写作包。名称用于人类可读提示，id 用于取完整规则与参数。
     style_pack_id: str = ""
     platform_pack_id: str = ""
+    # 建书访谈已确定的四项素材：规划必须遵循，不得改写。
+    interview: dict[str, str] = Field(default_factory=dict)
+
+
+_INTERVIEW_LABELS = {
+    "protagonist": "主角",
+    "protagonist_name": "主角名",
+    "motivation": "动机",
+    "core_conflict": "核心冲突",
+    "opening_hook": "开场钩子",
+    "cost": "代价",
+    "theme": "主题",
+    "pronoun": "主角人称",
+}
+
+
+def _interview_prompt_block(interview: dict[str, str]) -> str:
+    lines = [
+        f"- {_INTERVIEW_LABELS.get(key, key)}：{str(value).strip()}"
+        for key, value in (interview or {}).items()
+        if str(value or "").strip()
+    ]
+    if not lines:
+        return ""
+    return "访谈已确定（必须遵循，不得改写）：\n" + "\n".join(lines)
 
 
 _GEN_OUTLINE_SYSTEM = """你是一位资深网文策划编辑。根据用户的创作需求，先产出作品策划案（故事圣经+大纲），不要写正文。
+
+硬规则：如果用户给出「主角人称：他/她」，全文（概要、圣经、章纲）必须统一使用该人称，
+不得把主角写成另一种性别，也不得自行改成中性称呼。
 
 输出严格 JSON（无 markdown 标记），格式：
 {
@@ -668,6 +696,9 @@ def gen_outline(
         parts.append(f"【建书时必须遵守的写作包】\n{pack_block}")
     if payload.adjust.strip():
         parts.append(f"用户调整意见（必须遵循）：{payload.adjust.strip()}")
+    interview_block = _interview_prompt_block(payload.interview)
+    if interview_block:
+        parts.append(interview_block)
     user_content = "\n".join(parts)
 
     async def gen():

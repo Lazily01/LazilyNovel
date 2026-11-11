@@ -87,21 +87,32 @@ export function PlanProgress({
   onBackground,
   onCancel,
   background = false,
+  startedAt,
 }: {
   chars: number;
   /** 流已结束、正在解析/落盘（progress ≥ 95 的真实跳变） */
   parsed: boolean;
-  onBackground: () => void;
+  /** 不传则不显示「转入后台」——宿主页面本身没有可转的后台（如市场扫榜） */
+  onBackground?: () => void;
   onCancel?: () => void;
   background?: boolean;
+  /** 任务真实开始时间戳：切页面回来组件重挂载时，用时接着算而不是从 0 开始 */
+  startedAt?: number;
 }) {
-  const [elapsed, setElapsed] = useState(0);
+  const [elapsed, setElapsed] = useState(() =>
+    startedAt ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0,
+  );
   // 两段式确认：第一次点只是武装（3 秒内再点才真取消），防止误触白花已生成的钱
   const [armed, setArmed] = useState(false);
   useEffect(() => {
-    const t = window.setInterval(() => setElapsed((s) => s + 1), 1000);
+    const t0 = startedAt ?? Date.now();
+    setElapsed(Math.max(0, Math.floor((Date.now() - t0) / 1000)));
+    const t = window.setInterval(
+      () => setElapsed(Math.max(0, Math.floor((Date.now() - t0) / 1000))),
+      1000,
+    );
     return () => window.clearInterval(t);
-  }, []);
+  }, [startedAt]);
   useEffect(() => {
     if (!armed) return;
     const t = window.setTimeout(() => setArmed(false), 3000);
@@ -158,9 +169,11 @@ export function PlanProgress({
         <div className="text-xs tabular-nums text-stone-400">已用时 {fmtElapsed(elapsed)} · 通常 1–3 分钟</div>
       </div>
       <div className="mt-7 flex w-full max-w-sm items-center gap-2">
-        <button type="button" className="hv2-ghost" onClick={onBackground}>
-          {background ? '返回工作台' : '转入后台'}
-        </button>
+        {onBackground && (
+          <button type="button" className="hv2-ghost" onClick={onBackground}>
+            {background ? '返回工作台' : '转入后台'}
+          </button>
+        )}
         {onCancel && (
           <button
             type="button"

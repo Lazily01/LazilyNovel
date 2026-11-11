@@ -22,6 +22,7 @@ import { createScript, getScriptOutline, streamScriptOutline } from '../../lib/a
 import { saveStoryDraft } from '../../lib/api/storyDrafts';
 import { listWritingPacks, type WritingPack } from '../../lib/api/writingPacks';
 import { getGenerationJob } from '../../lib/api/generationJobs';
+import { recommendStylePack } from '../../lib/api/planParams';
 import { LS_KEYS, lsSetString } from '../../lib/persist';
 import '../home/v2/home-v2.css';
 import AppModal from '../shared/AppModal';
@@ -40,7 +41,7 @@ import { getCreationProfile } from './genWizard/creationProfiles';
 import { ProgressBlock, PlanProgress } from './genWizard/ProgressBlock';
 import PlanResultView from './genWizard/PlanResultView';
 import type { WizardBible, WizardOutline } from './genWizard/types';
-import { finalizeBible } from '../../lib/plan/bible';
+import { finalizeBible, mergeInterviewBible } from '../../lib/plan/bible';
 
 export type { WizardBible, WizardOutline };
 
@@ -69,6 +70,13 @@ export interface WizardInitialExtras {
   viewpoint?: string;
   wordCount?: number;
   totalChapters?: number;
+  /** 建书访谈四项：作为规划硬约束，并合并进 bible。 */
+  interview?: Record<string, string>;
+  openingHook?: string;
+  /** 来自建书访谈：锁定建书时已选的形态/视角，不允许在规划阶段改。 */
+  fromInterview?: boolean;
+  /** 建书后自动连续写作的章节数（访谈入口默认只写第 1 章）。 */
+  autoWriteCount?: number;
 }
 
 interface Props {
@@ -149,6 +157,7 @@ export function GenWizardModal({
   const [stylePacks, setStylePacks] = useState<WritingPack[]>([]);
   const [platformPacks, setPlatformPacks] = useState<WritingPack[]>([]);
   const [styleMoreOpen, setStyleMoreOpen] = useState(false);
+  const styleRecommendedRef = useRef(false);
   const [viewpoint, setViewpoint] = useState(initialExtras?.viewpoint ?? '第三人称');
   const [wordCount, setWordCount] = useState(
     initialExtras?.wordCount ?? initialCreationProfile.defaultWords,
@@ -200,6 +209,19 @@ export function GenWizardModal({
     );
     if (hit && hit.id !== stylePackId) setStylePackId(hit.id);
   }, [style, stylePacks, stylePackId]);
+
+  // 文风不再是生成规划前的必选项：按题材/读者/平台推荐一个默认值，
+  // 作为规划的节奏基线；正式开写前还可以在底部改成别的写章文风。
+  useEffect(() => {
+    if (styleRecommendedRef.current || !stylePacks.length) return;
+    styleRecommendedRef.current = true;
+    if (style) return;
+    const recommended = recommendStylePack(stylePacks, platform, genre, audience);
+    if (recommended) {
+      setStyle(recommended.name);
+      setStylePackId(recommended.id);
+    }
+  }, [stylePacks, style, platform, genre, audience]);
 
   const restoreDraft = useCallback(() => {
     if (!draftInfo) return;
@@ -285,6 +307,7 @@ export function GenWizardModal({
 
   const creationProfile = getCreationProfile(length);
   const isScript = creationProfile.form === 'script';
+  const interviewMode = Boolean(initialExtras?.fromInterview);
   /** 短剧切回小说时恢复的篇幅：取首页 Dock 传入的那档，别硬写长篇 */
   const baseLength = initialLength && initialLength !== '短剧' ? initialLength : '长篇';
   // 短剧专属：单集时长（分钟）/ 总集数
@@ -307,7 +330,6 @@ export function GenWizardModal({
     !platform && '平台',
     !genre && '题材',
     !audience && '读者',
-    !style && '文风',
     !viewpoint && '视角',
     !isScript && !wordCount && '每章字数',
     creationProfile.showChapterTarget && !totalChapters && '总章数',
@@ -319,7 +341,7 @@ export function GenWizardModal({
   const [adjust, setAdjust] = useState('');
   // 建书请求进行中（按钮承载等待，不再点完就关弹窗、只留一个 toast）
   const [creating, setCreating] = useState(false);
-  const [autoWriteCount, setAutoWriteCount] = useState(3);
+  const [autoWriteCount, setAutoWriteCount] = useState(initialExtras?.autoWriteCount ?? 3);
   const [generating, setGenerating] = useState(false);
   // 生成失败的内联错误（不再只靠转瞬即逝的 toast；含真实上游原因）
   const [genError, setGenError] = useState<string | null>(null);
@@ -327,7 +349,6 @@ export function GenWizardModal({
   const [expandedEp, setExpandedEp] = useState<Set<number>>(new Set());
   const abortRef = useRef<AbortController | null>(null);
   const progressPaneRef = useRef<HTMLDivElement | null>(null);
-  const styleSettingsRef = useRef<HTMLElement | null>(null);
   const [jobId, setJobId] = useState<number | null>(null);
   const jobIdRef = useRef<number | null>(null);
   const matsRunRef = useRef(0);
@@ -341,6 +362,8 @@ export function GenWizardModal({
   const [matsLabel, setMatsLabel] = useState('');
   // 确认时如果预生成仍在跑，等待这同一份结果，避免前端与后端各生成一次。
   const matsPromiseRef = useRef<Promise<{ dna: string; beats: string } | null> | null>(null);
+  // 材料是按哪套文风生成的：底部改文风后不能把旧材料的 DNA/节拍表带进新文风。
+  const matsStyleRef = useRef<{ style: string; stylePackId: string } | null>(null);
 
   // 进度只走真实信号：首token / 组件完成 / 解析 / 落盘。不做假地板（不伪造百分比）。
   const [progress, setProgress] = useState(0);
@@ -595,7 +618,7 @@ export function GenWizardModal({
         length,
         style,
         protagonist,
-        opening: '',
+        opening: initialExtras?.openingHook ?? '',
         title: bookTitle,
         viewpoint,
         word_count: wordCount,
@@ -606,6 +629,7 @@ export function GenWizardModal({
         total_chapters: totalChapters,
         style_pack_id: stylePackId || undefined,
         platform_pack_id: resolvedPlatformPackId || undefined,
+        interview: initialExtras?.interview,
         signal: ctrl.signal,
       })) {
         if (ev.event === 'job') {
@@ -646,7 +670,10 @@ export function GenWizardModal({
       }
       // 模型偶发非法转义/截断会让严格 JSON.parse 失败逼用户重摇（重新花钱），
       // 这里走容错提取：围栏/说明文字/截断/坏转义都能兜住
-      const data = extractJsonLoose(acc) as WizardOutline;
+      const data = mergeInterviewBible(
+        extractJsonLoose(acc) as WizardOutline,
+        initialExtras?.interview,
+      );
       setProgress(95);
       setOutline(data);
       setProgress(100);
@@ -716,6 +743,7 @@ export function GenWizardModal({
   const startMaterials = (o: WizardOutline) => {
     if (isScript) return;
     const runId = ++matsRunRef.current;
+    matsStyleRef.current = { style, stylePackId };
     setMats(null);
     setMatsStatus('running');
     setMatsLabel('开始生成创作材料');
@@ -781,17 +809,26 @@ export function GenWizardModal({
     try {
       // 先把正在跑的预生成接住：成功就随建书提交，失败再由服务端兜底。
       // 不能在这里平行提交 null，否则两处会同时为 DNA/节拍表付费。
-      const readyMaterials = mats
-        ?? (matsPromiseRef.current ? await matsPromiseRef.current : null);
+      const styleChangedSinceMaterials = Boolean(
+        matsStyleRef.current
+        && (matsStyleRef.current.style !== style || matsStyleRef.current.stylePackId !== stylePackId),
+      );
+      // 底部改了写章文风：旧材料不再匹配，交给服务端按新文风补齐。
+      const readyMaterials = styleChangedSinceMaterials
+        ? null
+        : mats ?? (matsPromiseRef.current ? await matsPromiseRef.current : null);
       clearDraft();
       await onConfirm(
-        finalizeBible(outline, {
-          wordsPerChapter: wordCount,
-          totalChapters: creationProfile.showChapterTarget ? totalChapters : 0,
-          platform,
-          goldenFinger,
-          referenceWork,
-        }),
+        finalizeBible(
+          mergeInterviewBible(outline, initialExtras?.interview),
+          {
+            wordsPerChapter: wordCount,
+            totalChapters: creationProfile.showChapterTarget ? totalChapters : 0,
+            platform,
+            goldenFinger,
+            referenceWork,
+          },
+        ),
         readyMaterials,
         undefined,
         undefined,
@@ -825,22 +862,17 @@ export function GenWizardModal({
   // 自己选了什么，也不信这些规则真进了写作链路。
   const activeStylePack = stylePacks.find((p) => p.name === style || p.id === style)
     ?? stylePacks.find((p) => p.id === stylePackId);
+  const matsStyleChanged = Boolean(
+    matsStyleRef.current
+    && (matsStyleRef.current.style !== style || matsStyleRef.current.stylePackId !== stylePackId),
+  );
   const activePlatformPack = platformPacks.find((p) => p.id === resolvedPlatformPackId);
   const wordRange = activePlatformPack?.params?.chapter_words ?? activeStylePack?.params?.chapter_words;
   const styleOptions = stylePacks.length
-    ? stylePacks.map((pack) => ({ label: pack.name, id: pack.id }))
-    : STYLES.map((label) => ({ label, id: '' }));
-  // 选项顺序固定，不随选中态重排；长尾模板选中后会直接显示在「更多」触发器上。
-  const primaryStyleOptions = styleOptions.slice(0, 4);
-  const extraStyleOptions = styleOptions.slice(4);
-  const selectedExtraStyle = extraStyleOptions.find((option) => option.label === style);
-  const selectStyle = (label: string, id: string) => {
-    const next = style === label ? '' : label;
-    setStyle(next);
-    setStylePackId(next ? id : '');
-    setStyleMoreOpen(false);
-  };
-
+    ? stylePacks.map((pack) => ({ label: pack.name, id: pack.id, layer: pack.layer ?? 'genre' }))
+    : STYLES.map((label) => ({ label, id: '', layer: 'genre' as const }));
+  const voiceStyleOptions = styleOptions.filter((option) => option.layer === 'voice');
+  const otherStyleOptions = styleOptions.filter((option) => option.layer !== 'voice');
   return (
     <AppModal
       title={progressPane ? creationProfile.progressTitle : view === 'form' ? '说说你的想法' : creationProfile.resultTitle}
@@ -864,6 +896,7 @@ export function GenWizardModal({
           <span className="hwz-meta-chip">读者 <b>{audience}</b></span>
           <span className="hwz-meta-chip">篇幅 <b>{creationProfile.label}</b></span>
           <span className="hwz-meta-chip">题材 <b>{genre}</b></span>
+          <span className="hwz-meta-chip">视角 <b>{viewpoint}</b></span>
         </div>
       ) : undefined}
       footer={progressPane ? undefined : (
@@ -879,6 +912,11 @@ export function GenWizardModal({
                       : mats ? '正在创建作品…' : '正在创建作品，并补齐创作材料…'}
                   </span>
                 </>
+              ) : matsStyleChanged ? (
+                <>
+                  <i className="dot wait" />
+                  <span className="txt">写章文风已改，创作材料会在建书时按新文风补齐</span>
+                </>
               ) : matsStatus === 'running' ? (
                 <>
                   <Loader2 size={13} className="animate-spin" />
@@ -889,7 +927,7 @@ export function GenWizardModal({
               ) : matsStatus === 'done' ? (
                 <>
                   <i className="dot" />
-                  <span className="txt">创作材料已就绪（角色DNA · 情绪节拍表），将随本次创建一起写入</span>
+                  <span className="txt">创作材料已就绪（角色DNA · 情绪节拍表），展开完整规划可查看</span>
                 </>
               ) : matsStatus === 'failed' ? (
                 <>
@@ -926,6 +964,89 @@ export function GenWizardModal({
             >
               没问题，开始写短剧
             </button>
+          )}
+          {view === 'result' && !isScript && outline && (
+            <div className="hwz-plan-style" role="group" aria-label="写章文风">
+              <span className="hwz-auto-write-label">写章文风</span>
+              <Popover.Root open={styleMoreOpen} onOpenChange={setStyleMoreOpen}>
+                <Popover.Trigger asChild>
+                  <button
+                    type="button"
+                    className="hwz-tag hwz-plan-style-trigger"
+                    aria-haspopup="menu"
+                  >
+                    <span>{style || '不指定'}</span>
+                    <ChevronDown size={13} aria-hidden="true" />
+                  </button>
+                </Popover.Trigger>
+                <Popover.Content
+                  className="hwz-style-menu hwz-plan-style-menu"
+                  role="menu"
+                  aria-label="写章文风"
+                  align="start"
+                  side="top"
+                  sideOffset={7}
+                  collisionPadding={24}
+                >
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={!style}
+                    className={`hwz-tag${!style ? ' on' : ''}`}
+                    onClick={() => {
+                      setStyle('');
+                      setStylePackId('');
+                      setStyleMoreOpen(false);
+                    }}
+                  >
+                    不指定
+                  </button>
+                  {voiceStyleOptions.length > 0 && (
+                    <div className="px-2 pt-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-stone-400">
+                      声音家族
+                    </div>
+                  )}
+                  {voiceStyleOptions.map((option) => (
+                    <button
+                      key={option.id || option.label}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={style === option.label}
+                      className={`hwz-tag${style === option.label ? ' on' : ''}`}
+                      onClick={() => {
+                        setStyle(option.label);
+                        setStylePackId(option.id);
+                        setStyleMoreOpen(false);
+                      }}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                  {otherStyleOptions.length > 0 && (
+                    <div className="px-2 pt-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-stone-400">
+                      题材 / 方法 / 格式
+                    </div>
+                  )}
+                  {otherStyleOptions.map((option) => (
+                    <button
+                      key={option.id || option.label}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={style === option.label}
+                      className={`hwz-tag${style === option.label ? ' on' : ''}`}
+                      onClick={() => {
+                        setStyle(option.label);
+                        setStylePackId(option.id);
+                        setStyleMoreOpen(false);
+                      }}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </Popover.Content>
+              </Popover.Root>
+              <span className="hwz-note">只影响写章，不重排规划</span>
+            </div>
           )}
           {view === 'result' && !isScript && outline && (
             <div className="hwz-auto-write" role="group" aria-label="建书后自动写作范围">
@@ -1045,23 +1166,30 @@ export function GenWizardModal({
                 />
               </div>
 
-              {/* 篇幅/题材/读者由首页 Dock 带进来，这里只留必须单独决定的形态与平台 */}
-              <div className="hwz-row">
-                <div className="hwz-group">
-                  <span className="gl">形态</span>
-                  {tag('小说', !isScript, () => {
-                    if (isScript) setLength(baseLength);
-                  })}
-                  {tag('短剧', isScript, () => {
-                    if (isScript) return;
-                    setLength('短剧');
-                    setPlatform('');
-                  })}
-                  <span className="hwz-note" style={{ marginLeft: 8 }}>
-                    {isScript ? '按短剧规则：平台 / 单集时长 / 集数' : creationProfile.structureLabel}
-                  </span>
+              {/* 篇幅/题材/读者由首页 Dock 带进来，这里只留必须单独决定的形态与平台。
+                  访谈入口下这些是建书时已经选定的硬约束，不再允许在规划阶段改形态。 */}
+              {interviewMode ? (
+                <div className="hwz-note">
+                  形态：{creationProfile.label}（建书时已选，锁定）· {creationProfile.structureLabel}
                 </div>
-              </div>
+              ) : (
+                <div className="hwz-row">
+                  <div className="hwz-group">
+                    <span className="gl">形态</span>
+                    {tag('小说', !isScript, () => {
+                      if (isScript) setLength(baseLength);
+                    })}
+                    {tag('短剧', isScript, () => {
+                      if (isScript) return;
+                      setLength('短剧');
+                      setPlatform('');
+                    })}
+                    <span className="hwz-note" style={{ marginLeft: 8 }}>
+                      {isScript ? '按短剧规则：平台 / 单集时长 / 集数' : creationProfile.structureLabel}
+                    </span>
+                  </div>
+                </div>
+              )}
 
               <div className="hwz-row">
                 <div className="hwz-group">
@@ -1070,61 +1198,27 @@ export function GenWizardModal({
                 </div>
               </div>
 
-              <section ref={styleSettingsRef} className="hwz-settings">
+              <section className="hwz-settings">
                 <div className="hwz-settings-head">
                   <strong>写作设定</strong>
-                  <span>以下均为必选</span>
+                  <span>文风在开写前选</span>
                 </div>
                 <div className="hwz-settings-body">
                     <div className="hwz-row">
                       <div className="hwz-group">
-                        <span className="gl">文风 <span className="req">*</span></span>
-                        {primaryStyleOptions.map((option) => (
-                          <span key={option.id || option.label}>
-                            {tag(option.label, style === option.label, () => selectStyle(option.label, option.id))}
-                          </span>
-                        ))}
-                        {extraStyleOptions.length > 0 && (
-                          <Popover.Root open={styleMoreOpen} onOpenChange={setStyleMoreOpen}>
-                            <Popover.Trigger asChild>
-                              <button
-                                type="button"
-                                className={`hwz-tag hwz-style-more-trigger${selectedExtraStyle ? ' on' : ''}`}
-                                aria-haspopup="menu"
-                              >
-                                <span>{selectedExtraStyle?.label ?? '更多'}</span>
-                                <ChevronDown size={13} aria-hidden="true" />
-                              </button>
-                            </Popover.Trigger>
-                            <Popover.Content
-                              className="hwz-style-menu"
-                              role="menu"
-                              aria-label="更多文风"
-                              align="start"
-                              side="top"
-                              sideOffset={7}
-                              collisionPadding={24}
-                              collisionBoundary={styleSettingsRef.current ? [styleSettingsRef.current] : []}
-                            >
-                              {extraStyleOptions.map((option) => (
-                                <button
-                                  key={option.id || option.label}
-                                  type="button"
-                                  role="menuitemradio"
-                                  aria-checked={style === option.label}
-                                  className={`hwz-tag${style === option.label ? ' on' : ''}`}
-                                  onClick={() => selectStyle(option.label, option.id)}
-                                >
-                                  {option.label}
-                                </button>
-                              ))}
-                            </Popover.Content>
-                          </Popover.Root>
-                        )}
+                        <span className="gl">规划参考文风</span>
+                        <span className="hwz-tag on">{style || '通用'}</span>
+                        <span className="hwz-note" style={{ marginLeft: 8 }}>
+                          按题材/读者/平台自动推荐；正式开写前可在底部改「写章文风」
+                        </span>
                       </div>
                       <div className="hwz-group">
                         <span className="gl">视角 <span className="req">*</span></span>
-                        {VIEWPOINTS.map((v) => tag(v, viewpoint === v, () => setViewpoint(viewpoint === v ? '' : v)))}
+                        {interviewMode ? (
+                          <span className="hwz-tag on" aria-disabled="true">{viewpoint}（建书时已选）</span>
+                        ) : (
+                          VIEWPOINTS.map((v) => tag(v, viewpoint === v, () => setViewpoint(viewpoint === v ? '' : v)))
+                        )}
                       </div>
                     </div>
                     <div className="hwz-row">
@@ -1382,6 +1476,7 @@ export function GenWizardModal({
                   <PlanResultView
                     outline={outline}
                     meta={{ length: creationProfile.label, genre, audience, viewpoint, platform, wordsPerChapter: wordCount }}
+                    materials={mats}
                   />
                   <section className="hwz-adjust-card" aria-labelledby="hwz-adjust-title" aria-busy={generating}>
                     <div className="hwz-adjust-head">

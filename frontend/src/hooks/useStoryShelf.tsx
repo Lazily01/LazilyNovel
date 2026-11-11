@@ -9,7 +9,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   listStories,
-  createStory,
   updateStory,
   deleteStory,
   exportStory,
@@ -17,17 +16,19 @@ import {
   exportStoryAsTxt,
   uploadStoryCover,
   type Story,
-  type CreateStoryPayload,
 } from '../lib/api';
+import type { InterviewBrief } from '../lib/plan/interviewBrief';
 import NewStoryDialog from '../components/NewStoryDialog';
 import ImportNovelDialog from '../components/ImportNovelDialog';
 import RestoreBackupDialog from '../components/RestoreBackupDialog';
 import TrashDialog from '../components/homePage/TrashDialog';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { EditTitleModal } from '../components/homePage/Bookshelf';
-import { LS_KEYS, lsSetString } from '../lib/persist';
 
-export function useStoryShelf(onSelectStory: (s: Story) => void) {
+export function useStoryShelf(
+  onSelectStory: (s: Story) => void,
+  onPlanFromInterview?: (brief: InterviewBrief) => void,
+) {
   const [stories, setStories] = useState<Story[]>([]);
   const [loading, setLoading] = useState(true);
   const [showNew, setShowNew] = useState<'long' | 'short' | null>(null);
@@ -46,6 +47,17 @@ export function useStoryShelf(onSelectStory: (s: Story) => void) {
     return list;
   }, []);
 
+  const handlePlan = useCallback(
+    (brief: InterviewBrief) => {
+      if (!onPlanFromInterview) {
+        toast.error('规划入口未配置，请刷新页面后重试');
+        return;
+      }
+      onPlanFromInterview(brief);
+    },
+    [onPlanFromInterview],
+  );
+
   useEffect(() => {
     reload()
       .catch(() => {
@@ -53,22 +65,6 @@ export function useStoryShelf(onSelectStory: (s: Story) => void) {
       })
       .finally(() => setLoading(false));
   }, [reload]);
-
-  const handleCreate = useCallback(
-    async (payload: CreateStoryPayload) => {
-      const s = await createStory(payload);
-      setStories((prev) => [s, ...prev]);
-      if (s.planning_task_id) {
-        // 填表建书不自动开写，但后台规划在跑——记下任务，写作页展示进度
-        lsSetString(
-          LS_KEYS.pendingPlanning,
-          JSON.stringify({ storyId: s.id, planningTaskId: s.planning_task_id }),
-        );
-      }
-      onSelectStory(s);
-    },
-    [onSelectStory],
-  );
 
   const handleEdit = useCallback(async (id: number, title: string, desc: string) => {
     const updated = await updateStory(id, { title, description: desc });
@@ -172,7 +168,7 @@ export function useStoryShelf(onSelectStory: (s: Story) => void) {
         open={showNew !== null}
         lengthType={showNew === 'short' ? 'short' : 'long'}
         onClose={() => setShowNew(null)}
-        onCreate={handleCreate}
+        onPlan={handlePlan}
       />
       <ImportNovelDialog
         open={showImportNovel}

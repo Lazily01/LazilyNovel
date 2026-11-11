@@ -85,4 +85,45 @@ describe('PlanResultView', () => {
     fireEvent.click(screen.getByRole('tab', { name: '伏笔账本' }));
     expect(screen.getByText('失真的录音带')).toBeTruthy();
   });
+
+  it('shows generated craft materials as tabs in the full plan', () => {
+    render(
+      <PlanResultView
+        outline={{
+          title: '失声之城',
+          style_note: '',
+          premise: '一句话承诺',
+          bible: { full_story: '第一段完整故事。' },
+          outline: [],
+        }}
+        materials={{
+          dna: '## 主角：林策\n- 核心恐惧：忘记妹妹',
+          beats: '## 第一卷\n- 卷目标：找回妹妹',
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /展开完整规划/ }));
+    expect(screen.getByRole('tab', { name: '角色DNA' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: '情绪节拍' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: '角色DNA' }));
+    expect(screen.getByText('核心恐惧：忘记妹妹')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: '情绪节拍' }));
+    expect(screen.getByText('卷目标：找回妹妹')).toBeTruthy();
+  });
+
+  it('hides material tabs when the materials are still empty', () => {
+    render(
+      <PlanResultView
+        outline={{ title: '失声之城', style_note: '', premise: '一句话承诺', outline: [] }}
+        materials={{ dna: '', beats: '' }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /展开完整规划/ }));
+    expect(screen.queryByRole('tab', { name: '角色DNA' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: '情绪节拍' })).toBeNull();
+  });
 });

@@ -54,6 +54,12 @@ class Story(Base):
     moods: Mapped[str | None] = mapped_column(Text, nullable=True, default="")
     era: Mapped[str | None] = mapped_column(String(40), nullable=True, default="")
 
+    # 建书访谈落下的故事圣经：主角 / 动机 / 核心冲突 / 开场钩子。
+    # 访谈聊完就存这里，写手起稿时注入 prompt —— 不存的话访谈成果一出弹窗就没了。
+    bible: Mapped[dict | None] = mapped_column(
+        JSONB().with_variant(JSON(), "sqlite"), nullable=True, default=None
+    )
+
     # 文风约束（JSON 字符串，拆书提取后存入）
     style_constraint: Mapped[str | None] = mapped_column(Text, nullable=True)
     # 风格层模板（prompt_templates）：写作引擎注入用，可切换

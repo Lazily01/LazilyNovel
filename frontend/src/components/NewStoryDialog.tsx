@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { ChevronRight, ChevronLeft } from 'lucide-react';
-import { toast } from 'sonner';
 import AppModal from './shared/AppModal';
 import ModalStepTransition from './shared/ModalStepTransition';
 import PandaCompanion, { PopupSteps } from './shared/PandaCompanion';
@@ -13,12 +12,15 @@ import {
   ERAS,
   META_LIMITS,
 } from '../storyMeta';
-import type { CreateStoryPayload, StoryAudience, StoryPerspective } from '../lib/api';
+import type { StoryAudience, StoryPerspective } from '../lib/api';
+import type { InterviewBrief } from '../lib/plan/interviewBrief';
+import StoryInterviewPanel from './newStory/StoryInterviewPanel';
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  onCreate: (payload: CreateStoryPayload) => Promise<void>;
+  /** 访谈只收集素材；确认后交给一句话写书的同一套规划弹窗。 */
+  onPlan: (brief: InterviewBrief) => void;
   /** 作品篇幅：长/短篇（默认长篇） */
   lengthType?: 'long' | 'short';
 }
@@ -45,20 +47,29 @@ const INITIAL_DRAFT: Draft = {
   era: '',
 };
 
-export default function NewStoryDialog({ open, onClose, onCreate, lengthType = 'long' }: Props) {
+export default function NewStoryDialog({ open, onClose, onPlan, lengthType = 'long' }: Props) {
   const [step, setStep] = useState<Step>(1);
   const [stepDirection, setStepDirection] = useState<'forward' | 'back'>('forward');
   const [draft, setDraft] = useState<Draft>(INITIAL_DRAFT);
-  const [busy, setBusy] = useState(false);
   const [titleError, setTitleError] = useState(false);
+  // 访谈攒下的设定：落地时拼进 description，同时按字段落进 story.bible。
+  const [settled, setSettled] = useState<Record<string, string>>({});
+  // 访谈面板默认不占位：第 2 步先把标签选完（全宽），点「创建并开始写作」才从右侧拉出来。
+  // 一进第 2 步就挂 500px 右栏，会把题材/情节挤窄，还没选完就先看到聊天框，顺序是反的。
+  const [interviewOpen, setInterviewOpen] = useState(false);
+  const [interviewDone, setInterviewDone] = useState(false);
+  // 第 1 步只保留访谈状态，不显示右栏：返回改标题时弹窗要跟着缩回方形。
+  const interviewVisible = step === 2 && interviewOpen;
 
   useEffect(() => {
     if (open) {
       setStep(1);
       setStepDirection('forward');
       setDraft(INITIAL_DRAFT);
-      setBusy(false);
       setTitleError(false);
+      setSettled({});
+      setInterviewOpen(false);
+      setInterviewDone(false);
     }
   }, [open]);
 
@@ -81,34 +92,38 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
     });
   };
 
-  const submit = async () => {
-    if (!canSubmit || busy) return;
-    setBusy(true);
-    try {
-      await onCreate({
-        title: draft.title.trim() || '未命名故事',
-        perspective: draft.perspective,
-        audience: draft.audience,
-        genre: draft.genre,
-        // 情节标签 → 大纲树顶层节点：plots 已统一为结构化大纲语义，
-        // 裸字符串数组会被后端 parse_outline 丢弃。
-        plots: draft.plots.map((text, i) => ({
-          id: `n_tag${i}`,
-          text,
-          order: i,
-          parentId: null,
-        })),
-        moods: draft.moods,
-        era: draft.era,
-        length_type: lengthType,
-      });
-      onClose();
-    } catch (err: unknown) {
-      // M22：创建失败给用户反馈（原 try/finally 无 catch，异常静默吞没）
-      toast.error('创建失败', { description: err instanceof Error ? err.message : '未知错误' });
-    } finally {
-      setBusy(false);
+  /** 第 2 步的主按钮：第一次点只是把访谈拉出来，聊着聊着再点才是真落地。 */
+  const clickPrimary = () => {
+    if (step === 1) {
+      if (canNext) {
+        setStepDirection('forward');
+        setStep(2);
+      } else {
+        setTitleError(true);
+      }
+      return;
     }
+    if (!interviewOpen) {
+      setInterviewOpen(true);
+      return;
+    }
+    submit();
+  };
+
+  const submit = () => {
+    if (!canSubmit) return;
+    onPlan({
+      title: draft.title.trim() || '未命名故事',
+      genre: draft.genre,
+      audience: draft.audience,
+      lengthType,
+      perspective: draft.perspective,
+      plots: draft.plots,
+      moods: draft.moods,
+      era: draft.era,
+      interview: settled,
+    });
+    onClose();
   };
 
   return (
@@ -116,9 +131,9 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
       title="故事，从这里开始"
       description="先给故事一个名字，再选它的方向。"
       mascot
-      size={step === 1 ? '2xl' : '3xl'}
+      size="5xl"
+      className={['popup-newstory', interviewVisible && 'popup-newstory-interview'].filter(Boolean).join(' ')}
       onClose={onClose}
-      closeDisabled={busy}
       actions={<span className="text-xs text-[var(--c-text-soft)]">第 {step} / 2 步</span>}
       footer={
         <div className="flex justify-between items-center gap-2">
@@ -132,7 +147,16 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
           <div className="flex items-center gap-2">
             {step === 2 && (
               <button
-                disabled={busy}
+                type="button"
+                onClick={submit}
+                disabled={!canSubmit}
+                className="popup-skip"
+              >
+                跳过访谈，直接建书
+              </button>
+            )}
+            {step === 2 && (
+              <button
                 onClick={() => {
                   setStepDirection('back');
                   setStep(1);
@@ -142,46 +166,61 @@ export default function NewStoryDialog({ open, onClose, onCreate, lengthType = '
                 <ChevronLeft size={14} /> 上一步
               </button>
             )}
-            <button disabled={busy} onClick={onClose} className="popup-secondary">取消</button>
-            {step === 1 ? (
-              <button
-                onClick={() => {
-                  if (canNext) {
-                    setStepDirection('forward');
-                    setStep(2);
-                  } else {
-                    setTitleError(true);
-                  }
-                }}
-                className="popup-primary"
-              >
-                下一步 <ChevronRight size={14} />
-              </button>
-            ) : (
-              <button
-                onClick={submit}
-                disabled={!canSubmit || busy}
-                className="popup-primary"
-              >
-                {busy ? '创建中…' : '创建并开始写作'}
-              </button>
-            )}
+            <button onClick={onClose} className="popup-secondary">取消</button>
+            <button
+              onClick={clickPrimary}
+              disabled={step === 2 && !canSubmit}
+              className="popup-primary"
+            >
+              {step === 1 ? (
+                <>下一步 <ChevronRight size={14} /></>
+              ) : interviewDone ? (
+                '开始写书'
+              ) : interviewOpen ? (
+                '开始写作'
+              ) : (
+                '创建并开始写作'
+              )}
+            </button>
           </div>
         </div>
       }
     >
-      <ModalStepTransition step={step} direction={stepDirection}>
-        <div className="popup-compose">
-          <PandaCompanion scene="welcome" title="先写下一个开始">
-            名字和方向慢慢想。<br />懒懒陪你把故事写下去。
-          </PandaCompanion>
-          <div className="popup-form">
-            <PopupSteps step={step} labels={['基本信息', '故事方向']} />
-            {step === 1 ? <StepBasic draft={draft} setDraft={setDraft} titleError={titleError} /> : <StepTags draft={draft} setDraft={setDraft} togglePick={togglePick} />}
-            {step === 2 && <p className="mt-5 text-xs leading-6 text-stone-500">题材和时空必选；情节与情绪各可选 3 项。</p>}
+      <div className="popup-split" data-merged={step === 1} data-interview={interviewVisible}>
+        <ModalStepTransition
+          step={step}
+          direction={stepDirection}
+          layout={false}
+          className="popup-step-pane"
+        >
+          <div className="popup-compose">
+            <PandaCompanion scene="welcome" title="先写下一个开始">
+              名字和方向慢慢想。<br />懒懒陪你把故事写下去。
+            </PandaCompanion>
+            <div className="popup-form">
+              <PopupSteps step={step} labels={['基本信息', '故事方向']} />
+              {step === 1 ? <StepBasic draft={draft} setDraft={setDraft} titleError={titleError} /> : <StepTags draft={draft} setDraft={setDraft} togglePick={togglePick} />}
+              {step === 2 && <p className="mt-5 text-xs leading-6 text-stone-500">题材和时空必选；情节与情绪各可选 3 项。</p>}
+            </div>
           </div>
-        </div>
-      </ModalStepTransition>
+        </ModalStepTransition>
+        {/* 面板放在步骤动画外面：返回第 1 步时只收起宽度，聊过的内容不跟着退出动画卸载。 */}
+        <StoryInterviewPanel
+          active={interviewVisible}
+          tags={{
+            title: draft.title,
+            genre: draft.genre,
+            era: draft.era,
+            plots: draft.plots,
+            moods: draft.moods,
+            length_type: lengthType,
+            perspective: draft.perspective,
+            audience: draft.audience,
+          }}
+          onSettledChange={setSettled}
+          onDoneChange={setInterviewDone}
+        />
+      </div>
     </AppModal>
   );
 }

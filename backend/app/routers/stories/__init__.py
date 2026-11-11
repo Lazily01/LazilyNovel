@@ -9,4 +9,4 @@ import 顺序即路由注册顺序，**不可随意调整**：FastAPI 按声明�
 from __future__ import annotations
 
 from app.routers.stories._router import router  # noqa: F401  (对外导出名，保持原 import 契约)
-from app.routers.stories import style, import_novel, crud, blueprint, characters  # noqa: F401  按序注册
+from app.routers.stories import style, import_novel, interview, crud, blueprint, characters  # noqa: F401  按序注册

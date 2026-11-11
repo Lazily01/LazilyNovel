@@ -65,3 +65,38 @@ export function finalizeBible(outline: WizardOutline, assets: BibleAssets): Wiza
 
   return { ...outline, bible };
 }
+
+/**
+ * 把建书访谈的四项素材合并进规划 bible。
+ *
+ * 访谈是硬约束：规划模型即使漏写，也不能让主角/动机/冲突/开场在建书时消失。
+ * 保留模型已经生成的 personality/arc 等丰富字段，只覆盖访谈明确给出的四项。
+ */
+export function mergeInterviewBible(
+  outline: WizardOutline,
+  interview?: Record<string, string>,
+): WizardOutline {
+  const source = Object.fromEntries(
+    Object.entries(interview ?? {}).filter(([, value]) => (value || '').trim()),
+  );
+  if (!Object.keys(source).length) return outline;
+
+  const bible = { ...(outline.bible ?? {}) } as Record<string, unknown>;
+  const protagonist = { ...((bible.protagonist as Record<string, unknown> | undefined) ?? {}) };
+  if (source.protagonist) {
+    protagonist.name = source.protagonist_name || protagonist.name || source.protagonist.slice(0, 20);
+    protagonist.identity = source.protagonist;
+  }
+  if (source.motivation) protagonist.motivation = source.motivation;
+  if (source.cost) protagonist.cost = source.cost;
+  if (source.pronoun) protagonist.pronoun = source.pronoun;
+  if (Object.keys(protagonist).length) bible.protagonist = protagonist;
+  if (source.core_conflict) bible.core_conflict = source.core_conflict;
+  if (source.opening_hook) {
+    const mainline = { ...((bible.mainline as Record<string, unknown> | undefined) ?? {}) };
+    mainline.opening = source.opening_hook;
+    bible.mainline = mainline;
+  }
+  bible.interview = source;
+  return { ...outline, bible: bible as WizardOutline['bible'] };
+}

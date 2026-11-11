@@ -20,6 +20,8 @@ class StoryCreate(BaseModel):
     plots: list[str | dict] = Field(default_factory=list)
     moods: list[str] = Field(default_factory=list)
     era: str | None = ""
+    # 建书访谈攒的故事圣经（主角/动机/核心冲突/开场钩子）
+    bible: dict | None = None
 
 
 class StoryUpdate(BaseModel):
@@ -32,6 +34,7 @@ class StoryUpdate(BaseModel):
     plots: list[str | dict] | None = None
     moods: list[str] | None = None
     era: str | None = None
+    bible: dict | None = None
 
 
 class ChapterWordCountIn(BaseModel):
@@ -76,6 +79,7 @@ class StoryOut(BaseModel):
     plots: list[str] = Field(default_factory=list)
     moods: list[str] = Field(default_factory=list)
     era: str | None = ""
+    bible: dict | None = None
     created_at: datetime.datetime
 
     model_config = {"from_attributes": True}

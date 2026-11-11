@@ -33,6 +33,15 @@ import { useConfirmDialog } from './hooks/useConfirmDialog';
 // GenWizardModal 是具名导出，需手动映射成 default；MarketFlow 本身是默认导出。
 import { GenWizardModal } from './components/homePage/GenWizardModal';
 import MarketFlow from './components/market/MarketFlow';
+import { getCreationProfile } from './components/homePage/genWizard/creationProfiles';
+import {
+  AUDIENCE_LABEL,
+  PERSPECTIVE_LABEL,
+  briefToWizardPrompt,
+  lengthLabel,
+  type InterviewBrief,
+} from './lib/plan/interviewBrief';
+import { shouldWaitForPlanning } from './lib/plan/autoWrite';
 
 /** 加载占位（首屏 loading 与懒加载 Suspense 共用同一套「翻开手稿」风格） */
 function LoadingVeil() {
@@ -201,12 +210,21 @@ function App() {
     marketDraftId?: number | null;
     /** 同一次任务从后台返回时恢复草稿，市场预填首次进入仍优先。 */
     resumeDraft?: boolean;
+    /** 访谈四项素材：随规划 payload 一起作为硬约束 */
+    interview?: Record<string, string>;
+    openingHook?: string;
+    viewpoint?: string;
+    wordCount?: number;
+    totalChapters?: number;
+    platform?: string;
   } | null>(null);
 
   // 关闭向导前记住配置：生成中关掉弹窗后，toast 的「回到进度」靠它原样重开
   const lastWizardRef = useRef<{ prompt: string; genre: string; audience: string; length: string;
     bookTitle?: string; protagonist?: string; goldenFinger?: string;
-    marketContext?: string; marketDraftId?: number | null; resumeDraft?: boolean } | null>(null);
+    marketContext?: string; marketDraftId?: number | null; resumeDraft?: boolean;
+    interview?: Record<string, string>; openingHook?: string; viewpoint?: string;
+    wordCount?: number; totalChapters?: number; platform?: string } | null>(null);
 
   const handleOutlineConfirm = async (
     outline: WizardOutline,
@@ -293,6 +311,13 @@ function App() {
       // 作品落库与后台规划是两件事。任务登记失败时绝不能在空规划上直接自动写章；
       // 也不能把已建成的书显示为“建书失败”，诱使作者重复创建。
       const planningTrackable = res.planning_status === 'pending' && !!res.planning_task_id;
+      // 规划里已经有第 1 章章纲：首章不需要等后台蓝图/补全跑完。
+      // 此前把 planningTaskId 交给写作页，蓝图慢时会一直卡在「正在生成蓝图」。
+      const needWaitPlanning = shouldWaitForPlanning(
+        res.planning_status,
+        res.planning_task_id,
+        outline,
+      );
       if (res.planning_status === 'completed' || planningTrackable) {
         const autoWriteCount = Math.min(5, Math.max(1, meta?.auto_write_chapters ?? 1));
         lsSetJSON(LS_KEYS.pendingChatGen, {
@@ -300,7 +325,7 @@ function App() {
           message: autoWriteCount > 1
             ? `请连续写${autoWriteCount}章正文`
             : '请写第1章正文',
-          ...(planningTrackable ? { planningTaskId: res.planning_task_id } : {}),
+          ...(needWaitPlanning ? { planningTaskId: res.planning_task_id } : {}),
         });
       }
       await nav.enterStory(story, 1);
@@ -334,6 +359,26 @@ function App() {
     }
   };
 
+  // 建书访谈收集完：不建书，直接把已选设定 + 四项素材交给一句话写书的规划弹窗。
+  const launchInterviewPlan = useCallback((brief: InterviewBrief) => {
+    const profile = getCreationProfile(lengthLabel(brief.lengthType));
+    setGenWizard({
+      prompt: briefToWizardPrompt(brief),
+      genre: brief.genre,
+      audience: AUDIENCE_LABEL[brief.audience],
+      length: profile.label,
+      bookTitle: brief.title,
+      protagonist: brief.interview.protagonist || '',
+      interview: brief.interview,
+      openingHook: brief.interview.opening_hook || '',
+      viewpoint: PERSPECTIVE_LABEL[brief.perspective],
+      wordCount: profile.defaultWords,
+      totalChapters: profile.defaultChapters,
+      platform: '番茄',
+      resumeDraft: false,
+    });
+  }, []);
+
   // 向导弹窗节点：首页 / 原稿房 / 市场三个入口共用同一份配置。
   // 组件已改懒加载，chunk 到达前 fallback 用 null（弹窗本身就是覆盖层，不占位更自然）
   const genWizardNode = genWizard ? (
@@ -347,11 +392,19 @@ function App() {
           // 只有真带预填值（扫榜候选入口）时才传对象：弹窗用它判断「本次以预填为准、
           // 不恢复旧草稿」，而对象字面量恒为真值——之前无条件传，
           // 等于把草稿恢复整条路径永久跳过，未确认的规划再也找不回来。
-          genWizard.bookTitle || genWizard.protagonist || genWizard.goldenFinger
+          genWizard.bookTitle || genWizard.protagonist || genWizard.goldenFinger || genWizard.interview
             ? {
                 bookTitle: genWizard.bookTitle,
                 protagonist: genWizard.protagonist,
                 goldenFinger: genWizard.goldenFinger,
+                viewpoint: genWizard.viewpoint,
+                wordCount: genWizard.wordCount,
+                totalChapters: genWizard.totalChapters,
+                platform: genWizard.platform,
+                interview: genWizard.interview,
+                openingHook: genWizard.openingHook,
+                fromInterview: genWizard.interview !== undefined,
+                autoWriteCount: genWizard.interview !== undefined ? 1 : undefined,
               }
             : undefined
         }
@@ -400,6 +453,7 @@ function App() {
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
           onOpenGenWrite={(p) => setGenWizard(p)}
+          onPlanFromInterview={launchInterviewPlan}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -418,6 +472,7 @@ function App() {
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
           onOpenGenWrite={(p) => setGenWizard(p)}
+          onPlanFromInterview={launchInterviewPlan}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}

@@ -193,6 +193,8 @@ def serialize_story(
         "plots": parse_outline(story.plots),
         "moods": parse_str_list(story.moods),
         "era": story.era or "",
+        # 建书访谈攒的故事圣经（主角/动机/核心冲突/开场钩子），没有就是 None
+        "bible": dict(story.bible) if story.bible else None,
         "created_at": story.created_at,
         "deleted_at": story.deleted_at,
         # 书架统计（企业级信息密度：章节/字数/最近更新/估算成本）

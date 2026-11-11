@@ -333,6 +333,8 @@ export interface GenOutlinePayload {
   /** 写作包 id：让规划阶段也拿到完整规则与可核对参数。 */
   style_pack_id?: string;
   platform_pack_id?: string;
+  /** 建书访谈已确定的四项素材：规划必须遵循，不得改写。 */
+  interview?: Record<string, string>;
 }
 
 /** 从圣经+大纲生成创作材料（角色DNA档案+情绪节拍表），供向导预览确认 */

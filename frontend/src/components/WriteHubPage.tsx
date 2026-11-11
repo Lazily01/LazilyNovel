@@ -10,6 +10,7 @@ import { type SidebarKey } from './Sidebar';
 import { Bookshelf } from './homePage/Bookshelf';
 import { useStoryShelf } from '../hooks/useStoryShelf';
 import { type Story } from '../lib/api';
+import type { InterviewBrief } from '../lib/plan/interviewBrief';
 import './write-hub-v2.css';
 
 interface Props {
@@ -18,6 +19,8 @@ interface Props {
   onNavigate: (key: SidebarKey) => void;
   /** 打开 AI 一句话建书向导（短剧入口复用，预选短剧） */
   onOpenGenWrite: (p: { prompt: string; genre: string; audience: string; length: string }) => void;
+  /** 访谈收集完 → 打开一句话写书的规划弹窗（不先建书） */
+  onPlanFromInterview?: (brief: InterviewBrief) => void;
 }
 
 const SHEETS: Array<{
@@ -56,8 +59,8 @@ function formatWords(n: number): string {
   return `${n.toLocaleString()} 字`;
 }
 
-export default function WriteHubPage({ onSelectStory, onOpenGenWrite }: Props) {
-  const shelf = useStoryShelf(onSelectStory);
+export default function WriteHubPage({ onSelectStory, onOpenGenWrite, onPlanFromInterview }: Props) {
+  const shelf = useStoryShelf(onSelectStory, onPlanFromInterview);
 
   const totalWords = useMemo(
     () => shelf.stories.reduce((sum, s) => sum + (s.total_words ?? 0), 0),

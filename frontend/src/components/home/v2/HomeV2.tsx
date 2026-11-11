@@ -12,6 +12,7 @@ import {
   Check,
   ChevronDown,
   History,
+  Loader2,
   PenLine,
   X,
 } from 'lucide-react';
@@ -25,6 +26,7 @@ import { getScriptOutline } from '../../../lib/api/scriptWriting';
 import { GENRES } from '../../../storyMeta';
 import { authStore } from '../../../lib/auth/authStore';
 import { useStoryShelf } from '../../../hooks/useStoryShelf';
+import type { InterviewBrief } from '../../../lib/plan/interviewBrief';
 import { LS_KEYS, lsGetJSON, lsGetString } from '../../../lib/persist';
 import type { SidebarKey } from '../../Sidebar';
 import './home-v2.css';
@@ -34,6 +36,8 @@ interface Props {
   onOpenApiKey: () => void;
   onNavigate: (key: SidebarKey) => void;
   onOpenGenWrite?: (params: { prompt: string; genre: string; audience: string; length: string }) => void;
+  /** 访谈收集完 → 打开一句话写书的规划弹窗（不先建书） */
+  onPlanFromInterview?: (brief: InterviewBrief) => void;
 }
 
 const TYPING_LINES = [
@@ -125,8 +129,8 @@ function fmtTime(iso: string): string {
   }
 }
 
-export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpenGenWrite }: Props) {
-  const shelf = useStoryShelf(onSelectStory);
+export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpenGenWrite, onPlanFromInterview }: Props) {
+  const shelf = useStoryShelf(onSelectStory, onPlanFromInterview);
 
   // 作品列表以服务端为准；空列表也是真实结果，不能回退到已删除作品的缓存。
   const stories = shelf.stories;

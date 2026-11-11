@@ -6,7 +6,7 @@
  *   importExport.ts   - 导入导出 / 小说拆书
  *   writingContext.ts - 开写状态卡 / 文风 / 剧本 / 分镜 / 分析结果
  */
-import { request } from './client';
+import { request, streamSse } from './client';
 import type { OutlineNode } from './outlines';
 
 // ─── re-export 子模块 ──────────────────────────────
@@ -118,6 +118,8 @@ export interface StoryBible {
   world_rules?: string[];
   foreshadowing_plan?: Record<string, unknown>[];
   creation_contract?: CreationContract;
+  /** 建书访谈攒的故事圣经：主角 / 动机 / 核心冲突 / 开场钩子 */
+  bible?: Record<string, string> | null;
   [key: string]: unknown;
 }
 
@@ -235,4 +237,55 @@ export function deleteVolume(volumeId: number): Promise<{ ok: true; moved_to_vol
 
 export function reorderVolumes(storyId: number, items: { id: number; volume_number: number }[]): Promise<Volume[]> {
   return request(`/api/stories/${storyId}/volumes/reorder`, { method: 'POST', body: items });
+}
+
+// ─── 建书访谈 ──────────────────────────────────────────
+// 访谈发生在建书之前，后端不落库：每轮把完整 history 带上去，
+// 落地时由前端把攒下的 bible 拼进 description 一起提交。
+
+export interface InterviewOption {
+  text: string;
+  hint: string;
+}
+
+export interface InterviewTurnPayload {
+  tags: {
+    title?: string;
+    genre?: string;
+    era?: string;
+    plots?: string[];
+    moods?: string[];
+    length_type?: string;
+    perspective?: string;
+    audience?: string;
+  };
+  /** 之前所有轮次（含懒懒的回复），不含本轮 message */
+  history: { role: 'user' | 'assistant'; content: string }[];
+  message: string;
+  stage: string;
+  /** 已定下来的字段，回灌给模型防止重复追问 */
+  settled: Record<string, string>;
+}
+
+export interface InterviewTurnResult {
+  reply: string;
+  options: InterviewOption[];
+  stage: string;
+  bible_patch: Record<string, string>;
+  missing: string[];
+  done: boolean;
+}
+
+export function interviewTurn(payload: InterviewTurnPayload): Promise<InterviewTurnResult> {
+  return request('/api/stories/interview/turn', { method: 'POST', body: payload });
+}
+
+/** 流式访谈：reply 事件是逐步长出来的正文，done 事件带最终选项/补丁/缺项。 */
+export function interviewTurnStream(
+  payload: InterviewTurnPayload,
+): AsyncGenerator<{ event: string; data: string }> {
+  return streamSse('/api/stories/interview/stream', {
+    body: payload,
+    timeoutMs: 120_000,
+  });
 }
