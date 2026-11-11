@@ -1,4 +1,4 @@
-/** 拍板页「规划参数条」：五项参数内联组件（Popover 制，严禁全屏弹窗）。
+/** 拍板页「规划参数条」：七项参数内联组件（Popover 制，严禁全屏弹窗）。
  *
  * 方案B 核心原则：所有参数均为系统推荐值（点开可看推荐理由），拍板前可微调。
  * 改参数不影响已拍板的设定（参数只影响全书规划的生成方向）。
@@ -17,16 +17,20 @@ import {
   type PlanParams,
   type PlanType,
 } from '../../lib/api/planParams';
+import type { WritingPack } from '../../lib/api/writingPacks';
+import { VIEWPOINTS } from '../homePage/genWizard/constants';
 
 const PLAN_TYPES: PlanType[] = ['短篇', '长篇', '短剧'];
 
 interface Props {
   params: PlanParams;
   benchmark?: BenchmarkVolume;
+  /** 可选文风包（父级统一拉取：推荐值也在父级算，避免参数条自己改 params 触发重生成） */
+  stylePacks?: WritingPack[];
   onChange: (next: PlanParams) => void;
 }
 
-export default function PlanParamsBar({ params, benchmark, onChange }: Props) {
+export default function PlanParamsBar({ params, benchmark, stylePacks = [], onChange }: Props) {
   const [open, setOpen] = useState<ManualField | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -55,6 +59,25 @@ export default function PlanParamsBar({ params, benchmark, onChange }: Props) {
   const setChapterPlan = (patch: Partial<{ chapters: number; wordsPerChapter: number }>) => {
     const chapterPlan = { ...params.chapterPlan, ...patch };
     onChange(withManual(params, 'chapterPlan', chapterPlan));
+  };
+
+  const activeStyle =
+    stylePacks.find((p) => p.id === params.stylePackId) ??
+    stylePacks.find((p) => p.name === params.style);
+
+  /** 选文风：名字进 gen-outline 提示词，id 进 apply-outline 落 story.style_constraint。 */
+  const setStyle = (pack: WritingPack | null) => {
+    const manualFields: ManualField[] = params.manualFields.includes('style')
+      ? params.manualFields
+      : [...params.manualFields, 'style'];
+    onChange({
+      ...params,
+      style: pack?.name ?? '',
+      stylePackId: pack?.id ?? '',
+      manualFields,
+      autoDetected: false,
+    });
+    setOpen(null);
   };
 
   const resetChapterPlan = () => {
@@ -206,10 +229,65 @@ export default function PlanParamsBar({ params, benchmark, onChange }: Props) {
           {manualTag('audience')}
           {open === 'audience' && chips(AUDIENCES, params.audience, (v) => setField('audience', v))}
         </div>
+
+        {/* 文风：与一句话建书同一批写作包；空 = 不指定（大纲按题材自由发挥） */}
+        {stylePacks.length > 0 && (
+          <div className="mk-plan-item">
+            <button className="mk-plan-btn" onClick={() => toggle('style')}>
+              <span className="k">文风</span>
+              <span className="v">{params.style || '不指定'}</span>
+              <ChevronDown size={12} className="caret" />
+            </button>
+            {manualTag('style')}
+            {open === 'style' && (
+              <div className="mk-plan-pop mk-plan-pop-wide mk-plan-pop-right" role="dialog" aria-label="选择文风">
+                <div className="mk-plan-pop-t">
+                  选择文风（{stylePacks.length} 个写作包 · 选中后进大纲提示词，并落成写章规则）
+                </div>
+                <div className="mk-plan-chips mk-plan-chips-scroll">
+                  <button
+                    className={`mk-plan-chip${!params.style ? ' on' : ''}`}
+                    onClick={() => setStyle(null)}
+                  >
+                    不指定
+                  </button>
+                  {stylePacks.map((pack) => (
+                    <button
+                      key={pack.id}
+                      className={`mk-plan-chip${params.style === pack.name ? ' on' : ''}`}
+                      title={pack.desc}
+                      onClick={() => setStyle(pack)}
+                    >
+                      {pack.name}
+                    </button>
+                  ))}
+                </div>
+                {activeStyle?.desc && (
+                  <div className="mk-plan-reason" style={{ marginTop: 9, marginBottom: 0 }}>
+                    {activeStyle.desc}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 视角：落 story.perspective，章契约按它查 POV */}
+        <div className="mk-plan-item">
+          <button className="mk-plan-btn" onClick={() => toggle('viewpoint')}>
+            <span className="k">视角</span>
+            <span className="v">{params.viewpoint}</span>
+            <ChevronDown size={12} className="caret" />
+          </button>
+          {manualTag('viewpoint')}
+          {open === 'viewpoint' && chips(VIEWPOINTS, params.viewpoint, (v) => setField('viewpoint', v))}
+        </div>
       </div>
       <div className="mk-plan-foot">
         参数只影响全书规划的生成方向；切到别的候选时，参数保持不变。
         「章节规划」= 章节数 × 每章字数，由对标体量与平台惯例推算，直接决定作品大纲的卷章切分与更新节奏。
+        「文风」与一句话建书共用同一批写作包：名字进大纲提示词，id 落成作品写章规则。
+        「视角」落成作品叙事视角，写作时按它检查每章的 POV 是否漂移。
       </div>
     </div>
   );

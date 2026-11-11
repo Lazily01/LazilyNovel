@@ -9,7 +9,7 @@ import '../homePage/genWizard/gen-wizard.css';
  * v2 设计概念「快报编辑部」：榜单是报纸——刊头双细线、前三名是头版头条（podium）、
  * 其余走内页账本（ledger）、右栏是一张编辑手记横线稿纸、标杆推荐是主编按 + 红章。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import {
   ArrowLeft,
@@ -38,18 +38,25 @@ import {
   type RankResponse,
 } from '../../lib/api/market';
 import { getStoryDraft, listStoryDrafts, saveStoryDraft, applyOutline, updateStoryDraft, type StoryDraftItem } from '../../lib/api';
-import { extractJsonLoose } from '../../lib/jsonRepair';
-import { parseSseError } from '../../lib/api/client';
 import { LS_KEYS, lsSetJSON } from '../../lib/persist';
-import { genOutlineStream, genMaterialsStream } from '../../lib/api/chapters';
 import {
   benchmarkVolumeOf,
   initPlanParams,
+  recommendStylePack,
   rerollOnCandidateChange,
   type PlanParams,
 } from '../../lib/api/planParams';
+import { listWritingPacks, type WritingPack } from '../../lib/api/writingPacks';
 import PlanParamsBar from './PlanParamsBar';
 import PlanGenPanel, { type PlanGenPhase } from './PlanGenPanel';
+import {
+  getPlanRun,
+  hydratePlanRun,
+  planRunKey,
+  resetPlanRun,
+  startPlanRun,
+  subscribePlanRun,
+} from './marketPlanRun';
 import type { WizardOutline } from '../homePage/genWizard/types';
 import { finalizeBible } from '../../lib/plan/bible';
 import { HonestProgress, SkeletonCandidates, Spinner } from './loading';
@@ -256,7 +263,7 @@ function StepMarks({ now }: { now: 0 | 1 | 2 | 3 }) {
 
 // ─── 主组件 ────────────────────────────────────────────
 
-export default function MarketFlow({ onOpenApiKey, onBuilt }: Props) {
+export default function MarketFlow({ onOpenApiKey, onNavigate, onBuilt }: Props) {
   const [step, setStep] = useState<Step>({ name: 'rank' });
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -336,6 +343,22 @@ export default function MarketFlow({ onOpenApiKey, onBuilt }: Props) {
     const draft = loadMarketDraft();
     if (draft?.book?.title) {
       setResumeDraft(draft);
+      // 规划流还在后台跑（或刚跑完）：直接回到拍板页。
+      // 停在榜单首页 + 一条「恢复继续」，用户会以为生成丢了。
+      const run = getPlanRun();
+      const draftKey = planRunKey(draft.book.book_id ?? '', String(draft.selected ?? 0));
+      if (run.phase !== 'idle' && run.key === draftKey && draft.dissection && draft.candidates) {
+        setStep({
+          name: 'candidates',
+          book: draft.book,
+          dissection: draft.dissection,
+          initial: { candidates: draft.candidates, reasoning: '' },
+          draftId: draft.draftId,
+          selected: draft.selected,
+          planParams: draft.planParams,
+          planOutline: draft.planOutline,
+        });
+      }
       return;
     }
     // 本地没有快照（换浏览器/清过缓存）：从云端把花过钱的候选与规划找回来。
@@ -511,6 +534,7 @@ export default function MarketFlow({ onOpenApiKey, onBuilt }: Props) {
               onBack={() => setStep({ name: 'benchmark', book: step.book })}
               onBuilt={onBuilt}
               onOpenHistory={openHistory}
+              onBackground={() => onNavigate('home')}
             />
           )}
         </div>
@@ -1488,6 +1512,7 @@ function CandidatesStep({
   onBack,
   onBuilt,
   onOpenHistory,
+  onBackground,
 }: {
   book: BookDetail;
   dissection: Dissection;
@@ -1501,6 +1526,8 @@ function CandidatesStep({
   /** 一步闭环：拍板页内生成规划后建书成功 */
   onBuilt: (storyId: number) => void;
   onOpenHistory: () => void;
+  /** 「转入后台」：切到工作台（生成流在模块级单例里，不会中断） */
+  onBackground?: () => void;
 }) {
   const [selected, setSelected] = useState(() =>
     initialSelected != null && initialSelected >= 0 && initialSelected < (initial?.candidates?.length ?? 0)
@@ -1513,20 +1540,41 @@ function CandidatesStep({
 
   // ── 方案B：规划参数（推荐制）+ 页内一步生成 ──
   const benchVol = useMemo(() => benchmarkVolumeOf(book), [book]);
-  const [planParams, setPlanParams] = useState<PlanParams>(() =>
-    initialPlanParams ?? initPlanParams(initial?.candidates?.[selected], benchVol),
-  );
-  const [planPhase, setPlanPhase] = useState<PlanGenPhase>(initialPlanOutline ? 'done' : 'idle');
-  /** 失败的真实原因（拦截/欠费/超时…），交给 PlanGenPanel 在 error 态展示 */
-  const [planError, setPlanError] = useState<string | null>(null);
-  const [planLabel, setPlanLabel] = useState('');
-  const [planChars, setPlanChars] = useState(0);
-  const [planOutline, setPlanOutline] = useState<WizardOutline | null>(initialPlanOutline ?? null);
-  const [planMats, setPlanMats] = useState<{ dna: string; beats: string } | null>(null);
+  const [planParams, setPlanParams] = useState<PlanParams>(() => {
+    const base = initPlanParams(initial?.candidates?.[selected], benchVol);
+    // 旧快照（文风字段上线前存的草稿）没有 style/stylePackId：用默认值补齐，
+    // 否则下面的文风推荐会往 params 里写 undefined。
+    return initialPlanParams ? { ...base, ...initialPlanParams } : base;
+  });
+  // ── 规划生成状态放在模块级 store（marketPlanRun）里 ──
+  // 这个流是花 token 生成的：挂在组件上时，切页面 → 卸载 → abort → 进度和结果全丢。
+  // 现在组件只订阅，卸载不中止；重进拍板页能接回正在跑或已完成的规划。
+  const runKey = planRunKey(book.book_id, String(selected));
+  const planRun = useSyncExternalStore(subscribePlanRun, getPlanRun);
+  const activePlanRun = planRun.key === runKey ? planRun : null;
+  const planPhase: PlanGenPhase = activePlanRun?.phase ?? 'idle';
+  const planOutline = activePlanRun?.outline ?? null;
+  const planMats = activePlanRun?.materials ?? null;
+  // 旧草稿（localStorage / 云端快照）里的规划灌进 store。
+  // 只在**首次挂载**灌一次：换候选时 runKey 会变，但旧规划已经作废，不能再灌回来。
+  const hydratedRef = useRef(false);
+  useEffect(() => {
+    if (hydratedRef.current) return;
+    hydratedRef.current = true;
+    if (initialPlanOutline) hydratePlanRun(runKey, initialPlanOutline);
+  }, []);
+  // 文风包（后端 app/data/writing_packs/styles 的权威清单，与一句话建书同源）
+  const [stylePacks, setStylePacks] = useState<WritingPack[]>([]);
+  useEffect(() => {
+    let alive = true;
+    void listWritingPacks('novel')
+      .then((groups) => { if (alive) setStylePacks(groups.styles ?? []); })
+      .catch(() => { /* 拉不到就只显示「不指定」，不影响其余参数 */ });
+    return () => { alive = false; };
+  }, []);
   const [entering, setEntering] = useState(false);
-  const planAbort = useRef<AbortController | null>(null);
-  // 卸载即中止生成流（花了钱的流不挂在已卸载组件上）
-  useEffect(() => () => planAbort.current?.abort(), []);
+  /** 建书后自动连续写前 N 章：一口气建书有这组选择，扫榜此前写死只写第 1 章 */
+  const [planAutoWriteCount, setPlanAutoWriteCount] = useState(3);
   // 候选异步到位后：参数跟随首个候选初始化/重算（手动改过的字段保留）
   useEffect(() => {
     if (!candidates?.length) return;
@@ -1535,12 +1583,23 @@ function CandidatesStep({
     // 仅在候选从无到有时触发；selected 变化走卡片 onClick 的重算
   }, [candidates]);
 
+  // 未手动选文风时跟随 平台/题材/读者 推荐。只在「还没生成规划」时回填 ——
+  // 否则会顶掉用户已经花钱生成的那版规划（invalidatePlan 会清空 planOutline）。
+  useEffect(() => {
+    if (!stylePacks.length) return;
+    if (planOutline || planPhase !== 'idle') return;
+    if ((planParams.manualFields ?? []).includes('style')) return;
+    const rec = recommendStylePack(stylePacks, planParams.platform, planParams.genre, planParams.audience);
+    const nextStyle = rec?.name ?? '';
+    const nextId = rec?.id ?? '';
+    if (planParams.style === nextStyle && planParams.stylePackId === nextId) return;
+    setPlanParams((prev) => ({ ...prev, style: nextStyle, stylePackId: nextId }));
+  }, [stylePacks, planOutline, planPhase, planParams.platform, planParams.genre, planParams.audience, planParams.style, planParams.stylePackId, planParams.manualFields]);
+
   /** 清样或规划参数改变后，旧规划不再匹配拍板内容，禁止带旧规划建书。 */
   const invalidatePlan = (nextSelected: number, nextParams: PlanParams) => {
-    planAbort.current?.abort();
-    setPlanOutline(null);
-    setPlanMats(null);
-    setPlanPhase('idle');
+    // 换候选/改参数：旧规划作废，正在跑的流也一并中止（结果已经不匹配拍板内容）
+    resetPlanRun();
     try {
       localStorage.setItem('lazilynovel.marketDraft', JSON.stringify({
         status: 'candidates', title: book.title, book, dissection, candidates,
@@ -1630,33 +1689,26 @@ function CandidatesStep({
   }, [initial, book, dissection]);
 
   // ── 方案B 一步闭环：确认清样 → 页内直接生成全书规划（1 次点击、0 个弹窗） ──
+  // 真正的流跑在 marketPlanRun（模块级单例）里：切页面/卸载不会中断，回来能接回。
   const handleGeneratePlan = useCallback(async () => {
     const cand = candidates?.[selected];
     if (!cand) return;
     const promptText = buildMarketOutlinePrompt(cand, dissection);
 
-    planAbort.current?.abort();
-    const ctrl = new AbortController();
-    planAbort.current = ctrl;
-    setPlanPhase('running');
-    setPlanOutline(null);
-    setPlanMats(null);
-    setPlanError(null);
-    setPlanChars(0);
-    setPlanLabel('正在连接模型…');
-    try {
-      let acc = '';
-      let firstToken = false;
-      for await (const ev of genOutlineStream({
+    await startPlanRun({
+      key: runKey,
+      payload: {
         prompt: promptText,
         genre: planParams.genre,
         audience: planParams.audience,
         length: planParams.type,
-        style: '',
+        // 文风与一句话建书同一口径：名字进提示词，id 让规划阶段也能拿到完整规则
+        style: planParams.style,
+        style_pack_id: planParams.stylePackId,
         protagonist: cand.hero,
         opening: cand.chapters?.[0] ?? '',
         title: cand.title,
-        viewpoint: '',
+        viewpoint: planParams.viewpoint,
         // 每章字数 / 总章数：gen-outline 会注入"每章字数约N字"+"大纲卷章数必须与总章数对齐"
         word_count: planParams.chapterPlan.wordsPerChapter,
         total_chapters: planParams.chapterPlan.chapters,
@@ -1664,94 +1716,45 @@ function CandidatesStep({
         platform: planParams.platform,
         golden_finger: cand.golden_finger,
         reference_work: book.title,
-        signal: ctrl.signal,
-      })) {
-        if (ev.event === 'delta' && ev.data) {
-          if (!firstToken) {
-            firstToken = true;
-            // 与向导同一真实信号口径：首 token 即进入"生成中"（无总量不瞎涨）
-            setPlanLabel('正在生成全书规划（首 token 已到，无总量不显示百分比）');
-          }
-          acc += ev.data;
-          setPlanChars(acc.length);
-        } else if (ev.event === 'error') {
-          // 上游错误解析为用户可读消息（内容审核拦截/欠费等）透出
-          throw new Error(parseSseError(ev.data));
-        }
-      }
-      if (ctrl.signal.aborted) return;
-      const data = extractJsonLoose(acc) as WizardOutline;
-      const planIssue = marketPlanIssue(data, planParams.chapterPlan.chapters);
-      if (planIssue) throw new Error(planIssue);
-      // 与一句话向导共用同一份 bible 固化实现（lib/plan/bible.ts）。
-      // 此前这里是内联重复实现，一旦与向导侧漂移，会导致
-      // 「同样一句话建的书，写作行为和扫榜建的（字数/平台/金手指）不一致」。
-      const finalized = finalizeBible(data, {
+      },
+      // 与一句话向导共用同一份 bible 固化实现（lib/plan/bible.ts），避免两条建书路径漂移
+      validate: (outline) => marketPlanIssue(outline, planParams.chapterPlan.chapters),
+      finalize: (outline) => finalizeBible(outline, {
         wordsPerChapter: planParams.chapterPlan.wordsPerChapter,
         totalChapters: planParams.chapterPlan.chapters,
         platform: planParams.platform,
         goldenFinger: cand.golden_finger,
         referenceWork: book.title,
-      });
-      setPlanOutline(finalized);
-      setPlanPhase('done');
-      // 规划草稿落 localStorage：刷新后拍板页可恢复参数与结果（云端候选快照已有）
-      try {
-        localStorage.setItem(
-          'lazilynovel.marketDraft',
-          JSON.stringify({
-            status: 'candidates',
-            title: book.title,
-            book,
-            dissection,
-            candidates,
-            draftId,
-            selected,
-            planParams,
-            planOutline: finalized,
-          }),
-        );
-      } catch { /* 草稿失败不阻塞 */ }
-      // 云端同步：规划是本轮最贵的产物，绝不能只存浏览器本地——
-      // 换浏览器/清缓存后靠云端快照把规划原样找回来，不再花第二次钱
-      if (draftId) {
-        void updateStoryDraft(draftId, {
-          payload: { book, dissection, candidates, selected, planParams, planOutline: finalized },
-          title: finalized.title || book.title,
-        }).catch(() => { /* 云端失败不阻塞；本地快照仍在 */ });
-      }
-      toast.success(`《${finalized.title || '全书规划'}》已生成，可进入写作页`);
-      // 创作材料后台预生成（DNA+节拍表）：失败置空，apply-outline 服务端兜底，不阻断建书
-      void (async () => {
+      }),
+      materialsStyle: { style: planParams.style, stylePackId: planParams.stylePackId },
+      onDone: (finalized) => {
+        // 规划草稿落 localStorage：刷新后拍板页可恢复参数与结果（云端候选快照已有）
         try {
-          let dna = '';
-          let beats = '';
-          for await (const ev of genMaterialsStream({
-            title: finalized.title || '',
-            bible: (finalized.bible ?? {}) as object,
-            outline: finalized.outline,
-          })) {
-            if (ctrl.signal.aborted) return;
-            if (ev.event === 'done' && ev.data) {
-              const d = JSON.parse(ev.data) as { dna?: string; beats?: string };
-              dna = d.dna || '';
-              beats = d.beats || '';
-            }
-          }
-          if (!ctrl.signal.aborted) setPlanMats({ dna, beats });
-        } catch { /* 材料失败由服务端兜底 */ }
-      })();
-    } catch (err) {
-      if (isAbortError(err)) {
-        if (planAbort.current === ctrl) setPlanPhase('idle');
-      } else {
-        const msg = err instanceof Error ? err.message : undefined;
-        setPlanError(msg ?? '生成失败，请稍后重试');
-        setPlanPhase('error');
-        toast.error('全书规划生成失败', { description: msg });
-      }
-    }
-  }, [candidates, selected, dissection, planParams, book]);
+          localStorage.setItem('lazilynovel.marketDraft', JSON.stringify({
+            status: 'candidates', title: book.title, book, dissection, candidates,
+            draftId, selected, planParams, planOutline: finalized,
+          }));
+        } catch { /* 草稿失败不阻塞 */ }
+        // 云端同步：规划是本轮最贵的产物，不能只存浏览器本地
+        if (draftId) {
+          void updateStoryDraft(draftId, {
+            payload: { book, dissection, candidates, selected, planParams, planOutline: finalized },
+            title: finalized.title || book.title,
+          }).catch(() => { /* 云端失败不阻塞；本地快照仍在 */ });
+        }
+        toast.success(`《${finalized.title || '全书规划'}》已生成，可进入写作页`);
+      },
+    });
+  }, [candidates, selected, dissection, planParams, book, runKey, draftId]);
+
+  // 生成失败统一从这里弹一次（组件卸载期间失败，回来也能看到）
+  const planErrorToastRef = useRef<string | null>(null);
+  useEffect(() => {
+    const message = activePlanRun?.error;
+    if (!message || message === planErrorToastRef.current) return;
+    planErrorToastRef.current = message;
+    toast.error('全书规划生成失败', { description: message });
+  }, [activePlanRun?.error]);
 
   const handleEnterStory = useCallback(async () => {
     if (!planOutline) return;
@@ -1761,6 +1764,10 @@ function CandidatesStep({
       const result = await applyOutline({
         title: planOutline.title,
         style_note: planOutline.style_note,
+        // 文风包 id：建书时落 story.style_constraint —— 不传的话「选了文风」等于没选
+        style_pack_id: planParams.stylePackId,
+        // 视角：落 story.perspective，章契约按它查 POV
+        perspective: planParams.viewpoint,
         premise: planOutline.premise,
         genre: planParams.genre,
         audience: planParams.audience,
@@ -1782,10 +1789,16 @@ function CandidatesStep({
       // 与一句话向导同一冷启动：进写作页自动打开 AI 对话写第 1 章
       // pending 交由写作页按 planningTaskId 等任务完成；failed/无任务 id 不盲写。
       if (planningReady || planningPending) {
+        // 拍板页已经生成过完整规划（planOutline 里有第 1 章章纲）时，首章写作
+        // 不依赖后台的「补全后续卷章纲」——那任务是给第 13 章以后铺路的。
+        // 挂着 planningTaskId 会让写作页干等一个和本章无关的长任务。
+        const needWaitPlanning = planningPending && !planOutline;
         lsSetJSON(LS_KEYS.pendingChatGen, {
           storyId: story_id,
-          message: '请写第1章正文',
-          ...(planningPending ? { planningTaskId } : {}),
+          message: planAutoWriteCount > 1
+            ? `请连续写${planAutoWriteCount}章正文`
+            : '请写第1章正文',
+          ...(needWaitPlanning ? { planningTaskId } : {}),
         });
       }
       toast.dismiss(loadingId);
@@ -1799,7 +1812,7 @@ function CandidatesStep({
     } finally {
       setEntering(false);
     }
-  }, [planOutline, planParams, planMats, draftId, onBuilt]);
+  }, [planOutline, planParams, planMats, planAutoWriteCount, draftId, onBuilt]);
 
   return (
     <>
@@ -1845,6 +1858,7 @@ function CandidatesStep({
 
         {!loading && candidates && candidates.length > 0 && (
           <>
+            {planPhase === 'idle' && (
             <div className={`mk2-cands ${candidates.length === 2 ? 'two' : ''}`}>
               {candidates.map((cand, i) => (
                 <button
@@ -1908,9 +1922,20 @@ function CandidatesStep({
                 </button>
               ))}
             </div>
+            )}
 
-            <div className="mk2-foot-create">
-              {candidates[selected] && (
+            <div className={`mk2-foot-create${planPhase !== 'idle' ? ' plan-stage' : ''}`}>
+              {planPhase !== 'idle' && planPhase !== 'done' && candidates[selected] && (
+                <div className="mk-plan-stage-head">
+                  <b>《{candidates[selected].title}》</b>
+                  <span>
+                    {planParams.type} · {planParams.chapterPlan.chapters} 章 × {planParams.chapterPlan.wordsPerChapter} 字
+                    {' · '}{planParams.genre}{' · '}{planParams.platform}
+                    {planParams.style ? ` · ${planParams.style}` : ''}
+                  </span>
+                </div>
+              )}
+              {candidates[selected] && planPhase === 'idle' && (
                 <div className="mk2-confirm">
                   <div className="mk2-confirm-head">
                     <span className="mk2-confirm-t">清样确认单 · {candidates[selected].title}</span>
@@ -1944,6 +1969,7 @@ function CandidatesStep({
                   <PlanParamsBar
                     params={planParams}
                     benchmark={benchVol}
+                    stylePacks={stylePacks}
                     onChange={(next) => {
                       setPlanParams(next);
                       invalidatePlan(selected, next);
@@ -1970,14 +1996,27 @@ function CandidatesStep({
               ) : (
                 <PlanGenPanel
                   phase={planPhase}
-                  label={planLabel}
-                  chars={planChars}
+                  chars={activePlanRun?.chars ?? 0}
                   outline={planOutline}
                   entering={entering}
-                  errorMessage={planError}
+                  startedAt={activePlanRun?.startedAt}
+                  meta={{
+                    length: planParams.type,
+                    genre: planParams.genre,
+                    audience: planParams.audience,
+                    viewpoint: planParams.viewpoint,
+                    platform: planParams.platform,
+                    wordsPerChapter: planParams.chapterPlan.wordsPerChapter,
+                  }}
+                  errorMessage={activePlanRun?.error}
+                  materials={planMats}
+                  autoWriteCount={planAutoWriteCount}
+                  onAutoWriteChange={setPlanAutoWriteCount}
                   onEnter={handleEnterStory}
-                  onCancel={() => planAbort.current?.abort()}
+                  onCancel={() => resetPlanRun()}
                   onRetry={() => void handleGeneratePlan()}
+                  onBackground={onBackground}
+                  onBackToEdit={() => invalidatePlan(selected, planParams)}
                 />
               )}
             </div>

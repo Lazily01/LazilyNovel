@@ -12,7 +12,7 @@ interface AppModalProps {
   ariaLabel?: string;
   onClose: () => void;
   children: ReactNode;
-  size?: 'sm' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl';
+  size?: 'sm' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl';
   actions?: ReactNode;
   header?: ReactNode;
   footer?: ReactNode;

@@ -5,6 +5,7 @@
  * 详见 docs/拍板一步闭环-实施方案.md §2.4/2.5。
  */
 import type { BookDetail, Candidate } from './market';
+import type { WritingPack } from './writingPacks';
 
 // ─── 类型 ──────────────────────────────────────────────
 
@@ -17,7 +18,7 @@ export interface ChapterPlan {
 
 export type PlanType = '短篇' | '长篇' | '短剧';
 
-export type ManualField = 'type' | 'chapterPlan' | 'platform' | 'genre' | 'audience';
+export type ManualField = 'type' | 'chapterPlan' | 'platform' | 'genre' | 'audience' | 'style' | 'viewpoint';
 
 export interface PlanParams {
   type: PlanType;
@@ -25,6 +26,12 @@ export interface PlanParams {
   platform: string;
   genre: string;
   audience: string;
+  /** 文风包名（人类可读，进 gen-outline 提示词）。空 = 不指定。 */
+  style: string;
+  /** 文风包 id（进 apply-outline，落 story.style_constraint）。与 style 成对出现。 */
+  stylePackId: string;
+  /** 叙事视角：第一人称 / 第三人称。进 gen-outline，并落 story.perspective。 */
+  viewpoint: string;
   /** 所有字段均为自动识别/默认推荐，用户未改过任何一项 */
   autoDetected: boolean;
   /** 用户手动改过的字段：切候选时保留，其余跟随重算 */
@@ -138,9 +145,40 @@ export function initPlanParams(
     platform,
     genre,
     audience: '全频',
+    style: '',
+    stylePackId: '',
+    viewpoint: '第三人称',
     autoDetected: false,
     manualFields: [],
   };
+}
+
+/** 文风推荐：按 平台(+3) > 读者(+2) > 题材(+2/+1) 在写作包 tags 里打分。
+ *
+ * 扫榜建书和一句话建书共用同一批 app/data/writing_packs/styles；
+ * 这里只做「按参数挑一个最贴近的」，挑不到就返回 null（= 不指定，不硬塞）。
+ */
+export function recommendStylePack(
+  packs: WritingPack[],
+  platform: string,
+  genre: string,
+  audience: string,
+): WritingPack | null {
+  const norm = (s: string) => (s || '').trim().toLowerCase();
+  const p = norm(platform);
+  const a = norm(audience);
+  const g = norm(genre);
+  let best: { pack: WritingPack; score: number } | null = null;
+  for (const pack of packs) {
+    const tags = (pack.tags ?? []).map(norm);
+    let score = 0;
+    if (p && tags.includes(p)) score += 3;
+    if (a && tags.includes(a)) score += 2;
+    if (g && tags.includes(g)) score += 2;
+    else if (g && tags.some((t) => t.includes(g) || g.includes(t))) score += 1;
+    if (score > 0 && (!best || score > best.score)) best = { pack, score };
+  }
+  return best?.pack ?? null;
 }
 
 /** 切候选：手动改过的字段保留，其余跟随新候选重算（per-field 规则） */

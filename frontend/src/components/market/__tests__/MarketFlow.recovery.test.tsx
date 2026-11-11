@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import MarketFlow, { buildMarketOutlinePrompt, marketPlanIssue } from '../MarketFlow';
 import { initPlanParams } from '../../../lib/api/planParams';
+import { resetPlanRun } from '../marketPlanRun';
 import type { BookDetail, Candidate, Dissection } from '../../../lib/api/market';
 
 const fetchMarketRank = vi.fn();
@@ -53,6 +54,8 @@ describe('扫榜草稿恢复', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    // 规划流是模块级单例：不重置会串到下一个用例（上一个用例的 done 态被当成当前草稿）
+    resetPlanRun();
     fetchMarketRank.mockResolvedValue({ label: '榜单', date: '2026-09-27', books: [] });
     saveStoryDraft.mockResolvedValue({ id: 42 });
     applyOutline.mockResolvedValue({ story_id: 131, planning_status: 'completed', planning_task_id: null });
@@ -106,7 +109,7 @@ describe('扫榜草稿恢复', () => {
     }));
     mount();
     fireEvent.click(screen.getByRole('button', { name: '恢复继续' }));
-    await screen.findByText(/全书规划已生成/);
+    await screen.findByText('这本书讲什么');
     fireEvent.click(screen.getByRole('button', { name: /进入写作页/ }));
     await waitFor(() => expect(applyOutline).toHaveBeenCalledWith(expect.objectContaining({ draft_id: 71 })));
   });
@@ -120,9 +123,13 @@ describe('扫榜草稿恢复', () => {
     }));
     mount();
     fireEvent.click(screen.getByRole('button', { name: '恢复继续' }));
-    await screen.findByText(/全书规划已生成/);
+    await screen.findByText('这本书讲什么');
+    // 规划生成后候选区被规划面板替换；要先「返回修改参数」才能换清样
+    expect(screen.queryByRole('button', { name: /清样 B/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '返回修改参数' }));
+    await waitFor(() => expect(screen.queryByText('这本书讲什么')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: /清样 B/ }));
-    await waitFor(() => expect(screen.queryByText(/全书规划已生成/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText('这本书讲什么')).toBeNull());
     expect(screen.getByRole('button', { name: /确认清样 B · 生成全书规划/ })).toBeTruthy();
     expect(JSON.parse(localStorage.getItem('lazilynovel.marketDraft') || '{}').planOutline).toBeUndefined();
   });
@@ -157,7 +164,7 @@ describe('扫榜草稿恢复', () => {
     expect(localStorage.getItem('lazilynovel.pendingChatGen')).toBeNull();
   });
 
-  it('规划仍在运行时把任务 id 交给写作页，不立即发送写章请求', async () => {
+  it('前端已出规划时不等后台补章纲，直接带首章写作意图进写作页', async () => {
     const onBuilt = vi.fn();
     applyOutline.mockResolvedValue({ story_id: 131, planning_status: 'pending', planning_task_id: 'plan-131' });
     localStorage.setItem('lazilynovel.marketDraft', JSON.stringify({
@@ -169,8 +176,12 @@ describe('扫榜草稿恢复', () => {
     fireEvent.click(screen.getByRole('button', { name: '恢复继续' }));
     fireEvent.click(screen.getByRole('button', { name: /进入写作页/ }));
     await waitFor(() => expect(onBuilt).toHaveBeenCalledWith(131));
+    // 拍板页的规划里已有第 1 章章纲；后台 pending 的是「补全后续卷章纲」，
+    // 与本章无关，不该让写作页挂着一个 planningTaskId 干等。
+    // 「开写」默认 3 章（与一口气建书同档），所以带的是连续写作意图；
+    // 这条用例真正要守的是「没有 planningTaskId」。
     expect(JSON.parse(localStorage.getItem('lazilynovel.pendingChatGen') || '{}')).toEqual({
-      storyId: 131, message: '请写第1章正文', planningTaskId: 'plan-131',
+      storyId: 131, message: '请连续写3章正文',
     });
   });
 

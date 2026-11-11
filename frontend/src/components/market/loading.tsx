@@ -28,14 +28,24 @@ export function Spinner({ size = 14 }: { size?: number }) {
   );
 }
 
-/** 真实已用秒数（挂在组件上就每秒自增；卸载即停）。 */
-export function useElapsed(): number {
-  const [elapsed, setElapsed] = useState(0);
+/** 真实已用秒数（挂在组件上就每秒自增；卸载即停）。
+ *
+ * startedAt：任务真正的开始时间戳。切页面回来组件会重新挂载，
+ * 不传就等于「刚跑了 2 秒」——明明已经跑了 10 秒，进度看着像倒退。
+ */
+export function useElapsed(startedAt?: number): number {
+  const [elapsed, setElapsed] = useState(() =>
+    startedAt ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0,
+  );
   useEffect(() => {
-    const t0 = Date.now();
-    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
+    const t0 = startedAt ?? Date.now();
+    setElapsed(Math.max(0, Math.floor((Date.now() - t0) / 1000)));
+    const timer = setInterval(
+      () => setElapsed(Math.max(0, Math.floor((Date.now() - t0) / 1000))),
+      1000,
+    );
     return () => clearInterval(timer);
-  }, []);
+  }, [startedAt]);
   return elapsed;
 }
 

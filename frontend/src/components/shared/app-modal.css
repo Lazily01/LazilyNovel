@@ -39,6 +39,8 @@
 .app-modal-size-2xl { max-width: 720px; }
 .app-modal-size-3xl { max-width: 820px; }
 .app-modal-size-4xl { max-width: 980px; }
+/* 访谈建书：左表右聊，980 会把左栏标签挤成两行碎块。只给这一个弹窗用。 */
+.app-modal-size-5xl { max-width: 1200px; }
 .app-modal-header { display: flex; flex-shrink: 0; align-items: center; gap: 16px; padding: 24px 28px 20px; border-bottom: 1px solid var(--c-border); }
 .app-modal-heading { min-width: 0; flex: 1; }
 .app-modal-title { margin: 0; font-family: var(--font-display); font-size: 22px; font-weight: 600; line-height: 1.4; }
@@ -59,7 +61,92 @@
 .popup-danger { background: #a54532; color: #fff; }
 .popup-danger:hover { background: #883725; }
 .popup-primary:disabled, .popup-secondary:disabled, .popup-danger:disabled { opacity: .45; }
+/* 访谈不想聊时的低调出口：文字按钮，不抢主按钮。 */
+.popup-skip { border: 0; padding: 6px 2px; background: transparent; color: var(--c-text-mute); font-size: 11.5px; line-height: 1.5; cursor: pointer; }
+.popup-skip:hover:not(:disabled) { color: var(--c-text); }
+.popup-skip:disabled { opacity: .45; }
 .popup-compose { display: grid; grid-template-columns: 190px minmax(0, 1fr); min-height: 330px; }
+/* 建书弹窗：先保持紧凑方形，点「创建并开始写作」后再和右栏一起平滑展开。
+   与「一口气写作」同一节奏：外框宽高 380ms，右栏从 0 宽滑出，内容宽度固定不回流。 */
+.app-modal-panel.popup-newstory {
+  --newstory-expand-duration: 380ms;
+  /* 500 宽时三行长选项会被压成四行，正文也断得密；访谈给了 560。 */
+  --interview-width: clamp(400px, 46vw, 560px);
+  width: min(820px, calc(100vw - 48px));
+  height: min(720px, calc(100dvh - 48px));
+  max-width: none;
+  max-height: none;
+  transition:
+    width var(--newstory-expand-duration) var(--motion-out),
+    height var(--newstory-expand-duration) var(--motion-out),
+    max-width var(--newstory-expand-duration) var(--motion-out),
+    max-height var(--newstory-expand-duration) var(--motion-out);
+  will-change: width, height;
+}
+/* 展开态再多带一个 .popup-newstory：HMR 会重复注入本文件，靠顺序决定胜负不可靠。 */
+.app-modal-panel.popup-newstory.popup-newstory-interview {
+  width: min(1260px, calc(100vw - 48px));
+  height: min(760px, calc(100dvh - 48px));
+}
+.popup-newstory .app-modal-content { overflow: hidden; }
+.popup-newstory .app-modal-step-transition,
+.popup-newstory .app-modal-step-transition > div,
+.popup-split { height: 100%; }
+.popup-split { display: flex; min-height: 0; }
+.popup-split > .popup-step-pane {
+  flex: 1 1 0%;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+}
+.popup-split .popup-compose {
+  height: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  grid-template-columns: 152px minmax(0, 1fr);
+}
+.popup-split[data-merged="true"] .popup-compose { grid-template-columns: 190px minmax(0, 1fr); }
+.popup-split .popup-compose > .popup-form {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+/* 右栏的宽度由外框动画驱动；内容固定 500px，避免展开时逐帧换行。 */
+.popup-split > .iv {
+  flex: 0 0 auto;
+  width: 0;
+  min-width: 0;
+  opacity: 0;
+  transform: translateX(16px);
+  border-left-color: transparent;
+  pointer-events: none;
+  transition:
+    width var(--newstory-expand-duration) var(--motion-out),
+    opacity 240ms var(--motion-out),
+    transform var(--newstory-expand-duration) var(--motion-out),
+    border-color var(--newstory-expand-duration) var(--motion-out);
+}
+.popup-split[data-interview="true"] > .iv {
+  width: var(--interview-width);
+  opacity: 1;
+  transform: none;
+  border-left-color: var(--c-border);
+  pointer-events: auto;
+}
+.popup-split .iv-inner {
+  opacity: 0;
+  transform: translateX(10px);
+  transition: opacity 260ms var(--motion-out) 60ms, transform var(--newstory-expand-duration) var(--motion-out);
+}
+.popup-split[data-interview="true"] .iv-inner { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .app-modal-panel.popup-newstory,
+  .popup-split > .iv,
+  .popup-split .iv-inner { transition: none !important; }
+}
 .popup-companion { padding: 32px 20px; background: var(--c-surface-soft); border-right: 1px solid var(--c-border); text-align: center; }
 .popup-companion img { display: block; width: 154px; height: 132px; margin: 12px auto 24px; object-fit: contain; }
 .popup-companion h3 { margin: 0 0 12px; font-family: var(--font-display); font-size: 19px; font-weight: 500; line-height: 1.7; }
