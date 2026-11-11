@@ -113,11 +113,11 @@ const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function C
         <div className="wp2-chat-model-row">
           <button
             onClick={onOpenStyle}
-            title="文风模板：注入写作引擎的文风"
-            aria-label={styleTemplateName ? `文风模板：${styleTemplateName}` : '选择文风模板'}
+            title="叠加模板（可选）：叠加在写章文风上"
+            aria-label={styleTemplateName ? `叠加模板：${styleTemplateName}` : '选择文风模板'}
             className="wp2-chat-model-btn wp2-prompt-button"
           >
-            <span className="wp2-prompt-label">{styleTemplateName || '文风模板'}</span>
+            <span className="wp2-prompt-label">{styleTemplateName ? `叠加模板：${styleTemplateName}` : '叠加模板'}</span>
             <span className="wp2-prompt-chevron"><ChevronDown size={12} /></span>
           </button>
           <div className="wp2-model-picker" ref={pickerRef}>

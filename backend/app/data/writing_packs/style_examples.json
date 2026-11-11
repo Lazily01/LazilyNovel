@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "examples": {
+    "hot-short-burst": [
+      {"scene": "daily_dialogue", "source": "human", "path": "小说文章/AB测试/基线_家宴文_检测器100%人工.txt"}
+    ],
+    "cold-restraint": [
+      {"scene": "night_suspense", "source": "human", "path": "竞品研究/朱雀实测_雨夜代驾_第11章_去AI版.md"}
+    ],
+    "classical-elegance": [
+      {"scene": "classical_scene", "source": "generated_canonical", "path": "LazilyNovel/docs/reviews/SAMPLE_LIVE_20261108_C.txt"}
+    ],
+    "literary-restraint": [
+      {"scene": "life_scene", "source": "human", "path": "小说文章/65881-许三观卖血记/许三观卖血记.txt"}
+    ],
+    "sweet-romcom": [
+      {"scene": "relationship_scene", "source": "generated_canonical", "path": "LazilyNovel/docs/reviews/SAMPLE_ROMANCE_2000_20261108.txt"}
+    ],
+    "female-interiority": [
+      {"scene": "female_relationship", "source": "generated_canonical", "path": "LazilyNovel/docs/reviews/SAMPLE_ROMANCE_2000_20261108.txt"}
+    ],
+    "hardcore-procedural": [
+      {"scene": "action_process", "source": "generated_canonical", "path": "LazilyNovel/docs/reviews/SAMPLE_LIVE_2000_20261108.txt"}
+    ],
+    "slice-of-life": [
+      {"scene": "daily_life", "source": "human", "path": "小说文章/AB测试/基线_家宴文_检测器100%人工.txt"}
+    ]
+  }
+}

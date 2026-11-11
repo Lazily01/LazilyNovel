@@ -749,6 +749,10 @@ export default function WritePage({
               wordCount={wordCount}
               saveState={saveState}
               onAI={aiCard.handleAI}
+              onStartFirstChapter={() => {
+                setAiAssistantOpen(true);
+                setAutoSendChat('请写第1章正文');
+              }}
               onOpenReplace={() => setFindReplaceOpen(true)}
               onAbortAI={aiCard.handleAbortAI}
               onToggleInlineComplete={() => {

@@ -7,7 +7,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 
 from app.deps import get_current_user
-from app.services import writing_packs
+from app.services import style_families, writing_packs
 
 router = APIRouter(
     prefix="/api/writing-packs",
@@ -33,6 +33,12 @@ def list_writing_packs(
             for pack in packs:
                 pack.pop("instructions", None)
     return data
+
+
+@router.get("/style-families")
+def list_style_families():
+    """8 个声音家族 + voice_vector，供文风选择器分组使用。"""
+    return {"families": style_families.list_families()}
 
 
 @router.get("/{kind}/{pack_id}")

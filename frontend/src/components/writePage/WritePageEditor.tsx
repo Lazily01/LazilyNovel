@@ -40,6 +40,8 @@ export interface WritePageEditorProps {
   wordCount: number;
   saveState: SaveState;
   onAI: (action: AIAction, selectionSnapshot?: SelectionSnapshot) => void;
+  /** 空章点击「开始写第 1 章」：走对话写作链路，按当前作品文风生成正文 */
+  onStartFirstChapter?: () => void;
   onOpenReplace?: () => void;
   onAbortAI: () => void;
   onToggleInlineComplete: () => void;
@@ -78,6 +80,7 @@ export default function WritePageEditor({
   wordCount,
   saveState,
   onAI,
+  onStartFirstChapter,
   onOpenReplace,
   onAbortAI,
   onToggleInlineComplete,
@@ -147,6 +150,22 @@ export default function WritePageEditor({
             onTitleInput={onTitleInput}
             onChapterNumberCommit={onChapterNumberCommit}
           />
+          {wordCount === 0 && currentChapter.chapter_number === 1 && (
+            <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-[var(--c-brand-soft)] bg-[var(--c-brand-faint)] px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-[var(--c-text)]">这一章还没有正文</div>
+                <div className="mt-0.5 text-xs text-[var(--c-text-soft)]">选中的文风会在第一次续写时应用。</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => (onStartFirstChapter ? onStartFirstChapter() : onAI('continue'))}
+                disabled={Boolean(aiBusy)}
+                className="shrink-0 rounded-md bg-[var(--c-brand)] px-3 py-1.5 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                开始写第 1 章
+              </button>
+            </div>
+          )}
           <div className="flex items-center justify-end mb-4">
             <button
               onClick={() => setShowHistory(true)}

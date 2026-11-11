@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "families": [
+    {
+      "id": "hot-short-burst",
+      "name": "热爽短打",
+      "summary": "短句、短段、高对话、强情绪回报，推着读者往前跑",
+      "packs": ["tomato-fast", "urban-war-god"],
+      "voice_vector": {
+        "avg_sentence_len": [8, 15],
+        "paragraph_len_median": [15, 30],
+        "short_para_ratio": [0.5, 1.0],
+        "dialogue_ratio": [0.35, 0.5],
+        "simile_per_1000": [0, 1],
+        "body_reaction_per_1000": [0, 0.8]
+      }
+    },
+    {
+      "id": "cold-restraint",
+      "name": "冷峻克制",
+      "summary": "信息缺口、有限视角、动作化情绪；越关键越短",
+      "packs": ["suspense-mystery", "infinity-rules"],
+      "voice_vector": {
+        "avg_sentence_len": [8, 16],
+        "paragraph_len_median": [15, 30],
+        "short_para_ratio": [0.5, 1.0],
+        "dialogue_ratio": [0.2, 0.35],
+        "simile_per_1000": [0, 0.8],
+        "body_reaction_per_1000": [0, 0.5]
+      }
+    },
+    {
+      "id": "classical-elegance",
+      "name": "古典雅致",
+      "summary": "古典语体、器物光影、身份礼数，以景衬情",
+      "packs": ["guyan-elegant", "xianxia-classical", "history-scheme"],
+      "voice_vector": {
+        "avg_sentence_len": [10, 20],
+        "paragraph_len_median": [20, 40],
+        "short_para_ratio": [0.35, 1.0],
+        "dialogue_ratio": [0.2, 0.35],
+        "simile_per_1000": [1, 3],
+        "body_reaction_per_1000": [0, 0.5]
+      }
+    },
+    {
+      "id": "literary-restraint",
+      "name": "文学留白",
+      "summary": "低解释、高潜台词，主题从行为后果里长出来",
+      "packs": ["literary-restraint"],
+      "voice_vector": {
+        "avg_sentence_len": [10, 20],
+        "paragraph_len_median": [25, 50],
+        "short_para_ratio": [0.3, 1.0],
+        "dialogue_ratio": [0.15, 0.3],
+        "simile_per_1000": [1, 3],
+        "body_reaction_per_1000": [0, 0.3]
+      }
+    },
+    {
+      "id": "sweet-romcom",
+      "name": "甜宠轻喜",
+      "summary": "关系微差、日常小动作、轻幽默，甜而不腻",
+      "packs": ["romance-sweet"],
+      "voice_vector": {
+        "avg_sentence_len": [8, 15],
+        "paragraph_len_median": [15, 30],
+        "short_para_ratio": [0.5, 1.0],
+        "dialogue_ratio": [0.35, 0.5],
+        "simile_per_1000": [0, 1],
+        "body_reaction_per_1000": [0, 0.8]
+      }
+    },
+    {
+      "id": "female-interiority",
+      "name": "女频沉浸",
+      "summary": "女性目标、边界、关系成本，情绪有来路",
+      "packs": ["female-growth", "fantasy-romance", "transmigrate-quick", "period-family"],
+      "voice_vector": {
+        "avg_sentence_len": [10, 16],
+        "paragraph_len_median": [15, 30],
+        "short_para_ratio": [0.45, 1.0],
+        "dialogue_ratio": [0.25, 0.4],
+        "simile_per_1000": [0, 1.5],
+        "body_reaction_per_1000": [0, 1.0]
+      }
+    },
+    {
+      "id": "hardcore-procedural",
+      "name": "硬核流程",
+      "summary": "规则、数据、操作、制度细节推动，爽点来自解决问题",
+      "packs": ["xuanhuan-levelup", "wuxia-dataflow", "game-esports", "scifi-apocalypse"],
+      "voice_vector": {
+        "avg_sentence_len": [8, 16],
+        "paragraph_len_median": [15, 30],
+        "short_para_ratio": [0.45, 1.0],
+        "dialogue_ratio": [0.2, 0.35],
+        "simile_per_1000": [0, 0.5],
+        "body_reaction_per_1000": [0, 0.5]
+      }
+    },
+    {
+      "id": "slice-of-life",
+      "name": "日常治愈",
+      "summary": "低冲突、五感细节、轻快对话，小事推进关系",
+      "packs": ["light-novel-heal"],
+      "voice_vector": {
+        "avg_sentence_len": [8, 14],
+        "paragraph_len_median": [15, 30],
+        "short_para_ratio": [0.5, 1.0],
+        "dialogue_ratio": [0.4, 0.55],
+        "simile_per_1000": [0, 1],
+        "body_reaction_per_1000": [0, 0.5]
+      }
+    }
+  ]
+}

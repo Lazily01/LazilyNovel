@@ -20,6 +20,10 @@ export interface WritingPack {
   platform?: string | null;
   tags?: string[];
   aliases?: string[];
+  /** 声音层/题材层/方法层/格式层/关系层/约束层 */
+  layer?: 'voice' | 'genre' | 'method' | 'format' | 'relationship' | 'constraint';
+  /** 声音家族 id；非声音包可为空 */
+  voice_family?: string | null;
   instructions?: string[];
   params?: WritingPackParams;
   steps?: { key: string; name: string; produces?: string; impl?: string }[];
@@ -32,6 +36,19 @@ export interface WritingPackGroups {
   styles?: WritingPack[];
   platforms?: WritingPack[];
   workflows?: WritingPack[];
+}
+
+export interface StyleFamily {
+  id: string;
+  name: string;
+  summary?: string;
+  packs: string[];
+  voice_vector: Record<string, [number, number]>;
+}
+
+/** 8 个声音家族：供文风选择器分组，不和题材包混在一起。 */
+export function listStyleFamilies(): Promise<{ families: StyleFamily[] }> {
+  return request('/api/writing-packs/style-families');
 }
 
 /** 拉取写作包。form: novel / short / script。 */

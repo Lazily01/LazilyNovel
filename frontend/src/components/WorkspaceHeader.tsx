@@ -7,7 +7,7 @@
  *
  * 状态全部由父组件传入（本组件只渲染、不持久化任何 state）。
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DropdownMenu } from 'radix-ui';
 import './shared/app-modal.css';
 import { Check, Focus, LogOut, Palette, Lock, X, Map, Activity } from 'lucide-react';
@@ -94,6 +94,19 @@ export default function WorkspaceHeader({
   const [styleDetail, setStyleDetail] = useState<StyleConstraint | null>(null);
   const [styleLoading, setStyleLoading] = useState(false);
 
+  // 顶部直接显示当前作品的基础文风，而不是笼统的“文风模板”。
+  useEffect(() => {
+    if (!story?.has_style_constraint) {
+      setStyleDetail(null);
+      return;
+    }
+    let cancelled = false;
+    void getStoryStyle(story.id)
+      .then((res) => { if (!cancelled) setStyleDetail(res.constraint); })
+      .catch(() => { if (!cancelled) setStyleDetail(null); });
+    return () => { cancelled = true; };
+  }, [story?.id, story?.has_style_constraint]);
+
   // 创作大纲弹窗（顶栏「大纲」入口：完整大纲 + 字数调整 + 进世界观）
   const [blueprintOpen, setBlueprintOpen] = useState(false);
   const [healthOpen, setHealthOpen] = useState(false);
@@ -146,10 +159,10 @@ export default function WorkspaceHeader({
         <button
           onClick={() => void openStyleDetail()}
           className="wp2-slip g inline-flex items-center gap-1 transition hover:brightness-95"
-          title="查看已应用的文风模板"
+          title="查看当前文风"
         >
           <Lock size={10} />
-          文风模板
+          {styleDetail?.tone || '文风'}
         </button>
       )}
 

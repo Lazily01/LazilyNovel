@@ -30,5 +30,7 @@
     "细腻文艺",
     "文艺",
     "纯文学"
-  ]
+  ],
+  "layer": "voice",
+  "voice_family": "literary-restraint"
 }

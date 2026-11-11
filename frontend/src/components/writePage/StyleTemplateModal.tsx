@@ -335,7 +335,7 @@ export default function StyleTemplateModal({
   }, [tab, query, typeFilter, lengthFilter, sortMode]);
 
   return (
-    <AppModal title="文风模板" description="选择适合这本书的表达方式，点击模板即可应用。" mascot onClose={onClose} size="3xl" className="stm-modal" closeDisabled={saving}
+    <AppModal title="叠加模板" description="可选：在写章文风上叠加一套风格指令；不选则只使用基础文风。" mascot onClose={onClose} size="3xl" className="stm-modal" closeDisabled={saving}
       footer={<div className="stm-ft">
         <span className="stm-ft-note">
           <b>没有选中模板？</b> 默认只用内置去AI味规则写作，不叠加风格指令。
