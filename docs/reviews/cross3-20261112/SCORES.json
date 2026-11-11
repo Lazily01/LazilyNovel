@@ -1,0 +1,204 @@
+{
+  "ch1": {
+    "chars": 2060,
+    "passed": "3/6",
+    "verdict": "明显偏离目标区间",
+    "style_score": 4.3,
+    "checks": {
+      "dialogue_pct": {
+        "value": 19.4,
+        "target": "20-35%",
+        "pass": false
+      },
+      "avg_sentence": {
+        "value": 12.6,
+        "target": "≤16 字",
+        "pass": true
+      },
+      "paragraph_median": {
+        "value": 25.0,
+        "target": "≤30 字",
+        "pass": true
+      },
+      "simile_per_1000": {
+        "value": 1.46,
+        "target": "≤0.8 句/千字",
+        "pass": false
+      },
+      "body_per_1000": {
+        "value": 0.0,
+        "target": "≤0.5 次/千字",
+        "pass": true
+      },
+      "short_para_ratio": {
+        "value": 0.439,
+        "target": "≥0.5",
+        "pass": false
+      }
+    },
+    "metrics": {
+      "dialogue_pct": 19.4,
+      "avg_sentence": 12.6,
+      "paragraph_median": 25.0,
+      "short_para_ratio": 0.439,
+      "simile_per_1000": 1.46,
+      "body_per_1000": 0.0,
+      "template_phrase": 0,
+      "flavor_per_500": 0.49
+    },
+    "rubric_weighted": [
+      8.3
+    ],
+    "rubric_scores": [
+      {
+        "opening_hook": 9.0,
+        "dialogue_naturalness": 8.0,
+        "character_voice": 8.0,
+        "scene_specificity": 9.0,
+        "chapter_end_pull": 9.0,
+        "cross_chapter_consistency": 8.0,
+        "human_texture": 7.0
+      }
+    ],
+    "one_line": "悬疑感扎实，细节铺陈到位，结尾钩子强劲。",
+    "weakest": "human_texture"
+  },
+  "ch2": {
+    "chars": 1984,
+    "passed": "3/6",
+    "verdict": "明显偏离目标区间",
+    "style_score": 5.9,
+    "checks": {
+      "dialogue_pct": {
+        "value": 31.6,
+        "target": "20-35%",
+        "pass": true
+      },
+      "avg_sentence": {
+        "value": 14.0,
+        "target": "≤16 字",
+        "pass": true
+      },
+      "paragraph_median": {
+        "value": 32.0,
+        "target": "≤30 字",
+        "pass": false
+      },
+      "simile_per_1000": {
+        "value": 1.01,
+        "target": "≤0.8 句/千字",
+        "pass": false
+      },
+      "body_per_1000": {
+        "value": 0.0,
+        "target": "≤0.5 次/千字",
+        "pass": true
+      },
+      "short_para_ratio": {
+        "value": 0.395,
+        "target": "≥0.5",
+        "pass": false
+      }
+    },
+    "metrics": {
+      "dialogue_pct": 31.6,
+      "avg_sentence": 14.0,
+      "paragraph_median": 32.0,
+      "short_para_ratio": 0.395,
+      "simile_per_1000": 1.01,
+      "body_per_1000": 0.0,
+      "template_phrase": 0,
+      "flavor_per_500": 0.25
+    },
+    "rubric_weighted": [
+      7.9,
+      7.0
+    ],
+    "rubric_scores": [
+      {
+        "opening_hook": 8.0,
+        "dialogue_naturalness": 8.0,
+        "character_voice": 7.0,
+        "scene_specificity": 8.0,
+        "chapter_end_pull": 9.0,
+        "cross_chapter_consistency": 8.0,
+        "human_texture": 7.0
+      },
+      {
+        "opening_hook": 8.0,
+        "dialogue_naturalness": 6.0,
+        "character_voice": 6.0,
+        "scene_specificity": 8.0,
+        "chapter_end_pull": 8.0,
+        "cross_chapter_consistency": 7.0,
+        "human_texture": 6.0
+      }
+    ],
+    "one_line": "监控录像的雪花帧与录音的“自我播放”层层递进，悬念紧凑，细节扎实，结尾留有强烈余味。",
+    "weakest": "dialogue_naturalness"
+  },
+  "ch3": {
+    "chars": 2222,
+    "passed": "4/6",
+    "verdict": "明显偏离目标区间",
+    "style_score": 7.11,
+    "checks": {
+      "dialogue_pct": {
+        "value": 26.3,
+        "target": "20-35%",
+        "pass": true
+      },
+      "avg_sentence": {
+        "value": 10.7,
+        "target": "≤16 字",
+        "pass": true
+      },
+      "paragraph_median": {
+        "value": 24.0,
+        "target": "≤30 字",
+        "pass": true
+      },
+      "simile_per_1000": {
+        "value": 2.25,
+        "target": "≤0.8 句/千字",
+        "pass": false
+      },
+      "body_per_1000": {
+        "value": 0.45,
+        "target": "≤0.5 次/千字",
+        "pass": true
+      },
+      "short_para_ratio": {
+        "value": 0.421,
+        "target": "≥0.5",
+        "pass": false
+      }
+    },
+    "metrics": {
+      "dialogue_pct": 26.3,
+      "avg_sentence": 10.7,
+      "paragraph_median": 24.0,
+      "short_para_ratio": 0.421,
+      "simile_per_1000": 2.25,
+      "body_per_1000": 0.45,
+      "template_phrase": 1,
+      "flavor_per_500": 0.23
+    },
+    "rubric_weighted": [
+      8.2
+    ],
+    "rubric_scores": [
+      {
+        "opening_hook": 9.0,
+        "dialogue_naturalness": 7.0,
+        "character_voice": 8.0,
+        "scene_specificity": 9.0,
+        "chapter_end_pull": 9.0,
+        "cross_chapter_consistency": 8.0,
+        "human_texture": 7.0
+      }
+    ],
+    "one_line": "悬念层层递进，时间与身份错位感营造出色，结尾戛然而止令人意犹未尽。",
+    "weakest": "dialogue_naturalness"
+  }
+}
