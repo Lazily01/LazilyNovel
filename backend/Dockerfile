@@ -11,7 +11,7 @@
 # ─────────────────────────────────────────────────────
 
 # ─── Market scraper dependencies ────────────────────────
-FROM node:22-bookworm-slim AS scraper
+FROM node:25-bookworm-slim AS scraper
 WORKDIR /runtime-tools
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
