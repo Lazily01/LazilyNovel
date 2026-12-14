@@ -214,21 +214,22 @@ def _batch_progress_summary(
         f"第{number}{unit}《{titles.get(number, '')}》" for number in chapter_numbers
     )
     return (
-        f"批量写作检查点：已完成 {completed}。"
-        f"每章正文后的事实同步已在继续前确认完成；下一{unit}从第{next_chapter}{unit}开始。"
+        f"每 5 {unit}批量写作检查点（已完成 {completed}）："
+        f"每{unit}正文后的事实同步已在继续前确认完成；下一{unit}从第{next_chapter}{unit}开始，紧接已校验事实推进。"
         "人物位置、伤势、资源、已知信息与伏笔状态以同步后的章节事实和正文为准。"
     )
 
 
 async def stream_write_through(
     deps: _ConvDeps,
-    target: int,
+    target: int | None,
     *,
     count: int | None = None,
 ) -> AsyncIterator[dict]:
     """产生与 agent 相同的工具事件，供现有 SSE/持久化轮次统一消费。"""
     deps.turn_write_limit = MAX_BATCH_WRITES
-    deps.wait_for_fact_sync = True
+    if deps.turn_id is not None:
+        deps.wait_for_fact_sync = True
     unit = await asyncio.to_thread(_story_unit, deps.story_id)
     with SessionLocal() as db:
         rows = (
@@ -262,6 +263,8 @@ async def stream_write_through(
             return
     if count is not None:
         target = min(last_written + count, 1000)
+    elif target is None:
+        raise ValueError("缺少目标章节号或连写章数")
     written: list[int] = []
     skipped: list[int] = []
     review_needed: list[int] = []
@@ -346,7 +349,11 @@ async def stream_write_through(
 
             yield {
                 "type": "delta",
-                "text": f"第{chapter_number}{unit}已落库，正在批量同步最近 {sync_every} {unit}的事实检查点…",
+                "text": (
+                    f"第{chapter_number}{unit}已落库，正在同步本章记忆事实…"
+                    if sync_every == 1 else
+                    f"第{chapter_number}{unit}已落库，正在批量同步最近 {sync_every} {unit}的事实检查点…"
+                ),
             }
             start = (
                 chapter_number

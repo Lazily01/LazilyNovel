@@ -677,6 +677,7 @@ async def send_message(
                     cfg_map=cfg_map,
                     progress=progress_q.put_nowait,
                     user_message=body.content,
+                    fact_sync_every=1,
                 )
                 events = (
                     stream_write_through(deps, through_target, count=through_count)
@@ -715,15 +716,17 @@ async def send_message(
                         failed = ev.get("failed", False)
                         name = ev.get("name", "")
                         content = str(ev.get("content", ""))
+                        author_content = _strip_agent_receipt_guards(content)
                         # 写入成功判定：写工具失败时现在会抛异常（框架标记 failed），
                         # 结构化判断，不再猜成功文案。
                         if name in _WRITE_TOOL_ACTIONS:
                             wrote_ok |= not failed
-                            write_receipts.append(content)
+                            if author_content:
+                                write_receipts.append(author_content)
                         payload = {
                             "status": "failed" if failed else "done",
                             "name": name,
-                            # 失败时把真实错误传给前端；成功只展示首行确认信息。
+                            # 失败时把真实错误传给前端；成功只展示清理掉内部指令后的首行确认信息。
                             "message": (
                                 content.splitlines()[0][:120]
                                 if content.splitlines() and content.splitlines()[0].strip()
@@ -731,8 +734,8 @@ async def send_message(
                             )
                             if failed
                             else (
-                                content.splitlines()[0][:120]
-                                if content.splitlines()
+                                author_content.splitlines()[0][:120]
+                                if author_content.splitlines()
                                 else ""
                             ),
                         }
@@ -940,6 +943,21 @@ def _tool_start_message(name: str, script: bool = False) -> str:
         "update_character_trait": "正在固化作者设定…",
         "update_progress": "正在更新创作进度…",
     }.get(name, f"正在查阅{_tool_label(name)}…")
+
+
+_RECEIPT_GUARD_MARKER = "\n\n[内部回执指令]"
+
+
+def _strip_agent_receipt_guards(text: str) -> str:
+    """工具返回值里给模型看的防幻觉指令，绝不能直接展示在作者聊天框里。"""
+    cleaned = (text or "").split(_RECEIPT_GUARD_MARKER, 1)[0]
+    for legacy_sep in (
+        "这是落库回执，不含最终正文；",
+        "这是落库回执，不含最终正文。",
+    ):
+        if legacy_sep in cleaned:
+            cleaned = cleaned.split(legacy_sep, 1)[0]
+    return cleaned.strip()
 
 
 def _format_history_text(history: list[dict]) -> str:

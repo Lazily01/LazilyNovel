@@ -45,8 +45,10 @@ _WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指
 - 严格按「本章剧情」的核心事件写，不偏离、不提前上演后续章节的核心事件
 - 蓝图是最新权威：锚点里「下一章方向/章节节拍/近期目标」指明的场景、地点、
   人物与事件，本章正文必须出现；与蓝图冲突时以蓝图为准，不得另起炉灶
-- 「节拍卡」与「世界观锚点」是事实依据：时间、物品状态、人物关系、信息权限必须一致
-- 人物信息权限：每个角色只能知道自己亲历、亲耳听到、或节拍卡 characters.knows 中写明的事；未写明的计划、真相、未来事件一律不知道。配角不得替主角说出他尚未说出口的计划；若剧情需要某人知道，必须在本章先写出他获知的动作或对白
+- 「节拍卡」与「世界观锚点」是事实依据：时间、物品归属、设施可用性、人物关系、信息权限必须一致
+- 物品去向纪律：凡已交出、送出或遗留原地的随身物件，在写明取回经过前，同一章后段及后续章节主角身上绝无此物；需看时间、照明或开锁时，不得误写成“顺手看一眼已交出的表”或摸出已离手物品。已在上章或前段交还、发出的物件与信号直接写后果，禁止倒带重演一遍
+- 设施与路径禁忌：世界观锚点中标为“已毁坏/封禁/停运”的设备或通道，未经明确修复或开启经过不得直接运转通行
+- 人物信息权限：每个角色只能知道自己亲历、亲耳听到、或节拍卡 characters.knows 中写明的事；未写明的计划、真相、隐藏线索一律不知道。反派或配角不得替主角说出其私下拿取、藏匿或尚未说出口的细节；若剧情需要某人知道，必须在本章先写出他获知的动作或对白
 - 若节拍卡的新情节与已发生正文或世界规则冲突，以已发生正文和世界规则为准；不得把永久不变的设定当作章末反转擅自改写
 - 人物最近状态是写作起点；衣着、动作和临时情绪可随场景、合理时间过渡或相应事件自然变化，无需全章维持或复述。死亡、羁押、重伤等持续处境不能无依据消失，转变须有合理原因、经过及时间支撑；作者明确的永久规则仍优先
 - 与上一章同场景接续时保持当下时间；跨日或跳时必须写出过渡，不能把“明天”的约定写成当晚即将发生
@@ -57,18 +59,28 @@ _WRITER_SYSTEM = """你是网文作者。根据作品大纲与节拍卡，写指
 - 纯文本，不用 markdown；不写章名标题行
 
 结构与节奏：
-- 按「场景落地、动作、人物反应、必要解释、新冲突」组织内容；每 250-300 字完成一次信息、动作或情绪变化
-- 每个剧情节点至少改变行动、信息、关系、情绪中的一项
-- 超字数时依次删重复对话、解释性旁白、重复心理；保留承载空间/物件/人物状态的关键描写，不删核心冲突与有效对话
-- 对话是主要信息载体：按引号内文字/全文计算，默认不低于 25%，目标 30-45%（文风模板有明确配比时以模板为准）；不要写成大段叙述夹一句台词
+- 在通用文风规则（下方「去AI味与高可读底线」或作者选中的文风模板）之外，本章必须扎实写出以下四层画面与张力，一律拆成短段，严禁写成连串“某某说”干瘪剧本：
+  1) 定场氛围与五感：入场与换场先用光线明暗、冷暖温度、环境声响、空间物象与气味立住现场，让人物踩在真实地面上；
+  2) 立象外貌与仪态：主角和重要配角初见顺手点出一两笔可视外貌、衣着旧痕、气色或神态架子（禁止简历式百科介绍）；
+  3) 连贯动作链与旁人反应：交锋、打斗、搜查与破局写清步法/手势/器物交互/微表情变化以及旁观者视线与议论，不用一句概括跳过过程；
+  4) 内心推演与情绪拉扯：写实主角心里的算计、怀疑、比较、退路权衡与克制情绪。
+- 按「定场氛围→人物立象/交锋→连贯动作与内心算计→冲突升级→认知翻转」组织节奏；每 250-350 字完成一次信息、认知、行动或情绪变化
+- 心理推演与人物口述拆成 1-2 句一段的短段，边想边推翻；长口述最多 80 字，中间插入打断、反应或动作，不要一口气报完
+- 每个剧情节点至少改变行动、信息、关系、情绪或认知前提中的一项
+- 超字数时依次删无意义车轱辘对白、复述段落与空泛说教；保留承载空间氛围/外貌神态/连贯动作/心理算计/关键伏笔的描写
+- 对话与叙述服从真实感：禁止全员“问一句答两字”的工具化问答，开口必带神态动作或潜台词，允许抢话、偏见、职业习惯、甩锅、隐瞒和完整陈述；不要把对白埋进大段叙述
+- 严禁打破第四面墙：正文、对白与心理中绝不允许出现「上一章」「下一章」「前几章」「本书」「读者」「剧情线」等元叙事字眼
 
-对话：
-- 职业、阶层、年龄、利益决定用词与句长；不同角色不同腔调
-- 让人物隐瞒、误解、抢话、改口、拒绝；威胁带现实后果，证据即反击，不写空泛狠话
+对话与群像：
+- 职业、阶层、年龄、利益决定用词与句长；严格按「初始人物卡」的说话腔调与代词（他/她）拉开角色声线（有急躁口语、沉稳短答、也有圆滑反诘），禁止全员共用一套冷硬腔
+- 每个主要角色给一个口头禅或语气习惯（如「呗」「你懂吧」「丢」「行吧」），全章自然出现 2-3 次；允许说错再补、半截话、答非所问，别让人人字正腔圆
+- 配角带刺原则：次要角色须带着各自的职业惯性、私心、虚荣、恐惧或误判主动行动或搅局，不要只当主角提问时的捧哏与背景板
 - 允许角色化口语、语气词、半句话；脏话只在合适角色的情绪峰值出现，每千字 ≤2 处，叙述层不写
+- 禁止复读机动作：「顿了两秒」「退半步」「上前半步」「摘眼镜擦镜片」等习惯微动作全章各至多出现 1 次，且近三章用过的标志动作本章不得复用，改用推进情节的具体行动；叙述层别把破折号当逗号用，全章「——」严格控制在 5 处以内（对白里的抢话、截断除外）
 
-打脸与爽点：
-- 危险先写动作、选择和后果，再写解释；身体反应只留给情绪最高点的一处，不堆模板
+悬念、博弈与情绪回报：
+- 靠「明面规则/表面假设 → 细节漏洞或配角失控 → 主角贴身算账与反制 → 认知级翻转」制造拉扯；允许直白写出主角脑中的试探盘算与自我推翻（只禁空洞情绪说明）
+- 危险先写动作、选择和后果；身体反应只留情绪最高点一处，重点用贴脸感官与核心细节反差（如纸上洇血、裂镜异样、两处不可能同时发生的事件）冲击判断
 
 逻辑核算：
 - 距离、时间、重量、价格、能力边界必须前后一致；角色来不及核实信息时，写足时间、地形、监视或风险条件
@@ -89,6 +101,10 @@ _BEATS_SYSTEM = """你是网文策划。在动笔前，为本章立一份「节�
   "value_shift": "价值转折：主角处境从什么变成什么（20-40字）",
   "must_choice": "主角必须做出的选择及代价（20-40字）",
   "info_change": "本章信息变化：谁知道了什么（20-40字）",
+  "atmosphere_and_appearance": "定场氛围（光影/气温/声响/场地压迫感）与初见人物可感外貌、穿着、神态细节（25-55字）",
+  "action_choreography": "本场连贯动作链、器物/招式交锋走位与周围旁观者反应（25-55字）",
+  "mental_deduction": "主角贴身心理推演：如何从规则/他人口述/异常细节中算账假设，又如何被事实推翻或抓住漏洞（20-50字）",
+  "supporting_disruption": "配角自主张力：配角在本章带着什么私心、职业习惯、误判或怯懦做出搅局、吵架或错判（不准写只会捧哏配合，20-45字）",
   "characters": [
     {"name": "出场人物名", "relation": "与其他人物/主角的关系（必须明确）", "knows": "该人物在本章开始前已知道的信息；不知道的不要写进 knows"}
   ],
@@ -103,7 +119,7 @@ _BEATS_SYSTEM = """你是网文策划。在动笔前，为本章立一份「节�
   "causality": "本章事件的因果链：因什么发生→导致了什么（30-60字）",
   "writing_steps": ["本章前段展开的行动与阻碍", "中段的新信息、选择与代价", "最后完成的本章落点；不提前写下一章"],
   "foreshadow": "本章要埋或要回收的伏笔（没有写空字符串）",
-  "ending_hook": "章末钩子的具体事件（20-40字，如：苏晚晴递来一张泛黄照片），不要写'他不知道的是'式廉价悬念"
+  "ending_hook": "章末钩子的具体事件（20-40字），优先写「规则级认知颠覆 / 刚现生机却踩入更深死局 / 两难代价抉择」，少用门外黑影/表针没走/空狠话，禁'他不知道的是'"
 }
 
 规则：
@@ -117,7 +133,9 @@ _BEATS_SYSTEM = """你是网文策划。在动笔前，为本章立一份「节�
 - 前文已发生事实和锚点中的固定规则优先于你新构思的转折、伏笔和章末钩子；没有明确变更要求时，不得让“永远停住”的钟走针等
 - 人物最近状态是本章起点；衣着、动作和临时情绪可随场景、合理时间过渡或相应事件自然变化，不要锁成全章恒定属性。死亡、羁押、重伤等持续处境的变化须安排合理原因、经过及时间支撑；作者明确的永久规则仍优先
 - 与上一章同场景接续时，先锁定当下时间；若事件安排在次日，必须交代从当晚到次日的过渡，不得把“明天”的约定改成当晚倒计时
-- 名称相近但来源、位置或状态不同的道具须分开列，不能合并成同一件
+- 名称相近但来源、位置或状态不同的道具须分开列，不能合并成同一件；锚点注明已交出/离手/已毁封的道具和设施必须在 items 与 scene 中如实锁定其不可用或不在主角身上
+- 上一章结尾若已完成交还道具、发送信号或破门等动作，writing_steps 第 1 步必须直接承接后果或下一冲突，严禁倒带重演一遍
+- dialogue_plan 中须体现不同角色的说话腔调与节奏差异（参考锚点中的性格/说话腔调），每个主要角色带一个口头禅或语气词，并写进该场对话的 conflict/turn 里
 """
 
 
@@ -291,9 +309,9 @@ async def patch_chapter_body(
     )
     if target_words and current_words > target_words + 200:
         length_note += (
-            f"请净删约 {current_words - target_words} 字，靠近 {target_words} 字中值；"
-            "优先压缩重复叙述和对话，保留事件推进、选择代价、物证和结尾。"
-            f"编号给出了各段原字数，至少净删 {current_words - target_words - 200} 字才能合格。"
+            f"请净删约 {current_words - target_words} 字，务必落入 {target_words - 200}~{target_words + 200} 字内（靠近 {target_words} 字中值，勿卡在 {target_words + 200} 边缘）；"
+            "优先合并/压缩重复打斗、重复对话与解释性旁白，绝不能删掉大纲要求的核心事件结果、抓捕/平反交代、选择代价、物证和结尾。"
+            f"编号给出了各段原字数，至少净删 {current_words - target_words - 150} 字才能稳过达标线。"
             "选几段合计足够长的非关键叙述做实质压缩；只换几个同义词或删几个副词无法达标。"
         )
     style_block = _style_layer_prompt(style_layer)
@@ -320,7 +338,7 @@ async def patch_chapter_body(
                 disable_reasoning=True,
             )
         result = apply_chapter_patch(body, raw)
-        max_ops = max(4, len(paragraphs) // 4)
+        max_ops = max(8, len(paragraphs) // 2) if (target_words and current_words > target_words + 200) else max(4, len(paragraphs) // 4)
         if result.operations > max_ops:
             return ChapterPatchResult(body, error=f"patch-scope-too-large:{result.operations}>{max_ops}")
         return result
@@ -487,6 +505,39 @@ async def revise_with_feedback(
         return body
 
 
+def _trim_chunk_overlap(prev_text: str, new_part: str) -> str:
+    """裁掉分段续写开头对前段末尾 1~6 段的重复复读，避免分块衔接处台词/动作原地重演。"""
+    from app.services.chapter_text import _canon_replay_key, _looks_synthetic_loop
+
+    if not prev_text.strip() or not new_part.strip():
+        return new_part
+    prev_paras = [p.strip() for p in re.split(r"\n{2,}", prev_text) if p.strip()][-6:]
+    prev_keys = [_canon_replay_key(p) for p in prev_paras if _canon_replay_key(p)]
+    if not prev_keys:
+        return new_part
+    new_paras = [p.strip() for p in re.split(r"\n{2,}", new_part) if p.strip()]
+    idx = 0
+    while idx < len(new_paras):
+        canon = _canon_replay_key(new_paras[idx])
+        nums = re.findall(r"\d+|[一二两三四五六七八九十]+", canon)
+        if 10 <= len(canon) <= 220 and not _looks_synthetic_loop(canon) and any(
+            canon == pk
+            or (
+                len(canon) >= 22
+                and nums == re.findall(r"\d+|[一二两三四五六七八九十]+", pk)
+                and abs(len(canon) - len(pk)) <= max(4, len(pk) // 10)
+                and SequenceMatcher(None, pk, canon).ratio() >= 0.93
+            )
+            for pk in prev_keys
+        ):
+            idx += 1
+            continue
+        break
+    if idx == 0:
+        return new_part
+    return "\n\n".join(new_paras[idx:])
+
+
 def _strip_code_fence(text: str) -> str:
     """剥离 markdown 代码块包裹与模型元输出尾注（如「（全文约N字，修正说明：…）」）。
 
@@ -525,6 +576,49 @@ def _strip_code_fence(text: str) -> str:
     return body
 
 
+_TERMINAL_END_RE = re.compile(r"[。！？…—」”’）\.!?]$")
+
+
+def _cleanup_truncated_tail(text: str) -> str:
+    """兜底清除末尾因 max_tokens 触发的半句截断或未闭合引语。
+
+    只有当正文包含正常中文句读、且末尾既不是完整终止标点也不是合法省略/破折号尾音时，
+    才尝试在最后 90 字内回退到上一处完整句读或闭合并修补半残句，
+    避免落库类似「“沈砚。”他说，声音不大」的断头句，同时不改动无标点纯测试桩文本。
+    """
+    body = (text or "").strip()
+    if not body or _TERMINAL_END_RE.search(body):
+        return body
+    if not re.search(r"[。！？，、；：]", body):
+        return body
+    tail_window = body[-90:]
+    last_break = max(
+        tail_window.rfind("。"),
+        tail_window.rfind("！"),
+        tail_window.rfind("？"),
+        tail_window.rfind("」"),
+        tail_window.rfind("”"),
+    )
+    if last_break >= 0:
+        candidate = body[: len(body) - len(tail_window) + last_break + 1].rstrip()
+        if len(candidate) >= len(body) * 0.85 and len(body) - len(candidate) <= 85:
+            # 检查回退后是否仍留未闭合左引号，若刚好落在引语结束符内外则安全返回
+            if candidate.count("“") <= candidate.count("”") and candidate.count("「") <= candidate.count("」"):
+                return candidate
+    cleaned = re.sub(r"[，、：；,;:\s]+$", "", body)
+    if not cleaned:
+        return body
+    if cleaned.count("“") > cleaned.count("”"):
+        cleaned += "。"
+        cleaned += "”"
+    elif cleaned.count("「") > cleaned.count("」"):
+        cleaned += "。"
+        cleaned += "」"
+    elif not _TERMINAL_END_RE.search(cleaned):
+        cleaned += "。"
+    return cleaned
+
+
 _REVISE_SYSTEM = """你是网文编辑。按检查意见修订一章正文。只改与问题相关的句子，不改动剧情、人物、事件顺序和章末落点。
 
 按以下五层顺序修订（逐层过一遍，每层只做它该做的事）：
@@ -533,7 +627,7 @@ _REVISE_SYSTEM = """你是网文编辑。按检查意见修订一章正文。只
 
 第二层·去AI味：删模具句与AI模板词（嘴角勾起、眼中闪过一丝、眼神深邃、心中一凛、不可置信、瞳孔剧烈收缩、深吸一口气、缓缓地说、不动声色、沉吟片刻、身躯一震、倒吸一口凉气、全场死寂、空气凝滞如铁、惊涛骇浪、时间仿佛被按下暂停、杀意弥漫、行云流水、不卑不亢、话锋一转、取而代之的是、修长的手指、轮廓分明、指节泛白、喉结滚动等）、零比喻（删所有「像/仿佛/如同/好像」比喻句）、工整对照（不是A是B、连…都/也、没有A没有B）、机械排比、重复数字、档案式人物介绍、复述刚发生之事的心理活动、「那」字开头句和「他不禁/他意识到/他明白」式直白心理句；把书面腔改写为口语化大白话。保留上一层补入的动作、对话和具体细节，不要额外堆身体反应。
 
-第三层·节奏：合并重复信息，缩短不改变局势的来回对话，删除无功能环境和解释。每个场景保留进入理由、冲突变化和离开后的新局面。
+第三层·节奏：合并重复车轱辘对白与水段，删纯空泛解释旁白，但保留立住空间气氛、人物外貌神态、连贯动作链与心理算计的有效描写。每个场景保留进入理由、冲突变化和离开后的新局面。
 
 第四层·对话：让每个角色的用词句长符合其职业、阶层与利益；重要对话要有攻防与潜台词，不用整齐的一问一答。
 
@@ -718,6 +812,14 @@ def _render_beats(data: dict) -> str:
         lines.append(f"必须的选择与代价：{data['must_choice']}")
     if data.get("info_change"):
         lines.append(f"信息变化：{data['info_change']}")
+    if data.get("atmosphere_and_appearance"):
+        lines.append(f"环境氛围与人物立象：{data['atmosphere_and_appearance']}")
+    if data.get("action_choreography"):
+        lines.append(f"连贯动作链与场面反馈：{data['action_choreography']}")
+    if data.get("mental_deduction"):
+        lines.append(f"心理推演：{data['mental_deduction']}")
+    if data.get("supporting_disruption"):
+        lines.append(f"配角搅局与张力：{data['supporting_disruption']}")
     for c in (data.get("characters") or [])[:8]:
         name = (c or {}).get("name")
         if not name:
@@ -893,6 +995,13 @@ async def _run_quality_gate(
         # 有真实契约就用真实契约；只有直连路径没有上下文时才退化为最小契约。
         if contract is None:
             contract = build_chapter_contract(story_id=0, chapter_number=1, bp={}, bible={}, target_words=target)
+        # 与主导写作链共用同一套确定性后处理（顺序/计数不再两处维护）。
+        if body:
+            from app.services.chapter_postprocess import normalize_and_evaluate
+
+            body = normalize_and_evaluate(
+                body, contract=contract, include_canon_fix=False,
+            ).body
         snapshot = evaluate_chapter_quality(body, contract=contract)
         from app.services.chapter_quality_controller import repairable_items as _repairable_items
         failures = [item.message for item in _repairable_items(snapshot)]
@@ -962,6 +1071,62 @@ def _log_quality(chapter_title: str, report: dict) -> None:
             chapter_title, len(report.get("mech_failures", [])),
             report.get("revised"), "未获取" if err is None else f"异常:{err}",
         )
+
+
+def _chunk_style_guidance(
+    *,
+    literary: bool,
+    style_note: str = "",
+    style_profile: str = "",
+    style_layer: str = "",
+    genre: str = "",
+) -> str:
+    """按作品所选题材与文风决定分段写法提示，既防止把文学/古言压成短打，也让悬疑/玄幻/都市写出头部流派的抓力。"""
+    combined = f"{genre}\n{style_note}\n{style_profile}\n{style_layer}"
+    low_dialogue_family = False
+    match = re.search(r"dialogue_ratio\s*=\s*[\d.]+\s*[-~～]\s*([\d.]+)", combined)
+    if match:
+        try:
+            low_dialogue_family = float(match.group(1)) <= 0.35
+        except ValueError:
+            low_dialogue_family = False
+    restrained_markers = (
+        "古典雅致", "文学留白", "古言", "留白克制", "register=classical",
+        "sensory_replace_psychology=是", "少写对话", "动作代心理",
+    )
+    if literary or any(m in combined for m in restrained_markers):
+        return (
+            "严格贴合前文指定的文风参数、句段节奏与视角；"
+            "入场先立器物光影与人物外貌仪态，再用具体动作链、神态细节与符合身份的对话（或留白）推进本段，"
+            "不用空洞旁白总结，不堆砌重复身体反应。"
+        )
+    if any(k in combined for k in ("无限流", "规则", "怪谈", "悬疑", "推理", "惊悚", "十日", "cold-restraint")):
+        return (
+            "严守指定文风与句段呼吸并写透博弈：开篇或转场先立光线冷暖、空间声响与出场人物外貌神态；"
+            "写足动作走位与对手微表情变化，同时放开写主人公脑中对规则/时间/线索的实时算计与假设修正，"
+            "让配角带着职业习惯、私心或恐惧犯错制造摩擦；"
+            "对话占 28%-36%，其余拆成 1-3 句、16-35 字的短段（细节推演最长 80 字），短段占四成以上，不要写成干瘪两行一问一答的剧本，结尾尽量落到推翻前文假设的新破绽。"
+        )
+    if any(k in combined for k in ("玄幻", "仙侠", "奇幻", "科幻", "末世", "网游", "升级", "hardcore-procedural")):
+        return (
+            "严守指定文风：先用天地气机、光影地形与人物衣着气度定场，再写出世界机制、代价计算与完整动作交锋链（招式走位/格挡溅血/旁观震动），"
+            "用具体数值/能力边界与主角临场判断推高张力，可夹杂贴切的心态盘算或冷幽默自嘲，对话占 20%-35%，禁止毫无依据的“突然爆发”。"
+        )
+    if any(k in combined for k in ("都市", "权谋", "历史", "战神", "爽文", "urban-war-god", "history-scheme")):
+        return (
+            "严守指定文风：初见带一笔人物穿着气质反差与现场排场氛围，抓住信息差与真实利害交换推进交锋；"
+            "写清配角轻蔑神态动作、围观者反应、实证动作链与主角心中盘算，对话占 22%-38% 短平快落锤，留出对手后手反制，不写空喊口号。"
+        )
+    if low_dialogue_family or (style_layer or "").strip():
+        return (
+            "严格贴合前文指定的文风模板与句段呼吸；"
+            "先立环境氛围与人物外貌站位，再以连贯动作链、主人公贴身判断及 2-3 轮有来有回的具体对话推进（62%-78% 写画面动作心理，禁止纯对话水篇幅），不用空洞旁白总结。"
+        )
+    return (
+        "本段必须以定场氛围、人物初见外貌衣着神态、连贯动作链与主角内心算计为主体（占 62%-78%），"
+        "穿插 2-3 轮有来有回的具体对话推进（带抢话、试探、动作与微表情，长短段交替呼吸，严禁写成纯对话干聊），"
+        "不用旁白总结代替场景，不用「像/仿佛/如同」比喻句或堆砌身体反应。"
+    )
 
 
 async def stream_chapter_body(
@@ -1066,7 +1231,7 @@ async def stream_chapter_body(
         parts.append(f"【本书文风基准（优先贴近，不要改成通用书面语）】\n{style_baseline}")
     if style_reference:
         parts.append(
-            "【文风样本（作者过去章节原文；只学句长、对话密度、段落节奏、口语和叙述方式，"
+            "【文风样本（只学句长、对话密度、段落节奏、口语和叙述方式，"
             "不照抄情节或句子）】\n"
             f"{style_reference}"
         )
@@ -1109,35 +1274,73 @@ async def stream_chapter_body(
 
     # 成本可视化：这是「写正文」，整章耗时最长的那一次调用（含内部重试与退避）
     with usage_purpose("draft"):
-        for part_index in range(part_count):
+        part_index = 0
+        while part_index < part_count:
             current = "\n\n".join(collected)
             written = count_draft_words(current)
+            # 自适应段数坍缩：若前面段落严重超写导致剩余预算不足以撑起多个中段（如 Ch7 段1=1478/2000），
+            # 直接把余下所有分段并成 1 个收尾段，避免强跑 2 个微段再多写近千字触发整章丢弃。
+            if target_words and part_index > 0:
+                remaining_after = target_words - written
+                if remaining_after <= -220:
+                    logger.info(
+                        "连续初稿[%s] 前段已足额/微超（written=%d target=%d），提前收束避免继续超写",
+                        chapter_title, written, target_words,
+                    )
+                    break
+                if (part_count - part_index) >= 2 and remaining_after <= 520:
+                    part_count = part_index + 1
+
             remaining_parts = part_count - part_index
             remaining = max(80, (target_words or 0) - written)
             # 用本章已经观察到的偏长/偏短比例校准下一段请求，避免各段误差相加。
             scale = max(0.8, min(1.6, written / requested_words)) if requested_words else 1.0
             part_target = max(80, round(remaining / remaining_parts / scale))
+            if target_words and remaining_parts == 1 and part_index > 0 and remaining >= 200:
+                # 终段留 ~12% 冗余给模型的自然扩写倾向，防前段略超+终段微超一起顶穿 +200/+240 字数硬门。
+                part_target = max(120, min(part_target, round(remaining * 0.88)))
             if target_words:
                 final = remaining_parts == 1
-                task = (
-                    "完成节拍卡中尚未完成的本章落点和结尾；不要新开场景或写下一章。"
-                    if final else
-                    "按本章因果链继续展开尚未写到的行动、阻碍与选择；"
-                    "这次不要完成章末钩子，不提前耗尽后面的情节。"
-                )
+                max_final_words = max(120, (target_words + 200) - written)
+                if final and target_words - written <= 120:
+                    task = (
+                        "【关键收尾控字】前文已接近或略超目标字数，请仅用约 100~180 字直接收束本章结尾与钩子，"
+                        "绝不再铺陈新桥段或拖长对话。"
+                    )
+                else:
+                    task = (
+                        f"完成节拍卡中尚未完成的本章落点和结尾（须对照「本章剧情」大纲写实落地的核心事件/抓捕/真相/最终去向，绝不遗漏）；"
+                        f"全章总字数硬上限 {target_words + 200} 字，"
+                        f"目前已有 {written} 字，本结尾段写到 {part_target} 字左右即可落下钩子或收束停笔，"
+                        f"绝不能超过 {max_final_words} 字；不写下一章内容。"
+                        if final else
+                        "按本章因果链继续展开尚未写到的行动、阻碍与选择；"
+                        "这次不要完成章末钩子，不提前耗尽后面的情节。"
+                    )
                 step = re.search(rf"写作推进{part_index + 1}[：:]([^\n]+)", beats) if part_count == 3 else None
-                if step:
+                if step and not (final and target_words - written <= 120):
                     task += f"本次推进任务：{step.group(1).strip()}。"
-                task += (
-                    "本段至少写一场有来有回的具体对话（不少于 3 轮），"
-                    "让人物在对话里争、瞒、改口或试探；不要用旁白总结代替对话。"
-                    "不用「像/仿佛/如同」比喻句，不要堆身体反应；用具体动作、物件和对话写。"
+                task += _chunk_style_guidance(
+                    literary=literary,
+                    style_note=style_note,
+                    style_profile=style_profile,
+                    style_layer=style_layer,
+                    genre=genre,
+                )
+                lo_hint = max(40, part_target - 70)
+                hi_hint = part_target + 70
+                _last_line_raw = re.split(r"(?<=[。！？!?…”」])\s*", current.strip())
+                _last_line = (_last_line_raw[-1] if _last_line_raw else "")[-55:].strip()
+                _no_replay_tail = (
+                    f"上一段末尾刚写到「{_last_line}」，紧接下一秒继续发展，严禁用换句话的方式重演这一动作或复述前段担忧；"
+                    if _last_line else
+                    "承接刚才最后一句，严禁复述上一轮末尾的动作或对白、"
                 )
                 messages.append({"role": "user", "content": (
                     f"【连续初稿 {part_index + 1}/{part_count}】程序已计数 {written} 字，"
                     f"整章目标 {target_words} 字；本次只新增约 {part_target} 字"
-                    f"（{max(40, part_target - 70)}~{part_target + 70} 字，含标点和空白）。\n"
-                    f"{task}承接刚才最后一句，不复述、不重新开篇、不输出小标题或阶段说明。"
+                    f"（{lo_hint}~{hi_hint} 字，含标点和空白）。\n"
+                    f"{task}{_no_replay_tail}不重新开篇、不输出小标题或阶段说明。"
                     "每次停在完整自然段末。此前正文保持原样，只输出新增正文。"
                 )})
             chunks: list[str] = []
@@ -1153,14 +1356,21 @@ async def stream_chapter_body(
             )
             if collected and on_chunk:
                 on_chunk("\n\n")
+            if target_words:
+                # 留足收尾 token 余量，避免最后半句或收尾引语被 max_tokens 截断
+                if remaining_parts == 1 and part_index > 0:
+                    chunk_max_tokens = min(LONG_FORM_MAX_TOKENS, max(780, round(part_target * 1.9) + 240))
+                else:
+                    chunk_max_tokens = min(LONG_FORM_MAX_TOKENS, max(900, round(part_target * 1.9) + 260))
+            else:
+                chunk_max_tokens = LONG_FORM_MAX_TOKENS
             async for delta in stream_with_system(
                 messages,
                 cfg,
                 system_prompt=part_system,
                 timeout=300,
                 first_token_timeout=180,
-                max_tokens=min(LONG_FORM_MAX_TOKENS, max(2048, part_target * 3 + 800))
-                if target_words else LONG_FORM_MAX_TOKENS,
+                max_tokens=chunk_max_tokens,
                 disable_reasoning=True,
             ):
                 chunks.append(delta)
@@ -1171,7 +1381,10 @@ async def stream_chapter_body(
                 from app.exceptions import UpstreamError
 
                 raise UpstreamError("章节分段生成返回空内容，未提交不完整初稿")
-            collected.append(part)
+            if collected:
+                part = _trim_chunk_overlap("\n\n".join(collected), part)
+            if part.strip():
+                collected.append(part)
             requested_words += part_target
             logger.info(
                 "连续初稿[%s] 段=%d/%d 请求=%d 实际=%d 累计=%d 校准=%.2f",
@@ -1179,8 +1392,19 @@ async def stream_chapter_body(
                 count_draft_words(part), count_draft_words("\n\n".join(collected)), scale,
             )
             messages.append({"role": "assistant", "content": part})
+            part_index += 1
+
+    from app.services.chapter_text import (
+        cap_narrative_dashes,
+        dedup_repeated_paragraphs,
+        normalize_mobile_paragraphs,
+    )
 
     raw_body = _strip_code_fence("\n\n".join(collected))
+    raw_body, _ = dedup_repeated_paragraphs(raw_body)
+    raw_body, _ = normalize_mobile_paragraphs(raw_body)
+    raw_body, _ = cap_narrative_dashes(raw_body)
+    raw_body = _cleanup_truncated_tail(raw_body)
 
     if not run_quality_gate:
         return raw_body

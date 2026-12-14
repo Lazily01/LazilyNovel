@@ -187,6 +187,7 @@ _PARSE_BIBLE_SYSTEM = """你是长篇小说设定整理专家。用户会粘贴�
   "full_story": "完整故事总览：开局、推进、关键转折、代价与结局；不是主题口号",
   "protagonist": {
     "name": "主角名",
+    "gender": "男|女（必填，锁定代词防漂移）",
     "personality": "性格",
     "motivation": "动机",
     "starting_state": "开局状态",
@@ -202,6 +203,7 @@ _PARSE_BIBLE_SYSTEM = """你是长篇小说设定整理专家。用户会粘贴�
   "world_rules": ["世界观铁律/能力规则/禁忌，逐条"],
   "supporting_cast": [{
     "name": "角色名",
+    "gender": "男|女（必填，锁定代词「他/她」）",
     "role": "身份/与主角关系",
     "function": "剧情功能",
     "desire": "渴望",

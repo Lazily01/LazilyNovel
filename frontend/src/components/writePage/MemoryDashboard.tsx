@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Database,
+  Globe2,
   Loader2,
   Pencil,
   RotateCcw,
@@ -44,6 +45,7 @@ interface Props {
   chapterNumber?: number | null;
   onOpenAnalysis?: (key: string) => void;
   onGoSettings?: () => void;
+  onOpenWorld?: (tab?: string) => void;
   recall?: RecallResult | null;
   recallLoading?: boolean;
   onRecallCharacter?: (name: string) => void;
@@ -58,7 +60,7 @@ function formatAge(age: number | null | undefined): string {
   return `${age} 章前`;
 }
 
-export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onOpenAnalysis, onGoSettings, recall, recallLoading, onRecallCharacter, refreshKey }: Props) {
+export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onOpenAnalysis, onGoSettings, onOpenWorld, recall, recallLoading, onRecallCharacter, refreshKey }: Props) {
   const [graphStatus, setGraphStatus] = useState<GraphStatus | null>(null);
   const [writingContext, setWritingContext] = useState<WritingContext | null>(null);
   const [foreshadowing, setForeshadowing] = useState<ForeshadowingItem[]>([]);
@@ -416,6 +418,45 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
       {snapName && (
         <CharacterSnapshotPopover storyId={storyId} name={snapName} chapterNumber={chapterNumber} onClose={() => setSnapName(null)} />
       )}
+
+      {onOpenWorld && (
+        <section className="mt-4 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface-soft)] p-3">
+          <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-[var(--c-text-soft)]">
+            <Globe2 size={13} className="text-[var(--c-brand)]" />
+            <span>前往世界观设定集</span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenWorld('overview')}
+              className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--c-text)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
+            >
+              设定集总概
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenWorld('persons')}
+              className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--c-text)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
+            >
+              人物档案
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenWorld('foreshadowing')}
+              className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--c-text)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
+            >
+              伏笔与时间线
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenWorld('analysis')}
+              className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--c-text)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
+            >
+              全书记忆同步
+            </button>
+          </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -469,10 +510,10 @@ function MemoryCorrectionSection({ storyId, chapterId, chapterNumber, sourceDige
           <span className="flex items-center gap-1.5">
             <span className="truncate text-[11px] font-semibold text-[var(--c-text)]">{item.name}</span>
             {item.corrected && (
-              <span className="shrink-0 rounded-full bg-[var(--c-brand-faint)] px-1.5 py-px text-[9px] font-bold text-[var(--c-brand-hover)]">已勘误</span>
+              <span className="shrink-0 rounded-full bg-[var(--c-brand-faint)] px-1.5 py-px text-[11px] font-bold text-[var(--c-brand-hover)]">已勘误</span>
             )}
           </span>
-          {item.summary && <span className="mt-0.5 block line-clamp-2 text-[9px] leading-4 text-[var(--c-text-mute)]">{item.summary}</span>}
+          {item.summary && <span className="mt-0.5 block line-clamp-2 text-[11px] leading-4 text-[var(--c-text-mute)]">{item.summary}</span>}
         </span>
         <span className="flex shrink-0 items-center gap-0.5 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100">
           {item.corrected && (
@@ -512,7 +553,7 @@ function MemoryCorrectionSection({ storyId, chapterId, chapterNumber, sourceDige
         <span className="ml-auto text-[11px] tabular-nums text-[var(--c-text-mute)]">{total} 条</span>
         <ArrowRight size={12} className={`shrink-0 text-[var(--c-text-mute)] transition-transform ${collapsed ? '' : 'rotate-90'}`} />
       </button>
-      <p className="mt-1 text-[9px] leading-4 text-[var(--c-text-mute)]">
+      <p className="mt-1 text-[11px] leading-4 text-[var(--c-text-mute)]">
         AI 抽取的记忆可能出错，纠正后立即影响后续写作
       </p>
       {!collapsed && (

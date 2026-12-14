@@ -25,10 +25,10 @@
 .bp-modal-card .content { padding: 22px 26px 26px; overflow-y: auto; max-height: 600px; }
 
 /* 卡头 */
-.bp-modal-card .card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--c-border); }
-.bp-modal-card .card-title { font-family: var(--font-display); font-size: 17px; font-weight: 600; letter-spacing: .05em; color: var(--c-text); }
-.bp-modal-card .card-note { font-size: 11px; color: var(--c-text-mute); letter-spacing: .04em; }
-.bp-modal-card .legend { display: inline-flex; gap: 14px; margin-left: auto; font-size: 10.5px; color: var(--c-text-mute); }
+.bp-modal-card .card-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 10px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--c-border); }
+.bp-modal-card .card-title { font-family: var(--font-display); font-size: 17px; font-weight: 600; letter-spacing: .05em; color: var(--c-text); white-space: nowrap; flex-shrink: 0; }
+.bp-modal-card .card-note { font-size: 11px; color: var(--c-text-mute); letter-spacing: .04em; min-width: 0; }
+.bp-modal-card .legend { display: inline-flex; gap: 14px; margin-left: auto; font-size: 11px; color: var(--c-text-mute); white-space: nowrap; }
 .bp-modal-card .lg-dot { width: 8px; height: 8px; border-radius: 2px; display: inline-block; margin-right: 5px; }
 .bp-modal-card .lg-dot.done { background: var(--c-brand); }
 .bp-modal-card .lg-dot.future { background: var(--c-surface); border: 1px solid var(--c-border-strong); }
@@ -39,7 +39,7 @@
 .bp-modal-card .bp-flow-vol { font-family: var(--font-display); font-size: 13px; font-weight: 600; letter-spacing: .04em; }
 .bp-modal-card .bp-flow-range { font-size: 11px; color: var(--c-text-mute); }
 .bp-modal-card .bp-flow-hint { margin-left: auto; font-size: 11px; color: var(--c-text-mute); letter-spacing: .06em; }
-.bp-modal-card .bp-flow-row { display: flex; align-items: stretch; overflow-x: auto; padding: 8px 2px 6px; }
+.bp-modal-card .bp-flow-row { display: flex; align-items: stretch; overflow-x: auto; padding: 10px 6px 8px; }
 .bp-modal-card .bp-flow-step { display: flex; align-items: center; flex: none; }
 .bp-modal-card .bp-flow-arrow { flex: none; width: 34px; position: relative; align-self: center; height: 20px; }
 .bp-modal-card .bp-flow-arrow::before { content: ''; position: absolute; left: 4px; right: 10px; top: 50%; height: 1.5px; background: var(--c-border-strong); }
@@ -48,9 +48,9 @@
 .bp-modal-card .bp-flow-box:hover { border-color: var(--c-brand); box-shadow: 0 2px 12px color-mix(in srgb, var(--c-brand) 14%, transparent); transform: translateY(-2px); }
 .bp-modal-card .bp-flow-box .num { font-size: 11px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; }
 .bp-modal-card .bp-flow-box .name { font-family: var(--font-display); font-size: 14px; font-weight: 600; margin-top: 4px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bp-modal-card .bp-flow-box .sum { font-size: 10.5px; color: var(--c-text-soft); margin-top: 6px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.bp-modal-card .bp-flow-box .tag { display: inline-block; margin-top: 8px; font-size: 9px; letter-spacing: .06em; padding: 2px 7px; border-radius: 999px; }
-.bp-modal-card .bp-flow-box.done { border-color: var(--c-brand); background: linear-gradient(180deg, #fbfffd, #f2fbf7); }
+.bp-modal-card .bp-flow-box .sum { font-size: 11px; color: var(--c-text-soft); margin-top: 6px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bp-modal-card .bp-flow-box .tag { display: inline-block; margin-top: 8px; font-size: 11px; letter-spacing: .04em; padding: 2px 7px; border-radius: 999px; }
+.bp-modal-card .bp-flow-box.done { border-color: var(--c-brand); background: var(--c-surface); }
 .bp-modal-card .bp-flow-box.done .tag { background: var(--c-brand-soft); color: var(--c-brand); }
 .bp-modal-card .bp-flow-box.cur { border-color: var(--popup-accent); background: var(--popup-accent-soft); }
 .bp-modal-card .bp-flow-box.cur .num, .bp-modal-card .bp-flow-box.cur .name, .bp-modal-card .bp-flow-box.cur .sum { color: var(--c-text); }
@@ -61,8 +61,8 @@
 .bp-modal-card .pn-btn:hover:not(:disabled) { border-color: var(--c-text); color: var(--c-text); }
 .bp-modal-card .pn-btn:disabled { opacity: .4; cursor: default; }
 .bp-modal-card .pn-btn.primary { background: var(--popup-accent); color: #fff; border-color: var(--popup-accent); }
-/* 选中标记 */
-.bp-modal-card .bp-flow-box .sel-mark { position: absolute; top: -7px; right: -7px; width: 18px; height: 18px; border-radius: 50%; background: var(--c-text); color: #f6f4ef; font-size: 9px; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
+/* 选中标记：留在卡内右上角，避免越界截断或遮挡圆角 */
+.bp-modal-card .bp-flow-box .sel-mark { position: absolute; top: 8px; right: 8px; width: 16px; height: 16px; border-radius: 50%; background: var(--c-brand); color: #fff; font-size: 11px; display: flex; align-items: center; justify-content: center; }
 .bp-modal-card .bp-flow-box { position: relative; }
 /* 写作简报（点方框→下方展示） */
 .bp-modal-card .bp-brief { margin-top: 14px; border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface); overflow: hidden; }
@@ -86,7 +86,7 @@
 .bp-modal-card .progress-card { display: flex; gap: 16px; align-items: flex-start; margin-top: 20px; }
 .bp-modal-card .progress-num { flex-shrink: 0; text-align: center; padding: 14px 20px; border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface-soft); }
 .bp-modal-card .progress-num .n { font-family: var(--font-display); font-size: 30px; font-weight: 600; line-height: 1.3; color: var(--c-text); }
-.bp-modal-card .progress-num .u { font-size: 10.5px; color: var(--c-text-mute); letter-spacing: .06em; }
+.bp-modal-card .progress-num .u { font-size: 11px; color: var(--c-text-mute); letter-spacing: .06em; }
 .bp-modal-card .progress-info { flex: 1; display: flex; flex-direction: column; gap: 8px; }
 .bp-modal-card .p-label { font-size: 11px; color: var(--c-text-mute); letter-spacing: .06em; }
 .bp-modal-card .p-value { font-size: 13px; color: var(--c-text); line-height: 1.75; }
@@ -94,7 +94,7 @@
 
 /* 篇纲：表格 */
 .bp-modal-card .plan-table { width: 100%; border-collapse: collapse; }
-.bp-modal-card .plan-table th { text-align: left; font-size: 10.5px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--c-border); white-space: nowrap; }
+.bp-modal-card .plan-table th { text-align: left; font-size: 11px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--c-border); white-space: nowrap; }
 .bp-modal-card .plan-table td { padding: 10px 10px; font-size: 12px; border-bottom: 1px solid var(--c-border); vertical-align: top; line-height: 1.7; color: var(--c-text-soft); }
 .bp-modal-card .plan-table tr:last-child td { border-bottom: none; }
 .bp-modal-card .vol-name { font-family: var(--font-display); font-size: 13px; font-weight: 600; color: var(--c-text); letter-spacing: .02em; white-space: nowrap; }
@@ -107,9 +107,9 @@
 
 /* 节拍：表格 */
 .bp-modal-card .beat-table { width: 100%; border-collapse: collapse; }
-.bp-modal-card .beat-table th { text-align: left; font-size: 10.5px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--c-border); }
+.bp-modal-card .beat-table th { text-align: left; font-size: 11px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--c-border); }
 .bp-modal-card .beat-table td { padding: 9px 10px; font-size: 12px; border-bottom: 1px solid var(--c-border); line-height: 1.7; color: var(--c-text-soft); }
-.bp-modal-card .beat-stage { display: inline-block; font-size: 10.5px; font-weight: 600; padding: 2px 9px; border-radius: 999px; letter-spacing: .05em; border: 1px solid var(--c-border-strong); color: var(--c-text-soft); white-space: nowrap; }
+.bp-modal-card .beat-stage { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px; letter-spacing: .05em; border: 1px solid var(--c-border-strong); color: var(--c-text-soft); white-space: nowrap; }
 .bp-modal-card .beat-stage.cur { background: var(--c-text); color: var(--c-surface); border-color: var(--c-text); }
 .bp-modal-card .intensity { font-weight: 600; color: var(--c-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
@@ -117,12 +117,12 @@
 .bp-modal-card .fs-table { border: 1px solid var(--c-border); border-radius: 12px; overflow: hidden; }
 .bp-modal-card .fs-row { display: grid; grid-template-columns: 44px 1fr 56px 56px 1fr; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--c-border); font-size: 12px; }
 .bp-modal-card .fs-row:last-child { border-bottom: none; }
-.bp-modal-card .fs-row.head { background: var(--c-surface-soft); font-size: 10.5px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; }
-.bp-modal-card .fs-status { font-size: 10.5px; text-align: center; font-weight: 600; letter-spacing: .05em; }
+.bp-modal-card .fs-row.head { background: var(--c-surface-soft); font-size: 11px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; }
+.bp-modal-card .fs-status { font-size: 11px; text-align: center; font-weight: 600; letter-spacing: .05em; }
 .bp-modal-card .fs-live { color: var(--c-brand); }
 .bp-modal-card .fs-pending { color: var(--c-warning); }
 .bp-modal-card .fs-seed { color: var(--c-text); }
-.bp-modal-card .fs-seed small, .bp-modal-card .fs-plan small { display: block; margin-top: 2px; font-size: 10px; line-height: 1.5; color: var(--c-text-mute); }
+.bp-modal-card .fs-seed small, .bp-modal-card .fs-plan small { display: block; margin-top: 2px; font-size: 11px; line-height: 1.5; color: var(--c-text-mute); }
 .bp-modal-card .fs-ch { color: var(--c-text-mute); }
 .bp-modal-card .fs-plan { font-size: 11px; line-height: 1.6; color: var(--c-text-mute); }
 
@@ -144,12 +144,12 @@
 .bp-modal-card .bp-character-card { min-width: 0; padding: 14px 15px; border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface); }
 .bp-modal-card .bp-character-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .bp-modal-card .bp-character-head b { font-family: var(--font-display); font-size: 15px; color: var(--c-text); }
-.bp-modal-card .bp-character-head span { font-size: 10.5px; color: var(--c-text-mute); }
-.bp-modal-card .bp-character-head em { margin-left: auto; padding: 1px 7px; border-radius: 999px; background: var(--c-surface-soft); color: var(--c-text-mute); font-size: 10px; font-style: normal; }
+.bp-modal-card .bp-character-head span { font-size: 11px; color: var(--c-text-mute); }
+.bp-modal-card .bp-character-head em { margin-left: auto; padding: 1px 7px; border-radius: 999px; background: var(--c-surface-soft); color: var(--c-text-mute); font-size: 11px; font-style: normal; }
 .bp-modal-card .bp-character-alias { margin-top: 5px; font-size: 11px; color: var(--c-text-mute); }
 .bp-modal-card .bp-character-profile { display: grid; gap: 6px; margin-top: 11px; }
 .bp-modal-card .bp-character-profile div { display: grid; grid-template-columns: 34px 1fr; gap: 8px; font-size: 12px; line-height: 1.7; color: var(--c-text-soft); }
-.bp-modal-card .bp-character-profile b { color: var(--c-text-mute); font-size: 10.5px; font-weight: 600; }
+.bp-modal-card .bp-character-profile b { color: var(--c-text-mute); font-size: 11px; font-weight: 600; }
 .bp-modal-card .bp-character-state { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--c-border); font-size: 11.5px; line-height: 1.7; color: var(--c-text-mute); }
 
 /* 规则 */
@@ -161,7 +161,7 @@
 .bp-modal-card .char { padding: 12px 14px; border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-surface); margin-bottom: 8px; }
 .bp-modal-card .char .name-row { display: flex; align-items: baseline; gap: 8px; }
 .bp-modal-card .char .name { font-family: var(--font-display); font-size: 14px; font-weight: 600; color: var(--c-text); }
-.bp-modal-card .char .role { font-size: 10.5px; color: var(--c-text-mute); letter-spacing: .05em; }
+.bp-modal-card .char .role { font-size: 11px; color: var(--c-text-mute); letter-spacing: .05em; }
 .bp-modal-card .char .evo { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 11px; flex-wrap: wrap; }
 .bp-modal-card .char .step { padding: 2px 8px; border-radius: 999px; background: var(--c-surface-soft); border: 1px solid var(--c-border); color: var(--c-text-mute); }
 .bp-modal-card .char .step.cur { border-color: var(--c-brand-soft); background: var(--c-brand-faint); color: var(--c-brand-hover); font-weight: 600; }
@@ -178,7 +178,7 @@
 .bp-modal-card .ability .name .tag { font-size: 11px; font-weight: 600; color: var(--c-brand-hover); border: 1px solid var(--c-brand-soft); background: var(--c-brand-faint); padding: 1px 7px; border-radius: 999px; }
 .bp-modal-card .ability .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 .bp-modal-card .ability .cell { padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 9px; background: var(--c-surface-soft); }
-.bp-modal-card .ability .cell .label { font-size: 10.5px; color: var(--c-text-mute); letter-spacing: .08em; margin-bottom: 3px; }
+.bp-modal-card .ability .cell .label { font-size: 11px; color: var(--c-text-mute); letter-spacing: .08em; margin-bottom: 3px; }
 .bp-modal-card .ability .cell .value { font-size: 12.5px; line-height: 1.7; color: var(--c-text-soft); }
 .bp-modal-card .ability .plan { margin-top: 10px; font-size: 12px; color: var(--c-text-soft); line-height: 1.8; }
 .bp-modal-card .ability .plan b { color: var(--c-brand-hover); font-weight: 600; }
@@ -194,12 +194,15 @@
 
 /* 感官锚点（节拍卡底部） */
 .bp-modal-card .sensory { border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface-soft); padding: 12px 16px; }
-.bp-modal-card .sensory .label { font-size: 10.5px; color: var(--c-text-mute); letter-spacing: .08em; margin-bottom: 6px; }
+.bp-modal-card .sensory .label { font-size: 11px; color: var(--c-text-mute); letter-spacing: .08em; margin-bottom: 6px; }
 .bp-modal-card .sensory .item { font-size: 12px; line-height: 1.85; color: var(--c-text-soft); }
 .bp-modal-card .sensory .item::before { content: '◈'; color: var(--c-text-mute); margin-right: 8px; font-size: 11px; }
 
 /* 空态 */
 .bp-modal-card .empty { padding: 16px 18px; border: 1.5px dashed var(--c-border-strong); border-radius: 12px; font-size: 12.5px; color: var(--c-text-mute); line-height: 1.8; }
+.bp-modal-card .bp5-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 320px; text-align: center; color: var(--c-text-mute); font-size: 13px; }
+.bp-modal-card .bp5-empty-sub { font-size: 12px; color: var(--c-text-mute); max-width: 360px; line-height: 1.7; }
+.bp-modal-card .bp5-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
 
 /* 底部操作条（轻量，只在需要时展开） */
 .bp-modal-card .bp5-footer { display: flex; align-items: center; gap: 8px; padding: 10px 20px; border-top: 1px solid var(--c-border); background: var(--c-surface); }
@@ -238,8 +241,8 @@
 .bp-modal-card button:focus-visible { box-shadow: 0 0 0 2px var(--c-border), 0 0 0 4px var(--c-brand-soft); }
 
 /* 卡头右侧操作（设定/世界观）与目标编辑 */
-.bp-modal-card .card-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
-.bp-modal-card .ghost-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border: none; background: transparent; font-size: 11.5px; color: var(--c-text-mute); cursor: pointer; border-radius: 7px; letter-spacing: .02em; }
+.bp-modal-card .card-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; white-space: nowrap; }
+.bp-modal-card .ghost-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border: none; background: transparent; font-size: 11.5px; color: var(--c-text-mute); cursor: pointer; border-radius: 7px; letter-spacing: .02em; white-space: nowrap; flex-shrink: 0; }
 .bp-modal-card .ghost-btn:hover { background: var(--c-surface-soft); color: var(--c-text); }
 .bp-modal-card .ghost-btn svg { width: 13px; height: 13px; }
 .bp-modal-card .target-btn { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border: none; background: transparent; font-size: 11px; color: var(--c-text-mute); cursor: pointer; border-radius: 6px; letter-spacing: .02em; border-bottom: 1px dashed var(--c-border-strong); }
@@ -290,7 +293,7 @@
 
 /* 章级时间线（进度卡）· 流程图式：线上圆点节点 */
 .bp-modal-card .ch-timeline { margin-top: 14px; padding: 14px 16px 10px; border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface-soft); }
-.bp-modal-card .ch-tl-label { font-size: 10.5px; color: var(--c-text-mute); letter-spacing: .06em; margin-bottom: 14px; }
+.bp-modal-card .ch-tl-label { font-size: 11px; color: var(--c-text-mute); letter-spacing: .06em; margin-bottom: 14px; }
 .bp-modal-card .ch-flow { display: flex; align-items: flex-start; overflow-x: auto; padding: 0 2px 2px; position: relative; }
 .bp-modal-card .ch-flow::before { content: ''; position: absolute; top: 7px; left: 10px; right: 10px; height: 2px; background: var(--c-border); border-radius: 2px; }
 .bp-modal-card .ch-flow-node { flex: none; display: flex; flex-direction: column; align-items: center; gap: 7px; min-width: 84px; background: none; border: none; cursor: pointer; padding: 0; position: relative; z-index: 1; }
@@ -298,8 +301,8 @@
 .bp-modal-card .ch-flow-node:hover .ch-flow-dot { border-color: var(--c-brand); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c-brand) 14%, transparent); }
 .bp-modal-card .ch-flow-node.done .ch-flow-dot { background: var(--c-brand); border-color: var(--c-brand); }
 .bp-modal-card .ch-flow-node.cur .ch-flow-dot { background: var(--c-text); border-color: var(--c-text); transform: scale(1.2); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c-text) 12%, transparent); }
-.bp-modal-card .ch-flow-label { font-size: 10.5px; color: var(--c-text-mute); text-align: center; line-height: 1.3; white-space: nowrap; }
-.bp-modal-card .ch-flow-label small { display: block; font-size: 9.5px; color: var(--c-text-soft); max-width: 88px; overflow: hidden; text-overflow: ellipsis; }
+.bp-modal-card .ch-flow-label { font-size: 11px; color: var(--c-text-mute); text-align: center; line-height: 1.3; white-space: nowrap; }
+.bp-modal-card .ch-flow-label small { display: block; font-size: 11px; color: var(--c-text-soft); max-width: 88px; overflow: hidden; text-overflow: ellipsis; }
 .bp-modal-card .ch-flow-node.done .ch-flow-label { color: var(--c-text-soft); }
 .bp-modal-card .ch-flow-node.cur .ch-flow-label { color: var(--c-text); font-weight: 600; }
 .bp-modal-card .ch-tl-pop { top: auto; right: 18px; bottom: 60px; width: 380px; }

@@ -87,14 +87,22 @@ def semantic_check_reason(
     hard_failed: int = 0,
     key_chapters: frozenset[int] | set[int] | tuple[int, ...] = (),
     author_requested: bool = False,
+    has_custody_risk: bool = False,
+    has_info_risk: bool = False,
 ) -> str | None:
     """要不要跑 Tier B（返回原因字符串；None = 跳过）。纯函数，零 LLM。"""
     if author_requested:
         return "作者明确要求"
     if hard_failed > 0:
         return f"机械自检还剩 {hard_failed} 项硬伤未修"
-    if chapter_number in set(key_chapters):
+    # 第 1 章还没有已落库前文，无需因“卷首关键章”自动花 1 次跨章矛盾检索；
+    # 若作者明确要求或硬伤未过，仍按上面两条正常触发。
+    if chapter_number > 1 and chapter_number in set(key_chapters):
         return f"关键章（第 {chapter_number} 章属卷首/卷末）"
+    if chapter_number > 1 and has_custody_risk:
+        return "前文涉转交/离手道具或设施变更约束"
+    if chapter_number > 1 and has_info_risk:
+        return "涉及信息权限对峙或密室揭秘风险"
     return None
 
 

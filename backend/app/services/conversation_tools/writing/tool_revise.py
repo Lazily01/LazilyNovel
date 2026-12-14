@@ -256,8 +256,11 @@ async def revise_chapter(
             )
         except Exception:  # noqa: BLE001 账本失败不影响写作
             pass
-        sync_note = ("事实同步已排入后台，尚未确认完成。" if ctx.deps.auto_sync
-                     else "本轮未启用自动事实同步。")
+        from app.services import memory_facts
+
+        sync_note = memory_facts.sync_receipt_message(
+            ctx.deps.story_id, auto_sync=ctx.deps.auto_sync, panel=False,
+        )
         chapter_run.finish_run(run_id, "succeeded")
         unit = "集" if story_length_type == "script" else "章"
         return (f"已基于上稿修订第{chapter_number}{unit}《{title}》（{count_content_words(_content_to_html(revised))} 字"

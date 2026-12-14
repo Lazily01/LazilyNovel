@@ -289,9 +289,6 @@ def _raise_classified(status: int, body_text: str):
 
 
 
-
-
-
 def _extract_content(delta: dict) -> str:
     """
     兼容推理模型（如 mimo / deepseek-r1）和普通模型：
@@ -601,7 +598,6 @@ async def _stream_chat_completions(
         except UpstreamError:
             raise
     raise UpstreamError(f"上游连接中断（已重试 {_STREAM_RETRIES} 次）: {last_exc}")
-
 
 
 
@@ -969,15 +965,13 @@ async def stream_ai_assist(
         system_prompt = system_prompt + "\n\n" + style_constraint
     if canon_block:
         system_prompt = system_prompt + "\n\n" + canon_block
-    # 去AI味硬规则（作者提示词大汇总提炼）：续写/润色/扩写/改写都必须遵守，
-    # 否则输出的正文 AI 味重（AI 检测率 100%）——与完整写章（_WRITER_SYSTEM）同源。
-    if action in ("continue", "expand", "rewrite", "polish", "summarize"):
-        try:
-            from app.services.deai_rules import STYLE_RULES
+    # 去AI味规则（单一来源 deai_rules）：按动作取对应规则块，
+    # 摘要不注入创作规则，选区改写只注入通用底线，避免把整份长篇规则塞进短操作。
+    from app.services.deai_rules import style_rules_for_action
 
-            system_prompt = system_prompt + "\n\n" + STYLE_RULES
-        except Exception:
-            pass
+    rules_block = style_rules_for_action(action)
+    if rules_block:
+        system_prompt = system_prompt + "\n\n" + rules_block
     if action == "continue":
         if target_words:
             user_content = (

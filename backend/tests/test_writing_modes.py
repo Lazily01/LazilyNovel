@@ -192,7 +192,9 @@ async def test_semantic_findings_are_reported_without_rewriting_chapter(monkeypa
     result = await modes._ProseMode().write(ctx, object(), 1, info, "旧站拾票", "")
 
     assert saved["html"].count("秦岚在空荡的旧站台") == 140
-    assert "启发式信号待复核 1 项" in result
+    assert "启发式信号" not in result
+    assert "词面线索覆盖率" not in result
+    assert "不保证无误" not in result
     if check_fails:
         assert "语义检查失败，未完成逻辑核对" in result
         assert "语义检查未检出" not in result

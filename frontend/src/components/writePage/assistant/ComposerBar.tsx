@@ -25,7 +25,19 @@ interface ComposerBarProps {
 }
 
 const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function ComposerBar(
-  { modelEndpointId, onModelEndpointChange, input, onInputChange, onSend, onStop, sending, hasQuote, styleTemplateName, onOpenStyle, onKeyDown },
+  {
+    modelEndpointId,
+    onModelEndpointChange,
+    input,
+    onInputChange,
+    onSend,
+    onStop,
+    sending,
+    hasQuote,
+    styleTemplateName,
+    onOpenStyle,
+    onKeyDown,
+  },
   inputRef,
 ) {
   // 对话底部：模型切换器（agent 槽位）

@@ -19,7 +19,7 @@ from app.deps import (
     get_write_config,
     get_revise_config,
 )
-from app.exceptions import BadRequest, Conflict, PayloadTooLarge
+from app.exceptions import BadRequest, Conflict, NotFound, PayloadTooLarge
 from shared.models.chapter import Chapter, ChatMessage
 from shared.models.story import Story
 from shared.models.user import User
@@ -1056,6 +1056,8 @@ class ApplyOutlineIn(BaseModel):
     # 二次 PATCH，因为那条路要靠 localStorage 记住 draftId，一旦丢失
     # （清缓存/换标签页/刷新）快照就永远卡在 pending（2026-09-12 实测 12 条全 pending）。
     draft_id: int | None = None
+    auto_write_chapters: int = Field(default=0, ge=0, le=5)
+    custom_style_constraint: dict | None = None
 
 
 def _matching_wizard_prompt(payload: ApplyOutlineIn, draft: object | None) -> str | None:
@@ -1082,6 +1084,39 @@ def _author_prompt_for_apply(payload: ApplyOutlineIn, draft: object | None) -> s
     """保留原提示词契约：匹配的服务端草稿优先，否则用本次请求。"""
     matched = _matching_wizard_prompt(payload, draft)
     return matched if matched is not None else payload.author_prompt
+
+
+def _maybe_spawn_batch_write(
+    *,
+    user: User,
+    db: Session,
+    story: Story,
+    planning_status: str,
+    planning_task_id: str | None,
+    count: int,
+) -> str | None:
+    if count <= 0 or planning_status == "failed":
+        return None
+    try:
+        from app.deps import build_task_config_map, get_text_config_for_task
+        from app.models.task_model import TASK_AGENT
+        from app.services.batch_write import spawn_batch_write_chapters
+
+        cfg = get_text_config_for_task(user, db, task=TASK_AGENT, endpoint_id=None)
+        cfg_map = build_task_config_map(user, db)
+        wait_id = planning_task_id if planning_status in ("pending", "processing") else None
+        return spawn_batch_write_chapters(
+            story_id=story.id,
+            user_id=str(user.id),
+            title=story.title,
+            count=count,
+            cfg=cfg,
+            cfg_map=cfg_map,
+            wait_task_id=wait_id,
+        )
+    except Exception as exc:  # noqa: BLE001 建书本身已落库，自动连写派生失败不阻断返回
+        logger.warning("apply_outline(%s) 派生后台连写失败: %s", story.id, exc)
+        return None
 
 
 @router.post("/ai/apply-outline")
@@ -1187,10 +1222,21 @@ async def apply_outline(
                 planning_status, planning_task_id = "completed", latest.task_id
             else:
                 planning_status, planning_task_id = "pending", latest.task_id
-            return {
+            batch_write_task_id = _maybe_spawn_batch_write(
+                user=user,
+                db=db,
+                story=existing,
+                planning_status=planning_status,
+                planning_task_id=planning_task_id,
+                count=payload.auto_write_chapters,
+            )
+            res_existing = {
                 "story_id": existing.id, "chapter_count": 1,
                 "planning_status": planning_status, "planning_task_id": planning_task_id,
             }
+            if batch_write_task_id is not None:
+                res_existing["batch_write_task_id"] = batch_write_task_id
+            return res_existing
         if draft.status != "pending":
             raise Conflict("这份创作快照不能再次建书")
 
@@ -1212,6 +1258,7 @@ async def apply_outline(
         beats=payload.beats,
         author_prompt=wizard_prompt if wizard_prompt is not None else payload.author_prompt,
         source_draft=wizard_draft,
+        custom_style_constraint=payload.custom_style_constraint,
     )
     # 后台补全失败不能把已提交的作品伪装成“建书失败”。
     planning_status, planning_task_id = queue_bootstrap(story, bp_volumes)
@@ -1243,7 +1290,105 @@ async def apply_outline(
     actual_chapters = (
         db.query(ChapterModelCount).filter(ChapterModelCount.story_id == story.id).count()
     )
-    return {
+    batch_write_task_id = _maybe_spawn_batch_write(
+        user=user,
+        db=db,
+        story=story,
+        planning_status=planning_status,
+        planning_task_id=planning_task_id,
+        count=payload.auto_write_chapters,
+    )
+    res_created = {
         "story_id": story.id, "chapter_count": actual_chapters,
         "planning_status": planning_status, "planning_task_id": planning_task_id,
+    }
+    if batch_write_task_id is not None:
+        res_created["batch_write_task_id"] = batch_write_task_id
+    return res_created
+
+
+class BeatsPreviewIn(BaseModel):
+    guidance: str = ""
+
+
+def _summarize_beats_three_lines(beats: str, fallback_summary: str) -> tuple[str, str, str]:
+    """把长节拍卡提炼成写前 3 行戏眼，供作者 5 秒核对/微调。"""
+    lines = [line.strip() for line in (beats or "").splitlines() if line.strip()]
+    cast_lines = [
+        line.replace("人物·", "", 1)
+        for line in lines
+        if line.startswith("人物·")
+    ][:3]
+    conflict_lines = [
+        line
+        for line in lines
+        if line.startswith(("对话场景·", "价值转折：", "必须的选择与代价：", "信息变化："))
+    ][:3]
+    hook_line = next(
+        (line.replace("章末钩子：", "", 1) for line in lines if line.startswith("章末钩子：")),
+        "",
+    )
+    cast_boundary = "；".join(cast_lines) or "主角与当前场景出场人物按前文已知信息交互"
+    conflict_turn = "；".join(conflict_lines) or (fallback_summary or "推进本章核心冲突与人物抉择")
+    ending_hook = hook_line or "收在具体动作、对话或新的悬念线索上"
+    return cast_boundary, conflict_turn, ending_hook
+
+
+@router.post("/ai/stories/{story_id}/chapters/{chapter_number}/beats-preview")
+async def preview_chapter_beats(
+    story_id: int,
+    chapter_number: int,
+    payload: BeatsPreviewIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """非破坏性生成/读取写前 3 行戏眼（会写入同输入缓存，开写时可直接复用不重复花钱）。"""
+    from types import SimpleNamespace
+    from app.deps import build_task_config_map, get_text_config_for_task
+    from app.models.task_model import TASK_WRITE
+    from app.services.conversation_tools.deps import _ConvDeps
+    from app.services.conversation_tools.writing._beats import _get_or_generate_beats
+    from app.services.conversation_tools.writing._context import _load_chapter_context
+
+    if chapter_number < 1:
+        raise BadRequest("章号须从 1 开始")
+    story = (
+        db.query(Story)
+        .filter(Story.id == story_id, Story.user_id == user.id, Story.deleted_at.is_(None))
+        .first()
+    )
+    if story is None:
+        raise NotFound("作品不存在")
+
+    cfg = get_text_config_for_task(user, db, task=TASK_WRITE, endpoint_id=None)
+    if cfg is None:
+        raise BadRequest("请先配置写作模型后再预览戏眼")
+    cfg_map = build_task_config_map(user, db)
+    ctx = SimpleNamespace(
+        deps=_ConvDeps(
+            story_id=story.id,
+            user_id=user.id,
+            cfg=cfg,
+            cfg_map=cfg_map,
+        )
+    )
+    info = await _load_chapter_context(ctx, chapter_number)
+    beats = await _get_or_generate_beats(
+        ctx,
+        cfg,
+        chapter_number=chapter_number,
+        info=info,
+        guidance=(payload.guidance or "").strip(),
+    )
+    cast_boundary, conflict_turn, ending_hook = _summarize_beats_three_lines(
+        beats, info.get("summary", ""),
+    )
+    return {
+        "ok": True,
+        "chapter_number": chapter_number,
+        "chapter_title": info.get("title") or f"第{chapter_number}章",
+        "cast_boundary": cast_boundary,
+        "conflict_turn": conflict_turn,
+        "ending_hook": ending_hook,
+        "raw_beats": beats,
     }

@@ -72,7 +72,7 @@ HARD_RULES = (
     Rule("模板高频词", "template_phrase", "le", 0),
     Rule("AI味词密度/500字", "flavor_per_500", "le", 1),
     Rule("顿号三连", "triple_enum", "le", 1),
-    Rule("破折号", "dash", "le", 5),
+    Rule("破折号(叙述)", "dash_narrative", "le", 5),
     Rule("对话占比%", "dialogue_pct", "range", (0, 75)),
 )
 
@@ -85,9 +85,9 @@ SOFT_RULES = (
     Rule("沉默回应", "silence", "le", 3),
     Rule("比喻像…", "simile", "le", 3),
     Rule("对话占比%", "dialogue_pct", "ge", 20),
-    Rule("平均句长", "avg_sentence", "range", (8, 20)),
+    Rule("平均句长", "avg_sentence", "range", (8, 22)),
     Rule("最长句", "longest_sentence", "le", 65),
-    Rule("平均段长", "avg_paragraph", "range", (15, 40)),
+    Rule("平均段长", "avg_paragraph", "range", (25, 75)),
 )
 
 
@@ -160,6 +160,27 @@ def check_chapter_quality_items(
             code="repeated_time_unit",
             severity=SEVERITY_STYLE,
             message=f"重复时间量词={repeated}",
+        ))
+    repeat_sentence = int(metrics.get("repeat_sentence") or 0)
+    if repeat_sentence:
+        top = (metrics.get("repeat_sentence_detail") or [])[:2]
+        snippet = "；".join(f"「{d['text'][:24]}」×{d['count']}" for d in top)
+        items.append(QualityItem(
+            code="repeat_sentence",
+            severity=SEVERITY_STYLE,
+            message=f"同句复述 {repeat_sentence} 处（{snippet}）",
+        ))
+    event_restatement = int(metrics.get("event_restatement") or 0)
+    if event_restatement:
+        top = (metrics.get("event_restatement_detail") or [])[:1]
+        snippet = (
+            f"「{top[0]['a'][:18]}…」→「{top[0]['b'][:18]}…」" if top else ""
+        )
+        verbs = "、".join(top[0]["verbs"]) if top else ""
+        items.append(QualityItem(
+            code="event_restatement",
+            severity=SEVERITY_STYLE,
+            message=f"相邻段同事件复述 {event_restatement} 处（{verbs}：{snippet}）",
         ))
     return metrics, items
 

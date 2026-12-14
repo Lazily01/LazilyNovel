@@ -76,6 +76,10 @@ def _pack_constraint_block(constraint: dict) -> str:
             lines.append(f"【声音家族：{family.get('name')}】{readable}")
     except Exception:
         pass
+    tuning_rules = constraint.get("tuning_rules") or []
+    if isinstance(tuning_rules, list) and tuning_rules:
+        lines.append("【作者手感微调（后续章节优先执行）】")
+        lines.extend(f"- {str(item).strip()}" for item in tuning_rules if str(item).strip())
     platform_params = constraint.get("platform_params") or {}
     if isinstance(platform_params, dict) and platform_params:
         readable = ", ".join(f"{key}={_fmt_pack_value(value)}" for key, value in platform_params.items())
@@ -85,7 +89,10 @@ def _pack_constraint_block(constraint: dict) -> str:
 
 
 def _style_sources(
-    constraint: dict | None, style_layer: str,
+    constraint: dict | None,
+    style_layer: str,
+    *,
+    scene_hint: str = "",
 ) -> tuple[str, str]:
     """返回建书文风包的 tone/profile；style_layer 只作为最后追加的主模板。
 
@@ -101,14 +108,14 @@ def _style_sources(
     # 模板存在时仍保留 style pack 的 params/rules 作为可核对参考；
     # 不再返回空值，否则用户建书时选的文风包会静默失效。
     pack_block = _pack_constraint_block(constraint)
-    # 原文范例：优先给声音家族的第一条人类/已验收样章，作为 few-shot 而不是形容词。
+    # 原文范例：按当前章场景挑选声音家族的 1~2 条真人/精校样章，作为 few-shot。
     try:
         from app.services.style_examples import render_example_block
         from app.services.style_families import family_for_pack
 
         family = family_for_pack(str(constraint.get("style_pack_id") or ""))
         if family:
-            example_block = render_example_block(family["id"])
+            example_block = render_example_block(family["id"], scene_hint=scene_hint)
             if example_block:
                 pack_block = f"{pack_block}\n\n{example_block}".strip() if pack_block else example_block
     except Exception:
@@ -116,6 +123,58 @@ def _style_sources(
     if pack_block:
         style_profile = f"{style_profile}\n{pack_block}".strip() if style_profile else pack_block
     return style_note, style_profile
+
+
+def _load_style_reference(db, story_id: int, chapter_number: int) -> str:
+    """选取文风 few-shot 原文：优先人工/导入章节；纯 AI 连写时回退到首章等通过体检的干净前文。"""
+    from app.services.chapter_text import html_to_text as _to_text
+
+    # 只取当前章之前的人工/导入章：正在写/改的第 N 章不能拿后续章（已手写或导入）当文风样章，
+    # 否则后文剧情会提前泄漏进本章 prompt。
+    human = (
+        db.query(Chapter.novel_content)
+        .filter(
+            Chapter.story_id == story_id,
+            Chapter.chapter_number < chapter_number,
+            Chapter.content_source != "chat",
+            Chapter.novel_content.isnot(None),
+        )
+        .order_by(Chapter.chapter_number.desc())
+        .first()
+    )
+    if human and human[0]:
+        sample_text = _to_text(human[0]).strip()
+        if len(sample_text) >= 500:
+            return sample_text[-1200:]
+
+    if chapter_number <= 1:
+        return ""
+
+    # 纯 AI 连续写第 2~10 章时：拿最靠前且无硬模板污染的已写章（如第 1 章）当声音锚点，
+    # 防止多章“传话筒式漂移”。只取低模板/低水词章节，绝不把 AI 腔样本喂回后续章节。
+    from app.services.quality_metrics import analyze_text
+
+    rows = (
+        db.query(Chapter.novel_content)
+        .filter(
+            Chapter.story_id == story_id,
+            Chapter.chapter_number < chapter_number,
+            Chapter.novel_content.isnot(None),
+        )
+        .order_by(Chapter.chapter_number.asc())
+        .limit(3)
+        .all()
+    )
+    for row in rows:
+        if not row or not row[0]:
+            continue
+        text = _to_text(row[0]).strip()
+        if len(text) < 500:
+            continue
+        metrics = analyze_text(text)
+        if int(metrics.get("template_phrase") or 0) == 0 and float(metrics.get("flavor_per_500") or 0.0) <= 1.2:
+            return text[:1000]
+    return ""
 
 
 def _item_excerpts(text: str, item_name: str, *, limit: int = 900) -> str:
@@ -148,25 +207,35 @@ def _item_excerpts(text: str, item_name: str, *, limit: int = 900) -> str:
 
 
 async def _prior_item_evidence(story_id: int, chapter_number: int, current_body: str) -> str:
-    """给语义检查补前文道具原句；仅按已抽取的同名道具检索，不增加 LLM 调用。"""
+    """给语义检查补前文道具原句；按规范化道具名与近期简称检索，不增加 LLM 调用。"""
     if chapter_number <= 1:
         return ""
     from app.core.analysis_engine import ensure_analysis_engine_importable
 
     ensure_analysis_engine_importable()
     from src.services.entity_aggregator import _load_chapter_facts
+    from src.services.alias_resolver.cleaning import build_item_alias_map
 
     facts = await _load_chapter_facts(
         str(story_id), chapter_end=chapter_number - 1, last_n=6, verified_only=True,
     )
-    names = {
-        event.item_name.strip()
-        for fact in facts for event in fact.item_events
-        if len(event.item_name.strip()) >= 2 and event.item_name.strip() in current_body
-    }
+    alias_map = build_item_alias_map(facts)
+    names: set[str] = set()
+    for fact in facts:
+        for event in fact.item_events:
+            raw_name = event.item_name.strip()
+            canonical = alias_map.get(raw_name, raw_name)
+            if len(raw_name) >= 2 and (
+                raw_name in current_body
+                or canonical in current_body
+                or (len(canonical) >= 3 and canonical[-2:] in current_body)
+            ):
+                names.add(raw_name)
+                if canonical:
+                    names.add(canonical)
     if not names:
         return ""
-    item_names = sorted(names, key=lambda name: (-current_body.count(name), name))[:3]
+    item_names = sorted(names, key=lambda name: (-current_body.count(name), -len(name), name))[:4]
     with SessionLocal() as db:
         chapters = (
             db.query(Chapter.chapter_number, Chapter.novel_content)
@@ -183,64 +252,184 @@ async def _prior_item_evidence(story_id: int, chapter_number: int, current_body:
         text = _html_to_text(html or "")
         for name in item_names:
             excerpt = _item_excerpts(text, name, limit=1000 if number == 1 else 650)
+            if not excerpt and len(name) >= 3:
+                excerpt = _item_excerpts(text, name[-2:], limit=1000 if number == 1 else 650)
             if excerpt:
                 lines.append(f"第{number}章「{name}」：{excerpt}")
-    return ("\n【前文同名道具原文（不同实物须分开核对）】\n" + "\n".join(lines))[:4000] if lines else ""
+    return ("\n【前文同名道具原文（同名实物若已转交/离手须核对取回依据）】\n" + "\n".join(lines))[:4000] if lines else ""
+
+
+_ITEM_OUT_ACTIONS = (
+    "赠予", "转交", "交给", "送给", "留给", "交出", "交付",
+    "寄存", "寄放", "押给", "收走", "夺走", "没收",
+    "遗失", "丢弃", "毁坏", "损坏", "耗尽", "烧毁", "消失",
+)
+_ITEM_RETURN_ACTIONS = ("取回", "收回", "归还", "交还", "夺回", "拿回")
 
 
 async def _prewrite_item_anchor(story_id: int, chapter_number: int, source: str) -> str:
-    """写前保留相关道具的独立来历；只读前文事实，不为无关道具扩充提示词。"""
+    """写前保留相关道具的持续归属轨迹与全书不可逆毁损/封禁设施约束。"""
     if chapter_number <= 1 or not source.strip():
         return ""
     from app.core.analysis_engine import ensure_analysis_engine_importable
 
     ensure_analysis_engine_importable()
     from src.services.entity_aggregator import _load_chapter_facts
+    from src.services.alias_resolver.cleaning import build_item_alias_map
+    from src.services.consistency_service import _facility_root_key, _update_facility_ledger
 
+    # 全量历史切片（chapter_end=N-1）：第1章转交的怀表或第4章炸毁的升降井，
+    # 哪怕隔了 8 章以上也必须延续状态，不能因 last_n 滑动窗口过期丢失。
+    # Ch1~7 内 last_n=6 已覆盖全部前序章节且与既有窗口契约一致；
+    # Ch8 起自动扩窗（上限 200 章），防止 Ch1 转交怀表或 Ch4 炸毁设施在长程连写中滑出窗口。
+    history_window = 6 if chapter_number <= 7 else min(chapter_number, 200)
     facts = await _load_chapter_facts(
-        str(story_id), chapter_end=chapter_number - 1, last_n=6, verified_only=True,
+        str(story_id), chapter_end=chapter_number - 1, last_n=history_window, verified_only=True,
     )
-    events: dict[str, list[tuple[int, str, str]]] = {}
-    for fact in facts:
+    alias_map = build_item_alias_map(facts)
+    events: dict[str, list[tuple[int, str, str, str, str]]] = {}
+    custody_state: dict[str, dict] = {}
+    facility_ledger: dict[str, dict] = {}
+
+    for fact in sorted(facts, key=lambda f: f.chapter_id):
         if fact.chapter_id < 1:
             continue  # 第 0 章是规划种子，不是已经发生的道具轨迹。
+        for ev in getattr(fact, "events", None) or ():
+            if (getattr(ev, "narrative_frame", None) or "current") not in ("flashback", "reported", "dream", "planned"):
+                _update_facility_ledger(
+                    facility_ledger,
+                    chapter_id=fact.chapter_id,
+                    text=f"{getattr(ev, 'summary', '') or ''}；{getattr(ev, 'evidence', '') or ''}",
+                    evidence=getattr(ev, "evidence", "") or "",
+                )
+        for loc in getattr(fact, "locations", None) or ():
+            if getattr(loc, "description", None):
+                _update_facility_ledger(
+                    facility_ledger,
+                    chapter_id=fact.chapter_id,
+                    text=f"{getattr(loc, 'name', '') or ''}{loc.description or ''}",
+                )
         for event in fact.item_events:
-            name = (event.item_name or "").strip()
+            raw_name = (event.item_name or "").strip()
+            name = alias_map.get(raw_name, raw_name)
             if len(name) < 2:
                 continue
             action = " ".join((event.action or "").split())[:12]
+            actor = " ".join((getattr(event, "actor", None) or "").split())[:20]
+            recipient = " ".join((getattr(event, "recipient", None) or "").split())[:20]
             description = " ".join((event.description or "").split())[:95]
             if description:
-                events.setdefault(name, []).append((fact.chapter_id, action, description))
+                events.setdefault(name, []).append((fact.chapter_id, action, actor, recipient, description))
+            st = custody_state.setdefault(name, {
+                "origin_owner": actor,
+                "current_holder": actor,
+                "transferred": False,
+                "returned_chapter": 0,
+                "last_chapter": fact.chapter_id,
+                "last_action": action,
+                "last_desc": description,
+            })
+            st["last_chapter"] = fact.chapter_id
+            st["last_action"] = action
+            if description:
+                st["last_desc"] = description
+            if recipient:
+                if st["transferred"] and (
+                    recipient == st["origin_owner"] or action in _ITEM_RETURN_ACTIONS
+                ):
+                    st["current_holder"] = recipient
+                    st["transferred"] = False
+                    st["returned_chapter"] = fact.chapter_id
+                else:
+                    st["current_holder"] = recipient
+                    st["transferred"] = True
+            elif action in _ITEM_OUT_ACTIONS:
+                st["current_holder"] = "他处/已离手"
+                st["transferred"] = True
+            elif action in _ITEM_RETURN_ACTIONS and actor:
+                if st["transferred"]:
+                    st["returned_chapter"] = fact.chapter_id
+                st["current_holder"] = actor
+                st["transferred"] = False
 
-    direct = {name for name in events if name in source}
-    if not direct:
-        return ""
-    # 存在前缀或派生命名时（如残片/旧物/同类物件），需分别独立呈现，不能按名字近似合成一件。
-    related = [
+    direct = {
         name for name in events
-        if any(name in matched or matched in name for matched in direct)
-    ][:4]
-    lines = ["相关道具（抽取线索；同名实物按来历/位置区分，与正文冲突时以原文为准）："]
-    for name in related:
-        chapter, action, description = events[name][0]
-        line = f"- {name}（第{chapter}章{action}）：{description}"
-        if sum(map(len, lines)) + len(line) > 500:
-            break
-        lines.append(line)
-    for name in related:
-        if len(events[name]) < 2:
-            continue
-        chapter, action, description = events[name][-1]
-        line = f"- {name}（第{chapter}章{action}）：{description}"
-        if sum(map(len, lines)) + len(line) > 500:
-            break
-        lines.append(line)
+        if name in source or (len(name) >= 3 and name[-2:] in source)
+    }
+    transferred_active = {
+        name for name, st in custody_state.items()
+        if st["transferred"] or (st["returned_chapter"] >= max(1, chapter_number - 2))
+    }
+    focus_names = direct | transferred_active
+    lines: list[str] = ["相关道具与设施硬约束（已交出物品未写出取回经过前主角身上绝无此物；已归还/发射的勿重演；已毁封设施不得直接使用）："]
+
+    if focus_names:
+        related = [
+            name for name in events
+            if any(name in matched or matched in name for matched in focus_names)
+        ][:5]
+        for name in related:
+            chapter, action, _actor, recipient, description = events[name][0]
+            st = custody_state.get(name) or {}
+            holder = st.get("current_holder") or recipient
+            if st.get("transferred") and holder:
+                holder_tag = f"→{holder}【当前在{holder}处/离手】"
+            elif st.get("returned_chapter") == chapter_number - 1 and holder:
+                holder_tag = f"→{holder}【上一章已交还，勿在本章重复递还】"
+            elif recipient:
+                holder_tag = f"→{recipient}"
+            else:
+                holder_tag = ""
+            line = f"- {name}（第{chapter}章{action}{holder_tag}）：{description}"
+            if sum(map(len, lines)) + len(line) > 720:
+                break
+            lines.append(line)
+        for name in related:
+            if len(events[name]) < 2:
+                continue
+            chapter, action, _actor, recipient, description = events[name][-1]
+            st = custody_state.get(name) or {}
+            holder = st.get("current_holder") or recipient
+            if st.get("transferred") and holder:
+                holder_tag = f"→{holder}【当前在{holder}处/离手】"
+            elif st.get("returned_chapter") == chapter and holder:
+                holder_tag = f"→{holder}【已交还{holder}】"
+            elif recipient:
+                holder_tag = f"→{recipient}"
+            else:
+                holder_tag = ""
+            line = f"- {name}（第{chapter}章{action}{holder_tag}）：{description}"
+            if sum(map(len, lines)) + len(line) > 720:
+                break
+            lines.append(line)
+
+    if facility_ledger:
+        ranked_facilities = sorted(
+            facility_ledger.values(),
+            key=lambda st: (
+                bool(st["name"] in source or _facility_root_key(st["name"]) in source),
+                st["chapter"],
+            ),
+            reverse=True,
+        )
+        for st in ranked_facilities[:3]:
+            line = (
+                f"- 设施限制·{st['name']}（第{st['chapter']}章已毁坏/封禁/停运，未经修复开启不得正常使用）："
+                f"{st['summary']}"
+            )
+            if sum(map(len, lines)) + len(line) > 950:
+                break
+            lines.append(line)
+
     return "\n".join(lines) if len(lines) > 1 else ""
 
 
-def _render_world_rule_evidence(bp: dict, bible: dict) -> str:
-    """保留作者的固定世界规则原文；蓝图有规则时以最新蓝图为准。"""
+def _render_world_rule_evidence(
+    bp: dict, bible: dict, *, chapter_number: int | None = None,
+) -> str:
+    """保留作者的固定世界规则原文；蓝图有规则时以最新蓝图为准，并过滤未到触发章的未来规则。"""
+    from app.services.planning_guard import filter_rule_by_chapter
+
     blueprint_rules = bp.get("rules")
     source = "蓝图" if isinstance(blueprint_rules, list) and blueprint_rules else "故事圣经"
     raw = blueprint_rules if source == "蓝图" else bible.get("world_rules")
@@ -249,7 +438,7 @@ def _render_world_rule_evidence(bp: dict, bible: dict) -> str:
     lines: list[str] = []
     total = 0
     for value in raw:
-        rule = value.strip() if isinstance(value, str) else ""
+        rule = filter_rule_by_chapter(value.strip() if isinstance(value, str) else "", chapter_number)
         if not rule or rule in lines or total + len(rule) > 4000:
             continue
         lines.append(rule)
@@ -308,14 +497,16 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         style_note = ""
         style_profile = ""
         style_pack_id = ""
+        parsed_constraint: dict | None = None
         genre = story.genre or ""
         audience = story.audience or ""
         if story.style_constraint:
             import json as _json
             try:
-                constraint = _json.loads(story.style_constraint)
-                style_pack_id = str(constraint.get("style_pack_id") or "")
-                style_note, style_profile = _style_sources(constraint, style_layer)
+                parsed = _json.loads(story.style_constraint)
+                if isinstance(parsed, dict):
+                    parsed_constraint = parsed
+                    style_pack_id = str(parsed.get("style_pack_id") or "")
             except Exception:
                 pass
         # 文风基准（统计指纹）：没有就地从该书已有章节自动建一次。
@@ -329,26 +520,10 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         except Exception as exc:
             logger.warning("文风基准构建失败（不影响写作）: %s", exc)
 
-        # 文风 few-shot：从作者自己写过/导入的最近章节取一小段原文，只学叙述方式。
-        # 这比「冷峻、克制、快节奏」这类形容词更能把作者的声音带进模型。
+        # 文风 few-shot：优先作者手写/导入章；纯 AI 连写时取前面通过体检的干净章节稳住声音。
         style_reference = ""
         try:
-            from app.services.chapter_text import html_to_text as _to_text
-
-            sample = (
-                db.query(Chapter.novel_content)
-                .filter(
-                    Chapter.story_id == ctx.deps.story_id,
-                    Chapter.content_source != "chat",
-                    Chapter.novel_content.isnot(None),
-                )
-                .order_by(Chapter.chapter_number.desc())
-                .first()
-            )
-            if sample and sample[0]:
-                sample_text = _to_text(sample[0]).strip()
-                if len(sample_text) >= 500:
-                    style_reference = sample_text[-1200:]
+            style_reference = _load_style_reference(db, ctx.deps.story_id, chapter_number)
         except Exception as exc:
             logger.warning("文风 few-shot 取样失败（不影响写作）: %s", exc)
         prev = (
@@ -363,6 +538,23 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         prev_ending = prev_text[-1500:]
         prev_excerpt = prev_text if len(prev_text) <= 12000 else prev_text[:6000] + "\n【中段省略】\n" + prev_text[-6000:]
         prev_content_version = prev.content_version if prev else 0
+        from app.services.chapter_text import detect_dominant_quote_corner
+
+        quote_prefer_corner: bool | None = None
+        if chapter_number > 1:
+            first_ch = (
+                db.query(Chapter.novel_content)
+                .filter(
+                    Chapter.story_id == ctx.deps.story_id,
+                    Chapter.chapter_number == 1,
+                    Chapter.novel_content.isnot(None),
+                )
+                .first()
+            )
+            anchor_quote_sample = _html_to_text(first_ch[0]) if first_ch and first_ch[0] else prev_text
+            quote_prefer_corner = detect_dominant_quote_corner(anchor_quote_sample)
+        elif style_reference:
+            quote_prefer_corner = detect_dominant_quote_corner(style_reference)
         # 交付契约的数据源（零 LLM）：蓝图 + 圣经。审计发现很多要求「告诉了写手却不检查」
         # 或「检查了却没告诉」（钩子/禁止提前/出场纪律/视角），契约把两边统一成一份清单。
         from app.services import blueprint_service
@@ -377,10 +569,23 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         chapter_story = str(_chapter_node(bp, chapter_number).get("story") or "").strip()
         if chapter_story:
             summary = chapter_story
+        if parsed_constraint is not None:
+            style_note, style_profile = _style_sources(
+                parsed_constraint,
+                style_layer,
+                scene_hint=f"{title}\n{summary}",
+            )
 
     # 写前锚点：蓝图主菜 → 图谱配菜 → 圣经基线 → 材料 → 冷启动种子。
     # 配额化（互不挤占）：蓝图+图谱 65%（其中蓝图在前）、圣经 20%、材料 15%。
+    final_guard = ""
+    if leaf_texts and chapter_number == len(leaf_texts):
+        from app.services.final_chapter_review import final_chapter_guard
+
+        final_guard = final_chapter_guard(summary)
     anchor_parts: list[tuple[str, float]] = []
+    if final_guard:
+        anchor_parts.append((final_guard, 0.12))
     protagonist_name, bible_anchor = await _build_bible_anchor(ctx.deps.story_id, chapter_number)
     craft_anchor = await _build_craft_anchor(ctx.deps.story_id, chapter_number)
     anchor_core, graph_anchor = await _build_writing_anchors(
@@ -468,6 +673,7 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         "prev_source_excerpt": prev_excerpt,
         "prev_content_version": prev_content_version,
         "protagonist_name": protagonist_name,
+        "quote_prefer_corner": quote_prefer_corner,
         "anchors": anchors,
         "leaf_texts": leaf_texts,
     }

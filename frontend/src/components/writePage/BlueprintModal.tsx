@@ -6,10 +6,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookMarked, BookOpen, CircleDot, Compass, FileUp, FlaskConical, Gauge, Globe2, Loader2,
-  Map, ScrollText, Settings, ShieldCheck, TriangleAlert, Users, X, Zap,
+  Map, MessageSquareText, ScrollText, Settings, ShieldCheck, TriangleAlert, Users, X, Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import AppModal from '../shared/AppModal';
+import { useAssistantStore } from './assistantStore';
 import {
   absorbBlueprint, completeChapters, generateChapterStory, getBlueprint, generateBlueprint, parseBlueprintMaterials,
   previewAnchors, rollBlueprint, saveBlueprint, saveChapterStory, upgradeLength,
@@ -84,6 +85,7 @@ const IMPORT_FIELDS: [string, string][] = [
 ];
 
 export default function BlueprintModal({ open, storyId, chapterNumber, onClose, onOpenWorld, onGoChapter }: Props) {
+  const openPostInterview = useAssistantStore((s) => s.actions.onOpenPostInterview);
   const [bp, setBp] = useState<Blueprint | null>(null);
   const [bible, setBible] = useState<StoryBible | null>(null);
   const [totalWords, setTotalWords] = useState(0);
@@ -440,6 +442,15 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
                       {absorbing ? <Loader2 size={13} className="animate-spin" /> : <FlaskConical size={13} />}
                       {absorbing ? '回填中…' : '卷末回填'}
                     </button>
+                    {openPostInterview && (
+                      <button
+                        className="btn"
+                        onClick={() => { onClose(); openPostInterview(); }}
+                      >
+                        <MessageSquareText size={13} />
+                        读正文访谈调纲
+                      </button>
+                    )}
                   </div>
                 </>
               )}
@@ -451,7 +462,41 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
             <div className="bp5-empty">
               <Map size={26} />
               <p>还没有创作大纲</p>
-              <p className="bp5-empty-sub">卡头右上「设定」→ 导入创作材料一键解析，或让懒懒生成</p>
+              <p className="bp5-empty-sub">可直接导入已有设定材料，或让懒懒帮你生成整部作品大纲</p>
+              <div className="bp5-empty-actions">
+                <button
+                  type="button"
+                  className="pn-btn"
+                  onClick={() => {
+                    setPreviewData(null);
+                    setShowSettings(true);
+                    setImportView('form');
+                  }}
+                >
+                  <FileUp size={13} /> 导入创作材料
+                </button>
+                <button
+                  type="button"
+                  className="pn-btn primary"
+                  disabled={generating}
+                  onClick={() => void handleGenerate()}
+                >
+                  {generating && <Loader2 size={13} className="animate-spin" />}
+                  {generating ? '生成中…' : '懒懒生成创作大纲'}
+                </button>
+                {openPostInterview && (
+                  <button
+                    type="button"
+                    className="pn-btn"
+                    onClick={() => { onClose(); openPostInterview(); }}
+                  >
+                    <MessageSquareText size={13} /> 读已写前文访谈定纲
+                  </button>
+                )}
+                <button type="button" className="pn-btn" onClick={onOpenWorld}>
+                  <Globe2 size={13} /> 世界观
+                </button>
+              </div>
             </div>
           ) : (
             <TabContent tab={activeTab} bp={bp!} bible={bible} ch={anchorCh} storyId={storyId}

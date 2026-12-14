@@ -324,12 +324,12 @@ class TaskManager:
     def spawn_name(self, task: AsyncTask) -> str:
         """推测该任务的 spawn 协程名（与各业务 spawn(name=...) 约定保持同步）。
 
-        - market_dissect_{task_id} / market_candidates_{task_id}：名字含 task_id；
+        - market_dissect_{task_id} / market_candidates_{task_id} / batch_write_{task_id}：名字含 task_id；
         - story_bootstrap：story-bootstrap-{story_id}（从 metadata 取）。
         匹配不上返回空串（调用方跳过协程取消，仅标记状态）。
         """
         tt = task.task_type
-        if tt in ("market_dissect", "market_candidates"):
+        if tt in ("market_dissect", "market_candidates", "batch_write"):
             return f"{tt}_{task.task_id}"
         if tt == "story_bootstrap":
             story_id = (task.metadata or {}).get("story_id")

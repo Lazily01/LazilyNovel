@@ -101,19 +101,19 @@ def style_quality_score(metrics: dict) -> float:
     template = float(metrics.get("template_phrase") or 0)
     flavor = float(metrics.get("flavor_per_500") or 0)
     score = 0.0
-    if 25 <= dialogue <= 50:
+    if 20 <= dialogue <= 48:
         score += 3.0
-    elif 20 <= dialogue < 25:
-        score += 1.5
+    elif 48 < dialogue <= 55:
+        score += 2.0
     elif 15 <= dialogue < 20:
-        score += 0.5
-    if avg_sentence and avg_sentence <= 15:
-        score += 2.0
-    elif avg_sentence and avg_sentence <= 18:
         score += 1.0
-    if avg_paragraph and avg_paragraph <= 30:
+    if avg_sentence and avg_sentence <= 17:
         score += 2.0
-    elif avg_paragraph and avg_paragraph <= 40:
+    elif avg_sentence and avg_sentence <= 22:
+        score += 1.0
+    if 15 <= avg_paragraph <= 55:
+        score += 2.0
+    elif avg_paragraph and avg_paragraph <= 75:
         score += 1.0
     if body <= 1:
         score += 1.0

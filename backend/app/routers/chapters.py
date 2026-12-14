@@ -63,8 +63,8 @@ def _schedule_chapter_facts(story_id: int, chapter_number: int) -> None:
     from app.core.background import spawn
     from app.services import memory_facts
 
-    if memory_facts.is_short_story(story_id):
-        logger.info("短篇跳过自动事实抽取 story=%s ch=%s", story_id, chapter_number)
+    if memory_facts.should_skip_auto_fact_extraction(story_id):
+        logger.info("单章短篇跳过自动事实抽取 story=%s ch=%s", story_id, chapter_number)
         return
 
     task = memory_facts.sync_chapter_facts(story_id, chapter_number)

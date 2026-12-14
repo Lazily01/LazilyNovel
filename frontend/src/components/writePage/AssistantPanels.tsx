@@ -138,14 +138,15 @@ export function RightAssistant({
   const setActivePanel = useAssistantStore((s) => s.setActivePanel);
   const pendingAskQuote = useAssistantStore((s) => s.pendingAskQuote);
   const autoSendChat = useAssistantStore((s) => s.autoSendChat);
+  const setAutoSendChat = useAssistantStore((s) => s.setAutoSendChat);
 
-  // pendingAskQuote -> 切对话 Tab
+  // pendingAskQuote / autoSendChat -> 切对话 Tab
   useEffect(() => {
-    if (pendingAskQuote) {
+    if (pendingAskQuote || autoSendChat) {
       setActiveTab('chat');
       setActivePanel(null);
     }
-  }, [pendingAskQuote?.capturedAt]);
+  }, [pendingAskQuote?.capturedAt, autoSendChat, setActivePanel, setActiveTab]);
 
   if (collapsed) {
     return (
@@ -211,6 +212,7 @@ export function RightAssistant({
             chapterNumber={session.currentChapterNumber ?? null}
             onOpenAnalysis={(key) => setActivePanel(key)}
             onGoSettings={actions.onGoToSettings}
+            onOpenWorld={actions.onOpenWorld}
             recall={session.recall}
             recallLoading={session.recallLoading}
             onRecallCharacter={actions.onRecallCharacter}
@@ -233,11 +235,16 @@ export function RightAssistant({
             currentChapterNumber={session.currentChapterNumber}
             onChaptersChanged={actions.onChaptersChanged}
             autoSend={autoSendChat}
+            onAutoSendConsumed={() => setAutoSendChat(null)}
             onWriteStart={actions.onWriteStart}
             onWriteDelta={actions.onWriteDelta}
             onWriteEnd={actions.onWriteEnd}
             currentStyleTemplateId={session.currentStyleTemplateId}
             onStyleTemplateChanged={actions.onStyleTemplateChanged}
+            postWriteNudge={session.postWriteNudge}
+            onOpenPostInterview={actions.onOpenPostInterview}
+            onSnoozePostNudge={actions.onSnoozePostNudge}
+            onDismissPostNudge={actions.onDismissPostNudge}
           />
         </div>
       </div>

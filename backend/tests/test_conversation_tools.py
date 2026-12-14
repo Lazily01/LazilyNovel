@@ -1550,9 +1550,11 @@ async def test_check_chapter_passes(monkeypatch):
     monkeypatch.setattr(cs, "check_chapter_consistency", _async_return([]))
 
     story_id = _mk_story()
-    # 通过机械检查的正文：每句含感知词与身体感官，避开模具句与模板
-    line = "林墨听见巷口传来脚步声，心里一紧，手心发凉。"
-    content = "\n".join(line for _ in range(60))
+    # 通过机械检查的正文：每句含感知词与身体感官，避开模具句与模板。
+    # 每句带序号，避免 60 句完全同文触发「同句复述」判定（生产正文不会这样重复）。
+    content = "\n".join(
+        f"林墨听见巷口传来第{i + 1}声脚步，心里一紧，手心发凉。" for i in range(60)
+    )
     await create_chapter(_ctx(story_id), title="第一章", content=content)
     ctx = _ctx(story_id)
     ctx.deps.user_message = "自检一下"

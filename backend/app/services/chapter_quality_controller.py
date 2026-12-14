@@ -149,6 +149,72 @@ def should_repair(snapshot: ChapterQualitySnapshot, *, allow_style: bool = False
     return should_attempt_revision(list(items))
 
 
+def objective_slop_items(snapshot: ChapterQualitySnapshot) -> tuple[QualityItem, ...]:
+    """仅提取客观 AI 痕迹项（模板词/总结结尾/重复段/残留markdown/过密比喻/超长砖头段）。
+
+    不碰对话占比、平均句长等主观风格分布项，只用于局部段落手术刀微修，
+    避免 Goodhart 式全章重写改毁文风。
+    """
+    if snapshot.hard_count > 0:
+        return ()
+    slop: list[QualityItem] = []
+    for item in snapshot.items:
+        if item.code in (
+            "template_phrase",
+            "flavor_per_500",
+            "thesis_tail",
+            "markdown",
+            "posture",
+            "template",
+            "thesis_ending",
+            "duplicate",
+            "repeat_sentence",
+            "event_restatement",
+            "long_para",
+            "longest_paragraph",
+            "style_para_max",
+        ):
+            slop.append(item)
+        elif item.code == "simile" and float(snapshot.metrics.get("simile_per_1000") or 0.0) >= 1.5:
+            slop.append(item)
+    return tuple(slop)
+
+
+def judge_style_polish(
+    before: ChapterQualitySnapshot,
+    after: ChapterQualitySnapshot,
+    *,
+    target_words: int | None,
+    policy: QualityPolicy | None = None,
+) -> QualityDecision:
+    """局部去 AI 手术刀验收：严格保段率 + 客观痕迹净减少，且禁止任何合同/字数/硬项回退。"""
+    base_decision = judge_auto_repair(before, after, target_words=target_words, policy=policy)
+    if not base_decision.accepted:
+        return base_decision
+    if base_decision.preserved_ratio < 0.68:
+        return QualityDecision(
+            accepted=False,
+            reason="polish-changed-too-much",
+            preserved_ratio=base_decision.preserved_ratio,
+            style_drift=base_decision.style_drift,
+        )
+    before_slop = len(objective_slop_items(before))
+    after_slop = len(objective_slop_items(after))
+    if after_slop >= before_slop:
+        return QualityDecision(
+            accepted=False,
+            reason="slop-not-reduced",
+            preserved_ratio=base_decision.preserved_ratio,
+            style_drift=base_decision.style_drift,
+        )
+    return QualityDecision(
+        accepted=True,
+        reason="style-polish-improved",
+        preserved_ratio=base_decision.preserved_ratio,
+        style_drift=base_decision.style_drift,
+    )
+
+
 def _paragraph_key(paragraph: str) -> str:
     normalized = re.sub(r"\s+", "", paragraph)
     return hashlib.sha1(normalized.encode("utf-8")).hexdigest()
@@ -226,8 +292,17 @@ def judge_auto_repair(
 ) -> QualityDecision:
     """自动修复候选稿：必须改善目标问题，同时不许让旧质量回退。"""
     policy = policy or QualityPolicy.auto_chapter()
+    heuristic_codes = {
+        result.item_id
+        for result in (*before.contract_results, *after.contract_results)
+        if result.severity == "style"
+    }
+    fixing_hard = before.hard_count > 0 and after.hard_count < before.hard_count
     regressions = _contract_regressions(before, after)
     new_failures = _new_failure_codes(before, after)
+    if fixing_hard:
+        regressions = tuple(code for code in regressions if code not in heuristic_codes)
+        new_failures = tuple(code for code in new_failures if code not in heuristic_codes)
     if policy.protect_passing_items and (regressions or new_failures):
         return QualityDecision(
             accepted=False,
@@ -254,9 +329,17 @@ def judge_auto_repair(
             style_drift=drift,
         )
 
+    cand_items = [
+        item for item in after.items
+        if not (fixing_hard and item.code in heuristic_codes)
+    ]
+    cur_items = [
+        item for item in before.items
+        if not (fixing_hard and item.code in heuristic_codes)
+    ]
     accepted, reason = accept_revision(
-        cand_items=list(after.items),
-        cur_items=list(before.items),
+        cand_items=cand_items,
+        cur_items=cur_items,
         cand_template_count=len(TEMPLATE_PATTERN.findall(after.text)),
         cur_template_count=len(TEMPLATE_PATTERN.findall(before.text)),
         cand_length_distance=_length_distance(after, target_words),

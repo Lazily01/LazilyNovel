@@ -1,0 +1,256 @@
+/* 读后访谈弹窗 + AI 输入框上方温和提示条（复用全局语义 token --c-*） */
+
+.pwi-modal-panel {
+  max-height: 90vh;
+}
+
+.pwi-split {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  gap: 0;
+  min-height: 460px;
+  max-height: calc(90vh - 148px);
+  overflow: hidden;
+  margin: -18px -22px;
+}
+
+.pwi-left {
+  padding: 16px 18px;
+  border-right: 1px solid var(--c-border);
+  background: var(--c-surface-soft);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pwi-right {
+  padding: 16px 20px;
+  background: var(--c-bg);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pwi-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--c-text);
+}
+
+.pwi-card.highlight {
+  border-color: var(--c-brand);
+  background: var(--c-brand-faint);
+}
+
+.pwi-card-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--c-brand);
+  margin-bottom: 4px;
+}
+
+.pwi-list {
+  margin: 0;
+  padding-left: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--c-text-soft);
+}
+
+.pwi-msg {
+  display: flex;
+  flex-direction: column;
+  max-width: 92%;
+}
+
+.pwi-msg.ai {
+  align-self: flex-start;
+}
+
+.pwi-msg.user {
+  align-self: flex-end;
+}
+
+.pwi-bubble {
+  padding: 9px 12px;
+  border-radius: 11px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.pwi-msg.ai .bubble {
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  color: var(--c-text);
+}
+
+.pwi-msg.user .bubble {
+  background: var(--c-brand);
+  color: var(--c-brand-on, #fff);
+}
+
+.pwi-q-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--c-brand);
+  background: var(--c-brand-faint);
+  border: 1px solid var(--c-brand-soft);
+  padding: 2px 8px;
+  border-radius: 999px;
+  margin-bottom: 6px;
+}
+
+.pwi-opt {
+  text-align: left;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--c-border-strong);
+  background: var(--c-surface);
+  color: var(--c-text);
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+
+.pwi-opt:hover:not(:disabled) {
+  border-color: var(--c-brand);
+  background: var(--c-brand-faint);
+}
+
+.pwi-opt:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.pwi-opt strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.pwi-opt small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--c-text-soft);
+}
+
+.pwi-input {
+  width: 100%;
+  border-radius: 9px;
+  border: 1px solid var(--c-border-strong);
+  background: var(--c-surface);
+  color: var(--c-text);
+  padding: 7px 10px;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.pwi-input:focus {
+  border-color: var(--c-brand);
+}
+
+.pwi-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.pwi-badge.written {
+  background: var(--c-surface-soft);
+  color: var(--c-text-soft);
+  border: 1px solid var(--c-border);
+}
+
+.pwi-badge.new {
+  background: var(--c-brand-faint);
+  color: var(--c-brand);
+  border: 1px solid var(--c-brand-soft);
+}
+
+.pwi-badge.revised {
+  background: var(--wp2-verm-faint, #fbf0ec);
+  color: var(--wp2-verm-ink, #7c2d12);
+  border: 1px solid color-mix(in srgb, var(--wp2-verm, #b91c1c) 30%, transparent);
+}
+
+.pwi-badge.kept {
+  background: var(--c-surface-soft);
+  color: var(--c-text-mute);
+  border: 1px solid var(--c-border);
+}
+
+.pwi-mode-bar {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--c-surface-soft);
+  border: 1px solid var(--c-border);
+}
+
+.pwi-mode-pill {
+  border: none;
+  background: transparent;
+  color: var(--c-text-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 7px;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.pwi-mode-pill.on {
+  background: var(--c-surface);
+  color: var(--c-brand);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+}
+
+.pwi-why {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--c-text-soft);
+  margin-bottom: 5px;
+}
+
+/* AI 副笔输入框上方触发卡片 */
+.wp2-post-nudge {
+  margin: 0 12px 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--c-brand-soft);
+  background: var(--c-brand-faint);
+  flex-shrink: 0;
+  animation: messageIn 200ms ease;
+}
+
+@media (max-width: 860px) {
+  .pwi-split {
+    grid-template-columns: 1fr;
+    max-height: none;
+    overflow-y: auto;
+  }
+
+  .pwi-left {
+    border-right: none;
+    border-bottom: 1px solid var(--c-border);
+  }
+}

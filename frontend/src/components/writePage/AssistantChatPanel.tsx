@@ -46,6 +46,9 @@ import { useChatSend } from './assistant/useChatSend';
 import { shortTitle, toolLabel, QUOTE_PREVIEW_MAX } from './assistant/utils';
 import type { AiWriteInfo, ChatQuote } from './assistant/types';
 
+import type { PostWriteNudge } from './assistantStore';
+import './post-write-interview.css';
+
 // 对外契约：WritePage / AssistantPanels 的既有导入路径不变
 export { textToHtml } from './assistant/utils';
 export type { AiWriteInfo, ChatQuote } from './assistant/types';
@@ -73,6 +76,7 @@ interface Props {
    * 自动发送会新建会话（不混入旧对话），发送一次后即消费。
    */
   autoSend?: string | null;
+  onAutoSendConsumed?: () => void;
   /**
    * 写引擎（write_chapter）流式事件 → 父级把正文实时流入编辑器：
    * onWriteStart：开始写第 N 章（切到该章准备接收）；
@@ -86,6 +90,11 @@ interface Props {
   currentStyleTemplateId?: number | null;
   /** 风格模板应用完成（选中/取消）后通知父级 */
   onStyleTemplateChanged?: (templateId: number | null) => void;
+  /** 写满前 3~5 章后在 AI 输入框上方浮出的梳理大纲提示 */
+  postWriteNudge?: PostWriteNudge | null;
+  onOpenPostInterview?: () => void;
+  onSnoozePostNudge?: (nextThreshold: number) => void;
+  onDismissPostNudge?: () => void;
 }
 
 function conversationGroupLabel(iso: string): string {
@@ -110,11 +119,16 @@ export default function AssistantChatPanel({
   currentChapterNumber,
   onChaptersChanged,
   autoSend,
+  onAutoSendConsumed,
   onWriteStart,
   onWriteDelta,
   onWriteEnd,
   currentStyleTemplateId,
   onStyleTemplateChanged,
+  postWriteNudge,
+  onOpenPostInterview,
+  onSnoozePostNudge,
+  onDismissPostNudge,
 }: Props) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
@@ -174,6 +188,8 @@ export default function AssistantChatPanel({
   // loadConversations 能读到（不打开旧会话），发送一次后 doneRef 防重。
   const autoSendRef = useRef<string | null>(null);
   const autoSendDoneRef = useRef(false);
+  const lastHandledAutoSendRef = useRef<string | null>(null);
+  const initialAutoWriteDoneRef = useRef(false);
   // 自动开写两次都没写出正文 → 常驻横幅（含原消息，供一键重试）
   const [autoWriteStuck, setAutoWriteStuck] = useState<string | null>(null);
   if (autoSend && !autoSendDoneRef.current) {
@@ -310,6 +326,8 @@ export default function AssistantChatPanel({
     setActiveQuote(null);
     setConvListOpen(false);
     lastQuoteRef.current = null;
+    autoSendDoneRef.current = false;
+    lastHandledAutoSendRef.current = null;
     void loadConversations(!autoSendRef.current);
 
   }, [storyId, loadConversations]);
@@ -416,25 +434,23 @@ export default function AssistantChatPanel({
   }, [storyId, getChapterContent]);
 
   useEffect(() => {
-    // 不再等 loading（2026-09-22）：市场/一句话建书后跳进来时，会话列表请求
-    // 可能与面板挂载竞态，loading 迟迟不落地 → 自动发送永不触发（实测书 111
-    // 连会话都没建）。这里改为「拿到消息就发」，失败由下面的自检重试兜住。
-    if (autoSendDoneRef.current) return;
-    const msg = autoSendRef.current;
-    if (!msg) return;
-    // 认领放这里（同步），但**不在 effect 卸载时清掉定时器**：
-    // React 开发模式的双挂载会先 cleanup 再重跑，而标志位已置位 → 定时器被清、
-    // 第二次进不来 → 永不发送（实测书 111 连会话都没建）。
+    if (!autoSend) {
+      lastHandledAutoSendRef.current = null;
+      return;
+    }
+    if (lastHandledAutoSendRef.current === autoSend) return;
+    lastHandledAutoSendRef.current = autoSend;
     autoSendDoneRef.current = true;
     autoSendRef.current = null;
-    // 延后一拍再发（2026-09-22，点测发现）：自动开写此前与「写作页挂载/会话列表
-    // 加载完成」抢跑，SSE 被中断 → 那轮被取消（后端日志有 messages 200 但无
-    // conv turn done），作者落到写作页看到的是**第 1 章空着、副笔一句话没说**。
+    const msg = autoSend;
+    const shouldRetryEmptyCh1 = !initialAutoWriteDoneRef.current && /写第\s*1\s*章/.test(msg);
+    initialAutoWriteDoneRef.current = true;
     setTimeout(() => {
+      onAutoSendConsumed?.();
       void (async () => {
         if (!(await send(msg))) return;
         // 发完自检：目标章仍是空的（生成长文被中断的典型表现）→ 自动重试一次
-        if (autoRetryRef.current) return;
+        if (!shouldRetryEmptyCh1 || autoRetryRef.current) return;
         autoRetryRef.current = true;
         if (!(await firstChapterEmpty())) return;
         toast('第 1 章看来没写出来，正在重试一次…');
@@ -446,7 +462,7 @@ export default function AssistantChatPanel({
         }
       })();
     }, 600);
-  }, [send, firstChapterEmpty]);
+  }, [autoSend, send, firstChapterEmpty, onAutoSendConsumed]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -643,7 +659,7 @@ export default function AssistantChatPanel({
                     <span className="min-w-0 flex-1">
                       <span className="block text-[11px] font-bold text-[var(--c-text)]">
                         已{verb}第{a.chapterNumber}章
-                        <span className="ml-1.5 text-[9px] font-semibold text-[#168a5f]">✓ 已入库</span>
+                        <span className="ml-1.5 text-[11px] font-semibold text-success-600">✓ 已入库</span>
                       </span>
                       <span className="block text-[11px] leading-4 text-[var(--c-text-mute)]">正文在左侧编辑器，误写入可撤销</span>
                     </span>
@@ -808,6 +824,51 @@ export default function AssistantChatPanel({
           >
             <X size={12} />
           </button>
+        </div>
+      )}
+
+      {/* 写满前 3~5 章后的读后访谈定纲提示（仅锚在 AI 输入框上方，不侵入左侧稿纸） */}
+      {postWriteNudge && !sending && (
+        <div className="wp2-post-nudge" role="status">
+          <div className="flex items-start justify-between gap-2">
+            <div className="text-[12px] font-semibold text-[var(--c-text)]">
+              已写完前 {postWriteNudge.writtenCount} 章（{postWriteNudge.writtenChars} 字），要基于前文梳理大纲吗？
+            </div>
+            <button
+              type="button"
+              onClick={() => onDismissPostNudge?.()}
+              className="shrink-0 text-[var(--c-text-mute)] transition hover:text-[var(--c-text)]"
+              title="暂时收起"
+              aria-label="收起大纲提示"
+            >
+              <X size={12} />
+            </button>
+          </div>
+          <div className="mt-1 text-[11px] leading-relaxed text-[var(--c-text-soft)]">
+            {postWriteNudge.mode === 'revise'
+              ? '懒懒可以先比对正文和原纲偏差，2~3 个问题帮你把后续大纲对齐。'
+              : '懒懒先读懂你写的人设和线索（绝不改写正文），2~3 问帮你定出后续章纲。'}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenPostInterview?.()}
+              className="rounded-md bg-[var(--c-brand)] px-2.5 py-1 text-[11px] font-semibold text-[var(--c-brand-on,#fff)] transition hover:opacity-90"
+            >
+              {postWriteNudge.mode === 'revise'
+                ? `对比前 ${postWriteNudge.writtenCount} 章调纲 →`
+                : `基于前 ${postWriteNudge.writtenCount} 章访谈定纲 →`}
+            </button>
+            {postWriteNudge.writtenCount < 5 && (
+              <button
+                type="button"
+                onClick={() => onSnoozePostNudge?.(5)}
+                className="rounded-md border border-[var(--c-border-strong)] bg-[var(--c-surface)] px-2 py-1 text-[11px] text-[var(--c-text-soft)] transition hover:text-[var(--c-text)]"
+              >
+                写到 5 章再说
+              </button>
+            )}
+          </div>
         </div>
       )}
 

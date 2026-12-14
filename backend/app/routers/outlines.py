@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.deps import get_current_user, get_db, get_owned_story, get_text_config
+from app.deps import get_current_user, get_db, get_owned_story, get_plan_config, get_text_config
 from app.core.logging import get_logger
 from shared.models.chapter import Chapter
 from shared.models.story import Story
@@ -22,6 +22,7 @@ from app.services.outline_service import (
     parse_outline,
     serialize_outline,
 )
+from app.services import post_write_interview
 from app.services.prompts import OUTLINE_CHECK_PROMPT, OUTLINE_REVISE_PROMPT
 from app.services.text_model import TextModelConfig, complete_chat
 
@@ -274,3 +275,162 @@ async def check_outline(
     except (json.JSONDecodeError, AttributeError):
         from app.exceptions import UpstreamError
         raise UpstreamError("一致性检查返回异常，请重试")
+
+
+# ─── 写后 3~5 章读后访谈：状态 / 准备 / 对话 / 出纲 / 落盘 ──────────────
+
+
+class PostInterviewStatusResponse(BaseModel):
+    story_id: int
+    written_count: int
+    written_chars: int
+    has_outline: bool
+    outline_count: int
+    has_blueprint: bool
+    post_interview_done: bool
+    dismissed_threshold: int = 0
+    recommended_threshold: int = 3
+    mode: str = "generate"
+
+
+class PostInterviewPreferenceIn(BaseModel):
+    threshold: int | None = None
+    dismissed_threshold: int | None = None
+
+
+class PostInterviewTurnIn(BaseModel):
+    analysis: dict = Field(default_factory=dict)
+    qa_history: list[dict] = Field(default_factory=list)
+    answer: str = Field(min_length=1, max_length=1000)
+
+
+class PostInterviewDraftIn(BaseModel):
+    analysis: dict = Field(default_factory=dict)
+    qa_history: list[dict] = Field(default_factory=list)
+    revision_note: str = Field(default="", max_length=500)
+    direct_plan: str = Field(default="", max_length=3000)
+    current_draft: dict | None = None
+
+
+class PostInterviewCommitIn(BaseModel):
+    volume_title: str = "第一卷"
+    chapters: list[dict] = Field(default_factory=list)
+    full_story_note: str = ""
+    protagonist_fact: str = ""
+    world_tone: str = ""
+    cast_updates: list[dict] = Field(default_factory=list)
+    new_foreshadowing: list[dict] = Field(default_factory=list)
+    written_count: int = 0
+    mode: str = "generate"
+
+
+def _load_post_ctx_thread(story_id: int) -> dict:
+    from app.core.database import SessionLocal
+
+    with SessionLocal() as db:
+        ctx = post_write_interview.inspect_story_for_post_interview(db, story_id)
+        ctx.pop("story", None)
+        return ctx
+
+
+@router.get("/{story_id}/outline/post-interview/status", response_model=PostInterviewStatusResponse)
+def get_post_interview_status(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """查询作品当前已写章节与大纲状态，供前端决定 AI 提示时机。"""
+    ctx = post_write_interview.inspect_story_for_post_interview(db, story.id)
+    return PostInterviewStatusResponse(
+        story_id=story.id,
+        written_count=ctx["written_count"],
+        written_chars=ctx["written_chars"],
+        has_outline=ctx["has_outline"],
+        outline_count=ctx["outline_count"],
+        has_blueprint=ctx["has_blueprint"],
+        post_interview_done=ctx["post_interview_done"],
+        dismissed_threshold=ctx["dismissed_threshold"],
+        recommended_threshold=ctx["recommended_threshold"],
+        mode="revise" if ctx["has_outline"] else "generate",
+    )
+
+
+@router.post("/{story_id}/outline/post-interview/preference")
+def save_post_interview_preference(
+    body: PostInterviewPreferenceIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """保存作者选择的提醒门槛（3章/5章）或暂隐状态。"""
+    return post_write_interview.save_post_interview_preference(
+        db,
+        story.id,
+        threshold=body.threshold,
+        dismissed_threshold=body.dismissed_threshold,
+    )
+
+
+@router.post("/{story_id}/outline/post-interview/prepare")
+async def prepare_post_interview(
+    story: Story = Depends(get_owned_story),
+    cfg: TextModelConfig = Depends(get_plan_config),
+):
+    """读取前 N 章正文（及已有大纲），产出事实清单 + 第 1 问。"""
+    ctx = await asyncio.to_thread(_load_post_ctx_thread, story.id)
+    return await post_write_interview.prepare_post_interview_session(ctx, cfg)
+
+
+@router.post("/{story_id}/outline/post-interview/turn")
+async def turn_post_interview(
+    body: PostInterviewTurnIn,
+    story: Story = Depends(get_owned_story),  # noqa: ARG001  校验归属权限
+    cfg: TextModelConfig = Depends(get_plan_config),
+):
+    """推进读后访谈一轮（返回下一问或直接收口进大纲草案）。"""
+    return await post_write_interview.advance_post_interview_turn(
+        body.analysis,
+        body.qa_history,
+        body.answer,
+        cfg,
+    )
+
+
+@router.post("/{story_id}/outline/post-interview/draft")
+async def draft_post_interview(
+    body: PostInterviewDraftIn,
+    story: Story = Depends(get_owned_story),
+    cfg: TextModelConfig = Depends(get_plan_config),
+):
+    """根据前文事实 + 访谈决策生成（或对比修订）可编辑的大纲草案。"""
+    ctx = await asyncio.to_thread(_load_post_ctx_thread, story.id)
+    return await post_write_interview.generate_post_interview_draft(
+        ctx,
+        body.analysis,
+        body.qa_history,
+        cfg,
+        revision_note=body.revision_note,
+        direct_plan=body.direct_plan,
+        current_draft=body.current_draft,
+    )
+
+
+@router.post("/{story_id}/outline/post-interview/commit", response_model=OutlineResponse)
+def commit_post_interview(
+    body: PostInterviewCommitIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """保存确认后的大纲、故事圣经补充与蓝图骨架。"""
+    nodes = post_write_interview.commit_post_interview_outline(
+        db,
+        story.id,
+        volume_title=body.volume_title,
+        chapters=body.chapters,
+        full_story_note=body.full_story_note,
+        protagonist_fact=body.protagonist_fact,
+        world_tone=body.world_tone,
+        cast_updates=body.cast_updates,
+        new_foreshadowing=body.new_foreshadowing,
+        written_count=body.written_count,
+        mode=body.mode,
+    )
+    return OutlineResponse(story_id=story.id, nodes=nodes)

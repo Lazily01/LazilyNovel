@@ -177,7 +177,7 @@ async def rewrite_chapter(
                     if review.confirmed else f"；{review.receipt()}，全书闭环待核"
                 )
             except Exception as exc:  # noqa: BLE001 审查异常不能冒充终章通过
-                logger.warning("整章重写终章审查失败 story=%s ch=%s: %s", ctx.deps.story_id, chapter_number, exc)
+                logger.warning("整章重写终章审查失败 story=%s ch=%s: %s", ctx.deps.story_id, chapter_number, exc or type(exc).__name__)
                 final_note = "；终章目标未证实/待复核（审查失败），全书闭环待核"
         result = f"已重写第{chapter_number}章《{chapter_title}》（{word_count} 字{length_note}{final_note}）。"
         return await _finish_write(ctx, result)

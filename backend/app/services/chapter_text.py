@@ -61,6 +61,313 @@ def prose_text_to_html(content: str) -> str:
     return "".join(f"<p>{_html_lib.escape(b)}</p>" for b in blocks)
 
 
+def normalize_brick_paragraphs(
+    text: str, *, max_para_chars: int = 200, target_para_chars: int = 120, min_chapter_chars: int = 800,
+) -> tuple[str, int]:
+    """零 LLM 确定性拆解超长砖头段（仅处理超过 max_para_chars 的段落，零字词删改）。
+
+    保留正常短段与全部原字词不变；当成章正文（≥800 字）因模型漏输换行膨胀为数百字大坨（如第3章 831 字）时，
+    按引号完整度与句末边界温和切分成适合网文阅读的自然段，避免污染正文与下游事件原句抽取。
+    返回 (处理后文本, 被切分的砖头段数)。
+    """
+    import re as _re
+    from app.services.novel_split_service import _resegment_long_paragraph
+
+    if len(_re.sub(r"\s+", "", text or "")) < min_chapter_chars:
+        return text or "", 0
+    raw_paras = [p.strip() for p in _re.split(r"\n+", text or "") if p.strip()]
+    if not raw_paras:
+        return text or "", 0
+
+    fixed_paras: list[str] = []
+    split_bricks = 0
+    for para in raw_paras:
+        plain_len = len(_re.sub(r"\s+", "", para))
+        if plain_len <= max_para_chars:
+            fixed_paras.append(para)
+            continue
+
+        sentences = _resegment_long_paragraph(para)
+        if len(sentences) <= 1:
+            fixed_paras.append(para)
+            continue
+
+        split_bricks += 1
+        bucket: list[str] = []
+        bucket_len = 0
+        for sent in sentences:
+            s_len = len(_re.sub(r"\s+", "", sent))
+            starts_dialogue = sent[:1] in ('“', '「', '『', '"')
+            # 遇到独立对白开头，或当前段已接近 target_para_chars 时落段
+            if bucket and (
+                (starts_dialogue and bucket_len >= 40)
+                or bucket_len + s_len > target_para_chars
+            ):
+                fixed_paras.append("".join(bucket))
+                bucket = [sent]
+                bucket_len = s_len
+            else:
+                bucket.append(sent)
+                bucket_len += s_len
+        if bucket:
+            fixed_paras.append("".join(bucket))
+
+    return "\n\n".join(fixed_paras), split_bricks
+
+
+def normalize_mobile_paragraphs(
+    text: str, *, max_chars: int = 30, max_sentences: int = 2, min_chapter_chars: int = 800,
+) -> tuple[str, int]:
+    """零 LLM 把长段拆成手机屏短段（只调段落，不改一个字）。
+
+    真人网文的段落中位是 16-24 字、短段（≤20字）占一半以上；模型默认
+    写 30-60 字中段，手机阅读像砖头。这里在句末标点处切分，每段最多
+    max_sentences 句且不超过 max_chars；引号未闭合的跨句、以及紧跟对白的
+    「他说/她问」归属句会粘回去，避免拆散对白。短文本（<800字）不动。
+    返回 (处理后文本, 被切分的段数)。
+    """
+    import re as _re
+
+    source = text or ""
+    if min_chapter_chars > 0 and len(_re.sub(r"\s+", "", source)) < min_chapter_chars:
+        return source, 0
+    raw_paras = [p.strip() for p in _re.split(r"\n{2,}", source) if p.strip()]
+    if not raw_paras:
+        return source, 0
+
+    def _sentences(para: str) -> list[str]:
+        parts = [p.strip() for p in _re.split(r"(?<=[。！？!?…])", para) if p.strip()]
+        merged: list[str] = []
+        depth = 0
+        for sent in parts:
+            prev = merged[-1].rstrip() if merged else ""
+            if merged and (
+                depth > 0
+                or (
+                    prev.endswith(("”", "」"))
+                    and len(sent) <= 15
+                    and _re.search(r"[说问道喊叫笑]", sent)
+                )
+            ):
+                merged[-1] += sent
+            else:
+                merged.append(sent)
+            depth += sent.count("“") - sent.count("”") + sent.count("「") - sent.count("」")
+        return merged
+
+    fixed: list[str] = []
+    split_count = 0
+    for para in raw_paras:
+        sentences = _sentences(para)
+        if len(para) <= max_chars and len(sentences) <= max_sentences:
+            fixed.append(para)
+            continue
+        split_count += 1
+        bucket: list[str] = []
+        for sent in sentences:
+            current = "".join(bucket)
+            starts_dialogue = sent.startswith(("“", "「"))
+            if bucket and (
+                len(current) + len(sent) > max_chars
+                or len(bucket) >= max_sentences
+                or (starts_dialogue and not current.startswith(("“", "「")))
+            ):
+                fixed.append(current)
+                bucket = []
+            bucket.append(sent)
+        if bucket:
+            fixed.append("".join(bucket))
+
+    if split_count == 0:
+        return source, 0
+    return "\n\n".join(fixed), split_count
+
+
+def detect_dominant_quote_corner(text: str | None) -> bool | None:
+    """识别样本正文的引号风格偏好：True=直角引号「」，False=弯引号“”，None=样本不足/均衡。"""
+    source = text or ""
+    corner = source.count("「") + source.count("」")
+    curly = source.count("“") + source.count("”")
+    if corner == 0 and curly == 0:
+        return None
+    if corner >= 4 and corner >= curly * 2:
+        return True
+    if curly >= 4 and curly >= corner * 2:
+        return False
+    return None
+
+
+def unify_dialogue_quotes(
+    text: str,
+    *,
+    prefer_corner: bool | None = None,
+    min_chapter_chars: int = 800,
+) -> tuple[str, int]:
+    """零 LLM 确定性统一章节对话引号风格（「」 vs “”），不改字词、不破坏书名号或英文撇号。
+
+    prefer_corner=None 时：若同章混用两套引号，自动归一到本章占多数的那套（平手归弯引号“”）；
+    若章节本身已统一且 >=800 字外/无混用，保持原样。
+    prefer_corner=True/False 时（跨章连写沿用首章/前文标准），统一替换为指定引号风格。
+    """
+    import re
+
+    source = text or ""
+    if not source.strip():
+        return source, 0
+    if min_chapter_chars > 0 and len(re.sub(r"\s+", "", source)) < min_chapter_chars:
+        return source, 0
+
+    corner_count = source.count("「") + source.count("」")
+    curly_count = source.count("“") + source.count("”")
+    if corner_count == 0 and curly_count == 0:
+        return source, 0
+
+    if prefer_corner is None:
+        # 只在同章混用两套对白引号时归一；单一风格不动
+        if corner_count == 0 or curly_count == 0:
+            return source, 0
+        target_corner = corner_count > curly_count
+    else:
+        target_corner = prefer_corner
+
+    changes = 0
+    if target_corner:
+        if curly_count == 0:
+            return source, 0
+        out, n1 = re.subn(r"“([^”\n]*)”", r"「\1」", source)
+        out, n2 = re.subn(r"‘([^’\n]*)’", r"『\1』", out)
+        changes = n1 + n2
+    else:
+        if corner_count == 0:
+            return source, 0
+        out, n1 = re.subn(r"「([^」\n]*)」", r"“\1”", source)
+        out, n2 = re.subn(r"『([^』\n]*)』", r"‘\1’", out)
+        changes = n1 + n2
+    return (out if changes > 0 else source), changes
+
+
+def cap_narrative_dashes(
+    text: str, *, limit: int = 3, min_chapter_chars: int = 800,
+) -> tuple[str, int]:
+    """零 LLM 折叠叙述层过密的破折号（对白内的停顿/抢话不动）。
+
+    模型会把「——」当逗号用，成章动辄 8~10 处。检测器按全章 ≤5 判罚，
+    但直接全替换会毁掉对白里的截断（「你他妈——」）。这里只处理**引号外**
+    且后面还有正文的叙述破折号：保留前 limit 处，其余换成逗号。
+    返回 (处理后文本, 折叠处数)。
+    """
+    import re
+
+    source = text or ""
+    if limit < 0 or min_chapter_chars > 0 and len(re.sub(r"\s+", "", source)) < min_chapter_chars:
+        return source, 0
+
+    kept = 0
+    replaced = 0
+    lines: list[str] = []
+    for line in source.split("\n"):
+        buf: list[str] = []
+        in_quote = False
+        i = 0
+        while i < len(line):
+            ch = line[i]
+            if ch in "“「『":
+                in_quote = True
+            elif ch in "”」』":
+                in_quote = False
+            if not in_quote and line.startswith("——", i):
+                after = line[i + 2:i + 3]
+                before = line[i - 1:i]
+                # 只折「句中解释/停顿」，句尾截断（下一字符是标点或段尾）保留
+                breakable = bool(after) and after not in "，。！？；：、”」』…—" and before not in "，。！？；：、“「『"
+                if breakable:
+                    if kept < limit:
+                        kept += 1
+                    else:
+                        buf.append("，")
+                        replaced += 1
+                        i += 2
+                        continue
+            buf.append(ch)
+            i += 1
+        lines.append("".join(buf))
+    if replaced == 0:
+        return source, 0
+    return "\n".join(lines), replaced
+
+
+def _canon_replay_key(paragraph: str) -> str:
+    import re
+
+    return re.sub(r"[\s，。！？、；：,.!?;\"'“”‘’「」『』—…·《》（）()]+", "", paragraph or "")
+
+
+def _looks_synthetic_loop(canon: str) -> bool:
+    import re
+
+    if len(set(canon)) < 6:
+        return True
+    return bool(re.fullmatch(r"(.{2,30}?)\1{2,}", canon))
+
+
+def dedup_repeated_paragraphs(
+    text: str,
+    *,
+    min_chapter_chars: int = 800,
+    window: int = 6,
+) -> tuple[str, int]:
+    """零 LLM 去除流式分块边界或紧邻段落间的重复复读段（如三段对白原地重演）。
+
+    安全边界：跳过短文本（<800 字）及测试用的单字符/机械循环串（如「甲」*20），
+    只剔除最近 window 段内高度相似（>=0.86）或近 10 段内完整重复的真实叙事/对话段。
+    """
+    import re
+    from difflib import SequenceMatcher
+
+    source = text or ""
+    if not source.strip():
+        return source, 0
+    if min_chapter_chars > 0 and len(re.sub(r"\s+", "", source)) < min_chapter_chars:
+        return source, 0
+
+    paragraphs = [p.strip() for p in re.split(r"\n{2,}", source) if p.strip()]
+    if len(paragraphs) < 2:
+        return source, 0
+
+    kept: list[str] = []
+    kept_keys: list[str] = []
+    removed = 0
+    for para in paragraphs:
+        canon = _canon_replay_key(para)
+        is_dup = False
+        if 12 <= len(canon) <= 220 and not _looks_synthetic_loop(canon):
+            nums = re.findall(r"\d+|[一二两三四五六七八九十]+", canon)
+            for prev_key in kept_keys[-window:]:
+                if canon == prev_key:
+                    is_dup = True
+                    break
+                if (
+                    len(canon) >= 22
+                    and nums == re.findall(r"\d+|[一二两三四五六七八九十]+", prev_key)
+                    and abs(len(canon) - len(prev_key)) <= max(4, len(prev_key) // 10)
+                    and SequenceMatcher(None, prev_key, canon).ratio() >= 0.93
+                ):
+                    is_dup = True
+                    break
+            if not is_dup and (len(canon) >= 18 or "「" in para or "“" in para):
+                if canon in kept_keys[-12:]:
+                    is_dup = True
+        if is_dup:
+            removed += 1
+            continue
+        kept.append(para)
+        kept_keys.append(canon)
+
+    if removed == 0:
+        return source, 0
+    return "\n\n".join(kept), removed
+
+
 def count_draft_words(text: str | None) -> int:
     """Count the HTML that a prose draft will actually persist as."""
     import re

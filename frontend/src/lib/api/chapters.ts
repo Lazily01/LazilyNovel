@@ -355,8 +355,10 @@ export async function* genMaterialsStream(payload: {
     next_entry?: string;
     chapters: { name: string; summary: string }[];
   }[];
+  signal?: AbortSignal;
 }): AsyncGenerator<{ event: string; data: string }> {
-  for await (const ev of streamSse('/api/ai/gen-materials', { body: payload })) {
+  const { signal, ...body } = payload;
+  for await (const ev of streamSse('/api/ai/gen-materials', { body, signal })) {
     yield ev;
   }
 }
@@ -424,11 +426,16 @@ export function applyOutline(payload: {
    * 不再依赖前端二次 PATCH（那条路要靠 localStorage 记住 id，丢了快照就永久卡 pending）。
    */
   draft_id?: number | null;
+  /** 是否在建书同时由服务端后台连写前 N 章（0..5，0 = 仅建书）。 */
+  auto_write_chapters?: number;
+  /** 作者贴样章提取的自定义文风配方（随建书一并落入 story.style_constraint）。 */
+  custom_style_constraint?: Record<string, unknown> | null;
 }): Promise<{
   story_id: number;
   chapter_count: number;
   planning_status: 'pending' | 'completed' | 'failed';
   planning_task_id: string | null;
+  batch_write_task_id?: string | null;
 }> {
   return request('/api/ai/apply-outline', { method: 'POST', body: payload });
 }

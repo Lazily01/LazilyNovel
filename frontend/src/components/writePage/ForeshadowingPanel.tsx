@@ -29,7 +29,7 @@ interface Props {
 
 const STATUS_META: Record<string, { label: string; color: string; bg: string }> = {
   pending:  { label: '已埋', color: 'text-amber-700', bg: 'bg-amber-50' },
-  paid_off: { label: '已收', color: 'text-emerald-700', bg: 'bg-emerald-50' },
+  paid_off: { label: '已收', color: 'text-success-700', bg: 'bg-success-50' },
   dropped:  { label: '已弃', color: 'text-stone-500',  bg: 'bg-stone-100' },
 };
 
@@ -98,7 +98,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
         <BookOpen size={32} strokeWidth={1.2} />
         <p className="mt-2 text-sm">暂无伏笔数据</p>
         <p className="text-xs mt-1">同步作品记忆后自动整理</p>
-        <button type="button" onClick={load} className="mt-3 text-xs text-emerald-600 hover:text-emerald-800">
+        <button type="button" onClick={load} className="mt-3 text-xs text-[var(--c-brand)] hover:text-[var(--c-brand-hover)]">
           重新加载
         </button>
       </div>
@@ -113,7 +113,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
     <div className="space-y-2">
       {/* 伏笔计划（作者埋收计划；状态与下方作品记忆抽取互通） */}
       {bpFs.length > 0 && (
-        <div className="rounded-lg border border-emerald-200/70 bg-emerald-50/40 p-3">
+        <div className="rounded-lg border border-[var(--c-border)] bg-[var(--c-brand-faint)] p-3">
           <p className="text-[11px] font-semibold text-stone-600">伏笔计划 · {bpFs.length} 条</p>
           <p className="mt-0.5 text-[11px] text-stone-400">作者埋收计划，手动状态会同步到这里</p>
           <div className="mt-2 max-h-64 space-y-1.5 overflow-y-auto">
@@ -121,7 +121,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
               <div key={i} className="flex items-start gap-2">
                 <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${
                   f.status === 'resolved'
-                    ? 'bg-emerald-100 text-emerald-700'
+                    ? 'bg-success-100 text-success-700'
                     : f.status === 'live' || f.status === 'active'
                       ? 'bg-amber-100 text-amber-700'
                       : 'bg-stone-100 text-stone-500'
@@ -148,9 +148,9 @@ export default function ForeshadowingPanel({ storyId }: Props) {
         <div className="flex items-center gap-3 text-[11px] text-stone-500 mb-1">
           <span>AI 抽取 · {items.length} 个</span>
           {pendingCount > 0 && <span className="text-amber-600">● {pendingCount} 待回收</span>}
-          {paidOffCount > 0 && <span className="text-emerald-600">● {paidOffCount} 已回收</span>}
+          {paidOffCount > 0 && <span className="text-success-600">● {paidOffCount} 已回收</span>}
           {droppedCount > 0 && <span className="text-stone-400">● {droppedCount} 已废弃</span>}
-          <button type="button" onClick={load} className="ml-auto text-xs text-emerald-600 hover:text-emerald-800">
+          <button type="button" onClick={load} className="ml-auto text-xs text-[var(--c-brand)] hover:text-[var(--c-brand-hover)]">
             刷新
           </button>
         </div>
@@ -181,7 +181,7 @@ export default function ForeshadowingPanel({ storyId }: Props) {
                       onClick={() => handleStatusChange(item.uuid, s)}
                       className={`text-[11px] px-1.5 py-0.5 rounded ${
                         s === item.latest_status
-                          ? 'ring-1 ring-emerald-400 bg-emerald-50 text-emerald-700'
+                          ? 'ring-1 ring-[var(--c-brand)] bg-[var(--c-brand-faint)] text-[var(--c-brand-hover)]'
                           : 'bg-stone-100 text-stone-500 hover:bg-stone-200'
                       }`}
                     >

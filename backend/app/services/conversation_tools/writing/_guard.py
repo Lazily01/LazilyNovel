@@ -73,9 +73,10 @@ def _author_write_intent(message: str) -> tuple[bool, bool, set[int] | None]:
             if (n := _cn_to_int(raw)) is not None
         }
         return True, False, targets or None
+    range_from = r"从\s*第\s*[零一二三四五六七八九十百千\d]+\s*[章集](?:\s*(?:开始|起|往后))?"
     commands = re.finditer(
         r"(?:^|[，,。；;：:\n])\s*"
-        r"(?:(?:写完(?:了)?|写好后|一键|让它(?:一下)?|给我|帮忙|请|帮我|先|再|仅|只|局部|正式|现在|直接|继续|连续|连着|按(?:照)?(?:蓝图|大纲|章纲|(?:全书)?规划))\s*)*"
+        rf"(?:(?:写完(?:了)?|写好后|一键|让它(?:一下)?|给我|帮忙|请|帮我|先|再|仅|只|局部|正式|现在|直接|继续|连续|连着|按(?:照)?(?:蓝图|大纲|章纲|(?:全书)?规划)|{range_from})\s*)*"
         r"(续写|补写|连写|多写|撰写|写作|写入|生成|创作|填充|追加|修订|修改|改稿|改写|重写|修正|润色|补足|写|改)"
         r"([^，,。；;\n]*)", text,
     )
@@ -88,13 +89,17 @@ def _author_write_intent(message: str) -> tuple[bool, bool, set[int] | None]:
         is_edit = verb in {"修订", "修改", "改稿", "改写", "重写", "修正", "润色", "补足", "改"}
         edit |= is_edit
         draft |= not is_edit
+        prefix_span = command.group(0)[:command.start(1) - command.start(0)]
+        from_match = re.search(rf"从\s*{chapter}", prefix_span)
+        start_num = _cn_to_int(from_match.group(1)) if from_match else None
         leading = re.match(rf"\s*(?:(?:新(?:的)?|已有(?:的)?|已保存(?:的)?|预留(?:的)?|空(?:白)?|现有(?:的)?)\s*)*({chapter}(?:\s*(?:和|与|及|、)\s*{chapter})*)", rest)
         if leading:
             targets.update(n for raw in re.findall(chapter, leading.group()) if (n := _cn_to_int(raw)) is not None)
         elif not is_edit:
             through = re.match(rf"(?:完|正文|章节)?(?:一直|一路|连续|直接)?(?:到|至){chapter}", rest.strip())
             if through and (end := _cn_to_int(through.group(1))) is not None and 1 <= end <= 1000:
-                targets.update(range(1, end + 1))
+                lo = start_num if (start_num is not None and 1 <= start_num <= end) else 1
+                targets.update(range(lo, end + 1))
     if re.fullmatch(r"\s*(?:请|帮我)?\s*(?:继续|下一章|下一集|再写|接着写|往下写|写下去)\s*[。！!]?\s*", text):
         draft = True
     for clause in re.split(r"[，,。；;\n]|但(?:是)?", text):

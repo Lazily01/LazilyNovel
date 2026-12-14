@@ -590,8 +590,8 @@ def _check_item(item: ContractItem, text: str, compact: str) -> tuple[bool, str]
 
 
 def _dialogue_stripped(text: str) -> str:
-    """去掉引号内对白（视角人称只看叙述部分）。"""
-    return re.sub(rf"[{_QUOTE_CHARS}][^{_QUOTE_CHARS}]*[{_QUOTE_CHARS}]", "", text)
+    """去掉引号内对白（按同种成对引号剥离，防止段内单引号翻转配对把叙述删成对白）。"""
+    return re.sub(r"“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|\"[^\"\n]*\"", "", text)
 
 
 def _dialogue_ratio(text: str) -> float:

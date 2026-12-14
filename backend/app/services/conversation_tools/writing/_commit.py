@@ -175,8 +175,10 @@ def commit_chapter_html(
             )
         chapter.novel_content = html
         chapter.content_source = "chat"
+        from app.services import memory_facts
+
         if (
-            auto_sync
+            memory_facts.auto_fact_sync_enabled(story_id, auto_sync=auto_sync, db=db)
             and chapter.facts_content_hash is None
             and chapter.facts_task_id is None
             and not is_blank_chapter(html)
@@ -242,8 +244,8 @@ def _after_write_sync(ctx: RunContext[_ConvDeps], chapter_number: int, kind: str
     if ctx.deps.auto_sync:
         from app.services import memory_facts
 
-        if memory_facts.is_short_story(ctx.deps.story_id):
-            logger.info("短篇跳过自动事实抽取 story=%s ch=%s", ctx.deps.story_id, chapter_number)
+        if not memory_facts.auto_fact_sync_enabled(ctx.deps.story_id, auto_sync=ctx.deps.auto_sync):
+            logger.info("单章短篇跳过自动事实抽取 story=%s ch=%s", ctx.deps.story_id, chapter_number)
             return
         batch_kind = kind in ("chapter", "episode")
         every = max(1, int(getattr(ctx.deps, "fact_sync_every", 5) or 5))

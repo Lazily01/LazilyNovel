@@ -10,7 +10,8 @@
  * 数据源：GET /api/stories/{id}/character-snapshot?name=xxx（图谱检索，不消耗 LLM）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, UserRound, X } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
+import AppModal from '../shared/AppModal';
 import { getCharacterSnapshot, type CharacterSnapshot } from '../../lib/api/stories';
 
 interface Props {
@@ -47,41 +48,19 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose, chapt
   }, [load]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-[2px] p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <AppModal
+      title={name}
+      description={chapterNumber ? `截至第 ${chapterNumber} 章的角色现状快照` : '角色现状快照'}
+      onClose={onClose}
+      size="2xl"
     >
-      <div
-        className="animate-message-in flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl border border-stone-200"
-      >
-        {/* 头部 */}
-        <div className="flex shrink-0 items-center justify-between px-4 py-3 border-b border-stone-100 bg-white">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
-              <UserRound size={15} />
-            </span>
-            <div>
-              <div className="text-sm font-bold text-stone-900">{name}</div>
-              <div className="text-[11px] text-stone-400">{chapterNumber ? `截至第 ${chapterNumber} 章的角色快照` : '角色现状快照'}</div>
-            </div>
+      <div className="space-y-3">
+        {loading && (
+          <div className="flex flex-col items-center justify-center py-8 text-[var(--c-text-mute)]">
+            <Loader2 size={18} className="mb-2 animate-spin text-[var(--c-brand)]" />
+            <div className="text-xs">正在查作品记忆…</div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-600 transition"
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 space-y-3">
-          {loading && (
-            <div className="flex flex-col items-center justify-center py-8 text-stone-400">
-              <Loader2 size={18} className="mb-2 animate-spin text-emerald-500" />
-              <div className="text-xs">正在查作品记忆…</div>
-            </div>
-          )}
+        )}
 
           {error && !loading && (
             <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-800">
@@ -176,10 +155,9 @@ export default function CharacterSnapshotPopover({ storyId, name, onClose, chapt
                   <div className="text-xs text-stone-400">暂无相关伏笔</div>
                 )}
               </section>
-            </>
-          )}
-        </div>
+          </>
+        )}
       </div>
-    </div>
+    </AppModal>
   );
 }

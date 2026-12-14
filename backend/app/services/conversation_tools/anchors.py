@@ -193,9 +193,19 @@ async def _build_writing_anchors(
                 logger.debug("蓝图人物名单兜底失败 story=%s: %s", story_id, exc)
 
         if present_names:
+            pronoun_map = _resolve_character_pronouns(story_id, chapter_number, present_names, {})
+            locked_bits = [
+                f"{nm}={pronoun_map[nm]}"
+                for nm in present_names
+                if nm in pronoun_map
+            ]
+            lock_suffix = (
+                f"；代词锁定（全书沿用，严禁前他后她）：{'、'.join(locked_bits)}"
+                if locked_bits else ""
+            )
             lines.append(
                 "角色规范名（本章涉及的已命名角色，不代表必须出场；正文沿用规范名，"
-                "未实名角色沿用原文明确定的称呼，不凭空起名，不因同职业合并身份）："
+                f"未实名角色沿用原文明确定的称呼，不凭空起名，不因同职业合并身份{lock_suffix}）："
                 + "、".join(present_names)
             )
         # 2. 伏笔锚与冲突锚 —— **不放进 lines，单独成段返回**（2026-09-20 修）。
@@ -384,9 +394,11 @@ def _append_beat_lines(lines: list[str], chapters: list[dict], chapter_number: i
         lines.append(f"章节节拍：{text}")
 
 
-def _fixed_rule_lines(blueprint: dict, bible: dict) -> list[str]:
+def _fixed_rule_lines(
+    blueprint: dict, bible: dict, *, chapter_number: int | None = None,
+) -> list[str]:
     """把作者固定规则原文放在锚点最前；超预算时明示还有规则未注入。"""
-    from app.services.planning_guard import extract_author_hard_rules
+    from app.services.planning_guard import extract_author_hard_rules, filter_rule_by_chapter
 
     author_rules = extract_author_hard_rules(str(bible.get("author_prompt") or ""))
     bp_rules = blueprint.get("rules")
@@ -408,7 +420,9 @@ def _fixed_rule_lines(blueprint: dict, bible: dict) -> list[str]:
     # 规则占主锚点的一小段，不挤掉人物、伏笔和近期事件；余量留给省略提示。
     rule_budget = 560
     for value, source in candidates:
-        rule = value.strip() if isinstance(value, str) else ""
+        rule = filter_rule_by_chapter(
+            value.strip() if isinstance(value, str) else "", chapter_number,
+        )
         if not rule or rule in seen:
             continue
         seen.add(rule)
@@ -423,12 +437,134 @@ def _fixed_rule_lines(blueprint: dict, bible: dict) -> list[str]:
     return lines
 
 
-def _planned_identity_lines(bible: dict, protagonist_name: str, source_text: str,
-                            participants: set[str]) -> list[str]:
+_ROLE_FEMALE_HINTS = ("妹妹", "姐姐", "母亲", "妈妈", "女儿", "女孩", "少女", "妻子", "女主", "夫人", "小姐", "姑姑", "阿姨")
+_ROLE_MALE_HINTS = ("哥哥", "弟弟", "父亲", "爸爸", "儿子", "男人", "少年", "丈夫", "男主", "叔叔", "伯父")
+
+
+def _normalize_pronoun(gender_val: object, role_val: object = "") -> str | None:
+    raw = str(gender_val or "").strip().lower()
+    if raw in ("女", "女性", "female", "f", "她"):
+        return "她"
+    if raw in ("男", "男性", "male", "m", "他"):
+        return "他"
+    role = str(role_val or "").strip()
+    if role:
+        if any(h in role for h in _ROLE_FEMALE_HINTS) and not any(h in role for h in _ROLE_MALE_HINTS):
+            return "她"
+        if any(h in role for h in _ROLE_MALE_HINTS) and not any(h in role for h in _ROLE_FEMALE_HINTS):
+            return "他"
+    return None
+
+
+def _scan_text_pronoun(text: str, name: str) -> tuple[int, int]:
+    """统计字符近邻窗口内该角色的「他/她」出现次数，用于首章定型后跨章锁定性别。"""
+    if not text or not name:
+        return 0, 0
+    he = 0
+    she = 0
+    # 跳过「」/“”内的对话自称他称，优先统计叙述层紧随角色名之后出现的第三方代词
+    from app.services.chapter_text import html_to_text
+
+    plain = html_to_text(text) if "<" in text else text
+    escaped = re.escape(name)
+    for m in re.finditer(rf"{escaped}[^。！？!?；;\n]{{0,24}}?([他她])", plain):
+        # 句段间如出现别的常见人物指代隔断过多只取首代词，但若夹杂“他她”并列（如一男一女）仍温和累积
+        if m.group(1) == "他":
+            he += 1
+        else:
+            she += 1
+    return he, she
+
+
+def _resolve_character_pronouns(
+    story_id: int | None,
+    chapter_number: int | None,
+    names: list[str],
+    bible: dict,
+) -> dict[str, str]:
+    """锁定每个角色的第三人称代词（他/她）：圣经显式性别 > 角色定位关键词 > 最早出场章确立的代词。"""
+    result: dict[str, str] = {}
+    people = [bible.get("protagonist") or {}, *(bible.get("supporting_cast") or [])]
+    for person in people:
+        if not isinstance(person, dict):
+            continue
+        nm = str(person.get("name") or "").strip()
+        if not nm:
+            continue
+        pron = _normalize_pronoun(person.get("gender") or person.get("sex"), person.get("role"))
+        if pron:
+            result[nm] = pron
+
+    unresolved = [nm for nm in dict.fromkeys(names) if nm and nm not in result]
+    if unresolved and story_id and chapter_number and chapter_number > 1:
+        try:
+            from app.core.database import SessionLocal
+            from shared.models.chapter import Chapter
+
+            with SessionLocal() as db:
+                rows = (
+                    db.query(Chapter.chapter_number, Chapter.novel_content)
+                    .filter(
+                        Chapter.story_id == story_id,
+                        Chapter.chapter_number < chapter_number,
+                        Chapter.novel_content.isnot(None),
+                    )
+                    .order_by(Chapter.chapter_number.asc())
+                    .limit(10)
+                    .all()
+                )
+            counts: dict[str, list[int]] = {nm: [0, 0] for nm in unresolved}
+            for _num, content in rows:
+                if not content:
+                    continue
+                for nm in unresolved:
+                    if counts[nm][0] + counts[nm][1] >= 4:
+                        # 已经在最早出现的那几章确立代词，不再被后期误写带偏
+                        continue
+                    he, she = _scan_text_pronoun(content, nm)
+                    counts[nm][0] += he
+                    counts[nm][1] += she
+            for nm, (he, she) in counts.items():
+                if he >= 2 and he >= she * 2:
+                    result[nm] = "他"
+                elif she >= 2 and she >= he * 2:
+                    result[nm] = "她"
+        except Exception:
+            pass
+    return result
+
+
+def _mannerism_hit_paragraphs(text: str, mannerism: str) -> int:
+    """统计标志动作在近章正文里被「换着说法重复」的段落数。
+
+    只做字面 2-gram 共现：人物卡写「摘下眼镜擦镜片」，正文写成
+    「把眼镜摘下来擦了擦」也能命中，避免要求模型逐字复述。
+    """
+    toks = {mannerism[i:i + 2] for i in range(max(len(mannerism) - 1, 0))}
+    toks = {tok for tok in toks if len(tok) == 2}
+    if len(toks) < 2:
+        return 0
+    hits = 0
+    for para in re.split(r"\n+", text or ""):
+        if sum(1 for tok in toks if tok in para) >= 2:
+            hits += 1
+    return hits
+
+
+def _planned_identity_lines(
+    bible: dict,
+    protagonist_name: str,
+    source_text: str,
+    participants: set[str],
+    *,
+    pronoun_map: dict[str, str] | None = None,
+    recent_text: str = "",
+) -> list[str]:
     """初始人物卡不依赖正文抽取；只注入本章涉及人物，不泄露未来人物状态。"""
     people = [bible.get("protagonist") or {}, *(bible.get("supporting_cast") or [])]
     lines = []
     used = 0
+    pmap = pronoun_map or {}
     for person in people:
         if not isinstance(person, dict):
             continue
@@ -436,14 +572,36 @@ def _planned_identity_lines(bible: dict, protagonist_name: str, source_text: str
         if not name or not (name == protagonist_name or name in source_text or name in participants):
             continue
         fields = []
-        for key, label in (("gender", "性别"), ("age", "年龄"), ("role", "规划身份"), ("drive", "人物卡原话")):
+        locked_pronoun = pmap.get(name) or _normalize_pronoun(
+            person.get("gender") or person.get("sex"), person.get("role"),
+        )
+        for key, label in (
+            ("gender", "性别"),
+            ("age", "年龄"),
+            ("role", "规划身份"),
+            ("personality", "性格"),
+            ("speech", "说话腔调"),
+            ("mannerism", "标志动作"),
+            ("contempt", "轻蔑口头习惯"),
+            ("drive", "人物卡原话"),
+        ):
             value = person.get(key)
             if value not in (None, ""):
-                fields.append(f"{label}：{value}")
+                fields.append(f"{label}：{str(value).strip()[:60]}")
+        mannerism = str(person.get("mannerism") or "").strip()
+        if mannerism and recent_text:
+            hits = _mannerism_hit_paragraphs(recent_text, mannerism)
+            if hits >= 2:
+                fields.append(
+                    f"重复动作警戒：「{mannerism}」在最近章节已出现 {hits} 次，"
+                    "本章至多 1 次，且不得再用它作人物出场或思考的固定动作"
+                )
+        if locked_pronoun:
+            fields.append(f"全书代词锁定：必须统一用「{locked_pronoun}」，严禁改写为「{'她' if locked_pronoun == '他' else '他'}」")
         if not fields:
             continue
         line = f"初始人物卡·{name}：" + "；".join(fields)
-        if used + len(line) > 650:
+        if used + len(line) > 960:
             continue
         used += len(line)
         lines.append(line)
@@ -490,6 +648,7 @@ async def _build_blueprint_anchor(
     from app.core.database import SessionLocal
     from app.services import blueprint_service
 
+    recent_text = ""
     with SessionLocal() as db:
         bp = blueprint_service.get_story_blueprint(db, story_id) or {}
         from app.services.story_service import get_story_bible
@@ -508,12 +667,40 @@ async def _build_blueprint_anchor(
                     bible["author_prompt"] = legacy_prompt
             except Exception as exc:
                 logger.debug("旧向导原始输入读取失败 story=%s: %s", story_id, exc)
+        if chapter_number and chapter_number > 1:
+            try:
+                from app.services.chapter_text import html_to_text
+                from shared.models.chapter import Chapter
+
+                rows = (
+                    db.query(Chapter.novel_content)
+                    .filter(
+                        Chapter.story_id == story_id,
+                        Chapter.chapter_number < chapter_number,
+                        Chapter.novel_content.isnot(None),
+                    )
+                    .order_by(Chapter.chapter_number.desc())
+                    .limit(3)
+                    .all()
+                )
+                recent_text = "\n".join(html_to_text(r[0]) for r in rows if r[0])
+            except Exception as exc:
+                logger.debug("近章正文读取失败 story=%s: %s", story_id, exc)
     # 导入书可没有规划；章内状态、情绪和未实名参与者不依赖蓝图存在。
     if not bp and not bible and not chapter_number:
         return []
 
-    lines = _fixed_rule_lines(bp, bible)
-    lines.extend(_planned_identity_lines(bible, protagonist_name, source_text, participants or set()))
+    lines = _fixed_rule_lines(bp, bible, chapter_number=chapter_number)
+    cast_names = [
+        str(p.get("name") or "").strip()
+        for p in [bible.get("protagonist") or {}, *(bible.get("supporting_cast") or [])]
+        if isinstance(p, dict) and p.get("name")
+    ]
+    pronoun_map = _resolve_character_pronouns(story_id, chapter_number, cast_names, bible)
+    lines.extend(_planned_identity_lines(
+        bible, protagonist_name, source_text, participants or set(),
+        pronoun_map=pronoun_map, recent_text=recent_text,
+    ))
     progress = bp.get("progress") or {}
     full_story = str(bp.get("full_story") or bible.get("full_story") or "").strip()
     if full_story:

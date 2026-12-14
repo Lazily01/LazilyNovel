@@ -76,7 +76,7 @@ async def test_staged_draft_measures_real_text_before_assigning_remaining_budget
         assert "借入下一拍" not in messages[0]["content"]
         # 文风模板优先决定节奏/配比，但去AI底线与叙事架构不能被丢掉。
         assert "每段 3-6 句" not in kwargs["system_prompt"]
-        assert "零比喻套词" in kwargs["system_prompt"]
+        assert "零空泛比喻与书面套词" in kwargs["system_prompt"]
         assert "叙事架构" in kwargs["system_prompt"]
 
 
@@ -292,3 +292,44 @@ async def test_prior_condition_snapshot_policy_reaches_beats_and_body_requests(m
         assert "无需全章逐项维持或复述" in prompt
         assert "死亡、羁押、重伤" in request["system"]
         assert "作者明确的永久规则仍优先" in request["system"]
+
+
+@pytest.mark.asyncio
+async def test_chunk_style_guidance_respects_classical_and_custom_styles(monkeypatch):
+    from app.services import text_model
+    from app.services.chapter_writer import stream_chapter_body
+
+    captured_chunks: list[str] = []
+
+    async def fake_stream(messages, _cfg, **_kwargs):
+        captured_chunks.append(messages[-1]["content"])
+        yield "风过回廊，铜铃微响。" * 45
+
+    monkeypatch.setattr(text_model, "stream_with_system", fake_stream)
+    await stream_chapter_body(
+        object(),
+        chapter_title="夜雨入阁",
+        chapter_summary="沈令仪独自穿过回廊听见低语。",
+        target_words=2000,
+        style_note="女频古言·典雅",
+        style_profile="【声音家族：古典雅致】dialogue_ratio=0.2-0.35, simile_per_1000=1-3\n【可核对参数】register=classical",
+        run_quality_gate=False,
+    )
+    assert len(captured_chunks) == 3
+    for prompt in captured_chunks:
+        assert "不少于 3 轮" not in prompt
+        assert "不用「像/仿佛/如同」比喻句" not in prompt
+        assert "严格贴合前文指定的文风参数" in prompt
+
+    captured_chunks.clear()
+    await stream_chapter_body(
+        object(),
+        chapter_title="当面算账",
+        chapter_summary="林川当场反击。",
+        target_words=2000,
+        style_note="番茄快节奏",
+        style_profile="【声音家族：热爽短打】dialogue_ratio=0.35-0.5, simile_per_1000=0-1",
+        run_quality_gate=False,
+    )
+    assert len(captured_chunks) == 3
+    assert "有来有回的具体对话" in captured_chunks[0]

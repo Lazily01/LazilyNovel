@@ -27,6 +27,72 @@ def extract_author_hard_rules(prompt: str) -> list[str]:
     return rules
 
 
+_CHAPTER_GATE_RE = re.compile(
+    r"第([零一二三四五六七八九十百千万\d]+)章(?:起|后|以后|之后|结束后|开始|末|中)"
+)
+_ZH_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_ZH_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000}
+
+
+def _parse_chapter_token(token: str) -> int | None:
+    if token.isdigit():
+        return int(token)
+    total = 0
+    num = 0
+    for ch in token:
+        if ch in _ZH_DIGITS:
+            num = _ZH_DIGITS[ch]
+        elif ch in _ZH_UNITS:
+            unit = _ZH_UNITS[ch]
+            if unit == 10000:
+                total = (total + num) * unit
+                num = 0
+            else:
+                total += (num or 1) * unit
+                num = 0
+        else:
+            return None
+    val = total + num
+    return val if val > 0 else None
+
+
+def filter_rule_by_chapter(rule: str, chapter_number: int | None) -> str:
+    """过滤带「第N章后/起」门控的未来子句，避免第1章提前剧透第4章才发生的爆破/毁坏状态。"""
+    text = (rule or "").strip()
+    if not text or chapter_number is None or chapter_number < 1:
+        return text
+    if not _CHAPTER_GATE_RE.search(text):
+        return text
+
+    kept_sentences: list[str] = []
+    for sent_part in re.split(r"(?<=[。！？!?；;])", text):
+        sent = sent_part.strip()
+        if not sent:
+            continue
+        clauses = re.split(r"([，,])", sent)
+        active_parts: list[str] = []
+        current_gate: int | None = None
+        for piece in clauses:
+            if piece in ("，", ","):
+                if active_parts and active_parts[-1] not in ("，", ","):
+                    active_parts.append(piece)
+                continue
+            m = _CHAPTER_GATE_RE.search(piece)
+            if m:
+                parsed = _parse_chapter_token(m.group(1))
+                if parsed is not None:
+                    current_gate = parsed
+            if current_gate is not None and current_gate > chapter_number:
+                continue
+            active_parts.append(piece)
+        cleaned = "".join(active_parts).strip(" ，,；;")
+        if cleaned:
+            if sent[-1] in "。！？!?；;" and cleaned[-1] not in "。！？!?；;":
+                cleaned += sent[-1]
+            kept_sentences.append(cleaned)
+    return "".join(kept_sentences).strip()
+
+
 def _asserted(text: str, match: re.Match) -> bool:
     before = text[max(0, match.start() - 24):match.start()].strip(' ：:，,\t\n“')
     after = text[match.end():match.end() + 16].lstrip(' ：:，,\t\n”')

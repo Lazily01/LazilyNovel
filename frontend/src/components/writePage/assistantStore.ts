@@ -15,9 +15,18 @@ import type { RecallResult } from './useWritingRecall';
 
 export type AssistantTab = 'analysis' | 'chat';
 
+export interface PostWriteNudge {
+  writtenCount: number;
+  writtenChars: number;
+  threshold: number;
+  hasOutline: boolean;
+  mode: 'generate' | 'revise';
+}
+
 /** 面板上行事件：WritePage bindActions 注入，面板按需调用（均可选，测试可留空）。 */
 export interface AssistantActions {
   onGoToSettings?: () => void;
+  onOpenWorld?: (tab?: string) => void;
   onRecallCharacter?: (name: string) => void;
   onChaptersChanged?: (info?: AiWriteInfo) => void;
   onAskQuoteConsumed?: () => void;
@@ -25,6 +34,9 @@ export interface AssistantActions {
   onWriteDelta?: (text: string) => void;
   onWriteEnd?: (reload?: boolean) => void;
   onStyleTemplateChanged?: (templateId: number | null) => void;
+  onOpenPostInterview?: () => void;
+  onSnoozePostNudge?: (nextThreshold: number) => void;
+  onDismissPostNudge?: () => void;
 }
 
 /** 面板下行会话数据：WritePage 按字段粒度 setSession 同步。 */
@@ -44,6 +56,8 @@ export interface AssistantSession {
   graphRefreshKey: number;
   /** 当前作品已应用的风格模板 id（null=默认规则） */
   currentStyleTemplateId: number | null;
+  /** 写满 3~5 章后的「基于前文访谈定大纲」提示状态 */
+  postWriteNudge: PostWriteNudge | null;
 }
 
 const EMPTY_SESSION: AssistantSession = {
@@ -55,6 +69,7 @@ const EMPTY_SESSION: AssistantSession = {
   recallLoading: false,
   graphRefreshKey: 0,
   currentStyleTemplateId: null,
+  postWriteNudge: null,
 };
 
 interface AssistantStore {

@@ -29,6 +29,9 @@ def test_triggers_on_key_chapter_that_modulo_would_miss() -> None:
     reason = semantic_check_reason(chapter_number=3, hard_failed=0, key_chapters={1, 3})
     assert reason is not None and "关键章" in reason
 
+    # 第 1 章还没有已落库前文：默认不再因为“卷首关键章”空跑一次跨章一致性复检
+    assert semantic_check_reason(chapter_number=1, hard_failed=0, key_chapters={1, 3}) is None
+
     # 反向：同一章若不在关键章集合里，就不为「章号」付费
     assert semantic_check_reason(chapter_number=3, hard_failed=0, key_chapters={1, 2}) is None
 

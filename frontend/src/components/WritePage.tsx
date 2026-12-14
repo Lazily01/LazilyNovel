@@ -36,6 +36,8 @@ import WritePageEditor from './writePage/WritePageEditor';
 import DraftRecoveryBanner from './writePage/DraftRecoveryBanner';
 import { useDraftRecovery } from './writePage/useDraftRecovery';
 import FindReplaceDialog from './writePage/FindReplaceDialog';
+import PostWriteInterviewModal from './writePage/PostWriteInterviewModal';
+import { usePostWriteInterviewNudge } from './writePage/usePostWriteInterviewNudge';
 import { type WriteMode } from './writePage/types';
 import type { SaveState } from './writePage/types';
 import { useAssistantUIState } from './writePage/useAssistantUIState';
@@ -47,8 +49,9 @@ import { useAICard } from './writePage/useAICard';
 import { useCharacterCRUD } from './writePage/useCharacterCRUD';
 import { useInlineCompleteToggle } from '../hooks/useInlineCompleteToggle';
 import { useAIWriter } from '../hooks/useAIWriter';
-import { LS_KEYS, lsGetString, lsRemove } from '../lib/persist';
-import { getTaskStatus } from '../lib/api/graph';
+import { LS_KEYS, lsGetString, lsRemove, lsSetJSON } from '../lib/persist';
+import { getStoryStyle } from '../lib/api/styleSample';
+import { cancelTask, getTaskStatus, listTasks } from '../lib/api/graph';
 import './home/v2/home-v2.css';
 import './write-page-v2.css';
 
@@ -69,6 +72,8 @@ interface Props {
   onOpenApiKeySettings?: () => void;
   /** 跳转到独立「设定」页（走向预测的同步记忆引导用） */
   onGoToSettingsPage?: () => void;
+  /** 跳转到世界观指定栏目 */
+  onOpenWorld?: (tab?: string) => void;
   /** AI 对话通过工具写入章节后刷新章节树（附写入信息） */
   onChaptersChanged?: (info?: import('./writePage/AssistantChatPanel').AiWriteInfo) => void;
   /** 目录面板查找替换改到了当前章节：递增后重载编辑器（丢弃本地缓冲） */
@@ -89,6 +94,7 @@ export default function WritePage({
   onReorderChapters,
   onOpenApiKeySettings,
   onGoToSettingsPage,
+  onOpenWorld,
   onChaptersChanged,
   reloadSignal,
 }: Props) {
@@ -327,6 +333,63 @@ export default function WritePage({
 
   // ── 建书后台规划进度：等待自动开写期间把后端 message/progress 显示出来 ──
   const [planningProgress, setPlanningProgress] = useState<{ message: string; progress: number } | null>(null);
+  const [vibeConfirmed, setVibeConfirmed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(`lazilynovel.vibe_confirmed.${story.id}`) === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    const readLocalConfirmed = (): boolean => {
+      try {
+        return localStorage.getItem(`lazilynovel.vibe_confirmed.${story.id}`) === '1';
+      } catch {
+        return false;
+      }
+    };
+    const localConfirmed = readLocalConfirmed();
+    setVibeConfirmed(localConfirmed);
+    if (localConfirmed) return;
+    let cancelled = false;
+    void getStoryStyle(story.id)
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.constraint && res.constraint.vibe_confirmed === true) {
+          setVibeConfirmed(true);
+          try {
+            localStorage.setItem(`lazilynovel.vibe_confirmed.${story.id}`, '1');
+          } catch {
+            /* ignore storage quota */
+          }
+        }
+      })
+      .catch(() => {
+        /* ignore fetch error */
+      });
+    return () => { cancelled = true; };
+  }, [story.id]);
+  const handleVibeConfirmed = useCallback(() => {
+    setVibeConfirmed(true);
+    try {
+      localStorage.setItem(`lazilynovel.vibe_confirmed.${story.id}`, '1');
+    } catch {
+      /* ignore storage quota */
+    }
+  }, [story.id]);
+  const writtenChaptersCount = chapters.filter(
+    (c) => String(c.novel_content ?? '').replace(/<[^>]+>/g, '').trim().length >= 100,
+  ).length;
+
+  // ── 服务端后台多章连写任务进度（刷新/切页可恢复 + 可随时停止） ──
+  const [batchWriteTask, setBatchWriteTask] = useState<{
+    taskId: string;
+    message: string;
+    progress: number;
+    writtenCount: number;
+    targetCount: number;
+    cancelling?: boolean;
+  } | null>(null);
 
   // ── Hooks ──
   const onMissingKey = useCallback(() => setMissingKeyDialog(true), []);
@@ -364,6 +427,23 @@ export default function WritePage({
     hasAIEditorPreview,
     externalChapterId: initialChapter.id,
   });
+
+  const postWriteNudge = usePostWriteInterviewNudge({
+    storyId: story.id,
+    chapters,
+    currentId,
+    activeWordCount: wordCount,
+    hasEditor: Boolean(editorInstance),
+    setAiAssistantOpen,
+  });
+
+  const prevNavChapterIdRef = useRef<number>(currentId);
+  useEffect(() => {
+    if (prevNavChapterIdRef.current !== currentId) {
+      prevNavChapterIdRef.current = currentId;
+      postWriteNudge.maybeAutoOpenOnNavigation();
+    }
+  }, [currentId, postWriteNudge.maybeAutoOpenOnNavigation]);
 
   const characterPanel = useCharacterPanelState(initialChapter.story_id);
   const characterCRUD = useCharacterCRUD({ characterPanel, setWriteMode, storyId: story.id });
@@ -428,6 +508,146 @@ export default function WritePage({
     // 新章由 App 在刷新章节列表时同步选中；不要在列表尚未提交渲染时
     // 先把编辑器 currentId 改为新章，否则正文归属与目录/URL 会短暂分叉。
   }, [onChaptersChanged, debouncedSave]);
+
+  // ── 服务端后台连写（batch_write）轮询与刷新恢复 ──
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+    const seenWritten = new Set<number>();
+
+    const clearPendingForStory = () => {
+      const curRaw = lsGetString(LS_KEYS.pendingBatchWrite);
+      if (!curRaw) return;
+      try {
+        const parsed = JSON.parse(curRaw) as { storyId?: number };
+        if (parsed.storyId === story.id) lsRemove(LS_KEYS.pendingBatchWrite);
+      } catch {
+        lsRemove(LS_KEYS.pendingBatchWrite);
+      }
+    };
+
+    const resolveInitialTask = async (): Promise<{ taskId: string; count: number } | null> => {
+      const raw = lsGetString(LS_KEYS.pendingBatchWrite);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as { storyId?: number; taskId?: string; count?: number };
+          if (parsed.storyId === story.id && parsed.taskId) {
+            return { taskId: parsed.taskId, count: parsed.count || 1 };
+          }
+        } catch {
+          lsRemove(LS_KEYS.pendingBatchWrite);
+        }
+      }
+      if (typeof listTasks !== 'function') return null;
+      try {
+        const listed = await listTasks('batch_write', 10);
+        const match = (listed?.tasks ?? []).find((t) => {
+          const meta = t.metadata as { story_id?: number } | undefined;
+          return meta?.story_id === story.id && (t.status === 'pending' || t.status === 'processing');
+        });
+        if (!match) return null;
+        const metaCount = Number((match.metadata as { target_count?: number } | undefined)?.target_count || 1);
+        lsSetJSON(LS_KEYS.pendingBatchWrite, {
+          storyId: story.id,
+          taskId: match.task_id,
+          count: metaCount,
+        });
+        return { taskId: match.task_id, count: metaCount };
+      } catch {
+        return null;
+      }
+    };
+
+    const startPolling = async () => {
+      const target = await resolveInitialTask();
+      if (cancelled || !target || typeof getTaskStatus !== 'function') return;
+
+      const poll = async () => {
+        try {
+          const state = await getTaskStatus(target.taskId);
+          if (cancelled) return;
+          failures = 0;
+          const detail = (state.progress_detail ?? {}) as {
+            written_chapters?: unknown[];
+            target_count?: number;
+          };
+          const rawWritten = Array.isArray(detail.written_chapters)
+            ? detail.written_chapters
+            : Array.isArray((state.result as { written_chapters?: unknown[] } | undefined)?.written_chapters)
+              ? ((state.result as { written_chapters?: unknown[] }).written_chapters ?? [])
+              : [];
+          const writtenNums = rawWritten.filter((n): n is number => typeof n === 'number');
+          const targetCount = typeof detail.target_count === 'number' && detail.target_count > 0
+            ? detail.target_count
+            : target.count;
+
+          let newestChapter: number | null = null;
+          for (const n of writtenNums) {
+            if (!seenWritten.has(n)) {
+              seenWritten.add(n);
+              newestChapter = n;
+            }
+          }
+          const notifyUpdated = (chapterNum: number) => {
+            const match = chaptersRef.current.find((c) => c.chapter_number === chapterNum);
+            void handleChaptersChanged({
+              action: 'fill',
+              chapterId: match?.id ?? 0,
+              chapterNumber: chapterNum,
+            });
+          };
+          if (newestChapter != null) {
+            notifyUpdated(newestChapter);
+          }
+
+          if (state.status === 'completed') {
+            clearPendingForStory();
+            setBatchWriteTask(null);
+            toast.success(state.message || `已完成前 ${writtenNums.length || targetCount} 章正文`);
+            if (newestChapter == null && writtenNums.length > 0) {
+              notifyUpdated(writtenNums[writtenNums.length - 1]);
+            }
+            return;
+          }
+          if (state.status === 'failed') {
+            clearPendingForStory();
+            setBatchWriteTask(null);
+            const err = state.error || state.message || '';
+            if (err.includes('停止') || err.includes('取消')) {
+              toast.info(err);
+            } else {
+              toast.error('后台连写中断', { description: err || '请检查创作设定或模型配置后再试' });
+            }
+            return;
+          }
+          setBatchWriteTask({
+            taskId: target.taskId,
+            message: state.message || '正在后台连写正文…',
+            progress: Math.min(99, Math.max(0, state.progress ?? 0)),
+            writtenCount: writtenNums.length,
+            targetCount,
+          });
+        } catch {
+          if (cancelled) return;
+          failures += 1;
+          if (failures >= 4) {
+            setBatchWriteTask(null);
+            return;
+          }
+        }
+        timer = setTimeout(() => { void poll(); }, 2500);
+      };
+      void poll();
+    };
+
+    void startPolling();
+    return () => {
+      cancelled = true;
+      setBatchWriteTask(null);
+      if (timer) clearTimeout(timer);
+    };
+  }, [story.id, handleChaptersChanged]);
 
   // ── 写引擎流式：正文实时流入编辑器（write_chapter 的 SSE 增量） ──
   // 节流 150ms 整段写入，避免每个 chunk 都重渲染编辑器；
@@ -586,16 +806,25 @@ export default function WritePage({
   });
 
   // ── Chapter actions ──
+  const handleSwitchChapter = useCallback(async (chapterId: number) => {
+    await switchChapter(chapterId);
+    postWriteNudge.maybeAutoOpenOnNavigation();
+  }, [switchChapter, postWriteNudge.maybeAutoOpenOnNavigation]);
+
   const handleCreateChapter = async () => {
     if (onCreateNextChapter) {
       const chapter = await onCreateNextChapter();
-      if (chapter) await switchChapter(chapter.id);
+      if (chapter) {
+        await switchChapter(chapter.id);
+        postWriteNudge.maybeAutoOpenOnNavigation();
+      }
       return;
     }
     try {
       const chapter = await createNextChapter(story.id);
       setChapters((prev) => [...prev, chapter]);
       await switchChapter(chapter.id);
+      postWriteNudge.maybeAutoOpenOnNavigation();
     } catch (error: unknown) {
       toast.error('新建章节失败', { description: error instanceof Error ? error.message : '未知错误' });
     }
@@ -662,8 +891,12 @@ export default function WritePage({
     setSession({ currentStyleTemplateId: styleTemplateId });
   }, [styleTemplateId, setSession]);
   useEffect(() => {
+    setSession({ postWriteNudge: postWriteNudge.nudge });
+  }, [postWriteNudge.nudge, setSession]);
+  useEffect(() => {
     bindActions({
       onGoToSettings: onGoToSettingsPage,
+      onOpenWorld,
       onRecallCharacter: (name: string) => setSnapshotName(name),
       onChaptersChanged: handleChaptersChanged,
       onAskQuoteConsumed: () => setPendingAskQuote(null),
@@ -671,21 +904,57 @@ export default function WritePage({
       onWriteDelta: handleWriteDelta,
       onWriteEnd: handleWriteEnd,
       onStyleTemplateChanged: (id: number | null) => setStyleTemplateId(id),
+      onOpenPostInterview: postWriteNudge.openModal,
+      onSnoozePostNudge: (nextThreshold: number) => { void postWriteNudge.snoozeToFive(nextThreshold); },
+      onDismissPostNudge: () => { void postWriteNudge.dismissNudge(); },
     });
   }, [
     bindActions,
     onGoToSettingsPage,
+    onOpenWorld,
     handleChaptersChanged,
     handleWriteStart,
     handleWriteDelta,
     handleWriteEnd,
     setPendingAskQuote,
+    postWriteNudge.openModal,
+    postWriteNudge.snoozeToFive,
+    postWriteNudge.dismissNudge,
   ]);
 
   return (
     <div className="h-full text-stone-800 pr-3 pb-3 pl-3 pt-3">
       <FactExtractionBanner storyId={story.id} />
-      {planningProgress ? (
+      {batchWriteTask ? (
+        <div className="fe-banner" role="status">
+          <span className="fe-ic"><Loader2 size={13} className="animate-spin" /></span>
+          <span className="fe-text">
+            {batchWriteTask.message}
+            {` · ${batchWriteTask.writtenCount}/${batchWriteTask.targetCount} 章`}
+            {batchWriteTask.progress > 0 ? ` · ${batchWriteTask.progress}%` : ''}
+          </span>
+          <span className="fe-track">
+            <span
+              className="fe-fill"
+              style={{ width: `${Math.min(100, Math.max(0, batchWriteTask.progress))}%` }}
+            />
+          </span>
+          <button
+            type="button"
+            disabled={batchWriteTask.cancelling}
+            onClick={() => {
+              const id = batchWriteTask.taskId;
+              setBatchWriteTask((prev) => (prev ? { ...prev, cancelling: true, message: '正在停止后台连写…' } : null));
+              if (typeof cancelTask === 'function') {
+                void cancelTask(id).catch(() => { /* ignored */ });
+              }
+            }}
+            className="ml-1 shrink-0 rounded-full border border-[var(--c-border)] bg-[var(--c-surface-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--c-text)] hover:bg-[var(--c-surface)] disabled:opacity-50"
+          >
+            {batchWriteTask.cancelling ? '停止中…' : '停止连写'}
+          </button>
+        </div>
+      ) : planningProgress ? (
         <div className="fe-banner" role="status">
           <span className="fe-ic"><Loader2 size={13} className="animate-spin" /></span>
           <span className="fe-text">
@@ -739,6 +1008,7 @@ export default function WritePage({
           ) : (
             <>
               <WritePageEditor
+                storyId={story.id}
                 currentChapter={currentChapter}
                 chaptersCount={chapters.length}
                 unit={unit}
@@ -751,7 +1021,28 @@ export default function WritePage({
               onAI={aiCard.handleAI}
               onStartFirstChapter={() => {
                 setAiAssistantOpen(true);
-                setAutoSendChat('请写第1章正文');
+                setAutoSendChat(`请写第1${unit}正文`);
+              }}
+              onStartChapter={(chNum) => {
+                setAiAssistantOpen(true);
+                setAutoSendChat(`请写第${chNum}${unit}正文`);
+              }}
+              onBatchWriteFirstThree={() => {
+                setAiAssistantOpen(true);
+                setAutoSendChat(`请写到第3${unit}`);
+              }}
+              startBusy={Boolean(batchWriteTask)}
+              vibeVisible={
+                !vibeConfirmed
+                && !aiCard.aiBusy
+                && writtenChaptersCount <= 3
+                && currentChapter.chapter_number === 1
+                && wordCount >= 300
+              }
+              onVibeConfirmed={handleVibeConfirmed}
+              onApplyVibeToChapter={(ruleText) => {
+                setAiAssistantOpen(true);
+                setAutoSendChat(`请按刚记录的微调方向，在不改剧情走线的前提下顺手润色第1章正文：${ruleText}`);
               }}
               onOpenReplace={() => setFindReplaceOpen(true)}
               onAbortAI={aiCard.handleAbortAI}
@@ -770,7 +1061,7 @@ export default function WritePage({
               onChapterNumberCommit={handleChapterNumberCommit}
               prevChapter={prevChapter}
               nextChapter={nextChapter}
-              onSwitchChapter={switchChapter}
+              onSwitchChapter={handleSwitchChapter}
               onCreateChapter={handleCreateChapter}
               onAskText={(selection) => {
                 if (!aiAssistantOpen) setAiAssistantOpen(true);
@@ -856,6 +1147,16 @@ export default function WritePage({
         editor={editorInstance}
         open={findReplaceOpen}
         onClose={() => setFindReplaceOpen(false)}
+      />
+
+      {/* 写满 3~5 章后的「读后访谈 -> 定/改大纲」弹窗 */}
+      <PostWriteInterviewModal
+        open={postWriteNudge.modalOpen}
+        storyId={story.id}
+        storyTitle={story.title}
+        onClose={postWriteNudge.closeModal}
+        onSnoozeThreshold={(n) => { void postWriteNudge.snoozeToFive(n); }}
+        onCommitted={postWriteNudge.handleCommitted}
       />
     </div>
   );

@@ -32,12 +32,19 @@ class FinalChapterReview:
 
 
 def _outline_goals(summary: str) -> tuple[str, ...]:
-    """将章纲事件拆成编号目标，避免模型省略难兑现的半句。"""
+    """将章纲事件拆成编号目标，避免模型省略难兑现的半句。
+
+    「让读者看见/读者共同看见」这类是作者视角的元指令，正文永远无法逐字证明，
+    留着只会让终章永远报「未证实」；直接剔除，不参与硬性核对。
+    """
     source = (summary or "").strip()
     if "：" in source[:16]:
         source = source.split("：", 1)[1]
-    return tuple(part.strip(" ：:，,；;。.!！?？ \n") for part in re.split(r"[，,；;。.!！?？\n]+", source)
-                 if part.strip(" ：:，,；;。.!！?？ \n"))
+    parts = [
+        part.strip(" ：:，,；;。.!！?？ \n")
+        for part in re.split(r"[，,；;。.!！?？\n]+", source)
+    ]
+    return tuple(part for part in parts if part and "读者" not in part)
 
 
 _PROMPT = """你是只核对证据的小说终章编辑，不改稿，不评价文笔。
@@ -79,6 +86,24 @@ _VERIFY_PROMPT = """你是独立的证据复核员。只看每项的目标与对
 只使用上面连续的候选编号 1 至 N，每个编号都必须返回。"""
 
 
+def final_chapter_guard(summary: str, limit: int = 6) -> str:
+    """写前硬约束：把终章必须兑现的事件原文列给写手，禁止替换机制。
+
+    终章审查是事后只读的；实测写手会把「错票反噬」换成「真名验证」。
+    事前在锚点里逐条列出，比事后报「未证实」更能保住大纲兑现。
+    """
+    goals = _outline_goals(summary)[:limit]
+    if not goals:
+        return ""
+    lines = [
+        "【终章硬约束·必须逐项兑现，不得替换机制】",
+        "以下结局事件要按大纲原文在正文中实际发生，不得用相近机制、对象或因果顶替：",
+    ]
+    lines.extend(f"{index}. {goal}" for index, goal in enumerate(goals, 1))
+    lines.append("写完逐项自检：每条都要有明确发生的正文事实。")
+    return "\n".join(lines)
+
+
 async def review_final_chapter(
     summary: str, body: str, cfg: TextModelConfig, *, premise: str = "",
 ) -> FinalChapterReview:
@@ -91,7 +116,12 @@ async def review_final_chapter(
         body=body[:12000],
     )
     raw = await complete_chat(
-        [{"role": "user", "content": prompt}], cfg, timeout=120, max_tokens=1500,
+        [{"role": "user", "content": prompt}],
+        cfg,
+        timeout=60,
+        max_tokens=1500,
+        response_format={"type": "json_object"},
+        disable_reasoning=True,
     )
     try:
         parsed = json.loads(raw[raw.index("{"):raw.rindex("}") + 1])
@@ -131,7 +161,12 @@ async def review_final_chapter(
             verified_raw = await complete_chat(
                 [{"role": "user", "content": _VERIFY_PROMPT.format(
                     premise=(premise or "（未提供）")[:1200], cases=cases,
-                )}], cfg, timeout=90, max_tokens=700,
+                )}],
+                cfg,
+                timeout=45,
+                max_tokens=700,
+                response_format={"type": "json_object"},
+                disable_reasoning=True,
             )
             verified = json.loads(
                 verified_raw[verified_raw.index("{"):verified_raw.rindex("}") + 1]

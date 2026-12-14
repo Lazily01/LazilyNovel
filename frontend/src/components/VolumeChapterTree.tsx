@@ -1018,7 +1018,7 @@ function ChapterRow({
 
       {synced && !renaming && (
         <span
-          className="wp2-slip-synced shrink-0 text-[9px] leading-none px-1 py-0.5 rounded-full bg-success-50 text-success-600 font-medium"
+          className="wp2-slip-synced shrink-0 text-[11px] leading-none px-1.5 py-0.5 rounded-full bg-success-50 text-success-600 font-medium"
           title="已同步到作品记忆（AI 可检索此章节）"
         >
           已记忆
@@ -1027,10 +1027,10 @@ function ChapterRow({
 
       {!renaming && failures && failures.length > 0 && (
         <span
-          className="shrink-0 inline-flex items-center gap-0.5 text-[9px] leading-none px-1 py-0.5 rounded-full bg-amber-50 text-amber-700 font-medium"
+          className="shrink-0 inline-flex items-center gap-0.5 text-[11px] leading-none px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 font-medium"
           title={`未达标（${failures.length} 项）：\n${failures.map((f) => `· ${f.detail}`).join('\n')}`}
         >
-          <ShieldAlert size={9} />
+          <ShieldAlert size={11} />
           未达标
         </span>
       )}

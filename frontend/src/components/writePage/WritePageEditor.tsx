@@ -14,6 +14,7 @@ import { SelectionAIBubble, type SelectionSnapshot } from '../SelectionAIBubble'
 import { AIInlineCard } from '../AIInlineCard';
 import { TopBar } from './AssistantPanels';
 import ChapterTitleBar from './ChapterTitleBar';
+import FirstChapterVibeBar from './FirstChapterVibeBar';
 import RevisionHistoryPanel from './RevisionHistoryPanel';
 import {
   editorExtensions,
@@ -23,6 +24,7 @@ import {
 import type { SaveState } from './types';
 
 export interface WritePageEditorProps {
+  storyId?: number;
   currentChapter: Chapter;
   chaptersCount: number;
   /** 计数单位：小说「章」，剧本「集」 */
@@ -42,6 +44,15 @@ export interface WritePageEditorProps {
   onAI: (action: AIAction, selectionSnapshot?: SelectionSnapshot) => void;
   /** 空章点击「开始写第 1 章」：走对话写作链路，按当前作品文风生成正文 */
   onStartFirstChapter?: () => void;
+  /** 空章点击「写第 N 章」：适用于任意空白章节 */
+  onStartChapter?: (chapterNumber: number) => void;
+  /** 第 1 章为空时连写前 3 章（顺序写 1~3 章） */
+  onBatchWriteFirstThree?: () => void;
+  /** 后台已有批量连写等任务在进行时暂时禁用空白章开写按钮 */
+  startBusy?: boolean;
+  vibeVisible?: boolean;
+  onVibeConfirmed?: () => void;
+  onApplyVibeToChapter?: (ruleText: string) => void;
   onOpenReplace?: () => void;
   onAbortAI: () => void;
   onToggleInlineComplete: () => void;
@@ -70,6 +81,7 @@ export interface WritePageEditorProps {
 }
 
 export default function WritePageEditor({
+  storyId,
   currentChapter,
   chaptersCount,
   unit = '章',
@@ -81,6 +93,12 @@ export default function WritePageEditor({
   saveState,
   onAI,
   onStartFirstChapter,
+  onStartChapter,
+  onBatchWriteFirstThree,
+  startBusy = false,
+  vibeVisible = false,
+  onVibeConfirmed,
+  onApplyVibeToChapter,
   onOpenReplace,
   onAbortAI,
   onToggleInlineComplete,
@@ -150,21 +168,49 @@ export default function WritePageEditor({
             onTitleInput={onTitleInput}
             onChapterNumberCommit={onChapterNumberCommit}
           />
-          {wordCount === 0 && currentChapter.chapter_number === 1 && (
-            <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-[var(--c-brand-soft)] bg-[var(--c-brand-faint)] px-4 py-3">
+          {wordCount === 0 && !startBusy && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--c-brand-soft)] bg-[var(--c-brand-faint)] px-4 py-3">
               <div className="min-w-0">
-                <div className="text-sm font-medium text-[var(--c-text)]">这一章还没有正文</div>
-                <div className="mt-0.5 text-xs text-[var(--c-text-soft)]">选中的文风会在第一次续写时应用。</div>
+                <div className="text-sm font-medium text-[var(--c-text)]">这一{unit}还没有正文</div>
+                <div className="mt-0.5 text-xs text-[var(--c-text-soft)]">
+                  {currentChapter.chapter_number === 1
+                    ? `可直接写本${unit}，或连写前 3 ${unit}再一起看开篇节奏与文风。`
+                    : `选中的文风与前文记忆会在本${unit}开写时应用。`}
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => (onStartFirstChapter ? onStartFirstChapter() : onAI('continue'))}
-                disabled={Boolean(aiBusy)}
-                className="shrink-0 rounded-md bg-[var(--c-brand)] px-3 py-1.5 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                开始写第 1 章
-              </button>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {currentChapter.chapter_number === 1 && onBatchWriteFirstThree && (
+                  <button
+                    type="button"
+                    onClick={onBatchWriteFirstThree}
+                    disabled={Boolean(aiBusy)}
+                    className="rounded-md border border-[var(--c-border-strong)] bg-[var(--c-surface)] px-3 py-1.5 text-xs font-medium text-[var(--c-text)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand)] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    连写前 3 {unit}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onStartChapter) onStartChapter(currentChapter.chapter_number);
+                    else if (currentChapter.chapter_number === 1 && onStartFirstChapter) onStartFirstChapter();
+                    else onAI('continue');
+                  }}
+                  disabled={Boolean(aiBusy)}
+                  className="rounded-md bg-[var(--c-brand)] px-3 py-1.5 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  写第 {currentChapter.chapter_number} {unit}
+                </button>
+              </div>
             </div>
+          )}
+          {storyId != null && currentChapter.chapter_number === 1 && (
+            <FirstChapterVibeBar
+              storyId={storyId}
+              visible={Boolean(vibeVisible)}
+              onConfirmed={() => onVibeConfirmed?.()}
+              onApplyToFirstChapter={onApplyVibeToChapter}
+            />
           )}
           <div className="flex items-center justify-end mb-4">
             <button

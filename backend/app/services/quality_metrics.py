@@ -34,6 +34,26 @@ _MARKDOWN_QUOTE_RE = re.compile(r"^\s{0,3}>\s?")
 # 全角弯引号、直角引号、双直角引号、半角双引号（兼容半角标点稿）
 _DIALOGUE_RE = re.compile(r"“([^”]*)”|「([^」]*)」|『([^』]*)』|\"([^\"\n]*)\"")
 
+# ─── 相邻段同事件复述 ────────────────────────────────────────
+# 整段相似度抓不到「门被撞开」换个说法在下一段再写一遍；这里用
+# 动作动词 + 共有实词 bigram 的共现来识别。词表只服务这一个检测器，
+# 不参与文风评分；宁缺毋滥，只认相邻段，避免误伤正常承接。
+_ACTION_VERB_BIGRAMS = frozenset("""
+撞开 推开 拉开 踹开 踢开 打开 关上 合上 转身 抬头 低头 回头 抬手 伸手
+缩手 站起 坐下 蹲下 扑上 退后 上前 拔出 握住 抓住 松开 放下 抬起 扔出
+接住 掀开 盖上 擦掉 摸出 掏出 递过 接过 按住 压住 拽住 扯开 扯住 拧开
+撬开 翻开 扣住 捏住 拍下 敲下 迈出 退开 侧身 弯腰 起身
+坐回 靠回 缩回 扭过 转过 垂下 摸到 碰到 踏进 跨进
+""".split())
+_REPEAT_STOP_BIGRAMS = frozenset("""
+一个 没有 自己 什么 起来 他们 我们 你们 这时 已经 还是 就是 不是 这个 那个
+他的 她的 声音 一下 说道 看着 知道 似乎 仿佛 突然 现在 只是 可能 不然 于是
+然后 因为 所以 如果 但是 而且 终于 里面 出来 过去 进来 下来 上来 出去 回来
+开始 继续 这样 那样 一样 两个 三个 几个 一切 所有 只能 不能 不会 不要 还有
+以及 以后 之前 之后 一眼 一声 一道 一手 一块 一只 了一 一圈 进去 出来 过去 过来 下来
+上去 回去 回来 跟了 跟着 闪进 跟进 进来 出去
+""".split())
+
 # ─── 比喻 ────────────────────────────────────────────────────
 # 排除“图像/影像/偶像/画像/像素/好像/录像/摄像/塑像/雕像”等非比喻词。
 # 不排除“人”：小说里“那人像……”远比“人像（portrait）”常见。
@@ -187,6 +207,42 @@ def hero_repeat_clusters(lines: list[str], hero: str) -> int:
     return clusters
 
 
+def _content_bigrams(text: str) -> set[str]:
+    compact = re.sub(r"[^\u4e00-\u9fff]", "", text or "")
+    return {compact[i:i + 2] for i in range(len(compact) - 1)}
+
+
+def event_restatement_pairs(paragraphs: Sequence[str]) -> list[dict[str, Any]]:
+    """相邻（或隔一段）两段是否在写同一个动作事件（换个说法复述）。
+
+    条件（宁缺毋滥）：两段都是叙述、共有实词 bigram ≥3 且其中至少一个
+    动作动词。隔一段的复述要求短段 ≤45 字，避免把正常承接误判成复述。
+    例：「门被撞开一个口子」→「门被撞开半扇，锁闩…」。
+    """
+    pairs: list[dict[str, Any]] = []
+    for gap, max_short in ((1, 70), (2, 45)):
+        for index in range(len(paragraphs) - gap):
+            a, b = paragraphs[index], paragraphs[index + gap]
+            if _DIALOGUE_RE.search(a) or _DIALOGUE_RE.search(b):
+                continue
+            len_a = len(_compact(a))
+            len_b = len(_compact(b))
+            if min(len_a, len_b) < 10 or min(len_a, len_b) > max_short:
+                continue
+            shared = (_content_bigrams(a) & _content_bigrams(b)) - _REPEAT_STOP_BIGRAMS
+            verbs = shared & _ACTION_VERB_BIGRAMS
+            # 必须有「非动词的共有实词」：两个人先后「侧身进去」只是承接，
+            # 不是同一事件复述；只有动词重合不算。
+            if verbs and len(shared) >= 3 and (shared - _ACTION_VERB_BIGRAMS):
+                pairs.append({
+                    "a": a[:30],
+                    "b": b[:30],
+                    "gap": gap,
+                    "verbs": sorted(verbs),
+                })
+    return pairs
+
+
 def analyze_text(text: str, hero: str = "") -> dict[str, Any]:
     """对一段章节文本计算全部指标（纯函数，无外部依赖）。"""
     raw = text or ""
@@ -198,6 +254,7 @@ def analyze_text(text: str, hero: str = "") -> dict[str, Any]:
 
     paragraph_lens = [len(_compact(p)) for p in paragraphs]
     sentence_lens = [len(_compact(s)) for s in sentences if _compact(s)]
+    event_restatements = event_restatement_pairs(paragraphs)
 
     dialogue_spans = extract_dialogue_spans(cleaned)
     dialogue_chars = sum(len(_compact(span)) for span in dialogue_spans)
@@ -223,6 +280,25 @@ def analyze_text(text: str, hero: str = "") -> dict[str, Any]:
             duplicate_paragraphs += 1
         else:
             seen.add(key)
+
+    # 同句/同小句复述：同一小句（去标点后 ≥10 字）在一章里出现 ≥2 次。
+    # 整段去重抓不到「铭文/规则/口头结论」嵌在不同长句里反复念的场景；
+    # 按逗号/冒号/破折号再切一层，前缀不同的复述也能归并到同一条小句。
+    # 阈值取 2：10 字以上小句重复一次已经是明显提示，实测三章样本只有真复述命中。
+    def _repeat_key(clause: str) -> str:
+        return re.sub(r"[^\u4e00-\u9fff0-9A-Za-z]", "", clause)
+
+    repeat_counts: Counter = Counter()
+    for sent in sentences:
+        for clause in re.split(r"[，,；;：:、…—\-\s]+", sent):
+            key = _repeat_key(clause)
+            if len(key) >= 10:
+                repeat_counts[key] += 1
+    repeated_sentences = {k: n for k, n in repeat_counts.items() if n >= 2}
+    repeat_sentence_detail = sorted(
+        ({"text": k, "count": n} for k, n in repeated_sentences.items()),
+        key=lambda d: (-d["count"], -len(d["text"])),
+    )
 
     head = compact[:200]
     tail = compact[-200:]
@@ -251,6 +327,10 @@ def analyze_text(text: str, hero: str = "") -> dict[str, Any]:
 
     perception = len(PERC_PATTERN.findall(cleaned))
     base = max(char_count, 1)
+    # 破折号分开数：对白里的抢话/截断（「你他妈——」）是人物声口，不是 AI 味；
+    # 叙述层拿「——」当逗号才是模板指纹。门禁只看 narrative，总数留作参考。
+    dash_narrative_count = strip_dialogue(cleaned).count("——")
+    dash_total_count = cleaned.count("——")
     return {
         # canonical
         "char_count": char_count,
@@ -281,7 +361,15 @@ def analyze_text(text: str, hero: str = "") -> dict[str, Any]:
         "repeated_time_quantifiers": repeated_times,
         "repeated_time_count": len(repeated_times),
         "duplicate_paragraph_count": duplicate_paragraphs,
-        "dash_count": cleaned.count("——"),
+        "repeat_sentence_count": len(repeated_sentences),
+        "repeat_sentence": sum(count - 1 for count in repeated_sentences.values()),
+        "repeat_sentence_detail": repeat_sentence_detail,
+        "event_restatement_count": len(event_restatements),
+        "event_restatement": len(event_restatements),
+        "event_restatement_detail": event_restatements,
+        "dash_count": dash_total_count,
+        "dash_narrative_count": dash_narrative_count,
+        "dash_dialogue_count": dash_total_count - dash_narrative_count,
         "opening_dialogue": opening_dialogue,
         "opening_conflict": opening_conflict,
         "opening_type": opening_type,
@@ -297,7 +385,8 @@ def analyze_text(text: str, hero: str = "") -> dict[str, Any]:
         "per_500": round(perception * 500 / base, 1),
         "body_feeling": body_reaction_count,
         "anonymous_feedback": len(ANON_PATTERN.findall(cleaned)),
-        "dash": cleaned.count("——"),
+        "dash": dash_total_count,
+        "dash_narrative": dash_narrative_count,
         "not_is": len(NOT_IS_PATTERN.findall(cleaned)),
         "even": len(EVEN_PATTERN.findall(cleaned)),
         "no_a_no_b": len(NO_NO_PATTERN.findall(cleaned)),
@@ -336,6 +425,10 @@ def evaluate_flags(metrics: dict[str, Any]) -> list[str]:
         flags.append("flavor_dense")
     if metrics["duplicate_paragraph_count"] >= 2:
         flags.append("duplicate_paragraphs")
+    if metrics.get("repeat_sentence"):
+        flags.append("repeat_sentence")
+    if metrics.get("event_restatement"):
+        flags.append("event_restatement")
     if not metrics["opening_hook"]:
         flags.append("opening_plain")
     if not metrics["ending_hook"]:
