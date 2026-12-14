@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "description": "离线质量回归黄金样本集：改 props/prompt/规则/指标后跑 --check 对比 baseline，发现非预期漂移。",
+  "samples": [
+    {
+      "id": "book191-ch1",
+      "label": "书191 第1章（真实写作链样本）",
+      "file": "texts/book191-ch1.txt",
+      "source": "docs/reviews/cross3-20261112/01.txt"
+    },
+    {
+      "id": "book191-ch2",
+      "label": "书191 第2章（真实写作链样本）",
+      "file": "texts/book191-ch2.txt",
+      "source": "docs/reviews/cross3-20261112/02.txt"
+    },
+    {
+      "id": "book191-ch3",
+      "label": "书191 第3章（真实写作链样本）",
+      "file": "texts/book191-ch3.txt",
+      "source": "docs/reviews/cross3-20261112/03.txt"
+    },
+    {
+      "id": "blind-urban-2000",
+      "label": "2000字盲评样本（都市）",
+      "file": "texts/blind-urban-2000.txt",
+      "source": "docs/reviews/SAMPLE_URBAN_2000_20261108.txt"
+    },
+    {
+      "id": "blind-romance-2000",
+      "label": "2000字盲评样本（言情）",
+      "file": "texts/blind-romance-2000.txt",
+      "source": "docs/reviews/SAMPLE_ROMANCE_2000_20261108.txt"
+    }
+  ]
+}

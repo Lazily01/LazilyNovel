@@ -118,3 +118,20 @@ LLM 只负责写正文、提出语义问题和生成定向补丁。最终是否�
 6. 重发同一指令从断点继续，已经落库的章节不重复写。
 
 短篇仍使用轻量模式，不强制等待自动事实抽取。
+
+## 黄金样本离线回归
+
+`backend/evals/golden/` 固定 5 份语料（书191 三章真实链路样本 + 两份 2000 字盲评样本）与 `baseline.json`，
+指标口径来自 `app.services.quality_metrics.analyze_text`（零 LLM、零网络）：
+
+```bash
+cd backend
+.venv/bin/python scripts/quality_golden.py --check    # 与基线不一致则 exit 1
+.venv/bin/python scripts/quality_golden.py --update   # 有意变更规则/指标后更新基线
+```
+
+CI `Golden corpus metrics` 已接入 `--check`。改提示词、文本规范化或质量指标后先跑一次：
+无漂移 = 既有文本体征契约未被误改；漂移 = 逐项确认预期后 `--update` 并随代码提交新 baseline。
+
+确定性后处理（去重 / 砖头段 / 手机段 / 引号 / 破折号 / 契约纠偏）只有一份实现：
+`app/services/chapter_postprocess.py`，写章主链与直连质量门共用，不再各自维护顺序。

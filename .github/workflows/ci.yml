@@ -120,6 +120,22 @@ jobs:
           source .venv/bin/activate
           python analysis_engine/scripts/check_star_import_globals.py analysis_engine/src
 
+      # 架构边界门禁：shared 不反向依赖、引擎不 import app（ADR-0001）、
+      # 路由不直连引擎、HTML 去标签只有 shared.plain_text 一份实现。
+      - name: Architecture boundaries
+        working-directory: backend
+        run: |
+          source .venv/bin/activate
+          python scripts/check_architecture.py
+
+      # 黄金样本离线基准：固定语料指标必须与 baseline.json 一致；
+      # 改规则/指标后如有预期变化，用 --update 生成新 baseline 并随代码提交。
+      - name: Golden corpus metrics
+        working-directory: backend
+        run: |
+          source .venv/bin/activate
+          python scripts/quality_golden.py --check
+
       # 启动自检（静态接线完整性）——2026-09-15 转硬门禁。
       # 抓的是"单测与静态检查都覆盖不到"的一类问题：代码存在但线没接上。
       # 历史案例：ConsolidatorSkill 定义完整却从未 add_skill → tiers 恒空 2 个月。
