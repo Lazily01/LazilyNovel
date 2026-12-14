@@ -17,8 +17,15 @@ interface Props {
   onSelectStory: (story: Story) => void;
   onOpenApiKey: () => void;
   onNavigate: (key: SidebarKey) => void;
+  onOpenWorld?: (storyId: number, tab?: string) => void;
   /** 打开 AI 一句话建书向导（短剧入口复用，预选短剧） */
-  onOpenGenWrite: (p: { prompt: string; genre: string; audience: string; length: string }) => void;
+  onOpenGenWrite: (p: {
+    prompt: string;
+    genre: string;
+    audience: string;
+    length: string;
+    resumeDraft?: boolean;
+  }) => void;
   /** 访谈收集完 → 打开一句话写书的规划弹窗（不先建书） */
   onPlanFromInterview?: (brief: InterviewBrief) => void;
 }
@@ -59,7 +66,7 @@ function formatWords(n: number): string {
   return `${n.toLocaleString()} 字`;
 }
 
-export default function WriteHubPage({ onSelectStory, onOpenGenWrite, onPlanFromInterview }: Props) {
+export default function WriteHubPage({ onSelectStory, onOpenWorld, onOpenGenWrite, onPlanFromInterview }: Props) {
   const shelf = useStoryShelf(onSelectStory, onPlanFromInterview);
 
   const totalWords = useMemo(
@@ -163,6 +170,7 @@ export default function WriteHubPage({ onSelectStory, onOpenGenWrite, onPlanFrom
                 onExportMd={shelf.onExportMd}
                 onExportTxt={shelf.onExportTxt}
                 onCover={shelf.onCover}
+                onWorld={onOpenWorld ? (s) => onOpenWorld(s.id) : undefined}
                 exportingId={shelf.exportingId}
               />
             )}

@@ -6,16 +6,19 @@ import { resetPlanRun } from '../marketPlanRun';
 import type { BookDetail, Candidate, Dissection } from '../../../lib/api/market';
 
 const fetchMarketRank = vi.fn();
+const fetchMarketBook = vi.fn();
 const getMarketTask = vi.fn();
 const submitMarketCandidates = vi.fn();
+const submitMarketDissect = vi.fn();
 const saveStoryDraft = vi.fn();
 const applyOutline = vi.fn();
 
 vi.mock('../../../lib/api/market', () => ({
   fetchMarketRank: (...args: unknown[]) => fetchMarketRank(...args),
+  fetchMarketBook: (...args: unknown[]) => fetchMarketBook(...args),
   getMarketTask: (...args: unknown[]) => getMarketTask(...args),
   submitMarketCandidates: (...args: unknown[]) => submitMarketCandidates(...args),
-  submitMarketDissect: vi.fn(),
+  submitMarketDissect: (...args: unknown[]) => submitMarketDissect(...args),
 }));
 vi.mock('../../../lib/api', () => ({
   listStoryDrafts: vi.fn(), getStoryDraft: vi.fn(),
@@ -178,11 +181,72 @@ describe('扫榜草稿恢复', () => {
     await waitFor(() => expect(onBuilt).toHaveBeenCalledWith(131));
     // 拍板页的规划里已有第 1 章章纲；后台 pending 的是「补全后续卷章纲」，
     // 与本章无关，不该让写作页挂着一个 planningTaskId 干等。
-    // 「开写」默认 3 章（与一口气建书同档），所以带的是连续写作意图；
-    // 这条用例真正要守的是「没有 planningTaskId」。
+    // 「开写」默认 1 章（首章精写），这条用例真正要守的是「没有 planningTaskId」。
     expect(JSON.parse(localStorage.getItem('lazilynovel.pendingChatGen') || '{}')).toEqual({
-      storyId: 131, message: '请连续写3章正文',
+      storyId: 131, message: '请写第1章正文',
     });
+  });
+
+  it('后端返回 batch_write_task_id 时转交服务端后台连写任务，选仅建书时不启动连写', async () => {
+    const onBuilt = vi.fn();
+    applyOutline.mockResolvedValue({
+      story_id: 141,
+      planning_status: 'pending',
+      planning_task_id: 'plan-141',
+      batch_write_task_id: 'bw-141',
+    });
+    localStorage.setItem('lazilynovel.marketDraft', JSON.stringify({
+      status: 'candidates', title: book.title, book, dissection, candidates,
+      selected: 0, planParams: initPlanParams(candidates[0], undefined),
+      planOutline: validPlanOutline,
+    }));
+    mount(onBuilt);
+    fireEvent.click(screen.getByRole('button', { name: '恢复继续' }));
+    fireEvent.click(screen.getByRole('button', { name: /进入写作页/ }));
+    await waitFor(() => expect(onBuilt).toHaveBeenCalledWith(141));
+    expect(JSON.parse(localStorage.getItem('lazilynovel.pendingBatchWrite') || '{}')).toEqual({
+      storyId: 141, taskId: 'bw-141', count: 1,
+    });
+    expect(localStorage.getItem('lazilynovel.pendingChatGen')).toBeNull();
+  });
+
+  it('支持在清样确认单就地微调字段与从榜外粘贴竞品原文直接拆解', async () => {
+    submitMarketDissect.mockResolvedValue({ task_id: 'dissect-custom-1', status: 'pending' });
+    getMarketTask.mockResolvedValue({ status: 'completed', progress: 100, result: { dissection } });
+    localStorage.setItem('lazilynovel.marketDraft', JSON.stringify({
+      status: 'candidates', title: book.title, book, dissection, candidates,
+      selected: 0, planParams: initPlanParams(candidates[0], undefined),
+      planOutline: null,
+    }));
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: '恢复继续' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /微调清样/ }));
+    fireEvent.change(screen.getByDisplayValue('甲书'), { target: { value: '手改清样书名' } });
+    fireEvent.click(screen.getByRole('button', { name: /保存清样修改/ }));
+    expect(screen.getAllByText('手改清样书名').length).toBeGreaterThan(0);
+  });
+
+  it('支持从扫榜页粘贴站外竞品正文并直接送入 AI 拆解', async () => {
+    submitMarketDissect.mockResolvedValue({ task_id: 'dissect-custom-1', status: 'pending' });
+    getMarketTask.mockResolvedValue({ status: 'completed', progress: 100, result: { dissection } });
+    fetchMarketRank.mockResolvedValue({ label: '新书榜', date: '2026-12-06', books: [], categories: [] });
+    mount();
+
+    fireEvent.click(screen.getByRole('button', { name: /指定书号 \/ 贴正文拆/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /贴竞品简介/ }));
+    fireEvent.change(screen.getByPlaceholderText(/大明倒爷/), { target: { value: '外部标杆范本' } });
+    fireEvent.change(screen.getByPlaceholderText(/第1章 标题/), {
+      target: { value: '第1章 雨夜来信\n深夜十一点，主角拆开一封沾血的旧信，发觉落款竟是自己十年后的签名。' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '直接进入解剖台拆解' }));
+
+    expect(await screen.findByText(/《外部标杆范本》/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '开始拆解' }));
+
+    await waitFor(() => expect(submitMarketDissect).toHaveBeenCalledTimes(1));
+    expect(submitMarketDissect.mock.calls[0][0].title).toBe('外部标杆范本');
+    expect(submitMarketDissect.mock.calls[0][0].chapters[0].title).toContain('第1章 雨夜来信');
   });
 
   it('首批少于10章或缺阶段摘要时拒绝作为写到第10章的市场规划', () => {

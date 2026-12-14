@@ -2,7 +2,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ApiKeySettingsModal from '../ApiKeySettingsModal';
 import { listLLMServices, saveLLMService, getLLMServiceApiKey } from '../../lib/api/llmServices';
-import { testLLMEndpointInline } from '../../lib/api';
+import { setThinkingMode, testLLMEndpointInline } from '../../lib/api';
+import { listTaskModels, setTaskModel } from '../../lib/api/taskModels';
 
 vi.mock('../../lib/api/llmServices', () => ({
   listLLMServices: vi.fn(),
@@ -10,10 +11,14 @@ vi.mock('../../lib/api/llmServices', () => ({
   deleteLLMService: vi.fn(),
   getLLMServiceApiKey: vi.fn(),
 }));
+vi.mock('../../lib/api/taskModels', () => ({
+  listTaskModels: vi.fn(),
+  setTaskModel: vi.fn(),
+}));
 vi.mock('../../lib/api', () => ({
   fetchMe: vi.fn().mockResolvedValue({}),
   getThinkingMode: vi.fn().mockResolvedValue({ budget: 0 }),
-  setThinkingMode: vi.fn(),
+  setThinkingMode: vi.fn().mockResolvedValue({ budget: 4096 }),
   listModels: vi.fn(),
   testLLMEndpointInline: vi.fn(),
   runDiagnostics: vi.fn(),
@@ -50,8 +55,16 @@ describe('service-owned models', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    Element.prototype.hasPointerCapture ??= () => false;
+    Element.prototype.setPointerCapture ??= () => {};
+    Element.prototype.releasePointerCapture ??= () => {};
+    Element.prototype.scrollIntoView ??= () => {};
     vi.mocked(listLLMServices).mockResolvedValue([service]);
     vi.mocked(getLLMServiceApiKey).mockResolvedValue({ api_key: 'sk-plain-secret-key-12345' });
+    vi.mocked(listTaskModels).mockResolvedValue([
+      { task: 'agent', label: 'AI 对话', endpoint_id: 18 },
+    ]);
+    vi.mocked(setTaskModel).mockResolvedValue({ task: 'agent', label: 'AI 对话', endpoint_id: 19 });
   });
 
   it('adds a model inside one service and saves stable child IDs', async () => {
@@ -164,6 +177,75 @@ describe('service-owned models', () => {
     // Confirm removal
     fireEvent.click(screen.getByRole('button', { name: '确认移除' }));
     expect(screen.queryByDisplayValue('deepseek-v4-flash')).not.toBeInTheDocument();
+  });
+
+  it('places thinking preference inside 任务与偏好 and saves selected tier immediately', async () => {
+    render(<ApiKeySettingsModal open onClose={vi.fn()} />);
+    await screen.findByDisplayValue('deepseek-v4-flash');
+
+    // Thinking preference should no longer be inside the left provider sidebar
+    expect(screen.queryByRole('radiogroup', { name: '思考偏好' })).not.toBeInTheDocument();
+    expect(screen.queryByText('思考偏好')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '任务与偏好' }));
+
+    const group = await screen.findByRole('radiogroup', { name: '思考偏好' });
+    expect(group).toBeInTheDocument();
+    const offRadio = screen.getByRole('radio', { name: /关闭/ });
+    expect(offRadio).toHaveAttribute('aria-checked', 'true');
+
+    const deepRadio = screen.getByRole('radio', { name: /深度思考/ });
+    fireEvent.click(deepRadio);
+
+    await waitFor(() => expect(setThinkingMode).toHaveBeenCalledWith(4096));
+    expect(deepRadio).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('routes task models via custom warm dropdown and saves task assignments', async () => {
+    const secondModel = { ...model, id: 19, name: '高级模型', model: 'glm-5.3-flash' };
+    vi.mocked(listLLMServices).mockResolvedValue([{ ...service, models: [model, secondModel] }]);
+
+    render(<ApiKeySettingsModal open onClose={vi.fn()} />);
+    await screen.findByDisplayValue('deepseek-v4-flash');
+
+    fireEvent.click(screen.getByRole('button', { name: '任务与偏好' }));
+
+    const trigger = await screen.findByRole('combobox', { name: 'AI 对话' });
+    expect(trigger).toHaveTextContent('火山 / DeepSeek · deepseek-v4-flash');
+
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+
+    const nextOption = await screen.findByRole('option', { name: '火山 / 高级模型 · glm-5.3-flash' });
+    fireEvent.click(nextOption);
+
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'AI 对话' })).toHaveTextContent('火山 / 高级模型 · glm-5.3-flash'),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '保存任务分配' }));
+    await waitFor(() => expect(setTaskModel).toHaveBeenCalledWith('agent', 19));
+  });
+
+  it('closes an open dropdown on first Escape without closing the modal', async () => {
+    const onClose = vi.fn();
+    render(<ApiKeySettingsModal open onClose={onClose} />);
+    await screen.findByDisplayValue('deepseek-v4-flash');
+
+    fireEvent.click(screen.getByRole('button', { name: '任务与偏好' }));
+    const trigger = await screen.findByRole('combobox', { name: 'AI 对话' });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+
+    const listbox = await screen.findByRole('listbox');
+    expect(listbox).toBeInTheDocument();
+
+    fireEvent.keyDown(listbox, { key: 'Escape', code: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 

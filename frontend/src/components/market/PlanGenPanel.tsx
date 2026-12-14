@@ -11,7 +11,7 @@ import PlanResultView, { type PlanMeta } from '../homePage/genWizard/PlanResultV
 export type PlanGenPhase = 'idle' | 'running' | 'done' | 'error';
 
 /** 与一口气建书（GenWizardModal）同一档：建书后自动连续写前 N 章 */
-const AUTO_WRITE_COUNTS = [1, 2, 3, 4, 5] as const;
+const AUTO_WRITE_COUNTS = [0, 1, 2, 3, 4, 5] as const;
 
 interface Props {
   phase: PlanGenPhase;
@@ -30,6 +30,8 @@ interface Props {
   /** 建书后自动连续写前 N 章 */
   autoWriteCount?: number;
   onAutoWriteChange?: (count: number) => void;
+  /** 允许在确认建书前就地轻改规划字段（书名 / 冲突 / 人物 / 章节） */
+  onUpdateOutline?: (next: WizardOutline) => void;
   onEnter: () => void;
   onCancel: () => void;
   onRetry: () => void;
@@ -39,7 +41,7 @@ interface Props {
   onBackToEdit?: () => void;
 }
 
-export default function PlanGenPanel({ phase, chars, outline, entering, startedAt, meta, errorMessage, materials, autoWriteCount = 3, onAutoWriteChange, onEnter, onCancel, onRetry, onBackground, onBackToEdit }: Props) {
+export default function PlanGenPanel({ phase, chars, outline, entering, startedAt, meta, errorMessage, materials, autoWriteCount = 1, onAutoWriteChange, onUpdateOutline, onEnter, onCancel, onRetry, onBackground, onBackToEdit }: Props) {
   if (phase === 'idle') return null;
 
   if (phase === 'running') {
@@ -83,7 +85,7 @@ export default function PlanGenPanel({ phase, chars, outline, entering, startedA
         <h3>全书规划</h3>
         <p>核对规划后，再开始写作。生成中的任务可以转入后台。</p>
       </header>
-      <PlanResultView outline={outline} meta={meta} materials={materials} />
+      <PlanResultView outline={outline} meta={meta} materials={materials} onUpdateOutline={onUpdateOutline} />
       {/* 材料状态：扫榜此前把 planMats 只塞进建书请求，界面上一个字都不显示，
           和一口气的「已就绪 / 正在预生成」完全对不上。 */}
       <span className="hwz-foot-stat mk-plangen-mats">
@@ -95,7 +97,7 @@ export default function PlanGenPanel({ phase, chars, outline, entering, startedA
         ) : (
           <>
             <Loader2 size={13} className="spin" />
-            <span className="txt">正在预生成创作材料——你可以先看规划，确认时会自动等它完成</span>
+            <span className="txt">正在后台预生成创作材料——可随时点「进入写作页」，未完部分由服务端自动补齐</span>
           </>
         )}
       </span>
@@ -108,12 +110,12 @@ export default function PlanGenPanel({ phase, chars, outline, entering, startedA
                 key={count}
                 type="button"
                 aria-pressed={autoWriteCount === count}
-                aria-label={`写前${count}章`}
-                title={`建书后自动连续写作前 ${count} 章`}
+                aria-label={count === 0 ? '仅建书' : `写前${count}章`}
+                title={count === 0 ? '仅建书不代写正文，直接进第 1 章手动开写' : `建书后自动连续写作前 ${count} 章`}
                 disabled={entering}
                 onClick={() => onAutoWriteChange(count)}
               >
-                {count}章
+                {count === 0 ? '仅建书' : `${count}章`}
               </button>
             ))}
           </div>
@@ -125,7 +127,7 @@ export default function PlanGenPanel({ phase, chars, outline, entering, startedA
         )}
         <button className="hv2-cta mk2-sm" onClick={onEnter} disabled={entering}>
           {entering ? <Loader2 size={14} className="spin" /> : <BookOpen size={14} />}
-          进入写作页 →
+          {autoWriteCount === 0 ? '仅建书，进入写作页 →' : '进入写作页 →'}
         </button>
       </div>
     </div>

@@ -54,7 +54,7 @@
 .app-modal-panel :where(button, input, textarea, select, a):focus-visible { outline: 2px solid var(--popup-accent); outline-offset: 3px; }
 .app-modal-panel :where(button):disabled { cursor: not-allowed; }
 .popup-primary, .popup-secondary, .popup-danger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 8px 16px; border-radius: 9px; border: 1px solid transparent; font-size: 13px; font-weight: 500; line-height: 1.5; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; }
-.popup-primary { background: var(--popup-accent); color: #fff; }
+.popup-primary { background: var(--popup-accent); color: var(--c-brand-on, #fff); }
 .popup-primary:hover { background: var(--c-brand-brown-hover); }
 .popup-secondary { background: var(--c-surface); border-color: var(--c-border); color: var(--c-text-soft); }
 .popup-secondary:hover { background: var(--c-surface-soft); border-color: var(--c-border-strong); }
@@ -193,6 +193,8 @@
 .popup-book-tabs button[aria-pressed="true"] { color: var(--popup-accent); border-bottom-color: var(--popup-accent); }
 .app-modal-drawer { justify-content: flex-end; padding: 14px; }
 .app-modal-drawer .app-modal-panel { width: 440px; height: calc(100dvh - 28px); max-height: none; animation: popup-drawer-in 220ms var(--motion-out) both; }
+.app-modal-drawer .app-modal-panel.popup-entity { width: min(620px, calc(100vw - 32px)); border-radius: 14px; box-shadow: -12px 0 40px rgb(32 27 21 / 16%); }
+.app-modal-drawer .app-modal-panel.popup-entity .pm-grid2 { grid-template-columns: 1fr; }
 .app-modal-drawer .app-modal-panel.closing { animation: popup-drawer-out 180ms var(--motion-out) both; }
 .popup-history .popup-companion { border: 0; background: transparent; padding: 24px; }
 @keyframes popup-mask-in {

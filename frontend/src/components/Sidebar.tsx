@@ -1,4 +1,5 @@
-import { FlaskConical, Globe, KeyRound, LayoutDashboard, PenLine, TrendingUp } from 'lucide-react';
+import { FlaskConical, Globe, KeyRound, LayoutDashboard, Palette, PenLine, TrendingUp } from 'lucide-react';
+import { SKIN_OPTIONS, type Skin } from '../useSkin';
 
 // 全局侧边栏导航：所有页面共用同一份配置。
 export type SidebarKey = 'home' | 'write' | 'market' | 'world' | 'lab';
@@ -22,9 +23,11 @@ interface SidebarProps {
   active: SidebarKey;
   onChange: (key: SidebarKey) => void;
   onOpenApiKey: () => void;
+  skin?: Skin;
+  onSkinChange?: (skin: Skin) => void;
 }
 
-export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps) {
+export default function Sidebar({ active, onChange, onOpenApiKey, skin, onSkinChange }: SidebarProps) {
   const visibleActive = active;
 
   return (
@@ -81,6 +84,33 @@ export default function Sidebar({ active, onChange, onOpenApiKey }: SidebarProps
             />
             <p className="text-[11px] text-[var(--c-text-soft)] mt-1.5 font-normal">你管故事，细节我来记。</p>
           </div>
+
+          {onSkinChange && (
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-xs text-[var(--c-text-soft)]">
+              <span className="flex items-center gap-2.5">
+                <Palette size={15} />
+                界面皮肤
+              </span>
+              <span className="flex items-center gap-1.5">
+                {SKIN_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => onSkinChange(opt.value)}
+                    title={opt.label}
+                    aria-label={`切换到${opt.label}`}
+                    aria-pressed={skin === opt.value}
+                    className={`w-4 h-4 rounded-full border transition-transform ${
+                      skin === opt.value
+                        ? 'border-[var(--c-brand)] ring-2 ring-[var(--c-brand)]/35 scale-110'
+                        : 'border-[var(--c-border-strong)] hover:scale-105'
+                    }`}
+                    style={{ background: opt.preview }}
+                  />
+                ))}
+              </span>
+            </div>
+          )}
 
           <button
             onClick={onOpenApiKey}

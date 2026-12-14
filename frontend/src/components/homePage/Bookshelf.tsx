@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { DropdownMenu } from 'radix-ui';
 import '../shared/app-modal.css';
 import AppModal from '../shared/AppModal';
-import { Download, FileText, FileType, ImagePlus, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Download, FileText, FileType, Globe2, ImagePlus, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { type Story } from '../../lib/api';
 import { mangaThumbUrl } from '../../lib/api/manga';
 
@@ -29,7 +29,7 @@ function formatUpdated(iso: string | undefined): string {
   return `${d.toLocaleDateString('zh-CN')} 搁笔`;
 }
 
-type BookAction = 'edit' | 'export' | 'export-md' | 'export-txt' | 'delete' | 'cover';
+type BookAction = 'edit' | 'export' | 'export-md' | 'export-txt' | 'delete' | 'cover' | 'world';
 
 interface BookshelfProps {
   stories: Story[];
@@ -41,6 +41,7 @@ interface BookshelfProps {
   onExportMd: (s: Story) => void;
   onExportTxt: (s: Story) => void;
   onCover: (id: number) => void;
+  onWorld?: (s: Story) => void;
   exportingId: number | null;
 }
 
@@ -54,6 +55,7 @@ export function Bookshelf({
   onExportMd,
   onExportTxt,
   onCover,
+  onWorld,
   exportingId,
 }: BookshelfProps) {
   return (
@@ -65,6 +67,7 @@ export function Bookshelf({
           index={index}
           onClick={() => onSelect(s)}
           exporting={exportingId === s.id}
+          showWorld={Boolean(onWorld)}
           onAction={(kind) => {
             if (kind === 'edit') onEdit(s);
             if (kind === 'delete') onDelete(s.id);
@@ -72,6 +75,7 @@ export function Bookshelf({
             if (kind === 'export-md') onExportMd(s);
             if (kind === 'export-txt') onExportTxt(s);
             if (kind === 'cover') onCover(s.id);
+            if (kind === 'world' && onWorld) onWorld(s);
           }}
         />
       ))}
@@ -91,9 +95,10 @@ interface ManuscriptFileProps {
   onClick: () => void;
   onAction: (kind: BookAction) => void;
   exporting: boolean;
+  showWorld?: boolean;
 }
 
-function ManuscriptFile({ story, index, onClick, onAction, exporting }: ManuscriptFileProps) {
+function ManuscriptFile({ story, index, onClick, onAction, exporting, showWorld }: ManuscriptFileProps) {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
 
   return (
@@ -134,8 +139,13 @@ function ManuscriptFile({ story, index, onClick, onAction, exporting }: Manuscri
         </div>
       </button>
 
-      {/* 案卷工具条：封面 / 重命名 / 导出 / 删除 */}
+      {/* 案卷工具条：世界观 / 封面 / 重命名 / 导出 / 删除 */}
       <div className="wr2-tools">
+        {showWorld && (
+          <button className="wr2-tool edit" onClick={(e) => { e.stopPropagation(); onAction('world'); }} title="进入世界观与设定集" aria-label="进入世界观与设定集">
+            <Globe2 size={13} />
+          </button>
+        )}
         <button className="wr2-tool edit" onClick={(e) => { e.stopPropagation(); onAction('cover'); }} title="上传封面" aria-label="上传封面">
           <ImagePlus size={13} />
         </button>

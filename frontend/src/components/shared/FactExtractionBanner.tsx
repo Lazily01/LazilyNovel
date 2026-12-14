@@ -13,7 +13,13 @@ interface Task {
   message?: string;
 }
 
-export default function FactExtractionBanner({ storyId }: { storyId: number }) {
+export default function FactExtractionBanner({
+  storyId,
+  embedded = false,
+}: {
+  storyId: number;
+  embedded?: boolean;
+}) {
   const [task, setTask] = useState<Task | null>(null);
   const [hidden, setHidden] = useState(false);
   const wasProcessingRef = useRef(false);
@@ -60,7 +66,10 @@ export default function FactExtractionBanner({ storyId }: { storyId: number }) {
   const chapterText = chapterMatch ? ` · 第${chapterMatch[1]}章` : '';
 
   return (
-    <div className={`fe-banner${done ? ' fe-done' : ''}`} role="status">
+    <div
+      className={`fe-banner${embedded ? ' fe-banner--embedded' : ''}${done ? ' fe-done' : ''}`}
+      role="status"
+    >
       <span className="fe-ic">
         {done ? <CheckCircle2 size={13} /> : <Loader2 size={13} className="animate-spin" />}
       </span>

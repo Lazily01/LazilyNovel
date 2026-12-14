@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { BookOpenText } from 'lucide-react';
 import Sidebar, { type SidebarKey } from './components/Sidebar';
@@ -13,6 +13,7 @@ import ConfirmDialog from './components/ConfirmDialog';
 import UserMenu from './components/UserMenu';
 import ApiKeySettingsModal from './components/ApiKeySettingsModal';
 import WorkspaceHeader from './components/WorkspaceHeader';
+import FactExtractionBanner from './components/shared/FactExtractionBanner';
 import { createNextChapter, listChapters } from './lib/api';
 import { errorMessage } from './lib/errors';
 import { LS_KEYS, lsGetString, lsRemove, lsSetJSON, lsSetString } from './lib/persist';
@@ -22,6 +23,7 @@ import { useSkin } from './useSkin';
 import { useIsMobile } from './hooks/useIsMobile';
 import { getGraphStatus } from './lib/api/stories';
 import {
+  parseAnalysisStoryId,
   useStoryNavigation,
   type View,
 } from './hooks/useStoryNavigation';
@@ -29,9 +31,12 @@ import { useChapterCRUD } from './hooks/useChapterCRUD';
 import { useVolumeCRUD } from './hooks/useVolumeCRUD';
 import { useConfirmDialog } from './hooks/useConfirmDialog';
 
+const AnalysisDetail = lazy(() => import('./analysis/pages/AnalysisDetail'));
+
 // 首屏体积：建书向导与市场扫榜都是「点进去才用」的重模块，按需加载。
 // GenWizardModal 是具名导出，需手动映射成 default；MarketFlow 本身是默认导出。
 import { GenWizardModal } from './components/homePage/GenWizardModal';
+import { resetWizardPlanRun } from './components/homePage/genWizard/wizardPlanRun';
 import MarketFlow from './components/market/MarketFlow';
 import { getCreationProfile } from './components/homePage/genWizard/creationProfiles';
 import {
@@ -44,9 +49,9 @@ import {
 import { shouldWaitForPlanning } from './lib/plan/autoWrite';
 
 /** 加载占位（首屏 loading 与懒加载 Suspense 共用同一套「翻开手稿」风格） */
-function LoadingVeil() {
+function LoadingVeil({ embedded = false }: { embedded?: boolean }) {
   return (
-    <div className="h-screen flex items-center justify-center text-stone-500">
+    <div className={`${embedded ? 'flex-1 h-full' : 'h-screen'} flex items-center justify-center text-stone-500`}>
       <div className="flex flex-col items-center gap-3 animate-float-y">
         <div className="w-16 h-16 rounded-[1.35rem] bookmark-button flex items-center justify-center">
           <BookOpenText size={28} className="text-white" />
@@ -59,10 +64,29 @@ function LoadingVeil() {
 
 function App() {
   const isMobile = useIsMobile();
+  const location = useLocation();
   const routerNavigate = useNavigate();
 
   const nav = useStoryNavigation();
-  const [skin, setSkin] = useSkin(nav.view === 'write');
+  const analysisStoryId = parseAnalysisStoryId(location.pathname);
+  const openStoryChapter = useCallback((storyId: number, chapterNumber?: number) => {
+    if (nav.story?.id === storyId) {
+      if (chapterNumber != null && chapterNumber > 0) {
+        nav.selectChapterNumber(chapterNumber);
+        routerNavigate(`/story/${storyId}?chapter=${chapterNumber}`);
+      } else {
+        const ch = nav.currentChapter?.chapter_number;
+        routerNavigate(ch ? `/story/${storyId}?chapter=${ch}` : `/story/${storyId}`);
+      }
+      return;
+    }
+    routerNavigate(
+      chapterNumber != null && chapterNumber > 0
+        ? `/story/${storyId}?chapter=${chapterNumber}`
+        : `/story/${storyId}`,
+    );
+  }, [nav.story?.id, nav.currentChapter?.chapter_number, nav.selectChapterNumber, routerNavigate]);
+  const [skin, setSkin] = useSkin(true);
   const [skinMenuOpen, setSkinMenuOpen] = useState(false);
   const { confirm, setConfirm, clearConfirm } = useConfirmDialog();
   const [chapterNavOpen, setChapterNavOpen] = useState(true);
@@ -217,6 +241,7 @@ function App() {
     wordCount?: number;
     totalChapters?: number;
     platform?: string;
+    autoStart?: boolean;
   } | null>(null);
 
   // 关闭向导前记住配置：生成中关掉弹窗后，toast 的「回到进度」靠它原样重开
@@ -224,7 +249,7 @@ function App() {
     bookTitle?: string; protagonist?: string; goldenFinger?: string;
     marketContext?: string; marketDraftId?: number | null; resumeDraft?: boolean;
     interview?: Record<string, string>; openingHook?: string; viewpoint?: string;
-    wordCount?: number; totalChapters?: number; platform?: string } | null>(null);
+    wordCount?: number; totalChapters?: number; platform?: string; autoStart?: boolean } | null>(null);
 
   const handleOutlineConfirm = async (
     outline: WizardOutline,
@@ -243,6 +268,7 @@ function App() {
       total_chapters?: number;
       perspective?: string;
       auto_write_chapters?: number;
+      custom_style_constraint?: Record<string, unknown> | null;
     },
   ) => {
     const w = genWizard;
@@ -256,6 +282,7 @@ function App() {
     if (length === '短剧' || scriptOutline) {
       if (scriptStoryId == null) return;
       setGenWizard(null);
+      resetWizardPlanRun();
       const story = await getStory(scriptStoryId);
       lsSetJSON(LS_KEYS.pendingChatGen, {
         storyId: scriptStoryId,
@@ -276,6 +303,7 @@ function App() {
       // 一旦丢失（清缓存/换标签页/刷新），建书照常成功但快照永远卡在 pending。
       const wizardDraftId = lsGetString(LS_KEYS.genWizardDraftId);
       const draftId = wizardDraftId ? Number(wizardDraftId) : (w.marketDraftId ?? null);
+      const autoWriteCount = Math.min(5, Math.max(0, meta?.auto_write_chapters ?? 1));
 
       const res = await applyOutline({
         title: outline.title,
@@ -296,6 +324,8 @@ function App() {
         beats: materials?.beats ?? '',
         author_prompt: meta?.prompt || w.prompt,
         draft_id: draftId,
+        auto_write_chapters: autoWriteCount,
+        custom_style_constraint: meta?.custom_style_constraint ?? undefined,
       });
       createdId = res.story_id;
       const story = await getStory(createdId);
@@ -308,6 +338,7 @@ function App() {
       // 到这里才关弹窗：用户点完立刻关窗 + 只剩一个飘走的 toast，
       // 等待全程没有任何界面承载，才会觉得「点了没反应」。
       setGenWizard(null);
+      resetWizardPlanRun();
       // 作品落库与后台规划是两件事。任务登记失败时绝不能在空规划上直接自动写章；
       // 也不能把已建成的书显示为“建书失败”，诱使作者重复创建。
       const planningTrackable = res.planning_status === 'pending' && !!res.planning_task_id;
@@ -318,14 +349,24 @@ function App() {
         res.planning_task_id,
         outline,
       );
-      if (res.planning_status === 'completed' || planningTrackable) {
-        const autoWriteCount = Math.min(5, Math.max(1, meta?.auto_write_chapters ?? 1));
+      if (autoWriteCount > 0 && res.batch_write_task_id) {
+        lsSetJSON(LS_KEYS.pendingBatchWrite, {
+          storyId: createdId,
+          taskId: res.batch_write_task_id,
+          count: autoWriteCount,
+        });
+      } else if (autoWriteCount > 0 && (res.planning_status === 'completed' || planningTrackable)) {
         lsSetJSON(LS_KEYS.pendingChatGen, {
           storyId: createdId,
           message: autoWriteCount > 1
             ? `请连续写${autoWriteCount}章正文`
             : '请写第1章正文',
           ...(needWaitPlanning ? { planningTaskId: res.planning_task_id } : {}),
+        });
+      } else if (autoWriteCount === 0 && planningTrackable) {
+        lsSetJSON(LS_KEYS.pendingPlanning, {
+          storyId: createdId,
+          planningTaskId: res.planning_task_id,
         });
       }
       await nav.enterStory(story, 1);
@@ -341,6 +382,7 @@ function App() {
       if (createdId != null) {
         // 部分成功：书已经落库了。绝不能报「创建失败」——那会让用户重试出一本重复的书。
         setGenWizard(null);
+        resetWizardPlanRun();
         lsRemove(LS_KEYS.genWizardDraft);
         toast.error(`《${outline.title || '这本书'}》已经建好了，只是没能自动打开写作页`, {
           description: '它已经在你的书架里，点开就能继续写。',
@@ -376,6 +418,7 @@ function App() {
       totalChapters: profile.defaultChapters,
       platform: '番茄',
       resumeDraft: false,
+      autoStart: brief.autoStart ?? true,
     });
   }, []);
 
@@ -410,6 +453,7 @@ function App() {
         }
         marketContext={genWizard.marketContext}
         resumeDraft={genWizard.resumeDraft}
+        autoStart={genWizard.autoStart}
         onClose={() => {
           lastWizardRef.current = { ...genWizard, resumeDraft: true };
           setGenWizard(null);
@@ -434,6 +478,8 @@ function App() {
         } satisfies Record<View, SidebarKey>)[nav.view]}
         onChange={navigate}
         onOpenApiKey={() => setApiKeyModalOpen(true)}
+        skin={skin}
+        onSkinChange={setSkin}
       />
       {node}
     </div>
@@ -452,7 +498,11 @@ function App() {
           onSelectStory={nav.enterStory}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
-          onOpenGenWrite={(p) => setGenWizard(p)}
+          onOpenWorld={(storyId, tab) => nav.enterAnalysisDetail(storyId, tab)}
+          onOpenGenWrite={(p) => {
+            if (!p.resumeDraft) resetWizardPlanRun();
+            setGenWizard(p);
+          }}
           onPlanFromInterview={launchInterviewPlan}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
@@ -471,7 +521,11 @@ function App() {
           onSelectStory={nav.enterStory}
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
-          onOpenGenWrite={(p) => setGenWizard(p)}
+          onOpenWorld={(storyId, tab) => nav.enterAnalysisDetail(storyId, tab)}
+          onOpenGenWrite={(p) => {
+            if (!p.resumeDraft) resetWizardPlanRun();
+            setGenWizard(p);
+          }}
           onPlanFromInterview={launchInterviewPlan}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
@@ -489,7 +543,7 @@ function App() {
         <LabPage
           onOpenApiKey={() => setApiKeyModalOpen(true)}
           onNavigate={navigate}
-          onOpenWorldExp={(storyId, tab) => routerNavigate(`/world/${storyId}?tab=${tab}`)}
+          onOpenWorldExp={(storyId, tab) => nav.enterAnalysisDetail(storyId, tab)}
         />
         <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
         {confirmDialogNode}
@@ -531,6 +585,39 @@ function App() {
         {confirmDialogNode}
         <UserMenu />
       </>
+    );
+  }
+
+  // ─── Analysis detail：单作品世界观与设定集（嵌在主应用 Sidebar 壳右侧卡片区）──
+  if (nav.view === 'analysis-detail' && analysisStoryId != null) {
+    const lastChapter =
+      nav.story?.id === analysisStoryId
+        ? (nav.currentChapter?.chapter_number ?? null)
+        : null;
+    return shell(
+      <>
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col relative">
+          <FactExtractionBanner storyId={analysisStoryId} embedded />
+          <main className="flex-1 min-w-0 min-h-0 rounded-2xl border border-[var(--c-border)] bg-[var(--c-surface)] shadow-sm flex flex-col overflow-hidden">
+            <Suspense fallback={<LoadingVeil embedded />}>
+              <AnalysisDetail
+                key={analysisStoryId}
+                storyId={analysisStoryId}
+                onOpenApiKey={() => setApiKeyModalOpen(true)}
+                onOpenChapter={openStoryChapter}
+                onGoBookshelf={() => routerNavigate('/world')}
+                skin={skin}
+                onSkinChange={setSkin}
+                lastChapter={lastChapter}
+                embeddedInShell
+              />
+            </Suspense>
+          </main>
+        </div>
+        <ApiKeySettingsModal open={apiKeyModalOpen} onClose={() => setApiKeyModalOpen(false)} />
+        {confirmDialogNode}
+        <UserMenu />
+      </>,
     );
   }
 
@@ -594,7 +681,8 @@ function App() {
             }}
             onReorderChapters={ch.handleReorderChapters}
             onOpenApiKeySettings={() => setApiKeyModalOpen(true)}
-            onGoToSettingsPage={() => nav.story && nav.enterAnalysisDetail(nav.story.id)}
+            onGoToSettingsPage={() => nav.story && nav.enterAnalysisDetail(nav.story.id, 'analysis')}
+            onOpenWorld={(tab) => nav.story && nav.enterAnalysisDetail(nav.story.id, tab)}
             reloadSignal={editorReloadSignal}
             onChaptersChanged={async (info) => {
               // AI 对话通过工具写入新章节后，重新拉取章节列表刷新目录

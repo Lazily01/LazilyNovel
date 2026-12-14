@@ -90,7 +90,10 @@ export default function BookPreviewModal({
     return () => { loadRef.current += 1; };
   }, []);
 
+  const isCustomLocal = bookId.startsWith('custom-');
+
   const handleChaptersChange = (n: number) => {
+    if (isCustomLocal) return;
     if (n === chapters && book) return;
     void load(n, true);
   };
@@ -192,18 +195,20 @@ export default function BookPreviewModal({
           <div>
             <div className="mk2-labelrow" style={{ marginBottom: 12 }}>
               <div className="hwz-label" style={{ marginBottom: 0 }}>原文预览</div>
-              <div className="mk2-seg">
-                {CHAPTER_OPTIONS.map((n) => (
-                  <button
-                    key={n}
-                    onClick={() => handleChaptersChange(n)}
-                    disabled={switching || loading}
-                    className={chapters === n && book?.chapters.length === n ? 'on' : ''}
-                  >
-                    前{n}章
-                  </button>
-                ))}
-              </div>
+              {!isCustomLocal && (
+                <div className="mk2-seg">
+                  {CHAPTER_OPTIONS.map((n) => (
+                    <button
+                      key={n}
+                      onClick={() => handleChaptersChange(n)}
+                      disabled={switching || loading}
+                      className={chapters === n && book?.chapters.length === n ? 'on' : ''}
+                    >
+                      前{n}章
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {(loading || switching) && !book && (

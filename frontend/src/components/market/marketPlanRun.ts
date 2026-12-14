@@ -86,6 +86,11 @@ export function dismissPlanRun(): void {
   emit();
 }
 
+export function patchPlanOutline(nextOutline: WizardOutline): void {
+  if (!snapshot.outline && snapshot.phase === 'idle') return;
+  patch({ outline: nextOutline });
+}
+
 export interface StartPlanRunOptions {
   key: string;
   payload: GenOutlinePayload;
@@ -148,6 +153,7 @@ export async function startPlanRun(options: StartPlanRunOptions): Promise<void> 
           style: options.materialsStyle.style,
           style_pack_id: options.materialsStyle.stylePackId,
           outline: finalized.outline,
+          signal: ctrl.signal,
         })) {
           if (ctrl.signal.aborted) return;
           if (ev.event === 'done' && ev.data) {

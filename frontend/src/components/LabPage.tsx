@@ -12,12 +12,13 @@
  */
 import { useEffect, useState } from 'react';
 import {
-  ArrowRight, FlaskConical,
+  ArrowRight,
   LayoutGrid, MapPin, ScanText, type LucideIcon,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { listStories, type Story } from '../lib/api/stories';
 import { type SidebarKey } from './Sidebar';
+import AppModal from './shared/AppModal';
 import './lab-v2.css';
 
 interface Props {
@@ -66,7 +67,7 @@ export default function LabPage({ onOpenWorldExp }: Props) {
       desc: '作品大纲：规划结构对照写作进度，哪卷缺戏一眼看清。',
       meta: '卷级目标 · 章节节拍 · 伏笔埋收',
       icon: LayoutGrid,
-      ready: false,
+      ready: true,
       onClick: () => openWorldExp('chapmap'),
     },
     {
@@ -75,7 +76,7 @@ export default function LabPage({ onOpenWorldExp }: Props) {
       desc: '采样前中后章节，提取七维文风画像，续写不跑味。',
       meta: '语调 · 节奏 · 句式 · 避讳',
       icon: ScanText,
-      ready: false,
+      ready: true,
       onClick: () => openWorldExp('style'),
     },
     {
@@ -84,7 +85,7 @@ export default function LabPage({ onOpenWorldExp }: Props) {
       desc: '故事里出现过的地点场景，集中陈列，找「某地戏份」不再翻原文。',
       meta: '地点 · 场景词条',
       icon: MapPin,
-      ready: false,
+      ready: true,
       onClick: () => openWorldExp('scenes'),
     },
   ];
@@ -112,7 +113,7 @@ export default function LabPage({ onOpenWorldExp }: Props) {
                 </div>
                 <div className="lb2-status">
                   <i />
-                  {worldItems.length} 个实验中
+                  已转正 {worldItems.length} 项能力
                 </div>
               </header>
               <div className="lb2-rule" />
@@ -120,18 +121,20 @@ export default function LabPage({ onOpenWorldExp }: Props) {
               {/* 世界观实验 */}
               <section className="lb2-group">
                 <div className="lb2-group-head">
-                  <h2 className="lb2-group-name">世界观实验</h2>
-                  <span className="lb2-group-note">分析引擎的试验场 · 在世界观里打开</span>
+                  <h2 className="lb2-group-name">世界观能力转正</h2>
+                  <span className="lb2-group-note">已并入世界观「创作」栏目 · 也可从这里按书直达</span>
                 </div>
                 <div className="lb2-trays">
-                  {worldItems.map(({ key, name, desc, meta, icon: Icon, onClick }) => (
+                  {worldItems.map(({ key, name, desc, meta, icon: Icon, ready, onClick }) => (
                     <button key={key} className="lb2-tray" onClick={onClick}>
                       <div className="lb2-tray-head">
                         <span className="lb2-icon">
                           <Icon size={17} />
                         </span>
                         <span className="lb2-name">{name}</span>
-                        <span className="lb2-seal">实验</span>
+                        <span className={ready ? 'lb2-seal lb2-seal-ready' : 'lb2-seal'}>
+                          {ready ? '已并入世界观' : '实验'}
+                        </span>
                       </div>
                       <p className="lb2-desc">{desc}</p>
                       <div className="lb2-state">
@@ -157,33 +160,33 @@ export default function LabPage({ onOpenWorldExp }: Props) {
 
       {/* 世界观实验：多作品时选择哪一本 */}
       {pendingWorldTab && (
-        <div className="lb2-modal" onClick={() => setPendingWorldTab(null)}>
-          <div className="lb2-modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="lb2-modal-head">
-              <FlaskConical size={16} />
-              <span>选一部作品，打开世界观实验</span>
-            </div>
-            <div className="lb2-modal-list">
-              {stories.map((s) => (
-                <button
-                  key={s.id}
-                  className="lb2-modal-item"
-                  onClick={() => {
-                    const tab = pendingWorldTab;
-                    setPendingWorldTab(null);
-                    onOpenWorldExp(s.id, tab);
-                  }}
-                >
-                  <span className="lb2-modal-title">{s.title}</span>
-                  <span className="lb2-modal-meta">
-                    {s.chapter_count ?? 0} 章
-                    <ArrowRight size={12} />
-                  </span>
-                </button>
-              ))}
-            </div>
+        <AppModal
+          title="选一部作品"
+          description="选择一个世界观工作台打开此视角。"
+          onClose={() => setPendingWorldTab(null)}
+          size="sm"
+        >
+          <div className="lb2-modal-list px-6 py-4">
+            {stories.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className="lb2-modal-item"
+                onClick={() => {
+                  const tab = pendingWorldTab;
+                  setPendingWorldTab(null);
+                  onOpenWorldExp(s.id, tab);
+                }}
+              >
+                <span className="lb2-modal-title">{s.title}</span>
+                <span className="lb2-modal-meta">
+                  {s.chapter_count ?? 0} 章
+                  <ArrowRight size={12} />
+                </span>
+              </button>
+            ))}
           </div>
-        </div>
+        </AppModal>
       )}
     </div>
   );

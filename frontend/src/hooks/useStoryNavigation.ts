@@ -29,14 +29,58 @@ export type View =
   | 'market'
   | 'lab';
 
+const ANALYSIS_DETAIL_PREFIXES = new Set([
+  'world',
+  'overview',
+  'analysis',
+  'persons',
+  'graph',
+  'encyclopedia',
+  'hub',
+  'foreshadowing',
+  'conflicts',
+  'timeline',
+  'factions',
+  'chapmap',
+  'style',
+  'scenes',
+]);
+
+const TAB_SLUGS: Record<string, string> = {
+  overview: 'overview',
+  analysis: 'analysis',
+  persons: 'persons',
+  graph: 'graph',
+  encyclopedia: 'encyclopedia',
+  hub: 'hub',
+  foreshadowing: 'foreshadowing',
+  conflicts: 'conflicts',
+  timeline: 'timeline',
+  factions: 'factions',
+  chapmap: 'chapmap',
+  style: 'style',
+  scenes: 'scenes',
+};
+
+export function parseAnalysisStoryId(pathname: string): number | null {
+  const m = pathname.match(/^\/([a-z-]+)\/(\d+)$/);
+  if (!m || !ANALYSIS_DETAIL_PREFIXES.has(m[1])) return null;
+  return Number(m[2]);
+}
+
+function parseReadJumpStoryId(pathname: string): number | null {
+  const m = pathname.match(/^\/read\/(\d+)$/) ?? pathname.match(/^\/novel\/(\d+)\/reading$/);
+  return m ? Number(m[1]) : null;
+}
+
 function viewFromPath(pathname: string): View {
   if (pathname === '/') return 'home';
   if (pathname === '/write') return 'write-hub';
   if (pathname === '/lab') return 'lab';
   if (pathname === '/market') return 'market';
   if (pathname === '/world') return 'analysis';
-  if (pathname.startsWith('/world/')) return 'analysis-detail';
-  if (pathname.startsWith('/story/')) return 'write';
+  if (parseAnalysisStoryId(pathname) != null) return 'analysis-detail';
+  if (pathname.startsWith('/story/') || parseReadJumpStoryId(pathname) != null) return 'write';
   return 'home';
 }
 
@@ -79,7 +123,7 @@ export interface StoryNavigation {
   finishLoading: () => void;
   enterStory: (s: Story, chapterNumber?: number) => Promise<void>;
   goHome: () => void;
-  enterAnalysisDetail: (storyId: number) => void;
+  enterAnalysisDetail: (storyId: number, tab?: string) => void;
 }
 
 export function useStoryNavigation(): StoryNavigation {
@@ -226,13 +270,15 @@ export function useStoryNavigation(): StoryNavigation {
     withViewTransition(() => navigate('/'));
   }, [navigate]);
 
-  const enterAnalysisDetail = useCallback((storyId: number) => {
-    withViewTransition(() => navigate(`/world/${storyId}`));
+  const enterAnalysisDetail = useCallback((storyId: number, tab?: string) => {
+    const slug = (tab && TAB_SLUGS[tab]) || 'overview';
+    withViewTransition(() => navigate(`/${slug}/${storyId}`));
   }, [navigate]);
 
   // ── /story/:id 直达恢复（刷新/分享链接/旧 hash 链接） ──
   useEffect(() => {
     if (view !== 'write') return;
+    if (parseReadJumpStoryId(location.pathname) != null) return;
     if (routeStoryId == null) {
       navigate('/', { replace: true });
       return;
@@ -284,8 +330,18 @@ export function useStoryNavigation(): StoryNavigation {
   useEffect(() => {
     if (location.pathname.startsWith('/workflow/')) {
       navigate('/', { replace: true });
+      return;
     }
-  }, [location.pathname, navigate]);
+    const readId = parseReadJumpStoryId(location.pathname);
+    if (readId != null) {
+      const chParam = Number(searchParams.get('chapter') ?? 0);
+      if (story?.id === readId && loadedStoryIdRef.current === readId && chParam > 0) {
+        const idx = chaptersRef.current.findIndex((c) => c.chapter_number === chParam);
+        if (idx >= 0) setCurrentIdx(idx);
+      }
+      navigate(`/story/${readId}${location.search}`, { replace: true });
+    }
+  }, [location.pathname, location.search, navigate, searchParams, story?.id, setCurrentIdx]);
 
   // 非写作路由：结束 loading（写作路由由 enterStory 管理）
   useEffect(() => {

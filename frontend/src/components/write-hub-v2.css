@@ -20,7 +20,7 @@
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 .hv2-orb { position: absolute; border-radius: 50%; filter: blur(90px); pointer-events: none; z-index: 0; }
-.hv2-orb-a { width: 480px; height: 480px; background: rgb(134 239 172 / 0.14); top: -140px; right: 4%; animation: hv2-drift1 22s ease-in-out infinite alternate; }
+.hv2-orb-a { width: 480px; height: 480px; background: rgb(217 167 110 / 0.14); top: -140px; right: 4%; animation: hv2-drift1 22s ease-in-out infinite alternate; }
 .hv2-orb-b { width: 400px; height: 400px; background: rgb(253 230 190 / 0.4); bottom: -120px; left: 16%; animation: hv2-drift2 28s ease-in-out infinite alternate; }
 @keyframes hv2-drift1 { to { transform: translate(-70px, 60px) scale(1.12); } }
 @keyframes hv2-drift2 { to { transform: translate(90px, -50px) scale(0.92); } }
@@ -28,7 +28,7 @@
 .hv2-cta {
   display: inline-flex; align-items: center; gap: 9px; border: none; cursor: pointer;
   background: linear-gradient(150deg, var(--c-brand-hover), var(--c-brand));
-  color: #f0fdf4; font-size: 14px; font-weight: 600; padding: 12px 24px; border-radius: 12px;
+  color: var(--c-brand-on, #fdfcf7); font-size: 14px; font-weight: 600; padding: 12px 24px; border-radius: 12px;
   box-shadow: 0 8px 20px -8px rgb(138 90 50 / 0.4); position: relative; overflow: hidden;
   transition: transform 0.22s var(--hv2-ease), box-shadow 0.22s var(--hv2-ease);
 }
@@ -46,7 +46,7 @@
   transition: all 0.2s var(--hv2-ease);
 }
 .hv2-ghost:hover { color: var(--c-text); border-color: var(--c-border-strong); transform: translateY(-1px); }
-.hv2-c0 { background: linear-gradient(160deg, #14532d, #1c7a46); }
+.hv2-c0 { background: linear-gradient(160deg, #4b3621, #754a28); }
 .hv2-c1 { background: linear-gradient(160deg, #3f2d1d, #7c5330); }
 .hv2-c2 { background: linear-gradient(160deg, #1e2a44, #3d537e); }
 .hv2-c3 { background: linear-gradient(160deg, #4c1d24, #8a3a44); }
@@ -58,7 +58,7 @@
 
 /* ── 刊头 ── */
 .wr2-mast { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 26px 40px 18px; }
-.wr2-mast-kicker { font-size: 10.5px; font-weight: 700; letter-spacing: 0.3em; color: var(--hv2-amber); }
+.wr2-mast-kicker { font-size: 11px; font-weight: 700; letter-spacing: 0.3em; color: var(--hv2-amber); }
 .wr2-mast-title { margin-top: 6px; font-family: var(--font-display); font-size: 30px; font-weight: 900; letter-spacing: 0.06em; color: var(--c-text); }
 .wr2-mast-sub { margin-top: 5px; font-size: 12px; color: var(--c-text-mute); }
 .wr2-mast-r { display: flex; align-items: center; gap: 16px; padding-bottom: 4px; }
@@ -69,7 +69,7 @@
 
 /* ── 节标题（第X节 · 名称 · 细线收尾） ── */
 .wr2-cap { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 14px; }
-.wr2-cap .no { font-family: var(--font-display); font-size: 10.5px; font-weight: 900; letter-spacing: 0.22em; color: var(--hv2-amber); }
+.wr2-cap .no { font-family: var(--font-display); font-size: 11px; font-weight: 900; letter-spacing: 0.22em; color: var(--hv2-amber); }
 .wr2-cap .t { font-family: var(--font-display); font-size: 16px; font-weight: 900; color: var(--c-text); }
 .wr2-cap .meta { font-size: 11px; color: var(--c-text-mute); }
 .wr2-cap .ln { flex: 1; border-top: 1px solid var(--c-border); transform: translateY(-4px); }
@@ -147,7 +147,7 @@
 }
 .wr2-tags { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
 .wr2-tag { font-size: 11px; padding: 2px 7px; border: 1px solid var(--c-border); border-radius: 4px; color: var(--c-text-mute); background: var(--c-surface-soft); }
-.wr2-inkrow { margin-top: 10px; display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
+.wr2-inkrow { margin-top: 10px; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
 .wr2-inkrow b { font-weight: 700; color: var(--c-text-soft); }
 .wr2-inkrow .dot { color: var(--c-border-strong); }
 
@@ -155,7 +155,7 @@
 .wr2-tools {
   position: absolute; right: 12px; top: 12px; z-index: 6;
   display: flex; gap: 2px; padding: 4px;
-  background: rgb(255 255 255 / 0.97); border: 1px solid var(--c-border); border-radius: 10px;
+  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 10px;
   box-shadow: 0 2px 6px rgba(35, 33, 29, .05), 0 12px 26px -14px rgba(35, 33, 29, .28);
   opacity: 0; transform: translateY(3px); pointer-events: none;
   transition: opacity 0.15s var(--hv2-ease), transform 0.15s var(--hv2-ease);
@@ -172,13 +172,13 @@
 /* 语义色：封面/重命名=纸墨棕，导出=功能绿，删除=朱红 */
 .wr2-tool.edit:hover { background: var(--c-brand-brown-soft); color: var(--c-brand-brown); }
 .wr2-tool.export:hover { background: var(--c-brand-faint); color: var(--c-brand-hover); }
-.wr2-tool.danger:hover { background: #fef2f2; color: #b91c1c; }
+.wr2-tool.danger:hover { background: color-mix(in srgb, var(--c-danger) 12%, var(--c-surface)); color: var(--c-danger); }
 .wr2-tool:active { transform: scale(0.94); }
 .wr2-tool:focus-visible { outline: 2px solid var(--c-brand); outline-offset: 1px; }
 .wr2-tool:disabled { opacity: 0.4; cursor: default; }
 .wr2-menu {
   position: absolute; right: 0; top: calc(100% + 6px); z-index: 50; width: 158px; padding: 4px;
-  background: #fff; border: 1px solid var(--c-border); border-radius: 8px; box-shadow: var(--hv2-shadow-3);
+  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 8px; box-shadow: var(--hv2-shadow-3);
   animation: wr2-pop 0.16s var(--hv2-ease);
 }
 @keyframes wr2-pop { from { opacity: 0; transform: translateY(-4px); } }

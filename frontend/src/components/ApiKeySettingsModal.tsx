@@ -1,5 +1,6 @@
 /** Service connections own credentials; child endpoint IDs remain stable for task/chat routing. */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Select } from 'radix-ui';
 import {
   Activity,
   AlertTriangle,
@@ -99,6 +100,10 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
   const busyRef = useRef(busy);
   busyRef.current = busy;
   const taskDirty = useRef(false);
+  const selectEscapeEvent = useRef<KeyboardEvent | null>(null);
+  const markSelectEscape = (ev?: KeyboardEvent) => {
+    selectEscapeEvent.current = ev ?? null;
+  };
 
   const currentService = services.find((s) => s.id === selected);
   const isSavedKey = selected != null && (currentService?.has_api_key ?? true) && !keyEdited;
@@ -170,6 +175,13 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
     panel.current?.focus();
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (
+          e.defaultPrevented
+          || document.querySelector('.svc-select-content')
+          || selectEscapeEvent.current === e
+        ) {
+          return;
+        }
         e.preventDefault();
         if (confirmDialog) {
           setConfirmDialog(null);
@@ -567,7 +579,6 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
                 <button className="svc-add" disabled={busy || loading} onClick={() => select()}>
                   <Plus size={14} /> 添加服务
                 </button>
-                <ThinkingPreference />
               </div>
             )}
           </aside>
@@ -588,7 +599,7 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
                     });
                   }}
                 >
-                  {t === 'config' ? '服务与模型' : '任务分配'}
+                  {t === 'config' ? '服务与模型' : '任务与偏好'}
                 </button>
               ))}
             </nav>
@@ -596,6 +607,7 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
             {tab === 'tasks' ? (
               <TaskAssignments
                 endpoints={allText}
+                onSelectEscape={markSelectEscape}
                 onDirty={(v) => {
                   taskDirty.current = v;
                 }}
@@ -624,21 +636,18 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
                           placeholder="例如：火山方舟"
                         />
                       </label>
-                      <label>
-                        <span>服务类型</span>
-                        <select
-                          aria-label="服务类型"
+                      <div className="svc-field">
+                        <span className="svc-field-label" id="svc-kind-label">服务类型</span>
+                        <SvcSelect
+                          ariaLabel="服务类型"
+                          ariaLabelledBy="svc-kind-label"
                           value={draft.kind}
                           disabled={selected != null || busy}
-                          onChange={(e) => edit({ kind: e.target.value as LLMEndpointKind, models: [] })}
-                        >
-                          {Object.entries(kinds).map(([k, v]) => (
-                            <option key={k} value={k}>
-                              {v}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                          onEscapeClose={markSelectEscape}
+                          onValueChange={(v) => edit({ kind: v as LLMEndpointKind, models: [] })}
+                          options={Object.entries(kinds).map(([k, v]) => ({ value: k, label: v }))}
+                        />
+                      </div>
                       <label className="wide">
                         <span>服务地址 · Base URL</span>
                         <input
@@ -979,9 +988,81 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
   );
 }
 
-function ThinkingPreference() {
+interface SelectOption {
+  value: string;
+  label: string;
+}
+
+function SvcSelect({
+  id,
+  ariaLabel,
+  ariaLabelledBy,
+  value,
+  placeholder = '请选择',
+  disabled = false,
+  options,
+  onValueChange,
+  onEscapeClose,
+}: {
+  id?: string;
+  ariaLabel?: string;
+  ariaLabelledBy?: string;
+  value: string;
+  placeholder?: string;
+  disabled?: boolean;
+  options: SelectOption[];
+  onValueChange: (next: string) => void;
+  onEscapeClose?: (ev?: KeyboardEvent) => void;
+}) {
+  return (
+    <Select.Root value={value || undefined} disabled={disabled} onValueChange={onValueChange}>
+      <Select.Trigger
+        id={id}
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        className="svc-select-trigger"
+      >
+        <span className="svc-select-value">
+          <Select.Value placeholder={placeholder} />
+        </span>
+        <Select.Icon className="svc-select-icon">
+          <ChevronDown size={14} strokeWidth={1.8} />
+        </Select.Icon>
+      </Select.Trigger>
+      <Select.Portal>
+        <Select.Content
+          className="svc-select-content"
+          position="popper"
+          sideOffset={6}
+          align="start"
+          onEscapeKeyDown={(ev) => onEscapeClose?.(ev)}
+        >
+          <Select.Viewport className="svc-select-viewport">
+            {options.map((opt) => (
+              <Select.Item key={opt.value} value={opt.value} className="svc-select-item">
+                <Select.ItemText>{opt.label}</Select.ItemText>
+                <Select.ItemIndicator className="svc-select-check">
+                  <Check size={13} strokeWidth={2.2} />
+                </Select.ItemIndicator>
+              </Select.Item>
+            ))}
+          </Select.Viewport>
+        </Select.Content>
+      </Select.Portal>
+    </Select.Root>
+  );
+}
+
+const THINKING_OPTIONS: Array<{ value: number; title: string; hint: string }> = [
+  { value: 0, title: '关闭', hint: '速度最快' },
+  { value: 2048, title: '均衡', hint: '默认推荐' },
+  { value: 4096, title: '深度思考', hint: '复杂规划' },
+  { value: 8192, title: '最强推理', hint: '耗时较长' },
+];
+
+function ThinkingPreferenceSection() {
   const [value, setValue] = useState<number | null>(null);
-  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     getThinkingMode()
@@ -989,74 +1070,76 @@ function ThinkingPreference() {
       .catch(() => {});
   }, []);
 
-  const labels: Record<number, string> = {
-    0: '关闭',
-    2048: '均衡',
-    4096: '深度',
-    8192: '最强推理',
+  const choose = async (next: number) => {
+    if (saving || value === next) return;
+    const prev = value;
+    setValue(next);
+    setSaving(true);
+    try {
+      await setThinkingMode(next);
+      toast.success('思考偏好已保存');
+    } catch {
+      setValue(prev);
+      toast.error('思考偏好保存失败');
+    } finally {
+      setSaving(false);
+    }
   };
 
+  const isCustomBudget = value !== null && !THINKING_OPTIONS.some((o) => o.value === value);
+
   return (
-    <div className="svc-thinking-card">
-      <button
-        type="button"
-        className="svc-thinking-btn"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-expanded={open}
-      >
-        <span className="flex items-center gap-1.5 text-xs font-semibold text-stone-700">
-          <span>思考偏好</span>
-        </span>
-        <div className="flex items-center gap-1.5">
-          {value !== null && (
-            <span className="text-[11px] font-medium text-stone-500 bg-stone-100 border border-stone-200/60 px-1.5 py-0.5 rounded">
-              {labels[value] ?? '自定义'}
-            </span>
-          )}
-          <ChevronDown
-            size={13}
-            className={`text-stone-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
-          />
+    <section className="svc-think-section" aria-labelledby="svc-think-title">
+      <div className="svc-heading svc-think-head">
+        <div>
+          <div className="svc-think-title-row">
+            <h3 id="svc-think-title">全局思考偏好</h3>
+            <span className="svc-think-live">切换即生效</span>
+          </div>
+          <p>控制创作生成与记忆分析时的推理深度；不支持思考的模型会自动忽略。</p>
         </div>
-      </button>
-      {open && (
-        <div className="mt-2 animate-in fade-in duration-150">
-          <select
-            aria-label="思考偏好"
-            className="text-xs py-1.5 px-2 bg-white border border-stone-200 rounded-lg w-full text-stone-800 focus:border-emerald-500 shadow-2xs"
-            value={value ?? ''}
-            onChange={async (e) => {
-              const v = Number(e.target.value);
-              try {
-                await setThinkingMode(v);
-                setValue(v);
-                toast.success('思考偏好已保存');
-              } catch {
-                toast.error('思考偏好保存失败');
-              }
-            }}
-          >
-            <option value="" disabled>
-              选择偏好
-            </option>
-            <option value="0">关闭（速度最快）</option>
-            <option value="2048">均衡（默认）</option>
-            <option value="4096">深度思考</option>
-            <option value="8192">最强推理</option>
-          </select>
-        </div>
+      </div>
+
+      <div className="svc-think-grid" role="radiogroup" aria-label="思考偏好">
+        {THINKING_OPTIONS.map((opt) => {
+          const active = value === opt.value;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              disabled={saving}
+              onClick={() => void choose(opt.value)}
+              className={`svc-think-opt ${active ? 'active' : ''}`}
+            >
+              <span className="svc-think-opt-top">
+                <span className="svc-think-opt-title">{opt.title}</span>
+                {active && <Check size={13} strokeWidth={2.3} className="svc-think-opt-check" />}
+              </span>
+              <span className="svc-think-opt-hint">{opt.hint}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {isCustomBudget && (
+        <p className="svc-think-custom">当前为自定义预算（{value} tokens），点击上方任一档位可切换。</p>
       )}
-    </div>
+    </section>
   );
 }
 
 function TaskAssignments({
   endpoints,
   onDirty,
+  onSelectEscape,
 }: {
   endpoints: LLMService['models'];
   onDirty: (v: boolean) => void;
+  onSelectEscape?: (ev?: KeyboardEvent) => void;
 }) {
+  const baseId = useId();
   const [rows, setRows] = useState<TaskModel[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1103,7 +1186,7 @@ function TaskAssignments({
         <div className="svc-heading">
           <div>
             <h3>任务使用的模型</h3>
-            <p>分别选择，互不影响；首次使用列表中的第一个模型。</p>
+            <p>分别选择各创作阶段使用的文本模型，互不影响；默认跟随首个模型。</p>
           </div>
         </div>
         {loading ? (
@@ -1112,35 +1195,49 @@ function TaskAssignments({
             <span>正在加载任务配置…</span>
           </div>
         ) : (
-          rows.map((row) => (
-            <label className="svc-task-row" key={row.task}>
-              <span>{row.label}</span>
-              <select
-                disabled={saving}
-                value={row.endpoint_id ?? ''}
-                onChange={(e) => {
-                  setRows((r) => r.map((t) => (t.task === row.task ? { ...t, endpoint_id: Number(e.target.value) } : t)));
-                  onDirty(true);
-                }}
-              >
-                {!endpoints.length && <option value="">请先添加模型</option>}
-                {row.endpoint_id != null && !endpoints.some((e) => e.id === row.endpoint_id) && (
-                  <option value={row.endpoint_id}>原模型已不可用，请重新选择</option>
-                )}
-                {endpoints.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.service_name} / {e.name} · {e.model}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))
+          <div className="svc-task-list">
+            {rows.map((row) => {
+              const triggerId = `${baseId}-task-${row.task}`;
+              const hasOrphan = row.endpoint_id != null && !endpoints.some((e) => e.id === row.endpoint_id);
+              const options: SelectOption[] = [
+                ...(hasOrphan
+                  ? [{ value: String(row.endpoint_id), label: '原模型已不可用，请重新选择' }]
+                  : []),
+                ...endpoints.map((e) => ({
+                  value: String(e.id),
+                  label: `${e.service_name} / ${e.name} · ${e.model}`,
+                })),
+              ];
+              return (
+                <div className="svc-task-row" key={row.task}>
+                  <label htmlFor={triggerId}>{row.label}</label>
+                  <SvcSelect
+                    id={triggerId}
+                    ariaLabel={row.label}
+                    disabled={saving || !endpoints.length}
+                    placeholder="请先添加模型"
+                    value={row.endpoint_id != null ? String(row.endpoint_id) : ''}
+                    options={options}
+                    onEscapeClose={onSelectEscape}
+                    onValueChange={(v) => {
+                      setRows((r) =>
+                        r.map((t) => (t.task === row.task ? { ...t, endpoint_id: Number(v) } : t)),
+                      );
+                      onDirty(true);
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </div>
         )}
         {error && (
           <p className="svc-error" role="alert">
             {error}
           </p>
         )}
+
+        <ThinkingPreferenceSection />
       </div>
       <footer className="svc-footer">
         <small>切换对话模型不会更改这些任务的选择。</small>

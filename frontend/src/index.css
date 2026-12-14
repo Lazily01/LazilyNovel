@@ -106,6 +106,7 @@
   --popover-foreground: var(--c-text);
   --primary: var(--c-brand);
   --primary-foreground: #ffffff;
+  --c-brand-on: #fdfcf7;
   --secondary: var(--c-surface-soft);
   --secondary-foreground: var(--c-text);
   --muted: var(--c-surface-soft);
@@ -209,6 +210,15 @@
   --c-warning: #f59e0b;
   --c-info: #3b82f6;
 
+  /* 关系图谱矿物色（克制高对比，随三套皮肤自适应） */
+  --viz-kin: #8a5a32;
+  --viz-bond: #a64d4d;
+  --viz-hier: #9c6f38;
+  --viz-ally: #3f6b54;
+  --viz-foe: #a8383b;
+  --viz-neutral: #7a7165;
+  --viz-halo: rgb(138 90 50 / 0.14);
+
   /* 统一动效：只用于颜色、层级和短距离位移 */
   --motion-out: cubic-bezier(0.23, 1, 0.32, 1);
   --motion-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -276,12 +286,12 @@ h1, h2, h3, h4 {
 }
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(0, 0, 0, 0.12) transparent;
+  scrollbar-color: color-mix(in srgb, var(--c-text-mute) 35%, transparent) transparent;
 }
 
 ::selection {
-  background: rgba(138, 90, 50, 0.2);
-  color: #18181b;
+  background: color-mix(in srgb, var(--c-brand) 22%, transparent);
+  color: inherit;
 }
 
 /* ─────────────────────────────────────────────
@@ -290,7 +300,7 @@ h1, h2, h3, h4 {
 
 @utility surface {
   background: var(--c-surface);
-  border: 1px solid #f5f5f4;
+  border: 1px solid var(--c-border);
   border-radius: 14px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
 }
@@ -314,7 +324,7 @@ h1, h2, h3, h4 {
 
 @utility brand-button {
   background: var(--c-brand);
-  color: #fff;
+  color: var(--c-brand-on, #fff);
   border-radius: 8px;
   font-weight: 500;
   transition: background 140ms ease, box-shadow 140ms ease;
@@ -600,7 +610,7 @@ h1, h2, h3, h4 {
 /* 书签按钮：圆胶囊 + 暖色 + 轻微抬升 hover */
 @utility bookmark-button {
   background: var(--manuscript-bookmark);
-  color: #fff;
+  color: var(--c-brand-on, #fff);
   border-radius: 999px;
   padding: 0.5rem 1.1rem;
   font-weight: 500;
@@ -658,6 +668,18 @@ h1, h2, h3, h4 {
   --c-text: #3a2e1f;
   --c-text-soft: #6b5a44;
   --c-text-mute: #9c8a6a;
+  --c-brand-brown: #7d4e2d;
+  --c-brand-brown-hover: #633b20;
+  --c-brand-brown-soft: #e4d4b2;
+  --hv2-amber: #9a4a0c;
+  --hv2-amber-faint: #f3e2be;
+  --viz-kin: #7d4e2d;
+  --viz-bond: #984444;
+  --viz-hier: #8d612e;
+  --viz-ally: #356049;
+  --viz-foe: #9b3336;
+  --viz-neutral: #6b5a44;
+  --viz-halo: rgb(125 78 45 / 0.16);
   --skin-quote-border: #b08947;
   --skin-quote-bg: rgba(176, 137, 71, 0.08);
   --skin-code-bg: #e9dec3;
@@ -687,11 +709,23 @@ h1, h2, h3, h4 {
   --c-border-strong: #454032;
   --c-text: #e9e4d8;
   --c-text-soft: #a89e86;
-  --c-text-mute: #6b6557;
+  --c-text-mute: #968c78;
   --c-brand: #cfa46f;
   --c-brand-hover: #e0bb8f;
   --c-brand-soft: #3c3025;
   --c-brand-faint: #30291f;
+  --c-brand-brown: #cfa46f;
+  --c-brand-brown-hover: #e0bb8f;
+  --c-brand-brown-soft: #3c3025;
+  --hv2-amber: #e2a45c;
+  --hv2-amber-faint: #352a1d;
+  --viz-kin: #cfa46f;
+  --viz-bond: #d48989;
+  --viz-hier: #c99c62;
+  --viz-ally: #78b392;
+  --viz-foe: #de7878;
+  --viz-neutral: #968c78;
+  --viz-halo: rgb(207 164 111 / 0.18);
   --skin-quote-border: #cfa46f;
   --skin-quote-bg: rgba(207, 164, 111, 0.08);
   --skin-code-bg: #2c2821;
@@ -826,22 +860,35 @@ h1, h2, h3, h4 {
 :root[data-skin='dark'] .chat-bubble-ai {
   background-color: rgba(255, 255, 255, 0.07);
 }
+:root[data-skin='dark'] .hv2-orb-b {
+  opacity: 0.18;
+}
+:root[data-skin='dark'] .prose-write :is(h1, h2, h3, strong) {
+  color: var(--skin-text);
+}
+:root[data-skin='dark'] .prose-write code {
+  background: var(--c-surface-soft);
+  color: var(--c-brand-hover);
+}
+:root[data-skin='dark'] .prose-write hr {
+  border-top-color: var(--c-border-strong);
+}
 
 /* ─── 世界观「规划资产」Markdown 富排版（与向导材料同款） ─── */
 .pm-md { font-size: 12.5px; line-height: 1.9; color: var(--c-text-soft); }
 .pm-md h1 { font-size: 14px; font-weight: 800; margin: 4px 0 10px; color: var(--c-text); }
-.pm-md h2 { font-size: 12.5px; font-weight: 700; color: #b45309; margin: 12px 0 6px; padding-bottom: 4px; border-bottom: 1px solid #eadbc5; }
+.pm-md h2 { font-size: 12.5px; font-weight: 700; color: var(--hv2-amber, #b45309); margin: 12px 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--c-border); }
 .pm-md h3 { font-size: 12px; font-weight: 700; margin: 10px 0 4px; color: var(--c-text); }
 .pm-md ul { list-style: none; }
 .pm-md li { margin: 3px 0; position: relative; padding-left: 12px; }
-.pm-md li::before { content: ''; position: absolute; left: 1px; top: 11px; width: 4px; height: 4px; border-radius: 50%; background: #e8d5b5; }
+.pm-md li::before { content: ''; position: absolute; left: 1px; top: 11px; width: 4px; height: 4px; border-radius: 50%; background: var(--c-brand-soft); }
 .pm-md li b { color: var(--c-text); font-weight: 650; }
 .pm-md p { margin: 5px 0; }
 .pm-md table { border-collapse: collapse; width: 100%; font-size: 11.5px; margin: 8px 0; }
-.pm-md th { background: #faf4e8; color: var(--c-text); font-weight: 700; }
+.pm-md th { background: var(--c-surface-soft); color: var(--c-text); font-weight: 700; }
 .pm-md th, .pm-md td { border: 1px solid var(--c-border); padding: 6px 8px; text-align: left; }
-.pm-md tr:nth-child(even) td { background: #fdfbf6; }
-.pm-md blockquote { border: 1px solid #eadbc5; background: #fdf8ee; padding: 8px 12px; border-radius: 8px; font-size: 11.5px; margin: 6px 0; }
+.pm-md tr:nth-child(even) td { background: color-mix(in srgb, var(--c-surface-soft) 45%, var(--c-surface)); }
+.pm-md blockquote { border: 1px solid var(--c-border); background: var(--c-surface-soft); padding: 8px 12px; border-radius: 8px; font-size: 11.5px; margin: 6px 0; }
 
 /* ─────────────────────────────────────────────
    桌面端专用（产品明确不适配手机）
@@ -908,3 +955,93 @@ body {
 [data-sonner-toaster] .app-toast [data-description] { color: var(--c-text-soft); line-height: 1.7; }
 [data-sonner-toaster] .app-toast[data-type="success"] [data-icon] { color: #257857; }
 [data-sonner-toaster] .app-toast[data-type="error"] [data-icon] { color: #9d4238; }
+
+/* ── 羊皮纸 / 夜读黑皮肤下的 Tailwind 语义色自适应 ── */
+:root[data-skin='sepia'] {
+  --color-emerald-50: rgba(145, 96, 48, 0.10);
+  --color-emerald-100: rgba(145, 96, 48, 0.18);
+  --color-emerald-200: #dfd0b0;
+  --color-emerald-300: #cbb690;
+  --color-amber-50: rgba(180, 120, 32, 0.12);
+  --color-amber-100: rgba(180, 120, 32, 0.20);
+  --color-amber-200: #dfc38e;
+  --color-amber-300: #cca460;
+  --color-red-50: rgba(176, 62, 52, 0.10);
+  --color-red-100: rgba(176, 62, 52, 0.18);
+  --color-rose-50: rgba(176, 62, 74, 0.10);
+  --color-success-50: rgba(16, 150, 100, 0.10);
+  --color-success-100: rgba(16, 150, 100, 0.18);
+  --color-success-200: rgba(16, 150, 100, 0.30);
+}
+
+:root[data-skin='dark'] {
+  --c-brand-on: #1f1912;
+  --primary-foreground: #1f1912;
+  --sidebar-primary-foreground: #1f1912;
+  --color-emerald-50: rgba(207, 164, 111, 0.12);
+  --color-emerald-100: rgba(207, 164, 111, 0.20);
+  --color-emerald-200: #4d3f2f;
+  --color-emerald-300: #6b563f;
+  --color-emerald-400: #b98b5b;
+  --color-emerald-500: #8a5a32;
+  --color-emerald-600: #754a28;
+  --color-emerald-700: #dfbf95;
+  --color-emerald-800: #edd6b7;
+  --color-emerald-950: rgba(207, 164, 111, 0.16);
+  --color-amber-50: rgba(217, 155, 67, 0.14);
+  --color-amber-100: rgba(217, 155, 67, 0.22);
+  --color-amber-200: rgba(217, 155, 67, 0.34);
+  --color-amber-300: rgba(217, 155, 67, 0.48);
+  --color-amber-400: #e5aa52;
+  --color-amber-500: #d99b43;
+  --color-amber-600: #c78832;
+  --color-amber-700: #f0be6f;
+  --color-amber-800: #f5cd8c;
+  --color-amber-900: #fbe2b4;
+  --color-orange-50: rgba(230, 126, 69, 0.14);
+  --color-orange-100: rgba(230, 126, 69, 0.22);
+  --color-orange-300: rgba(230, 126, 69, 0.45);
+  --color-orange-400: #eb935e;
+  --color-orange-500: #e07d44;
+  --color-orange-700: #f3ab80;
+  --color-orange-800: #f7c2a0;
+  --color-orange-900: #fbd9c2;
+  --color-yellow-100: rgba(224, 184, 72, 0.22);
+  --color-yellow-300: rgba(224, 184, 72, 0.45);
+  --color-yellow-400: #e5c35c;
+  --color-yellow-500: #d4ad3c;
+  --color-yellow-700: #f0d27a;
+  --color-yellow-900: #fae8b0;
+  --color-red-50: rgba(217, 92, 82, 0.14);
+  --color-red-100: rgba(217, 92, 82, 0.22);
+  --color-red-200: rgba(217, 92, 82, 0.34);
+  --color-red-300: rgba(217, 92, 82, 0.48);
+  --color-red-400: #eb847b;
+  --color-red-500: #e26d63;
+  --color-red-600: #ee8980;
+  --color-red-700: #f3a199;
+  --color-red-800: #f8bfb9;
+  --color-red-900: #fcdad6;
+  --color-red-950: rgba(217, 92, 82, 0.18);
+  --color-rose-50: rgba(217, 92, 108, 0.14);
+  --color-rose-200: rgba(217, 92, 108, 0.34);
+  --color-rose-600: #ec8a96;
+  --color-rose-800: #f8bfc6;
+  --color-slate-100: rgba(180, 174, 165, 0.14);
+  --color-slate-300: rgba(180, 174, 165, 0.30);
+  --color-slate-700: #d1cbc1;
+  --color-slate-800: #e5e0d7;
+  --color-green-400: #4ade80;
+  --color-green-500: #22c55e;
+  --color-green-700: #86efac;
+  --color-success-50: rgba(16, 185, 129, 0.14);
+  --color-success-100: rgba(16, 185, 129, 0.22);
+  --color-success-200: rgba(16, 185, 129, 0.36);
+  --color-success-500: #10b981;
+  --color-success-600: #34d399;
+  --color-success-700: #6ee7b7;
+}
+:root[data-skin='dark'] *::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); }
+:root[data-skin='dark'] *::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.26); }
+:root[data-skin='dark'] [data-sonner-toaster] .app-toast[data-type="success"] [data-icon] { color: #34d399; }
+:root[data-skin='dark'] [data-sonner-toaster] .app-toast[data-type="error"] [data-icon] { color: #f3a199; }

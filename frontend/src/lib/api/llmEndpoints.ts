@@ -164,12 +164,12 @@ export interface ThinkingMode {
 
 /** 当前思考模式预算(0=关闭思考)。 */
 export function getThinkingMode(): Promise<ThinkingMode> {
-  return request('/api/llm-endpoints/thinking-mode');
+  return request('/api/users/me/llm-endpoints/thinking-mode');
 }
 
 /** 设置思考模式预算:0/1024/2048/4096/8192/16384。 */
 export function setThinkingMode(budget: number): Promise<ThinkingMode> {
-  return request('/api/llm-endpoints/thinking-mode', { method: 'PUT', body: { budget } });
+  return request('/api/users/me/llm-endpoints/thinking-mode', { method: 'PUT', body: { budget } });
 }
 
 /** 探测该端点的模型能力（能否关思考 / 单次最大输出 / 结构化等级…）并写回 capabilities。

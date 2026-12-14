@@ -4,52 +4,39 @@
    ────────────────────────────────────────────────────────────────── */
 
 :root {
-  --wb-bg: #f5f3ee;
-  --wb-surface: #fffefa;
-  --wb-surface-warm: #faf7f0;
-  --wb-surface-soft: #f2eee5;
-  --wb-border: #e4dfd5;
-  --wb-border-subtle: #ece7dc;
-  --wb-ink: #342f29;
-  --wb-ink-secondary: #6e665d;
-  --wb-ink-muted: #746c63;
-  --wb-brand-brown: #725039;
-  --wb-brand-brown-hover: #593e2b;
-  --wb-brand-warm-bg: #eee6db;
-  --wb-accent-green: #257857;
-  --wb-accent-green-soft: #eaf4ef;
+  --wb-bg: var(--c-bg);
+  --wb-surface: var(--c-surface);
+  --wb-surface-warm: var(--c-surface-soft);
+  --wb-surface-soft: var(--c-surface-soft);
+  --wb-border: var(--c-border);
+  --wb-border-subtle: var(--c-border);
+  --wb-ink: var(--c-text);
+  --wb-ink-secondary: var(--c-text-soft);
+  --wb-ink-muted: var(--c-text-mute);
+  --wb-brand-brown: var(--c-brand);
+  --wb-brand-brown-hover: var(--c-brand-hover);
+  --wb-brand-warm-bg: var(--c-brand-faint);
+  --wb-accent-green: var(--c-success);
+  --wb-accent-green-soft: var(--c-success-soft);
   --wb-accent-gold: #b87c28;
   --wb-accent-gold-soft: #fbf3e6;
   --wb-danger: #9d4238;
   --wb-danger-soft: #fbf0ee;
-  --wb-book-blue: #354e5e;
+  --wb-book-blue: var(--c-brand-hover);
   --wb-progress-green-end: #3ca77c;
   --wb-progress-brown-end: #996e51;
   --wb-shadow-sm: 0 1px 4px rgba(52, 47, 41, 0.05);
   --wb-shadow-md: 0 4px 16px rgba(52, 47, 41, 0.08);
-  --wb-font-serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", STSong, serif;
+  --wb-font-serif: var(--font-display);
 }
 
 :root[data-skin='sepia'] {
-  --wb-bg: #eadfc3;
-  --wb-surface: #f4ead2;
-  --wb-surface-warm: #e9dec3;
-  --wb-surface-soft: #e2d5b8;
-  --wb-border: #d9c9a3;
-  --wb-border-subtle: #dfd0ae;
-  --wb-ink: #3a2e1f;
-  --wb-ink-secondary: #6b5a44;
-  --wb-ink-muted: #8e7b5c;
-  --wb-brand-brown: #7d4e2d;
-  --wb-brand-brown-hover: #633b20;
-  --wb-brand-warm-bg: #e4d4b2;
-  --wb-accent-green: #257857;
+  --wb-accent-green: var(--c-success);
   --wb-accent-green-soft: #dfeadf;
   --wb-accent-gold: #a56f23;
   --wb-accent-gold-soft: #eadbbd;
   --wb-danger: #8f3f36;
   --wb-danger-soft: #edd5cf;
-  --wb-book-blue: #4e5f60;
   --wb-progress-green-end: #4b9471;
   --wb-progress-brown-end: #9b744f;
   --wb-shadow-sm: 0 1px 4px rgba(74, 55, 31, 0.07);
@@ -57,27 +44,14 @@
 }
 
 :root[data-skin='dark'] {
-  --wb-bg: #1a1712;
-  --wb-surface: #23201a;
-  --wb-surface-warm: #2c2821;
-  --wb-surface-soft: #302c25;
-  --wb-border: #35322a;
-  --wb-border-subtle: #302c25;
-  --wb-ink: #e9e4d8;
-  --wb-ink-secondary: #b4aa98;
-  --wb-ink-muted: #8b816f;
-  --wb-brand-brown: #d0a16e;
-  --wb-brand-brown-hover: #e2b887;
-  --wb-brand-warm-bg: #342a22;
   --wb-accent-green: #49c89b;
   --wb-accent-green-soft: #244b3d;
   --wb-accent-gold: #d5a25f;
   --wb-accent-gold-soft: #3a3022;
   --wb-danger: #ef8a7c;
   --wb-danger-soft: #3b2521;
-  --wb-book-blue: #638295;
   --wb-progress-green-end: #68d7ae;
-  --wb-progress-brown-end: #d0a16e;
+  --wb-progress-brown-end: var(--c-brand);
   --wb-shadow-sm: 0 1px 5px rgba(0, 0, 0, 0.24);
   --wb-shadow-md: 0 6px 20px rgba(0, 0, 0, 0.3);
 }
@@ -290,7 +264,7 @@
 }
 .wb-primary-btn {
   background: var(--wb-brand-brown);
-  color: #fff;
+  color: var(--c-brand-on, #fff);
   padding: 11px 22px;
   border-radius: 8px;
   font-size: 13px;
@@ -555,7 +529,7 @@
 }
 .wb-idea-submit-btn {
   background: var(--wb-brand-brown);
-  color: #fff;
+  color: var(--c-brand-on, #fff);
   border-radius: 6px;
   padding: 7px 14px;
   font-size: 12px;
@@ -660,7 +634,7 @@
   height: 42px;
   border-radius: 4px;
   background: var(--wb-brand-brown);
-  color: #fff;
+  color: var(--c-brand-on, #fff);
   display: grid;
   place-items: center;
   font-family: var(--wb-font-serif);
@@ -670,7 +644,7 @@
   flex-shrink: 0;
 }
 .wb-mini-book-badge.blue {
-  background: var(--wb-book-blue);
+  background: var(--wb-brand-brown-hover);
 }
 .wb-book-desc-group h3 {
   font-size: 13px;
@@ -974,7 +948,7 @@
 }
 .wb-side-action-btn.primary {
   background: var(--wb-brand-brown);
-  color: #fff;
+  color: var(--c-brand-on, #fff);
   border-color: var(--wb-brand-brown);
 }
 .wb-side-action-btn.primary:hover {
@@ -1246,7 +1220,7 @@
   gap: 9px;
   margin: 0 2px 9px;
   color: var(--wb-ink-muted);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 650;
   letter-spacing: .08em;
 }
@@ -1293,13 +1267,13 @@
   font-size: 12.5px;
   font-weight: 650;
 }
-.wb-task-activity-time { margin-left: auto; color: var(--wb-ink-faint); font-size: 10px; white-space: nowrap; }
-.wb-task-activity-desc { margin: 5px 0 0; color: var(--wb-ink-muted); font-size: 10.5px; line-height: 1.6; }
+.wb-task-activity-time { margin-left: auto; color: var(--wb-ink-faint); font-size: 11px; white-space: nowrap; }
+.wb-task-activity-desc { margin: 5px 0 0; color: var(--wb-ink-muted); font-size: 11px; line-height: 1.6; }
 .wb-task-progress { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .wb-task-progress-track { height: 4px; flex: 1; overflow: hidden; border-radius: 999px; background: var(--wb-border-subtle); }
 .wb-task-progress-fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--wb-accent-green), var(--wb-progress-green-end)); }
 .wb-task-progress-fill.brown { background: linear-gradient(90deg, var(--wb-brand-brown), var(--wb-progress-brown-end)); }
-.wb-task-progress-value { color: var(--wb-brand-brown); font-size: 9.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.wb-task-progress-value { color: var(--wb-brand-brown); font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .wb-task-activity-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 7px; }
 .wb-task-tag {
   display: inline-flex;
@@ -1307,13 +1281,13 @@
   min-height: 21px;
   padding: 0 8px;
   border-radius: 999px;
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 550;
 }
 .wb-task-tag.live { background: var(--wb-accent-green-soft); color: var(--wb-accent-green); }
 .wb-task-tag.wait { background: var(--wb-accent-gold-soft); color: var(--wb-accent-gold); }
 .wb-task-tag.done { background: var(--wb-surface-soft); color: var(--wb-ink-muted); }
-.wb-task-eta { color: var(--wb-ink-faint); font-size: 9.5px; }
+.wb-task-eta { color: var(--wb-ink-faint); font-size: 11px; }
 .wb-task-action {
   align-self: center;
   min-height: 30px;
@@ -1322,7 +1296,7 @@
   border-radius: 8px;
   background: var(--wb-surface);
   color: var(--wb-ink-secondary);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 550;
   white-space: nowrap;
   cursor: pointer;
@@ -1340,7 +1314,7 @@
   border-top: 1px solid var(--wb-border);
   background: var(--wb-surface-soft);
   color: var(--wb-ink-faint);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 @media (max-width: 680px) {

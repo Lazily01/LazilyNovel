@@ -9,14 +9,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   listStories,
+  createStory,
   updateStory,
   deleteStory,
   exportStory,
   exportStoryAsMarkdown,
   exportStoryAsTxt,
   uploadStoryCover,
+  type CreateStoryPayload,
   type Story,
 } from '../lib/api';
+import { LS_KEYS, lsSetJSON } from '../lib/persist';
 import type { InterviewBrief } from '../lib/plan/interviewBrief';
 import NewStoryDialog from '../components/NewStoryDialog';
 import ImportNovelDialog from '../components/ImportNovelDialog';
@@ -56,6 +59,25 @@ export function useStoryShelf(
       onPlanFromInterview(brief);
     },
     [onPlanFromInterview],
+  );
+
+  const handleDirectCreate = useCallback(
+    async (payload: CreateStoryPayload) => {
+      const created = await createStory(payload);
+      if (created.planning_task_id) {
+        lsSetJSON(LS_KEYS.pendingPlanning, {
+          storyId: created.id,
+          planningTaskId: created.planning_task_id,
+        });
+      }
+      setStories((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
+      setShowNew(null);
+      toast.success(`《${created.title}》已建好`, {
+        description: '已进入第 1 章写作页；可直接手写，也可随时让懒懒在右侧陪写。',
+      });
+      onSelectStory(created);
+    },
+    [onSelectStory],
   );
 
   useEffect(() => {
@@ -169,6 +191,7 @@ export function useStoryShelf(
         lengthType={showNew === 'short' ? 'short' : 'long'}
         onClose={() => setShowNew(null)}
         onPlan={handlePlan}
+        onDirectCreate={handleDirectCreate}
       />
       <ImportNovelDialog
         open={showImportNovel}

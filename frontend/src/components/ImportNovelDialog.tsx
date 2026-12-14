@@ -9,6 +9,7 @@ import { errorMessage } from '../lib/errors';
 import { importNovelFile, importNovelText, uploadStoryCover } from '../lib/api/stories';
 import { generateOutline, parseOutlineText, parseBibleText } from '../lib/api/outlines';
 import type { Story } from '../lib/api';
+import { GENRES } from '../storyMeta';
 import AppModal from './shared/AppModal';
 import ModalStepTransition from './shared/ModalStepTransition';
 import PandaCompanion, { PopupSteps } from './shared/PandaCompanion';
@@ -19,7 +20,6 @@ interface Props {
   onImported: (story: Story) => void;
 }
 
-const GENRE_OPTIONS = ['玄幻', '都市', '科幻', '历史', '武侠', '仙侠', '悬疑', '言情', '奇幻', '其他'];
 const MAX_IMPORT_CHARS = 10_000_000; // 1000万字
 
 interface BookMeta {
@@ -306,7 +306,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
       toast.success(`导入成功，已整理为 ${volumeSummary}${result.chapter_count} 章`, {
         description: result.graph_building
           ? '作品记忆正在后台同步，完成后可在「世界观」页查看角色与伏笔'
-          : '未同步作品记忆：随时可去左侧「世界观」页 → 同步记忆 → 同步整部作品',
+          : '未同步作品记忆：随时可去「世界观 → 记忆同步」一键分析全书',
       });
       // 把返回结果包装成 Story 对象回调
       onImported({
@@ -487,7 +487,7 @@ export default function ImportNovelDialog({ open, onClose, onImported }: Props) 
           <div>
             <label className="block text-sm font-medium text-stone-600 mb-1.5">类型</label>
             <div className="flex flex-wrap gap-2">
-              {GENRE_OPTIONS.map((g) => (
+              {GENRES.map((g) => (
                 <button
                   key={g}
                   onClick={() => setGenre(genre === g ? '' : g)}

@@ -16,11 +16,14 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  FileText,
   Flame,
   History,
+  Pencil,
   RefreshCw,
   ShieldCheck,
   TriangleAlert,
+  X,
 } from 'lucide-react';
 import { type SidebarKey } from '../Sidebar';
 import { authStore } from '../../lib/auth/authStore';
@@ -52,6 +55,7 @@ import PlanGenPanel, { type PlanGenPhase } from './PlanGenPanel';
 import {
   getPlanRun,
   hydratePlanRun,
+  patchPlanOutline,
   planRunKey,
   resetPlanRun,
   startPlanRun,
@@ -61,6 +65,7 @@ import type { WizardOutline } from '../homePage/genWizard/types';
 import { finalizeBible } from '../../lib/plan/bible';
 import { HonestProgress, SkeletonCandidates, Spinner } from './loading';
 import BookPreviewModal from './BookPreviewModal';
+import CustomDissectModal from './CustomDissectModal';
 import '../home/v2/home-v2.css';
 import './market-v2.css';
 
@@ -668,6 +673,7 @@ function RankStep({
   const [loading, setLoading] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [preview, setPreview] = useState<RankBook | null>(null);
+  const [customDissectOpen, setCustomDissectOpen] = useState(false);
   const scanVersion = useRef(0);
   useEffect(() => () => { scanVersion.current += 1; }, []);
   const timeSupported = platform === 'qimao' || (platform === 'qidian' && type === 'hot');
@@ -815,6 +821,14 @@ function RankStep({
           >
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
             刷新当前榜
+          </button>
+          <button
+            type="button"
+            onClick={() => setCustomDissectOpen(true)}
+            className="hv2-ghost mk2-sm"
+          >
+            <FileText size={13} />
+            指定书号 / 贴正文拆
           </button>
           <button
             onClick={() => topBook && setPreview(topBook)}
@@ -1076,6 +1090,18 @@ function RankStep({
           onBenchmark={(book) => {
             setPreview(null);
             onBenchmark(book);
+          }}
+        />
+      )}
+
+      {/* 榜外自由拆解弹窗：支持书号/URL抓取或贴入本地竞品开篇直接送入解剖台 */}
+      {customDissectOpen && (
+        <CustomDissectModal
+          initialPlatform={platform}
+          onClose={() => setCustomDissectOpen(false)}
+          onBenchmark={(customBook) => {
+            setCustomDissectOpen(false);
+            onBenchmark(customBook);
           }}
         />
       )}
@@ -1573,8 +1599,15 @@ function CandidatesStep({
     return () => { alive = false; };
   }, []);
   const [entering, setEntering] = useState(false);
-  /** 建书后自动连续写前 N 章：一口气建书有这组选择，扫榜此前写死只写第 1 章 */
-  const [planAutoWriteCount, setPlanAutoWriteCount] = useState(3);
+  /** 建书后自动连续写前 N 章：0=仅建书，默认先写第 1 章试写，可一键选 2-5 章 */
+  const [planAutoWriteCount, setPlanAutoWriteCount] = useState(1);
+  // 清样确认单就地微调状态
+  const [editingCandidate, setEditingCandidate] = useState(false);
+  const [candDraft, setCandDraft] = useState<Candidate | null>(null);
+  useEffect(() => {
+    setEditingCandidate(false);
+    setCandDraft(null);
+  }, [selected, planPhase]);
   // 候选异步到位后：参数跟随首个候选初始化/重算（手动改过的字段保留）
   useEffect(() => {
     if (!candidates?.length) return;
@@ -1780,15 +1813,21 @@ function CandidatesStep({
         // 此前是前端拿到 story_id 后再发 PATCH，依赖 draftId 变量存活 ——
         // 中途刷新/切页就会丢掉，快照永远卡 pending。
         draft_id: draftId,
+        auto_write_chapters: planAutoWriteCount,
       });
       const { story_id } = result;
       const planningTaskId = result.planning_task_id;
       const planningReady = result.planning_status === 'completed';
       const planningPending = result.planning_status === 'pending' && !!planningTaskId;
       localStorage.removeItem('lazilynovel.marketDraft');
-      // 与一句话向导同一冷启动：进写作页自动打开 AI 对话写第 1 章
-      // pending 交由写作页按 planningTaskId 等任务完成；failed/无任务 id 不盲写。
-      if (planningReady || planningPending) {
+      // 与一句话向导同一冷启动：优先交由后端 TaskManager 后台连写；无 batch_write_task_id 时兜底对话助手
+      if (planAutoWriteCount > 0 && result.batch_write_task_id) {
+        lsSetJSON(LS_KEYS.pendingBatchWrite, {
+          storyId: story_id,
+          taskId: result.batch_write_task_id,
+          count: planAutoWriteCount,
+        });
+      } else if (planAutoWriteCount > 0 && (planningReady || planningPending)) {
         // 拍板页已经生成过完整规划（planOutline 里有第 1 章章纲）时，首章写作
         // 不依赖后台的「补全后续卷章纲」——那任务是给第 13 章以后铺路的。
         // 挂着 planningTaskId 会让写作页干等一个和本章无关的长任务。
@@ -1800,6 +1839,8 @@ function CandidatesStep({
             : '请写第1章正文',
           ...(needWaitPlanning ? { planningTaskId } : {}),
         });
+      } else if (planAutoWriteCount === 0 && planningPending) {
+        lsSetJSON(LS_KEYS.pendingPlanning, { storyId: story_id, planningTaskId });
       }
       toast.dismiss(loadingId);
       if (!planningReady && !planningPending) {
@@ -1939,32 +1980,139 @@ function CandidatesStep({
                 <div className="mk2-confirm">
                   <div className="mk2-confirm-head">
                     <span className="mk2-confirm-t">清样确认单 · {candidates[selected].title}</span>
-                    <span className="mk2-confirm-sub">看一眼完整设定，确认后直接生成全书规划</span>
-                  </div>
-                  <div className="mk2-confirm-grid">
-                    <div className="mk2-confirm-item">
-                      <span className="k">一句话钩子</span>
-                      <p>{candidates[selected].hook}</p>
-                    </div>
-                    <div className="mk2-confirm-item">
-                      <span className="k">主角反差</span>
-                      <p>{candidates[selected].hero}</p>
-                    </div>
-                    <div className="mk2-confirm-item">
-                      <span className="k">金手指·机制 / 限制 / 代价</span>
-                      <p>{candidates[selected].golden_finger}</p>
-                    </div>
-                    <div className="mk2-confirm-item">
-                      <span className="k">关键人物</span>
-                      <p>{candidates[selected].supporting}</p>
+                    <div className="flex items-center gap-2">
+                      <span className="mk2-confirm-sub">看一眼完整设定，确认后直接生成全书规划</span>
+                      {!editingCandidate && (
+                        <button
+                          type="button"
+                          className="hwz-inline-edit-btn"
+                          onClick={() => {
+                            setCandDraft({ ...candidates[selected], chapters: [...candidates[selected].chapters] });
+                            setEditingCandidate(true);
+                          }}
+                        >
+                          <Pencil size={11} /> 微调清样
+                        </button>
+                      )}
                     </div>
                   </div>
-                  <div className="mk2-confirm-chs">
-                    <span className="k">前 3 章钩子</span>
-                    {candidates[selected].chapters.map((ch, j) => (
-                      <p key={j}><b>第{j + 1}章</b> {ch}</p>
-                    ))}
-                  </div>
+                  {editingCandidate && candDraft ? (
+                    <div className="hwz-inline-editor mt-2 mb-3">
+                      <input
+                        type="text"
+                        value={candDraft.title}
+                        onChange={(e) => setCandDraft({ ...candDraft, title: e.target.value })}
+                        aria-label="清样书名"
+                        placeholder="书名"
+                      />
+                      <input
+                        type="text"
+                        value={candDraft.hook}
+                        onChange={(e) => setCandDraft({ ...candDraft, hook: e.target.value })}
+                        aria-label="一句话钩子"
+                        placeholder="一句话钩子"
+                      />
+                      <input
+                        type="text"
+                        value={candDraft.hero}
+                        onChange={(e) => setCandDraft({ ...candDraft, hero: e.target.value })}
+                        aria-label="主角反差"
+                        placeholder="主角反差"
+                      />
+                      <input
+                        type="text"
+                        value={candDraft.golden_finger}
+                        onChange={(e) => setCandDraft({ ...candDraft, golden_finger: e.target.value })}
+                        aria-label="金手指设定"
+                        placeholder="金手指·机制/限制/代价"
+                      />
+                      <input
+                        type="text"
+                        value={candDraft.supporting}
+                        onChange={(e) => setCandDraft({ ...candDraft, supporting: e.target.value })}
+                        aria-label="关键人物"
+                        placeholder="关键人物"
+                      />
+                      {candDraft.chapters.map((ch, idx) => (
+                        <input
+                          key={idx}
+                          type="text"
+                          value={ch}
+                          onChange={(e) => {
+                            const nextChs = [...candDraft.chapters];
+                            nextChs[idx] = e.target.value;
+                            setCandDraft({ ...candDraft, chapters: nextChs });
+                          }}
+                          aria-label={`清样第${idx + 1}章钩子`}
+                          placeholder={`第${idx + 1}章钩子`}
+                        />
+                      ))}
+                      <div className="hwz-inline-actions">
+                        <button
+                          type="button"
+                          className="save"
+                          onClick={() => {
+                            if (!candidates) return;
+                            const nextList = candidates.map((item, i) => (i === selected ? candDraft : item));
+                            setCandidates(nextList);
+                            setEditingCandidate(false);
+                            setCandDraft(null);
+                            try {
+                              localStorage.setItem('lazilynovel.marketDraft', JSON.stringify({
+                                status: 'candidates',
+                                title: book.title,
+                                book,
+                                dissection,
+                                candidates: nextList,
+                                draftId,
+                                selected,
+                                planParams,
+                              }));
+                            } catch { /* ignore */ }
+                            toast.success('清样设定已更新，生成全书规划时将严格按修改后设定执行');
+                          }}
+                        >
+                          <Check size={11} /> 保存清样修改
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCandidate(false);
+                            setCandDraft(null);
+                          }}
+                        >
+                          <X size={11} /> 取消
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="mk2-confirm-grid">
+                        <div className="mk2-confirm-item">
+                          <span className="k">一句话钩子</span>
+                          <p>{candidates[selected].hook}</p>
+                        </div>
+                        <div className="mk2-confirm-item">
+                          <span className="k">主角反差</span>
+                          <p>{candidates[selected].hero}</p>
+                        </div>
+                        <div className="mk2-confirm-item">
+                          <span className="k">金手指·机制 / 限制 / 代价</span>
+                          <p>{candidates[selected].golden_finger}</p>
+                        </div>
+                        <div className="mk2-confirm-item">
+                          <span className="k">关键人物</span>
+                          <p>{candidates[selected].supporting}</p>
+                        </div>
+                      </div>
+                      <div className="mk2-confirm-chs">
+                        <span className="k">前 3 章钩子</span>
+                        {candidates[selected].chapters.map((ch, j) => (
+                          <p key={j}><b>第{j + 1}章</b> {ch}</p>
+                        ))}
+                      </div>
+                    </>
+                  )}
                   {/* 方案B：规划参数条（推荐制，Popover 微调）——改参数不影响已拍板的设定 */}
                   <PlanParamsBar
                     params={planParams}
@@ -2012,6 +2160,22 @@ function CandidatesStep({
                   materials={planMats}
                   autoWriteCount={planAutoWriteCount}
                   onAutoWriteChange={setPlanAutoWriteCount}
+                  onUpdateOutline={(next) => {
+                    patchPlanOutline(next);
+                    try {
+                      localStorage.setItem('lazilynovel.marketDraft', JSON.stringify({
+                        status: 'candidates',
+                        title: book.title,
+                        book,
+                        dissection,
+                        candidates,
+                        draftId,
+                        selected,
+                        planParams,
+                        planOutline: next,
+                      }));
+                    } catch { /* ignore */ }
+                  }}
                   onEnter={handleEnterStory}
                   onCancel={() => resetPlanRun()}
                   onRetry={() => void handleGeneratePlan()}

@@ -17,6 +17,8 @@ export const LS_KEYS = {
   pendingChatGen: 'lazilynovel.pendingChatGen',
   /** 填表建书后待展示的后台规划任务（该入口不自动开写，只展示进度） */
   pendingPlanning: 'lazilynovel.pendingPlanning',
+  /** 建书后由服务端 TaskManager 驱动的后台连写前 N 章任务 */
+  pendingBatchWrite: 'lazilynovel.pendingBatchWrite',
   /** 市场拆解草稿（拆解中 / 待拍板 / 候选已生成待建书） */
   marketDraft: 'lazilynovel.marketDraft',
   /** 建书向导草稿（表单值 + 大纲 / 短剧骨架） */

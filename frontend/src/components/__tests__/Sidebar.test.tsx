@@ -21,4 +21,20 @@ describe('Sidebar product focus', () => {
     fireEvent.click(screen.getAllByRole('button', { name: '世界观' })[0]);
     expect(onChange).toHaveBeenCalledWith('world');
   });
+
+  it('switches global skin cleanly when skin switcher callback is provided', () => {
+    const onSkinChange = vi.fn();
+    render(
+      <Sidebar
+        active="home"
+        onChange={vi.fn()}
+        onOpenApiKey={vi.fn()}
+        skin="light"
+        onSkinChange={onSkinChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '切换到夜读黑' }));
+    expect(onSkinChange).toHaveBeenCalledWith('dark');
+  });
 });

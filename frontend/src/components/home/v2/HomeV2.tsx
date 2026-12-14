@@ -19,11 +19,11 @@ import {
 import { toast } from 'sonner';
 import { fetchDashboardStats, type Story, type DashboardStats } from '../../../lib/api';
 import { listChapters, type Chapter } from '../../../lib/api/chapters';
-import { getGraphStatus, listForeshadowing, type GraphStatus, type ForeshadowingItem } from '../../../lib/api/stories';
+import { getGraphStatus, listForeshadowing, listTasks, type GraphStatus, type ForeshadowingItem } from '../../../lib/api/stories';
 import { listGenerationJobs } from '../../../lib/api/generationJobs';
 import { listStoryDrafts } from '../../../lib/api/storyDrafts';
 import { getScriptOutline } from '../../../lib/api/scriptWriting';
-import { GENRES } from '../../../storyMeta';
+import { GENRES, metaLabel } from '../../../storyMeta';
 import { authStore } from '../../../lib/auth/authStore';
 import { useStoryShelf } from '../../../hooks/useStoryShelf';
 import type { InterviewBrief } from '../../../lib/plan/interviewBrief';
@@ -35,7 +35,14 @@ interface Props {
   onSelectStory: (story: Story) => void;
   onOpenApiKey: () => void;
   onNavigate: (key: SidebarKey) => void;
-  onOpenGenWrite?: (params: { prompt: string; genre: string; audience: string; length: string }) => void;
+  onOpenWorld?: (storyId: number, tab?: string) => void;
+  onOpenGenWrite?: (params: {
+    prompt: string;
+    genre: string;
+    audience: string;
+    length: string;
+    resumeDraft?: boolean;
+  }) => void;
   /** 访谈收集完 → 打开一句话写书的规划弹窗（不先建书） */
   onPlanFromInterview?: (brief: InterviewBrief) => void;
 }
@@ -57,10 +64,7 @@ const WIZARD_AUDIENCE: Record<string, string> = {
   '全频皆宜': '全频', '男频爽文': '男频', '女频情感': '女频',
 };
 const WIZARD_LENGTH: Record<string, string> = {
-  '百万长篇': '长篇', '中篇小说 (10~30万字)': '中篇', '短篇故事 (3万字以内)': '短篇',
-};
-const STORY_LENGTH_LABEL: Record<string, string> = {
-  long: '长篇', medium: '中篇', short: '短篇', script: '剧本',
+  '百万长篇': '长篇', '中篇小说 (10~30万字)': '中篇', '短篇故事 (3万字以内)': '短篇', '短剧': '短剧',
 };
 
 /* 开书 Dock 的胶囊选项：value 沿用原下拉框文案，保证 WIZARD_* 映射不变 */
@@ -68,6 +72,7 @@ const LENGTH_OPTIONS: { value: string; label: string; sub: string }[] = [
   { value: '短篇故事 (3万字以内)', label: '短篇', sub: '3万字内' },
   { value: '中篇小说 (10~30万字)', label: '中篇', sub: '10–30万' },
   { value: '百万长篇', label: '长篇', sub: '百万字' },
+  { value: '短剧', label: '短剧', sub: '分集剧本' },
 ];
 const AUDIENCE_OPTIONS = ['全频皆宜', '男频爽文', '女频情感'];
 // 题材直接复用 storyMeta.GENRES（21 个），与开书向导 / 故事元数据同一套词，不再各自硬编码。
@@ -129,7 +134,11 @@ function fmtTime(iso: string): string {
   }
 }
 
-export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpenGenWrite, onPlanFromInterview }: Props) {
+export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpenWorld, onOpenGenWrite, onPlanFromInterview }: Props) {
+  const openBookWorld = (storyId?: number, tab?: string) => {
+    if (storyId && onOpenWorld) onOpenWorld(storyId, tab);
+    else onNavigate('world');
+  };
   const shelf = useStoryShelf(onSelectStory, onPlanFromInterview);
 
   // 作品列表以服务端为准；空列表也是真实结果，不能回退到已删除作品的缓存。
@@ -241,8 +250,8 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
               progressFillClass: 'green',
               isRunning: true,
               eta: '分析中',
-              actionText: '世界观详情',
-              onAction: () => onNavigate('world'),
+              actionText: '记忆同步',
+              onAction: () => openBookWorld(latest.id, 'analysis'),
             });
           }
         } catch {
@@ -263,7 +272,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
               isRunning: true,
               eta: '推演中',
               actionText: '看进度',
-              onAction: () => onOpenGenWrite?.({ prompt: '', genre: '', audience: '', length: '' }),
+              onAction: () => onOpenGenWrite?.({ prompt: '', genre: '', audience: '', length: '', resumeDraft: true }),
             });
           }
         }
@@ -291,6 +300,44 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
         } catch {
           /* ignore */
         }
+      }
+
+      // C2. 检查服务端后台多章连写任务 (正在跑)
+      try {
+        if (typeof listTasks === 'function') {
+          const bw = await listTasks('batch_write', 10);
+          for (const task of bw?.tasks ?? []) {
+            if (task.status !== 'pending' && task.status !== 'processing') continue;
+            const meta = (task.metadata ?? {}) as {
+              story_id?: number;
+              title?: string;
+              target_count?: number;
+            };
+            const detail = (task.progress_detail ?? {}) as {
+              written_chapters?: unknown[];
+              target_count?: number;
+            };
+            const writtenN = Array.isArray(detail.written_chapters) ? detail.written_chapters.length : 0;
+            const totalN = detail.target_count ?? meta.target_count ?? 1;
+            const targetStory = stories.find((s) => s.id === meta.story_id);
+            running.push({
+              id: `bw-${task.task_id}`,
+              name: `《${meta.title || targetStory?.title || '新作'}》后台连写`,
+              desc: `${task.message || '正在连写正文…'}（已完成 ${writtenN}/${totalN} 章）`,
+              progress: task.progress > 0 ? task.progress : undefined,
+              progressFillClass: 'green',
+              isRunning: true,
+              eta: '连写中',
+              actionText: '去看正文',
+              onAction: () => {
+                if (targetStory) onSelectStory(targetStory);
+                else onNavigate('write');
+              },
+            });
+          }
+        }
+      } catch {
+        /* ignore */
       }
 
       // D. 检查市场扫榜或向导草稿 (正在跑/待拍板)
@@ -326,7 +373,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                 if (target) onSelectStory(target);
                 else onNavigate('write');
               } else if (d.kind === 'gen_wizard') {
-                onOpenGenWrite?.({ prompt: '', genre: '', audience: '', length: '' });
+                onOpenGenWrite?.({ prompt: '', genre: '', audience: '', length: '', resumeDraft: true });
               } else {
                 onNavigate('market');
               }
@@ -502,7 +549,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
             </div>
             <button
               onClick={onOpenApiKey}
-              className="px-3 py-1 rounded-md bg-[var(--wb-brand-brown)] text-white font-medium hover:bg-[var(--wb-brand-brown-hover)] transition-colors"
+              className="px-3 py-1 rounded-md bg-[var(--wb-brand-brown)] text-[var(--c-brand-on)] font-medium hover:bg-[var(--wb-brand-brown-hover)] transition-colors"
             >
               去配置
             </button>
@@ -560,14 +607,14 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                 <div className="wb-book-heading">
                   <h2>{latest.title}</h2>
                   <span>
-                    {latest.genre || '长篇小说'} · {STORY_LENGTH_LABEL[latest.length_type || 'long'] || '小说'}
+                    {latest.genre || '长篇小说'} · {metaLabel('length_type', latest.length_type || 'long') || '小说'}
                   </span>
                 </div>
 
                 {/* 正文断点摘录（严格 3 行限制，取停笔断点处的末尾片段） */}
                 <div className="wb-chapter-preview">
                   <p className="wb-chapter-number">
-                    第 {currentChapterNum} 章 · {currentChapterTitle}
+                    第 {currentChapterNum} {latest.length_type === 'script' ? '集' : '章'} · {currentChapterTitle}
                   </p>
                   <p className="wb-excerpt">{chapterExcerpt}</p>
                   <span className="wb-reading-mark">上次写到这里</span>
@@ -576,18 +623,16 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                 {/* 主操作按钮群 */}
                 <div className="wb-story-actions">
                   <button className="wb-primary-btn" onClick={() => onSelectStory(latest)}>
-                    继续写第 {currentChapterNum} 章
+                    {chapters.length > 0 ? `继续写第 ${currentChapterNum} 章` : '进入写作页'}
                     <ArrowRight size={15} />
                   </button>
                   <button
                     className="wb-btn-relax"
-                    onClick={() => {
-                      onSelectStory(latest);
-                    }}
+                    onClick={() => openBookWorld(latest.id)}
                   >
-                    进入写作页
+                    进入世界观
                   </button>
-                  <button className="wb-text-btn" onClick={() => onNavigate('world')}>
+                  <button className="wb-text-btn" onClick={() => openBookWorld(latest.id, 'foreshadowing')}>
                     查看作品伏笔
                   </button>
                 </div>
@@ -760,6 +805,13 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                     禁书店
                   </button>
                 </div>
+                <button
+                  type="button"
+                  className="wb-idea-chip shrink-0"
+                  onClick={() => shelf.openNew()}
+                >
+                  想从零手写？直接建空白书 →
+                </button>
               </div>
             </article>
 
@@ -778,27 +830,39 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                 </div>
 
                 <div className="wb-manuscripts-list">
-                  {otherStories.map((story, i) => (
+                  {otherStories.map((story) => (
                     <div
                       key={story.id}
                       className="wb-manuscript-item"
                       onClick={() => onSelectStory(story)}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className={`wb-mini-book-badge ${i % 2 === 0 ? 'blue' : ''}`}>
+                        <div className="wb-mini-book-badge">
                           {story.title.slice(0, 1)}
                         </div>
                         <div className="wb-book-desc-group min-w-0">
                           <h3 className="truncate">{story.title}</h3>
                           <p>
-                            {story.genre || '故事'} · {story.chapter_count ?? 0} 章 ·{' '}
+                            {story.genre || '故事'} · {story.chapter_count ?? 0} {story.length_type === 'script' ? '集' : '章'} ·{' '}
                             {((story.total_words ?? 0) / 10000).toFixed(1)} 万字
                           </p>
                         </div>
                       </div>
-                      <span className="text-[11px] text-[var(--wb-brand-brown)] font-medium shrink-0">
-                        继续写 →
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openBookWorld(story.id);
+                          }}
+                          className="rounded-md border border-[var(--c-border)] bg-[var(--c-surface-soft)] px-2 py-1 text-[11px] font-medium text-[var(--c-text-soft)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
+                        >
+                          世界观
+                        </button>
+                        <span className="text-[11px] text-[var(--wb-brand-brown)] font-medium">
+                          继续写 →
+                        </span>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -957,7 +1021,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                         <button
                           type="button"
                           className="wb-note-link-btn"
-                          onClick={() => onNavigate('world')}
+                          onClick={() => openBookWorld(latest.id, 'foreshadowing')}
                         >
                           查看世界观
                           <ArrowRight size={12} />
@@ -1135,7 +1199,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                     className="wb-note-link-btn"
                     onClick={() => {
                       setShowAllForeshadowingModal(false);
-                      onNavigate('world');
+                      openBookWorld(latest?.id, 'foreshadowing');
                     }}
                   >
                     前往世界观查看完整证据链

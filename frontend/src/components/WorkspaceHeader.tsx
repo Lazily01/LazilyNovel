@@ -9,8 +9,8 @@
  */
 import { useEffect, useState } from 'react';
 import { DropdownMenu } from 'radix-ui';
-import './shared/app-modal.css';
-import { Check, Focus, LogOut, Palette, Lock, X, Map, Activity } from 'lucide-react';
+import AppModal from './shared/AppModal';
+import { Check, Focus, Globe2, LogOut, Palette, Lock, Map, Activity } from 'lucide-react';
 import { type Chapter, type Story } from '../lib/api';
 import { metaLabel } from '../storyMeta';
 import { SKIN_OPTIONS, type Skin } from '../useSkin';
@@ -188,6 +188,16 @@ export default function WorkspaceHeader({
           </button>
         )}
         {view === 'write' && (
+          <button
+            onClick={onOpenWorld}
+            className="wp2-ghost"
+            title="进入当前作品世界观与设定集"
+          >
+            <Globe2 size={13} />
+            {!isMobile && '世界观'}
+          </button>
+        )}
+        {view === 'write' && (
           <DropdownMenu.Root open={skinMenuOpen} onOpenChange={onToggleSkinMenu} modal={false}>
             <DropdownMenu.Trigger asChild>
               <button className="wp2-ghost" title="切换皮肤" aria-label="切换皮肤">
@@ -212,7 +222,7 @@ export default function WorkspaceHeader({
         <button
           onClick={handleFocus}
           disabled={!onToggleFocus}
-          className={`wp2-cta ${focus ? 'on' : ''}`}
+          className={focus ? 'wp2-cta on' : 'wp2-ghost'}
           title={focus ? '退出专注模式（只留纸面）' : '专注模式：隐藏目录与懒懒，只留纸面'}
         >
           <Focus size={13} />
@@ -226,52 +236,42 @@ export default function WorkspaceHeader({
 
       {/* 文风详情弹窗 */}
       {styleOpen && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/30 backdrop-blur-[2px]"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setStyleOpen(false);
-          }}
+        <AppModal
+          title="已锁定的文风"
+          onClose={() => setStyleOpen(false)}
+          size="sm"
+          footer={(
+            <button onClick={() => setStyleOpen(false)} className="ghost-button px-3.5 py-1.5 text-xs">
+              关闭
+            </button>
+          )}
         >
-          <div className="animate-message-in w-full max-w-md rounded-xl border border-stone-200 bg-white p-5 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Lock size={14} className="text-emerald-600" />
-                <h3 className="font-display text-sm font-bold text-stone-800">已锁定的文风</h3>
-              </div>
-              <button onClick={() => setStyleOpen(false)} className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700">
-                <X size={14} />
-              </button>
-            </div>
-            <div className="mt-3 max-h-[50vh] space-y-3 overflow-y-auto">
-              {styleLoading ? (
-                <p className="py-6 text-center text-xs text-stone-400">加载中…</p>
-              ) : !styleDetail ? (
-                <p className="py-6 text-center text-xs text-stone-400">加载失败，请重试</p>
-              ) : (
-                <>
-                  {styleDetail.tone && (
-                    <div className="rounded-lg border border-stone-100 bg-stone-50 p-3">
-                      <div className="mb-1 text-[11px] font-semibold text-stone-500">文风基调</div>
-                      <div className="text-[12px] leading-5 text-stone-700">{styleDetail.tone}</div>
-                    </div>
-                  )}
-                  {styleDetail.style_profile?.recipe && (
-                    <div className="rounded-lg border border-emerald-100 bg-emerald-50/50 p-3">
-                      <div className="mb-1 text-[11px] font-semibold text-emerald-700">文风配方（来自你的样章）</div>
-                      <div className="whitespace-pre-wrap text-[12px] leading-5 text-stone-600">{styleDetail.style_profile.recipe}</div>
-                    </div>
-                  )}
-                  {!styleDetail.tone && !styleDetail.style_profile?.recipe && (
-                    <p className="py-4 text-center text-xs text-stone-400">还没有文风内容</p>
-                  )}
-                </>
-              )}
-            </div>
-            <div className="mt-4 flex justify-end">
-              <button onClick={() => setStyleOpen(false)} className="ghost-button px-3.5 py-1.5 text-xs">关闭</button>
-            </div>
+          <div className="space-y-3">
+            {styleLoading ? (
+              <p className="py-6 text-center text-xs text-[var(--c-text-mute)]">加载中…</p>
+            ) : !styleDetail ? (
+              <p className="py-6 text-center text-xs text-[var(--c-text-mute)]">加载失败，请重试</p>
+            ) : (
+              <>
+                {styleDetail.tone && (
+                  <div className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface-soft)] p-3">
+                    <div className="mb-1 text-[11px] font-semibold text-[var(--c-text-soft)]">文风基调</div>
+                    <div className="text-[12px] leading-5 text-[var(--c-text)]">{styleDetail.tone}</div>
+                  </div>
+                )}
+                {styleDetail.style_profile?.recipe && (
+                  <div className="rounded-lg border border-[var(--c-border)] bg-[var(--c-brand-faint)] p-3">
+                    <div className="mb-1 text-[11px] font-semibold text-[var(--c-brand-hover)]">文风配方（来自你的样章）</div>
+                    <div className="whitespace-pre-wrap text-[12px] leading-5 text-[var(--c-text-soft)]">{styleDetail.style_profile.recipe}</div>
+                  </div>
+                )}
+                {!styleDetail.tone && !styleDetail.style_profile?.recipe && (
+                  <p className="py-4 text-center text-xs text-[var(--c-text-mute)]">还没有文风内容</p>
+                )}
+              </>
+            )}
           </div>
-        </div>
+        </AppModal>
       )}
 
       {/* 创作大纲弹窗 */}
