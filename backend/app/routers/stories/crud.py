@@ -78,38 +78,39 @@ def create_story(
     # 路径对齐：登记后台补全（创作材料 → 完整蓝图 → 卷纲章纲 → 图谱种子），
     # 任务中心可见进度。失败只记日志，绝不阻塞建书响应。
     planning_task_id: str | None = None
-    try:
-        # 惰性取配置：没有 API Key 的环境（如测试）下拿不到就跳过规划，
-        # 不能因为「建书后顺手排个规划」把建书本身卡住（曾因此在测试里 400）
-        from app.deps import get_text_config_for_task
-        from app.models.task_model import TASK_AGENT
-        from app.services.story_bootstrap import spawn_post_bootstrap
+    if not body.defer_planning:
+        try:
+            # 惰性取配置：没有 API Key 的环境（如测试）下拿不到就跳过规划，
+            # 不能因为「建书后顺手排个规划」把建书本身卡住（曾因此在测试里 400）
+            from app.deps import get_text_config_for_task
+            from app.models.task_model import TASK_AGENT
+            from app.services.story_bootstrap import spawn_post_bootstrap
 
-        # 访谈成果要真的进规划：规划链（spawn_post_bootstrap → get_story_bible
-        # → blueprint/写章 canon）只认 analysis_results 里那行 story_bible，
-        # 传参不会落库。所以先写圣经再排规划，聊了六轮的话才有人读。
-        # 位置在取 LLM 配置之前：访谈落库与「这个环境有没有 key」无关，
-        # 没有 key 时规划排不上，圣经也该留下。
-        interview_bible = bible_for_bootstrap(story.bible)
-        if interview_bible:
-            story_service.save_story_bible(db, story.id, interview_bible)
-            db.commit()
+            # 访谈成果要真的进规划：规划链（spawn_post_bootstrap → get_story_bible
+            # → blueprint/写章 canon）只认 analysis_results 里那行 story_bible，
+            # 传参不会落库。所以先写圣经再排规划，聊了六轮的话才有人读。
+            # 位置在取 LLM 配置之前：访谈落库与「这个环境有没有 key」无关，
+            # 没有 key 时规划排不上，圣经也该留下。
+            interview_bible = bible_for_bootstrap(story.bible)
+            if interview_bible:
+                story_service.save_story_bible(db, story.id, interview_bible)
+                db.commit()
 
-        # 走快槽位（agent 槽位，deepseek + 关思考）：默认端点是 glm-5.3-flash，
-        # 规划链路（创作材料→完整蓝图→章纲）在它上面单步就要几分钟（实测书 104
-        # 的 bootstrap 卡在第一步 pending）。与 gen-outline / apply-outline 一致。
-        cfg = get_text_config_for_task(user, db, TASK_AGENT)
-        planning_task_id = spawn_post_bootstrap(
-            story.id,
-            user.id,
-            cfg,
-            # 历史参数：spawn 内部不读它（已改为读上面的故事圣经），保留只为签名
-            bible=interview_bible,
-            bp_volumes=[],
-            length_type=story.length_type or "long",
-        )
-    except Exception as exc:  # noqa: BLE001 规划登记失败不影响建书
-        logger.warning("建书后规划补全登记失败 story=%s: %s", story.id, exc)
+            # 走快槽位（agent 槽位，deepseek + 关思考）：默认端点是 glm-5.3-flash，
+            # 规划链路（创作材料→完整蓝图→章纲）在它上面单步就要几分钟（实测书 104
+            # 的 bootstrap 卡在第一步 pending）。与 gen-outline / apply-outline 一致。
+            cfg = get_text_config_for_task(user, db, TASK_AGENT)
+            planning_task_id = spawn_post_bootstrap(
+                story.id,
+                user.id,
+                cfg,
+                # 历史参数：spawn 内部不读它（已改为读上面的故事圣经），保留只为签名
+                bible=interview_bible,
+                bp_volumes=[],
+                length_type=story.length_type or "long",
+            )
+        except Exception as exc:  # noqa: BLE001 规划登记失败不影响建书
+            logger.warning("建书后规划补全登记失败 story=%s: %s", story.id, exc)
 
     payload = story_service.serialize_story(story)
     if planning_task_id:

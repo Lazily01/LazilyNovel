@@ -22,6 +22,8 @@ class StoryCreate(BaseModel):
     era: str | None = ""
     # 建书访谈攒的故事圣经（主角/动机/核心冲突/开场钩子）
     bible: dict | None = None
+    # 纯手写空书：暂缓建书期后台规划，写满前 3~5 章后再通过读后访谈定纲
+    defer_planning: bool = False
 
 
 class StoryUpdate(BaseModel):

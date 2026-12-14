@@ -109,6 +109,7 @@ async def create_story_from_outline(
     beats: str = "",
     author_prompt: str = "",
     source_draft: Any | None = None,
+    custom_style_constraint: dict | None = None,
 ):
     """按大纲创建作品（Story + 卷 + 首章 + 圣经 + 蓝图骨架）。
 
@@ -199,6 +200,31 @@ async def create_story_from_outline(
         # 否则字数区间/钩子位置/章末形态这些参数永远进不了作品。
         platform_label=str(bible.get("platform") or ""),
     )
+    if isinstance(custom_style_constraint, dict) and custom_style_constraint:
+        from app.services.style_service import format_style_for_prompt
+
+        constraint = dict(constraint or {})
+        raw_profile = custom_style_constraint.get("style_profile")
+        if isinstance(raw_profile, dict) and (raw_profile.get("recipe") or raw_profile.get("fingerprint")):
+            constraint["style_profile"] = dict(raw_profile)
+        else:
+            recipe = format_style_for_prompt(custom_style_constraint)
+            if recipe:
+                constraint["style_profile"] = {
+                    "recipe": recipe,
+                    "source": "author_sample",
+                    "extracted": dict(custom_style_constraint),
+                }
+        if not constraint.get("style_pack_id") and custom_style_constraint.get("tone"):
+            constraint["tone"] = str(custom_style_constraint["tone"]).strip()
+        if isinstance(custom_style_constraint.get("taboos"), list):
+            existing_rules = list(constraint.get("rules") or [])
+            for item in custom_style_constraint["taboos"]:
+                rule = f"回避：{str(item).strip()}"
+                if str(item).strip() and rule not in existing_rules:
+                    existing_rules.append(rule)
+            if existing_rules:
+                constraint["rules"] = existing_rules
     resolved_style_note = str(
         (constraint or {}).get("tone") or style_note or ""
     ).strip()

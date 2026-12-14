@@ -1,29 +1,105 @@
 {
-  "version": 1,
+  "version": 2,
   "examples": {
     "hot-short-burst": [
-      {"scene": "daily_dialogue", "source": "human", "path": "小说文章/AB测试/基线_家宴文_检测器100%人工.txt"}
+      {
+        "scene": "conflict_dialogue",
+        "label": "餐桌交锋对白",
+        "tags": ["冲突", "打脸", "对话", "嘲讽", "开篇"],
+        "source": "human",
+        "path": "LazilyNovel/backend/app/data/writing_packs/examples/hot_short_burst_dialogue.txt"
+      },
+      {
+        "scene": "payoff_ending",
+        "label": "当众反转收账",
+        "tags": ["反转", "打脸", "收尾", "电话", "身份"],
+        "source": "human",
+        "path": "LazilyNovel/backend/app/data/writing_packs/examples/hot_short_burst_ending.txt"
+      }
     ],
     "cold-restraint": [
-      {"scene": "night_suspense", "source": "human", "path": "竞品研究/朱雀实测_雨夜代驾_第11章_去AI版.md"}
+      {
+        "scene": "night_suspense",
+        "label": "深夜冷峻接警",
+        "tags": ["悬疑", "危机", "电话", "侦查", "开篇"],
+        "source": "human",
+        "path": "LazilyNovel/backend/app/data/writing_packs/examples/cold_restraint_opening.txt"
+      },
+      {
+        "scene": "clue_inspection",
+        "label": "物证发现与克制对白",
+        "tags": ["线索", "物证", "异常", "调查", "心理"],
+        "source": "human",
+        "path": "LazilyNovel/backend/app/data/writing_packs/examples/cold_restraint_scene.txt"
+      }
     ],
     "classical-elegance": [
-      {"scene": "classical_scene", "source": "generated_canonical", "path": "LazilyNovel/docs/reviews/SAMPLE_LIVE_20261108_C.txt"}
+      {
+        "scene": "classical_household",
+        "label": "内宅器物账目试探",
+        "tags": ["宅斗", "家主", "账目", "氛围", "过渡"],
+        "source": "curated_human_style",
+        "path": "LazilyNovel/backend/app/data/writing_packs/examples/classical_elegance_scene.txt"
+      },
+      {
+        "scene": "classical_court_dialogue",
+        "label": "朝堂/贵胄含蓄交锋",
+        "tags": ["对话", "试探", "权谋", "古言", "交锋"],
+        "source": "curated_human_style",
+        "path": "LazilyNovel/backend/app/data/writing_packs/examples/classical_elegance_dialogue.txt"
+      }
     ],
     "literary-restraint": [
-      {"scene": "life_scene", "source": "human", "path": "小说文章/65881-许三观卖血记/许三观卖血记.txt"}
+      {
+        "scene": "life_dialogue",
+        "label": "口语重复与错位对白",
+        "tags": ["对话", "亲情", "日常", "乡土", "人物"],
+        "source": "human",
+        "path": "LazilyNovel/backend/app/data/writing_packs/examples/literary_restraint_dialogue.txt"
+      },
+      {
+        "scene": "evocative_scenery",
+        "label": "暮色风景与静默留白",
+        "tags": ["风景", "氛围", "留白", "结尾", "过渡"],
+        "source": "human",
+        "path": "LazilyNovel/backend/app/data/writing_packs/examples/literary_restraint_scene.txt"
+      }
     ],
     "sweet-romcom": [
-      {"scene": "relationship_scene", "source": "generated_canonical", "path": "LazilyNovel/docs/reviews/SAMPLE_ROMANCE_2000_20261108.txt"}
+      {
+        "scene": "banter_care",
+        "label": "嘴硬护短日常甜感",
+        "tags": ["甜宠", "对话", "暧昧", "日常", "接送"],
+        "source": "curated_human_style",
+        "path": "LazilyNovel/backend/app/data/writing_packs/examples/sweet_romcom_dialogue.txt"
+      }
     ],
     "female-interiority": [
-      {"scene": "female_relationship", "source": "generated_canonical", "path": "LazilyNovel/docs/reviews/SAMPLE_ROMANCE_2000_20261108.txt"}
+      {
+        "scene": "boundary_negotiation",
+        "label": "边界博弈与职场清醒",
+        "tags": ["职场", "边界", "关系", "谈判", "女主"],
+        "source": "curated_human_style",
+        "path": "LazilyNovel/backend/app/data/writing_packs/examples/female_interiority_scene.txt"
+      }
     ],
     "hardcore-procedural": [
-      {"scene": "action_process", "source": "generated_canonical", "path": "LazilyNovel/docs/reviews/SAMPLE_LIVE_2000_20261108.txt"}
+      {
+        "scene": "combat_cost_calculation",
+        "label": "战力机制与代价抉择",
+        "tags": ["战斗", "机制", "功法", "代价", "升级"],
+        "source": "curated_human_style",
+        "path": "LazilyNovel/backend/app/data/writing_packs/examples/hardcore_procedural_scene.txt"
+      }
     ],
     "slice-of-life": [
-      {"scene": "daily_life", "source": "human", "path": "小说文章/AB测试/基线_家宴文_检测器100%人工.txt"}
+      {
+        "scene": "daily_banter",
+        "label": "市井生活细节与吐槽",
+        "tags": ["日常", "治愈", "夜班", "吐槽", "开篇"],
+        "source": "human",
+        "path": "LazilyNovel/backend/app/data/writing_packs/examples/slice_of_life_opening.txt"
+      }
     ]
   }
 }

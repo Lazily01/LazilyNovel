@@ -15,6 +15,8 @@ export interface InterviewBrief {
   moods: string[];
   era: string;
   interview: Record<string, string>;
+  /** 来自建书访谈时可直接触发大纲推演，避免再跨一次冗余表单 */
+  autoStart?: boolean;
 }
 
 export const AUDIENCE_LABEL: Record<StoryAudience, string> = {

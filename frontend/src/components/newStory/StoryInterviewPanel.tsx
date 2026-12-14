@@ -62,6 +62,7 @@ interface Bubble {
 
 export interface InterviewTags {
   title: string;
+  description?: string;
   genre: string;
   era: string;
   plots: string[];
@@ -143,6 +144,7 @@ export default function StoryInterviewPanel({ active, tags, onSettledChange, onD
         for await (const ev of interviewTurnStream({
           tags: {
             title: tagsRef.current.title,
+            description: tagsRef.current.description,
             genre: tagsRef.current.genre,
             era: tagsRef.current.era,
             plots: tagsRef.current.plots,
@@ -354,8 +356,8 @@ export default function StoryInterviewPanel({ active, tags, onSettledChange, onD
             <b>{missing.length === 0 ? '四件事齐了，可以开始写书。' : '先按现在定下的开写。'}</b>
             <span>
               {missing.length === 0
-                ? '主角、动机、核心冲突、开场都定了。点右下角「开始写书」，我按这些去排全书规划；想再补，也可以继续说。'
-                : `还差 ${missing.map((key) => FIELD_LABEL[key] || key).join('、')}，我会在规划里补齐。点右下角「开始写书」先开书；想补，也可以继续说。`}
+                ? '主角、动机、核心冲突、开场都定了。点右下角「按访谈生成全书规划」直接排大纲，或「带设定直接建书」先手写第 1 章。'
+                : `还差 ${missing.map((key) => FIELD_LABEL[key] || key).join('、')}，会在生成规划时自动补齐。想再补，也可以继续说。`}
             </span>
           </div>
         )}

@@ -25,6 +25,7 @@ from app.routers.stories._router import logger, router
 
 class InterviewTagsIn(BaseModel):
     title: str = ""
+    description: str = ""
     genre: str = ""
     era: str = ""
     plots: list[str] = Field(default_factory=list)

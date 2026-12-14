@@ -12,8 +12,6 @@
 """
 from __future__ import annotations
 
-from app.services.deai_rules import STYLE_RULES
-
 # ═══════════════════════════════════════════════════════════
 # 男频
 # ═══════════════════════════════════════════════════════════
@@ -396,6 +394,54 @@ def official_presets() -> list[dict]:
     ]
 
 
+_PRESET_PACK_MAP: dict[str, str] = {
+    "番茄网文·快节奏": "tomato-fast",
+    "玄幻·热血升级": "xuanhuan-levelup",
+    "仙侠·古典修真": "xianxia-classical",
+    "都市·战神赘婿": "urban-war-god",
+    "历史·权谋穿越": "history-scheme",
+    "科幻·末世星际": "scifi-apocalypse",
+    "游戏·网游竞技": "game-esports",
+    "悬疑·灵异推理": "suspense-mystery",
+    "无限流·规则怪谈": "infinity-rules",
+    "女频古言·典雅细腻": "guyan-elegant",
+    "现代言情·甜宠": "romance-sweet",
+    "女频·穿书快穿": "transmigrate-quick",
+    "年代文·家长里短": "period-family",
+    "女频幻情·仙侠言情": "fantasy-romance",
+    "文学向·留白克制": "literary-restraint",
+    "短剧剧本·强冲突": "script-strong",
+    "轻小说·日常治愈": "light-novel-heal",
+    "同人·原著向": "fanfic-canon",
+    "番茄短篇·强钩子": "tomato-short-hook",
+    "番茄长篇·连载爆点": "tomato-serial-burst",
+    "女频成长·关系拉扯": "female-growth",
+    "数据流武侠·成长线": "wuxia-dataflow",
+    "双男主·克制张力": "dual-hero-tension",
+}
+
+
+def _sync_preset_with_pack(preset: dict) -> dict:
+    """用 writing_packs 作为单一事实源，消除 23 条重叠官方预设的双源漂移。"""
+    pack_id = _PRESET_PACK_MAP.get(preset.get("name", ""))
+    if not pack_id:
+        return preset
+    from app.services.writing_packs import get_pack
+
+    pack = get_pack("styles", pack_id)
+    if not pack:
+        return preset
+    instructions = [str(item).strip() for item in (pack.get("instructions") or []) if str(item).strip()]
+    out = dict(preset)
+    if instructions:
+        out["content"] = "\n".join(
+            [f"【风格指令：{preset['name']}】"] + [f"- {item}" for item in instructions]
+        )
+    if pack.get("desc"):
+        out["description"] = str(pack["desc"]).strip()
+    return out
+
+
 def ensure_official_presets(db) -> None:
     """启动时确保官方模板存在（按 name upsert；官方模板内容随版本更新）。"""
     from app.models.prompt_template import KIND_OFFICIAL, PromptTemplate
@@ -404,7 +450,8 @@ def ensure_official_presets(db) -> None:
         t.name: t
         for t in db.query(PromptTemplate).filter(PromptTemplate.kind == KIND_OFFICIAL).all()
     }
-    for preset in official_presets():
+    for raw_preset in official_presets():
+        preset = _sync_preset_with_pack(raw_preset)
         row = existing.get(preset["name"])
         if row is None:
             db.add(PromptTemplate(
@@ -420,14 +467,3 @@ def ensure_official_presets(db) -> None:
             row.content = preset["content"]
             row.tags = preset["tags"]
     db.commit()
-
-
-def render_style_layer(template_content: str | None) -> str:
-    """把模板内容渲染成引擎注入文本（无模板时返回空串）。
-
-    去AI味硬规则（STYLE_RULES）始终生效；模板作为风格层叠加其后。
-    """
-    parts = [STYLE_RULES]
-    if template_content and template_content.strip():
-        parts.append(template_content.strip())
-    return "\n\n".join(parts)

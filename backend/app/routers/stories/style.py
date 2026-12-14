@@ -83,3 +83,58 @@ def delete_style_constraint(
     story.style_constraint = None
     db.commit()
     return {"ok": True}
+
+
+_TUNE_PRESETS: dict[str, str] = {
+    "more_colloquial": "口语与人味加重：允许生活化吐槽、半句话、说错再补与贴合人物身份的语气词，减少书面腔",
+    "faster_conflict": "推进更快：减少开场铺垫，前三段直接推进摩擦、利害交锋或异常线索，章末落在具体变化或抉择上",
+    "more_subtext": "加强潜台词与留白：心事和试探通过动作、停顿、物件细节与未说出口的半句话传达，不直接替角色下结论",
+    "trim_wordiness": "段落更利落：控制长段与重复心理复述，少用泛比喻，多用动作与现场对白推进",
+}
+
+
+class StyleTuneIn(_BM):
+    preset_key: str
+    note: str = ""
+
+
+@router.post("/{story_id}/style-tune")
+def tune_story_style(
+    body: StyleTuneIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """第 1 章手感校准 / 一句话文风微调（持久化进 style_constraint，第 2 章起立即生效）。"""
+    constraint: dict = {}
+    if story.style_constraint:
+        try:
+            parsed = _json.loads(story.style_constraint)
+            if isinstance(parsed, dict):
+                constraint = parsed
+        except Exception:
+            constraint = {}
+
+    tuning_rules = [
+        str(item).strip()
+        for item in (constraint.get("tuning_rules") or [])
+        if str(item).strip()
+    ]
+    key = (body.preset_key or "").strip()
+    added_rule = ""
+    if key in _TUNE_PRESETS:
+        added_rule = _TUNE_PRESETS[key]
+    elif key == "custom":
+        added_rule = (body.note or "").strip()[:200]
+    elif key != "confirm_good" and (body.note or "").strip():
+        added_rule = (body.note or "").strip()[:200]
+
+    if added_rule and added_rule not in tuning_rules:
+        tuning_rules.append(added_rule)
+        tuning_rules = tuning_rules[-6:]
+
+    if tuning_rules:
+        constraint["tuning_rules"] = tuning_rules
+    constraint["vibe_confirmed"] = True
+    story.style_constraint = _json.dumps(constraint, ensure_ascii=False)
+    db.commit()
+    return {"ok": True, "constraint": constraint, "added_rule": added_rule}

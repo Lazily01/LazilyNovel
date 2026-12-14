@@ -161,7 +161,7 @@ describe('GenWizardModal background generation', () => {
     expect(genMaterialsStream).toHaveBeenCalledTimes(1);
   });
 
-  it('waits for in-flight pre-generated materials before confirming the story', async () => {
+  it('confirms immediately without blocking on in-flight pre-generated materials', async () => {
     localStorage.setItem(LS_KEYS.genWizardDraft, JSON.stringify({
       prompt: '一部悬疑长篇', length: '长篇',
       outline: {
@@ -172,17 +172,18 @@ describe('GenWizardModal background generation', () => {
         outline: [{ volume: '第一卷', chapters: [{ name: '第一章', summary: '开场' }] }],
       },
     }));
-    let releaseMaterials!: () => void;
-    const materialsGate = new Promise<void>((resolve) => {
-      releaseMaterials = resolve;
+    let capturedSignal: AbortSignal | undefined;
+    const materialsGate = new Promise<void>(() => {});
+    vi.mocked(genMaterialsStream).mockImplementation((payload) => {
+      capturedSignal = payload.signal;
+      return (async function* () {
+        await materialsGate;
+        yield {
+          event: 'done',
+          data: JSON.stringify({ dna: '角'.repeat(120), beats: '节'.repeat(120) }),
+        };
+      })() as ReturnType<typeof genMaterialsStream>;
     });
-    vi.mocked(genMaterialsStream).mockImplementation(() => (async function* () {
-      await materialsGate;
-      yield {
-        event: 'done',
-        data: JSON.stringify({ dna: '角'.repeat(120), beats: '节'.repeat(120) }),
-      };
-    })() as ReturnType<typeof genMaterialsStream>);
     const onConfirm = vi.fn<ConfirmHandler>();
 
     render(<SpyHost resumeDraft onConfirm={onConfirm} />);
@@ -190,15 +191,9 @@ describe('GenWizardModal background generation', () => {
     await waitFor(() => expect(genMaterialsStream).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByRole('button', { name: '没问题，开始写正文' }));
-    expect(screen.getByRole('button', { name: '正在等待创作材料…' })).toBeDisabled();
-    expect(onConfirm).not.toHaveBeenCalled();
-
-    await act(async () => { releaseMaterials(); });
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
-    expect(onConfirm.mock.calls[0][1]).toEqual({
-      dna: '角'.repeat(120),
-      beats: '节'.repeat(120),
-    });
+    expect(onConfirm.mock.calls[0][1]).toBeNull();
+    expect(capturedSignal?.aborted).toBe(true);
   });
 
   it('restores the same market plan after reopening despite market prefill', async () => {
@@ -263,7 +258,7 @@ describe('GenWizardModal background generation', () => {
       fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
       fireEvent.click(screen.getByRole('button', { name: '重新打开向导' }));
-      await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('后台仍在生成'));
+      await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('正在生成全书规划'));
       await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('12字'), { timeout: 3000 });
 
       now += 21_000;
@@ -432,7 +427,7 @@ describe('GenWizardModal background generation', () => {
     // 文风的最终选择在规划确认页底部，不再阻塞规划生成。
     expect(screen.getByText('写章文风')).toBeInTheDocument();
     expect(screen.getByText('只影响写章，不重排规划')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '写前3章' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '写前1章' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: '写前5章' }));
     expect(screen.getByRole('button', { name: '写前5章' })).toHaveAttribute('aria-pressed', 'true');
 
@@ -472,5 +467,74 @@ describe('GenWizardModal background generation', () => {
     await waitFor(() => expect(listWritingPacks).toHaveBeenCalled());
     expect(screen.getByText('规划参考文风')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /生成全书规划/ })).not.toBeDisabled();
+  });
+
+  it('auto-starts plan generation when mounted with autoStart', async () => {
+    vi.mocked(genOutlineStream).mockImplementation(() => (async function* () {
+      yield {
+        event: 'delta',
+        data: JSON.stringify({
+          title: '访谈直入规划',
+          style_note: '冷峻',
+          premise: '电台谜案',
+          bible: { core_conflict: '信号里的未来记忆' },
+          outline: [{ volume: '第一卷', chapters: [{ name: '第一章', summary: '开局接到匿名来电' }] }],
+        }),
+      };
+    })() as ReturnType<typeof genOutlineStream>);
+    vi.mocked(genMaterialsStream).mockImplementation(() => (async function* () {
+      yield { event: 'done', data: '{}' };
+    })() as ReturnType<typeof genMaterialsStream>);
+
+    render(
+      <GenWizardModal
+        open
+        autoStart
+        initialPrompt="深夜电台案"
+        genre="悬疑"
+        audience="男频"
+        length="长篇"
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(genOutlineStream).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('访谈直入规划'));
+  });
+
+  it('supports 0-chapter create-only selection and inline editing before confirm', async () => {
+    localStorage.setItem(LS_KEYS.genWizardDraft, JSON.stringify({
+      prompt: '一部悬疑长篇',
+      length: '长篇',
+      outline: {
+        title: '原规划书名',
+        style_note: '克制',
+        premise: '原本的前提',
+        bible: { core_conflict: '原本冲突' },
+        outline: [{ volume: '第一卷', chapters: [{ name: '旧章名', summary: '旧章纲' }] }],
+      },
+    }));
+    vi.mocked(genMaterialsStream).mockImplementation(() => (async function* () {
+      yield { event: 'done', data: '{}' };
+    })() as ReturnType<typeof genMaterialsStream>);
+    const onConfirm = vi.fn<ConfirmHandler>();
+
+    render(<SpyHost resumeDraft onConfirm={onConfirm} />);
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('原规划书名'));
+
+    fireEvent.click(screen.getByRole('button', { name: /轻改书名与核心冲突/ }));
+    fireEvent.change(screen.getByLabelText('书名'), { target: { value: '手改后书名' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('手改后书名');
+
+    fireEvent.click(screen.getByRole('button', { name: '仅建书' }));
+    expect(screen.getByRole('button', { name: '仅建书' })).toHaveAttribute('aria-pressed', 'true');
+    const confirmBtn = await screen.findByRole('button', { name: '确认建书，进入写作页' }, { timeout: 3000 });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    expect(onConfirm.mock.calls[0][0].title).toBe('手改后书名');
+    expect(onConfirm.mock.calls[0][4]?.auto_write_chapters).toBe(0);
   });
 });

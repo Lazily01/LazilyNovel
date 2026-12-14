@@ -24,6 +24,10 @@ export interface WritingPack {
   layer?: 'voice' | 'genre' | 'method' | 'format' | 'relationship' | 'constraint';
   /** 声音家族 id；非声音包可为空 */
   voice_family?: string | null;
+  voice_family_name?: string;
+  featured?: boolean;
+  featured_order?: number;
+  sample_excerpt?: string;
   instructions?: string[];
   params?: WritingPackParams;
   steps?: { key: string; name: string; produces?: string; impl?: string }[];

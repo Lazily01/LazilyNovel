@@ -82,7 +82,7 @@ describe('StoryInterviewPanel', () => {
     await waitFor(() => expect(onDoneChange).toHaveBeenLastCalledWith(true));
 
     expect(screen.getByText('四件事齐了，可以开始写书。')).toBeTruthy();
-    expect(document.querySelector('.iv-done')?.textContent).toContain('点右下角「开始写书」');
+    expect(document.querySelector('.iv-done')?.textContent).toContain('按访谈生成全书规划');
     expect(onSettledChange).toHaveBeenLastCalledWith(
       expect.objectContaining({
         protagonist: '陈默',

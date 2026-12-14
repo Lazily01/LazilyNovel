@@ -62,9 +62,12 @@ export interface Story extends StoryMeta {
   cost_estimate_cents?: number;
 }
 
-export interface CreateStoryPayload extends StoryMeta {
+export interface CreateStoryPayload extends Omit<StoryMeta, 'plots'> {
   title?: string;
   description?: string;
+  plots?: Array<string | OutlineNode>;
+  bible?: Record<string, string | unknown> | null;
+  defer_planning?: boolean;
 }
 
 export interface CreationContract {
@@ -251,6 +254,7 @@ export interface InterviewOption {
 export interface InterviewTurnPayload {
   tags: {
     title?: string;
+    description?: string;
     genre?: string;
     era?: string;
     plots?: string[];

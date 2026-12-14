@@ -34,6 +34,38 @@ KIND_PLATFORMS = "platforms"
 KIND_WORKFLOWS = "workflows"
 _KINDS = (KIND_STYLES, KIND_PLATFORMS, KIND_WORKFLOWS)
 
+# 6 个核心声音主档：前端文风选择器首屏优先展示，避免 24 个包真假声线混在一起。
+FEATURED_STYLE_PACK_IDS: tuple[str, ...] = (
+    "tomato-fast",
+    "suspense-mystery",
+    "romance-sweet",
+    "guyan-elegant",
+    "xuanhuan-levelup",
+    "literary-restraint",
+)
+
+
+def _enrich_style_pack(data: dict[str, Any]) -> dict[str, Any]:
+    """补全主档推荐标记、所属声音家族名称和同题试读样段（不改原文件）。"""
+    pack = dict(data)
+    pack_id = str(pack.get("id") or "")
+    if pack_id in FEATURED_STYLE_PACK_IDS:
+        pack["featured"] = True
+        pack["featured_order"] = FEATURED_STYLE_PACK_IDS.index(pack_id) + 1
+    else:
+        pack.setdefault("featured", False)
+    try:
+        from app.services.style_families import family_for_pack, get_family
+
+        family = family_for_pack(pack_id) or get_family(str(pack.get("voice_family") or ""))
+        if family:
+            pack.setdefault("voice_family_name", family.get("name") or "")
+            if not pack.get("sample_excerpt") and family.get("sample_excerpt"):
+                pack["sample_excerpt"] = family["sample_excerpt"]
+    except Exception:
+        pass
+    return pack
+
 
 def _load(kind: str) -> list[dict[str, Any]]:
     """读一类包（进程内缓存）。文件坏了只跳过该文件，不影响建书。"""
@@ -51,7 +83,17 @@ def _load(kind: str) -> list[dict[str, Any]]:
         if not isinstance(data, dict) or not data.get("id"):
             continue
         data.setdefault("kind", kind)
+        if kind == KIND_STYLES:
+            data = _enrich_style_pack(data)
         packs.append(data)
+    if kind == KIND_STYLES:
+        packs.sort(
+            key=lambda p: (
+                0 if p.get("featured") else 1,
+                int(p.get("featured_order") or 999),
+                str(p.get("name") or ""),
+            )
+        )
     return packs
 
 
