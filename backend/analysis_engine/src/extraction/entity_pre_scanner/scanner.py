@@ -45,6 +45,7 @@ class EntityPreScanner(Phase1Mixin, LlmMixin, MergeMixin):
             )
 
             # Phase 2: LLM classification (implemented in Story 8.3)
+            self._detected_genre_hint = ""
             try:
                 candidates = await self._classify_with_llm(candidates)
                 logger.info(
@@ -56,6 +57,23 @@ class EntityPreScanner(Phase1Mixin, LlmMixin, MergeMixin):
                     "Phase 2 LLM 分类失败，使用 Phase 1 统计结果",
                     exc_info=True,
                 )
+
+            # Persist detected genre_hint to WorldStructure when unset (helps EPUB imports)
+            if getattr(self, "_detected_genre_hint", ""):
+                try:
+                    from src.db import world_structure_store
+                    from src.models.world_structure import WorldStructure
+                    ws = await world_structure_store.load(novel_id)
+                    if ws is None:
+                        await world_structure_store.save(
+                            novel_id,
+                            WorldStructure(novel_id=novel_id, novel_genre_hint=self._detected_genre_hint),
+                        )
+                    elif not ws.novel_genre_hint:
+                        ws.novel_genre_hint = self._detected_genre_hint
+                        await world_structure_store.save(novel_id, ws)
+                except Exception:
+                    logger.debug("保存预扫描题材提示失败 novel_id=%s", novel_id, exc_info=True)
 
             # Save to DB
             await entity_dictionary_store.delete_all(novel_id)
@@ -90,15 +108,20 @@ class EntityPreScanner(Phase1Mixin, LlmMixin, MergeMixin):
         legacy novel：analyzer_chapters 直读。
         """
         from src.db import main_app_bridge
+        from src.services.analysis_service.support import _is_front_back_matter
 
         story_id = main_app_bridge.to_main_story_id(novel_id)
         if story_id is not None:
             pg_chapters = await main_app_bridge.fetch_chapters(story_id)
+            filtered = [
+                c for c in pg_chapters
+                if not _is_front_back_matter(c.get("title") or "")
+            ] or pg_chapters
             chapters = [
                 main_app_bridge.html_to_plain(c.get("novel_content"))
-                for c in pg_chapters
+                for c in filtered
             ]
-            titles = [c.get("title") or "" for c in pg_chapters]
+            titles = [c.get("title") or "" for c in filtered]
             return chapters, titles
 
         async with async_session() as session:
@@ -108,8 +131,12 @@ class EntityPreScanner(Phase1Mixin, LlmMixin, MergeMixin):
                 .order_by(AnalyzerChapter.chapter_num)
             )
             rows = result.fetchall()
-            chapters = [row._mapping["content"] for row in rows]
-            titles = [row._mapping["title"] for row in rows]
+            filtered_rows = [
+                row for row in rows
+                if not _is_front_back_matter(row._mapping["title"] or "")
+            ] or rows
+            chapters = [row._mapping["content"] for row in filtered_rows]
+            titles = [row._mapping["title"] for row in filtered_rows]
             return chapters, titles
 
     # ------------------------------------------------------------------

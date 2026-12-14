@@ -98,12 +98,16 @@ def _volume_chapter_bounds(story_id: int, volume_id: int) -> tuple[int, int] | N
 async def build_graph(
     story: Story = Depends(get_owned_story),
     force: bool = False,
+    deep_review: bool = False,
 ):
-    """全量同步：分析全部未完成章节（跳过已完成，省钱）。
+    """全量同步：分析全部未完成章节（默认走轻量主抽取，不阻塞整本 7 段深审）。
 
     force=true：重抽全部章节（抽取规则/词表/消歧升级后需重跑时用）。
+    deep_review=true：显式开启 7 段 grounding 原文深度复核。
     """
-    task_id, err = await memory_facts.start_fact_extraction(story.id, force=force)
+    task_id, err = await memory_facts.start_fact_extraction(
+        story.id, force=force, deep_review=deep_review,
+    )
     return _started(task_id, err)
 
 
@@ -111,9 +115,10 @@ async def build_graph(
 async def build_graph_chapter(
     story: Story = Depends(get_owned_story),
     chapter_id: int = 0,
+    deep_review: bool = False,
     db: Session = Depends(get_db),
 ):
-    """单章同步：写完一章后单独重分析（force=True，内容已改必须重抽）。"""
+    """单章同步：写完一章后单独重分析（force=True 只表示忽略旧完成态，默认轻量抽取）。"""
     chapter_number = await asyncio.to_thread(_chapter_number_for_graph, story.id, chapter_id)
     if chapter_number is None:
         from app.exceptions import BadRequest
@@ -127,6 +132,7 @@ async def build_graph_chapter(
         chapter_start=chapter_number,
         chapter_end=chapter_number,
         force=True,
+        deep_review=deep_review,
     )
     return _started(task_id, err)
 
@@ -311,8 +317,11 @@ def extraction_metrics(story: Story = Depends(get_owned_story), db: Session = De
 
 
 @router.post("/{story_id}/memory-chain/backfill")
-async def memory_chain_backfill(story: Story = Depends(get_owned_story)):
-    """补抽缺失章节（记忆链缺口一键修复）。"""
+async def memory_chain_backfill(
+    story: Story = Depends(get_owned_story),
+    deep_review: bool = False,
+):
+    """补抽缺失章节（记忆链缺口一键修复，默认轻量抽取）。"""
     from sqlalchemy import select as _select
 
     from shared.models.analyzer import AnalyzerChapter
@@ -338,7 +347,7 @@ async def memory_chain_backfill(story: Story = Depends(get_owned_story)):
         return {"started": False, "message": "记忆链完整，无需补抽"}
     task_id, err = await memory_facts.start_fact_extraction(
         story.id, chapter_start=min(missing), chapter_end=max(missing), force=True,
-        target_chapters=missing,
+        target_chapters=missing, deep_review=deep_review,
     )
     return {"started": bool(task_id), "task_id": task_id, "error": err, "missing": len(missing)}
 

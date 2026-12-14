@@ -111,6 +111,8 @@ def _project_foreshadowing(novel_id: str, facts: list, texts: dict[int, str]) ->
             entry['chapter_count'] += 1
             entry['related'] = sorted(set(entry['related']) | set(fs.related))
             if fs.status == 'paid_off':
+                if previous == 'paid_off':
+                    continue
                 first = entry['source_chapter']
                 reason = ''
                 if target is not entry or fs.payoff_of not in {
@@ -134,6 +136,18 @@ def _project_foreshadowing(novel_id: str, facts: list, texts: dict[int, str]) ->
                 elif previous == 'pending':
                     entry.update(status='paid_off', last_payoff_chapter=ch,
                                  payoff_evidence=fs.payoff_evidence, resolution=fs.resolution)
+                    _PAYOFF_FAILURE_REASONS = {
+                        'missing_or_unknown_payoff_target',
+                        'no_prior_written_source',
+                        'missing_payoff_evidence',
+                        'source_changed_or_unverified',
+                        'evidence_not_in_chapter',
+                        'payoff_source_version_changed',
+                        'semantic_review_unconfirmed',
+                    }
+                    entry['review_reasons'] = [
+                        r for r in entry['review_reasons'] if r not in _PAYOFF_FAILURE_REASONS
+                    ]
             elif fs.status == 'dropped':
                 # Dropping an unresolved thread is an author decision, not a model shortcut.
                 entry['review_reasons'].append('author_confirmation_required')

@@ -5,10 +5,11 @@ import {
   FileText,
   Link2,
   Loader2,
-  MessageSquareText,
   Network,
+  Package,
   Pencil,
   Quote,
+  Sparkles,
   UserRound,
   X,
 } from "lucide-react"
@@ -17,6 +18,7 @@ import type { CSSProperties } from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import type { PersonSummary } from "../../api/client"
 import type { PersonProfile } from "../../api/types"
+import { resolveRelationStage, summarizePersonItems } from "../../lib/personUtils"
 import "./person-continuity-card.css"
 
 interface Props {
@@ -27,6 +29,8 @@ interface Props {
   onSelectPerson: (name: string) => void
   onOpenTimeline: () => void
   onOpenGraph?: () => void
+  onOpenItem?: (itemName: string) => void
+  onOpenEvidence?: () => void
   /** 正式工作台去掉“预览”标记，并允许打开作者设定编辑。 */
   live?: boolean
   compact?: boolean
@@ -36,6 +40,7 @@ interface Props {
 interface ProfileField {
   label: string
   value: string
+  fromPlanning?: boolean
 }
 
 const ROLE_LABELS: Record<PersonSummary["role"], string> = {
@@ -44,28 +49,12 @@ const ROLE_LABELS: Record<PersonSummary["role"], string> = {
   minor: "配角",
 }
 
-const CORE_LABELS = new Set([
-  "性格",
-  "致命弱点",
-  "动机",
-  "核心恐惧",
-  "内心渴望",
-])
-
-const VOICE_LABELS = new Set([
-  "说话节奏",
-  "小动作",
-  "感知清单",
-  "口头禅",
-  "习惯",
-  "轻蔑台词",
-])
+const FUNCTION_LABELS = new Set(["作用", "身份", "成长弧线", "行为驱动"])
 
 /**
- * 角色规划档案在 `description` 里以“性格：…；动机：…”保存。
- * 这里只把已有字段拆开呈现，不补造任何人物事实。
+ * 解析“核心恐惧：…；内心渴望：…；说话节奏：…”键值对。
  */
-function parseProfileFields(description: string): ProfileField[] {
+function parseProfileFields(description: string, fromPlanning = false): ProfileField[] {
   const normalized = description.trim()
   if (!normalized) return []
 
@@ -77,23 +66,17 @@ function parseProfileFields(description: string): ProfileField[] {
     if (splitAt <= 0 || splitAt > 16) continue
     const label = segment.slice(0, splitAt).trim()
     const value = segment.slice(splitAt + 1).trim()
-    if (label && value) fields.push({ label, value })
+    if (label && value) fields.push({ label, value, fromPlanning })
   }
   return fields
-}
-
-function fieldsWithLabels(fields: ProfileField[], labels: Set<string>): ProfileField[] {
-  return fields.filter((field) => labels.has(field.label))
-}
-
-function fieldValue(fields: ProfileField[], label: string): string {
-  return fields.find((field) => field.label === label)?.value ?? ""
 }
 
 function chapterSpan(chapters: number[]): string {
   const textChapters = chapters.filter((chapter) => chapter > 0)
   if (textChapters.length === 0) return "设定关系"
-  return `第 ${textChapters[0]}–${textChapters[textChapters.length - 1]} 章`
+  const first = Math.min(...textChapters)
+  const last = Math.max(...textChapters)
+  return first === last ? `第 ${first} 章` : `第 ${first}–${last} 章`
 }
 
 function plannedPhase(summary: string): string {
@@ -109,6 +92,8 @@ export function PersonContinuityCard({
   onSelectPerson,
   onOpenTimeline,
   onOpenGraph,
+  onOpenItem,
+  onOpenEvidence,
   live = false,
   compact = false,
   onEdit,
@@ -149,7 +134,7 @@ export function PersonContinuityCard({
     return (
       <div className="pc-empty">
         <UserRound size={24} />
-        <p>从左侧名册选择一位人物，这里会展开角色卡。</p>
+        <p>从左侧名册选择一位人物，这里会展开角色档案。</p>
       </div>
     )
   }
@@ -158,44 +143,62 @@ export function PersonContinuityCard({
     return (
       <div className="pc-loading">
         <Loader2 size={18} className="animate-spin" />
-        正在整理角色卡…
+        正在整理角色档案…
       </div>
     )
   }
 
-  const appearance = profile?.appearances.find((item) => item.chapters.some((chapter) => chapter > 0))
-    ?? profile?.appearances[0]
-  const description = appearance?.description || summary?.description || ""
-  const fields = parseProfileFields(description)
-  const coreFields = fieldsWithLabels(fields, CORE_LABELS)
-  const voiceFields = fieldsWithLabels(fields, VOICE_LABELS)
-  const roleFields = fields.filter((field) => ["身份", "作用"].includes(field.label))
-  const sceneFields = fields.filter((field) => ["开篇处境", "当前处境", "处境", "位置"].includes(field.label))
-  const behavior = fieldValue(fields, "行为驱动")
-  const growth = fieldValue(fields, "成长弧线")
-  const remainingFields = fields.filter((field) =>
-    !CORE_LABELS.has(field.label)
-    && !VOICE_LABELS.has(field.label)
-    && !["身份", "作用", "开篇处境", "当前处境", "处境", "位置", "行为驱动", "成长弧线"].includes(field.label),
-  )
+  // ── 合并第 0 章规划设定字段 + summary.description + 正文外观描写（不覆盖丢失规划层！） ──
+  const appearances = profile?.appearances ?? []
+  const planningApps = appearances.filter((item) => item.chapters.length === 0 || item.chapters.includes(0))
+  const textApps = appearances.filter((item) => item.chapters.some((chapter) => chapter > 0))
+
+  const allFieldsMap = new Map<string, ProfileField>()
+  const pushFields = (raw: string, fromPlanning: boolean) => {
+    for (const f of parseProfileFields(raw, fromPlanning)) {
+      if (!allFieldsMap.has(f.label)) {
+        allFieldsMap.set(f.label, f)
+      }
+    }
+  }
+  for (const ap of planningApps) pushFields(ap.description, true)
+  if (summary?.description) pushFields(summary.description, true)
+  for (const ap of textApps) pushFields(ap.description, false)
+
+  const fields = Array.from(allFieldsMap.values())
+  const hasPlanningFields = fields.some((f) => f.fromPlanning)
+  const roleFields = fields.filter((f) => FUNCTION_LABELS.has(f.label))
+  const settingFields = fields.filter((f) => !FUNCTION_LABELS.has(f.label))
+  const storyFunction =
+    roleFields.find((f) => f.label === "作用")?.value
+    || roleFields.find((f) => f.label === "成长弧线")?.value
+    || roleFields.find((f) => f.label === "行为驱动")?.value
+    || roleFields.find((f) => f.label === "身份")?.value
+    || ""
+
+  // 正文最新状态与出场写照（过滤纯键值对设定句）
+  const liveSnapshot = [...textApps]
+    .sort((a, b) => Math.max(...b.chapters) - Math.max(...a.chapters))
+    .find((ap) => parseProfileFields(ap.description).length === 0 && ap.description.trim().length > 0)
+  const liveSnapshotCh = liveSnapshot ? Math.max(...liveSnapshot.chapters.filter((c) => c > 0)) : 0
 
   const relations = profile?.relations ?? []
   const experiences = profile?.experiences ?? []
   const plannedExperiences = experiences.filter((item) => item.chapter <= 0)
-  const textExperiences = experiences.filter((item) => item.chapter > 0)
+  const textExperiences = [...experiences.filter((item) => item.chapter > 0)].sort((a, b) => b.chapter - a.chapter)
+  const latestExperiences = textExperiences.length > 0 ? textExperiences : plannedExperiences
+
+  // 随身与关键物品去重聚合（复用共享 personUtils，与侧栏弹窗一致）
+  const uniqueItems = summarizePersonItems(profile?.items)
+  const abilities = profile?.abilities ?? []
+
   const textChapterCount = summary?.chapter_count ?? 0
   const isPlanned = textChapterCount === 0
   const relationEvidenceCount = relations.reduce((count, relation) =>
-    count + relation.stages.filter((stage) => stage.evidence?.trim()).length, 0)
-  const textRelationEvidenceCount = relations.reduce((count, relation) =>
-    count + relation.stages.filter((stage) =>
-      stage.chapters.some((chapter) => chapter > 0) && stage.evidence?.trim()).length, 0)
-  const textEvidenceCount = textExperiences.length + textRelationEvidenceCount
-  const latestPlan = plannedExperiences[0]
-  const storyFunction = fieldValue(fields, "作用")
-    || growth
-    || roleFields.find((field) => field.label === "身份")?.value
-    || "这份档案还没有写明人物在故事里的功能。"
+    count + relation.stages.filter((stage) => (stage.evidence || stage.evidences?.[0] || "").trim()).length, 0)
+  const textEvidenceCount = textExperiences.length + relationEvidenceCount
+  const totalEvidenceTriggerCount = textEvidenceCount + plannedExperiences.length + uniqueItems.length
+
   const relationEvidenceRows = relations.flatMap((relation) =>
     relation.stages.flatMap((stage, index) => {
       const evidence = stage.evidence || stage.evidences?.[0] || ""
@@ -210,200 +213,187 @@ export function PersonContinuityCard({
     }),
   )
 
+  const handleOpenEvidencePeek = () => {
+    if (onOpenEvidence) onOpenEvidence()
+    else openDrawer()
+  }
+
   return (
     <article className={`pc-card${compact ? " pc-card--compact" : ""}`} key={name}>
       <header className="pc-identity">
-        <div className="pc-seal" aria-hidden="true">{name.slice(0, 1)}</div>
         <div className="pc-identity-copy">
           <div className="pc-name-row">
             <h2>{name}</h2>
             {summary && <span className="pc-badge core">{ROLE_LABELS[summary.role]}</span>}
-            <span className="pc-badge">{isPlanned ? "正文未出场" : `${textChapterCount} 章 · 已登场`}</span>
-            {!live && <span className="pc-badge preview">角色卡预览</span>}
+            {!live && <span className="pc-badge preview">预览</span>}
           </div>
-          <p className="pc-alias-line">
-            {(profile?.aliases.length ?? 0) > 0
-              ? profile!.aliases.map((alias) => alias.name).join("、")
-              : "暂无别名"}
-            {roleFields.length > 0 && (
-              <>
-                <span className="pc-dot" />
-                {roleFields.map((field) => `${field.label}：${field.value}`).join(" · ")}
-              </>
-            )}
-          </p>
+          {((profile?.aliases.length ?? 0) > 0 || roleFields.length > 0) && (
+            <p className="pc-alias-line">
+              {(profile?.aliases.length ?? 0) > 0 && `别名：${profile!.aliases.map((alias) => alias.name).join("、")}`}
+              {(profile?.aliases.length ?? 0) > 0 && roleFields.length > 0 && <span className="pc-dot" />}
+              {roleFields.filter((f) => f.label === "身份").map((f) => f.value).join(" · ")}
+            </p>
+          )}
           <div className="pc-meta-row">
-            <span>{isPlanned ? "来自设定与规划档案" : `最近出场 第 ${summary?.last_chapter ?? 0} 章`}</span>
+            <span>
+              {isPlanned
+                ? "书库记忆 · 尚未正面出场"
+                : `第 ${summary?.first_chapter || 1}–${summary?.last_chapter || textChapterCount} 章出场（共 ${textChapterCount} 章）`}
+            </span>
             <span>关系 {summary?.relation_count ?? relations.length} 人</span>
-            <span>伏笔 {summary?.foreshadow_count ?? 0} 条</span>
+            {(summary?.foreshadow_count ?? 0) > 0 && <span>伏笔 {summary?.foreshadow_count} 条</span>}
           </div>
         </div>
         <div className="pc-identity-actions">
           {onEdit && (
             <button className="pc-timeline-button" type="button" onClick={onEdit}>
-              <Pencil size={14} />
-              修改
+              <Pencil size={13} />
+              编辑设定
             </button>
           )}
-          <button className="pc-timeline-button" type="button" onClick={onOpenTimeline}>
-            <Clock3 size={14} />
-            打开时间线
+          {onOpenGraph && (
+            <button className="pc-timeline-button" type="button" onClick={onOpenGraph}>
+              <Network size={13} />
+              在关系图谱查看
+            </button>
+          )}
+          <button className="pc-timeline-button" type="button" onClick={handleOpenEvidencePeek}>
+            <FileText size={13} />
+            全部原文证据 ({totalEvidenceTriggerCount})
           </button>
         </div>
       </header>
 
-      <div className="pc-source-strip">
-        <span className="pc-source-item">
-          <span className="pc-source-dot author" />
-          设定字段 {fields.length} 项
-        </span>
-        <span className="pc-source-item">
-          <span className="pc-source-dot text" />
-          正文证据 {textEvidenceCount} 条
-        </span>
-        <span className="pc-source-item">
-          <span className="pc-source-dot plan" />
-          规划经历 {plannedExperiences.length} 条
-        </span>
-        <span className="pc-source-item">
-          <span className="pc-source-dot author" />
-          关系证据 {relationEvidenceCount} 条
-        </span>
-        <button className="pc-source-pull" type="button" onClick={openDrawer}>
-          <FileText size={12} />
-          来源抽屉
-          <ChevronRight size={12} />
-        </button>
-      </div>
-      <p className="pc-source-note">
-        {isPlanned
-          ? "正文还没有形成出场事实，先把规划档案拆成能用的角色卡。"
-          : "设定、正文事实与关系证据分层显示。"}
-      </p>
-
       <div className="pc-grid">
         <div className="pc-main-column">
-          <section className="pc-section">
-            <div className="pc-section-head">
-              <h3><BookOpen size={16} />故事功能</h3>
-              <span className="pc-source-tag author">作者设定</span>
-            </div>
-            <blockquote className="pc-thesis">
-              <Quote size={18} />
-              <p>{storyFunction}</p>
-            </blockquote>
-            {roleFields.length > 0 && (
-              <div className="pc-role-facts">
-                {roleFields.map((field) => (
-                  <div key={field.label}>
-                    <span>{field.label}</span>
-                    <p>{field.value}</p>
-                  </div>
-                ))}
+          {storyFunction && (
+            <section className="pc-section">
+              <div className="pc-section-head">
+                <h3><BookOpen size={16} />故事定位</h3>
               </div>
-            )}
-          </section>
+              <blockquote className="pc-thesis">
+                <Quote size={16} />
+                <p>{storyFunction}</p>
+              </blockquote>
+            </section>
+          )}
 
-          <section className="pc-section">
-            <div className="pc-section-head">
-              <h3><UserRound size={16} />人物宪法</h3>
-              <span className="pc-source-tag author">慢变量</span>
-            </div>
-            {coreFields.length > 0 ? (
+          {settingFields.length > 0 && (
+            <section className="pc-section">
+              <div className="pc-section-head">
+                <h3><UserRound size={16} />核心设定与说话习惯</h3>
+                {hasPlanningFields && <span className="pc-source-tag">已同步规划设定</span>}
+              </div>
               <div className="pc-core-grid">
-                {coreFields.map((field) => (
+                {settingFields.map((field) => (
                   <div className="pc-core-item" key={field.label}>
                     <span>{field.label}</span>
                     <p>{field.value}</p>
                   </div>
                 ))}
               </div>
-            ) : (
-              <p className="pc-section-empty">人物档案里还没有拆出性格、动机、恐惧或渴望。</p>
-            )}
-            {(behavior || growth) && (
-              <div className="pc-growth-line">
-                <span>{growth ? "成长弧线" : "行为驱动"}</span>
-                <p>{growth || behavior}</p>
-              </div>
-            )}
-          </section>
+            </section>
+          )}
 
-          <section className="pc-section">
-            <div className="pc-section-head">
-              <h3><Clock3 size={16} />当前状态</h3>
-              <span className="pc-source-tag">{isPlanned ? "规划态" : "随正文更新"}</span>
-            </div>
-            <div className="pc-state-grid">
-              <div className="pc-state-item">
-                <span>出场状态</span>
-                <strong>{isPlanned ? "正文未出场" : `已进入 ${textChapterCount} 章正文`}</strong>
-                <small>{isPlanned ? "目前只有设定和规划，不冒充正文事实" : `最近更新到第 ${summary?.last_chapter ?? 0} 章`}</small>
+          {latestExperiences.length > 0 && (
+            <section className="pc-section">
+              <div className="pc-section-head">
+                <h3><Clock3 size={16} />近期经历轨迹</h3>
+                <span className="pc-source-tag">共 {latestExperiences.length} 段</span>
               </div>
-              <div className="pc-state-item">
-                <span>最近节点</span>
-                <strong>{latestPlan ? plannedPhase(latestPlan.summary) : "暂未记录"}</strong>
-                <small>{latestPlan?.summary.replace(/【[^】]+】/, "") || "还没有可展示的规划经历"}</small>
-              </div>
-              <div className="pc-state-item">
-                <span>开篇处境</span>
-                <strong>{sceneFields[0]?.value || "档案未填写"}</strong>
-                <small>{sceneFields[0] ? "来自人物档案" : "后续可从正文抽取"}</small>
-              </div>
-              <div className="pc-state-item">
-                <span>知识边界</span>
-                <strong>{textExperiences.length > 0 ? "已有正文事实" : "尚无正文事实"}</strong>
-                <small>{textExperiences.length > 0 ? "可继续补“知道 / 不知道”字段" : "分析正文后再核对角色知道什么"}</small>
-              </div>
-            </div>
-
-            {plannedExperiences.length > 0 && (
-              <div className="pc-plan-track">
-                <div className="pc-plan-head">
-                  <strong>规划推进</strong>
-                  <span>{plannedExperiences.length} 个节点</span>
-                </div>
-                {plannedExperiences.slice(0, 4).map((experience, index) => (
-                  <div className="pc-plan-row" key={`${experience.summary}-${index}`}>
-                    <span className="pc-plan-index">{index + 1}</span>
-                    <div>
-                      <strong>{plannedPhase(experience.summary)}</strong>
-                      <p>{experience.summary.replace(/【[^】]+】/, "")}</p>
+              <div className="pc-exp-list">
+                {latestExperiences.slice(0, 5).map((exp, idx) => (
+                  <div className="pc-exp-row" key={`${exp.chapter}-${idx}`}>
+                    <span className="pc-exp-ch">
+                      {exp.chapter > 0 ? `第 ${exp.chapter} 章` : plannedPhase(exp.summary)}
+                    </span>
+                    <div className="pc-exp-text">
+                      {exp.chapter > 0 ? exp.summary : exp.summary.replace(/【[^】]+】/, "")}
+                      {exp.location && <span className="pc-exp-loc">{exp.location}</span>}
                     </div>
                   </div>
                 ))}
               </div>
-            )}
-          </section>
+              {experiences.length > 5 && (
+                <button
+                  type="button"
+                  className="pc-evidence-link"
+                  onClick={onOpenTimeline}
+                >
+                  查看全部 {experiences.length} 段经历与时间线 <ChevronRight size={13} />
+                </button>
+              )}
+            </section>
+          )}
+
+          {uniqueItems.length > 0 && (
+            <section className="pc-section">
+              <div className="pc-section-head">
+                <h3><Package size={16} />随身与关键物品</h3>
+                <span className="pc-source-tag">{uniqueItems.length} 件</span>
+              </div>
+              <div className="pc-chip-list">
+                {uniqueItems.map((it) => (
+                  <button
+                    key={it.item_name}
+                    type="button"
+                    className="pc-item-chip"
+                    onClick={() => (onOpenItem ? onOpenItem(it.item_name) : handleOpenEvidencePeek())}
+                  >
+                    <strong>{it.item_name}</strong>
+                    {it.count > 1 && <small className="tabular-nums">×{it.count}</small>}
+                    {(it.latestAction || it.lastChapter > 0) && (
+                      <small>{it.latestAction ? it.latestAction.slice(0, 24) : `第 ${it.lastChapter} 章`}</small>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {abilities.length > 0 && (
+            <section className="pc-section">
+              <div className="pc-section-head">
+                <h3><Sparkles size={16} />能力与特长</h3>
+                <span className="pc-source-tag">{abilities.length} 项</span>
+              </div>
+              <div className="pc-core-grid">
+                {abilities.map((ab, idx) => (
+                  <div className="pc-core-item" key={`${ab.name}-${idx}`}>
+                    <span>{ab.dimension || "能力"}{ab.chapter > 0 ? ` · 第 ${ab.chapter} 章` : ""}</span>
+                    <p><b>{ab.name}</b>{ab.description ? `：${ab.description}` : ""}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
 
         <aside className="pc-side-column">
+          {(liveSnapshot || (!storyFunction && plannedExperiences[0])) && (
+            <section className="pc-section">
+              <div className="pc-section-head">
+                <h3>最新状态与出场写照</h3>
+              </div>
+              <div className="pc-snapshot-block">
+                <div>{liveSnapshot ? liveSnapshot.description : plannedExperiences[0].summary.replace(/【[^】]+】/, "")}</div>
+                {liveSnapshot && liveSnapshotCh > 0 && (
+                  <small>来自第 {liveSnapshotCh} 章正文</small>
+                )}
+              </div>
+            </section>
+          )}
+
           <section className="pc-section">
             <div className="pc-section-head">
               <h3><Network size={16} />关键关系</h3>
-              <div className="pc-relation-actions">
-                <span className="pc-source-tag">
-                  {textRelationEvidenceCount > 0 ? "随正文更新" : "设定关系"}
-                </span>
-                {onOpenGraph && (
-                  <button
-                    className="pc-graph-trigger"
-                    type="button"
-                    onClick={onOpenGraph}
-                    aria-label={`打开${name}的人物关系图谱`}
-                  >
-                    <Network size={13} />
-                    关系图谱
-                    <ChevronRight size={12} />
-                  </button>
-                )}
-              </div>
+              <span className="pc-source-tag">{relations.length} 人</span>
             </div>
             {relations.length > 0 ? (
               <div className="pc-relations">
                 {relations.map((relation) => {
-                  const lastStage = relation.stages[relation.stages.length - 1]
-                  const evidence = lastStage?.evidence || lastStage?.evidences?.[0] || ""
+                  const resolved = resolveRelationStage(relation.stages)
+                  const evidence = resolved.latestEvidence
                   return (
                     <button
                       key={relation.other_person}
@@ -413,8 +403,8 @@ export function PersonContinuityCard({
                     >
                       <span className="pc-relation-main">
                         <strong>{relation.other_person}</strong>
-                        <span className="pc-relation-state">{lastStage?.relation_type || "关联"}</span>
-                        <span className="pc-relation-span">{chapterSpan(lastStage?.chapters ?? [])}</span>
+                        <span className="pc-relation-state">{resolved.currentType}</span>
+                        <span className="pc-relation-span">{chapterSpan(resolved.allChapters)}</span>
                       </span>
                       {evidence && <span className="pc-relation-evidence">“{evidence}”</span>}
                     </button>
@@ -422,63 +412,24 @@ export function PersonContinuityCard({
                 })}
               </div>
             ) : (
-              <p className="pc-section-empty">人物档案里还没有关系记录。</p>
+              <p className="pc-section-empty">
+                {isPlanned
+                  ? "本书正文中尚未与其他人物产生直接互动连线，待写到相关剧情后自动补充。"
+                  : "正文暂未抽取出直接双人关系连线。"}
+              </p>
             )}
-          </section>
-
-          <section className="pc-section">
-            <div className="pc-section-head">
-              <h3><MessageSquareText size={16} />说话与动作</h3>
-              <span className="pc-source-tag author">可写进正文</span>
-            </div>
-            {voiceFields.length > 0 ? (
-              <div className="pc-voice-list">
-                {voiceFields.map((field) => (
-                  <div key={field.label}>
-                    <span>{field.label}</span>
-                    <p>{field.value}</p>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="pc-section-empty">尚无说话节奏、小动作或感知习惯。</p>
-            )}
-          </section>
-
-          <section className="pc-section pc-drawer-section">
             <button
-              className="pc-drawer-trigger"
               type="button"
-              onClick={openDrawer}
-              aria-haspopup="dialog"
+              className="pc-evidence-link"
+              onClick={handleOpenEvidencePeek}
             >
-              <span className="pc-drawer-trigger-rail" aria-hidden="true" />
-              <span className="pc-drawer-trigger-handle" aria-hidden="true" />
-              <span className="pc-drawer-trigger-copy">
-                <span className="pc-drawer-trigger-kicker">档案抽屉</span>
-                <strong>设定、关系与原文来源</strong>
-                <small>{fields.length} 项设定 · {relationEvidenceRows.length} 条关系原句 · {experiences.length} 段经历</small>
-              </span>
-              <span className="pc-drawer-trigger-arrow" aria-hidden="true">
-                <ChevronRight size={16} />
-              </span>
+              核对全部正文证据与别名编辑 <ChevronRight size={13} />
             </button>
           </section>
-
-          <div className="pc-truth-note">
-            <Link2 size={15} />
-            <div>
-              <strong>来源边界</strong>
-              <p>
-                {isPlanned
-                  ? "这张卡只使用当前作品已有的人物档案与规划，不把“规划”冒充“正文已发生”。"
-                  : "绿色事实来自正文抽取，棕色内容来自作者设定；出现问题时可回到原文定位。"}
-              </p>
-            </div>
-          </div>
         </aside>
       </div>
 
+      {/* 兜底抽屉：在无外部 Side Peek 时独立查看完整设定、关系原句与经历 */}
       <DialogPrimitive.Root
         open={drawerOpen}
         onOpenChange={(open) => {
@@ -530,12 +481,12 @@ export function PersonContinuityCard({
             </div>
             <header className="pc-drawer-head">
               <div>
-                <span className="pc-drawer-kicker">档案抽屉</span>
+                <span className="pc-drawer-kicker">档案证据抽屉</span>
                 <DialogPrimitive.Title className="pc-drawer-title">
-                  {name} · 来源与轨迹
+                  {name} · 原文来源与轨迹
                 </DialogPrimitive.Title>
                 <DialogPrimitive.Description className="pc-drawer-sub">
-                  只展开已经存在的设定、关系原句和经历，不把规划冒充正文事实。
+                  只展开已提取的设定、关系原句和经历，区分规划设定与正文事实。
                 </DialogPrimitive.Description>
               </div>
               <DialogPrimitive.Close className="pc-drawer-close" aria-label="收起档案抽屉">
@@ -567,7 +518,7 @@ export function PersonContinuityCard({
                       ))}
                     </div>
                   ) : (
-                    <p className="pc-drawer-empty">这份档案还没有可拆分的设定字段。</p>
+                    <p className="pc-drawer-empty">暂未记录拆分的设定字段。</p>
                   )}
                 </section>
 
@@ -601,7 +552,7 @@ export function PersonContinuityCard({
                   </div>
                   {experiences.length > 0 ? (
                     <div className="pc-drawer-timeline">
-                      {experiences.slice(0, 8).map((experience, index) => (
+                      {experiences.map((experience, index) => (
                         <div key={`${experience.summary}-${index}`}>
                           <span className={experience.chapter > 0 ? "text" : "plan"} />
                           <div>
@@ -626,15 +577,9 @@ export function PersonContinuityCard({
                   </div>
                   <p>
                     {isPlanned
-                      ? "这张卡目前只有作者设定与规划。正文证据保持为 0，等你真正写到正文后再更新。"
-                      : "正文事实来自章节抽取，关系原句保留章节位置；作者设定与规划单独标记。"}
+                      ? "这张档案目前只有作者设定与规划。正文证据保持为 0，写到正文后会自动补齐。"
+                      : "正文事实与关系原句保留精确章节坐标，设定档来自规划层。"}
                   </p>
-                  {remainingFields.length > 0 && (
-                    <div className="pc-drawer-other">
-                      <strong>其他档案</strong>
-                      <p>{remainingFields.map((field) => `${field.label}：${field.value}`).join("；")}</p>
-                    </div>
-                  )}
                 </section>
               </div>
             </div>

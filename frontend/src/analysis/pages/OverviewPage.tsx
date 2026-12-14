@@ -13,7 +13,6 @@ import {
   RefreshCw,
   TrendingUp,
   Waves,
-  X,
 } from "lucide-react"
 import { toast } from "sonner"
 import {
@@ -24,12 +23,14 @@ import {
 } from "../api/client"
 import { PlanningSection, usePlanningAssets } from "../lib/planningAssets"
 import { renderMd } from "../../lib/mdRender"
+import { metaLabel } from "../../storyMeta"
+import AppModal from "../../components/shared/AppModal"
 import {
-  WorldDirectory,
   WorldStatusStrip,
   WorldTodos,
   useWorldDeskData,
 } from "../components/overview/WorldDirectory"
+import { StyleFingerprintPanel } from "./StylePage"
 
 /**
  * 总概页——一本书的拆解报告（2026-09-13 改版）：
@@ -170,7 +171,7 @@ export default function OverviewPage() {
           <button
             onClick={onExtract}
             disabled={extracting}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-60"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--c-brand)] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[var(--c-brand-hover)] disabled:opacity-60"
           >
             {extracting && <Loader2 className="h-3 w-3 animate-spin" />}
             {extracting ? '生成中…' : '生成拆解报告'}
@@ -200,7 +201,7 @@ export default function OverviewPage() {
                     <p>
                       {meta.tone && <><b>文风</b>：{meta.tone}<br /></>}
                       {meta.genre && <><b>题材</b>：{meta.genre}<br /></>}
-                      {meta.audience && <><b>读者</b>：{meta.audience}</>}
+                      {meta.audience && <><b>读者</b>：{metaLabel('audience', meta.audience) || meta.audience}</>}
                     </p>
                   </div>
                 )}
@@ -251,9 +252,8 @@ export default function OverviewPage() {
       )}
       </div>
 
-      {/* 右侧栏：档案目录 → 待办 → 结构骨架 → 文风画像 */}
-      <div className="w-[300px] shrink-0 space-y-4">
-        <WorldDirectory novelId={novelId ?? ""} />
+      {/* 右侧栏：待办 → 结构骨架 → 文风指纹（去掉与顶栏重复的垂直档案目录） */}
+      <div className="w-[316px] shrink-0 space-y-4">
         <WorldTodos novelId={novelId ?? ""} plannedPersons={desk.plannedPersons} analyzed={desk.analyzed} total={desk.total} />
 
         {(overview?.skeleton?.length ?? 0) > 0 && (
@@ -296,25 +296,27 @@ export default function OverviewPage() {
         </div>
         )}
 
-        {(style.tone || style.pacing || style.sentence_rhythm || style.dialogue_style || normalizeTaboos(style.taboos).length > 0) && (
+        {(style.tone || style.pacing || style.sentence_rhythm || style.dialogue_style || normalizeTaboos(style.taboos).length > 0) ? (
         <div className="wb-card overflow-hidden">
           <div className="wb-head">
             <span className="wb-pill">文风</span>
             <h3 className="wb-title">文风画像</h3>
-            <button onClick={() => setModal("style")} className="text-[11px] text-emerald-600 transition hover:text-emerald-700">
+            <button onClick={() => setModal("style")} className="ml-auto text-[11px] text-[var(--c-brand)] transition hover:text-[var(--c-brand-hover)]">
               完整画像 →
             </button>
           </div>
-          <div className="space-y-1.5 px-3.5 py-2.5 text-xs leading-relaxed text-stone-600">
-            {style.tone && <p><b className="font-semibold text-stone-800">语调</b>：{style.tone}</p>}
-            {style.pacing && <p><b className="font-semibold text-stone-800">节奏</b>：{style.pacing}</p>}
-            {style.sentence_rhythm && <p><b className="font-semibold text-stone-800">句式</b>：{style.sentence_rhythm}</p>}
-            {style.dialogue_style && <p><b className="font-semibold text-stone-800">对话</b>：{style.dialogue_style}</p>}
+          <div className="space-y-1.5 px-3.5 py-2.5 text-xs leading-relaxed text-[var(--c-text-soft)]">
+            {style.tone && <p><b className="font-semibold text-[var(--c-text)]">语调</b>：{style.tone}</p>}
+            {style.pacing && <p><b className="font-semibold text-[var(--c-text)]">节奏</b>：{style.pacing}</p>}
+            {style.sentence_rhythm && <p><b className="font-semibold text-[var(--c-text)]">句式</b>：{style.sentence_rhythm}</p>}
+            {style.dialogue_style && <p><b className="font-semibold text-[var(--c-text)]">对话</b>：{style.dialogue_style}</p>}
             {normalizeTaboos(style.taboos).length > 0 && (
-              <p><b className="font-semibold text-stone-800">避讳</b>：{normalizeTaboos(style.taboos).join("；")}</p>
+              <p><b className="font-semibold text-[var(--c-text)]">避讳</b>：{normalizeTaboos(style.taboos).join("；")}</p>
             )}
           </div>
         </div>
+        ) : (
+          <StyleFingerprintPanel embedded />
         )}
       </div>
       </div>
@@ -364,25 +366,25 @@ function VolumeCard({ vol, onOpen }: { vol: VolumeOverview; onOpen: () => void }
     <div className="wb-card px-4 py-3.5">
       <div className="flex items-center gap-2">
         <span className="font-display text-[13px] font-bold" style={{ color: 'var(--c-text)' }}>{vol.name}</span>
-        <span className="text-[10.5px]" style={{ color: 'var(--c-text-mute)' }}>{vol.range}</span>
-        <button onClick={onOpen} className="ml-auto text-[11px] text-emerald-600 transition hover:text-emerald-700">
+        <span className="text-[11px]" style={{ color: 'var(--c-text-mute)' }}>{vol.range}</span>
+        <button onClick={onOpen} className="ml-auto text-[11px] text-[var(--c-brand)] transition hover:text-[var(--c-brand-hover)]">
           完整拆解 →
         </button>
       </div>
       <p className="mt-1.5 text-[13px] leading-[1.8]" style={{ color: 'var(--c-text-soft)' }}>{vol.summary}</p>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {(tech.爽点 || []).slice(0, 2).map((s, i) => (
-          <span key={i} className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10.5px] text-amber-700">
+          <span key={i} className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700">
             <Flame className="h-2.5 w-2.5" />{s}
           </span>
         ))}
         {tech.情绪 && (
-          <span className="inline-flex items-center gap-1 rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 text-[10.5px] text-stone-500">
+          <span className="inline-flex items-center gap-1 rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 text-[11px] text-stone-500">
             <Waves className="h-2.5 w-2.5" />{tech.情绪}
           </span>
         )}
         {(tech.伏笔 || []).length > 0 && (
-          <span className="rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 text-[10.5px] text-stone-500">
+          <span className="rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 text-[11px] text-stone-500">
             伏笔 {(tech.伏笔 || []).length} 条
           </span>
         )}
@@ -394,20 +396,9 @@ function VolumeCard({ vol, onOpen }: { vol: VolumeOverview; onOpen: () => void }
 // ─── 弹窗：完整卷拆解 ─────────────────────────────────────────────────────
 function ModalShell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 p-6" onClick={onClose}>
-      <div
-        className="max-h-[80vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-stone-200 bg-white p-6 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-4 flex items-center justify-between">
-          <h3 className="font-display text-[15px] font-bold text-stone-900">{title}</h3>
-          <button onClick={onClose} className="text-stone-400 transition hover:text-stone-600">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
+    <AppModal title={title} onClose={onClose} size="2xl">
+      <div className="p-6">{children}</div>
+    </AppModal>
   )
 }
 

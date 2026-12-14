@@ -16,7 +16,7 @@ from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块�
 import logging
 import re
 
-from src.models.chapter_fact import ChapterFact, RelationshipFact
+from src.models.chapter_fact import ChapterFact, RelationshipFact, SpatialRelationship
 
 logger = logging.getLogger(__name__)
 
@@ -27,10 +27,10 @@ _LOC_HIERARCHY = {
     "洲": 0, "洋": 0, "域": 0, "陆": 0, "界": 0,
     "国": 1,
     "海": 2, "山": 2, "江": 2, "河": 2, "湖": 2, "县": 2, "省": 2, "脉": 2,
-    "城": 3, "镇": 3, "庄": 3, "堡": 3, "市": 3,
+    "城": 3, "镇": 3, "庄": 3, "堡": 3, "市": 3, "区": 3,
     "村": 4, "洞": 4, "寺": 4, "庙": 4, "宫": 4, "园": 4, "府": 4,
     "家": 4, "门": 4, "谷": 4, "街": 4, "巷": 4, "队": 4, "站": 4,
-    "校": 4,
+    "校": 4, "层": 4,
     "殿": 5, "楼": 5, "房": 5, "院": 5, "台": 5, "阁": 5, "亭": 5,
     "堂": 5, "室": 5, "间": 5, "场": 5, "店": 5, "塔": 5,
     "口": 6,  # 门口/路口 — 比所在建筑/街道更小
@@ -241,11 +241,64 @@ def _looks_like_descriptive_phrase(name: str) -> bool:
     return False
 
 
+_ADJACENT_HINT_RE = re.compile(
+    r"(?:位于|在).{0,20}(?:边上|旁边|旁|外侧|两侧|隔壁|对面|相邻)"
+)
+_CONTAIN_HINT_RE = re.compile(r"(?:里面|内部|之中|内侧|里头|包含)")
+_COMPASS_HINT_RE = re.compile(r"[东西南北]")
+_BELOW_HINT_RE = re.compile(
+    r"(?:在|往|朝)?(?:底下|地下|楼下|下面|下方|底层|负[一二三四五六七八九十\d]+层)"
+)
+_ABOVE_HINT_RE = re.compile(r"(?:在|往|朝)?(?:楼上|上面|上方|顶层|屋顶)")
+
+
 def _fix_contains_direction(fact: ChapterFact) -> None:
-    """Swap reversed contains pairs (source must be the larger location)."""
+    """Fix adjacency or vertical positioning mislabeled as contains, then swap reversed contains pairs."""
     for sr in fact.spatial_relationships:
         if sr.relation_type != "contains":
             continue
+        val = (sr.value or "").strip()
+        ev = (sr.narrative_evidence or "").strip()
+        explicit_contain = bool(
+            _CONTAIN_HINT_RE.search(val)
+            or (
+                sr.source and sr.target and val
+                and not _ADJACENT_HINT_RE.search(val)
+                and re.search(rf"^{re.escape(sr.target)}.{{0,4}}(?:位于|在){re.escape(sr.source)}", val)
+            )
+        )
+        if not explicit_contain and (
+            (_ADJACENT_HINT_RE.search(val) and not _CONTAIN_HINT_RE.search(val))
+            or (not _CONTAIN_HINT_RE.search(ev) and _ADJACENT_HINT_RE.search(ev))
+        ):
+            sr.relation_type = "adjacent"
+            sr.confidence = "medium"
+            continue
+        val = (sr.value or "").strip()
+        if sr.source and val and not _CONTAIN_HINT_RE.search(val):
+            below_pat = rf"^{re.escape(sr.source)}.{{0,8}}在.*?(?:下方|底下|下面|楼下)"
+            above_pat = rf"^{re.escape(sr.source)}.{{0,8}}在.*?(?:上方|上面|楼上)"
+            if re.search(below_pat, val):
+                sr.relation_type = "direction"
+                sr.value = "below"
+                sr.confidence = "medium"
+                continue
+            if re.search(above_pat, val):
+                sr.relation_type = "direction"
+                sr.value = "above"
+                sr.confidence = "medium"
+                continue
+        if sr.source and sr.target and val and not _ADJACENT_HINT_RE.search(val):
+            reverse_inside = rf"^{re.escape(sr.source)}.{{0,4}}(?:在|位于){re.escape(sr.target)}(?:[内里中]|里面|内部|之中|当中)?$"
+            forward_inside = rf"^{re.escape(sr.target)}.{{0,4}}(?:在|位于){re.escape(sr.source)}"
+            if re.search(reverse_inside, val) and not re.search(forward_inside, val):
+                logger.info(
+                    "Chapter %d: contains direction swapped by value %r → %r (%r)",
+                    fact.chapter_id, sr.source, sr.target, val,
+                )
+                sr.source, sr.target = sr.target, sr.source
+                sr.confidence = "low"
+                continue
         if _looks_like_descriptive_phrase(sr.source) or _looks_like_descriptive_phrase(sr.target):
             # Descriptive endpoints carry no usable hierarchy info — skip.
             continue
@@ -258,6 +311,39 @@ def _fix_contains_direction(fact: ChapterFact) -> None:
             )
             sr.source, sr.target = sr.target, sr.source
             sr.confidence = "low"
+
+
+_COMPASS_VALUES = (
+    "north_of", "south_of", "east_of", "west_of",
+    "northeast_of", "northwest_of", "southeast_of", "southwest_of",
+)
+
+
+def _fix_vertical_spatial_directions(fact: ChapterFact) -> None:
+    """将纯垂直线索误标成的水平指南针方位纠正为 below/above，并丢弃无依据的指南针脑补。"""
+    kept: list[SpatialRelationship] = []
+    for sr in fact.spatial_relationships:
+        if sr.relation_type != "direction" or sr.value not in _COMPASS_VALUES:
+            kept.append(sr)
+            continue
+        ev = (sr.narrative_evidence or "").strip()
+        if not ev or _COMPASS_HINT_RE.search(ev):
+            kept.append(sr)
+            continue
+        if _BELOW_HINT_RE.search(ev):
+            sr.value = "below"
+            sr.confidence = "medium"
+            kept.append(sr)
+        elif _ABOVE_HINT_RE.search(ev):
+            sr.value = "above"
+            sr.confidence = "medium"
+            kept.append(sr)
+        else:
+            logger.info(
+                "Chapter %d: dropped ungrounded compass direction %s (%s -> %s, ev=%r)",
+                fact.chapter_id, sr.value, sr.source, sr.target, ev[:60],
+            )
+    fact.spatial_relationships = kept
 
 
 def _normalize_relation_types(fact: ChapterFact) -> None:
@@ -294,13 +380,13 @@ def _normalize_relation_types(fact: ChapterFact) -> None:
 
 def _filter_descriptive_locations(fact: ChapterFact) -> None:
     """Drop descriptive phrases from locations; demote relations referencing them."""
-    dropped = [l.name for l in fact.locations if _looks_like_descriptive_phrase(l.name)]
+    dropped = [loc.name for loc in fact.locations if _looks_like_descriptive_phrase(loc.name)]
     if dropped:
         logger.info(
             "Chapter %d: filtered descriptive locations %r",
             fact.chapter_id, dropped,
         )
-    fact.locations = [l for l in fact.locations if not _looks_like_descriptive_phrase(l.name)]
+    fact.locations = [loc for loc in fact.locations if not _looks_like_descriptive_phrase(loc.name)]
 
     for sr in fact.spatial_relationships:
         if _looks_like_descriptive_phrase(sr.source) or _looks_like_descriptive_phrase(sr.target):
@@ -342,11 +428,11 @@ def _only_in_verse_block(text: str, name: str) -> bool:
 
 def _drop_verse_only_locations(fact: ChapterFact, chapter_text: str) -> None:
     """丢掉只出现在引文/诗词块里的「地点」（如护官符里的阿房宫、东海）。"""
-    dropped = [l.name for l in fact.locations if _only_in_verse_block(chapter_text, l.name)]
+    dropped = [loc.name for loc in fact.locations if _only_in_verse_block(chapter_text, loc.name)]
     if not dropped:
         return
     logger.info("Chapter %d: dropped verse-only locations %r", fact.chapter_id, dropped)
-    fact.locations = [l for l in fact.locations if l.name not in set(dropped)]
+    fact.locations = [loc for loc in fact.locations if loc.name not in set(dropped)]
     for sr in fact.spatial_relationships:
         if sr.source in dropped or sr.target in dropped:
             sr.confidence = "low"
@@ -500,7 +586,7 @@ def _filter_spatial_endpoints(fact: ChapterFact) -> None:
     斗破审查：天空 contains 飞行魔兽 / 飞行魔兽 contains 云岚宗弟子——
     LLM 把生物当空间节点。端点不在同章 locations 表 → 剔除该关系。
     """
-    loc_names = {l.name for l in fact.locations}
+    loc_names = {loc.name for loc in fact.locations}
     if not loc_names:
         return
     removed = []
@@ -580,13 +666,72 @@ def _validate_layer_exists(fact: ChapterFact) -> None:
     fact.world_declarations = kept
 
 
+def _derive_hook_title(actor_name: str, content: str) -> str:
+    """Derive a concise hook title when LLM used a bare character name."""
+    text = (content or "").strip()
+    if not text:
+        return actor_name
+    for sep in ("，", "。", "；", "：", ",", ";", ":"):
+        if sep in text:
+            head, tail = text.split(sep, 1)
+            head_clean = head.strip("“”\"' ")
+            if len(head_clean) >= 4:
+                text = head_clean
+                break
+            text = (head_clean + tail).strip()
+            break
+    text = text.strip("“”\"' ，。；：！？")
+    return text[:16] if len(text) > 16 else (text or actor_name)
+
+
+def _filter_character_concepts(fact: ChapterFact) -> None:
+    """Drop new_concepts entries that actually name a character or alias."""
+    person_names = {
+        c.name.strip() for c in [*fact.characters, *fact.local_participants] if c.name and c.name.strip()
+    }
+    person_names.update(
+        a.strip() for c in fact.characters for a in (c.new_aliases or []) if a and a.strip()
+    )
+    if not person_names or not fact.new_concepts:
+        return
+    kept = []
+    for nc in fact.new_concepts:
+        name = (nc.name or "").strip()
+        if name in person_names:
+            logger.info("Chapter %d: dropped character/alias leaked as concept %r", fact.chapter_id, name)
+            continue
+        kept.append(nc)
+    fact.new_concepts = kept
+
+
 def _validate_foreshadowing_semantics(fact: ChapterFact) -> None:
     """Status is a sourced identity transition, not a keyword/length guess.
 
-    The projection and independent payoff review validate the target and
-    answer. Original question text may still say 'unexplained' after payoff.
+    Also repairs bare-character-name pending hooks into concise event titles so
+    distinct plot threads about the same protagonist never collide by name.
     """
-    fact.foreshadowing = [fs for fs in fact.foreshadowing if fs.name.strip()]
+    person_names = {
+        c.name.strip() for c in [*fact.characters, *fact.local_participants] if c.name and c.name.strip()
+    }
+    person_names.update(
+        a.strip() for c in fact.characters for a in (c.new_aliases or []) if a and a.strip()
+    )
+    kept = []
+    for fs in fact.foreshadowing:
+        if not fs.name.strip():
+            continue
+        if (
+            fs.status == "pending"
+            and not fs.canonical_id
+            and not fs.payoff_of
+            and fs.name.strip() in person_names
+            and fs.content.strip()
+        ):
+            derived = _derive_hook_title(fs.name.strip(), fs.content)
+            if derived and derived not in person_names:
+                fs.name = derived
+        kept.append(fs)
+    fact.foreshadowing = kept
 
 
 def _normalize_concept_categories(fact: ChapterFact) -> None:
@@ -755,9 +900,11 @@ def apply_deterministic_fixes(fact: ChapterFact, chapter_text: str = "") -> Chap
     _filter_generic_persons(fact)
     _filter_spatial_endpoints(fact)
     _fix_contains_direction(fact)
+    _fix_vertical_spatial_directions(fact)
     _normalize_relation_types(fact)
     _clean_alias_artifacts(fact)
     _remove_orgs_from_characters(fact)
+    _filter_character_concepts(fact)
     _validate_org_relations(fact)
     _validate_world_declarations(fact)
     _validate_layer_exists(fact)

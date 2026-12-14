@@ -9,6 +9,13 @@ from .safety import _alias_safety_level
 
 logger = logging.getLogger("src.services.alias_resolver")
 
+_DEICTIC_OR_ROLE_NO_OVERRIDE = frozenset({
+    "那个人", "这个人", "那人", "这人", "那个", "这个", "有人",
+    "对方", "众人", "大家", "他们", "她们", "我们", "你们",
+    "队长", "医生", "老师", "老板", "经理", "护士",
+})
+
+
 def ingest_entity_dictionary(dict_rows, uf, freq, dict_primary_names, alias_to_dict_primary, safe_union) -> None:
     # ── Ingest entity_dictionary ──
     # First pass: collect all primary entity names for conflict detection.
@@ -34,9 +41,16 @@ def ingest_entity_dictionary(dict_rows, uf, freq, dict_primary_names, alias_to_d
             continue  # first pass: skip unknown, handled in second pass rescue
         if level >= 2:
             dict_primary_names.add(name)
-        elif level == 0 and entity_type == "person" and frequency >= 10:
+        elif (
+            level == 0
+            and entity_type == "person"
+            and frequency >= 10
+            and "的" not in name
+            and name not in _DEICTIC_OR_ROLE_NO_OVERRIDE
+        ):
             # Pre-scan identified this as a high-frequency person entity — override
-            # the generic blocklist. E.g., "三叔" in 凡人修仙传 is a specific character.
+            # the generic blocklist. E.g., "三叔" in 凡人修仙传 is a specific character,
+            # while pure deictics/roles/possessives ("那个人", "二乐的队长") stay blocked.
             dict_primary_names.add(name)
             logger.info("Dict override for blocked name '%s' (freq=%d, type=%s)",
                         name, frequency, entity_type)

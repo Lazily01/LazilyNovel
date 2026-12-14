@@ -356,13 +356,12 @@ class WorldMixin:
             return ""
         return self._format_world_structure(ws)
 
-    async def _build_dictionary_section(self, novel_id: str) -> str:
+    async def _build_dictionary_section(self, novel_id: str, *, chapter_text: str = "") -> str:
         """Build entity dictionary section from pre-scan results.
 
-        Pre-scan aliases (jieba + LLM classification) are tentative and can
-        contain errors (e.g., different characters grouped together).  We limit
-        injected aliases to at most 2 short ones and add a disclaimer so the
-        extraction LLM treats them as hints rather than ground truth.
+        Combines naming entries, current-chapter text matches (active recall),
+        and top-100 high-frequency entries so distant legacy entities appearing
+        in later chapters are still hinted cleanly.
         """
         try:
             dictionary = await entity_dictionary_store.get_all(novel_id)
@@ -371,15 +370,26 @@ class WorldMixin:
         if not dictionary:
             return ""
 
-        # Separate naming-source entries (highest quality: explicit name
-        # introductions like "叫作二愣子") from frequency-sorted entries.
-        # Put naming entries FIRST so they're not buried at the bottom
-        # of a long list where small local models might ignore them.
         naming_entries = [e for e in dictionary if e.source == "naming"]
+        naming_names = {e.name for e in naming_entries}
+
+        # Active recall: pull dictionary entries (name or aliases) present in chapter_text
+        recalled_entries = []
+        if chapter_text:
+            for e in dictionary:
+                if e.name in naming_names:
+                    continue
+                terms = [e.name, *(e.aliases or [])]
+                if any(isinstance(t, str) and len(t) >= 2 and t in chapter_text for t in terms):
+                    recalled_entries.append(e)
+        recalled_names = {e.name for e in recalled_entries}
+
         top = dictionary[:100]
-        included = {e.name for e in top} | {e.name for e in naming_entries}
-        # Fill remaining slots from top-100 (skip those already in naming)
-        freq_entries = [e for e in top if e.name not in {n.name for n in naming_entries}]
+        freq_entries = [
+            e for e in top
+            if e.name not in naming_names and e.name not in recalled_names
+        ]
+        freq_entries = [*recalled_entries, *freq_entries][:120]
 
         lines: list[str] = []
 
@@ -393,16 +403,16 @@ class WorldMixin:
             for entry in naming_entries:
                 line = f"- **{entry.name}**（{entry.entity_type}）"
                 if entry.aliases:
-                    safe = [a for a in entry.aliases if len(a) <= 4][:2]
+                    safe = [a for a in entry.aliases if len(a) <= 12 or "·" in a][:2]
                     if safe:
                         line += f" 可能别名：{'、'.join(safe)}（需文本确认）"
                 lines.append(line)
             lines.append("")
 
-        # ── High-frequency entries ──
+        # ── High-frequency & chapter-recalled entries ──
         lines.append("### 本书高频实体参考")
         lines.append(
-            "以下实体在全书中高频出现，提取时请特别注意不要遗漏"
+            "以下实体在全书中高频出现或在本章正文被提及，提取时请特别注意不要遗漏"
             "（仅供参考，仍以原文为准）：",
         )
         lines.append(
@@ -412,7 +422,7 @@ class WorldMixin:
         for entry in freq_entries:
             line = f"- {entry.name}（{entry.entity_type}，出现{entry.frequency}次）"
             if entry.aliases:
-                safe = [a for a in entry.aliases if len(a) <= 4][:2]
+                safe = [a for a in entry.aliases if len(a) <= 12 or "·" in a][:2]
                 if safe:
                     line += f" 可能别名：{'、'.join(safe)}（需文本确认）"
             lines.append(line)

@@ -209,16 +209,23 @@ class LocationMixin:
         existing_names = {loc.name for loc in locations}
         to_add: dict[str, LocationFact] = {}  # name -> LocationFact
 
-        # 1. Collect parent references from existing locations
+        # 1. Collect parent references from existing locations (never resurrect filtered generic places like 村里/城里)
+        genre = getattr(self, "_genre", None)
         for loc in locations:
             parent = loc.parent
             if parent:
                 parent = _clamp_name(parent)
                 parent = _LOCATION_NAME_NORMALIZE.get(parent, parent)
-            if parent and parent not in existing_names and parent not in to_add:
+            if (
+                parent
+                and len(parent) >= _NAME_MIN_LEN_OTHER
+                and parent not in existing_names
+                and parent not in to_add
+                and not _is_generic_location(parent, genre)
+            ):
                 to_add[parent] = LocationFact(
                     name=parent,
-                    type=_infer_type_from_name(parent),
+                    type=_infer_type_from_name(parent, genre=genre),
                     description="",
                 )
                 logger.debug("Auto-adding parent location: %s (referenced by %s)", parent, loc.name)
@@ -230,10 +237,16 @@ class LocationMixin:
                 # children are region names
                 for child in content.get("children", []):
                     child = child.strip()
-                    if child and child not in existing_names and child not in to_add:
+                    if (
+                        child
+                        and len(child) >= _NAME_MIN_LEN_OTHER
+                        and child not in existing_names
+                        and child not in to_add
+                        and not _is_generic_location(child, genre)
+                    ):
                         to_add[child] = LocationFact(
                             name=child,
-                            type=_infer_type_from_name(child),
+                            type=_infer_type_from_name(child, genre=genre),
                             parent=content.get("parent"),
                             parent_evidence=decl.narrative_evidence or None,
                             description="",
@@ -243,10 +256,15 @@ class LocationMixin:
                 div_parent = content.get("parent", "")
                 if div_parent and div_parent.strip():
                     div_parent = div_parent.strip()
-                    if div_parent not in existing_names and div_parent not in to_add:
+                    if (
+                        len(div_parent) >= _NAME_MIN_LEN_OTHER
+                        and div_parent not in existing_names
+                        and div_parent not in to_add
+                        and not _is_generic_location(div_parent, genre)
+                    ):
                         to_add[div_parent] = LocationFact(
                             name=div_parent,
-                            type=_infer_type_from_name(div_parent),
+                            type=_infer_type_from_name(div_parent, genre=genre),
                             description="",
                         )
                         logger.debug("Auto-adding location from region_division parent: %s", div_parent)
@@ -256,7 +274,12 @@ class LocationMixin:
                     loc_name = content.get(key, "")
                     if loc_name and loc_name.strip():
                         loc_name = loc_name.strip()
-                        if loc_name not in existing_names and loc_name not in to_add:
+                        if (
+                            len(loc_name) >= _NAME_MIN_LEN_OTHER
+                            and loc_name not in existing_names
+                            and loc_name not in to_add
+                            and not _is_generic_location(loc_name, genre)
+                        ):
                             to_add[loc_name] = LocationFact(
                                 name=loc_name,
                                 type="地点",

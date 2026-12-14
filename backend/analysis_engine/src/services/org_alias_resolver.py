@@ -88,13 +88,14 @@ async def build_org_alias_map(novel_id: str) -> dict[str, str]:
     for name in names:
         canonical_of[name] = name
 
-    # 归并到更高频的变体
-    for a in names:
-        for b in names:
-            if a == b:
-                continue
+    # 归并到更高频、无“的”且更简洁的变体（单向配对防等频互覆）
+    def _rank_key(n: str) -> tuple[int, int, int, str]:
+        return (freq[n], 0 if "的" in n else 1, -len(n), n)
+
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
             if _similar_variant(a, b):
-                winner = a if freq[a] >= freq[b] else b
+                winner = a if _rank_key(a) >= _rank_key(b) else b
                 loser = b if winner == a else a
                 canonical_of[loser] = winner
 

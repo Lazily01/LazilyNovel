@@ -25,7 +25,7 @@ def _apply_deterministic_rules(alias_map: dict[str, str], freq: dict[str, int]) 
        风险太高，仅日志提示，留给人工/LLM复核。
     """
     out = dict(alias_map)
-    names = set(out) | set(out.values())
+    names = set(out) | set(out.values()) | {k for k, v in freq.items() if v > 0}
     total_freq = sum(freq.values()) or 1
 
     # 规则 1：我X → X
@@ -35,19 +35,48 @@ def _apply_deterministic_rules(alias_map: dict[str, str], freq: dict[str, int]) 
             if base in names and base != n:
                 out[n] = base
 
-    # 规则 2：姓氏简称（X → 姓X）
+    # 规则 2：姓氏简称（X → 姓X / 复姓X）
+    from src.services.name_authority import COMPOUND_SURNAMES, _COMMON_SURNAMES_FOR_MS, is_nickname_or_title
+
     for n in sorted(names, key=len, reverse=True):
-        if len(n) < 2 or freq.get(n, 0) * 3 >= total_freq:
-            continue  # 高频名不并（它更可能是独立实体）
-        candidates = [m for m in names if m.endswith(n) and len(m) == len(n) + 1 and m != n]
+        if len(n) != 2 or freq.get(n, 0) * 3 >= total_freq:
+            continue  # 高频或非 2 字简称不并
+        candidates = [
+            m for m in names
+            if m.endswith(n) and m != n and not is_nickname_or_title(m)
+            and (
+                (len(m) == 3 and m[0] in _COMMON_SURNAMES_FOR_MS)
+                or (len(m) == 4 and m[:2] in COMPOUND_SURNAMES)
+            )
+        ]
         if len(candidates) != 1:
             continue  # 多个「姓X」歧义 / 无全名形态
         full = candidates[0]
         if out.get(full) == n:
             continue  # 已建立反向映射（全名是简称的别名），跳过
-        if freq.get(full, 0) > freq.get(n, 0) * 3:
+        if freq.get(full, 0) >= 1 and freq.get(n, 0) < freq.get(full, 0) * 10:
             out[n] = full
             logger.info("别名规则(姓氏简称): %s → %s", n, full)
+
+    # 规则 3：译名全名首段简称（如 克莱恩 → 克莱恩·莫雷蒂，仅在唯一无歧义时合并）
+    dot_fulls = [
+        m for m in names
+        if "·" in m and not is_nickname_or_title(m) and freq.get(m, 0) >= 1
+    ]
+    for short in sorted(names, key=len):
+        if not (2 <= len(short) <= 5) or "·" in short or is_nickname_or_title(short):
+            continue
+        if freq.get(short, 0) * 3 >= total_freq:
+            continue
+        matches = [m for m in dot_fulls if m.split("·", 1)[0] == short]
+        if len(matches) != 1:
+            continue
+        full = matches[0]
+        if out.get(full) == short:
+            continue
+        if freq.get(short, 0) < freq.get(full, 0) * 10:
+            out[short] = full
+            logger.info("别名规则(译名首段): %s → %s", short, full)
 
     return out
 

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react"
-import { useNavigate, useParams } from "react-router-dom"
-import { Loader2, Network, Rows3, Search } from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { useLocation, useNavigate, useParams } from "react-router-dom"
+import { ChevronDown, ChevronRight, Loader2, MapPin, Network, Rows3, Search, Sparkles } from "lucide-react"
 import {
   fetchForeshadowing,
   fetchLocationConflicts,
@@ -11,6 +11,7 @@ import { useChapterRangeStore } from "../stores/chapterRangeStore"
 import { useTimelineStore } from "../stores/timelineStore"
 import PlotSwimlane, { type SwimEvent } from "./plotHub/PlotSwimlane"
 import { cn } from "../lib/utils"
+import AppModal from "../../components/shared/AppModal"
 
 /**
  * 剧情工作台：伏笔 + 一致性冲突 + 时间线三合一（替代 Foreshadowing/Conflicts/Timeline 三个旧页）。
@@ -54,6 +55,7 @@ function ViewTabs({ view, onSwitch }: { view: ViewMode; onSwitch: (v: ViewMode) 
 }
 
 type TimelineEvent = {
+  id?: string
   chapter: number
   summary: string
   type: string
@@ -61,7 +63,10 @@ type TimelineEvent = {
   emotional_tone?: string
   participants?: string[]
   location?: string
+  evidence?: string
 }
+
+const DEFAULT_HIDDEN_TYPES = ["角色登场", "物品交接"]
 
 const TONE_COLORS: Record<string, string> = {
   紧张: "#c2554d", 危急: "#b45309", 悲壮: "#8a5a44", 焦急: "#c2884d",
@@ -75,6 +80,8 @@ const hui = (ch: number) => `第${CN_NUM[ch] || ch}回`
 export default function PlotHubPage() {
   const { novelId } = useParams<{ novelId: string }>()
   const navigate = useNavigate()
+  const location = useLocation()
+  const routeView: ViewMode = location.pathname.startsWith("/timeline/") ? "swim" : "ridge"
   const {
     chapterStart, chapterEnd, analyzedLast,
     setAnalyzedRange, resetForNovel,
@@ -83,16 +90,30 @@ export default function PlotHubPage() {
   const [foreshadows, setForeshadows] = useState<ForeshadowingItem[]>([])
   const [conflicts, setConflicts] = useState<Record<string, LocationConflict[]>>({})
   const [events, setEvents] = useState<TimelineEvent[]>([])
+  const [hiddenEventTypes, setHiddenEventTypes] = useState<string[]>(DEFAULT_HIDDEN_TYPES)
   const [swimlanes, setSwimlanes] = useState<Record<string, string[]>>({})
   const [initialLoading, setInitialLoading] = useState(true)
   const [initialError, setInitialError] = useState<string | null>(null)
-  const [view, setView] = useState<ViewMode>("swim")
+  const [view, setView] = useState<ViewMode>(routeView)
+
+  useEffect(() => {
+    setView(routeView)
+  }, [routeView])
+
+  const switchView = (next: ViewMode) => {
+    setView(next)
+    if (novelId) {
+      navigate(`/${next === "swim" ? "timeline" : "foreshadowing"}/${novelId}`)
+    }
+  }
   const [search, setSearch] = useState("")
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "paid_off">("all")
   const [selectedFs, setSelectedFs] = useState<string | null>(null)
   /** 左栏展开中冲突的地点名（点一下就地看全部冲突，不再点了没反应） */
   const [openConflict, setOpenConflict] = useState<string | null>(null)
-  const [modalEvents, setModalEvents] = useState<{ ch: number; evs: TimelineEvent[] } | null>(null)
+  const [modalEvents, setModalEvents] = useState<{ ch: number; evs: TimelineEvent[]; focusKey?: string } | null>(null)
+  const [derivedExpanded, setDerivedExpanded] = useState(false)
+  const drawerBodyRef = useRef<HTMLDivElement>(null)
   const setSpanHighlight = useTimelineStore((st) => st.setSpanHighlight)
   const spanHighlight = useTimelineStore((st) => st.spanHighlight)
 
@@ -117,12 +138,26 @@ export default function PlotHubPage() {
       fetchTimelineData(novelId, chapterStart, chapterEnd),
     ]).then(([fs, cf, tl]) => {
       if (cancelled) return
-      if (fs.status === "fulfilled") setForeshadows(fs.value.foreshadowing)
+      if (fs.status === "fulfilled") {
+        const list = fs.value.foreshadowing
+        setForeshadows(list)
+        if (list.length > 0) {
+          setSelectedFs((prev) => (prev && list.some((x) => x.name === prev) ? prev : list[0].name))
+        }
+      }
       if (cf.status === "fulfilled") setConflicts(cf.value)
       if (tl.status === "fulfilled") {
-        const data = tl.value as { events?: TimelineEvent[]; swimlanes?: Record<string, string[]>; analyzed_range?: [number, number] }
+        const data = tl.value as {
+          events?: TimelineEvent[]
+          swimlanes?: Record<string, string[]>
+          suggested_hidden_types?: string[]
+          analyzed_range?: [number, number]
+        }
         setEvents(data.events ?? [])
         setSwimlanes(data.swimlanes ?? {})
+        if (Array.isArray(data.suggested_hidden_types) && data.suggested_hidden_types.length > 0) {
+          setHiddenEventTypes(data.suggested_hidden_types)
+        }
         if (data.analyzed_range && data.analyzed_range[0] > 0) {
           setAnalyzedRange(data.analyzed_range[0], data.analyzed_range[1])
         }
@@ -181,8 +216,16 @@ export default function PlotHubPage() {
     })
   }, [foreshadows, statusFilter, search])
 
+  const hiddenTypeSet = useMemo(() => new Set(hiddenEventTypes), [hiddenEventTypes])
   const selected = selectedFs ? foreshadows.find((f) => f.name === selectedFs) ?? null : null
   const conflictList = Object.entries(conflicts)
+
+  const openChapterModal = (ch: number, evs: TimelineEvent[], focusKey?: string) => {
+    const hasStory = evs.some((e) => !hiddenTypeSet.has(e.type))
+    const focusedInDerived = focusKey ? evs.some((e) => hiddenTypeSet.has(e.type) && (e.id === focusKey || e.summary === focusKey)) : false
+    setDerivedExpanded(!hasStory || focusedInDerived)
+    setModalEvents({ ch, evs, focusKey })
+  }
 
   if (initialLoading) {
     return <div className="flex h-64 items-center justify-center text-stone-400"><Loader2 className="animate-spin" /></div>
@@ -191,49 +234,158 @@ export default function PlotHubPage() {
     return <div className="flex h-64 items-center justify-center text-sm text-stone-400">{initialError}</div>
   }
 
-  // 本章事件弹窗：两个视图分支共用（泳道全宽分支早期 return，弹窗必须独立于布局存在）
+  // 本章事件 Side Peek 抽屉：主剧情事件与衍生记录（登场/物品交接）分层呈现，不截断、不重复关闭按钮
+  const modalStoryEvents = modalEvents ? modalEvents.evs.filter((e) => !hiddenTypeSet.has(e.type)) : []
+  const modalDerivedEvents = modalEvents ? modalEvents.evs.filter((e) => hiddenTypeSet.has(e.type)) : []
   const eventModal = modalEvents ? (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 p-6" onClick={() => setModalEvents(null)}>
-      <div className="max-h-[80vh] w-full max-w-xl overflow-y-auto rounded-xl border border-stone-200 bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-center gap-3">
-          <span className="rounded-full bg-[var(--c-brand-faint)] px-3 py-0.5 font-display text-[13px] font-semibold text-emerald-700">{hui(modalEvents.ch)}</span>
-          <h3 className="font-display text-[16px] font-bold text-stone-900">本章 {modalEvents.evs.length} 件事</h3>
-        </div>
-        <div>
-          {modalEvents.evs.map((e, i) => (
-            <div key={i} className="border-b border-dashed border-stone-200 py-2.5 last:border-none">
-              <p className="text-[13px] leading-relaxed text-stone-700">
-                {e.is_major && <span className="mr-1.5 rounded bg-amber-100 px-1.5 py-px text-[11px] text-amber-700">重大</span>}
-                {e.summary}
-              </p>
-              <p className="mt-1 text-[11px] text-stone-400">
-                {e.type}{e.emotional_tone ? ` · ${e.emotional_tone}` : ""}{e.location ? ` · ${e.location}` : ""}
-                {e.participants?.length ? ` · ${e.participants.join("、")}` : ""}
-              </p>
-            </div>
-          ))}
-        </div>
-        <div className="mt-4 flex justify-end">
-          <button onClick={() => setModalEvents(null)} className="rounded-lg border border-stone-200 px-3 py-1.5 text-xs text-stone-600 transition hover:bg-stone-50">关闭</button>
-        </div>
+    <AppModal
+      variant="drawer"
+      size="xl"
+      className="popup-entity"
+      initialFocusRef={drawerBodyRef}
+      title={`${hui(modalEvents.ch)} · 本章事件`}
+      description={
+        modalStoryEvents.length > 0
+          ? `${modalStoryEvents.length} 条剧情事件${modalDerivedEvents.length > 0 ? ` · 含 ${modalDerivedEvents.length} 条登场/物品变动` : ""}`
+          : `${modalDerivedEvents.length} 条角色登场与物品记录`
+      }
+      onClose={() => setModalEvents(null)}
+    >
+      <div ref={drawerBodyRef} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto space-y-5 px-6 py-5 pb-10 outline-none">
+        {modalStoryEvents.length > 0 && (
+          <ol className="space-y-3" aria-label="本章剧情事件">
+            {modalStoryEvents.map((e, i) => {
+              const isFocused = Boolean(modalEvents.focusKey && (e.id === modalEvents.focusKey || e.summary === modalEvents.focusKey))
+              const showType = Boolean(e.type && e.type !== "其他")
+              return (
+                <li
+                  key={e.id ?? `${i}-${e.summary}`}
+                  className={cn(
+                    "relative rounded-xl border p-3.5 transition",
+                    isFocused
+                      ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)]/45"
+                      : "border-[var(--c-border)] bg-[var(--c-surface-soft)]/55",
+                  )}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-[var(--c-border-strong)] bg-[var(--c-surface)] text-[10.5px] font-semibold tabular-nums text-[var(--c-text-soft)]">
+                      {String(i + 1).padStart(2, "0")}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13.5px] font-medium leading-relaxed text-[var(--c-text)]">
+                        {e.is_major && (
+                          <span className="mr-1.5 inline-flex items-center gap-0.5 rounded-full bg-[var(--c-brand-faint)] px-2 py-px text-[10.5px] font-semibold text-[var(--c-brand-hover)]">
+                            <Sparkles size={10} />
+                            重大
+                          </span>
+                        )}
+                        {e.summary}
+                      </p>
+
+                      {e.evidence && (
+                        <blockquote className="mt-2 border-l-2 border-[var(--c-brand-soft)] pl-2.5 text-[12px] leading-relaxed text-[var(--c-text-soft)]">
+                          “{e.evidence}”
+                        </blockquote>
+                      )}
+
+                      {(showType || e.emotional_tone || e.location || (e.participants && e.participants.length > 0)) && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                          {showType && (
+                            <span className="rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-2 py-0.5 text-[var(--c-text-soft)]">
+                              {e.type}
+                            </span>
+                          )}
+                          {e.emotional_tone && (
+                            <span className="rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-2 py-0.5 text-[var(--c-text-soft)]">
+                              {e.emotional_tone}
+                            </span>
+                          )}
+                          {e.location && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-2 py-0.5 text-[var(--c-text-soft)]">
+                              <MapPin size={10} className="text-[var(--c-text-mute)]" />
+                              {e.location}
+                            </span>
+                          )}
+                          {e.participants?.map((person) => (
+                            <button
+                              key={person}
+                              type="button"
+                              onClick={() => {
+                                setModalEvents(null)
+                                navigate(`/persons/${novelId}?person=${encodeURIComponent(person)}`)
+                              }}
+                              title={`查看「${person}」人物档案`}
+                              className="rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] px-2 py-0.5 text-[var(--c-text-soft)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
+                            >
+                              {person}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              )
+            })}
+          </ol>
+        )}
+
+        {modalDerivedEvents.length > 0 && (
+          <section className="rounded-xl border border-dashed border-[var(--c-border)] bg-[var(--c-surface-soft)]/35">
+            <button
+              type="button"
+              onClick={() => setDerivedExpanded((v) => !v)}
+              aria-expanded={derivedExpanded}
+              className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-[12px] font-medium text-[var(--c-text-soft)] transition hover:text-[var(--c-text)]"
+            >
+              <span>角色登场与物品变动（{modalDerivedEvents.length} 条）</span>
+              {derivedExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+            {derivedExpanded && (
+              <div className="divide-y divide-dashed divide-[var(--c-border)] border-t border-dashed border-[var(--c-border)] px-3.5 py-1.5">
+                {modalDerivedEvents.map((e, i) => (
+                  <div key={e.id ?? `d-${i}-${e.summary}`} className="flex items-center justify-between gap-3 py-2 text-[12px]">
+                    <span className="min-w-0 flex-1 text-[var(--c-text)]">{e.summary}</span>
+                    <span className="shrink-0 rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] px-2 py-px text-[10.5px] text-[var(--c-text-mute)]">
+                      {e.type}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
       </div>
-    </div>
+    </AppModal>
   ) : null
 
   // 泳道时间线按全页宽设计：该 tab 独占整卡（自带人物选择与工具栏），不塞三栏
   if (view === "swim") {
     return (
-      <div className="flex h-[calc(100vh-130px)] min-h-[520px] flex-col gap-3 p-3">
+      <div className="flex h-full min-h-[520px] flex-col gap-3 p-3">
         <header className="flex shrink-0 flex-wrap items-center gap-3">
-          <ViewTabs view={view} onSwitch={setView} />
-          <p className="text-[11px] text-stone-400">伏笔 {foreshadows.length} 条 · 冲突 {conflictList.length} 条 · 切「伏笔山脉」看跨度视角</p>
+          <ViewTabs view={view} onSwitch={switchView} />
+          <p className="text-[11px] text-stone-400">
+            伏笔 {foreshadows.length} 条 · 冲突 {conflictList.length} 条 ·{" "}
+            <button
+              type="button"
+              onClick={() => switchView("ridge")}
+              className="underline decoration-dotted hover:text-[var(--c-brand-hover)]"
+            >
+              切「伏笔山脉」查看伏笔与冲突详情
+            </button>
+          </p>
         </header>
         <main className="wb-card min-h-0 flex-1 overflow-hidden">
           <PlotSwimlane
             events={events as unknown as SwimEvent[]}
             swimlanes={swimlanes}
             span={spanHighlight}
-            onOpenEvent={(ev) => setModalEvents({ ch: ev.chapter, evs: [ev] })}
+            hiddenTypes={hiddenEventTypes}
+            onOpenEvent={(ev) => {
+              const chEvs = events.filter((x) => x.chapter === ev.chapter)
+              openChapterModal(ev.chapter, chEvs.length > 0 ? chEvs : [ev], ev.id || ev.summary)
+            }}
           />
         </main>
         {eventModal}
@@ -242,10 +394,10 @@ export default function PlotHubPage() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-130px)] min-h-[520px] flex-col gap-3 p-3">
+    <div className="flex h-full min-h-[520px] flex-col gap-3 p-3">
       {/* 头部：视图 tab + 章节范围 + 搜索 */}
       <header className="flex shrink-0 flex-wrap items-center gap-3">
-        <ViewTabs view={view} onSwitch={setView} />
+        <ViewTabs view={view} onSwitch={switchView} />
         <p className="text-[11px] text-stone-400">第 {chapterStart}–{chapterEnd} 章 · 伏笔 {foreshadows.length} 条 · 冲突 {conflictList.length} 条</p>
         <label className="ml-auto flex w-56 items-center gap-2 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-emerald-600/30">
           <Search size={13} className="shrink-0 text-stone-400" />
@@ -260,7 +412,7 @@ export default function PlotHubPage() {
         </label>
       </header>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[250px_minmax(0,1fr)_330px] gap-3">
+      <div className="grid min-h-0 flex-1 grid-cols-[220px_minmax(0,1fr)_284px] gap-3 min-[1400px]:grid-cols-[240px_minmax(0,1fr)_316px]">
         {/* ═══ 左：伏笔 + 冲突 ═══ */}
         <nav className="wb-card wb-card--scroll flex min-h-0 flex-col" aria-label="线索列表">
           <p className="wb-flabel shrink-0 px-3 pb-1.5 pt-3">伏笔<span className="float-right text-[11px] text-stone-400">{foreshadows.length} 条</span></p>
@@ -286,13 +438,13 @@ export default function PlotHubPage() {
                 key={f.name}
                 onClick={() => pickForeshadow(f.name)}
                 className={cn(
-                  "block w-full rounded-lg px-2 py-2 text-left transition hover:bg-[var(--c-surface-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30",
+                  "block w-full rounded-lg px-2 py-2 text-left transition hover:bg-[var(--c-surface-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--c-brand)]/30",
                   selectedFs === f.name && "bg-[var(--c-brand-faint)]",
                 )}
               >
                 <span className="flex items-center gap-2">
-                  <span className={cn("min-w-0 flex-1 truncate text-[13px] font-semibold", selectedFs === f.name ? "text-emerald-700" : "text-stone-800")}>{f.name}</span>
-                  <span className={cn("shrink-0 rounded-full px-2 py-px text-[11px]", f.status === "paid_off" ? "bg-[var(--c-brand-faint)] text-emerald-700" : "bg-amber-100 text-amber-700")}>
+                  <span className={cn("min-w-0 flex-1 truncate text-[13px] font-semibold", selectedFs === f.name ? "text-[var(--c-brand-hover)]" : "text-stone-800")}>{f.name}</span>
+                  <span className={cn("shrink-0 rounded-full px-2 py-px text-[11px]", f.status === "paid_off" ? "bg-success-50 text-success-700" : "bg-amber-100 text-amber-700")}>
                     {f.status === "paid_off" ? "已回收" : f.status === "dropped" ? "已废弃" : "待回收"}
                   </span>
                 </span>
@@ -327,7 +479,7 @@ export default function PlotHubPage() {
                           <span className="ml-1 text-[11px] font-normal text-stone-400">{list.length} 条</span>
                         )}
                       </span>
-                      <span className="block truncate text-[10.5px] text-stone-400">
+                      <span className="block truncate text-[11px] text-stone-400">
                         {worst.severity} · {worst.type} · 第 {chapterRange(worst.chapters)} 章
                       </span>
                     </button>
@@ -353,7 +505,7 @@ export default function PlotHubPage() {
         <main className="wb-card relative min-h-0 overflow-hidden">
           <div className="flex h-full flex-col">
               <div className="shrink-0 px-4 pt-3">
-                <p className="font-display text-[15px] font-semibold" style={{ color: "rgba(82,77,63,0.9)" }}>
+                <p className="font-display text-[15px] font-semibold text-[var(--c-text)]">
                   剧情山脉
                 </p>
                 <p className="text-[11px] text-stone-400">
@@ -369,15 +521,16 @@ export default function PlotHubPage() {
                   onSelectArc={(name) => pickForeshadow(name)}
                   onOpenChapter={(ch) => {
                     const evs = events.filter((e) => e.chapter === ch)
-                    if (evs.length) setModalEvents({ ch, evs })
+                    if (evs.length) openChapterModal(ch, evs)
                   }}
                 />
               </div>
               <div className="wb-card--scroll min-h-0 flex-1 overflow-y-auto px-4 pb-4">
                 <ChapterStream
                   events={events}
+                  hiddenTypes={hiddenTypeSet}
                   highlight={selected ? { first: selected.first_chapter, last: selected.last_chapter } : null}
-                  onOpenChapter={(ch, evs) => setModalEvents({ ch, evs })}
+                  onOpenChapter={(ch, evs) => openChapterModal(ch, evs)}
                 />
               </div>
             </div>
@@ -388,7 +541,7 @@ export default function PlotHubPage() {
           {selected ? (
             <>
               <h2 className="inline-block font-display text-[18px] font-bold text-stone-900">{selected.name}</h2>
-              <span className={cn("ml-2 rounded-full px-2 py-0.5 align-[2px] text-[11px]", selected.status === "paid_off" ? "bg-[var(--c-brand-faint)] text-emerald-700" : "bg-amber-100 text-amber-700")}>
+              <span className={cn("ml-2 rounded-full px-2 py-0.5 align-[2px] text-[11px]", selected.status === "paid_off" ? "bg-success-50 text-success-700" : "bg-amber-100 text-amber-700")}>
                 {selected.status === "paid_off" ? "已回收" : selected.status === "dropped" ? "已废弃" : "待回收"}
               </span>
               <div className="mt-3 space-y-1 text-xs leading-relaxed">
@@ -406,7 +559,7 @@ export default function PlotHubPage() {
               <p className="quote mt-3">{selected.content}</p>
               {selected.related.length > 0 && (
                 <>
-                  <p className="mt-4 flex items-center gap-1.5 text-[12px] font-semibold text-emerald-700">
+                  <p className="mt-4 flex items-center gap-1.5 text-[12px] font-semibold text-[var(--c-brand-hover)]">
                     <span className="size-1 rounded-full bg-[var(--c-brand)]" />
                     相关人物
                     <span className="ml-auto text-[11px] font-normal text-stone-400">点击跳人物档案</span>
@@ -415,8 +568,8 @@ export default function PlotHubPage() {
                     {selected.related.map((r) => (
                       <button
                         key={r}
-                        onClick={() => navigate(`/persons/${novelId}`)}
-                        className="rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-0.5 text-[11px] text-stone-600 transition hover:border-[var(--c-brand)] hover:text-emerald-700"
+                        onClick={() => navigate(`/persons/${novelId}?person=${encodeURIComponent(r)}`)}
+                        className="rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-0.5 text-[11px] text-[var(--c-text-soft)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
                       >
                         {r}
                       </button>
@@ -424,7 +577,7 @@ export default function PlotHubPage() {
                   </div>
                 </>
               )}
-              <p className="mt-4 flex items-center gap-1.5 text-[12px] font-semibold text-emerald-700">
+              <p className="mt-4 flex items-center gap-1.5 text-[12px] font-semibold text-[var(--c-brand-hover)]">
                 <span className="size-1 rounded-full bg-[var(--c-brand)]" />
                 在山脉上
               </p>
@@ -471,12 +624,12 @@ function RidgeChart({ intensity, peaks, arcs, selected, onSelectArc, onOpenChapt
     <svg className="block w-full" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="剧情强度山脉">
       <defs>
         <linearGradient id="plot-ink" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#524d3f" stopOpacity="0.4" />
-          <stop offset="100%" stopColor="#524d3f" stopOpacity="0.05" />
+          <stop offset="0%" stopColor="var(--c-brand)" stopOpacity="0.28" />
+          <stop offset="100%" stopColor="var(--c-brand)" stopOpacity="0.03" />
         </linearGradient>
       </defs>
-      <line x1="0" y1={base} x2={W} y2={base} stroke="#d6cbb2" strokeWidth="1.5" />
-      <path d={smooth()} fill="url(#plot-ink)" stroke="#524d3f" strokeWidth="1.5" />
+      <line x1="0" y1={base} x2={W} y2={base} stroke="var(--c-border-strong)" strokeWidth="1.5" />
+      <path d={smooth()} fill="url(#plot-ink)" stroke="var(--c-brand)" strokeWidth="1.6" />
       {/* 伏笔弧线 */}
       {arcs.map((f, i) => {
         const x1 = x(f.first_chapter), x2 = x(f.last_chapter)
@@ -500,9 +653,9 @@ function RidgeChart({ intensity, peaks, arcs, selected, onSelectArc, onOpenChapt
         const px = x(p.ch), py = y((intensity[p.ch - 1] / maxV) * 10)
         return (
           <g key={p.ch} className="cursor-pointer" onClick={() => onOpenChapter(p.ch)}>
-            <line x1={px} y1={py - 6} x2={px} y2={py - 24} stroke="#a89e86" strokeWidth="1" />
-            <circle cx={px} cy={py - 28} r="3.5" fill="#fdfcf7" stroke="#5a3a1e" strokeWidth="1.5" />
-            <text x={px} y={py - 34} textAnchor="middle" fontSize="10.5" fill="#524d3f" fontFamily="var(--font-display)">{p.label}</text>
+            <line x1={px} y1={py - 6} x2={px} y2={py - 24} stroke="var(--c-border-strong)" strokeWidth="1" />
+            <circle cx={px} cy={py - 28} r="3.5" fill="var(--c-surface)" stroke="var(--c-brand)" strokeWidth="1.5" />
+            <text x={px} y={py - 34} textAnchor="middle" fontSize="10.5" fill="var(--c-text)" fontFamily="var(--font-display)">{p.label}</text>
           </g>
         )
       })}
@@ -511,8 +664,9 @@ function RidgeChart({ intensity, peaks, arcs, selected, onSelectArc, onOpenChapt
 }
 
 // ─── 章回手卷（重大章 = 章回卡；平静章 = 细语线） ───────────────────────────
-function ChapterStream({ events, highlight, onOpenChapter }: {
+function ChapterStream({ events, hiddenTypes, highlight, onOpenChapter }: {
   events: TimelineEvent[]
+  hiddenTypes: Set<string>
   highlight: { first: number; last: number } | null
   onOpenChapter: (ch: number, evs: TimelineEvent[]) => void
 }) {
@@ -533,7 +687,7 @@ function ChapterStream({ events, highlight, onOpenChapter }: {
     if (!quiet.length) return
     const from = quiet[0], to = quiet[quiet.length - 1]
     rows.push(
-      <div key={`q-${from}`} className="flex h-7 items-center gap-2.5 px-1 text-[10.5px] text-stone-400">
+      <div key={`q-${from}`} className="flex h-7 items-center gap-2.5 px-1 text-[11px] text-stone-400">
         <span className="h-px flex-1 bg-[var(--c-border)] opacity-60" />
         <span className="font-display tracking-[0.08em]">{hui(from)}{to !== from ? ` — ${hui(to)}` : ""} · 平静</span>
         <span className="h-px flex-1 bg-[var(--c-border)] opacity-60" />
@@ -546,22 +700,28 @@ function ChapterStream({ events, highlight, onOpenChapter }: {
     const evs = byCh.get(ch)
     if (!evs) { quiet.push(ch); continue }
     flush()
-    const major = evs.find((e) => e.is_major) ?? evs[0]
+    const storyEvs = evs.filter((e) => !hiddenTypes.has(e.type))
+    const primary = storyEvs.length > 0 ? storyEvs : evs
+    const major = primary.find((e) => e.is_major) ?? primary[0]
+    const countLabel =
+      storyEvs.length > 0
+        ? `${storyEvs.length} 条剧情`
+        : `${evs.length} 条记录`
     rows.push(
       <button
         key={ch}
         onClick={() => onOpenChapter(ch, evs)}
         className={cn(
-          "relative mt-1.5 block w-full rounded-[10px] border border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-2.5 text-left shadow-sm transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30",
+          "relative mt-1.5 block w-full rounded-[10px] border border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-2.5 text-left shadow-sm transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--c-brand)]/30",
           inHighlight(ch) && "border-amber-300 bg-amber-50/40",
         )}
       >
-        <span className="absolute bottom-2.5 left-0 top-2.5 w-[3px] rounded-r" style={{ background: spineColor(evs[0].emotional_tone) }} />
         <span className="flex items-center gap-2.5">
+          <span className="inline-block size-2 shrink-0 rounded-full" style={{ background: spineColor(primary[0].emotional_tone) }} />
           <span className="font-display text-[14px] font-semibold text-stone-900">{hui(ch)}</span>
           <span className="min-w-0 flex-1 truncate font-display text-[13.5px] text-stone-700">{major.summary}</span>
-          {evs.length > 1 && <span className="shrink-0 rounded border border-stone-300 px-1.5 text-[11px] text-stone-500">{evs.length} 件事</span>}
-          {evs[0].emotional_tone && <span className={cn("shrink-0 rounded border px-1.5 text-[11px]", ["紧张","危急"].includes(evs[0].emotional_tone) ? "border-red-300 text-red-700" : "border-amber-300 text-amber-700")}>{evs[0].emotional_tone}</span>}
+          {evs.length > 1 && <span className="shrink-0 rounded border border-stone-300 px-1.5 text-[11px] text-stone-500">{countLabel}</span>}
+          {primary[0].emotional_tone && <span className={cn("shrink-0 rounded border px-1.5 text-[11px]", ["紧张","危急"].includes(primary[0].emotional_tone) ? "border-red-300 text-red-700" : "border-amber-300 text-amber-700")}>{primary[0].emotional_tone}</span>}
           {inHighlight(ch) && <span className="shrink-0 rounded border border-amber-400 px-1.5 text-[11px] text-amber-700">伏笔线内</span>}
         </span>
       </button>,

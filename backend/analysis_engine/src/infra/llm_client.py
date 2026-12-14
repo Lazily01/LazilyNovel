@@ -10,6 +10,7 @@ from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块�
 import contextvars
 import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -243,7 +244,10 @@ def get_llm_client() -> OpenAICompatibleClient:
             "主应用未配置激活的文本 LLM 端点。请在懒人写作「设定 -> 模型设置」"
             "里配一个文本端点并激活，再运行分析。"
         )
-    thinking_budget = max(0, int(cfg.get("thinking_budget", 2048)))
+    # 分析引擎均为结构化 JSON 提取/校对任务，不复用对话写作默认的 thinking_budget=2048；
+    # 否则 deepseek-v4-flash 等 thinks_by_default 模型会跳过 thinking:disabled，
+    # 导致单章卡进 8 分钟+ 慢思考甚至 600s 超时。需要时可用环境变量显式开启。
+    thinking_budget = max(0, int(os.environ.get("ANALYSIS_THINKING_BUDGET", "0")))
     if (
         _client is not None
         and _client_endpoint_id == cfg["id"]

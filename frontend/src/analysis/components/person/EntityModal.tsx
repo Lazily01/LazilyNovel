@@ -28,13 +28,31 @@ import { useNavigate } from "react-router-dom"
 import { ChevronLeft, GitFork, History, MapPin, Network, Package, User, X } from "lucide-react"
 import { fetchEntityProfile } from "@/api/client"
 import { AliasEditControls } from "@/components/entity-cards/AliasEditControls"
-import { fetchEncyclopediaEntries } from "@/api/client/encyclopedia"
+import { fetchConceptDetail, fetchEncyclopediaEntries } from "@/api/client/encyclopedia"
 import { EntityRelationGraph } from "@/components/visualization/EntityRelationGraph"
-import type { EntityProfile, ItemProfile, LocationProfile, OrgProfile, PersonProfile } from "@/api/types"
+import {
+  RELATION_STATE_STYLES,
+  classifyRelationState,
+  formatChapterSpan,
+  resolveRelationStage,
+  summarizePersonItems,
+} from "@/lib/personUtils"
+import type { EntityProfile, EntityType, ItemProfile, LocationProfile, OrgProfile, PersonProfile } from "@/api/types"
 
 export interface EntityModalTarget {
-  type: "person" | "location" | "item" | "org"
+  type: EntityType
   name: string
+}
+
+interface ConceptDetailData {
+  name: string
+  category?: string
+  definition?: string
+  first_chapter?: number
+  edited?: boolean
+  excerpts?: { chapter: number; text: string }[]
+  related_concepts?: string[]
+  related_entities?: { name: string; type: string; chapter?: number }[]
 }
 
 interface Props {
@@ -48,39 +66,14 @@ interface Props {
 type EntityTab = "bio" | "rel" | "tl" | "items"
 
 const REL_LABEL: Record<string, { text: string; color: string }> = {
-  family: { text: "血亲", color: "#8a5a32" },
-  intimate: { text: "亲密", color: "#be185d" },
-  hierarchical: { text: "师承/主从", color: "#7c3aed" },
-  social: { text: "社交", color: "#059669" },
-  hostile: { text: "敌对", color: "#dc2626" },
-  other: { text: "其他", color: "#78716c" },
+  family: { text: "血亲", color: "var(--viz-kin, #8a5a32)" },
+  intimate: { text: "亲密", color: "var(--viz-bond, #a64d4d)" },
+  hierarchical: { text: "师承/主从", color: "var(--viz-hier, #9c6f38)" },
+  social: { text: "社交", color: "var(--viz-ally, #3f6b54)" },
+  hostile: { text: "敌对", color: "var(--viz-foe, #a8383b)" },
+  other: { text: "其他", color: "var(--c-text-soft)" },
 }
 const REL_ORDER = ["family", "intimate", "hierarchical", "social", "hostile", "other"]
-
-const HOSTILE_TYPES = new Set(["敌对", "情敌", "宿敌", "仇人", "对手"])
-const INTIMATE_TYPES = new Set([
-  "夫妻", "恋人", "爱慕", "父子", "母女", "母子", "父女",
-  "兄弟", "姐妹", "兄妹", "姐弟", "祖孙", "叔侄", "师徒",
-  "结拜兄弟", "朋友", "表亲", "血脉", "收养", "监护",
-])
-const STATE_STYLE: Record<string, { text: string; bg: string; color: string }> = {
-  亲密: { text: "亲密", bg: "#ecfdf5", color: "#059669" },
-  紧张: { text: "紧张", bg: "#fef2f2", color: "#dc2626" },
-  恶化: { text: "恶化", bg: "#fee2e2", color: "#b91c1c" },
-  修复中: { text: "修复中", bg: "#fffbeb", color: "#b45309" },
-  转变中: { text: "转变中", bg: "#eef2ff", color: "#4f46e5" },
-  稳定: { text: "稳定", bg: "#f4efe4", color: "#a49d8c" },
-}
-function relationState(stages: { relation_type?: string }[]): string {
-  const types = stages.map((s) => (s.relation_type || "")).filter(Boolean)
-  if (types.length === 0) return ""
-  const first = types[0]
-  const last = types[types.length - 1]
-  if (HOSTILE_TYPES.has(last)) return INTIMATE_TYPES.has(first) ? "恶化" : "紧张"
-  if (HOSTILE_TYPES.has(first) && INTIMATE_TYPES.has(last)) return "修复中"
-  if (first !== last) return "转变中"
-  return INTIMATE_TYPES.has(last) ? "亲密" : "稳定"
-}
 
 /**
  * 头像色板：纸墨暖色系，按名字哈希恒定（同一个人颜色永远一样）。
@@ -92,11 +85,12 @@ function pickColor(name: string): string {
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 997
   return AVATAR_COLORS[h % AVATAR_COLORS.length]
 }
-const TYPE_LABEL: Record<EntityModalTarget["type"], string> = {
+const TYPE_LABEL: Record<EntityType, string> = {
   person: "人物档案",
   location: "地点档案",
   item: "物品档案",
   org: "组织档案",
+  concept: "概念与规则",
 }
 const STAT_LABEL: Record<string, string> = {
   chapter_count: "出现章节",
@@ -139,6 +133,7 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
   const [current, setCurrent] = useState(name)
   const [currentType, setCurrentType] = useState<EntityModalTarget["type"]>(type)
   const [profile, setProfile] = useState<EntityProfile | null>(null)
+  const [conceptDetail, setConceptDetail] = useState<ConceptDetailData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [entries, setEntries] = useState<{ name: string; category: string; definition: string }[]>([])
@@ -146,16 +141,38 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
   const [apExpanded, setApExpanded] = useState(false)
   const [tlExpanded, setTlExpanded] = useState(false)
   const [itemsExpanded, setItemsExpanded] = useState(false)
+  const [itemsRawMode, setItemsRawMode] = useState(false)
   const [evidenceOpen, setEvidenceOpen] = useState<string[]>([])
   /** 别名合并/拆分/改名后 +1，驱动档案重新拉取。 */
   const [reloadNonce, setReloadNonce] = useState(0)
 
   const isPerson = currentType === "person"
+  const isConcept = currentType === "concept"
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError(null)
+    setConceptDetail(null)
+    if (isConcept) {
+      setProfile(null)
+      fetchConceptDetail(novelId, current)
+        .then((data) => {
+          if (!cancelled) {
+            setConceptDetail(data as unknown as ConceptDetailData)
+            setLoading(false)
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setError("概念设定读取失败——请确认该条目尚存在")
+            setLoading(false)
+          }
+        })
+      return () => {
+        cancelled = true
+      }
+    }
     fetchEntityProfile(novelId, current, currentType)
       .then((data) => {
         if (!cancelled) {
@@ -172,7 +189,7 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
     return () => {
       cancelled = true
     }
-  }, [novelId, current, currentType, reloadNonce])
+  }, [novelId, current, currentType, isConcept, reloadNonce])
 
   useEffect(() => {
     if (!profile) return
@@ -209,6 +226,8 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
     setCurrent(n)
     setCurrentType(t)
     setTab("bio")
+    setItemsRawMode(false)
+    setItemsExpanded(false)
     // 切到另一个实体时清空证据展开态：否则新实体的关系里若出现同名人物，
     // 那条证据会"先天展开"，而且叠加 toggle 缺失时根本收不起来。
     setEvidenceOpen([])
@@ -222,13 +241,18 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
   }
 
   const person = profile as PersonProfile | null
+  const uniqueItems = useMemo(
+    () => (isPerson ? summarizePersonItems(person?.items) : []),
+    [person?.items, isPerson],
+  )
   const relNodes: RelNode[] = useMemo(
     () =>
       (isPerson ? (person?.relations ?? []) : []).map((r) => {
         const cat = r.category ?? "other"
+        const resolved = resolveRelationStage(r.stages)
         return {
           name: r.other_person,
-          type: r.stages?.[0]?.relation_type ?? "关联",
+          type: resolved.currentType,
           color: REL_LABEL[cat]?.color ?? "#78716c",
         }
       }),
@@ -268,7 +292,7 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
         [statsMap.first_chapter, "首现"],
         [relCount, "关系"],
         [tlCount, "经历"],
-        [person?.items?.length ?? 0, "物品"],
+        [uniqueItems.length, "物品"],
       ] as [number | undefined, string][])
         .filter(([v]) => !!v)
         .map(([v, l]) => ({ v: v as number, l }))
@@ -298,12 +322,12 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
   const nonPerson = profile && !isPerson ? (profile as LocationProfile | ItemProfile | OrgProfile) : null
 
   return (
-    <AppModal onClose={onClose} size="4xl" className="pm-modal popup-entity" ariaLabel={`${TYPE_LABEL[currentType]} · ${current}`}>
+    <AppModal onClose={onClose} variant="drawer" className="pm-modal popup-entity" ariaLabel={`${TYPE_LABEL[currentType]} · ${current}`}>
         {/* 头部 */}
         <div className="pm-head">
           <div className="flex min-w-0 items-center gap-3">
             {current !== name && (
-              <button className="pm-back" onClick={() => { setProfile(null); setCurrent(name); setCurrentType(type) }} title="返回">
+              <button className="pm-back" onClick={() => openEntity(name, type)} title="返回">
                 <ChevronLeft size={16} />
               </button>
             )}
@@ -368,16 +392,16 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
             <span className="lbl">关系</span>
             {topRelations.map((r) => {
               const label = REL_LABEL[r.category ?? "other"]
-              const st = r.stages?.[0]
+              const resolved = resolveRelationStage(r.stages)
               return (
                 <button
                   key={r.other_person}
                   className="pm-rchip"
                   onClick={() => openEntity(r.other_person, "person")}
-                  title={`${st?.relation_type ?? "关联"} · ${r.other_person}`}
+                  title={`${resolved.evolutionLabel} · ${r.other_person}`}
                 >
                   <span className="d" style={{ background: label?.color ?? "#78716c" }} />
-                  <span className="t">{st?.relation_type ?? "关联"}</span>
+                  <span className="t">{resolved.currentType}</span>
                   <b>{r.other_person}</b>
                 </button>
               )
@@ -402,10 +426,9 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
             <button role="tab" aria-selected={tab === "tl"} className={`pm-tab ${tab === "tl" ? "on" : ""}`} onClick={() => setTab("tl")}>
               <History size={13} /> 时间线 <span className="cnt">{tlCount}</span>
             </button>
-            {/* 原「数据」tab 拆解：物品 46 条是内容不是数据，独立成 tab；
-                统计并入头部数据条；百科条目堆料区块删除。 */}
+            {/* 原「数据」tab 拆解：物品归并去重后作为独立内容 tab。 */}
             <button role="tab" aria-selected={tab === "items"} className={`pm-tab ${tab === "items" ? "on" : ""}`} onClick={() => setTab("items")}>
-              <Package size={13} /> 物品 <span className="cnt">{person?.items?.length ?? 0}</span>
+              <Package size={13} /> 物品 <span className="cnt">{uniqueItems.length}</span>
             </button>
           </div>
         )}
@@ -413,6 +436,58 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
         <div className="pm-body">
           {loading && <div className="pm-state">正在读取档案…</div>}
           {error && <div className="pm-state pm-err">{error}</div>}
+          {conceptDetail && !loading && isConcept && (
+            <div className="pm-stack">
+              <section className="pm-sec">
+                <h3 className="pm-sec-t">
+                  概念设定 <span className="pm-sec-n">{conceptDetail.category || "设定规则"}{conceptDetail.first_chapter ? ` · 首现第 ${conceptDetail.first_chapter} 章` : ""}</span>
+                </h3>
+                <p className="text-[13px] leading-relaxed text-[var(--c-text)]">
+                  {conceptDetail.definition || "暂无详细定义"}
+                </p>
+              </section>
+              {conceptDetail.excerpts && conceptDetail.excerpts.length > 0 && (
+                <section className="pm-sec">
+                  <h3 className="pm-sec-t">章节描写摘录 <span className="pm-sec-n">{conceptDetail.excerpts.length} 条</span></h3>
+                  {conceptDetail.excerpts.map((ex, idx) => (
+                    <div key={`${ex.chapter}-${idx}`} className="pm-xp">
+                      <span className="ch">{chLabel(ex.chapter) || "设定"}</span>
+                      <div className="bd"><p className="tx">{ex.text}</p></div>
+                    </div>
+                  ))}
+                </section>
+              )}
+              {((conceptDetail.related_concepts?.length ?? 0) > 0 || (conceptDetail.related_entities?.length ?? 0) > 0) && (
+                <section className="pm-sec">
+                  <h3 className="pm-sec-t">关联词条与人物</h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    {conceptDetail.related_concepts?.map((rc) => (
+                      <button
+                        key={rc}
+                        type="button"
+                        onClick={() => openEntity(rc, "concept")}
+                        className="pm-rchip"
+                      >
+                        <span className="t">概念</span>
+                        <b>{rc}</b>
+                      </button>
+                    ))}
+                    {conceptDetail.related_entities?.map((re) => (
+                      <button
+                        key={re.name}
+                        type="button"
+                        onClick={() => openEntity(re.name, (re.type as EntityType) || "person")}
+                        className="pm-rchip"
+                      >
+                        <span className="t">人物</span>
+                        <b>{re.name}</b>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
           {profile && !loading && (
             <>
               {isPerson ? (
@@ -545,26 +620,30 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
                                 {label.text}
                               </div>
                               {list.map((r) => {
-                                const st = r.stages?.[0]
-                                const state = relationState(r.stages || [])
-                                const style = STATE_STYLE[state]
+                                const resolved = resolveRelationStage(r.stages)
+                                const spanText = formatChapterSpan(resolved.firstChapter, resolved.lastChapter)
+                                const state = classifyRelationState(r.stages)
+                                const style = RELATION_STATE_STYLES[state]
+                                const isOpen = evidenceOpen.includes(r.other_person)
                                 return (
                                   <div key={r.other_person} className="pm-rel-wrap">
-                                    {/* 「查看证据」原本嵌在这个 button 里 —— HTML 不允许 button 嵌 button，
-                                        React 会报 validateDOMNesting。改为同行并列。 */}
+                                    {/* 「查看证据」与档案按钮同行并列，避免嵌套 button */}
                                     <div className="pm-rel-row">
                                       <button className="pm-rel" onClick={() => openEntity(r.other_person, "person")}>
                                         <span className="pm-rel-n" style={{ color: label.color }}>
                                           {r.other_person}
                                         </span>
-                                        <span className="pm-rel-t">— {st?.relation_type ?? "关联"}</span>
+                                        <span className="pm-rel-t">
+                                          — {resolved.evolutionLabel}
+                                          {spanText ? ` · ${spanText}` : ""}
+                                        </span>
                                         {state && style && (
                                           <span className="pm-rel-state" style={{ background: style.bg, color: style.color }}>
                                             {style.text}
                                           </span>
                                         )}
                                       </button>
-                                      {st?.evidence && (
+                                      {resolved.latestEvidence && (
                                         <button
                                           className="pm-rel-ev"
                                           onClick={() =>
@@ -575,12 +654,12 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
                                             )
                                           }
                                         >
-                                          {evidenceOpen.includes(r.other_person) ? "收起 ▴" : "证据 ›"}
+                                          {isOpen ? "收起 ▴" : "证据 ›"}
                                         </button>
                                       )}
                                     </div>
-                                    {st?.evidence && evidenceOpen.includes(r.other_person) && (
-                                      <div className="pm-rel-proof">{st.evidence}</div>
+                                    {resolved.latestEvidence && isOpen && (
+                                      <div className="pm-rel-proof">{resolved.latestEvidence}</div>
                                     )}
                                   </div>
                                 )
@@ -639,35 +718,79 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
                     </section>
                   )}
 
-                  {/* 物品 Tab —— 原「数据」tab 的拆解结果。
-                      物品 46 条是「内容」不是「数据」，和统计挤在一起被折叠到最后一个 tab；
-                      统计已并入头部数据条；「百科」堆料区块删除（把最多 5 条百科条目塞进
-                      人物档案里，语义混乱且没有查看更多入口）。 */}
+                  {/* 物品 Tab —— 方向 A 归并重构：同名跨章物品自动合并成高密度卡片，保留原始流水切换。 */}
                   {tab === "items" && (
                     <section className="pm-sec">
                       <h3 className="pm-sec-t">
-                        物品 <span className="pm-sec-n">{person!.items.length} 条</span>
+                        随身与关联物品
+                        <span className="pm-sec-n">
+                          {uniqueItems.length > 0
+                            ? `${uniqueItems.length} 件去重物品 · 累计 ${person!.items.length} 条记载`
+                            : "0 条"}
+                        </span>
                       </h3>
-                      {person!.items.length === 0 ? (
+                      {uniqueItems.length === 0 ? (
                         <p className="pm-empty">这条档案还没有抽到与人相关的物品记载</p>
+                      ) : !itemsRawMode ? (
+                        <div className="pm-item-grid">
+                          {(itemsExpanded ? uniqueItems : uniqueItems.slice(0, 12)).map((it) => {
+                            const span = formatChapterSpan(it.firstChapter, it.lastChapter)
+                            return (
+                              <button
+                                key={it.item_name}
+                                type="button"
+                                className="pm-item-card"
+                                onClick={() => openEntity(it.item_name, "item")}
+                                title={`点击查看「${it.item_name}」的流转档案`}
+                              >
+                                <div className="pm-item-card-top">
+                                  <strong className="pm-item-name">{it.item_name}</strong>
+                                  {it.count > 1 && <span className="pm-item-count">×{it.count}</span>}
+                                </div>
+                                <div className="pm-item-meta">
+                                  <span className="pm-item-type">{it.item_type}</span>
+                                  {span && <span className="pm-dim">{span}</span>}
+                                </div>
+                                {(it.latestDescription || it.latestAction) && (
+                                  <p className="pm-item-desc">{it.latestDescription || it.latestAction}</p>
+                                )}
+                              </button>
+                            )
+                          })}
+                        </div>
                       ) : (
-                        (itemsExpanded ? person!.items : person!.items.slice(0, 8)).map((it, i) => (
+                        (itemsExpanded ? person!.items : person!.items.slice(0, 10)).map((it, i) => (
                           <div key={i} className="pm-xp">
                             <span className="ch">{chLabel(it.chapter)}</span>
                             <div className="bd">
                               <p className="tx">
                                 <b>{it.item_name}</b>
                                 {it.item_type ? <span className="pm-dim"> · {it.item_type}</span> : null}
-                                ：{it.description}
+                                {it.description ? `：${it.description}` : ""}
                               </p>
                             </div>
                           </div>
                         ))
                       )}
-                      {person!.items.length > 8 && (
+                      {uniqueItems.length > 0 && (
                         <div className="pm-fold-foot">
-                          <button onClick={() => setItemsExpanded((v) => !v)}>
-                            {itemsExpanded ? "收起（只留前 8 条）▴" : `展开其余 ${person!.items.length - 8} 条 ▾`}
+                          {(!itemsRawMode ? uniqueItems.length > 12 : person!.items.length > 10) && (
+                            <button type="button" onClick={() => setItemsExpanded((v) => !v)}>
+                              {itemsExpanded
+                                ? "收起 ▴"
+                                : `展开其余 ${(!itemsRawMode ? uniqueItems.length - 12 : person!.items.length - 10)} 项 ▾`}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setItemsRawMode((v) => !v)
+                              setItemsExpanded(false)
+                            }}
+                          >
+                            {itemsRawMode
+                              ? `切回按物品归并 (${uniqueItems.length} 件)`
+                              : `查看按章原始记录 (${person!.items.length} 条)`}
                           </button>
                         </div>
                       )}

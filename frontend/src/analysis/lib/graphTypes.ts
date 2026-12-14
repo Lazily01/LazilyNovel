@@ -3,12 +3,21 @@
  */
 // ── 图数据类型 ──────────────────────────────
 
+export interface GraphEdgeEvidence {
+  chapter: number
+  text: string
+}
+
 export interface GraphNode {
   id: string
   name: string
   type: string
   chapter_count: number
+  first_chapter?: number
   org: string
+  source?: string
+  layer?: string
+  importance_score?: number
   aliases?: string[]
   edit_status?: string
   x?: number
@@ -21,33 +30,44 @@ export interface GraphEdge {
   relation_type: string
   all_types?: string[]
   weight: number
+  first_chapter?: number
   chapters: number[]
   category?: string
+  sample_evidence?: string
+  evidences?: GraphEdgeEvidence[]
 }
 
 // ── 组织配色 ────────────────────────────────
 
-// Color palette for organizations
 export const ORG_COLORS = [
-  "#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6",
-  "#ec4899", "#06b6d4", "#84cc16", "#f97316", "#6366f1",
+  "#8a5a32", "#3f6b54", "#9c6f38", "#a64d4d", "#6e5a7a",
+  "#4c727d", "#8d744a", "#a8383b", "#5c6d4f", "#7a7165",
 ]
 
-// Category → color mapping (matches backend classify_relation_category)
+// Category → mineral-ink color mapping (matches backend classify_relation_category)
 export const CATEGORY_COLORS: Record<string, string> = {
-  family: "#f59e0b",
-  intimate: "#ec4899",
-  hierarchical: "#8b5cf6",
-  social: "#10b981",
-  hostile: "#ef4444",
-  other: "#6b7280",
+  family: "#8a5a32",
+  intimate: "#a64d4d",
+  hierarchical: "#9c6f38",
+  social: "#3f6b54",
+  hostile: "#a8383b",
+  other: "#7a7165",
+}
+
+const CATEGORY_CSS_VARS: Record<string, string> = {
+  family: "--viz-kin",
+  intimate: "--viz-bond",
+  hierarchical: "--viz-hier",
+  social: "--viz-ally",
+  hostile: "--viz-foe",
+  other: "--viz-neutral",
 }
 
 export const CATEGORY_LABELS: Record<string, string> = {
   family: "亲属",
-  intimate: "亲密",
+  intimate: "挚交/纠葛",
   hierarchical: "主从",
-  social: "友好",
+  social: "同事/盟友",
   hostile: "敌对",
   other: "其他",
 }
@@ -55,7 +75,16 @@ export const CATEGORY_LABELS: Record<string, string> = {
 export const ALL_CATEGORIES = ["family", "intimate", "hierarchical", "social", "hostile", "other"]
 
 export function categoryColor(category: string): string {
-  return CATEGORY_COLORS[category] ?? "#6b7280"
+  return CATEGORY_COLORS[category] ?? "#7a7165"
+}
+
+export function resolveCategoryColor(category: string, style?: CSSStyleDeclaration): string {
+  const varName = CATEGORY_CSS_VARS[category]
+  if (varName && style) {
+    const val = style.getPropertyValue(varName).trim()
+    if (val) return val
+  }
+  return categoryColor(category)
 }
 
 // ── 最短路径 BFS ────────────────────────────

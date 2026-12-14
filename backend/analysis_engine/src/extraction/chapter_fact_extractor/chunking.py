@@ -1,6 +1,7 @@
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 import json
 import math
+import re
 from src.models.chapter_fact import ChapterFact, CharacterFact
 from src.extraction.affect import merge_observations
 _SEGMENT_THRESHOLD_2 = 7000   # >7000 chars -> split into 2 segments
@@ -144,14 +145,9 @@ def _merge_chapter_facts(
             if c.name not in concept_map or (c.definition and len(c.definition) > len(concept_map[c.name].definition)):
                 concept_map[c.name] = c
 
-    # Distinct source identities/questions must survive same-name segment merges.
-    fs_map: dict[tuple, object] = {}
-    for fact in facts:
-        for fs in fact.foreshadowing:
-            key = (fs.payoff_of or fs.canonical_id, fs.name, fs.status,
-                   fs.content, fs.seed_evidence, fs.payoff_evidence, fs.resolution)
-            fs_map.setdefault(key, fs)
-    foreshadowing = list(fs_map.values())
+    # Distinct source identities/questions must survive same-name segment merges,
+    # while near-duplicate pending seeds / duplicate payoffs across segments merge cleanly.
+    foreshadowing = _dedup_segment_foreshadowing(facts)
 
     scene_contexts = None
     if all(fact.scene_contexts is not None for fact in facts):
@@ -192,6 +188,72 @@ def _merge_chapter_facts(
         foreshadowing=foreshadowing,
         world_declarations=world_declarations,
     )
+
+
+_FS_FILLER_RE = re.compile(r"(?:是否|还会|会不会|究竟|到底|为什么|怎么|将会|已经|[会去为到给家的了将把与和及？?])")
+
+
+def _fs_core_text(name: str) -> str:
+    """Normalize a foreshadowing title for near-duplicate segment comparison."""
+    return _FS_FILLER_RE.sub("", (name or "").strip())
+
+
+def _char_bigram_jaccard(a: str, b: str) -> float:
+    if not a or not b:
+        return 0.0
+    if len(a) < 2 or len(b) < 2:
+        return 1.0 if a == b else 0.0
+    ga = {a[i:i + 2] for i in range(len(a) - 1)}
+    gb = {b[i:i + 2] for i in range(len(b) - 1)}
+    union = ga | gb
+    return (len(ga & gb) / len(union)) if union else 0.0
+
+
+def _dedup_segment_foreshadowing(facts: list[ChapterFact]) -> list:
+    """Deduplicate identical payoffs and near-identical same-chapter pending seeds."""
+    fs_map: dict[tuple, object] = {}
+    for fact in facts:
+        for fs in fact.foreshadowing:
+            key = (fs.payoff_of or fs.canonical_id, fs.name, fs.status,
+                   fs.content, fs.seed_evidence, fs.payoff_evidence, fs.resolution)
+            fs_map.setdefault(key, fs)
+
+    deduped = []
+    for fs in fs_map.values():
+        merged = False
+        for idx, existing in enumerate(deduped):
+            # 同一目标伏笔在同一章多段都被标为 paid_off 时保留证据更完整者
+            same_payoff = bool(fs.payoff_of and existing.payoff_of == fs.payoff_of and fs.status == existing.status == "paid_off")
+            # 同章新埋悬念若仅差介词/虚词（如 "一乐是否会去何小勇家喊魂" vs "一乐是否会去为何小勇喊魂"）则合并
+            both_new_pending = (
+                fs.status == existing.status == "pending"
+                and not fs.payoff_of and not existing.payoff_of
+                and not fs.canonical_id and not existing.canonical_id
+            )
+            near_dup = False
+            if both_new_pending:
+                c1, c2 = _fs_core_text(fs.name), _fs_core_text(existing.name)
+                if c1 and c2 and (c1 == c2 or (min(len(c1), len(c2)) >= 5 and _char_bigram_jaccard(c1, c2) >= 0.72)):
+                    near_dup = True
+            if same_payoff or near_dup:
+                merged_related = list(dict.fromkeys([*(existing.related or []), *(fs.related or [])]))
+                pick_new = (
+                    (bool(fs.payoff_reviewed) and not existing.payoff_reviewed)
+                    or len(fs.content or "") + len(fs.resolution or "") > len(existing.content or "") + len(existing.resolution or "")
+                )
+                winner = fs if pick_new else existing
+                loser = existing if pick_new else fs
+                updates: dict = {"related": merged_related}
+                if not winner.seed_evidence and loser.seed_evidence:
+                    updates["seed_evidence"] = loser.seed_evidence
+                if not winner.payoff_evidence and loser.payoff_evidence:
+                    updates["payoff_evidence"] = loser.payoff_evidence
+                deduped[idx] = winner.model_copy(update=updates)
+                merged = True
+                break
+        if not merged:
+            deduped.append(fs)
+    return deduped
 
 
 # Genre-specific context injected into the extraction system prompt.

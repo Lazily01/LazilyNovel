@@ -231,6 +231,23 @@ _COMMON_SURNAMES_FOR_MS = frozenset(
     "邢尤焦桂闻柴慕"
 )
 
+# 中文复姓 + 常见日系译名复姓（避免全品类切姓/合并时误杀）
+COMPOUND_SURNAMES: frozenset[str] = frozenset({
+    "欧阳", "司马", "上官", "诸葛", "夏侯", "宇文", "慕容", "独孤",
+    "令狐", "皇甫", "尉迟", "公孙", "东方", "西门", "南宫", "北宫",
+    "长孙", "百里", "端木", "钟离", "鲜于", "司徒", "司空", "太史",
+    "东野", "长谷川", "小鸟游", "佐佐木", "铃木", "高桥", "渡边",
+    "山本", "小林", "松下", "北条", "德川", "织田", "丰臣",
+})
+
+
+def is_translated_dot_name(name: str) -> bool:
+    """Return True for foreign/translated full names using middle-dot separators."""
+    if not name or not any(sep in name for sep in ("·", "・", "‧")):
+        return False
+    parts = [p for p in name.replace("・", "·").replace("‧", "·").split("·") if p]
+    return len(parts) >= 2 and all(len(p) >= 1 for p in parts)
+
 
 def is_surname_plus_shi(name: str) -> bool:
     """Check if name matches '姓+氏' pattern (李氏/王氏/赵氏).
@@ -367,16 +384,16 @@ def alias_safety_level(alias: str) -> int:
     if n >= 4 and alias[-2:] in _NARRATIVE_ADVERB_TAILS:
         return 1
 
-    # Level 0: narrative fragment
+    # Level 0: narrative fragment (translated dot names exempt from inner syllable hits)
     _NARRATIVE_MARKERS = ("曾", "道", "说", "啊", "呀", "了", "吧", "呢", "吗", "过")
-    if n >= 3 and any(m in alias for m in _NARRATIVE_MARKERS):
+    if n >= 3 and not is_translated_dot_name(alias) and any(m in alias for m in _NARRATIVE_MARKERS):
         if n >= 5:
             return 0
 
     # Level 1: suspicious
     _NUM_CHARS = "一二三四五六七八九十两百千万几数"
     _MEASURE_WORDS = "个位名条只头群队批把道尊座对双副件匹株棵颗朵阵帮伙"
-    if n > 8:
+    if n > 8 and not (is_translated_dot_name(alias) and n <= 18):
         return 1
     if alias[0] in "众群各" or alias.endswith("们"):
         return 1

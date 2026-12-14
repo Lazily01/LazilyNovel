@@ -346,16 +346,35 @@ def _entity_rows_from_fact(chapter_num: int, fact_data: dict) -> list[tuple[str,
             f"概念: {name} - {nc.get('category', '')} - {nc.get('definition', '')}",
         ))
 
+    org_parts: dict[str, tuple[str, list[str]]] = {}
     for oe in fact_data.get("org_events", []):
-        org_name = oe.get("org_name", "")
+        org_name = (oe.get("org_name") or "").strip()
         if not org_name:
             continue
-        parts = [f"组织: {org_name}", f"类型: {oe.get('org_type', '')}"]
-        if oe.get("description"):
-            parts.append(oe["description"])
+        org_type = oe.get("org_type", "") or ""
+        desc = (oe.get("description") or "").strip()
+        if org_name not in org_parts:
+            org_parts[org_name] = (org_type, [desc] if desc else [])
+        else:
+            prev_type, descs = org_parts[org_name]
+            if not prev_type and org_type:
+                org_parts[org_name] = (org_type, descs)
+            if desc and desc not in descs:
+                descs.append(desc)
+
+    for org_name, (org_type, descs) in org_parts.items():
+        parts = [f"组织: {org_name}", f"类型: {org_type}"]
+        if descs:
+            parts.append("；".join(descs[:3]))
         rows.append((f"org_{org_name}", org_name, "org", chapter_num, " | ".join(parts)))
 
-    return rows
+    deduped: list[tuple[str, str, str, int, str]] = []
+    seen_eids: set[str] = set()
+    for row in rows:
+        if row[0] not in seen_eids:
+            seen_eids.add(row[0])
+            deduped.append(row)
+    return deduped
 
 
 async def _latest_entity_sources(novel_id: str, eids: set[str] | None) -> dict[str, tuple[tuple, str]]:

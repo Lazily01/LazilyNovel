@@ -3,11 +3,12 @@ import { useParams } from "react-router-dom"
 import {
   ChevronDown,
   ChevronRight,
+  Globe2,
   Loader2,
   Map as MapIcon,
-  Rows3,
   Search,
 } from "lucide-react"
+import { WarmSelect } from "../components/shared/WarmSelect"
 import {
   fetchEncyclopediaEntries,
   fetchMapData,
@@ -54,7 +55,7 @@ const TIER_FALLBACK: Record<string, string> = {
 }
 const tierLabel = (t: string) => TIER_LABELS[t] ?? TIER_FALLBACK[t] ?? t
 
-export default function WorldHubPage() {
+export function WorldLocationsPanel({ embedded = false }: { embedded?: boolean }) {
   const { novelId } = useParams<{ novelId: string }>()
   const {
     chapterStart, chapterEnd,
@@ -118,6 +119,9 @@ export default function WorldHubPage() {
             .map((l) => l.name),
         )
       })
+      if (data.locations.length > 0) {
+        setSelected((prev) => prev ?? data.locations[0].name)
+      }
       setInitialLoading(false)
       setMapRefreshing(false)
     }).catch(() => {
@@ -260,18 +264,18 @@ export default function WorldHubPage() {
   const rangeLabel = `${chapterStart}–${chapterEnd} 章`
 
   return (
-    <div className="flex h-[calc(100vh-130px)] min-h-[520px] flex-col gap-3 p-3">
-      {/* 头部：章节范围下拉 + 搜索 */}
+    <div className="flex h-full min-h-[520px] flex-col gap-3 p-3">
+      {/* 头部：地点概览 + 章节范围下拉 + 搜索 */}
       <header className="flex shrink-0 flex-wrap items-center gap-3">
-        <div className="wb-tabs" role="tablist" aria-label="工作台视图">
-          <button role="tab" aria-selected className="wb-tab on">
-            <Rows3 size={12} /> 列表
-          </button>
+        <div className="inline-flex items-center gap-2 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--c-text)]">
+          <Globe2 size={13} className="text-[var(--c-brand)]" />
+          <span>地点层级</span>
+          <span className="tabular-nums text-[var(--c-text-mute)] font-normal">{locs.length} 处</span>
         </div>
 
-        <div className="flex items-center gap-2 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-1.5">
+        <div className="flex items-center gap-2 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-1">
           <ChapterSelect value={chapterStart} onChange={(v) => setRange(v, Math.max(v, chapterEnd))} label="从" />
-          <span className="text-[11px] text-stone-400">到</span>
+          <span className="text-[11px] text-[var(--c-text-mute)]">到</span>
           <ChapterSelect value={chapterEnd} onChange={(v) => setRange(Math.min(v, chapterStart), v)} />
         </div>
 
@@ -502,33 +506,38 @@ export default function WorldHubPage() {
       </div>
 
       {/* 实体卡片 */}
-      {novelId && <EntityCardDrawer novelId={novelId} />}
+      {!embedded && novelId && <EntityCardDrawer novelId={novelId} />}
     </div>
   )
 }
 
-// ─── 章节范围下拉 ───────────────────────────────────────────────────────────
+export default function WorldHubPage() {
+  return <WorldLocationsPanel />
+}
+
+// ─── 章节范围下拉（自定义暖纸 Select，替代原生 select） ─────────────────────
 function ChapterSelect({ value, onChange, label }: {
   value: number
   onChange: (v: number) => void
   label?: string
 }) {
   const max = useChapterRangeStore((s) => s.analyzedLast) || 1
-  const options = Array.from({ length: max }, (_, i) => i + 1)
+  const current = Math.min(value, max)
+  const options = Array.from({ length: max }, (_, i) => ({
+    value: String(i + 1),
+    label: `第 ${i + 1} 章`,
+  }))
   return (
-    <label className="flex items-center gap-1">
-      {label && <span className="text-[11px] text-stone-400">{label}</span>}
-      <select
-        value={Math.min(value, max)}
-        onChange={(e) => onChange(Number(e.target.value))}
-        aria-label={`${label || "章节"}选择`}
-        className="cursor-pointer rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-1.5 py-1 text-xs text-stone-800 outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30"
-      >
-        {options.map((n) => (
-          <option key={n} value={n}>第 {n} 章</option>
-        ))}
-      </select>
-    </label>
+    <div className="flex items-center gap-1.5">
+      {label && <span className="text-[11px] text-[var(--c-text-mute)]">{label}</span>}
+      <WarmSelect
+        value={String(current)}
+        onValueChange={(v) => onChange(Number(v))}
+        ariaLabel={`${label || "章节"}选择`}
+        className="h-7 min-w-[84px]"
+        options={options}
+      />
+    </div>
   )
 }
 

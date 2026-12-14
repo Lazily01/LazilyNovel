@@ -108,14 +108,19 @@ async def fetch_chapter(story_id: int, chapter_num: int) -> dict[str, Any] | Non
 async def fetch_story(story_id: int) -> dict[str, Any] | None:
     async with async_session() as session:
         s = await session.get(Story, story_id)
-        if not s:
+        if not s or s.deleted_at is not None:
             return None
-        # 章节数与总字数随查随算，保证和主应用一致
-        chapter_count = (
+        # 章节数与总字数随查随算，口径与主应用 get_shelf_stats 一致
+        stats_row = (
             await session.execute(
-                select(func.count()).select_from(Chapter).where(Chapter.story_id == story_id)
+                select(
+                    func.count(Chapter.id),
+                    func.coalesce(func.sum(Chapter.word_count), 0),
+                ).where(Chapter.story_id == story_id)
             )
-        ).scalar_one()
+        ).first()
+        chapter_count = int(stats_row[0] or 0) if stats_row else 0
+        total_words = int(stats_row[1] or 0) if stats_row else 0
         return {
             "id": s.id,
             "title": s.title or "未命名故事",
@@ -127,6 +132,7 @@ async def fetch_story(story_id: int) -> dict[str, Any] | None:
             "length_type": s.length_type or "",
             "character_profiles": s.character_profiles or "",
             "total_chapters": chapter_count,
+            "total_words": total_words,
         }
 
 
@@ -134,16 +140,24 @@ async def fetch_all_stories() -> list[dict[str, Any]]:
     """主应用全部故事（书架用）。按 updated_at 倒序，带每本的章节数。"""
     async with async_session() as session:
         counts = {
-            sid: cnt
-            for sid, cnt in (
+            sid: (int(cnt or 0), int(words or 0))
+            for sid, cnt, words in (
                 await session.execute(
-                    select(Chapter.story_id, func.count())
+                    select(
+                        Chapter.story_id,
+                        func.count(Chapter.id),
+                        func.coalesce(func.sum(Chapter.word_count), 0),
+                    )
                     .group_by(Chapter.story_id)
                 )
             )
         }
         rows = (
-            await session.execute(select(Story).order_by(Story.updated_at.desc()))
+            await session.execute(
+                select(Story)
+                .where(Story.deleted_at.is_(None))
+                .order_by(Story.updated_at.desc())
+            )
         ).scalars()
         return [
             {
@@ -151,7 +165,8 @@ async def fetch_all_stories() -> list[dict[str, Any]]:
                 "title": s.title or "未命名故事",
                 "created_at": s.created_at,
                 "updated_at": s.updated_at,
-                "total_chapters": counts.get(s.id, 0),
+                "total_chapters": counts.get(s.id, (0, 0))[0],
+                "total_words": counts.get(s.id, (0, 0))[1],
             }
             for s in rows
         ]

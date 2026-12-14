@@ -2,7 +2,7 @@ from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块�
 import re
 from collections import Counter
 from src.models.entity_dict import EntityDictEntry
-from ._patterns import _BARE_SPEAKER_PATTERN, _DIALOGUE_PATTERN, _NAMING_PATTERN, _SPEAKER_BEFORE_PATTERN, _STOPWORDS, _SUFFIX_RULES
+from ._patterns import _BARE_SPEAKER_PATTERN, _DIALOGUE_PATTERN, _NAMING_PATTERN, _NON_ENTITY_EDGE_CHARS, _SPEAKER_BEFORE_PATTERN, _STOPWORDS, _SUFFIX_RULES
 class Phase1Mixin:
     def _phase1_scan(
         self,
@@ -11,8 +11,10 @@ class Phase1Mixin:
         full_text: str,
     ) -> list[EntityDictEntry]:
         """Run all Phase 1 statistical scans and merge candidates."""
-        # 1a. jieba word frequency
+        # 1a. jieba word frequency + translated dot-names (A·B)
         word_freq = self._scan_word_freq(full_text)
+        translated_freq = self._extract_translated_names(full_text)
+        word_freq.update(translated_freq)
 
         # 1b. n-gram frequency
         ngram_freq = self._scan_ngrams(full_text)
@@ -32,7 +34,9 @@ class Phase1Mixin:
             | set(dialogue_names.keys()) | set(title_words.keys())
             | set(naming_names.keys())
         )
-        suffix_types = self._match_suffix_patterns(all_names)
+        suffix_types = self._match_suffix_patterns(
+            all_names, person_candidates=set(dialogue_names.keys()) | set(naming_names.keys()),
+        )
 
         # 1g. Merge all sources
         candidates = self._merge_candidates(
@@ -106,10 +110,16 @@ class Phase1Mixin:
                     gram = seg[i:i + n]
                     counter[gram] += 1
 
-        # Filter low frequency and stopwords
+        # Filter low frequency, stopwords, and leading/trailing function chars on n-grams
         return Counter({
             gram: freq for gram, freq in counter.items()
-            if freq >= min_freq and gram not in _STOPWORDS
+            if (
+                freq >= min_freq
+                and gram not in _STOPWORDS
+                and gram[0] not in _NON_ENTITY_EDGE_CHARS
+                and gram[-1] not in _NON_ENTITY_EDGE_CHARS
+                and "的" not in gram
+            )
         })
 
     def _extract_dialogue_names(self, full_text: str) -> Counter:
@@ -119,25 +129,74 @@ class Phase1Mixin:
         """
         counter: Counter = Counter()
 
+        def _accept_speaker(raw: str, max_len: int) -> str | None:
+            name = raw.strip().strip("·・‧")
+            for adv in ("轻声", "低声", "高声", "大声", "小声", "笑着", "哭着", "连忙", "急忙"):
+                if name.endswith(adv) and len(name) > len(adv):
+                    name = name[: -len(adv)].strip()
+            has_dot = any(d in name for d in ("·", "・", "‧"))
+            eff_max = 12 if has_dot else max_len
+            if not (2 <= len(name) <= eff_max) or name in _STOPWORDS:
+                return None
+            if has_dot and ("··" in name or name.startswith(("·", "・", "‧")) or name.endswith(("·", "・", "‧"))):
+                return None
+            if name[0] in _NON_ENTITY_EDGE_CHARS or name[-1] in _NON_ENTITY_EDGE_CHARS or "的" in name:
+                return None
+            if not has_dot and len(name) >= 4 and any(ch in name[1:-1] for ch in "对向跟和与朝替把被了着"):
+                return None
+            return name
+
         # Pattern 1: "..." X道 (classical)
         for m in _DIALOGUE_PATTERN.finditer(full_text):
-            name = m.group(2).strip()
-            if 2 <= len(name) <= 6 and name not in _STOPWORDS:
+            name = _accept_speaker(m.group(2), 6)
+            if name:
                 counter[name] += 1
 
         # Pattern 2: X道："..." (modern with colon)
         for m in _SPEAKER_BEFORE_PATTERN.finditer(full_text):
-            name = m.group(1).strip()
-            if 2 <= len(name) <= 6 and name not in _STOPWORDS:
+            name = _accept_speaker(m.group(1), 6)
+            if name:
                 counter[name] += 1
 
         # Pattern 3: X道/X说道 (bare, no quotes needed — catches web novels)
         for m in _BARE_SPEAKER_PATTERN.finditer(full_text):
-            name = m.group(1).strip()
-            if 2 <= len(name) <= 4 and name not in _STOPWORDS:
+            name = _accept_speaker(m.group(1), 4)
+            if name:
                 counter[name] += 1
 
         return counter
+
+    @staticmethod
+    def _extract_translated_names(full_text: str) -> Counter:
+        """Scan foreign/translated names connected by middle dots (e.g. 克莱恩·莫雷蒂).
+
+        Uses longest-repeating-prefix selection on the trailing CJK run after the dot
+        so adjacent verbs/particles ('克莱恩·莫雷蒂低声说') do not fracture or pollute.
+        """
+        text = full_text[:2_000_000] if len(full_text) > 2_000_000 else full_text
+        raw_counts: Counter = Counter()
+        for m in re.finditer(r"([\u4e00-\u9fff]{1,6}(?:[·・‧][\u4e00-\u9fff]{1,6})*)([·・‧])([\u4e00-\u9fff]{1,8})", text):
+            head = m.group(1).replace("・", "·").replace("‧", "·")
+            tail = m.group(3)
+            if not head or head[0] in _NON_ENTITY_EDGE_CHARS or "的" in head:
+                continue
+            for end in range(2, min(len(tail), 6) + 1):
+                seg = tail[:end]
+                if seg[-1] in _NON_ENTITY_EDGE_CHARS or "的" in seg:
+                    break
+                candidate = f"{head}·{seg}"
+                if 3 <= len(candidate) <= 16:
+                    raw_counts[candidate] += 1
+        repeated = {k: v for k, v in raw_counts.items() if v >= 2}
+        if not repeated:
+            return Counter()
+        return Counter({
+            name: freq for name, freq in repeated.items()
+            if not any(
+                other != name and other.startswith(name) and repeated[other] >= freq * 0.8
+                for other in repeated
+            )
+        })
 
     def _extract_title_words(self, titles: list[str]) -> Counter:
         """Extract meaningful words from chapter titles."""
@@ -178,18 +237,27 @@ class Phase1Mixin:
         return counter
 
     def _match_suffix_patterns(
-        self, candidates: set[str]
+        self, candidates: set[str], person_candidates: set[str] | None = None,
     ) -> dict[str, str]:
         """Match suffix patterns to infer entity types.
 
         For single-char suffixes, the prefix must be >= 2 chars
-        (e.g., "梁山泊" OK, "下山" rejected).
+        (e.g., "梁山泊" OK, "下山" rejected), and must not wrap an existing
+        person name or leading function char (e.g., "着许三观", "到医院").
         """
         result: dict[str, str] = {}
+        persons = person_candidates or set()
         for name in candidates:
-            if len(name) < 3:
+            if len(name) < 3 or name in persons:
+                continue
+            if name[0] in _NON_ENTITY_EDGE_CHARS or "的" in name:
+                continue
+            # If stripping 1 leading char reveals an existing candidate (e.g. "到医院"→"医院", "着许三观"→"许三观")
+            if name[1:] in candidates or name[2:] in candidates:
                 continue
             for entity_type, suffixes in _SUFFIX_RULES.items():
+                if entity_type != "person" and any(name.endswith(p) and len(p) >= 2 for p in persons):
+                    break
                 for suffix in suffixes:
                     prefix_len = len(name) - len(suffix)
                     if prefix_len < 2:

@@ -56,6 +56,7 @@ export interface AsyncTask {
   result?: Record<string, unknown>;
   error?: string;
   progress_detail?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
 }
 
 const graphStatusInflight = new Map<number, Promise<GraphStatus>>();
@@ -236,4 +237,16 @@ export function resumeMemoryUpgrade(storyId: number): Promise<{ ok?: boolean; me
 
 export function getTaskStatus(taskId: string): Promise<AsyncTask> {
   return request(`/api/tasks/${taskId}`);
+}
+
+export function listTasks(taskType = '', limit = 50): Promise<{ tasks: AsyncTask[]; count: number }> {
+  const params = new URLSearchParams();
+  if (taskType) params.set('task_type', taskType);
+  if (limit) params.set('limit', String(limit));
+  const qs = params.toString();
+  return request(`/api/tasks${qs ? `?${qs}` : ''}`);
+}
+
+export function cancelTask(taskId: string): Promise<{ task_id: string; status: string; cancelled: boolean }> {
+  return request(`/api/tasks/${taskId}/cancel`, { method: 'POST' });
 }

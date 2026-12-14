@@ -14,11 +14,11 @@ import { novelPath } from "@/lib/novelPaths"
 import { toast } from "sonner"
 
 const ENTITY_STAT_ITEMS = [
-  { key: "person", label: "人物", color: "text-blue-500", page: "encyclopedia" },
-  { key: "location", label: "地点", color: "text-green-500", page: "encyclopedia" },
-  { key: "item", label: "物品", color: "text-orange-500", page: "encyclopedia" },
-  { key: "org", label: "组织", color: "text-purple-500", page: "factions" },
-  { key: "concept", label: "概念", color: "text-gray-500", page: "encyclopedia" },
+  { key: "person", label: "人物", page: "encyclopedia" },
+  { key: "location", label: "地点", page: "encyclopedia" },
+  { key: "item", label: "物品", page: "encyclopedia" },
+  { key: "org", label: "组织", page: "factions" },
+  { key: "concept", label: "概念", page: "encyclopedia" },
 ] as const
 
 export function NovelOverviewCard({
@@ -94,7 +94,7 @@ export function NovelOverviewCard({
       {/* 简介卡（设计稿 S2）：eyebrow + 点击编辑正文 */}
       <div className="rounded-xl border border-stone-200/80 bg-[var(--c-surface)] p-5">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--c-brand)]">
             作品简介
           </span>
           {!synopsisEditing && (
@@ -161,20 +161,21 @@ export function NovelOverviewCard({
         )}
       </div>
 
-      {/* 实体统计卡行（设计稿 S2）：衬线大数字 */}
+      {/* 实体统计卡行：暖墨统一色调 + 等宽计数 */}
       {isAnalyzed && (
         <div className="grid grid-cols-5 gap-3">
-          {ENTITY_STAT_ITEMS.map(({ key, label, color, page }) => {
+          {ENTITY_STAT_ITEMS.map(({ key, label, page }) => {
             const count = stats.entities[key as keyof typeof stats.entities] ?? 0
             return (
               <button
                 key={key}
-                className="rounded-xl border border-stone-200/80 bg-[var(--c-surface)] px-3 py-3.5 text-center transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-[0_10px_24px_-12px_rgba(24,39,32,0.14)]"
+                type="button"
+                className="rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-3.5 text-center transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--c-brand)] hover:bg-[var(--c-brand-faint)]/40"
                 onClick={() => navigate(novelPath(novelId, page))}
                 title={`查看${label}`}
               >
-                <div className={`font-display text-2xl font-bold tabular-nums ${color}`}>{count}</div>
-                <div className="mt-1 text-[11px] uppercase tracking-wider text-stone-400">{label}</div>
+                <div className="font-display text-2xl font-bold tabular-nums text-[var(--c-text)]">{count}</div>
+                <div className="mt-1 text-[11px] tracking-wider text-[var(--c-text-mute)]">{label}</div>
               </button>
             )
           })}

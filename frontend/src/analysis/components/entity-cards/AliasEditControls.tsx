@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
+import { WarmSelect } from "@/components/shared/WarmSelect"
 import {
   Dialog,
   DialogContent,
@@ -372,16 +373,16 @@ export function AliasEditControls({ novelId, profile, onChanged, onNavigate }: P
             {checked.size > 0 && (
               <div>
                 <p className="mb-1 font-medium">拆出去向：</p>
-                <select
-                  className="border-input bg-background w-full rounded border px-2 py-1.5 text-sm"
-                  value={splitDest}
-                  onChange={(e) => setSplitDest(e.target.value)}
-                >
-                  <option value="">成为新的独立实体</option>
-                  {candidates.map((c) => (
-                    <option key={c.name} value={c.name}>归入：{c.name}</option>
-                  ))}
-                </select>
+                <WarmSelect
+                  value={splitDest || "__NEW_ENTITY__"}
+                  onValueChange={(v) => setSplitDest(v === "__NEW_ENTITY__" ? "" : v)}
+                  ariaLabel="拆出去向"
+                  className="w-full"
+                  options={[
+                    { value: "__NEW_ENTITY__", label: "成为新的独立实体" },
+                    ...candidates.map((c) => ({ value: c.name, label: `归入：${c.name}` })),
+                  ]}
+                />
               </div>
             )}
           </div>

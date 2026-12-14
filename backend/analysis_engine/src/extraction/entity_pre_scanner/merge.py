@@ -1,7 +1,8 @@
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from collections import Counter
 from src.models.entity_dict import EntityDictEntry
-from ._patterns import _DIALOGUE_VERB_SUFFIX, _STOPWORDS
+from ._patterns import _DIALOGUE_VERB_SUFFIX, _NON_ENTITY_EDGE_CHARS, _STOPWORDS
+from src.services.alias_resolver.safety import _alias_safety_level
 import logging
 logger = logging.getLogger("src.extraction/entity_pre_scanner")
 class MergeMixin:
@@ -81,10 +82,66 @@ class MergeMixin:
         else:
             min_freq = 3
 
+        def _raw_freq(n: str) -> int:
+            return max(
+                word_freq.get(n, 0),
+                ngram_only.get(n, 0),
+                dialogue_names.get(n, 0),
+                title_words.get(n, 0),
+                naming_names.get(n, 0),
+            )
+
+        pre_freqs = {n: _raw_freq(n) for n in all_names}
+        # 过滤破碎 n-gram 切片与对话动词误切前缀（如 "周野没"←"周野"+"没说话"、"控室"←"监控室"、"像头"←"摄像头"）
+        fragment_noise: set[str] = set()
+        for name in all_names:
+            if name in naming_names or len(name) < 2:
+                continue
+            f_self = pre_freqs.get(name, 0)
+            # 1) 姓名后误黏否定/体貌字：如 "周野没"（当 "周野" 存在且频次更高）
+            if name[-1] in "没不别也很着了过" and name[:-1] in all_names and pre_freqs.get(name[:-1], 0) >= f_self:
+                fragment_noise.add(name)
+                continue
+            # 2) 实体词尾黏连方位/场所字：如 "录像里" / "车厢里" / "监控台前"
+            if (
+                len(name) >= 3
+                and name[-1] in "里中上前下后内外边"
+                and (name[:-1] in word_freq or name[:-1] in dialogue_names or name[:-1] in naming_names)
+            ):
+                fragment_noise.add(name)
+                continue
+            # 3) 残片收敛：
+            #    - 纯 n-gram 残片：是更长有效词的真子串且无独立来源（如 控室⊂监控室、灰衣⊂灰衣人）
+            #    - 即使 jieba 误切出了词尾残片（如 把"灰衣人"切成"灰"+"衣人"），若文本中几乎所有出现都嵌在更长完整词中，也视为残片
+            is_ngram_only = (
+                name not in word_freq
+                and name not in title_words
+                and name not in dialogue_names
+                and name not in naming_names
+            )
+            occ_self = full_text.count(name) if name not in title_words else 0
+            for longer in all_names:
+                if len(longer) > len(name) and name in longer:
+                    if longer[0] in _NON_ENTITY_EDGE_CHARS or longer[-1] in _NON_ENTITY_EDGE_CHARS or longer[-1] in "说问道喊叫笑看听来去走站坐":
+                        continue
+                    if is_ngram_only and pre_freqs.get(longer, 0) >= max(2, int(f_self * 0.6)):
+                        fragment_noise.add(name)
+                        break
+                    if (
+                        occ_self > 0
+                        and name not in dialogue_names
+                        and full_text.count(longer) >= max(2, int(occ_self * 0.9))
+                    ):
+                        fragment_noise.add(name)
+                        break
+        all_names -= fragment_noise
+
         # Build entries
         entries: dict[str, EntityDictEntry] = {}
         for name in all_names:
-            if name in _STOPWORDS:
+            if name in _STOPWORDS or "的" in name:
+                continue
+            if name[0] in _NON_ENTITY_EDGE_CHARS or name[-1] in _NON_ENTITY_EDGE_CHARS:
                 continue
 
             # Merge frequency from all sources (take max between jieba and ngram)
@@ -99,13 +156,17 @@ class MergeMixin:
             if freq < threshold:
                 continue
 
+            safety = _alias_safety_level(name)
             # Determine best source (priority: naming > dialogue > title > suffix > freq)
             if name in naming_names:
                 source = "naming"
                 confidence = "high"
-            elif name in dialogue_names:
+            elif name in dialogue_names and safety >= 2:
                 source = "dialogue"
                 confidence = "high"
+            elif name in dialogue_names:
+                source = "dialogue"
+                confidence = "low"
             elif name in title_words:
                 source = "title"
                 confidence = "high"
@@ -121,8 +182,8 @@ class MergeMixin:
 
             # Entity type from suffix or default
             entity_type = suffix_types.get(name, "unknown")
-            # Dialogue and naming-pattern names are persons
-            if (name in dialogue_names or name in naming_names) and entity_type == "unknown":
+            # Naming-pattern & safe dialogue names are persons; generic dialogue nouns wait for LLM classification
+            if (name in naming_names or (name in dialogue_names and safety >= 2)) and entity_type == "unknown":
                 entity_type = "person"
 
             # Extract sample context

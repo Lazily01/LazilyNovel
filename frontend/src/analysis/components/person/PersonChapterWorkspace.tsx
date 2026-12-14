@@ -23,6 +23,8 @@ interface Props {
   onSelectPerson: (name: string) => void
   onOpenTimeline: () => void
   onOpenGraph: () => void
+  onOpenItem?: (itemName: string) => void
+  onOpenEvidence?: () => void
   onClose?: () => void
   /** 人物页主视图：直接嵌进内容区，不再以全屏浮层出现。 */
   embedded?: boolean
@@ -34,8 +36,8 @@ const ROLE_LABELS: Record<PersonSummary["role"], string> = {
   minor: "配角",
 }
 
-function personMeta(person: PersonSummary, inChapter: boolean): string {
-  if (inChapter) return `${ROLE_LABELS[person.role]} · 本章出场`
+function personMeta(person: PersonSummary, inChapter: boolean, multiChapter: boolean): string {
+  if (inChapter) return `${ROLE_LABELS[person.role]} · ${multiChapter ? "区间出场" : "本章出场"}`
   if (person.chapter_count === 0) return `${ROLE_LABELS[person.role]} · 设定人物`
   return `记忆人物 · ${person.chapter_count} 章`
 }
@@ -52,6 +54,8 @@ export function PersonChapterWorkspace({
   onSelectPerson,
   onOpenTimeline,
   onOpenGraph,
+  onOpenItem,
+  onOpenEvidence,
   onClose,
   embedded = false,
 }: Props) {
@@ -88,11 +92,11 @@ export function PersonChapterWorkspace({
         || person.aliases.some((alias) => alias.toLowerCase().includes(needle))
     })
     return {
-      chapter: matched.filter((person) => chapterNames.has(person.name) || person.name === selected),
-      memory: matched.filter((person) => !chapterNames.has(person.name) && person.name !== selected),
+      chapter: matched.filter((person) => chapterNames.has(person.name)),
+      memory: matched.filter((person) => !chapterNames.has(person.name)),
       total: matched.length,
     }
-  }, [chapterPersonNames, persons, query, selected])
+  }, [chapterPersonNames, persons, query])
 
   const workspace = (
     <div className="pcw-frame">
@@ -128,13 +132,13 @@ export function PersonChapterWorkspace({
       )}
 
       <div className="pcw-workspace">
-          <aside className="pcw-cast" aria-label="本章角色">
+          <aside className="pcw-cast" aria-label="人物名册">
             <div className="pcw-cast-head">
               <div className="pcw-cast-title-row">
-                <h1>本章角色</h1>
-                <span>{groups.total} 人</span>
+                <h1>{embedded ? (chapterLabel.includes("–") ? "区间人物" : "本章人物") : "本章角色"}</h1>
+                <span className="tabular-nums">{groups.total} 人</span>
               </div>
-              <p>{chapterLabel}内出现的人物，与仍在影响剧情的人物分开整理。</p>
+              <p>{chapterLabel}内出场的人物与书库记忆分别归类。</p>
             </div>
 
             <label className="pcw-search">
@@ -144,7 +148,7 @@ export function PersonChapterWorkspace({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="搜索人物或别名…"
-                aria-label="搜索本章角色"
+                aria-label="搜索人物"
               />
             </label>
 
@@ -154,8 +158,8 @@ export function PersonChapterWorkspace({
               {groups.chapter.length > 0 && (
                 <section className="pcw-cast-group">
                   <div className="pcw-group-head">
-                    <span>本章角色</span>
-                    <span>{groups.chapter.length} 人</span>
+                    <span>{chapterLabel.includes("–") ? "区间出场" : "本章出场"}</span>
+                    <span className="tabular-nums">{groups.chapter.length} 人</span>
                   </div>
                   <div className="pcw-cast-items">
                     {groups.chapter.map((person) => (
@@ -168,7 +172,7 @@ export function PersonChapterWorkspace({
                         <span className="pcw-cast-avatar">{person.name.slice(0, 1)}</span>
                         <span className="pcw-cast-copy">
                           <strong>{person.name}<i /></strong>
-                          <small>{personMeta(person, true)}</small>
+                          <small>{personMeta(person, true, chapterLabel.includes("–"))}</small>
                         </span>
                         <ChevronRight size={14} className="pcw-cast-arrow" />
                       </button>
@@ -194,7 +198,7 @@ export function PersonChapterWorkspace({
                         <span className="pcw-cast-avatar">{person.name.slice(0, 1)}</span>
                         <span className="pcw-cast-copy">
                           <strong>{person.name}<i /></strong>
-                          <small>{personMeta(person, false)}</small>
+                          <small>{personMeta(person, false, chapterLabel.includes("–"))}</small>
                         </span>
                         <ChevronRight size={14} className="pcw-cast-arrow" />
                       </button>
@@ -205,8 +209,8 @@ export function PersonChapterWorkspace({
             </div>
 
             <div className="pcw-cast-foot">
-              <div><Users size={14} />人物信息随正文证据持续更新</div>
-              <p>未在本章正文出现的人物会进入「记忆人物」，不挤占本章角色位。</p>
+              <div><Users size={14} />档案随正文证据同步</div>
+              <p>未在当前章节出现的人物保留在「记忆人物」，点击查看不会错移栏位。</p>
             </div>
           </aside>
 
@@ -221,6 +225,8 @@ export function PersonChapterWorkspace({
                 onSelectPerson={onSelectPerson}
                 onOpenTimeline={onOpenTimeline}
                 onOpenGraph={onOpenGraph}
+                onOpenItem={onOpenItem}
+                onOpenEvidence={onOpenEvidence}
               />
             </div>
           </main>

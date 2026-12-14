@@ -7,29 +7,44 @@
  *
  * 返回书架：AnalysisLayout 顶部返回按钮触发 onBack（回到 AnalysisBookshelf）。
  */
-import Sidebar, { type SidebarKey } from '../../components/Sidebar';
 import AnalysisWorkspace from './AnalysisWorkspace';
+import type { Skin } from '../../useSkin';
+import '../world-v2.css';
 
 interface Props {
   storyId: number;
-  onBack: () => void;
-  onNavigate: (key: SidebarKey) => void;
-  onOpenApiKey: () => void;
-  /** 跳转到写作页指定章节（"前往原文"） */
+  onOpenApiKey?: () => void;
+  /** 跳转到写作页指定章节（"前往原文" / "回到稿纸"） */
   onOpenChapter: (storyId: number, chapter: number) => void;
-  /** 实验室直达的实验页（/world/:id?tab=xxx） */
-  initialTab?: string | null;
+  onGoBookshelf?: () => void;
+  skin?: Skin;
+  onSkinChange?: (skin: Skin) => void;
+  lastChapter?: number | null;
+  embeddedInShell?: boolean;
 }
 
-export default function AnalysisDetail({ storyId, onBack, onNavigate, onOpenApiKey, onOpenChapter, initialTab }: Props) {
+export default function AnalysisDetail({
+  storyId,
+  onOpenApiKey,
+  onOpenChapter,
+  onGoBookshelf,
+  skin,
+  onSkinChange,
+  lastChapter,
+  embeddedInShell,
+}: Props) {
   return (
-    <div className="h-screen flex flex-row bg-[var(--c-bg)] text-stone-800 gap-2.5 sm:gap-3 p-2.5 sm:p-3">
-      <Sidebar active="world" onChange={onNavigate} onOpenApiKey={onOpenApiKey} />
-      <div className="flex-1 min-w-0 relative">
-        <main className="h-full rounded-xl bg-white border border-stone-200/80 shadow-sm overflow-hidden">
-          <AnalysisWorkspace novelId={String(storyId)} onBack={onBack} onOpenChapter={onOpenChapter} initialTab={initialTab} />
-        </main>
-      </div>
+    <div className="flex-1 min-w-0 min-h-0 h-full overflow-hidden bg-[var(--c-bg)]">
+      <AnalysisWorkspace
+        novelId={String(storyId)}
+        onOpenApiKey={onOpenApiKey}
+        onOpenChapter={onOpenChapter}
+        onGoBookshelf={onGoBookshelf}
+        skin={skin}
+        onSkinChange={onSkinChange}
+        lastChapter={lastChapter}
+        embeddedInShell={embeddedInShell}
+      />
     </div>
   );
 }

@@ -246,7 +246,16 @@ async def get_novel_stats(novel_id: str):
                 select(
                     func.count(),
                     func.sum(case((AnalyzerChapter.analysis_status == "completed", 1), else_=0)),
-                    func.sum(case((AnalyzerChapter.is_excluded.is_(True), 1), else_=0)),
+                    func.sum(
+                        case(
+                            (
+                                AnalyzerChapter.is_excluded.is_(True)
+                                | (AnalyzerChapter.analysis_status == "skipped"),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ),
                 ).where(AnalyzerChapter.novel_id == novel_id)
             )
         ).one()

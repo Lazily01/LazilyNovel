@@ -46,10 +46,11 @@ _CHAPTER_EXTRACT_TIMEOUT_S = 600
 _SUPPORT_REVIEW_TIMEOUT_S = 1800
 _EMBED_TIMEOUT_S = 120
 
-# 分层抽取：grounding（7 段原文复核 + source_support）实测占单章 98% 的耗时
-# （166 第 2 章：17 次调用 / 136s 里 134s 在这一段）。
-# 默认每 N 章、首章、末章和 force 重抽才跑完整复核，其余章只跑主抽取。
-_GROUNDING_EVERY = max(1, int(os.getenv("EXTRACTION_GROUNDING_EVERY", "5") or 5))
+# 分层抽取：grounding（7 段原文复核 + source_support）实测占单章 75%~98% 的耗时
+# （实测《许三观卖血记》第 5 章单章 65 次串行调用 / 470s）。
+# 默认关闭主链阻塞式深审（0=关闭，仅保留主抽取 + 确定性校验 + 伏笔复核），
+# 需要逐章深度复核时可通过环境变量 EXTRACTION_GROUNDING_EVERY=5 显式开启。
+_GROUNDING_EVERY = max(0, int(os.getenv("EXTRACTION_GROUNDING_EVERY", "0") or 0))
 
 
 def _should_deep_review(
@@ -58,14 +59,15 @@ def _should_deep_review(
 ) -> bool:
     """这一章要不要跑完整 grounding 复核。
 
-    ``explicit`` 由调用方显式指定（写后逐章补抽传 False）：写后同步每章都是
-    ``force=True`` 的单章任务，若只看 force，分层抽取在这条最常见的路径上
-    永远退化成全量 grounding，省不到任何耗时。
+    ``explicit`` 由调用方显式指定（写后逐章补抽传 False）；默认 ``_GROUNDING_EVERY=0``
+    时批量抽取消耗巨量时间的 65 次串行复核默认关闭，仍保留主抽取与独立伏笔核验。
     """
     if explicit is not None:
         return explicit
     if force:
         return True
+    if _GROUNDING_EVERY <= 0:
+        return False
     if chapter_num in (chapter_start, chapter_end):
         return True
     return chapter_num % _GROUNDING_EVERY == 0
@@ -160,16 +162,27 @@ class PipelineMixin:
         """Build context and extract one chapter after its predecessor commits."""
         # 2026-09-19 归档后：ws 直接来自 world_structure_store（原来由 WorldStructureAgent 持有）。
         # 数据与注入行为不变（context_summary_builder 对 None/{} 同样按 `if not ...` 处理）。
+        import inspect
+
         _loc_parents = ws.location_parents if ws else None
         _loc_tiers = dict(ws.location_tiers) if ws and ws.location_tiers else None
         logger.info("分析阶段 context 开始 novel=%s ch=%s", novel_id, chapter_num)
         try:
+            build_fn = self.context_builder.build
+            build_kwargs: dict = {
+                "location_parents": _loc_parents,
+                "location_tiers": _loc_tiers,
+            }
+            try:
+                sig = inspect.signature(build_fn)
+                if "chapter_text" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                ):
+                    build_kwargs["chapter_text"] = chapter_text
+            except (TypeError, ValueError):
+                pass
             context = await asyncio.wait_for(
-                self.context_builder.build(
-                    novel_id, chapter_num,
-                    location_parents=_loc_parents,
-                    location_tiers=_loc_tiers,
-                ),
+                build_fn(novel_id, chapter_num, **build_kwargs),
                 timeout=_CONTEXT_BUILD_TIMEOUT_S,
             )
         except asyncio.TimeoutError as exc:
@@ -442,10 +455,19 @@ class PipelineMixin:
         # 只有「层级重建链」需要 agent，而它的产出仍留在库里，这里读同一份数据。
         ws = await world_structure_store.load(novel_id)
 
+        from src.extraction.genre import normalize_genre_hint
+
+        _raw_genre = ws.novel_genre_hint if ws and ws.novel_genre_hint else None
+        if not _raw_genre:
+            try:
+                _novel_meta = await novel_store.get_novel(novel_id)
+                _raw_genre = _novel_meta.get("genre") if isinstance(_novel_meta, dict) else None
+            except Exception:
+                _raw_genre = None
+        _genre = normalize_genre_hint(_raw_genre) or None
+
         # Create a per-analysis validator to avoid shared state between concurrent novels
-        validator = FactValidator(
-            genre=ws.novel_genre_hint if ws and ws.novel_genre_hint else None
-        )
+        validator = FactValidator(genre=_genre)
 
         # Broadcast initial state immediately so frontend shows total count
         await manager.broadcast(novel_id, {
@@ -467,7 +489,6 @@ class PipelineMixin:
         # Different books may run concurrently; causally dependent chapters may not.
         _CONCURRENT_WINDOW = 1
         _prefetch: dict[int, asyncio.Task | None] = {}
-        _genre = ws.novel_genre_hint if ws else None
 
         def cancel_prefetch(chapter_num: int) -> None:
             task = _prefetch.pop(chapter_num, None)
@@ -621,6 +642,13 @@ class PipelineMixin:
                     "Skipping chapter %d (%s): %s", chapter_num, _reason,
                     chapter.get("title"),
                 )
+                if not chapter.get("is_excluded") and chapter.get("analysis_status") != "skipped":
+                    try:
+                        await analysis_task_store.update_chapter_analysis_status(
+                            novel_id, chapter_num, "skipped",
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
                 await analysis_task_store.update_task_progress(task_id, chapter_num)
                 await manager.broadcast(novel_id, {
                     "type": "progress",

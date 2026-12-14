@@ -1,5 +1,5 @@
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
-from ._data import _BUDDHIST_CONCEPTS, _CHAR_VARIANTS, _CONCEPTUAL_GEO_WORDS, _CONTAINS_SUFFIX_RANK, _DESCRIPTIVE_SUFFIXES, _DIRECTIONAL_RELATIVE_PHRASES, _EXACT_NAME_CORRECTIONS, _FALLBACK_GEO_BLOCKLIST, _FANTASY_LOCATION_WHITELIST, _FANTASY_PERSON_WHITELIST, _FURNITURE_OBJECT_NAMES, _GENERIC_FACILITY_NAMES, _GENERIC_MODIFIERS, _GENERIC_PERSON_WORDS, _GEO_GENERIC_SUFFIXES, _HISTORICAL_GENERIC_FACILITIES, _NAME_MAX_LEN, _PERSON_TITLE_SUFFIXES, _POSITIONAL_SUFFIXES, _PURE_TITLE_WORDS, _REALISTIC_GENERIC_FACILITIES, _REALISTIC_TITLE_ADDITIONS, _SUFFIX_TO_TYPE, _VEHICLE_WORDS
+from ._data import _BUDDHIST_CONCEPTS, _CHAR_VARIANTS, _CLASSICAL_ONLY_SUFFIX_TYPES, _CONCEPTUAL_GEO_WORDS, _CONTAINS_SUFFIX_RANK, _DESCRIPTIVE_SUFFIXES, _DIRECTIONAL_RELATIVE_PHRASES, _EXACT_LOCATION_TYPE_OVERRIDES, _EXACT_NAME_CORRECTIONS, _FALLBACK_GEO_BLOCKLIST, _FANTASY_LOCATION_WHITELIST, _FANTASY_PERSON_WHITELIST, _FURNITURE_OBJECT_NAMES, _GENERIC_FACILITY_NAMES, _GENERIC_MODIFIERS, _GENERIC_PERSON_WORDS, _GEO_GENERIC_SUFFIXES, _HISTORICAL_GENERIC_FACILITIES, _MODERN_BUILDING_REMAP, _MODERN_FIRST_SUFFIX_TO_TYPE, _NAME_MAX_LEN, _PERSON_TITLE_SUFFIXES, _POSITIONAL_SUFFIXES, _PURE_TITLE_WORDS, _REALISTIC_GENERIC_FACILITIES, _REALISTIC_TITLE_ADDITIONS, _SUFFIX_TO_TYPE, _VEHICLE_WORDS
 def _get_contains_rank(name: str) -> int | None:
     """Get geographic scale rank from Chinese location name suffix.
 
@@ -249,14 +249,29 @@ def _is_generic_location(name: str, genre: str | None = None) -> str | None:
     return None
 
 
-def _infer_type_from_name(name: str) -> str:
-    """Infer location type from Chinese name suffix.
+def _infer_type_from_name(name: str, genre: str | None = None) -> str:
+    """Infer location type from Chinese name suffix with genre-aware gating.
 
-    Used when auto-creating LocationFact entries for referenced parents/regions
-    that lack explicit type information. Falls back to "区域" if no suffix matches.
+    Prevents fantasy/classical suffixes (e.g. '海', '门'->'门派', '洞'->'洞府')
+    from misclassifying modern/realistic places like '上海', '安昌门', '三环洞'.
     """
+    from src.extraction.genre import NON_CLASSICAL_GENRES, normalize_genre_hint
+
+    exact = _EXACT_LOCATION_TYPE_OVERRIDES.get(name)
+    if exact:
+        return exact
+    for suffix, type_label in _MODERN_FIRST_SUFFIX_TO_TYPE:
+        if name.endswith(suffix) and len(name) > len(suffix):
+            return type_label
+    normalized_genre = normalize_genre_hint(genre)
+    skip_classical = normalized_genre in NON_CLASSICAL_GENRES
     for suffix, type_label in _SUFFIX_TO_TYPE:
         if name.endswith(suffix) and len(name) > len(suffix):
+            if skip_classical:
+                if suffix in _CLASSICAL_ONLY_SUFFIX_TYPES:
+                    return "区域"
+                if suffix in _MODERN_BUILDING_REMAP:
+                    return _MODERN_BUILDING_REMAP[suffix]
             return type_label
     return "区域"
 
@@ -287,8 +302,9 @@ def _is_generic_person(
     if name in _PURE_TITLE_WORDS:
         return "pure title without surname"
 
-    # Realistic/urban: additional title filtering (无姓氏时)
-    if genre in ("realistic", "urban") and name in _REALISTIC_TITLE_ADDITIONS:
+    # Realistic/urban/mystery/scifi: additional title filtering (无姓氏时)
+    from src.extraction.genre import NON_CLASSICAL_GENRES, normalize_genre_hint
+    if normalize_genre_hint(genre) in NON_CLASSICAL_GENRES and name in _REALISTIC_TITLE_ADDITIONS:
         return "realistic title without surname"
 
     _COMMON_SURNAMES = frozenset(
@@ -304,6 +320,31 @@ def _is_generic_person(
 
     if _re.fullmatch(r"(?:老|年轻|年老|中年)(?:妇人|男人|女人|男子|女子|先生)", name):
         return "generic age/gender reference"
+
+    if _re.fullmatch(
+        r"(?:那个|这个|那位|这位|那名|这名|某个|一个)(?:男孩|女孩|小孩|孩子|少年|少女|青年|男子|女子|男人|女人|老人|老头|老太|老太婆|大汉|小伙|姑娘|家伙|路人|妇女|妇人|居民|病人|医生|护士)",
+        name,
+    ):
+        return "deictic generic person reference"
+
+    if name in {"邻居", "街坊", "村里人", "城里人", "围观者", "旁观者", "乡亲们", "老乡"}:
+        return "generic bystander reference"
+
+    if (
+        len(name) >= 3
+        and (
+            name.endswith("们")
+            or name.endswith((
+                "居民", "民众", "群众", "百姓", "村民", "镇民", "市民", "年轻人",
+                "行人", "旁人", "游客", "宾客", "员工", "职员", "工人", "观众",
+            ))
+            or _re.fullmatch(
+                r"[一二三四五六七八九十两几数\d]+[个名位]?(?:女孩|男孩|女人|男人|老人|小孩|孩子|姑娘|小伙|青年|年轻人|壮汉|大汉|居民)",
+                name,
+            )
+        )
+    ):
+        return "collective resident/bystander group"
 
     # 明确人物的亲属引用可作为固定身份，任意外貌/关系描述仍不是姓名。
     kinship = _re.fullmatch(
@@ -397,9 +438,29 @@ def _is_generic_person(
 
     # P8 (v0.71.1): 姓+氏 pattern — 红楼梦多人共用的称谓 (李氏/王氏/甄氏)
     # Delegates to name_authority single source of truth.
-    from src.services.name_authority import is_surname_plus_shi
+    from src.services.name_authority import COMPOUND_SURNAMES, is_surname_plus_shi
     if is_surname_plus_shi(name):
         return "surname+氏 (generic title for married women)"
+
+    # P8b: [地名/机构/泛修饰]+职业/人群 复合泛称（如 林浦血头 / 林浦年轻人 / 丝厂工人 / 男医生）；
+    # 单字常见姓+职业（如 李血头 / 沈血头 / 陈医生 / 张队长）及复姓+职业仍视为具体人物。
+    _ROLE_SUFFIXES_LONG = (
+        "血头", "医生", "大夫", "护士", "工人", "职员", "农民", "队长", "书记",
+        "主任", "经理", "老板", "老板娘", "伙计", "掌柜", "跑堂", "服务员",
+        "门卫", "保安", "司机", "年轻人", "中年人", "老年人", "老头子", "老婆子",
+        "学生", "老师", "校长", "记者", "警察", "警官",
+        "安检员", "调度员", "售票员", "列车员", "营业员", "工作人员",
+    )
+    _GENERIC_PREFIX_CHARS = frozenset("老小大小男女新旧穷富坏好")
+    for role_sfx in _ROLE_SUFFIXES_LONG:
+        if len(name) > len(role_sfx) and name.endswith(role_sfx):
+            prefix = name[:-len(role_sfx)]
+            is_surname_prefix = (
+                (len(prefix) == 1 and prefix in _COMMON_SURNAMES and prefix not in _GENERIC_PREFIX_CHARS)
+                or prefix in COMPOUND_SURNAMES
+            )
+            if not is_surname_prefix:
+                return f"location/modifier+role generic reference ({name})"
 
     # 译名/外文姓名的长度不同于中文短名，不能按十字阈值删除真实人物。
     translated = _re.fullmatch(r"[\w-]+(?:[·・‧][\w-]+)+", name)

@@ -10,6 +10,25 @@ from ._data import _NAME_MIN_LEN, _NAME_MIN_LEN_OTHER, _VALID_CONFIDENCE, _VALID
 from ._functions import _clamp_name, _is_generic_person
 import logging
 logger = logging.getLogger("src.extraction/fact_validator")
+_GENERIC_ORG_ENDINGS = (
+    "医院", "工厂", "厂", "学校", "小学", "中学", "大学", "公社", "商店",
+    "百货店", "饭店", "餐馆", "餐厅", "公司", "车队", "部门", "机构",
+    "组织", "生产队", "小队", "大队", "车间", "诊所", "银行",
+)
+_FAKE_PLACEHOLDER_ORGS = frozenset({
+    "红袖章组织", "神秘组织", "黑暗组织", "秘密组织", "幕后组织", "地下组织",
+    "组织", "单位", "部门", "机构", "公司", "工厂",
+})
+
+
+def _is_invalid_org_name(name: str) -> bool:
+    """过滤领属拼接伪组织（三乐的工厂/林浦的医院）及无实名特征拼凑组织（红袖章组织）。"""
+    clean = (name or "").strip()
+    if not clean or clean in _FAKE_PLACEHOLDER_ORGS:
+        return True
+    return "的" in clean and clean.endswith(_GENERIC_ORG_ENDINGS)
+
+
 class EventMixin:
     def _validate_item_events(
         self, items: list[ItemEventFact]
@@ -33,7 +52,7 @@ class EventMixin:
         valid = []
         for org in orgs:
             name = _clamp_name(org.org_name)
-            if len(name) < _NAME_MIN_LEN_OTHER:
+            if len(name) < _NAME_MIN_LEN_OTHER or _is_invalid_org_name(name):
                 continue
             action = org.action
             if action not in _VALID_ORG_ACTIONS:

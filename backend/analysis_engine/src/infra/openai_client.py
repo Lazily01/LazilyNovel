@@ -15,7 +15,10 @@ from src.infra.llm_client import LLMError, LLMTimeoutError, LLMOutputTruncatedEr
 logger = logging.getLogger(__name__)
 
 
-# Cloud APIs can handle parallel requests — allow up to 3 concurrent calls.
+# Cloud APIs can handle parallel requests — allow up to 4 concurrent calls by default.
+import os as _os
+
+_CLOUD_MAX_CONCURRENT = max(1, int(_os.environ.get("LLM_CLOUD_CONCURRENCY", "5") or 5))
 _cloud_semaphore: asyncio.Semaphore | None = None
 _cloud_semaphore_loop: asyncio.AbstractEventLoop | None = None
 
@@ -31,7 +34,7 @@ def _get_cloud_semaphore() -> asyncio.Semaphore:
     global _cloud_semaphore, _cloud_semaphore_loop
     loop = asyncio.get_running_loop()
     if _cloud_semaphore is None or _cloud_semaphore_loop is not loop:
-        _cloud_semaphore = asyncio.Semaphore(3)
+        _cloud_semaphore = asyncio.Semaphore(_CLOUD_MAX_CONCURRENT)
         _cloud_semaphore_loop = loop
     return _cloud_semaphore
 

@@ -1,0 +1,14 @@
+{
+  "id": "A",
+  "label": "选 A：舆图聚簇与案卷",
+  "name": "舆图聚簇与案卷",
+  "notes": "",
+  "dials": {
+    "variance": 5,
+    "motion": 4,
+    "density": 6
+  },
+  "adjustments": "",
+  "source": "preview",
+  "receivedAt": "2026-12-06T03:21:12.651Z"
+}

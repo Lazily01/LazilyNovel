@@ -17,6 +17,8 @@ class ContextSummaryBuilder(WorldMixin, LedgerMixin, ScenesMixin):
         chapter_num: int,
         location_parents: dict[str, str] | None = None,
         location_tiers: dict[str, str] | None = None,
+        *,
+        chapter_text: str = "",
     ) -> str:
         """Build context summary for the given chapter.
 
@@ -51,13 +53,21 @@ class ContextSummaryBuilder(WorldMixin, LedgerMixin, ScenesMixin):
             if not recent_facts:
                 recent_facts = chapter_facts[-5:]
 
-            # Aggregate
-            characters = self._aggregate_characters(chapter_facts, recent_facts)
+            # Aggregate (with chapter_text active entity recall across book history)
+            characters = self._aggregate_characters(
+                chapter_facts, recent_facts, chapter_text=chapter_text,
+            )
             relationships = self._aggregate_relationships(
                 chapter_facts, recent_facts,
+                active_names=set(characters.keys()),
+                chapter_text=chapter_text,
             )
-            locations = self._aggregate_locations(chapter_facts, recent_facts)
-            items = self._aggregate_items(chapter_facts, recent_facts)
+            locations = self._aggregate_locations(
+                chapter_facts, recent_facts, chapter_text=chapter_text,
+            )
+            items = self._aggregate_items(
+                chapter_facts, recent_facts, chapter_text=chapter_text,
+            )
 
             char_limit = budget.char_limit
             rel_limit = budget.rel_limit
@@ -70,7 +80,7 @@ class ContextSummaryBuilder(WorldMixin, LedgerMixin, ScenesMixin):
                     parts = [name]
                     if info.get("aliases"):
                         short_aliases = [
-                            a for a in info["aliases"] if len(a) <= 5
+                            a for a in info["aliases"] if len(a) <= 12 or "·" in a
                         ][:3]
                         if short_aliases:
                             parts.append(
@@ -162,32 +172,49 @@ class ContextSummaryBuilder(WorldMixin, LedgerMixin, ScenesMixin):
         if geo_state:
             sections.append(geo_state)
 
-        # Entity dictionary injection (pre-scan results)
-        dict_section = await self._build_dictionary_section(novel_id)
+        # Entity dictionary injection (pre-scan results + active chapter matches)
+        import inspect
+        dict_fn = self._build_dictionary_section
+        try:
+            dict_sig = inspect.signature(dict_fn)
+            dict_accepts_text = "chapter_text" in dict_sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in dict_sig.parameters.values()
+            )
+        except (TypeError, ValueError):
+            dict_accepts_text = False
+        dict_section = await (
+            dict_fn(novel_id, chapter_text=chapter_text)
+            if dict_accepts_text
+            else dict_fn(novel_id)
+        )
         if dict_section:
             sections.append(dict_section)
 
         # Registered-character roster: keeps the LLM reusing established
-        # canonical names across chapters instead of drifting to new aliases.
-        roster_section = self._build_character_roster_section(chapter_facts)
+        # canonical names across chapters and recalls returning legacy figures.
+        roster_section = self._build_character_roster_section(
+            chapter_facts, chapter_text=chapter_text,
+        )
         if roster_section:
             sections.append(roster_section)
 
         # Registered-organization ledger: tells the LLM which names are
-        # organizations (萧家/云岚宗…) so it stops extracting them as persons.
-        org_section = self._build_organization_ledger_section(chapter_facts)
+        # organizations (萧家/云岚宗/丝厂…) so it stops extracting them as persons.
+        org_section = self._build_organization_ledger_section(
+            chapter_facts, chapter_text=chapter_text,
+        )
         if org_section:
             sections.append(org_section)
 
-        # Pending-foreshadowing ledger: tells the LLM which planted threads are
-        # still open so it can mark paid_off when this chapter resolves one.
-        # Without this, the LLM cannot recognize cross-chapter resolutions.
+        # Pending-foreshadowing ledger: prioritizes threads hitting current chapter.
         verified = None
         if any(f.foreshadowing for f in chapter_facts):
             from src.services.foreshadowing_service import get_foreshadowing_list
             verified = await get_foreshadowing_list(novel_id, include_planned=False, chapter_end=chapter_num - 1,
                 verified_only=True)
-        ledger_section = self._build_foreshadowing_ledger_section(chapter_facts, verified=verified)
+        ledger_section = self._build_foreshadowing_ledger_section(
+            chapter_facts, verified=verified, chapter_text=chapter_text,
+        )
         if ledger_section:
             sections.append(ledger_section)
 

@@ -824,7 +824,9 @@ async def test_restart_reconciles_saved_chapter_before_background_sync(monkeypat
     monkeypatch.setattr(app_database, "SessionLocal", TestSession)
     starts = []
 
-    async def fake_start(story_id, chapter_start=None, chapter_end=None, force=False):
+    async def fake_start(
+        story_id, chapter_start=None, chapter_end=None, force=False, **_kwargs,
+    ):
         starts.append((story_id, chapter_start, chapter_end, force))
         return "recovered-task", None
 
@@ -965,7 +967,9 @@ async def test_first_save_pending_marker_recovers_without_sweeping_imports(monke
     monkeypatch.setattr(app_database, "SessionLocal", TestSession)
     starts = []
 
-    async def fake_start(story_id, chapter_start=None, chapter_end=None, force=False):
+    async def fake_start(
+        story_id, chapter_start=None, chapter_end=None, force=False, **_kwargs,
+    ):
         starts.append((story_id, chapter_start, chapter_end, force))
         return "first-save-recovered", None
 

@@ -178,6 +178,55 @@ async def _ensure_chapter_row(
     return d
 
 
+async def ensure_chapters_registered(
+    novel_id: str,
+    chapter_nums: list[int] | None = None,
+) -> int:
+    """将主应用尚未建镜像行的章节同步登记到 analyzer_chapters（幂等、无 LLM 调用）。
+
+    修复 memory-chain/backfill 等按 target_chapters 启动的任务在校验归属前
+    因章节首次尚未进 analyzer_chapters 而误报「Retry chapters no longer belong」的问题。
+    """
+    story_id = main_app_bridge.to_main_story_id(novel_id)
+    if story_id is None:
+        return 0
+    pg_chapters = await main_app_bridge.fetch_chapters(story_id)
+    if not pg_chapters:
+        return 0
+    selected = set(chapter_nums) if chapter_nums is not None else None
+    rows = []
+    for pg in pg_chapters:
+        num = pg["chapter_number"]
+        if num <= 0:
+            continue
+        if selected is not None and num not in selected:
+            continue
+        content_plain = main_app_bridge.html_to_plain(pg.get("novel_content"))
+        rows.append({
+            "novel_id": novel_id,
+            "chapter_num": num,
+            "volume_num": pg.get("volume_number"),
+            "volume_title": pg.get("volume_title"),
+            "title": pg.get("title") or "",
+            "content": None,
+            "word_count": len(content_plain),
+            "analysis_status": "pending",
+            "is_excluded": False,
+        })
+    if not rows:
+        return 0
+    from src.db import novel_store
+
+    await novel_store.ensure_novel_row(novel_id)
+    stmt = pg_insert(AnalyzerChapter).values(rows).on_conflict_do_nothing(
+        index_elements=[AnalyzerChapter.novel_id, AnalyzerChapter.chapter_num]
+    )
+    async with async_session() as session:
+        res = await session.execute(stmt)
+        await session.commit()
+        return int(res.rowcount or 0)
+
+
 async def get_chapter_content(novel_id: str, chapter_num: int) -> dict | None:
     """Get a single chapter's full content + analysis state.
 

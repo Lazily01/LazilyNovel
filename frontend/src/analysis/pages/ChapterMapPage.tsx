@@ -7,7 +7,12 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { BookOpen, Check, ChevronDown, ChevronRight, Flag, Loader2, PenLine } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, ChevronRight, Clapperboard, Flag, Loader2, PenLine } from 'lucide-react';
+import { toast } from 'sonner';
+import { extractChapterScenesLLM, fetchChapterScenes } from '../api/client';
+import type { Scene } from '../api/types';
+import { SceneCard, SCENE_BORDER_COLORS } from '../components/shared/ScenePanel';
+import AppModal from '../../components/shared/AppModal';
 import { getOutline, type OutlineNode } from '../../lib/api/outlines';
 import { listChapters, type Chapter } from '../../lib/api/chapters';
 import { goWriteChapter } from '../lib/mainBridge';
@@ -115,6 +120,42 @@ export default function ChapterMapPage() {
   const [loading, setLoading] = useState(true);
   const [expandedVols, setExpandedVols] = useState<Set<string>>(new Set());
   const [expandedChs, setExpandedChs] = useState<Set<number>>(new Set());
+  const [sceneChapter, setSceneChapter] = useState<{ number: number; title: string } | null>(null);
+  const [chapterScenes, setChapterScenes] = useState<Scene[]>([]);
+  const [sceneSource, setSceneSource] = useState<'llm' | 'rule' | null>(null);
+  const [scenesLoading, setScenesLoading] = useState(false);
+  const [refiningScenes, setRefiningScenes] = useState(false);
+
+  const openChapterScenes = (num: number, title: string) => {
+    setSceneChapter({ number: num, title });
+    setChapterScenes([]);
+    setSceneSource(null);
+    setScenesLoading(true);
+    fetchChapterScenes(novelId ?? String(storyId), num)
+      .then((res) => {
+        setChapterScenes(res.scenes ?? []);
+        setSceneSource(res.source ?? 'rule');
+      })
+      .catch(() => {
+        setChapterScenes([]);
+      })
+      .finally(() => setScenesLoading(false));
+  };
+
+  const refineChapterScenes = async () => {
+    if (!sceneChapter || refiningScenes) return;
+    setRefiningScenes(true);
+    try {
+      const res = await extractChapterScenesLLM(novelId ?? String(storyId), sceneChapter.number);
+      setChapterScenes(res.scenes ?? []);
+      setSceneSource('llm');
+      toast.success(`已精修第 ${sceneChapter.number} 章：${res.scene_count} 个场景`);
+    } catch {
+      toast.error('AI 精修失败，请稍后重试');
+    } finally {
+      setRefiningScenes(false);
+    }
+  };
 
   const { bible, docs } = usePlanningAssets(novelId);
 
@@ -271,7 +312,7 @@ export default function ChapterMapPage() {
         {/* 页头 */}
         <div className="flex items-end justify-between gap-4">
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-600">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--c-brand)]">
               设定集 · 作品大纲
             </div>
             <h1 className="font-display mt-2 text-[28px] font-bold leading-tight text-stone-900">作品大纲</h1>
@@ -292,7 +333,7 @@ export default function ChapterMapPage() {
         <div className="mt-4">
           <div className="h-2 w-full overflow-hidden rounded-full bg-stone-100">
             <div
-              className="h-full rounded-full bg-emerald-600 transition-all duration-500"
+              className="h-full rounded-full bg-[var(--c-brand)] transition-all duration-500"
               style={{ width: `${pct}%` }}
             />
           </div>
@@ -392,19 +433,30 @@ export default function ChapterMapPage() {
                               </span>
                               <span className="shrink-0 text-[11px]">
                                 {it.written ? (
-                                  <span className="inline-flex items-center gap-1 text-emerald-600">
+                                  <span className="inline-flex items-center gap-1 text-[var(--c-brand)]">
                                     <Check size={12} /> {it.words} 字
                                   </span>
                                 ) : (
-                                  <span className="text-stone-300">未写</span>
+                                  <span className="text-stone-400">未写</span>
                                 )}
                               </span>
                               <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openChapterScenes(it.number, it.cleanName);
+                                }}
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1 text-[11px] text-[var(--c-text-soft)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
+                              >
+                                <Clapperboard size={11} /> 场景 / AI精修
+                              </button>
+                              <button
+                                type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   goWriteChapter(storyId, it.number);
                                 }}
-                                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-stone-200 bg-[var(--c-surface)] px-2.5 py-1 text-[11px] text-stone-600 transition hover:border-emerald-300 hover:text-emerald-700"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1 text-[11px] text-[var(--c-text-soft)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
                               >
                                 <PenLine size={11} /> {it.written ? '去修改' : '去写'}
                               </button>
@@ -469,6 +521,54 @@ export default function ChapterMapPage() {
           </div>
         )}
       </div>
+
+      {sceneChapter && (
+        <AppModal
+          variant="drawer"
+          size="xl"
+          title={`第 ${sceneChapter.number} 章 · 《${sceneChapter.title}》场景拆解`}
+          description={
+            sceneSource === 'llm'
+              ? `共 ${chapterScenes.length} 个场景 · AI 精修版`
+              : `共 ${chapterScenes.length} 个场景 · 规则版分段（按需可精修）`
+          }
+          onClose={() => setSceneChapter(null)}
+          actions={
+            <button
+              type="button"
+              onClick={refineChapterScenes}
+              disabled={refiningScenes}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--c-brand)] bg-[var(--c-brand-faint)] px-3 text-xs font-medium text-[var(--c-brand-hover)] transition disabled:opacity-50"
+            >
+              {refiningScenes && <Loader2 size={12} className="animate-spin" />}
+              {refiningScenes ? '精修中…' : 'AI 精修'}
+            </button>
+          }
+        >
+          <div className="space-y-3 p-6">
+            {scenesLoading ? (
+              <div className="flex items-center justify-center gap-2 py-12 text-xs text-[var(--c-text-mute)]">
+                <Loader2 size={15} className="animate-spin" />
+                正在拆分本章场景…
+              </div>
+            ) : chapterScenes.length === 0 ? (
+              <p className="py-10 text-center text-xs text-[var(--c-text-mute)]">
+                本章暂未识别出独立场景，可点右上「AI 精修」按原文重新划界。
+              </p>
+            ) : (
+              chapterScenes.map((scene) => (
+                <SceneCard
+                  key={scene.index}
+                  scene={scene}
+                  active={false}
+                  borderColor={SCENE_BORDER_COLORS[scene.index % SCENE_BORDER_COLORS.length]}
+                  onClick={() => {}}
+                />
+              ))
+            )}
+          </div>
+        </AppModal>
+      )}
     </div>
   );
 }

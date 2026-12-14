@@ -1329,6 +1329,7 @@ async def start_fact_extraction(
     chapters = await chapter_store.list_chapters(novel_id)
     if not chapters:
         return None, "没有可分析的章节"
+    await chapter_store.ensure_chapters_registered(novel_id, target_chapters)
     start = chapter_start or 1
     end = chapter_end or max(c["chapter_num"] for c in chapters)
     if start > end:
@@ -1645,22 +1646,85 @@ async def _clear_chapter_memory(story_id: int, chapter_number: int, *, expected_
     return deleted
 
 
-def is_short_story(story_id: int) -> bool:
-    """短篇走「轻量写作」模式：默认不自动跑重型事实抽取。
-
-    长篇的护城河是跨章记忆；短篇一次成稿，逐章抽取（主抽取 + 7 段 grounding）
-    的成本远大于收益。作者仍可在记忆面板手动同步。
-    """
+def is_short_story(story_id: int, *, db=None) -> bool:
+    """作品是否标记为短篇（``length_type == 'short'``）。"""
     try:
-        from app.core.database import SessionLocal
         from shared.models.story import Story
 
-        with SessionLocal() as db:
+        if db is not None:
             row = db.get(Story, story_id)
+            return bool(row and (row.length_type or "long") == "short")
+        from app.core.database import SessionLocal
+
+        with SessionLocal() as local_db:
+            row = local_db.get(Story, story_id)
             return bool(row and (row.length_type or "long") == "short")
     except Exception as exc:  # noqa: BLE001 读不到就按长篇处理，保持旧行为
         logger.debug("读取作品篇幅失败 story=%s: %s", story_id, exc)
         return False
+
+
+def should_skip_auto_fact_extraction(story_id: int, *, db=None) -> bool:
+    """单章极短篇才跳过自动记忆抽取；多章短篇（≥2 章）同样走轻量抽取保持前后连贯。
+
+    此前只要是 short 就全量跳过，导致 6~12 章多章短篇连写时全无记忆事实、道具/地点反复吃书。
+    """
+    short = is_short_story(story_id) if db is None else is_short_story(story_id, db=db)
+    if not short:
+        return False
+    try:
+        from sqlalchemy import func, select as _select
+        from app.services.outline_service import parse_outline
+        from app.services.conversation_tools.textutils import _leaf_texts
+        from shared.models.chapter import Chapter
+        from shared.models.story import Story
+
+        def _check(session) -> bool:
+            row = session.get(Story, story_id)
+            if not row:
+                return False
+            planned = len(_leaf_texts(parse_outline(row.plots)))
+            written = int(
+                session.scalar(
+                    _select(func.count(Chapter.id)).where(
+                        Chapter.story_id == story_id,
+                        Chapter.chapter_number > 0,
+                    )
+                )
+                or 0
+            )
+            return max(planned, written) <= 1
+
+        if db is not None:
+            return _check(db)
+        from app.core.database import SessionLocal
+
+        with SessionLocal() as local_db:
+            return _check(local_db)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("判断是否跳过短篇抽取失败 story=%s: %s", story_id, exc)
+        return False
+
+
+def auto_fact_sync_enabled(story_id: int, *, auto_sync: bool = True, db=None) -> bool:
+    """单一真值：该作品本次写入是否实际会排入自动事实抽取。"""
+    return bool(auto_sync) and not should_skip_auto_fact_extraction(story_id, db=db)
+
+
+def sync_receipt_message(story_id: int, *, auto_sync: bool = True, panel: bool = True) -> str:
+    """统一写后记忆同步回执文案，与实际是否调度完全一致。"""
+    from app.services import memory_facts as _mf  # pragma: no cover
+
+    if not auto_sync:
+        return "本轮未启用自动记忆同步。" if panel else "本轮未启用自动事实同步。"
+    if _mf.should_skip_auto_fact_extraction(story_id):
+        return (
+            "单章短篇默认未开启自动记忆同步，需要时可在右侧「作品记忆」手动同步。"
+            if panel else "单章短篇默认未开启自动事实同步。"
+        )
+    if panel:
+        return "记忆同步已排入后台，稍后可在右侧「作品记忆」查看。"
+    return "事实同步已排入后台，尚未确认完成；请以章节记忆同步状态为准。"
 
 
 async def sync_chapter_facts(
@@ -1853,7 +1917,7 @@ async def ensure_chapter_facts_ready(
 
     短篇仍沿用轻量模式，不强制抽取。长篇/短剧超时只阻止继续推进，不回滚已落正文。
     """
-    if is_short_story(story_id):
+    if should_skip_auto_fact_extraction(story_id):
         return True, "short-story-skip"
 
     loop = asyncio.get_running_loop()
@@ -1881,7 +1945,7 @@ async def sync_chapter_range_facts(
     poll_seconds: float = 5.0,
 ) -> tuple[bool, str]:
     """按检查点抽取一段尚未同步的章节，减少逐章启动任务的开销。"""
-    if is_short_story(story_id):
+    if should_skip_auto_fact_extraction(story_id):
         return True, "short-story-skip"
     if chapter_start > chapter_end:
         return True, "empty-range"

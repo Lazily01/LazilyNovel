@@ -42,6 +42,16 @@ async def ensure_novel_row(novel_id: str) -> bool:
     return True
 
 
+def _compute_analysis_progress(total: int, completed: int, skipped_pos: int) -> float | int:
+    """计算全书整理进度：自动跳过的序言/后记及用户排除的正文章节不拉低 100% 完成度。"""
+    if not total:
+        return 0
+    analyzable = max(total - skipped_pos, 0)
+    if analyzable > 0:
+        return min(1.0, completed / analyzable)
+    return 1.0 if skipped_pos >= total else 0
+
+
 async def list_novels() -> list[dict]:
     """书架:列出主应用故事,合并 analyzer 的分析进度/失败数/最近打开。
 
@@ -59,15 +69,26 @@ async def list_novels() -> list[dict]:
     failed_expr = func.sum(
         case((AnalyzerChapter.analysis_status == "failed", 1), else_=0)
     )
+    # 正文章节中被用户排除或序言/后记自动跳过的，不拉低全书完成进度
+    skipped_pos_expr = func.sum(
+        case(
+            (
+                (AnalyzerChapter.chapter_num > 0)
+                & (AnalyzerChapter.is_excluded.is_(True) | (AnalyzerChapter.analysis_status == "skipped")),
+                1,
+            ),
+            else_=0,
+        )
+    )
     async with async_session() as session:
         status_rows = (
             await session.execute(
-                select(AnalyzerChapter.novel_id, completed_expr, failed_expr)
+                select(AnalyzerChapter.novel_id, completed_expr, failed_expr, skipped_pos_expr)
                 .group_by(AnalyzerChapter.novel_id)
             )
         ).all()
         status_map = {
-            r.novel_id: {"completed": r[1], "failed": r[2]} for r in status_rows
+            r.novel_id: {"completed": r[1], "failed": r[2], "skipped_pos": r[3]} for r in status_rows
         }
         us_rows = (
             await session.execute(
@@ -97,6 +118,7 @@ async def list_novels() -> list[dict]:
         us = us_map.get(novel_id, {})
         total = s.get("total_chapters") or 0
         completed = st.get("completed") or 0
+        skipped_pos = st.get("skipped_pos") or 0
         created = s.get("created_at")
         updated = s.get("updated_at")
         out.append(
@@ -105,11 +127,11 @@ async def list_novels() -> list[dict]:
                 "title": s["title"],
                 "author": None,
                 "total_chapters": total,
-                "total_words": 0,
+                "total_words": int(s.get("total_words") or 0),
                 "created_at": created.isoformat() if created else None,
                 "updated_at": updated.isoformat() if updated else None,
                 "is_sample": 0,
-                "analysis_progress": (completed / total) if total else 0,
+                "analysis_progress": _compute_analysis_progress(total, completed, skipped_pos),
                 "failed_count": st.get("failed") or 0,
                 "reading_progress": 0,
                 "last_opened": us.get("updated_at"),
@@ -157,11 +179,21 @@ async def get_novel(novel_id: str) -> dict | None:
     failed_expr = func.sum(
         case((AnalyzerChapter.analysis_status == "failed", 1), else_=0)
     )
+    skipped_pos_expr = func.sum(
+        case(
+            (
+                (AnalyzerChapter.chapter_num > 0)
+                & (AnalyzerChapter.is_excluded.is_(True) | (AnalyzerChapter.analysis_status == "skipped")),
+                1,
+            ),
+            else_=0,
+        )
+    )
     async with async_session() as session:
         novel = await session.get(AnalyzerNovel, novel_id)
         ch_row = (
             await session.execute(
-                select(completed_expr, failed_expr).where(
+                select(completed_expr, failed_expr, skipped_pos_expr).where(
                     AnalyzerChapter.novel_id == novel_id
                 )
             )
@@ -175,7 +207,9 @@ async def get_novel(novel_id: str) -> dict | None:
     }
     completed = (ch_row[0] or 0) if ch_row else 0
     failed = (ch_row[1] or 0) if ch_row else 0
+    skipped_pos = (ch_row[2] or 0) if ch_row else 0
     total = story.get("total_chapters") or 0
+    total_words = int(story.get("total_words") or 0)
 
     return {
         "id": novel_id,
@@ -183,13 +217,13 @@ async def get_novel(novel_id: str) -> dict | None:
         "author": None,  # 主应用 Story 无 author 字段
         "file_hash": None,
         "total_chapters": total,
-        "total_words": 0,  # 按需现算,不缓存
+        "total_words": total_words,
         "is_sample": 1 if st.get("is_sample") else 0,
         "synopsis": st.get("synopsis"),
         "prescan_status": st.get("prescan_status") or "pending",
         "created_at": st.get("created_at"),
         "updated_at": st.get("updated_at"),
-        "analysis_progress": (completed / total) if total else 0,
+        "analysis_progress": _compute_analysis_progress(total, completed, skipped_pos),
         "failed_count": failed,
         # 主应用元数据,供提取题材分支等使用
         "genre": story.get("genre") or "",

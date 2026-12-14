@@ -1,0 +1,2056 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>设计方向预览 — 懒人写作 · 世界观工作台重构</title>
+<!-- QIAOMU_DESIGN_PREVIEW_BRIDGE -->
+<style>
+  /* ── Preview Shell (Neutral, restrained chrome) ── */
+  :root {
+    --shell-bg: #f3f2ef;
+    --shell-surface: #ffffff;
+    --shell-border: #dddbd6;
+    --shell-ink: #1a1917;
+    --shell-muted: #5d5952;
+    --shell-accent: #8a5a32;
+    --shell-rec: #2f6b48;
+    --dial-variance: 6;
+    --dial-motion: 6;
+    --dial-density: 6;
+    --ui-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --ui-serif: "Songti SC", "STSong", "PMingLiU", Georgia, serif;
+    --ui-mono: "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    font-family: var(--ui-sans);
+    background: var(--shell-bg);
+    color: var(--shell-ink);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .shell-header {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--shell-border);
+  }
+
+  .bar {
+    max-width: 1520px;
+    margin: 0 auto;
+    padding: 14px 32px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    border-bottom: 1px solid #eceae4;
+  }
+
+  .bar-title {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .bar-title strong {
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+
+  .bar-title span {
+    font-size: 13px;
+    color: var(--shell-muted);
+  }
+
+  .bar-hints {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--shell-muted);
+    flex-shrink: 0;
+  }
+
+  .keycap {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 8px;
+    border: 1px solid var(--shell-border);
+    border-radius: 5px;
+    background: #faf9f6;
+    color: var(--shell-ink);
+    font-family: var(--ui-mono);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .dials {
+    max-width: 1520px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(220px, 1fr));
+    gap: 24px;
+    padding: 12px 32px 14px;
+  }
+
+  .dial {
+    display: grid;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--shell-muted);
+  }
+
+  .dial-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .dial-head b {
+    font-weight: 600;
+    color: var(--shell-ink);
+  }
+
+  .dial-head output {
+    font-family: var(--ui-mono);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: var(--shell-accent);
+  }
+
+  .dial input[type="range"] {
+    width: 100%;
+    margin: 0;
+    accent-color: var(--shell-ink);
+    cursor: pointer;
+  }
+
+  .benchmark-strip {
+    max-width: 1520px;
+    margin: 18px auto 0;
+    padding: 0 32px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .bench-pill {
+    background: #faf9f6;
+    border: 1px solid var(--shell-border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 12px;
+    color: var(--shell-muted);
+  }
+
+  .bench-pill strong {
+    display: block;
+    color: var(--shell-ink);
+    font-weight: 600;
+    margin-bottom: 2px;
+  }
+
+  .grid {
+    max-width: 1520px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+    padding: 18px 32px 72px;
+  }
+
+  .card {
+    background: var(--shell-surface);
+    border: 1.5px solid var(--shell-border);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+  }
+
+  .card:hover {
+    border-color: #b7b1a6;
+    box-shadow: 0 12px 30px rgba(26, 25, 23, 0.06);
+  }
+
+  .card.selected {
+    border-color: var(--shell-ink);
+    box-shadow: 0 0 0 2px rgba(26, 25, 23, 0.14);
+  }
+
+  .card-head {
+    padding: 14px 20px;
+    border-bottom: 1px solid #eceae4;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: #fcfbf9;
+  }
+
+  .card-head-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .dir-badge {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    background: var(--shell-ink);
+    color: #fff;
+    font-family: var(--ui-mono);
+    font-size: 13px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .card-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--shell-ink);
+  }
+
+  .rec-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: #eaf4ee;
+    border: 1px solid #b8d8c4;
+    color: var(--shell-rec);
+    font-size: 11px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+
+  .mock-wrap {
+    position: relative;
+    height: 392px;
+    background: #e9e6df;
+    border-bottom: 1px solid #eceae4;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .stage {
+    width: 1080px;
+    height: 640px;
+    flex-shrink: 0;
+    transform: scale(var(--stage-scale, 0.58));
+    transform-origin: center center;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 18px 40px rgba(20, 16, 12, 0.14);
+    user-select: none;
+  }
+
+  .meta {
+    padding: 16px 20px 12px;
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .meta-lead {
+    margin: 0;
+    font-size: 13px;
+    color: var(--shell-ink);
+    line-height: 1.55;
+  }
+
+  .spec-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 14px;
+    padding-top: 8px;
+    border-top: 1px solid #efede7;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  .spec-item {
+    min-width: 0;
+    color: var(--shell-muted);
+  }
+
+  .spec-item b {
+    color: var(--shell-ink);
+    font-weight: 600;
+  }
+
+  .card-foot {
+    padding: 0 20px 18px;
+    margin-top: auto;
+  }
+
+  .qmdp-pick-button {
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 16px;
+    border-radius: 8px;
+    border: 1px solid var(--shell-ink);
+    background: var(--shell-ink);
+    color: #fff;
+    font-family: var(--ui-sans);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms ease, transform 140ms ease;
+  }
+
+  .qmdp-pick-button:hover {
+    background: #33302b;
+  }
+
+  .card[data-rec="true"] .qmdp-pick-button {
+    background: var(--shell-accent);
+    border-color: var(--shell-accent);
+  }
+
+  .card[data-rec="true"] .qmdp-pick-button:hover {
+    background: #734826;
+  }
+
+  /* ── Shared interactive tab inside mockups ── */
+  .m-tab-btn {
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all calc(120ms + var(--dial-motion) * 15ms) ease;
+  }
+
+  .m-pane:not(.active),
+  .m-grid-pane:not(.active) { display: none !important; }
+  .m-pane.active { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+  .m-grid-pane.active { display: grid; min-height: 0; height: 100%; }
+
+  /* ══════════════════════════════════════════════════
+     DIRECTION A: Claude Editorial Codex (宣纸手稿双栏)
+     ══════════════════════════════════════════════════ */
+  .da-root {
+    width: 100%;
+    height: 100%;
+    background: #f9f7f2;
+    color: #24211c;
+    display: flex;
+    flex-direction: column;
+    font-family: var(--ui-sans);
+  }
+
+  .da-topbar {
+    height: 50px;
+    padding: 0 28px;
+    border-bottom: 1px solid rgba(44, 36, 24, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  .da-crumb {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: #70685c;
+  }
+
+  .da-crumb strong {
+    color: #24211c;
+    font-family: var(--ui-serif);
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  .da-view-switch {
+    display: inline-flex;
+    gap: 6px;
+    background: #f1ede4;
+    padding: 3px;
+    border-radius: 7px;
+  }
+
+  .da-view-switch .m-tab-btn {
+    padding: 5px 12px;
+    border-radius: 5px;
+    font-size: 12px;
+    color: #6b6257;
+    font-weight: 500;
+  }
+
+  .da-view-switch .m-tab-btn.is-active {
+    background: #fdfcf9;
+    color: #24211c;
+    box-shadow: 0 1px 2px rgba(24, 20, 14, 0.07);
+  }
+
+  .da-body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 204px minmax(0, 1fr);
+  }
+
+  .da-index {
+    padding: 22px 18px;
+    border-right: 1px solid rgba(44, 36, 24, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .da-idx-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #8c8274;
+    letter-spacing: 0.04em;
+    margin-bottom: 6px;
+  }
+
+  .da-person-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    color: #3f3931;
+    margin-bottom: 2px;
+  }
+
+  .da-person-item.is-selected {
+    background: #efe9dc;
+    color: #1f1b16;
+    font-weight: 600;
+  }
+
+  .da-person-item small {
+    font-size: 11px;
+    color: #8c8274;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .da-canvas {
+    padding: calc(28px - var(--dial-density) * 0.8px) 48px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .da-dossier-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    padding-bottom: 16px;
+    border-bottom: 1px solid rgba(44, 36, 24, 0.12);
+  }
+
+  .da-hero-name {
+    font-family: var(--ui-serif);
+    font-size: 30px;
+    font-weight: 600;
+    color: #1c1915;
+    margin: 0 0 6px;
+    line-height: 1.2;
+  }
+
+  .da-subline {
+    font-size: 13px;
+    color: #70685c;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+
+  .da-select-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border: 1px solid rgba(44, 36, 24, 0.16);
+    border-radius: 7px;
+    background: #fdfcf9;
+    font-size: 12px;
+    color: #24211c;
+  }
+
+  .da-prose-lead {
+    margin: 0;
+    font-family: var(--ui-serif);
+    font-size: 16px;
+    line-height: 1.7;
+    color: #2f2a23;
+    max-width: 60ch;
+  }
+
+  .da-two-col {
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 28px;
+    padding-top: 4px;
+  }
+
+  .da-block-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #8a5a32;
+    margin: 0 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .da-kv-list {
+    display: grid;
+    gap: 10px;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+
+  .da-kv-row {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px dashed rgba(44, 36, 24, 0.1);
+  }
+
+  .da-kv-row span:first-child {
+    color: #7d7467;
+    font-size: 12px;
+  }
+
+  .da-evidence-inline {
+    background: #f2ede2;
+    border-radius: 8px;
+    padding: 14px 16px;
+    display: grid;
+    gap: 10px;
+  }
+
+  .da-quote {
+    font-size: 12.5px;
+    line-height: 1.65;
+    color: #3f3931;
+    padding-left: 10px;
+    border-left: 2px solid #8a5a32;
+  }
+
+  /* ══════════════════════════════════════════════════
+     DIRECTION B: Linear Precision Archive (推荐·高精度左轨)
+     ══════════════════════════════════════════════════ */
+  .db-root {
+    width: 100%;
+    height: 100%;
+    background: #f4efe4;
+    color: #262019;
+    display: grid;
+    grid-template-columns: 184px minmax(0, 1fr);
+    font-family: var(--ui-sans);
+  }
+
+  .db-rail {
+    background: #ede6d8;
+    border-right: 1px solid #ddd3c0;
+    padding: 14px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .db-book-head {
+    padding: 6px 8px 10px;
+    border-bottom: 1px solid #ddd3c0;
+  }
+
+  .db-book-head strong {
+    display: block;
+    font-family: var(--ui-serif);
+    font-size: 15px;
+    font-weight: 600;
+    color: #1f1a14;
+  }
+
+  .db-book-head span {
+    display: block;
+    font-size: 11px;
+    color: #6f6454;
+    margin-top: 3px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .db-nav-group {
+    display: grid;
+    gap: 2px;
+  }
+
+  .db-nav-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #857866;
+    padding: 0 8px 4px;
+  }
+
+  .db-nav-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    color: #4b4135;
+    font-weight: 500;
+  }
+
+  .db-nav-item.is-active {
+    background: #fdfcf7;
+    color: #1f1a14;
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(42, 34, 24, 0.06);
+  }
+
+  .db-nav-count {
+    font-family: var(--ui-mono);
+    font-size: 11px;
+    color: #857866;
+  }
+
+  .db-sync-chip {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: #e6f0e8;
+    border: 1px solid #c2d9c9;
+    color: #285d3d;
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+
+  .db-sync-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #2f6b48;
+  }
+
+  .db-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: #fdfcf7;
+  }
+
+  .db-topbar {
+    height: 46px;
+    padding: 0 20px;
+    border-bottom: 1px solid #e6dfcf;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  .db-topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .db-sub-tabs {
+    display: inline-flex;
+    gap: 4px;
+    margin-left: 10px;
+    background: #f4efe4;
+    padding: 2px;
+    border-radius: 6px;
+  }
+
+  .db-sub-tabs .m-tab-btn {
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    color: #6b6154;
+  }
+
+  .db-sub-tabs .m-tab-btn.is-active {
+    background: #fdfcf7;
+    color: #262019;
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+  }
+
+  .db-topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .db-custom-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border: 1px solid #d9cfb8;
+    border-radius: 6px;
+    background: #faf6ed;
+    font-size: 12px;
+    color: #262019;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .db-back-btn {
+    padding: 4px 10px;
+    border: 1px solid #d9cfb8;
+    border-radius: 6px;
+    background: #fff;
+    font-size: 12px;
+    color: #4b4135;
+  }
+
+  .db-split {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 208px minmax(0, 1fr);
+  }
+
+  .db-master {
+    border-right: 1px solid #ece5d6;
+    background: #faf7f0;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .db-search {
+    padding: 6px 10px;
+    border: 1px solid #e2dac8;
+    border-radius: 6px;
+    background: #fff;
+    font-size: 12px;
+    color: #857866;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .db-sec-head {
+    font-size: 11px;
+    font-weight: 600;
+    color: #7c7162;
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 4px 2px;
+  }
+
+  .db-char-row {
+    padding: 7px 9px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    color: #3a3228;
+  }
+
+  .db-char-row.is-current {
+    background: #efe7d6;
+    font-weight: 600;
+    color: #1f1a14;
+  }
+
+  .db-char-row.is-mem {
+    border-left: 2px solid #8a5a32;
+    padding-left: 8px;
+    background: rgba(138, 90, 50, 0.05);
+  }
+
+  .db-detail {
+    padding: calc(18px - var(--dial-density) * 0.5px) 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow: hidden;
+  }
+
+  .db-detail-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #ece5d6;
+  }
+
+  .db-detail-title {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+
+  .db-detail-title h3 {
+    margin: 0;
+    font-family: var(--ui-serif);
+    font-size: 22px;
+    font-weight: 600;
+  }
+
+  .db-role-pill {
+    padding: 2px 8px;
+    border-radius: 4px;
+    background: #efe8da;
+    color: #6b4728;
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+
+  .db-inline-tabs {
+    display: flex;
+    gap: 4px;
+    background: #f4efe4;
+    padding: 3px;
+    border-radius: 6px;
+    font-size: 12px;
+  }
+
+  .db-inline-tabs span {
+    padding: 4px 10px;
+    border-radius: 4px;
+    color: #6b6154;
+  }
+
+  .db-inline-tabs span.on {
+    background: #fdfcf7;
+    color: #1f1a14;
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+  }
+
+  .db-summary-line {
+    font-size: 13px;
+    line-height: 1.6;
+    color: #362e25;
+    background: #f7f3ea;
+    padding: 10px 14px;
+    border-radius: 7px;
+  }
+
+  .db-two-cols {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+
+  .db-flat-sec h4 {
+    margin: 0 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #7c7162;
+  }
+
+  .db-state-table {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .db-state-cell {
+    background: #faf7f0;
+    border: 1px solid #ebe4d5;
+    border-radius: 6px;
+    padding: 8px 10px;
+  }
+
+  .db-state-cell span {
+    display: block;
+    font-size: 11px;
+    color: #857866;
+  }
+
+  .db-state-cell strong {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #262019;
+    margin-top: 2px;
+  }
+
+  /* ══════════════════════════════════════════════════
+     DIRECTION C: Notion Structured World Wiki + Side Peek
+     ══════════════════════════════════════════════════ */
+  .dc-root {
+    width: 100%;
+    height: 100%;
+    background: #f6f1e6;
+    color: #27221b;
+    display: flex;
+    flex-direction: column;
+    font-family: var(--ui-sans);
+  }
+
+  .dc-header {
+    height: 50px;
+    padding: 0 22px;
+    background: #faf7f0;
+    border-bottom: 1px solid rgba(44, 36, 24, 0.09);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  .dc-header-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .dc-header-left strong {
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .dc-db-tabs {
+    display: flex;
+    gap: 4px;
+  }
+
+  .dc-db-tab {
+    padding: 5px 11px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    color: #6b6257;
+  }
+
+  .dc-db-tab.is-on {
+    background: #ebe4d5;
+    color: #1f1a14;
+    font-weight: 600;
+  }
+
+  .dc-workspace {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 368px;
+  }
+
+  .dc-table-zone {
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .dc-filter-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .dc-filter-pills {
+    display: flex;
+    gap: 6px;
+  }
+
+  .dc-fpill {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(44, 36, 24, 0.12);
+    background: #fdfcf9;
+    font-size: 11.5px;
+    color: #5c5347;
+  }
+
+  .dc-fpill.on {
+    background: #27221b;
+    color: #fdfcf9;
+    border-color: #27221b;
+  }
+
+  .dc-table {
+    background: #fdfcf9;
+    border: 1px solid rgba(44, 36, 24, 0.1);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .dc-tr {
+    display: grid;
+    grid-template-columns: 110px 72px 76px minmax(0, 1fr);
+    align-items: center;
+    padding: 9px 14px;
+    border-bottom: 1px solid rgba(44, 36, 24, 0.06);
+    font-size: 12.5px;
+    gap: 10px;
+  }
+
+  .dc-tr.is-head {
+    background: #f5f0e5;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #786e60;
+  }
+
+  .dc-tr.is-row-active {
+    background: #f5efe2;
+  }
+
+  .dc-chip {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    background: #efe8d8;
+    color: #6b4728;
+  }
+
+  .dc-chip.loc { background: #e8efe9; color: #2b593c; }
+  .dc-chip.rule { background: #ece8e1; color: #4d453b; }
+
+  .dc-peek {
+    background: #fdfcf9;
+    border-left: 1px solid rgba(44, 36, 24, 0.1);
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    box-shadow: -8px 0 24px rgba(24, 18, 12, 0.04);
+  }
+
+  .dc-peek-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+
+  .dc-peek-top h3 {
+    margin: 0;
+    font-family: var(--ui-serif);
+    font-size: 20px;
+    font-weight: 600;
+  }
+
+  .dc-props {
+    display: grid;
+    gap: 7px;
+    padding: 10px 0;
+    border-top: 1px solid rgba(44, 36, 24, 0.08);
+    border-bottom: 1px solid rgba(44, 36, 24, 0.08);
+    font-size: 12px;
+  }
+
+  .dc-prop-row {
+    display: grid;
+    grid-template-columns: 74px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .dc-prop-row span:first-child { color: #83786a; }
+
+  /* ══════════════════════════════════════════════════
+     DIRECTION D: Night-Ink Archival Ledger (夜读黑 · 档案编目)
+     ══════════════════════════════════════════════════ */
+  .dd-root {
+    width: 100%;
+    height: 100%;
+    background: #171512;
+    color: #ebe5d8;
+    display: flex;
+    flex-direction: column;
+    font-family: var(--ui-sans);
+  }
+
+  .dd-bar {
+    height: 48px;
+    padding: 0 20px;
+    border-bottom: 1px solid #302b24;
+    background: #1d1a16;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  .dd-bar .m-tab-btn {
+    padding: 4px 10px;
+    border-radius: 4px;
+    color: #b3a896;
+    font-size: 12px;
+  }
+
+  .dd-bar .m-tab-btn.is-active {
+    background: #2c261f;
+    color: #f5efe4;
+    font-weight: 600;
+  }
+
+  .dd-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+  }
+
+  .dd-code {
+    font-family: var(--ui-mono);
+    font-size: 11px;
+    padding: 2px 7px;
+    border: 1px solid #443b2f;
+    border-radius: 4px;
+    color: #d49b63;
+  }
+
+  .dd-grid {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 230px minmax(0, 1fr) 295px;
+    gap: 1px;
+    background: #302b24;
+  }
+
+  .dd-col {
+    background: #1b1814;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .dd-stat-strip {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 1px;
+    background: #302b24;
+    border: 1px solid #302b24;
+  }
+
+  .dd-stat-box {
+    background: #221e19;
+    padding: 8px 10px;
+  }
+
+  .dd-stat-box span {
+    display: block;
+    font-size: 11px;
+    color: #9f9484;
+  }
+
+  .dd-stat-box strong {
+    font-family: var(--ui-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 14px;
+    color: #ebe5d8;
+    font-weight: 600;
+  }
+
+  .dd-list-row {
+    padding: 8px 10px;
+    border: 1px solid #2b261f;
+    background: #201c17;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12.5px;
+    color: #d5cdbe;
+  }
+
+  .dd-list-row.active {
+    border-color: #d49b63;
+    background: #29231b;
+    color: #f7f1e6;
+  }
+
+  .dd-ledger-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #302b24;
+  }
+
+  .dd-ledger-head h3 {
+    margin: 0;
+    font-family: var(--ui-serif);
+    font-size: 22px;
+    font-weight: 600;
+    color: #f5efe4;
+  }
+
+  .dd-cell-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    background: #302b24;
+    border: 1px solid #302b24;
+  }
+
+  .dd-cell {
+    background: #201d18;
+    padding: 10px 12px;
+  }
+
+  .dd-cell label {
+    display: block;
+    font-size: 11px;
+    color: #9e9382;
+    margin-bottom: 3px;
+  }
+
+  .dd-cell div {
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: #e6dfd1;
+  }
+
+  /* ── Shared Swimlane / Hub visualization block inside Tab 2 ── */
+  .swim-card {
+    border: 1px solid rgba(44, 36, 24, 0.12);
+    border-radius: 8px;
+    padding: 12px 16px;
+    background: #fdfcf9;
+  }
+
+  .swim-track {
+    position: relative;
+    padding: 14px 42px 8px 92px; /* Right buffer prevents final node clipping */
+    border-top: 1px dashed rgba(44, 36, 24, 0.12);
+  }
+
+  .swim-row {
+    position: relative;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid rgba(44, 36, 24, 0.05);
+  }
+
+  .swim-lbl {
+    position: absolute;
+    left: -92px;
+    width: 84px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #5c5347;
+  }
+
+  .swim-line {
+    width: 100%;
+    height: 2px;
+    background: rgba(138, 90, 50, 0.25);
+    position: relative;
+  }
+
+  .swim-node {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #fdfcf7;
+    border: 1.5px solid #8a5a32;
+    font-size: 11px;
+    white-space: nowrap;
+    color: #24211c;
+  }
+
+  /* ── Modal & Pickbar ── */
+  .confirm {
+    position: fixed;
+    inset: 0;
+    display: none;
+    place-items: center;
+    background: rgba(20, 18, 15, 0.42);
+    z-index: 100;
+  }
+
+  .confirm.open { display: grid; }
+
+  .dialog {
+    width: min(520px, calc(100vw - 32px));
+    background: #fdfcf8;
+    border: 1px solid #d9d3c7;
+    border-radius: 12px;
+    padding: 22px 24px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.22);
+    display: grid;
+    gap: 12px;
+  }
+
+  .dialog h2 { margin: 0; font-size: 18px; font-weight: 600; }
+  .dialog p { margin: 0; font-size: 13px; color: var(--shell-muted); }
+
+  .dialog textarea {
+    width: 100%;
+    min-height: 88px;
+    padding: 10px 12px;
+    border: 1px solid #d5cec0;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 13px;
+    resize: vertical;
+  }
+
+  .dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+
+  .btn-sec {
+    padding: 9px 16px;
+    border: 1px solid #d5cec0;
+    border-radius: 7px;
+    background: #fff;
+    color: var(--shell-ink);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .btn-pri {
+    padding: 9px 18px;
+    border: 1px solid var(--shell-accent);
+    border-radius: 7px;
+    background: var(--shell-accent);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .pickbar {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    padding: 14px 24px;
+    background: #1f1c18;
+    color: #fff;
+    text-align: center;
+    font-size: 13.5px;
+    transform: translateY(100%);
+    transition: transform 220ms cubic-bezier(.23, 1, .32, 1);
+    z-index: 120;
+  }
+
+  .pickbar.show { transform: translateY(0); }
+
+  @media (max-width: 1040px) {
+    .grid { grid-template-columns: 1fr; }
+    .benchmark-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+</style>
+</head>
+<body>
+
+<header class="shell-header">
+  <div class="bar">
+    <div class="bar-title">
+      <strong>懒人写作 · 世界观工作台（Worldview）重构预览</strong>
+      <span>融合 Linear / Notion / Claude / Stripe 设计精华 · 示例书目：《末班车第十三人》（第 1–3 章）</span>
+    </div>
+    <div class="bar-hints">
+      <span>快捷键</span>
+      <span class="keycap">1 A</span>
+      <span class="keycap">2 B</span>
+      <span class="keycap">3 C</span>
+      <span class="keycap">4 D</span>
+      <span>卡内标签可点击切换预览</span>
+    </div>
+  </div>
+  <div class="dials" data-qmdp-dials aria-label="设计拨盘">
+    <label class="dial">
+      <div class="dial-head"><b>视觉冒险度（Variance）</b><output id="varianceOut" data-qmdp-output="variance">6</output></div>
+      <input id="variance" data-qmdp-dial="variance" type="range" min="1" max="10" value="6">
+    </label>
+    <label class="dial">
+      <div class="dial-head"><b>动效强度（Motion）</b><output id="motionOut" data-qmdp-output="motion">6</output></div>
+      <input id="motion" data-qmdp-dial="motion" type="range" min="1" max="10" value="6">
+    </label>
+    <label class="dial">
+      <div class="dial-head"><b>信息密度（Density）</b><output id="densityOut" data-qmdp-output="density">6</output></div>
+      <input id="density" data-qmdp-dial="density" type="range" min="1" max="10" value="6">
+    </label>
+  </div>
+</header>
+
+<section class="benchmark-strip" aria-label="对标学习精华">
+  <div class="bench-pill">
+    <strong>学 Claude：暖纸与平铺层级</strong>
+    去掉 4 层套娃框与重阴影，保留稿纸温度，长文本保持清晰宋体与呼吸感。
+  </div>
+  <div class="bench-pill">
+    <strong>学 Linear：统一左轨与自定义下拉</strong>
+    以分组左轨取代 9 个碎裂顶栏，全端淘汰原生 &lt;select&gt;，消除空洞死区。
+  </div>
+  <div class="bench-pill">
+    <strong>学 Notion：Wiki 数据库与 Side Peek</strong>
+    人物/地点/概念共用 1 套 Side Peek 侧抽屉，百科键值拆解成整洁属性表。
+  </div>
+  <div class="bench-pill">
+    <strong>学 Stripe：等宽计数与轴边距</strong>
+    真实字数与章节跨度使用 tabular-nums；时间线右端留 40px 缓冲防节点裁切。
+  </div>
+</section>
+
+<main class="grid">
+
+  <!-- ═══ 方向 A：Claude Editorial Codex ═══ -->
+  <article class="card" data-design-option="A" data-name="宣纸手稿双栏">
+    <div class="card-head">
+      <div class="card-head-left">
+        <span class="dir-badge">A</span>
+        <h2 class="card-title" data-direction-name>宣纸手稿双栏 · Editorial Codex</h2>
+      </div>
+    </div>
+    <div class="mock-wrap">
+      <div class="stage">
+        <div class="da-root" data-mock="A">
+          <div class="da-topbar">
+            <div class="da-crumb">
+              <span>← 书架</span>
+              <span>/</span>
+              <strong>末班车第十三人</strong>
+              <span>· 第 1–3 章</span>
+            </div>
+            <div class="da-view-switch">
+              <button type="button" class="m-tab-btn is-active" data-switch="A:person">人物传记</button>
+              <button type="button" class="m-tab-btn" data-switch="A:world">地点与时间线</button>
+            </div>
+          </div>
+
+          <div class="m-grid-pane da-body active" data-pane="A:person">
+            <aside class="da-index">
+              <div>
+                <div class="da-idx-label">本章活跃（4）</div>
+                <div class="da-person-item is-selected"><span>周野</span><small>1–3 章</small></div>
+                <div class="da-person-item"><span>老崔</span><small>1–2 章</small></div>
+                <div class="da-person-item"><span>灰衣人</span><small>1–3 章</small></div>
+                <div class="da-person-item"><span>司机</span><small>3 章</small></div>
+              </div>
+              <div>
+                <div class="da-idx-label">记忆人物（不串栏）</div>
+                <div class="da-person-item"><span>站务调度员</span><small>记忆</small></div>
+              </div>
+            </aside>
+            <section class="da-canvas">
+              <div class="da-dossier-head">
+                <div>
+                  <h3 class="da-hero-name">周野</h3>
+                  <div class="da-subline">
+                    <span>车队夜间调度员</span>
+                    <span>·</span>
+                    <span>核心主角</span>
+                    <span>·</span>
+                    <span>第 1–3 章完整出场</span>
+                  </div>
+                </div>
+                <div class="da-select-pill">第 1–3 章（全已分析）▾</div>
+              </div>
+              <p class="da-prose-lead">
+                车队里唯一盯住监控死角的人：把多出的灰衣人备份进外套内袋的存储卡后，第二天收到调岗通知与考勤异常记录。
+              </p>
+              <div class="da-two-col">
+                <div>
+                  <div class="da-block-title"><span>人物宪法与当前状态</span></div>
+                  <div class="da-kv-list">
+                    <div class="da-kv-row"><span>核心恐惧</span><span>被停职断掉收入，母亲手术费断档</span></div>
+                    <div class="da-kv-row"><span>说话节奏</span><span>短句为主，少用形容词，习惯反问挡回</span></div>
+                    <div class="da-kv-row"><span>持有物品</span><span>3 号备份卡、2011 年三号线旧车票</span></div>
+                    <div class="da-kv-row"><span>关键关系</span><span>老崔（同组前辈，知情却讳莫如深）</span></div>
+                  </div>
+                </div>
+                <div class="da-evidence-inline">
+                  <div class="da-block-title"><span>原文证据脚注（免抽屉裁切）</span><span>第 1–3 章</span></div>
+                  <div class="da-quote">“周野把回放存进最下面那张卡，贴上标签，塞进外套内袋。” —— 第 1 章 · 监控室</div>
+                  <div class="da-quote">“门外站着那个总避开摄像头正脸的人，递来一张 2011 年的车票。” —— 第 3 章 · 宿舍门口</div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div class="m-pane" data-pane="A:world" style="padding: 26px 40px; gap: 18px;">
+            <div style="display:flex; justify-content:space-between; align-items:baseline;">
+              <h3 style="margin:0; font-family:var(--ui-serif); font-size:22px;">全书空间索引与剧情轴（修复地点零记录 + 尾节点裁切）</h3>
+              <span style="font-size:12px; color:#70685c;">已自动拉取全部分析章节 1–3</span>
+            </div>
+            <div class="swim-card">
+              <div style="font-size:12px; font-weight:600; color:#8a5a32; margin-bottom:8px;">主线推进轨道（右端保留 42px 安全区）</div>
+              <div class="swim-track">
+                <div class="swim-row"><span class="swim-lbl">监控室线</span><div class="swim-line"><span class="swim-node" style="left:8%">Ch1 发现多一人</span><span class="swim-node" style="left:50%">Ch2 老崔拒查闸门</span></div></div>
+                <div class="swim-row"><span class="swim-lbl">三号线末班车</span><div class="swim-line"><span class="swim-node" style="left:96%">Ch3 上车查暗红空座</span></div></div>
+              </div>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:12px;">
+              <div style="padding:12px; border:1px solid rgba(44,36,24,.1); border-radius:8px;">
+                <strong style="font-size:13px;">监控室</strong><div style="font-size:12px; color:#70685c; margin-top:4px;">房间 · 出现于第 1、2 章 · 三号摄像头死角</div>
+              </div>
+              <div style="padding:12px; border:1px solid rgba(44,36,24,.1); border-radius:8px;">
+                <strong style="font-size:13px;">宿舍楼 → 宿舍客厅</strong><div style="font-size:12px; color:#70685c; margin-top:4px;">建筑层级 · 第 1 章 · 信封与调岗通知</div>
+              </div>
+              <div style="padding:12px; border:1px solid rgba(44,36,24,.1); border-radius:8px;">
+                <strong style="font-size:13px;">末班车车厢 → 驾驶室</strong><div style="font-size:12px; color:#70685c; margin-top:4px;">空间父子关系 · 第 3 章 · 挡板反光</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="meta">
+      <p class="meta-lead"><strong>一句话气质：</strong>像 Claude 暖纸沙龙 × 《纽约客》摊开在书桌上的编辑手稿，彻底抹除嵌套套框与浮动按钮，把全部精力让位给文学阅读。</p>
+      <div class="spec-grid">
+        <div class="spec-item"><b>字体策略：</b>标题宋体 + 系统无衬线正文</div>
+        <div class="spec-item"><b>色彩策略：</b>亮底宣纸单色 + 木棕脚注微点缀</div>
+        <div class="spec-item"><b>核心布局：</b>无嵌套宽阅览双栏 + 页内脚注证据</div>
+        <div class="spec-item"><b>解决问题：</b>消除 4 层框嵌套、右侧抽屉按钮裁切</div>
+      </div>
+    </div>
+    <div class="card-foot">
+      <button type="button" class="qmdp-pick-button" data-qmdp-managed="page">选择 A · 宣纸手稿双栏</button>
+    </div>
+  </article>
+
+  <!-- ═══ 方向 B：Linear Precision Archive (推荐) ═══ -->
+  <article class="card" data-design-option="B" data-name="高精度左轨双栏工作台" data-rec="true">
+    <div class="card-head">
+      <div class="card-head-left">
+        <span class="dir-badge">B</span>
+        <h2 class="card-title" data-direction-name>高精度左轨工作台 · Linear Archive</h2>
+      </div>
+      <span class="rec-tag">推荐方案 · 最契合 10 模块统一</span>
+    </div>
+    <div class="mock-wrap">
+      <div class="stage">
+        <div class="db-root" data-mock="B">
+          <aside class="db-rail">
+            <div class="db-book-head">
+              <strong>末班车第十三人</strong>
+              <span>共 3 章 · 8,940 字 · 第 1–3 章</span>
+            </div>
+            <div class="db-nav-group">
+              <div class="db-nav-label">创作总控</div>
+              <div class="db-nav-item"><span>全书概览</span><span class="db-nav-count">100%</span></div>
+            </div>
+            <div class="db-nav-group">
+              <div class="db-nav-label">人物与世界</div>
+              <div class="db-nav-item is-active"><span>人物档案</span><span class="db-nav-count">4</span></div>
+              <div class="db-nav-item"><span>关系图谱</span><span class="db-nav-count">6</span></div>
+              <div class="db-nav-item"><span>组织势力</span><span class="db-nav-count">0</span></div>
+              <div class="db-nav-item"><span>地点世界</span><span class="db-nav-count">6</span></div>
+              <div class="db-nav-item"><span>全书百科</span><span class="db-nav-count">20</span></div>
+            </div>
+            <div class="db-nav-group">
+              <div class="db-nav-label">剧情与文风</div>
+              <div class="db-nav-item"><span>剧情时间线</span><span class="db-nav-count">3</span></div>
+              <div class="db-nav-item"><span>伏笔与冲突</span><span class="db-nav-count">4</span></div>
+              <div class="db-nav-item"><span>章节 · 文风</span></div>
+            </div>
+            <div class="db-sync-chip">
+              <span class="db-sync-dot"></span>
+              <span>世界观记忆已同步</span>
+            </div>
+          </aside>
+
+          <div class="db-main">
+            <div class="db-topbar">
+              <div class="db-topbar-left">
+                <span>人物与世界 / 连续性工作台</span>
+                <div class="db-sub-tabs">
+                  <button type="button" class="m-tab-btn is-active" data-switch="B:person">人物卡</button>
+                  <button type="button" class="m-tab-btn" data-switch="B:timeline">地点 &amp; 泳道验证</button>
+                </div>
+              </div>
+              <div class="db-topbar-right">
+                <span class="db-custom-select">第 1 章 起 ▾</span>
+                <span class="db-custom-select">第 3 章 止 ▾</span>
+                <span class="db-back-btn">回到稿纸 →</span>
+              </div>
+            </div>
+
+            <div class="m-grid-pane db-split active" data-pane="B:person">
+              <div class="db-master">
+                <div class="db-search">搜索人物或别名…</div>
+                <div class="db-sec-head"><span>本章角色</span><span>4</span></div>
+                <div class="db-char-row is-current"><span>周野</span><span style="font-size:11px;color:#6f6454">Ch1–3</span></div>
+                <div class="db-char-row"><span>老崔</span><span style="font-size:11px;color:#6f6454">Ch1–2</span></div>
+                <div class="db-char-row"><span>灰衣人</span><span style="font-size:11px;color:#6f6454">Ch1–3</span></div>
+                <div class="db-sec-head" style="margin-top:6px"><span>书库记忆（独立不串栏）</span><span>1</span></div>
+                <div class="db-char-row is-mem"><span>陈站长（仅记忆）</span><span style="font-size:11px;color:#8a5a32">查看中</span></div>
+              </div>
+
+              <div class="db-detail">
+                <div class="db-detail-head">
+                  <div class="db-detail-title">
+                    <h3>周野</h3>
+                    <span class="db-role-pill">主视角调度员</span>
+                  </div>
+                  <div class="db-inline-tabs">
+                    <span class="on">档案正文</span>
+                    <span>原文证据 (3)</span>
+                    <span>关系小图</span>
+                  </div>
+                </div>
+                <div class="db-summary-line">
+                  <strong>故事功能：</strong>以值班监控为切入点推进悬疑调查；在压力与考勤威胁下仍坚持追查三号线旧案。
+                </div>
+                <div class="db-two-cols">
+                  <div class="db-flat-sec">
+                    <h4>当前状态（第 3 章末）</h4>
+                    <div class="db-state-table">
+                      <div class="db-state-cell"><span>所处位置</span><strong>末班车车厢</strong></div>
+                      <div class="db-state-cell"><span>核心冲突</span><strong>收到调岗与异常单</strong></div>
+                      <div class="db-state-cell"><span>心理底线</span><strong>母亲手术不能断薪</strong></div>
+                      <div class="db-state-cell"><span>随身信物</span><strong>3 号备份存储卡</strong></div>
+                    </div>
+                  </div>
+                  <div class="db-flat-sec">
+                    <h4>说话与关键关系</h4>
+                    <div class="db-state-table" style="grid-template-columns:1fr">
+                      <div class="db-state-cell"><span>表达习惯</span><strong>短句、去形容词、反问打断施压</strong></div>
+                      <div class="db-state-cell"><span>老崔 · 前辈胶着</span><strong>提醒“别碰旧录像”但拒绝调出闸门日志</strong></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="m-pane" data-pane="B:timeline" style="padding:18px 24px; gap:14px;">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <strong style="font-size:15px;">地点世界与剧情泳道统一校验（无空列表、无尾部节点裁切）</strong>
+                <span class="db-custom-select">全书 1–3 章（已修复未传参返回空）</span>
+              </div>
+              <div class="swim-card">
+                <div class="swim-track">
+                  <div class="swim-row"><span class="swim-lbl">主线推进</span><div class="swim-line"><span class="swim-node" style="left:6%">1章 监控盲区</span><span class="swim-node" style="left:52%">2章 调岗停职</span><span class="swim-node" style="left:97%">3章 2011 旧票现身</span></div></div>
+                  <div class="swim-row"><span class="swim-lbl">周野状态</span><div class="swim-line"><span class="swim-node" style="left:12%">锁定备份卡</span><span class="swim-node" style="left:90%">夜班登车查证</span></div></div>
+                </div>
+              </div>
+              <div style="display:grid; grid-template-columns:220px minmax(0,1fr); gap:12px;">
+                <div style="background:#faf7f0; border:1px solid #e6dfcf; border-radius:7px; padding:10px; font-size:12px;">
+                  <div style="font-weight:600; margin-bottom:6px;">地点层级树（6 处）</div>
+                  <div>▸ 宿舍楼（建筑）</div>
+                  <div style="padding-left:14px; color:#6b4728;">└ 宿舍客厅 · Ch1</div>
+                  <div style="margin-top:4px;">▸ 末班车车厢（车厢）</div>
+                  <div style="padding-left:14px; color:#6b4728;">└ 末班车驾驶室 · Ch3</div>
+                </div>
+                <div style="background:#faf7f0; border:1px solid #e6dfcf; border-radius:7px; padding:10px; font-size:12.5px; line-height:1.6;">
+                  <strong>空间证据上下文：</strong>“挡板玻璃上倒映着车厢里一排一排的空座；第一节车厢三个乘客，第二节两个。” —— 自动关联至右侧实体抽屉，不再割裂成孤立表。
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="meta">
+      <p class="meta-lead"><strong>一句话气质：</strong>像 Linear Desktop × 温润编目工坊。激活并扩展左轨分组导航，把 10 个割裂页面收敛进同一桌面心智模型。</p>
+      <div class="spec-grid">
+        <div class="spec-item"><b>字体策略：</b>高可读系统无衬线 + tabular 数字</div>
+        <div class="spec-item"><b>色彩策略：</b>米灰左轨/白纸工作区双层对比 + 单木棕焦点</div>
+        <div class="spec-item"><b>核心布局：</b>左侧功能分组轨 + 顶部自定义选择器 + 内嵌档案 Tab</div>
+        <div class="spec-item"><b>解决问题：</b>碎裂顶栏、原生 select、抽屉贴边裁切、记忆误选</div>
+      </div>
+    </div>
+    <div class="card-foot">
+      <button type="button" class="qmdp-pick-button" data-qmdp-managed="page">选择 B · 高精度左轨工作台（推荐）</button>
+    </div>
+  </article>
+
+  <!-- ═══ 方向 C：Notion Structured World Wiki ═══ -->
+  <article class="card" data-design-option="C" data-name="Wiki 数据库与 Side Peek 侧抽屉">
+    <div class="card-head">
+      <div class="card-head-left">
+        <span class="dir-badge">C</span>
+        <h2 class="card-title" data-direction-name>结构化百科与 Side Peek · World Wiki</h2>
+      </div>
+    </div>
+    <div class="mock-wrap">
+      <div class="stage">
+        <div class="dc-root" data-mock="C">
+          <header class="dc-header">
+            <div class="dc-header-left">
+              <strong>末班车第十三人 · 世界设定库</strong>
+              <div class="dc-db-tabs">
+                <button type="button" class="m-tab-btn dc-db-tab is-on" data-switch="C:wiki">全书数据库 (20)</button>
+                <button type="button" class="m-tab-btn dc-db-tab" data-switch="C:spatial">空间脉络与冲突</button>
+              </div>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <span style="font-size:12px; color:#6b6257;">章节 1–3 · 共 3 章 · 8,940 字</span>
+            </div>
+          </header>
+
+          <div class="m-grid-pane dc-workspace active" data-pane="C:wiki">
+            <div class="dc-table-zone">
+              <div class="dc-filter-row">
+                <div class="dc-filter-pills">
+                  <span class="dc-fpill on">全部 20</span>
+                  <span class="dc-fpill">人物 4</span>
+                  <span class="dc-fpill">地点 6</span>
+                  <span class="dc-fpill">道具 6</span>
+                  <span class="dc-fpill">规则概念 4</span>
+                </div>
+                <span style="font-size:11.5px; color:#786e60;">按登场章节排序 ▾</span>
+              </div>
+              <div class="dc-table">
+                <div class="dc-tr is-head"><span>条目名称</span><span>类型</span><span>章节</span><span>结构化摘要（告别分号原始堆砌）</span></div>
+                <div class="dc-tr is-row-active"><strong>周野</strong><span><span class="dc-chip">人物</span></span><span>Ch 1–3</span><span>恐惧：断薪影响母亲手术 · 短句反问风格</span></div>
+                <div class="dc-tr"><strong>监控室</strong><span><span class="dc-chip loc">地点</span></span><span>Ch 1–2</span><span>值班核心点 · 三号摄像头存在视角死角</span></div>
+                <div class="dc-tr"><strong>备份卡</strong><span><span class="dc-chip">道具</span></span><span>Ch 1–2</span><span>最下层存储卡 · 留存第 3 排多出乘客影像</span></div>
+                <div class="dc-tr"><strong>四号位空座规则</strong><span><span class="dc-chip rule">规则</span></span><span>Ch 3</span><span>仅靠规则卡片直接侧览，不再误跳人物卡</span></div>
+                <div class="dc-tr"><strong>末班车车厢</strong><span><span class="dc-chip loc">地点</span></span><span>Ch 3</span><span>暗红色旧座套 · 分一二节计数乘客</span></div>
+                <div class="dc-tr"><strong>老崔</strong><span><span class="dc-chip">人物</span></span><span>Ch 1–2</span><span>老调度员 · 回避去年冬天同线路记录</span></div>
+              </div>
+            </div>
+
+            <aside class="dc-peek">
+              <div class="dc-peek-top">
+                <div>
+                  <span class="dc-chip" style="margin-bottom:6px;">Side Peek · 统一侧抽屉</span>
+                  <h3>周野 · 人物卷宗</h3>
+                </div>
+                <span style="font-size:12px; color:#83786a;">固定栏位</span>
+              </div>
+              <div class="dc-props">
+                <div class="dc-prop-row"><span>登场区间</span><span>第 1–3 章（连续 3 章）</span></div>
+                <div class="dc-prop-row"><span>核心恐惧</span><span>停职停薪后无法支付手术费</span></div>
+                <div class="dc-prop-row"><span>说话节奏</span><span>短句克制，少用形容词，习惯反问</span></div>
+                <div class="dc-prop-row"><span>常驻空间</span><span>监控室 → 宿舍客厅 → 末班车</span></div>
+              </div>
+              <div style="font-size:12px; line-height:1.6; color:#3d362d;">
+                <strong style="display:block; margin-bottom:4px; color:#6b4728;">与居中彩虹 Modal 的区别：</strong>
+                无论点击人物、地点还是“世界观规则”，都平滑滑出统一羊皮纸 Side Peek；低饱和属性芯片完全替代刺眼粉/紫枚举色。
+              </div>
+            </aside>
+          </div>
+
+          <div class="m-pane" data-pane="C:spatial" style="padding:20px 24px; gap:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:15px;">地点空间网络 × 时间线一体化检查视图</strong>
+              <span class="dc-chip loc">已关联 6 处实体地点</span>
+            </div>
+            <div class="swim-card" style="background:#fdfcf9;">
+              <div class="swim-track">
+                <div class="swim-row"><span class="swim-lbl">事件密度</span><div class="swim-line"><span class="swim-node" style="left:10%">Ch1 监控室与客厅信封</span><span class="swim-node" style="left:50%">Ch2 三号线调岗</span><span class="swim-node" style="left:95%">Ch3 车厢对峙</span></div></div>
+              </div>
+            </div>
+            <div style="font-size:12.5px; color:#4f463a; background:#fdfcf9; border:1px solid rgba(44,36,24,.1); border-radius:8px; padding:12px 16px;">
+              消除原版「百科页」多余的“世界观”开关按钮与空组占位符；当某书尚无组织势力时，自动折叠而非强占 1/3 空屏。
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="meta">
+      <p class="meta-lead"><strong>一句话气质：</strong>像 Notion World Wiki 数据库：1 套多维过滤表格 + 统一右滑 Side Peek 侧览窗，彻底打通人物、地点与设定百科。</p>
+      <div class="spec-grid">
+        <div class="spec-item"><b>字体策略：</b>清晰信息型无衬线 + 表格对齐属性标签</div>
+        <div class="spec-item"><b>色彩策略：</b>羊皮纸沙暖底 + Whisper 1px 边框 + 克制芯片色</div>
+        <div class="spec-item"><b>核心布局：</b>可筛选设定表 + 368px 联动 Side Peek 详情栏</div>
+        <div class="spec-item"><b>解决问题：</b>百科堆砌字符、概念误弹人物窗、页面割裂</div>
+      </div>
+    </div>
+    <div class="card-foot">
+      <button type="button" class="qmdp-pick-button" data-qmdp-managed="page">选择 C · Wiki 数据库与 Side Peek</button>
+    </div>
+  </article>
+
+  <!-- ═══ 方向 D：Night-Ink Archival Ledger (夜读黑) ═══ -->
+  <article class="card" data-design-option="D" data-name="夜读黑 · 档案室印刷线格">
+    <div class="card-head">
+      <div class="card-head-left">
+        <span class="dir-badge">D</span>
+        <h2 class="card-title" data-direction-name>夜读黑编目台 · Night Archival</h2>
+      </div>
+    </div>
+    <div class="mock-wrap">
+      <div class="stage">
+        <div class="dd-root" data-mock="D">
+          <header class="dd-bar">
+            <div class="dd-brand">
+              <span class="dd-code">VOL.01 // CH 1–3</span>
+              <strong style="font-family:var(--ui-serif); font-size:15px;">末班车第十三人 · 夜间档案台</strong>
+              <span style="font-size:12px; color:#9f9484;">夜读黑对比度 &ge; 7:1 验证</span>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <button type="button" class="m-tab-btn is-active" data-switch="D:grid">人物与空间三栏</button>
+              <button type="button" class="m-tab-btn" data-switch="D:lane">时间线缩放检验</button>
+            </div>
+          </header>
+
+          <div class="m-grid-pane dd-grid active" data-pane="D:grid">
+            <aside class="dd-col">
+              <div class="dd-stat-strip">
+                <div class="dd-stat-box"><span>已析章节</span><strong>3 章</strong></div>
+                <div class="dd-stat-box"><span>正文总量</span><strong>8,940</strong></div>
+                <div class="dd-stat-box"><span>登记人物</span><strong>4 名</strong></div>
+                <div class="dd-stat-box"><span>空间地点</span><strong>6 处</strong></div>
+              </div>
+              <div style="font-size:11px; color:#9e9382; margin-top:2px;">实体编目索引</div>
+              <div class="dd-list-row active"><span>#01 周野</span><span style="color:#d49b63;font-size:11px;">主角</span></div>
+              <div class="dd-list-row"><span>#02 老崔</span><span style="color:#9e9382;font-size:11px;">Ch1–2</span></div>
+              <div class="dd-list-row"><span>#03 灰衣人</span><span style="color:#9e9382;font-size:11px;">Ch1–3</span></div>
+              <div class="dd-list-row"><span>#04 监控室</span><span style="color:#7da68b;font-size:11px;">空间</span></div>
+            </aside>
+
+            <section class="dd-col">
+              <div class="dd-ledger-head">
+                <div>
+                  <span style="font-family:var(--ui-mono); font-size:11px; color:#d49b63;">SUBJECT / PROTAGONIST</span>
+                  <h3>周野 · 连续性校验卷</h3>
+                </div>
+                <span style="font-size:12px; color:#a99f8e;">第 1–3 章</span>
+              </div>
+              <div class="dd-cell-grid">
+                <div class="dd-cell"><label>故事职能</label><div>唯一复查监控录像死角的调度员，触发全书调查弧</div></div>
+                <div class="dd-cell"><label>当前状态（Ch3）</label><div>手持 2011 年旧车票与 3 号卡，身处末班车</div></div>
+                <div class="dd-cell"><label>核心动机</label><div>保住调度岗收入，避免母亲手术中断</div></div>
+                <div class="dd-cell"><label>语言约束</label><div>短句克制，无废饰语，高密度反问句回应压力</div></div>
+              </div>
+              <div style="border:1px solid #302b24; background:#201c17; padding:10px 12px; font-size:12px; line-height:1.6; color:#d9d0c0;">
+                <strong style="color:#d49b63; display:block; margin-bottom:4px;">为什么包含暗色夜读样本？</strong>
+                按“明度轴 + 材质轴”严格验证《懒人写作》自带的夜读黑皮肤：告别刺眼纯白与冷蓝灰，采用炭棕底 (#171512) 配暖象牙主文 (#ebe5d8)，参考 StylePage 零缝隙印刷线格统一卡片节奏。
+              </div>
+            </section>
+
+            <aside class="dd-col">
+              <div style="font-size:11px; font-family:var(--ui-mono); color:#d49b63;">CHRONOLOGY &amp; PLACES</div>
+              <div style="border:1px solid #302b24; background:#201d18; padding:10px; font-size:12px; display:grid; gap:8px;">
+                <div><strong style="color:#f5efe4;">Ch 01 · 监控室 / 宿舍客厅</strong><div style="color:#b0a595;">反复回放多出的灰衣人 · 锁入 3 号卡</div></div>
+                <div style="border-top:1px solid #2e2922; padding-top:8px;"><strong style="color:#f5efe4;">Ch 02 · 三号线站点档案</strong><div style="color:#b0a595;">考勤异常与夜班调岗通知现身桌面</div></div>
+                <div style="border-top:1px solid #2e2922; padding-top:8px;"><strong style="color:#f5efe4;">Ch 03 · 末班车车厢</strong><div style="color:#b0a595;">暗红座椅与挡板玻璃反光 · 第十三人</div></div>
+              </div>
+            </aside>
+          </div>
+
+          <div class="m-pane" data-pane="D:lane" style="padding:26px; gap:16px; background:#1b1814;">
+            <strong style="font-size:15px; color:#f5efe4;">夜间模式剧情泳道右端留白校验（Ch 3 节点完整显示不越界）</strong>
+            <div style="border:1px solid #302b24; background:#201c17; padding:18px 44px 18px 96px; position:relative;">
+              <div style="height:40px; display:flex; align-items:center; position:relative; border-bottom:1px solid #2e2922;">
+                <span style="position:absolute; left:-82px; font-size:12px; color:#b3a896;">线索回收</span>
+                <div style="width:100%; height:2px; background:#4b3d2b; position:relative;">
+                  <span style="position:absolute; left:6%; top:-11px; padding:2px 8px; background:#171512; border:1px solid #d49b63; border-radius:4px; font-size:11px; color:#f5efe4;">Ch1 备份卡</span>
+                  <span style="position:absolute; left:94%; transform:translateX(-50%); top:-11px; padding:2px 8px; background:#171512; border:1px solid #d49b63; border-radius:4px; font-size:11px; color:#f5efe4; white-space:nowrap;">Ch3 2011旧票</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="meta">
+      <p class="meta-lead"><strong>一句话气质：</strong>像深夜台灯下的档案馆编目台（Stripe 精微刻度 × 印刷细线格），以夜读黑暗底直验高对比度与高密度三栏协同。</p>
+      <div class="spec-grid">
+        <div class="spec-item"><b>字体策略：</b>等宽索引编号 + 锐利宋体抬头 + 系统正文</div>
+        <div class="spec-item"><b>色彩策略：</b>炭墨深底 (#171512) + 琥珀赤陶重点色</div>
+        <div class="spec-item"><b>核心布局：</b>1px 印刷分割线格三栏（编目 / 主卡 / 时空轨）</div>
+        <div class="spec-item"><b>解决问题：</b>夜读对比发灰、概览统计零字数、泳道右侧截断</div>
+      </div>
+    </div>
+    <div class="card-foot">
+      <button type="button" class="qmdp-pick-button" data-qmdp-managed="page">选择 D · 夜读黑档案编目台</button>
+    </div>
+  </article>
+
+</main>
+
+<div class="confirm" id="confirm" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+  <div class="dialog">
+    <h2 id="confirmTitle">确认设计方向</h2>
+    <p id="confirmMeta"></p>
+    <textarea id="adjustments" placeholder="可选：写下想调整或混搭的要求，例如“按 B 的左轨架构，但用 A 的宣纸平铺正文感与 C 的百科 Side Peek”"></textarea>
+    <div class="dialog-actions">
+      <button type="button" class="btn-sec" id="cancelPick">取消</button>
+      <button type="button" class="btn-pri" id="confirmPick">确认并回传</button>
+    </div>
+  </div>
+</div>
+
+<div class="pickbar" id="pickbar" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  let pending = null;
+
+  // Responsive stage auto-scaling inside each 2x2 card mockup viewport
+  const fitStages = () => {
+    document.querySelectorAll('.mock-wrap').forEach((wrap) => {
+      const stage = wrap.querySelector('.stage');
+      if (!stage) return;
+      const w = wrap.clientWidth;
+      const h = wrap.clientHeight;
+      if (!w || !h) return;
+      const scale = Math.min((w - 20) / 1080, (h - 16) / 640);
+      stage.style.setProperty('--stage-scale', scale.toFixed(4));
+    });
+  };
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(fitStages);
+    document.querySelectorAll('.mock-wrap').forEach((el) => ro.observe(el));
+  }
+  window.addEventListener('resize', fitStages);
+  fitStages();
+
+  // Interactive inner tabs inside each mockup stage
+  document.querySelectorAll('[data-switch]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const target = btn.getAttribute('data-switch');
+      if (!target) return;
+      const [prefix] = target.split(':');
+      const root = btn.closest(`[data-mock="${prefix}"]`);
+      if (!root) return;
+      root.querySelectorAll('[data-switch]').forEach((b) => {
+        b.classList.toggle('is-active', b === btn);
+        if (b.classList.contains('dc-db-tab')) b.classList.toggle('is-on', b === btn);
+      });
+      root.querySelectorAll('[data-pane]').forEach((p) => {
+        p.classList.toggle('active', p.getAttribute('data-pane') === target);
+      });
+    });
+  });
+
+  // Design dials live linkage
+  function readDials() {
+    return {
+      variance: Number(document.getElementById('variance').value),
+      motion: Number(document.getElementById('motion').value),
+      density: Number(document.getElementById('density').value),
+    };
+  }
+
+  ['variance', 'motion', 'density'].forEach((id) => {
+    const input = document.getElementById(id);
+    const out = document.getElementById(id + 'Out');
+    const sync = () => {
+      out.value = input.value;
+      out.textContent = input.value;
+      document.documentElement.style.setProperty(`--dial-${id}`, input.value);
+    };
+    input.addEventListener('input', sync);
+    sync();
+  });
+
+  function formatDials(values) {
+    return `视觉冒险度 ${values.variance} / 动效强度 ${values.motion} / 信息密度 ${values.density}`;
+  }
+
+  function openConfirm(card) {
+    const cards = Array.from(document.querySelectorAll('.card'));
+    cards.forEach((c) => c.classList.toggle('selected', c === card));
+    const id = card.getAttribute('data-design-option') || '';
+    const name = card.getAttribute('data-name') || '';
+    const values = readDials();
+    pending = { id, name, label: `选 ${id}：${name}` };
+    document.getElementById('confirmMeta').textContent = `${pending.label} · ${formatDials(values)}`;
+    document.getElementById('confirm').classList.add('open');
+    document.getElementById('adjustments').focus();
+  }
+
+  document.querySelectorAll('.card').forEach((card) => {
+    const btn = card.querySelector('.qmdp-pick-button');
+    if (btn) {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openConfirm(card);
+      });
+    }
+    card.querySelector('.meta')?.addEventListener('click', () => openConfirm(card));
+    card.querySelector('.card-head')?.addEventListener('click', () => openConfirm(card));
+  });
+
+  async function sendSelection(payload) {
+    const msg = `${payload.label}；拨盘：${formatDials(payload.dials)}${payload.adjustments ? '；建议：' + payload.adjustments : ''}`;
+    if (location.protocol === 'file:') {
+      if (navigator.clipboard) await navigator.clipboard.writeText(msg).catch(() => {});
+      return { ok: false, fallback: true, msg };
+    }
+    try {
+      const res = await fetch('/api/select', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch {
+      if (navigator.clipboard) await navigator.clipboard.writeText(msg).catch(() => {});
+      return { ok: false, fallback: true, msg };
+    }
+  }
+
+  document.getElementById('cancelPick').addEventListener('click', () => {
+    document.getElementById('confirm').classList.remove('open');
+  });
+
+  document.getElementById('confirmPick').addEventListener('click', async () => {
+    if (!pending) return;
+    const payload = {
+      ...pending,
+      dials: readDials(),
+      adjustments: document.getElementById('adjustments').value.trim(),
+    };
+    document.getElementById('confirm').classList.remove('open');
+    const bar = document.getElementById('pickbar');
+    const res = await sendSelection(payload);
+    bar.textContent = res.ok
+      ? `已确认 ${payload.label} —— 已回传给助手，等待你的指令`
+      : `已选择 ${payload.label} —— 当前为离线/静态降级，请回到对话发送：“${payload.label}”`;
+    bar.classList.add('show');
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const dialog = document.getElementById('confirm');
+    if (e.key === 'Escape' && dialog.classList.contains('open')) {
+      dialog.classList.remove('open');
+      return;
+    }
+    if (e.target.closest('input, textarea, select') || dialog.classList.contains('open')) return;
+    const idx = ['1', '2', '3', '4'].indexOf(e.key);
+    if (idx > -1) {
+      const cards = document.querySelectorAll('.card');
+      if (cards[idx]) openConfirm(cards[idx]);
+    }
+  });
+})();
+</script>
+</body>
+</html>

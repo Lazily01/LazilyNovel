@@ -139,13 +139,18 @@ async def get_timeline_data(
             _add(summary, "组织变动", "medium", participants, None, ch)
 
         # ── Derived: 关系变化 (relationship changes) ──
+        _KINSHIP_RELATION_TYPES = {
+            "父子", "父女", "母子", "母女", "兄弟", "兄妹", "姐弟", "姐妹",
+            "叔侄", "姑侄", "祖孙", "表亲",
+        }
         for rel in fact.relationships:
             key = (min(rel.person_a, rel.person_b), max(rel.person_a, rel.person_b))
             old_type = prev_relations.get(key)
             prev_relations[key] = rel.relation_type
             # Only emit when explicitly new or changed
             if rel.is_new and old_type is None:
-                summary = f"{rel.person_a} 与 {rel.person_b} 建立{rel.relation_type}关系"
+                verb = "揭示" if rel.relation_type in _KINSHIP_RELATION_TYPES else "建立"
+                summary = f"{rel.person_a} 与 {rel.person_b} {verb}{rel.relation_type}关系"
                 if rel.evidence:
                     summary += f"（{rel.evidence[:30]}）"
                 _add(summary, "关系变化", "medium",

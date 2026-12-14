@@ -21,8 +21,10 @@
  * 返回书架：AnalysisLayout 的返回按钮 navigate("/")，由 "/" 路由触发 onBack 回调。
  * 换小说时 key 变化强制 remount。
  */
-import { Suspense, lazy, useEffect } from 'react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { Suspense, lazy } from 'react';
+import { Navigate, Route, Routes, useParams, useSearchParams } from 'react-router-dom';
+import { WorldActionsProvider } from '@/app/WorldActionsContext';
+import type { Skin } from '../../useSkin';
 import { Loader2 } from 'lucide-react';
 
 const AnalysisLayout = lazy(() =>
@@ -34,25 +36,16 @@ const EncyclopediaPage = lazy(() => import('@/pages/EncyclopediaPage'));
 const PlotHubPage = lazy(() => import('@/pages/PlotHubPage'));
 const WorldHubPage = lazy(() => import('@/pages/WorldHubPage'));
 const PersonHubPage = lazy(() => import('@/pages/PersonHubPage'));
+const RelationsHubPage = lazy(() => import('@/pages/RelationsHubPage'));
 const FactionsPage = lazy(() => import('@/pages/FactionsPage'));
 const ScenesPage = lazy(() => import('@/pages/ScenesPage'));
-import { GroupPage, type GroupTab } from '@/components/overview/GroupPage';
-
-/* 栏目聚合页 Tab 定义（世界观导航 5 大栏目，子视图页内切换） */
-/* 人物组已升级为 PersonHubPage 三栏工作台（/persons、/graph 均直达），不再走 GroupPage。 */
-/* 2026-09-15：地图组下线 —— MapPage 的能力已全部并入 WorldHubPage（/hub），此处仅余百科。 */
-const WORLD_TABS: GroupTab[] = [
-  { key: 'encyclopedia', label: '百科', component: EncyclopediaPage },
-];
-/* 剧情组已升级为 PlotHubPage 三栏工作台（/foreshadowing、/conflicts、/timeline 均直达），不再走 GroupPage。 */
 const ChapterMapPage = lazy(() => import('@/pages/ChapterMapPage'));
 const StylePage = lazy(() => import('@/pages/StylePage'));
-// OutlinePage/StorylineView 已并入总概页/时间线页，保留文件供复用
 
 function Loading() {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground">
-      <Loader2 size={24} className="animate-spin text-blue-500" />
+      <Loader2 size={24} className="animate-spin text-[var(--c-brand)]" />
       <span className="text-sm">加载作品分析…</span>
     </div>
   );
@@ -62,37 +55,46 @@ function SuspenseWrapper({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<Loading />}>{children}</Suspense>;
 }
 
-/** AnalysisLayout 顶部「← 返回」会 navigate("/")，这里命中后触发主应用返回书架。 */
-function BackToShelf({ onBack }: { onBack: () => void }) {
-  useEffect(() => {
-    onBack();
-  }, [onBack]);
-  return null;
-}
-
 interface Props {
   novelId: string;
-  onBack: () => void;
-  /** 跳转到写作页指定章节（"前往原文"） */
+  onOpenApiKey?: () => void;
+  /** 跳转到写作页指定章节（"前往原文" / "回到稿纸"） */
   onOpenChapter?: (storyId: number, chapter: number) => void;
-  /** 实验室直达的实验页（/world/:id?tab=xxx），无则默认 /analysis */
-  initialTab?: string | null;
+  onGoBookshelf?: () => void;
+  skin?: Skin;
+  onSkinChange?: (skin: Skin) => void;
+  lastChapter?: number | null;
+  embeddedInShell?: boolean;
 }
 
-export default function AnalysisWorkspace({ novelId, onBack, onOpenChapter, initialTab }: Props) {
-  // 默认落在总概页（作者心智第一站）；分析控制台在「数据」组可达
-  const initialPath = (TAB_PATHS[initialTab ?? ''] ?? ((id: string) => `/overview/${id}`))(novelId);
+export default function AnalysisWorkspace({
+  novelId,
+  onOpenApiKey,
+  onOpenChapter,
+  onGoBookshelf,
+  skin,
+  onSkinChange,
+  lastChapter,
+  embeddedInShell,
+}: Props) {
   return (
-    <MemoryRouter initialEntries={[initialPath]}>
+    <WorldActionsProvider
+      onOpenApiKey={onOpenApiKey}
+      onOpenChapter={onOpenChapter}
+      onGoBookshelf={onGoBookshelf}
+      skin={skin}
+      onSkinChange={onSkinChange}
+      lastChapter={lastChapter}
+      embeddedInShell={embeddedInShell}
+    >
       <Routes>
-        <Route path="/" element={<BackToShelf onBack={onBack} />} />
+        <Route path="/world/:novelId" element={<WorldTabRedirect />} />
         <Route element={<SuspenseWrapper><AnalysisLayout /></SuspenseWrapper>}>
           <Route path="/analysis/:novelId" element={<SuspenseWrapper><AnalysisPage /></SuspenseWrapper>} />
           <Route path="/overview/:novelId" element={<SuspenseWrapper><OverviewPage /></SuspenseWrapper>} />
           <Route path="/persons/:novelId" element={<SuspenseWrapper><PersonHubPage /></SuspenseWrapper>} />
-          <Route path="/graph/:novelId" element={<SuspenseWrapper><PersonHubPage /></SuspenseWrapper>} />
-          <Route path="/encyclopedia/:novelId" element={<SuspenseWrapper><GroupPage tabs={WORLD_TABS} initial="encyclopedia" /></SuspenseWrapper>} />
-          {/* 2026-09-15：/map 已下线，能力并入 /hub（WorldHubPage）。全仓无指向此路径的链接。 */}
+          <Route path="/graph/:novelId" element={<SuspenseWrapper><RelationsHubPage /></SuspenseWrapper>} />
+          <Route path="/encyclopedia/:novelId" element={<SuspenseWrapper><EncyclopediaPage /></SuspenseWrapper>} />
           {/* 世界工作台：百科/地图/图谱三栏合一（v1 壳） */}
           <Route path="/hub/:novelId" element={<SuspenseWrapper><WorldHubPage /></SuspenseWrapper>} />
           {/* 剧情工作台：伏笔/冲突/时间线三合一 */}
@@ -105,36 +107,33 @@ export default function AnalysisWorkspace({ novelId, onBack, onOpenChapter, init
           <Route path="/style/:novelId" element={<SuspenseWrapper><StylePage /></SuspenseWrapper>} />
           <Route path="/scenes/:novelId" element={<SuspenseWrapper><ScenesPage /></SuspenseWrapper>} />
         </Route>
-        {/* 通配路由：捕获 read/reading 等主应用路径，桥接到写作页章节跳转 */}
-        <Route path="*" element={<ChapterJumpBridge onOpenChapter={onOpenChapter} />} />
+        <Route path="*" element={<Navigate to={`/overview/${novelId}`} replace />} />
       </Routes>
-    </MemoryRouter>
+    </WorldActionsProvider>
   );
 }
 
-/** 实验室 tab → 世界观内路由 */
+/** 实验室 / 外部链接 query tab → 世界观子路由 */
 const TAB_PATHS: Record<string, (id: string) => string> = {
+  overview: (id) => `/overview/${id}`,
+  analysis: (id) => `/analysis/${id}`,
   persons: (id) => `/persons/${id}`,
   graph: (id) => `/graph/${id}`,
+  hub: (id) => `/hub/${id}`,
+  encyclopedia: (id) => `/encyclopedia/${id}`,
+  foreshadowing: (id) => `/foreshadowing/${id}`,
+  conflicts: (id) => `/conflicts/${id}`,
+  timeline: (id) => `/timeline/${id}`,
+  factions: (id) => `/factions/${id}`,
   chapmap: (id) => `/chapmap/${id}`,
   style: (id) => `/style/${id}`,
   scenes: (id) => `/scenes/${id}`,
 };
 
-/** 解析"前往原文"的 read 路径（如 /read/{novelId}?chapter=N），触发主应用跳转。 */
-function ChapterJumpBridge({ onOpenChapter }: { onOpenChapter?: (storyId: number, chapter: number) => void }) {
-  const location = useLocation();
-  useEffect(() => {
-    if (!onOpenChapter) return;
-    const segments = location.pathname.split("/").filter(Boolean);
-    // 路径形如 /read/{novelId} 或 /novel/{novelId}/reading
-    let storyId: number | null = null;
-    if (segments[0] === "read" && segments[1]) storyId = Number(segments[1]);
-    if (segments[0] === "novel" && segments[2] === "reading" && segments[1]) storyId = Number(segments[1]);
-    if (storyId && !Number.isNaN(storyId)) {
-      const chapter = Number(new URLSearchParams(location.search).get("chapter") ?? 0);
-      onOpenChapter(storyId, chapter || 0);
-    }
-  }, [location, onOpenChapter]);
-  return null;
+function WorldTabRedirect() {
+  const { novelId = '' } = useParams<{ novelId: string }>();
+  const [searchParams] = useSearchParams();
+  const tab = searchParams.get('tab') ?? '';
+  const target = (TAB_PATHS[tab] ?? ((id: string) => `/overview/${id}`))(novelId);
+  return <Navigate to={target} replace />;
 }

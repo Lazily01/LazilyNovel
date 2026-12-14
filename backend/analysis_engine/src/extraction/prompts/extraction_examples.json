@@ -851,5 +851,225 @@
     ],
     "new_concepts": [],
     "world_declarations": []
+  },
+  {
+    "_comment": "示例6：都市悬疑/推理题材 — 展示车队机构(org_events)、物证细节(item_events)、未解伏笔",
+    "chapter_id": 1,
+    "novel_id": "example_mystery",
+    "characters": [
+      {
+        "name": "周野",
+        "new_aliases": [],
+        "appearance": "车队夜班调度员",
+        "abilities_gained": [],
+        "locations_in_chapter": ["监控室"]
+      },
+      {
+        "name": "老崔",
+        "new_aliases": [],
+        "appearance": null,
+        "abilities_gained": [],
+        "locations_in_chapter": ["监控室"]
+      }
+    ],
+    "relationships": [
+      {
+        "person_a": "周野",
+        "person_b": "老崔",
+        "relation_type": "同事",
+        "is_new": true,
+        "previous_type": null,
+        "evidence": "老崔和周野同在夜间调度车队当值"
+      }
+    ],
+    "locations": [
+      {
+        "name": "监控室",
+        "type": "房间",
+        "parent": "公交总站",
+        "description": "夜间调阅公交录像的值班室"
+      },
+      {
+        "name": "公交总站",
+        "type": "交通枢纽",
+        "parent": null,
+        "description": "末班车发车与停靠站点"
+      }
+    ],
+    "spatial_relationships": [],
+    "item_events": [
+      {
+        "item_name": "备份卡",
+        "item_type": "存储卡",
+        "action": "保存",
+        "actor": "周野",
+        "recipient": null,
+        "description": "拷有异常录像的备份卡，被周野锁进宿舍储物柜"
+      }
+    ],
+    "org_events": [
+      {
+        "org_name": "夜间公交车队",
+        "org_type": "机构",
+        "member": "周野",
+        "role": "调度员",
+        "action": "所属",
+        "description": "周野在夜间公交车队担任调度员，老崔拒绝调出车队闸门记录"
+      }
+    ],
+    "events": [
+      {
+        "summary": "周野在监控室复看录像，发现第三排多出一名灰衣人并锁存备份卡",
+        "type": "其他",
+        "importance": "high",
+        "participants": ["周野", "老崔"],
+        "location": "监控室"
+      }
+    ],
+    "new_concepts": [],
+    "world_declarations": [],
+    "foreshadowing": [
+      {
+        "name": "闸门记录为何被拒绝调出",
+        "content": "老崔提起去年冬天的末班车旧事，却拒绝调出闸门记录，暗示车队隐瞒过往事件",
+        "status": "pending",
+        "related": ["老崔", "周野"],
+        "seed_evidence": "老崔沉默地拒绝调出闸门记录。"
+      }
+    ]
+  },
+  {
+    "_comment": "示例7：科幻题材 — 展示科学概念(new_concepts)、科研组织(org_events)、星际层级",
+    "chapter_id": 1,
+    "novel_id": "example_scifi",
+    "characters": [
+      {
+        "name": "汪淼",
+        "new_aliases": [],
+        "appearance": null,
+        "abilities_gained": [],
+        "locations_in_chapter": ["作战中心"]
+      }
+    ],
+    "relationships": [],
+    "locations": [
+      {
+        "name": "北京",
+        "type": "城市",
+        "parent": null,
+        "description": "地球重要城市"
+      },
+      {
+        "name": "作战中心",
+        "type": "基地",
+        "parent": "北京",
+        "description": "地球防务联合作战指挥中心"
+      }
+    ],
+    "spatial_relationships": [],
+    "item_events": [],
+    "org_events": [
+      {
+        "org_name": "科学边界",
+        "org_type": "组织",
+        "member": null,
+        "role": null,
+        "action": "活动",
+        "description": "多名顶尖物理学家自杀前曾与科学边界接触"
+      }
+    ],
+    "events": [
+      {
+        "summary": "汪淼受邀进入作战中心协助调查基础物理学家离奇死亡事件",
+        "type": "社交",
+        "importance": "high",
+        "participants": ["汪淼"],
+        "location": "作战中心"
+      }
+    ],
+    "new_concepts": [
+      {
+        "name": "射手与农场主假说",
+        "category": "科学假说",
+        "definition": "用于解释基础物理学规律失效的思想实验：如果高维或地外文明随机改变局部参数，人类观察到的物理定律或许只是暂时的巧合。",
+        "related": ["科学边界"]
+      }
+    ],
+    "world_declarations": []
+  },
+  {
+    "_comment": "示例8：西幻/译文风 — 展示带·间隔号完整译名、别名、教会组织、体系概念",
+    "chapter_id": 1,
+    "novel_id": "example_western_fantasy",
+    "characters": [
+      {
+        "name": "克莱恩·莫雷蒂",
+        "new_aliases": ["克莱恩"],
+        "appearance": null,
+        "abilities_gained": [],
+        "locations_in_chapter": ["廷根市"]
+      },
+      {
+        "name": "邓恩·史密斯",
+        "new_aliases": ["邓恩队长"],
+        "appearance": null,
+        "abilities_gained": [],
+        "locations_in_chapter": ["黑荆棘安保公司"]
+      }
+    ],
+    "relationships": [
+      {
+        "person_a": "邓恩·史密斯",
+        "person_b": "克莱恩·莫雷蒂",
+        "relation_type": "上下级",
+        "is_new": true,
+        "previous_type": null,
+        "evidence": "邓恩队长吸纳克莱恩加入值夜者小队"
+      }
+    ],
+    "locations": [
+      {
+        "name": "廷根市",
+        "type": "城市",
+        "parent": "鲁恩王国",
+        "description": "鲁恩王国北方大学城"
+      },
+      {
+        "name": "黑荆棘安保公司",
+        "type": "建筑",
+        "parent": "廷根市",
+        "description": "黑夜女神教会名下的秘密驻地"
+      }
+    ],
+    "spatial_relationships": [],
+    "item_events": [],
+    "org_events": [
+      {
+        "org_name": "黑夜女神教会值夜者小队",
+        "org_type": "宗教组织",
+        "member": "克莱恩·莫雷蒂",
+        "role": "文职",
+        "action": "加入",
+        "description": "克莱恩·莫雷蒂接受邓恩·史密斯邀请成为值夜者小队文职人员"
+      }
+    ],
+    "events": [
+      {
+        "summary": "克莱恩·莫雷蒂在黑荆棘安保公司正式加入值夜者小队",
+        "type": "成长",
+        "importance": "high",
+        "participants": ["克莱恩·莫雷蒂", "邓恩·史密斯"],
+        "location": "黑荆棘安保公司"
+      }
+    ],
+    "new_concepts": [
+      {
+        "name": "序列魔药体系",
+        "category": "超凡体系",
+        "definition": "通过调配并服食对应途径的魔药晋升非凡者，序列九为起点，数字越小位格越高且需遵循扮演法则消化魔药。",
+        "related": ["克莱恩·莫雷蒂"]
+      }
+    ],
+    "world_declarations": []
   }
 ]

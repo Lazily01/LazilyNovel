@@ -125,8 +125,31 @@ async def list_persons(
         }
         chapters = {name: ch_set for name, ch_set in chapters.items() if name in filtered_names}
 
+    from src.extraction.fact_validator import _is_generic_person
+    from src.services.hallucination_filter import get_ungrounded_persons
+
+    known_person_names = set(all_chapters.keys())
+    seeded_persons = {
+        canon(char.name)
+        for fact in facts if fact.chapter_id == 0
+        for char in fact.characters
+    }
+    filtered_persons = {
+        name for name in chapters.keys()
+        if _is_generic_person(name, genre=novel.get("genre"), known_names=known_person_names) is None
+    }
+    ungrounded = await get_ungrounded_persons(
+        novel_id,
+        [name for name in filtered_persons if name not in seeded_persons],
+        alias_map,
+    )
+    filtered_persons -= ungrounded
+    multi_char_persons = {name for name in filtered_persons if len(name) >= 2}
+
     persons = []
-    for name in sorted(chapters.keys(), key=lambda n: -len({ch for ch in all_chapters[n] if ch > 0})):
+    for name in sorted(filtered_persons, key=lambda n: -len({ch for ch in all_chapters[n] if ch > 0})):
+        if len(name) < 2 and not any(p.startswith(name) for p in multi_char_persons):
+            continue
         text_chapters = {ch for ch in all_chapters[name] if ch > 0}
         total_appearances = len(text_chapters)
         first = min(text_chapters) if text_chapters else 0

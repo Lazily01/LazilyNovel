@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import html as _html
-import re
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
@@ -28,19 +26,6 @@ chapter_router = APIRouter(prefix="/api/chapters", tags=["analysis"], dependenci
 
 logger = get_logger("routers.analysis")
 
-
-def _strip_html(html: str) -> str:
-    """把 ProseMirror HTML 转成纯文本，保留段落分隔。"""
-    if not html:
-        return ""
-    # 段落标签换成换行
-    text = re.sub(r"</p\s*>", "\n", html, flags=re.IGNORECASE)
-    text = re.sub(r"<br\s*/?\s*>", "\n", text, flags=re.IGNORECASE)
-    # 其余标签全删
-    text = re.sub(r"<[^>]+>", "", text)
-    # 解 HTML 实体
-    text = _html.unescape(text)
-    return text.strip()
 
 
 # ─── 开写状态卡（写之前 30 秒该知道的全部） ──────────
@@ -317,7 +302,7 @@ def _load_summarize_targets(story_id: int, chapter_ids: list[int]) -> list[dict]
                 "chapter_number": ch.chapter_number,
                 "title": ch.title or f"第{ch.chapter_number}章",
                 "word_count": count_content_words(ch.novel_content),
-                "content": _strip_html(ch.novel_content or "")[:3000],
+                "content": html_to_plain(ch.novel_content or "")[:3000],
                 "cached_summary": cached.get(ch.id),
             }
             for ch in chapters
@@ -440,7 +425,7 @@ def _match_character_presence(
         )
         # 预处理章节正文（倒序），后续在内存中匹配角色名
         chapter_texts = [
-            (ch.chapter_number, _strip_html(ch.novel_content or ""))
+            (ch.chapter_number, html_to_plain(ch.novel_content or ""))
             for ch in chapters
         ]
         current_chapter = chapters[0].chapter_number if chapters else None

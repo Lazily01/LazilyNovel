@@ -24,6 +24,16 @@ _TYPE_TIER = {
 
 
 async def get_world_data(novel_id: str, chapter_start: int, chapter_end: int) -> dict:
+    first, last = await get_analyzed_range(novel_id)
+    if chapter_end <= 0:
+        if last > 0:
+            chapter_start = chapter_start if chapter_start > 0 else first
+            chapter_end = last
+        else:
+            chapter_end = chapter_start
+    elif chapter_start <= 0:
+        chapter_start = first if first > 0 else 1
+
     facts = await _load_facts_in_range(novel_id, chapter_start, chapter_end)
 
     loc_info: dict[str, dict] = {}
@@ -74,7 +84,7 @@ async def get_world_data(novel_id: str, chapter_start: int, chapter_end: int) ->
         }
         for name, info in loc_info.items()
     ]
-    locations.sort(key=lambda l: (-l["mention_count"], l["name"]))
+    locations.sort(key=lambda loc: (-loc["mention_count"], loc["name"]))
 
     # 地理上下文：地点描写 + 空间关系原文证据（详情面板「这里发生过的事」）
     geo_context: list[dict] = []
@@ -93,7 +103,6 @@ async def get_world_data(novel_id: str, chapter_start: int, chapter_end: int) ->
         if entries:
             geo_context.append({"chapter": fact.chapter_id, "entries": entries})
 
-    first, last = await get_analyzed_range(novel_id)
     return {
         "locations": locations,
         "trajectories": {},

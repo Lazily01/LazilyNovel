@@ -23,10 +23,9 @@ _MAX_CHAPTERS = 3
 
 
 def html_to_plain(html: str | None) -> str:
-    """HTML 转纯文本：块级标签换行，剥掉其余标签。"""
-    from app.core.analysis_engine import ensure_analysis_engine_importable
-    ensure_analysis_engine_importable()
-    from src.db.main_app_bridge import html_to_plain as canonical_plain
+    """HTML 转纯文本：统一走 shared.plain_text（唯一实现，不依赖分析引擎）。"""
+    from shared.plain_text import html_to_plain as canonical_plain
+
     return canonical_plain(html)
 
 

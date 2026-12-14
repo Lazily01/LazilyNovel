@@ -24,6 +24,7 @@ import { Progress } from "@/components/ui/progress"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { InlineLlmSetup } from "@/components/shared/InlineLlmSetup"
+import { useWorldActions } from "@/app/WorldActionsContext"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,6 +41,7 @@ import { PrescanCard } from "./analysisPage/PrescanCard"
 export default function AnalysisPage() {
   const { novelId } = useParams<{ novelId: string }>()
   const navigate = useNavigate()
+  const { onOpenApiKey } = useWorldActions()
   const [novel, setNovel] = useState<Novel | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -459,7 +461,7 @@ export default function AnalysisPage() {
       <div className="flex h-full flex-col items-center justify-center gap-4">
         <BookOpen size={28} strokeWidth={1.5} className="text-stone-300" />
         <p className="text-muted-foreground text-sm">未找到该小说</p>
-        <Button variant="outline" onClick={() => navigate("/")}>
+        <Button variant="outline" onClick={() => navigate("/world")}>
           返回书架
         </Button>
       </div>
@@ -470,14 +472,14 @@ export default function AnalysisPage() {
   const statusBadge = (() => {
     if (isActive) {
       return isRunning
-        ? { label: "分析中", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" }
+        ? { label: "分析中", cls: "bg-[var(--c-brand-faint)] text-[var(--c-brand-hover)] border-[var(--c-brand-soft)]" }
         : { label: "已暂停", cls: "bg-amber-50 text-amber-700 border-amber-200" }
     }
     if (isCompletedWithErrors) {
       return { label: "部分失败", cls: "bg-amber-50 text-amber-700 border-amber-200" }
     }
     if (isCompleted) {
-      return { label: "已完成", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" }
+      return { label: "已完成", cls: "bg-success-50 text-success-700 border-success-200" }
     }
     if (isCancelled) {
       return { label: "已取消", cls: "bg-stone-100 text-stone-500 border-stone-200" }
@@ -489,8 +491,8 @@ export default function AnalysisPage() {
     <div className="mx-auto max-w-3xl overflow-auto p-6 sm:p-8 h-full">
       {/* 页头：eyebrow + 衬线大标题 + 状态（warm-editorial 排版节奏） */}
       <div className="mb-6">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
-          作品分析
+        <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--c-brand)]">
+          记忆同步
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-3">
           <h1 className="font-display text-2xl sm:text-[28px] font-bold leading-tight text-stone-900">
@@ -529,9 +531,12 @@ export default function AnalysisPage() {
 
       {llmAvailable === false && !isActive && (
         <div className="mb-4">
-          <InlineLlmSetup onReady={() => {
-            setLlmAvailable(true)
-          }} />
+          <InlineLlmSetup
+            onReady={() => {
+              setLlmAvailable(true)
+            }}
+            onOpenMainSettings={onOpenApiKey}
+          />
         </div>
       )}
 
@@ -567,8 +572,8 @@ export default function AnalysisPage() {
               {/* 阶段标签：当前提取阶段的可视化提示 */}
               <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
                 {stageLabel && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700">
-                    <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--c-brand-faint)] px-2 py-0.5 text-[var(--c-brand-hover)]">
+                    <span className="size-1.5 animate-pulse rounded-full bg-[var(--c-brand)]" />
                     {stageLabel}
                   </span>
                 )}
@@ -610,7 +615,7 @@ export default function AnalysisPage() {
         <Card className="mb-6">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <span className={`inline-block size-2 rounded-full ${isCompletedWithErrors ? "bg-yellow-500" : "bg-emerald-500"}`} />
+              <span className={`inline-block size-2 rounded-full ${isCompletedWithErrors ? "bg-yellow-500" : "bg-success-500"}`} />
               {isCompletedWithErrors ? "分析完成（部分章节失败）" : "分析完成"}
             </CardTitle>
           </CardHeader>

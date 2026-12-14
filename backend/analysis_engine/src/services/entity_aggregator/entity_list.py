@@ -6,6 +6,8 @@ from collections import defaultdict
 
 from src.models.entity_profiles import EntitySummary
 from src.services.alias_resolver import build_alias_map
+from src.services.alias_resolver.cleaning import build_item_alias_map
+from src.services.org_alias_resolver import build_org_alias_map
 
 from .chapter_facts import _load_chapter_facts
 
@@ -26,6 +28,11 @@ async def get_all_entities(
     if chapter_end is not None:
         facts = [fact for fact in facts if fact.chapter_id > 0]
     alias_map = await build_alias_map(novel_id, chapter_end=chapter_end, **mode)
+    item_alias_map = build_item_alias_map(facts)
+    try:
+        org_alias_map = await build_org_alias_map(novel_id)
+    except Exception:
+        org_alias_map = {}
 
     entity_map: dict[tuple[str, str], set[int]] = defaultdict(set)
 
@@ -42,10 +49,12 @@ async def get_all_entities(
 
         for ie in fact.item_events:
             canonical = alias_map.get(ie.item_name, ie.item_name)
+            canonical = item_alias_map.get(canonical, canonical)
             entity_map[(canonical, "item")].add(ch)
 
         for oe in fact.org_events:
             canonical = alias_map.get(oe.org_name, oe.org_name)
+            canonical = org_alias_map.get(canonical, canonical)
             entity_map[(canonical, "org")].add(ch)
 
         for nc in fact.new_concepts:

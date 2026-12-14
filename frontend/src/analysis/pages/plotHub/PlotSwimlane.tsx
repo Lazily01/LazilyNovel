@@ -23,22 +23,25 @@ export interface SwimEvent {
   importance?: string
 }
 
-const TYPE_PALETTE = ["#10b981", "#3b82f6", "#ef4444", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4", "#84cc16", "#a8a29e"]
+const TYPE_PALETTE = ["#8a5a32", "#b45309", "#10b981", "#c2410c", "#64748b", "#0f766e", "#a16207", "#9f1239", "#78716c"]
 const IMP_SIZE: Record<string, number> = { high: 11, medium: 8, low: 6 }
 const LANE_H = 34
 const AXIS_H = 26
 const LABEL_W = 92
+const RIGHT_PAD = 44
 
-export default function PlotSwimlane({ events, swimlanes, span, onOpenEvent }: {
+export default function PlotSwimlane({ events, swimlanes, span, hiddenTypes = [], onOpenEvent }: {
   events: SwimEvent[]
   swimlanes: Record<string, string[]>
   span: { first_chapter: number; last_chapter: number; name: string } | null
+  hiddenTypes?: string[]
   onOpenEvent: (ev: SwimEvent) => void
 }) {
   const [search, setSearch] = useState("")
   const [selectedChars, setSelectedChars] = useState<string[] | null>(null)
   const [typeFilter, setTypeFilter] = useState<string | null>(null)
   const [impFilter, setImpFilter] = useState<"all" | "mid" | "high">("all")
+  const [showDerived, setShowDerived] = useState(false)
   const [zoomK, setZoomK] = useState(1)
   const [zoomTx, setZoomTx] = useState(0)
   const [boxW, setBoxW] = useState(0)
@@ -53,15 +56,25 @@ export default function PlotSwimlane({ events, swimlanes, span, onOpenEvent }: {
     return () => obs.disconnect()
   }, [])
 
+  const hiddenSet = useMemo(() => new Set(hiddenTypes), [hiddenTypes])
+  const derivedCount = useMemo(
+    () => events.filter((e) => hiddenSet.has(e.type)).length,
+    [events, hiddenSet],
+  )
+  const visibleBaseEvents = useMemo(
+    () => (showDerived || derivedCount === events.length ? events : events.filter((e) => !hiddenSet.has(e.type))),
+    [events, hiddenSet, showDerived, derivedCount],
+  )
+
   // 角色 → 事件（swimlanes 是后端给出的事件 ID 映射）
   const charEvents = useMemo(() => {
-    const byId = new Map(events.map((e) => [e.id, e]))
+    const byId = new Map(visibleBaseEvents.map((e) => [e.id, e]))
     const m = new Map<string, SwimEvent[]>()
     for (const [char, ids] of Object.entries(swimlanes)) {
       m.set(char, ids.map((id) => byId.get(id)).filter((e): e is SwimEvent => !!e))
     }
     return m
-  }, [events, swimlanes])
+  }, [visibleBaseEvents, swimlanes])
 
   const charList = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -83,13 +96,13 @@ export default function PlotSwimlane({ events, swimlanes, span, onOpenEvent }: {
     })
   }
 
-  // 类型调色板（按数据里实际出现的类型动态分配，稳定排序保证颜色稳定）
+  // 类型调色板（按可见事件实际出现的类型动态分配，稳定排序保证颜色稳定）
   const typeColor = useMemo(() => {
-    const types = [...new Set(events.map((e) => e.type))].sort()
+    const types = [...new Set(visibleBaseEvents.map((e) => e.type))].sort()
     const m = new Map<string, string>()
     types.forEach((t, i) => m.set(t, TYPE_PALETTE[i % TYPE_PALETTE.length]))
     return m
-  }, [events])
+  }, [visibleBaseEvents])
 
   const filtered = useMemo(() => {
     const passImp = (imp?: string) =>
@@ -108,7 +121,7 @@ export default function PlotSwimlane({ events, swimlanes, span, onOpenEvent }: {
     return { minCh: min === Infinity ? 1 : min, maxCh: max === -Infinity ? 1 : max }
   }, [events])
   const range = maxCh - minCh || 1
-  const contentW = Math.max(0, boxW - LABEL_W)
+  const contentW = Math.max(0, boxW - LABEL_W - RIGHT_PAD)
   const baseX = useCallback(
     (ch: number) => LABEL_W + ((ch - minCh) / range) * contentW,
     [minCh, range, contentW],
@@ -167,8 +180,29 @@ export default function PlotSwimlane({ events, swimlanes, span, onOpenEvent }: {
               impFilter === v ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)] text-emerald-700 font-medium" : "border-[var(--c-border)] text-stone-500 hover:border-[var(--c-text-faint)]")}
           >{label}</button>
         ))}
+        {derivedCount > 0 && derivedCount < events.length && (
+          <>
+            <span className="h-4 w-px bg-[var(--c-border)]" />
+            <button
+              type="button"
+              onClick={() => {
+                setShowDerived((v) => !v)
+                setTypeFilter(null)
+              }}
+              aria-pressed={showDerived}
+              className={cn(
+                "rounded-full border px-2.5 py-0.5 text-[11px] transition",
+                showDerived
+                  ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)] font-medium text-[var(--c-brand-hover)]"
+                  : "border-[var(--c-border)] text-stone-500 hover:border-[var(--c-text-faint)]",
+              )}
+            >
+              登场与物品 (+{derivedCount})
+            </button>
+          </>
+        )}
         <span className="ml-auto text-[11px] text-stone-400 tabular-nums">
-          {events.length} 事件 · {chars.length} / {charList.length} 条泳道{span ? ` · 伏笔：${span.name}` : ""}
+          {visibleBaseEvents.length} 事件 · {chars.length} / {charList.length} 条泳道{span ? ` · 伏笔：${span.name}` : ""}
         </span>
       </div>
 

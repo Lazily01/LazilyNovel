@@ -177,10 +177,15 @@ async def get_graph_data(
                     "target": key[1],
                     "type_counts": Counter(),
                     "chapters": set(),
+                    "evidences": [],
                 }
             edge_map[key]["chapters"].add(ch)
             normalized = normalize_relation_type(rel.relation_type)
             edge_map[key]["type_counts"][normalized] += 1
+            ev_text = (rel.evidence or "").strip()
+            if ev_text and len(edge_map[key]["evidences"]) < 3:
+                if not any(item["text"] == ev_text for item in edge_map[key]["evidences"]):
+                    edge_map[key]["evidences"].append({"chapter": ch, "text": ev_text})
 
     # Visits do not prove membership: visitors and frequent customers are not
     # employees/disciples merely because they appear at an organization twice.
@@ -245,6 +250,7 @@ async def get_graph_data(
             "name": name,
             "type": "person",
             "chapter_count": len({chapter for chapter in chs if chapter > 0}),
+            "first_chapter": min((chapter for chapter in chs if chapter > 0), default=0),
             "source": "planning" if 0 in chs else "text",
             "org": person_org.get(name, ""),
             "aliases": sorted(person_aliases.get(name, set())),
@@ -263,15 +269,19 @@ async def get_graph_data(
         category = classify_relation_category(primary_type)
         category_counts[category] += 1
         text_chapters = sorted(chapter for chapter in e["chapters"] if chapter > 0)
+        evidences = sorted(e.get("evidences", []), key=lambda item: item["chapter"])
         edges_out.append({
             "source": e["source"],
             "target": e["target"],
             "relation_type": primary_type,
             "all_types": [t for t, _ in e["type_counts"].most_common()],
             "weight": max(1, len(text_chapters)),
+            "first_chapter": text_chapters[0] if text_chapters else 0,
             "chapters": text_chapters,
             "source_kind": "planning" if 0 in e["chapters"] else "text",
             "category": category,
+            "sample_evidence": evidences[0]["text"] if evidences else "",
+            "evidences": evidences,
         })
 
     # Compute a suggested min_edge_weight for large graphs

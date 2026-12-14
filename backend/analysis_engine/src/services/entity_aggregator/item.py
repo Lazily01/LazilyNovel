@@ -3,6 +3,7 @@
 from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
 from src.models.entity_profiles import ItemFlowEntry, ItemProfile
 from src.services.alias_resolver import build_alias_map
+from src.services.alias_resolver.cleaning import build_item_alias_map
 
 from .cache import _cache_generation, _cache_get, _cache_set
 from .chapter_facts import _load_chapter_facts
@@ -21,11 +22,13 @@ async def aggregate_item(novel_id: str, item_name: str) -> ItemProfile:
 
     facts = await _load_chapter_facts(novel_id)
     alias_map = await build_alias_map(novel_id)
+    item_alias_map = build_item_alias_map(facts)
 
     # Build the set of all names that resolve to this item
-    name_set = {item_name}
+    canonical_target = item_alias_map.get(item_name, item_name)
+    name_set = {item_name, canonical_target}
     for alias, canonical in alias_map.items():
-        if canonical == item_name:
+        if canonical == canonical_target:
             name_set.add(alias)
 
     item_type = ""
@@ -39,7 +42,8 @@ async def aggregate_item(novel_id: str, item_name: str) -> ItemProfile:
 
         for ie in fact.item_events:
             ie_canonical = alias_map.get(ie.item_name, ie.item_name)
-            if ie_canonical == item_name:
+            ie_canonical = item_alias_map.get(ie_canonical, ie_canonical)
+            if ie_canonical == canonical_target:
                 chapter_set.add(ch)
                 if not item_type and ie.item_type:
                     item_type = ie.item_type
@@ -57,7 +61,7 @@ async def aggregate_item(novel_id: str, item_name: str) -> ItemProfile:
         # Related items: other items appearing in chapters where this item appears
         if ch in chapter_set:
             for other_name in chapter_items_in_event:
-                if other_name != item_name:
+                if other_name != canonical_target:
                     related_set.add(other_name)
 
     profile = ItemProfile(

@@ -25,6 +25,7 @@ import {
 } from "@/api/client"
 import type { AnalysisChapter, Novel, Scene } from "@/api/types"
 import { SceneCard, SCENE_BORDER_COLORS } from "@/components/shared/ScenePanel"
+import { WarmSelect } from "@/components/shared/WarmSelect"
 
 export default function ScenesPage() {
   const { novelId } = useParams<{ novelId: string }>()
@@ -160,23 +161,22 @@ export default function ScenesPage() {
       {/* 页头：eyebrow + 衬线标题 + 章节选择 */}
       <div className="flex shrink-0 items-end justify-between gap-3 border-b border-stone-100 px-5 py-3.5">
         <div>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-600">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--c-brand)]">
             工具 · 场景
           </div>
           <h1 className="font-display mt-0.5 text-lg font-bold text-stone-900">剧本场景</h1>
         </div>
         <div className="flex items-center gap-3">
-          <select
-            className="h-8 rounded-lg border border-stone-200 bg-[var(--c-surface)] px-2.5 text-xs text-stone-700 focus:outline-none focus:ring-2 focus:ring-emerald-200"
-            value={currentChapterNum ?? ""}
-            onChange={(e) => setCurrentChapterNum(Number(e.target.value))}
-          >
-            {chapters.map((ch) => (
-              <option key={ch.chapter_num} value={ch.chapter_num}>
-                {ch.title || `第${ch.chapter_num}章`}
-              </option>
-            ))}
-          </select>
+          <WarmSelect
+            value={currentChapterNum != null ? String(currentChapterNum) : ""}
+            onValueChange={(val) => setCurrentChapterNum(Number(val))}
+            ariaLabel="场景章节选择"
+            className="min-w-[136px]"
+            options={chapters.map((ch) => ({
+              value: String(ch.chapter_num),
+              label: ch.title || `第 ${ch.chapter_num} 章`,
+            }))}
+          />
           <span
             className="text-[11px] text-stone-500 tabular-nums"
             title={

@@ -1,26 +1,29 @@
 /**
- * 世界观内导航（信息架构归组版）。
+ * 世界观单书沉浸式顶栏导航（6 大主功能收口版）。
  *
- * 设计决策（2026-09 UI 改版）：
- * 旧版 9 个平级顶部 tab 按技术功能组织，与作者心智不匹配——作者想的是
- * 「我的人物 → 我的世界 → 我的线索 → 我的创作 → 数据」，不是 9 个并列名词。
- * 归组后：
- *   总概 ｜ 人物与关系（人物/关系图/势力）｜ 世界设定（百科/地图）
- *   ｜ 剧情线索（伏笔/冲突/时间线）｜ 创作（作品大纲/场景库/文风指纹）｜ 数据（分析控制台）
- *
- * 同时把原「实验室专属」三个页面（chapmap/style/scenes）收进「创作」组，
- * 不再只能靠 /world/:id?tab= 直达；分析控制台（原 /analysis 引导页）进「数据」组。
- *
- * 路由路径全部不变，AnalysisWorkspace 的 MemoryRouter 无需改动。
- * 桌面端（md+）渲染左侧竖排 NavRail；小屏渲染横向滚动 NavBar。
+ * 2026-12 共识重设计：
+ * 旧版外层 Sidebar(208px) + 第二层 NavRail(212px) + 内部列表栏导致 1280px 五栏挤压。
+ * 现收口为单行 50px 顶部工作室导航条（6 个顶级模块），子页面路径保持兼容：
+ *   全书概览 (/overview, 含文风 /style)
+ *   作品大纲 (/chapmap, 含章行场景 /scenes)
+ *   人物档案 (/persons)
+ *   关系与势力 (/graph, 含势力阵营 /factions)
+ *   剧情与伏笔 (/foreshadowing, 含冲突 /conflicts & 时间线 /timeline)
+ *   世界百科 (/encyclopedia, 含地点层级 /hub)
  */
 import type { LucideIcon } from "lucide-react"
 import {
   BookMarked,
+  Clock3,
   Flag,
   Globe2,
   LayoutDashboard,
   ListTree,
+  MapPin,
+  Network,
+  Palette,
+  RefreshCw,
+  Shield,
   Users,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -37,38 +40,75 @@ export interface NavGroup {
   items: NavItem[]
 }
 
+export const STUDIO_TABS: NavItem[] = [
+  { key: "overview", label: "全书概览", path: "/overview", icon: LayoutDashboard },
+  { key: "chapmap", label: "作品大纲", path: "/chapmap", icon: ListTree },
+  { key: "persons", label: "人物档案", path: "/persons", icon: Users },
+  { key: "graph", label: "关系与势力", path: "/graph", icon: Network },
+  { key: "foreshadowing", label: "剧情与伏笔", path: "/foreshadowing", icon: Flag },
+  { key: "encyclopedia", label: "世界百科", path: "/encyclopedia", icon: BookMarked },
+]
+
 export const NAV_GROUPS: NavGroup[] = [
   {
     label: "总览",
-    items: [{ key: "overview", label: "总概", path: "/overview", icon: LayoutDashboard }],
+    items: [{ key: "overview", label: "全书概览", path: "/overview", icon: LayoutDashboard }],
   },
   {
-    label: "人物与关系",
-    items: [{ key: "persons", label: "人物", path: "/persons", icon: Users }],
-  },
-  {
-    label: "世界设定",
-    // 2026-09-15：原「地图」tab 已下线 —— MapPage 的能力（图层/图例/质检/筛选/
-    // 冲突/导出/智能重绘/层级对比/编辑模式/编辑世界/实体卡/GeoMap/人物轨迹/
-    // 空间描写）已全部并入世界工作台，两个页面不再重复。
+    label: "人物与势力",
     items: [
-      { key: "hub", label: "世界工作台", path: "/hub", icon: Globe2 },
-      { key: "encyclopedia", label: "百科", path: "/encyclopedia", icon: BookMarked },
+      { key: "persons", label: "人物档案", path: "/persons", icon: Users },
+      { key: "graph", label: "关系图谱", path: "/graph", icon: Network },
+      { key: "factions", label: "组织势力", path: "/factions", icon: Shield },
     ],
   },
   {
-    label: "剧情线索",
-    items: [{ key: "foreshadowing", label: "剧情", path: "/foreshadowing", icon: Flag }],
+    label: "世界与百科",
+    items: [
+      { key: "encyclopedia", label: "全书百科", path: "/encyclopedia", icon: BookMarked },
+      { key: "hub", label: "地点世界", path: "/hub", icon: Globe2 },
+    ],
   },
   {
-    label: "创作",
-    items: [{ key: "chapmap", label: "作品大纲", path: "/chapmap", icon: ListTree }],
+    label: "剧情与伏笔",
+    items: [
+      { key: "foreshadowing", label: "伏笔与冲突", path: "/foreshadowing", icon: Flag },
+      { key: "timeline", label: "剧情时间线", path: "/timeline", icon: Clock3 },
+    ],
+  },
+  {
+    label: "创作技法",
+    items: [
+      { key: "chapmap", label: "作品大纲", path: "/chapmap", icon: ListTree },
+      { key: "scenes", label: "场景剧本", path: "/scenes", icon: MapPin },
+      { key: "style", label: "文风指纹", path: "/style", icon: Palette },
+    ],
+  },
+  {
+    label: "数据同步",
+    items: [{ key: "analysis", label: "记忆同步", path: "/analysis", icon: RefreshCw }],
   },
 ]
 
-/** 由 pathname 首段精确匹配激活项（嵌套路径如 /analysis/{id}/map 不会误亮多个 tab） */
+const STUDIO_ALIAS: Record<string, string> = {
+  overview: "overview",
+  style: "overview",
+  chapmap: "chapmap",
+  scenes: "chapmap",
+  persons: "persons",
+  graph: "graph",
+  factions: "graph",
+  foreshadowing: "foreshadowing",
+  conflicts: "foreshadowing",
+  timeline: "foreshadowing",
+  encyclopedia: "encyclopedia",
+  hub: "encyclopedia",
+}
+
+/** 由 pathname 首段精确匹配模块键（保留对旧路由及子路由的高亮语义） */
 export function activeNavKey(pathname: string): string {
   const first = "/" + (pathname.split("/").filter(Boolean)[0] ?? "")
+  if (first === "/conflicts") return "foreshadowing"
   for (const group of NAV_GROUPS) {
     for (const item of group.items) {
       if (item.path === first) return item.key
@@ -77,82 +117,51 @@ export function activeNavKey(pathname: string): string {
   return ""
 }
 
-interface NavProps {
-  novelId: string
-  activeKey: string
+/** 映射子路由到 6 个顶栏工作室页签 */
+export function activeStudioTab(pathname: string): string {
+  const key = activeNavKey(pathname)
+  return STUDIO_ALIAS[key] ?? ""
+}
+
+interface StudioTopTabsProps {
+  activeTab: string
   onNavigate: (path: string) => void
 }
 
-/** 桌面端：分组竖排导航（置于 AnalysisLayout 左栏） */
-export function NavRail({ activeKey, onNavigate }: NavProps) {
+/** 50px 单书沉浸式顶栏中部 6 页签导航 */
+export function StudioTopTabs({ activeTab, onNavigate }: StudioTopTabsProps) {
   return (
-    <nav className="flex-1 overflow-y-auto px-2.5 py-4">
-      <div className="space-y-4">
-        {NAV_GROUPS.map((group) => (
-          <div key={group.label}>
-            <div className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-stone-400">
-              {group.label}
-            </div>
-            <div className="space-y-0.5">
-              {group.items.map((item) => {
-                const active = activeKey === item.key
-                const Icon = item.icon
-                return (
-                  <button
-                    key={item.key}
-                    onClick={() => onNavigate(item.path)}
-                    className={cn(
-                      "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-all",
-                      active
-                        ? "bg-emerald-50 font-semibold text-emerald-800"
-                        : "text-stone-600 hover:bg-stone-50 hover:text-stone-900",
-                    )}
-                  >
-                    <Icon
-                      size={15}
-                      className={cn("shrink-0", active ? "text-emerald-600" : "text-stone-400")}
-                    />
-                    <span className="truncate">{item.label}</span>
-                    {active && <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--c-brand)]" />}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
-    </nav>
-  )
-}
-
-/** 小屏：横向滚动 chips（组间以竖线分隔） */
-export function NavBar({ activeKey, onNavigate }: NavProps) {
-  return (
-    <nav className="flex items-center gap-1 overflow-x-auto px-3 py-2">
-      {NAV_GROUPS.map((group, gi) => (
-        <div key={group.label} className="flex shrink-0 items-center gap-1">
-          {gi > 0 && <span className="mx-1.5 h-4 w-px shrink-0 bg-stone-200" aria-hidden />}
-          {group.items.map((item) => {
-            const active = activeKey === item.key
-            const Icon = item.icon
-            return (
-              <button
-                key={item.key}
-                onClick={() => onNavigate(item.path)}
-                className={cn(
-                  "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[12px] transition",
-                  active
-                    ? "bg-emerald-50 font-semibold text-emerald-800"
-                    : "text-stone-600 hover:bg-stone-50 hover:text-stone-900",
-                )}
-              >
-                <Icon size={13} className={active ? "text-emerald-600" : "text-stone-400"} />
-                {item.label}
-              </button>
-            )
-          })}
-        </div>
-      ))}
+    <nav className="flex h-full shrink-0 items-stretch gap-0 min-[1440px]:gap-0.5 min-[1560px]:gap-1" aria-label="世界观工作台导航">
+      {STUDIO_TABS.map((item) => {
+        const active = activeTab === item.key
+        const Icon = item.icon
+        return (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => onNavigate(item.path)}
+            aria-current={active ? "page" : undefined}
+            className={cn(
+              "relative flex shrink-0 items-center gap-1 whitespace-nowrap px-2 text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--c-brand)]/35 min-[1440px]:gap-1.5 min-[1440px]:px-2.5 min-[1440px]:text-[12.5px] min-[1560px]:px-3 min-[1560px]:text-[13px]",
+              active
+                ? "font-semibold text-[var(--c-text)]"
+                : "text-[var(--c-text-soft)] hover:text-[var(--c-text)]",
+            )}
+          >
+            <Icon
+              size={14}
+              className={cn("shrink-0", active ? "text-[var(--c-brand)]" : "text-[var(--c-text-mute)]")}
+            />
+            <span>{item.label}</span>
+            {active && (
+              <span
+                className="absolute inset-x-2 bottom-0 h-[2px] rounded-t-full bg-[var(--c-brand)]"
+                aria-hidden="true"
+              />
+            )}
+          </button>
+        )
+      })}
     </nav>
   )
 }
