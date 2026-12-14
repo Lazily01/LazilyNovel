@@ -10,13 +10,12 @@ if __name__ == "__main__":
     from app.core.config import settings
 
     # 热重载开关单一来源是 settings.reload（env RELOAD，prod 由配置校验强制关）。
-    # 只监控 app/ 代码目录：logs/ 等文件写入会触发 watchfiles 误判，
-    # 导致 reload 死循环重启（每次写日志 → 重启 → 再写日志…），
-    # 并会杀死执行中的长任务（图谱同步/报告生成）。
+    # 只监控 app/ 与 analysis_engine/src/ 代码目录：logs/、var/、data/ 等文件写入会触发
+    # watchfiles 误判，导致 reload 死循环重启，并会杀死执行中的长任务（图谱同步/报告生成）。
     uvicorn.run(
         "app.main:app",
         host=settings.host,
         port=settings.port,
         reload=settings.reload,
-        reload_dirs=["app"] if settings.reload else None,
+        reload_dirs=["app", "analysis_engine/src"] if settings.reload else None,
     )

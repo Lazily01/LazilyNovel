@@ -26,7 +26,7 @@
 │  │  ├─ 主状态：业务 hooks（无全局 store）                  │ │
 │  │  ├─ API 封装：lib/api/*.ts（client.ts 统一 request/SSE）│ │
 │  │  ├─ 超能编辑器：Novel + Tiptap + SelectionAIBubble      │ │
-│  │  ├─ 第二子系统：analysis/（自带 store 与地图引擎）      │ │
+│  │  ├─ 世界观模块：analysis/（共壳与统一皮肤 + WorldActions） │ │
 │  │  └─ 皮肤系统：useSkin.ts → :root[data-skin]             │ │
 └──────────────────────────────────────────────────────────────┘
                                 │
@@ -280,11 +280,10 @@ data: {"id": ..., ...}
 | `/write` | 写作中枢 | `WriteHubPage.tsx` |
 | `/story/:id?chapter=N` | 写作页 | `WritePage.tsx` |
 | `/market` | 扫榜 / 一句话建书 | `market/MarketFlow.tsx` |
-| `/world`、`/world/:id` | 世界观工作台 | `analysis/` 子系统（`WorldShell`，自带 `MemoryRouter`） |
-| `/lab` | 实验室 | `lab/` |
+| `/world`、`/overview/:id` 等 | 世界观工作台 | `analysis/` 子系统（共壳统一 `BrowserRouter`，含书架与 10 个作品维度页） |
+| `/lab` | 实验室 | `LabPage.tsx` |
 
-> `/world/:id` 走独立分支：它在 `BrowserRouter` 之外、自带 `MemoryRouter`，
-> 规避 React Router v7 禁止 Router 嵌套的限制。见 `frontend/src/main.tsx`。
+> `/world` 与各世界观作品子页（`/overview/:id`、`/persons/:id`、`/foreshadowing/:id`、`/chapmap/:id`、`/encyclopedia/:id`、`/hub/:id`、`/factions/:id`、`/scenes/:id`、`/style/:id`、`/analysis/:id`）已并入主应用同一个 `BrowserRouter` 壳层，统一由 `useStoryNavigation.ts` 调度，并通过 `WorldActionsContext` 与写作页互通（「回到稿纸」/ 章节跳转 / 模型设置）。
 
 ### 小说写作页结构
 
@@ -360,7 +359,7 @@ docker compose --profile prod up -d --build
 
 ### CI
 
-`.github/workflows/ci.yml` 跑 ruff + compileall + pytest（后端），tsc + eslint + vitest（前端），docker 构建 sanity。pytest 用 SQLite in-memory，不依赖任何外部服务。
+`.github/workflows/ci.yml` 跑 ruff + compileall + startup_selfcheck + `pip-audit --strict` + SQLite pytest（`backend`）、真实 pgvector Postgres 集成回归（`backend-pg`，`pytest -m integration`），`check:security` + `check:dead` + eslint + vitest + build（`frontend`），以及容器构建与运行态冒烟（`docker`）。
 
 ---
 

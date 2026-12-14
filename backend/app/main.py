@@ -211,11 +211,11 @@ async def _lifespan_body(app: FastAPI) -> AsyncGenerator[None, None]:
             # LLM 模型统一读主应用 LLMEndpoint 激活端点（文本/embedding），
             # analyzer 不再有独立 LLM 配置域。
             try:
-                from src.api.main import _detect_context_window as reader_detect
+                from src.infra.context_budget import detect_and_update_context_window
 
-                await reader_detect()
-            except Exception:
-                pass
+                await detect_and_update_context_window()
+            except Exception as exc:
+                logger.warning("启动探测分析模型上下文窗口失败（保留默认值）: %s", exc)
             # 恢复上次进程遗留的 running 状态分析任务
             # 序列自检（2026-09-22）：显式 id 插入（导入/克隆/测试脚本）不会推进
             # PostgreSQL 序列，下一次自动分配就撞已有主键 —— 实测表现为「建书 409

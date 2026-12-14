@@ -89,7 +89,7 @@ class Settings(BaseSettings):
     # 已废弃 —— PR3 之后所有 LLM 端点都从 llm_endpoints 表读用户激活的端点。
     # 仅保留 image_model / image_size / image_quality / image_api_base_url 作为
     # 默认值常量，给 image_model.build_image_config 在 size/quality 缺省时兜底用。
-    image_api_base_url: str = "https://api.duojie.games/v1"
+    image_api_base_url: str = ""
     image_model: str = "gpt-image-2"
     image_size: str = "1024x1536"
     image_quality: Literal["low", "medium", "high", "auto"] = "medium"

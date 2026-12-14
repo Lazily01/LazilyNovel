@@ -1,5 +1,5 @@
 """
-图像生成客户端（duojie API / OpenAI 图像 API 兼容）。
+图像生成客户端（OpenAI 图像 API 兼容）。
 
 PR1 重构要点：
 - 不在模块顶层调 logging.basicConfig（之前会污染全局）
