@@ -1,6 +1,8 @@
 """写第 N 章正文：按作品类型选文体策略落库。"""
 from __future__ import annotations
 
+import os
+
 from pydantic_ai import RunContext
 
 from app.core.logging import get_logger
@@ -59,6 +61,11 @@ async def write_chapter(
 
         info = await _load_chapter_context(ctx, chapter_number)
         story = info.get("story")
+        is_script = story is not None and getattr(story, "length_type", None) == "script"
+        if not is_script and os.getenv("LAZILY_PROSE_ENGINE", "legacy").strip().lower() == "v2":
+            return await _write_prose_v2(
+                ctx, cfg, chapter_number, info, (guidance or "").strip(),
+            )
         mode = _mode_for(story)
         return await mode.write(
             ctx, cfg, chapter_number, info, info["title"], (guidance or "").strip(),
@@ -86,4 +93,81 @@ async def write_chapter(
             raise
         logger.warning("write_chapter 失败: %s", exc)
         raise RuntimeError("章节写入失败") from exc
+
+
+async def _write_prose_v2(
+    ctx: RunContext[_ConvDeps],
+    cfg,
+    chapter_number: int,
+    info: dict,
+    guidance: str,
+) -> str:
+    """opt-in v2 写章链路（LAZILY_PROSE_ENGINE=v2）：复用既有版本校验落盘与图谱联动。"""
+    from shared.text_stats import count_content_words
+
+    from app.core.database import SessionLocal
+    from app.services import memory_facts
+    from app.services.chapter_v2_pipeline import (
+        clean_v2_draft_output,
+        hygiene_warnings_for_v2,
+        load_v2_chapter_context_async,
+        stream_chapter_single_pass,
+    )
+    from app.services.chapter_v2_state import get_short_outline_state
+
+    from ..textutils import _content_to_html
+    from ._commit import _after_write_sync, _commit_chapter_html
+
+    with SessionLocal() as db:
+        v2_ctx = await load_v2_chapter_context_async(db, ctx.deps.story_id, chapter_number)
+        saved_outline = get_short_outline_state(db, ctx.deps.story_id, chapter_number)
+
+    short_outline = saved_outline.get("items") or []
+    merged_guidance = guidance or str(saved_outline.get("guidance") or "").strip()
+    chunks: list[str] = []
+    async for delta in stream_chapter_single_pass(
+        v2_ctx,
+        cfg,
+        short_outline=short_outline,
+        guidance=merged_guidance,
+        target_words=info.get("target_words") or v2_ctx["target_words"],
+        on_chunk=ctx.deps.progress,
+    ):
+        chunks.append(delta)
+
+    body = clean_v2_draft_output("".join(chunks))
+    if len(body) < 200:
+        raise RuntimeError("章节写作失败：生成内容过短")
+
+    title = info["title"] or v2_ctx["title"]
+    chapter_html = _content_to_html(body)
+    try:
+        _commit_chapter_html(
+            ctx,
+            chapter_number,
+            chapter_html,
+            expected_content_version=info["content_version"],
+            unit="章",
+            title=title,
+            expected_previous_content_version=info.get("prev_content_version"),
+        )
+    except AppError as exc:
+        ctx.deps.turn_retained_drafts[chapter_number] = body
+        ctx.deps.turn_draft_reasons[chapter_number] = str(exc)
+        raise
+
+    _after_write_sync(ctx, chapter_number, kind="chapter")
+    hygiene = hygiene_warnings_for_v2(
+        body,
+        target_words=info.get("target_words") or v2_ctx["target_words"],
+        canon_names=v2_ctx["canon_names"],
+    )
+    hyg_note = f"；后台提醒 {len(hygiene)} 条" if hygiene else ""
+    sync_msg = memory_facts.sync_receipt_message(
+        ctx.deps.story_id, auto_sync=ctx.deps.auto_sync, panel=True,
+    )
+    return (
+        f"已写完第{chapter_number}章《{title}》（{count_content_words(chapter_html)} 字{hyg_note}）。{sync_msg}"
+        "\n\n[内部回执指令] 这是落库回执，不含最终正文；不要根据章纲推测已写情节、时间线或道具去向。"
+    )
 

@@ -710,8 +710,38 @@ def _model_writing_notes(cfg: TextModelConfig | None) -> str:
     return " ".join(str(caps.get("writing_notes") or "").split())[:300]
 
 
+_TIME_CUE_RE = re.compile(
+    r"(?:凌晨|上午|中午|下午|傍晚|深夜|半夜|昨晚|昨夜|次日|第二天|第三天|隔天|三天前|两天前|一周前|去年[一二三四五六七八九十0-9]+月|[一二三四五六七八九十0-9]{1,2}月[一二三四五六七八九十0-9]{1,2}日|[零一二三四五六七八九十两0-9]{1,2}点(?:半|[零一二三四五六七八九十0-9]{1,2}分)?)"
+)
+_PLACE_CUE_RE = re.compile(r"([\u4e00-\u9fff]{2,3}(?:市|港|县))")
+
+
+def _extract_time_place_cues(ctx: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """零 LLM 提取上章时间线与全书规范地名线索，防止 Ch5–Ch10 相对时间与城市名漂移。"""
+    time_cues: list[str] = []
+    prev_text = str(ctx.get("prev_text") or "")
+    for m in _TIME_CUE_RE.findall(prev_text[-1800:]):
+        if m not in time_cues:
+            time_cues.append(m)
+        if len(time_cues) >= 4:
+            break
+
+    place_source = "\n".join([
+        str(ctx.get("premise") or ""),
+        str(ctx.get("characters_text") or ""),
+        "\n".join(str(t)[:1200] for t in (ctx.get("prev_texts") or [])[-3:]),
+    ])
+    counts: dict[str, int] = {}
+    for p in _PLACE_CUE_RE.findall(place_source):
+        if p in ("这个市", "那个市", "本市"):
+            continue
+        counts[p] = counts.get(p, 0) + 1
+    place_cues = [k for k, _ in sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:3]]
+    return time_cues, place_cues
+
+
 def _build_transition_handoff(ctx: dict[str, Any]) -> str:
-    """零 LLM 生成章节边界交接与状态转移卡（前置 / 必达 / 严禁，<= 420 字）。"""
+    """零 LLM 生成章节边界交接与状态转移卡（前置 / 必达 / 严禁 / 时间地名，<= 560 字）。"""
     lines: list[str] = []
     card = ctx.get("card") if isinstance(ctx.get("card"), dict) else {}
     if int(ctx.get("chapter_number") or 1) > 1 and ctx.get("prev_text"):
@@ -723,6 +753,11 @@ def _build_transition_handoff(ctx: dict[str, Any]) -> str:
         present = [nm for nm in (ctx.get("canon_names") or []) if nm and nm in recent_tail][:6]
         if present:
             lines.append("上章结尾仍在场/被提及：" + "、".join(present))
+    time_cues, place_cues = _extract_time_place_cues(ctx)
+    if time_cues:
+        lines.append("时间承接锚点：上章提及「" + " / ".join(time_cues) + "」，本章“几天前/昨天/几点”须对表一致")
+    if place_cues:
+        lines.append("地名一致性锚点：" + "、".join(place_cues) + "（勿混写近似市名/地名）")
     start_state = str(card.get("start_state") or "").strip()
     if start_state:
         lines.append(f"前置起点（Pre）：{start_state[:120]}")
@@ -740,7 +775,7 @@ def _build_transition_handoff(ctx: dict[str, Any]) -> str:
         lines.append("严禁越界（Forbid）：" + "；".join(must_avoid))
     if not lines:
         return ""
-    return "\n".join(f"- {ln}" for ln in lines)[:460]
+    return "\n".join(f"- {ln}" for ln in lines)[:580]
 
 
 def build_v2_draft_prompt(
@@ -787,16 +822,17 @@ def build_v2_draft_prompt(
         parts.append(f"【题材表达倾向】\n{ctx['genre_voice_hint']}")
     if ctx["style_note"]:
         parts.append(f"【表达风格提示（只影响文气与口吻，不改动事实）】\n{ctx['style_note']}")
-    if ctx.get("freshness_memo"):
-        parts.append(f"【跨章去重备忘（零禁用，仅提醒换新表达）】\n{ctx['freshness_memo']}")
-    notes_clean = (writer_notes or "").strip()[:300]
-    if notes_clean:
-        parts.append(f"【当前写作模型专属避坑备忘】\n{notes_clean}")
     drafting_skill = str((ctx.get("stage_skills") or {}).get("drafting") or "").strip()
     if drafting_skill:
         parts.append(f"【起草阶段写作技能（仅影响表达与技法，不得改动事实或避让边界）】\n{drafting_skill}")
     if guidance.strip():
         parts.append(f"【作者本次要求（最高优先级）】\n{guidance.strip()[:800]}")
+    # 近因提醒：把跨章去重备忘与当前模型专属避坑备忘放在动笔前最后位置，防止 Ch8+ 长上下文冲淡约束
+    if ctx.get("freshness_memo"):
+        parts.append(f"【跨章去重备忘（零禁用，仅提醒换新表达）】\n{ctx['freshness_memo']}")
+    notes_clean = (writer_notes or "").strip()[:300]
+    if notes_clean:
+        parts.append(f"【当前写作模型专属避坑备忘（动笔前再次留意）】\n{notes_clean}")
     parts.append("请直接开始输出本章小说正文，只交正文。")
     return "\n\n".join(parts)
 

@@ -381,6 +381,16 @@ def test_transition_handoff_and_per_model_writing_notes():
     assert "章节交接与状态边界（Pre / Post / Forbid）" in prompt
     assert "当前写作模型专属避坑备忘" in prompt
     assert "偏爱硬币比喻" in prompt
+    # 近因置底：模型专属避坑备忘应排在设计卡之后、动笔指令之前
+    assert prompt.index("【本章设计卡】") < prompt.index("【当前写作模型专属避坑备忘")
+
+    ctx_tp = _mock_ctx()
+    ctx_tp["prev_text"] = "凌晨两点，他在滨海市港口的旧仓库里找到一张三天前的收据。"
+    ctx_tp["premise"] = "故事发生在滨海市。"
+    handoff_tp = v2._build_transition_handoff(ctx_tp)
+    assert "时间承接锚点" in handoff_tp
+    assert "地名一致性锚点" in handoff_tp
+    assert "滨海市" in handoff_tp
 
 
 @pytest.mark.asyncio

@@ -5,7 +5,7 @@ import AppModal from '../shared/AppModal';
 import PandaCompanion, { PopupProgress } from '../shared/PandaCompanion';
 
 /**
- * 要素生成器工具箱（对标白梦/蛙蛙的素材生成器矩阵）。
+ * 要素生成器工具箱（书名/人名/地名/道具/势力/场景/梗概/力量体系素材矩阵）。
  *
  * 起名废的救命稻草：书名/人名/地名/道具/势力/场景/梗概/力量体系。
  * 走 /api/ai/gen-element（快槽位、关思考），生成结果可复制或插入输入框。
